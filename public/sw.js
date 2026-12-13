@@ -99,7 +99,8 @@ const MAX_FLUSH_ATTEMPTS = 5
 
 /**
  * Statuses below 500 a later replay could still answer differently, so the
- * queued body is kept and the failure counted as an attempt.
+ * queued body is kept and the failure counted as an attempt (a sign-in
+ * refusal is held instead, below).
  *
  * The flush used to delete on any status under 500, which meant an expired
  * world token (401), a token the client re-mints on its next load (403), a
@@ -109,6 +110,17 @@ const MAX_FLUSH_ATTEMPTS = 5
  * 413, which no retry can shrink.
  */
 const RETRIABLE_FLUSH_STATUSES = [401, 403, 408, 429]
+
+// Answers that mean the server wants a sign-in. Such a write is held, not given up on: it is not counted toward
+// MAX_FLUSH_ATTEMPTS, it is kept for MAX_HELD_AGE_MS in place of MAX_QUEUE_AGE_MS, and a held scan upload is never
+// dropped to make room (the new write is refused in its place). HELD_SUFFIX ends its id, so pruneQueue reads that from
+// the keys, as it reads the kind. Only the sign-in holds a write: one carrying its own token is counted as before.
+// src/page-upload-queue.ts runs the same rules, and tests/unit/node/wp-14-scanner-ui-page-queue.test.ts holds these
+// equal to its constants.
+const SIGN_IN_STATUSES = [401, 403]
+const MAX_HELD_AGE_MS = 30 * 24 * 60 * 60 * 1000
+const HELD_SUFFIX = '_held'
+const QUEUE_FULL_MESSAGE = 'Could not save this upload for later — the queue is full of scans waiting for sign-in.'
 
 const QUEUEABLE_WRITE_PREFIXES = [
   '/upload-scan',
@@ -142,7 +154,7 @@ const QUEUE_KIND_NAMES = {
   place: ['Place change', 'Place changes'],
   scan: ['scan upload', 'scan uploads'],
   summary: ['scan summary', 'scan summaries'],
-  session: ['keyframe upload', 'keyframe uploads'],
+  session: ['camera session', 'camera sessions'],
   world: ['editor change', 'editor changes'],
   process: ['processing request', 'processing requests'],
   other: ['queued upload', 'queued uploads'],
@@ -263,6 +275,9 @@ function isQueueableWrite(request, url) {
   if (!['POST', 'PUT', 'PATCH'].includes(request.method)) return false
   if (url.pathname === '/infer') return false
   if (request.headers.get(NO_QUEUE_HEADER) === '1') return false
+  // A camera frame is never queued, whatever the page's build asks: a queue sends from a worker, after the app may
+  // have been closed. The page keeps frames itself, for its own run (src/capture/held-frames.ts).
+  if (isKeyframeUpload(request)) return false
   return QUEUEABLE_WRITE_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))
 }
 
@@ -274,21 +289,23 @@ async function networkOrQueue(request) {
     try {
       queueId = await queueRequest(request)
     } catch (error) {
-      // Storage refused the write — quota, or a broken IndexedDB. Letting this
-      // reject would reject event.respondWith() too, and the page would see a
-      // bare network error indistinguishable from being offline, having in
-      // fact just lost the scan. 507 is not 2xx and carries no queued header,
-      // so every caller reads it as the failure it is.
+      // Storage refused the write — quota, a broken IndexedDB, or a queue full of scans waiting for sign-in.
+      // Letting this reject would reject event.respondWith() too, and the page would see a bare network error
+      // indistinguishable from being offline, having in fact just lost the scan. 507 is not 2xx and carries no
+      // queued header, so every caller reads it as the failure it is.
+      const full = error?.name === 'QueueFullError'
+      const message = full ? QUEUE_FULL_MESSAGE : 'Could not save this upload for later — device storage is full.'
       await notifyClients({
         type: 'offline-queue-failed',
         url: request.url,
-        message: 'Could not save this upload for later — device storage is full.',
+        message,
+        ...(full ? { reason: 'queue-full' } : {}),
       })
       return new Response(JSON.stringify({
         ok: false,
         queuedOffline: false,
         error: 'queue-write-failed',
-        message: 'Could not save this upload for later — device storage is full.',
+        message,
         detail: error instanceof Error ? error.message : String(error),
       }), { status: 507, headers: { 'Content-Type': 'application/json' } })
     }
@@ -375,37 +392,68 @@ function describeQueueKinds(keys) {
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0]
 }
 
+function isHeldQueueId(id) {
+  return String(id).endsWith(HELD_SUFFIX)
+}
+
+/** The id a row is kept under once held: its own time and random part, so it keeps its place in the order. */
+function heldQueueId(id, url) {
+  if (isHeldQueueId(id)) return id
+  const parts = String(id).split('-')
+  return `${parts[0]}-${queueKindOfPath(new URL(url).pathname)}-${parts[parts.length - 1]}${HELD_SUFFIX}`
+}
+
+/**
+ * Whether a write is refused on the page's sign-in. One carrying its own Authorization is refused on that. So is a write
+ * to one world (/worlds/<slug>/…): the server's sign-in guard covers /worlds alone (server/main.ts), and a world's writes
+ * need that world's token, so their refusal says nothing about the other writes. A `?token=` on any other write changes
+ * nothing: the server takes a token in the address for reading only, and the sign-in decides.
+ */
+function reliesOnSignIn(item) {
+  if ((item.headers ?? []).some(([name]) => name.toLowerCase() === 'authorization')) return false
+  try {
+    return !new URL(item.url).pathname.startsWith('/worlds/')
+  } catch {
+    return true
+  }
+}
+
 /**
  * Drop queued requests that are too old or over the item cap, oldest first.
  *
- * Reads keys only. Ids are `${Date.now()}-${kind}-${random}`, so they sort chronologically and carry
- * their own timestamp and kind, which means age, order and durability come for free without
- * deserializing a single body. Loading the bodies to decide what to evict would allocate exactly the
- * memory the cap is here to avoid.
+ * Reads keys only. Ids are `${Date.now()}-${kind}-${random}`, with HELD_SUFFIX once held, so they sort
+ * chronologically and carry their own timestamp, kind and hold, which means age, order and durability come
+ * for free without deserializing a single body. Loading the bodies to decide what to evict would allocate
+ * exactly the memory the cap is here to avoid.
  *
  * Over the cap, writes that are not durable go first, oldest first, and a durable write (a Place
- * change) goes only when nothing else is left. The notice names what was dropped by kind.
+ * change) goes only when nothing else is left. A held scan upload does not go at all: with nothing else to
+ * drop, the new write is refused (a QueueFullError). The notice names what was dropped by kind.
  */
 async function pruneQueue(db) {
   const keys = await idbGetAllKeys(db)
   const now = Date.now()
   const expired = []
+  const waited = []
   const live = []
 
   for (const key of keys) {
     const createdAt = Number(String(key).split('-')[0])
-    if (Number.isFinite(createdAt) && now - createdAt > MAX_QUEUE_AGE_MS) expired.push(key)
+    const held = isHeldQueueId(key)
+    if (Number.isFinite(createdAt) && now - createdAt > (held ? MAX_HELD_AGE_MS : MAX_QUEUE_AGE_MS)) (held ? waited : expired).push(key)
     else live.push(key)
   }
 
   // Leave room for the request about to be written.
   const overflow = live.length - (MAX_QUEUE_ITEMS - 1)
-  const evicted = overflow > 0
-    ? [...live.filter((key) => !isDurableQueueId(key)), ...live.filter(isDurableQueueId)].slice(0, overflow)
+  const evictable = live.filter((key) => !(isHeldQueueId(key) && queueKindOfId(key) === 'scan'))
+  const full = overflow > evictable.length
+  const evicted = overflow > 0 && !full
+    ? [...evictable.filter((key) => !isDurableQueueId(key)), ...evictable.filter(isDurableQueueId)].slice(0, overflow)
     : []
 
   const dropped = [...expired, ...evicted]
-  for (const key of dropped) await idbDelete(db, key)
+  for (const key of [...dropped, ...waited]) await idbDelete(db, key)
 
   if (dropped.length > 0) {
     await notifyClients({
@@ -416,7 +464,65 @@ async function pruneQueue(db) {
       message: `Dropped ${describeQueueKinds(dropped)} — the offline queue is full.`,
     })
   }
-  return dropped.length
+  if (waited.length > 0) {
+    await notifyClients({
+      type: 'offline-dropped',
+      count: waited.length,
+      expired: waited.length,
+      evicted: 0,
+      message: `Dropped ${describeQueueKinds(waited)} — ${waited.length === 1 ? 'it' : 'they'} waited 30 days for sign-in.`,
+    })
+  }
+  // Something that was waiting has gone, so what the pages say about it is out of date.
+  // A notice that fails must not refuse the write about to be stored.
+  if ([...dropped, ...waited].some(isHeldQueueId)) await notifyHeld(db, false).catch(() => {})
+  if (full) {
+    const error = new Error(QUEUE_FULL_MESSAGE)
+    error.name = 'QueueFullError'
+    throw error
+  }
+  return dropped.length + waited.length
+}
+
+/** Held autosaves of the same scan, older than the one just held: it takes their place. An export the person made stays. */
+async function dropOlderAutosaves(db, held) {
+  if (!held.scanKey) return
+  for (const key of await idbGetAllKeys(db)) {
+    if (!(key < held.id) || !isHeldQueueId(key) || queueKindOfId(key) !== 'scan') continue
+    const row = await idbGet(db, key)
+    if (row?.autoSaved && row.scanKey === held.scanKey) await idbDelete(db, key)
+  }
+}
+
+/**
+ * Keeps a row the server refused for sign-in, under its held id, and only while it is still there: a row dropped
+ * meanwhile (pruneQueue, a newer autosave) is not written back. False when it has gone, or could not be rewritten:
+ * it then stays as it was, for the next pass, and no attempt is counted against it.
+ */
+async function holdForSignIn(db, item, lastError) {
+  const id = heldQueueId(item.id, item.url)
+  try {
+    const held = await idbModify(db, item.id, (row) => ({ ...row, id, lastError }))
+    if (!held) return false
+    await dropOlderAutosaves(db, held)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Tells the pages what is held, for their banner. From the keys, so no body is read. */
+async function notifyHeld(db, added) {
+  const keys = (await idbGetAllKeys(db)).filter(isHeldQueueId)
+  await notifyClients({
+    type: 'offline-held',
+    count: keys.length,
+    scans: keys.filter((key) => queueKindOfId(key) === 'scan').length,
+    what: keys.length > 0 ? describeQueueKinds(keys) : '',
+    here: keys.length,
+    elsewhere: [],
+    added,
+  })
 }
 
 /**
@@ -435,25 +541,46 @@ function flushQueuedRequests() {
 async function runQueueFlush() {
   const db = await openQueueDb()
   const items = await idbGetAll(db)
+  // The origins that refused the sign-in during this pass: what else relies on it is held without being sent.
+  const refused = new Set()
+  let holding = false // this pass saw a held write or made one, so the pages are told what waits
+  let added = false
+  let frames = 0 // camera frames an earlier build queued here, deleted unsent
   for (const item of items) {
-    // Read into this pass before a person withdrew consent to send it: not replayed (see dropQueuedKeyframes).
-    if (droppedQueueIds.delete(item.id)) continue
-    // The one request in flight, so that a withdrawal can cancel it (see dropQueuedKeyframes). A scope without
-    // AbortController replays as it always did, and a withdrawal then only drops what has not started.
-    const control = typeof AbortController === 'function' ? new AbortController() : null
-    replayInFlight = { id: item.id, control }
+    // A camera frame, or the request that opened a session for some: this queue sends neither (see isQueueableWrite),
+    // so one found here is an earlier build's, and from before the app was last opened.
+    if (isKeyframeUpload(item)) {
+      await idbDelete(db, item.id)
+      holding ||= isHeldQueueId(item.id)
+      if (new URL(item.url).pathname !== '/sessions') frames++
+      continue
+    }
+    const waiting = isHeldQueueId(item.id)
+    const signIn = reliesOnSignIn(item)
+    holding ||= waiting
+    if (signIn && refused.size > 0 && refused.has(new URL(item.url).origin)) {
+      if (!waiting && await holdForSignIn(db, item, '401')) holding = added = true
+      continue
+    }
     try {
       const response = await fetch(item.url, {
         method: item.method,
         headers: new Headers(item.headers),
         body: item.body,
-        signal: control?.signal,
       })
       if (response.ok) {
         await idbDelete(db, item.id)
         await notifyClients({ type: 'offline-flushed', queueId: item.id, ok: true, status: response.status })
+      } else if (signIn && SIGN_IN_STATUSES.includes(response.status)) {
+        // A 401 is the session's: the rest would hear it too. A 403 may be about this write alone.
+        if (response.status === 401) refused.add(new URL(item.url).origin)
+        if (await holdForSignIn(db, item, `${response.status}`)) {
+          holding = true
+          added ||= !waiting
+        }
       } else if (response.status >= 500 || RETRIABLE_FLUSH_STATUSES.includes(response.status)) {
-        await recordFailedAttempt(db, item, `${response.status}`)
+        // A held write is not counted: it is kept until it is sent, refused for good, or MAX_HELD_AGE_MS old.
+        if (!waiting) await recordFailedAttempt(db, item, `${response.status}`)
       } else {
         // Permanent, so the body does go — but under its own message type.
         // 'offline-flushed' reads as a delivered upload everywhere it lands, so
@@ -471,27 +598,15 @@ async function runQueueFlush() {
         })
       }
     } catch (error) {
-      await recordFailedAttempt(db, item, error instanceof Error ? error.message : String(error))
-    } finally {
-      replayInFlight = null
+      if (!waiting) await recordFailedAttempt(db, item, error instanceof Error ? error.message : String(error))
     }
   }
-  // Every row this pass read has been replayed, skipped or restored by now: what was dropped while it ran has been dealt
-  // with, and what is still remembered would only sit in memory. (A drop after this adds its ids for the next pass.)
-  droppedQueueIds.clear()
+  if (frames > 0) {
+    await notifyClients({ type: 'frames-dropped', message: `Deleted ${frames} camera ${frames === 1 ? 'frame' : 'frames'} not sent before the app closed.` })
+  }
+  if (holding) await notifyHeld(db, added)
   db.close()
 }
-
-/**
- * Ids of queued uploads that were dropped while a flush that had already read them was running. The flush skips them,
- * and a replay that was in flight when its row was dropped does not put the row back when it fails (recordFailedAttempt).
- * Only this worker's own run remembers them: a worker that has been stopped and started again reads the queue afresh,
- * and the rows are already gone from it.
- */
-const droppedQueueIds = new Set()
-
-/** The queued request being replayed right now, with what cancels it (null where the scope cannot cancel), or null. */
-let replayInFlight = null
 
 /** Whether a queued request is a camera frame (POST /sessions/<id>/keyframes) or the request that opens a session for them. */
 function isKeyframeUpload(item) {
@@ -507,9 +622,9 @@ function isKeyframeUpload(item) {
 
 /**
  * Removes the keyframe uploads from the queue, and resolves with how many there were. Called when a person withdraws
- * consent to send camera frames (src/capture/keyframe-consent.ts), so that frames held for when the phone is back
- * online are not sent after all. Nothing else is touched: the finalize that closes a session carries counts and a
- * filename, not a picture.
+ * consent to send camera frames (src/capture/keyframe-consent.ts). No flush sends one, so this only brings forward, for
+ * an earlier build's rows, what the next flush does. Nothing else is touched: the finalize that closes a session carries
+ * counts and a filename, not a picture.
  *
  * Only rows that can be a session write are read: a row made since kinds were recorded names its kind in its id, and
  * one made before is 'other', so both are looked at. A scan upload, whose body is the large one, never is.
@@ -522,12 +637,8 @@ async function dropQueuedKeyframes() {
       const kind = queueKindOfId(key)
       if (kind !== 'session' && kind !== 'other') continue
       if (!isKeyframeUpload(await idbGet(db, key))) continue
-      droppedQueueIds.add(key)
       await idbDelete(db, key)
       dropped += 1
-      // A replay in flight is cancelled rather than left to finish: the person said no, and its answer, a failure or a
-      // success, must not matter. (A reply that had already come back cannot be taken back.)
-      if (replayInFlight?.id === key) replayInFlight.control?.abort()
     }
     return dropped
   } finally {
@@ -560,9 +671,6 @@ async function notifyClients(message) {
  * slot and its bytes against the queue for the life of the install.
  */
 async function recordFailedAttempt(db, item, lastError) {
-  // The row was dropped while this replay was in flight (a person withdrew consent to send it). Writing it back would
-  // resurrect a camera frame the person said not to send, for the next flush to replay.
-  if (droppedQueueIds.has(item.id)) return
   const attempts = (item.attempts ?? 0) + 1
   if (attempts >= MAX_FLUSH_ATTEMPTS) {
     await idbDelete(db, item.id)
@@ -627,6 +735,25 @@ function idbGetAll(db) {
     const req = tx.objectStore(QUEUE_STORE).getAll()
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
+  })
+}
+
+/** Reads a row and writes what `change` makes of it, in one transaction; a new id takes the old one's place. Null when gone. */
+function idbModify(db, id, change) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(QUEUE_STORE, 'readwrite')
+    const store = tx.objectStore(QUEUE_STORE)
+    let written = null
+    const req = store.get(id)
+    req.onsuccess = () => {
+      if (!req.result) return resolve(null)
+      written = change(req.result)
+      store.put(written)
+      if (written.id !== id) store.delete(id)
+    }
+    tx.oncomplete = () => resolve(written)
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
   })
 }
 

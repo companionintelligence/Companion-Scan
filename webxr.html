@@ -12,6 +12,30 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Scan Web" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <script>
+      // Writes down how this page was come to, for the scanner it leads on to (readEntry in src/shared/app-launch.ts, which
+      // keeps this key and this shape). Reached from another of these pages, it keeps what that one wrote.
+      (function () {
+        try {
+          var key = 'companion-scan-app-entry'
+          var entry = JSON.parse(sessionStorage.getItem(key) || 'null')
+          var from = document.referrer ? new URL(document.referrer) : null
+          if (!entry || !from || from.origin !== location.origin || from.pathname !== entry.page) {
+            var nav = performance.getEntriesByType('navigation')[0]
+            var api = window.navigation
+            entry = {
+              arrival: {
+                type: nav ? nav.type : undefined,
+                referrer: document.referrer,
+                fromHere: !!api && ((api.currentEntry ? api.currentEntry.index : 0) > 0 || !!(api.activation && api.activation.from)),
+              },
+            }
+          }
+          entry.page = location.pathname
+          sessionStorage.setItem(key, JSON.stringify(entry))
+        } catch (e) { /* the page leads on all the same */ }
+      })()
+    </script>
     <link rel="stylesheet" href="/styles/app.css">
   </head>
   <body class="page-webxr">

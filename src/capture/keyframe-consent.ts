@@ -25,9 +25,10 @@
  *
  * ## Withdrawal, and what happens to the frames already sent
  *
- * Turning it off stops sending at once: nothing waiting in the streamer or in the service worker's offline queue
- * is sent, and the upload in flight is cancelled (KeyframeStreamer.abandon, dropQueuedKeyframeUploads). The
- * frames already on the server are not taken back by that, and the copy says so. They stay until the scan is
+ * Turning it off stops sending at once: no frame waiting in the streamer or kept on the device (./held-frames.ts) is
+ * sent, and the upload in flight is cancelled (KeyframeStreamer.abandon). Kept frames are deleted, as are any an earlier
+ * build left in the offline queue (dropQueuedKeyframeUploads); a session's finalize, which holds no picture, is still
+ * sent. The frames already on the server are not taken back by that, and the copy says so. They stay until the scan is
  * deleted (DELETE /scans/:filename removes its sessions), until the server's retention setting removes them, or
  * until the person taps "Delete frames this phone sent", which names each session this device remembers streaming to
  * this server (`KeyframeSessionLedger`) to DELETE /sessions/:id. The list is the phone's own and is not complete: it keeps
@@ -42,6 +43,7 @@
 import { KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY } from '../shared/storage-keys.ts'
 import { SESSION_ID_RE } from '../shared/session-id.ts'
 import { apiBase, apiUrl } from '../shared/api-base.ts'
+import { DROP_QUEUED_KEYFRAMES_MESSAGE, dropQueuedKeyframeUploads } from '../shared/offline-queue.ts'
 
 /**
  * The version of the consent words. Raise it when the words change in a way that changes what is sent, where it
@@ -85,9 +87,19 @@ export const KEYFRAME_CONSENT_COPY = {
  * What the confirm before deleting says. It says which frames: the sessions this phone remembers sending, because the list
  * is the phone's own. A stream that is running is stopped first, and the words say so.
  */
-export function confirmDeleteText(input: { sessions: number; streaming: boolean }): string {
+export function confirmDeleteText(input: { sessions: number; streaming: boolean; waiting?: number }): string {
   const sessions = input.sessions === 1 ? '1 scan session' : `${input.sessions} scan sessions`
-  return `Delete the camera frames from the ${sessions} this phone remembers sending to your server? This cannot be undone. Scans made from them keep what they have, but cannot be rebuilt.${input.streaming ? ' Sending stops now.' : ''}`
+  const waiting = !input.waiting ? ''
+    : input.waiting === 1 ? ' The 1 camera frame still waiting on this phone is deleted too, unsent.'
+      : ` The ${input.waiting} camera frames still waiting on this phone are deleted too, unsent.`
+  return `Delete the camera frames from the ${sessions} this phone remembers sending to your server? This cannot be undone. Scans made from them keep what they have, but cannot be rebuilt.${waiting}${input.streaming ? ' Sending stops now.' : ''}`
+}
+
+/** What is said once the frames that were waiting on this phone have been deleted unsent; '' when there were none. */
+export function waitingDeletedText(count: number): string {
+  if (count === 0) return ''
+  return count === 1 ? '1 camera frame still waiting on this phone was deleted, unsent.'
+    : `${count} camera frames still waiting on this phone were deleted, unsent.`
 }
 
 /**
@@ -541,45 +553,7 @@ function pendingText(pending: number): string {
 
 // ── The service worker's offline queue ──────────────────────────────────────
 
-/** The message public/sw.js answers by removing every queued keyframe upload. Mirrors the literal there. */
-export const DROP_QUEUED_KEYFRAMES_MESSAGE = 'dropQueuedKeyframes'
-
-/**
- * How long a withdrawal waits for the worker to say how many it removed, in ms. Adopted, not measured (ADR 0005 rule 5):
- * the worker's work is a few small reads from its own database, and an older worker that does not know the message never
- * answers, so this is what a withdrawal costs there.
- */
-const DROP_QUEUED_TIMEOUT_MS = 1500
-
-/**
- * Tells the service worker to delete the keyframe uploads it is holding for when the phone is back online, and
- * resolves with how many it removed. Resolves null when no worker answers in time (no worker controls this page,
- * which also means nothing was queued; or an older worker that does not know the message).
- *
- * A frame is queued there only while the server cannot be reached, so this is what stops "sending" after a
- * withdrawal made while offline: without it the frames would go as soon as the phone reconnected.
- */
-export async function dropQueuedKeyframeUploads(
-  container: Pick<ServiceWorkerContainer, 'controller'> | undefined = typeof navigator === 'undefined' ? undefined : navigator.serviceWorker,
-  timeoutMs = DROP_QUEUED_TIMEOUT_MS,
-): Promise<number | null> {
-  const worker = container?.controller
-  if (!worker || typeof MessageChannel === 'undefined') return null
-  return await new Promise<number | null>((resolve) => {
-    const channel = new MessageChannel()
-    const timer = setTimeout(() => {
-      channel.port1.close()
-      resolve(null)
-    }, timeoutMs)
-    channel.port1.onmessage = (event: MessageEvent) => {
-      clearTimeout(timer)
-      channel.port1.close()
-      const count = (event.data as { count?: unknown } | null)?.count
-      resolve(typeof count === 'number' ? count : null)
-    }
-    worker.postMessage({ type: DROP_QUEUED_KEYFRAMES_MESSAGE }, [channel.port2])
-  })
-}
+export { DROP_QUEUED_KEYFRAMES_MESSAGE, dropQueuedKeyframeUploads }
 
 // ── What the panel row says ─────────────────────────────────────────────────
 
@@ -595,12 +569,29 @@ export interface StreamCounts {
  * uploads were behind: coverage thins when it is not zero, and the person is told. "Failed" is a frame the server
  * did not take.
  */
-export function keyframeStatusText(input: { state: KeyframeConsentState; streaming: boolean; counts: StreamCounts; offline: boolean }): string {
+export function keyframeStatusText(input: {
+  state: KeyframeConsentState
+  streaming: boolean
+  counts: StreamCounts
+  offline: boolean
+  /** Frames kept on this device to send later (./held-frames.ts). */
+  held?: number
+  /** Those frames are being sent now. */
+  sending?: boolean
+  /** The server refused the last frame or start for sign-in. */
+  signInNeeded?: boolean
+}): string {
   if (input.state !== 'granted') return 'Off. Nothing is sent.'
-  if (!input.streaming) return 'On. Not sending right now.'
+  const held = input.held ?? 0
+  const waiting = held > 0 ? ` ${held} ${held === 1 ? 'frame is' : 'frames are'} waiting, deleted unsent the next time you open the app.` : ''
+  if (!input.streaming) {
+    const idle = input.signInNeeded ? 'On. Not sending: sign in to send camera frames.' : 'On. Not sending right now.'
+    return `${input.sending && held > 0 ? 'On. Sending the frames kept on this phone.' : idle}${waiting}`
+  }
   const { sent, skipped, failed } = input.counts
   const parts = [`${sent} sent`]
   if (skipped > 0) parts.push(`${skipped} skipped`)
   if (failed > 0) parts.push(`${failed} failed`)
-  return `Sending frames${input.offline ? ' (server not answering)' : ''}. ${parts.join(', ')}.`
+  const lead = input.signInNeeded ? 'Sign in to send frames' : `Sending frames${input.offline ? ' (server not answering)' : ''}`
+  return `${lead}. ${parts.join(', ')}.${waiting}`
 }

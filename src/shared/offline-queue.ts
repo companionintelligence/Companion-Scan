@@ -62,3 +62,46 @@ export const NO_QUEUE_HEADER = 'X-Companion-No-Queue'
 export function isQueuedOffline(resp: Response): boolean {
   return resp.headers.get(QUEUED_OFFLINE_HEADER) === '1'
 }
+
+// ── Camera frames in the queue ──────────────────────────────────────────────
+
+/** The message public/sw.js answers by removing every queued keyframe upload. Mirrors the literal there. */
+export const DROP_QUEUED_KEYFRAMES_MESSAGE = 'dropQueuedKeyframes'
+
+/**
+ * How long a withdrawal waits for the worker to say how many it removed, in ms. Adopted, not measured (ADR 0005 rule 5):
+ * the worker's work is a few small reads from its own database, and an older worker that does not know the message never
+ * answers, so this is what a withdrawal costs there.
+ */
+const DROP_QUEUED_TIMEOUT_MS = 1500
+
+/**
+ * Tells the service worker to delete the keyframe uploads it is holding, and resolves with how many it removed.
+ * Resolves null when no worker answers in time (no worker controls this page, or an older worker that does not know the
+ * message).
+ *
+ * The queue takes no camera frame now (public/sw.js), but an earlier build's did, while the server could not be reached.
+ * Such rows are removed on a withdrawal, and before the first flush of a page (src/pwa.ts), while that build's worker may
+ * still be the one in charge.
+ */
+export async function dropQueuedKeyframeUploads(
+  container: Pick<ServiceWorkerContainer, 'controller'> | undefined = typeof navigator === 'undefined' ? undefined : navigator.serviceWorker,
+  timeoutMs = DROP_QUEUED_TIMEOUT_MS,
+): Promise<number | null> {
+  const worker = container?.controller
+  if (!worker || typeof MessageChannel === 'undefined') return null
+  return await new Promise<number | null>((resolve) => {
+    const channel = new MessageChannel()
+    const timer = setTimeout(() => {
+      channel.port1.close()
+      resolve(null)
+    }, timeoutMs)
+    channel.port1.onmessage = (event: MessageEvent) => {
+      clearTimeout(timer)
+      channel.port1.close()
+      const count = (event.data as { count?: unknown } | null)?.count
+      resolve(typeof count === 'number' ? count : null)
+    }
+    worker.postMessage({ type: DROP_QUEUED_KEYFRAMES_MESSAGE }, [channel.port2])
+  })
+}

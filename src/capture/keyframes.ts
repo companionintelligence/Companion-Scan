@@ -25,12 +25,15 @@
  *     so memory stays flat and the JPEG encode cost is never paid for
  *     frames that would be dropped anyway
  *   - single upload in flight, retry with backoff, offline pause
+ *   - a frame the server refuses for sign-in, or gives no answer to, is kept on the device and sent later
+ *     (./held-frames.ts), not dropped and not left to the offline queue
  *   - streaming pauses while the page is hidden (battery)
  */
 import type { ARProvider, EncodedKeyframe, Pose, RawFrame } from '../ar/provider'
 import type { CameraIntrinsics } from '../shared/camera-intrinsics.ts'
 import type { KeyframeExposure } from '../shared/keyframe-camera.ts'
 import { trackingIsUsable } from '../ar/tracking-quality.ts'
+import { noQueueHeaders } from '../project/frame-sync.ts'
 import { epochOf } from '../ar/frame-epoch.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { apiUrl } from '../shared/api-base.ts'
@@ -38,6 +41,7 @@ import { rotationAngleDeg } from '../shared/pose-math.ts'
 import { asScaleMode, type ScaleMode } from '../world/scale-mode.ts'
 import { FRAME_JPEG_MAX_LONG_EDGE_PX, FRAME_JPEG_QUALITY, encodeFrameJpeg, fitLongEdge } from './frame-image.ts'
 import { encodeKeyframeDepth, type EncodedKeyframeDepth } from './keyframe-depth.ts'
+import { SIGN_IN_STATUSES } from '../page-upload-queue.ts'
 import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
 
 export interface KeyframeStreamerOptions {
@@ -91,6 +95,29 @@ export interface StreamerStatus {
   skipped: number
   failed: number
   offline: boolean
+  /** The server refused the last thing sent, or the last start, until the person signs in. */
+  signInNeeded: boolean
+  /** True on the one status that says a session was not opened because the server wants a sign-in. */
+  startRefused?: boolean
+}
+
+/** Keeps what could not be sent, to send it later. ./held-frames.ts is the one there is. */
+export interface HeldFramePort {
+  holdFrame(frame: { sessionId: string, index: number, image: Blob, meta: Record<string, unknown>, depth?: EncodedKeyframeDepth, why?: 'sign-in' | 'offline', server?: string }): Promise<'held' | 'full' | 'failed'>
+  holdFinalize(sessionId: string, body: object, server?: string): Promise<boolean>
+  /** Lets go of a kept frame the server has after all. */
+  release(sessionId: string, index: number): Promise<void>
+  /** The Scan server in use, for a session that is being opened on it. */
+  serverNow?(): string
+  send(): Promise<void>
+}
+
+/** The server would not open a capture session without a sign-in. */
+export class SignInRequiredError extends Error {
+  constructor(status: number) {
+    super(`POST /sessions → ${status}`)
+    this.name = 'SignInRequiredError'
+  }
 }
 
 /**
@@ -172,6 +199,12 @@ interface QueuedKeyframe {
   depth?: EncodedKeyframeDepth
   /** The session this frame was captured for. It is uploaded there and nowhere else. */
   sessionId: string
+  /** Why it is to be kept, when it did not go: a sign-in the server wants, or no answer from it. */
+  keep?: 'sign-in' | 'offline'
+  /** The Scan server its session is on. */
+  server?: string
+  /** Set once it has been handed to the device's store, which happens once: whether that is where it is dealt with. */
+  keeping?: Promise<boolean>
 }
 
 interface FinalizeSessionPayload {
@@ -205,6 +238,8 @@ const DEFAULTS: Required<KeyframeStreamerOptions> = {
 
 const OFFLINE_RETRY_MS = 10_000
 const UPLOAD_RETRIES = 3
+/** While the server wants a sign-in, how long frames are kept unsent before one is sent to ask again. */
+export const REFUSED_RETRY_MS = 30_000
 /** Longest one keyframe upload may take before it counts as failed (as the fixed 20 s it was). */
 const UPLOAD_TIMEOUT_MS = 20_000
 
@@ -216,6 +251,19 @@ const UPLOAD_TIMEOUT_MS = 20_000
 export function keyframeUploadRetryable(status: number): boolean {
   if (status === 408 || status === 429) return true
   return !(status >= 400 && status < 500)
+}
+
+/**
+ * Whether a refusal is not the Scan server's: a proxy or gateway in front of it answers for a server that is down or
+ * restarting (502, 503, 504, or a 404 of its own: only the route's "Session not found" is the server's), and a server that
+ * asks for time (408, 429). Such a frame was never taken, and is kept like one that got no answer. Held frames are judged
+ * the same way (held-frames.ts, answerOf).
+ */
+async function notTheServersAnswer(resp: Response): Promise<boolean> {
+  if ([408, 429, 502, 503, 504].includes(resp.status)) return true
+  if (resp.status !== 404) return false
+  const body = await resp.clone().json().catch(() => null) as { error?: unknown } | null
+  return body?.error !== 'Session not found'
 }
 
 /**
@@ -261,6 +309,27 @@ export class KeyframeStreamer {
   private _walkScan: string | null = null
   /** The upload request in flight, so abandon() can cancel it. */
   private _inflight: AbortController | null = null
+  private _signInNeeded = false
+  private _refusedUntil = 0
+  /** Until when frames are kept unsent because the server gave no answer. */
+  private _unreachableUntil = 0
+  /** The device keeps no more frames. */
+  private _heldFull = false
+  /** A frame has been kept since the server last took one. */
+  private _kept = false
+  /** How many frames of each session wait on this device, as the store last said. */
+  private _waiting: Readonly<Record<string, number>> = {}
+  /** The sessions this page has opened: what is kept of an earlier page's is not this scan's. */
+  private _opened = new Set<string>()
+  /** The Scan server the open session is on. */
+  private _sessionServer: string | undefined
+  /** Sessions with a frame kept for later, whose finalize is sent again after it. */
+  private _heldSessions = new Set<string>()
+  /** The session closed last, with what its finalize said: a frame kept after that has it kept again. */
+  private _closed: { sessionId: string, body: FinalizeSessionPayload, server: string | undefined } | null = null
+
+  /** Where a frame that could not go is kept. Without it, one is counted as failed and dropped. */
+  held: HeldFramePort | null = null
 
   onStatus: ((s: StreamerStatus) => void) | null = null
 
@@ -304,6 +373,37 @@ export class KeyframeStreamer {
     return this._state === 'starting' || this._state === 'stopping' || this._transition !== null
   }
   get sessionId(): string | null { return this._sessionId }
+  /** How many frames of this page's sessions wait on this device. */
+  get waiting(): number {
+    return [...this._opened].reduce((sum, sessionId) => sum + (this._waiting[sessionId] ?? 0), 0)
+  }
+
+  /** The store's count of what waits, for what is said of the scan when it ends. */
+  heldWaiting(bySession: Readonly<Record<string, number>>): void {
+    this._waiting = bySession
+  }
+
+  /** Kept frames have been sent, and the server is taking frames from this person again. */
+  heldSent(bySession: Readonly<Record<string, number>>): void {
+    // Only those of the session being streamed, or the one just closed, are counted with it: not an earlier walk's.
+    const counted = this._sessionId ?? this._closed?.sessionId
+    if (counted) this._sent += bySession[counted] ?? 0
+    this._signInNeeded = false
+    this._refusedUntil = 0
+    this._unreachableUntil = 0
+    this._heldFull = false
+    this._emit()
+  }
+
+  /** A sign-in may have happened, or another server was set: the next frame is sent at once, to find out. */
+  retryNow(serverChanged = false): void {
+    this._refusedUntil = 0
+    this._unreachableUntil = 0
+    if (!serverChanged) return
+    // The server now set has refused nothing.
+    this._signInNeeded = false
+    this._emit()
+  }
 
   /** Open a server session and begin pose-delta keyframing. */
   start(): Promise<void> {
@@ -382,11 +482,16 @@ export class KeyframeStreamer {
     if (this._state !== 'idle') return
     this._state = 'starting'
     let sessionId: string
+    // The server the request below goes to: what is kept of this session is for it, whatever is set later.
+    const server = this.held?.serverNow?.()
     try {
       const resp = await fetch(apiUrl('/sessions'), {
         method: 'POST',
+        // Not for the offline queue: a session opened later, by the queue, would be one nothing ever streamed into.
+        headers: noQueueHeaders(),
         signal: AbortSignal.timeout(10_000),
       })
+      if (SIGN_IN_STATUSES.includes(resp.status)) throw new SignInRequiredError(resp.status)
       if (!resp.ok) throw new Error(`POST /sessions → ${resp.status}`)
       // Offline, the service worker queues this and answers 202 — which is ok,
       // but carries no sessionId. Accepting it started a "session" whose every
@@ -401,6 +506,10 @@ export class KeyframeStreamer {
     } catch (e) {
       // Still before activation, so nothing has been opened and idle is the true state.
       this._state = 'idle'
+      if (e instanceof SignInRequiredError) {
+        this._signInNeeded = true
+        this._emit({ startRefused: true })
+      }
       throw e
     }
 
@@ -408,6 +517,8 @@ export class KeyframeStreamer {
     // a throw from a listener below must not roll the state back to idle while the
     // poll interval and the session id are live.
     this._sessionId = sessionId
+    this._sessionServer = server
+    this._opened.add(sessionId)
     this._index = 0
     this._sent = 0
     this._skipped = 0
@@ -415,6 +526,10 @@ export class KeyframeStreamer {
     this._lastPose = null
     this._lastKeyframeMs = 0
     this._blurred = null
+    this._signInNeeded = false
+    this._refusedUntil = 0
+    this._unreachableUntil = 0
+    this._heldFull = false
     this._state = 'active'
     // Clear the old handle before it is overwritten. Overwriting it alone left
     // its interval polling after stop().
@@ -425,6 +540,8 @@ export class KeyframeStreamer {
     this._emit()
     this._callListener('onSessionId', () => this.onSessionId?.(sessionId))
     console.log(`[keyframes] streaming to ${sessionId}`)
+    // The server took a request, so it may take what was kept when it would not.
+    void this.held?.send()
   }
 
   private async _closeSession(finalize?: FinalizeSessionPayload, drain = true): Promise<void> {
@@ -444,13 +561,16 @@ export class KeyframeStreamer {
         await new Promise((r) => setTimeout(r, 150))
       }
     }
-    // Whatever did not drain belongs to the session being closed. It is dropped
-    // here, not uploaded into the next session under an index that session also uses.
-    // So is a frame still waiting for a sharper one.
+    // Whatever did not drain belongs to the session being closed. It is never uploaded
+    // into the next session under an index that session also uses: it is kept for later
+    // under its own, where there is somewhere to keep it, and otherwise dropped. A frame
+    // still waiting for a sharper one is dropped either way.
+    const left = this._queue
     this._queue = []
     this._blurred = null
 
     const sessionId = this._sessionId
+    const server = this._sessionServer
     this._sessionId = null
     this._state = 'idle'
     this._emit()
@@ -464,17 +584,44 @@ export class KeyframeStreamer {
     const body: FinalizeSessionPayload = { ...finalize }
     if (body.glbFilename) this._walkScan = body.glbFilename
     else if (this._walkScan) body.followsGlbFilename = this._walkScan
+    this._closed = { sessionId, body, server }
+    // Sent before anything is kept: a page that is going away gets nothing done after it has waited, and keeping is a
+    // wait (IndexedDB does not answer a page that is unloading).
+    const finalizing = this._finalize(sessionId, body)
+    // What did not drain, the upload still in flight included: the page may be gone before that one fails or succeeds.
+    if (drain) {
+      for (const kf of left) {
+        if (kf.sessionId !== sessionId) continue
+        kf.keep = this._signInNeeded ? 'sign-in' : 'offline'
+        await this._keep(kf)
+      }
+      this._emit()
+    }
+    const { refused, answered } = await finalizing
+    // A finalize refused for sign-in is kept and sent later, after a withdrawal too: it holds no picture, and it is what
+    // ties the session's frames to its scan. So is that of a session with frames kept, to be sent again after them, so
+    // that the server counts them.
+    if (refused || (drain && this._heldSessions.has(sessionId))) await this.held?.holdFinalize(sessionId, body, server)
+    // The server answered this session's finalize, and not to ask for a sign-in: what was kept of it may go now.
+    if (drain && answered && !refused && this._heldSessions.has(sessionId)) void this.held?.send()
+  }
+
+  /** Sends a session's finalize, and says whether the server refused the sign-in, or answered at all. */
+  private async _finalize(sessionId: string, body: FinalizeSessionPayload): Promise<{ refused: boolean, answered: boolean }> {
     try {
-      await fetch(apiUrl(`/sessions/${sessionId}/finalize`), {
+      const resp = await fetch(apiUrl(`/sessions/${sessionId}/finalize`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         keepalive: true, // payload is small; survives the page unloading
         signal: AbortSignal.timeout(10_000),
       })
-      console.log(`[keyframes] finalized ${sessionId} (${this._sent} keyframes)`)
+      const refused = SIGN_IN_STATUSES.includes(resp.status)
+      if (!refused) console.log(`[keyframes] finalized ${sessionId} (${this._sent} keyframes)`)
+      return { refused, answered: !isQueuedOffline(resp) }
     } catch (e) {
       console.warn('[keyframes] finalize failed:', e)
+      return { refused: false, answered: false }
     }
   }
 
@@ -502,8 +649,9 @@ export class KeyframeStreamer {
       return
     }
 
-    // Backpressure: skip the keyframe entirely when uploads are behind.
-    if (this._queue.length >= this._opts.maxQueue) {
+    // Backpressure: skip the keyframe entirely when uploads are behind, or when nothing can be sent for now and the
+    // device keeps no more frames.
+    if (this._queue.length >= this._opts.maxQueue || (this._heldFull && this._waitingFor() !== undefined)) {
       this._skipped++
       this._emit()
       return
@@ -528,7 +676,7 @@ export class KeyframeStreamer {
         return
       }
       const { blob, meta, depth } = send
-      this._queue.push({ blob, meta: { index: this._index++, ...meta }, sessionId, ...(depth ? { depth } : {}) })
+      this._queue.push({ blob, meta: { index: this._index++, ...meta }, sessionId, server: this._sessionServer, ...(depth ? { depth } : {}) })
       this._emit()
       void this._pump()
     } catch (e) {
@@ -702,14 +850,22 @@ export class KeyframeStreamer {
           this._queue.shift()
           continue
         }
-        const ok = await this._uploadWithRetry(kf)
+        // While the server wants a sign-in, or gives no answer, a frame is kept without being sent. One goes all the
+        // same after a while, which is how the stream learns that it can send again.
+        const wait = this.held === null ? undefined : this._waitingFor()
+        kf.keep = wait
+        const ok = wait ? false : await this._uploadWithRetry(kf)
+        // Kept meanwhile, by a stop that did not wait for this upload, and the server has it after all.
+        if (ok && kf.keeping && await kf.keeping) await this.held?.release(kf.sessionId, kf.meta['index'] as number)
+        const kept = !ok && kf.keep !== undefined && await this._keep(kf)
         // Removed by identity: stop() may have replaced the queue while this upload was in flight.
         const at = this._queue.indexOf(kf)
         if (at !== -1) this._queue.splice(at, 1)
         // Counted only against the session the frame belongs to, and not when abandon() cancelled it.
-        if (kf.sessionId === this._sessionId && !this._halted) {
+        if (!kept && kf.sessionId === this._sessionId && !this._halted) {
           if (ok) {
             this._sent++
+            if (this._signInNeeded || this._kept) this._takenAgain()
           } else {
             this._failed++
             this._offlineUntil = Date.now() + OFFLINE_RETRY_MS
@@ -720,6 +876,55 @@ export class KeyframeStreamer {
     } finally {
       this._uploading = false
     }
+  }
+
+  /** Why a frame is kept without being tried: the server just refused the sign-in, or just gave no answer. */
+  private _waitingFor(): 'sign-in' | 'offline' | undefined {
+    const now = Date.now()
+    if (now < this._refusedUntil) return 'sign-in'
+    return now < this._unreachableUntil ? 'offline' : undefined
+  }
+
+  /**
+   * Hands a frame to the device's store, once however often it is asked: stop() keeps the one in flight while _pump
+   * still has it. False when there is none, or nothing more may be kept or sent.
+   */
+  private _keep(kf: QueuedKeyframe): Promise<boolean> {
+    return kf.keeping ??= this._hold(kf)
+  }
+
+  private async _hold(kf: QueuedKeyframe): Promise<boolean> {
+    if (!this.held || this._halted) return false
+    const result = await this.held.holdFrame({
+      sessionId: kf.sessionId,
+      index: kf.meta['index'] as number,
+      image: kf.blob,
+      meta: kf.meta,
+      why: kf.keep,
+      server: kf.server,
+      ...(kf.depth ? { depth: kf.depth } : {}),
+    })
+    if (result === 'held') {
+      this._heldSessions.add(kf.sessionId)
+      this._kept = true
+      // Kept after its session had closed: the finalize is kept once more, so that the server counts this frame too.
+      if (this._closed?.sessionId === kf.sessionId) await this.held.holdFinalize(kf.sessionId, this._closed.body, this._closed.server)
+    }
+    this._heldFull = result === 'full'
+    if (kf.sessionId === (this._sessionId ?? this._closed?.sessionId)) {
+      if (result === 'full') this._skipped++
+      else if (result === 'failed') this._failed++
+    }
+    return true
+  }
+
+  /** The server took a frame after a refusal or a wait: what was kept is sent now. */
+  private _takenAgain(): void {
+    this._signInNeeded = false
+    this._refusedUntil = 0
+    this._heldFull = false
+    this._kept = false
+    void this.held?.send()
   }
 
   private async _uploadWithRetry(kf: QueuedKeyframe): Promise<boolean> {
@@ -740,17 +945,41 @@ export class KeyframeStreamer {
         }
         const resp = await fetch(apiUrl(`/sessions/${kf.sessionId}/keyframes`), {
           method: 'POST',
+          // Not for the offline queue, which would send it from a worker after the app was closed.
+          headers: noQueueHeaders(),
           body: form,
           signal: attemptControl.signal,
         })
         // A queued-offline response is 2xx, so resp.ok alone counted this frame
-        // as sent — which suppressed _offlineUntil and left the phone encoding
-        // a full-res JPEG every 1.2s into a growing IndexedDB queue, precisely
-        // while the network was down. Report not-sent so the caller backs off;
-        // the queued request still replays on reconnect. Returning early also
-        // skips the retry loop: re-POSTing only queues another copy.
-        if (isQueuedOffline(resp)) return false
+        // as sent. Only a worker that does not know the header above gives one:
+        // the frame is not sent, and is kept like one the server gave no answer
+        // to. Returning early also skips the retry loop, which would only queue
+        // another copy.
+        if (isQueuedOffline(resp)) {
+          if (this.held) {
+            kf.keep = 'offline'
+            this._unreachableUntil = Date.now() + OFFLINE_RETRY_MS
+          }
+          return false
+        }
+        this._unreachableUntil = 0
         if (resp.ok) return true
+        // The server wants a sign-in. Sending it again at once would hear the same: it is kept for later.
+        if (SIGN_IN_STATUSES.includes(resp.status)) {
+          this._signInNeeded = true
+          if (this.held) {
+            kf.keep = 'sign-in'
+            this._refusedUntil = Date.now() + REFUSED_RETRY_MS
+            return false
+          }
+        }
+        // Not the server's own answer: it was not reached. Kept at once, as a frame that got no answer is, rather than tried
+        // again while more arrive behind it.
+        if (this.held && !this._halted && await notTheServersAnswer(resp)) {
+          kf.keep = 'offline'
+          this._unreachableUntil = Date.now() + OFFLINE_RETRY_MS
+          return false
+        }
         // Too large with its depth: the whole request may be past the server's per-keyframe cap
         // (UPLOAD_MAX_FRAME_BYTES), so the colour frame goes again at once, alone. That is not one of the
         // attempts, so a 413 on the last of them still sends it. It happens once: the depth is gone.
@@ -761,7 +990,16 @@ export class KeyframeStreamer {
           continue
         }
         if (!keyframeUploadRetryable(resp.status)) return false
-      } catch { /* network error or timeout — retry */ } finally {
+      } catch {
+        // No answer: a network error, or the timeout. With somewhere to keep it, the frame is kept at once rather
+        // than tried again while more arrive behind it, and the walk goes on being photographed. Without, it is tried
+        // again after the back-off below.
+        if (this.held && !this._halted) {
+          kf.keep = 'offline'
+          this._unreachableUntil = Date.now() + OFFLINE_RETRY_MS
+          return false
+        }
+      } finally {
         clearTimeout(timeout)
         if (this._inflight === attemptControl) this._inflight = null
       }
@@ -772,15 +1010,17 @@ export class KeyframeStreamer {
     return false
   }
 
-  private _emit(): void {
+  private _emit(about: Pick<StreamerStatus, 'startRefused'> = {}): void {
     const status: StreamerStatus = {
+      ...about,
       active: this._state === 'active',
       sessionId: this._sessionId,
       sent: this._sent,
       queued: this._queue.length,
       skipped: this._skipped,
       failed: this._failed,
-      offline: Date.now() < this._offlineUntil,
+      offline: Date.now() < Math.max(this._offlineUntil, this._unreachableUntil),
+      signInNeeded: this._signInNeeded,
     }
     this._callListener('onStatus', () => this.onStatus?.(status))
   }

@@ -17,13 +17,16 @@ import vm from 'node:vm'
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER, isQueuedOffline } from '../../../src/shared/offline-queue.ts'
 import { OFFLINE_QUEUE_DB_NAME } from '../../../src/shared/storage-keys.ts'
 import {
+  HELD_SUFFIX,
   MAX_FLUSH_ATTEMPTS,
+  MAX_HELD_AGE_MS,
   MAX_QUEUE_AGE_MS,
   MAX_QUEUE_ITEMS,
   QUEUE_KIND_NAMES,
   QUEUE_KIND_PREFIXES,
   QUEUE_STORE,
   RETRIABLE_FLUSH_STATUSES,
+  SIGN_IN_STATUSES,
   createPageUploadQueue,
   describeQueueKinds,
   pageQueues,
@@ -47,6 +50,9 @@ test('the page queue keeps the worker\'s bounds', () => {
   assert.equal(MAX_QUEUE_AGE_MS, fromWorker<number>('MAX_QUEUE_AGE_MS'))
   assert.equal(MAX_FLUSH_ATTEMPTS, fromWorker<number>('MAX_FLUSH_ATTEMPTS'))
   assert.deepEqual([...RETRIABLE_FLUSH_STATUSES], fromWorker<number[]>('RETRIABLE_FLUSH_STATUSES'))
+  assert.deepEqual([...SIGN_IN_STATUSES], fromWorker<number[]>('SIGN_IN_STATUSES'))
+  assert.equal(MAX_HELD_AGE_MS, fromWorker<number>('MAX_HELD_AGE_MS'))
+  assert.equal(HELD_SUFFIX, fromWorker<string>('HELD_SUFFIX'))
 })
 
 test('the page queue names kinds as the worker does', () => {
@@ -319,10 +325,11 @@ test('kinds read from ids and named in a notice as the worker names them', () =>
 
 // ── The install ──────────────────────────────────────────────────────────────────────────────────
 
-test('source shape: the scanner installs it only where no worker is (a native shell, or a build without the PWA), after registerPWA, and flushes only as the writer', () => {
+test('source shape: the scanner runs it only where no worker can (a native shell, a build without the PWA, or a worker that cannot register), and flushes only as the writer', () => {
   const main = read('src/main.ts')
-  const pwa = main.indexOf('registerPWA({ flushQueue: !readOnlyScanner })')
-  const install = main.indexOf('if (isNativeShell() || import.meta.env.VITE_DISABLE_PWA) installPageUploadQueue({ flush: !readOnlyScanner, notify: showQueueNotice })')
-  assert.ok(pwa > 0 && install > pwa)
-  assert.equal(main.split('installPageUploadQueue(').length, 2, 'installed once')
+  const runs = main.indexOf('const runQueueHere = () => installPageUploadQueue({ flush: !readOnlyScanner, notify: showQueueNotice })')
+  const pwa = main.indexOf('registerPWA({ flushQueue: !readOnlyScanner, withoutWorker: runQueueHere })')
+  const native = main.indexOf('if (isNativeShell() || import.meta.env.VITE_DISABLE_PWA) runQueueHere()')
+  assert.ok(runs > 0 && pwa > runs && native > pwa)
+  assert.equal(main.split('installPageUploadQueue(').length, 2, 'installed in one place')
 })

@@ -18,10 +18,11 @@
  * Nothing here reads or sets anything but camera-frame streaming. A device that said no, or was never asked, scans,
  * calibrates, exports and uses the editor exactly as one that said yes.
  */
-import type { KeyframeStreamer } from './keyframes.ts'
+import type { HeldFramePort, KeyframeStreamer } from './keyframes.ts'
 import {
   type DeleteSentFramesResult,
   deleteResultText,
+  waitingDeletedText,
   deleteSentFrames,
   dropQueuedKeyframeUploads,
   type KeyframeConsent,
@@ -38,6 +39,13 @@ export interface StreamerPort {
   readonly isTransitioning: boolean
   start(): Promise<void>
   abandon(finalize?: FinalizePayload): Promise<void>
+  /** Where the streamer puts a frame it could not send (./held-frames.ts). */
+  held?: HeldFramePort | null
+  /** What the store of those frames tells the streamer: how many wait of each session, and how many it has sent. */
+  heldWaiting?(bySession: Readonly<Record<string, number>>): void
+  heldSent?(bySession: Readonly<Record<string, number>>): void
+  /** A sign-in may have happened, or another server was set. */
+  retryNow?(serverChanged?: boolean): void
 }
 
 export interface ControllerDeps {
@@ -48,14 +56,24 @@ export interface ControllerDeps {
   finalizePayload: () => FinalizePayload
   /** Shows the consent words. Resolves true for Allow, false for anything else. */
   ask: () => Promise<boolean>
-  /** Asks before frames are deleted: how many sessions, and whether a stream that is running will be stopped first. */
-  confirmDelete: (streaming: boolean, sessions: number) => boolean
+  /**
+   * Asks before frames are deleted: how many sessions, whether a stream that is running will be stopped first, and how
+   * many frames are still waiting on this device, which go too.
+   */
+  confirmDelete: (streaming: boolean, sessions: number, waiting: number) => boolean
+  /** How many frames wait on this device to be sent. */
+  waitingFrames?: () => Promise<number>
   /** True when another tab is the scanner: this page starts nothing. */
   readOnly: boolean
   /** Whether the scanner is running, so a switch turned on mid-scan has something to stream. */
   canStreamNow: () => boolean
   /** Drops the service worker's queued frames. Defaults to the real worker. */
   dropQueued?: () => Promise<number | null>
+  /**
+   * Deletes the frames kept for a sign-in: on a withdrawal, and by "Delete frames this phone sent". Resolves how many
+   * frames that was.
+   */
+  dropHeld?: () => Promise<unknown>
   /**
    * Asked after `confirmDelete` is accepted: whether the saved scans made from the frames go too. Absent means no, so a
    * caller that does not offer the choice keeps the scans, as before.
@@ -68,7 +86,7 @@ export interface ControllerDeps {
 export class KeyframeConsentController {
   private readonly deps: ControllerDeps
   /** The stop the consent's own subscription started most recently, so a withdrawal that caused it can wait for it. */
-  private subscribedHalt: Promise<void> | null = null
+  private subscribedHalt: Promise<number> | null = null
 
   constructor(deps: ControllerDeps) {
     this.deps = deps
@@ -95,15 +113,17 @@ export class KeyframeConsentController {
 
   /**
    * The switch in the panel. On records a yes (asking first) and, when the scanner is running and not already sending,
-   * starts sending. Off records a no and stops at once. Resolves the state the switch ends in.
+   * starts sending. Off records a no and stops at once, and `deleted` is told how many waiting frames went with it.
+   * Resolves the state the switch ends in.
    */
-  async setSwitch(on: boolean): Promise<'on' | 'off'> {
+  async setSwitch(on: boolean, deleted?: (frames: number) => void): Promise<'on' | 'off'> {
     if (!on) {
       // The withdrawal announces itself, and the subscription above stops the stream in that same call when the state
       // changed; when it did not (a device that was never asked), nothing has been stopped yet and this does it.
       this.subscribedHalt = null
       this.deps.consent.withdraw()
-      await (this.subscribedHalt ?? this.halt())
+      const frames = await (this.subscribedHalt ?? this.halt())
+      deleted?.(frames)
       return 'off'
     }
     if (!this.deps.consent.granted) {
@@ -139,14 +159,15 @@ export class KeyframeConsentController {
 
   /**
    * Stops sending now: the stream is abandoned (nothing queued is sent, the upload in flight is cancelled) and the
-   * service worker's queue is emptied of frames. Safe to call again while it runs, and when nothing is sending.
+   * service worker's queue is emptied of frames. Safe to call again while it runs, and when nothing is sending. Resolves
+   * how many kept frames a withdrawal deleted.
    *
    * Each call issues the stop itself and does not join one already running: that one may have begun before the person said
    * yes again, and a stream started since is not part of it. `abandon` and the worker's drop are both harmless to repeat
    * (a stream that is already closed is left as it is). The stop does not wait on anything that can fail: the payload the
    * finalize carries is read first, and if it cannot be read the stream is abandoned without one.
    */
-  halt(): Promise<void> {
+  halt(): Promise<number> {
     let payload: FinalizePayload | undefined
     try {
       payload = this.deps.finalizePayload()
@@ -166,12 +187,26 @@ export class KeyframeConsentController {
         console.warn('[keyframes] could not drop queued frames:', error)
       }
     })()
+    // Frames waiting for a sign-in go with a withdrawal. A change of server only stops this page sending: they stay
+    // for the server that was to have them, and are sent there if the yes to it counts again.
+    const forgetting = this.deps.consent.state === 'withdrawn' ? this.forgetHeld() : Promise.resolve(0)
     return Promise.all([
+      forgetting,
       stopping.catch((error: unknown) => {
         console.warn('[keyframes] abandon failed:', error)
       }),
       dropping,
-    ]).then(() => undefined)
+    ]).then(([deleted]) => deleted)
+  }
+
+  private async forgetHeld(): Promise<number> {
+    try {
+      const deleted = await this.deps.dropHeld?.()
+      return typeof deleted === 'number' ? deleted : 0
+    } catch (error) {
+      console.warn('[keyframes] could not delete the frames kept for a sign-in:', error)
+      return 0
+    }
   }
 
   /**
@@ -188,10 +223,16 @@ export class KeyframeConsentController {
       return deleteResultText({ deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: ledger.elsewhere, forgotten: ledger.forgotten }, false)
     }
     const running = () => streamer.active || streamer.isTransitioning
-    if (!this.deps.confirmDelete(running(), sessions)) return ''
-    if (running()) await this.halt()
+    const waiting = await this.deps.waitingFrames?.() ?? 0
+    if (!this.deps.confirmDelete(running(), sessions, waiting)) return ''
+    // Frames not yet sent are this phone's frames too: they are not sent after it was asked to delete them. So they go
+    // before the stop is waited for, which also cancels a send that is under way, and again after it, for what it kept.
+    const halting = running() ? this.halt() : Promise.resolve(0)
+    let kept = await this.forgetHeld()
+    kept += await halting
+    kept += await this.forgetHeld()
     const withScans = this.deps.confirmDeleteScans?.() === true
     const result = await (this.deps.deleteSent ?? ((scans: boolean) => deleteSentFrames(ledger, undefined, { withScans: scans })))(withScans)
-    return deleteResultText(result, true, withScans)
+    return [deleteResultText(result, true, withScans), waitingDeletedText(kept)].filter(Boolean).join(' ')
   }
 }

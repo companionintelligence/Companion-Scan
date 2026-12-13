@@ -30,7 +30,7 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 
 | Data | When | Goes to | Code |
 |---|---|---|---|
-| **Camera frames** (keyframes): JPEG photos, at most 1280 px on the long edge (1920 px, the camera's full frame, from the iOS app), each with the phone's pose, the camera's field of view, the time and the tracking epoch; from the iOS app also the camera's focal length and principal point, the picture's exposure time, ISO, exposure offset and whether exposure and white balance were locked, and an estimate of its motion blur | Only while the stream is on, and only on a device that has agreed (section 3) | `POST /sessions/:id/keyframes` | `src/capture/keyframes.ts` |
+| **Camera frames** (keyframes): JPEG photos, at most 1280 px on the long edge (1920 px, the camera's full frame, from the iOS app), each with the phone's pose, the camera's field of view, the time and the tracking epoch; from the iOS app also the camera's focal length and principal point, the picture's exposure time, ISO, exposure offset and whether exposure and white balance were locked, and an estimate of its motion blur | Taken only while the stream is on, and only on a device that has agreed. One that cannot be sent then is kept and sent later, by an open scanner or editor page, until the app is next opened (section 3) | `POST /sessions/:id/keyframes` | `src/capture/keyframes.ts` |
 | **Depth maps** with those frames: the distance to each point of a coarse grid over the same view, and the camera's intrinsics. **Off by default**: only from a native app built with `VITE_ENABLE_KEYFRAME_DEPTH=true`, on a device with depth | With a keyframe, so under the same stream and the same yes | The same request, stored as `kf-NNNNN.depth` beside the frame | `src/capture/keyframe-depth.ts`, `server/keyframe_depth.ts`; off unless built on: `tests/unit/node/wp-keyframe-depth.test.ts` |
 | **Measured depth maps**: a depth image from a device's own depth camera (a Quest's environment depth, for one), with that camera's pose and intrinsics. **No app in this repository sends one yet**; the server accepts it | With a keyframe | The same request, stored as `kf-NNNNN.sensor-depth.png` beside the frame, and served like it | `server/keyframe_sensor_depth.ts`, `tests/unit/server/keyframe_routes.test.ts` |
 | A scan: point cloud, camera path, floor height, detected objects (label, position, confidence, a small photo crop of each, sent beside the GLB and stored as `<scan>.crops/<objectId>.jpg`), the calibration, a quality summary, and where it was taken (latitude, longitude, accuracy, compass bearing, street address) | When the person exports | `POST /upload-scan` | `src/export/gltf.ts` |
@@ -47,7 +47,9 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 
 On the phone itself the app keeps captures and detections (IndexedDB `ci-xr-scan`), Places and their reference photos, the
 list of scan sessions it streamed to (below), settings, and, for the offline queue, up to 24 requests for up to a day
-(`public/sw.js`). The iOS app also keeps ARKit's world map of each named Place the scanner runs in
+(`public/sw.js`, `src/page-upload-queue.ts`). A request the server refused for sign-in is kept for 30 days, and is removed
+only when a later request is queued, so it can stay longer. Camera frames are the exception: the queue holds none, and
+those waiting to be sent are kept apart, only until the app is next opened (section 3). The iOS app also keeps ARKit's world map of each named Place the scanner runs in
 (`Application Support/ScanWorldMaps/<world slug>.worldmap`, and one previous copy), saved every minute while a session runs and
 when the app goes to the background (ADR 0010): ARKit's archive of what it mapped of the room, left out of iCloud and device
 backups and never sent anywhere. Nothing in the app deletes it; removing the app does
@@ -171,15 +173,61 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   COLMAP, splat training) on a scan whose frames were never sent has nothing to work from, and says so in the message it
   already gives ("requires RGB keyframe observations"). The same jobs run on the frames of a video or photo set the person
   uploads, which needs no consent because the person chose those files. No feature is paid for, so nothing paid waits on the answer.
+- **Frames that cannot be sent yet are kept until the app is next opened, and no longer.** A frame the server refuses
+  until the person signs in (401, 403), gives no answer to (no network, no reply in 20 seconds), or that a gateway in front of
+  it answers for while it is down or busy (502, 503, 504, 408, 429, or a 404 that is not the route's own "Session not found"),
+  is kept in a database
+  of its own (`companion-scan-held-frames`, `src/capture/held-frames.ts`), at most 300 with their depth maps, with the
+  finalize of their session. It is sent only by an open page of the app (the scanner or the editor), only to the server it
+  was taken for and only while the yes for that server holds: when the page starts, when the network or the person is back,
+  when the server takes a frame again, and every minute. When Stop or End scan ends a walk, every frame that has not arrived is kept, the one
+  being sent included, and let go of if it arrives after all. **Leaving or closing the page without them can lose the few
+  frames still waiting in the page**: the page may be gone before they are written, and nothing is kept of them. **The offline queue carries no camera frame**, because it sends
+  from a worker, which can run after the app has been closed (`public/sw.js`: a frame, and the request that opens a session
+  for frames, are never queued, and any an earlier build left there are deleted unsent). The page deletes those itself, when
+  it starts and before it tells a worker to send, since an earlier build's worker may still be the one in charge; one that
+  such a worker sends in the background before the app is next opened is out of the page's reach. Another answer is not the server being out of reach. A frame
+  being streamed that is refused with any other 4xx (such as 400, 409, 413 or 422) is dropped at once, and one met by another
+  server error (such as 500) is tried three times and then dropped. A frame already kept is dropped only for 400,
+  413, 415, 422, or a session the server no longer has (the route's own 404); any other answer leaves it kept, to be tried on
+  the next pass until it is 30 days old. A stream does not start while the server cannot be reached.
+  The finalize of a session that is sent while that session's frames still wait for a yes (this device has not agreed to the
+  server in use) is kept as well, and sent once more after them, because the server counts a session's frames when it is
+  finalized.
+- **What opening the app means** (`src/shared/app-launch.ts`). The app is open while its scanner, editor, agent setup or VR
+  editor is on screen. A page the browser keeps in its back/forward cache after it was left is not on screen: it lets go of
+  the app's hold, so that a tab opened meanwhile opens the app, and takes the hold again if the person comes back to it
+  there. A page load opens the app when no other of those pages is open and either its tab did not have it open already,
+  or the person has come back to it there: an address typed or a bookmark, in a tab that had gone somewhere else. The WebXR
+  and headset entry pages (`/webxr.html`, `/scanner.html`, `/quest.html`) only lead on to the scanner, and write down how
+  they themselves were come to, so that a typed address or a bookmark for one of them counts like one for the scanner, and
+  a link in the app or on another site does not. So a reload (End scan reloads the page), a step between the app's own
+  pages, a sign-in that leaves the page and comes back within an hour, a sign-in opened in a new tab (the tab it was opened
+  from is not marked as signing in) and a second tab do not. A native app's new process does. **A browser with no
+  Navigation API (Safari before 26.2)** cannot say that an address typed or a bookmark was a step from another page of the
+  app rather than a return to the tab, so there it counts as opening the app, and what is kept of the run it left is
+  deleted, unsent. **A browser that restores its tabs after being quit counts as the same run**, and
+  the frames with it: a web page cannot tell a restored tab from a reloaded one. So does **a link on another site** that
+  opens the app in a tab that had it: it cannot be told from the return from a sign-in page. Each run has a name, and a kept frame carries the name it was kept under, so a device clock that is
+  set back changes nothing. When the app is opened, what was kept before is deleted by the first of those pages to start,
+  before anything else can fail or return; a page with no line to say so (the editor, agent setup, VR editor) leaves the
+  count for the next scanner page to say. The finalize of a session holds no picture: it is kept and sent, closing the
+  session with the frames the server has and naming its scan, so that deleting the scan takes them. When the sign-in has already run out as a stream starts, no session can be
+  opened and no frame is taken: the row says to sign in
+  (`tests/unit/node/wp-held-frames.test.ts`, `wp-held-frames-mount.test.ts`, `wp-app-launch.test.ts`,
+  `tests/mock-held-frames.spec.ts`).
 - **Withdrawing.** Turning the switch off, from this phone or from another tab on it, stops sending at once: nothing waiting
-  in the streamer is sent, the upload in flight is cancelled, and the frames the service worker was holding for when the
-  phone is back online are removed instead of sent (`KeyframeStreamer.abandon`, `dropQueuedKeyframes` in `public/sw.js`).
+  in the streamer is sent, the upload in flight is cancelled (`KeyframeStreamer.abandon`, and in the editor the upload of a
+  kept frame), and the frames kept to send later are deleted, as are any an earlier build left in the offline queue
+  (`dropQueuedKeyframes` in `public/sw.js`). The row says how many were deleted unsent. A finalize, which holds no picture,
+  is still sent.
   The recommended and implemented choice for what is already on the server: **it stays until deleted, and the person can
   delete it with one more tap.** The same row then offers "Delete frames this phone sent", which asks to confirm and
   names each session this phone remembers sending to the server in use (kept on the phone,
   `companion-scan-keyframe-sessions`, with the server each was sent to) to `DELETE /sessions/:id`. Deleting is
   never a side effect of turning the switch off: the frames a scan was built from are that scan's data, and a person
-  who only wants sending to stop should not lose the model of a room they still want. A stream that is running is stopped
+  who only wants sending to stop should not lose the model of a room they still want. "Delete frames this phone sent"
+  also deletes the frames still waiting on this phone, unsent, and the question and the answer say how many. A stream that is running is stopped
   first, because the session being sent is one of those deleted, and the confirm says so. A session the server answers
   202 for (a job was still reading its frames: section 5) is not called deleted: it stays on the list, the row says it is
   hidden and will be deleted when the job ends, and the next press asks again (`tests/unit/node/wp-15b-keyframe-consent.test.ts`).
@@ -195,7 +243,11 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   session routes from the owner's own hardware. They are not the phone app and are not asked: the consent here is the phone
   app's, for what a phone sends from a pocket or a hand.
 - **What the person sees while it runs.** The Stream button turns green with a count of frames sent, and the row says
-  "Sending frames. 12 sent", adding how many were skipped because uploads lagged and how many failed.
+  "Sending frames. 12 sent", adding how many were skipped because uploads lagged and how many failed. When frames are
+  waiting the row says how many, and that they are deleted, unsent, the next time the app is opened; the Stop question and
+  the card after it say the same of closing the app. When the server asks
+  for a sign-in the row, the status line and a banner on the start screen and in the editor say so. When the device holds
+  300 the status line says that no more are kept until some are sent.
 
 ## 4. Retention
 
@@ -455,8 +507,11 @@ tracking: there is no code that does either.
 ## 8. Camera indication (Apple 2.5.14)
 
 - While the scanner runs, the live camera picture is the screen's background (letterboxed on some phones). That is the indication inside the app.
-- Frames are sent only while the page is in the foreground (the stream pauses when it is hidden), and only while the Stream button
-  is green and the row says "Sending frames".
+- Frames are taken only while the page is in the foreground (the stream pauses when it is hidden), and only while the Stream
+  button is green and the row says "Sending frames" or "Sign in to send frames". In the second state, where the sign-in has
+  run out in the middle of a walk, pictures go on being taken and are kept on the device (at most 300) until the person signs
+  in. One taken then that could not be sent is sent later by an open scanner or editor page, stream or no stream
+  (section 3); no picture is taken for that.
 - The operating system's own camera indicator (the iOS dot, Android's privacy indicator) is the platform's. **Not verified:**
   it has not been seen on a device with this build (see below).
 - The iOS splat capture shows the live camera full screen while it captures, with the number of frames it has.
