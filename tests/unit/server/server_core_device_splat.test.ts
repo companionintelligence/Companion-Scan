@@ -7,7 +7,8 @@
  *     403, as the owner's routes of a Place's visual maps answer. Anyone may make a world (POST /worlds) and holds its
  *     owner token, so a world the request names counts for nothing.
  *   - Sign-in on: the allowlisted Companion session the guard lets in; none is a 401 before the route is reached, which
- *     names the session as missing, an owner's link or not.
+ *     names the session as missing, an owner's link or not. A scan that records the account that made it takes that
+ *     account's alone, another's being a 403 `not-owner`.
  *
  * Each mode's 401 is put through the apps' own words for it (src/viewer/device-splat-send.ts sendRefusalText), which must
  * ask only for what can work in that mode.
@@ -23,12 +24,13 @@ import { assert, assertEquals, assertGreater } from './assert.ts'
 import { checkLayerContract } from '../../../server/layers/layer_contract.ts'
 import type { ScanLayerRecord } from '../../../src/shared/scan-layers.ts'
 import { arkitGaussians, pointsScanDocument, splatKitPly, writeGlb } from './layers_fixture.ts'
-import { companionSession, defaultWorldTokens, type Reply, type RunningServer, SIGN_IN_ON, startServer, worldTokens } from './server_core_harness.ts'
+import { companionSession, defaultWorldTokens, type Reply, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL, worldTokens } from './server_core_harness.ts'
 import { sendRefusalText } from '../../../src/viewer/device-splat-send.ts'
 
 const SCAN = '1700000000001_room.glb'
 const LAYER = '1700000000001_room.splat.glb'
 const PLACED = '1700000000002_placed.glb'
+const OWNED = '1700000000003_owned.glb'
 
 async function seed(dirs: { scansDir: string }): Promise<void> {
   await fs.writeFile(`${dirs.scansDir}/${SCAN}`, await writeGlb(pointsScanDocument(8)))
@@ -162,6 +164,46 @@ test('device splat upload, sign-in off: a scan filed under a Place takes the own
     const owner = await send(server, 'trained=scan-session', ply, { token: (await worldTokens(server, slug))['owner']!, scan: PLACED })
     assertEquals(owner.status, 201, why(owner))
     assertEquals(owner.json<{ layer: ScanLayerRecord }>().layer.file, '1700000000002_placed.splat.glb')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('device splat upload, sign-in on: a scan that records its owner takes that account\'s splat alone', async () => {
+  const OTHER = 'other@example.com'
+  const WALK = 'walk-session-1.glb'
+  const server = await startServer({ ...SIGN_IN_ON, PORTAL_OIDC_ALLOWED_EMAILS: `${TEST_EMAIL},${OTHER}` }, async (dirs) => {
+    await seed(dirs)
+    const owner = { sub: `sub-${TEST_EMAIL}`, email: TEST_EMAIL }
+    // An upload records its owner in the sidecar (scan_owner.ts) ...
+    await fs.writeFile(`${dirs.scansDir}/${OWNED}`, await writeGlb(pointsScanDocument(8)))
+    await fs.writeFile(`${dirs.scansDir}/1700000000003_owned.json`, JSON.stringify({ name: 'Owned', owner }))
+    // ... and a walk's model, made by a job, only in its capture session's record.
+    await fs.writeFile(`${dirs.scansDir}/${WALK}`, await writeGlb(pointsScanDocument(8)))
+    await fs.mkdir(`${dirs.sessionsDir}/walk-session-1`, { recursive: true })
+    await fs.writeFile(`${dirs.sessionsDir}/walk-session-1/session.json`, JSON.stringify({ sessionId: 'walk-session-1', glbFilename: WALK, owner }))
+  })
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  try {
+    const ply = splatKitPly(arkitGaussians(3))
+    const mine = await companionSession()
+    const theirs = await companionSession(OTHER)
+    for (const scan of [OWNED, WALK]) {
+      for (const query of ['trained=scan-session', 'trained=scan-session&check=1']) {
+        const refused = await send(server, query, ply, { bearer: theirs, scan })
+        assertEquals([refused.status, refused.json<{ code: string }>().code], [403, 'not-owner'], why(refused))
+        assert(!refused.text.includes(TEST_EMAIL), 'the refusal does not say whose it is')
+        const words = sendRefusalText(refused.status, refused.json())
+        assert(/account that made this scan/i.test(words) && !/link/.test(words), words)
+      }
+      const layer = `${server.scansDir}/${scan.replace(/\.glb$/, '.splat.glb')}`
+      assertEquals(await fs.stat(layer).then(() => true, () => false), false, 'and nothing is made')
+      const owner = await send(server, 'trained=scan-session', ply, { bearer: mine, scan })
+      assertEquals(owner.status, 201, why(owner))
+    }
+    // A scan that records no owner is every allowlisted account's.
+    const unowned = await send(server, 'trained=scan-session', ply, { bearer: theirs })
+    assertEquals(unowned.status, 201, why(unowned))
   } finally {
     await server.stop()
   }

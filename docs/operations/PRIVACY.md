@@ -103,7 +103,8 @@ request or reads the location. What it keeps on the phone:
 A splat leaves the phone only when the person shares it, as PLY and SPZ, through iOS's share sheet, or sends it to their Scan
 server. The editor shows it by reading it from the phone's own files (`src/viewer/solved-splat.ts`), and, when the person
 is signed in to a server that has sign-in on, offers **Send to server** with a list of the server's scans: the PLY then goes
-to the scan the person picks, as that scan's splat layer (`POST /scans/:filename/splat-layer`, for the scan's owner only;
+to the scan the person picks, as that scan's splat layer (`POST /scans/:filename/splat-layer`, for the scan's owner only:
+the account the scan records, or any allowlisted account where it records none;
 `src/viewer/device-splat-send.ts`, `tests/unit/node/splat_solve.test.ts`). A server with sign-in off is not offered the
 phone's splat: it takes one only with a world's owner token, which the phone does not hold.
 The server keeps only the layer it makes from it, `<base>.splat.glb` beside the scan,

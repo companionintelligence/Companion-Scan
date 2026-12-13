@@ -90,7 +90,10 @@ function stoppedUploadText(code: unknown): string {
 export function sendRefusalText(status: number, body: unknown): string {
   const said = short((body as { error?: unknown } | null)?.error)
   if (status === 401) return missingCredentialText((body as { code?: unknown } | null)?.code)
-  // Only with sign-in off: with it on, a session the guard lets in is the owner's.
+  // `not-owner` is sign-in on: the scan records the account that made it, and this is another. Else it is sign-in off.
+  if (status === 403 && (body as { code?: unknown } | null)?.code === 'not-owner') {
+    return 'Only the Companion Account that made this scan can send it a splat. Sign in with that account, then send it again.'
+  }
   if (status === 403) return 'Only the scan\'s owner can send it a splat, and this link is not the owner\'s.'
   if (status === 404) return 'The server no longer has this scan.'
   if (status === 408) return stoppedUploadText((body as { code?: unknown } | null)?.code)

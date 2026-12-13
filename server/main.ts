@@ -1612,16 +1612,17 @@ app.get('/scans/:filename/bundle.glb', async (c) => {
  * Who may send a scan its splat layer (POST /scans/:filename/splat-layer): the scan's owner, as this server knows one.
  *
  *  - With the session guard on, the Companion session it let in. A POST carries one in a header only (a URL token is
- *    never one for a POST: portal_auth.ts scanSessionFor). Every allowlisted account is an owner here: a sign-in lands it
- *    on the default world's owner link (ownerDestination, below), and nothing in this server records who made a scan.
+ *    never one for a POST: portal_auth.ts scanSessionFor). Where the scan records the account that made it (`owner`, in
+ *    its sidecar or its capture session's record: scan_owner.ts, as GET /scans lists it), that account alone; anyone
+ *    else is a 403 `not-owner`, which does not say whose it is. A scan that records none (made before owners were
+ *    recorded, or by a request with no session) is every allowlisted account's: a sign-in lands each on the default
+ *    world's owner link (ownerDestination, below).
  *  - Otherwise, an owner token, as `?token=` or Bearer, of the scan's own world: its Place's when it is filed under one,
  *    else `default` (worldOfStoredScan). worldAccess(…, 'owner', { requireToken: true }), as the owner's routes of a
  *    Place's visual maps ask it of the Place's own world (server/vps/vps_map_routes.ts). Never a world the request
  *    names: anyone may make a world (POST /worlds) and holds its owner token, and a world made for a Place lists that
- *    Place's scans. The open install's editor, with no token, is not an owner.
- *
- * Where a scan comes to record the account that made it (`owner` in its sidecar), the first case is where that is
- * compared with the session's: tests/unit/server/server_core_device_splat.test.ts holds both cases.
+ *    Place's scans. The open install's editor, with no token, is not an owner. A recorded account is not asked for:
+ *    there is no signing in.
  *
  * A 401 names what is missing, so an app can say what would let the send in, true in the mode the server is in: `code:
  * 'needs-session'` with sign-in on (the guard in front of the route answers so too: portal_auth.ts requireScanSession),
@@ -1630,8 +1631,13 @@ app.get('/scans/:filename/bundle.glb', async (c) => {
  */
 const deviceSplatOwnerGate: DeviceSplatRouteDeps['ownerGate'] = async (c, scanFile) => {
   if (SESSION_GUARD_ON) {
-    if (await scanSessionFor(c, scanAuthCfg)) return null
-    return c.json({ error: 'Sign in with your Companion Account to send a splat to this scan.', code: 'needs-session' }, 401)
+    const caller = await requestOwner(c)
+    if (!caller) return c.json({ error: 'Sign in with your Companion Account to send a splat to this scan.', code: 'needs-session' }, 401)
+    const owner = ownerFromRecord(await readScanMeta(scanFile, await loadSessionIndex(SESSIONS_DIR)))
+    if (owner && !isOwnedBy(owner, caller)) {
+      return c.json({ error: 'Only the Companion Account that made this scan may send it a splat.', code: 'not-owner' }, 403)
+    }
+    return null
   }
   const world = await findWorld((await worldOfStoredScan(scanFile)).slug)
   if (!world || !world.scans.some((scan) => scan.filename === scanFile)) return c.json({ error: 'Scan not found', code: 'not-found' }, 404)
