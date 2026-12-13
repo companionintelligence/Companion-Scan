@@ -116,10 +116,12 @@ test('a share link to a world whose scan records its owner: nothing it reads car
       assertEquals(reply.status, 200, `${path}: ${reply.text.slice(0, 200)}`)
       assertFalse(Buffer.from(reply.body).includes(TEST_EMAIL), `${path} carries the owner's email`)
     }
-    // The scan's own layer routes are not the share link's to read.
-    for (const path of [`/scans/${ROOM}/layers`, `/scans/${ROOM}/bundle.glb`, '/scans']) {
+    // The scan's own layer routes are not the share link's to read, and nor is the sidecar that records the owner:
+    // the world's scan route serves the GLB alone.
+    for (const path of [`/scans/${ROOM}/layers`, `/scans/${ROOM}/bundle.glb`, '/scans', '/scans/1700000000101_room.json']) {
       assertEquals((await server.get(path, viewer)).status, 401, path)
     }
+    assertEquals((await server.get('/worlds/default/scans/1700000000101_room.json', viewer)).status, 404)
     assertFalse((await server.get(`/scans/${ROOM}/layers`, { bearer: session })).text.includes(TEST_EMAIL))
     assertFalse(Buffer.from((await server.get(`/scans/${ROOM}/bundle.glb`, { bearer: session })).body).includes(TEST_EMAIL))
   } finally {
