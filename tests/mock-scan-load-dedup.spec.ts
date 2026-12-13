@@ -114,6 +114,7 @@ test.describe('loadScanIntoWorld race between initial load and job-completion re
       route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: VALID_GLB }))
 
     let optRequestCount = 0
+    let initialLoadAnswered = false
     // The full-quality ("optimized") artifact fetch: call1's (the initial
     // load's own full-quality pass) is held open and then fails, simulating
     // the exact failure named in the bug report ("Scan GLB has no scene
@@ -125,6 +126,7 @@ test.describe('loadScanIntoWorld race between initial load and job-completion re
       if (isFirstGeneration) {
         await new Promise((r) => setTimeout(r, 2500))
         await route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: Buffer.alloc(0) })
+        initialLoadAnswered = true
       } else {
         await route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: VALID_GLB })
       }
@@ -176,19 +178,21 @@ test.describe('loadScanIntoWorld race between initial load and job-completion re
     // (2.5s above). Both loads must have said how they went before the chip is
     // read. How long that takes is not fixed: each answer the page.route()
     // handlers above give costs the runner a round trip, and on a loaded machine
-    // the reload alone took 5s. So this waits for what the page showed: the
-    // chip's own history holds the initial load's failure and the reload's
-    // "Ready - optimized", whichever order they came in.
+    // the reload alone took 5s. So this waits for what happened: the failing
+    // request was answered, and the chip's history holds the reload's
+    // "Ready - optimized". The failure's own text is not waited for: the reload
+    // starts as soon as the failure settles, and the two can be written in one
+    // task, so a reader of the chip can miss the first.
     await expect.poll(async () => {
       const seen = await page.evaluate(() => (window as unknown as { __chipTexts: string[] }).__chipTexts)
       return {
-        initialLoadFailed: seen.some((text) => /^This scan could not be/.test(text)),
+        initialLoadAnswered,
         reloadReady: seen.some((text) => /^Ready - optimized/.test(text)),
       }
     }, {
       timeout: 45_000,
-      message: 'the chip never showed both the initial load\'s failure and the reload\'s "Ready - optimized"',
-    }).toEqual({ initialLoadFailed: true, reloadReady: true })
+      message: 'the failing initial load was not answered, or the chip never showed the reload\'s "Ready - optimized"',
+    }).toEqual({ initialLoadAnswered: true, reloadReady: true })
 
     // With the two loads properly serialized, the job-completion reload
     // (call2's full-quality request, succeeds) always finishes after the
