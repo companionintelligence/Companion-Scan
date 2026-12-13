@@ -22,6 +22,7 @@
  * from 4 of 9 registered images to 20 of 22.
  */
 import { runSplatTrain } from '../server/splat/splat_train.ts'
+import { cleanNote } from '../server/splat/splat_clean.ts'
 import { runSplatFinish } from '../server/splat/splat_finish.ts'
 import * as fs from 'node:fs/promises'
 
@@ -121,8 +122,11 @@ if (!skipFinish) {
     splatPlyPath: outputPlyPath,
     outputSogPath: `${SCANS}/${base}.sog`,
     outputCompressedPlyPath: `${SCANS}/${base}.compressed.ply`,
+    // The same switch as the server's splat-finish job.
+    clean: process.env.SPLAT_FINISH_CLEAN === '1',
   })
   console.log(`  status ${finish.status}`)
+  if (finish.manifest.clean) console.log(` ${cleanNote(finish.manifest.clean)}`)
   if (finish.status === 'ok' && finish.manifest.sizes) {
     const s = finish.manifest.sizes
     const pct = (n?: number | null) => (n && s.inputBytes ? `${Math.round((n / s.inputBytes) * 100)}%` : '-')

@@ -970,6 +970,7 @@ So a signed-in person who opened the editor with no world token can read the wor
 │   ├── splat/                  #   splat_train.ts (Brush) + spirula_train.ts (Spirula Studio) — the
 │   │                           #     two SPLAT_BACKEND drivers behind one job type; splat_detect.ts
 │   │                           #     (OWLv2), splat_finish.ts (@playcanvas/splat-transform),
+│   │                           #     splat_clean.ts (its opt-in clean-up of faint blobs),
 │   │                           #     splat_align.ts, splat_train_dataset.ts
 │   ├── colmap/                 #   colmap_poses.ts (pose solve + quality verdict), colmap_model.ts
 │   ├── panoptic/               #   panoptic_scan.ts, panoptic_segments.ts, panoptic_lift.ts

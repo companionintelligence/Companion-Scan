@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs'
 import {
   fetchScanSplatLayer,
   formatAlignmentStatus,
+  formatFinishStats,
   formatSplatReadyStatus,
   formatSplatRefusal,
   isSplatRefused,
@@ -203,6 +204,26 @@ test('the finish manifest supplies the gaussian count when the train manifest ha
   const layer = await run()
   assert.deepEqual(requested, [])
   assert.equal(layer?.gaussianCount, SPLAT_BUDGETS.phone.maxSplats + 1)
+})
+
+test('finished files the clean-up thinned are sized and counted by what they kept', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const trained = SPLAT_BUDGETS.phone.maxSplats + 1000
+  const kept = SPLAT_BUDGETS.phone.maxSplats - 1000
+  const train = trainManifest({ gaussianCount: trained })
+  const finish = finishManifest({}, { gaussianCount: trained, clean: { status: 'ok', inputCount: trained, outputCount: kept } })
+
+  const cleaned = await fetchLayer('phone', train, finish)
+  const layer = await cleaned.run()
+  assert.deepEqual(cleaned.requested, [SOG])
+  assert.equal(layer?.gaussianCount, kept)
+  assert.match(formatFinishStats(layer?.finish), /, 2,000 faint blobs removed$/)
+
+  // The raw PLY holds them all, so a scan with nothing else is still sized by the trained count.
+  const failed = finishManifest({}, { gaussianCount: trained, clean: { status: 'error', inputCount: trained } })
+  const whole = await fetchLayer('phone', train, failed)
+  assert.equal((await whole.run())?.loaded, undefined)
+  assert.deepEqual(whole.requested, [])
 })
 
 test('an artifact over the byte budget is skipped and recorded; one within it still loads', async () => {

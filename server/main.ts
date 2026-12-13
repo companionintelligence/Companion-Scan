@@ -275,6 +275,7 @@ import { runSpirulaTrain } from './splat/spirula_train.ts'
 import { runSplatKitTrain } from './splat/splatkit_train.ts'
 import { holdoutNote } from './splat/splat_holdout.ts'
 import { runSplatDetect } from './splat/splat_detect.ts'
+import { cleanNote } from './splat/splat_clean.ts'
 import { removeSplatDerivativesOfPreviousRun, runSplatFinish } from './splat/splat_finish.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
@@ -578,6 +579,8 @@ const UPLOAD_MAX_SUMMARY_BYTES = Number(process.env.UPLOAD_MAX_SUMMARY_BYTES ?? 
 const PLACE_JSON_MAX_BYTES = 1_000_000
 // Auto-enqueue a splat-finish job when splat-train completes ok (kill switch: SPLAT_FINISH_AUTO=0).
 const SPLAT_FINISH_AUTO = process.env.SPLAT_FINISH_AUTO !== '0'
+// splat-finish takes faint blobs out before it writes the small files (server/splat/splat_clean.ts). Off unless '1'.
+const SPLAT_FINISH_CLEAN = process.env.SPLAT_FINISH_CLEAN === '1'
 // Auto-enqueue a floor-plan job when lingbot-map-reconstruct completes ok (kill switch: FLOORPLAN_AUTO=0).
 const FLOORPLAN_AUTO = process.env.FLOORPLAN_AUTO !== '0'
 /**
@@ -6722,6 +6725,7 @@ async function _runSplatFinishJob(slug: string, jobId: string, signal?: AbortSig
       manifestPath,
       signal,
       provenance: { sessionId: scan.sessionId ?? undefined, scanId: scan.scanId },
+      clean: SPLAT_FINISH_CLEAN,
     })
 
     await commitWorldJob(slug, jobId, (currentJob, current) => {
@@ -6731,9 +6735,9 @@ async function _runSplatFinishJob(slug: string, jobId: string, signal?: AbortSig
         const sog = result.manifest.legs?.sog
         const noSog = sog?.status === 'skipped' ? sog.reason : undefined
         currentJob.status = 'completed'
-        currentJob.result = noSog
+        currentJob.result = (noSog
           ? `Splat finished with splat-transform. The .compressed.ply is ready for delivery; no .sog was written: ${noSog}`
-          : jobResultFor(currentJob)
+          : jobResultFor(currentJob)) + cleanNote(result.manifest.clean)
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         currentJob.artifacts ??= []
         currentJob.artifacts.push({

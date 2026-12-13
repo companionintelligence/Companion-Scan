@@ -956,6 +956,18 @@ export interface SplatFinishSizes {
   compressedBytes?: number | null
 }
 
+/** What splat-finish's clean-up took out before it wrote the .sog and the compressed PLY. The .splat.ply keeps it all. */
+export interface SplatCleanReport {
+  /** 'skipped' or 'error': nothing was taken out and the small files hold the whole splat. */
+  status: 'ok' | 'skipped' | 'error'
+  /** Blobs in the trained splat. */
+  inputCount?: number
+  /** Blobs in the copy the small files were written from. */
+  outputCount?: number
+  /** Why nothing was taken out. */
+  error?: string
+}
+
 /** splat_finish.ts's manifest — the @playcanvas/splat-transform driver. */
 export interface SplatFinishManifest extends PipelineManifestBase {
   tool: 'splat-transform'
@@ -970,6 +982,8 @@ export interface SplatFinishManifest extends PipelineManifestBase {
   sizes?: SplatFinishSizes
   /** Number of gaussians in the input PLY. */
   gaussianCount?: number
+  /** Present when the clean-up was on (SPLAT_FINISH_CLEAN=1). */
+  clean?: SplatCleanReport
   params: {
     nodeBin: string
     cliPath: string

@@ -35,6 +35,8 @@
  */
 
 import { isNotFoundSpawnError, locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
+import { makeTempDir } from '../fs_util.ts'
+import { cleanSplat } from './splat_clean.ts'
 import { parsePlyHeader, plyShDegree } from './splat_ply_stats.ts'
 import { countPlyVertices } from './splat_train.ts'
 import { budgetFromEnv, finishRun, intFromEnv, KILL_GRACE_MS, runWithDeadline, writeRunnerManifest } from '../run_with_deadline.ts'
@@ -72,6 +74,8 @@ export interface SplatFinishRunOptions {
   gpu?: string
   /** SH-compression k-means iterations. Env SPLAT_FINISH_SH_ITERS, then 10. */
   iterations?: number
+  /** Write both small files from a copy without the faint blobs (splat_clean.ts). */
+  clean?: boolean
   /**
    * For testing: whether `bin` is a node that can be run. Defaults to the
    * shared resolver, so a `_spawn` test does not depend on the host's node.
@@ -234,10 +238,10 @@ async function runSogLeg(
   nodeBin: string,
   opts: SplatFinishRunOptions,
   params: ReturnType<typeof resolveParams>,
-  splat: { count: number | undefined; harmonics: boolean },
+  splat: { path: string; count: number | undefined; harmonics: boolean },
 ): Promise<SogRun> {
   const attempt = (gpu: string) =>
-    runLeg(nodeBin, buildSogArgs(params.cliPath, opts.splatPlyPath, opts.outputSogPath, { ...params, gpu }), opts)
+    runLeg(nodeBin, buildSogArgs(params.cliPath, splat.path, opts.outputSogPath, { ...params, gpu }), opts)
 
   let gpu = params.gpu
   let fellBack: SogRun['fellBack']
@@ -342,20 +346,39 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
     ...toolSkip(nodeLookup, { found: false, path: nodeBin, searched: [nodeBin] }, 'node for splat-transform'),
   }, 0, legLog(run))
 
-  // 4. Two legs, cheapest first. The compressed PLY is one pass and finishes quickly at any size; the SOG bundle's
-  //    k-means can run for a long time on a large scene. Each leg records its own outcome in `legs`, so a SOG leg that
-  //    fails, is stopped or is left out keeps the compressed PLY, and the manifest says that it is usable. A run
-  //    stopped while the compressed leg runs does not start the SOG leg.
-  const compressedRun = await runLeg(nodeBin, buildCompressedArgs(params.cliPath, opts.splatPlyPath, opts.outputCompressedPlyPath), opts)
+  // 4. The clean-up, when asked for. Its copy is what both legs read; it goes once they have.
+  const workDir = opts.clean ? await makeTempDir({ prefix: 'splat-clean-' }) : null
+  let compressedRun: LegRun
+  let sog: SogRun
+  try {
+    // What the legs read: the trained splat, or the cleaned copy with its own count.
+    const splat = { path: opts.splatPlyPath, count: gaussianCount, harmonics }
+    if (workDir) {
+      const cleaned = await cleanForLegs(nodeBin, opts, params.cliPath, workDir)
+      baseManifest.clean = cleaned.report
+      if (cleaned.path) {
+        splat.path = cleaned.path
+        splat.count = cleaned.report.outputCount
+      }
+    }
+
+    // 5. Two legs, cheapest first. The compressed PLY is one pass and finishes quickly at any size; the SOG bundle's
+    //    k-means can run for a long time on a large scene. Each leg records its own outcome in `legs`, so a SOG leg
+    //    that fails, is stopped or is left out keeps the compressed PLY, and the manifest says that it is usable. A run
+    //    stopped while the compressed leg runs does not start the SOG leg.
+    compressedRun = await runLeg(nodeBin, buildCompressedArgs(params.cliPath, splat.path, opts.outputCompressedPlyPath), opts)
+    sog = opts.signal?.aborted || isMissingNode(compressedRun)
+      ? { run: null, gpu: params.gpu }
+      : await runSogLeg(nodeBin, opts, params, splat)
+  } finally {
+    if (workDir) await fs.rm(workDir, { recursive: true, force: true })
+  }
   if (isMissingNode(compressedRun)) return skipNoNode(compressedRun)
-  const sog: SogRun = opts.signal?.aborted
-    ? { run: null, gpu: params.gpu }
-    : await runSogLeg(nodeBin, opts, params, { count: gaussianCount, harmonics })
   const sogRun = sog.run
   if (sogRun && isMissingNode(sogRun)) return skipNoNode(sogRun)
   baseManifest.params = { ...params, gpu: sog.gpu, ...(sog.adapter ? { adapter: sog.adapter } : {}) }
 
-  // 5. Each leg's output is checked on its own. A leg that exited 0 but left no file is an error of that leg.
+  // 6. Each leg's output is checked on its own. A leg that exited 0 but left no file is an error of that leg.
   const compressedInfo = await statQuietly(opts.outputCompressedPlyPath)
   let sogInfo = await statQuietly(opts.outputSogPath)
   // A CLI that fails while writing leaves an empty file, which would be served and pushed as a .sog.
@@ -373,7 +396,7 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
   }
   const log = [legLog(compressedRun), sog.fellBack?.log ?? '', sogRun ? legLog(sogRun) : ''].filter(Boolean).join('\n').trim()
 
-  // 6. Any failed leg fails the run. The manifest keeps every leg's outcome, so a leg that succeeded stays usable.
+  // 7. Any failed leg fails the run. The manifest keeps every leg's outcome, so a leg that succeeded stays usable.
   const failed = [legs.compressedPly, legs.sog].filter(leg => leg.status === 'error')
   if (failed.length > 0) {
     return _finish(manifestPath, {
@@ -412,6 +435,19 @@ export async function runSplatFinish(opts: SplatFinishRunOptions): Promise<Splat
     log,
     exitCode: 0,
   }
+}
+
+/** The clean-up, run with the same CLI, deadline and stop signal as the legs. A tool it cannot run is its error. */
+function cleanForLegs(nodeBin: string, opts: SplatFinishRunOptions, cliPath: string, workDir: string) {
+  return cleanSplat({
+    inputPath: opts.splatPlyPath,
+    workDir,
+    runTool: async (args) => {
+      const run = await runLeg(nodeBin, [cliPath, ...args], opts)
+      if ('spawnError' in run) return { code: 3, stderr: errorText(run.spawnError) }
+      return { code: run.code, stderr: run.timeoutReason ? `${run.timeoutReason}. ${run.stderr}` : run.stderr }
+    },
+  })
 }
 
 /** A leg's process outcome, or the error that kept it from starting. */
