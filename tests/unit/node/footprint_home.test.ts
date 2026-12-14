@@ -661,6 +661,33 @@ test('A08: Your places lists each place, marks the open one, and offers the olde
   switcher.sheet.close()
 })
 
+test('A08 with no place yet lists the Home a first save makes, open, and a tap on it closes the sheet', () => {
+  // A new phone: Home's page says Home / No rooms yet, so Your places does too, and isn't an empty sheet.
+  const doc = pageWithHistory()
+  const chosen: string[] = []
+  const switcher = openPlaceSwitcher({
+    doc: asDocument(doc),
+    view: { cards: [], current: null, firstPlace: 'Home', older: 0 },
+    onOpen: (id) => chosen.push(id),
+    onNewPlace: () => {},
+    onMove: () => {},
+  })
+  const sheet = fake(switcher.sheet.element)
+  const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
+  const cards = sheet.querySelectorAll('.fp-place')
+  assert.deepEqual(cards.map((card) => [text(card.querySelector('.fp-place-name')), text(card.querySelector('.fp-place-meta')), card.getAttribute('aria-current')]),
+    [['Home', 'No rooms yet', 'true']])
+  assert.equal(text(cards[0]!.querySelector('.fp-row-check')), 'Open')
+  assert.ok(cards[0]!.classList.contains('is-empty'))
+  cards[0]!.click()
+  assert.deepEqual(chosen, [], 'it opens nothing new')
+  assert.equal(switcher.sheet.open, false, 'the sheet closes on the place already open')
+
+  const listed = openPlaceSwitcher({ doc: asDocument(pageWithHistory()), view: { ...VIEW, firstPlace: 'Home' }, onOpen: () => {}, onNewPlace: () => {}, onMove: () => {} })
+  assert.equal(fake(listed.sheet.element).querySelectorAll('.fp-place').length, 3, 'with a place open, no first place is added')
+  listed.sheet.close()
+})
+
 test('New place asks for a name and a type, and says when the name is missing or the place couldn\'t be made', async () => {
   const doc = pageWithHistory()
   const saved: [string, string][] = []

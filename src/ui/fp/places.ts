@@ -13,7 +13,7 @@ import { fpButton, setButtonBusy } from './button.ts'
 import { fpChip, fpChips, setChipSelected } from './chip.ts'
 import { h, iconEl } from './dom.ts'
 import { fpField, setFieldError } from './field.ts'
-import { MOVE_COPY, moveTitle, NEW_PLACE_COPY, NEW_PLACE_FIRST_TYPE, olderScans, PLACES_COPY, scansWaiting } from './home-copy.ts'
+import { MOVE_COPY, moveTitle, NEW_PLACE_COPY, NEW_PLACE_FIRST_TYPE, olderScans, PLACES_COPY, placeMeta, scansWaiting } from './home-copy.ts'
 import { fpPill } from './pill.ts'
 import { openSheet, setSheetBusy, type SheetHandle } from './sheet.ts'
 
@@ -33,6 +33,11 @@ export interface PlacesView {
   cards: PlaceCard[]
   /** The place Home shows, or null for the Home a first save will create. */
   current: string | null
+  /**
+   * That Home's name while `current` is null. Home's page names it, so Your places lists it first and open, with no
+   * rooms yet; a phone with no place yet would otherwise open an empty sheet.
+   */
+  firstPlace?: string
   /** Scans with no place. */
   older: number
 }
@@ -83,6 +88,10 @@ export function openPlaceSwitcher(options: PlaceSwitcherOptions): PlaceSwitcher 
       const item = h(doc, 'li', 'fp-list-item', {}, [placeCard(doc, card, card.projectId === view.current, () => options.onOpen(card.projectId))])
       return item
     })
+    if (view.current === null && view.firstPlace) {
+      const first: PlaceCard = { projectId: '', name: view.firstPlace, meta: placeMeta(0, null), waiting: 0, empty: true }
+      cards.unshift(h(doc, 'li', 'fp-list-item', {}, [placeCard(doc, first, true, () => sheet.close())]))
+    }
     content.replaceChildren(h(doc, 'ul', 'fp-list fp-place-list', { 'aria-label': PLACES_COPY.title }, cards))
     if (view.older > 0) {
       const move = fpButton(doc, { label: PLACES_COPY.moveToPlace, kind: 'text', onClick: () => options.onMove() })

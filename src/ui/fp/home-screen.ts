@@ -107,7 +107,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const current = options.selected()
     // The place Home shows is listed even when the list couldn't be read.
     const listed = current && !places.some((place) => place.projectId === current.projectId) ? [current, ...places] : places
-    return { cards: listed.map(card), current: current?.projectId ?? null, older: olderIds.length }
+    return { cards: listed.map(card), current: current?.projectId ?? null, ...(current ? {} : { firstPlace: FIRST_PLACE_NAME }), older: olderIds.length }
   }
 
   const readWorld = async (projectId: string): Promise<void> => {
