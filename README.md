@@ -25,7 +25,7 @@ The current product contract is [Place-First Product Design](docs/product/PLACE_
 
 ## Builds
 
-Each build is named **Scan** plus what sets it apart from the other builds on the same device. The
+Each build is named **Companion Scan** plus what sets it apart from the other builds on the same device. The
 device in your hand already says which platform you are on, so the name leaves that out and this
 table adds it. A store listing, when there is one, says **Companion Scan**. The iPhone app and the
 Android ARCore app wear the scanner reticle alone, and every other app adds a badge to it
@@ -47,7 +47,7 @@ Companion-Scan-Meta.
 | <img src="docs/images/builds/quest.png" width="44" alt="Scan for Quest icon"> | **Scan for Quest** | Quest 3, 3S | Native, on the Meta Spatial SDK | `./gradlew assembleDebug` in `meta/` | [meta-quest.md](docs/targets/meta-quest.md) |
 | <img src="docs/images/builds/mapper.png" width="44" alt="Scan Mapper icon"> | **Scan Mapper** | Quest 3 | A WebXR page in an app wrapper | `quest/build.sh <out>` in Companion-Scan-Meta, after the site is deployed | [Companion-Scan-Meta](https://github.com/companionintelligence/Companion-Scan-Meta#readme) |
 | <img src="docs/images/builds/web.png" width="44" alt="Scan Web icon"> | **Scan Web** | Phone and headset browsers | WebXR where the browser has AR passthrough, else 8th Wall | `npm run build` | [web-8thwall.md](docs/targets/web-8thwall.md), [web-webxr.md](docs/targets/web-webxr.md) |
-| <img src="docs/images/builds/editor.png" width="44" alt="Scan Editor icon"> | **Scan Editor** | Windows, macOS, Linux | Does not capture; serves Scan Web to phones | `npm run build` in `desktop/` | [desktop/README.md](desktop/README.md) |
+| <img src="docs/images/builds/editor.png" width="44" alt="Companion Scan Editor icon"> | **Companion Scan Editor** | Windows, macOS, Linux | Does not capture; serves Scan Web to phones | `npm run build` in `desktop/` | [desktop/README.md](desktop/README.md) |
 | <img src="docs/images/builds/sessions.png" width="44" alt="Scan Sessions icon"> | **Scan Sessions** | macOS | Does not capture: shows sessions | `tools/build.sh scan macos <out>` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
 | <img src="docs/images/builds/probe.png" width="44" alt="Scan Probe icon"> | **Scan Probe** | XREAL Aura | A diagnostic recording, uploads nothing | `./gradlew :probe:assembleDebug` in `android-xr/` | [android-xr/README.md](android-xr/README.md) |
 |  | **Scan Server** | Linux, Apple silicon Macs | Receives the scans; the container serves Scan Web over HTTPS | `Dockerfile`, or `npm run server` | [server.md](docs/targets/server.md) |
@@ -96,7 +96,7 @@ holds each row this repository sets to its file.
 | Android app, WebXR-only build, launcher | Scan WebXR | `app_name` and `title_activity_main` in `mobile/android/app/src/runtime-webxr/res/values/strings.xml` |
 | Meta Quest app, launcher | Scan for Quest | `android:label` in `meta/app/src/main/AndroidManifest.xml` |
 | Android XR probe, launcher | Scan Probe | `android:label` in `android-xr/probe/src/main/AndroidManifest.xml` |
-| Desktop app, app name and window title | Scan Editor | `productName` and the window's `title` in `desktop/src-tauri/tauri.conf.json` |
+| Desktop app, app name and window title | Companion Scan Editor | `productName` and the window's `title` in `desktop/src-tauri/tauri.conf.json` |
 | Web app, browser tab | Companion Scan: capture a 3D map of a room | `<title>` in `index.html` |
 | Web app, installed from the browser | Scan Web | `name` and `short_name` in `public/manifest.json`; `apple-mobile-web-app-title` in `index.html`, `scanner.html`, `viewer.html` and `webxr.html` |
 | Start screen, in the browser and the phone apps | Companion Scan | `#start-title` in `index.html`, under the line "Companion Intelligence" |
@@ -218,7 +218,7 @@ object labels come from the server's mock engine, so neither says anything about
 The pictures of the phone editor, the floor map and Scan WebXR's start screen were taken before the fixes made to
 those screens on 2026-12-08.
 
-[Phone apps](#phone-apps) · [Scan Web](#scan-web) · [Scan Editor](#scan-editor) ·
+[Phone apps](#phone-apps) · [Scan Web](#scan-web) · [Companion Scan Editor](#companion-scan-editor) ·
 [Scan Sessions](#scan-sessions) · [Headsets](#headsets)
 
 ### Phone apps
@@ -352,7 +352,7 @@ Chromium, with Chrome on an Android emulator for the two fallback screens.
   </tr>
 </table>
 
-### Scan Editor
+### Companion Scan Editor
 
 The desktop app shows the web editor in its own window and adds a menu for phones. The first four pictures are
 the macOS app itself, connected to a local server; the rest are the same editor served to headless Chromium
