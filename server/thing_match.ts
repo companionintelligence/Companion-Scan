@@ -208,12 +208,10 @@ export function matchRadiusM(thing: ThingExtents | undefined, sighting: ThingExt
 }
 
 /**
- * The Things near `pos` that a sighting of `label` could be (`matchRadiusM`: by the sighting's `extents` and each Thing's when
- * both have them, else within THING_MATCH_RADIUS_M). Those filed under
- * its canon, when there are any; only when there are none, those filed under
- * the old normaliser's name. The legacy name is a fallback, never a peer: a
- * stored `swivel` (the old first word) beside a `chair` would otherwise be two
- * candidates for every `swivel chair` sighting, and each rescan would mint
+ * The Things near `pos` that a sighting of `label` could be: within `matchRadiusM` of it (by the sighting's `extents` and each
+ * Thing's when both have them, else THING_MATCH_RADIUS_M). Those filed under its canon, when there are any; only when there are
+ * none, those filed under the old normaliser's name. The legacy name is a fallback, never a peer: a stored `swivel` (the old
+ * first word) beside a `chair` would otherwise be two candidates for every `swivel chair` sighting, and each rescan would mint
  * another Thing.
  */
 export function thingCandidates<T extends Pick<Thing, 'canonicalLabel' | 'position' | 'extents'>>(
