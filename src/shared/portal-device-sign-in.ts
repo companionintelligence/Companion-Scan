@@ -670,7 +670,13 @@ export async function findServers(session: PortalSession, options: CompleteOptio
   const transport = options.transport ?? portalTransport()
   const check = options.check ?? ((origin: string, token: string) => checkScanServer(origin, token))
   const found: FoundServers = { scan: null, scanProblem: null, memory: null }
-  if (!session.device) return { ...found, scanProblem: 'no-device' }
+  if (!session.device) {
+    // No Hub in the token. The approval page offers none to pick when the account lists no Scan server, so that account
+    // is told it has none (the design's decision 25) rather than sent to pick a Hub that isn't there. A list that
+    // names one, or none to read, keeps No Hub picked. No server is asked about the token either way.
+    const listed = await lookUpApps(session.portal, session.accessToken, SCAN_APP_SLUG, transport)
+    return { ...found, scanProblem: listed !== null && listed.length === 0 ? 'none-listed' : 'no-device' }
+  }
   const [scanApps, memoryApps] = await Promise.all([
     lookUpApps(session.portal, session.accessToken, SCAN_APP_SLUG, transport),
     lookUpApps(session.portal, session.accessToken, MEMORY_APP_SLUG, transport),
