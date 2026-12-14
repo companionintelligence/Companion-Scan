@@ -157,8 +157,6 @@ pair* when both depict one truth object, and a *predicted pair* when the matcher
 correct pairs over predicted pairs, recall correct pairs over true pairs. A sighting that depicts nothing is in no true pair,
 and a Thing that holds it with a sighting from another scan makes a wrong pair. So identity is scored against the truth frame:
 a scan registered well off it depicts nothing.
-With `--thing-sizes` each sighting also gives the matcher its box (size and turn), as a scan's sidecar does, and the matcher then
-matches by size when a Thing and a sighting both have one (see *Things with sizes* below).
 
 **Scale (`scale%`).** For each truth pair of named points, the relative error `(predicted - measured) / measured` of the distance
 the prediction gives, from its `measurements` or else from its `points`. The table prints the mean absolute error in percent;
@@ -251,11 +249,11 @@ spurious or confused box from being filed under a small neighbour 0.4 to 0.75 m 
 noise does not depend on an object's size (a sofa seen from two sides is not modelled here), so the other half of the rule, a big
 object that the fixed radius split, shows in the unit tests and not in this table.
 
-With `--out DIR`, `--thing-sizes` also writes the Things the matcher made of each room's scans as world files, which the
-harness scores for overlap like any prediction (their `extents` are what the adapter reads):
+`--out DIR` also writes the Things the matcher makes of each room's scans, given their boxes, as world files, which the harness
+scores for overlap like any prediction (their `extents` are what the adapter reads):
 
 ```bash
-node scripts/eval-rooms.mjs --synthetic --seed 1 --noise all --thing-sizes --out DIR
+node scripts/eval-rooms.mjs --synthetic --seed 1 --noise all --out DIR
 node scripts/eval-rooms.mjs --truth DIR/truth --pred DIR/worlds/medium
 ```
 
@@ -297,14 +295,14 @@ There are 26 truth objects. Before a Thing had extents none of these Things had 
 | `--seed N` | seed of the synthetic rooms and noise (default 1) |
 | `--noise none\|low\|medium\|high\|all` | noise preset of the synthetic run (default `medium`); `all` runs each in turn and prints the pooled ladder |
 | `--scans N` | scans per synthetic room, 1 to 26 (default 2; identity needs 2 or more) |
-| `--out DIR` | write the synthetic truth to `DIR/truth/` and the scans to `DIR/pred/<noise>/` as files in the formats above |
+| `--out DIR` | write the synthetic truth to `DIR/truth/` and the scans to `DIR/pred/<noise>/` as files in the formats above, and the Things the matcher makes of them to `DIR/worlds/<noise>/` as Scan world files |
 | `--truth <file\|folder>` | the ground-truth room file, or a folder of them (its `.json` files, in name order) |
 | `--pred <file\|folder>` | the predictions: a file, or a folder of files, in any of the shapes above (a folder's files that are none of them are skipped and named) |
 | `--room ID` | the room of a prediction file whose name does not give it |
 | `--iou 0.25,0.5` | overlap thresholds, each above 0 and at most 1 |
 | `--labels aware\|ignore` | whether a match needs the same label (default `aware`) |
 | `--identity-iou X` | overlap at which a sighting depicts a truth object (default: the lowest `--iou`) |
-| `--thing-sizes` | give the Thing matcher each sighting's box (size and turn), as a scan's sidecar does; with `--out`, also write the Things it made as world files under `DIR/worlds/<noise>/` |
+| `--thing-sizes` | give the Thing matcher each sighting's box (size and turn), as a scan's sidecar does (see *Things with sizes*) |
 | `--layout-thickness M` | thickness given to planes for the layout overlap, metres |
 | `--json FILE` | also write the report as JSON |
 | `--help` | print the usage |

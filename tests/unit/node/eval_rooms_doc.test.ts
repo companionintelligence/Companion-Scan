@@ -64,7 +64,7 @@ test('the tables of the Things-with-sizes section are what the commands print, t
   // The Things the matcher made, written as world files and scored for overlap by the harness's own command.
   const folder = mkdtempSync(join(tmpdir(), 'eval-rooms-doc-'))
   try {
-    printed(['--synthetic', '--seed', '1', '--noise', 'all', '--thing-sizes', '--out', folder])
+    printed(['--synthetic', '--seed', '1', '--noise', 'all', '--out', folder])
     const rows = ['noise   Things  F1@.25  F1@.5', '------  ------  ------  -----']
     for (const name of NOISE_PRESET_NAMES) {
       const overall = printed(['--truth', join(folder, 'truth'), '--pred', join(folder, 'worlds', name)]).split('\n').find((line) => line.startsWith('overall'))!.trim().split(/\s+/)

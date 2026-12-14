@@ -267,7 +267,7 @@ test('the entry point runs as a process: scripts/eval-rooms.mjs --synthetic --no
   assert.match(wrong.stderr, /unknown option --nope/)
 })
 
-test('--thing-sizes is off by default, gives the matcher each box, and with --out also writes the Things the matcher made', () => {
+test('--thing-sizes is off by default and gives the matcher each box; --out also writes the Things the matcher makes, which score for overlap', () => {
   assert.equal(parseArgs(['--synthetic']).thingSizes, false)
   assert.equal(parseArgs(['--synthetic', '--thing-sizes']).thingSizes, true)
   assert.throws(() => parseArgs(['--synthetic', '--thing-sizes=yes']), /--thing-sizes takes no value/)
@@ -281,12 +281,10 @@ test('--thing-sizes is off by default, gives the matcher each box, and with --ou
 
   const folder = mkdtempSync(join(tmpdir(), 'eval-rooms-worlds-'))
   try {
-    assert.equal(run(['--synthetic', '--seed', '1', '--noise', 'none', '--out', join(folder, 'a')]).code, 0)
-    assert.equal(existsSync(join(folder, 'a', 'worlds')), false, 'no worlds without --thing-sizes')
-    const written = run(['--synthetic', '--seed', '1', '--noise', 'none', '--thing-sizes', '--out', join(folder, 'b')])
+    const written = run(['--synthetic', '--seed', '1', '--noise', 'none', '--out', join(folder, 'data')])
     assert.equal(written.code, 0)
-    assert.deepEqual(readdirSync(join(folder, 'b', 'worlds', 'none')).sort(), ['bedroom-narrow.json', 'living-rect.json', 'office-l.json'])
-    const scored = run(['--truth', join(folder, 'b', 'truth'), '--pred', join(folder, 'b', 'worlds', 'none')])
+    assert.deepEqual(readdirSync(join(folder, 'data', 'worlds', 'none')).sort(), ['bedroom-narrow.json', 'living-rect.json', 'office-l.json'])
+    const scored = run(['--truth', join(folder, 'data', 'truth'), '--pred', join(folder, 'data', 'worlds', 'none')])
     assert.equal(scored.code, 0)
     assert.match(scored.out, /overall +3 +26 +26 +1\.00 +1\.00 +1\.00 +1\.00/, 'the Things of clean rooms score 1 for overlap')
   } finally {

@@ -28,13 +28,13 @@ Options:
   --iou 0.25,0.5         overlap thresholds (default 0.25,0.5)
   --labels aware|ignore  a match needs the same label, or not (default aware)
   --identity-iou X       overlap at which a sighting depicts a truth object (default: the lowest --iou)
-  --thing-sizes          give the Thing matcher each sighting's box (size and turn), as a scan's sidecar does; with --out, also write the Things it made
+  --thing-sizes          give the Thing matcher each sighting's box (size and turn), as a scan's sidecar does
   --layout-thickness M   thickness given to planes for the layout overlap, metres (default ${DEFAULT_LAYOUT_THICKNESS_M})
   --json FILE            also write the report as JSON
   --seed N               seed of the synthetic rooms and noise (default 1)
   --noise NAME           noise preset of the synthetic run (default medium); all runs each in turn
   --scans N              scans per synthetic room, 2 or more for identity (default 2)
-  --out DIR              write the synthetic truth and predictions as files under DIR
+  --out DIR              write the synthetic truth, predictions and the Things the matcher makes of them as files under DIR
   --room ID              the room of a single prediction file whose name does not give it
   --help
 `
@@ -141,19 +141,20 @@ function writeSynthetic(out: string, truths: readonly TruthRoom[], preset: strin
   mkdirSync(join(out, 'pred', preset), { recursive: true })
   for (const truth of truths) writeFileSync(join(out, 'truth', `${truth.roomId}.json`), fileText(truthToJson(truth)))
   for (const set of sets) writeFileSync(join(out, 'pred', preset, `${set.roomId}.${set.scanId}.json`), fileText(predictionsToJson(set)))
+  writeWorlds(out, preset, truths, sets)
 }
 
 /**
- * The Things Scan's matcher made of each room's scans, as world files (`worlds/<preset>/<roomId>.json`: a worldId, its
- * things and their observations, the shape of a Scan world file) to score with --truth and --pred. With --thing-sizes they
- * carry their extents, so the overlap metrics can read them.
+ * The Things Scan's matcher makes of each room's scans, given each box as a scan's sidecar would (so with its extents), as world
+ * files (`worlds/<preset>/<roomId>.json`: a worldId, its things and their observations, the shape of a Scan world file), to
+ * score for overlap with --truth and --pred.
  */
-function writeWorlds(out: string, preset: string, truths: readonly TruthRoom[], sets: ReturnType<typeof generateSynthetic>['sets'], thingSizes: boolean): void {
+function writeWorlds(out: string, preset: string, truths: readonly TruthRoom[], sets: ReturnType<typeof generateSynthetic>['sets']): void {
   mkdirSync(join(out, 'worlds', preset), { recursive: true })
   for (const truth of truths) {
     const scans = sets.filter((set) => set.roomId === truth.roomId)
     if (scans.length === 0) continue
-    const made = thingsFromScans(truth.roomId, scans, thingSizes)
+    const made = thingsFromScans(truth.roomId, scans, true)
     const world = { worldId: truth.roomId, things: made.things, thingObservations: made.observations }
     writeFileSync(join(out, 'worlds', preset, `${truth.roomId}.json`), `${JSON.stringify(world, null, 2)}\n`)
   }
@@ -180,7 +181,6 @@ function runSynthetic(args: Args, io: Io): number {
     const noise = NOISE_PRESETS[name]
     const run = generateSynthetic({ seed: args.seed, noise, scans: args.scans })
     if (args.out !== undefined) writeSynthetic(args.out, run.truths, name, run.sets)
-    if (args.out !== undefined && args.thingSizes) writeWorlds(args.out, name, run.truths, run.sets, true)
     const evaluation = evaluate(run.truths, run.sets, options)
     runs.push({ name, noise, evaluation })
     io.stdout(`\nNoise ${name}: ${describeNoise(noise)}\n`)
@@ -188,7 +188,7 @@ function runSynthetic(args: Args, io: Io): number {
     printNotes(io, noteLines(evaluation))
   }
   if (runs.length > 1) io.stdout(`\nPooled over all rooms and scans, from no noise to the most:\n${ladderLines(runs, options).join('\n')}\n`)
-  if (args.out !== undefined) io.stdout(`\nSynthetic truth and predictions${args.thingSizes ? ', and the Things the matcher made of them,' : ''} written under ${args.out}\n`)
+  if (args.out !== undefined) io.stdout(`\nSynthetic truth and predictions written under ${args.out}\n`)
   writeReport(args.json, io, reportJson({ mode: 'synthetic', seed: args.seed, scans: args.scans, options }, runs))
   return 0
 }
