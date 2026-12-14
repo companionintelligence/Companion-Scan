@@ -7,9 +7,12 @@
  * The phone-scan link is not one of the three entries. The viewer renders it in the Navigate
  * menu, because its QR helpers live with the viewer.
  *
- * Below them, "Connect an AI agent" opens agents.html for this Place (agentsPageHref): the setup for the
- * agent MCP server (server/agent_mcp/).
+ * After those three, "Open on another device" (./device-entry.ts) gives this Place's editor address with no key on it,
+ * as a QR code. Then "Connect an AI agent" opens agents.html for this Place (agentsPageHref): the setup for the agent
+ * MCP server (server/agent_mcp/).
  */
+import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
+import { mountOtherDevice } from './device-entry.ts'
 
 export type ShareRole = 'viewer' | 'commenter' | 'editor'
 
@@ -20,8 +23,11 @@ export const SHARE_ENTRIES: ReadonlyArray<{ id: string; role: ShareRole; note: s
 ]
 
 export interface ShareMenu {
-  /** Shows the place's links. Pass a failure message instead when the links did not load. */
-  apply: (links: Partial<Record<ShareRole, string>> | null, failure?: string) => void
+  /**
+   * Shows the place's links. Pass a failure message instead when the links did not load. `onScreen` is the query that
+   * names the Place shown, which is not always in the page's address (./device-link.ts).
+   */
+  apply: (links: Partial<Record<ShareRole, string>> | null, onScreen: string, failure?: string) => void
   /** Drops every link and shows the entries loading. A Place switch calls this, so no last-Place link stays copyable. */
   clear: () => void
 }
@@ -32,17 +38,28 @@ export function mountShareMenu(): ShareMenu {
       copyEntry(event.currentTarget as HTMLButtonElement)
     })
   }
+  const list = document.getElementById('share-links')
+  const device = list ? mountOtherDevice(list, document.getElementById('share-agents')) : null
+  // A link shown for a copy by hand, and the code, do not stay up once the menu is shut.
+  document.getElementById('share-menu')?.addEventListener('toggle', (event) => {
+    if ((event.currentTarget as HTMLDetailsElement).open) return
+    clearCopyFallback()
+    device?.close()
+  })
 
-  const apply = (links: Partial<Record<ShareRole, string>> | null, failure?: string): void => {
+  const apply = (links: Partial<Record<ShareRole, string>> | null, onScreen: string, failure?: string): void => {
     for (const entry of SHARE_ENTRIES) {
       const url = failure ? undefined : links?.[entry.role]
       const status = failure ?? (url ? entry.note : 'Coming soon')
       setEntry(entry.id, url, status, entry.note)
     }
     setAgentsLink(failure ? null : links)
+    device?.show(failure ? null : links, onScreen)
   }
 
   const clear = (): void => {
+    clearCopyFallback()
+    device?.reset()
     for (const entry of SHARE_ENTRIES) setEntry(entry.id, undefined, 'Loading…', entry.note)
   }
 
@@ -91,10 +108,14 @@ function copyEntry(button: HTMLButtonElement): void {
   const noteEl = button.querySelector<HTMLElement>('.share-entry-note')
   if (!url || !noteEl) return
   const restore = button.dataset['note'] ?? ''
-  const flash = (text: string) => {
-    noteEl.textContent = text
-    // Not over an entry a Place switch reset or refilled in the meantime: its note is that Place's now.
+  // The link carries its role's key, so a field for a copy by hand is drawn blurred.
+  void copyText(url, { after: button, secret: true }).then((outcome) => {
+    // Not for an entry a Place switch reset or refilled in the meantime: that link and note are the last Place's.
+    if (button.dataset['url'] !== url) {
+      clearCopyFallback()
+      return
+    }
+    noteEl.textContent = outcome === 'copied' ? 'Link copied' : 'Copy it below'
     setTimeout(() => { if (button.dataset['url'] === url) noteEl.textContent = restore }, 1500)
-  }
-  navigator.clipboard.writeText(url).then(() => flash('Link copied'), () => flash('Copy failed'))
+  })
 }

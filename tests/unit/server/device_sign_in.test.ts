@@ -81,7 +81,6 @@ function makeApp(opts: { enabled?: boolean; allowed?: string[] } = {}): TestApp 
   }
   const app = new Hono()
   registerPortalAuth(app, cfg, {
-    ownerDestination: () => Promise.resolve('/editor?world=default'),
     fetch: metadataOnly(ISSUER),
     now: () => clock.ms,
   })

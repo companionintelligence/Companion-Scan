@@ -135,13 +135,16 @@ import { bearingConventionFromSearch, compassSpinTerms, distanceM, formatCompass
 import type { RtcBroadcaster } from './rtc/broadcaster'
 import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
 import { registerPWA } from './pwa'
-import { installPageUploadQueue } from './page-upload-queue.ts'
-import { showQueueNotice } from './ui/queue-notice.ts'
+import { installPageUploadQueue, RETRY_HELD_EVENT } from './page-upload-queue.ts'
+import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
+import { forgetFramesFromBeforeLaunch } from './capture/held-frames.ts'
+import { startFailedNotice, startRefusedNotice, streamButtonTitle } from './ui/stream-status.ts'
 import { isQueuedOffline } from './shared/offline-queue.ts'
 import { installRemoteLog } from './debug/remote-log'
 import { iconLabel } from './ui/icons'
 import { askSheet } from './ui/ask-sheet.ts'
 import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, unreadLine, type ScanTally } from './ui/scan-summary.ts'
+import { addUploadedScan, mountServerLibrary, pointSavedScanLink, type ServerLibrary } from './ui/server-library.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
@@ -231,6 +234,8 @@ let requestPlaceSelection:
 // Upload selection is wired before IndexedDB and Place data finish loading, so
 // retain its current target in module state for the upload handler.
 let uploadPlaceTarget: { projectId: string | null; areaId: string | null } = { projectId: null, areaId: null }
+/** "Scans on your server" on the start screen (src/ui/server-library.ts), read again after an upload or a sign-in. */
+let serverLibrary: ServerLibrary | null = null
 /**
  * A claim on the shared file input, held while Tripod Scan is collecting one
  * spot's photos.
@@ -352,6 +357,10 @@ function cameraDeniedStatus(): string {
 }
 
 async function main() {
+  // Camera frames kept from before the app was last opened are deleted, before anything that can fail or return: a
+  // page that never gets as far as sending must not keep them either (src/capture/held-frames.ts).
+  void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)
+
   // Which page may write the scan store is settled first, before anything is wired (MAIN10-1; see
   // src/shared/scanner-lock.ts). The lock decision needs no store, so it runs here. Each write path
   // below is wired after it, and a read-only page wires its path to refuse (see wireContentUpload()
@@ -407,6 +416,8 @@ async function main() {
   mountCaptureIntent()
   // A phone app with no Scan server shows only what works without one, and says where scans are kept.
   followServerState(renderCaptureChoice)
+  // What the server holds, with the way into the editor. Nothing is asked until wireOnboarding() starts it.
+  serverLibrary = mountServerLibrary(document.getElementById('server-library'))
   // The phone apps' privacy policy, one tap from the start screen (src/ui/legal-notices.ts).
   mountStartPrivacyLink()
   // The models walks kept on this phone, when there are any (src/ui/kept-models.ts).
@@ -444,13 +455,14 @@ async function main() {
     return
   }
 
-  registerPWA({ flushQueue: !readOnlyScanner })
   // A native shell has no service worker, and its server is on another origin, which a worker could not
-  // see anyway. Nor has a build without the PWA, such as the scanner the desktop app serves to phones.
-  // The page runs the worker's queue itself there, in the same contract and database (F-15,
-  // src/page-upload-queue.ts). A read-only tab queues what it is asked to send, and leaves the sending of
-  // the queue to the writer tab, as registerPWA() does.
-  if (isNativeShell() || import.meta.env.VITE_DISABLE_PWA) installPageUploadQueue({ flush: !readOnlyScanner, notify: showQueueNotice })
+  // see anyway. Nor has a build without the PWA, such as the scanner the desktop app serves to phones, or a
+  // browser where the worker cannot register. The page runs the worker's queue itself there, in the same
+  // contract and database (F-15, src/page-upload-queue.ts). A read-only tab queues what it is asked to send,
+  // and leaves the sending of the queue to the writer tab, as registerPWA() does.
+  const runQueueHere = () => installPageUploadQueue({ flush: !readOnlyScanner, notify: showQueueNotice })
+  registerPWA({ flushQueue: !readOnlyScanner, withoutWorker: runQueueHere })
+  if (isNativeShell() || import.meta.env.VITE_DISABLE_PWA) runQueueHere()
 
   const canvas = document.getElementById('camerafeed') as HTMLCanvasElement
   const overlay = setupStatusOverlay()
@@ -820,6 +832,8 @@ async function main() {
   let roomForUpload: RoomPlanRoom | null = null
   // The file a walk with no Scan server kept its model in (src/ui/kept-models.ts), for the card after the reload.
   let keptModelName: string | undefined
+  // Whether the last save waits for a sign-in rather than the network, for what Stop says about it.
+  let savedScanNeedsSignIn = false
 
   // A tag edited or deleted after its scan went up is sent to the scans that hold it (TAM-5, src/scene/uploaded-tags.ts).
   // Each upload records the tags it carried, whichever save made it; a person's edit or Delete in History or the panel
@@ -880,6 +894,7 @@ async function main() {
         { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, roomPlan: roomForUpload },
         { download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       )
+      savedScanNeedsSignIn = result.heldForSignIn === true
       if (!noServer || !canKeepModels()) return result
       await keepModel(result.glb, result.filename, roomForUpload)
       keptModelName = result.filename
@@ -987,10 +1002,11 @@ async function main() {
   if (readOnlyScanner) history.setReadOnly()
   history.mount()
   // After a Stop reloaded the page: what was saved, and the ways on from it.
-  showSavedScanCard(
+  const savedCard = showSavedScanCard(
     () => document.getElementById('history-btn')?.click(),
     (model) => void shareKeptModel(model).catch((error: unknown) => console.warn('[kept models] could not share', error)),
   )
+  if (savedCard?.view) pointSavedScanLink(savedCard.view, savedCard.saved)
 
   // Deliberately no saveSnapshot() here. Persisting at boot wrote an empty
   // record on every page load, so the history drawer filled with "0 objects"
@@ -1682,17 +1698,19 @@ async function main() {
             ? `/viewer.html?project=${encodeURIComponent(scanEntry.projectId)}`
             : '/viewer.html?world=default'
           link.classList.remove('is-hidden')
+          // Then the scan itself, once the server says which one the file is.
+          void addUploadedScan(link, { projectId: scanEntry.projectId ?? null, filename: result.uploadedFilename })
         }
         revealDownloadLink(result.uploadedFilename)
         return { outcome: 'exported', uploadedFilename: result.uploadedFilename }
       }
 
       if (result.upload === 'queued-offline') {
-        // Not a failure: the service worker holds it and replays on reconnect.
-        // Calling this "server sync failed" sent people hunting for a problem
-        // that did not exist.
-        overlay.setStatus('⚠ Saved on this phone\n• Syncs when you are back online', 'sticky')
-        setAutosaveStatus('Scan saved — will sync when back online')
+        // Not a failure: it is held on the phone and sent later, when the network is back or, where the server asked for
+        // a sign-in, after one. Calling this "server sync failed" sent people hunting for a problem that did not exist.
+        const needsSignIn = result.heldForSignIn === true
+        overlay.setStatus(needsSignIn ? '⚠ Saved on this phone\n• Sends after you sign in' : '⚠ Saved on this phone\n• Syncs when you are back online', 'sticky')
+        setAutosaveStatus(needsSignIn ? 'Scan saved — sign in to send it' : 'Scan saved — will sync when back online')
         return { outcome: 'queued' }
       }
 
@@ -2099,14 +2117,14 @@ async function main() {
   })
   kfStreamer.onStatus = (s) => {
     cameraFrames.onStatus(s)
+    const refused = startRefusedNotice(s)
+    if (refused) overlay.setStatus(refused, 'sticky')
     if (s.active) keyframeCountClosed = false
     if (!keyframeCountClosed) latestKeyframeCount = s.sent
     const btn = document.getElementById('stream-btn') as HTMLButtonElement | null
     if (!btn) return
     showToggleState(btn, s.active)
-    btn.title = s.active
-      ? `Streaming keyframes · ${s.sent} sent${s.offline ? ' · OFFLINE' : ''}`
-      : 'Stream keyframes to server'
+    btn.title = streamButtonTitle(s)
     const countEl = document.getElementById('stream-count')
     if (countEl) countEl.textContent = s.active ? `${s.sent}` : ''
   }
@@ -2174,7 +2192,8 @@ async function main() {
         cameraFrames.requestStart(() => kfStreamer.start())
           .then((started) => { if (started) overlay.setStatus('✓ Streaming on\n• Walk the room') })
           .catch((e) => {
-            overlay.setStatus('✕ Streaming failed\n• Is the server up?')
+            const failed = startFailedNotice(e)
+            if (failed) overlay.setStatus(failed)
             console.warn('[keyframes]', e)
           })
           .finally(settleStreamToggle)
@@ -2221,7 +2240,7 @@ async function main() {
   /** What this scan holds now, for the question Stop asks and the card after it. */
   function scanTally(): ScanTally {
     const photos = [...store.captures.values()].filter((record) => record.arRunId !== undefined && record.arRunId === store.arRunId).length
-    return { photos, objects: store.currentRunDetections().size, frames: latestKeyframeCount, unread }
+    return { photos, objects: store.currentRunDetections().size, frames: latestKeyframeCount, waiting: keyframes?.waiting ?? 0, unread }
   }
 
   /** Wait for the photos still being identified, unless Stop is tapped again to save without the rest. */
@@ -2346,6 +2365,8 @@ async function main() {
     overlay.setStatus('Saving the scan…', 'sticky')
     // With Room on, RoomPlan takes the room first, and the save carries it. A read-only tab has no scan of its own to save.
     if (!readOnlyScanner) await captureRoomForScan()
+    // What the saved scan holds is what there is as it is exported: photos identified after that are not in it.
+    const exported = scanTally()
     const outcome = readOnlyScanner ? 'empty' : await saveBeforeEnding()
     const endAnyway = outcome !== 'failed' || await askSheet({
       title: noServer ? 'The model was not saved' : 'The server did not take it',
@@ -2365,11 +2386,17 @@ async function main() {
       return
     }
     // Said again on the start screen once the page reloads.
+    let rememberScan: (() => void) | undefined
     if (outcome === 'uploaded' || outcome === 'queued' || outcome === 'kept') {
-      rememberSavedScan({ ...scanTally(), where: outcome, ...(outcome === 'kept' ? { model: keptModelName } : {}) })
+      // Where it went on the server, for the card's "View in 3D".
+      const filed = outcome === 'kept'
+        ? { model: keptModelName }
+        : { projectId: sessionScanEntry?.projectId ?? null, ...(outcome === 'uploaded' ? { filename: lastUploadedFilename } : {}) }
+      rememberScan = () => rememberSavedScan({ ...exported, frames: latestKeyframeCount, waiting: keyframes?.waiting ?? 0, where: outcome, ...filed, ...(outcome === 'queued' && savedScanNeedsSignIn ? { signIn: true } : {}) })
+      rememberScan()
     }
     setStopText(outcome === 'uploaded' || outcome === 'kept' ? 'Saved ✓' : outcome === 'queued' ? 'Will send' : 'Ending…')
-    overlay.setStatus(outcome === 'uploaded' ? '✓ Saved to the server' : outcome === 'queued' ? '✓ Saved. It sends when the server is reachable' : outcome === 'kept' ? '✓ 3D model saved on this phone' : 'Ending…', 'sticky')
+    overlay.setStatus(outcome === 'uploaded' ? '✓ Saved to the server' : outcome === 'queued' ? (savedScanNeedsSignIn ? '✓ Saved. Sign in to send it' : '✓ Saved. It sends when the server is reachable') : outcome === 'kept' ? '✓ 3D model saved on this phone' : 'Ending…', 'sticky')
     const savedAt = Date.now()
     try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[end scan] rtc', e) }
     try {
@@ -2387,6 +2414,8 @@ async function main() {
         ])
       }
     } catch (e) { console.warn('[end scan] keyframes', e) }
+    // Once more, with the frames the stop sent and the ones it kept on this phone: nothing else about the scan changes.
+    rememberScan?.()
     try { provider.stop() } catch (e) { console.warn('[end scan] AR', e) }
     if (!readOnlyScanner) markScanEnded()
     // Long enough to read what happened to the scan before the page reloads.
@@ -2395,21 +2424,23 @@ async function main() {
   }
   endScanBtn.addEventListener('click', () => void stopScan())
 
+  /** What the keyframe session's finalize says when the page goes: the stop below sends it, and the streamer keeps it beside the frames it keeps. */
+  const leaveFinalizePayload = () => ({
+    glbFilename: currentSessionGlbFilename,
+    pointCount: pointCloud.count,
+    detectionCount: store.currentRunDetections().size,
+    poseCount: poseHistory.length,
+    qualitySummary: currentQualitySummary(),
+  })
+  kfStreamer.leaveFinalize = leaveFinalizePayload
+
   // Each step is isolated: a teardown is best-effort, so one failing resource
   // must not skip the ones after it (finalizing the session matters most).
   armScanTeardown(window, [
     ['rtc', () => { if (rtc?.isRunning) rtc.stop() }],
     ['autoCapture', () => { if (autoCapture.enabled) autoCapture.disable() }],
     ['keyframes', () => {
-      if (kfStreamer.active) {
-        void kfStreamer.stop({
-          glbFilename: currentSessionGlbFilename,
-          pointCount: pointCloud.count,
-          detectionCount: store.currentRunDetections().size,
-          poseCount: poseHistory.length,
-          qualitySummary: currentQualitySummary(),
-        })
-      }
+      if (kfStreamer.active) void kfStreamer.stop(leaveFinalizePayload())
     }],
     // Last, as End scan stops it. In the shells ARKit and ARCore run in the app, and leaving by a link or a reload would
     // leave them running, with the camera.
@@ -3121,9 +3152,9 @@ function setupStatusOverlay() {
 }
 
 /** The autosave line after an upload: it names what happened, so a scan that never reached the server does not read as saved. */
-function autosaveOutcomeText(result: { uploadedFilename?: string; upload: UploadOutcome }, time: string): string {
+function autosaveOutcomeText(result: { uploadedFilename?: string; upload: UploadOutcome; heldForSignIn?: boolean }, time: string): string {
   if (result.uploadedFilename) return `Autosaved ${shortName(result.uploadedFilename)} · ${time}`
-  if (result.upload === 'queued-offline') return 'Saved offline - sync pending'
+  if (result.upload === 'queued-offline') return result.heldForSignIn ? 'Waiting for sign-in' : 'Saved offline - sync pending'
   if (result.upload === 'failed') return `Not uploaded: only on this phone · ${time}`
   return `Autosaved locally · ${time}`
 }
@@ -4038,7 +4069,9 @@ function wireScanMore(): void {
 function wireOnboarding(skip: boolean): void {
   // Shell sign-in: the browser sheet hands the app back here. Outside a shell this does nothing.
   void initShellSignIn((signedIn) => {
+    if (signedIn) window.dispatchEvent(new Event(RETRY_HELD_EVENT))
     void renderFtueStatus(document.getElementById('ftue-status'), fetch, signedIn ? undefined : SIGN_IN_FAILED)
+    serverLibrary?.refresh()
     void refreshAccountControls()
   })
   // A Portal sign-in whose code was on screen when the app was reloaded (while the person approved it in the browser)
@@ -4050,8 +4083,10 @@ function wireOnboarding(skip: boolean): void {
     },
   })
 
-  // A sign-in on the overlay's second step changes what the account chip says, so it is read again once the overlay closes.
-  if (!skip && !localStorage.getItem(ONBOARDING_KEY)) void runOnboarding().then(() => refreshAccountControls())
+  // The server's scans wait for a first run to finish: the overlay covers them until then. A sign-in on the overlay's
+  // second step changes what the account chip says, so it is read again once the overlay closes.
+  if (!skip && !localStorage.getItem(ONBOARDING_KEY)) void runOnboarding().then(() => { void refreshAccountControls(); serverLibrary?.start() })
+  else serverLibrary?.start()
 
   // The help button reopens the overlay at any time. It sits above #start-screen (index.html), so
   // "at any time" includes a start screen the boot has given up on.
@@ -4212,7 +4247,7 @@ function wireContentUpload(readOnly: boolean): void {
     xhr.addEventListener('load', () => {
       if (btn) btn.removeAttribute('aria-disabled')
       if (xhr.status >= 200 && xhr.status < 300) {
-        let result: { frameCount?: number; droppedBlurry?: number } = {}
+        let result: { frameCount?: number; droppedBlurry?: number; scanId?: string } = {}
         try { result = JSON.parse(xhr.responseText) as typeof result } catch { /* ignore */ }
         const dropNote = result.droppedBlurry ? ` ${result.droppedBlurry} blurry photo${result.droppedBlurry === 1 ? '' : 's'} skipped.` : ''
         // A tripod capture words its own result, because the thing worth
@@ -4230,9 +4265,10 @@ function wireContentUpload(readOnly: boolean): void {
           // A free upload (no Place) is in the default world, so the link says so.
           openLink.href = editorPath(uploadPlaceTarget.projectId
             ? `?project=${encodeURIComponent(uploadPlaceTarget.projectId)}`
-            : '?world=default')
+            : '?world=default') + (result.scanId ? `&scan=${encodeURIComponent(result.scanId)}` : '')
           openLink.hidden = false
         }
+        serverLibrary?.refresh()
       } else {
         let message = xhr.status >= 500
           ? 'Upload failed: server unreachable, try again later'

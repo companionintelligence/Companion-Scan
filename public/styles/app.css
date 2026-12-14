@@ -3709,7 +3709,6 @@ html:has(> body.page-viewer) {
         display: flex; align-items: center; justify-content: center;
         transition: right 0.2s ease-out;
       }
-      .page-viewer #sidebar.collapsed #sidebar-collapse-btn { right: -32px; }
       .page-viewer #sidebar-collapse-btn:hover { color: #fff; background: rgba(8,28,38,0.95); }
 
       /* Lives outside the clipped sidebar so a collapsed drawer always has a way back. */
@@ -3717,7 +3716,7 @@ html:has(> body.page-viewer) {
         position: fixed;
         top: calc(56px + env(safe-area-inset-top, 0px));
         left: 0;
-        z-index: 30;
+        z-index: 19; /* under the top bar's menus (20), over the 3D view */
         display: none;
         align-items: center;
         gap: 5px;
@@ -3737,6 +3736,8 @@ html:has(> body.page-viewer) {
         box-shadow: 3px 4px 14px rgba(0,0,0,0.22);
       }
       .page-viewer #sidebar.collapsed + #sidebar-reopen-tab { display: flex; }
+      .page-viewer #sidebar-reopen-tab svg,
+      .page-viewer #details-reopen-tab svg { flex: none; }
       .page-viewer #sidebar-reopen-tab:hover { color: var(--ci-mint); border-color: rgba(114,221,212,0.55); }
 
       .page-viewer #sidebar-header {
@@ -3829,7 +3830,8 @@ html:has(> body.page-viewer) {
         display: grid;
         grid-template-columns: 20px minmax(0, 1fr) auto;
         gap: 8px;
-        align-items: center;
+        /* The checkbox and delete button stay level with the name when the checklist is open. */
+        align-items: start;
       }
 
       .page-viewer .scan-delete-btn {
@@ -3839,7 +3841,7 @@ html:has(> body.page-viewer) {
         border: 1px solid transparent;
         border-radius: 4px;
         background: transparent;
-        color: rgba(255, 255, 255, 0.42);
+        color: rgba(255, 255, 255, 0.62);
         font-size: max(13px, var(--ci-text-min));
         cursor: pointer;
       }
@@ -4015,13 +4017,16 @@ html:has(> body.page-viewer) {
         transition: transform 0.15s ease-out, background 0.2s ease-out, border-color 0.2s ease-out, color 0.2s ease-out, box-shadow 0.2s ease-out;
       }
 
-      .page-viewer .hud-btn:hover,
-      .page-viewer .sidebar-tool:hover,
-      .page-viewer .toggle-btn:hover {
-        background: rgba(114,221,212,0.08);
-        border-color: rgba(114,221,212,0.26);
-        color: var(--ci-paper);
-        box-shadow: 0 0 0 5px rgba(114,221,212,0.05);
+      /* Hover only for a pointer that can leave: a tapped toggle would otherwise keep looking on. */
+      @media (hover: hover) {
+        .page-viewer .hud-btn:hover,
+        .page-viewer .sidebar-tool:hover,
+        .page-viewer .toggle-btn:hover {
+          background: rgba(114,221,212,0.08);
+          border-color: rgba(114,221,212,0.26);
+          color: var(--ci-paper);
+          box-shadow: 0 0 0 5px rgba(114,221,212,0.05);
+        }
       }
 
       .page-viewer .hud-btn.active,
@@ -4251,7 +4256,8 @@ html:has(> body.page-viewer) {
         gap: 6px;
       }
       .page-viewer .quality-step {
-        flex: 1;
+        /* By the word's own length, so the long middle one is not cut in two. */
+        flex: 1 1 auto;
         min-width: 0;
         border: 1px solid rgba(255,255,255,0.1);
         border-radius: 5px;
@@ -4373,7 +4379,7 @@ html:has(> body.page-viewer) {
       }
 
       .page-viewer .no-selection-msg {
-        color: rgba(255,255,255,0.2);
+        color: rgba(255,255,255,0.65);
         font-size: var(--ci-text-min);
         text-align: center;
         padding: 24px 8px;
@@ -4509,6 +4515,7 @@ html:has(> body.page-viewer) {
       .page-viewer .scanner-share-head { display: grid; gap: 3px; min-width: 0; }
       .page-viewer .scanner-share-head span { font-size: var(--ci-text-min); font-weight: 800; color: var(--ci-mint); }
       .page-viewer .scanner-share-head small { font-size: var(--ci-text-min); font-weight: 600; line-height: 1.35; color: var(--ci-muted); }
+      .page-viewer .scanner-share-head small[data-tone="check"] { color: #ffc15e; }
       .page-viewer .scanner-share .world-link-actions { justify-content: flex-start; }
 
       /* Share QR. The plate is fixed light with dark modules and does NOT flip
@@ -4709,19 +4716,222 @@ html:has(> body.page-viewer) {
         opacity: 0.2;
       }
 
+      /* What is wrong or missing has to be readable, and its one button has to be tappable. */
+      .page-viewer #viewer-placeholder-text { color: rgba(255,255,255,0.82); font-size: 15px; font-weight: 700; text-align: center; padding: 0 24px; }
+      .page-viewer #viewer-placeholder-hint { color: rgba(255,255,255,0.65); opacity: 1; text-align: center; padding: 0 24px; }
+      .page-viewer .hint-coarse { display: none; }
+      @media (pointer: coarse) {
+        .page-viewer .hint-fine { display: none; }
+        .page-viewer .hint-coarse { display: inline; }
+      }
+      .page-viewer .placeholder-action {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 0 18px;
+        border: 1px solid rgba(114,221,212,0.55);
+        border-radius: 999px;
+        background: rgba(114,221,212,0.16);
+        color: var(--ci-mint);
+        font-size: 14px;
+        font-weight: 800;
+        cursor: pointer;
+        pointer-events: auto;
+      }
+
       /* ── HUD overlays ── */
       /* z-index: above the object chips, which take up to 1,000,000 from their depth (viewer.ts), so a chip never
          lies over a button. #world-hud takes the same level. */
-      .page-viewer #hud-controls {
+      /* The compass cluster, the tools and the view toggles share one dock, so none covers another. The toggles sit
+         straight over the tools, both at the foot, so they never float over the middle of the 3D view; in a narrow
+         view the pair takes a line of its own under the compass. The dock's gaps let a drag through to the 3D view. */
+      .page-viewer #view-dock {
         position: absolute;
-        bottom: 14px;
-        right: 14px;
+        left: 10px;
+        right: 10px;
+        bottom: 12px;
         z-index: 1000001;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 8px;
+        pointer-events: none;
+      }
+      .page-viewer #dock-row {
+        display: flex;
+        flex: 1 1 400px;
+        flex-direction: column-reverse;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .page-viewer #tool-dock,
+      .page-viewer #hud-controls,
+      .page-viewer #banner-slot > * { pointer-events: auto; }
+      .page-viewer #banner-slot { order: -1; flex-basis: 100%; display: flex; justify-content: center; }
+      .page-viewer #banner-slot:not(:has(> :not([hidden]))) { display: none; }
+
+      .page-viewer #tool-dock {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        max-width: 100%;
+        gap: 4px;
+        padding: 4px;
+        background: rgba(8,28,38,0.86);
+        border: 1px solid rgba(255,255,255,0.12);
+        border-radius: 10px;
+        backdrop-filter: blur(10px);
+      }
+      .page-viewer #tool-dock .hud-icon-btn {
+        flex-direction: column;
+        gap: 3px;
+        width: auto;
+        min-width: 54px;
+        min-height: 48px;
+        padding: 5px 6px;
+        border-color: transparent;
+        border-radius: 7px;
+        background: transparent;
+        backdrop-filter: none;
+        font-size: var(--ci-text-min);
+        font-weight: 700;
+      }
+      .page-viewer #tool-dock .hud-icon-btn.active,
+      .page-viewer #tool-dock .hud-icon-btn[aria-pressed="true"] {
+        border-color: rgba(114,221,212,0.65);
+        background: rgba(114,221,212,0.16);
+        color: var(--ci-mint);
+      }
+      .page-viewer #tool-dock .hud-icon-btn:focus-visible { outline: 2px solid var(--ci-mint); outline-offset: 1px; }
+
+      /* ── The banner over the view: what a tool is doing, or what is not saved (src/viewer/move-mode.ts). ── */
+      .page-viewer .mode-banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        max-width: 100%;
+        padding: 6px 6px 6px 12px;
+        background: rgba(8,28,38,0.95);
+        border: 1px solid rgba(114,221,212,0.5);
+        border-radius: 10px;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+        color: #fff;
+        font-size: var(--ci-text-min);
+        font-weight: 700;
+      }
+      .page-viewer .mode-banner[hidden] { display: none; }
+      .page-viewer .mode-banner[data-tone="check"] { border-color: #ffb74d; }
+      .page-viewer .mode-banner-icon { display: inline-flex; font-size: 18px; color: var(--ci-mint); }
+      .page-viewer .mode-banner[data-tone="check"] .mode-banner-icon { color: #ffb74d; }
+      .page-viewer .mode-banner-text { min-width: 0; }
+      .page-viewer .mode-banner-actions { display: flex; gap: 6px; }
+      .page-viewer .mode-banner-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 40px;
+        padding: 0 12px;
+        border: 1px solid rgba(255,255,255,0.2);
+        border-radius: 8px;
+        background: rgba(0,0,0,0.35);
+        color: #fff;
+        font-size: var(--ci-text-min);
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .page-viewer .mode-banner-btn.is-primary { border-color: var(--ci-mint); background: var(--ci-mint); color: #04161f; }
+      .page-viewer .mode-banner-btn:disabled { opacity: 0.5; cursor: default; }
+      @media (pointer: coarse) {
+        .page-viewer .mode-banner-btn { min-height: 44px; min-width: 44px; }
+      }
+
+      /* ── One way to show a state: icon, word, tone (src/viewer/status-chip.ts) ── */
+      .page-viewer .status-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 1px 8px 1px 6px;
+        border: 1px solid currentColor;
+        border-radius: 999px;
+        font-size: var(--ci-text-min);
+        font-weight: 800;
+        line-height: 1.7;
+        white-space: nowrap;
+        color: rgba(255,255,255,0.7);
+      }
+      .page-viewer .status-chip-icon { display: inline-flex; font-size: var(--ci-text-min); }
+      .page-viewer .status-chip[data-tone="ok"] { color: #5ee0a0; }
+      .page-viewer .status-chip[data-tone="check"] { color: #ffc15e; }
+      .page-viewer .status-chip[data-tone="problem"] { color: #ff8f86; }
+      .page-viewer .status-chip[data-tone="busy"] { color: #7cc8ff; }
+      .page-viewer .status-chip[data-tone="info"] { color: var(--ci-mint); }
+
+      /* ── The checklist a scan row opens (src/viewer/scan-health-panel.ts) ── */
+      .page-viewer .scan-health { margin-top: 6px; cursor: default; }
+      .page-viewer .scan-health > summary {
+        position: relative;
+        padding-right: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        min-height: 30px;
+        list-style: none;
+        cursor: pointer;
+      }
+      .page-viewer .scan-health > summary::-webkit-details-marker { display: none; }
+      /* Kept at the right end: in a narrow row the count wraps, never the arrow on its own. */
+      .page-viewer .scan-health > summary::after { content: '▸'; position: absolute; right: 0; top: 50%; transform: translateY(-50%); color: var(--ci-muted); }
+      .page-viewer .scan-health[open] > summary::after { content: '▾'; }
+      .page-viewer .scan-health-count { color: #ffc15e; font-size: var(--ci-text-min); font-weight: 700; }
+      .page-viewer .scan-health-score { margin: 4px 0; color: var(--ci-muted); font-size: var(--ci-text-min); }
+      .page-viewer .health-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+      .page-viewer .health-row {
+        display: grid;
+        gap: 4px;
+        padding: 6px 8px;
+        border-radius: 8px;
+        background: rgba(255,255,255,0.035);
+      }
+      .page-viewer .health-row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .page-viewer .health-row-title { order: -1; font-size: var(--ci-text-min); font-weight: 700; color: #fff; }
+      .page-viewer .health-row-text { margin: 0; color: rgba(255,255,255,0.75); font-size: var(--ci-text-min); line-height: 1.4; }
+      .page-viewer .health-action {
+        display: inline-flex;
+        align-items: center;
+        justify-self: start;
+        gap: 6px;
+        min-height: 32px;
+        padding: 0 12px;
+        border: 1px solid rgba(114,221,212,0.45);
+        border-radius: 8px;
+        background: rgba(114,221,212,0.1);
+        color: var(--ci-mint);
+        font-size: var(--ci-text-min);
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .page-viewer .health-why > summary { min-height: 28px; display: flex; align-items: center; color: var(--ci-muted); font-size: var(--ci-text-min); cursor: pointer; }
+      .page-viewer .health-limits { margin-top: 6px; color: var(--ci-muted); font-size: var(--ci-text-min); }
+      .page-viewer .health-limits > summary { min-height: 28px; cursor: pointer; }
+      .page-viewer .health-limits ul { margin: 0; padding-left: 16px; }
+      @media (pointer: coarse) {
+        .page-viewer .scan-health > summary,
+        .page-viewer .health-action,
+        .page-viewer .health-limits > summary,
+        .page-viewer .health-why > summary { min-height: 44px; }
+      }
+
+      .page-viewer #hud-controls {
         display: flex;
         gap: 6px;
         flex-wrap: wrap;
-        justify-content: flex-end;
-        max-width: 300px;
+        justify-content: center;
+        max-width: 100%;
       }
 
       .page-viewer .hud-btn {
@@ -4738,10 +4948,13 @@ html:has(> body.page-viewer) {
         cursor: pointer;
         transition: background 0.15s, color 0.15s;
       }
-      .page-viewer .hud-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
+      @media (hover: hover) {
+        .page-viewer .hud-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
+      }
 
       /* Keep the world summary aligned with the navigation aids below it. */
       .page-viewer #hud-info {
+        z-index: 1000000;
         position: absolute;
         top: 10px;
         left: 10px;
@@ -4759,13 +4972,8 @@ html:has(> body.page-viewer) {
       .page-viewer #hud-info.visible { display: block; }
 
       .page-viewer #world-hud {
-        position: absolute;
-        left: 10px;
-        bottom: 12px;
         display: grid;
         gap: 8px;
-        z-index: 1000001;
-        pointer-events: none;
       }
 
       .page-viewer .world-hud-row {
@@ -4847,11 +5055,14 @@ html:has(> body.page-viewer) {
         align-items: center;
         justify-content: center;
       }
-      .page-viewer .hud-icon-btn:hover,
-      .page-viewer .hud-icon-btn.active {
+      .page-viewer .hud-icon-btn.active,
+      .page-viewer .hud-icon-btn[aria-pressed="true"] {
         border-color: rgba(114,221,212,0.65);
         background: rgba(114,221,212,0.14);
         color: var(--ci-mint);
+      }
+      @media (hover: hover) {
+        .page-viewer .hud-icon-btn:hover { border-color: rgba(114,221,212,0.45); color: var(--ci-mint); }
       }
       .page-viewer .hud-icon-btn svg { display: block; }
 
@@ -4918,12 +5129,13 @@ html:has(> body.page-viewer) {
         display: none;
         flex-direction: column;
         gap: 8px;
-        z-index: 10;
+        z-index: 1000000;
         box-shadow: 0 8px 32px rgba(0,0,0,0.6);
       }
-      .page-viewer #inspector-panel.visible { display: flex; }
+      .page-viewer #inspector-panel.visible { display: flex; max-height: calc(100% - 100px); overflow-y: auto; }
 
       .page-viewer #inspector-title {
+        padding-right: 24px;
         font-size: max(13px, var(--ci-text-min));
         font-weight: 700;
         color: #fff;
@@ -4937,7 +5149,7 @@ html:has(> body.page-viewer) {
         top: 8px; right: 8px;
         background: transparent;
         border: none;
-        color: rgba(255,255,255,0.4);
+        color: rgba(255,255,255,0.65);
         font-size: 14px;
         cursor: pointer;
         padding: 2px 6px;
@@ -4960,6 +5172,8 @@ html:has(> body.page-viewer) {
       }
 
       .page-viewer .inspector-value {
+        /* "7.3 m" breaks between the numbers, not before the lone unit. */
+        text-wrap: balance;
         color: rgba(255,255,255,0.8);
         text-align: right;
         word-break: break-all;
@@ -5128,13 +5342,8 @@ html:has(> body.page-viewer) {
            the reader just tapped, so it wins — and nothing is lost, because the
            same world totals are in the sidebar's World tab and the readout
            returns the moment the inspector is closed. */
-        .page-viewer #viewport:has(#inspector-panel.visible) #hud-info {
+        .page-viewer #viewport:has(#inspector-panel.visible) #hud-info:not(.is-message) {
           display: none;
-        }
-
-        .page-viewer #world-hud {
-          left: 8px;
-          bottom: 8px;
         }
 
         .page-viewer #compass-widget {
@@ -5149,12 +5358,6 @@ html:has(> body.page-viewer) {
         }
 
         .page-viewer #coord-readout { width: 148px; }
-
-        .page-viewer #hud-controls {
-          right: 8px;
-          bottom: 8px;
-          max-width: 180px;
-        }
 
         .page-viewer .hud-btn {
           padding: 5px 8px;
@@ -5263,7 +5466,7 @@ html:has(> body.page-viewer) {
         padding: 10px;
         border: 1px solid rgba(114,221,212,.26);
         border-radius: 5px;
-        background: rgba(5,24,34,.98);
+        background: var(--ci-deep);
         box-shadow: 0 16px 36px rgba(0,0,0,.34);
       }
       .page-viewer .workspace-menu-panel {
@@ -5276,7 +5479,7 @@ html:has(> body.page-viewer) {
         padding:10px;
         border:1px solid rgba(114,221,212,.26);
         border-radius:5px;
-        background:rgba(5,24,34,.98);
+        background:var(--ci-deep);
         box-shadow:0 16px 36px rgba(0,0,0,.34);
       }
       .page-viewer .workspace-menu-heading { display:block; margin:1px 2px 5px; color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
@@ -5305,6 +5508,9 @@ html:has(> body.page-viewer) {
         align-items: center;
         min-width: 0;
         padding: 0 11px;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
       }
       .page-viewer #toolbar-project-name {
         max-width: 180px;
@@ -5333,6 +5539,8 @@ html:has(> body.page-viewer) {
       .page-viewer .toolbar-metric strong { color: var(--ci-paper); font-size: var(--ci-text-min); line-height: 1; }
       .page-viewer .toolbar-metric.jobs strong { color: var(--ci-mint); }
       .page-viewer .toolbar-metric.jobs.is-active { border-color: rgba(114,221,212,.44); background: rgba(114,221,212,.09); }
+      .page-viewer .toolbar-metric.jobs.has-failed { border-color: #ffc15e; }
+      .page-viewer .toolbar-metric.jobs.has-failed > span:last-child { color: #ffc15e; }
 
       .page-viewer #view-menu { position: relative; z-index: 50; }
       .page-viewer #view-menu > summary {
@@ -5357,7 +5565,7 @@ html:has(> body.page-viewer) {
         padding: 10px;
         border: 1px solid rgba(114,221,212,.26);
         border-radius: 5px;
-        background: rgba(5,24,34,.98);
+        background: var(--ci-deep);
         box-shadow: 0 16px 36px rgba(0,0,0,.34);
       }
       .page-viewer .view-menu-heading { display: block; margin: 1px 2px 7px; color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
@@ -5441,7 +5649,7 @@ html:has(> body.page-viewer) {
       .page-viewer #sidebar-header {
         position: relative;
         min-height: 64px;
-        padding: 12px 18px;
+        padding: 12px 60px 12px 18px;
       }
 
       .page-viewer #sidebar-header::before {
@@ -5464,17 +5672,16 @@ html:has(> body.page-viewer) {
         letter-spacing: 0.02em;
       }
 
+      /* Inside the drawer: it clips what hangs outside it, so a button past its edge could not be pressed. */
       .page-viewer #sidebar-collapse-btn {
         top: 12px;
-        right: -44px;
+        right: 10px;
         width: 40px;
         height: 40px;
-        border-radius: 0 var(--radius) var(--radius) 0;
+        border-radius: var(--radius);
         background: rgba(8, 28, 38, 0.98);
         font-size: 15px;
       }
-
-      .page-viewer #sidebar.collapsed #sidebar-collapse-btn { right: -44px; }
 
       .page-viewer #sidebar-reopen-tab {
         top: 72px;
@@ -5487,30 +5694,30 @@ html:has(> body.page-viewer) {
       }
 
       .page-viewer #sidebar-tabs {
-        display: grid;
-        grid-template-columns: repeat(6, minmax(0, 1fr));
-        gap: 6px;
-        padding: 10px 12px;
+        display: flex;
+        gap: 4px;
+        padding: 8px;
         border-bottom: 1px solid var(--ci-line);
-      }
-      .page-viewer #sidebar-tabs:has(#tab-btn-places[hidden]) {
-        grid-template-columns: repeat(5, minmax(0, 1fr));
       }
 
       .page-viewer .sidebar-tab {
+        flex: 1 1 0;
         min-width: 0;
-        height: 38px;
-        min-height: 38px;
+        height: 46px;
+        min-height: 46px;
         padding: 0;
         border: 1px solid transparent;
         border-radius: 5px;
         color: rgba(255, 255, 255, 0.68);
         background: rgba(255, 255, 255, 0.025);
         display: inline-flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
+        gap: 2px;
         font-size: var(--ci-text-min);
-        letter-spacing: 0.05em;
+        text-transform: none;
+        letter-spacing: 0;
         text-align: center;
       }
       .page-viewer .sidebar-tab[hidden],
@@ -5539,16 +5746,13 @@ html:has(> body.page-viewer) {
 
       .page-viewer .sidebar-tab.active .sidebar-tab-icon { color: var(--ci-mint); }
 
+      /* A word under each icon: the icons alone did not say which list each one opens. */
       .page-viewer .sidebar-tab .sidebar-tab-label {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        margin: -1px;
+        max-width: 100%;
         overflow: hidden;
-        clip: rect(0, 0, 0, 0);
+        text-overflow: ellipsis;
         white-space: nowrap;
-        border: 0;
+        line-height: 1.2;
       }
 
       .page-viewer #project-switcher {
@@ -5882,8 +6086,10 @@ html:has(> body.page-viewer) {
         position: fixed;
         top: 72px;
         right: 0;
-        z-index: 30;
+        z-index: 19; /* under the top bar's menus (20), over the 3D view */
         display: none;
+        align-items: center;
+        gap: 5px;
         min-height: 116px;
         padding: 12px 7px 12px 9px;
         border: 1px solid var(--ci-line);
@@ -5923,6 +6129,10 @@ html:has(> body.page-viewer) {
       }
 
       .page-viewer #inspector-panel { top: 10px; right: 14px; }
+      /* Clear of the closed drawer's tab, which sits over the view's right edge (a phone's tab is at the foot). */
+      @media (min-width: 721px) {
+        .page-viewer #main-area:has(> #details-drawer.collapsed) #inspector-panel { right: 44px; }
+      }
 
       .page-viewer .scan-item {
         min-height: 64px;
@@ -5952,12 +6162,12 @@ html:has(> body.page-viewer) {
         .page-viewer .toolbar-project { max-width: 116px; padding: 0 7px; }
         .page-viewer #toolbar-project-name { max-width: 102px; font-size: var(--ci-text-min); }
         .page-viewer .toolbar-metrics { display: none; }
-        .page-viewer #view-menu > summary { min-width: 44px; width: 44px; padding: 0; justify-content: center; font-size: 0; }
-        .page-viewer #view-menu > summary::after { content: '◉'; font-size: max(13px, var(--ci-text-min)); }
-        .page-viewer #share-menu > summary { min-width: 44px; width:44px; justify-content:center; padding:0; font-size:0; }
-        .page-viewer #share-menu > summary::after { content:'↗'; margin:0; font-size:14px; }
-        .page-viewer #workspace-menu > summary { min-width:44px; width:44px; justify-content:center; padding:0; font-size:0; }
-        .page-viewer #workspace-menu > summary::after { content:'☰'; margin:0; font-size:14px; }
+        /* The menus keep their words on a phone, under a glyph: a bare glyph is a guess. */
+        .page-viewer :is(#view-menu, #share-menu, #workspace-menu) > summary { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 44px; width: 44px; min-height: 44px; padding: 0; font-size: var(--ci-text-min); font-weight: 700; line-height: 1.1; }
+        .page-viewer :is(#view-menu, #share-menu, #workspace-menu) > summary::after { content: none; }
+        .page-viewer #view-menu > summary::before { content: '◉'; font-size: max(13px, var(--ci-text-min)); }
+        .page-viewer #share-menu > summary::before { content: '↗'; font-size: 14px; }
+        .page-viewer #workspace-menu > summary::before { content: '☰'; font-size: 14px; }
         .page-viewer .view-menu-panel { position: fixed; top: calc(64px + env(safe-area-inset-top, 0px)); right: 10px; width: min(270px, calc(100vw - 20px)); }
         .page-viewer .share-menu-panel { position: fixed; top:calc(64px + env(safe-area-inset-top, 0px)); left:10px; width:min(300px, calc(100vw - 20px)); }
         .page-viewer .workspace-menu-panel { position:fixed; top:calc(64px + env(safe-area-inset-top, 0px)); right:10px; width:min(260px, calc(100vw - 20px)); }
@@ -6008,7 +6218,7 @@ html:has(> body.page-viewer) {
         .page-viewer #sidebar-header {
           display: flex;
           min-height: 52px;
-          padding: 9px 16px;
+          padding: 9px 60px 9px 16px;
           border-bottom: 0;
         }
 
@@ -6032,10 +6242,7 @@ html:has(> body.page-viewer) {
           border-radius: 5px;
         }
 
-        .page-viewer #sidebar.collapsed #sidebar-collapse-btn { right: 10px; }
-
-        .page-viewer #sidebar-tabs { grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 8px 12px 10px; }
-        .page-viewer #sidebar-tabs:has(#tab-btn-places[hidden]) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+        .page-viewer #sidebar-tabs { padding: 8px 12px 10px; }
 
         .page-viewer #sidebar-layer-info {
           max-height: 210px;
@@ -6046,8 +6253,8 @@ html:has(> body.page-viewer) {
 
         .page-viewer .sidebar-tab {
           min-width: 0;
-          height: 44px;
-          min-height: 44px;
+          height: 48px;
+          min-height: 48px;
           padding: 0;
         }
 
@@ -6109,12 +6316,6 @@ html:has(> body.page-viewer) {
 
         .page-viewer #inspector-panel { top: 8px; right: 8px; }
 
-        .page-viewer #hud-controls {
-          right: 10px;
-          bottom: 12px;
-          max-width: 190px;
-        }
-
         /* The menus' panels above are position: fixed, but the toolbar's backdrop-filter made the toolbar their
            containing block, and the toolbar's own overflow (it scrolls sideways here) clipped them away: View, Share
            and Workspace opened onto nothing, and a tap meant for them reached the 3D view. Without the filter the
@@ -6132,21 +6333,61 @@ html:has(> body.page-viewer) {
           overflow-y: auto;
         }
 
-        /* The HUD's two clusters sat at the foot of the 3D view, under the open sheet or, with both sheets shut,
-           under their reopen tabs: the bounds button and its row could not be tapped. With a sheet open, the
-           buttons go in one row just above it, and the compass, scale and measure wait for the sheet to shut,
-           since the sheet leaves too little of the view to measure in. */
-        .page-viewer #hud-controls {
+        /* The dock sat at the foot of the 3D view, under the open sheet or, with both sheets shut, under their reopen
+           tabs: its buttons could not be tapped. It stays above the tabs, and above a sheet when one is open. From the
+           top: the mode banner, the view toggles in a column, then at the foot the compass and scale over the tools.
+           With a sheet open the toggles, compass and scale wait for it to shut: the sheet leaves them no room. */
+        .page-viewer #view-dock {
+          top: 8px;
+          left: 8px;
+          right: 8px;
           bottom: 72px;
-          max-width: calc(100% - 20px);
+          flex-direction: column;
           flex-wrap: nowrap;
-          overflow-x: auto;
+          align-items: flex-start;
+          justify-content: flex-end;
+          gap: 6px;
         }
-
-        .page-viewer #world-hud { bottom: 124px; }
+        .page-viewer #dock-row { display: contents; }
+        .page-viewer #banner-slot { order: -2; flex-basis: auto; align-self: stretch; }
+        .page-viewer #hud-controls {
+          order: -1;
+          flex-direction: column;
+          flex-wrap: nowrap;
+          min-height: 0;
+          overflow-y: auto;
+          scrollbar-width: none;
+          margin: 0 0 auto;
+          max-width: none;
+          justify-content: flex-start;
+        }
+        .page-viewer #hud-controls .hud-btn {
+          flex: none;
+          flex-direction: column;
+          justify-content: center;
+          gap: 2px;
+          width: 60px;
+          min-height: 46px;
+          padding: 4px 2px;
+          font-size: var(--ci-text-min);
+        }
+        .page-viewer #hud-controls .hud-btn svg { width: 17px; height: 17px; }
+        .page-viewer #tool-dock { order: 1; flex: none; align-self: center; margin: 0; }
+        .page-viewer #tool-dock .hud-icon-btn { min-width: 52px; }
+        .page-viewer #coord-readout { display: none; }
+        /* The info card sits under the banner while there is one. */
+        .page-viewer #viewport:has(#banner-slot > :not([hidden])) #inspector-panel { top: 112px; }
+        /* Messages ("Tap two points", "Check 1 of 3") read above the tools, beside the compass. */
+        .page-viewer #hud-info { top: auto; left: auto; right: 8px; bottom: 142px; max-width: 180px; }
 
         .page-viewer #main-area:has(> #sidebar:not(.collapsed)) #hud-controls,
-        .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #hud-controls {
+        .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #hud-controls,
+        /* One sheet at a time: the other's tab would only show through it. */
+        .page-viewer #main-area:has(> #sidebar:not(.collapsed)) #details-reopen-tab,
+        .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #sidebar-reopen-tab { display: none; }
+
+        .page-viewer #main-area:has(> #sidebar:not(.collapsed)) #view-dock,
+        .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #view-dock {
           bottom: calc(min(58vh, 500px) + 8px);
         }
 
@@ -6154,6 +6395,47 @@ html:has(> body.page-viewer) {
         .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #world-hud {
           display: none;
         }
+      }
+
+      /* ── A short screen (a phone held sideways, at any width): toggles along the top, compass and tools along the
+         foot ── */
+      @media (max-height: 500px) {
+        .page-viewer #view-dock {
+          top: 8px;
+          display: grid;
+          grid-template-columns: auto minmax(0, 1fr);
+          grid-template-rows: auto minmax(0, 1fr) auto;
+          grid-template-areas: "views views" "banner banner" "hud tools";
+          column-gap: 8px;
+        }
+        .page-viewer #dock-row { display: contents; }
+        /* The margin clears the drawer's tab on the left edge. */
+        /* With both drawers open the view is narrower than the row, which then scrolls inside it. */
+        .page-viewer #hud-controls { grid-area: views; justify-self: start; align-self: start; flex-direction: row; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin: 0 0 0 40px; max-width: calc(100% - 40px); }
+        .page-viewer #hud-controls .hud-btn {
+          flex: none;
+          flex-direction: column;
+          justify-content: center;
+          gap: 2px;
+          width: 56px;
+          min-height: 44px;
+          padding: 3px 2px;
+          font-size: var(--ci-text-min);
+        }
+        .page-viewer #banner-slot { grid-area: banner; align-self: start; }
+        .page-viewer #world-hud { grid-area: hud; align-self: end; }
+        .page-viewer #tool-dock { grid-area: tools; align-self: end; justify-self: center; margin: 0; }
+        .page-viewer #coord-readout { display: none; }
+        /* Under the toggles, so an open drawer's narrower view does not put one over the other. */
+        .page-viewer #inspector-panel.visible { top: 60px; right: 44px; max-height: calc(100% - 140px); }
+        .page-viewer #hud-info { top: auto; left: auto; right: 8px; bottom: 82px; max-width: 200px; }
+        .page-viewer #hud-info:not(.is-message) { display: none; }
+      }
+
+      /* The smallest phones held sideways have no room for the tools and the Move bar with a sheet open: the bar wins. */
+      @media (max-height: 500px) and (max-width: 720px) {
+        .page-viewer #main-area:has(> #sidebar:not(.collapsed)) #viewport:has(#banner-slot > :not([hidden])) #tool-dock,
+        .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #viewport:has(#banner-slot > :not([hidden])) #tool-dock { display: none; }
       }
 
       /* ── Details (Edit tab): what an object is, in Companion Memory's Thing fields (src/viewer/object-details-panel.ts) ── */
@@ -6302,7 +6584,7 @@ html:has(> body.page-viewer) {
 
       /* A splat made on this phone: the splat alone, with its own bar (src/viewer/solved-splat.ts). */
       body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab,
-        #viewer-placeholder, #hud-info, #world-hud, #inspector-panel, #hud-controls) {
+        #viewer-placeholder, #hud-info, #view-dock, #world-hud, #inspector-panel, #hud-controls) {
         display: none !important;
       }
       .page-viewer #solved-splat-bar {
@@ -6310,7 +6592,7 @@ html:has(> body.page-viewer) {
         left: max(10px, env(safe-area-inset-left));
         right: max(10px, env(safe-area-inset-right));
         bottom: max(10px, env(safe-area-inset-bottom));
-        z-index: 50;
+        z-index: 1000000;
         display: flex;
         align-items: center;
         flex-wrap: wrap;
@@ -6687,16 +6969,18 @@ html:has(> body.page-viewer) {
 .page-viewer .viewer-livefeed-icon { font-size: 22px; }
 
 /* ===== COMPONENT: viewer-measure labels (src/viewer/measure.ts, measure-area-tool.ts) ===== */
-/* --label-x / --label-y are the projected screen position, set per frame from script. */
+/* --label-x / --label-y are the projected screen position, set per frame from script.
+   Stacking over the 3D view: object chips (below 999,999), then a measurement's readout (999,999), then the info cards
+   (1,000,000), then the docks, tool panels and prompts (from 1,000,001), so no card can cover a tool. */
 .page-viewer .viewer-measure-label {
   position: absolute; left: var(--label-x); top: var(--label-y); transform: translate(-50%,-130%); padding: 3px 9px; border-radius: 3px;
   background: rgba(255,214,0,0.92); color: #1a1500; font-size: 12px; font-weight: 800;
-  pointer-events: none; z-index: 60; white-space: nowrap;
+  pointer-events: none; z-index: 999999; white-space: nowrap;
 }
 .page-viewer .measure-area-label {
   position: absolute; left: var(--label-x); top: var(--label-y); transform: translate(-50%,-50%); padding: 2px 7px; border-radius: 3px;
   background: rgba(8,28,38,0.9); color: #b8fff7; font-size: 11px; font-weight: 700;
-  pointer-events: none; z-index: 60; white-space: nowrap;
+  pointer-events: none; z-index: 999999; white-space: nowrap;
 }
 
 
@@ -7220,6 +7504,23 @@ html:has(:where(.page-agents)), .page-agents { background: var(--background); co
 .page-agents .questions { display: grid; gap: 6px; padding-left: 18px; }
 .page-agents code { font-family: var(--font-mono); font-size: 12.5px; background: #031018; border: 1px solid var(--line); border-radius: 3px; padding: 1px 5px; }
 .page-agents button:focus-visible, .page-agents a:focus-visible, .page-agents input:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+/* Whether agents can get in at all, above the steps. The mark repeats the tone in a shape, so colour is not alone. */
+.page-agents .server-status { border: 1px solid var(--line); border-left-width: 4px; border-radius: 5px; padding: 12px 14px 12px 44px; position: relative; background: var(--card); display: grid; gap: 4px; }
+.page-agents .server-status::before { position: absolute; left: 14px; top: 12px; font-weight: 700; content: '?'; color: var(--muted); }
+.page-agents .server-status p { font-size: 13px; }
+.page-agents .server-status[data-tone="ok"] { border-left-color: #34d399; }
+.page-agents .server-status[data-tone="ok"]::before { content: '✓'; color: #34d399; }
+.page-agents .server-status[data-tone="check"] { border-left-color: var(--warning); }
+.page-agents .server-status[data-tone="check"]::before { content: '!'; color: var(--warning); }
+.page-agents .server-status[data-tone="problem"] { border-left-color: #ef7070; }
+.page-agents .server-status[data-tone="problem"]::before { content: '✗'; color: #ef7070; }
+.page-agents .questions li span { margin-right: 8px; }
+.page-agents .btn.copy-question { padding: 2px 10px; font-size: 12px; }
+@media (pointer: coarse) {
+  .page-agents .tabs button, .page-agents .btn { min-height: 44px; }
+  .page-agents .place { min-height: 48px; }
+  .page-agents .place input { width: 22px; height: 22px; }
+}
 @media (max-width: 560px) {
   .page-agents { padding: 18px 12px 48px; }
   .page-agents header h1 { font-size: 22px; }
@@ -7873,3 +8174,392 @@ html:has(:where(.page-smoke)), .page-smoke {
 /* ===== PAGE: camera-check ===== */
 .page-camera-check { font: 16px system-ui; background: #061019; color: #eff0f0; padding: 16px; }
 .page-camera-check .preview { width: 60vw; border: 1px solid #72ddd4; margin-top: 12px; }
+/* For public/styles/app.css. Editor access from every server: the copy field (src/ui/copy-text.ts) and "Open on
+   another device" (src/viewer/device-entry.ts). Viewer and agents page variables are spelled out per page. */
+
+/* ── A copy the page could not make itself: the text, selected, to copy by hand. ── */
+.page-viewer .copy-fallback,
+.page-agents .copy-fallback { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 6px; align-items: start; width: 100%; }
+.page-viewer .copy-fallback-note,
+.page-agents .copy-fallback-note { grid-column: 1 / -1; line-height: 1.4; }
+.page-viewer .copy-fallback-note { color: var(--ci-muted); font-size: 11px; }
+.page-agents .copy-fallback-note { color: var(--muted); font-size: 13px; }
+.page-viewer .copy-fallback-text,
+.page-agents .copy-fallback-text {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid rgba(114,221,212,0.45);
+  border-radius: 5px;
+  background: #031018;
+  font-family: var(--font-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 16px; /* under 16px, iOS zooms the page when the field takes focus */
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.page-viewer .copy-fallback-text { color: var(--ci-paper); }
+.page-agents .copy-fallback-text { color: var(--paper); }
+.page-viewer .copy-fallback.is-secret .copy-fallback-text,
+.page-agents .copy-fallback.is-secret .copy-fallback-text { color: transparent; text-shadow: 0 0 7px rgba(239,240,240,0.55); }
+.page-viewer .copy-fallback.is-secret .copy-fallback-text::selection,
+.page-agents .copy-fallback.is-secret .copy-fallback-text::selection { color: transparent; background: rgba(114,221,212,0.35); }
+.page-viewer .copy-fallback-close,
+.page-agents .copy-fallback-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 5px;
+  background: rgba(255,255,255,0.04);
+  font-size: 18px;
+  cursor: pointer;
+}
+.page-viewer .copy-fallback-close { color: var(--ci-paper); }
+.page-agents .copy-fallback-close { color: var(--paper); }
+
+/* ── "Open on another device", in the Share menu. ── */
+/* With a code open the menu is taller than a short window: it scrolls at every width, as it does on a phone. */
+.page-viewer .share-menu-panel { max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px)); overflow-y: auto; }
+.page-viewer .share-entry-label svg { vertical-align: -2px; }
+.page-viewer .share-device { display: grid; gap: 8px; padding: 4px 2px 8px; }
+.page-viewer .share-device[hidden] { display: none; }
+.page-viewer .share-device .qr-plate { justify-self: center; width: min(100%, 260px); }
+.page-viewer .share-device .qr-plate svg { max-width: 240px; margin: 0 auto; }
+.page-viewer .share-device-note { color: var(--ci-muted); font-size: 11px; line-height: 1.45; }
+.page-viewer .share-device-note[data-tone="check"] { color: #ffc15e; }
+.page-viewer .share-device-url { display: block; color: var(--ci-mint); font-size: 10.5px; line-height: 1.4; overflow-wrap: anywhere; user-select: all; }
+.page-viewer .share-device-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  border: 1px solid rgba(114,221,212,0.45);
+  border-radius: 5px;
+  background: rgba(114,221,212,0.12);
+  color: var(--ci-mint);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* ── Help: how to move around, and what the colours in the 3D view mean (viewer.html #help-menu) ── */
+.page-viewer #help-menu { position: relative; z-index: 51; }
+.page-viewer #help-menu > summary { display: flex; align-items: center; justify-content: center; min-height: 38px; min-width: 38px; padding: 0 10px; border: 1px solid var(--ci-line); border-radius: 5px; background: rgba(255,255,255,0.035); color: var(--ci-paper); cursor: pointer; font-size: 10px; font-weight: 800; list-style: none; }
+.page-viewer #help-menu > summary::-webkit-details-marker { display: none; }
+.page-viewer #help-menu[open] > summary { border-color: rgba(114,221,212,.42); background: rgba(114,221,212,.1); }
+.page-viewer .help-menu-panel { position: absolute; top: calc(100% + 8px); right: 0; width: 290px; max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px)); overflow-y: auto; padding: 12px; border: 1px solid rgba(114,221,212,.26); border-radius: 5px; background: var(--ci-deep); box-shadow: 0 16px 36px rgba(0,0,0,.34); color: var(--ci-paper); font-size: 12px; line-height: 1.45; }
+.page-viewer .help-menu-heading { display: block; margin: 0 0 8px; color: var(--ci-muted); font-size: 9px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.page-viewer .help-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; margin: 0 0 14px; }
+.page-viewer .help-list dt { color: var(--ci-mint); font-weight: 800; }
+.page-viewer .help-list dd { margin: 0; }
+.page-viewer .help-touch { display: none; }
+.page-viewer .help-key { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.page-viewer .help-key li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: center; }
+.page-viewer .help-swatch { justify-self: center; width: 18px; height: 12px; border-radius: 2px; }
+.page-viewer .help-swatch.is-bounds { border: 2px solid #4fc3f7; }
+.page-viewer .help-swatch.is-unsure { border: 1px solid rgba(255,183,77,0.9); background: rgba(255,183,77,0.3); }
+.page-viewer .help-swatch.is-photo { border: 2px solid #ffd54f; }
+.page-viewer .help-swatch.is-path { height: 3px; background: #ff8a65; }
+.page-viewer .help-swatch.is-anchor { width: 9px; height: 9px; border-radius: 50%; background: #ff5c5c; box-shadow: 8px 0 0 #ffffff; justify-self: start; }
+
+@media (pointer: coarse) {
+  .page-viewer .help-touch { display: inline; }
+  .page-viewer .help-mouse { display: none; }
+}
+
+/* A panel shown as a popover (wireMenuPanels, src/viewer/editor-layout.ts) is drawn in the top layer, past the top bar that
+   scrolls sideways and clips what is fixed inside it on iOS. The browser's own popover box is centred and fills every side:
+   it keeps the place each panel was given above, from the side it was given it. */
+.page-viewer :is(.help-menu-panel, .view-menu-panel, .workspace-menu-panel):popover-open { left: auto; bottom: auto; margin: 0; height: auto; }
+.page-viewer .share-menu-panel:popover-open { right: auto; bottom: auto; margin: 0; height: auto; }
+
+@media (max-width: 720px) {
+  .page-viewer #help-menu > summary { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 44px; min-width: 44px; min-height: 44px; padding: 0; font-size: 9px; font-weight: 700; line-height: 1.1; }
+  .page-viewer #help-menu > summary::after { content: none; }
+  .page-viewer #help-menu > summary::before { content: '?'; font-size: 15px; }
+  .page-viewer .help-menu-panel { position: fixed; top: calc(64px + env(safe-area-inset-top, 0px)); right: 10px; width: min(300px, calc(100vw - 20px)); }
+}
+/* ── "Scans on your server" on the scanner's start screen (src/ui/server-library.ts). Every control is at least 48px
+      tall: a finger on a phone and a controller ray in a headset browser. ── */
+.page-scan #server-library:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  padding: 12px;
+  border: 1px solid var(--ci-line);
+  border-radius: 10px;
+  background: var(--ci-bg-elevated);
+  color: var(--ci-text);
+  text-align: left;
+}
+.page-scan .server-library-icon { display: inline-flex; flex: none; font-size: 18px; }
+.page-scan .server-library-head { display: flex; align-items: center; gap: 10px; }
+.page-scan .server-library-head > .server-library-icon { color: var(--ci-accent); font-size: 24px; }
+.page-scan .server-library-headings { flex: 1 1 auto; min-width: 0; }
+.page-scan .server-library-title { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.3; }
+.page-scan .server-library-status { margin: 0; color: var(--ci-muted); font-size: 12px; line-height: 1.4; }
+.page-scan .server-library-refresh {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--ci-line);
+  border-radius: 8px;
+  background: var(--ci-surface);
+  color: var(--ci-text);
+  cursor: pointer;
+}
+.page-scan .server-library-refresh[aria-busy="true"] { cursor: progress; }
+.page-scan .server-library-refresh[aria-busy="true"] .server-library-icon { animation: server-library-spin 1s linear infinite; }
+@keyframes server-library-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .page-scan .server-library-refresh[aria-busy="true"] .server-library-icon { animation: none; opacity: 0.5; }
+}
+
+.page-scan .server-library-body { display: flex; flex-direction: column; gap: 8px; }
+.page-scan .server-library-places,
+.page-scan .server-library-scans { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.page-scan .server-library-place { border: 1px solid var(--ci-line); border-radius: 8px; background: var(--ci-surface); }
+.page-scan .server-library-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ci-text);
+  text-align: left;
+  cursor: pointer;
+}
+.page-scan .server-library-toggle > .server-library-icon { color: var(--ci-accent); }
+.page-scan .server-library-names { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+.page-scan .server-library-name,
+.page-scan .server-library-scan-name { overflow-wrap: anywhere; font-size: 14px; font-weight: 700; line-height: 1.35; }
+.page-scan .server-library-meta { color: var(--ci-muted); font-size: 12px; line-height: 1.4; }
+.page-scan .server-library-chevron { flex: none; color: var(--ci-muted); }
+.page-scan .server-library-chevron::before { content: '▸'; }
+.page-scan .server-library-toggle[aria-expanded="true"] .server-library-chevron::before { content: '▾'; }
+.page-scan .server-library-panel:not([hidden]) { display: flex; flex-direction: column; gap: 8px; padding: 0 8px 8px; }
+.page-scan .server-library-scan {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.24);
+}
+.page-scan .server-library-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.page-scan .server-library-why { margin: 0; color: var(--ci-muted); font-size: 12px; line-height: 1.45; }
+.page-scan .server-library-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.page-scan .server-library-actions > .server-library-action { flex: 1 1 120px; }
+.page-scan .server-library-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--ci-line-strong);
+  border-radius: 8px;
+  background: var(--ci-surface-strong);
+  color: var(--ci-text);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+.page-scan .server-library-action.is-primary { border-color: var(--ci-accent); background: var(--ci-accent); color: #04161f; }
+.page-scan .server-library-vr { border-color: rgba(114, 221, 212, 0.45); color: var(--ci-accent); }
+.page-scan .server-library-toggle:focus-visible,
+.page-scan .server-library-action:focus-visible,
+.page-scan .server-library-refresh:focus-visible { outline: 2px solid var(--ci-accent); outline-offset: 2px; }
+@media (hover: hover) {
+  .page-scan .server-library-toggle:hover,
+  .page-scan .server-library-refresh:hover { background: rgba(114, 221, 212, 0.1); }
+  .page-scan .server-library-action:hover { filter: brightness(1.12); }
+}
+
+.page-scan .server-library-note { margin: 0; color: var(--ci-muted); font-size: 12px; line-height: 1.5; }
+.page-scan .server-library-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  border-radius: 8px;
+}
+.page-scan .server-library-notice[data-problem="sign-in"] { border-color: rgba(114, 221, 212, 0.45); }
+.page-scan .server-library-notice > .server-library-icon { color: var(--warning); }
+.page-scan .server-library-notice[data-problem="sign-in"] > .server-library-icon { color: var(--ci-accent); }
+.page-scan .server-library-notice > p { flex: 1 1 200px; margin: 0; font-size: 12px; line-height: 1.5; }
+.page-scan .server-library-notice > .server-library-action { flex: 1 1 100%; }
+.page-scan .server-library-notice > .server-library-failed { flex-basis: 100%; color: var(--destructive); }
+
+/* The editor's status chip (src/viewer/status-chip.ts), for this list. */
+.page-scan #server-library .status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px 2px 7px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.6;
+  color: var(--ci-muted);
+}
+.page-scan #server-library .status-chip-icon { display: inline-flex; font-size: 13px; }
+.page-scan #server-library .status-chip[data-tone="ok"] { color: var(--success); }
+.page-scan #server-library .status-chip[data-tone="check"] { color: var(--warning); }
+.page-scan #server-library .status-chip[data-tone="problem"] { color: var(--destructive); }
+.page-scan #server-library .status-chip[data-tone="busy"] { color: #7cc8ff; }
+.page-scan #server-library .status-chip[data-tone="info"] { color: var(--ci-accent); }
+
+/* The start screen's floating "?" sits at the top right of a phone: keep the list's Refresh out from under it. */
+@media (max-width: 720px) {
+  .page-scan .server-library-head { padding-right: 46px; }
+}
+/* ===== PAGE: xr-world (headset editor): help with icons, link to the flat editor ===== */
+.page-xr-world .panel {
+  max-height: calc(100dvh - 88px);
+  overflow-y: auto;
+}
+.page-xr-world .help li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 14px;
+}
+.page-xr-world .help-icon {
+  flex: none;
+  display: inline-flex;
+  margin-top: 1px;
+  font-size: 20px;
+  color: var(--accent);
+}
+.page-xr-world .flat-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  margin-top: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.page-xr-world .flat-link:focus-visible,
+.page-xr-world .btn:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+/* A short window (a phone on its side) keeps the status and both actions in view. */
+@media (max-height: 520px) {
+  .page-xr-world .help {
+    display: none;
+  }
+}
+
+/* ── Editor: fingers, short screens and notches ─────────────────────────────── */
+
+/* Fingers need room: the Edit panel's controls, the scan rows and the inspector get full-size targets. */
+@media (pointer: coarse) {
+  .page-viewer .tag-chip { min-height: 40px; padding: 0 12px; font-size: 12px; }
+  .page-viewer #catalogue-search { min-height: 40px; }
+  .page-viewer #edit-panel-content :is(.job-btn, .transform-btn, .ci-input, .details-input) { min-height: 44px; }
+  .page-viewer .details-actions { flex-wrap: wrap; }
+  /* Delete on its own row, away from Save and Discard. */
+  .page-viewer .details-actions .details-delete { flex: 1 1 100%; margin-top: 10px; }
+  .page-viewer #inspector-close { top: 0; right: 0; min-width: 44px; min-height: 44px; }
+  .page-viewer #inspector-title { padding-right: 34px; }
+  .page-viewer .scan-visible { width: 28px; height: 28px; margin: 0; }
+  /* The row's first column grows with the box, or the name starts against it. */
+  .page-viewer .scan-item { grid-template-columns: 28px minmax(0, 1fr) auto; padding-inline: 12px; }
+  .page-viewer .scan-delete-btn { min-width: 44px; min-height: 44px; }
+}
+
+/* On a short screen (a phone on its side) a menu scrolls rather than running off the foot of it. */
+@media (min-width: 721px) and (max-height: 640px) {
+  .page-viewer :is(.view-menu-panel, .share-menu-panel, .workspace-menu-panel) {
+    max-height: calc(100dvh - 72px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* The page reaches under a phone's notch and home bar (viewport-fit=cover): controls stay clear of both. */
+@media (max-width: 720px) {
+  .page-viewer :is(#sidebar, #details-drawer):not(.collapsed) { padding-bottom: env(safe-area-inset-bottom); }
+  .page-viewer #sidebar-reopen-tab,
+  .page-viewer #details-reopen-tab { bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .page-viewer #view-dock { bottom: calc(72px + env(safe-area-inset-bottom)); }
+}
+@media (min-width: 721px) and (max-height: 500px) {
+  .page-viewer #view-dock {
+    left: max(10px, env(safe-area-inset-left));
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+/* A small phone held sideways: the two drawer buttons go to the corners and the tools sit between them. */
+@media (max-height: 500px) and (max-width: 720px) {
+  .page-viewer #sidebar-reopen-tab { left: max(8px, env(safe-area-inset-left)); bottom: calc(10px + env(safe-area-inset-bottom)); transform: none; }
+  .page-viewer #details-reopen-tab { right: max(8px, env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .page-viewer #view-dock { bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .page-viewer #hud-controls { margin-left: 0; }
+  .page-viewer #world-hud { display: none; }
+}
+
+/* The Area panel stays clear of the view toggles, so labels can still be hidden while picking points. */
+@media (max-width: 720px) {
+  .page-viewer #measure-area-panel { left: 76px; max-width: calc(100% - 84px); }
+}
+@media (max-height: 500px) {
+  .page-viewer #measure-area-panel { top: 60px; left: 10px; max-height: calc(100% - 160px); min-height: 0; max-width: calc(100% - 20px); }
+}
+@media (max-height: 500px) and (max-width: 720px) {
+  .page-viewer #measure-area-panel { max-height: calc(100% - 132px); }
+}
+
+/* The Room map, the Area panel and the photo viewer stay clear of the Scans tab while that drawer is shut. */
+@media (min-width: 721px) {
+  .page-viewer #main-area:has(> #sidebar.collapsed) .schematic-map-panel { left: 44px; }
+  .page-viewer #main-area:has(> #sidebar.collapsed) :is(#measure-area-panel, #photo-viewer) { left: 44px; max-width: calc(100% - 54px); }
+}
+
+/* The narrowest phones give the Place's name the wordmark's room. */
+@media (max-width: 380px) {
+  .page-viewer #top-toolbar-title { display: none; }
+}
+
+/* On a small screen the Move bar names the thing: the info card would only be in the way of its arrows. */
+@media (max-width: 720px), (max-height: 500px) {
+  .page-viewer #viewport:has(#move-banner:not([hidden])) #inspector-panel { display: none; }
+}
+
+/* A field's hint text is read, not decoration. */
+.page-viewer :is(input, textarea)::placeholder { color: rgba(255, 255, 255, 0.55); opacity: 1; }
+
+/* On a desktop or a tablet the scene's layers have the left rail to themselves. */
+@media (min-width: 721px) and (min-height: 501px) {
+  .page-viewer #sidebar > #sidebar-layer-info { flex: 1 1 auto; min-height: 0; max-height: none; }
+}

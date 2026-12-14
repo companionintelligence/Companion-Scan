@@ -93,7 +93,8 @@ test.describe('editor with test-home data', () => {
       expect(distance).toBeGreaterThan(0.01)
       expect(distance).toBeLessThan(500)
       await expect(page.locator('#measure-label')).toBeVisible()
-      await expect(page.locator('#measure-label')).toContainText(/m$/)
+      // The seeded homes record no unit, so the label says the metres are not confirmed.
+      await expect(page.locator('#measure-label')).toContainText(/\d m\b/)
     }
   })
 

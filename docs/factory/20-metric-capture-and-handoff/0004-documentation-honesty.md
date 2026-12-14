@@ -64,7 +64,7 @@ None.
 - [x] `tests/unit/server/wp-a-auth.test.ts`: sign-in is strict even with both flags set to `0`.
 - [x] `tests/unit/server/server_core_world_access.test.ts`: what reads without a credential, and what each write needs,
   with sign-in on; what the Place, scan and process-scan routes allow with no world token, with sign-in on and with
-  `WORLD_STRICT_AUTH=1` alone; and that a direct sign-in ends on the default world's owner link.
+  `WORLD_STRICT_AUTH=1` alone; and that a direct sign-in ends in the editor with no token in the address.
 - [x] `tests/unit/node/mobile_shell_config.test.ts`: the iOS app removes only the older copy of a world map.
 
 ```

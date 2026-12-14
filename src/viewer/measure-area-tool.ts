@@ -172,8 +172,11 @@ export class AreaMeasureTool {
     return this._closed ? measurePolygon(this._picked.map((p) => p.position)) : null
   }
 
+  /** The page's pointer is a finger, so the prompts say "tap". */
+  touch = false
+
   view(): AreaView {
-    return areaView(this._picked.map((p) => p.position), this._picked.map((p) => p.source), this._closed)
+    return areaView(this._picked.map((p) => p.position), this._picked.map((p) => p.source), this._closed, this.touch)
   }
 
   setActive(active: boolean): void {
@@ -326,6 +329,7 @@ function lines(into: HTMLElement, text: readonly string[], className: string): v
 /** Wire the area tool to the editor page (viewer.html `#btn-measure-area`, `#measure-area-panel`). */
 export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
   const tool = new AreaMeasureTool(host.getScene, host.scanOf, host)
+  tool.touch = window.matchMedia?.('(pointer: coarse)').matches ?? false
   const viewport = element('viewport')
   const canvas = element<HTMLCanvasElement>('viewer-canvas')
   const button = element<HTMLButtonElement>('btn-measure-area')
@@ -347,7 +351,7 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
     button.classList.toggle('active', tool.active)
     button.setAttribute('aria-pressed', String(tool.active))
     const view = tool.view()
-    status.textContent = tool.missed ? 'No scan surface under that click. ' + view.status : view.status
+    status.textContent = tool.missed ? `No scan surface under that ${tool.touch ? 'tap' : 'click'}. ` + view.status : view.status
     results.replaceChildren()
     lines(results, view.rows, 'measure-area-row')
     lines(results, view.warnings, 'measure-area-warning')
@@ -492,6 +496,7 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
       event.preventDefault()
       tool.undo()
     } else if (event.key === 'Escape') {
+      event.preventDefault()
       if (tool.points.length > 0) tool.clear()
       else setActive(false)
     }

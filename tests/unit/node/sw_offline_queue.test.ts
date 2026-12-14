@@ -61,9 +61,16 @@ test('writes to the scan routes are queued, and reads and inference never are', 
   assert.equal(queued('POST', '/upload-scan'), true)
   assert.equal(queued('PUT', '/worlds/default/pins'), true)
   assert.equal(queued('PATCH', '/projects/p1'), true)
-  assert.equal(queued('POST', '/sessions/s1/keyframes'), true)
+  assert.equal(queued('POST', '/sessions/s1/finalize'), true)
   assert.equal(queued('GET', '/upload-scan'), false, 'a read has nothing to replay')
   assert.equal(queued('POST', '/infer'), false, 'the caller is waiting for the answer')
+})
+
+test('camera frames are never queued, nor the request that opens a session for them', () => {
+  // The queue sends from a worker, which can run after the app has been closed. The page keeps frames itself, for its
+  // own run (src/capture/held-frames.ts). Whatever the request says of itself.
+  assert.equal(queued('POST', '/sessions/s1/keyframes'), false)
+  assert.equal(queued('POST', '/sessions'), false)
 })
 
 test('the queue matches whole path segments, so a longer route is not swept in', () => {
@@ -186,6 +193,8 @@ interface Queue {
   /** The writes the worker made to the network, in order. */
   sent: Array<{ url: string; method: string }>
   seed(row: Row): void
+  /** Takes a row out as the page does when the person answers Delete. */
+  remove(id: string): void
   /** Delivers a message to the worker as a page's postMessage does. Resolves when the worker has finished with it. */
   message(data: unknown, port?: { postMessage(message: unknown): void }): Promise<void>
 }
@@ -198,7 +207,7 @@ const OFFLINE = async (): Promise<Response> => {
  * The worker with a queue it can really write to. The fake keeps the semantics sw.js leans on: a request
  * reports on a later task, keys come back in ascending order, and a write completes its transaction.
  */
-function loadQueue(opts: { abortControllerInScope?: boolean } = {}): Queue {
+function loadQueue(opts: { abortControllerInScope?: boolean; rewritesFail?: boolean } = {}): Queue {
   const stores = new Map<string, Map<string, Row>>()
   const notices: Notice[] = []
   const sent: Array<{ url: string; method: string }> = []
@@ -242,9 +251,14 @@ function loadQueue(opts: { abortControllerInScope?: boolean } = {}): Queue {
         createObjectStore: (store: string) => {
           stores.set(store, new Map())
         },
-        transaction: (store: string) => {
+        transaction: (store: string, mode?: string) => {
           const tx: { oncomplete?: () => void; onerror?: () => void; objectStore?: (name: string) => unknown } = {}
-          tx.objectStore = () => storeApi(stores.get(store)!, tx)
+          tx.objectStore = () => {
+            const api = storeApi(stores.get(store)!, tx)
+            // Reading in order to rewrite, as a hold does, is refused; a plain write still works.
+            if (opts.rewritesFail && mode === 'readwrite') api.get = () => { throw new Error('QuotaExceededError') }
+            return api
+          }
           return tx
         },
         close: () => {},
@@ -297,6 +311,9 @@ function loadQueue(opts: { abortControllerInScope?: boolean } = {}): Queue {
     sent,
     seed: (row) => {
       stores.get('requests')!.set(row.id, row)
+    },
+    remove: (id) => {
+      stores.get('requests')!.delete(id)
     },
     message: async (data, port) => {
       const waiting: Array<Promise<unknown>> = []
@@ -398,11 +415,10 @@ test('a scan is dropped before a Place change even when the Place change is newe
   assert.equal(lastDrop(queue)!.message, 'Dropped 1 scan upload — the offline queue is full.')
 })
 
-test('the notice names every kind that went, and counts them', async () => {
+test('writes more than a day old are not dropped: the pages are asked about every kind, and told how many', async () => {
   const queue = loadQueue()
   const DAY = 24 * 60 * 60 * 1000
-  // Writes more than a day old are dropped whatever they are: a scan, two Place changes, a summary, and one made
-  // before kinds were recorded.
+  // A scan, two Place changes, a summary, and one made before kinds were recorded, all three days old.
   queue.seed({ id: `${T0 - 3 * DAY}-scan-aaaa`, url: 'https://scan.test/upload-scan', method: 'POST' })
   queue.seed({ id: `${T0 - 3 * DAY + 1}-place-bbbb`, url: 'https://scan.test/projects/p1', method: 'PUT' })
   queue.seed({ id: `${T0 - 3 * DAY + 2}-place-cccc`, url: 'https://scan.test/projects/p2', method: 'PUT' })
@@ -410,18 +426,19 @@ test('the notice names every kind that went, and counts them', async () => {
   queue.seed({ id: `${T0 - 3 * DAY + 4}-eeee`, url: 'https://scan.test/upload-scan', method: 'POST' })
   await offlineWrite(queue, SCAN(0), T0)
 
-  const drop = queue.notices.find((notice) => notice.type === 'offline-dropped')!
-  assert.equal(drop.message, 'Dropped 1 scan upload, 2 Place changes, 1 scan summary and 1 queued upload — the offline queue is full.')
-  assert.equal(drop['count'], 5)
-  assert.equal(drop['expired'], 5)
-  assert.equal(queue.rows().length, 1, 'only the write just made is left')
+  assert.equal(queue.rows().length, 6, 'nothing was deleted for its age: the five old ones and the write just made are all here')
+  assert.equal(ofType(queue, 'offline-dropped').length, 0)
+  const ask = ofType(queue, 'offline-overdue').at(-1)!
+  assert.equal(ask['what'], '1 scan upload, 2 Place changes, 1 scan summary and 1 queued upload')
+  assert.equal(ask['count'], 5)
+  assert.deepEqual([...(ask['ids'] as string[])], queue.rows().map((row) => row.id).slice(0, 5), 'it names them, and not the write just made')
 })
 
-test('the notice reads each kind as one and as many: scan uploads, keyframe uploads, scan summaries, editor changes, processing requests, Place changes and queued uploads', async () => {
+test('the question names each kind as one and as many: scan uploads, camera sessions, scan summaries, editor changes, processing requests, Place changes and queued uploads', async () => {
   const DAY = 24 * 60 * 60 * 1000
   const kinds: Array<[string, string, string, string]> = [
     ['scan', '/upload-scan', 'scan upload', 'scan uploads'],
-    ['session', '/sessions/s1/keyframes', 'keyframe upload', 'keyframe uploads'],
+    ['session', '/sessions/s1/finalize', 'camera session', 'camera sessions'],
     ['summary', '/upload-summary', 'scan summary', 'scan summaries'],
     ['world', '/worlds/w1/edit', 'editor change', 'editor changes'],
     ['process', '/process-scan', 'processing request', 'processing requests'],
@@ -432,8 +449,7 @@ test('the notice reads each kind as one and as many: scan uploads, keyframe uplo
       const queue = loadQueue()
       for (let n = 0; n < count; n++) queue.seed({ id: `${T0 - 3 * DAY + n}-${kind}-a${n}`, url: `https://scan.test${path}`, method: 'PUT' })
       await offlineWrite(queue, SCAN(0), T0)
-      const drop = queue.notices.find((notice) => notice.type === 'offline-dropped')!
-      assert.equal(drop.message, `Dropped ${count} ${name} — the offline queue is full.`, `${kind} x${count}`)
+      assert.equal(ofType(queue, 'offline-overdue').at(-1)!['what'], `${count} ${name}`, `${kind} x${count}`)
     }
   }
   // A write made before kinds were recorded is only a queued upload.
@@ -441,8 +457,7 @@ test('the notice reads each kind as one and as many: scan uploads, keyframe uplo
     const queue = loadQueue()
     for (let n = 0; n < count; n++) queue.seed({ id: `${T0 - 3 * DAY + n}-old${n}`, url: 'https://scan.test/upload-scan', method: 'POST' })
     await offlineWrite(queue, SCAN(0), T0)
-    const drop = queue.notices.find((notice) => notice.type === 'offline-dropped')!
-    assert.equal(drop.message, `Dropped ${count} ${name} — the offline queue is full.`)
+    assert.equal(ofType(queue, 'offline-overdue').at(-1)!['what'], `${count} ${name}`)
   }
 })
 
@@ -507,8 +522,14 @@ test('a write that asks not to be queued is not one the worker takes over', () =
   const frame = new URL('https://scan.test/projects/proj-1/spatial-frame')
   assert.equal(isQueueableWrite(new Request(frame, { method: 'PUT', headers: { [NO_QUEUE_HEADER]: '1' } }), frame), false, 'the page\'s frame write fails at once offline, and is retried from the page')
   assert.equal(isQueueableWrite(new Request(frame, { method: 'PUT' }), frame), true, 'a write that does not ask is still a queued Place write')
-  const photo = new URL('https://scan.test/projects/proj-1/reference-photos')
-  assert.equal(isQueueableWrite(new Request(photo, { method: 'POST' }), photo), true, 'the photos that follow a saved frame are queued if the link drops, and replayed')
+  // The photos that follow a saved frame are photographs of a home: the page keeps them itself, for the run of the app that took
+  // them, and the worker does not queue them whatever the page asks (src/project/frame-sync.ts).
+  for (const path of ['/projects/proj-1/reference-photos', '/projects/proj-1/frames/f1/reference-photos']) {
+    const photo = new URL(`https://scan.test${path}`)
+    assert.equal(isQueueableWrite(new Request(photo, { method: 'POST' }), photo), false, `${path}: not queued, with the header or without`)
+  }
+  const place = new URL('https://scan.test/projects/proj-1/reference-photos-note')
+  assert.equal(isQueueableWrite(new Request(place, { method: 'POST' }), place), true, 'a longer route is not swept in')
 })
 
 test('the opt-out header is spelled the same in the worker and in src/shared/offline-queue.ts', () => {
@@ -516,10 +537,10 @@ test('the opt-out header is spelled the same in the worker and in src/shared/off
   assert.match(readFileSync(join(ROOT, 'public/sw.js'), 'utf8'), new RegExp(`'${NO_QUEUE_HEADER}'`))
 })
 
-// ── Withdrawing consent to send camera frames ────────────────────────────────────────────────────
-// src/capture/keyframe-consent.ts: turning "Send camera frames" off stops sending at once, and a frame that is waiting
-// in this queue for the phone to be back online is sending too. The worker removes them, and a flush that had already
-// read the queue does not send them after all.
+// ── Camera frames an earlier build queued ────────────────────────────────────────────────────────
+// The queue takes none now (above), and a flush sends none that an earlier build left: it deletes them and says how
+// many. Turning "Send camera frames" off (src/capture/keyframe-consent.ts) removes them at once. These tests queue them
+// the way that build did, through networkOrQueue.
 
 const FRAME = (n: number, session = 'sess-aaaa') =>
   new Request(`https://scan.test/sessions/${session}/keyframes`, { method: 'POST', body: `frame-${n}` })
@@ -565,167 +586,31 @@ test('dropping reads only the rows that can be session writes, so a queued scan 
   assert.deepEqual(read, ['session'], 'the scan and the Place change were not read')
 })
 
-test('a flush that had already read the queue does not send a frame that was dropped while it ran', async () => {
+/** Answers every replay, so that what was not sent was not sent by choice. */
+const taken = async (): Promise<Response> => new Response('{}', { status: 200 })
+
+test('a flush deletes the camera frames an earlier build queued, sends none, and says how many there were', async () => {
   const queue = loadQueue()
-  await offlineWrite(queue, PLACE('/projects/proj-1/spatial-frame'), T0)
+  await offlineWrite(queue, OPEN_SESSION(), T0)
   await offlineWrite(queue, FRAME(0), T0 + 1000)
-  await offlineWrite(queue, PLACE('/projects/proj-2/spatial-frame'), T0 + 2000)
-
-  let release!: () => void
-  const held = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  let first = true
-  queue.sent.length = 0
-  queue.setFetch(async () => {
-    if (first) {
-      first = false
-      await held
-    }
-    return new Response('{}', { status: 200 })
-  })
-
-  const flushing = queue.call<() => Promise<void>>('runQueueFlush')()
-  // The flush has read all three rows and is waiting on the first. The person turns sending off.
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.equal(await queue.call<() => Promise<number>>('dropQueuedKeyframes')(), 1)
-  release()
-  await flushing
-
-  assert.deepEqual(queue.sent.map((request) => request.url), [
-    'https://scan.test/projects/proj-1/spatial-frame',
-    'https://scan.test/projects/proj-2/spatial-frame',
-  ], 'the camera frame was never sent')
-  assert.equal(queue.rows().length, 0)
-})
-
-/** Runs `work`, and says whether it settled within `ms`: a replay that was not cancelled would never settle. */
-async function settlesWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
-  return await Promise.race([work.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))])
-}
-
-test('a frame being replayed when sending is withdrawn, and whose replay then fails, is not put back for a later flush', async () => {
-  const queue = loadQueue()
-  await offlineWrite(queue, FRAME(0), T0)
-  let failInFlight!: (error: unknown) => void
-  queue.sent.length = 0
-  queue.setFetch(() => new Promise<Response>((_resolve, reject) => {
-    failInFlight = reject
-  }))
-  const flushing = queue.call<() => Promise<void>>('runQueueFlush')()
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.equal(await queue.call<() => Promise<number>>('dropQueuedKeyframes')(), 1, 'the frame in flight is one of the frames dropped')
-  failInFlight(new TypeError('Failed to fetch'))
-  await flushing
-  assert.equal(queue.rows().length, 0, 'the failed replay did not write the row back: that would resurrect a frame the person said not to send')
-
-  queue.sent.length = 0
-  queue.setFetch(async () => new Response('{}', { status: 200 }))
-  await queue.call<() => Promise<void>>('runQueueFlush')()
-  await queue.call<() => Promise<void>>('runQueueFlush')()
-  assert.equal(queue.sent.filter((request) => request.url.endsWith('/keyframes')).length, 0, 'no camera frame is sent after the withdrawal')
-})
-
-test('the same when the replay in flight is answered 503, which would otherwise be kept for another try', async () => {
-  const queue = loadQueue()
-  await offlineWrite(queue, FRAME(0), T0)
-  let answerInFlight!: (response: Response) => void
-  queue.sent.length = 0
-  queue.setFetch(() => new Promise<Response>((resolve) => {
-    answerInFlight = resolve
-  }))
-  const flushing = queue.call<() => Promise<void>>('runQueueFlush')()
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  await queue.call<() => Promise<number>>('dropQueuedKeyframes')()
-  answerInFlight(new Response('busy', { status: 503 }))
-  await flushing
-  assert.equal(queue.rows().length, 0, 'a 503 would normally keep the row for the next flush; this one was withdrawn')
-  queue.sent.length = 0
-  queue.setFetch(async () => new Response('{}', { status: 200 }))
-  await queue.call<() => Promise<void>>('runQueueFlush')()
-  assert.equal(queue.sent.length, 0)
-})
-
-test('a withdrawal cancels the replay in flight instead of leaving it to finish, and does not cancel one that is not a camera frame', async () => {
-  const queue = loadQueue()
-  await offlineWrite(queue, FRAME(0), T0)
-  const cancelled: string[] = []
-  queue.setFetch((url, init) => new Promise<Response>((_resolve, reject) => {
-    init?.signal?.addEventListener('abort', () => {
-      cancelled.push(url)
-      reject(new DOMException('The operation was aborted.', 'AbortError'))
-    })
-  }))
-  const flushing = queue.call<() => Promise<void>>('runQueueFlush')()
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.equal(await queue.call<() => Promise<number>>('dropQueuedKeyframes')(), 1)
-  assert.equal(await settlesWithin(flushing, 500), true, 'the flush ended, so the replay in flight was cancelled and not waited for')
-  assert.deepEqual(cancelled, ['https://scan.test/sessions/sess-aaaa/keyframes'])
-  assert.equal(queue.rows().length, 0)
-
-  // A Place change in flight is not a camera frame: a withdrawal leaves it to finish and be removed as sent, even when it drops a
-  // camera frame that is waiting behind it.
-  const other = loadQueue()
-  await offlineWrite(other, PLACE(), T0)
-  await offlineWrite(other, FRAME(0), T0 + 1000)
-  other.sent.length = 0 // what the worker tried while it was queueing these is not what the flush sends
-  let finish!: () => void
-  const aborted: boolean[] = []
-  other.setFetch((url, init) => new Promise<Response>((resolve) => {
-    if (url.includes('/projects/')) {
-      init?.signal?.addEventListener('abort', () => aborted.push(true))
-      finish = () => resolve(new Response('{}', { status: 200 }))
-    } else {
-      resolve(new Response('{}', { status: 200 }))
-    }
-  }))
-  const placing = other.call<() => Promise<void>>('runQueueFlush')()
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.equal(await other.call<() => Promise<number>>('dropQueuedKeyframes')(), 1, 'the camera frame waiting behind the Place change is dropped')
-  finish()
-  await placing
-  assert.deepEqual(aborted, [], 'the Place change was not cancelled: only the replay of a frame that was dropped is')
-  assert.equal(other.rows().length, 0, 'it was sent and removed as it always is, and the dropped frame was never sent')
-  assert.deepEqual(other.sent.map((request) => request.url), ['https://scan.test/projects/proj-1/spatial-frame'])
-})
-
-test('a worker scope with no AbortController still replays the queue and still drops frames: it only cannot cancel one in flight', async () => {
-  const queue = loadQueue({ abortControllerInScope: false })
-  await offlineWrite(queue, PLACE(), T0)
-  await offlineWrite(queue, FRAME(0), T0 + 1000)
-  queue.sent.length = 0
-  queue.setFetch(async () => new Response('{}', { status: 200 }))
-  await queue.call<() => Promise<void>>('runQueueFlush')()
-  assert.equal(queue.sent.length, 2, 'the flush replays what is queued, as it always did')
-  assert.equal(queue.rows().length, 0)
-
-  queue.setFetch(OFFLINE)
   await offlineWrite(queue, FRAME(1), T0 + 2000)
-  assert.equal(await queue.call<() => Promise<number>>('dropQueuedKeyframes')(), 1)
-  // A replay in flight cannot be cancelled here, but its failure still does not put the dropped row back.
-  await offlineWrite(queue, FRAME(2), T0 + 3000)
-  let failInFlight!: (error: unknown) => void
-  queue.setFetch(() => new Promise<Response>((_resolve, reject) => {
-    failInFlight = reject
-  }))
-  const flushing = queue.call<() => Promise<void>>('runQueueFlush')()
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.equal(await queue.call<() => Promise<number>>('dropQueuedKeyframes')(), 1)
-  failInFlight(new TypeError('Failed to fetch'))
-  await flushing
+  await offlineWrite(queue, FINALIZE(), T0 + 3000)
+  await offlineWrite(queue, PLACE(), T0 + 4000)
+  queue.sent.length = 0
+  queue.setFetch(taken)
+  await queue.call<() => Promise<void>>('runQueueFlush')()
+  assert.deepEqual(queue.sent.map((request) => new URL(request.url).pathname), ['/sessions/sess-aaaa/finalize', '/projects/proj-1/spatial-frame'])
   assert.equal(queue.rows().length, 0)
+  // The session open held no picture, so it is not counted as a frame.
+  assert.deepEqual(queue.notices.filter((notice) => notice.type === 'frames-dropped').map((notice) => notice.message), ['Deleted 2 camera frames not sent before the app closed.'])
 })
 
-test('what a pass remembers as dropped is forgotten when the pass ends, so the worker holds nothing between flushes', async () => {
+test('with no frame in it, a flush says nothing of frames', async () => {
   const queue = loadQueue()
-  await offlineWrite(queue, FRAME(0), T0)
-  await offlineWrite(queue, PLACE(), T0 + 1000)
-  // Dropped while no flush is running: the ids are remembered for a pass that may already have read them.
-  assert.equal(await queue.call<() => Promise<number>>('dropQueuedKeyframes')(), 1)
-  assert.equal(queue.call<number>('droppedQueueIds.size'), 1)
-  queue.setFetch(async () => new Response('{}', { status: 200 }))
+  await offlineWrite(queue, PLACE(), T0)
+  queue.setFetch(taken)
   await queue.call<() => Promise<void>>('runQueueFlush')()
-  assert.equal(queue.call<number>('droppedQueueIds.size'), 0, 'a pass that has ended has dealt with everything it read')
+  assert.equal(queue.notices.some((notice) => notice.type === 'frames-dropped'), false)
 })
 
 test('the page asks for the drop with a message and gets the count on the port it sends', async () => {
@@ -741,7 +626,7 @@ test('the page asks for the drop with a message and gets the count on the port i
 
 test('a message the worker does not know is ignored, and a flush message still flushes', async () => {
   const queue = loadQueue()
-  await offlineWrite(queue, FRAME(0), T0)
+  await offlineWrite(queue, PLACE(), T0)
   const replies: unknown[] = []
   await queue.message({ type: 'somethingElse' }, { postMessage: (message) => replies.push(message) })
   assert.deepEqual(replies, [])
@@ -752,9 +637,364 @@ test('a message the worker does not know is ignored, and a flush message still f
   assert.equal(queue.sent.length, 1, 'the flush message still replays the queue')
 })
 
-test('the message name is spelled the same in the worker and in src/capture/keyframe-consent.ts', () => {
-  const page = readFileSync(join(ROOT, 'src/capture/keyframe-consent.ts'), 'utf8')
+test('the message name is spelled the same in the worker and in src/shared/offline-queue.ts', () => {
+  const page = readFileSync(join(ROOT, 'src/shared/offline-queue.ts'), 'utf8')
   const name = /DROP_QUEUED_KEYFRAMES_MESSAGE = '([A-Za-z]+)'/.exec(page)?.[1]
   assert.ok(name, 'the page declares the message')
   assert.match(readFileSync(join(ROOT, 'public/sw.js'), 'utf8'), new RegExp(`event\\.data\\?\\.type === '${name}'`))
+})
+
+// ── Held uploads ─────────────────────────────────────────────────────────────────────────────────
+// An upload the server refuses until the person signs in (401, 403) is held: not counted toward the give-up limit, kept
+// for 30 days, and a held scan upload is never dropped to make room. src/page-upload-queue.ts runs the same rules.
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const bodyOf = (row: Row) => new TextDecoder().decode(row.body as ArrayBuffer)
+const refuse = (status: number) => async (): Promise<Response> => new Response('Sign in to use this Scan.', { status })
+const flushQueue = (queue: Queue) => queue.call<() => Promise<void>>('runQueueFlush')()
+const ofType = (queue: Queue, type: string) => queue.notices.filter((notice) => notice.type === type)
+
+test('a sign-in refusal is held: not counted toward the give-up, not dropped after a day, and sent once it is taken', async () => {
+  for (const status of [401, 403]) {
+    const queue = loadQueue()
+    await offlineWrite(queue, SCAN(0), T0)
+    queue.setFetch(refuse(status))
+    for (let i = 0; i < 8; i++) await flushQueue(queue)
+    assert.equal(queue.rows().length, 1, `${status}: still there after more passes than a give-up takes`)
+    assert.equal(ofType(queue, 'offline-gave-up').length, 0)
+
+    queue.setFetch(OFFLINE)
+    await offlineWrite(queue, PLACE(), T0 + DAY_MS + 1)
+    assert.deepEqual(kindsOf(queue.rows()), ['scan', 'place'], `${status}: a day old, and not dropped when the next one is queued`)
+
+    queue.setFetch(async () => new Response('{}', { status: 200 }))
+    await flushQueue(queue)
+    assert.equal(queue.rows().length, 0)
+  }
+})
+
+test('a held upload is asked about after thirty days, and is not dropped: only the person\'s answer deletes it', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, SCAN(0), T0)
+  queue.setFetch(refuse(401))
+  await flushQueue(queue)
+  queue.setFetch(OFFLINE)
+  await offlineWrite(queue, PLACE(), T0 + 29 * DAY_MS)
+  assert.ok(queue.rows().some((row) => row.id.includes('-scan-')), 'kept at 29 days')
+  assert.equal(ofType(queue, 'offline-overdue').length, 0, 'and not asked about yet')
+  await offlineWrite(queue, PLACE('/projects/p2'), T0 + 31 * DAY_MS)
+  assert.ok(queue.rows().some((row) => row.id.includes('-scan-')), 'still here past 30 days')
+  assert.equal(ofType(queue, 'offline-dropped').length, 0, 'nothing was dropped, and nothing says it was')
+  const ask = ofType(queue, 'offline-overdue').at(-1)!
+  // The Place change queued at 29 days is itself more than a day old by 31.
+  assert.deepEqual([ask['count'], ask['what']], [2, '1 scan upload and 1 Place change'])
+  assert.ok((ask['ids'] as string[]).some((id) => id.endsWith('_held')), 'the held one is named')
+})
+
+test('held scans are never dropped to make room: the new write is refused, and says why', async () => {
+  const queue = loadQueue()
+  for (let n = 0; n < 24; n++) await offlineWrite(queue, SCAN(n), T0 + n)
+  queue.setFetch(refuse(401))
+  await flushQueue(queue)
+  queue.setFetch(OFFLINE)
+  queue.notices.length = 0
+  const reply = await offlineWrite(queue, PLACE(), T0 + 1000)
+  assert.equal(reply.status, 507)
+  assert.equal(reply.headers.get(QUEUED_OFFLINE_HEADER), null)
+  assert.equal(queue.rows().length, 24)
+  assert.ok(queue.rows().some((row) => bodyOf(row) === 'scan-0'), 'the oldest held scan is still there')
+  assert.equal(ofType(queue, 'offline-dropped').length, 0)
+  assert.match(ofType(queue, 'offline-queue-failed')[0]?.message ?? '', /full of scans waiting to be sent/)
+})
+
+test('after one 401 the rest that rely on the sign-in are held without being sent', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, SCAN(0), T0)
+  await offlineWrite(queue, SCAN(1), T0 + 1)
+  await offlineWrite(queue, PLACE(), T0 + 2)
+  queue.sent.length = 0
+  queue.setFetch(refuse(401))
+  await flushQueue(queue)
+  assert.equal(queue.sent.length, 1, 'the others would get the same answer')
+  assert.equal(queue.rows().length, 3)
+  queue.setFetch(OFFLINE)
+  await offlineWrite(queue, PLACE('/projects/p2'), T0 + 2 * DAY_MS)
+  assert.equal(queue.rows().length, 4, 'all three are held, so a day passing drops none')
+  const held = ofType(queue, 'offline-held')[0]
+  assert.deepEqual([held?.['count'], held?.['scans'], held?.['what']], [3, 2, '2 scan uploads and 1 Place change'])
+})
+
+test('a write with a token in its address that the sign-in guard covers is held, as any other is', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, new Request('https://scan.test/projects/proj-1?token=abc', { method: 'PUT', body: 'rename' }), T0)
+  queue.setFetch(refuse(401))
+  for (let i = 0; i < 8; i++) await flushQueue(queue)
+  assert.equal(queue.rows().length, 1, 'the server takes a token in an address for reading only, so the sign-in decides')
+  queue.setFetch(taken)
+  await flushQueue(queue)
+  assert.equal(queue.rows().length, 0)
+})
+
+test('a write carrying its own token is counted as before: a sign-in would not renew it, so it is set aside after five tries and the person is asked', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, new Request('https://scan.test/worlds/w1/edit?token=stale', { method: 'POST', body: 'edit' }), T0)
+  queue.setFetch(refuse(401))
+  for (let i = 0; i < 5; i++) await flushQueue(queue)
+  assert.equal(ofType(queue, 'offline-gave-up').length, 0, 'it is not given up on')
+  assert.deepEqual(queue.rows().map((row) => row.id.endsWith('_stalled')), [true], 'it is kept, set aside')
+  const ask = ofType(queue, 'offline-overdue').at(-1)!
+  assert.deepEqual([ask['count'], ask['what']], [1, '1 editor change'])
+})
+
+test('a held upload is not given up for a server error or a dropped connection either', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, SCAN(0), T0)
+  queue.setFetch(refuse(401))
+  await flushQueue(queue)
+  for (const fetch of [refuse(503), OFFLINE]) {
+    queue.setFetch(fetch)
+    for (let i = 0; i < 8; i++) await flushQueue(queue)
+  }
+  assert.equal(queue.rows().length, 1)
+})
+
+test('a newer held save of a scan takes the place of its older held autosaves, and of nothing else', async () => {
+  const queue = loadQueue()
+  const row = (ms: number, scanKey: string, autoSaved: boolean, body: string) => ({
+    id: `${T0 + ms}-scan-r${ms}`, url: 'https://scan.test/upload-scan', method: 'POST', headers: [], attempts: 0,
+    body: new TextEncoder().encode(body).buffer as ArrayBuffer, scanKey, autoSaved,
+  })
+  queue.seed(row(1, 'scan-a', true, 'a-autosave-1'))
+  queue.seed(row(2, 'scan-a', false, 'a-exported'))
+  queue.seed(row(3, 'scan-b', true, 'b-autosave'))
+  queue.seed(row(4, 'scan-a', true, 'a-autosave-2'))
+  // Each is asked, one refusal holding the rest.
+  queue.setFetch(refuse(401))
+  await flushQueue(queue)
+  assert.deepEqual(queue.rows().map(bodyOf), ['a-exported', 'b-autosave', 'a-autosave-2'])
+})
+
+test('a 403 about one write does not hold the others back', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, SCAN(0), T0)
+  await offlineWrite(queue, SCAN(1), T0 + 1)
+  queue.setFetch(async (_url, init) => (new TextDecoder().decode(init?.body as ArrayBuffer) === 'scan-0'
+    ? new Response('Not yours.', { status: 403 })
+    : new Response('{}', { status: 200 })))
+  await flushQueue(queue)
+  assert.deepEqual(queue.rows().map(bodyOf), ['scan-0'])
+})
+
+test('the pages are asked when a held upload is past thirty days, and told when it has gone', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, SCAN(0), T0)
+  queue.setFetch(refuse(401))
+  await flushQueue(queue)
+  queue.setFetch(OFFLINE)
+  queue.setNow(T0 + 31 * DAY_MS)
+  await flushQueue(queue)
+  assert.equal(ofType(queue, 'offline-overdue').at(-1)?.['count'], 1)
+  // The person's answer is Delete, which the page carries out in the queue's own database; the next pass says none waits.
+  queue.rows().forEach((row) => queue.remove(row.id))
+  await flushQueue(queue)
+  assert.equal(ofType(queue, 'offline-overdue').at(-1)?.['count'], 0, 'the question is withdrawn')
+})
+
+test('a camera frame an earlier build held for a sign-in is deleted by the next flush, and what was said of it too', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, SCAN(0), T0 + 1)
+  queue.setFetch(refuse(401))
+  await flushQueue(queue)
+  queue.seed({ id: `${T0}-session-abcd_held`, url: 'https://scan.test/sessions/s1/keyframes', method: 'POST', headers: [], body: new ArrayBuffer(1), createdAt: T0, attempts: 0 })
+  queue.sent.length = 0
+  queue.notices.length = 0
+  await flushQueue(queue)
+  assert.equal(queue.sent.some((request) => request.url.endsWith('/keyframes')), false)
+  assert.deepEqual(queue.rows().map(bodyOf), ['scan-0'])
+  const held = ofType(queue, 'offline-held').at(-1)
+  assert.deepEqual([held?.['count'], held?.['what'], held?.['added']], [1, '1 scan upload', false])
+})
+
+test('a hold that cannot be written is not counted as an attempt', async () => {
+  const queue = loadQueue({ rewritesFail: true })
+  await offlineWrite(queue, SCAN(0), T0)
+  queue.setFetch(refuse(401))
+  for (let i = 0; i < 8; i++) await flushQueue(queue)
+  assert.equal(queue.rows().length, 1)
+})
+
+test('a world write refused for its own token says nothing of the other uploads, which are still sent', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, new Request('https://scan.test/worlds/w1/edit', { method: 'POST', body: 'edit' }), T0)
+  await offlineWrite(queue, SCAN(0), T0 + 1)
+  queue.setFetch(async (_url, init) => (new TextDecoder().decode(init?.body as ArrayBuffer) === 'edit'
+    ? new Response('Unauthorized', { status: 401 })
+    : new Response('{}', { status: 200 })))
+  await flushQueue(queue)
+  assert.deepEqual(queue.rows().map(bodyOf), ['edit'])
+})
+
+// ── Uploads that waited too long ─────────────────────────────────────────────────────────────────
+// Nothing is deleted for its age or its tries. A write past a day (30 days once held), or one that failed five sends, is
+// kept, and the pages are told so that they can ask the person: Send now, Keep waiting, Delete (src/ui/queue-notice.ts).
+// Only the item cap, and the server refusing a write for good, still delete without that answer.
+
+test('a scan queued offline is kept past a day, asked about, and sent when the server takes it', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, SCAN(0), T0)
+  await offlineWrite(queue, PLACE(), T0 + 2 * DAY_MS)
+  assert.deepEqual(queue.rows().map(bodyOf).sort(), ['scan-0', JSON.stringify({ frame: {}, expectedRevision: 0 })].sort(), 'a day and more later, both are here')
+  assert.equal(ofType(queue, 'offline-dropped').length, 0)
+  assert.deepEqual([ofType(queue, 'offline-overdue').at(-1)?.['count'], ofType(queue, 'offline-overdue').at(-1)?.['what']], [1, '1 scan upload'])
+
+  queue.setFetch(taken)
+  await flushQueue(queue)
+  assert.equal(queue.rows().length, 0, 'an old write is still sent')
+  assert.equal(ofType(queue, 'offline-overdue').at(-1)?.['count'], 0, 'and the question is withdrawn')
+})
+
+test('a scan upload past its day is never dropped to make room: the new write is refused, and the person is not asked less', async () => {
+  const queue = loadQueue()
+  for (let n = 0; n < 24; n++) queue.seed({ id: `${T0 - 2 * DAY_MS + n}-scan-o${n}`, url: 'https://scan.test/upload-scan', method: 'POST', headers: [], body: new TextEncoder().encode(`scan-${n}`).buffer, createdAt: T0 - 2 * DAY_MS + n, attempts: 0 })
+  const reply = await offlineWrite(queue, PLACE(), T0)
+  assert.equal(reply.status, 507)
+  assert.equal(queue.rows().length, 24, 'every one of them is still here')
+  assert.equal(ofType(queue, 'offline-dropped').length, 0)
+  assert.match(ofType(queue, 'offline-queue-failed')[0]?.message ?? '', /none is deleted until you say so/)
+})
+
+test('a scan upload that is not past its day is still dropped, announced, to make room at the cap', async () => {
+  const queue = loadQueue()
+  for (let n = 0; n < 24; n++) await offlineWrite(queue, SCAN(n), T0 + n)
+  await offlineWrite(queue, PLACE(), T0 + 100)
+  assert.equal(queue.rows().length, 24)
+  assert.equal(queue.rows().some((row) => bodyOf(row) === 'scan-0'), false, 'the oldest went')
+  assert.equal(lastDrop(queue)!.message, 'Dropped 1 scan upload — the offline queue is full.')
+})
+
+test('five server errors set a write aside, kept: it is not deleted, not sent again by itself, and the person is asked', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, SCAN(0), T0)
+  queue.setFetch(refuse(503))
+  for (let i = 0; i < 4; i++) await flushQueue(queue)
+  assert.deepEqual(queue.rows().map((row) => [row.id.endsWith('_stalled'), row.attempts]), [[false, 4]], 'four failures are only counted')
+  assert.equal(ofType(queue, 'offline-overdue').length, 0)
+
+  await flushQueue(queue)
+  assert.deepEqual(queue.rows().map((row) => [row.id.endsWith('_stalled'), row.attempts, bodyOf(row)]), [[true, 5, 'scan-0']], 'the fifth sets it aside, with its body')
+  assert.equal(ofType(queue, 'offline-gave-up').length, 0, 'nothing says it was given up on')
+  assert.deepEqual([ofType(queue, 'offline-overdue').at(-1)?.['count'], ofType(queue, 'offline-overdue').at(-1)?.['what']], [1, '1 scan upload'])
+
+  queue.sent.length = 0
+  queue.setFetch(taken)
+  for (let i = 0; i < 3; i++) await flushQueue(queue)
+  assert.equal(queue.sent.length, 0, 'the server would take it now, and it is still not sent until the person says')
+  await offlineWrite(queue, PLACE(), T0 + 3 * DAY_MS)
+  assert.ok(queue.rows().some((row) => row.id.endsWith('_stalled')), 'days later, and another write queued, it is still here')
+})
+
+test('a connection that fails counts against nothing, however many passes: the pass ends at the first send', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, SCAN(0), T0)
+  await offlineWrite(queue, PLACE(), T0 + 1)
+  queue.sent.length = 0
+  for (let i = 0; i < 8; i++) await flushQueue(queue)
+  assert.deepEqual(queue.rows().map((row) => [row.id.endsWith('_stalled'), row.attempts]), [[false, 0], [false, 0]])
+  assert.equal(queue.sent.length, 8, 'one try a pass: the network is down for the rest as well')
+  assert.equal(ofType(queue, 'offline-gave-up').length, 0)
+})
+
+test('the page revives a stalled row by its id alone, and the worker then sends it', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, SCAN(0), T0)
+  queue.setFetch(refuse(503))
+  for (let i = 0; i < 5; i++) await flushQueue(queue)
+  const [stalled] = queue.rows()
+  // What src/page-upload-queue.ts answerOverdueUploads writes for "Send now": the id without its suffix, no tries counted.
+  queue.remove(stalled!.id)
+  queue.seed({ ...stalled!, id: stalled!.id.slice(0, -'_stalled'.length), attempts: 0 })
+  queue.setFetch(taken)
+  await flushQueue(queue)
+  assert.equal(queue.rows().length, 0)
+})
+
+test('a reference photo an earlier build queued is deleted unsent by the next flush, and is not counted as a camera frame', async () => {
+  const queue = loadQueue()
+  const photo = (id: string, path: string) => queue.seed({ id, url: `https://scan.test${path}`, method: 'POST', headers: [], body: new TextEncoder().encode('jpeg').buffer, createdAt: T0, attempts: 0 })
+  photo(`${T0}-place-aaaa`, '/projects/p1/frames/f1/reference-photos')
+  photo(`${T0 + 1}-place-bbbb_held`, '/projects/p1/reference-photos')
+  await offlineWrite(queue, PLACE(), T0 + 2)
+  queue.sent.length = 0
+  queue.setFetch(taken)
+  await flushQueue(queue)
+  assert.deepEqual(queue.sent.map((request) => new URL(request.url).pathname), ['/projects/proj-1/spatial-frame'], 'only the Place write was sent')
+  assert.equal(queue.rows().length, 0)
+  assert.equal(queue.notices.some((notice) => notice.type === 'frames-dropped'), false, 'they are not camera frames')
+  assert.equal(ofType(queue, 'offline-held').at(-1)?.['count'], 0, 'what was said of the held one is brought up to date')
+})
+
+// ── The object photos of a scan that has to wait ─────────────────────────────────────────────────
+// A scan upload is queued without its `crop:<objectId>` parts: a worker may send it with no page open, days later, and a photo
+// in it would outlive the run of the app that took it. tests/unit/node/queued_pictures.test.ts holds the worker's rule to the
+// page's; these run the worker's queue.
+
+const scanWithPhotos = () => {
+  const form = new FormData()
+  form.append('file', new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'model/gltf-binary' }), 'room.glb')
+  form.append('metadata', '{"detectionCount":2}')
+  form.append('crop:chair_001', new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: 'image/jpeg' }), 'chair_001.jpg')
+  form.append('crop:lamp_002', new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: 'image/jpeg' }), 'lamp_002.jpg')
+  return new Request('https://scan.test/upload-scan', { method: 'POST', body: form })
+}
+
+const fieldsOf = async (body: ArrayBuffer, type: string) => [...(await new Response(body, { headers: { 'Content-Type': type } }).formData()).keys()]
+const typeOf = (row: Row) => (row.headers as Array<[string, string]>).find(([name]) => name === 'content-type')![1]
+
+test('a scan queued offline keeps the scan and its details and none of the object photos', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, scanWithPhotos(), T0)
+  const [row] = queue.rows()
+  assert.equal(row!.withoutPictures, true)
+  assert.deepEqual(await fieldsOf(row!.body as ArrayBuffer, typeOf(row!)), ['file', 'metadata'])
+  assert.equal((row!.headers as Array<[string, string]>).filter(([name]) => name === 'content-type').length, 1)
+})
+
+test('what the worker sends later is that body', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, scanWithPhotos(), T0)
+  let sent: { body: ArrayBuffer, type: string } | undefined
+  queue.setFetch(async (_url, init) => {
+    sent = { body: init!.body as ArrayBuffer, type: new Headers(init!.headers).get('content-type')! }
+    return new Response('{}', { status: 200 })
+  })
+  await flushQueue(queue)
+  assert.deepEqual(await fieldsOf(sent!.body, sent!.type), ['file', 'metadata'])
+})
+
+test('a row an earlier build stored whole is sent without its photos, and a failed try writes it back clean', async () => {
+  const queue = loadQueue()
+  const old = new Response((() => { const f = new FormData(); f.append('file', new Blob(['glb']), 'a.glb'); f.append('crop:a', new Blob(['jpeg']), 'a.jpg'); return f })())
+  const type = old.headers.get('Content-Type')!
+  queue.seed({ id: `${T0}-scan-aaaa`, url: 'https://scan.test/upload-scan', method: 'POST', headers: [['content-type', type]], body: await old.arrayBuffer(), createdAt: T0, attempts: 0 })
+  const sent: string[][] = []
+  queue.setFetch(async (_url, init) => {
+    sent.push(await fieldsOf(init!.body as ArrayBuffer, new Headers(init!.headers).get('content-type')!))
+    return new Response('busy', { status: 503 })
+  })
+  await flushQueue(queue)
+  assert.deepEqual(sent, [['file']], 'not even that try carried the photo')
+  const [row] = queue.rows()
+  assert.equal(row!.withoutPictures, true)
+  assert.equal(row!.attempts, 1, 'and the failure was counted against the row as it is stored now')
+  assert.deepEqual(await fieldsOf(row!.body as ArrayBuffer, typeOf(row!)), ['file'])
+})
+
+test('a write that is not a scan upload is stored as it came', async () => {
+  const queue = loadQueue()
+  const form = new FormData()
+  form.append('crop:a', new Blob(['jpeg']), 'a.jpg')
+  await offlineWrite(queue, new Request('https://scan.test/upload-summary', { method: 'POST', body: form }), T0)
+  const [row] = queue.rows()
+  assert.equal(row!.withoutPictures, undefined)
+  assert.deepEqual(await fieldsOf(row!.body as ArrayBuffer, typeOf(row!)), ['crop:a'])
 })

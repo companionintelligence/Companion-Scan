@@ -23,6 +23,8 @@ import {
   type ScanSplatLayer,
   type SplatAlignment,
 } from '../../../src/viewer/splat-layer.ts'
+import { splatState } from '../../../src/viewer/quality-tier.ts'
+import { splatLoadFailureText } from '../../../src/viewer/world-rules.ts'
 
 const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 const page = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
@@ -81,6 +83,7 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
   /** Scans whose Scan layers row draws a splat (./scan-layers-panel.ts drawnSplat). */
   const covered = new Set<string>()
   const scope = {
+    splatState,
     scanLayers: { drawnSplat: (scanId: string) => (covered.has(scanId) ? {} : null) },
     selectedScanId: 'a',
     describeSplatRefusal,
@@ -99,6 +102,9 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
     noteSplatRefusal: () => {},
     splatPlace: () => ({}),
     withAccessToken: (url: string) => url,
+    scanFileUrl: (path: string) => path,
+    fetchScanFile: async () => new Response(null, { status: 404 }),
+    splatLoadFailureText,
     scene: null,
     renderer: null,
     attachSparkRenderer: () => {},

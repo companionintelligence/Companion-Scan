@@ -48,6 +48,27 @@ export type IconName =
   | 'points'
   | 'home'
   | 'trash'
+  // Status marks and editor actions
+  | 'check'
+  | 'warning'
+  | 'stop'
+  | 'help'
+  | 'info'
+  | 'refresh'
+  | 'pencil'
+  | 'eye'
+  | 'eye-off'
+  | 'move'
+  | 'undo'
+  | 'close'
+  | 'plus'
+  | 'more'
+  | 'target'
+  | 'hand'
+  | 'menu'
+  | 'share'
+  | 'list'
+  | 'link'
 
 /** Path/shape bodies, drawn in a 24x24 box. */
 const PATHS: Record<IconName, string> = {
@@ -111,7 +132,28 @@ const PATHS: Record<IconName, string> = {
   home: '<path d="M4 10.6 12 4l8 6.6V19a1.4 1.4 0 0 1-1.4 1.4H5.4A1.4 1.4 0 0 1 4 19z"/><path d="M9.8 20.4v-6h4.4v6"/>',
   // Delete — a lid, a handle, the bin, and two lines inside it
   trash:
-    '<path d="M4 6.8h16"/><path d="M9.5 6.8V4.6c0-.5.4-.9.9-.9h3.2c.5 0 .9.4.9.9v2.2"/><path d="M6.2 6.8l.9 12.1c.1 1 .9 1.7 1.9 1.7h5.9c1 0 1.8-.7 1.9-1.7l.9-12.1"/><path d="M10.2 11v5.6M13.8 11v5.6"/>'
+    '<path d="M4 6.8h16"/><path d="M9.5 6.8V4.6c0-.5.4-.9.9-.9h3.2c.5 0 .9.4.9.9v2.2"/><path d="M6.2 6.8l.9 12.1c.1 1 .9 1.7 1.9 1.7h5.9c1 0 1.8-.7 1.9-1.7l.9-12.1"/><path d="M10.2 11v5.6M13.8 11v5.6"/>',
+  check: '<path d="m4.5 12.5 4.8 4.8L19.5 7"/>',
+  warning: '<path d="M12 3.8 21.3 19.6a1 1 0 0 1-.9 1.5H3.6a1 1 0 0 1-.9-1.5z"/><path d="M12 9.8v4.6"/><circle cx="12" cy="17.6" r="0.7"/>',
+  stop: '<path d="M8.4 3.4h7.2l5 5v7.2l-5 5H8.4l-5-5V8.4z"/><path d="M12 7.8v5"/><circle cx="12" cy="16" r="0.7"/>',
+  help: '<circle cx="12" cy="12" r="8.6"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.5"/><circle cx="12" cy="16.9" r="0.7"/>',
+  info: '<circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.4"/><circle cx="12" cy="7.8" r="0.7"/>',
+  refresh: '<path d="M19.4 12a7.4 7.4 0 1 1-2.2-5.3"/><path d="M19.6 3.9v4.3h-4.3"/>',
+  pencil: '<path d="m4.2 19.8 1-4.2L15.8 5a2.1 2.1 0 0 1 3 3L8.4 18.8z"/><path d="m14 6.8 3 3"/>',
+  eye: '<path d="M2.6 12S6 5.8 12 5.8 21.4 12 21.4 12 18 18.2 12 18.2 2.6 12 2.6 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  'eye-off':
+    '<path d="M4.2 4.2 19.8 19.8"/><path d="M9.8 6a9 9 0 0 1 2.2-.2c6 0 9.4 6.2 9.4 6.2a17 17 0 0 1-2.6 3.3M6.4 7.7A17 17 0 0 0 2.6 12S6 18.2 12 18.2a9 9 0 0 0 4-.9"/><path d="M10 10.2a2.8 2.8 0 0 0 3.9 3.9"/>',
+  move: '<path d="M12 3v18M3 12h18"/><path d="M9.6 5.4 12 3l2.4 2.4M9.6 18.6 12 21l2.4-2.4M5.4 9.6 3 12l2.4 2.4M18.6 9.6 21 12l-2.4 2.4"/>',
+  undo: '<path d="M8.6 5.2 4.2 9.6l4.4 4.4"/><path d="M4.6 9.6h9.6a5.4 5.4 0 0 1 0 10.8H11"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+  target: '<circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.6"/><path d="M12 2.4v3.2M12 18.4v3.2M2.4 12h3.2M18.4 12h3.2"/>',
+  hand: '<path d="M8 12.6V6.4a1.4 1.4 0 0 1 2.8 0v4.8M10.8 10.4V4.8a1.4 1.4 0 0 1 2.8 0v5.8M13.6 10.8V6.2a1.4 1.4 0 0 1 2.8 0v6.6M16.4 9.8a1.4 1.4 0 0 1 2.8 0v4.4a6.6 6.6 0 0 1-6.6 6.6h-.8a5.6 5.6 0 0 1-4.6-2.4l-3-4.4a1.4 1.4 0 0 1 2.2-1.7L8 14.2"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  share: '<path d="M12 15V4M8 7.6 12 3.6l4 4"/><path d="M6.4 11h-.8A1.6 1.6 0 0 0 4 12.6v6a1.6 1.6 0 0 0 1.6 1.6h12.8a1.6 1.6 0 0 0 1.6-1.6v-6a1.6 1.6 0 0 0-1.6-1.6h-.8"/>',
+  list: '<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.6" cy="6.5" r="1"/><circle cx="4.6" cy="12" r="1"/><circle cx="4.6" cy="17.5" r="1"/>',
+  link: '<path d="M10.2 13.8a4 4 0 0 0 5.7 0l2.7-2.7a4 4 0 0 0-5.7-5.7l-1.2 1.2"/><path d="M13.8 10.2a4 4 0 0 0-5.7 0l-2.7 2.7a4 4 0 0 0 5.7 5.7l1.2-1.2"/>'
 }
 
 export interface IconOptions {

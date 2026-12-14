@@ -24,6 +24,7 @@ const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta
 const RETRY = 'Not saved. Save again to retry.'
 const REFUSED = 'Not saved. The server refused this change.'
 const LINK = 'Not saved. This link cannot save changes.'
+const SIGN_IN = 'Not saved. Sign in to save changes.'
 
 /** An error shaped like httpError() in viewer.ts: a message and the HTTP status. */
 function httpFailure(status: number): Error {
@@ -70,7 +71,17 @@ function sourceLine(start: string): string {
  * The Edit panel's save line after showEditSaveState runs for `state`. The function and the copy it
  * uses come from viewer.ts; `document` is a stand-in that holds the one line.
  */
-function panelCopy(saves: PendingSaves, state: 'saving' | 'saved' | 'failed' = 'failed'): string {
+/** What the server has said of the person's sign-in, as `let accountState` holds it (src/viewer/viewer.ts). */
+type AccountState = 'unknown' | 'off' | 'signed-out' | 'signed-in'
+
+/** The stripped source of `let accountState`, set to `state`. Stripping leaves blanks where the type was. */
+function accountStateLine(state: AccountState): string {
+  const stripped = stripTypeScriptTypes(sourceLine('let accountState'))
+  assert.match(stripped, /let accountState\s*=\s*'unknown'/)
+  return stripped.replace(/'unknown'/, `'${state}'`)
+}
+
+function panelCopy(saves: PendingSaves, state: 'saving' | 'saved' | 'failed' = 'failed', account: AccountState = 'unknown'): string {
   const line = { textContent: '', style: { color: '' } }
   const code = stripTypeScriptTypes([
     sourceLine('const RETRY_COPY'),
@@ -79,13 +90,14 @@ function panelCopy(saves: PendingSaves, state: 'saving' | 'saved' | 'failed' = '
     topLevelFunction('showEditSaveState'),
     "showEditSaveState('" + state + "')",
   ].join('\n'))
-  new Function('editSaves', 'document', code)(saves, { getElementById: () => line })
+  const withAccount = accountStateLine(account) + '\n' + code
+  new Function('editSaves', 'document', withAccount)(saves, { getElementById: () => line })
   return line.textContent
 }
 
 /** Save Tags' copy for an edit still unsaved: the line of the Save Tags listener that chooses it. */
-function saveTagsCopy(saves: PendingSaves): string {
-  const code = stripTypeScriptTypes([
+function saveTagsCopy(saves: PendingSaves, account: AccountState = 'unknown'): string {
+  const code = accountStateLine(account) + '\n' + stripTypeScriptTypes([
     sourceLine('const RETRY_COPY'),
     topLevelFunction('refusalCopy'),
     sourceLine('const notSaved'),
@@ -147,4 +159,53 @@ test('V4-2: Save Tags keeps the refused line for other refusals, and the retry l
 
 test('V5-2: Save Tags promises a retry while a transient edit is still pending next to a refused one', async () => {
   assert.equal(saveTagsCopy(await unsavedWith([400, 'offline'])), RETRY)
+})
+
+// ── SSO-01: with sign-in on, an account may save, so a person who is not signed in is told to sign in ──────────────────
+
+test('SSO-01: where sign-in is on and the person is not signed in, a world-link refusal says to sign in, in the Edit panel and in Save Tags', async () => {
+  for (const status of [401, 403]) {
+    assert.equal(panelCopy(await unsavedWith([status]), 'failed', 'signed-out'), SIGN_IN, `the Edit panel, ${status}`)
+    assert.equal(saveTagsCopy(await unsavedWith([status]), 'signed-out'), SIGN_IN, `Save Tags, ${status}`)
+  }
+  assert.equal(panelCopy(await unsavedWith([403, 401]), 'failed', 'signed-out'), SIGN_IN, 'several refusals')
+})
+
+test('SSO-01: the sign-in line is for that refusal alone: a signed-in person, sign-in off, or an unanswered whoami keeps the link line', async () => {
+  for (const account of ['signed-in', 'off', 'unknown'] as const) {
+    assert.equal(panelCopy(await unsavedWith([401]), 'failed', account), LINK, account)
+    assert.equal(saveTagsCopy(await unsavedWith([403]), account), LINK, account)
+  }
+})
+
+test('SSO-01: a signed-out person still gets the server\'s own refusal for a 400, and the retry line for what can be sent again', async () => {
+  assert.equal(panelCopy(await unsavedWith([400]), 'failed', 'signed-out'), REFUSED)
+  assert.equal(panelCopy(await unsavedWith([401, 400]), 'failed', 'signed-out'), REFUSED, 'a server refusal among them is named in place of the link')
+  assert.equal(panelCopy(await unsavedWith([401, 'offline']), 'failed', 'signed-out'), RETRY)
+})
+
+/** What `accountState` holds after refreshAccountChip has heard `status` from the server's whoami. */
+async function accountStateAfter(status: number): Promise<AccountState> {
+  const chip = { href: '', textContent: '', title: '', removed: false, remove() { this.removed = true } }
+  const code = stripTypeScriptTypes([
+    sourceLine('let accountState'),
+    // The async function, from its line to the closing brace at column 0.
+    source.slice(source.indexOf('\nasync function refreshAccountChip(') + 1, source.indexOf('\n}\n', source.indexOf('\nasync function refreshAccountChip(')) + 3),
+  ].join('\n')) + '\nreturn { refresh: refreshAccountChip, state: () => accountState }'
+  const ran = new Function('document', 'apiUrl', 'apiCredentials', 'fetch', 'location', code)(
+    { getElementById: () => chip },
+    (path: string) => path,
+    () => 'same-origin',
+    async () => ({ status, ok: status >= 200 && status < 300, json: async () => ({ name: 'Ada' }) }),
+    { search: '' },
+  ) as { refresh(): Promise<void>, state(): AccountState }
+  await ran.refresh()
+  return ran.state()
+}
+
+test('SSO-01: the editor learns from whoami whether it is signed in: 200, 401, and no route at all where sign-in is off', async () => {
+  assert.equal(await accountStateAfter(200), 'signed-in')
+  assert.equal(await accountStateAfter(401), 'signed-out')
+  assert.equal(await accountStateAfter(404), 'off')
+  assert.equal(await accountStateAfter(500), 'unknown', 'a server that could not say is not taken for signed out')
 })

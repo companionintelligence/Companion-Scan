@@ -9,16 +9,22 @@
  * Text goes in with textContent, so nothing a server answers is ever read as markup. The dialog is the shell dialog
  * (./shell-dialog.ts), a native `<dialog>`: modal, closes on Escape, and Escape or the close button is "Not now".
  */
-import { SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
+import { apiUrl, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
+import { appLaunch, appLaunchNow } from '../shared/app-launch.ts'
 import { KEYFRAME_CONSENT_KEY } from '../shared/storage-keys.ts'
+import { forgetFramesFromBeforeLaunch, HELD_FRAMES_RETRY_MS, HeldFrames, indexedDbHeldStore } from '../capture/held-frames.ts'
+import { RETRY_HELD_EVENT } from '../page-upload-queue.ts'
+import { noQueueHeaders } from '../project/frame-sync.ts'
 import {
   CONFIRM_DELETE_SCANS_TEXT,
   confirmDeleteText,
+  waitingDeletedText,
   KEYFRAME_CONSENT_COPY,
   KeyframeConsent,
   KeyframeSessionLedger,
   keyframeStatusText,
   ledgerNote,
+  scanServerOrigin,
   serverHost,
   serverLine,
   type StreamCounts,
@@ -29,6 +35,7 @@ import {
   type StreamerPort,
 } from '../capture/keyframe-consent-controller.ts'
 import type { StreamerStatus } from '../capture/keyframes.ts'
+import { sayFramesFromBeforeLaunch, showQueueNotice } from './queue-notice.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 /** The host the frames go to, as the person would recognise it: the Scan server's, or the page's own. */
@@ -91,7 +98,12 @@ export interface ConsentRowOptions {
 
 export interface ConsentRow {
   /** Redraws the status line from the streamer's counters. Call it from the streamer's onStatus. */
-  update(status: StreamCounts & { active: boolean; offline: boolean }): void
+  update(status: StreamCounts & { active: boolean; offline: boolean; signInNeeded?: boolean }): void
+  /**
+   * How many frames wait on this device to be sent to the server in use, and whether a pass is sending them: trying,
+   * before the server has answered it, or sending.
+   */
+  setHeld(count: number, pass?: 'trying' | 'sending'): void
   /** Redraws everything from the consent and the ledger, for a change that is not a status. */
   refresh(): void
 }
@@ -149,13 +161,18 @@ export function mountConsentRow(opts: ConsentRowOptions, doc: Document = documen
 
   let counts: StreamCounts = { sent: 0, skipped: 0, failed: 0 }
   let offline = false
+  let signInNeeded = false
+  let held = 0
+  let pass: 'trying' | 'sending' | undefined
 
   const draw = (): void => {
     const on = consent.granted
     toggle.setAttribute('aria-checked', String(on))
     toggle.textContent = `${KEYFRAME_CONSENT_COPY.switchLabel}: ${on ? 'On' : 'Off'}`
     toggle.classList.toggle('active', on)
-    status.textContent = keyframeStatusText({ state: consent.state, streaming: opts.streaming(), counts, offline })
+    // A pass the server has not answered yet is not said over a standing sign-in: it may be about to be refused again.
+    const sending = pass === 'sending' || (pass === 'trying' && !signInNeeded)
+    status.textContent = keyframeStatusText({ state: consent.state, streaming: opts.streaming(), counts, offline, held, signInNeeded, sending })
     const sent = ledger.count
     remove.hidden = sent === 0
     remove.textContent = `Delete frames this phone sent (${sent})`
@@ -170,8 +187,10 @@ export function mountConsentRow(opts: ConsentRowOptions, doc: Document = documen
     toggle.disabled = true
     // Said only for a switch that was on and is now off: a no to the dialog changes nothing and stopped nothing.
     const wasOn = consent.granted
-    void controller.setSwitch(!wasOn).then((state) => {
-      if (wasOn && state === 'off') result.textContent = KEYFRAME_CONSENT_COPY.stopped
+    // What the switch really deleted, not what the row last showed: a pass may have sent some since.
+    let unsent = 0
+    void controller.setSwitch(!wasOn, (frames) => { unsent = frames }).then((state) => {
+      if (wasOn && state === 'off') result.textContent = [KEYFRAME_CONSENT_COPY.stopped, waitingDeletedText(unsent)].filter(Boolean).join(' ')
     }).finally(() => {
       toggle.disabled = false
       draw()
@@ -193,10 +212,90 @@ export function mountConsentRow(opts: ConsentRowOptions, doc: Document = documen
     update(next) {
       counts = { sent: next.sent, skipped: next.skipped, failed: next.failed }
       offline = next.offline
+      signInNeeded = next.signInNeeded === true
+      draw()
+    },
+    setHeld(count, next) {
+      held = count
+      pass = next
       draw()
     },
     refresh: draw,
   }
+}
+
+// ── Frames that could not be sent ────────────────────────────────────────────
+
+/**
+ * The frames kept on this device (../capture/held-frames.ts), with what is said of them. `row` and `streamer` where the
+ * page has them. Null where the device can keep nothing.
+ */
+function keptFrames(consent: KeyframeConsent, page: { row?: () => ConsentRow | null, streamer?: StreamerPort }): HeldFrames | null {
+  if (typeof indexedDB === 'undefined') return null
+  return new HeldFrames({
+    store: indexedDbHeldStore(),
+    consent: () => consent.state,
+    server: scanServerOrigin,
+    // What an earlier run kept is deleted first, in one place, so that it is counted and said once.
+    run: () => forgetFramesFromBeforeLaunch().then(appLaunch).then((launch) => launch.run()),
+    // For frames kept as the page is left, which cannot wait for the line above.
+    runNow: () => appLaunchNow()?.run() ?? null,
+    url: apiUrl,
+    headers: noQueueHeaders,
+    onChange: ({ count, here, elsewhere, why, added, sessions }) => {
+      page.row?.()?.setHeld(here)
+      page.streamer?.heldWaiting?.(sessions)
+      showQueueNotice({ type: 'frames-held', count, here, elsewhere, why, added })
+    },
+    onProgress: ({ here, sessions, accepted }) => {
+      page.row?.()?.setHeld(here, accepted > 0 ? 'sending' : 'trying')
+      page.streamer?.heldWaiting?.(sessions)
+    },
+    onSent: (bySession) => page.streamer?.heldSent?.(bySession),
+    onFull: () => showQueueNotice({ type: 'frames-full' }),
+    onDropped: (count, why) => {
+      if (why === 'closed') return sayFramesFromBeforeLaunch(count)
+      const frames = `${count} camera ${count === 1 ? 'frame' : 'frames'}`
+      const message = why === 'expired' ? `Dropped ${frames} — ${count === 1 ? 'it' : 'they'} waited 30 days to be sent.`
+        : `The server did not accept ${frames}.`
+      showQueueNotice({ type: 'frames-dropped', message })
+    },
+  })
+}
+
+/** Sends what is kept: now, when the network or the person is back, when another server is set, and every minute. */
+function sendKeptFrames(held: HeldFrames): void {
+  const send = (): void => { void held.send() }
+  for (const event of ['online', RETRY_HELD_EVENT, SCAN_SERVER_CHANGE_EVENT]) globalThis.addEventListener?.(event, send)
+  setInterval(send, HELD_FRAMES_RETRY_MS)
+  send()
+}
+
+/** Keeps a consent in step with other tabs, and with the server set on this device. */
+function followConsent(consent: KeyframeConsent): void {
+  // An answer given in another tab reaches this one through the storage event, and a withdrawal there stops sending here.
+  globalThis.addEventListener?.('storage', (event) => {
+    if (event.key === KEYFRAME_CONSENT_KEY || event.key === null) consent.refresh()
+  })
+}
+
+/**
+ * For a page that streams nothing, the editor: sends what the scanner kept, so that a sign-in made here sends it too,
+ * and says what still waits. One call from src/viewer/viewer.ts.
+ */
+export function mountKeptFrames(): void {
+  const consent = new KeyframeConsent()
+  const held = keptFrames(consent, {})
+  if (!held) return
+  // Withdrawn in another tab: what is kept goes at once, and so does the upload this page has in flight. The scanner's
+  // controller does the same for its own page.
+  consent.subscribe((state) => {
+    if (state === 'withdrawn') void held.clear()
+  })
+  followConsent(consent)
+  globalThis.addEventListener?.(SCAN_SERVER_CHANGE_EVENT, () => consent.refresh())
+  // After the listener above, so that a change of server is known before anything is sent.
+  sendKeptFrames(held)
 }
 
 // ── What the scanner mounts ─────────────────────────────────────────────────
@@ -233,22 +332,24 @@ export interface KeyframeFrames {
 export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames {
   const consent = new KeyframeConsent()
   const ledger = new KeyframeSessionLedger()
+  let row: ConsentRow | null = null
+  // Frames that cannot be sent are kept on this device, and sent once the server takes them.
+  const held = keptFrames(consent, { row: () => row, streamer: opts.streamer })
   const controller = new KeyframeConsentController({
     consent,
     ledger,
     streamer: opts.streamer,
+    dropHeld: () => held?.clear() ?? Promise.resolve(0),
     finalizePayload: opts.finalizePayload,
     ask: () => askKeyframeConsent(),
-    confirmDelete: (streaming, sessions) => confirm(confirmDeleteText({ sessions, streaming })),
+    confirmDelete: (streaming, sessions, waiting) => confirm(confirmDeleteText({ sessions, streaming, waiting })),
+    waitingFrames: async () => await held?.waitingCount() ?? 0,
     confirmDeleteScans: () => confirm(CONFIRM_DELETE_SCANS_TEXT),
     readOnly: opts.readOnly,
     canStreamNow: opts.canStreamNow,
   })
-  // An answer given in another tab reaches this one through the storage event, and a withdrawal there stops sending here.
-  globalThis.addEventListener?.('storage', (event) => {
-    if (event.key === KEYFRAME_CONSENT_KEY || event.key === null) consent.refresh()
-  })
-  const row = opts.footer
+  followConsent(consent)
+  row = opts.footer
     ? mountConsentRow({ container: opts.footer, consent, ledger, controller, streaming: () => opts.streamer.active })
     : null
   // A yes was given for a Scan server. When the device is pointed at another one the yes no longer counts: sending stops, and
@@ -257,6 +358,15 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
     consent.refresh()
     row?.refresh()
   })
+  // The writer tab sends what is kept, as it sends the offline queue. After the listener above, so that a change of
+  // server is known before anything is sent.
+  if (held && !opts.readOnly) {
+    opts.streamer.held = held
+    // The next frame goes at once to find out, when something has changed: the person may have signed in.
+    for (const event of ['online', RETRY_HELD_EVENT]) globalThis.addEventListener?.(event, () => opts.streamer.retryNow?.())
+    globalThis.addEventListener?.(SCAN_SERVER_CHANGE_EVENT, () => opts.streamer.retryNow?.(true))
+    sendKeptFrames(held)
+  }
   return {
     consent,
     requestStart: (start) => controller.requestStart(start),

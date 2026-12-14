@@ -114,6 +114,7 @@ test.describe('loadScanIntoWorld race between initial load and job-completion re
       route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: VALID_GLB }))
 
     let optRequestCount = 0
+    let initialLoadAnswered = false
     // The full-quality ("optimized") artifact fetch: call1's (the initial
     // load's own full-quality pass) is held open and then fails, simulating
     // the exact failure named in the bug report ("Scan GLB has no scene
@@ -125,6 +126,7 @@ test.describe('loadScanIntoWorld race between initial load and job-completion re
       if (isFirstGeneration) {
         await new Promise((r) => setTimeout(r, 2500))
         await route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: Buffer.alloc(0) })
+        initialLoadAnswered = true
       } else {
         await route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: VALID_GLB })
       }
@@ -146,6 +148,18 @@ test.describe('loadScanIntoWorld race between initial load and job-completion re
       resolveWsReady!()
     })
 
+    // Every text the target's chip shows, in order, kept in the page so none is missed between two polls.
+    await page.addInitScript((filename) => {
+      const seen: string[] = []
+      ;(window as unknown as { __chipTexts: string[] }).__chipTexts = seen
+      document.addEventListener('DOMContentLoaded', () => {
+        new MutationObserver(() => {
+          const text = document.querySelector(`.scan-item[data-filename="${filename}"] .scan-status`)?.textContent
+          if (text && seen[seen.length - 1] !== text) seen.push(text)
+        }).observe(document.body, { subtree: true, childList: true, characterData: true })
+      })
+    }, TARGET.filename)
+
     await page.goto('/viewer.html?world=default')
 
     const statusChip = page.locator(`.scan-item[data-filename="${TARGET.filename}"] .scan-status`)
@@ -161,8 +175,24 @@ test.describe('loadScanIntoWorld race between initial load and job-completion re
 
     // The job-completion reload's own loadScanIntoWorld() call must not
     // start until the initial load's delayed full-quality request settles
-    // (2.5s above). Give both loads time to fully resolve.
-    await page.waitForTimeout(4000)
+    // (2.5s above). Both loads must have said how they went before the chip is
+    // read. How long that takes is not fixed: each answer the page.route()
+    // handlers above give costs the runner a round trip, and on a loaded machine
+    // the reload alone took 5s. So this waits for what happened: the failing
+    // request was answered, and the chip's history holds the reload's
+    // "Ready - optimized". The failure's own text is not waited for: the reload
+    // starts as soon as the failure settles, and the two can be written in one
+    // task, so a reader of the chip can miss the first.
+    await expect.poll(async () => {
+      const seen = await page.evaluate(() => (window as unknown as { __chipTexts: string[] }).__chipTexts)
+      return {
+        initialLoadAnswered,
+        reloadReady: seen.some((text) => /^Ready - optimized/.test(text)),
+      }
+    }, {
+      timeout: 45_000,
+      message: 'the failing initial load was not answered, or the chip never showed the reload\'s "Ready - optimized"',
+    }).toEqual({ initialLoadAnswered: true, reloadReady: true })
 
     // With the two loads properly serialized, the job-completion reload
     // (call2's full-quality request, succeeds) always finishes after the

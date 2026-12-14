@@ -137,3 +137,18 @@ test('saves run one at a time', async () => {
 
   assert.equal(maxInFlight, 1)
 })
+
+test('a discarded edit is forgotten: not counted, and not sent by the next save', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const saves = new PendingSaves(() => {})
+  const sent: string[] = []
+  await saves.save('transform:a', async () => { throw new Error('offline') })
+  assert.equal(saves.has('transform:a'), true)
+
+  saves.drop('transform:a')
+
+  assert.equal(saves.has('transform:a'), false)
+  assert.equal(saves.pendingCount, 0)
+  await saves.save('semantic:b', async () => { sent.push('b') })
+  assert.deepEqual(sent, ['b'])
+})

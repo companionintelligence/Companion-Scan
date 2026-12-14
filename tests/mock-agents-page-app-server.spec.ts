@@ -38,7 +38,8 @@ async function answer(route: Route, seen: Seen[]): Promise<void> {
   const json = (value: unknown, status = 200) => route.fulfill({ status, headers: { ...cors, 'Content-Type': 'application/json' }, body: JSON.stringify(value) })
   if (url.pathname === '/worlds') return json([{ shareSlug: 'kitchen', name: 'Kitchen', scanCount: 2 }])
   if (url.pathname === '/worlds/kitchen/share') return json({ links: { viewer: `${SERVER}/viewer?world=kitchen&token=${VIEW_KEY}` } })
-  if (url.pathname === '/api/mcp' && request.method() === 'GET') return json({ error: 'POST only' }, 405)
+  // As the Scan server answers a request with no key, agent access being on: its own 401, as a JSON-RPC error.
+  if (url.pathname === '/api/mcp' && request.method() === 'GET') return json({ jsonrpc: '2.0', error: { code: -32001, message: 'Companion Scan needs a key.' }, id: null }, 401)
   if (url.pathname === '/api/mcp' && rpc) {
     const reply = (result: unknown) => json({ jsonrpc: '2.0', id: rpc.id, result })
     if (rpc.method === 'initialize') return reply({ protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'companion-scan', version: '0' } })

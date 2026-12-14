@@ -482,8 +482,11 @@ test('source shape: no part of the app but the consent modules and the panel row
     .filter((file) => /from '[^']*keyframe-consent(-controller|-ui)?(\.ts)?'/.test(readFileSync(join(ROOT, file), 'utf8')))
     .map((file) => relative(ROOT, join(ROOT, file)))
     .sort()
-  // main.ts imports the one mount, and nothing that holds the answer.
-  assert.deepEqual(importers.filter((file) => !allowed.has(file)), ['src/main.ts'])
+  // main.ts and the editor each import one mount, and nothing that holds the answer.
+  assert.deepEqual(importers.filter((file) => !allowed.has(file)), ['src/main.ts', 'src/viewer/viewer.ts'])
+  const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
+  assert.match(viewer, /import \{ mountKeptFrames \} from '\.\.\/ui\/keyframe-consent-ui'/)
+  assert.doesNotMatch(viewer, /keyframe-consent['"]|KeyframeConsent\b|KEYFRAME_CONSENT/, 'the editor reads no consent state itself')
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
   assert.match(main, /import \{ mountKeyframeFrames \} from '\.\/ui\/keyframe-consent-ui'/)
   assert.doesNotMatch(main, /keyframe-consent['"]|KeyframeConsent\b|KEYFRAME_CONSENT/, 'main.ts reads no consent state itself')

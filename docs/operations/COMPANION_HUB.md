@@ -42,7 +42,8 @@ A public domain such as `scan.ci.computer` is refused until it is connected to t
 app in the Portal as a custom domain. Until then, sign-in from that domain fails.
 
 Sign-in is fail-closed. `PORTAL_OIDC_ALLOWED_EMAILS` must list the accounts that may
-sign in, and an empty list admits nobody.
+sign in, and an empty list admits nobody. Each account may edit every Place on the server,
+and the first email on the list is its owner, so put the person who runs the server first.
 
 The session is a cookie on the server's own origin, so a browser keeps it. A native shell
 runs on another origin and cannot send that cookie, so it signs in at the Companion Portal

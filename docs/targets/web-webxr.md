@@ -53,8 +53,10 @@ has to be opened inside a WebXR-enabled iOS browser such as HelloXR.
 - The 🥽 button in the scanner and the WebXR scanner link in the editor move between the two
   runtimes. In WebXR mode the button links to the 8th Wall scanner (`?ar=8thwall`); in the 8th
   Wall scanner it appears only when `immersive-ar` is supported.
-- On a headset, `xr-world.html?world=<slug>` is the world editor (`src/viewer/xr-world.ts`): enter
-  VR, then select, relabel and move a Thing with a controller. The edits are saved as patches.
+- On a headset, `xr-world.html` is the world editor (`src/viewer/xr-world.ts`; it opens `?world=`
+  or `?project=`, else where the newest scan is): enter VR, pinch or pull the trigger to select a
+  Thing, then rename, move (hold and drag), undo or finish from the card in the room. A controller can
+  also relabel with the thumbstick and move with grip. Each edit is saved as a patch.
   - Each scan's LiDAR and splat layers (`GET /scans/<base>.glb/layers`) are rows under **Scan
     layers**, a switch each, drawn as points under the scan: the splat as its `COLOR_0` fallback
     points, since the page has no splat renderer. In VR, A or X shows or hides every LiDAR layer and
@@ -83,7 +85,7 @@ has to be opened inside a WebXR-enabled iOS browser such as HelloXR.
 - **Meta Quest Browser: documented claims only.** WebXR `immersive-ar` (passthrough) and anchors
   are documented, and no row of the runtime-anchor table is verified
   ([AR_DEVICE_SUPPORT.md](../operations/AR_DEVICE_SUPPORT.md#runtime-anchors-where-they-exist-and-what-the-app-does-with-them)).
-  The headset editor has three Playwright tests on the iwer Quest 3 emulator and no run on a Quest
+  The headset editor has ten Playwright tests on the iwer Quest 3 emulator and no run on a Quest
   ([DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#surfaces)).
 - **Chrome on XREAL Aura and PICO Browser: documented claims only.** Google documents WebXR
   `immersive-ar` with hit test and anchors for Chrome on Android XR, and PICO documents it, with

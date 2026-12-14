@@ -419,7 +419,8 @@ test('the headset page saves through HeadsetPatches and follows its world', () =
   const source = readFileSync(resolve(ROOT, 'src/viewer/xr-world.ts'), 'utf8')
   assert.match(source, /this\.patches\.save\(\{ body, revert, doneText, base \}\)/)
   // A grip is made on the world drawn when it began (HeadsetSave.base): a redraw while it is held leaves its marker.
-  assert.match(source, /this\.grab = \{ hand, marker, start: \{ \.\.\.marker\.position \}, last: this\.handPosition\(hand\), base: this\.patches\.revision\(\) \}/)
+  // Both ways of taking hold (a select, and a grip) stamp the grab with the revision it began on.
+  assert.equal(source.match(/this\.grab = \{ hand, marker, via: '(?:select|grip)',[^\n]*base: this\.patches\.revision\(\) \}/g)?.length, 2)
   assert.match(source, /`Saved position of \$\{marker\.label\}\.`,\n\s+base,\n\s+\)/)
   assert.match(source, /if \(!unsaved\.has\('transform'\) && this\.grab\?\.marker !== marker\) this\.placeMarker/)
   assert.match(source, /this\.patches\.follow\(world\.shareSlug\)/)

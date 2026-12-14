@@ -4,7 +4,8 @@
  * Scan server this editor uses, so a phone needs no way to that server but this computer.
  *
  * Off until someone presses Start, and it ends with the app. The QR code is the Place's scanner link moved onto this
- * computer's address; it carries that link's access, so it is shown only on request, like the other share codes.
+ * computer's address. The link holds no key where a sign-in does the job (./device-link.ts, `phoneScan`); where it does
+ * hold one the code carries that link's access, and every code is shown only on request, like the other share codes.
  */
 
 /** What the app answers: the addresses phones can open, and the Scan server their requests go to. */
@@ -27,7 +28,8 @@ export interface PhoneServerPanelOptions {
   server: () => string
   host: HTMLElement
   qr: PhoneQr
-  copy: (button: HTMLButtonElement, url: string) => void
+  /** `secret`: the address holds a key, so a field for a copy by hand is drawn blurred. */
+  copy: (button: HTMLButtonElement, url: string, secret: boolean) => void
   doc?: Document
 }
 
@@ -39,13 +41,13 @@ export const PHONE_SERVER_PLAIN_CAPTION = 'Opens the scanner on a phone on the s
 
 /**
  * The address a phone opens: this computer's first address with the path and query of the Place's scanner link, which
- * is what lets the phone write to that Place. `grantsAccess` says the code carries that link's access.
+ * names the Place the phone scans into. `grantsAccess` says the code carries that link's access: the link holds a key.
  */
 export function phoneLink(base: string, scannerLink: string | undefined): { url: string; grantsAccess: boolean } {
   if (scannerLink) {
     try {
       const link = new URL(scannerLink, base)
-      return { url: `${base}${link.pathname}${link.search}`, grantsAccess: true }
+      return { url: `${base}${link.pathname}${link.search}`, grantsAccess: Boolean(link.searchParams.get('token')) }
     } catch {
       // A link that does not read as one: the scanner alone.
     }
@@ -113,7 +115,7 @@ export function createPhoneServerPanel(options: PhoneServerPanelOptions): { setS
       const code = qr(link.url, link.grantsAccess ? null : PHONE_SERVER_PLAIN_CAPTION)
       code.button.classList.add('primary')
       const copyButton = button('copy-link-btn', 'Copy', () => {})
-      copy(copyButton, link.url)
+      copy(copyButton, link.url, link.grantsAccess)
       actions.append(code.button, copyButton, button('copy-link-btn', 'Stop', () => { void stop() }))
       block.append(code.panel)
     }

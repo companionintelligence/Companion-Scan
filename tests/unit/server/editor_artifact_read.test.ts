@@ -68,6 +68,8 @@ test('the Placed objects verdict: not run reads "nothing has looked yet"; not se
   assertEquals(notRun.state, 'not-run')
   assertEquals(placementVerdictForRead(notRun), placementVerdictOf(null))
   assertEquals(placementVerdictForRead(notRun)?.block, 'not-attempted')
+  // With no model drawn, neither the room nor the scan is said to be fine.
+  assertEquals(placementVerdictOf(null, false)?.detail, 'Its 3D model is not here either, so there is nothing to list.')
 
   // Today the generic /scans/:filename route answers this name with a JSON 400.
   const notServed = await readScanPanopticLayer(SCAN, answer(json({ error: 'Only .glb files are served' }, 400)))

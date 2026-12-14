@@ -24,7 +24,8 @@ iPad Safari, which have no WebXR AR.
   carries its own licence agreement, reproduced in the header of `public/xr.js` and separate from
   this repository's licence ([NOTICE.md](../../NOTICE.md)).
 - The web app is a PWA: it can be added to the home screen, as **Scan Web**, and its offline queue holds uploads,
-  keyframes, patches, jobs, summaries and project writes until the network returns.
+  patches, jobs, summaries and project writes until the network returns, and asks the person before it deletes any that waited too long.
+  Camera frames and reference photos are not queued (`docs/operations/PRIVACY.md`).
 
 ## Status
 

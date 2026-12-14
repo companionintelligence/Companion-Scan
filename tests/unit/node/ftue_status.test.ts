@@ -314,3 +314,43 @@ test('shell: the account link is drawn in the signed-in row, and opens in the in
     })
   }
 })
+
+test('shell: with no in-app browser the account link opens a tab that starts with this run of the app', (t) => {
+  const names = ['Capacitor', 'document', 'window'] as const
+  const saved = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
+  const put = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+  t.after(() => names.forEach((name, i) => {
+    const had = saved[i]
+    if (had) Object.defineProperty(globalThis, name, had)
+    else delete (globalThis as unknown as Record<string, unknown>)[name]
+  }))
+  class El {
+    tag: string
+    children: Array<El | string> = []
+    textContent = ''
+    className = ''
+    href = ''
+    target = ''
+    rel = ''
+    type = ''
+    dataset: Record<string, string> = {}
+    listeners: Array<(event: { preventDefault(): void }) => void> = []
+    constructor(tag: string) { this.tag = tag }
+    append(...nodes: Array<El | string>): void { this.children.push(...nodes) }
+    setAttribute(): void {}
+    addEventListener(_type: string, listener: (event: { preventDefault(): void }) => void): void { this.listeners.push(listener) }
+    all(): El[] { return [this, ...this.children.flatMap((child) => (typeof child === 'string' ? [] : child.all()))] }
+  }
+  const followed: string[] = []
+  const tab = { opener: {} as unknown, location: { href: '' }, document: { createElement: () => { const a = { href: '', rel: '', click: () => followed.push(a.href) }; return a }, body: { append(): void {} } } }
+  put('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: {} })
+  put('document', { createElement: (tag: string) => new El(tag) })
+  put('window', { open: () => tab })
+  let drawn: El[] = []
+  const list = { ownerDocument: {}, replaceChildren: (...items: El[]) => { drawn = items } }
+  drawFtueRows(list as unknown as HTMLElement, ftueRows({ ...ANSWERED, signIn: { enabled: true, signedIn: true } }, { origin: SERVER }))
+  const link = drawn.flatMap((item) => item.all()).find((node) => node.tag === 'a')!
+  let prevented = false
+  link.listeners.forEach((listener) => listener({ preventDefault: () => { prevented = true } }))
+  assert.deepEqual([prevented, tab.opener, followed], [true, null, [ACCOUNT_MANAGEMENT_URL]])
+})

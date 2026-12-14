@@ -14,7 +14,8 @@ import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
-import { MeasureTool } from '../../../src/viewer/measure.ts'
+import { MeasureTool, distanceLabel } from '../../../src/viewer/measure.ts'
+import type { PointScale } from '../../../src/viewer/measure-area.ts'
 
 /** The distance label is a DOM element: a stand-in for the little of `document` the tool uses, removed after the test. */
 function fakeDocument(t: TestContext): void {
@@ -215,4 +216,16 @@ test('a replaced scene drops the points picked in the old one', (t) => {
   tool.updateLabel(after.camera)
   assert.equal(tool.lastDistanceM, null)
   assert.equal(after.scene.getObjectByName('measure-overlay'), undefined)
+})
+
+test('the label says metres only as surely as the two scans do', () => {
+  const at = (scale: PointScale, scanId: string | null = 'a') => ({ scale, scanId, standIn: false })
+  assert.equal(distanceLabel(2.5, [at('metric'), at('metric', 'b')]), '2.50 m')
+  assert.equal(distanceLabel(2.5, [at('metric'), at('estimated-metric')]), '≈ 2.50 m')
+  for (const unrecorded of [[at('unrecorded'), at('unrecorded')], [at('metric'), at('no-scan', null)], [null, null], []]) {
+    assert.equal(distanceLabel(2.5, unrecorded), '≈ 2.50 m · unit not confirmed')
+  }
+  for (const scale of ['arbitrary', 'reconstruction', 'resized', 'edited'] as const) {
+    assert.equal(distanceLabel(2.5, [at('unrecorded'), at(scale)]), '2.50 units', scale)
+  }
 })

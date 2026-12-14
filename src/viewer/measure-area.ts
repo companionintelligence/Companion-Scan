@@ -25,7 +25,8 @@
  * "m" is written only when every picked point is on a scan whose AR session recorded a metre unit (`ScanManifest`'s
  * `scaleKind`, or the kind of its `scaleMode`), at the size that scan was captured, and on no object that has been
  * moved or resized in the editor since. Anything else reads "units", with the reason: a unit nobody recorded is not
- * known to be metres, which is the rule the floor plan follows too (server/floor_plan.ts). `./measure.ts` writes "m" on every reading and documents which of them have earned it.
+ * known to be metres, which is the rule the floor plan follows too (server/floor_plan.ts). The distance tool reads the
+ * same rule and words an unrecorded unit more softly (`distanceLabel`, ./measure.ts).
  */
 import { asScaleKind, asScaleMode, scaleKindOfMode } from '../world/scale-mode.ts'
 import type { ScanManifest } from '../world/types.ts'
@@ -453,16 +454,19 @@ export function areaView(
   points: readonly Point3[],
   sources: readonly PointSource[],
   closed: boolean,
+  touch = false,
 ): AreaView {
   const n = points.length
   const unit = measureUnitFor(sources)
+  // A finger taps, and has no Enter key.
+  const [press, orEnter] = touch ? ['Tap', ''] : ['Click', ', press Enter']
   const notes = sourceNotes(sources)
   if (!closed) {
     const status = n === 0
-      ? 'Click points around the shape, in order.'
+      ? `${press} points around the shape, in order.`
       : n < 3
       ? `${n} ${n === 1 ? 'point' : 'points'}. Pick at least 3.`
-      : `${n} points. Click point 1 again, press Enter or use Close shape.`
+      : `${n} points. ${press} point 1 again${orEnter} or use Close shape.`
     return { status, rows: n < 2 ? [] : [`Path so far: ${formatLength(pathLength(points), unit)}`], warnings: [], notes }
   }
 
@@ -493,7 +497,7 @@ export function areaView(
     const straight = m.area === null ? ' Perimeter' : ' perimeter'
     warnings.push(`The points are not in one plane.${projected}${straight} and edges are the straight 3D distances.`)
   }
-  return { status: `${n}-point shape. Click to start another.`, rows, warnings, notes }
+  return { status: `${n}-point shape. ${press} to start another.`, rows, warnings, notes }
 }
 
 // ─── Floor plan rooms ────────────────────────────────────────────────────────

@@ -18,7 +18,7 @@
  * Run: npx playwright test --project=chromium-mock mock-offline-queue
  */
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
-import { OFFLINE_QUEUE_DB_NAME, GEOCODE_CONSENT_KEY, ONBOARDING_KEY } from '../src/shared/storage-keys'
+import { OFFLINE_QUEUE_DB_NAME, GEOCODE_CONSENT_KEY, ONBOARDING_KEY, OVERDUE_ASKED_KEY } from '../src/shared/storage-keys'
 import { GEOCODER_HOST } from '../src/geo/geocode-consent'
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../src/shared/offline-queue'
 import type { Project, ProjectSpatialFrame } from '../src/world/types'
@@ -221,6 +221,71 @@ test.describe('what the queue keeps and says', () => {
       // itself had queued is named too, and never as the unnamed "upload(s)" the worker used to say.
       expect(messages.some((message) => /scan uploads?/.test(message))).toBe(true)
       for (const message of messages) expect(message).not.toContain('upload(s)')
+    } finally {
+      await context.setOffline(false)
+    }
+  })
+})
+
+/** Puts a scan upload in the worker's queue that is `ageMs` old, as one queued then would be, and says its id. */
+async function seedOldUpload(page: Page, ageMs: number, held = false): Promise<string> {
+  return await page.evaluate(([dbName, age, isHeld]) => new Promise<string>((resolve, reject) => {
+    const id = `${Date.now() - (age as number)}-scan-seed${isHeld ? '_held' : ''}`
+    const req = indexedDB.open(dbName as string, 1)
+    req.onerror = () => reject(req.error)
+    req.onsuccess = () => {
+      const tx = req.result.transaction('requests', 'readwrite')
+      tx.objectStore('requests').put({
+        id, url: new URL('/upload-scan', location.href).href, method: 'POST', headers: [['content-type', 'application/octet-stream']],
+        body: new TextEncoder().encode('an old scan').buffer, createdAt: Date.now() - (age as number), attempts: 0,
+      })
+      tx.oncomplete = () => { req.result.close(); resolve(id) }
+      tx.onerror = () => reject(tx.error)
+    }
+  }), [OFFLINE_QUEUE_DB_NAME, ageMs, held] as const)
+}
+
+/** Has the worker go through its queue, as a page does when the network is back. */
+const askWorkerToFlush = (page: Page) => page.evaluate(async () => (await navigator.serviceWorker.ready).active?.postMessage({ type: 'flushQueue' }))
+
+test.describe('a scan that waited too long is asked about, not dropped', () => {
+  test.setTimeout(120_000)
+
+  test('is kept past a day, and the person chooses: Keep waiting quiets it, Delete asks twice and deletes only then', async ({ page, context }) => {
+    await serviceWorkerReady(page)
+    const DAY = 24 * 60 * 60 * 1000
+    const id = await seedOldUpload(page, 2 * DAY)
+    // Another queued write, newer, so that something is queued as the old one is a day old: the old one is not dropped for it.
+    await context.setOffline(true)
+    try {
+      await postQueueable(page, 1)
+      expect(await queueKeys(page), 'the old scan is still there beside the new write').toContain(id)
+      await askWorkerToFlush(page)
+      const banner = page.locator('#queue-overdue-banner')
+      await expect(banner).toContainText('1 scan upload is still on this device: 1 has waited more than a day.', { timeout: 15_000 })
+      await expect(banner).toContainText('Nothing is deleted unless you choose Delete.')
+      await expect(banner.getByRole('button')).toHaveText(['Send now', 'Keep waiting', 'Delete'])
+
+      // Keep waiting: kept, and not asked again on the next pass.
+      await banner.getByRole('button', { name: 'Keep waiting' }).click()
+      await expect(banner).toHaveCount(0)
+      await askWorkerToFlush(page)
+      await page.waitForTimeout(1_500)
+      await expect(page.locator('#queue-overdue-banner')).toHaveCount(0)
+      expect(await queueKeys(page)).toContain(id)
+
+      // Delete: the first tap deletes nothing.
+      await page.evaluate((key) => localStorage.removeItem(key), OVERDUE_ASKED_KEY)
+      await askWorkerToFlush(page)
+      const again = page.locator('#queue-overdue-banner')
+      await expect(again).toBeVisible({ timeout: 15_000 })
+      await again.getByRole('button', { name: 'Delete' }).click()
+      await expect(again.getByRole('button', { name: /Tap again to delete/ })).toBeVisible()
+      expect(await queueKeys(page), 'one tap deletes nothing').toContain(id)
+      await again.getByRole('button', { name: /Tap again to delete/ }).click()
+      await expect.poll(() => queueKeys(page), { timeout: 10_000 }).not.toContain(id)
+      expect(await queueKeys(page), 'only what the question named: the write made a moment ago stays').toHaveLength(1)
+      await expect(page.locator('#queue-overdue-banner')).toHaveCount(0)
     } finally {
       await context.setOffline(false)
     }

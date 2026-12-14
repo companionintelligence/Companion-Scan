@@ -73,6 +73,7 @@ function panelCopy(saves: PendingSaves): string {
   const line = { textContent: '', style: { color: '' } }
   const code = stripTypeScriptTypes([
     sourceLine('const RETRY_COPY'),
+    sourceLine('let accountState'),
     topLevelFunction('refusalCopy'),
     sourceLine('let droppedEdits'),
     topLevelFunction('showEditSaveState'),
@@ -86,6 +87,7 @@ function panelCopy(saves: PendingSaves): string {
 function saveTagsCopy(saves: PendingSaves): string {
   const code = stripTypeScriptTypes([
     sourceLine('const RETRY_COPY'),
+    sourceLine('let accountState'),
     topLevelFunction('refusalCopy'),
     sourceLine('const notSaved'),
   ].join('\n')) + '\nreturn notSaved'

@@ -36,6 +36,9 @@ function assert(cond: unknown, msg: string): asserts cond {
 function assertEquals<T>(a: T, b: T, msg?: string) {
   if (a !== b) throw new Error(`${msg ?? 'assertEquals'}: ${JSON.stringify(a)} !== ${JSON.stringify(b)}`)
 }
+function assertFalse(cond: unknown, msg: string) {
+  if (cond) throw new Error(`assertion failed: ${msg}`)
+}
 
 test('PKCE pair: verifier/challenge are base64url and S256-related', async () => {
   const { verifier, challenge } = await createPkcePair()
@@ -153,10 +156,7 @@ function testApp(issuer: string, allowed: string[], portalFetch?: typeof fetch):
     sessionTtlSec: 3600,
   }
   const app = new Hono()
-  registerPortalAuth(app, cfg, {
-    ownerDestination: () => Promise.resolve('/viewer.html?world=default&token=owner-tok'),
-    fetch: fetchFn,
-  })
+  registerPortalAuth(app, cfg, { fetch: fetchFn })
   return app
 }
 
@@ -184,7 +184,7 @@ test('initiate: redirects to Portal authorize with PKCE+state, sets handshake co
   assert(jar.has('oidc_pkce'), 'pkce cookie set')
 })
 
-test('callback: happy path exchanges code, enforces allowlist, mints session, redirects to owner link', async () => {
+test('callback: happy path exchanges code, enforces allowlist, mints session, ends in the editor with no token in the address', async () => {
   const portal = await stubPortal({ email: 'owner@example.com' })
   try {
     const app = testApp(portal.url, ['owner@example.com'])
@@ -197,7 +197,8 @@ test('callback: happy path exchanges code, enforces allowlist, mints session, re
       { headers: { cookie: `oidc_state=${state}; oidc_pkce=${jar.get('oidc_pkce')}` } },
     )
     assertEquals(cb.status, 302, `callback should redirect, got ${cb.status}: ${await cb.text()}`)
-    assertEquals(cb.headers.get('location'), '/viewer.html?world=default&token=owner-tok')
+    assertEquals(cb.headers.get('location'), '/editor?world=default')
+    assertFalse(/token/i.test(cb.headers.get('location')!), 'nothing secret goes in the address')
 
     const body = portal.seen.tokenBody as Record<string, string>
     assertEquals(body.grant_type, 'authorization_code')
@@ -215,6 +216,57 @@ test('callback: happy path exchanges code, enforces allowlist, mints session, re
     const me = await whoami.json()
     assertEquals(me.email, 'owner@example.com')
     assertEquals(me.via, 'session')
+  } finally {
+    await portal.close()
+  }
+})
+
+/** Signs in through the stub Portal with `redirect` as the return address the page asked for; where the callback sends the browser. */
+async function signInAndLand(app: Hono, redirect: string | null, forgedCookie?: string): Promise<{ location: string; handshake: string[] }> {
+  const init = await app.request(`https://scan.example/authenticate/oidc${redirect === null ? '' : `?redirect=${encodeURIComponent(redirect)}`}`)
+  assertEquals(init.status, 302, 'initiate')
+  const jar = cookiesFrom(init)
+  const state = jar.get('oidc_state')!
+  const handshake = [`oidc_state=${state}`, `oidc_pkce=${jar.get('oidc_pkce')}`]
+  const kept = init.headers.getSetCookie().find((line) => line.startsWith('oidc_redirect=') && !line.includes('Max-Age=0'))
+  if (kept) handshake.push(kept.split(';')[0]!)
+  if (forgedCookie) handshake.push(forgedCookie)
+  const cb = await app.request(`https://scan.example/authenticate/oidc/callback?code=c&state=${state}`, {
+    headers: { cookie: handshake.join('; ') },
+  })
+  assertEquals(cb.status, 302, `callback: ${await cb.text()}`)
+  return { location: cb.headers.get('location')!, handshake }
+}
+
+test('callback: a return address on this server is where the sign-in ends, and a direct one ends in the editor with no token', async () => {
+  const portal = await stubPortal({ email: 'owner@example.com' })
+  try {
+    const app = testApp(portal.url, ['owner@example.com'])
+    assertEquals((await signInAndLand(app, '/?mock=1')).location, '/?mock=1', 'the scanner, as the first-run control asks')
+    assertEquals((await signInAndLand(app, '/editor?world=a-place')).location, '/editor?world=a-place', 'a Place of the page\'s own choosing')
+    // A link the person chose to open keeps what it carries; the server adds nothing to it.
+    assertEquals((await signInAndLand(app, '/editor?world=a-place&token=their-own')).location, '/editor?world=a-place&token=their-own')
+    const direct = (await signInAndLand(app, null)).location
+    assertEquals(direct, '/editor?world=default', 'a direct sign-in')
+    assertFalse(/token/i.test(direct), 'and nothing secret in its address')
+  } finally {
+    await portal.close()
+  }
+})
+
+test('callback: a return address that leaves this server is never followed, at the start or at the callback', async () => {
+  const portal = await stubPortal({ email: 'owner@example.com' })
+  try {
+    const app = testApp(portal.url, ['owner@example.com'])
+    const leaving = ['//evil.example', 'https://evil.example/editor', '/\\evil.example', '/\t/evil.example', 'javascript:alert(1)', 'editor', 'com.companionintelligence.scan://auth?code=x']
+    for (const redirect of leaving) {
+      const asked = await signInAndLand(app, redirect)
+      assertEquals(asked.location, '/editor?world=default', `asked for ${JSON.stringify(redirect)}`)
+      assertFalse(asked.handshake.some((line) => line.startsWith('oidc_redirect=')), `${JSON.stringify(redirect)} is not even kept for the round trip`)
+      // A cookie that did not come from the start (set by another page on the same host, say) is checked again.
+      const forged = await signInAndLand(app, null, `oidc_redirect=${encodeURIComponent(redirect)}`)
+      assertEquals(forged.location, '/editor?world=default', `a forged cookie of ${JSON.stringify(redirect)}`)
+    }
   } finally {
     await portal.close()
   }
@@ -313,7 +365,7 @@ test('status: reports whether sign-in is on, as a boolean and nothing else', asy
   for (const [name, vars, want] of cases) {
     const cfg = configFromEnv((k) => vars[k])
     const app = new Hono()
-    registerPortalAuth(app, cfg, { ownerDestination: () => Promise.resolve('/') })
+    registerPortalAuth(app, cfg, {})
     const res = await app.request('https://scan.example/authenticate/status')
     assertEquals(res.status, 200, `${name}: the status route is always registered`)
     const body = await res.json() as Record<string, unknown>
@@ -325,7 +377,7 @@ test('status: reports whether sign-in is on, as a boolean and nothing else', asy
 
 test('status: on a stock install nothing else in the sign-in flow is registered', async () => {
   const app = new Hono()
-  registerPortalAuth(app, configFromEnv(() => undefined), { ownerDestination: () => Promise.resolve('/') })
+  registerPortalAuth(app, configFromEnv(() => undefined), {})
   assertEquals((await app.request('https://scan.example/authenticate/oidc')).status, 404, 'initiate')
   assertEquals((await app.request('https://scan.example/authenticate/whoami')).status, 404, 'whoami')
   assertEquals((await app.request('https://scan.example/authenticate/url-token', { method: 'POST' })).status, 404, 'url-token')
@@ -522,7 +574,7 @@ test('shell: a malformed exchange body is refused without touching the code stor
   assertEquals(notJson.status, 400)
 })
 
-test('shell cookie: a web sign-in after a shell one still ends at the owner link, not the app', async () => {
+test('shell cookie: a web sign-in after a shell one still ends in the editor, not the app', async () => {
   const portal = await stubPortal({ email: 'owner@example.com' })
   try {
     const app = testApp(portal.url, ['owner@example.com'])
@@ -535,7 +587,7 @@ test('shell cookie: a web sign-in after a shell one still ends at the owner link
       `https://scan.example/authenticate/oidc/callback?code=c&state=${state}`,
       { headers: { cookie: `oidc_state=${state}; oidc_pkce=${jar.get('oidc_pkce')}` } },
     )
-    assertEquals(cb.headers.get('location'), '/viewer.html?world=default&token=owner-tok')
+    assertEquals(cb.headers.get('location'), '/editor?world=default')
   } finally {
     await portal.close()
   }

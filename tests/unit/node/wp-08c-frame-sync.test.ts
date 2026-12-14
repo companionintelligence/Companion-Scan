@@ -650,3 +650,88 @@ test('a request that never answers is given up on, and the status is null', asyn
   hung.env.requestTimeoutMs = 10
   assert.equal(await fetchFrameStatus('proj-1', hung.env), null)
 })
+
+// ── A photograph of a home stays within the run of the app that took it ──────────────────────────────
+
+const photoCalls = (server: FakeFrameServer) => server.calls.filter((call) => call.startsWith('POST') && call.includes('reference-photos')).length
+
+for (const status of [401, 403]) {
+  test(`a photo the server refuses for a sign-in (${status}) is kept on the phone and in the waiting row, and sent once the sign-in is made`, async () => {
+    const server = new FakeFrameServer()
+    const { fake, store } = await opened()
+    const env = server.env({ run: async () => 'run-1' })
+    server.failPhotosWith = status
+    const outcome = await calibrateAs(store, place(), 'frame-new', T2, 3, env, BOTH())
+    assert.equal(outcome.status, 'saved', 'the frame is saved: only its photos wait')
+    assert.equal((await store.getPendingFrame('proj-1'))?.syncState, 'photos')
+    assert.deepEqual((await store.getPendingFrame('proj-1'))?.photos, ['landmark', 'headingMarker'], 'both are still to send, not let go of as a refusal of the photo itself')
+    assert.deepEqual(photoUrls(server), [])
+    assert.deepEqual(localKeys(fake), ['proj-1:frame-new:headingMarker', 'proj-1:frame-new:landmark'])
+
+    server.failPhotosWith = null
+    await retryPendingFrames(store, env, 'load')
+    assert.deepEqual(photoUrls(server), ['/projects/proj-1/frames/frame-new/ref-heading.jpg', '/projects/proj-1/frames/frame-new/ref-landmark.jpg'])
+    assert.equal(await store.getPendingFrame('proj-1'), null)
+  })
+}
+
+test('a photo is sent with the header that keeps the offline queue out of it, where the page can send one', async () => {
+  const server = new FakeFrameServer()
+  const { store } = await opened()
+  await calibrateAs(store, place(), 'frame-new', T2, 3, server.env({ noQueue: () => ({ 'X-Companion-No-Queue': '1' }) }), BOTH())
+  const photos = server.calls.map((call, index) => [call, server.headers[index]!] as const).filter(([call]) => call.includes('reference-photos'))
+  assert.equal(photos.length, 2)
+  for (const [call, headers] of photos) assert.equal(headers['x-companion-no-queue'], '1', call)
+})
+
+test('a photo taken before the app was last opened is not sent, and its picture stays on the phone: nothing deletes it', async (t) => {
+  const server = new FakeFrameServer()
+  const { fake, store } = await opened()
+  server.failPhotosWith = 401
+  await calibrateAs(store, place(), 'frame-new', T2, 3, server.env({ run: async () => 'run-1' }), BOTH())
+  assert.equal((await store.getPendingFrame('proj-1'))?.syncState, 'photos')
+  assert.equal(fake.rows(DB, 'referencePhotos').every((row) => row['run'] === 'run-1'), true, 'each is kept under the run that took it')
+
+  // The app is opened again, and the server would take the photos now.
+  server.failPhotosWith = null
+  const asked = photoCalls(server)
+  const warn = t.mock.method(console, 'warn', () => {})
+  await retryPendingFrames(store, server.env({ run: async () => 'run-2' }), 'load')
+  assert.equal(photoCalls(server), asked, 'not one photo was sent')
+  assert.deepEqual(photoUrls(server), [])
+  assert.equal(await store.getPendingFrame('proj-1'), null, 'let go of, so that it is not asked again on every page')
+  assert.deepEqual(localKeys(fake), ['proj-1:frame-new:headingMarker', 'proj-1:frame-new:landmark'], 'the pictures are still here')
+  assert.equal(warn.mock.calls.some((call) => /taken before the app was last opened/.test(String(call.arguments[0]))), true)
+})
+
+test('a photo kept by a build that did not stamp its run is held back the same way, and a page with no run to ask about sends as before', async (t) => {
+  const server = new FakeFrameServer()
+  const { fake, store } = await opened()
+  server.failPhotosWith = 401
+  await calibrateAs(store, place(), 'frame-new', T2, 3, server.env(), BOTH())
+  assert.equal(fake.rows(DB, 'referencePhotos').some((row) => row['run'] !== undefined), false, 'no run is written where the page says none')
+  server.failPhotosWith = null
+  t.mock.method(console, 'warn', () => {})
+  const asked = photoCalls(server)
+  await retryPendingFrames(store, server.env({ run: async () => 'run-2' }), 'load')
+  assert.equal(photoCalls(server), asked, 'unstamped is of an earlier run')
+
+  const other = new FakeFrameServer()
+  const again = await opened()
+  other.failPhotosWith = 401
+  await calibrateAs(again.store, place(), 'frame-new', T2, 3, other.env(), BOTH())
+  other.failPhotosWith = null
+  await retryPendingFrames(again.store, other.env(), 'load')
+  assert.equal(photoUrls(other).length, 2, 'with no run asked about (a test, or a page that cannot say) nothing is held back')
+})
+
+test('a page of the same run sends what an earlier page of it kept', async () => {
+  const server = new FakeFrameServer()
+  const { store } = await opened()
+  server.failPhotosWith = 503
+  await calibrateAs(store, place(), 'frame-new', T2, 3, server.env({ run: async () => 'run-1' }), BOTH())
+  server.failPhotosWith = null
+  await retryPendingFrames(store, server.env({ run: async () => 'run-1' }), 'load')
+  assert.equal(photoUrls(server).length, 2)
+  assert.equal(await store.getPendingFrame('proj-1'), null)
+})

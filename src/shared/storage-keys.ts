@@ -164,6 +164,43 @@ export const PORTAL_SIGN_IN_PENDING_KEY = 'companion-scan-portal-sign-in'
 export const OFFLINE_QUEUE_DB_NAME = 'companion-scan-offline-queue'
 
 /**
+ * IndexedDB database name for camera frames the server refused for sign-in, kept until they can be sent
+ * (src/capture/held-frames.ts). Brand new, frozen from here on: renaming it strands the frames of anyone who has
+ * some waiting, where they can be neither sent nor deleted.
+ */
+export const HELD_FRAMES_DB_NAME = 'companion-scan-held-frames'
+
+/**
+ * sessionStorage key: this tab has had the app open (src/shared/app-launch.ts). sessionStorage only, because a mark that
+ * outlived its tab would let camera frames outlive the run that captured them.
+ */
+export const APP_RUN_SESSION_KEY = 'companion-scan-app-run'
+
+/** localStorage key: the name of the run of the app there is now, for every tab of it (src/shared/app-launch.ts). */
+export const APP_RUN_ID_KEY = 'companion-scan-app-run-id'
+
+/**
+ * localStorage key: how many camera frames from before the app was opened were deleted by pages with no line to say it
+ * on (src/ui/queue-notice.ts). The next page with one says it.
+ */
+export const UNSAID_DELETED_FRAMES_KEY = 'companion-scan-deleted-frames-unsaid'
+
+/**
+ * localStorage key: the queued uploads the person was asked about and answered "keep waiting" or "send now" for, each with
+ * the time it is asked about again (src/ui/queue-notice.ts). It holds queue ids and times only, never an upload.
+ */
+export const OVERDUE_ASKED_KEY = 'companion-scan-overdue-asked'
+
+/** sessionStorage key: when this tab left the app to sign in (src/shared/app-launch.ts). Coming back is not opening it. */
+export const APP_SIGN_IN_KEY = 'companion-scan-signing-in'
+
+/**
+ * sessionStorage key: how this tab came to the entry page (/webxr.html, /scanner.html, /quest.html) that forwarded it into
+ * the app. Those pages are written out in their own files, with this key spelled the same (src/shared/app-launch.ts).
+ */
+export const APP_ENTRY_KEY = 'companion-scan-app-entry'
+
+/**
  * Cache Storage bucket name for the service worker's app-shell cache.
  * public/sw.js keeps its own literal (classic script, cannot import);
  * sync.test.ts asserts it matches this constant. Grouped with the queue DB

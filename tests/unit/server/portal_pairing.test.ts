@@ -134,7 +134,6 @@ function makeApp(overrides: Partial<PortalAuthConfig> = {}): TestApp {
   app.use('/scans', guard)
   app.get('/scans', (c) => c.json([]))
   registerPortalAuth(app, cfg, {
-    ownerDestination: () => Promise.resolve('/editor?world=default'),
     fetch: metadataOnly(ISSUER),
     now: () => clock.ms,
   })

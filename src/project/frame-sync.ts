@@ -75,6 +75,7 @@
  */
 import type { CalibrationReferencePhoto, Project, ProjectSpatialFrame } from '../world/types'
 import { apiBase, apiUrl } from '../shared/api-base.ts'
+import { appLaunch } from '../shared/app-launch.ts'
 import { NO_QUEUE_HEADER, isQueuedOffline } from '../shared/offline-queue.ts'
 import { CHECK_PHOTO_ROLES, type FramePhotoRole, framePhotoPath, placeFrameRevision, referencePhotoPath, sameSpatialFrame } from '../world/spatial-frame.ts'
 import { frameIdOf, isFrameReplaces, type FrameReplaces } from '../world/frame-replacement.ts'
@@ -144,6 +145,12 @@ export interface FrameSyncEnv {
   online: () => boolean
   /** Headers that keep a service worker from queueing the frame's write. Empty where there is no worker to ask. */
   noQueue?: () => Record<string, string>
+  /**
+   * The run of the app there is now (src/shared/app-launch.ts), or null where it cannot be told. A reference photo is kept
+   * under the run that took it and sent only by a page of that run. Without it nothing is stamped and nothing is held back:
+   * a test that does not ask about runs.
+   */
+  run?: () => Promise<string | null>
   /** Longest one request may take, in ms. `FRAME_REQUEST_TIMEOUT_MS` when absent. */
   requestTimeoutMs?: number
   /** Longest one IndexedDB step may take, in ms. `LOCAL_STEP_TIMEOUT_MS` when absent. */
@@ -157,6 +164,7 @@ export function browserFrameSyncEnv(): FrameSyncEnv {
     now: () => Date.now(),
     online: () => typeof navigator === 'undefined' || navigator.onLine !== false,
     noQueue: noQueueHeaders,
+    run: () => appLaunch().then((launch) => launch.run()).catch(() => null),
   }
 }
 
@@ -484,6 +492,7 @@ async function stagePhotos(
   // A frame with an id keeps its photos under that id, here (referencePhotoKey) and on the server (framePhotoPath), so a
   // copy a device took for an earlier generation is never found by the record of a later one.
   const frameId = frameIdOf(frame)
+  const run = await env.run?.().catch(() => null) ?? undefined
   for (const photo of keptPhotos) {
     const localKey = referencePhotoKey(projectId, photo.role, frameId ?? undefined)
     const stored = await local(env, 'store a reference photo', async () => {
@@ -494,6 +503,7 @@ async function stagePhotos(
         blob: photo.blob,
         thumbDataUrl: photo.thumbDataUrl,
         capturedAt: photo.capturedAt,
+        ...(run ? { run } : {}),
       })
       return true
     })
@@ -541,6 +551,9 @@ async function dropStagedPhotos(env: FrameSyncEnv, store: FrameStore, row: Pendi
  */
 async function worthSendingAgain(response: Response, frameScoped: boolean): Promise<boolean> {
   const { status } = response
+  // The server wants a sign-in, and nothing is wrong with the photo: it stays on the phone, to be sent once the person has
+  // signed in (and only while the app is not opened again: see uploadPhotos).
+  if (status === 401 || status === 403) return true
   const refused = status >= 400 && status < 500 && status !== 408 && status !== 429
   if (!refused) return true
   if (status !== 404 && status !== 409) return false
@@ -579,6 +592,8 @@ async function postPhoto(
   try {
     const response = await fetchWithin(env, env.url(frameId === null ? `${place}/reference-photos` : `${place}/frames/${encodeURIComponent(frameId)}/reference-photos`), {
       method: 'POST',
+      // Not for the offline queue: a worker sends after the app may have been closed and opened again.
+      headers: env.noQueue?.() ?? {},
       body: form,
     })
     // A worker that queued it holds it durably and delivers it: from here it is the worker's.
@@ -604,6 +619,7 @@ async function dropSupersededPhotos(env: FrameSyncEnv, store: FrameStore, row: P
 async function uploadPhotos(env: FrameSyncEnv, store: FrameStore, row: PendingFrameRecord): Promise<void> {
   const records = photoRecords(row.frame)
   const remaining: ReferencePhotoRole[] = []
+  const run = await env.run?.().catch(() => null) ?? null
   for (const role of row.photos ?? []) {
     const record = records?.[role]
     if (!record) continue
@@ -614,6 +630,12 @@ async function uploadPhotos(env: FrameSyncEnv, store: FrameStore, row: PendingFr
     }
     if (stored === null) {
       console.warn(`[frame-sync] The ${role} reference photo is no longer stored on this phone, so it cannot be uploaded.`)
+      continue
+    }
+    // Taken before the app was last opened, or by a build that did not say: a photograph of a home is not sent from an earlier
+    // run. It is let go of here, and the picture stays on the phone, which may hold the only copy: nothing deletes it.
+    if (env.run && stored.run !== run) {
+      console.warn(`[frame-sync] The ${role} reference photo was taken before the app was last opened, so it is kept on this phone and not uploaded.`)
       continue
     }
     if (await postPhoto(env, row, role, record, stored.blob) === 'retry') remaining.push(role)
