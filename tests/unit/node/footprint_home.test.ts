@@ -410,6 +410,7 @@ function drawHome(handlers: Partial<HomeHandlers> = {}) {
   doc.body.append(container)
   const home = mountHome(asDocument(doc), container as unknown as HTMLElement, start as unknown as HTMLButtonElement, {
     settings: ignore, connect: ignore, switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
+    placeSettings: ignore, deletePlace: ignore,
     ...handlers,
   })
   const byId = (id: string) => doc.getElementById(id)!

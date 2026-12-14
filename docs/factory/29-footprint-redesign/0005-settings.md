@@ -82,6 +82,13 @@ The ticket lands in two commits: Settings first, then Place settings.
     own confirm. `src/ui/keyframe-consent-ui.ts`: `settingsPhotos()`, the one way Settings reaches photos for 3D.
   - `src/ui/scan-outbox-ui.ts` exports the list of scans kept on the phone. `src/ui/fp/row.ts`: a value with a
     chevron. `src/ui/icons.ts`: Lucide's `server`.
+- Also changed by the second commit:
+  - New: `src/ui/fp/menu.ts`, the kit's popover menu, which Home's More opens. `tests/unit/node/footprint_place_settings.test.ts`.
+  - `src/ui/fp/home-screen.ts`: Place settings and Delete place for the place Home shows, with its name and type
+    written through `putPlaceChange` (`src/project/place-write.ts`, which had no caller since 0004).
+  - `src/project/home-model.ts`: `placeMarks` and `suggestedFixes`. `src/project/place-list.ts`: `deletePlace`.
+  - `public/styles/app.css`: the menu takes the light theme as pages and sheets do (`footprint_tokens` pins the
+    scope). `tag_crud_wiring`'s TAM-7 test pins Place settings as the phone's one Place write.
 
 ## Schema required
 
@@ -91,16 +98,18 @@ None.
 
 - [x] Home's Settings opens Settings. Back returns to Home.
 - [x] Every row of A31 is there and drives today's logic, or says where its feature is.
-- [ ] Place settings opens from Home and saves a name and a type.
+- [x] Place settings opens from Home and saves a name and a type.
 - [ ] `npm run verify`
 
 ## Tests
 
 - [x] Unit: the copy of each page and state; each row's value from the state it reads; the switches write their
   keys; Delete photos counts the walks the ledger holds (`footprint_settings` and `deleteConfirmed` in
-  `wp-15b-keyframe-controller`).
+  `wp-15b-keyframe-controller`). Place settings' rows, the marks and the fixes read from a place, Delete place's
+  requests in their order with each refusal, the Name and Type sheets and the menu (`footprint_place_settings`, 15).
 - [x] Browser (`?mock=`): Settings from Home, each sub-page and Back, the Photos for 3D switch, the theme, dark and
-  light at 411 x 960 (`mock-footprint-settings`, 11 tests).
+  light at 411 x 960. More and Place settings: the menu with the keyboard, every row's value, Name and Type saved on
+  the version read, Delete place kept and then done, dark and light (`mock-footprint-settings`, 18 tests).
 
 ## Acceptance Criteria
 
@@ -116,7 +125,7 @@ None.
 ## Subtasks
 
 1. [x] Settings with its rows and sub-pages.
-2. [ ] Place settings.
+2. [x] Place settings.
 
 ## Open questions & answers
 
@@ -138,3 +147,21 @@ None.
 - Q: Where Where things get named goes. A: After Appearance, with its value and a chevron.
 - Q: Help and tips over Settings. A: It closes Settings and opens the overlay over Home, so Back from the overlay is
   Home, as it was before Settings.
+- Q: Place settings' values when a place has something: the design draws a place with no address, no map position
+  and no bigger place. A: The address itself (as A31c2 shows it), Placed for a place with a registration or a pin (the
+  map's toast says "Home placed on the map."), the bigger place's name. A type never set reads Not set. OPEN for the
+  owner to word Placed.
+- Q: Marks says "left in Kitchen". The frame records no room. A: The room of the first scan lined up against the
+  frame (its `calibrationFrameId`), which is the walk that left the marks. A frame from before frame ids, or that scan
+  with no room, gives the count alone. A one-point frame is one mark; no frame reads None.
+- Q: Suggested fixes counts what? A: The editor's alignment checks, newest per scan, whose proposal can still be
+  applied (`registerApplyState` is ready). None has no chevron. A world that couldn't be read draws no row.
+- Q: The Name and Type sheets have no design. A: New place's field and chips under the row's title, with Save. The
+  same type, or the same name, closes the sheet without a write.
+- Q: Delete place's failures and its done toast have no words in the design. A: "Home deleted." in the form of
+  "Cabinet moved." Each refusal gets a fact then a fix: no connection, places inside it, scans still being
+  deleted (a scan a job was working on answers 202 and goes when the job stops, so the place is asked for again six
+  times, 2 s apart), or the server kept something. OPEN for the owner to word.
+- Q: Who gets which rows? A: More only for a place on the server (not the Home a first save will create). Name and
+  Type for the account's own places and ones shared with it to edit. Delete place for its own only. After a delete,
+  Home opens the first place left, or the first-place Home when none is.

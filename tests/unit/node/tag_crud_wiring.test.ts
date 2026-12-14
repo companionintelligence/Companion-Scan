@@ -21,6 +21,7 @@ const main = read('src/main.ts')
 const gltf = read('src/export/gltf.ts')
 const viewer = read('src/viewer/viewer.ts')
 const places = read('src/viewer/places.ts')
+const homeScreen = read('src/ui/fp/home-screen.ts')
 const html = read('viewer.html')
 const server = read('server/main.ts')
 
@@ -94,9 +95,11 @@ test('TAM-7: the editor\'s object saves name the revision they were made on, and
   assert.match(functionBody(viewer, 'function initWorldScene(): void {'), /objectFields\.clear\(\)\n\s+editBases\.clear\(\)/)
   assert.match(viewer, /expectedUpdatedAt: currentProject\.updatedAt,/)
   assert.match(places, /body: JSON\.stringify\(\{ \.\.\.project, expectedUpdatedAt: project\.updatedAt \}\)/)
-  // The phone made Areas from the Place sheet, which Home replaced (docs/factory/29-footprint-redesign/0004): it makes no
-  // Place write until Finish names the room (0009), with src/project/place-write.ts.
-  assert.doesNotMatch(main, /method: 'PUT'/)
+  // The phone's one Place write is Place settings' (docs/factory/29-footprint-redesign/0005), through
+  // src/project/place-write.ts: it names the version it was made on and makes the change again on the Place a 409 returns.
+  assert.equal(main.match(/method: 'PUT'/g)?.length, 1)
+  assert.match(main, /putPlace: \(update\) => fetch\(apiUrl\(`\/projects\/\$\{encodeURIComponent\(update\.projectId\)\}`\), \{\n\s+method: 'PUT'/)
+  assert.match(homeScreen, /await putPlaceChange\(options\.putPlace, place, /)
 })
 
 test('TAM-7: the editor sends the version in the body, because a shell\'s editor is on another origin and CORS admits no If-Match', () => {

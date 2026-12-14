@@ -8,8 +8,9 @@
  * index.html until the boot wires it). Home is a root page: no layer on the back stack.
  *
  * The plan of lined-up rooms and the rooms' 48 px footprints are drawn by the footprint (0006) from what the walk saves
- * (0009); until then the plan frame shows the empty plan's dots and the thumbnails are empty tiles. Share, More and the
- * search field arrive with their pages (0015, 0005, 0013) and are left off until then.
+ * (0009); until then the plan frame shows the empty plan's dots and the thumbnails are empty tiles. More, beside the
+ * place's name, opens a menu with Place settings and Delete place (0005) once the place is on the server. Share and the
+ * search field arrive with their pages (0015, 0013) and are left off until then.
  *
  * The ways to scan are built once, so a row another module wires keeps its listener: Photo-real on this iPhone is
  * `#start-splat-card`, which src/ar/splat-solve.ts shows and wires on an iPhone that can. Each other row calls
@@ -32,10 +33,12 @@ import {
   type Way,
   type WayId,
 } from './home-copy.ts'
+import { openMenu, type MenuHandle } from './menu.ts'
 import { fpErrorCard } from './notices.ts'
 import { fpPill } from './pill.ts'
 import { fpList, fpRow } from './row.ts'
-import { fpTopBar, setTopBarOffline, setTopBarScrolled } from './topbar.ts'
+import { PLACE_SETTINGS_COPY } from './settings-copy.ts'
+import { fpBarButton, fpTopBar, setTopBarOffline, setTopBarScrolled } from './topbar.ts'
 
 export interface HomeHandlers {
   settings(): void
@@ -48,6 +51,10 @@ export interface HomeHandlers {
   lineUp(room: HomeRoom): void
   /** A way to scan, or the pinned Use a tripod (`'tripod'`). Scan a room is `#start-ar-btn`'s own handler. */
   way(id: WayId): void
+  /** More > Place settings. */
+  placeSettings(): void
+  /** More > Delete place. */
+  deletePlace(): void
 }
 
 export interface HomeState {
@@ -63,6 +70,10 @@ export interface HomeState {
   rebuilds: 'yes' | 'no' | 'unknown'
   /** The server's short name (beta-red). */
   serverName: string
+  /** More is offered: the place is on the server. Not for the Home a first save will create. */
+  placeActions?: boolean
+  /** Delete place is in More: the place isn't shared with this account by someone else. */
+  canDelete?: boolean
   now?: number
 }
 
@@ -118,7 +129,28 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const placeName = h(doc, 'span', 'fp-place-name', { id: 'home-place-name' })
   switchButton.append(placeName, iconEl(doc, 'chevron-down'))
   switchButton.addEventListener('click', () => handlers.switchPlace())
-  const placeHead = h(doc, 'div', 'fp-place-head', {}, [h(doc, 'h1', 'fp-place-title', {}, [switchButton])])
+  let canDelete = false
+  let menu: MenuHandle | null = null
+  const more = fpBarButton(doc, {
+    icon: 'ellipsis',
+    label: PLACE_SETTINGS_COPY.more,
+    menu: true,
+    onClick: () => {
+      if (menu?.open) return
+      menu = openMenu(doc, more, [
+        { label: PLACE_SETTINGS_COPY.title, icon: 'settings', run: () => handlers.placeSettings() },
+        ...(canDelete ? [{ label: PLACE_SETTINGS_COPY.deletePlace, icon: 'trash-2' as const, danger: true, separated: true, run: () => handlers.deletePlace() }] : []),
+      ])
+    },
+  })
+  more.id = 'home-more'
+  more.setAttribute('aria-expanded', 'false')
+  more.hidden = true
+  const placeHead = h(doc, 'div', 'fp-place-head', {}, [
+    h(doc, 'h1', 'fp-place-title', {}, [switchButton]),
+    h(doc, 'span', 'fp-spacer'),
+    more,
+  ])
   const meta = h(doc, 'p', 'fp-page-meta', { id: 'home-place-meta' })
 
   const plan = h(doc, 'div', 'fp-plan is-empty', { role: 'img', id: 'home-plan', hidden: '' })
@@ -288,6 +320,8 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     setTopBarOffline(doc, topbar, state.offline)
 
     placeName.textContent = state.placeName
+    more.hidden = !state.placeActions
+    canDelete = state.canDelete ?? false
     const model = state.model
     const rooms = model?.rooms.length ?? 0
     meta.textContent = model ? placeMeta(rooms, model.things) : ''

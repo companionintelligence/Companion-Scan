@@ -33,7 +33,7 @@ function declarations(selector: string): Map<string, string> {
 }
 
 const SCAN_ROOT = 'html:has(> body.page-scan)'
-const LIGHT_SCOPE = 'html[data-theme="light"]:has(> body.page-scan) :is(.fp-page, .fp-sheet, .fp-toast)'
+const LIGHT_SCOPE = 'html[data-theme="light"]:has(> body.page-scan) :is(.fp-page, .fp-sheet, .fp-menu-layer, .fp-toast)'
 const STAGE_SCOPE = 'html:has(> body.page-scan) .fp-stage'
 
 /** The design's colour roles: [dark, light]. */

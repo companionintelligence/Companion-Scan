@@ -171,3 +171,89 @@ export const NAMING_COPY = {
 export function namingOnServer(name: string): string {
   return `On ${name}`
 }
+
+/**
+ * Place settings (A31) and Home's More (A07). The rows' values when a place has something are not in the design, which
+ * draws a place with no address, no map position and no bigger place: Placed, a type that was never set and the name
+ * sheet's Save follow the design's words elsewhere (the map's toast, Not set, Save place). 0005's open questions name
+ * them for the owner.
+ */
+export const PLACE_SETTINGS_COPY = {
+  more: 'More',
+  title: 'Place settings',
+  back: 'Home',
+  name: 'Name',
+  type: 'Type',
+  address: 'Address',
+  notSet: 'Not set',
+  onTheMap: 'On the map',
+  notOnTheMap: 'Not on the map',
+  placed: 'Placed',
+  bigger: 'Part of a bigger place',
+  none: 'None',
+  rooms: 'Rooms and floors',
+  noRooms: 'No rooms yet',
+  liningUp: 'Lining up',
+  marks: 'Marks',
+  fixes: 'Suggested fixes',
+  deletePlace: 'Delete place',
+  save: 'Save',
+  nameMissing: 'Give the place a name.',
+  notSaved: 'Could not save this place. Try again.',
+} as const
+
+/** Rooms and floors' value: 4 rooms. */
+export function roomsText(n: number): string {
+  if (n === 0) return PLACE_SETTINGS_COPY.noRooms
+  return `${n} ${n === 1 ? 'room' : 'rooms'}`
+}
+
+/** Marks' value: 2, left in Kitchen. The room is left off when no scan says where the marks were left. */
+export function marksText(count: number, room: string | null): string {
+  return room ? `${count}, left in ${room}` : String(count)
+}
+
+export function deletePlaceTitle(name: string): string {
+  return `Delete ${name}?`
+}
+
+/**
+ * Delete place's body, as the design words it for 4 rooms and 44 things. A place with no rooms names its scans, one with
+ * no things leaves them out and an empty place says only where it goes from.
+ */
+export function deletePlaceBody(rooms: number, scans: number, things: number | null, server: string): string {
+  const parts: string[] = []
+  let many = false
+  if (rooms > 0) {
+    parts.push(rooms === 1 ? 'its 1 room with its scans and photos' : `its ${rooms} rooms with their scans and photos`)
+    many = rooms > 1
+  } else if (scans > 0) {
+    parts.push(scans === 1 ? 'its 1 scan with its photos' : `its ${scans} scans with their photos`)
+    many = scans > 1
+  }
+  if (things) parts.push(`its ${things} ${things === 1 ? 'thing' : 'things'}`)
+  const undo = 'This can\'t be undone.'
+  if (parts.length === 0) return `It's deleted from ${server}. ${undo}`
+  const what = parts.join(' and ')
+  const verb = many || parts.length > 1 ? 'are' : 'is'
+  return `${what.charAt(0).toUpperCase()}${what.slice(1)} ${verb} deleted from ${server}. ${undo}`
+}
+
+/** The toast once a place is gone, in the design's form for a change (Cabinet moved.). */
+export function placeDeletedText(name: string): string {
+  return `${name} deleted.`
+}
+
+/** Why a place wasn't deleted: a fact, then what to do. */
+export function placeNotDeletedText(name: string, reason: 'needs-connection' | 'has-places' | 'still-deleting' | 'refused'): string {
+  switch (reason) {
+    case 'needs-connection':
+      return `${name} wasn't deleted. Check the connection and try again.`
+    case 'has-places':
+      return `${name} has places inside it. Take them out of it in the editor first.`
+    case 'still-deleting':
+      return `Some of ${name}'s scans are still being deleted. Try again in a moment.`
+    case 'refused':
+      return `${name} wasn't deleted. Try again.`
+  }
+}

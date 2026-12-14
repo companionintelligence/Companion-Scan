@@ -12,6 +12,7 @@
  */
 import type { PlaceArea, Project, ScanManifest, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
+import { proposedMethods, readPlaceRegisterResult, registerApplyState } from '../world/register-proposal.ts'
 
 /** The id of the row for a place's scans that have no room. */
 export const NO_ROOM_ID = 'no-room'
@@ -156,4 +157,44 @@ export function homeModel(place: Project | null, world: WorldProject | null, wai
 /** Whether a place with this model has rooms: what decides between A06 and A07. */
 export function hasRooms(model: HomeModel): boolean {
   return model.rooms.length > 0
+}
+
+/**
+ * The marks a place is lined up with (Place settings > Lining up, A31): how many there are and the room they were left
+ * in. A two-point frame has its two marks and any check points; the one-point tier has one. The frame records no room,
+ * so the room is the one the first scan lined up against this frame was filed in: the walk that left the marks. A frame
+ * from before frame ids, or a scan with no room, gives the count alone. Null with no frame.
+ */
+export function placeMarks(place: Project, world: Pick<WorldProject, 'scans'> | null): { count: number, room: string | null } | null {
+  const frame = place.spatialFrame
+  if (!frame) return null
+  if (frame.method !== 'two-point-ground') return { count: 1, room: null }
+  const count = 2 + (frame.checkPoints?.length ?? 0)
+  const frameId = frame.frameId
+  if (!frameId || !world) return { count, room: null }
+  const first = world.scans
+    .filter((scan) => scan.calibrationFrameId === frameId)
+    .sort((a, b) => (capturedMs(a) ?? Infinity) - (capturedMs(b) ?? Infinity))[0]
+  const area = first?.areaId ? roomAreas(place).find((candidate) => candidate.areaId === first.areaId) : undefined
+  return { count, room: area?.name ?? null }
+}
+
+/**
+ * Suggested fixes (A31): the alignment checks the editor lists (the newest readable `place-register` job for each scan,
+ * src/viewer/register-proposal.ts) whose proposal can still be applied: nothing has moved since and it isn't applied.
+ */
+export function suggestedFixes(world: Pick<WorldProject, 'jobs' | 'scans' | 'editPatches'>): number {
+  const seen = new Set<string>()
+  let ready = 0
+  // Jobs are newest first.
+  for (const job of world.jobs) {
+    if (job.type !== 'place-register' || !job.scanId || seen.has(job.scanId)) continue
+    const result = readPlaceRegisterResult(job)
+    if (!result) continue
+    seen.add(job.scanId)
+    if (proposedMethods(result).some((method) => registerApplyState(result, job.jobId, world.scans, world.editPatches, method) === 'ready')) {
+      ready += 1
+    }
+  }
+  return ready
 }

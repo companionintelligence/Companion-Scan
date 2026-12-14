@@ -123,13 +123,13 @@ const THEME_WORDS: Record<ThemeChoice, string> = {
  * Marks a control so a redraw can give focus back to its new copy. A switch that is tapped redraws the page and focus
  * stays on the switch.
  */
-function keyed<T extends HTMLElement>(element: T, key: string): T {
+export function keyed<T extends HTMLElement>(element: T, key: string): T {
   element.setAttribute('data-set', key)
   return element
 }
 
 /** Redraws `into` and puts focus back on the control it was on, when there is one with the same key. */
-function redrawKeepingFocus(doc: Document, into: HTMLElement, parts: readonly HTMLElement[]): void {
+export function redrawKeepingFocus(doc: Document, into: HTMLElement, parts: readonly HTMLElement[]): void {
   const active = doc.activeElement as HTMLElement | null
   const key = active && into.contains(active) ? active.getAttribute('data-set') : null
   into.replaceChildren(...parts)

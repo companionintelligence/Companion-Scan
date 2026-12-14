@@ -1,20 +1,26 @@
 /**
  * Home's state and what its place switcher does (docs/factory/29-footprint-redesign/0004): which places there are, the
  * one Home shows, what each holds, the scans this phone hasn't sent and the ones with no place. It draws Home
- * (./home.ts) and opens the switcher, New place and Move (./places.ts).
+ * (./home.ts) and opens the switcher, New place and Move (./places.ts). From Home's More it opens Place settings
+ * (./place-settings.ts) and Delete place (0005).
  *
  * The place Home shows is the scanner's selected place: src/main.ts owns it and hands over `selected` and `select`.
  * Everything that reads the network goes through src/project/place-list.ts and src/ui/server-library.ts.
  */
 import type { GeoPose, Project, WorldProject } from '../../world/types.ts'
-import { homeModel, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
-import { createPlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
-import { PLACE_NEEDS_CONNECTION } from '../../project/frame-sync.ts'
+import { homeModel, NO_ROOM_ID, placeMarks, suggestedFixes, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
+import { createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
+import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
 import type { ProjectStore } from '../../project/project-store.ts'
+import { putPlaceChange, type PlaceSend } from '../../project/place-write.ts'
 import { readPlaceScans, readPlaceWorld } from '../server-library.ts'
+import { confirmSheet } from './confirm.ts'
 import type { Home, HomeState } from './home.ts'
 import { placeMeta, SHARED_ROLE_WORDS } from './home-copy.ts'
+import { openPlaceSettings, type PlaceSettingsPage, type PlaceSettingsView } from './place-settings.ts'
 import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlaceCard, type PlaceSwitcher, type PlacesView } from './places.ts'
+import { deletePlaceBody, deletePlaceTitle, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText } from './settings-copy.ts'
+import { showToast } from './toast.ts'
 
 /** The place Home shows before a first save creates one. */
 export const FIRST_PLACE_NAME = 'Home'
@@ -47,6 +53,12 @@ export interface HomeScreenOptions {
   opened?: () => void
   /** Where a new place is: the phone's fix as a pose, or null with no fix. */
   newPlacePose?: () => GeoPose | null
+  /** `PUT /projects/:id` with this Place, never queued; null when it couldn't be sent. */
+  putPlace: PlaceSend
+  /** A DELETE to this path, never queued; null when it couldn't be sent. */
+  remove(method: 'DELETE', path: string): Promise<Response | null>
+  /** The editor on a place, for what Place settings doesn't edit on the phone. */
+  openEditor(projectId: string): void
 }
 
 export interface HomeScreen {
@@ -60,6 +72,32 @@ export interface HomeScreen {
   openSwitcher(options?: { onChosen?: () => void, onDismiss?: () => void }): void
   /** The rooms Home shows now. */
   rooms(): HomeRoom[]
+  /** Place settings for the place Home shows (More > Place settings). */
+  openPlaceSettings(): void
+  /** Asks, then deletes the place Home shows with its scans (More > Delete place, or Place settings'). */
+  deletePlace(): Promise<void>
+}
+
+/** Whether this account can change a place's name and type: its own, or one shared with it to edit. */
+function canEditPlace(place: Project): boolean {
+  return !place.access || place.access.owned || place.access.role === 'editor' || place.access.role === 'owner'
+}
+
+/** Whether this account can delete a place: its own. */
+function canDeletePlace(place: Project): boolean {
+  return !place.access || place.access.owned || place.access.role === 'owner'
+}
+
+/** The word a place's type is shown with, or null for a place made before places had one. */
+function typeWord(place: Project): string | null {
+  if (!place.placeKind) return null
+  return Object.keys(PLACE_KIND_BY_WORD).find((word) => PLACE_KIND_BY_WORD[word] === place.placeKind) ?? null
+}
+
+/** A Place as a whole-record PUT sends it: what this account may do with it is the server's answer, not the Place's. */
+function withoutAccess(place: Project): Project {
+  const { access: _access, ...rest } = place
+  return rest
 }
 
 export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
@@ -73,6 +111,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   let olderIds: string[] = []
   let rebuilds: 'yes' | 'no' | 'unknown' = 'unknown'
   let switcher: PlaceSwitcher | null = null
+  let settings: PlaceSettingsPage | null = null
+  let deleting = false
   let reading = 0
 
   const state = (): HomeState => {
@@ -88,12 +128,37 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       live: options.live(),
       rebuilds,
       serverName: options.serverName(),
+      placeActions: place !== null && !options.noServer(),
+      canDelete: place !== null && canDeletePlace(place),
+    }
+  }
+
+  const settingsView = (place: Project): PlaceSettingsView => {
+    const world = worlds.get(place.projectId) ?? null
+    const model = homeModel(place, world, waiting)
+    const parent = place.parentProjectId
+      ? places.find((candidate) => candidate.projectId === place.parentProjectId)?.name ?? place.buildingName ?? null
+      : null
+    return {
+      name: place.name,
+      type: typeWord(place),
+      address: place.address?.trim() || null,
+      onMap: Boolean(place.georeference || place.geoPose),
+      parent,
+      rooms: model.rooms.filter((room) => room.id !== NO_ROOM_ID).length,
+      marks: placeMarks(place, world),
+      fixes: world ? suggestedFixes(world) : null,
+      canEdit: canEditPlace(place),
+      canDelete: canDeletePlace(place),
+      deleting,
     }
   }
 
   const render = (): void => {
     options.home.update(state())
     switcher?.update(view())
+    const place = options.selected()
+    if (settings?.open && place) settings.update(settingsView(place))
   }
 
   const card = (place: Project): PlaceCard => {
@@ -211,11 +276,80 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     }
   }
 
+  /** Writes a change to the place Home shows. Resolves with the words for the sheet, or null once it is saved. */
+  const writePlace = async (change: (place: Project) => Project): Promise<string | null> => {
+    const place = options.selected()
+    if (!place) return PLACE_SETTINGS_COPY.notSaved
+    const response = await putPlaceChange(options.putPlace, place, (base) => withoutAccess(change(base)))
+    const saved = response ? await readCreatedPlace(response) : null
+    if (!saved?.ok) return PLACE_SETTINGS_COPY.notSaved
+    // The server's record, with what this account may do with it as the list said.
+    const next: Project = { ...saved.place, ...(place.access ? { access: place.access } : {}) }
+    places = places.map((candidate) => (candidate.projectId === next.projectId ? next : candidate))
+    await store?.updateProject({ ...next }).catch(() => undefined)
+    if (options.selected()?.projectId === next.projectId) options.select(next)
+    render()
+    return null
+  }
+
+  const openSettings = (): void => {
+    const place = options.selected()
+    if (!place || settings?.open) return
+    settings = openPlaceSettings(doc, settingsView(place), {
+      rename: (name) => writePlace((base) => ({ ...base, name })),
+      setType: (word) => writePlace((base) => ({ ...base, placeKind: PLACE_KIND_BY_WORD[word] ?? 'other' })),
+      openEditor: () => options.openEditor(place.projectId),
+      deletePlace: () => { void removePlace() },
+      closed: () => { settings = null },
+    })
+    // What the place holds, when it wasn't read yet, so its rows fill in.
+    if (!worlds.has(place.projectId) && !offline) void readWorld(place.projectId).then(render)
+  }
+
+  const removePlace = async (): Promise<void> => {
+    const place = options.selected()
+    if (!place || deleting || !canDeletePlace(place)) return
+    const known = worlds.get(place.projectId) ?? null
+    const model = homeModel(place, known, waiting)
+    const rooms = model.rooms.filter((room) => room.id !== NO_ROOM_ID).length
+    const yes = await confirmSheet(doc, {
+      title: deletePlaceTitle(place.name),
+      body: deletePlaceBody(rooms, known?.scans.length ?? 0, model.things, options.serverName()),
+      action: PLACE_SETTINGS_COPY.deletePlace,
+    })
+    if (!yes) return
+    deleting = true
+    render()
+    // Its scans go first, so its world is read now if it wasn't. A place whose world can't be read is asked for alone:
+    // the server says whether it still holds scans.
+    if (!known) await readWorld(place.projectId)
+    const files = worlds.get(place.projectId)?.scans.map((scan) => scan.filename) ?? []
+    const result = await deletePlace(place.projectId, files, (method, path) => options.remove(method, path))
+    deleting = false
+    if (!result.ok) {
+      // Some of its scans may be gone: what is left is read again.
+      worlds.delete(place.projectId)
+      showToast(doc, { message: placeNotDeletedText(place.name, result.reason), kind: 'err' })
+      void refresh()
+      return
+    }
+    await store?.deleteProject(place.projectId).catch(() => undefined)
+    places = places.filter((candidate) => candidate.projectId !== place.projectId)
+    worlds.delete(place.projectId)
+    settings?.close()
+    options.select(places[0] ?? null)
+    render()
+    showToast(doc, { message: placeDeletedText(place.name), kind: 'ok' })
+    void refresh()
+  }
+
   return {
     setStore: (next) => { store = next },
     render,
     refresh,
     openSwitcher,
     rooms: () => state().model?.rooms ?? [],
+    openPlaceSettings: openSettings,
+    deletePlace: removePlace,
   }
 }

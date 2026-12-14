@@ -1,9 +1,10 @@
 /**
  * Settings (wave 29, docs/factory/29-footprint-redesign/0005) in Chromium at 411 x 960: Settings from Home's Settings
  * and Back to Home, Your server with Details, the server's warning states, Photos for 3D and Delete photos this phone
- * sent, Location, Appearance (Light at once and after a reload), Other devices and About's Developer tools. Settings
- * and Your server are drawn in the dark and the light theme. The words and each row's state are unit-tested in
- * tests/unit/node/footprint_settings.test.ts.
+ * sent, Location, Appearance (Light at once and after a reload), Other devices and About's Developer tools. Then Home's
+ * More and Place settings: each row's value, Name and Type saved, Delete place asked and done. Settings, Your server,
+ * More and Place settings are drawn in the dark and the light theme. The words and each row's state are unit-tested in
+ * tests/unit/node/footprint_settings.test.ts and tests/unit/node/footprint_place_settings.test.ts.
  *
  * The Scan server is answered here, so nothing leaves the machine. A dev server's origin is https://localhost:<port>,
  * so the server is called localhost.
@@ -264,6 +265,251 @@ for (const theme of ['dark', 'light'] as const) {
       await settings(page).locator('.fp-set-server').click()
       await expect(settings(page)).toContainText('Makes things with photos')
       await page.screenshot({ path: testInfo.outputPath(`a31b1-${theme}.png`) })
+    })
+  })
+}
+
+// ── Place settings (A31) from Home's More (A07) ──────────────────────────────────────────────────────────────────
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+const ROOMS = [['living', 'Living room'], ['kitchen', 'Kitchen'], ['hall', 'Hall'], ['bedroom', 'Bedroom']] as const
+
+interface PlaceServer {
+  /** The places the server lists, as it holds them now. */
+  places: Array<Record<string, unknown>>
+  /** Each PUT /projects/:id body. */
+  puts: Array<Record<string, unknown>>
+  /** Each DELETE, in order. */
+  deletes: string[]
+}
+
+/**
+ * The Scan server of the Settings tests with two places: Home, a home with four rooms, 44 things, two marks left in the
+ * Kitchen and one alignment check to look at, then Workshop. It takes a whole-place PUT and deletes scans and places.
+ */
+async function placeServer(page: Page): Promise<PlaceServer> {
+  await scanServer(page)
+  const state: PlaceServer = {
+    places: [
+      {
+        projectId: 'home',
+        name: 'Home',
+        placeType: 'building',
+        placeKind: 'home',
+        floors: [],
+        areas: ROOMS.map(([areaId, name]) => ({ areaId, name, kind: 'room' })),
+        spatialFrame: {
+          version: 1,
+          createdAt: '2026-12-01T10:00:00Z',
+          method: 'two-point-ground',
+          landmark: [0, 0, 0],
+          headingMarker: [0, 0, 1.2],
+          separationM: 1.2,
+          toleranceM: 0.05,
+          anchorBearingDeg: 0,
+          frameId: 'frame-1',
+        },
+        createdAt: 1,
+        updatedAt: 5,
+      },
+      { projectId: 'workshop', name: 'Workshop', placeKind: 'workshop', floors: [], areas: [], createdAt: 2, updatedAt: 2 },
+    ],
+    puts: [],
+    deletes: [],
+  }
+  const scans = ROOMS.map(([areaId], i) => ({
+    scanId: `scan-${areaId}`,
+    filename: `scan-${areaId}.glb`,
+    areaId,
+    // The Kitchen's walk is the first in the frame: the one that left the marks.
+    capturedAt: areaId === 'kitchen' ? '2026-12-01T10:05:00Z' : `2026-12-0${i + 2}T10:00:00Z`,
+    calibrationStatus: 'verified',
+    calibrationFrameId: 'frame-1',
+    localToWorld: IDENTITY,
+  }))
+  const things = Array.from({ length: 44 }, (_, i) => ({ thingId: `thing-${i}`, areaId: ROOMS[i % 4]![0] }))
+  const check = {
+    jobId: 'job-check',
+    type: 'place-register',
+    status: 'completed',
+    scanId: 'scan-kitchen',
+    artifacts: [{
+      type: 'place-register-proposal',
+      label: 'Alignment check',
+      metadata: {
+        proposal: { status: 'proposed', transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.2, 0, 0, 1], score: 0.8, overlapFraction: 0.9, inlierResidualM: 0.03 },
+        moving: { scanId: 'scan-kitchen', filename: 'scan-kitchen.glb', name: 'Kitchen', localToWorld: IDENTITY },
+        reference: { scanId: 'scan-living', filename: 'scan-living.glb', name: 'Living room', localToWorld: IDENTITY },
+      },
+    }],
+  }
+  await page.route('**/projects', (route: Route) => route.fulfill({ json: state.places }))
+  await page.route(/\/projects\/home\/world$/, (route: Route) => route.fulfill({
+    json: state.places.some((place) => place.projectId === 'home') ? { scans, things, jobs: [check], editPatches: [] } : { scans: [], things: [], jobs: [], editPatches: [] },
+  }))
+  await page.route(/\/projects\/[^/]+$/, (route: Route) => {
+    const request = route.request()
+    const id = new URL(request.url()).pathname.split('/').pop()!
+    if (request.method() === 'PUT') {
+      const body = request.postDataJSON() as Record<string, unknown>
+      state.puts.push(body)
+      const { expectedUpdatedAt: _version, ...stored } = body
+      const saved = { ...stored, updatedAt: 6 }
+      state.places = state.places.map((place) => (place.projectId === id ? saved : place))
+      return route.fulfill({ json: saved })
+    }
+    if (request.method() === 'DELETE') {
+      state.deletes.push(`/projects/${id}`)
+      state.places = state.places.filter((place) => place.projectId !== id)
+      return route.fulfill({ json: { ok: true } })
+    }
+    return route.fallback()
+  })
+  await page.route(/\/scans\/scan-[a-z]+\.glb$/, (route: Route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    state.deletes.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ json: { ok: true } })
+  })
+  return state
+}
+
+const placeSettings = (page: Page) => page.locator('.fp-page.fp-place-settings')
+const placeRow = (page: Page, title: string) => placeSettings(page).locator('.fp-row').filter({ has: page.locator('.fp-row-title', { hasText: new RegExp(`^${title}$`) }) })
+
+/** Home on the Home place: the app never picks a place itself, so the address names it. */
+async function openPlace(page: Page): Promise<void> {
+  await page.goto('/?mock=xr8&project=home')
+  await expect(page.locator('#home-place-meta')).toHaveText('4 rooms. 44 things.', { timeout: 30_000 })
+}
+
+async function openMore(page: Page): Promise<void> {
+  await page.locator('#home-more').click()
+  await expect(page.getByRole('menu', { name: 'More' })).toBeVisible()
+}
+
+async function openPlaceSettings(page: Page): Promise<void> {
+  await openMore(page)
+  await page.getByRole('menuitem', { name: 'Place settings' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Place settings' })).toBeVisible()
+}
+
+test.describe('Place settings', () => {
+  test.setTimeout(90_000)
+
+  test('A07: More beside the place holds Place settings and Delete place. Escape closes it, back on More', async ({ page }) => {
+    await placeServer(page)
+    await openPlace(page)
+    await openMore(page)
+    await expect(page.getByRole('menuitem')).toHaveText(['Place settings', 'Delete place'])
+    await expect(page.getByRole('menuitem', { name: 'Place settings' })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByRole('menuitem', { name: 'Delete place' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await expect(page.locator('#home-more')).toBeFocused()
+    await expect(page.locator('#home-more')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  test('A31: every row with its value, Lining up with the marks and one fix, then Back to Home', async ({ page }) => {
+    await placeServer(page)
+    await openPlace(page)
+    await openPlaceSettings(page)
+    const values = await placeSettings(page).locator('.fp-row').evaluateAll((rows) => rows.map((row) => [
+      row.querySelector('.fp-row-title')?.textContent ?? '',
+      row.querySelector('.fp-row-value')?.textContent ?? '',
+    ]))
+    expect(values).toEqual([
+      ['Name', 'Home'],
+      ['Type', 'Home'],
+      ['Address', 'Not set'],
+      ['On the map', 'Not on the map'],
+      ['Part of a bigger place', 'None'],
+      ['Rooms and floors', '4 rooms'],
+      ['Marks', '2, left in Kitchen'],
+      ['Suggested fixes', '1'],
+      ['Delete place', ''],
+    ])
+    await expect(placeSettings(page).getByRole('heading', { level: 2 })).toHaveText('Lining up')
+    // Marks' value sits where the others' do, with no chevron after it.
+    const right = (title: string) => placeRow(page, title).locator('.fp-row-value').evaluate((value) => Math.round(value.getBoundingClientRect().right))
+    expect(await right('Marks')).toBe(await right('Suggested fixes'))
+    await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+    await expect(placeSettings(page)).toHaveCount(0)
+    await expect(page.locator('#home-place-name')).toHaveText('Home')
+  })
+
+  test('Name saves the new name on the version it read. Home shows it', async ({ page }) => {
+    const state = await placeServer(page)
+    await openPlace(page)
+    await openPlaceSettings(page)
+    await placeRow(page, 'Name').click()
+    const sheet = page.getByRole('dialog', { name: 'Name' })
+    const field = sheet.getByLabel('Name')
+    await expect(field).toHaveValue('Home')
+    await field.fill('')
+    await sheet.getByRole('button', { name: 'Save' }).click()
+    await expect(sheet).toContainText('Give the place a name.')
+    await field.fill('Cottage')
+    await sheet.getByRole('button', { name: 'Save' }).click()
+    await expect(sheet).toHaveCount(0)
+    expect(state.puts).toHaveLength(1)
+    expect(state.puts[0]).toMatchObject({ projectId: 'home', name: 'Cottage', placeKind: 'home', expectedUpdatedAt: 5 })
+    expect(state.puts[0]).not.toHaveProperty('access')
+    await expect(placeRow(page, 'Name').locator('.fp-row-value')).toHaveText('Cottage')
+    await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+    await expect(page.locator('#home-place-name')).toHaveText('Cottage')
+  })
+
+  test('Type saves the chosen type', async ({ page }) => {
+    const state = await placeServer(page)
+    await openPlace(page)
+    await openPlaceSettings(page)
+    await placeRow(page, 'Type').click()
+    const sheet = page.getByRole('dialog', { name: 'Type' })
+    await expect(sheet.getByRole('button', { name: 'Home', pressed: true })).toBeVisible()
+    await sheet.getByRole('button', { name: 'Rental' }).click()
+    await sheet.getByRole('button', { name: 'Save' }).click()
+    await expect(sheet).toHaveCount(0)
+    expect(state.puts[0]).toMatchObject({ projectId: 'home', name: 'Home', placeKind: 'rental', expectedUpdatedAt: 5 })
+    await expect(placeRow(page, 'Type').locator('.fp-row-value')).toHaveText('Rental')
+  })
+
+  test('Delete place asks, keeps on Keep it, then deletes each scan before the place and opens the next place', async ({ page }) => {
+    const state = await placeServer(page)
+    await openPlace(page)
+    await openPlaceSettings(page)
+    await placeRow(page, 'Delete place').click()
+    const confirm = page.getByRole('alertdialog', { name: 'Delete Home?' })
+    await expect(confirm).toContainText('Its 4 rooms with their scans and photos and its 44 things are deleted from localhost. This can\'t be undone.')
+    await expect(confirm.getByRole('button', { name: 'Keep it' })).toBeFocused()
+    await confirm.getByRole('button', { name: 'Keep it' }).click()
+    await expect(confirm).toHaveCount(0)
+    expect(state.deletes).toEqual([])
+
+    await placeRow(page, 'Delete place').click()
+    await page.getByRole('alertdialog', { name: 'Delete Home?' }).getByRole('button', { name: 'Delete place' }).click()
+    await expect(page.locator('.fp-toast')).toContainText('Home deleted.')
+    expect(state.deletes).toEqual([
+      '/scans/scan-living.glb', '/scans/scan-kitchen.glb', '/scans/scan-hall.glb', '/scans/scan-bedroom.glb', '/projects/home',
+    ])
+    await expect(placeSettings(page)).toHaveCount(0)
+    await expect(page.locator('#home-place-name')).toHaveText('Workshop')
+  })
+})
+
+for (const theme of ['dark', 'light'] as const) {
+  test.describe(`Place settings in the ${theme} theme`, () => {
+    test.use({ colorScheme: theme })
+    test.setTimeout(90_000)
+
+    test(`More and Place settings are drawn (${theme})`, async ({ page }, testInfo) => {
+      await placeServer(page)
+      await openPlace(page)
+      await openMore(page)
+      await page.screenshot({ path: testInfo.outputPath(`a07-more-${theme}.png`), animations: 'disabled' })
+      await page.getByRole('menuitem', { name: 'Place settings' }).click()
+      await expect(placeRow(page, 'Suggested fixes')).toContainText('1')
+      await page.screenshot({ path: testInfo.outputPath(`a31-place-${theme}.png`) })
     })
   })
 }

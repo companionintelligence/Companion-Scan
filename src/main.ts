@@ -723,6 +723,14 @@ async function main() {
         const fix = newPlaceFix()
         return fix ? fixToGeoPose(fix) : null
       },
+      // Place settings (0005) writes the whole place, naming the version it read (TAM-7). It deletes a place after its scans.
+      putPlace: (update) => fetch(apiUrl(`/projects/${encodeURIComponent(update.projectId)}`), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
+        body: JSON.stringify(update),
+      }).catch(() => null),
+      remove: (method, path) => fetch(apiUrl(path), { method, headers: noQueueHeaders() }).catch(() => null),
+      openEditor: (projectId) => openEditorOn(projectId),
     })
     homeScreen.setStore(projectStore)
     homePlaceId = () => selectedProject?.projectId ?? null
@@ -3983,6 +3991,9 @@ function mountHomePage(): void {
     openRoom: (room) => openEditorOn(homePlaceId(), room.latestScanId),
     lineUp: (room) => openEditorOn(homePlaceId(), room.latestScanId, true),
     way: runWay,
+    // More (A07, 0005).
+    placeSettings: () => homeScreen?.openPlaceSettings(),
+    deletePlace: () => { void homeScreen?.deletePlace() },
   })
   home.extras.append(...kept)
   renderHome()
