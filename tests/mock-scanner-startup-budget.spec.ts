@@ -1,5 +1,5 @@
 /**
- * Scanner startup budget — the first-run path, held to measured limits.
+ * Scanner startup budget — the way to the camera, held to measured limits.
  *
  * The startup had drifted into five full-screen tutorial steps (139 words of
  * copy naming SLAM, VLM, Gaussian Splats and GLB) in front of a start screen,
@@ -13,41 +13,35 @@
  * sits just above the measured value at the time of writing, so a real
  * regression trips it and a cosmetic tweak does not.
  *
- * The word budget is no longer held here. It went 20 words over in #223 and
- * stayed over, because this file only runs where a browser and a Vite server
- * do — GitHub CI runs no Playwright at all, so the only thing that ever
- * executed the assertion was a local `npm run loop`. It now lives in
- * tests/unit/node/startup_word_budget.test.ts, which computes the same number
- * from index.html and `resolveCapture()` for every subject x device and runs
- * in `npm run verify`, hence on every push.
+ * The word budget is not held here. It went 20 words over in #223 and stayed
+ * over, because this file only runs where a browser and a Vite server do. It
+ * lives in tests/unit/node/startup_word_budget.test.ts, which computes the same
+ * numbers from source for every state and device and runs in `npm run verify`,
+ * hence on every push.
  *
  * What is left here is the half a model cannot have: this measures the DOM a
  * browser actually paints, and asserts it against the model rather than
- * against a literal. If the scanner in tests/support/startup-budget.ts ever
- * reads the markup differently from the way Chrome renders it, this is what
- * says so.
+ * against a literal. If tests/support/startup-budget.ts ever reads a screen
+ * differently from the way Chrome renders it, this is what says so.
  *
- * It also holds the screen's shape: every method is on it, with no drawer to open,
- * because the owner asked for that on 2026-11-29 (the ceiling moved with it).
- *
- * Since wave 29 a phone that has not finished onboarding opens on the first run
- * (src/ui/fp/first-run.ts) instead of the overlay. The overlay is what the help
- * button opens and `?onboarding=1` still forces it here, so the start screen it
- * sits on keeps its measurement. The first run's own pages are measured by the
- * last test below, against firstRunWords() in the same model.
+ * Since wave 29 the screen the camera is one tap from is Home (src/ui/fp/home.ts,
+ * 0004), and a phone that has not finished onboarding reads the first run
+ * (src/ui/fp/first-run.ts) before it. The onboarding overlay opens only from
+ * Settings and `?onboarding=1`; it keeps its own ceiling, measured first below.
  *
  * Run: npx playwright test --project=chromium-mock mock-scanner-startup-budget
  */
 import { test, expect, type Page } from '@playwright/test'
 import {
-  MOCK_CASE,
+  HOME_MOCK,
   WORDS_BEFORE_CAMERA_MAX,
   countWords,
   firstRoomText,
   firstRunWords,
-  wordsBeforeCamera,
+  homeWords,
 } from './support/startup-budget.ts'
 import { firstRoomView } from '../src/ui/fp/first-run.ts'
+import { HOME_COPY } from '../src/ui/fp/home-copy.ts'
 
 test.use({
   viewport: { width: 375, height: 812 },
@@ -115,6 +109,7 @@ test.describe('scanner startup budget', () => {
   test.setTimeout(90_000)
 
   test('onboarding is short, plain, and jargon-free', async ({ page }) => {
+    // The overlay Settings opens until the Settings page (0005); `?onboarding=1` opens it at boot.
     await page.goto('/?mock=xr8&onboarding=1')
     await expect(page.locator('#onboarding-overlay')).toBeVisible({ timeout: 15_000 })
 
@@ -139,72 +134,45 @@ test.describe('scanner startup budget', () => {
     }
   })
 
-  test('reaching the camera takes four taps and stays under a word budget', async ({ page }) => {
-    await page.goto('/?mock=xr8&onboarding=1')
-    await expect(page.locator('#onboarding-overlay')).toBeVisible({ timeout: 15_000 })
-    // Onboarding opens before the AR probe lands (F-14). Until it does, the start screen reads every path as unknown
-    // and adds a fallback note; the model counts the settled screen, so wait for the probe before counting.
+  test('Home reads what the model counts, and the camera is one tap from it', async ({ page }) => {
+    // The mock's Home (HOME_MOCK in tests/support/startup-budget.ts): `?mock=xr8` loads the in-browser engine and
+    // nothing else, the place list answers with no places and the capability report with a server that builds 3D. So
+    // Home reads No rooms yet with the empty plan, every way to scan and Scan a room, with no Offline pill.
+    let listed = 0
+    await page.route('**/projects', (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      listed += 1
+      return route.fulfill({ json: [] })
+    })
+    await page.route('**/capabilities?versions=0', (route) => route.fulfill({
+      json: { pipelines: [{ id: 'lingbot-map-reconstruct', status: 'ready' }] },
+    }))
+    await page.goto('/?mock=xr8')
     await expect(page.locator('#start-screen')).toHaveAttribute('data-probe', 'settled', { timeout: 15_000 })
-
-    const onboardingWords = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('.onboard-desc'))
-        .reduce((a, e) => a + ((e as HTMLElement).textContent || '').trim().split(/\s+/).filter(Boolean).length, 0))
-    const startWords = await wordCount(page, '#start-screen')
-    // The status rows are written at runtime, all at once: one row when no server
-    // answers, three when one does. Count their parts, not textContent: a label and
-    // its text are separate blocks that textContent would fuse.
-    await expect(page.locator('#ftue-status li').first()).toBeAttached({ timeout: 15_000 })
-    const statusWords = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('#ftue-status .ftue-label, #ftue-status .ftue-text, #ftue-status .ftue-signin'))
-        .map((e) => e.textContent || '').join(' ').trim().split(/\s+/).filter(Boolean).length)
-
-    // `?mock=xr8` loads the in-browser engine and nothing else, and `room` is
-    // preselected — the one screen out of 24 this run renders. Parity first,
-    // because a budget met by a model that has stopped seeing half the screen
-    // is worse than no budget: the numbers must agree before either is trusted.
-    const model = wordsBeforeCamera(MOCK_CASE.subject, MOCK_CASE.device)
-    expect(onboardingWords, 'onboarding words: browser vs tests/support/startup-budget.ts')
-      .toBe(model.onboarding)
-    expect(startWords, 'start-screen words: browser vs tests/support/startup-budget.ts')
-      .toBe(model.total - model.onboarding - model.status)
-    // The rows say what the three endpoints answer, which differs between a
-    // bare mock and a running install. So they are held to their worst case.
-    expect(statusWords, 'status-row words: browser vs the worst case in tests/support/startup-budget.ts')
-      .toBeLessThanOrEqual(model.status)
-
-    // Was 197, then 120, 155, 110, 142 and, since every method is on the screen,
-    // 190: see the reasoning on WORDS_BEFORE_CAMERA_MAX.
-    // Held here too so the ceiling is checked against a real render and not only
-    // against the model.
-    expect(onboardingWords + startWords + statusWords, 'words shown before the camera')
-      .toBeLessThanOrEqual(WORDS_BEFORE_CAMERA_MAX)
-
-    // Every method is on the screen, with no drawer to open, and each card is on it once.
-    await expect(page.locator('#start-alt-toggle')).toHaveCount(0)
-    await expect(page.locator('#start-paths [data-recommended="true"]')).toBeVisible()
-    for (const id of ['start-tripod-card', 'start-upload-card', 'start-editor-card']) {
-      await expect(page.locator('#' + id), '#' + id).toBeVisible()
-    }
-
-    // Taps 1 and 2 — Continue through the two onboarding steps. There is no Skip: the first step comes before the
-    // permission prompts, and App Review 5.1.1(iv) wants one neutral button there.
-    await expect(page.locator('#onboard-skip')).toHaveCount(0)
-    await page.locator('#onboard-next-btn').click()
-    await page.locator('#onboard-next-btn').click()
-    // Tap 3 — choose the scan path.
+    await expect.poll(() => listed, { timeout: 15_000, message: 'Home reads the place list' }).toBeGreaterThan(0)
+    // The button is counted once it can be pressed: until then its status line is there for a screen reader.
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+    await expect(page.locator('#home-place-meta')).toHaveText(HOME_COPY.noRooms)
+    await expect(page.locator('#home-plan')).toBeVisible()
+
+    // Parity first, because a budget met by a model that has stopped seeing half the screen is worse than no budget:
+    // the numbers must agree before either is trusted. Polled, because Home draws again once the place list is read.
+    const model = homeWords(HOME_MOCK.state, HOME_MOCK.device)
+    await expect.poll(() => wordCount(page, '#start-screen'), {
+      timeout: 15_000,
+      message: 'Home\'s words: browser vs tests/support/startup-budget.ts',
+    }).toBe(model.total)
+    await expect(page.locator('.fp-topbar-offline')).toHaveCount(0)
+    expect(model.total, 'words shown before the camera').toBeLessThanOrEqual(WORDS_BEFORE_CAMERA_MAX)
+
+    // Every way to scan is on Home, with no drawer to open, and Scan a room is pinned at its foot.
+    for (const id of ['whole-home', 'object', 'person', 'tripod', 'video', 'photos']) {
+      await expect(page.locator('#home-way-' + id), id).toBeVisible()
+    }
+    await expect(page.locator('#home-ways-off')).toBeHidden()
+
+    // One tap: Scan a room opens the camera, with no Place sheet on the way (the walk names the place at Finish).
     await page.locator('#start-ar-btn').click()
-
-    // Tap 4 — proceed without a Place. The label must read as "carry on", not
-    // as "abandon": with no saved Places and no GPS fix, this and "Create New
-    // Place Project" are the only choices, and a first-run visitor who reads
-    // this one as Cancel has no way to the camera that does not involve
-    // filling in a form they did not ask for.
-    const skip = page.locator('#place-skip-btn')
-    await expect(skip).toBeVisible({ timeout: 15_000 })
-    await expect(skip).not.toHaveText(/^cancel$/i)
-    await skip.click()
-
     await expect(page.locator('#start-screen')).toHaveCount(0, { timeout: 15_000 })
     await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 25_000 })
   })
@@ -213,14 +181,6 @@ test.describe('scanner startup budget', () => {
     await page.goto('/?mock=xr8')
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.locator('#start-ar-btn').click()
-    // Wait for the sheet rather than clicking straight through it: the Place
-    // modal renders asynchronously (it reads the project store and waits on a
-    // geo fix), and under a loaded worker that is well past Playwright's
-    // default click timeout. Clicking blind passed alone and failed in the
-    // full-suite run.
-    const skip = page.locator('#place-skip-btn')
-    await expect(skip).toBeVisible({ timeout: 20_000 })
-    await skip.click()
     await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
 
     // No fix yet under mocks: the chip must be hidden, not showing "Locating…"
@@ -264,7 +224,8 @@ test.describe('scanner startup budget', () => {
     await page.route('**/capabilities?versions=0', (route) => route.fulfill({
       json: { pipelines: [{ id: 'lingbot-map-reconstruct', status: 'ready' }] },
     }))
-    const pageWords = () => page.locator('.fp-page').evaluate((el) => (el as HTMLElement).innerText.trim().split(/\s+/).filter(Boolean).length)
+    // Home is a page too (#start-screen, under the first run): the first run's page is the other one.
+    const pageWords = () => page.locator('.fp-page:not(.fp-home)').evaluate((el) => (el as HTMLElement).innerText.trim().split(/\s+/).filter(Boolean).length)
 
     await page.goto('/?mock=xr8&firstrun=welcome')
     await expect(page.locator('.fp-welcome')).toBeVisible({ timeout: 15_000 })

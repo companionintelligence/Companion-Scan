@@ -1,6 +1,6 @@
 /**
- * The scanner's Companion Account chip on the start screen and Account in the More sheet (src/ui/account-chip.ts, G11):
- * which state each sign-in shows, that its words are the account screen's own (src/ui/portal-sign-in-dialog.ts), what
+ * The scanner's Account in the More sheet (src/ui/account-chip.ts, G11), and that Home has no account chip
+ * (docs/factory/29-footprint-redesign/0004): which state each sign-in shows, that its words are the account screen's own (src/ui/portal-sign-in-dialog.ts), what
  * /authenticate/whoami is asked and how its answers read, what a click opens, and the markup in index.html. Playwright
  * drives both in tests/mock-account-chip.spec.ts. Every token and name here is made up.
  *
@@ -11,12 +11,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  ACCOUNT_CHIP_ID,
   ACCOUNT_ITEM_ID,
   accountScreenOptions,
   accountState,
   accountSummary,
-  chipLabel,
   drawAccountControls,
   itemText,
   mountAccountControls,
@@ -151,9 +149,7 @@ test("the chip and the item say what the account screen says, in the screen's ow
   // Signed out.
   assert.equal(accountSummary({ state: 'signed-out' }), 'Not signed in.')
 
-  // The start-screen chip's accessible name and tooltip, and the More item's name and the short state under its caption.
-  assert.equal(chipLabel(named), 'Companion Account: Signed in as Ada.')
-  assert.equal(chipLabel({ state: 'signed-out' }), 'Companion Account: Not signed in.')
+  // The More item's name and the short state under its caption.
   assert.deepEqual(itemText(named), { label: 'Account: Signed in as Ada.', state: 'Ada' })
   assert.deepEqual(itemText({ state: 'signed-in', account: null }), { label: 'Account: Signed in.', state: 'Signed in' })
   assert.deepEqual(itemText({ state: 'no-server', account: 'Ada' }), { label: `Account: Signed in as Ada. ${NO_SCAN_SERVER_TEXT}`, state: 'No server' })
@@ -178,61 +174,52 @@ function fakeControl(withState: boolean) {
 }
 
 function fakeDocument() {
-  const chip = fakeControl(false)
   const item = fakeControl(true)
-  const doc: AccountDocument = { getElementById: (id) => (id === ACCOUNT_CHIP_ID ? chip : id === ACCOUNT_ITEM_ID ? item : null) }
-  return { doc, chip, item }
+  const doc: AccountDocument = { getElementById: (id) => (id === ACCOUNT_ITEM_ID ? item : null) }
+  return { doc, item }
 }
 
-test('drawing puts the state on both controls: shown or hidden, its colour, its words', () => {
-  const { doc, chip, item } = fakeDocument()
+test('drawing puts the state on the item: shown or hidden, its words', () => {
+  const { doc, item } = fakeDocument()
   drawAccountControls(doc, { state: 'signed-in', account: 'Ada' })
-  assert.equal(chip.hidden, false)
-  assert.equal(chip.dataset['state'], 'signed-in')
-  assert.equal(chip.attributes.get('aria-label'), 'Companion Account: Signed in as Ada.')
-  assert.equal(chip.attributes.get('title'), 'Companion Account: Signed in as Ada.')
   assert.equal(item.hidden, false)
   assert.equal(item.dataset['state'], 'signed-in')
   assert.equal(item.attributes.get('aria-label'), 'Account: Signed in as Ada.')
   assert.equal(item.state.textContent, 'Ada')
 
   drawAccountControls(doc, { state: 'no-server', account: 'Ada' })
-  assert.equal(chip.dataset['state'], 'no-server')
+  assert.equal(item.dataset['state'], 'no-server')
   assert.equal(item.state.textContent, 'No server')
 
   drawAccountControls(doc, { state: 'hidden' })
-  assert.equal(chip.hidden, true)
   assert.equal(item.hidden, true)
 
   // A page without the controls (the editor, say) is left alone.
   drawAccountControls({ getElementById: () => null }, { state: 'signed-out' })
 })
 
-test('the controls say they open a dialog only when they do: a browser that is not signed in goes to a page', () => {
-  const { doc, chip, item } = fakeDocument()
+test('the item says it opens a dialog only when it does: a browser that is not signed in goes to a page', () => {
+  const { doc, item } = fakeDocument()
   drawAccountControls(doc, { state: 'signed-in', account: 'Ada' })
-  assert.equal(chip.attributes.get('aria-haspopup'), 'dialog')
   assert.equal(item.attributes.get('aria-haspopup'), 'dialog')
   drawAccountControls(doc, { state: 'signed-out' })
-  assert.equal(chip.attributes.has('aria-haspopup'), false, "a browser goes to its server's sign-in page")
-  assert.equal(item.attributes.has('aria-haspopup'), false)
+  assert.equal(item.attributes.has('aria-haspopup'), false, "a browser goes to its server's sign-in page")
 
   const restore = installShell()
   try {
     drawAccountControls(doc, { state: 'signed-out' })
-    assert.equal(chip.attributes.get('aria-haspopup'), 'dialog', 'a shell opens the Portal sign-in')
-    assert.equal(item.attributes.get('aria-haspopup'), 'dialog')
+    assert.equal(item.attributes.get('aria-haspopup'), 'dialog', 'a shell opens the Portal sign-in')
   } finally {
     restore()
   }
 })
 
-test("a name with markup in it is drawn as text: the item's state is textContent, the chip's words are attributes", () => {
-  const { doc, chip, item } = fakeDocument()
+test("a name with markup in it is drawn as text: the item's state is textContent, its name an attribute", () => {
+  const { doc, item } = fakeDocument()
   const name = '<img src=x onerror=alert(1)>'
   drawAccountControls(doc, { state: 'signed-in', account: name })
   assert.equal(item.state.textContent, name)
-  assert.equal(chip.attributes.get('aria-label'), `Companion Account: Signed in as ${name}.`)
+  assert.equal(item.attributes.get('aria-label'), `Account: Signed in as ${name}.`)
   const source = readFileSync(join(ROOT, 'src/ui/account-chip.ts'), 'utf8')
   assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML|outerHTML/)
 })
@@ -339,7 +326,6 @@ async function shellState(server: string, kept: PortalSession, status: number | 
 test('the Portal found one server and the person set another, which gets no Portal token and answers 401: signed out', async () => {
   const chip = await shellState(OTHER, session({ scan: SCAN }), 401)
   assert.deepEqual(chip, { state: 'signed-out' })
-  assert.equal(chipLabel(chip), 'Companion Account: Not signed in.')
   assert.deepEqual(itemText(chip), { label: 'Account: Not signed in.', state: 'Sign in' })
 })
 
@@ -353,10 +339,10 @@ test("no Scan server was found, and the person signed in at a server itself, whi
   assert.deepEqual(itemText(chip), { label: 'Account: Signed in as Ada.', state: 'Ada' })
 })
 
-test("signed in at the server in use as another account: the chip names that account, as the editor's chip does", async () => {
+test("signed in at the server in use as another account: the item names that account, as the editor's chip does", async () => {
   const chip = await shellState(SCAN, session({ scan: SCAN, account: 'Ada' }), 200, { name: 'Grace' })
   assert.deepEqual(chip, { state: 'signed-in', account: 'Grace' })
-  assert.equal(chipLabel(chip), 'Companion Account: Signed in as Grace.')
+  assert.equal(itemText(chip).label, 'Account: Signed in as Grace.')
 })
 
 test("signed out at the server in use with a Portal sign-in held: the screen the chip opens shows that sign-in and offers the server's own", async () => {
@@ -385,10 +371,9 @@ test("in a browser, a click while signed out goes to the server's sign-in page, 
   const listeners = new Map<string, () => void>()
   const clicks = new Map<string, () => void>()
   const assigned: string[] = []
-  const chip = { ...fakeControl(false), addEventListener: (type: string, run: () => void) => { if (type === 'click') clicks.set(ACCOUNT_CHIP_ID, run) } }
   const item = { ...fakeControl(true), addEventListener: (type: string, run: () => void) => { if (type === 'click') clicks.set(ACCOUNT_ITEM_ID, run) } }
   const doc = {
-    getElementById: (id: string) => (id === ACCOUNT_CHIP_ID ? chip : id === ACCOUNT_ITEM_ID ? item : null),
+    getElementById: (id: string) => (id === ACCOUNT_ITEM_ID ? item : null),
     defaultView: { location: { assign: (url: string) => { assigned.push(url) } } },
   }
   let status = 401
@@ -399,17 +384,15 @@ test("in a browser, a click while signed out goes to the server's sign-in page, 
   try {
     mountAccountControls(doc as unknown as Document)
     await new Promise((resolve) => setImmediate(resolve))
-    assert.equal(chip.dataset['state'], 'signed-out')
-    assert.equal(chip.hidden, false)
-    clicks.get(ACCOUNT_CHIP_ID)?.()
+    assert.equal(item.dataset['state'], 'signed-out')
+    assert.equal(item.hidden, false)
     clicks.get(ACCOUNT_ITEM_ID)?.()
-    assert.deepEqual(assigned, [SIGN_IN_HREF, SIGN_IN_HREF], 'the same page as the first-run Sign-in row')
+    assert.deepEqual(assigned, [SIGN_IN_HREF], 'the same page as the first-run Sign-in row')
 
-    // Sign-in turned off: both go away, as the editor removes its chip.
+    // Sign-in turned off: it goes away, as the editor removes its chip.
     status = 404
     listeners.get(SCAN_SERVER_CHANGE_EVENT)?.()
     await new Promise((resolve) => setImmediate(resolve))
-    assert.equal(chip.hidden, true)
     assert.equal(item.hidden, true)
   } finally {
     restores.forEach((put) => put())
@@ -426,17 +409,13 @@ function element(id: string, tag: string): string {
   return html.slice(start, end + tag.length + 3)
 }
 
-test('the chip is on the start screen, hidden until a state is read, and shows no words of its own', () => {
-  const startScreen = html.indexOf('<div id="start-screen"')
-  const chipAt = html.indexOf(`id="${ACCOUNT_CHIP_ID}"`)
-  assert.ok(startScreen !== -1 && chipAt > startScreen, 'inside #start-screen')
-  const chip = element(ACCOUNT_CHIP_ID, 'button')
-  assert.match(chip, /^<button id="start-account-chip" type="button" hidden /, 'hidden until drawn, so a page with nothing to sign in to never shows it')
-  assert.match(chip, /aria-label="Companion Account"/)
-  // The start screen's words are counted (tests/unit/node/startup_word_budget.test.ts): an icon adds none.
-  const visible = chip.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, '').trim()
-  assert.equal(visible, '', 'no visible words')
-  assert.match(css, /\.page-scan #start-account-chip\[hidden\] \{ display: none; \}/, 'hidden beats its display: flex')
+test('Home has no account chip: its Settings opens the sign-in rows, and More keeps Account', () => {
+  assert.doesNotMatch(html, /start-account-chip/)
+  assert.doesNotMatch(css, /start-account-chip/)
+  const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
+  const home = main.slice(main.indexOf('\nfunction mountHomePage('))
+  // Settings is today's overlay until the Settings page (0005), and what it changes is read again once it closes.
+  assert.match(home, /settings: \(\) => \{ void runOnboarding\(\)\.then\(\(\) => refreshAccountControls\(\)\) \}/)
 })
 
 test('More holds Account, with its state under its caption, and Help', () => {
@@ -459,7 +438,8 @@ test('the scanner wires both before the boot can give up, and reads the account 
   assert.ok(mounted !== -1 && mounted < main.indexOf('if (!window.isSecureContext) {'), 'before the insecure-context return')
   assert.match(main, /document\.getElementById\('help-rail-btn'\)\?\.addEventListener\('click', \(\) => \{ openHelp\('scanner'\) \}\)/)
   const wire = main.slice(main.indexOf('\nfunction wireOnboarding('), main.indexOf('\nfunction runOnboarding('))
-  // Five: the shell sign-in's return, a resumed Portal sign-in, the overlay closing when the boot opened it or the help
-  // button did (a sign-in on its second step) and the first run ending (a sign-in on its own page).
-  assert.equal(wire.split('refreshAccountControls()').length - 1, 5)
+  // Four: the shell sign-in's return, a resumed Portal sign-in, the overlay closing when the boot opened it (a sign-in
+  // on its second step) and the first run ending (a sign-in on its own page). Home's Settings and Connect read it again
+  // when what they open closes (mountHomePage).
+  assert.equal(wire.split('refreshAccountControls()').length - 1, 4)
 })

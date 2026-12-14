@@ -1,0 +1,310 @@
+/**
+ * Home (A06, A07; docs/factory/29-footprint-redesign/0004): one place at a time. The top bar with Settings, the
+ * No server yet banner, the place's name (it opens the place switcher, ./places.ts) and what it holds, its plan, Look
+ * around in 3D, the rooms not lined up yet, its rooms, the ways to scan and Scan a room pinned at the foot.
+ *
+ * It is drawn in `#start-screen`, which keeps its id: the walk removes it when AR starts, as it removed the start
+ * screen. `#start-ar-btn` is the pinned Scan a room and keeps its id and its boot state (`disabled aria-busy` in
+ * index.html until the boot wires it). Home is a root page: no layer on the back stack.
+ *
+ * The plan of lined-up rooms and the rooms' 48 px footprints are drawn by the footprint (0006) from what the walk saves
+ * (0009); until then the plan frame shows the empty plan's dots and the thumbnails are empty tiles. Share, More and the
+ * search field arrive with their pages (0015, 0005, 0013) and are left off until then.
+ *
+ * The ways to scan are built once, so a row another module wires keeps its listener: Photo-real on this iPhone is
+ * `#start-splat-card`, which src/ar/splat-solve.ts shows and wires on an iPhone that can. Each other row calls
+ * `handlers.way`, and `update()` only orders them and marks the ones that can't run here.
+ */
+import { SPLAT_CARD_ID, SPLAT_NOTE_ID } from '../../ar/splat-solve.ts'
+import type { HomeModel, HomeRoom } from '../../project/home-model.ts'
+import { NO_ROOM_ID } from '../../project/home-model.ts'
+import { fpButton } from './button.ts'
+import { fpEmptyPlan } from './footprint.ts'
+import { h, iconEl } from './dom.ts'
+import {
+  cantRebuildLine,
+  emptyPlanLabel,
+  HOME_COPY,
+  placeMeta,
+  roomMeta,
+  scannedWhen,
+  WAYS,
+  type Way,
+  type WayId,
+} from './home-copy.ts'
+import { fpErrorCard } from './notices.ts'
+import { fpPill } from './pill.ts'
+import { fpList, fpRow } from './row.ts'
+import { fpTopBar, setTopBarOffline, setTopBarScrolled } from './topbar.ts'
+
+export interface HomeHandlers {
+  settings(): void
+  /** The banner's Connect: the first run's Welcome and connect. */
+  connect(): void
+  /** The place's name: the place switcher. */
+  switchPlace(): void
+  lookAround(): void
+  openRoom(room: HomeRoom): void
+  lineUp(room: HomeRoom): void
+  /** A way to scan, or the pinned Use a tripod (`'tripod'`). Scan a room is `#start-ar-btn`'s own handler. */
+  way(id: WayId): void
+}
+
+export interface HomeState {
+  /** The place's name: Home before the first save creates it. */
+  placeName: string
+  /** What the place holds; null while it is read. */
+  model: HomeModel | null
+  offline: boolean
+  noServer: boolean
+  /** This phone can scan as you walk (a live method can run). */
+  live: boolean
+  /** The server builds rooms from Tripod, Video and Photos: 'no' adds the line saying it can't. */
+  rebuilds: 'yes' | 'no' | 'unknown'
+  /** The server's short name (beta-red). */
+  serverName: string
+  now?: number
+}
+
+export interface Home {
+  readonly element: HTMLElement
+  /** Where the start screen's controls that have no place on Home yet are kept, under the ways to scan. */
+  readonly extras: HTMLElement
+  update(state: HomeState): void
+}
+
+/** The ways that need a phone that scans as you walk. Person stays: it can be filmed (A06b1). */
+const LIVE_WAYS: ReadonlySet<WayId> = new Set<WayId>(['whole-home', 'object'])
+/** The order with no live scanning (A06b1): Tripod first, then what still works. */
+const NO_LIVE_ORDER: readonly WayId[] = ['tripod', 'video', 'photos', 'person', 'iphone']
+
+/** A room's 48 px thumbnail: its footprint once the walk saves one (0009), an empty tile until then. */
+function roomThumb(doc: Document): HTMLElement {
+  return h(doc, 'span', 'fp-thumb-empty')
+}
+
+/** A way's row, as a button with an id the specs and src/ar/splat-solve.ts find it by. */
+function wayRow(doc: Document, way: Way, onClick: () => void): HTMLButtonElement {
+  const row = fpRow(doc, { title: way.title, secondary: way.line, icon: way.icon, onClick }) as HTMLButtonElement
+  row.classList.add('is-top')
+  row.id = way.id === 'iphone' ? SPLAT_CARD_ID : `home-way-${way.id}`
+  row.dataset.way = way.id
+  if (way.id === 'iphone') {
+    // Shown only by mountSplatSolveCard, on an iPhone that can solve splats. Its error goes on the line under it.
+    row.hidden = true
+    const main = row.querySelector('.fp-row-main')
+    main?.append(h(doc, 'span', 'fp-field-error fp-way-note', { id: SPLAT_NOTE_ID, role: 'alert', hidden: '' }))
+  }
+  return row
+}
+
+/** Marks a way's row as one that can't run here: Muted, no second line, not pressable. */
+function setWayOff(row: HTMLElement, off: boolean): void {
+  row.classList.toggle('is-unavailable', off)
+  if (off) row.setAttribute('aria-disabled', 'true')
+  else row.removeAttribute('aria-disabled')
+}
+
+export function mountHome(doc: Document, container: HTMLElement, startButton: HTMLButtonElement, handlers: HomeHandlers): Home {
+  container.classList.add('fp-page', 'fp-home')
+  container.setAttribute('aria-labelledby', 'home-place-name')
+
+  const topbar = fpTopBar(doc, { kind: 'home', actions: [{ icon: 'settings', label: HOME_COPY.settings, onClick: () => handlers.settings() }] })
+  topbar.id = 'home-topbar'
+
+  // ── The place ──
+  const banner = h(doc, 'div', 'fp-home-banner')
+  const switchButton = h(doc, 'button', 'fp-place-switch', { type: 'button', 'aria-haspopup': 'dialog' })
+  const placeName = h(doc, 'span', 'fp-place-name', { id: 'home-place-name' })
+  switchButton.append(placeName, iconEl(doc, 'chevron-down'))
+  switchButton.addEventListener('click', () => handlers.switchPlace())
+  const placeHead = h(doc, 'div', 'fp-place-head', {}, [h(doc, 'h1', 'fp-place-title', {}, [switchButton])])
+  const meta = h(doc, 'p', 'fp-page-meta', { id: 'home-place-meta' })
+
+  const plan = h(doc, 'div', 'fp-plan is-empty', { role: 'img', id: 'home-plan', hidden: '' })
+  const planDots = h(doc, 'div', 'fp-plan-dots')
+  const planSay = h(doc, 'p', 'fp-plan-say', {}, [HOME_COPY.emptyPlan])
+  plan.append(planDots, planSay)
+  // The dots are laid out for the frame's size, as the kit lays them out, so they are drawn again when its width changes.
+  let dotsDrawn = ''
+  const drawDots = (): void => {
+    const width = planDots.clientWidth
+    const height = planDots.clientHeight
+    if (plan.hidden || !width || !height || dotsDrawn === `${width}x${height}`) return
+    dotsDrawn = `${width}x${height}`
+    planDots.replaceChildren(fpEmptyPlan(doc, { width, height }))
+  }
+  const view = doc.defaultView
+  if (view && 'ResizeObserver' in view) new view.ResizeObserver(drawDots).observe(planDots)
+
+  const look = fpButton(doc, { label: HOME_COPY.lookAround, kind: 'secondary', block: true, onClick: () => handlers.lookAround() })
+  look.id = 'home-look-around'
+  look.classList.add('fp-home-look')
+
+  const tray = h(doc, 'section', 'fp-home-tray', { 'aria-labelledby': 'home-tray-heading' })
+  const roomsList = h(doc, 'div', 'fp-home-rooms', { id: 'home-rooms' })
+
+  // ── The ways to scan ──
+  const waysHeading = h(doc, 'h2', 'fp-t-heading fp-h-section', { id: 'home-ways-heading' }, [HOME_COPY.ways])
+  const rows = new Map<WayId, HTMLButtonElement>()
+  for (const way of WAYS) {
+    rows.set(way.id, wayRow(doc, way, () => {
+      const row = rows.get(way.id)
+      if (row?.getAttribute('aria-disabled') === 'true') return
+      // Photo-real on this iPhone is wired by its own module.
+      if (way.id !== 'iphone') handlers.way(way.id)
+    }))
+  }
+  const waysOn = h(doc, 'ul', 'fp-list', { 'aria-labelledby': 'home-ways-heading', id: 'home-ways' })
+  const offReason = h(doc, 'p', 'fp-row-reason', { id: 'home-ways-off-why' })
+  const waysOffList = h(doc, 'ul', 'fp-list')
+  const waysOff = h(doc, 'div', 'fp-ways-off', { role: 'group', 'aria-describedby': 'home-ways-off-why', id: 'home-ways-off', hidden: '' }, [waysOffList, offReason])
+
+  const extras = h(doc, 'div', 'fp-home-extras', { id: 'home-extras' })
+
+  const body = h(doc, 'div', 'fp-page-body', { id: 'home-body' }, [
+    banner,
+    placeHead,
+    meta,
+    plan,
+    look,
+    tray,
+    roomsList,
+    waysHeading,
+    waysOn,
+    waysOff,
+    extras,
+  ])
+  body.addEventListener('scroll', () => setTopBarScrolled(topbar, body.scrollTop > 0), { passive: true })
+
+  // The pinned block: Scan a room (#start-ar-btn, from index.html), or Use a tripod on a phone that can't walk.
+  const useTripod = fpButton(doc, { label: HOME_COPY.useTripod, kind: 'primary', icon: 'rotate-3d', block: true, onClick: () => handlers.way('tripod') })
+  useTripod.id = 'home-use-tripod'
+  useTripod.hidden = true
+  const pinned = h(doc, 'div', 'fp-pinned', {}, [startButton, useTripod])
+
+  container.replaceChildren(topbar, body, pinned)
+
+  let lastLive: boolean | null = null
+
+  const drawRooms = (state: HomeState): void => {
+    const model = state.model
+    const rooms = model?.rooms ?? []
+    const now = state.now ?? Date.now()
+    const name = (room: HomeRoom): string => room.name ?? HOME_COPY.noRoom
+    const pillsOf = (room: HomeRoom): HTMLElement[] => {
+      const pills: HTMLElement[] = []
+      if (room.waiting > 0) pills.push(fpPill(doc, { label: HOME_COPY.waiting, kind: 'warning' }))
+      if (room.building) pills.push(fpPill(doc, { label: HOME_COPY.building, kind: 'info' }))
+      return pills
+    }
+
+    // Not lined up yet: only with two rooms or more (the model leaves it empty otherwise).
+    const trayRooms = model?.tray ?? []
+    tray.replaceChildren()
+    tray.hidden = trayRooms.length === 0
+    if (trayRooms.length) {
+      tray.append(
+        h(doc, 'h2', 'fp-t-heading fp-h-section', { id: 'home-tray-heading' }, [HOME_COPY.trayHeading]),
+        fpList(doc, trayRooms.map((room) => {
+          const lineUp = fpButton(doc, { label: HOME_COPY.lineUp, kind: 'secondary', onClick: () => handlers.lineUp(room) })
+          lineUp.classList.add('is-small')
+          return fpRow(doc, {
+            title: name(room),
+            secondary: HOME_COPY.trayLine,
+            thumb: roomThumb(doc),
+            trailing: { kind: 'control', element: lineUp },
+          })
+        })),
+      )
+    }
+
+    roomsList.replaceChildren()
+    roomsList.hidden = rooms.length === 0
+    if (rooms.length) {
+      roomsList.append(fpList(doc, rooms.map((room) => {
+        // A room still building says so with its pill in place of when it was scanned (A07: Kitchen / 13 things.).
+        const when = room.scannedAt === null || room.building ? null : scannedWhen(room.scannedAt, now)
+        const line = roomMeta(room.things, when, room.linedUp)
+        const row = fpRow(doc, {
+          title: name(room),
+          secondary: line || undefined,
+          thumb: roomThumb(doc),
+          pills: pillsOf(room),
+          trailing: { kind: 'chevron' },
+          onClick: () => handlers.openRoom(room),
+        })
+        row.dataset.room = room.id === NO_ROOM_ID ? NO_ROOM_ID : room.id
+        return row
+      }), HOME_COPY.rooms))
+    }
+  }
+
+  const drawWays = (state: HomeState): void => {
+    const live = state.live
+    // The design's order, or with no live scanning, Tripod first and the two that need it set apart.
+    const order: WayId[] = live ? WAYS.map((way) => way.id) : [...NO_LIVE_ORDER]
+    const rebuildOff = state.rebuilds === 'no'
+    waysOn.replaceChildren()
+    waysOffList.replaceChildren()
+    for (const id of order) {
+      const row = rows.get(id)
+      if (row) waysOn.append(h(doc, 'li', 'fp-list-item', {}, [row]))
+    }
+    for (const [id, row] of rows) {
+      const off = !live && LIVE_WAYS.has(id)
+      setWayOff(row, off)
+      if (off) waysOffList.append(h(doc, 'li', 'fp-list-item', {}, [row]))
+    }
+    waysOff.hidden = live
+    offReason.textContent = live ? '' : HOME_COPY.noLiveScanning
+    // A server that can't build rooms from Tripod, Video and Photos says so under Photos.
+    const rebuildNote = rows.get('photos')?.querySelector<HTMLElement>('.fp-way-rebuild')
+    const photos = rows.get('photos')
+    if (rebuildOff && photos && !rebuildNote) {
+      photos.querySelector('.fp-row-main')?.append(h(doc, 'span', 'fp-row-reason fp-way-rebuild', {}, [cantRebuildLine(state.serverName)]))
+    } else if (rebuildNote) {
+      if (rebuildOff) rebuildNote.textContent = cantRebuildLine(state.serverName)
+      else rebuildNote.remove()
+    }
+
+    // The pinned button: Scan a room, or Use a tripod when this phone can't scan as you walk.
+    if (lastLive !== live) {
+      startButton.hidden = !live
+      useTripod.hidden = live
+      lastLive = live
+    }
+  }
+
+  const update = (state: HomeState): void => {
+    // The banner: only while there is no server.
+    banner.replaceChildren()
+    if (state.noServer) {
+      const connect = fpButton(doc, { label: HOME_COPY.connect, kind: 'secondary', onClick: () => handlers.connect() })
+      connect.id = 'home-connect'
+      banner.append(fpErrorCard(doc, { message: HOME_COPY.noServer, actions: [connect], icon: 'info', banner: true, tone: 'neutral' }))
+    }
+    banner.hidden = !state.noServer
+    setTopBarOffline(doc, topbar, state.offline)
+
+    placeName.textContent = state.placeName
+    const model = state.model
+    const rooms = model?.rooms.length ?? 0
+    meta.textContent = model ? placeMeta(rooms, model.things) : ''
+    meta.hidden = !model
+
+    // The empty plan, for a place with no rooms. With rooms the plan is the footprint's drawing of the lined-up ones
+    // (0006, 0009); until the walk saves footprints there is nothing to draw, so it gives way to the rooms rather than
+    // saying the place is empty. Nothing shows while the place is read.
+    const empty = model !== null && rooms === 0
+    plan.setAttribute('aria-label', emptyPlanLabel(state.placeName))
+    plan.hidden = !empty
+    drawDots()
+    look.hidden = rooms === 0 || state.offline || state.noServer
+
+    drawRooms(state)
+    drawWays(state)
+  }
+
+  return { element: container, extras, update }
+}

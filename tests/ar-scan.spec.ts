@@ -16,7 +16,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 import { openScanMore } from './support/scan-more'
-import { dismissPlacePicker } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
 
 // A neutral last-resort default: localhost on VITE_PORT's own default (vite.config.ts). Set VITE_URL to the
@@ -45,21 +44,20 @@ async function clickStartAR(page: Page) {
   // The button ships disabled and is enabled once main.ts has attached its
   // click handler at the top of boot; wait for that rather than for paint.
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-  await page.locator('#start-ar-btn').click()
   // Not startArScan: callers here navigate themselves, to BASE_URL rather than
-  // the mock runtime, so only the picker step is shared.
-  await dismissPlacePicker(page)
+  // the mock runtime. Scan a room starts the walk with no sheet first.
+  await page.locator('#start-ar-btn').click()
 }
 
 // ── App load ──────────────────────────────────────────────────────────────────
 
 test.describe('App loads', () => {
-  test('page renders start screen', async ({ page }) => {
+  test('page renders Home', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#start-title')).toHaveText('Companion Scan')
+    await expect(page.locator('#home-topbar .fp-brand')).toHaveText('Companion Scan')
     await expect(page.locator('#start-ar-btn')).toBeVisible()
-    // The method's title, as renderCaptureChoice() writes it for the default subject (a room).
-    await expect(page.locator('#start-ar-btn')).toContainText('Walk the room')
+    // Scan a room, pinned at the foot of Home (A06, A07).
+    await expect(page.locator('#start-ar-btn')).toContainText('Scan a room')
   })
 
   test('status bar is visible and initialising', async ({ page }) => {

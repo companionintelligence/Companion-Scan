@@ -1,0 +1,159 @@
+/**
+ * What Home (A06, A07) says about one place: its rooms with their things, when each was scanned, which are lined up,
+ * which are building a 3D model and which hold a scan this phone hasn't sent (docs/factory/29-footprint-redesign/0004).
+ *
+ * A room is one of the place's areas, other than its whole-place `'site'` area, that holds a scan. A place's scans with
+ * no room (saved before every walk named one, or into the whole place) are one row, No room set. Things are the
+ * world's Things by area. A room is lined up when its newest scan's calibration is verified or provisional, or a person
+ * placed it by hand (`isHandPlaced`). The tray, Not lined up yet, is drawn only with two rooms or more: one room has
+ * nothing to line up with.
+ *
+ * DOM-free and Node-API-free (ADR 0002), so tests/unit/node/footprint_home.test.ts reads it as Home does.
+ */
+import type { PlaceArea, Project, ScanManifest, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
+import { isHandPlaced } from '../world/scan-hand-placement.ts'
+
+/** The id of the row for a place's scans that have no room. */
+export const NO_ROOM_ID = 'no-room'
+
+/** The jobs that build a scan's 3D model: while one is queued or running, its room is Building 3D model. */
+export const MODEL_BUILD_JOBS: ReadonlySet<WorldJobType> = new Set<WorldJobType>([
+  'ingest',
+  'extract-layers',
+  'align-scan',
+  'merge-points',
+  'depth-reconstruct',
+  'lingbot-map-reconstruct',
+  'colmap-poses',
+  'pose-refine',
+  'splat-train',
+  'splat-align',
+  'splat-finish',
+  'optimize-scan',
+])
+
+export interface HomeRoom {
+  /** The area's id, or NO_ROOM_ID. */
+  id: string
+  /** The area's name; null for the row of scans with no room (its words are the page's). */
+  name: string | null
+  /** Its things, or null when they aren't known (offline). */
+  things: number | null
+  /** When its newest scan was captured (ms), or null when no scan says. */
+  scannedAt: number | null
+  linedUp: boolean
+  building: boolean
+  /** Scans of this room this phone hasn't sent. */
+  waiting: number
+  /** Its newest scan, which the editor opens on until the Room page (0011). */
+  latestScanId: string | null
+}
+
+export interface HomeModel {
+  /** The place, or null for the Home a first save will create. */
+  projectId: string | null
+  rooms: HomeRoom[]
+  /** Every thing in the place, or null when not known. */
+  things: number | null
+  /** The rooms not lined up, when there are two rooms or more. */
+  tray: HomeRoom[]
+}
+
+/** A scan this phone keeps and hasn't sent, by the place and room its scan entry names. */
+export interface WaitingScan {
+  projectId: string | null
+  areaId: string | null
+}
+
+function capturedMs(scan: Pick<ScanManifest, 'capturedAt'>): number | null {
+  if (!scan.capturedAt) return null
+  const ms = Date.parse(scan.capturedAt)
+  return Number.isFinite(ms) ? ms : null
+}
+
+/** Newest first; a scan with no capture time last. */
+function newestFirst(a: ScanManifest, b: ScanManifest): number {
+  return (capturedMs(b) ?? -Infinity) - (capturedMs(a) ?? -Infinity)
+}
+
+/** The areas a room can be: not the place's whole-place `'site'` area. */
+function roomAreas(place: Project | null): PlaceArea[] {
+  return (place?.areas ?? []).filter((area) => area.kind !== 'site')
+}
+
+/** Whether the scan is lined up with the place, by its calibration or by a person's hand. */
+export function scanLinedUp(scan: ScanManifest, world: Pick<WorldProject, 'editPatches'> | null): boolean {
+  if (scan.calibrationStatus === 'verified' || scan.calibrationStatus === 'provisional') return true
+  return isHandPlaced(world?.editPatches ?? [], scan)
+}
+
+function scanBuilding(scan: ScanManifest, jobs: readonly WorldJob[]): boolean {
+  return jobs.some((job) =>
+    job.scanId === scan.scanId
+    && MODEL_BUILD_JOBS.has(job.type)
+    && (job.status === 'queued' || job.status === 'processing'))
+}
+
+/**
+ * Home's model of a place, from the place, its world when the server answered, and the scans this phone hasn't sent.
+ * With no world (offline, or not read yet) the rooms are the place's areas by name, with nothing known about them.
+ */
+export function homeModel(place: Project | null, world: WorldProject | null, waiting: readonly WaitingScan[] = []): HomeModel {
+  const projectId = place?.projectId ?? null
+  const areas = roomAreas(place)
+  const areaIds = new Set(areas.map((area) => area.areaId))
+  const mine = waiting.filter((scan) => projectId !== null && scan.projectId === projectId)
+  const waitingIn = (id: string): number =>
+    mine.filter((scan) => (id === NO_ROOM_ID ? !scan.areaId || !areaIds.has(scan.areaId) : scan.areaId === id)).length
+
+  if (!world) {
+    const rooms = areas.map((area): HomeRoom => ({
+      id: area.areaId,
+      name: area.name,
+      things: null,
+      scannedAt: null,
+      linedUp: true,
+      building: false,
+      waiting: waitingIn(area.areaId),
+      latestScanId: null,
+    }))
+    return { projectId, rooms, things: null, tray: [] }
+  }
+
+  const scans = [...world.scans].sort(newestFirst)
+  const roomOf = (scan: ScanManifest): string => (scan.areaId && areaIds.has(scan.areaId) ? scan.areaId : NO_ROOM_ID)
+  const thingsIn = (id: string): number =>
+    world.things.filter((thing) => (id === NO_ROOM_ID ? !thing.areaId || !areaIds.has(thing.areaId) : thing.areaId === id)).length
+  const row = (id: string, name: string | null): HomeRoom | null => {
+    const own = scans.filter((scan) => roomOf(scan) === id)
+    const newest = own[0]
+    if (!newest) {
+      // A room whose only scan is still on this phone: the server knows nothing of it yet.
+      const unsent = waitingIn(id)
+      if (!unsent) return null
+      return { id, name, things: null, scannedAt: null, linedUp: true, building: false, waiting: unsent, latestScanId: null }
+    }
+    return {
+      id,
+      name,
+      things: thingsIn(id),
+      scannedAt: capturedMs(newest),
+      linedUp: scanLinedUp(newest, world),
+      building: own.some((scan) => scanBuilding(scan, world.jobs)),
+      waiting: waitingIn(id),
+      latestScanId: newest.scanId,
+    }
+  }
+
+  const rooms = [
+    ...areas.map((area) => row(area.areaId, area.name)),
+    row(NO_ROOM_ID, null),
+  ].filter((room): room is HomeRoom => room !== null)
+  const tray = rooms.length >= 2 ? rooms.filter((room) => !room.linedUp) : []
+  return { projectId, rooms, things: world.things.length, tray }
+}
+
+/** Whether a place with this model has rooms: what decides between A06 and A07. */
+export function hasRooms(model: HomeModel): boolean {
+  return model.rooms.length > 0
+}

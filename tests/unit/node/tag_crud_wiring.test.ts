@@ -94,9 +94,9 @@ test('TAM-7: the editor\'s object saves name the revision they were made on, and
   assert.match(functionBody(viewer, 'function initWorldScene(): void {'), /objectFields\.clear\(\)\n\s+editBases\.clear\(\)/)
   assert.match(viewer, /expectedUpdatedAt: currentProject\.updatedAt,/)
   assert.match(places, /body: JSON\.stringify\(\{ \.\.\.project, expectedUpdatedAt: project\.updatedAt \}\)/)
-  // The phone's Area write too: made again on the Place the server answers with (src/project/place-write.ts).
-  assert.match(main, /const response = await putPlaceChange\(\n\s+\(update\) => fetch\(url, \{/)
-  assert.match(main, /\(place\) => \(\{ \.\.\.place, areas: \[\.\.\.\(place\.areas \?\? \[\]\), area\] \}\),/)
+  // The phone made Areas from the Place sheet, which Home replaced (docs/factory/29-footprint-redesign/0004): it makes no
+  // Place write until Finish names the room (0009), with src/project/place-write.ts.
+  assert.doesNotMatch(main, /method: 'PUT'/)
 })
 
 test('TAM-7: the editor sends the version in the body, because a shell\'s editor is on another origin and CORS admits no If-Match', () => {

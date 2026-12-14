@@ -146,13 +146,13 @@ test('a second tap while the person recorder is opening asks for a stop, never a
 test('the shell editor links open the viewer with the same project suffix the scanner builds', () => {
   const index = read('index.html')
   const main = read('src/main.ts')
-  assert.match(index, /id="start-editor-card" class="start-path needs-server" href="\/viewer\.html"/)
   assert.match(index, /id="upload-video-open" href="\/viewer\.html" hidden/)
   assert.doesNotMatch(index, /href="\/editor"/)
-  // The start card's base is editorPath(): /editor on a server and the public site, which rewrite it,
-  // and /viewer.html in a native shell, which has no rewrite (src/shared/api-base.ts). The other link
-  // is always the viewer file. main.ts never spells '/editor' itself.
-  assert.match(main, /\[\['start-editor-card', editorPath\(\)\], \['viewer-link', '\/viewer\.html'\]\]/)
+  // Home's ways into the editor (Look around in 3D, a room, Line up) go through editorPath(): /editor on a server and the
+  // public site, which rewrite it, and /viewer.html in a native shell, which has no rewrite (src/shared/api-base.ts).
+  // The More sheet's 3D is always the viewer file. main.ts never spells '/editor' itself.
+  assert.match(main, /location\.assign\(editorPath\(`\?\$\{query\.toString\(\)\}`\)\)/)
+  assert.match(main, /if \(link instanceof HTMLAnchorElement\) link\.href = `\/viewer\.html\$\{suffix\}`/)
   assert.match(main, /import \{[^}]*\beditorPath\b[^}]*\} from '\.\/shared\/api-base\.ts'/)
   assert.match(
     main,
@@ -162,10 +162,9 @@ test('the shell editor links open the viewer with the same project suffix the sc
   assert.doesNotMatch(main, /'\/editor'/)
 })
 
-test('a phone app with no server never offers the editor, even before or without the app module', () => {
+test('a phone app with no server hides what needs one, even before or without the app module', () => {
   const index = read('index.html')
   // .needs-server is hidden while <html> has scan-no-server (public/styles/app.css, src/ui/no-server.ts).
-  assert.match(index, /<a id="start-editor-card" class="start-path needs-server" /)
   assert.match(read('public/styles/app.css'), /\.scan-no-server \.page-scan \.needs-server \{ display: none !important; \}/)
   // The inline script that runs as the page is parsed sets that class, in the iOS app with no saved server only.
   const early = [...index.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!)
@@ -173,17 +172,16 @@ test('a phone app with no server never offers the editor, even before or without
   assert.equal(early.length, 1)
   const run = (protocol: string, saved: string | null) => {
     const classes: string[] = []
-    const subtitle = { textContent: 'Kept on your server' }
     new Function('location', 'localStorage', 'document', early[0]!)(
       { protocol },
       { getItem: (key: string) => (key === 'companion-scan-server' ? saved : null) },
-      { documentElement: { classList: { add: (name: string) => classes.push(name) } }, getElementById: () => subtitle },
+      { documentElement: { classList: { add: (name: string) => classes.push(name) } }, getElementById: () => null },
     )
-    return { classes, subtitle: subtitle.textContent }
+    return classes
   }
-  assert.deepEqual(run('capacitor:', null), { classes: ['scan-no-server'], subtitle: 'Kept on this phone' })
-  assert.deepEqual(run('capacitor:', 'https://scan.example.test'), { classes: [], subtitle: 'Kept on your server' })
-  assert.deepEqual(run('https:', null), { classes: [], subtitle: 'Kept on your server' })
+  assert.deepEqual(run('capacitor:', null), ['scan-no-server'])
+  assert.deepEqual(run('capacitor:', 'https://scan.example.test'), [])
+  assert.deepEqual(run('https:', null), [])
 })
 
 test('View in 3D after an export opens the Place the scan went into, and is revealed after its link is set', () => {
@@ -213,7 +211,7 @@ test('the tripod sheet buttons meet the 44 px target, and the sheet takes and re
   const main = read('src/main.ts')
   assert.match(main, /<div class="place-sheet-title" tabindex="-1">Tripod Scan/)
   assert.match(main, /sheet\.querySelector<HTMLElement>\('\.place-sheet-title'\)\?\.focus\(\)/)
-  assert.match(main, /sheet\.hidden = true\n\s+\/\/ Focus goes back[^\n]*\n\s+card\.focus\(\)/)
+  assert.match(main, /sheet\.hidden = true\n\s+\/\/ Focus goes back[^\n]*\n\s+document\.getElementById\('home-way-tripod'\)\?\.focus\(\)/)
 })
 
 test('an edit in progress survives a re-render of the side panel, and only within its own session', () => {

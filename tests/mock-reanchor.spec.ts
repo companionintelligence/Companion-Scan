@@ -89,28 +89,21 @@ async function storeFrame(request: APIRequestContext, id: string): Promise<void>
   expect(res.ok(), `PUT /projects/${id}/spatial-frame failed: ${res.status()}`).toBeTruthy()
 }
 
-/** Boot the mock AR session with `placeName` selected, so the calibration runs. */
-async function startArWithPlace(page: Page, placeName: string, query: string): Promise<void> {
-  await page.goto(`/?mock=xr8${query}`)
+/**
+ * Boot the mock AR session with the Place `placeId` shown on Home (`?project=`), so Scan a room calibrates it. Home starts
+ * the walk in the place it shows, with no sheet first (docs/factory/29-footprint-redesign/0004).
+ */
+async function startArWithPlace(page: Page, placeId: string, query: string): Promise<void> {
+  await page.goto(`/?mock=xr8&project=${encodeURIComponent(placeId)}${query}`)
   await page.locator('#start-ar-btn').waitFor({ state: 'attached', timeout: 30_000 })
   await page.waitForFunction(
     () => !(document.getElementById('start-ar-btn') as HTMLButtonElement | null)?.disabled,
     null,
     { timeout: 30_000 },
   )
+  // The place the walk is for is the one Home names: the server listed it, and the query chose it.
+  await expect(page.locator('#home-place-name')).not.toHaveText('Home', { timeout: 30_000 })
   await page.click('#start-ar-btn')
-  await page.locator('#place-nearby-btn').click()
-  await expect(async () => {
-    const picked = await page.evaluate((wanted) => {
-      const row = Array.from(document.querySelectorAll('button,li,[role=button]'))
-        .find((el) => (el.textContent ?? '').includes(wanted))
-      if (!row) return false
-      ;(row as HTMLElement).click()
-      return true
-    }, placeName)
-    expect(picked, `nearby list has no row for ${placeName}`).toBeTruthy()
-  }).toPass({ timeout: 20_000 })
-  await page.locator('#place-continue-btn').click()
   await page.locator(CALIB).waitFor({ state: 'attached', timeout: 30_000 })
 }
 
@@ -354,7 +347,7 @@ test.describe('one scan, one frame', () => {
       const uploads = await captureUploads(page)
       // This calibration is the one that sets the Place's frame, so its floor has to lock, and the mock has to walk for that. Frozen
       // after that, where it is: the calibration's geometry is then exact, and nothing shifts until the script says so.
-      await startArWithPlace(page, place.name, '')
+      await startArWithPlace(page, place.id, '')
       await reachLandmarkStageOnLockedFloor(page)
       await freezeInPlace(page)
       await placeBothMarkers(page)
@@ -478,7 +471,7 @@ test.describe('one scan, one frame', () => {
     try {
       await storeFrame(request, place.id)
       // Frozen from its first frame, so the geometry of the calibration is exact; the script moves it once.
-      await startArWithPlace(page, place.name, '&mockFreeze=300')
+      await startArWithPlace(page, place.id, '&mockFreeze=300')
       await reachLandmarkStage(page)
       await expect(page.locator('#project-calibration-title')).toHaveText('Align this scan to the project')
       // The runtime's frame moves while the points are not yet placed, so the calibration began in the epoch before it.
@@ -512,7 +505,7 @@ test.describe('one scan, one frame', () => {
     const place = await createPlace(request, 'mockjump-first')
     try {
       // The scripted camera is a metre further along Z from tick 75 (2.5 s in), while the ground is still being mapped.
-      await startArWithPlace(page, place.name, '&mockJumpAt=75')
+      await startArWithPlace(page, place.id, '&mockJumpAt=75')
       // This calibration sets the Place's frame (it is what is asserted below), so its floor has to lock: a commit that bypassed the
       // floor check writes none. The shift starts the floor's fit again in the new epoch (src/scene/pointcloud.ts), so the lock comes
       // some seconds after it; the override is not pressed.
@@ -536,12 +529,14 @@ test.describe('one scan, one frame', () => {
   })
 
   test('without a calibration nothing is asked and nothing is offered', async ({ page }) => {
-    // "Continue without a place" in the Place picker: no Place, so no calibration and no frame to have moved from.
+    // A page that holds no place selection and names none: Home shows the Home a first save will create, so the walk has
+    // no Place, no calibration and no frame to have moved from.
     await page.goto('/?mock=xr8&mockJumpAt=90')
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.click('#start-ar-btn')
-    await page.locator('#place-skip-btn').click()
     await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    // Points are coming in, which a calibration would have held: none was asked for.
+    await expect(page.locator(CALIB)).toHaveCount(0)
     // The shift happens (the verdict says so: tests/mock-frame-epoch.spec.ts), and the person is not asked.
     await expect(page.locator('#verdict-hint')).toHaveText(/Tracking was interrupted: parts may be shifted/, { timeout: 20_000 })
     await expect(page.locator(BANNER)).toBeHidden()

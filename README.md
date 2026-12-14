@@ -99,7 +99,7 @@ holds each row this repository sets to its file.
 | Desktop app, app name and window title | Companion Scan Editor | `productName` and the window's `title` in `desktop/src-tauri/tauri.conf.json` |
 | Web app, browser tab | Companion Scan: capture a 3D map of a room | `<title>` in `index.html` |
 | Web app, installed from the browser | Scan Web | `name` and `short_name` in `public/manifest.json`; `apple-mobile-web-app-title` in `index.html`, `scanner.html`, `viewer.html` and `webxr.html` |
-| Start screen, in the browser and the phone apps | Companion Scan | `#start-title` in `index.html`, under the line "Companion Intelligence" |
+| Home, in the browser and the phone apps | Companion Scan | the top bar's brand in `src/ui/fp/topbar.ts`, beside the reticle mark |
 | Editor, browser tab | Spatial Editor | `<title>` in `viewer.html`; `src/viewer/viewer.ts` puts the Place's name in front |
 | Product video | Companion Scan | `app.name` in `video/storyboard.json`; the film has no title card, so a caption says it |
 | Unity Scan app, home screen | Scan Unity; Scan Sessions on a Mac | companion-unity's build (`Assets/Build/Editor/BuildProfile.cs`); its `ProjectSettings.asset` says `Companion` between builds |

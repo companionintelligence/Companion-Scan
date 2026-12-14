@@ -79,7 +79,7 @@ function takeSavedScan(): SavedScan | null {
 }
 
 /**
- * After a Stop, put the saved card at the head of the start screen's cards. A model kept on the phone is offered to
+ * After a Stop, put the saved card on Home, under the place's name and above its plan (`#home-plan`). A model kept on the phone is offered to
  * `onShare`; an uploaded or queued scan to the 3D view. Returns what it showed, so the caller can point the view link
  * at the scan itself (src/ui/server-library.ts).
  */
@@ -89,8 +89,8 @@ export function showSavedScanCard(
   doc: Document = document,
 ): { saved: SavedScan; view: HTMLAnchorElement | null } | null {
   const saved = takeSavedScan()
-  const paths = doc.getElementById('start-paths')
-  if (!saved || !paths?.parentElement) return null
+  const anchor = doc.getElementById('home-plan')
+  if (!saved || !anchor?.parentElement) return null
 
   const card = doc.createElement('section')
   card.id = 'saved-scan-card'
@@ -136,6 +136,6 @@ export function showSavedScanCard(
   dismiss.addEventListener('click', () => card.remove())
   actions.append(history, next)
   card.append(dismiss, title, detail, actions)
-  paths.parentElement.insertBefore(card, paths)
+  anchor.parentElement.insertBefore(card, anchor)
   return { saved, view: viewLink }
 }

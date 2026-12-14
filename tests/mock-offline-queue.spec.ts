@@ -438,21 +438,12 @@ test.describe('a calibration made offline', () => {
     await serviceWorkerReady(page)
     const place = await createPlace(request)
     try {
-      await page.goto('/?mock=xr8')
+      // The place is chosen by the link, as the editor's links choose it: Scan a room then starts the walk in it, no sheet first.
+      await page.goto(`/?mock=xr8&project=${encodeURIComponent(place.id)}`)
       await page.locator('#start-ar-btn').waitFor({ state: 'attached', timeout: 30_000 })
       await page.waitForFunction(() => !(document.getElementById('start-ar-btn') as HTMLButtonElement | null)?.disabled, null, { timeout: 30_000 })
+      await expect(page.locator('#home-place-name')).toHaveText(place.name, { timeout: 30_000 })
       await page.click('#start-ar-btn')
-      await page.locator('#place-nearby-btn').click()
-      await expect(async () => {
-        const picked = await page.evaluate((wanted) => {
-          const row = Array.from(document.querySelectorAll('button,li,[role=button]')).find((el) => (el.textContent ?? '').includes(wanted))
-          if (!row) return false
-          ;(row as HTMLElement).click()
-          return true
-        }, place.name)
-        expect(picked, `nearby list has no row for ${place.name}`).toBeTruthy()
-      }).toPass({ timeout: 20_000 })
-      await page.locator('#place-continue-btn').click()
       await page.locator('#project-calibration').waitFor({ state: 'attached', timeout: 30_000 })
 
       // The ground stage, on a floor that locks. mock-two-point-calibration.spec.ts also takes the override the flow offers once the

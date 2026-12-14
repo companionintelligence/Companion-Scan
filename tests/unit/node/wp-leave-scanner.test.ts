@@ -29,6 +29,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { armScanTeardown, runTeardown, type PageLifecycleTarget, type TeardownStep } from '../../../src/capture/scan-teardown.ts'
 import { NativeARProvider, worldMapNameFor } from '../../../src/ar/native.ts'
+import { WAYS } from '../../../src/ui/fp/home-copy.ts'
 import { fakeCanvas, fakePlugin, providerOptions } from './support/fake-scan-ar.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -447,7 +448,8 @@ test('Checklist D row 14 is the device check of leaving a scan, and what it name
   assert.ok(row.includes("`location.assign('/locar-viewer.html')`"))
   assert.ok(read('vite.config.ts').includes("locarViewer: path.resolve(process.cwd(), 'locar-viewer.html')"))
   assert.match(read('src/ar/locar-viewer.ts'), /if \(isCapacitorShell\(\) && !isAndroidShell\(\) && plugin && typeof plugin\.openGeoView === 'function'\) \{\s*startNative\(plugin\)/)
-  assert.ok(row.includes('"Make a splat on this iPhone"') && index.includes('<span class="start-path-title">Make a splat on this iPhone</span>'))
+  assert.ok(row.includes('"Photo-real on this iPhone" under Ways to scan') && WAYS.some((way) => way.id === 'iphone' && way.title === 'Photo-real on this iPhone'))
+  assert.ok(row.includes('Tap Scan a room and walk the room') && index.includes('<span class="fp-btn-label">Scan a room</span>'))
   // What it must not see is what the plugin says when it refuses, and what it must see is what a start from a saved map says.
   assert.ok(row.includes('neither is refused with "Stop the scan before…"'))
   assert.ok(swift.includes('call.reject("Stop the scan before opening the geo view: ARKit runs one session at a time.")'))

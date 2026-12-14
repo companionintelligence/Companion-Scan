@@ -322,7 +322,7 @@ test('a phone app links the privacy policy on its start screen, in the in-app br
   assert.deepEqual(await startLink(undefined), { hidden: true, href: '', opened: [] })
 
   const index = read('index.html')
-  const screen = index.slice(index.indexOf('<div id="start-screen">'), index.indexOf('<div id="ar-overlay">'))
+  const screen = index.slice(index.indexOf('<div id="start-screen"'), index.indexOf('<div id="ar-overlay">'))
   assert.match(screen, /<a id="start-privacy-link" target="_blank" rel="noopener noreferrer" hidden>Privacy policy<\/a>/)
   const main = read('src/main.ts')
   const mounted = main.indexOf('\n  mountStartPrivacyLink()\n')

@@ -44,7 +44,7 @@ test('camera frames still waiting are said to be deleted if the app is closed fi
   })
   const { document } = new FakeWindow()
   const paths = document.createElement('div')
-  paths.id = 'start-paths'
+  paths.id = 'home-plan'
   document.body.append(paths)
   rememberSavedScan({ photos: 2, objects: 1, frames: 0, waiting: 3, where: 'queued', signIn: true })
   assert.ok(showSavedScanCard(() => {}, () => {}, document as unknown as Document))

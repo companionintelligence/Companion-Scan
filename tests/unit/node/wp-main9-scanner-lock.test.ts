@@ -164,9 +164,10 @@ test('source shape: MAIN9-2: the read-only branch shows the notice, disables the
   )
 })
 
-test('source shape: MAIN9-2: a read-only page opens no place picker, so no scan, upload or tripod sweep starts there', () => {
+test('source shape: MAIN9-2: a read-only page says so in place of a capture, so no scan, upload or tripod sweep starts there', () => {
   const main = read('src/main.ts')
-  assert.match(main, /requestPlaceSelection = readOnlyScanner \? showReadOnlyNotice : placePicker\.open/)
+  // Since Home (docs/factory/29-footprint-redesign/0004) a capture runs at once into the place Home shows.
+  assert.match(main, /requestPlaceSelection = readOnlyScanner \? showReadOnlyNotice : \(afterSelection\) => \{/)
 })
 
 test('source shape: MAIN10-6: main awaits the role decision before the write paths are wired, so a read-only page wires them with the role known', () => {

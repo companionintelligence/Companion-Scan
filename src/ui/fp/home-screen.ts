@@ -1,0 +1,218 @@
+/**
+ * Home's state and what its place switcher does (docs/factory/29-footprint-redesign/0004): which places there are, the
+ * one Home shows, what each holds, the scans this phone hasn't sent and the ones with no place. It draws Home
+ * (./home.ts) and opens the switcher, New place and Move (./places.ts).
+ *
+ * The place Home shows is the scanner's selected place: src/main.ts owns it and hands over `selected` and `select`.
+ * Everything that reads the network goes through src/project/place-list.ts and src/ui/server-library.ts.
+ */
+import type { GeoPose, Project, WorldProject } from '../../world/types.ts'
+import { homeModel, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
+import { createPlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
+import { PLACE_NEEDS_CONNECTION } from '../../project/frame-sync.ts'
+import type { ProjectStore } from '../../project/project-store.ts'
+import { readPlaceScans, readPlaceWorld } from '../server-library.ts'
+import type { Home, HomeState } from './home.ts'
+import { placeMeta } from './home-copy.ts'
+import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlaceCard, type PlaceSwitcher, type PlacesView } from './places.ts'
+
+/** The place Home shows before a first save creates one. */
+export const FIRST_PLACE_NAME = 'Home'
+
+/** Words for a place that couldn't be made, as today's form says them. */
+export const PLACE_NOT_SAVED = 'Could not save this place. Try again.'
+
+export interface HomeScreenOptions {
+  doc?: Document
+  home: Home
+  /** The place Home shows: the scanner's selected place. */
+  selected(): Project | null
+  /** Makes `project` the place Home shows and the walk scans into. */
+  select(project: Project | null): void
+  /** Whether a server is set at all. */
+  noServer(): boolean
+  /** Whether this phone can scan as you walk. */
+  live(): boolean
+  /** Whether the server builds rooms from Tripod, Video and Photos. */
+  rebuilds(): Promise<'yes' | 'no' | 'unknown'>
+  /** The server's short name (beta-red). */
+  serverName(): string
+  /** The scans this phone keeps and hasn't sent, by place and room. */
+  waiting(): Promise<WaitingScan[]>
+  /** `POST /projects` with this body, never queued; null when it couldn't be sent. */
+  sendNewPlace(body: string): Promise<Response | null>
+  /** A PATCH to this path with an empty body; null when it couldn't be sent. */
+  patch(path: string): Promise<Response | null>
+  /** Runs each time the switcher opens. */
+  opened?: () => void
+  /** Where a new place is: the phone's fix as a pose, or null with no fix. */
+  newPlacePose?: () => GeoPose | null
+}
+
+export interface HomeScreen {
+  /** The phone's store of places, once it is open. */
+  setStore(store: ProjectStore): void
+  /** Draws Home from what is known. */
+  render(): void
+  /** Reads the places, the shown place's world, the unsent scans and the ones with no place again, then draws. */
+  refresh(): Promise<void>
+  /** Opens the place switcher. `onChosen` runs once a place was opened, `onDismiss` when it was left without one. */
+  openSwitcher(options?: { onChosen?: () => void, onDismiss?: () => void }): void
+  /** The rooms Home shows now. */
+  rooms(): HomeRoom[]
+}
+
+export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
+  const doc = options.doc ?? document
+  let store: ProjectStore | null = null
+  let places: Project[] = []
+  let offline = false
+  /** Each place's world, once read; null when it couldn't be read. Absent while unread. */
+  const worlds = new Map<string, WorldProject | null>()
+  let waiting: WaitingScan[] = []
+  let olderIds: string[] = []
+  let rebuilds: 'yes' | 'no' | 'unknown' = 'unknown'
+  let switcher: PlaceSwitcher | null = null
+  let reading = 0
+
+  const state = (): HomeState => {
+    const place = options.selected()
+    const world = place ? worlds.get(place.projectId) : null
+    // A place whose world is still being read shows no model yet; offline or unreadable, it shows its rooms by name.
+    const model = place && world === undefined && !offline ? null : homeModel(place, world ?? null, waiting)
+    return {
+      placeName: place?.name ?? FIRST_PLACE_NAME,
+      model,
+      offline,
+      noServer: options.noServer(),
+      live: options.live(),
+      rebuilds,
+      serverName: options.serverName(),
+    }
+  }
+
+  const render = (): void => {
+    options.home.update(state())
+    switcher?.update(view())
+  }
+
+  const card = (place: Project): PlaceCard => {
+    const model = homeModel(place, worlds.get(place.projectId) ?? null, waiting)
+    const rooms = model.rooms.length
+    const unsent = waiting.filter((scan) => scan.projectId === place.projectId).length
+    return { projectId: place.projectId, name: place.name, meta: placeMeta(rooms, model.things), waiting: unsent, empty: rooms === 0 }
+  }
+
+  const view = (): PlacesView => {
+    const current = options.selected()
+    // The place Home shows is listed even when the list couldn't be read.
+    const listed = current && !places.some((place) => place.projectId === current.projectId) ? [current, ...places] : places
+    return { cards: listed.map(card), current: current?.projectId ?? null, older: olderIds.length }
+  }
+
+  const readWorld = async (projectId: string): Promise<void> => {
+    const read = await readPlaceWorld(projectId)
+    worlds.set(projectId, read.ok ? read.value : null)
+  }
+
+  const refresh = async (): Promise<void> => {
+    const run = ++reading
+    if (options.noServer()) {
+      places = []
+      offline = false
+      olderIds = []
+      render()
+      return
+    }
+    const listing = await listPlaces(store)
+    if (run !== reading) return
+    places = listing.places
+    offline = listing.offline
+    // The place Home shows, as the list has it now: a rename elsewhere is read here.
+    const current = options.selected()
+    const fresh = current ? places.find((place) => place.projectId === current.projectId) : undefined
+    if (fresh && fresh !== current) options.select(fresh)
+    const [, unsent, older, builds] = await Promise.all([
+      current && !offline ? readWorld(current.projectId) : Promise.resolve(),
+      options.waiting().catch(() => [] as WaitingScan[]),
+      offline ? Promise.resolve(null) : readPlaceScans(UNASSIGNED_PLACE_ID),
+      options.rebuilds().catch(() => 'unknown' as const),
+    ])
+    if (run !== reading) return
+    waiting = unsent
+    if (older) olderIds = older.ok ? older.value.scans.map((scan) => scan.scanId) : olderIds
+    rebuilds = builds
+    render()
+  }
+
+  const open = (place: Project): void => {
+    options.select(place)
+    render()
+    if (!worlds.has(place.projectId) && !offline) void readWorld(place.projectId).then(render)
+  }
+
+  const openSwitcher = (opened: { onChosen?: () => void, onDismiss?: () => void } = {}): void => {
+    if (switcher?.sheet.open) return
+    options.opened?.()
+    let chosen = false
+    switcher = openPlaceSwitcher({
+      doc,
+      view: view(),
+      onOpen: (projectId) => {
+        const current = options.selected()
+        const place = places.find((item) => item.projectId === projectId) ?? (current?.projectId === projectId ? current : null)
+        if (!place) return
+        chosen = true
+        open(place)
+        switcher?.sheet.close()
+      },
+      onNewPlace: () => {
+        openNewPlace({
+          doc,
+          save: async (name, word) => {
+            const made = await createPlace(name, PLACE_KIND_BY_WORD[word] ?? 'other', options.sendNewPlace, store, options.newPlacePose?.() ?? null)
+            if (!made.ok) return made.reason === 'needs-connection' ? PLACE_NEEDS_CONNECTION : PLACE_NOT_SAVED
+            places = [made.place, ...places.filter((place) => place.projectId !== made.place.projectId)]
+            worlds.set(made.place.projectId, null)
+            chosen = true
+            open(made.place)
+            switcher?.sheet.close()
+            return null
+          },
+        })
+      },
+      onMove: () => {
+        const ids = [...olderIds]
+        openMoveOlder({
+          doc,
+          count: ids.length,
+          cards: view().cards,
+          current: options.selected()?.projectId ?? null,
+          move: async (projectId) => {
+            const moved = await moveScans(ids, projectId, options.patch)
+            if (moved > 0) worlds.delete(projectId)
+            await refresh()
+          },
+        })
+      },
+      onClose: () => {
+        switcher = null
+        if (chosen) opened.onChosen?.()
+        else opened.onDismiss?.()
+      },
+    })
+    // What each place holds, read for the ones not read yet, so their cards fill in.
+    if (!offline) {
+      const unread = places.filter((place) => !worlds.has(place.projectId)).slice(0, 12)
+      void Promise.all(unread.map((place) => readWorld(place.projectId))).then(render)
+    }
+  }
+
+  return {
+    setStore: (next) => { store = next },
+    render,
+    refresh,
+    openSwitcher,
+    rooms: () => state().model?.rooms ?? [],
+  }
+}

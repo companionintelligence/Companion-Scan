@@ -238,7 +238,7 @@ test.describe('Web scanner walkthrough-video upload', () => {
   test.use({ viewport: { width: 390, height: 844 } })
   test.setTimeout(60_000)
 
-  test('start screen shows the upload control and POSTs to /ingest-video', async ({ page }) => {
+  test('Home shows the upload control and POSTs to /ingest-video', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
 
     // Intercept /ingest-video with a canned 202 so no real trainer runs.
@@ -252,12 +252,15 @@ test.describe('Web scanner walkthrough-video upload', () => {
 
     await page.goto('/?mock=xr8')
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('#upload-video-btn')).toBeVisible()
+    // Video, among Home's ways to scan (docs/factory/29-footprint-redesign/0004), opens the picker.
+    const video = page.locator('#home-way-video')
+    await expect(video).toBeVisible()
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 20_000 }), video.click()])
 
-    // Feed a tiny fake video blob to the hidden file input (never a real 4K clip).
+    // Feed a tiny fake video blob to it (never a real 4K clip).
     const [request] = await Promise.all([
       page.waitForRequest((r) => r.url().includes('/ingest-video') && r.method() === 'POST'),
-      page.setInputFiles('#upload-video-input', {
+      chooser.setFiles({
         name: 'walkthrough.mp4',
         mimeType: 'video/mp4',
         buffer: Buffer.from('FAKE-VIDEO-BYTES'),
@@ -273,7 +276,7 @@ test.describe('Web scanner walkthrough-video upload', () => {
     // names the uploaded scan, which the editor picks as soon as it is in the world.
     await expect(page.locator('#upload-video-open')).toHaveAttribute('href', '/editor?world=default&scan=scan-sess-upload-test')
 
-    // The AR start button must remain intact — upload never removes the start screen.
+    // The AR start button must remain intact — upload never removes Home.
     await expect(page.locator('#start-ar-btn')).toBeVisible()
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'scanner-upload-video.png'), fullPage: false })
   })

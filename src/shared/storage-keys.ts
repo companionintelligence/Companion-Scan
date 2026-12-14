@@ -102,10 +102,9 @@ export const GEOCODE_CONSENT_KEY = 'companion-scan-geocode-consent'
 export const GEO_FIX_SESSION_KEY = 'ci-xr-geo-fix'
 
 /**
- * sessionStorage key: selected place for this scanner tab. A missing value
- * means "decide later" and exports use projectId:null. src/main.ts writes it to
- * sessionStorage only, and when this tab has none it also reads the same key
- * from localStorage (FN-044), so one value of this key can be in either store.
+ * The place Home shows and the walk scans into (wave 29, 0004), as `{ projectId }`. src/main.ts writes it to
+ * sessionStorage, for this tab, and to localStorage, so the app opens on the same place next time; it reads this tab's
+ * value first. A missing value means no place yet: the first save creates Home and exports use projectId:null.
  */
 export const PLACE_SELECTION_SESSION_KEY = 'ci-xr-place-selection'
 

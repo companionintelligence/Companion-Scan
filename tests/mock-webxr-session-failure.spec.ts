@@ -52,12 +52,9 @@ test.describe('WebXR session-start failure', () => {
     // navigator.xr itself instead of using the iwer/xr8 mock hooks.
     await page.goto('/?ar=webxr&onboarding=0')
 
+    // Scan a room starts the walk at once, with no sheet first (docs/factory/29-footprint-redesign/0004).
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.locator('#start-ar-btn').click()
-
-    const placeSkip = page.locator('#place-skip-btn')
-    await expect(placeSkip).toBeVisible({ timeout: 15_000 })
-    await placeSkip.click()
 
     // The banner must explain the failure and offer the way out, and must not
     // claim a camera-permission problem this device never had.
@@ -70,11 +67,9 @@ test.describe('WebXR session-start failure', () => {
     // is now a consequence plus a next step. Asserting the exception text here
     // would re-require the defect.
     //
-    // The way out is matched by what it IS, not by a card label. It used to be
-    // /Upload Content/, which was the label on #start-upload-card until #223
-    // gave that card to renderCaptureChoice() — it now reads "Film a
-    // walkthrough" for a room and "Photograph it" for an object, so no fixed
-    // label is right, and preflight.ts deliberately names none.
+    // The way out is matched by what it IS, not by a label. It used to be
+    // /Upload Content/, the label on a start-screen card until #223, and Home
+    // names Video and Photos now; preflight.ts deliberately names no control.
     const banner = page.locator('#permission-error-msg')
     await expect(banner).toContainText('AR could not start', { timeout: 15_000 })
     await expect(banner, 'the banner must point at the path this device can still use')

@@ -44,7 +44,8 @@
  * no longer replaces a stored frame. That is deliberate: the one way to replace a frame is
  * `PUT /projects/:id/spatial-frame` with the revision the writer last saw (`applySpatialFrameWrite`).
  */
-import type { Floor, GeoPose, PlaceArea, PlaceType, Project, ProjectSpatialFrame } from '../src/world/types.ts'
+import type { Floor, GeoPose, PlaceArea, PlaceKind, PlaceType, Project, ProjectSpatialFrame } from '../src/world/types.ts'
+import { PLACE_KINDS } from '../src/world/types.ts'
 import {
   isFrameRevision,
   placeFrameRevision,
@@ -64,6 +65,11 @@ import { isNotFound } from './fs_util.ts'
 
 export function isPlaceType(value: unknown): value is PlaceType {
   return value === 'building' || value === 'floor' || value === 'room' || value === 'other'
+}
+
+/** What a Place is used as (`Project.placeKind`): one of `PLACE_KINDS`. */
+export function isPlaceKind(value: unknown): value is PlaceKind {
+  return typeof value === 'string' && (PLACE_KINDS as readonly string[]).includes(value)
 }
 
 /** The registry file exists but does not hold a JSON list of Places. */
@@ -260,6 +266,9 @@ export function placeBodyError(body: unknown, mode: 'create' | 'replace'): strin
   if (body.placeType !== undefined && !isPlaceType(body.placeType)) {
     return 'placeType must be building, floor, room, or other'
   }
+  if (body.placeKind !== undefined && !isPlaceKind(body.placeKind)) {
+    return `placeKind must be one of ${PLACE_KINDS.join(', ')}`
+  }
   if (body.parentProjectId !== undefined && body.parentProjectId !== null && typeof body.parentProjectId !== 'string') {
     return 'parentProjectId must be text or null'
   }
@@ -344,6 +353,7 @@ export function placeFromBody(
     floors: body.floors as Floor[],
   }
   if (body.placeType !== undefined) place.placeType = body.placeType as PlaceType
+  if (body.placeKind !== undefined) place.placeKind = body.placeKind as PlaceKind
   if (body.parentProjectId !== undefined) place.parentProjectId = body.parentProjectId as string | null
   if (body.buildingName !== undefined) place.buildingName = body.buildingName as string
   if (body.floorName !== undefined) place.floorName = body.floorName as string

@@ -1693,44 +1693,6 @@ body.page-scan:has(#project-calibration) #scan-bar,
         color: var(--ci-accent);
       }
 
-/* Start screen — shown until user taps the button; grants iOS motion permission */
-
-/* The brand block plus three 92px cards came to 524px of content, which
-         is most of a 360x640 phone and more than a 360x480 one: measured
-         there, #start-brand sat at y=-33 and the stack overflowed (491 of 480)
-         with overflow visible, so the top was clipped and the third card
-         ("Place Scan Editor") was unreachable. The rhythm below is tightened,
-         and `safe center` centres while still letting the top of a too-tall
-         stack be scrolled to; browsers that don't know the keyword drop the
-         whole declaration and fall back to the plain `center` above it, which
-         is the pre-existing behaviour. */
-
-.page-scan #start-screen {
-        position: fixed;
-        inset: 0;
-        z-index: 20;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        justify-content: safe center;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        gap: 16px;
-        background:
-          radial-gradient(circle at 50% 30%, rgba(114,221,212,0.14), transparent 28%),
-          linear-gradient(180deg, rgba(8,28,38,0.92), rgba(4,22,32,0.97)),
-          repeating-linear-gradient(90deg, rgba(114,221,212,0.08) 0 1px, transparent 1px 14px);
-        backdrop-filter: blur(10px);
-        /* The whole height is used: the method cards grow into what the header leaves (#start-paths). `safe center`
-           keeps a short screen from pushing the title off the top. */
-        padding:
-          max(18px, env(safe-area-inset-top))
-          max(18px, env(safe-area-inset-right))
-          max(18px, env(safe-area-inset-bottom))
-          max(18px, env(safe-area-inset-left));
-      }
-
 /* Project-frame calibration runs over the live camera before capture begins. */
 
 .page-scan #project-calibration {
@@ -2127,148 +2089,6 @@ body.page-scan:has(#project-calibration) #scan-bar,
         .page-scan .project-calibration-actions { gap: 6px 10px; margin-top: 10px; }
       }
 
-.page-scan #start-brand {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        text-align: center;
-        gap: 7px;
-        /* "Companion Scan" is 360px wide at the title's 46px top size. */
-        max-width: 380px;
-      }
-
-/* The brand mark is the scanner reticle, the same SVG the app icon is drawn from. */
-
-.page-scan #start-brand-mark {
-        display: block;
-        width: 54px;
-        height: 54px;
-      }
-
-.page-scan #start-eyebrow {
-        color: #72ddd4;
-        font-size: 11px;
-        font-weight: 800;
-        letter-spacing: 0.14em;
-        text-transform: uppercase;
-      }
-
-.page-scan #start-title {
-        color: #eff0f0;
-        font-size: clamp(30px, 9.5vw, 46px);
-        line-height: 0.95;
-        font-weight: 400;
-        font-family: var(--ci-font-display);
-        letter-spacing: 0;
-      }
-
-.page-scan #start-subtitle {
-        color: rgba(239,240,240,0.68);
-        font-size: 12px;
-        line-height: 1.4;
-      }
-
-/* Two stacked capture-path cards — equal dignity, distinct roles */
-
-.page-scan #start-paths {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-        width: 100%;
-        max-width: 420px;
-        flex: 1 1 auto;
-      }
-
-.page-scan #start-paths > .start-path { flex: 1 0 auto; max-height: 152px; }
-
-/* Short phones (iPhone SE): a smaller header, so more of the methods fit without scrolling. */
-
-@media (max-height: 700px) {
-        .page-scan #start-screen { gap: 10px; }
-        .page-scan #start-brand { gap: 3px; }
-        .page-scan #start-brand-mark { display: none; }
-        .page-scan #start-title { font-size: 30px; line-height: 1.1; }
-      }
-
-/* The subject question — the only thing this screen asks. Which method
-         runs is worked out from it and from what the device can do
-         (src/capture/capture-intent.ts), because "does this phone do AR" is
-         not a question anyone standing in their living room can answer. */
-
-.page-scan #capture-intent {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        width: 100%;
-        max-width: 380px;
-      }
-
-.page-scan #capture-question {
-        text-align: center;
-        font-size: 13px;
-        font-weight: 700;
-        letter-spacing: 0.02em;
-        color: var(--ci-muted);
-      }
-
-.page-scan #capture-subjects {
-        display: grid;
-        grid-auto-flow: column;
-        grid-auto-columns: minmax(0, 1fr);
-        gap: 6px;
-      }
-
-/* One row, shared by the chips that show: four across a 393px screen, or three in a phone app with no
-         Scan server, where Person is hidden (.needs-server). 44px is the tap-target floor; the cards below
-         keep their own, larger one. */
-
-.page-scan .capture-subject {
-        min-width: 0;
-        min-height: 44px;
-        padding: 8px 6px;
-        border-radius: 999px;
-        border: 1px solid var(--ci-line);
-        background: var(--ci-bg-elevated);
-        color: var(--ci-text);
-        font-size: 13px;
-        font-weight: 600;
-        white-space: nowrap;
-        cursor: pointer;
-        -webkit-tap-highlight-color: transparent;
-        transition: border-color 0.2s ease-out, background 0.2s ease-out;
-      }
-
-.page-scan .capture-subject[aria-pressed='true'] {
-        border-color: rgba(114, 221, 212, 0.7);
-        background: rgba(114, 221, 212, 0.16);
-        color: #bff3ee;
-      }
-
-/* Reveals the methods that were not recommended. They are real paths, so
-         they stay reachable — they are just not a choice anyone is made to
-         make before they have said what they are capturing. */
-
-/* Why the recommended method is the recommended one, when that is worth
-         a sentence. Hidden whenever it is not — this screen has a word budget
-         (tests/mock-scanner-startup-budget.spec.ts) and a line that says
-         nothing spends it. */
-
-.page-scan #capture-note {
-        max-width: 340px;
-        text-align: center;
-        color: var(--ci-muted);
-        font-size: 12px;
-        line-height: 1.55;
-      }
-
-.page-scan #capture-note[hidden] { display: none; }
-
-/* Why the splat card could not open (src/ar/splat-solve.ts). */
-
-.page-scan #start-splat-note { font-size: 12px; line-height: 1.5; text-align: center; color: var(--ci-muted); }
-
-.page-scan #start-splat-note[hidden] { display: none; }
-
 /* The LiDAR layer's switch (src/ar/lidar-layer.ts): shown only where the phone has a LiDAR scanner, a finger's height to tap. */
 .page-scan .start-lidar { display: grid; gap: 6px; width: 100%; max-width: 340px; }
 
@@ -2294,22 +2114,13 @@ body.page-scan:has(#project-calibration) #scan-bar,
 
 .page-scan .start-lidar-note[hidden] { display: none; }
 
-/* A phone app with no Scan server (src/ui/no-server.ts): what needs one is hidden, and one line offers to add it. */
+/* A phone app with no Scan server (src/ui/no-server.ts): what needs one is hidden. */
 .scan-no-server .page-scan .needs-server { display: none !important; }
 .page-scan .no-server-only { display: none; }
 .scan-no-server .page-scan .no-server-only:not([hidden]) { display: block; }
 
-.page-scan .start-no-server {
-        display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
-        max-width: 340px; text-align: center; color: var(--ci-muted); font-size: 12px; line-height: 1.5;
-      }
-
-.page-scan .start-no-server .ci-inline-btn { min-height: 44px; }
-
 /* The apps' privacy policy, last on the start screen (src/ui/legal-notices.ts), a finger's height to tap. */
 .page-scan #start-privacy-link { flex-shrink: 0; padding: 0 12px; line-height: 44px; font-size: 12px; color: var(--ci-muted); }
-
-.page-scan .start-no-server[hidden] { display: none; }
 
 /* The models kept on the phone (src/ui/kept-models.ts): the way to them, and each in the list. */
 .page-scan #kept-models-btn { min-height: 44px; font-size: 13px; }
@@ -2318,112 +2129,6 @@ body.page-scan:has(#project-calibration) #scan-bar,
 .page-scan #scan-outbox-btn { min-height: 44px; font-size: 14px; }
 
 .kept-model { display: grid; gap: 10px; }
-
-/* min-height stays comfortably over the 56px tap target mock-ftue
-         asserts; the padding is what came down (was 16/18 with an 84px floor,
-         measuring 92px per card — 303px of stack for three of them). */
-
-.page-scan .start-path {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        width: 100%;
-        min-height: 68px;
-        padding: 11px 14px;
-        text-align: left;
-        /* The editor card is an <a> while its siblings are <button>s, so
-           without this it alone carries the UA's link underline. */
-        text-decoration: none;
-        border-radius: var(--ci-radius);
-        border: 1px solid var(--ci-line);
-        background: var(--ci-bg-elevated);
-        color: var(--ci-text);
-        cursor: pointer;
-        -webkit-tap-highlight-color: transparent;
-        box-shadow: var(--ci-shadow);
-        transition: transform 0.15s ease-out, border-color 0.2s ease-out, background 0.2s ease-out, box-shadow 0.2s ease-out;
-      }
-
-/* :not(:disabled) keeps a preparing or unavailable capture card from
-         lighting up as if it were pressable. */
-
-.page-scan .start-path:not(:disabled):hover {
-        border-color: rgba(114, 221, 212, 0.42);
-        background: var(--ci-bg-elevated-strong);
-        box-shadow: var(--ci-shadow), 0 0 0 5px rgba(114, 221, 212, 0.06);
-      }
-
-.page-scan .start-path:not(:disabled):active {
-        transform: scale(0.98);
-      }
-
-/* A card that is not the recommended method is out of the way until the
-         the recommendation changes. `hidden` alone cannot do this: the
-         `display: flex` above outranks the UA stylesheet's [hidden] rule. */
-
-.page-scan .start-path[hidden] { display: none; }
-
-.page-scan #start-ar-btn.start-path[data-recommended='true']:not(:disabled):hover {
-        background: linear-gradient(180deg, rgba(114,221,212,1), rgba(114,221,212,0.88));
-        box-shadow: 0 20px 54px rgba(114,221,212,0.22);
-      }
-
-/* The accent is now on whichever card the resolver picked, and only
-         there — it used to be welded to #start-ar-btn, which meant the live
-         card wore "start here" on phones where a live capture is a coin flip
-         or an impossibility. renderCaptureChoice() in src/main.ts sets this
-         from resolveCapture() (src/capture/capture-intent.ts); the static
-         markup ships it on the live card, which is what an unprobed device is
-         optimistically offered. */
-
-.page-scan .start-path[data-recommended='true'] {
-        background: linear-gradient(180deg, rgba(114,221,212,0.98), rgba(114,221,212,0.82));
-        border-color: rgba(114,221,212,0.7);
-        color: #041620;
-        box-shadow: 0 18px 44px rgba(114,221,212,0.18);
-      }
-
-/* Terminally unusable (no secure context, no AR runtime) — flat and dead. */
-
-.page-scan #start-ar-btn.start-path:disabled {
-        cursor: not-allowed;
-        opacity: 0.4;
-        box-shadow: none;
-      }
-
-/* Still booting: dimmed but visibly alive, so the wait reads as "not yet"
-         rather than "broken". Pairs with the "Preparing…" status line below. */
-
-.page-scan #start-ar-btn.start-path[aria-busy="true"]:disabled {
-        cursor: progress;
-        animation: start-preparing-pulse 1.7s ease-in-out infinite;
-      }
-
-@keyframes start-preparing-pulse {
-        0%, 100% { opacity: 0.55; }
-        50%      { opacity: 0.85; }
-      }
-
-/* While the engine loads, the mark's outer ring turns, so the wait has
-         motion of its own. The :has() reaches the mark from the button's busy state. */
-
-.page-scan #start-screen:has(#start-ar-btn[aria-busy="true"]) #start-brand-mark {
-        animation: start-brand-turn 1.6s linear infinite;
-      }
-
-@keyframes start-brand-turn {
-        to { transform: rotate(360deg); }
-      }
-
-@media (prefers-reduced-motion: reduce) {
-        .page-scan #start-ar-btn.start-path[aria-busy="true"]:disabled {
-          animation: none;
-          opacity: 0.7;
-        }
-        .page-scan #start-screen:has(#start-ar-btn[aria-busy="true"]) #start-brand-mark {
-          animation: none;
-        }
-      }
 
 /* The visible area, not the layout viewport: --vv-h and --vv-top come from
          visualViewport (src/ui/keyboard.ts). With the keyboard up, a dialog
@@ -3300,67 +3005,6 @@ body.page-scan:has(#project-calibration) #scan-bar,
         font-weight: 700;
       }
 
-/* The status line exists only while the button can't be pressed. */
-
-.page-scan #start-ar-btn .start-path-status {
-        display: none;
-      }
-
-.page-scan #start-ar-btn:disabled .start-path-status {
-        display: block;
-        margin-top: 2px;
-        font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 0.02em;
-        color: rgba(4, 22, 32, 0.72);
-      }
-
-.page-scan .start-path-icon {
-        flex-shrink: 0;
-        width: 38px;
-        height: 38px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 24px;
-        border-radius: 5px;
-        background: rgba(4, 22, 32, 0.14);
-      }
-
-/* Any card can be the recommended one now, and the recommended one is
-         mint — against which the mint-tinted icon chip disappears. */
-
-.page-scan #start-upload-card:not([data-recommended='true']) .start-path-icon {
-        background: rgba(114, 221, 212, 0.10);
-      }
-
-.page-scan .start-path-copy {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-        min-width: 0;
-      }
-
-.page-scan .start-path-title {
-        font-size: 16px;
-        font-weight: 700;
-        letter-spacing: 0.01em;
-      }
-
-.page-scan .start-path-sub {
-        font-size: 12px;
-        line-height: 1.35;
-        color: var(--ci-muted);
-      }
-
-/* Keyed off the recommendation rather than off which card it is: the
-         mint fill moves between cards now, and the text has to move with it or
-         the recommended card is muted grey on mint. */
-
-.page-scan .start-path[data-recommended='true'] .start-path-sub {
-        color: rgba(4, 22, 32, 0.72);
-      }
-
 /* Leaflet dark-mode overrides */
 
 .page-scan .leaflet-container { background: #0a222e !important; font-family: inherit; }
@@ -3455,56 +3099,6 @@ body.page-scan:has(#project-calibration) #scan-bar,
       }
 
 .page-scan #onboard-next-btn:active { transform: scale(0.94); opacity: 0.85; }
-
-/* ── Persistent help button ──
-         Above #start-screen (20) and below the onboarding overlay (25) it opens: the start screen is
-         where a phone app whose boot gave up waits, and the overlay is where its Server row and Legal
-         notices are (src/main.ts wireOnboarding). Under the start screen it could not be tapped there. */
-
-.page-scan #help-btn {
-        position: fixed; top: calc(env(safe-area-inset-top, 0px) + 10px);
-        right: 14px; z-index: 21;
-        width: 44px; height: 44px; border-radius: 50%;
-        background: var(--ci-bg-elevated); border: 1px solid var(--ci-line);
-        color: var(--ci-muted); font-size: 16px; font-weight: 700;
-        cursor: pointer; display: none; align-items: center; justify-content: center;
-        -webkit-tap-highlight-color: transparent;
-      }
-
-.page-scan #help-btn.visible { display: flex; }
-
-/* The side panel's top corner sits under this button. While the panel is open that corner is the panel's, so the help button steps aside. */
-
-body.page-scan.side-panel-open #help-btn { visibility: hidden; }
-
-/* ── The Companion Account chip ── (src/ui/account-chip.ts) Across the top from the help button, inside
-         #start-screen, so it goes when the start screen does. An icon alone: the start screen's words are budgeted
-         (tests/support/startup-budget.ts), so its colour and shape show the state, and its words are its name and tooltip. */
-
-.page-scan #start-account-chip {
-        position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: max(14px, env(safe-area-inset-left));
-        width: 44px; height: 44px; padding: 0; border-radius: 50%;
-        background: var(--ci-bg-elevated); border: 1px solid var(--ci-line); color: var(--ci-muted);
-        cursor: pointer; display: flex; align-items: center; justify-content: center;
-        -webkit-tap-highlight-color: transparent;
-      }
-
-.page-scan #start-account-chip[hidden] { display: none; }
-
-.page-scan #start-account-chip[data-state="signed-in"] { color: var(--ci-accent); border-color: var(--ci-accent); }
-
-/* Signed in, the figure is filled: a shape apart from the outline of signed out, not a colour alone (WCAG 1.4.1). */
-
-.page-scan #start-account-chip[data-state="signed-in"] svg :is(circle + circle, path) { fill: currentColor; }
-
-/* Signed in at the Portal, with no Scan server found: amber, with a dot, as the account screen says. */
-
-.page-scan #start-account-chip[data-state="no-server"] { color: #ffd166; border-color: #ffd166; }
-
-.page-scan #start-account-chip[data-state="no-server"]::after {
-        content: ''; position: absolute; top: 2px; right: 2px;
-        width: 10px; height: 10px; border-radius: 50%; background: #ffd166;
-      }
 
 /* iOS Safari zooms the page into a focused field whose text is under 16px. The viewport tag used to
          stop that (a page that cannot scale cannot zoom in); now that pinch-zoom is on, only the size does.
@@ -3802,6 +3396,9 @@ html:has(> body.page-scan) .fp-stage {
       }
 .page-scan .fp-row.has-thumb { --fp-row-inset: 64px; min-height: 72px; }
 .page-scan .fp-row.no-lead { --fp-row-inset: 0px; }
+/* A row whose second line runs to two: the icon stays with the title. */
+.page-scan .fp-row.is-top { align-items: flex-start; }
+.page-scan .fp-row.is-top .fp-row-lead { margin-top: 2px; }
 .page-scan button.fp-row:active { background: var(--accent); }
 .page-scan .fp-row-lead { flex: none; width: 20px; display: flex; justify-content: center; }
 .page-scan .fp-row-thumb { flex: none; width: 48px; height: 48px; border-radius: var(--radius-md); background: var(--card); overflow: hidden; }
@@ -4163,6 +3760,99 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-starts { margin-top: auto; padding-top: 16px; display: flex; flex-direction: column; gap: 8px; }
 .page-scan .fp-first-room .fp-primer { margin-top: 12px; }
 .page-scan .fp-first-room .fp-page-body > .fp-btn.is-text { align-self: flex-start; margin-top: 2px; }
+
+/* ===== REDESIGN (wave 29): Home and the place switcher (src/ui/fp/home.ts, places.ts) ===== */
+/* Home is a page drawn in #start-screen. It stays at the start screen's height (20), under the scanner layers that open
+   from it (the onboarding overlay is 25, the calibration 40), where the other pages sit over everything. */
+.page-scan #start-screen.fp-page { z-index: 20; }
+/* Words for a screen reader only: the pinned button's Preparing line. */
+.page-scan .fp-sr-only {
+        position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+        clip-path: inset(50%); white-space: nowrap; border: 0;
+      }
+/* The status line is read out only while Scan a room waits: once it can be pressed its name is Scan a room alone. */
+.page-scan #start-ar-btn:not(:disabled) .start-path-status { display: none; }
+/* Scan a room shows it is still being readied: dimmed and pulsing, so the wait reads as not yet rather than broken. */
+.page-scan #start-ar-btn[aria-busy="true"]:disabled { cursor: progress; animation: fp-preparing 1.7s ease-in-out infinite; }
+@keyframes fp-preparing { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.85; } }
+.page-scan .fp-home-banner { margin: 8px 0 4px; }
+.page-scan .fp-place-head { display: flex; align-items: center; gap: 4px; min-height: 48px; margin-top: 4px; }
+.page-scan .fp-place-title { min-width: 0; margin: 0; font: inherit; }
+.page-scan .fp-place-switch {
+        display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 48px; padding: 0;
+        border: 0; background: transparent; color: var(--foreground); cursor: pointer;
+        font: var(--scan-type-title); letter-spacing: -0.015em; text-align: left;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-place-switch > .fp-place-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-scan .fp-place-switch > .fp-icon { flex: none; margin-top: 2px; }
+.page-scan .fp-page-meta { font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-h-section { font: var(--scan-type-heading); letter-spacing: 0; margin: 24px 0 8px; }
+/* The plan frame. Empty, it is hairline dots on the card with one sentence on a plate of the card's own colour, so no dot
+   runs through the words. */
+.page-scan .fp-plan {
+        position: relative; width: 100%; margin-top: 12px;
+        background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden;
+      }
+.page-scan .fp-plan.is-empty { height: 136px; }
+.page-scan .fp-plan-dots { position: absolute; inset: 0; overflow: hidden; }
+.page-scan .fp-plan-say {
+        position: absolute; left: 28px; top: 50%; transform: translateY(-50%); max-width: calc(100% - 56px);
+        margin: 0; padding: 2px 8px; border-radius: var(--radius-md); background: var(--card); color: var(--foreground);
+        font: var(--scan-type-body); letter-spacing: 0.2pt;
+      }
+.page-scan .fp-home-look { margin-top: 12px; }
+.page-scan .fp-home-rooms { margin-top: 16px; }
+/* A room with no footprint yet: an empty tile where the 48 px footprint goes. */
+.page-scan .fp-thumb-empty { display: block; width: 100%; height: 100%; background: var(--card); }
+.page-scan .fp-btn.is-small { min-height: 40px; padding: 0 14px; font: 600 15px/20px var(--font-sans); }
+.page-scan .fp-btn.is-small::after { content: ""; position: absolute; inset: -4px 0; }
+/* The ways this phone can't run: one group with a dashed edge, Muted words, no second lines and one reason under both. */
+.page-scan .fp-ways-off {
+        margin-top: 12px; padding: 0 12px 10px;
+        border: 1px dashed var(--scan-control-line); border-radius: var(--radius-lg);
+      }
+.page-scan .fp-ways-off .fp-row { min-height: 52px; cursor: default; }
+.page-scan .fp-ways-off .fp-row :is(.fp-row-meta, .fp-row-reason) { display: none; }
+.page-scan .fp-ways-off > .fp-row-reason { margin-top: 0; padding-left: 36px; }
+.page-scan .fp-row.is-unavailable:active { background: transparent; }
+.page-scan .fp-way-rebuild { display: block; }
+/* Photo-real on this iPhone is last and hidden on every other phone, so the row above it closes the list. */
+.page-scan #home-ways > .fp-list-item:not(:has(~ .fp-list-item > .fp-row:not([hidden]))) > .fp-row::after { content: none; }
+/* What Home keeps from the start screen until its own pages take them over: the LiDAR switch, the scans and models kept on
+   this phone, the upload's progress and the privacy link. */
+.page-scan .fp-home-extras { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 16px; }
+.page-scan .fp-home-extras:not(:has(> :not([hidden], .is-hidden))) { display: none; }
+
+/* Your places: a card per place, the current one checked. A place with no rooms has a dashed plan. */
+.page-scan .fp-place {
+        position: relative; display: flex; align-items: center; gap: 16px;
+        width: 100%; min-height: 88px; padding: 12px 0;
+        border: 0; background: transparent; color: var(--foreground); font: inherit; text-align: left; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-place:active { background: var(--accent); }
+.page-scan .fp-list-item:not(:last-child) > .fp-place::after {
+        content: ""; position: absolute; left: 80px; right: 0; bottom: 0; height: 1px; background: var(--border);
+      }
+.page-scan .fp-place-plan {
+        flex: none; position: relative; width: 64px; height: 64px; overflow: hidden;
+        border-radius: var(--radius-xl); background: var(--scan-track-sheet);
+      }
+.page-scan .fp-place.is-empty .fp-place-plan { border: 1px dashed var(--scan-control-line); background: transparent; }
+.page-scan .fp-place-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.page-scan .fp-place .fp-place-name { font: 600 17px/24px var(--font-sans); letter-spacing: 0.2pt; overflow-wrap: anywhere; }
+.page-scan .fp-place-meta { font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-places-sheet .fp-pill { background: var(--scan-track-sheet); }
+.page-scan .fp-places-older { gap: 8px; }
+.page-scan .fp-places-older > .fp-btn.is-text { margin-right: -12px; }
+.page-scan .fp-new-place-type { margin-top: 16px; }
+.page-scan .fp-move-list { margin-top: 12px; }
+.page-scan .fp-move-choice { cursor: pointer; }
+.page-scan .fp-move-choice:not(.is-selected) .fp-row-check { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+        .page-scan #start-ar-btn[aria-busy="true"]:disabled { animation: none; opacity: 0.7; }
+      }
 
 /* Reduced motion: sheets and toasts crossfade in 150 ms, nothing slides, and spinners stand still. */
 @media (prefers-reduced-motion: reduce) {
@@ -8930,155 +8620,6 @@ html:has(:where(.page-smoke)), .page-smoke {
   .page-viewer #help-menu > summary::after { content: none; }
   .page-viewer #help-menu > summary::before { content: '?'; font-size: 15px; }
   .page-viewer .help-menu-panel { position: fixed; top: calc(64px + env(safe-area-inset-top, 0px)); right: 10px; width: min(300px, calc(100vw - 20px)); }
-}
-/* ── "Scans on your server" on the scanner's start screen (src/ui/server-library.ts). Every control is at least 48px
-      tall: a finger on a phone and a controller ray in a headset browser. ── */
-.page-scan #server-library:not([hidden]) {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  gap: 10px;
-  width: 100%;
-  max-width: 420px;
-  padding: 12px;
-  border: 1px solid var(--ci-line);
-  border-radius: 10px;
-  background: var(--ci-bg-elevated);
-  color: var(--ci-text);
-  text-align: left;
-}
-.page-scan .server-library-icon { display: inline-flex; flex: none; font-size: 18px; }
-.page-scan .server-library-head { display: flex; align-items: center; gap: 10px; }
-.page-scan .server-library-head > .server-library-icon { color: var(--ci-accent); font-size: 24px; }
-.page-scan .server-library-headings { flex: 1 1 auto; min-width: 0; }
-.page-scan .server-library-title { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.3; }
-.page-scan .server-library-status { margin: 0; color: var(--ci-muted); font-size: 12px; line-height: 1.4; }
-.page-scan .server-library-refresh {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
-  border: 1px solid var(--ci-line);
-  border-radius: 8px;
-  background: var(--ci-surface);
-  color: var(--ci-text);
-  cursor: pointer;
-}
-.page-scan .server-library-refresh[aria-busy="true"] { cursor: progress; }
-.page-scan .server-library-refresh[aria-busy="true"] .server-library-icon { animation: server-library-spin 1s linear infinite; }
-@keyframes server-library-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  .page-scan .server-library-refresh[aria-busy="true"] .server-library-icon { animation: none; opacity: 0.5; }
-}
-
-.page-scan .server-library-body { display: flex; flex-direction: column; gap: 8px; }
-.page-scan .server-library-places,
-.page-scan .server-library-scans { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.page-scan .server-library-place { border: 1px solid var(--ci-line); border-radius: 8px; background: var(--ci-surface); }
-.page-scan .server-library-toggle {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 56px;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ci-text);
-  text-align: left;
-  cursor: pointer;
-}
-.page-scan .server-library-toggle > .server-library-icon { color: var(--ci-accent); }
-.page-scan .server-library-names { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
-.page-scan .server-library-name,
-.page-scan .server-library-scan-name { overflow-wrap: anywhere; font-size: 14px; font-weight: 700; line-height: 1.35; }
-.page-scan .server-library-meta { color: var(--ci-muted); font-size: 12px; line-height: 1.4; }
-.page-scan .server-library-chevron { flex: none; color: var(--ci-muted); }
-.page-scan .server-library-chevron::before { content: '▸'; }
-.page-scan .server-library-toggle[aria-expanded="true"] .server-library-chevron::before { content: '▾'; }
-.page-scan .server-library-panel:not([hidden]) { display: flex; flex-direction: column; gap: 8px; padding: 0 8px 8px; }
-.page-scan .server-library-scan {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.24);
-}
-.page-scan .server-library-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.page-scan .server-library-why { margin: 0; color: var(--ci-muted); font-size: 12px; line-height: 1.45; }
-.page-scan .server-library-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.page-scan .server-library-actions > .server-library-action { flex: 1 1 120px; }
-.page-scan .server-library-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 0 14px;
-  border: 1px solid var(--ci-line-strong);
-  border-radius: 8px;
-  background: var(--ci-surface-strong);
-  color: var(--ci-text);
-  font-size: 13px;
-  font-weight: 700;
-  text-decoration: none;
-  cursor: pointer;
-}
-.page-scan .server-library-action.is-primary { border-color: var(--ci-accent); background: var(--ci-accent); color: #04161f; }
-.page-scan .server-library-vr { border-color: rgba(114, 221, 212, 0.45); color: var(--ci-accent); }
-.page-scan .server-library-toggle:focus-visible,
-.page-scan .server-library-action:focus-visible,
-.page-scan .server-library-refresh:focus-visible { outline: 2px solid var(--ci-accent); outline-offset: 2px; }
-@media (hover: hover) {
-  .page-scan .server-library-toggle:hover,
-  .page-scan .server-library-refresh:hover { background: rgba(114, 221, 212, 0.1); }
-  .page-scan .server-library-action:hover { filter: brightness(1.12); }
-}
-
-.page-scan .server-library-note { margin: 0; color: var(--ci-muted); font-size: 12px; line-height: 1.5; }
-.page-scan .server-library-notice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid rgba(251, 191, 36, 0.45);
-  border-radius: 8px;
-}
-.page-scan .server-library-notice[data-problem="sign-in"] { border-color: rgba(114, 221, 212, 0.45); }
-.page-scan .server-library-notice > .server-library-icon { color: var(--warning); }
-.page-scan .server-library-notice[data-problem="sign-in"] > .server-library-icon { color: var(--ci-accent); }
-.page-scan .server-library-notice > p { flex: 1 1 200px; margin: 0; font-size: 12px; line-height: 1.5; }
-.page-scan .server-library-notice > .server-library-action { flex: 1 1 100%; }
-.page-scan .server-library-notice > .server-library-failed { flex-basis: 100%; color: var(--destructive); }
-
-/* The editor's status chip (src/viewer/status-chip.ts), for this list. */
-.page-scan #server-library .status-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 9px 2px 7px;
-  border: 1px solid currentColor;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.6;
-  color: var(--ci-muted);
-}
-.page-scan #server-library .status-chip-icon { display: inline-flex; font-size: 13px; }
-.page-scan #server-library .status-chip[data-tone="ok"] { color: var(--success); }
-.page-scan #server-library .status-chip[data-tone="check"] { color: var(--warning); }
-.page-scan #server-library .status-chip[data-tone="problem"] { color: var(--destructive); }
-.page-scan #server-library .status-chip[data-tone="busy"] { color: #7cc8ff; }
-.page-scan #server-library .status-chip[data-tone="info"] { color: var(--ci-accent); }
-
-/* The start screen's floating "?" sits at the top right of a phone: keep the list's Refresh out from under it. */
-@media (max-width: 720px) {
-  .page-scan .server-library-head { padding-right: 46px; }
 }
 /* ===== PAGE: xr-world (headset editor): help with icons, link to the flat editor ===== */
 .page-xr-world .panel {

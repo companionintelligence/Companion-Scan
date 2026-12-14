@@ -81,34 +81,26 @@ import {
   type ScanEntry,
 } from './project/project-store'
 import {
-  AREA_NEEDS_CONNECTION,
   FRAME_CONFLICT_TEXT,
-  FRAME_NOT_SYNCED_TEXT,
-  PLACE_NEEDS_CONNECTION,
   adoptFrameOutcome,
   fetchPlaceList,
   noQueueHeaders,
   onFrameSettled,
   persistProjectSpatialFrame,
-  readCreatedPlace,
   resolveInitialPlace,
   retryPendingFrames,
   showFrameSyncNote,
-  unsyncedPlaceIds,
   whenFramesSettled,
-  withPendingFrame,
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
-import { newPlaceTypeOptionsHtml } from './project/new-place-type.ts'
-import { redrawGate } from './project/place-sheet-redraw.ts'
-import type { AreaKind, PlaceArea, PlaceType, RoomPlanRoom, Vec3 } from './world/types'
+import type { RoomPlanRoom, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
 import { writeStatus, type StatusPriority } from './ui/status-line'
 import { SidePanel, type ExportOutcome } from './ui/panel'
 import { SessionHistory } from './ui/history'
 import { previousRunNotice } from './ui/previous-run'
-import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
+import { renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { followServerState } from './ui/no-server.ts'
 import { mountStartPrivacyLink } from './ui/legal-notices.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
@@ -117,6 +109,12 @@ import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
 import { openFirstRun, type FirstRunEnd } from './ui/fp/first-run.ts'
+import { mountHome, type Home } from './ui/fp/home.ts'
+import { createHomeScreen, type HomeScreen } from './ui/fp/home-screen.ts'
+import type { WayId } from './ui/fp/home-copy.ts'
+import { serverName } from './ui/fp/sign-in-page.ts'
+import { serverBuilds3d } from './shared/server-capabilities.ts'
+import type { WaitingScan } from './project/home-model.ts'
 import { mountAccountControls, refreshAccountControls } from './ui/account-chip.ts'
 import { openHelp } from './ui/help-page.ts'
 import { apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
@@ -133,7 +131,7 @@ import { compassRuleFromSearch } from './geo/compass-heading'
 import { bearingReferenceOf, bearingWithNorth, type NorthReference } from './geo/compass-heading.ts'
 import { startNativeHeadingPoll } from './geo/native-heading'
 import { scanLocationMarker, type ScanLocationEntry } from './geo/scan-location-marker'
-import { bearingConventionFromSearch, compassSpinTerms, distanceM, formatCompassSpin } from './world/geo'
+import { bearingConventionFromSearch, compassSpinTerms, formatCompassSpin } from './world/geo'
 import type { RtcBroadcaster } from './rtc/broadcaster'
 import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
 import { registerPWA } from './pwa'
@@ -148,18 +146,16 @@ import { iconLabel } from './ui/icons'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
 import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, unreadLine, type ScanTally } from './ui/scan-summary.ts'
-import { addUploadedScan, mountServerLibrary, pointSavedScanLink, type ServerLibrary } from './ui/server-library.ts'
+import { addUploadedScan, pointSavedScanLink } from './ui/server-library.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
 import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
-import { putPlaceChange } from './project/place-write.ts'
 import { hasDebugFlag } from './shared/debug-flags'
 import { formatPoseDelta, poseDelta } from './capture/pose-delta'
 import { installProbeLog } from './capture/probe-log'
 import {
   UPLOAD_RESULT_NOTE,
-  uploadExpectation,
   uploadExpectationLine,
   type ScanCapability,
 } from './capture/upload-expectation'
@@ -214,10 +210,7 @@ import {
   deviceFromProbe,
   resolveCapture,
   withoutLiveCapture,
-  type CaptureControlId,
-  type CaptureSubject,
   type DeviceCapture,
-  type MethodPlan,
 } from './capture/capture-intent'
 import * as THREE from 'three'
 import { mountSplatSolveCard } from './ar/splat-solve.ts'
@@ -245,8 +238,18 @@ let settleFirstWalk: (started: boolean) => void = () => {}
 // Upload selection is wired before IndexedDB and Place data finish loading, so
 // retain its current target in module state for the upload handler.
 let uploadPlaceTarget: { projectId: string | null; areaId: string | null } = { projectId: null, areaId: null }
-/** "Scans on your server" on the start screen (src/ui/server-library.ts), read again after an upload or a sign-in. */
-let serverLibrary: ServerLibrary | null = null
+/** Home (src/ui/fp/home.ts), drawn into #start-screen at the top of main(); null on a page with no #start-screen. */
+let home: Home | null = null
+/** Home's places and its place switcher (src/ui/fp/home-screen.ts), read again after an upload or a sign-in. */
+let homeScreen: HomeScreen | null = null
+/**
+ * What Home's ways to scan run, set by the function that owns each method: the upload input (wireContentUpload) and
+ * the tripod sheet (mountTripodCapture). A walk is Scan a room's own handler (section 0 of main()).
+ */
+const homeWays: { upload?: (kind: 'video' | 'photos') => void, tripod?: () => void, walk?: () => void } = {}
+/** What the upload input offers for Video, and for Photos and a tripod's spots. */
+const VIDEO_ACCEPT = 'video/*'
+const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp'
 /**
  * A claim on the shared file input, held while Tripod Scan is collecting one
  * spot's photos.
@@ -298,16 +301,6 @@ let pendingUploadExtras:
  * one notion of "can this device scan" (src/ar/preflight.ts) and not a second.
  */
 let scanCapability: ScanCapability = 'unknown'
-
-/**
- * What the person said they are capturing. The start screen's only question.
- *
- * 'room' rather than null: a screen that shows nothing until it is answered has
- * added a tap for everyone to spare the few whose answer is different, and the
- * three-tap path to the camera (tests/mock-scanner-startup-budget.spec.ts) is
- * budgeted, same as the words are.
- */
-let captureSubject: CaptureSubject = 'room'
 
 /**
  * What this device has actually been found able to do — the other half of the
@@ -398,13 +391,11 @@ async function main() {
   const firstRunWelcome = searchParams.get('firstrun') === 'welcome'
 
   // A native shell serves its bundle as plain files, so the markup's `/editor` (a server and
-  // Pages rewrite) would fall back to this scanner page. Point the editor links at the file
-  // before anything below can return early; pointEditorLinksAtPlace() adds the Place later.
+  // Pages rewrite) would fall back to this scanner page. Point the upload's editor link at the file
+  // before anything below can return early.
   if (isNativeShell()) {
-    for (const id of ['start-editor-card', 'upload-video-open']) {
-      const link = document.getElementById(id)
-      if (link instanceof HTMLAnchorElement) link.href = editorPath()
-    }
+    const link = document.getElementById('upload-video-open')
+    if (link instanceof HTMLAnchorElement) link.href = editorPath()
   }
 
   // Remote log mirror — inert unless armed via ?debug=remote or localStorage
@@ -420,22 +411,17 @@ async function main() {
 
   // Walkthrough-video upload — a server-side path that needs no AR runtime or
   // secure context, so wire it before the isSecureContext bail-out below.
+  // Home (A06, A07), drawn into #start-screen before anything below wires a control on it.
+  mountHomePage()
   wireContentUpload(readOnlyScanner)
   // Tripod Scan, for the same reason: no AR runtime is involved in it at all,
   // and the phones this path exists for are the ones where the boot below
   // gives up. It borrows the input wireContentUpload() just wired, so it
   // follows it.
   mountTripodCapture(readOnlyScanner)
-  // The question that decides which of the three above is put in front of the
-  // person. Wired here for the same reason they are: it has to work on the
-  // devices where the boot below returns early, which is precisely where
-  // choosing the wrong path costs the most.
-  mountCaptureIntent()
-  // A phone app with no Scan server shows only what works without one, and says where scans are kept.
-  followServerState(renderCaptureChoice)
-  // What the server holds, with the way into the editor. Nothing is asked until wireOnboarding() starts it.
-  serverLibrary = mountServerLibrary(document.getElementById('server-library'))
-  // The phone apps' privacy policy, one tap from the start screen (src/ui/legal-notices.ts).
+  // A phone app with no Scan server shows only what works without one, and Home says there is none yet.
+  followServerState(renderHome)
+  // The phone apps' privacy policy, one tap from Home until Settings has it (src/ui/legal-notices.ts).
   mountStartPrivacyLink()
   // The models walks kept on this phone, when there are any (src/ui/kept-models.ts).
   mountKeptModels()
@@ -487,7 +473,11 @@ async function main() {
   // them to: a phone app with no server keeps the model instead (src/ui/kept-models.ts). Elsewhere nothing here runs.
   if (!readOnlyScanner && !appHasNoServer()) {
     void openScanOutbox({ fetch: scanFetch, notify: showQueueNotice, synced: announceScanUploaded }).then((outbox) => {
-      if (outbox) mountScanOutbox(outbox)
+      if (!outbox) return
+      mountScanOutbox(outbox)
+      scanOutbox = outbox
+      outbox.subscribe(() => { void homeScreen?.refresh() })
+      void homeScreen?.refresh()
     })
   }
 
@@ -521,25 +511,20 @@ async function main() {
   let selectedProject: Project | null = null
   let selectedAreaId: string | null = null
   let projectSelectionReady = false
-  // A Scan tap came in before project selection was ready and is still owed its
-  // answer, the Place picker. One flag, so any number of early taps opens one.
-  let pendingStartTap = false
-  // A tap with no Scan server starts at once, but location is asked only once section 1 has built the tracker.
+  // A walk started before section 1 built the location tracker: location is started there, if it is already allowed.
   let locationOwed = false
-  // The click handler below, by name, so the end of section 1 can run it again.
-  let onStartTap: () => void = () => {}
+  /** The phone's fix for a new place; none until section 1 builds the location tracker. */
+  let newPlaceFix: () => GeoFix | null = () => null
   let resolveStartAr: () => void = () => {}
   /**
    * Set by section 3 when no AR runtime could be created — the one path where
    * main() `return`s while `startArPressed` is still pending.
    *
-   * Without it that return is a silent dead end for anyone already inside the
-   * Place picker: the modal (#place-sheet, z-index 80) covers the start screen
-   * (z-index 20), so `showArHelp()`'s #ar-help line and the disabled Start
-   * button are both written where nothing can see them — and then the confirm
-   * tap runs beginArSession(), which overwrites that Start button line with
-   * "Starting AR…" and resolves a gate that nothing is awaiting any more.
-   * Observed as: tap "Scan This Place", AR never starts, no error anywhere.
+   * Without it that return is a silent dead end for a tap that is already
+   * waiting: it runs beginArSession(), which overwrites Scan a room's status
+   * line with "Starting AR…" and resolves a gate that nothing is awaiting any
+   * more. Observed (with the Place picker that came before Home) as: tap
+   * Scan, AR never starts, no error anywhere.
    */
   let arRuntimeError: string | null = null
   const beginArSession = async () => {
@@ -556,8 +541,8 @@ async function main() {
       return
     }
     startPressed = true
-    // This runs from the place-choice tap, which is still a real user gesture.
-    // That keeps Safari's motion permission request eligible after the modal.
+    // This runs from the Scan a room tap (or the first run's Start), a real user gesture, which keeps Safari's
+    // motion permission request eligible.
     type PermAPI = { requestPermission?(): Promise<string> }
     const p1 = (DeviceOrientationEvent as unknown as PermAPI).requestPermission?.()
     const p2 = (DeviceMotionEvent as unknown as PermAPI).requestPermission?.()
@@ -591,37 +576,32 @@ async function main() {
 
   const startArPressed = new Promise<void>((resolve) => {
     resolveStartAr = resolve
-    startBtn?.addEventListener('click', onStartTap = () => {
+    // Scan a room starts the walk in the place Home shows, with no sheet first (decision 2), and inside this tap, which
+    // iOS asks for before it grants motion access. Location isn't asked for: it is used only where already allowed.
+    const onStartTap = (): void => {
       if (startPressed) return
-      // With no Scan server there are no Places to choose or make: the tap goes on without one, as "Continue without a
-      // place" does, and inside its own gesture, which iOS asks for before it grants motion access.
-      if (appHasNoServer() && !readOnlyScanner) {
-        if (projectSelectionReady) void startGeoTracking()
-        else locationOwed = true
-        void beginArSession()
+      // A read-only page starts no scan (MAIN10-1).
+      if (readOnlyScanner) {
+        overlay.setStatus(READ_ONLY_NOTICE, 'sticky')
+        showStartScreenNotice(READ_ONLY_NOTICE)
         return
       }
-      // Too early to open the picker: remember the tap. The end of section 1 runs
-      // this again, with selection ready, which clears the flag.
-      pendingStartTap = !projectSelectionReady
-      if (!projectSelectionReady) {
-        overlay.setStatus('Preparing projects…')
-        return
-      }
-      // Every new capture starts by confirming its place, even when a project
-      // was used previously. The selection defines this scan's shared frame.
-      requestPlaceSelection?.(() => { void beginArSession() }, 'scan')
-      overlay.setStatus('⚠ No project selected\n• Choose or create one to calibrate')
-    })
+      if (projectSelectionReady) void startGeoIfAllowed()
+      else locationOwed = true
+      void beginArSession()
+    }
+    startBtn?.addEventListener('click', onStartTap)
+    // Whole home, Object and Person on Home run the same walk until the camera has their variants (0007, 0008).
+    homeWays.walk = onStartTap
   })
   // The button ships `disabled aria-busy="true"` with a "Preparing…" line in
   // index.html, so it never advertises itself as pressable before this point —
   // the gap is now only the ~50ms until this line runs, plus the case where
   // the bundle never loads at all, where staying disabled is the honest state.
   // Enabling here rather than at section 5 is what gives a tap somewhere to
-  // land: the handler above is live. A tap this early cannot be answered yet
-  // (project selection is not ready), so it is remembered and answered at the
-  // end of section 1. It used to get only a status line, and was lost.
+  // land: the handler above is live. A tap this early starts the walk in the
+  // place Home will show: section 1 settles which one long before the walk
+  // reads it (its line-up and its save).
   // The desktop app's button stays as the top of main() left it: unavailable, saying why (FN-019).
   if (!desktopApp) setStartButtonState('ready')
   // The phone apps say how long that took, for device row N-01 (src/shared/launch-timing.ts).
@@ -701,6 +681,55 @@ async function main() {
   projectSelectionReady = true
   let sessionScanEntry: ScanEntry | null = null
   let sessionCalibration: ScanCalibration | undefined
+  // Home's places, and the switcher that changes the place Home shows and the walk scans into (decision 2).
+  if (home) {
+    homeScreen = createHomeScreen({
+      home,
+      selected: () => selectedProject,
+      select: (project) => {
+        selectedProject = project
+        selectedAreaId = null
+        uploadPlaceTarget = { projectId: project?.projectId ?? null, areaId: null }
+        sessionScanEntry = null
+        pointEditorLinksAtPlace(project?.projectId ?? null)
+        rememberPlaceSelection(project?.projectId ?? null)
+      },
+      noServer: appHasNoServer,
+      live: liveHere,
+      rebuilds: () => (appHasNoServer() ? Promise.resolve('unknown' as const) : serverBuilds3d()),
+      serverName: () => serverName(new URL(apiUrl('/'), location.href).href),
+      waiting: () => unsentScans(projectStore),
+      sendNewPlace: (body) => fetch(apiUrl('/projects'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
+        body,
+      }).catch(() => null),
+      patch: (path) => fetch(apiUrl(path), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
+        body: '{}',
+      }).catch(() => null),
+      // A frame still waiting for the server is sent again as the switcher opens, as it was when the Place sheet opened.
+      opened: () => {
+        if (!readOnlyScanner) void retryPendingFrames(projectStore, undefined, 'picker')
+      },
+      // New place is made where the phone is, as the Place sheet made it: the fix's pose with its north (G31).
+      newPlacePose: () => {
+        const fix = newPlaceFix()
+        return fix ? fixToGeoPose(fix) : null
+      },
+    })
+    homeScreen.setStore(projectStore)
+    homePlaceId = () => selectedProject?.projectId ?? null
+    homeScreen.render()
+    // The places are read once any first run is over (wireOnboarding), as the server's scans were.
+    if (homeMayRead) void homeScreen.refresh()
+    if (switcherOwed) {
+      switcherOwed = false
+      homeScreen.openSwitcher()
+    }
+  }
+  uploadPlaceTarget = { projectId: selectedProject?.projectId ?? null, areaId: null }
   // A frame a calibration made and the server does not hold yet is sent again when the page loads, when the
   // connection comes back and when the Place picker opens. A read-only page sends nothing. What the server
   // answers reaches the Place this page works with, whoever asked: a later calibration then names the revision
@@ -740,13 +769,14 @@ async function main() {
    */
   let lightSampleTick = 0
   const geoTracker = new GeoTracker({ compassRule: compassRuleFromSearch(location.search), positions: nativePositions() })
+  newPlaceFix = () => geoTracker.snapshot()
   // What this walk records of where it is and which way it faces (src/geo/session-seed.ts): the best fix of its first minute and the
   // session's true bearing from steady compass samples, written beside the scan in place of the one snapshot an export took.
   const geoSession = new GeoSessionSampler({ pairedCompass: (rotation) => geoTracker.pairedCompass(rotation), compassReading: () => geoTracker.compassReading })
-  // Location is asked for where it is first needed, the Place picker below, not when the page opens. The prompt at
-  // launch came before the person had chosen to do anything with a Place. The iOS app takes positions from Core
-  // Location (src/geo/native-position.ts): the web view's would ask a second time, naming "localhost". GPS starts once,
-  // and every caller shares its first answer.
+  // Location is never asked for when the page opens, and since the Place sheet went (wave 29, 0004) a walk starts it
+  // only where it is already allowed (startGeoIfAllowed, below). The iOS app takes positions from Core Location
+  // (src/geo/native-position.ts): the web view's would ask a second time, naming "localhost". GPS starts once, and
+  // every caller shares its first answer.
   let geoStart: Promise<GeoFix | null> | null = null
   const startGeoTracking = (): Promise<GeoFix | null> => {
     // In the iOS shell, Core Location's heading (from true north once it has a location) stands in for the page's magnetic one (G31).
@@ -758,14 +788,11 @@ async function main() {
     })
     return geoStart
   }
-  const placePicker = mountPlacePicker(projectStore, geoTracker, startGeoTracking, selectedProject, (project, areaId) => {
-    selectedProject = project
-    selectedAreaId = areaId
-    uploadPlaceTarget = { projectId: project?.projectId ?? null, areaId }
-    sessionScanEntry = null
-    pointEditorLinksAtPlace(project?.projectId ?? null)
-  })
-
+  // Location is used only where it is already allowed: no prompt comes with a walk (the design's Settings > Location
+  // has the setting, 0005).
+  const startGeoIfAllowed = async (): Promise<void> => {
+    if (await locationAllowed()) void startGeoTracking()
+  }
   /**
    * Point every "open the editor / viewer" link at the Place being scanned.
    *
@@ -776,22 +803,19 @@ async function main() {
    */
   function pointEditorLinksAtPlace(projectId: string | null): void {
     const suffix = projectId ? `?project=${encodeURIComponent(projectId)}` : ''
-    // editorPath() is /editor on a server and the public site, which rewrite it, and
-    // /viewer.html in a native shell, which has no rewrite and would show the scanner.
-    for (const [id, base] of [['start-editor-card', editorPath()], ['viewer-link', '/viewer.html']] as const) {
-      const link = document.getElementById(id)
-      if (link instanceof HTMLAnchorElement) link.href = `${base}${suffix}`
-    }
+    // The More sheet's 3D is always the viewer file. Home's ways into the editor go through openEditorOn().
+    const link = document.getElementById('viewer-link')
+    if (link instanceof HTMLAnchorElement) link.href = `/viewer.html${suffix}`
   }
   pointEditorLinksAtPlace(selectedProject?.projectId ?? null)
-  // The editor reads places from the Scan server, so its card only leads to an error without one.
-  void hideWithoutServer(document.getElementById('start-editor-card'))
-  // A native shell's server can be changed on the first-run screen. The card follows it.
-  globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => {
-    void hideWithoutServer(document.getElementById('start-editor-card'))
-  })
-  // A read-only page opens no place picker. Scan, upload and tripod sweep all start there, and each one writes.
-  requestPlaceSelection = readOnlyScanner ? showReadOnlyNotice : placePicker.open
+  // Home's place, again once a server is set or changed.
+  globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => { void homeScreen?.refresh() })
+  // Tripod, Video and Photos run at once, into the place Home shows (decision 2). A read-only page refuses them: each
+  // one writes.
+  requestPlaceSelection = readOnlyScanner ? showReadOnlyNotice : (afterSelection) => {
+    uploadPlaceTarget = { projectId: selectedProject?.projectId ?? null, areaId: null }
+    afterSelection?.()
+  }
   const pointCloud = new PointCloud(0.05)   // 5 cm voxel deduplication grid
   // The LiDAR layer's depth points, when the person turned the layer on (src/ar/lidar-layer.ts): its own cloud, since a depth point
   // is not a feature point and is thinned on its own grid (src/scene/lidar-cloud.ts). Empty, and written nowhere, with the layer off.
@@ -835,20 +859,13 @@ async function main() {
   // stream clears it again.
   let keyframeCountClosed = false
 
-  // The geo indicator chip and the walk's geo record follow every fix. GPS itself starts when the Place picker
-  // first opens (startGeoTracking, above), which every capture path does before it captures anything.
+  // The geo indicator chip and the walk's geo record follow every fix. GPS itself starts with a walk, where location is
+  // already allowed (startGeoIfAllowed, above).
   geoTracker.onUpdate = (fix) => updateGeoIndicator(fix)
   geoTracker.onPosition = (fix, takenAtMs) => geoSession.noteFix(fix, takenAtMs)
 
-  // End of section 1: project selection is ready and the picker is wired
-  // (requestPlaceSelection, above), and nothing has awaited since
-  // `projectSelectionReady` was set, so no tap can have landed in between.
-  // Answer a Scan tap that came earlier by running the handler again: with
-  // selection ready it opens the picker exactly as a live tap does, under the
-  // same `startPressed` and, through beginArSession, `arRuntimeError` guards. It
-  // runs once, however many early taps there were.
-  if (pendingStartTap) onStartTap()
-  if (locationOwed) void startGeoTracking()
+  // End of section 1: the tracker exists, so a walk that started before it gets location now, if it is allowed.
+  if (locationOwed) void startGeoIfAllowed()
 
   // ── 2. Inference router & early UI mounting (prevents test timeouts) ───────
   const router = new InferenceRouter()
@@ -2915,7 +2932,10 @@ async function main() {
       // another", and what to wait for before the modal runs again. See ./ar/calibration-run.
       exits: {
         selected: () => selectedProject,
-        choosePlace: () => openPlacePickerAndWait(requestPlaceSelection),
+        // The place switcher over the camera, as the Place sheet was (until the line-up card's redesign, 0010).
+        choosePlace: () => openPlacePickerAndWait(homeScreen
+          ? (afterSelection, _purpose, onDismiss) => homeScreen?.openSwitcher({ onChosen: afterSelection, onDismiss })
+          : null),
         settle: () => whenFramesSettled(projectStore),
       },
     })
@@ -3295,624 +3315,27 @@ async function resolveInitialProject(projectStore: ProjectStore): Promise<Projec
     store: projectStore,
     list: await fetchPlaceList(),
     queryProject: new URLSearchParams(location.search).get('project'),
-    // sessionStorage only: every write of the selection goes there (the picker, ?project=), and nothing in the app
-    // writes this key to localStorage, so a localStorage fallback could only read a value some older build left (FN-015).
-    storedSelection: sessionStorage.getItem(PLACE_SELECTION_SESSION_KEY),
-    onQueryChoice: (projectId) => sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, JSON.stringify({ projectId })),
+    // This tab's choice first, then the place Home showed when the app was last open (rememberPlaceSelection). Either is
+    // restored only when the server lists it, so a value some older build left names nothing (FN-015).
+    storedSelection: storedPlaceSelection(),
+    onQueryChoice: (projectId) => rememberPlaceSelection(projectId),
   })
 }
 
+/** The place selection this tab holds, else the one kept from the app's last open. */
+function storedPlaceSelection(): string | null {
+  try {
+    return sessionStorage.getItem(PLACE_SELECTION_SESSION_KEY) ?? localStorage.getItem(PLACE_SELECTION_SESSION_KEY)
+  } catch {
+    return null
+  }
+}
+
 /**
- * What the caller will do once a Place is confirmed.
- *
- * The picker is opened from two places with different consequences — starting
- * an AR capture, and uploading existing media — and its copy was written for
- * the first. "Scanner location" and a "Use selected place" button are wrong,
- * or at best vague, on the upload path.
- *
- * A union rather than a free-form label string so a caller cannot invent a
- * third wording that drifts from these two, and so adding a caller is a
- * compile error here rather than a silently mislabelled dialog. Same reasoning
- * as `DebugFlag` in src/shared/debug-flags.ts.
+ * What a capture asks for its place for: a walk, an upload or a tripod sweep. Since the Place sheet went (wave 29,
+ * 0004), each runs at once into the place Home shows, and the purpose only names the caller.
  */
 export type PlaceSelectionPurpose = 'scan' | 'upload' | 'tripod'
-
-const PLACE_MODAL_COPY: Record<PlaceSelectionPurpose, { title: string; confirm: string; verb: string }> = {
-  // `verb` completes the sentence "<verb> the whole place" / "<verb> Kitchen"
-  // in the selected-project field and the areas hint. Without it those read
-  // "Scanning…" on the upload path — the same wrong-caller wording as the
-  // button, one level down, where it is easier to miss.
-  scan: { title: 'Scanner location', confirm: 'Scan This Place', verb: 'Scanning' },
-  upload: { title: 'Upload location', confirm: 'Upload to This Place', verb: 'Uploading to' },
-  // Tripod Scan ends in the same upload as the second card and lands in the
-  // same Place, so it asks the same question — but "Uploading to" is the wrong
-  // verb for someone who has not captured anything yet, and this is the screen
-  // where they choose the room they are about to walk a tripod around.
-  tripod: { title: 'Tripod scan location', confirm: 'Sweep This Place', verb: 'Sweeping' },
-}
-
-/**
- * Inline SVG for the picker's affordance rows. Inline rather than sprited or
- * fetched because index.html ships no icon system and the picker must render
- * with no network — it is the first thing shown on a capture that may be
- * offline.
- */
-const PLACE_ICON_PLUS = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>'
-const PLACE_ICON_PIN = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 14.5s5-4.2 5-8a5 5 0 0 0-10 0c0 3.8 5 8 5 8Z"/><circle cx="8" cy="6.4" r="1.9"/></svg>'
-const PLACE_ICON_AREA = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 5.5 8 2.5l5.5 3v5L8 13.5l-5.5-3z"/><path d="M8 8.5v5M2.5 5.5 8 8.5l5.5-3"/></svg>'
-
-function mountPlacePicker(
-  projectStore: ProjectStore,
-  geoTracker: GeoTracker,
-  startGeo: () => Promise<GeoFix | null>,
-  selected: Project | null,
-  onSelect: (project: Project | null, areaId: string | null) => void,
-): { open: (afterSelection?: () => void, purpose?: PlaceSelectionPurpose, onDismiss?: () => void) => void } {
-  const startScreen = document.getElementById('start-screen')
-  if (!startScreen) return { open: () => {} }
-  let currentSelected = selected
-  let currentAreaId: string | null = null
-  let pendingSelectionAction: (() => void) | null = null
-  // Run when the sheet is left without a choice (Back, or a tap outside it): whoever opened it is waiting (WP-08).
-  let pendingDismissAction: (() => void) | null = null
-  // Survives render()'s full innerHTML rebuild, which every selection triggers.
-  let areaSectionOpen = false
-  // Set by open(); defaults to 'scan' so a caller that forgets still gets the
-  // path this modal was originally written for rather than blank copy.
-  let currentPurpose: PlaceSelectionPurpose = 'scan'
-  // Set once GPS has first answered (a fix or a refusal; a timeout is not an answer, see GeoTracker.start), after which
-  // open() draws the list once.
-  let geoAnswered = false
-
-  const sheet = document.createElement('div')
-  sheet.id = 'place-sheet'
-  sheet.className = 'place-sheet'
-  sheet.hidden = true
-  document.body.appendChild(sheet)
-  const dismissSheet = (): void => {
-    pendingSelectionAction = null
-    sheet.hidden = true
-    const dismissed = pendingDismissAction
-    pendingDismissAction = null
-    dismissed?.()
-  }
-
-  // The list the last render fetched, or is fetching. A redraw for a new GPS answer (open(), below) reuses it: only
-  // the distances change, and a second GET /projects would read as a second open of the sheet.
-  let lastList: ReturnType<typeof fetchPlaceList> | null = null
-  // Whether the person is in something render() would close or empty. The popups cover the whole sheet. The new-Area
-  // form counts only while its section is open.
-  const sheetBusy = (): boolean =>
-    sheet.querySelector<HTMLElement>('#place-new-popup')?.hidden === false
-    || sheet.querySelector<HTMLElement>('#place-nearby-popup')?.hidden === false
-    || (sheet.querySelector<HTMLDetailsElement>('#place-areas')?.open === true
-      && sheet.querySelector<HTMLElement>('#place-area-new-form')?.hidden === false)
-  // The redraws that come on their own (open(), below) go through this, so one that lands while the person is in a
-  // form or the nearby list waits until they leave it (src/project/place-sheet-redraw.ts).
-  const redraws = redrawGate({ busy: sheetBusy, shown: () => !sheet.hidden, draw: (reuseList) => void render(reuseList, true) })
-  const releaseHeldRedraw = (): void => redraws.release()
-  // What the new-place form says when its name or coordinates can't be used (createPlace, below).
-  const newPlaceIncomplete = 'Enter a project name and valid latitude/longitude.'
-  // A fix held back from an open new-place form still fills the form's empty coordinates (and address), so a Save made
-  // before the form closes carries the fix instead of being refused for blank coordinates.
-  const fillNewPlaceFromFix = (): void => {
-    const fix = geoTracker.snapshot()
-    const lat = sheet.querySelector<HTMLInputElement>('#place-new-lat')
-    const lng = sheet.querySelector<HTMLInputElement>('#place-new-lng')
-    if (!fix || !lat || !lng || lat.value !== '' || lng.value !== '') return
-    lat.value = String(fix.lat)
-    lng.value = String(fix.lng)
-    // A Save tapped before the fix came was refused for the blank coordinates. That message no longer applies.
-    const formStatus = sheet.querySelector<HTMLElement>('#place-new-status')
-    if (formStatus?.textContent === newPlaceIncomplete) formStatus.textContent = ''
-    const address = sheet.querySelector<HTMLInputElement>('#place-new-address')
-    if (address && address.value === '' && fix.address) {
-      address.value = fix.address
-      address.dispatchEvent(new Event('input'))
-    }
-  }
-  // `onItsOwn`: a redraw the gate let through, not one the person asked for.
-  const render = async (reuseList = false, onItsOwn = false) => {
-    redraws.drawn()
-    // The one reader of GET /projects (src/project/frame-sync.ts), as the boot's resolveInitialProject() reads it:
-    // it gives up after a timeout, and a service worker's queued-offline answer is not a list (F-44, FN-014).
-    const list = await (reuseList && lastList ? lastList : (lastList = fetchPlaceList()))
-    const listFailed = !list.ok
-    const listed = list.places
-    // A frame this phone calibrated and the server does not hold yet stands for the Place's frame, and its row says so.
-    const waiting = await projectStore.listPendingFrames().catch(() => [])
-    // Reading the list can take a GET /projects, long enough for the person to open a form or the nearby list. A
-    // redraw that came on its own then waits until they leave it, as it would have if it had come a moment later. The
-    // list it read is kept (lastList), so the held redraw reads it again only if this read failed.
-    if (onItsOwn && !redraws.proceed(reuseList || list.ok)) {
-      fillNewPlaceFromFix()
-      return
-    }
-    const unsynced = unsyncedPlaceIds(waiting)
-    const projects = listed.map(project => withPendingFrame(project, waiting))
-    const fix = geoTracker.snapshot()
-    const distanced = projects.map(project => ({
-      project,
-      distance: fix && project.geoPose ? distanceM(fixToGeoPose(fix), project.geoPose) : null,
-    }))
-    const nearby = distanced
-      .filter(item => item.distance !== null && item.distance <= 100)
-      .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity))
-    // Every saved place must stay reachable even with no GPS fix (indoors, or
-    // permission denied) — without this, "nearby" is always empty and there is
-    // no way to pick an existing place at all, only to create a new one.
-    const nearbyIds = new Set(nearby.map(item => item.project.projectId))
-    const others = distanced
-      .filter(item => !nearbyIds.has(item.project.projectId))
-      .sort((a, b) => a.project.name.localeCompare(b.project.name))
-
-    // The selected Area's name, for the "Selected project" row. `null` means
-    // the whole place, which is a real choice and is labelled as one.
-    const selectedAreaName = currentSelected && currentAreaId
-      ? currentSelected.areas?.find(area => area.areaId === currentAreaId)?.name ?? null
-      : null
-
-    // Sub-labels for the two rows that open something. They say what is behind
-    // the row *and how much of it*, so the user can tell an empty list from a
-    // full one without opening it — a chevron alone reports neither.
-    const nearbyHint = !fix
-      ? 'No location fix — distances unknown'
-      : nearby.length === 0
-      ? 'Nothing within 100 m · opens the full list'
-      : `${nearby.length} place${nearby.length === 1 ? '' : 's'} within 100 m · nearest first`
-    const copy = PLACE_MODAL_COPY[currentPurpose]
-    // The last screen before the native file picker opens, and the only one on
-    // the upload path that can hold more than a line — so the full version of
-    // what an upload builds goes here, where it is still a choice rather than
-    // an explanation for a result that already came back empty. Built fresh on
-    // every render because `scanCapability` can settle after this sheet was
-    // first constructed.
-    const expectation = currentPurpose === 'upload' ? uploadExpectation(scanCapability) : null
-    const areaCount = currentSelected?.areas?.length ?? 0
-    const areaHint = !currentSelected
-      ? 'Pick a place first'
-      : areaCount === 0
-      ? 'No areas yet · tap to add one'
-      : `${areaCount} area${areaCount === 1 ? '' : 's'} · ${copy.verb.toLowerCase()} ${selectedAreaName ?? 'the whole place'}`
-
-    sheet.innerHTML = `
-      <div class="place-sheet-panel" role="dialog" aria-modal="true" aria-labelledby="place-title">
-        <div class="place-sheet-title" id="place-title">${escapeHtml(copy.title)}</div>
-        ${expectation ? `
-        <div id="place-upload-note" class="place-upload-note">
-          <b>${escapeHtml(expectation.title)}</b>
-          ${escapeHtml(expectation.builds)} ${escapeHtml(expectation.limit)}
-          <span>${escapeHtml(expectation.alternative)}</span>
-        </div>` : ''}
-        <div id="place-location-status" class="place-location-status"></div>
-        <div class="place-selected-status${currentSelected ? '' : ' is-empty'}">
-          <span class="place-selected-label">Selected project</span>
-          <span class="place-selected-value${currentSelected ? '' : ' is-empty'}">${
-            currentSelected
-              ? `${escapeHtml(currentSelected.name)}<small>${copy.verb} ${selectedAreaName ? escapeHtml(selectedAreaName) : 'the whole place'}${unsynced.has(currentSelected.projectId) ? ` · ${FRAME_NOT_SYNCED_TEXT}` : ''}</small>`
-              : 'None yet — choose one below'
-          }</span>
-        </div>
-        <div class="place-nav">
-          <button id="place-new-btn" type="button" class="place-nav-row">
-            <span class="place-nav-icon" aria-hidden="true">${PLACE_ICON_PLUS}</span>
-            <span class="place-nav-label">
-              <b>Create New Place Project</b>
-              <span>Opens a form — name, type and this location's coordinates</span>
-            </span>
-            <span class="place-nav-arrow" aria-hidden="true">&rsaquo;</span>
-          </button>
-          <button id="place-nearby-btn" type="button" class="place-nav-row">
-            <span class="place-nav-icon" aria-hidden="true">${PLACE_ICON_PIN}</span>
-            <span class="place-nav-label">
-              <b>Suggested Places Nearby</b>
-              <span>${nearbyHint}</span>
-            </span>
-            <span class="place-nav-arrow" aria-hidden="true">&rsaquo;</span>
-          </button>
-        </div>
-        <details class="place-areas" id="place-areas"${currentSelected ? '' : ' aria-disabled="true"'}${areaSectionOpen && currentSelected ? ' open' : ''}>
-          <summary>
-            <span class="place-nav-icon" aria-hidden="true">${PLACE_ICON_AREA}</span>
-            <span class="place-nav-label">
-              <b>Add New Area to Selected Place</b>
-              <span>${escapeHtml(areaHint)}</span>
-            </span>
-            <span class="place-areas-chevron" aria-hidden="true">&rsaquo;</span>
-          </summary>
-          <div class="place-areas-body">
-            ${currentSelected ? `
-              <div id="place-area-list"></div>
-              <button id="place-area-new-btn" type="button" class="place-area-new">Add an area</button>
-              <div id="place-area-new-form" hidden>
-                <label>Area name<input id="place-area-name" type="text" maxlength="80" placeholder="e.g. Living room" /></label>
-                <label>Area type
-                  <select id="place-area-kind" class="ci-select"><option value="room">Room</option><option value="floor">Floor</option><option value="zone">Zone</option><option value="building">Building</option><option value="outdoor">Outdoor</option></select>
-                </label>
-                <button id="place-area-save" type="button">Save area</button>
-              </div>` : '<p class="place-empty">Select a place first.</p>'}
-          </div>
-        </details>
-        <div class="place-sheet-actions">
-          ${currentSelected ? `<button id="place-continue-btn" type="button" class="place-confirm">${escapeHtml(copy.confirm)}</button>` : ''}
-          <!-- Not "Cancel": this button proceeds without a Place (see the
-               handler below), and "Cancel" universally reads as "abandon what
-               I just tapped". A first-run visitor with no saved Places and no
-               GPS fix saw only "Create New Place Project" and "Cancel", so the
-               one button that leads to the camera looked like the one that
-               gives up on it. -->
-          <button id="place-back-btn" type="button">Back</button>
-          <button id="place-skip-btn" type="button">Continue without a place</button>
-        </div>
-      </div>
-      <div id="place-nearby-popup" class="place-popup" hidden>
-        <div class="place-popup-panel" role="dialog" aria-modal="true" aria-labelledby="place-nearby-title">
-          <div class="place-popup-head">
-            <span class="place-popup-title" id="place-nearby-title">Places nearby</span>
-            <button id="place-nearby-close" type="button" class="place-popup-close">Close</button>
-          </div>
-          <div id="place-nearby-list" class="place-popup-scroll"></div>
-        </div>
-      </div>
-      <div id="place-new-popup" class="place-popup" hidden>
-        <div class="place-popup-panel" role="dialog" aria-modal="true" aria-labelledby="place-new-title">
-          <div class="place-popup-head">
-            <span class="place-popup-title" id="place-new-title">New place project</span>
-            <button id="place-new-close" type="button" class="place-popup-close">Close</button>
-          </div>
-          <div id="place-new-form">
-            <div class="place-new-fields">
-              <label>Address<input id="place-new-address" type="text" maxlength="160" placeholder="Detected from device location" /></label>
-              <div class="place-coordinate-grid">
-                <label>Latitude<input id="place-new-lat" type="number" step="any" /></label>
-                <label>Longitude<input id="place-new-lng" type="number" step="any" /></label>
-              </div>
-              <label>Project type
-                <select id="place-new-type" class="ci-select">
-                  ${newPlaceTypeOptionsHtml()}
-                </select>
-              </label>
-              <label>Project name<input id="place-new-name" type="text" maxlength="80" placeholder="e.g. Our house" /></label>
-              <div id="place-new-name-preview" class="place-new-name-preview"></div>
-            </div>
-            <div class="place-new-footer">
-              <button id="place-new-save" type="button">Save new place</button>
-              <p id="place-new-status" class="place-new-name-preview" role="status" aria-live="polite"></p>
-            </div>
-          </div>
-        </div>
-      </div>`
-
-    const status = sheet.querySelector<HTMLElement>('#place-location-status')!
-    // Coordinates are the part of a fix that is never ambiguous, so they lead;
-    // 5 decimal places is ~1 m, finer than any accuracy figure this ever
-    // carries. Accuracy rides the same line because a position without it
-    // invites more confidence than it has earned.
-    if (fix) {
-      status.innerHTML = `
-        <span class="place-location-coords">
-          <b>${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)}</b>
-          <span class="place-location-accuracy">±${Math.round(fix.accuracy)} m</span>
-        </span>
-        ${fix.address ? `<span class="place-location-address">${escapeHtml(fix.address)}</span>` : ''}`
-    } else {
-      status.innerHTML = '<span class="place-location-address">Location unavailable. You can still create a place by entering coordinates.</span>'
-    }
-
-    // Save errors and validation for the new-place form. They go under the
-    // form's own Save button: the location card they used to land in is covered
-    // by the popup, so the person saw nothing happen.
-    const formStatus = sheet.querySelector<HTMLElement>('#place-new-status')!
-    const setFormStatus = (message: string) => {
-      formStatus.textContent = message
-    }
-    // Area errors still land in the location card: the Areas section is not covered by a popup.
-    const setStatusMessage = (message: string) => {
-      status.innerHTML = `<span class="place-location-address">${escapeHtml(message)}</span>`
-    }
-
-    // Popup list: places within 100 m, nearest first.
-    //
-    // Scoped to 100 m by request. That cutoff has a failure mode worth keeping
-    // visible rather than designing around: with no GPS fix, or standing away
-    // from every saved place, it is empty — and a user who cannot reach an
-    // existing place creates a duplicate instead. So the empty state says why
-    // it is empty and offers the remaining places behind an explicit control,
-    // rather than being a blank list that reads as "you have no places".
-    const nearbyList = sheet.querySelector<HTMLElement>('#place-nearby-list')!
-    const appendOption = (
-      target: HTMLElement,
-      project: Project,
-      detail: string,
-    ) => {
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      btn.className = `place-option${currentSelected?.projectId === project.projectId ? ' place-option-selected' : ''}`
-      const note = unsynced.has(project.projectId) ? ` · ${FRAME_NOT_SYNCED_TEXT}` : ''
-      btn.innerHTML = `<strong>${escapeHtml(project.name)}</strong><span>${escapeHtml(detail + note)}</span>`
-      btn.addEventListener('click', () => chooseProject(project))
-      target.appendChild(btn)
-    }
-
-    for (const item of nearby) {
-      appendOption(
-        nearbyList,
-        item.project,
-        `${Math.round(item.distance ?? 0)} m away${item.project.address ? ` · ${item.project.address}` : ''}`,
-      )
-    }
-    if (nearby.length === 0) {
-      const empty = document.createElement('p')
-      empty.className = 'place-empty'
-      empty.textContent = listFailed
-        ? 'Couldn\'t load your places. Try again.'
-        : fix
-          ? 'No saved places within 100 m of this fix.'
-          : 'No location fix, so distance to your saved places is unknown.'
-      nearbyList.appendChild(empty)
-      if (others.length > 0) {
-        const showAll = document.createElement('button')
-        showAll.type = 'button'
-        showAll.className = 'place-area-new'
-        showAll.textContent = `Show all ${others.length} saved place${others.length === 1 ? '' : 's'}`
-        showAll.addEventListener('click', () => {
-          showAll.remove()
-          for (const item of others) {
-            appendOption(nearbyList, item.project, item.project.address || 'No location saved')
-          }
-        })
-        nearbyList.appendChild(showAll)
-      }
-    }
-
-    // Popups. Opening one is a view change, not a selection change, so they
-    // toggle `hidden` directly instead of going through render().
-    const nearbyPopup = sheet.querySelector<HTMLElement>('#place-nearby-popup')!
-    const newPopup = sheet.querySelector<HTMLElement>('#place-new-popup')!
-    const bindPopup = (popup: HTMLElement, openBtnId: string, closeBtnId: string, onOpen?: () => void, onClose?: () => void) => {
-      sheet.querySelector<HTMLButtonElement>(openBtnId)?.addEventListener('click', () => {
-        popup.hidden = false
-        onOpen?.()
-      })
-      const close = () => {
-        popup.hidden = true
-        onClose?.()
-      }
-      sheet.querySelector<HTMLButtonElement>(closeBtnId)?.addEventListener('click', close)
-      popup.addEventListener('click', (event) => {
-        if (event.target === popup) close()
-      })
-    }
-    bindPopup(nearbyPopup, '#place-nearby-btn', '#place-nearby-close', undefined, releaseHeldRedraw)
-
-    // Remember whether the areas section was open, so choosing an area — which
-    // re-renders the whole sheet — does not collapse the section the user is
-    // working in.
-    sheet.querySelector<HTMLDetailsElement>('#place-areas')?.addEventListener('toggle', (event) => {
-      areaSectionOpen = (event.currentTarget as HTMLDetailsElement).open
-      if (!areaSectionOpen) releaseHeldRedraw()
-    })
-
-    const lat = sheet.querySelector<HTMLInputElement>('#place-new-lat')!
-    const lng = sheet.querySelector<HTMLInputElement>('#place-new-lng')!
-    const newAddress = sheet.querySelector<HTMLInputElement>('#place-new-address')!
-    const newName = sheet.querySelector<HTMLInputElement>('#place-new-name')!
-    const namePreview = sheet.querySelector<HTMLElement>('#place-new-name-preview')!
-    if (fix) {
-      lat.value = String(fix.lat)
-      lng.value = String(fix.lng)
-      newAddress.value = fix.address ?? ''
-    }
-    const updateNamePreview = () => {
-      const composed = composeProjectName(newAddress.value, newName.value)
-      namePreview.textContent = composed ? `Saved as: ${composed}` : ''
-    }
-    newAddress.addEventListener('input', updateNamePreview)
-    newName.addEventListener('input', updateNamePreview)
-    updateNamePreview()
-    bindPopup(newPopup, '#place-new-btn', '#place-new-close', () => newName.focus(), releaseHeldRedraw)
-    sheet.querySelector<HTMLButtonElement>('#place-new-save')?.addEventListener('click', () => {
-      void createPlace()
-    })
-    sheet.querySelector<HTMLButtonElement>('#place-continue-btn')?.addEventListener('click', () => {
-      if (currentSelected) confirmSelection()
-    })
-    sheet.querySelector<HTMLButtonElement>('#place-skip-btn')?.addEventListener('click', () => {
-      currentSelected = null
-      currentAreaId = null
-      onSelect(null, null)
-      sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, JSON.stringify({ projectId: null }))
-      sheet.hidden = true
-      // Cancel means "proceed without a Place", not "abandon the action that
-      // opened this sheet" — confirmSelection() below already treats an
-      // explicit Place pick this way; unassigned (null) is supported
-      // end-to-end (ensureSessionScanEntry, upload's projectId: null), so
-      // Cancel should resume the same way instead of leaving the caller (AR
-      // start or the upload card) as a dead click.
-      const action = pendingSelectionAction
-      pendingSelectionAction = null
-      pendingDismissAction = null
-      action?.()
-    })
-    // Back closes the sheet without a Place and without resuming the action that opened it.
-    sheet.querySelector<HTMLButtonElement>('#place-back-btn')?.addEventListener('click', dismissSheet)
-
-    async function createPlace(): Promise<void> {
-      const projectName = newName.value.trim()
-      const address = newAddress.value.trim()
-      const placeType = sheet.querySelector<HTMLSelectElement>('#place-new-type')?.value as PlaceType | undefined
-      // A number field reads '' when it is empty or holds no number. Number('') is 0, which passes the check below:
-      // blank coordinates would save the Place at 0, 0. They count as missing instead.
-      const latitude = lat.value.trim() === '' ? Number.NaN : Number(lat.value)
-      const longitude = lng.value.trim() === '' ? Number.NaN : Number(lng.value)
-      const name = composeProjectName(address, projectName)
-      if (!name || !placeType || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
-        setFormStatus(newPlaceIncomplete)
-        return
-      }
-      // The fix this sheet was drawn with, or one that came while the form was open (fillNewPlaceFromFix).
-      const at = fix ?? geoTracker.snapshot()
-      const geoPose = { ...fixToGeoPose(at), lat: latitude, lng: longitude, address: address || at?.address || null, displayAddress: address || at?.displayAddress || null }
-      // Creating a Place is never queued for later: a queued request would make the Place after the person was told it was not made.
-      const response = await fetch(apiUrl('/projects'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
-        body: JSON.stringify({ name, placeType, address, geoPose }),
-      }).catch(() => null)
-      const created = response ? await readCreatedPlace(response) : { ok: false as const, reason: 'needs-connection' as const }
-      if (!created.ok) {
-        setFormStatus(created.reason === 'needs-connection' ? PLACE_NEEDS_CONNECTION : 'Could not save this place. Try again.')
-        return
-      }
-      const project = created.place
-      await projectStore.updateProject(project).catch(() => {})
-      newPopup.hidden = true
-      chooseProject(project)
-    }
-
-    function chooseProject(project: Project): void {
-      currentSelected = project
-      currentAreaId = null
-      void render()
-    }
-
-    const areaList = sheet.querySelector<HTMLElement>('#place-area-list')
-    if (areaList && currentSelected) {
-      const areas = currentSelected.areas ?? []
-      const makeAreaButton = (label: string, areaId: string | null, detail: string) => {
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.className = `place-option${currentAreaId === areaId ? ' place-option-selected' : ''}`
-        button.innerHTML = `<strong>${escapeHtml(label)}</strong><span>${escapeHtml(detail)}</span>`
-        button.addEventListener('click', () => {
-          currentAreaId = areaId
-          void render()
-        })
-        areaList.appendChild(button)
-      }
-      makeAreaButton('Whole place', null, 'No Area assignment')
-      for (const area of areas) {
-        // The server seeds every new project with a 'site' area named after
-        // the place itself (main.ts's POST /projects). Listing it verbatim put
-        // the place name in the list twice, once as "Whole place" and once as
-        // itself, meaning two different things. Label it for what it is.
-        makeAreaButton(area.name, area.areaId, area.kind === 'site' ? 'Whole site' : area.kind)
-      }
-      const newAreaForm = sheet.querySelector<HTMLElement>('#place-area-new-form')!
-      sheet.querySelector<HTMLButtonElement>('#place-area-new-btn')?.addEventListener('click', () => {
-        newAreaForm.hidden = !newAreaForm.hidden
-        if (!newAreaForm.hidden) sheet.querySelector<HTMLInputElement>('#place-area-name')?.focus()
-        else releaseHeldRedraw()
-      })
-      sheet.querySelector<HTMLButtonElement>('#place-area-save')?.addEventListener('click', () => {
-        void createArea()
-      })
-    }
-
-    // A redraw held while this one was reading the list (the person had opened a form in the sheet it has just
-    // replaced) would otherwise wait for a Close that can no longer come.
-    redraws.release()
-
-    async function createArea(): Promise<void> {
-      if (!currentSelected) return
-      const name = sheet.querySelector<HTMLInputElement>('#place-area-name')?.value.trim() ?? ''
-      const kind = sheet.querySelector<HTMLSelectElement>('#place-area-kind')?.value as AreaKind | undefined
-      if (!name || !kind) {
-        setStatusMessage('Enter an Area name and type.')
-        return
-      }
-      const area: PlaceArea = {
-        areaId: `area-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name,
-        kind,
-        parentAreaId: currentSelected.areas?.find(candidate => candidate.kind === 'site')?.areaId ?? null,
-      }
-      // Added to the Place as the server holds it (TAM-7, src/project/place-write.ts): a change someone made to it since
-      // this phone read it is kept, not written over with this copy.
-      const url = apiUrl(`/projects/${encodeURIComponent(currentSelected.projectId)}`)
-      const response = await putPlaceChange(
-        (update) => fetch(url, {
-          method: 'PUT', headers: { 'Content-Type': 'application/json', ...noQueueHeaders() }, body: JSON.stringify(update),
-        }).catch(() => null),
-        currentSelected,
-        (place) => ({ ...place, areas: [...(place.areas ?? []), area] }),
-      )
-      const saved = response ? await readCreatedPlace(response) : { ok: false as const, reason: 'needs-connection' as const }
-      if (!saved.ok) {
-        setStatusMessage(saved.reason === 'needs-connection' ? AREA_NEEDS_CONNECTION : 'Could not save the Area. Try again.')
-        return
-      }
-      currentSelected = saved.place
-      currentAreaId = area.areaId
-      void projectStore.updateProject(currentSelected).catch(() => {})
-      void render()
-    }
-
-    function confirmSelection(): void {
-      if (!currentSelected) return
-      onSelect(currentSelected, currentAreaId)
-      sheet.hidden = true
-      sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, JSON.stringify({ projectId: currentSelected.projectId, areaId: currentAreaId }))
-      void projectStore.updateProject(currentSelected).catch(() => {})
-      const action = pendingSelectionAction
-      pendingSelectionAction = null
-      pendingDismissAction = null
-      action?.()
-    }
-  }
-
-  const open = (afterSelection?: () => void, purpose: PlaceSelectionPurpose = 'scan', onDismiss?: () => void) => {
-    pendingSelectionAction = afterSelection ?? null
-    pendingDismissAction = onDismiss ?? null
-    currentPurpose = purpose
-    sheet.hidden = false
-    // Every capture path (scan, upload, tripod sweep) opens this sheet first, and its list puts the Places within
-    // 100 m of the fix first, so location is asked for here. Started before render(), so a fix this tab kept is
-    // read at once; until GPS answers the list says it has no fix, and it is drawn once more when it does.
-    const geo = startGeo()
-    void render()
-    void retryPendingFrames(projectStore, undefined, 'picker').then(({ changed }) => {
-      if (changed && !sheet.hidden) redraws.request(false)
-    })
-    if (!geoAnswered) {
-      void geo.then(() => {
-        if (geoAnswered) return
-        geoAnswered = true
-        if (sheet.hidden) return
-        if (!redraws.request(true)) fillNewPlaceFromFix()
-      })
-    }
-  }
-  sheet.addEventListener('click', (event) => {
-    if (event.target === sheet) dismissSheet()
-  })
-  return { open }
-}
-
-function fixToGeoPose(fix: GeoFix | null): NonNullable<Project['geoPose']> {
-  return {
-    lat: fix?.lat ?? null,
-    lng: fix?.lng ?? null,
-    altitudeM: fix?.altitudeM ?? null,
-    bearing: fix?.bearing ?? null,
-    // The north that bearing counts from, by the sidecar's rule (G31): 'true' only when the fix says so (Core Location's
-    // heading in the iOS shell), 'magnetic' for any other compass, and null with no bearing. A Place keeps the pose it is
-    // made with, so its bearing is stored with its north.
-    bearingReference: bearingReferenceOf(fix),
-    accuracyM: fix?.accuracy ?? null,
-    fixedAt: fix?.fixedAt ?? null,
-    address: fix?.address ?? null,
-    displayAddress: fix?.displayAddress ?? null,
-  }
-}
-
-/** The stored project name is always address-qualified, so two same-named rooms in different buildings read as distinct places. */
-function composeProjectName(address: string, projectName: string): string {
-  const name = projectName.trim()
-  if (!name) return ''
-  const trimmedAddress = address.trim()
-  return trimmedAddress ? `${trimmedAddress}-${name}` : name
-}
 
 function escapeHtml(value: string): string {
   const el = document.createElement('span')
@@ -4130,7 +3553,7 @@ function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void 
   void initShellSignIn((signedIn) => {
     if (signedIn) window.dispatchEvent(new Event(RETRY_HELD_EVENT))
     void renderFtueStatus(document.getElementById('ftue-status'), fetch, signedIn ? undefined : SIGN_IN_FAILED)
-    serverLibrary?.refresh()
+    void homeScreen?.refresh()
     void refreshAccountControls()
   })
   const onboarded = !!localStorage.getItem(ONBOARDING_KEY)
@@ -4146,32 +3569,28 @@ function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void 
     })
   }
 
-  // The server's scans wait for a first run to finish: the first run or the overlay covers them until then. A sign-in
-  // there changes what the account chip says, so it is read again once it closes.
-  if (onboarded || onboarding === 'skip') serverLibrary?.start()
-  else if (onboarding === 'overlay') void runOnboarding().then(() => { void refreshAccountControls(); serverLibrary?.start() })
+  // Home reads the server's places once any first run is over: the first run or the overlay covers it until then. A
+  // sign-in there changes what the account chip says, so it is read again once it closes.
+  const readHome = (): void => {
+    homeMayRead = true
+    void homeScreen?.refresh()
+  }
+  if (onboarded || onboarding === 'skip') readHome()
+  else if (onboarding === 'overlay') void runOnboarding().then(() => { void refreshAccountControls(); readHome() })
   else {
     openFirstRun({
       welcome: firstRunWelcome,
       startWalk: () => startFirstWalk?.() ?? null,
       onEnd: (how: FirstRunEnd) => {
         void refreshAccountControls()
-        serverLibrary?.start()
-        // Other ways to scan: the start screen's cards, until Home has its Ways to scan (0004).
-        if (how === 'other-ways') document.getElementById('start-paths')?.scrollIntoView({ block: 'start' })
+        renderHome()
+        readHome()
+        // Other ways to scan: Home's Ways to scan.
+        if (how === 'other-ways') document.getElementById('home-ways-heading')?.scrollIntoView({ block: 'start' })
       },
     })
   }
-
-  // The help button reopens the overlay at any time. It sits above #start-screen (index.html), so
-  // "at any time" includes a start screen the boot has given up on.
-  const helpBtn = document.getElementById('help-btn')
-  if (helpBtn) {
-    helpBtn.classList.add('visible')
-    helpBtn.addEventListener('click', () => {
-      void runOnboarding().then(() => refreshAccountControls())
-    })
-  }
+  // Home's Settings opens the overlay (mountHomePage), as the ? button did, until the Settings page (0005).
 }
 
 /** Show the onboarding overlay from its first step. Resolves when it is finished. */
@@ -4233,36 +3652,33 @@ function wireContentUpload(readOnly: boolean): void {
   const input = document.getElementById('upload-video-input') as HTMLInputElement | null
   const progress = document.getElementById('upload-video-progress')
   const openLink = document.getElementById('upload-video-open') as HTMLAnchorElement | null
-  const btn = document.getElementById('upload-video-btn')
-  const uploadCard = document.getElementById('start-upload-card')
   if (!input) return
-
-  // The file picker opens after the user confirms a project in the modal —
-  // but the picker (requestPlaceSelection) isn't wired until deep in main(),
-  // after the isSecureContext check this function is deliberately called
-  // before. On an insecure context main() returns before ever reaching it, so
-  // requestPlaceSelection stays null forever; on a secure context there is
-  // also a brief window before it's assigned. Fall back to opening the file
-  // picker directly (an unassigned upload) rather than a dead click with no
-  // feedback — this is the same "no Place" path Cancel already allows.
-  uploadCard?.addEventListener('click', () => {
-    if (requestPlaceSelection) {
-      // The sheet carries the expectation itself (see the upload branch in
-      // mountPlacePicker's render), so nothing is written here — the status
-      // line under the card would be behind the sheet anyway.
-      requestPlaceSelection(() => input.click(), 'upload')
-      return
+  // While a send runs, Video and Photos on Home can't start a second one.
+  const setUploadRowsBusy = (busy: boolean): void => {
+    for (const id of ['home-way-video', 'home-way-photos']) {
+      const row = document.getElementById(id)
+      if (!row || row.classList.contains('is-unavailable')) continue
+      if (busy) row.setAttribute('aria-disabled', 'true')
+      else row.removeAttribute('aria-disabled')
     }
-    // A read-only page opens no picker, not even while it boots (MAIN10-1).
-    if (readOnly) return
-    // No sheet on this path — it is the insecure-context / still-booting
-    // fallback — so the picker opens over a start screen that has said only
-    // the card's one-line version. Put the full version in the status line
-    // first: it is what the user comes back to once the picker closes, and it
-    // is still before a byte has been uploaded.
-    if (progress) progress.textContent = uploadExpectationLine(scanCapability)
-    input.click()
-  })
+  }
+
+  // Home's Video and Photos (until their own screens, 0014): the file picker for videos or for photos, into the place
+  // Home shows. requestPlaceSelection isn't wired until deep in main(), after the isSecureContext check this function
+  // is deliberately called before, so until then (and on an insecure page, for good) the picker opens with no place.
+  // The status line says first what the server builds from it: it is what the person comes back to once the picker
+  // closes, and it is still before a byte has been uploaded.
+  homeWays.upload = (kind) => {
+    // A read-only page opens no picker (MAIN10-1).
+    if (readOnly && !requestPlaceSelection) return
+    const choose = (): void => {
+      if (progress) progress.textContent = uploadExpectationLine(scanCapability)
+      input.accept = kind === 'video' ? VIDEO_ACCEPT : PHOTO_ACCEPT
+      input.click()
+    }
+    if (requestPlaceSelection) requestPlaceSelection(choose, 'upload')
+    else choose()
+  }
 
   // A read-only page sends nothing, so the input gets no change handler (MAIN10-1).
   if (readOnly) return
@@ -4294,7 +3710,7 @@ function wireContentUpload(readOnly: boolean): void {
     const extras = pendingUploadExtras
     pendingUploadExtras = null
 
-    if (btn) btn.setAttribute('aria-disabled', 'true')
+    setUploadRowsBusy(true)
     if (openLink) openLink.hidden = true
     if (progress) progress.textContent = 'Uploading… 0%'
 
@@ -4320,7 +3736,7 @@ function wireContentUpload(readOnly: boolean): void {
       progress.textContent = `Uploading… ${Math.round((e.loaded / e.total) * 100)}%`
     })
     xhr.addEventListener('load', () => {
-      if (btn) btn.removeAttribute('aria-disabled')
+      setUploadRowsBusy(false)
       if (xhr.status >= 200 && xhr.status < 300) {
         let result: { frameCount?: number; droppedBlurry?: number; scanId?: string } = {}
         try { result = JSON.parse(xhr.responseText) as typeof result } catch { /* ignore */ }
@@ -4343,7 +3759,7 @@ function wireContentUpload(readOnly: boolean): void {
             : '?world=default') + (result.scanId ? `&scan=${encodeURIComponent(result.scanId)}` : '')
           openLink.hidden = false
         }
-        serverLibrary?.refresh()
+        void homeScreen?.refresh()
       } else {
         let message = xhr.status >= 500
           ? 'Upload failed: server unreachable, try again later'
@@ -4359,7 +3775,7 @@ function wireContentUpload(readOnly: boolean): void {
       input.value = ''
     })
     xhr.addEventListener('error', () => {
-      if (btn) btn.removeAttribute('aria-disabled')
+      setUploadRowsBusy(false)
       const message = 'Upload failed — check your connection.'
       if (progress) progress.textContent = message
       extras?.settle(false, message)
@@ -4369,119 +3785,179 @@ function wireContentUpload(readOnly: boolean): void {
   })
 }
 
-/** The three start-screen controls a method can be run from. */
-const CAPTURE_CONTROLS: readonly CaptureControlId[] = [
-  'start-ar-btn', 'start-tripod-card', 'start-upload-card',
-]
+/** Whether this phone can scan as you walk: a live method is among those `resolveCapture` says can run here. */
+function liveHere(): boolean {
+  const rec = resolveCapture('room', captureDevice)
+  return [rec.best, ...rec.alternatives].some((plan) => plan.control === 'start-ar-btn')
+}
 
 /**
- * Draw the start screen from the answer to "what are you capturing?" and what
- * this device has been found able to do.
- *
- * Everything decided here comes out of `resolveCapture()`
- * (src/capture/capture-intent.ts), which is pure and unit-tested — including
- * the invariant this screen used to break: some method is always recommended.
- * A phone that failed the AR probe used to be left looking at a disabled
- * primary card and a line of prose pointing at the weakest path on the screen.
- *
- * The cards themselves are the ones that were already there, under the same
- * ids: one method per control, its words rewritten for the subject, because
- * "film as you walk round the room" and "take 20 photos right around it" are
- * the same button and not the same instruction.
+ * Draws Home from what is known: the places once section 1 has them (src/ui/fp/home-screen.ts), and before that the
+ * place a first save will create. Called again when the server or the device changes what can run.
  */
-function renderCaptureChoice(): void {
-  // The start screen is removed once AR is actually running (section 5), and
-  // the preflight/verdict paths that call this can fire after that.
-  const paths = document.getElementById('start-paths')
-  if (!paths) return
-
-  const rec = resolveCapture(captureSubject, captureDevice)
-  // With no Scan server the methods that send pictures to one are hidden (src/ui/no-server.ts), so the walk stays on
-  // screen even when it cannot start, saying why, and no note names a hidden card.
-  const noServer = appHasNoServer()
-
-  for (const chip of document.querySelectorAll<HTMLButtonElement>('.capture-subject')) {
-    chip.setAttribute('aria-pressed', String(chip.dataset.subject === captureSubject))
+function renderHome(): void {
+  if (homeScreen) {
+    homeScreen.render()
+    return
   }
+  home?.update({
+    placeName: 'Home',
+    model: null,
+    offline: false,
+    noServer: appHasNoServer(),
+    live: liveHere(),
+    rebuilds: 'unknown',
+    serverName: appHasNoServer() ? '' : serverName(new URL(apiUrl('/'), location.href).href),
+  })
+}
 
-  // A video and a photo set are the same tap, so the first plan to claim a
-  // control keeps it — otherwise the second would overwrite the words of the
-  // recommendation itself.
-  //
-  // Filled best-first, so the key order is the resolver's ranking and stays
-  // usable as one: a building ranks a walkthrough video above a tripod carried
-  // from room to room, and the list below is laid out in that order rather
-  // than in whatever order the controls happen to appear in the markup.
-  const byControl = new Map<CaptureControlId, MethodPlan>()
-  for (const plan of [rec.best, ...rec.alternatives]) {
-    if (!byControl.has(plan.control)) byControl.set(plan.control, plan)
+/** The place Home shows, as section 1 keeps it (`selectedProject`); null before it, and for the Home not made yet. */
+let homePlaceId: () => string | null = () => null
+
+/** Set once any first run is over: Home reads the server's places from then on, as the start screen's list did. */
+let homeMayRead = false
+/** The place's name was tapped before Home's places could be read: the switcher opens once they can. */
+let switcherOwed = false
+
+/** The scans this phone keeps and hasn't sent (src/capture/scan-outbox.ts), once it is open. */
+let scanOutbox: Awaited<ReturnType<typeof openScanOutbox>> = null
+
+/** The place and room of each scan this phone keeps and hasn't sent, from its scan entry. */
+async function unsentScans(projectStore: ProjectStore): Promise<WaitingScan[]> {
+  if (!scanOutbox) return []
+  const rows = (await scanOutbox.list()).filter((row) => row.state !== 'synced')
+  return Promise.all(rows.map(async (row): Promise<WaitingScan> => {
+    const entry = row.scanKey ? await projectStore.getScan(row.scanKey).catch(() => null) : null
+    return { projectId: entry?.projectId ?? null, areaId: entry?.areaId ?? null }
+  }))
+}
+
+/**
+ * The place Home shows, kept for this tab (sessionStorage, as before) and for the next time the app opens
+ * (localStorage), under the one key. `resolveInitialPlace` restores it only when the server lists it.
+ */
+function fixToGeoPose(fix: GeoFix | null): NonNullable<Project['geoPose']> {
+  return {
+    lat: fix?.lat ?? null,
+    lng: fix?.lng ?? null,
+    altitudeM: fix?.altitudeM ?? null,
+    bearing: fix?.bearing ?? null,
+    // The north that bearing counts from, by the sidecar's rule (G31): 'true' only when the fix says so (Core Location's
+    // heading in the iOS shell), 'magnetic' for any other compass, and null with no bearing. A Place keeps the pose it is
+    // made with, so its bearing is stored with its north.
+    bearingReference: bearingReferenceOf(fix),
+    accuracyM: fix?.accuracy ?? null,
+    fixedAt: fix?.fixedAt ?? null,
+    address: fix?.address ?? null,
+    displayAddress: fix?.displayAddress ?? null,
   }
+}
 
-  // Every method that can run here is on screen, the recommended one marked and first.
-  const altControls = [...byControl.keys()].filter(id => id !== rec.best.control)
-
-  for (const id of CAPTURE_CONTROLS) {
-    const el = document.getElementById(id)
-    if (!el) continue
-    const plan = byControl.get(id)
-    if (!plan && noServer && id === 'start-ar-btn') continue
-    if (!plan) {
-      // Not merely un-recommended: this one cannot run here at all, so it is
-      // not merely un-recommended, so it is not shown at all. An alternative
-      // that dead-ends is worse than no alternative.
-      el.hidden = true
-      el.dataset.recommended = 'false'
-      continue
-    }
-    const isBest = id === rec.best.control
-    const title = el.querySelector<HTMLElement>('.start-path-title')
-    const sub = el.querySelector<HTMLElement>('.start-path-sub')
-    // With no Scan server nothing names or places things: a walk makes the model, and the phone keeps it.
-    const walk = plan.method === 'live-native' || plan.method === 'live-browser'
-    const result = noServer && walk ? (canKeepModels() ? 'A 3D model you can keep and share.' : 'A 3D map on this phone.') : plan.result
-    // textContent, not innerHTML: #upload-video-btn is the title span itself,
-    // and replacing the element would take its id with it.
-    if (title) title.textContent = plan.title
-    if (sub) sub.textContent = `${plan.action} ${result}`
-    el.setAttribute('aria-label', `${plan.title} — ${plan.action} ${result}`)
-    el.dataset.recommended = String(isBest)
-    el.hidden = false
+function rememberPlaceSelection(projectId: string | null): void {
+  const value = JSON.stringify({ projectId })
+  try {
+    sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, value)
+    localStorage.setItem(PLACE_SELECTION_SESSION_KEY, value)
+  } catch {
+    // Storage blocked: the app opens on the place the server lists first next time.
   }
+}
 
-  layoutStartPaths(paths, rec.best.control, altControls)
-
-  const note = document.getElementById('capture-note')
-  if (note) {
-    note.textContent = rec.note ?? ''
-    note.hidden = rec.note === null || noServer
+/** Whether location is already allowed, so starting it shows no prompt. Unknown counts as no. */
+async function locationAllowed(): Promise<boolean> {
+  try {
+    const state = await navigator.permissions?.query({ name: 'geolocation' })
+    return state?.state === 'granted'
+  } catch {
+    return false
   }
 }
 
 /**
- * Put the cards in the order the resolver ranked them: the recommendation, then the other methods, then the on-device
- * splat card (iOS) and its note, then the editor card.
- *
- * The markup cannot ship this order, because which card is the recommendation is not known until a device has been
- * probed. Reordering the DOM rather than setting `order` keeps Tab and the screen reader walking what is on screen.
- * Nodes move only when the order actually differs, so focus is not dropped on a re-render that changes nothing.
+ * The editor (the 3D view until 0012 and 0013) on a place, and on one of its scans; with `edit`, to move it by hand.
+ * editorPath() is /editor on a server and the public site, which rewrite it, and /viewer.html in a native shell, which
+ * has no rewrite and would show the scanner.
  */
-function layoutStartPaths(
-  paths: HTMLElement,
-  best: CaptureControlId,
-  altControls: readonly CaptureControlId[],
-): void {
-  const wanted = [
-    document.getElementById(best),
-    ...altControls.map(id => document.getElementById(id)),
-    document.getElementById('start-splat-card'),
-    document.getElementById('start-splat-note'),
-    document.getElementById('start-editor-card'),
-  ].filter((el): el is HTMLElement => el !== null)
+function openEditorOn(projectId: string | null, scanId: string | null = null, edit = false): void {
+  const query = new URLSearchParams()
+  if (projectId) query.set('project', projectId)
+  else query.set('world', 'default')
+  if (scanId) query.set('scan', scanId)
+  if (edit) query.set('edit', '1')
+  location.assign(editorPath(`?${query.toString()}`))
+}
 
-  const managed = new Set<Element>(wanted)
-  const current = Array.from(paths.children).filter(el => managed.has(el))
-  if (current.length === wanted.length && current.every((el, i) => el === wanted[i])) return
-  for (const el of wanted) paths.appendChild(el)
+/**
+ * Home (A06, A07) in #start-screen, with Scan a room (#start-ar-btn) pinned at its foot and the start screen's other
+ * controls kept under its ways to scan until their tickets move them (docs/factory/29-footprint-redesign/0004).
+ */
+function mountHomePage(): void {
+  const container = document.getElementById('start-screen')
+  const startButton = document.getElementById('start-ar-btn')
+  if (!container || !(startButton instanceof HTMLButtonElement)) return
+  const kept = [...container.children].filter((child) => child !== startButton)
+  const connect = (): void => {
+    openFirstRun({
+      welcome: true,
+      startWalk: () => startFirstWalk?.() ?? null,
+      onEnd: () => {
+        void refreshAccountControls()
+        renderHome()
+        void homeScreen?.refresh()
+      },
+    })
+  }
+  const runWay = (id: WayId): void => {
+    // Tripod, Video and Photos send pictures to the server: with none, they lead to connecting one.
+    if ((id === 'tripod' || id === 'video' || id === 'photos') && appHasNoServer()) {
+      connect()
+      return
+    }
+    switch (id) {
+      case 'whole-home':
+      case 'object':
+        homeWays.walk?.()
+        return
+      case 'person': {
+        // Recorded on a walk where this phone can, else filmed (today's Film the person).
+        const best = resolveCapture('person', captureDevice).best
+        if (best.control === 'start-ar-btn') homeWays.walk?.()
+        else if (appHasNoServer()) connect()
+        else homeWays.upload?.('video')
+        return
+      }
+      case 'tripod':
+        homeWays.tripod?.()
+        return
+      case 'video':
+      case 'photos':
+        homeWays.upload?.(id)
+        return
+      case 'iphone':
+        return
+    }
+  }
+  home = mountHome(document, container, startButton, {
+    // Settings: today's overlay, with the server, sign-in and legal rows, until the Settings page (0005).
+    settings: () => { void runOnboarding().then(() => refreshAccountControls()) },
+    connect,
+    // A tap before the stores open is kept, and the switcher opens once they have (section 1).
+    switchPlace: () => {
+      if (homeScreen) homeScreen.openSwitcher()
+      else switcherOwed = true
+    },
+    // Look around in 3D, a room and Line up open the editor until Home in 3D, the Room page and lining up by hand
+    // arrive (0013, 0011). With one room, Look around in 3D opens that room.
+    lookAround: () => {
+      const rooms = homeScreen?.rooms() ?? []
+      openEditorOn(homePlaceId(), rooms.length === 1 ? rooms[0]!.latestScanId : null)
+    },
+    openRoom: (room) => openEditorOn(homePlaceId(), room.latestScanId),
+    lineUp: (room) => openEditorOn(homePlaceId(), room.latestScanId, true),
+    way: runWay,
+  })
+  home.extras.append(...kept)
+  renderHome()
 }
 
 /**
@@ -4494,28 +3970,7 @@ function layoutStartPaths(
  */
 function setCaptureDevice(next: Partial<DeviceCapture>): void {
   captureDevice = { ...captureDevice, ...next }
-  renderCaptureChoice()
-}
-
-/**
- * Wire the subject question and the capture-method list.
- *
- * Called at the top of main(), beside the two paths that need no AR runtime,
- * so the screen is answerable on the devices where the boot below gives up —
- * on an insecure context main() returns before an AR runtime is ever created,
- * and this screen still has to recommend something.
- */
-function mountCaptureIntent(): void {
-  for (const chip of document.querySelectorAll<HTMLButtonElement>('.capture-subject')) {
-    chip.addEventListener('click', () => {
-      const subject = chip.dataset.subject as CaptureSubject | undefined
-      if (!subject || subject === captureSubject) return
-      captureSubject = subject
-      renderCaptureChoice()
-    })
-  }
-
-  renderCaptureChoice()
+  renderHome()
 }
 
 /**
@@ -4540,9 +3995,8 @@ function mountCaptureIntent(): void {
  * but clears nothing: that record may be the writer's, and clearTripodCapture() has no gate of its own.
  */
 function mountTripodCapture(readOnly: boolean): void {
-  const card = document.getElementById('start-tripod-card')
   const input = document.getElementById('upload-video-input') as HTMLInputElement | null
-  if (!card || !input) return
+  if (!input) return
 
   let state: StationCaptureState = createStationCapture()
   /**
@@ -5279,6 +4733,7 @@ function mountTripodCapture(readOnly: boolean): void {
       }
       render()
     }
+    input.accept = PHOTO_ACCEPT
     input.click()
   })
 
@@ -5343,8 +4798,8 @@ function mountTripodCapture(readOnly: boolean): void {
 
   closeBtn.addEventListener('click', () => {
     sheet.hidden = true
-    // Focus goes back to the card that opened the sheet, not to the page top.
-    card.focus()
+    // Focus goes back to Home's Tripod, not to the page top.
+    document.getElementById('home-way-tripod')?.focus()
     // The sheet is gone, so nothing is showing what the camera sees — leaving
     // it open would be a phone quietly filming a room with its preview closed,
     // and it is also what makes the next open fail.
@@ -5376,13 +4831,13 @@ function mountTripodCapture(readOnly: boolean): void {
     sheet.querySelector<HTMLElement>('.place-sheet-title')?.focus()
   }
 
-  card.addEventListener('click', () => {
-    // The picker is only wired deep inside main(), after the secure-context check, so an early
-    // tap (or an insecure page) must still reach the loop rather than dying silently. A read-only
-    // page is the exception: it opens no sweep, not even then (MAIN10-1, MAIN10-2).
+  // Home's Tripod and Use a tripod. requestPlaceSelection is only wired deep inside main(), after the secure-context
+  // check, so an early tap (or an insecure page) must still reach the loop rather than dying silently. A read-only page
+  // is the exception: it opens no sweep, not even then (MAIN10-1, MAIN10-2).
+  homeWays.tripod = () => {
     if (requestPlaceSelection) requestPlaceSelection(open, 'tripod')
     else if (!readOnly) open()
-  })
+  }
 
   render()
   // After the first render, so a phone with slow storage shows the sheet's

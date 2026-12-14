@@ -238,6 +238,8 @@ export type LucideName =
   | 'copy'
   | 'smartphone'
   | 'grid-2x2-check'
+  | 'plus'
+  | 'aperture'
 
 /** Element bodies in Lucide's 24x24 box. */
 const LUCIDE: Record<LucideName, string> = {
@@ -313,6 +315,10 @@ const LUCIDE: Record<LucideName, string> = {
     '<path d="m9 18 6-6-6-6"/>',
   'chevron-down':
     '<path d="m6 9 6 6 6-6"/>',
+  plus:
+    '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  aperture:
+    '<circle cx="12" cy="12" r="10"/><path d="m14.31 8 5.74 9.94"/><path d="M9.69 8h11.48"/><path d="m7.38 12 5.74-9.94"/><path d="M9.69 16 3.95 6.06"/><path d="M14.31 16H2.83"/><path d="m16.62 12-5.74 9.94"/>',
   x:
     '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   check:

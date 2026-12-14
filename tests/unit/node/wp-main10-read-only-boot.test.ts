@@ -37,7 +37,7 @@ function codeLines(block: string): string[] {
 const uploadSource = () => between(
   read('src/main.ts'),
   'function wireContentUpload(readOnly: boolean): void {',
-  '\n/** The three start-screen controls',
+  '\n/** Whether this phone can scan as you walk',
 )
 
 const tripodSource = () => between(
@@ -56,14 +56,14 @@ test('source shape: MAIN10-1: main passes the role into both write paths, and ca
   assert.doesNotMatch(main, /^  mountTripodCapture\(\)$/m, 'no call without the role')
 })
 
-test('source shape: MAIN10-1: a read-only upload card opens no picker, even before requestPlaceSelection is set', () => {
+test('source shape: MAIN10-1: a read-only Video or Photos row opens no picker, even before requestPlaceSelection is set', () => {
   const wire = uploadSource()
-  const picker = wire.indexOf("requestPlaceSelection(() => input.click(), 'upload')")
-  const guard = wire.indexOf('if (readOnly) return')
-  const fallback = wire.indexOf('if (progress) progress.textContent = uploadExpectationLine(scanCapability)')
-  assert.ok(picker > 0, 'the picker path is still there for a writer')
-  assert.ok(guard > picker, 'the role is checked after the picker path')
-  assert.ok(fallback > guard, 'and before the fallback that would open the picker directly')
+  const guard = wire.indexOf('if (readOnly && !requestPlaceSelection) return')
+  const run = wire.indexOf("if (requestPlaceSelection) requestPlaceSelection(choose, 'upload')")
+  const fallback = wire.indexOf('else choose()')
+  assert.ok(guard > 0, 'the role is checked before anything opens')
+  assert.ok(run > guard, 'then the place check, which refuses a read-only page with its notice (MAIN9-2)')
+  assert.ok(fallback > run, 'and the picker opens directly only for a writer, before requestPlaceSelection is set')
 })
 
 test('source shape: MAIN10-1: a read-only page attaches no change handler to the upload input, so a file handed to it is not sent', () => {

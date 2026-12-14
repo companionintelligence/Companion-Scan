@@ -21,7 +21,7 @@
  *
  * Not covered here:
  *  - "Wrong Place? Choose another". Its button is on the mismatch card (WP-07), and this package answers its `onWrongPlace` hook
- *    with the Place picker (src/ar/calibration-run.ts), which the Node tests drive with a scripted modal (wp-08c-replace-flow.test.ts).
+ *    with the place switcher (src/ar/calibration-run.ts), which the Node tests drive with a scripted modal (wp-08c-replace-flow.test.ts).
  *    No test here presses it.
  *  - "Improve this Place's reference". It is offered on the landmark card of a return visit to a two-point reference that has no
  *    check point (`improveOffered`, src/world/frame-replacement.ts, on now that the first calibration asks for one), which is every
@@ -127,42 +127,21 @@ async function recordFrameWrites(page: Page): Promise<Array<Record<string, unkno
   return bodies
 }
 
-async function openScanner(page: Page, query = ''): Promise<void> {
-  await page.goto(`/?mock=xr8${query}`)
+/**
+ * Boot the mock AR session with the Place `placeId` shown on Home (`?project=`), so Scan a room calibrates it. Home starts
+ * the walk in the place it shows, with no sheet first (docs/factory/29-footprint-redesign/0004).
+ */
+async function startArWithPlace(page: Page, placeId: string): Promise<void> {
+  await page.goto(`/?mock=xr8&project=${encodeURIComponent(placeId)}`)
   await page.locator('#start-ar-btn').waitFor({ state: 'attached', timeout: 30_000 })
   await page.waitForFunction(
     () => !(document.getElementById('start-ar-btn') as HTMLButtonElement | null)?.disabled,
     null,
     { timeout: 30_000 },
   )
-  // The button is enabled before the page has its Places ready, and a press in that gap is dropped with a line that says
-  // "Preparing projects…" (src/main.ts), after which the sheet never comes: press again until it is up. A press once the sheet is
-  // open does nothing. Without this a loaded machine leaves the click on the sheet's first button waiting for the whole test.
-  await expect(async () => {
-    if (!(await page.locator('#place-nearby-btn').isVisible())) await page.click('#start-ar-btn', { timeout: 5_000 })
-    await expect(page.locator('#place-nearby-btn')).toBeVisible({ timeout: 5_000 })
-  }).toPass({ timeout: 120_000 })
-}
-
-/** In the Place sheet: pick `placeName` from the nearby list and go on with it. */
-async function chooseInSheet(page: Page, placeName: string): Promise<void> {
-  await page.locator('#place-nearby-btn').click()
-  await expect(async () => {
-    const picked = await page.evaluate((wanted) => {
-      const row = Array.from(document.querySelectorAll('#place-nearby-list button'))
-        .find((el) => (el.textContent ?? '').includes(wanted))
-      if (!row) return false
-      ;(row as HTMLElement).click()
-      return true
-    }, placeName)
-    expect(picked, `nearby list has no row for ${placeName}`).toBeTruthy()
-  }).toPass({ timeout: 20_000 })
-  await page.locator('#place-continue-btn').click()
-}
-
-async function startArWithPlace(page: Page, placeName: string): Promise<void> {
-  await openScanner(page)
-  await chooseInSheet(page, placeName)
+  // The place the walk is for is the one Home names: the server listed it, and the query chose it.
+  await expect(page.locator('#home-place-name')).not.toHaveText('Home', { timeout: 30_000 })
+  await page.click('#start-ar-btn')
   await page.locator(CALIB).waitFor({ state: 'attached', timeout: 30_000 })
 }
 
@@ -251,7 +230,7 @@ test.describe('replacing a Place\'s reference', () => {
       }))
       const writes = await recordFrameWrites(page)
 
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place.id)
       await reachMismatch(page)
 
       // The way to keep the pair, in the words the work package asks for. "Use anyway" is gone.
@@ -319,7 +298,7 @@ test.describe('replacing a Place\'s reference', () => {
       await answerFrameStatus(page, place.id, () => ({ status: 200, body: statusBody(place.id, stored, elsewhere) }))
       const writes = await recordFrameWrites(page)
 
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place.id)
       await reachMismatch(page)
       await page.locator('#project-calibration-override').click()
 
@@ -349,7 +328,7 @@ test.describe('replacing a Place\'s reference', () => {
       await answerFrameStatus(page, place.id, () => ({ status: 200, body }))
       const writes = await recordFrameWrites(page)
 
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place.id)
       await reachMismatch(page)
       await page.locator('#project-calibration-override').click()
 
@@ -376,7 +355,7 @@ test.describe('replacing a Place\'s reference', () => {
       await answerFrameStatus(page, place.id, () => ({ status: 404, body: { error: 'Not found' } }))
       const writes = await recordFrameWrites(page)
 
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place.id)
       await reachMismatch(page)
       await page.locator('#project-calibration-override').click()
 
@@ -405,7 +384,7 @@ test.describe('replacing a Place\'s reference', () => {
     const place = await createPlace(request, 'offline')
     try {
       await storeReference(request, place.id, 'frame-held-3')
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place.id)
       await reachLandmarkStage(page)
       await context.setOffline(true)
       await placePairAndCommit(page)

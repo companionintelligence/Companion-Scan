@@ -1,20 +1,18 @@
 /**
  * The scanner's way in to the Companion Account screen (./portal-sign-in-dialog.ts), as the editor's account chip is
- * (src/viewer/shell-menu.ts): a chip at the top left of the start screen, and Account in the More sheet. Before them a
- * scanner reached sign-in only through the first-run rows, on the second onboarding step, which opens on the first run
- * or from the help button, so someone who skipped onboarding was shown no way to sign in (GAP-05).
+ * (src/viewer/shell-menu.ts): Account in the More sheet. Before it a scanner reached sign-in only through the first-run
+ * rows, on the second onboarding step, so someone who skipped onboarding was shown no way to sign in (GAP-05). Home
+ * has no account chip (docs/factory/29-footprint-redesign/0004): its Settings opens the sign-in rows, and the Settings
+ * page (0005) carries the account.
  *
- * Both say what the account screen says: not signed in; signed in, as whom; or signed in at the Portal with no Scan
- * server found for the sign-in ({@link accountState}, with the screen's own words). The start screen has no word to
- * spare (tests/support/startup-budget.ts, WORDS_BEFORE_CAMERA_MAX, and the shell's pinned count), so the chip there is
- * an icon: its colour and shape show the state (an outline, a filled figure, an amber dot), and its words are its
- * accessible name and its tooltip. The More sheet's item shows them under its caption.
+ * The item says what the account screen says: not signed in; signed in, as whom; or signed in at the Portal with no
+ * Scan server found for the sign-in ({@link accountState}, with the screen's own words), under its caption.
  *
  * A browser signs in on its own Scan server's page (signInHref, as the first-run row does), and opens the account
  * screen once signed in, to sign out. A native shell opens the account screen in every state: signed out, that is the
  * Portal sign-in with a code, which also finds the person's Scan server, so a shell offers it with no server set too.
  * Where the server in use has sign-in off (/authenticate/whoami is a 404), there is nothing to sign in to there, and
- * both are hidden, as the editor removes its chip; a Portal sign-in held then is still on the account screen that the
+ * the item is hidden, as the editor removes its chip; a Portal sign-in held then is still on the account screen that the
  * Server row's "Sign in to find it" opens.
  *
  * Read-only: whoami is asked, never answered by dropping a token. The person's name goes into the page with
@@ -25,8 +23,7 @@ import { loadPortalSession, portalSession } from '../shared/portal-session.ts'
 import { signInHref } from '../shared/sign-in-link.ts'
 import { NO_SCAN_SERVER_TEXT, openPortalSignIn, signedInText } from './portal-sign-in-dialog.ts'
 
-/** The start screen's chip and the More sheet's item (index.html). */
-export const ACCOUNT_CHIP_ID = 'start-account-chip'
+/** The More sheet's item (index.html). */
 export const ACCOUNT_ITEM_ID = 'account-rail-btn'
 
 /** What /authenticate/whoami said: who, signed out (401 or 403), sign-in off or no server (404), or no answer (null). */
@@ -47,13 +44,13 @@ export type AccountState =
   | { state: 'no-server'; account: string | null }
 
 /**
- * What the chip says, in the account screen's terms. whoami decides first, as the first-run row and the editor's chip
+ * What the item says, in the account screen's terms. whoami decides first, as the first-run row and the editor's chip
  * decide (src/ui/ftue-status.ts, src/viewer/viewer.ts). It answers for what this page sends the server in use: in a
  * shell the server's own session, or else the Portal's token where the Portal sign-in is for that server
  * (shellSessionToken in src/shared/api-base.ts). So an account it names is signed in, under its name, and a refusal
  * (401 or 403) is signed out, though the device holds a Portal sign-in: one that found another server, none, or a
  * server that does not take its token. The account screen a shell opens then still shows that sign-in, and offers the
- * server's own. Sign-in off at the server (404) hides both controls, as the editor removes its chip.
+ * server's own. Sign-in off at the server (404) hides the item, as the editor removes its chip.
  *
  * Only where whoami gave no answer, or a shell has no server set to ask, does a shell show the Portal sign-in it holds:
  * signed in, or no Scan server found when the sign-in found none.
@@ -76,11 +73,6 @@ export function accountSummary(chip: AccountState): string {
     case 'no-server': return `${signedInText(chip.account)} ${NO_SCAN_SERVER_TEXT}`
     default: return 'Not signed in.'
   }
-}
-
-/** The start-screen chip's accessible name and tooltip: its only words. */
-export function chipLabel(chip: AccountState): string {
-  return `Companion Account: ${accountSummary(chip)}`
 }
 
 /** The More sheet's Account item: its accessible name, and the short state under its caption. */
@@ -127,7 +119,7 @@ export async function readWhoAmI(fetchFn: typeof fetch = fetch): Promise<WhoAmI>
   }
 }
 
-/** Reads what the chip says: whoami, and in a shell the Portal sign-in it holds. Never rejects. */
+/** Reads what the item says: whoami, and in a shell the Portal sign-in it holds. Never rejects. */
 export async function readAccountState(fetchFn?: typeof fetch): Promise<AccountState> {
   const shell = isNativeShell()
   let portal: AccountFacts['portal'] = null
@@ -166,18 +158,9 @@ function markPopup(control: ControlElement, chip: AccountState): void {
   else control.removeAttribute('aria-haspopup')
 }
 
-/** Draws `chip` into the start-screen chip and the More sheet's item. A page without them is left alone. */
+/** Draws `chip` into the More sheet's item. A page without it is left alone. */
 export function drawAccountControls(doc: AccountDocument, chip: AccountState): void {
   const hidden = chip.state === 'hidden'
-  const start = doc.getElementById(ACCOUNT_CHIP_ID)
-  if (start) {
-    start.hidden = hidden
-    start.dataset['state'] = chip.state
-    // The chip's only words: the start screen's budget has none left for it (see the top of this file).
-    start.setAttribute('aria-label', chipLabel(chip))
-    start.setAttribute('title', chipLabel(chip))
-    markPopup(start, chip)
-  }
   const item = doc.getElementById(ACCOUNT_ITEM_ID)
   if (item) {
     const text = itemText(chip)
@@ -196,7 +179,7 @@ let shown: AccountState = { state: 'hidden' }
 /** Each refresh's number: an answer that comes after a newer refresh began is not drawn. */
 let refreshes = 0
 
-/** Reads the account again and redraws both controls. Never rejects. */
+/** Reads the account again and redraws the item. Never rejects. */
 export async function refreshAccountControls(doc: Document = document, fetchFn?: typeof fetch): Promise<void> {
   const mine = ++refreshes
   const chip = await readAccountState(fetchFn)
@@ -232,13 +215,11 @@ export function accountScreenOptions(chip: AccountState): { account: string | nu
 }
 
 /**
- * Wires the start-screen chip and the More sheet's Account item, and draws them. Called near the top of main(), so
- * both work on the devices where the boot gives up, as the onboarding does. A new Scan server is asked again.
+ * Wires the More sheet's Account item and draws it. Called near the top of main(), so it works on the devices where
+ * the boot gives up, as the onboarding does. A new Scan server is asked again.
  */
 export function mountAccountControls(doc: Document = document): void {
-  for (const id of [ACCOUNT_CHIP_ID, ACCOUNT_ITEM_ID]) {
-    doc.getElementById(id)?.addEventListener('click', () => { openAccount(shown, doc) })
-  }
+  doc.getElementById(ACCOUNT_ITEM_ID)?.addEventListener('click', () => { openAccount(shown, doc) })
   globalThis.addEventListener?.(SCAN_SERVER_CHANGE_EVENT, () => { void refreshAccountControls(doc) })
   void refreshAccountControls(doc)
 }

@@ -5,20 +5,21 @@
  * exist, the side panel's top corner sat under the help button, the gimbal link
  * was visible to every visitor, and the first-run copy named a button that the
  * phone never shows.
+ *
+ * The Place picker and the start screen's editor card went with the start
+ * screen (docs/factory/29-footprint-redesign/0004). Their two checks hold for
+ * what replaced them: Back leaves Your places (the place switcher) without
+ * starting a scan, and a blank New place save says why.
  */
 import { test, expect } from '@playwright/test'
 import { startArScan } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
+import { openYourPlaces } from './support/home'
 
 test('the gimbal link stays hidden for visitors', async ({ page }) => {
   await page.goto('/?mock=xr8')
   await expect(page.locator('#gimbal-link')).toHaveAttribute('hidden', '')
   await expect(page.locator('#gimbal-link')).toBeHidden()
-})
-
-test('the Place Scan Editor card is named by what it shows', async ({ page }) => {
-  await page.goto('/?mock=xr8')
-  await expect(page.locator('#start-editor-card')).toHaveAttribute('aria-label', /^Place Scan Editor\./)
 })
 
 test('the first-run copy names the prompt the phone shows', async ({ page }) => {
@@ -28,26 +29,27 @@ test('the first-run copy names the prompt the phone shows', async ({ page }) => 
   await expect(copy).not.toContainText('Tap Allow')
 })
 
-test('Back leaves the Place picker without starting a scan', async ({ page }) => {
+test('Back leaves Your places without starting a scan', async ({ page }) => {
   await page.goto('/?mock=xr8')
-  await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-  await page.click('#start-ar-btn')
-  await expect(page.locator('#place-back-btn')).toBeVisible({ timeout: 30_000 })
-  await page.click('#place-back-btn')
-  await expect(page.locator('#place-sheet')).toBeHidden()
-  // AR never started, so the start screen is still up.
+  const places = await openYourPlaces(page)
+  await page.goBack()
+  await expect(places).toHaveCount(0)
+  // AR never started, so Home is still up.
+  await expect(page.locator('#start-screen')).toBeVisible()
   await expect(page.locator('#start-ar-btn')).toBeVisible()
 })
 
-test('a blank new-place save explains itself under the Save button', async ({ page }) => {
+test('a blank new-place save explains itself under the name it needs', async ({ page }) => {
   await page.goto('/?mock=xr8')
-  await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-  await page.click('#start-ar-btn')
-  await expect(page.locator('#place-skip-btn')).toBeVisible({ timeout: 30_000 })
-  await page.click('#place-new-btn')
-  await expect(page.locator('#place-new-popup')).toBeVisible({ timeout: 10_000 })
-  await page.click('#place-new-save')
-  await expect(page.locator('#place-new-status')).toHaveText(/Enter a project name|Could not save this place/)
+  await openYourPlaces(page)
+  await page.locator('#places-new').click()
+  const form = page.getByRole('dialog', { name: 'New place' })
+  await expect(form).toBeVisible({ timeout: 10_000 })
+  await form.locator('#new-place-save').click()
+  const name = form.getByRole('textbox', { name: 'Name' })
+  await expect(name).toHaveAttribute('aria-invalid', 'true')
+  await expect(name).toHaveAccessibleDescription(/Give the place a name\./)
+  await expect(form.getByText('Give the place a name.')).toBeVisible()
 })
 
 test('the scan sheet takes the taps in its own top corner, not what is beneath it', async ({ page }) => {

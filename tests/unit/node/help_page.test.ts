@@ -67,7 +67,7 @@ test("signing in is told as each place does it, in the sign-in screen's own word
     assert.ok(signIn(surface, 'browser').includes('Sign out'))
   }
   // Where the way in is: the scanner's chip and More item, the editor's account at the bottom of its menu.
-  assert.ok(signIn('scanner', 'phone').startsWith('Tap the round account button at the top left of the start screen, or Account under More.'))
+  assert.ok(signIn('scanner', 'phone').startsWith('Tap Settings at the top of Home, or Account under More.'))
   assert.ok(signIn('editor', 'phone').startsWith('Open the Navigate menu, and tap your account at the bottom of it.'))
 })
 
@@ -106,10 +106,9 @@ test('in a phone app with no Scan server, Help leaves out what main hides there'
   const controls = (server: boolean) => helpSections('scanner', 'phone', true, server)[2]!.lines
   const without = controls(false).map((line) => line.name)
   assert.deepEqual(controls(true).map((line) => line.name).filter((name) => !without.includes(name)), ['Stream', 'Person', '3D'])
-  assert.equal(controls(false)[0]!.text, 'Pick Room, Building or Object. The ways to capture it follow, the best one here first.')
-  // The same four are what the page hides without a server (.needs-server).
+  assert.equal(controls(false)[0]!.text, controls(true)[0]!.text, 'Scan a room is the same with or without a server')
+  // The same three are what the page hides without a server (.needs-server).
   for (const id of ['stream-btn', 'person-capture-btn', 'viewer-link']) assert.match(scanner, new RegExp(`id="${id}" class="needs-server"`))
-  assert.match(scanner, /class="capture-subject needs-server" data-subject="person"/)
 
   // As the dialog draws it, in the app on its own bundle with no server saved.
   const { doc, body } = editorPage()
@@ -160,10 +159,6 @@ test('every control the scanner Help names is in the scanner, as its caption or 
       const name = line.name!
       assert.ok(namedOn(scanner, name), `index.html has ${name} (${place})`)
     }
-  }
-  // Each subject the start screen offers is the one Help names.
-  for (const subject of ['Room', 'Building', 'Object', 'Person']) {
-    assert.match(scanner, new RegExp(`class="capture-subject[^"]*"[^>]*>${subject}</button>`))
   }
 })
 

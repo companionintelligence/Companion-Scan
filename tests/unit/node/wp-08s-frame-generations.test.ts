@@ -41,7 +41,6 @@ import { isFrameId } from '../../../src/world/spatial-frame.ts'
 import {
   NEW_PLACE_DEFAULT_TYPE,
   NEW_PLACE_TYPE_OPTIONS,
-  newPlaceTypeOptionsHtml,
   PLACE_TYPE_LABELS,
 } from '../../../src/project/new-place-type.ts'
 import { applySpatialFrameWrite } from '../../../server/wp-a-projects.ts'
@@ -158,39 +157,18 @@ test('the refusal carries a sentence a person can read, which a client that pred
   assert.ok(body.error.length > 20 && body.error.length < 140 && /^[A-Z]/.test(body.error) && body.error.endsWith('.'), body.error)
 })
 
-// ── D7: the New Place form ───────────────────────────────────────────────────────────────────────
+// ── D7: what New place makes ─────────────────────────────────────────────────────────────────────
 
-test('the New Place form starts on Building, so a house is one Place with its rooms as Areas and not a chain of Places', () => {
+test('New place makes a Building, so a house is one Place with its rooms as Areas and not a chain of Places', () => {
   assert.equal(NEW_PLACE_DEFAULT_TYPE, 'building')
   assert.notEqual(NEW_PLACE_DEFAULT_TYPE, 'room', 'the default it replaced')
-  const html = newPlaceTypeOptionsHtml()
-  assert.deepEqual(NEW_PLACE_TYPE_OPTIONS.map((option) => option.value), ['building', 'floor', 'room', 'other'], 'all four are still offered, in the order they were')
-  for (const { value, label } of NEW_PLACE_TYPE_OPTIONS) {
-    assert.equal([...html.matchAll(new RegExp(`<option value="${value}"[^>]*>${label}</option>`, 'g'))].length, 1, value)
-  }
-  assert.equal([...html.matchAll(/ selected/g)].length, 1, 'exactly one is selected')
-  assert.match(html, /<option value="building" selected>Building<\/option>/)
-  assert.match(newPlaceTypeOptionsHtml('room'), /<option value="room" selected>Room<\/option>/, 'and a caller may choose another')
-  assert.doesNotMatch(newPlaceTypeOptionsHtml('room'), /value="building" selected/)
+  assert.deepEqual(NEW_PLACE_TYPE_OPTIONS.map((option) => option.value), ['building', 'floor', 'room', 'other'], 'all four are still named, in the order they were')
+  // The scanner's New place (A08) asks only a name and what the place is used as: its type is this one.
+  const list = sourceOf('src/project/place-list.ts')
+  assert.match(list, /JSON\.stringify\(\{ name: name\.trim\(\), placeType: NEW_PLACE_DEFAULT_TYPE, placeKind: kind \}\)/)
 })
 
-test('source shape: the scanner\'s New Place form takes its type list from the module, and no option carries its own `selected`', () => {
-  const main = sourceOf('src/main.ts')
-  const form = main.slice(main.indexOf('<select id="place-new-type"'), main.indexOf('</select>', main.indexOf('<select id="place-new-type"')))
-  assert.ok(form.includes('${newPlaceTypeOptionsHtml()}'), 'the options come from the module')
-  assert.doesNotMatch(form, /<option/, 'no option is written into the template')
-  assert.match(main, /import \{ newPlaceTypeOptionsHtml \} from '\.\/project\/new-place-type\.ts'/)
-})
-
-test('the New Place name field suggests a building, as the type beside it does, and not a room', () => {
-  const main = sourceOf('src/main.ts')
-  const field = /<input id="place-new-name"[^>]*>/.exec(main)?.[0] ?? ''
-  assert.match(field, /placeholder="e\.g\. Our house"/)
-  // The Area form, which is where a room is named, keeps its own example.
-  assert.match(main, /<input id="place-area-name"[^>]*placeholder="e\.g\. Living room"/)
-})
-
-test('the words for the four Place types are in one table: the form lists them and the Place picker names a level by them', () => {
+test('the words for the four Place types are in one table, and the Place picker names a level by them', () => {
   assert.deepEqual(PLACE_TYPE_LABELS, { building: 'Building', floor: 'Floor', room: 'Room', other: 'Other' })
   for (const { value, label } of NEW_PLACE_TYPE_OPTIONS) assert.equal(PLACE_TYPE_LABELS[value], label, value)
   const viewer = sourceOf('src/viewer/viewer.ts')

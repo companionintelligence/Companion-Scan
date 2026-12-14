@@ -1,6 +1,6 @@
 /**
- * "Scans on your server", on the scanner's start screen: the Places the Scan server holds and their scans, each with the way
- * into the editor (`/viewer.html?project=…&scan=…`, or the headset editor in a VR browser).
+ * What the Scan server holds, read for the scanner: its Places and their scans, each with the way into the editor
+ * (`/viewer.html?project=…&scan=…`, or the headset editor in a VR browser).
  *
  * Nothing new is asked of the server: the Places come from `GET /project-locations` and `GET /worlds`, and a Place's scans
  * from its world (`GET /projects/:id/world`), the same reads the editor makes. A Place's scans are read when it is opened.
@@ -9,34 +9,22 @@
  * scanner's own capture summary, never from the manifest's `status`, which reads 'ready' for a scan that was never
  * checked. A scan with no model file is not offered as a 3D view.
  *
- * The shaping of the server's answers is pure and tested (tests/unit/node/server_library.test.ts); the drawing at the foot
- * of this file is the only DOM code. Text goes in with textContent, and the only markup set is the fixed icon geometry.
+ * The shaping of the server's answers is pure and tested (tests/unit/node/server_library.test.ts). Home draws what it
+ * reads (src/ui/fp/home-screen.ts); the list this file used to draw on the start screen went with it.
  */
-import { apiCredentials, apiUrl, appHasNoServer, editorPath, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
-import { beginShellSignIn } from '../shared/shell-sign-in.ts'
+import { apiCredentials, apiUrl, appHasNoServer, editorPath, isNativeShell } from '../shared/api-base.ts'
 import { jobSkip } from '../shared/capture-review.ts'
 import { captureVerdict, type VerdictChip } from '../viewer/scan-health.ts'
-import { statusChip } from '../viewer/status-chip.ts'
 import { unassignedWorldWithNewestScan } from '../viewer/world-rules.ts'
-import type { ScanManifest, WorldJob } from '../world/types.ts'
-import { SIGN_IN_FAILED } from './ftue-status.ts'
-import { signInHref } from '../shared/sign-in-link.ts'
-import { icon, type IconName } from './icons.ts'
+import type { ScanManifest, WorldJob, WorldProject } from '../world/types.ts'
+import { UNASSIGNED_PLACE_ID } from '../project/place-list.ts'
 
 /** The Place the server files scans under when none was chosen (`DEFAULT_PROJECT` in server/main.ts). */
-export const UNASSIGNED_PLACE = 'proj-default'
+export const UNASSIGNED_PLACE = UNASSIGNED_PLACE_ID
 /** The world that holds scans uploaded with no Place at all. */
 const LOOSE_WORLD = 'default'
 
-/** Places and scans drawn before the person asks for all of them. */
-export const PLACES_SHOWN = 4
-export const SCANS_SHOWN = 5
-
 const TIMEOUT_MS = 10_000
-/** A list older than this is read again when the page is looked at again. */
-const STALE_AFTER_MS = 20_000
-/** A server still silent after this gets the area with its loading line, so the screen settles early. */
-const SLOW_AFTER_MS = 800
 
 // ─── Shapes ──────────────────────────────────────────────────────────────────
 
@@ -350,6 +338,15 @@ export async function readPlaces(fetchFn: typeof fetch = fetch): Promise<Read<Li
   return { ok: true, value: places }
 }
 
+/** A Place's world as the server lists it (`GET /projects/:id/world`): its scans, things and jobs, for Home (wave 29). */
+export async function readPlaceWorld(projectId: string, fetchFn: typeof fetch = fetch): Promise<Read<WorldProject>> {
+  const read = await readJson(fetchFn, `/projects/${encodeURIComponent(projectId)}/world`)
+  if (!read.ok) return read
+  const world = read.value as Partial<WorldProject> | null
+  if (!world || !Array.isArray(world.scans)) return { ok: false, problem: 'server-error' }
+  return { ok: true, value: { ...world, things: world.things ?? [], jobs: world.jobs ?? [], editPatches: world.editPatches ?? [] } as WorldProject }
+}
+
 export async function readPlaceScans(projectId: string, fetchFn: typeof fetch = fetch): Promise<Read<PlaceScans>> {
   const own = readJson(fetchFn, `/projects/${encodeURIComponent(projectId)}/world`)
   if (projectId !== UNASSIGNED_PLACE) {
@@ -414,348 +411,4 @@ export async function addUploadedScan(
   const scanId = await findUploadedScanId(upload, fetchFn)
   if (!scanId || link.getAttribute('data-upload') !== upload.filename || link.getAttribute('href') !== href) return
   link.setAttribute('href', `${href}&scan=${encodeURIComponent(scanId)}`)
-}
-
-// ─── Drawing ─────────────────────────────────────────────────────────────────
-
-export interface ServerLibraryOptions {
-  fetchFn?: typeof fetch
-  /** Whether the headset editor is offered. Tests pass their own. */
-  headset?: () => Promise<boolean>
-}
-
-export interface ServerLibrary {
-  /** Show the area and read the list. Nothing is drawn or asked before this. */
-  start(): void
-  /** Read the list again, after a sign-in or an upload. Ignored before start(). */
-  refresh(): void
-}
-
-/** Draws the area into `root` (index.html `#server-library`, shipped empty and hidden) and keeps it current. */
-export function mountServerLibrary(root: HTMLElement | null, options: ServerLibraryOptions = {}): ServerLibrary {
-  if (!root) return { start: () => {}, refresh: () => {} }
-  const doc = root.ownerDocument
-  const fetchFn: typeof fetch = options.fetchFn ?? ((input, init) => fetch(input, init))
-
-  let started = false
-  let generation = 0
-  let places: LibraryPlace[] | null = null
-  let problem: Exclude<LibraryProblem, 'no-server'> | null = null
-  let readAt = 0
-  let busy = false
-  let headset = false
-  let allPlaces = false
-  /** Whether the person has opened or closed a Place themselves. Until then the newest one is open. */
-  let chosen = false
-  let signInNote: string | null = null
-  const opened = new Set<string>()
-  const allScans = new Set<string>()
-  const scansOf = new Map<string, Read<PlaceScans>>()
-
-  const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
-    const node = doc.createElement(tag)
-    if (className) node.className = className
-    if (text) node.textContent = text
-    return node
-  }
-  /** Fixed geometry from src/ui/icons.ts, never data. */
-  const iconSpan = (name: IconName): HTMLSpanElement => {
-    const span = element('span', 'server-library-icon')
-    span.setAttribute('aria-hidden', 'true')
-    span.innerHTML = icon(name)
-    return span
-  }
-  const button = (key: string, label: string, className: string, name: IconName | null, run: () => void): HTMLButtonElement => {
-    const node = element('button', className)
-    node.type = 'button'
-    node.dataset['key'] = key
-    if (name) node.append(iconSpan(name))
-    node.append(element('span', '', label))
-    node.addEventListener('click', run)
-    return node
-  }
-  const link = (key: string, label: string, className: string, name: IconName, href: string, spoken = ''): HTMLAnchorElement => {
-    const node = element('a', className)
-    node.href = href
-    node.dataset['key'] = key
-    if (spoken) node.setAttribute('aria-label', spoken)
-    node.append(iconSpan(name), element('span', '', label))
-    return node
-  }
-
-  const head = element('div', 'server-library-head')
-  const headings = element('div', 'server-library-headings')
-  const title = element('h2', 'server-library-title', 'Scans on your server')
-  title.id = 'server-library-title'
-  const status = element('p', 'server-library-status')
-  status.setAttribute('role', 'status')
-  headings.append(title, status)
-  const again = element('button', 'server-library-refresh')
-  again.type = 'button'
-  again.setAttribute('aria-label', 'Refresh the list')
-  again.append(iconSpan('refresh'))
-  // Marked busy, not disabled: a disabled button drops the keyboard's place.
-  again.addEventListener('click', () => { if (!busy) void load() })
-  head.append(iconSpan('cloud'), headings, again)
-  const body = element('div', 'server-library-body')
-  root.setAttribute('aria-labelledby', title.id)
-  root.replaceChildren(head, body)
-
-  function signInControl(): HTMLElement {
-    if (!isNativeShell()) {
-      return link('sign-in', 'Sign in', 'server-library-action is-primary', 'link', apiUrl(signInHref(doc.defaultView?.location.search)), 'Sign in with Companion Account')
-    }
-    // An app signs in through the system browser; main.ts calls refresh() when it comes back.
-    return button('sign-in', 'Sign in', 'server-library-action is-primary', 'link', () => {
-      signInNote = null
-      void beginShellSignIn().catch(() => {
-        signInNote = SIGN_IN_FAILED
-        render()
-      })
-    })
-  }
-
-  function notice(key: string, kind: Exclude<LibraryProblem, 'no-server'>, retry: () => void, stale = false): HTMLElement {
-    const copy = problemCopy(kind, doc.defaultView?.navigator.onLine === false)
-    const box = element('div', 'server-library-notice')
-    box.dataset['problem'] = kind
-    const text = element('p', '', stale ? `${copy.long} Showing the list read earlier.` : copy.long)
-    box.append(iconSpan(kind === 'sign-in' ? 'info' : 'warning'), text)
-    if (copy.action === 'sign-in') {
-      box.append(signInControl())
-      if (signInNote) box.append(element('p', 'server-library-failed', signInNote))
-    } else if (copy.action === 'retry') {
-      box.append(button(key, 'Try again', 'server-library-action', 'refresh', retry))
-    }
-    return box
-  }
-
-  function scanRow(scan: LibraryScan, readOnly: boolean): HTMLLIElement {
-    const row = element('li', 'server-library-scan')
-    row.append(element('strong', 'server-library-scan-name', scan.name))
-    const when = scanLine(scan)
-    if (when) row.append(element('span', 'server-library-meta', when))
-
-    const chips = element('div', 'server-library-chips')
-    chips.append(statusChip(doc, scan.verdict.state, scan.verdict.label, scan.verdict.detail))
-    if (scan.processing) chips.append(statusChip(doc, scan.processing.tone, scan.processing.label, scan.processing.detail))
-    row.append(chips)
-    // A title is only for a pointer that can hover: what is wrong is also written out.
-    const why = scan.processing?.tone === 'problem' ? scan.processing.detail
-      : scan.verdict.state === 'check' || scan.verdict.state === 'problem' ? scan.verdict.detail : ''
-    if (why) row.append(element('p', 'server-library-why', why))
-
-    const actions = element('div', 'server-library-actions')
-    if (scan.hasModel) {
-      actions.append(link(`view:${scan.scanId}`, 'View 3D', 'server-library-action is-primary', 'eye', editorPath(editorSearch(scan, scan.scanId)), `View 3D: ${scan.name}`))
-      if (!readOnly) actions.append(link(`edit:${scan.scanId}`, 'Edit', 'server-library-action', 'pencil', editorPath(editorSearch(scan, scan.scanId, true)), `Edit: ${scan.name}`))
-    } else {
-      actions.append(link(`edit:${scan.scanId}`, 'Open in editor', 'server-library-action', 'pencil', editorPath(editorSearch(scan, scan.scanId)), `Open in editor: ${scan.name}`))
-    }
-    row.append(actions)
-    return row
-  }
-
-  function fillPanel(panel: HTMLElement, place: LibraryPlace): void {
-    const read = scansOf.get(place.projectId)
-    if (!read) {
-      panel.replaceChildren(element('p', 'server-library-note', 'Loading scans…'))
-      return
-    }
-    if (!read.ok) {
-      const kind = read.problem === 'no-server' ? 'server-error' : read.problem
-      panel.replaceChildren(notice(`retry:${place.projectId}`, kind, () => { void loadPlace(place.projectId) }))
-      return
-    }
-    const { scans, vrSlug, readOnly = false } = read.value
-    const parts: HTMLElement[] = []
-    if (readOnly) parts.push(element('p', 'server-library-note', 'Moving and renaming need this Place’s Edit link.'))
-    if (headset && vrSlug && !readOnly) {
-      parts.push(link(`vr:${place.projectId}`, 'Edit this place in VR', 'server-library-action server-library-vr', 'headset', vrEditorHref(vrSlug), `Edit this place in VR: ${place.name}`))
-    }
-    if (!scans.length) parts.push(element('p', 'server-library-note', 'No scans to show for this place.'))
-    const list = element('ul', 'server-library-scans')
-    const shown = allScans.has(place.projectId) ? scans : scans.slice(0, SCANS_SHOWN)
-    list.append(...shown.map((scan) => scanRow(scan, readOnly)))
-    parts.push(list)
-    if (shown.length < scans.length) {
-      parts.push(button(`more:${place.projectId}`, `Show all ${plural(scans.length, 'scan')}`, 'server-library-action', 'list', () => {
-        allScans.add(place.projectId)
-        fillPanel(panel, place)
-      }))
-    }
-    keepFocus(panel, () => panel.replaceChildren(...parts))
-  }
-
-  /** Redraw without dropping the keyboard or screen-reader position. */
-  function keepFocus(scope: HTMLElement, draw: () => void): void {
-    const active = doc.activeElement as HTMLElement | null
-    const key = active && scope.contains(active) ? active.dataset['key'] : undefined
-    draw()
-    if (key) [...scope.querySelectorAll<HTMLElement>('[data-key]')].find((node) => node.dataset['key'] === key)?.focus()
-  }
-
-  function placeItem(place: LibraryPlace, index: number): HTMLLIElement {
-    const item = element('li', 'server-library-place')
-    const toggle = element('button', 'server-library-toggle')
-    toggle.type = 'button'
-    toggle.dataset['key'] = `place:${place.projectId}`
-    const panel = element('div', 'server-library-panel')
-    panel.id = `server-library-place-${index}`
-    panel.dataset['place'] = place.projectId
-    const names = element('span', 'server-library-names')
-    names.append(element('span', 'server-library-name', place.name), element('span', 'server-library-meta', placeLine(place)))
-    const chevron = element('span', 'server-library-chevron')
-    chevron.setAttribute('aria-hidden', 'true')
-    toggle.append(iconSpan('pin'), names, chevron)
-    toggle.setAttribute('aria-controls', panel.id)
-    const show = (open: boolean): void => {
-      toggle.setAttribute('aria-expanded', String(open))
-      panel.hidden = !open
-    }
-    show(opened.has(place.projectId))
-    if (opened.has(place.projectId)) fillPanel(panel, place)
-    toggle.addEventListener('click', () => {
-      chosen = true
-      const open = !opened.has(place.projectId)
-      if (open) opened.add(place.projectId)
-      else opened.delete(place.projectId)
-      show(open)
-      if (!open) return
-      fillPanel(panel, place)
-      if (!scansOf.get(place.projectId)?.ok) void loadPlace(place.projectId)
-    })
-    item.append(toggle, panel)
-    return item
-  }
-
-  function render(): void {
-    again.setAttribute('aria-busy', String(busy))
-    const summary = busy && !places ? 'Loading…'
-      : problem ? problemCopy(problem, doc.defaultView?.navigator.onLine === false).short
-        : places ? summaryLine(places) : ''
-    // Written only when it changes, so a screen reader is not told the same line again.
-    if (status.textContent !== summary) status.textContent = summary
-    keepFocus(body, () => {
-      const parts: HTMLElement[] = []
-      if (problem) parts.push(notice('retry', problem, () => { void load() }, Boolean(places?.length)))
-      if (places && !places.length && !problem) parts.push(element('p', 'server-library-note', 'Scans you upload to your server show up here.'))
-      if (places?.length) {
-        const list = element('ul', 'server-library-places')
-        const shown = allPlaces ? places : places.slice(0, PLACES_SHOWN)
-        list.append(...shown.map(placeItem))
-        parts.push(list)
-        if (shown.length < places.length) {
-          parts.push(button('all-places', `Show all ${plural(places.length, 'place')}`, 'server-library-action', 'list', () => {
-            allPlaces = true
-            render()
-          }))
-        }
-      }
-      body.replaceChildren(...parts)
-    })
-  }
-
-  async function loadPlace(projectId: string): Promise<void> {
-    const asked = generation
-    const place = places?.find((candidate) => candidate.projectId === projectId)
-    if (!place) return
-    let read = await readPlaceScans(projectId, fetchFn)
-    // The list answered and this Place did not: if the list still does, the world's own rules refuse it, not sign-in.
-    if (!read.ok && (read.problem === 'sign-in' || read.problem === 'closed') && (await readJson(fetchFn, '/project-locations')).ok) {
-      read = { ok: false, problem: 'refused' }
-    }
-    if (read.ok && read.value.vrSlug && !(await maySave(read.value.vrSlug, fetchFn))) {
-      read = { ok: true, value: { ...read.value, readOnly: true } }
-    }
-    if (asked !== generation) return
-    scansOf.set(projectId, read)
-    const panel = [...body.querySelectorAll<HTMLElement>('.server-library-panel')].find((node) => node.dataset['place'] === projectId)
-    const current = places?.find((candidate) => candidate.projectId === projectId)
-    if (panel && current) fillPanel(panel, current)
-  }
-
-  async function load(): Promise<void> {
-    if (!started) return
-    if (appHasNoServer()) {
-      root!.hidden = true
-      return
-    }
-    const asked = ++generation
-    busy = true
-    render()
-    const slow = setTimeout(() => { if (asked === generation) root!.hidden = false }, SLOW_AFTER_MS)
-    const read = await readPlaces(fetchFn)
-    clearTimeout(slow)
-    if (asked !== generation) return
-    busy = false
-    readAt = Date.now()
-    if (!read.ok && read.problem === 'no-server') {
-      root!.hidden = true
-      return
-    }
-    root!.hidden = false
-    if (read.ok) {
-      places = read.value
-      problem = null
-      for (const id of [...scansOf.keys()]) if (!opened.has(id)) scansOf.delete(id)
-      // The newest Place is open, so the last scans are one tap away.
-      if (!chosen && places.length) {
-        opened.clear()
-        opened.add(places[0]!.projectId)
-      }
-    } else {
-      problem = read.problem as Exclude<LibraryProblem, 'no-server'>
-      // Without a session, what an earlier one could read is not left on the screen.
-      if (problem === 'sign-in' || problem === 'closed' || problem === 'refused') {
-        places = null
-        scansOf.clear()
-      }
-    }
-    render()
-    if (read.ok) await Promise.all((places ?? []).filter((place) => opened.has(place.projectId)).map((place) => loadPlace(place.projectId)))
-  }
-
-  function reset(): void {
-    generation += 1
-    places = null
-    problem = null
-    busy = false
-    allPlaces = false
-    chosen = false
-    signInNote = null
-    opened.clear()
-    allScans.clear()
-    scansOf.clear()
-  }
-
-  function listen(): void {
-    const view = doc.defaultView
-    // The start screen is removed when a scan begins: nothing is read for a list that is gone.
-    const stale = (): boolean => root!.isConnected && Date.now() - readAt > STALE_AFTER_MS
-    globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => {
-      if (!root!.isConnected) return
-      // Another server's Places must not stay on screen while the new one is asked.
-      reset()
-      root!.hidden = true
-      void load()
-    })
-    view?.addEventListener('online', () => { if (root!.isConnected) void load() })
-    view?.addEventListener('pageshow', (event) => { if ((event as PageTransitionEvent).persisted && root!.isConnected) void load() })
-    doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'visible' && stale()) void load() })
-  }
-
-  return {
-    start: () => {
-      if (started) return
-      started = true
-      listen()
-      void (options.headset ?? headsetBrowser)().then((supported) => {
-        headset = supported
-        if (supported && places) render()
-      })
-      void load()
-    },
-    refresh: () => { void load() },
-  }
 }

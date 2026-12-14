@@ -723,19 +723,14 @@ test('a real return visit that matched stamps the held frame\'s id and writes no
 test('source shape: the page runs the calibration through the Place-reference run, persists with `replaces`, and the modal draws its labels from the copy module', () => {
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
   assert.match(main, /import \{ runProjectCalibration \} from '\.\/ar\/calibration-run'/)
-  assert.match(main, /exits: \{\n\s+selected: \(\) => selectedProject,\n\s+choosePlace: \(\) => openPlacePickerAndWait\(requestPlaceSelection\),\n\s+settle: \(\) => whenFramesSettled\(projectStore\),\n\s+\},/)
+  // "Wrong Place? Choose another" opens the place switcher over the camera (docs/factory/29-footprint-redesign/0004).
+  assert.match(main, /exits: \{\n\s+selected: \(\) => selectedProject,\n(?:\s*\/\/[^\n]*\n)*\s+choosePlace: \(\) => openPlacePickerAndWait\(homeScreen\n\s+\? \(afterSelection, _purpose, onDismiss\) => homeScreen\?\.openSwitcher\(\{ onChosen: afterSelection, onDismiss \}\)\n\s+: null\),\n\s+settle: \(\) => whenFramesSettled\(projectStore\),\n\s+\},/)
   assert.match(main, /replaces: calibration\.replaces,/)
-  assert.doesNotMatch(main, /project: selectedProject,\n\s+canvas,/, 'the Place comes from `exits.selected()`, which the picker changes, and not from a value fixed when the page started')
-  assert.match(main, /pendingDismissAction = onDismiss \?\? null/, 'the picker tells whoever opened it that it was left without a choice')
-  // Every way the sheet closes without a Place reaches the waiting flow, and a Place that is chosen does not leave a stale dismissal behind.
-  assert.match(main, /const dismissSheet = \(\): void => \{\n\s+pendingSelectionAction = null\n\s+sheet\.hidden = true\n\s+const dismissed = pendingDismissAction\n\s+pendingDismissAction = null\n\s+dismissed\?\.\(\)\n\s+\}/)
-  assert.match(main, /\.querySelector<HTMLButtonElement>\('#place-back-btn'\)\?\.addEventListener\('click', dismissSheet\)/, 'Back')
-  assert.match(main, /if \(event\.target === sheet\) dismissSheet\(\)/, 'a tap outside the sheet')
-  assert.equal(
-    main.match(/pendingSelectionAction = null\n\s+pendingDismissAction = null\n\s+action\?\.\(\)/g)?.length,
-    2,
-    'Continue, and the Place that is made: a choice is not a dismissal',
-  )
+  assert.doesNotMatch(main, /project: selectedProject,\n\s+canvas,/, 'the Place comes from `exits.selected()`, which the switcher changes, and not from a value fixed when the page started')
+  // However the switcher closes, the waiting flow hears of it: a place opened or made is a choice, anything else a dismissal.
+  const switcher = readFileSync(join(ROOT, 'src/ui/fp/home-screen.ts'), 'utf8')
+  assert.match(switcher, /onClose: \(\) => \{\n\s+switcher = null\n\s+if \(chosen\) opened\.onChosen\?\.\(\)\n\s+else opened\.onDismiss\?\.\(\)\n\s+\},/)
+  assert.equal(switcher.match(/chosen = true\n\s+open\((?:place|made\.place)\)/g)?.length, 2, 'a place opened, and the place that is made')
   const shell = readFileSync(join(ROOT, 'src/ar/project-calibration.ts'), 'utf8')
   assert.match(shell, /id="project-calibration-override" type="button" class="project-calibration-link" hidden>\$\{REPLACE_REFERENCE_LABEL\}<\/button>/)
   assert.match(shell, /id="project-calibration-improve" type="button" class="project-calibration-link" hidden>\$\{IMPROVE_REFERENCE_LABEL\}<\/button>/)

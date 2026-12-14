@@ -1642,10 +1642,11 @@ test('source shape: the calibration commit hands the frame to the sync module, a
   assert.ok(commit > 0 && outcomeWrite > commit && note > outcomeWrite, 'the note follows the calibration outcome, which follows the send')
 })
 
-test('source shape: a waiting frame is sent when the page loads, when the connection comes back and when the picker opens', () => {
+test('source shape: a waiting frame is sent when the page loads, when the connection comes back and when the place switcher opens', () => {
   const main = mainSource()
   assert.match(main, /if \(!readOnlyScanner\) \{\n\s+void retryPendingFrames\(projectStore, undefined, 'load'\)\n\s+globalThis\.addEventListener\('online', \(\) => void retryPendingFrames\(projectStore, undefined, 'online'\)\)/)
-  assert.match(main, /void render\(\)\n\s+void retryPendingFrames\(projectStore, undefined, 'picker'\)\.then\(\(\{ changed \}\) => \{/)
+  assert.match(main, /opened: \(\) => \{\n\s+if \(!readOnlyScanner\) void retryPendingFrames\(projectStore, undefined, 'picker'\)\n\s+\},/)
+  assert.match(readFileSync(new URL('../../../src/ui/fp/home-screen.ts', import.meta.url), 'utf8'), /if \(switcher\?\.sheet\.open\) return\n\s+options\.opened\?\.\(\)/)
 })
 
 test('source shape: what the server says about a frame reaches the Place the page works with, and a lost race stops the stamp', () => {
@@ -1659,29 +1660,21 @@ test('source shape: what the server says about a frame reaches the Place the pag
   assert.ok(waitsForRetry > 0 && waitsForRetry < calibrationOpens, 'the calibration opens after the retry that is running has finished, or after the wait')
 })
 
-test('source shape: creating a Place or an Area asks not to be queued, reads the answer as a Place, and refuses a queued one in words', () => {
+test('source shape: New place asks not to be queued, reads the answer as a Place, and refuses a queued one in words', () => {
   const main = mainSource()
-  assert.match(main, /headers: \{ 'Content-Type': 'application\/json', \.\.\.noQueueHeaders\(\) \},\n\s+body: JSON\.stringify\(\{ name, placeType, address, geoPose \}\),/)
-  assert.match(main, /method: 'PUT', headers: \{ 'Content-Type': 'application\/json', \.\.\.noQueueHeaders\(\) \}, body: JSON\.stringify\(update\),/, 'the Area write too')
-  assert.match(main, /const created = response \? await readCreatedPlace\(response\)/)
-  assert.match(main, /const saved = response \? await readCreatedPlace\(response\)/)
-  assert.match(main, /created\.reason === 'needs-connection' \? PLACE_NEEDS_CONNECTION/)
-  assert.match(main, /saved\.reason === 'needs-connection' \? AREA_NEEDS_CONNECTION/)
+  // POST /projects from New place (src/project/place-list.ts createPlace, src/ui/fp/home-screen.ts).
+  assert.match(main, /sendNewPlace: \(body\) => fetch\(apiUrl\('\/projects'\), \{\n\s+method: 'POST',\n\s+headers: \{ 'Content-Type': 'application\/json', \.\.\.noQueueHeaders\(\) \},\n\s+body,\n\s+\}\)\.catch\(\(\) => null\),/)
+  const list = readFileSync(new URL('../../../src/project/place-list.ts', import.meta.url), 'utf8')
+  assert.match(list, /const created = response \? await readCreatedPlace\(response\)/)
+  const home = readFileSync(new URL('../../../src/ui/fp/home-screen.ts', import.meta.url), 'utf8')
+  assert.match(home, /if \(!made\.ok\) return made\.reason === 'needs-connection' \? PLACE_NEEDS_CONNECTION : PLACE_NOT_SAVED/)
   assert.equal(PLACE_NEEDS_CONNECTION, 'Creating a Place needs a connection')
-})
-
-test('source shape: the picker marks a Place whose frame is not saved, in its list and on the one that is selected, and draws the frame that stands for it', () => {
-  const main = mainSource()
-  assert.match(main, /const waiting = await projectStore\.listPendingFrames\(\)\.catch\(\(\) => \[\]\)/)
-  assert.match(main, /const projects = listed\.map\(project => withPendingFrame\(project, waiting\)\)/)
-  assert.match(main, /unsynced\.has\(project\.projectId\) \? ` · \$\{FRAME_NOT_SYNCED_TEXT\}` : ''/, 'the list row')
-  assert.match(main, /unsynced\.has\(currentSelected\.projectId\) \? ` · \$\{FRAME_NOT_SYNCED_TEXT\}` : ''/, 'the selected Place')
 })
 
 test('source shape: the starting Place comes from the resolver, which is told whether the list succeeded, and a choice made by query is remembered', () => {
   const main = mainSource()
   assert.match(main, /return resolveInitialPlace\(\{\n\s+store: projectStore,\n\s+list: await fetchPlaceList\(\),/)
-  assert.match(main, /onQueryChoice: \(projectId\) => sessionStorage\.setItem\(PLACE_SELECTION_SESSION_KEY, JSON\.stringify\(\{ projectId \}\)\),/)
+  assert.match(main, /onQueryChoice: \(projectId\) => rememberPlaceSelection\(projectId\),/)
 })
 
 test('the two refusals read as short sentences', () => {

@@ -10,7 +10,6 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { AUTO_CAPTURE_KEY } from '../src/shared/storage-keys'
-import { dismissPlacePicker } from './support/start-scan'
 
 type Vec3 = { x: number; y: number; z: number }
 interface PanelHook {
@@ -75,7 +74,6 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
 
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.click('#start-ar-btn')
-    await dismissPlacePicker(page)
 
     // The panel is placed in front of the viewer once the session gives a pose.
     await expect.poll(async () => (await panel(page))?.placed ?? false, {
@@ -142,7 +140,6 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     // viewport to nothing), so the camera model applies.
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.click('#start-ar-btn')
-    await dismissPlacePicker(page)
     await expect.poll(async () => (await panel(page) as never as { state?: { pose?: string } } | null)?.state?.pose ?? '', {
       timeout: 30_000,
     }).toBe('pose: the camera (offset 0, -0.02, -0.05 m, fov 60°; from the address)')

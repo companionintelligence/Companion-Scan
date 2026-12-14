@@ -9161,6 +9161,7 @@ app.post('/projects', async (c) => {
   const body = parsed as {
     name?: string
     placeType?: ProjectRecord['placeType']
+    placeKind?: ProjectRecord['placeKind']
     parentProjectId?: string | null
     address?: string
     notes?: string
@@ -9176,6 +9177,7 @@ app.post('/projects', async (c) => {
       projectId: `proj-${now}`,
       name,
       placeType: body.placeType,
+      ...(body.placeKind !== undefined ? { placeKind: body.placeKind } : {}),
       parentProjectId: body.parentProjectId ?? null,
       address: body.address,
       notes: body.notes,

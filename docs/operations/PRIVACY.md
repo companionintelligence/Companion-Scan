@@ -108,7 +108,7 @@ revokes the sign-in at the Portal and forgets the tokens on the device, whether 
 (`tests/unit/node/portal_device_sign_in.test.ts`, `tests/unit/node/portal_keystore.test.ts`). Neither the iOS Keychain
 store nor the Android Keystore store has run on a phone (`mobile/README.md`, Not done).
 
-**The iOS app's "Make a splat on this iPhone" sends nothing unless the person sends a finished splat to their Scan server**
+**The iOS app's "Photo-real on this iPhone" sends nothing unless the person sends a finished splat to their Scan server**
 (`mobile/ios/SplatKit`, ARKit capture and 3D Gaussian splat training on the phone). No code in the package makes a network
 request or reads the location. What it keeps on the phone:
 

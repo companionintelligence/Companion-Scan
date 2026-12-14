@@ -150,7 +150,7 @@
          whether the scan is any good. Everything the old five-step version
          explained (capture modes, the quality chip, export) is a control the
          user can see on screen, labelled where it lives — a tutorial read once
-         and forgotten was the wrong place for it. Re-openable any time via #help-btn.
+         and forgotten was the wrong place for it. Re-openable any time from Home's Settings.
          The second step also reports what this install can reach (Companion Memory,
          the model, sign-in). Those rows count against the first-run word budget, so
          adding copy to this overlay means re-measuring it there.
@@ -183,129 +183,17 @@
       <button id="onboard-next-btn">Continue</button>
     </div>
 
-    <!-- Persistent help button — visible during scanning -->
-    <button id="help-btn" aria-label="Show scanning help">?</button>
-
-    <!-- Start screen: one question, then one recommended method. The cards
-         below are the methods, one per control, and which of them is on screen
-         is decided by renderCaptureChoice() in src/main.ts — not by the person,
-         who would have to know what their phone can do to decide it.
-         #start-ar-btn stays a real <button> so Safari grants iOS motion
-         permission from its click handler. -->
-    <div id="start-screen">
-      <!-- Companion Account sign-in, without the onboarding overlay (src/ui/account-chip.ts). Ships hidden, and has
-           no word of its own: its state is its colour, its words are the aria-label and title it is given, and the
-           start screen's word budget, which has none to spare, counts neither (tests/support/startup-budget.ts). -->
-      <button id="start-account-chip" type="button" hidden aria-label="Companion Account" title="Companion Account"><svg width="22px" height="22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.6 18.4a6.2 6.2 0 0 1 10.8 0"/></svg></button>
-      <div id="start-brand">
-        <img id="start-brand-mark" src="/brand-mark.svg" alt="" width="54" height="54" />
-        <div id="start-eyebrow">Companion Intelligence</div>
-        <div id="start-title">Companion Scan</div>
-        <div id="start-subtitle">Kept on your server</div>
-      </div>
-
-      <!-- The one question. Everything below is worked out from the answer and
-           from what this device turns out to be able to do — see
-           renderCaptureChoice() in src/main.ts and resolveCapture() in
-           src/capture/capture-intent.ts. "Room" is preselected because it is
-           what most captures are, and because a screen that demands an answer
-           before it will show anything has added a tap for everyone. -->
-      <div id="capture-intent">
-        <div id="capture-question">What are you capturing?</div>
-        <div id="capture-subjects" role="group" aria-label="What are you capturing?">
-          <button type="button" class="capture-subject" data-subject="room" aria-pressed="true">Room</button>
-          <button type="button" class="capture-subject" data-subject="place" aria-pressed="false">Building</button>
-          <button type="button" class="capture-subject" data-subject="object" aria-pressed="false">Object</button>
-          <button type="button" class="capture-subject needs-server" data-subject="person" aria-pressed="false">Person</button>
-        </div>
-      </div>
-
-      <div id="start-paths" role="group" aria-label="How to capture it">
-        <!-- Path 1 — live AR (primary). Must stay a <button>: the iOS motion
-             permission request in its click handler needs a real user gesture.
-             Ships `disabled aria-busy` on purpose — this markup paints before
-             any script runs, and a tap then would be silently dropped. main.ts
-             attaches the handler at the top of its boot (section 0) and clears
-             both there, so the not-pressable state lasts ~50ms in practice —
-             and stays put if the bundle never loads at all. -->
-        <button id="start-ar-btn" class="start-path" data-recommended="true" aria-label="Walk the room — hold your phone up and walk slowly round the room. A 3D map with things placed as you go." disabled aria-busy="true">
-          <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="2.2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 16.2a6 6 0 0 0 0-8.4"/><path d="M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 19.2a10.2 10.2 0 0 0 0-14.4"/></svg></span>
-          <span class="start-path-copy">
-            <span class="start-path-title">Walk the room</span>
-            <span class="start-path-sub">Walk slowly with the phone up · 3D map of the room</span>
-            <span class="start-path-status" aria-live="polite">Preparing…</span>
-          </span>
-        </button>
-
-        <!-- The upload path. Ships `hidden`; renderCaptureChoice() shows every
-             method that can run here, the recommended one marked and first.
-
-             The copy here is written per subject by renderCaptureChoice() —
-             filming a room and photographing a chair are not the same
-             instruction. Hidden also costs no words, which is what pays for
-             the question above (tests/support/startup-budget.ts: the budget
-             counts the rendered text of #start-screen, and hidden text is not
-             in it).
-
-             Whatever the subject, the sentence keeps saying that an upload
-             rebuilds the room and catalogues nothing in it — measured: every
-             frame of a walkthrough registered, 0 of 29 objects placed, because
-             its frames do not record where the camera was standing. The full
-             version is uploadExpectation() in src/capture/upload-expectation.ts,
-             which the Place modal shows before the picker opens. -->
-        <button id="start-upload-card" class="start-path needs-server" type="button" hidden aria-label="Film a walkthrough — film as you walk round the room, then hand it over">
-          <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="1.8"/><path d="M8 5v14M16 5v14M3 9.7h5M3 14.3h5M16 9.7h5M16 14.3h5"/></svg></span>
-          <span class="start-path-copy">
-            <span id="upload-video-btn" class="start-path-title">Film a walkthrough</span>
-            <span class="start-path-sub">Film as you walk · size not measured</span>
-          </span>
-        </button>
-        <input id="upload-video-input" type="file" accept="video/*,image/jpeg,image/png,image/webp" multiple class="is-hidden" />
-
-        <!-- The tripod path: a phone set down, swept, carried, swept again.
-             Nothing tracks the phone anywhere in it, which is the whole point
-             — the test phone cannot run a live capture at all, and this is the
-             method that is recommended there rather than being the third
-             option on a list it was never going to reach. Measured: one spot
-             swept in place gave 3 of 17 usable photos and no room at all; five
-             spots gave 36 of 36 and 9,914 points. Hence "3 to 5" — a single
-             sweep is not a capture, and the sheet this opens refuses to send
-             one.
-
-             Ships `hidden` for the same reason as the card above, and its copy
-             no longer promises a true-to-size room: what five spots produce is
-             an exact SHAPE, whose size is only pinned down once something of
-             known length is measured in it. The longer version of what the
-             path is for is in src/capture/station-capture.ts, shown in the
-             sheet — one tap in, where there is room for it. -->
-        <button id="start-tripod-card" class="start-path needs-server" type="button" hidden aria-label="Sweep from a tripod — sweep, move the tripod, sweep again, 3 to 5 spots">
-          <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="7.6" y="3.4" width="8.8" height="5" rx="1.3"/><path d="M12 8.4v2.9M12 11.3 6.6 20.6M12 11.3l5.4 9.3M12 11.3v9.3M8.9 17.4h6.2"/></svg></span>
-          <span class="start-path-copy">
-            <span class="start-path-title">Sweep from a tripod</span>
-            <span class="start-path-sub">Sweep 3 to 5 spots · size not measured</span>
-          </span>
-        </button>
-
-        <!-- The iOS app's on-device splat solve (mobile/ios/SplatKit). Ships hidden and is unhidden by
-             src/ar/splat-solve.ts only in the iOS app on a phone that can train, so it costs no words
-             anywhere else. It needs no Scan server: nothing it captures leaves the phone. -->
-        <button id="start-splat-card" class="start-path" type="button" hidden aria-label="Make a splat on this iPhone — walk round it, and the phone trains a 3D splat. Nothing is uploaded.">
-          <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 8 4.4v9.2L12 21l-8-4.4V7.4z"/><path d="M4 7.4 12 12l8-4.6M12 12v9"/><circle cx="8" cy="13.5" r="0.9"/><circle cx="15.5" cy="15" r="0.9"/><circle cx="12" cy="7.5" r="0.9"/></svg></span>
-          <span class="start-path-copy">
-            <span class="start-path-title">Make a splat on this iPhone</span>
-            <span class="start-path-sub">Trained on the phone · nothing is uploaded</span>
-          </span>
-        </button>
-        <div id="start-splat-note" aria-live="polite" hidden></div>
-
-        <a id="start-editor-card" class="start-path needs-server" href="/viewer.html" aria-label="Place Scan Editor. Explore and edit existing places.">
-          <span class="start-path-icon" aria-hidden="true"><svg width="24px" height="24px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5.5h16v13H4z"/><path d="M8 3.5v4M16 3.5v4M8 16.5h8M8 12.5h5"/></svg></span>
-          <span class="start-path-copy">
-            <span class="start-path-title">Place Scan Editor</span>
-            <span class="start-path-sub">Open and edit the places already scanned.</span>
-          </span>
-        </a>
-      </div>
+    <!-- Home (A06, A07): drawn into #start-screen by src/ui/fp/home.ts at the top of main(), which keeps the id, so the walk
+         still removes it when AR starts. What is here before the script runs is Scan a room and the controls the boot fills
+         in that have no place of their own on Home yet (docs/factory/29-footprint-redesign/0004); Home moves Scan a room
+         into its pinned block and the rest under its ways to scan. -->
+    <div id="start-screen" class="fp-page fp-home">
+      <!-- Scan a room. Must stay a <button>: the iOS motion permission request in its click handler needs a real user
+           gesture. Ships `disabled aria-busy` on purpose: this markup paints before any script runs, and a tap then would
+           be silently dropped. main.ts attaches the handler at the top of its boot (section 0) and clears both there. The
+           status line is for a screen reader: Preparing, Starting AR, or why it can't start. -->
+      <button id="start-ar-btn" class="fp-btn is-primary is-block" type="button" disabled aria-busy="true"><svg class="fp-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/></svg><span class="fp-btn-label">Scan a room</span><span class="start-path-status fp-sr-only" aria-live="polite">Preparing…</span></button>
+      <input id="upload-video-input" type="file" accept="video/*,image/jpeg,image/png,image/webp" multiple class="is-hidden" />
 
       <!-- The LiDAR layer's switch (src/ar/lidar-layer.ts). Ships `hidden` and is unhidden by main.ts only in the iOS app on a
            phone or pad whose plugin says it has a LiDAR scanner, so it costs no words anywhere else (the startup budget counts
@@ -322,23 +210,12 @@
         <div id="lidar-layer-note" class="start-lidar-note" hidden>Saved in the 3D model, in colour.</div>
       </div>
 
-      <!-- A phone app with no Scan server (src/ui/no-server.ts): what needs one, and the way to add it. The
-           controls that need one carry .needs-server and are hidden while there is none. -->
-      <div id="no-server-note" class="start-no-server" hidden>
-        <span>Filming and tripod sweeps need a Scan server.</span>
-        <button type="button" id="no-server-add" class="ci-inline-btn">Add server</button>
-      </div>
-
       <!-- The 3D models walks kept on this phone, with no Scan server (src/ui/kept-models.ts, iOS only): shown once
            there is one. -->
       <button type="button" id="kept-models-btn" class="ci-inline-btn" hidden></button>
 
       <!-- The scans this phone keeps until the server has them (src/ui/scan-outbox-ui.ts): shown while one is waiting. -->
       <button type="button" id="scan-outbox-btn" class="ci-inline-btn" hidden></button>
-
-      <!-- Why this method and not a better one, when that is worth saying.
-           Written by renderCaptureChoice() from the resolver's note. -->
-      <div id="capture-note" aria-live="polite" hidden></div>
 
       <!-- Upload progress / result line, driven by wireVideoUpload() -->
       <div id="upload-video-progress" aria-live="polite" class="scan-upload-progress"></div>
@@ -348,10 +225,6 @@
 
       <!-- Per-platform guidance, populated + unhidden by main.ts when no AR runtime is available -->
       <div id="ar-help" hidden class="scan-ar-help"></div>
-
-      <!-- The server's Places and scans, with the way into the editor, drawn by src/ui/server-library.ts once a Scan
-           server answers and any first run is over. Ships hidden and empty, so it costs no words before that. -->
-      <section id="server-library" class="needs-server" hidden></section>
 
       <!-- The phone apps' privacy policy, unhidden there by mountStartPrivacyLink() (src/ui/legal-notices.ts). -->
       <a id="start-privacy-link" target="_blank" rel="noopener noreferrer" hidden>Privacy policy</a>
@@ -567,11 +440,10 @@
       }, 10000)
     </script>
     <script>
-      // The iOS app with no saved server keeps scans on the phone: while the app module loads, the header does not say
-      // otherwise and what needs a server (.needs-server) is not offered. src/ui/no-server.ts keeps both in step after.
+      // The iOS app with no saved server keeps scans on the phone: while the app module loads, what needs a server
+      // (.needs-server) is not offered. src/ui/no-server.ts keeps it in step after.
       if (location.protocol === 'capacitor:' && !localStorage.getItem('companion-scan-server')) {
         document.documentElement.classList.add('scan-no-server')
-        document.getElementById('start-subtitle').textContent = 'Kept on this phone'
       }
     </script>
     <script type="module" src="/src/main.ts"></script>

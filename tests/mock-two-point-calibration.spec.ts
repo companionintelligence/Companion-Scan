@@ -85,38 +85,22 @@ async function deletePlace(request: APIRequestContext, id: string | null): Promi
   if (id) await request.delete(`/projects/${id}`).catch(() => {})
 }
 
-/** Boot the mock AR session with `placeName` selected, so calibration runs. */
-async function startArWithPlace(page: Page, placeName: string, query = ''): Promise<void> {
-  await page.goto(`/?mock=xr8${query}`)
+/**
+ * Boot the mock AR session with `place` selected, so calibration runs. With no place there is no `selectedProject`,
+ * and calibration is skipped entirely. The place is chosen by the link (`?project=`), as the editor's links choose it;
+ * Scan a room then starts the walk in it with no sheet first (docs/factory/29-footprint-redesign/0004).
+ */
+async function startArWithPlace(page: Page, place: { id: string; name: string }, query = ''): Promise<void> {
+  await page.goto(`/?mock=xr8&project=${encodeURIComponent(place.id)}${query}`)
   await page.locator('#start-ar-btn').waitFor({ state: 'attached', timeout: 30_000 })
   await page.waitForFunction(
     () => !(document.getElementById('start-ar-btn') as HTMLButtonElement | null)?.disabled,
     null,
     { timeout: 30_000 },
   )
-  // The button is enabled before the page has its Places ready, and a press in that gap is dropped with a line that
-  // says "Preparing projects…" behind the start screen (src/main.ts). On a loaded machine the gap is long enough to
-  // hit, and the sheet below then never comes: press again until it is up. A press once the sheet is open does nothing.
-  await expect(async () => {
-    if (!(await page.locator('#place-nearby-btn').isVisible())) await page.click('#start-ar-btn', { timeout: 5_000 })
-    await expect(page.locator('#place-nearby-btn')).toBeVisible({ timeout: 5_000 })
-  }).toPass({ timeout: 120_000 })
-
-  // Wave 09 gates AR behind the Scanner Location sheet: with no Place picked
-  // there is no `selectedProject`, and calibration is skipped entirely.
-  await page.locator('#place-nearby-btn').click()
-  await expect(async () => {
-    const picked = await page.evaluate((wanted) => {
-      const row = Array.from(document.querySelectorAll('button,li,[role=button]'))
-        .find((el) => (el.textContent ?? '').includes(wanted))
-      if (!row) return false
-      ;(row as HTMLElement).click()
-      return true
-    }, placeName)
-    expect(picked, `nearby list has no row for ${placeName}`).toBeTruthy()
-  }).toPass({ timeout: 20_000 })
-
-  await page.locator('#place-continue-btn').click()
+  // Home names the place once the page has read it; a walk started before then would not be in it.
+  await expect(page.locator('#home-place-name')).toHaveText(place.name, { timeout: 60_000 })
+  await page.click('#start-ar-btn')
   await page.locator(CALIB).waitFor({ state: 'attached', timeout: 30_000 })
 }
 
@@ -351,7 +335,7 @@ test.describe('two-point calibration', () => {
   test('opens on the ground stage, and a tap cannot skip ahead of it', async ({ page, request }) => {
     const place = await createPlace(request, 'stages')
     try {
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
 
       // Stage order is the safety property: nothing may be placed against an
       // unestablished ground plane.
@@ -376,7 +360,7 @@ test.describe('two-point calibration', () => {
   test('skipping unmounts the overlay and lets scanning proceed uncalibrated', async ({ page, request }) => {
     const place = await createPlace(request, 'skip')
     try {
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await page.locator('#project-calibration-skip').click()
 
       await expect(page.locator(CALIB)).toHaveCount(0)
@@ -395,7 +379,7 @@ test.describe('two-point calibration', () => {
   test('places both markers, reports the separation, and persists a two-point frame', async ({ page, request }) => {
     const place = await createPlace(request, 'commit')
     try {
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
 
       // Freeze the mock's pose, as every test here that commits does. Its hit points are not on the rays a lens would
@@ -461,7 +445,7 @@ test.describe('two-point calibration', () => {
   test('a baseline shorter than the minimum cannot be committed', async ({ page, request }) => {
     const place = await createPlace(request, 'short')
     try {
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
 
       // Freeze the mock's pose first. Without this the camera keeps moving
@@ -507,7 +491,7 @@ test.describe('two-point calibration', () => {
     })
     let frameId = ''
     try {
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
       await placeBothMarkers(page, { a: 'north door frame', b: 'radiator corner' })
 
@@ -568,7 +552,7 @@ test.describe('two-point calibration', () => {
     const place = await createPlace(request, 'return')
     try {
       // Visit 1 — establishes the frame and both photos.
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
       await placeBothMarkers(page, { a: 'north door frame', b: 'radiator corner' })
       await expect(async () => {
@@ -576,7 +560,7 @@ test.describe('two-point calibration', () => {
       }).toPass({ timeout: 20_000 })
 
       // Visit 2 — same Place, fresh session.
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
 
       const figure = page.locator('#project-calibration-reference-figure')
@@ -650,7 +634,7 @@ test.describe('two-point calibration', () => {
         },
       })
 
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
 
       const img = page.locator('#project-calibration-reference-img')
@@ -692,7 +676,7 @@ test.describe('two-point calibration', () => {
         toleranceM: 0.15,
       })
 
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
 
       // An empty panel would read as "there is nothing to match", which on a
@@ -713,7 +697,7 @@ test.describe('two-point calibration', () => {
   test('going offline mid-calibration still commits, keeps the frame and the bytes locally, and records where the photos will be served from', async ({ page, context, request }) => {
     const place = await createPlace(request, 'offline')
     try {
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
 
       // Real browser-level offline, not a page route: `/projects` is a
@@ -820,7 +804,7 @@ test.describe('two-point calibration', () => {
       // silently and looked like AR was broken. The mock used to fire onStart
       // synchronously inside run(), which made it strictly more forgiving than
       // the device and is why no test caught this.
-      await startArWithPlace(page, place.name, '&mockSceneDelay=6')
+      await startArWithPlace(page, place, '&mockSceneDelay=6')
 
       await expect(async () => {
         expect(await sceneObjectNames(page)).toContain('calibration floor plane')
@@ -849,7 +833,7 @@ test.describe('two-point calibration', () => {
     test(`${arm.name}, and commits a two-point frame either way`, async ({ page, request }) => {
       const place = await createPlace(request, `tap${arm.bursts}`)
       try {
-        await startArWithPlace(page, place.name, arm.query)
+        await startArWithPlace(page, place, arm.query)
         await reachLandmarkStage(page)
         // Count the bursts the provider opens: each is a pipeline module named for it, added while the session runs.
         await page.evaluate(() => {
@@ -877,7 +861,7 @@ test.describe('two-point calibration', () => {
   test('a spot too far away is refused with how far, tapping it again takes it and says so, and tapping the marker then selects it', async ({ page, request }) => {
     const place = await createPlace(request, 'toofar')
     try {
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
       const status = page.locator('#project-calibration-status')
 
@@ -911,7 +895,7 @@ test.describe('two-point calibration', () => {
   test('a frame shift between the landmark and the commit sends the flow back to the landmark, and nothing is saved', async ({ page, request }) => {
     const place = await createPlace(request, 'shift')
     try {
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
       // Frozen, and read by the provider before the first tap (freezeMock): the only jump the flow then sees is the one below.
       await freezeMock(page)
@@ -957,7 +941,7 @@ test.describe('two-point calibration', () => {
   test('shows a floor-plane overlay and removes it on exit', async ({ page, request }) => {
     const place = await createPlace(request, 'grid')
     try {
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
 
       // The overlay makes the app's floor estimate visible. It was invisible
       // before, which is how a capture reached the point of rejecting genuine
@@ -987,7 +971,7 @@ test.describe('two-point calibration', () => {
     const place = await createPlace(request, 'aids')
     try {
       // Visit 1 sets the frame, with both photos and both labels.
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
       await placeBothMarkers(page, { a: 'north door frame', b: 'radiator corner' })
       let stored: TwoPointFrame | undefined
@@ -998,7 +982,7 @@ test.describe('two-point calibration', () => {
       const separation = stored!.separationM
 
       // Visit 2: the same Place, a fresh session.
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
       const copy = page.locator('#project-calibration-copy')
       await expect(page.locator('#project-calibration-reference-figure')).toBeVisible({ timeout: 15_000 })
@@ -1068,7 +1052,7 @@ test.describe('two-point calibration', () => {
   test('a landmark moved after Confirm is photographed again, so the Place is saved with both photos and the landmark\'s crosshair is on where it was moved to', async ({ page, request }) => {
     const place = await createPlace(request, 'moved')
     try {
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
       await freezeMock(page)
       // TAP_A and TAP_B, the pair placeBothMarkers taps, and not the far edges of the view this test used before the sampler
@@ -1121,7 +1105,7 @@ test.describe('two-point calibration', () => {
   test('the floor grid stays on screen after the alignment is committed, beside the markers', async ({ page, request }) => {
     const place = await createPlace(request, 'keptgrid')
     try {
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
       await placeBothMarkers(page)
 
@@ -1165,7 +1149,7 @@ test.describe('two-point calibration', () => {
 
       // Visit 1 sets the frame at a small phone's size, with both photos.
       await page.setViewportSize({ width: 375, height: 667 })
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
       await tapsUnderCard()
       // The check point is offered after the heading marker. Its step has no label field, and review has the one that names
@@ -1180,7 +1164,7 @@ test.describe('two-point calibration', () => {
       }).toPass({ timeout: 20_000 })
 
       // Visit 2 is checked in review at three screen heights, one after another in the one session.
-      await startArWithPlace(page, place.name)
+      await startArWithPlace(page, place)
       await reachLandmarkStage(page)
       await tapsUnderCard()
       await expect(page.locator('#project-calibration-chip')).toBeVisible()
@@ -1329,8 +1313,8 @@ test.describe('check point', () => {
   }
 
   /** The page of a check-point test: one hit per tap unless `query` says otherwise (see above), and the calibration open at the landmark. */
-  async function openAtLandmark(page: Page, placeName: string, query = '&tap=single'): Promise<void> {
-    await startArWithPlace(page, placeName, query)
+  async function openAtLandmark(page: Page, place: { id: string; name: string }, query = '&tap=single'): Promise<void> {
+    await startArWithPlace(page, place, query)
     await reachLandmarkStage(page)
   }
 
@@ -1382,7 +1366,7 @@ test.describe('check point', () => {
     try {
       // The default reader (a burst of hits, held still), which the rest of this describe sets aside for one hit: the first calibration with a
       // check point is the flow a person takes, so one test reads all three of its taps the way they are read.
-      await openAtLandmark(page, place.name, '')
+      await openAtLandmark(page, place, '')
       await placeAbAndC(page, 0.30, { a: 'north door frame', c: 'by the radiator' })
 
       // In review, with three markers: the check point is named, placed and judged by what the fit can do with it.
@@ -1429,14 +1413,14 @@ test.describe('check point', () => {
   test('a return visit re-taps the check point, reads the residuals in cm, draws the stored points beside the markers, and is verified when they agree', async ({ page, request }) => {
     const place = await createPlace(request, 'checkreturn')
     try {
-      await openAtLandmark(page, place.name)
+      await openAtLandmark(page, place)
       await placeAbAndC(page, 0.30, { c: 'by the radiator' })
       await page.locator('#project-calibration-commit').click()
       await expect(page.locator(CALIB)).toHaveCount(0)
       const stored = await savedFrameWithCheckPoint(request, place.id)
 
       // Visit 2 — the same three points tapped again.
-      await openAtLandmark(page, place.name)
+      await openAtLandmark(page, place)
       await tapPair(page)
 
       // The step asks for last time's point, with its photo and its name in the reference panel.
@@ -1496,13 +1480,13 @@ test.describe('check point', () => {
   test('a check point tapped a metre and more from where it was is a mismatch the card explains, and "Adjust a point" goes back to fix it', async ({ page, request }) => {
     const place = await createPlace(request, 'checkoff')
     try {
-      await openAtLandmark(page, place.name)
+      await openAtLandmark(page, place)
       await placeAbAndC(page, 0.30)
       await page.locator('#project-calibration-commit').click()
       await expect(page.locator(CALIB)).toHaveCount(0)
       const stored = await savedFrameWithCheckPoint(request, place.id)
 
-      await openAtLandmark(page, place.name)
+      await openAtLandmark(page, place)
       // The check point 0.4 m along the baseline from where it was: the pair is exactly right, so the distance between the two is as
       // stored, and only the third point can say so.
       await placeAbAndC(page, 0.20)
@@ -1546,13 +1530,13 @@ test.describe('check point', () => {
   test('skipping the check point on a return visit says what is then checked, and commits a visit that is checked by distance', async ({ page, request }) => {
     const place = await createPlace(request, 'checkskip')
     try {
-      await openAtLandmark(page, place.name)
+      await openAtLandmark(page, place)
       await placeAbAndC(page, 0.30)
       await page.locator('#project-calibration-commit').click()
       await expect(page.locator(CALIB)).toHaveCount(0)
       const stored = await savedFrameWithCheckPoint(request, place.id)
 
-      await openAtLandmark(page, place.name)
+      await openAtLandmark(page, place)
       await tapPair(page)
       await expect(page.locator('#project-calibration-title')).toHaveText('Tap the check point from last time')
       await page.locator('#project-calibration-check').click()
@@ -1597,7 +1581,7 @@ test.describe('check point', () => {
     const place = await createPlace(request, 'smallphone')
     const desktop = page.viewportSize() ?? { width: 1280, height: 720 }
     try {
-      await openAtLandmark(page, place.name)
+      await openAtLandmark(page, place)
       await tapPair(page)
       await expect(page.locator('#project-calibration-title')).toHaveText('Add a check point (recommended)')
       for (const phone of [...PHONES, { width: 320, height: 568 }]) {
@@ -1621,7 +1605,7 @@ test.describe('check point', () => {
       await savedFrameWithCheckPoint(request, place.id)
 
       // The return visit with the check point a long way off: the mismatch screen, which has the most words on it.
-      await openAtLandmark(page, place.name)
+      await openAtLandmark(page, place)
       await placeAbAndC(page, 0.20)
       const live = page.locator('#project-calibration-fit')
       await expect(live).toHaveAttribute('data-state', 'mismatch')
@@ -1648,7 +1632,7 @@ test.describe('check point', () => {
     const place = await createPlace(request, 'nocheck')
     try {
       await storeFrame(request, place.id, { headingMarker: { x: 0, y: 0, z: 3.04 }, separationM: 3.04, toleranceM: 25 })
-      await openAtLandmark(page, place.name)
+      await openAtLandmark(page, place)
       await expect(page.locator('#project-calibration-steps li[data-step=check]')).toBeHidden()
       await tapPair(page)
       // Straight to review: nothing is added to an existing frame, because a check point would be taken through this visit's own pair.

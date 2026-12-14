@@ -198,7 +198,7 @@ Not run on a device, and so unknown: how many points a real depth map gives at t
 
 ## Splats on the iPhone
 
-The iOS app can make a 3D Gaussian splat on the phone, with nothing sent anywhere unless the person sends the finished splat (step 4). The start screen shows "Make a splat on this iPhone" when `ScanAR.capabilities()` says `splatSolve`, which needs an A14 chip or newer (iPhone 12 or later). It opens a full-screen native flow:
+The iOS app can make a 3D Gaussian splat on the phone, with nothing sent anywhere unless the person sends the finished splat (step 4). Home lists "Photo-real on this iPhone" under Ways to scan when `ScanAR.capabilities()` says `splatSolve`, which needs an A14 chip or newer (iPhone 12 or later). It opens a full-screen native flow:
 
 1. A guided ARKit capture: a live preview of what has been covered, exposure and white balance locked after a second, blurred and badly lit frames skipped.
 2. A check of the capture: how many frames, from how many places. Too few is refused.

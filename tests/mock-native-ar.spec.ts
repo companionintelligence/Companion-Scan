@@ -373,7 +373,8 @@ test.describe('native AR runtime', () => {
     await expect(page.locator('html')).not.toHaveClass(/native-ar/)
     // Points still accumulate: the 8th Wall mock took over the session.
     await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
-    await expect(page.locator('#place-skip-btn')).toBeHidden()
+    // Home went when the walk started, and the handover did not bring it back.
+    await expect(page.locator('#start-screen')).toHaveCount(0)
   })
 
   test('a phone whose ARCore check has not settled at boot still starts on the native session', async ({ page }) => {

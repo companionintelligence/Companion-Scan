@@ -27,17 +27,19 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { QUEUED_OFFLINE_HEADER } from '../src/shared/offline-queue'
-import { startArScan, dismissPlacePicker } from './support/start-scan'
+import { startArScan } from './support/start-scan'
 import { openScanMore } from './support/scan-more'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { openScanSheet } from './support/scan-sheet'
+import { openYourPlaces } from './support/home'
 
-const SHOTS = join(process.cwd(), 'docs', 'ui-flow', 'mobile')
+// UI_FLOW_SHOTS writes the run somewhere else, so a run that only checks the flow leaves the documented shots alone.
+const SHOTS = process.env['UI_FLOW_SHOTS'] ?? join(process.cwd(), 'docs', 'ui-flow', 'mobile')
 
 /**
  * Geometry a screenshot cannot state on its own — how far a panel overflows
- * the phone, which is the whole question for the Create New Place form.
+ * the phone, which is the whole question for the New place form.
  * Written once at the end of the run so the README can cite numbers.
  */
 const measurements: Record<string, unknown> = {}
@@ -57,16 +59,17 @@ test.use(PHONE)
 const shot = (page: Page, name: string) => page.screenshot({ path: join(SHOTS, name) })
 
 /**
- * Does the Create New Place form fit the phone it is on?
+ * Does New place (A08) fit the phone it is on?
  *
- * A user reported it does not. The screenshots show what is on screen; this
- * says by how much, at whichever viewport the calling test is using, so the
- * two viewports below can be compared without eyeballing pixels.
+ * A user reported that the old Create New Place form did not. The screenshots
+ * show what is on screen; this says by how much, at whichever viewport the
+ * calling test is using, so the viewports below can be compared without
+ * eyeballing pixels.
  */
 async function measureNewPlaceForm(page: Page): Promise<unknown> {
   return await page.evaluate(() => {
-    const panel = document.querySelector('#place-new-popup .place-popup-panel')
-    const save = document.getElementById('place-new-save')
+    const panel = document.querySelector('.fp-new-place')
+    const save = document.getElementById('new-place-save')
     if (!panel) return null
     const p = panel.getBoundingClientRect()
     const s = save?.getBoundingClientRect()
@@ -86,12 +89,19 @@ async function measureNewPlaceForm(page: Page): Promise<unknown> {
   })
 }
 
-/** Tap Scan and wait for the Place sheet the tap opens (it does not start AR). */
-async function openPlacePicker(page: Page): Promise<void> {
+/** Open Your places (A08) from Home's place name. */
+async function openPlaceSwitcher(page: Page): Promise<void> {
   await page.goto('/?mock=xr8')
-  await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-  await page.click('#start-ar-btn')
-  await expect(page.locator('#place-skip-btn')).toBeVisible({ timeout: 30_000 })
+  await openYourPlaces(page)
+  await expect(page.locator('#places-new')).toBeVisible()
+}
+
+/** Open New place from Your places. */
+async function openNewPlace(page: Page): Promise<void> {
+  await openPlaceSwitcher(page)
+  await page.click('#places-new')
+  await expect(page.locator('.fp-new-place')).toBeVisible({ timeout: 10_000 })
+  await expect(page.locator('#new-place-save')).toBeAttached()
 }
 
 test.describe('mobile scanner flow screenshots', () => {
@@ -126,48 +136,49 @@ test.describe('mobile scanner flow screenshots', () => {
     await expect(overlay).toBeHidden({ timeout: 10_000 })
   })
 
-  test('02 start screen', async ({ page }) => {
+  test('02 Home', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
-    // ?mock skips onboarding, so this is the clean start screen.
+    // ?mock skips onboarding, so this is Home as a returning phone sees it (A06, A07).
     // Wait for *enabled*, not merely visible: #start-ar-btn paints disabled
     // with a "Preparing…" line until boot attaches its click handler, and the
     // documentation shot should show the ready state a user can actually tap.
     await page.goto('/?mock=xr8')
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-    // Every method is on the screen, with the editor card, and nothing to open first.
-    for (const id of ['start-tripod-card', 'start-upload-card', 'start-editor-card']) {
+    // Every way to scan is on the screen, and Scan a room is pinned below them.
+    for (const id of ['home-way-tripod', 'home-way-video', 'home-way-photos']) {
       await expect(page.locator('#' + id), '#' + id).toBeVisible()
     }
     await shot(page, '02-start-screen.png')
 
-    // Does the three-card stack fit the phone? Recorded rather than asserted —
-    // this file photographs the layout, the layout work decides what to do.
+    // Does Home fit the phone? Recorded rather than asserted: its body
+    // scrolls, and the pinned Scan a room stays on screen whatever it holds.
     measurements['startScreen'] = await page.evaluate(() => {
-      const paths = document.getElementById('start-paths')
-      const rect = paths?.getBoundingClientRect()
+      const ways = document.getElementById('home-ways')?.getBoundingClientRect()
+      const pinned = document.querySelector('#start-screen .fp-pinned')?.getBoundingClientRect()
       return {
         viewportHeight: window.innerHeight,
-        pathsBottom: rect ? Math.round(rect.bottom) : null,
-        overflowsViewport: rect ? rect.bottom > window.innerHeight : null,
+        waysBottom: ways ? Math.round(ways.bottom) : null,
+        pinnedTop: pinned ? Math.round(pinned.top) : null,
+        pinnedOnScreen: pinned ? pinned.bottom <= window.innerHeight : null,
+        waysUnderPinned: ways && pinned ? ways.bottom > pinned.top : null,
       }
     })
   })
 
-  test('03 place picker sheet', async ({ page }) => {
+  test('03 place switcher', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
-    await openPlacePicker(page)
+    await openPlaceSwitcher(page)
     await page.waitForTimeout(400)
     await shot(page, '03-place-picker.png')
 
-    // The sheet is the other candidate for the reported "doesn't fit" — it
-    // stacks a location card, two nav rows, an expandable Areas section and
-    // two actions. Measured for the same reason as the form below.
+    // The switcher is a full sheet: its list scrolls, and New place stays in
+    // its actions. Measured for the same reason as the form below.
     measurements['placeSheetPanel'] = await page.evaluate(() => {
-      const panel = document.querySelector('#place-sheet .place-sheet-panel')
-      const skip = document.getElementById('place-skip-btn')
+      const panel = document.querySelector('.fp-places-sheet')
+      const last = document.getElementById('places-new')
       if (!panel) return null
       const p = panel.getBoundingClientRect()
-      const s = skip?.getBoundingClientRect()
+      const s = last?.getBoundingClientRect()
       return {
         viewportHeight: window.innerHeight,
         panelHeight: Math.round(p.height),
@@ -181,59 +192,9 @@ test.describe('mobile scanner flow screenshots', () => {
     })
   })
 
-  test('04 place picker, full saved-place list', async ({ page }) => {
+  test('08 New place form', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
-    await openPlacePicker(page)
-    await page.click('#place-nearby-btn')
-    await expect(page.locator('#place-nearby-popup')).toBeVisible({ timeout: 10_000 })
-    // Headless Chromium has no geolocation fix, so "within 100 m" is empty and
-    // the sheet falls back to the explicit "Show all N saved places" control.
-    // That is the state most first-run users indoors actually get, so shoot it
-    // before expanding rather than only after.
-    await page.waitForTimeout(400)
-    await shot(page, '04-place-picker-nearby-empty.png')
-
-    const showAll = page.locator('#place-nearby-list button', { hasText: /^Show all/ })
-    if (await showAll.count() > 0) {
-      await showAll.first().click()
-      await page.waitForTimeout(400)
-      await shot(page, '05-place-picker-all-places.png')
-    }
-  })
-
-  test('06 place picker with a place selected, and its areas', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    await openPlacePicker(page)
-    await page.click('#place-nearby-btn')
-    await expect(page.locator('#place-nearby-popup')).toBeVisible({ timeout: 10_000 })
-    const showAll = page.locator('#place-nearby-list button', { hasText: /^Show all/ })
-    if (await showAll.count() > 0) await showAll.first().click()
-
-    // Picks an existing project rather than POSTing a new one: these specs run
-    // against the shared dev server, and a screenshot run should not leave
-    // fixtures behind for the next reader of the Places list.
-    const option = page.locator('#place-nearby-list .place-option').first()
-    await expect(option).toBeVisible({ timeout: 10_000 })
-    await option.click()
-    await expect(page.locator('#place-continue-btn')).toBeVisible({ timeout: 10_000 })
-    await page.waitForTimeout(400)
-    await shot(page, '06-place-picker-selected.png')
-
-    // The Areas section is disabled until a place is selected, so this is the
-    // only route to the "Add an area" form.
-    await page.click('#place-areas summary')
-    await page.locator('#place-area-new-btn').click().catch(() => { /* section may render without it */ })
-    await page.waitForTimeout(400)
-    await shot(page, '07-place-picker-areas.png')
-  })
-
-  test('08 Create New Place Project form', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    await openPlacePicker(page)
-    await page.click('#place-new-btn')
-    const popup = page.locator('#place-new-popup')
-    await expect(popup).toBeVisible({ timeout: 10_000 })
-    await expect(page.locator('#place-new-save')).toBeAttached()
+    await openNewPlace(page)
     await page.waitForTimeout(400)
 
     // Two shots on purpose. The viewport one is what the phone shows — if the
@@ -242,8 +203,7 @@ test.describe('mobile scanner flow screenshots', () => {
     // the panel's full box (Playwright stitches past the viewport), so the two
     // together say both "here is what fits" and "here is what there was".
     await shot(page, '08-place-new-form-viewport.png')
-    await page.locator('#place-new-popup .place-popup-panel')
-      .screenshot({ path: join(SHOTS, '09-place-new-form-full.png') })
+    await page.locator('.fp-new-place').screenshot({ path: join(SHOTS, '09-place-new-form-full.png') })
 
     measurements['placeNewForm@393x852'] = await measureNewPlaceForm(page)
   })
@@ -353,13 +313,11 @@ test.describe('mobile scanner flow screenshots', () => {
       })
     })
     await page.goto('/?mock=xr8')
-    await expect(page.locator('#upload-video-btn')).toBeVisible({ timeout: 20_000 })
-    await page.setInputFiles('#upload-video-input', {
-      name: 'walkthrough.mp4', mimeType: 'video/mp4', buffer: Buffer.from('FAKE-VIDEO-BYTES'),
-    })
-    // Choosing a file opens the Place sheet before the upload starts, the same
-    // gate the Scan path goes through.
-    await dismissPlacePicker(page).catch(() => { /* older build: no gate */ })
+    const video = page.locator('#home-way-video')
+    await expect(video).toBeVisible({ timeout: 20_000 })
+    // Video on Home opens the picker; the upload goes to the place Home shows, with no sheet first.
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 20_000 }), video.click()])
+    await chooser.setFiles({ name: 'walkthrough.mp4', mimeType: 'video/mp4', buffer: Buffer.from('FAKE-VIDEO-BYTES') })
     await page.locator('#upload-video-open').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {})
     await page.waitForTimeout(500)
     await shot(page, '22-video-upload.png')
@@ -503,22 +461,21 @@ test.describe('small-phone place sheets (iPhone SE metrics)', () => {
     await writeFile(join(SHOTS, 'measurements.json'), JSON.stringify(measurements, null, 2) + '\n')
   })
 
-  test('23 place sheet and new-place form at 375x667', async ({ page }) => {
+  test('23 place switcher and New place at 375x667', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
-    await openPlacePicker(page)
+    await openPlaceSwitcher(page)
     await page.waitForTimeout(400)
     await shot(page, '23-place-picker-small.png')
 
-    await page.click('#place-new-btn')
-    await expect(page.locator('#place-new-popup')).toBeVisible({ timeout: 10_000 })
-    await expect(page.locator('#place-new-save')).toBeAttached()
+    await page.click('#places-new')
+    await expect(page.locator('.fp-new-place')).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('#new-place-save')).toBeAttached()
     await page.waitForTimeout(400)
     await shot(page, '24-place-new-form-small-viewport.png')
     measurements['placeNewForm@375x667'] = await measureNewPlaceForm(page)
 
-    // Focus alone changes nothing (recorded, not shot — the PNG came out
-    // byte-identical to the one above).
-    await page.locator('#place-new-name').focus()
+    // The sheet opens with the name field focused (recorded, not shot: focus alone changes nothing on screen).
+    await page.locator('.fp-new-place .fp-input-el').focus()
     await page.waitForTimeout(300)
     measurements['placeNewForm@375x667+focus'] = await measureNewPlaceForm(page)
 
@@ -527,7 +484,7 @@ test.describe('small-phone place sheets (iPhone SE metrics)', () => {
     // and headless Chromium has no keyboard to raise — so the height is set
     // directly. That is a simulation and is labelled as one, but it is the only
     // way to test the geometry the reporter was probably looking at, and the
-    // popup is centred in the viewport, so shrinking the viewport is exactly
+    // sheet is sized to the visible viewport, so shrinking the viewport is
     // what the keyboard does to it.
     await page.setViewportSize({ width: 375, height: 340 })
     await page.waitForTimeout(400)

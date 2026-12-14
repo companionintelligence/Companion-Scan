@@ -165,6 +165,15 @@ export type AreaKind = 'site' | 'building' | 'floor' | 'room' | 'zone' | 'outdoo
 /** The semantic level represented by a Place/Project in the broader Place graph. */
 export type PlaceType = 'building' | 'floor' | 'room' | 'other'
 
+/**
+ * What a Place is used as: the Type New place asks for (wave 29, A08). Not its level in the Place graph, which is
+ * `PlaceType` and lives under Place settings > Part of a bigger place. Optional: a Place from before the field has none.
+ */
+export type PlaceKind = 'home' | 'workshop' | 'shop' | 'rental' | 'office' | 'other'
+
+/** Every PlaceKind, in the order New place offers them. */
+export const PLACE_KINDS: readonly PlaceKind[] = ['home', 'workshop', 'shop', 'rental', 'office', 'other']
+
 export interface PlaceArea {
   areaId: string
   name: string
@@ -189,6 +198,8 @@ export interface Project {
   name: string
   /** Optional level for this Place in the cross-project building hierarchy. */
   placeType?: PlaceType
+  /** What the Place is used as (Home, Workshop, Shop, Rental, Office, Other). Absent on a Place from before the field. */
+  placeKind?: PlaceKind
   /** Optional parent Place, such as a Building for a Floor or a Floor for a Room. */
   parentProjectId?: string | null
   /** Human-readable hierarchy context, retained even before a matching parent Place exists. */

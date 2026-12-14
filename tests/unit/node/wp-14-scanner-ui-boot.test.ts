@@ -64,7 +64,7 @@ const noRuntimeReturn = () => at("console.error('[main] No AR runtime available:
 
 // ── F-14: what has to work before the boot can give up ───────────────────────────────────────────
 
-test('F-14: onboarding, the help button and the sign-in return are wired before main() can return', () => {
+test('F-14: onboarding and the sign-in return are wired before main() can return', () => {
   const wired = at('wireOnboarding(onboarding, firstRunWelcome)')
   assert.ok(wired < insecureReturn(), 'before the insecure-context return')
   assert.ok(wired < noRuntimeReturn(), 'before the no-runtime return')
@@ -73,20 +73,21 @@ test('F-14: onboarding, the help button and the sign-in return are wired before 
   assert.match(wire, /const onboarded = !!localStorage\.getItem\(ONBOARDING_KEY\)/, 'a phone that finished onboarding sees neither')
   assert.match(wire, /else if \(onboarding === 'overlay'\) void runOnboarding\(\)/, 'the overlay on request, not awaited')
   assert.match(wire, /else \{\n\s+openFirstRun\(\{/, 'the first run otherwise, not awaited')
-  assert.match(wire, /helpBtn\.classList\.add\('visible'\)/, 'the help button')
   assert.equal(main.split('void initShellSignIn(').length, 2, 'the sign-in return is wired once')
   assert.doesNotMatch(mainBody, /await runOnboarding/, 'the boot waits on nothing the overlay does')
 })
 
-test('F-14: the help button paints above the start screen and below the overlay it opens', () => {
+test('F-14: Home paints under the overlay its Settings opens, where the help button used to', () => {
   const css = readFileSync(new URL('../../../public/styles/app.css', import.meta.url), 'utf8')
   const z = (selector: string) => {
-    const rule = new RegExp(`\\.page-scan ${selector.replace('#', '#')} \\{[^}]*?z-index: (\\d+)`).exec(css)
+    const rule = new RegExp(`\\.page-scan ${selector.replace(/\./g, '\\.')} \\{[^}]*?z-index: (\\d+)`).exec(css)
     assert.ok(rule, `app.css has a z-index for ${selector} on the scan page`)
     return Number(rule[1])
   }
-  assert.ok(z('#help-btn') > z('#start-screen'), 'tappable on the start screen')
-  assert.ok(z('#help-btn') < z('#onboarding-overlay'), 'under the overlay it opens')
+  assert.ok(z('#start-screen.fp-page') < z('#onboarding-overlay'), 'the overlay opens over Home')
+  assert.ok(z('#start-screen.fp-page') < z('.fp-page'), 'the redesign\'s other pages open over Home')
+  const home = topLevelFunction('mountHomePage')
+  assert.match(home, /settings: \(\) => \{ void runOnboarding\(\)/, 'Settings opens the overlay until the Settings page (0005)')
 })
 
 // ── F-16: the web runtimes, tried in order ───────────────────────────────────────────────────────
@@ -372,18 +373,21 @@ test('FN-012: a capture result gets the dialog\'s own title back after a server 
   assert.ok(dialog.indexOf('INFER_DIALOG_TITLE') > dialog.indexOf('if (dets.length === 0) return'), 'only when there is a result to title')
 })
 
-test('FN-015: the starting Place is read from sessionStorage only, where it is written', () => {
-  const resolve = topLevelFunction('resolveInitialProject')
-  assert.match(resolve, /storedSelection: sessionStorage\.getItem\(PLACE_SELECTION_SESSION_KEY\),/)
-  assert.doesNotMatch(resolve, /localStorage\.getItem/)
+test('FN-015: the starting Place is read where it is written: this tab\'s choice first, then the phone\'s last one', () => {
+  // Home opens on the place last shown (docs/factory/29-footprint-redesign/0004), so a choice is kept for the next launch.
+  assert.match(topLevelFunction('resolveInitialProject'), /storedSelection: storedPlaceSelection\(\),/)
+  assert.match(topLevelFunction('storedPlaceSelection'), /return sessionStorage\.getItem\(PLACE_SELECTION_SESSION_KEY\) \?\? localStorage\.getItem\(PLACE_SELECTION_SESSION_KEY\)/)
+  const remember = topLevelFunction('rememberPlaceSelection')
+  assert.match(remember, /sessionStorage\.setItem\(PLACE_SELECTION_SESSION_KEY, value\)\n\s+localStorage\.setItem\(PLACE_SELECTION_SESSION_KEY, value\)/)
 })
 
-test('F-44, FN-014: the Place picker reads the list through fetchPlaceList, and main.ts has no reader of its own', () => {
+test('F-44, FN-014: the places are read through fetchPlaceList, and main.ts has no reader of its own', () => {
   assert.doesNotMatch(main, /function fetchProjects\(/)
   assert.doesNotMatch(main, /fetch\(apiUrl\('\/projects'\)\)/, 'no bare GET /projects')
-  // The redraw for a GPS answer reuses the list the last render fetched or is fetching (lastList), so it does not
-  // ask GET /projects again; every list still comes from fetchPlaceList.
-  assert.match(main, /const list = await \(reuseList && lastList \? lastList : \(lastList = fetchPlaceList\(\)\)\)\n\s+const listFailed = !list\.ok\n\s+const listed = list\.places/)
+  // Home and the switcher read the list through src/project/place-list.ts, whose one reader is fetchPlaceList.
+  const list = readFileSync(new URL('../../../src/project/place-list.ts', import.meta.url), 'utf8')
+  assert.match(list, /list: \(\) => ReturnType<typeof fetchPlaceList> = fetchPlaceList,/)
+  assert.doesNotMatch(list, /fetch\(/, 'and no fetch of its own')
 })
 
 test('FN-022: the live feed is wired before the calibration; the camera-frame default and the probe log stay after it', () => {

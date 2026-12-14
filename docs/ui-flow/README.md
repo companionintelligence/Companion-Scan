@@ -34,6 +34,11 @@ the history drawer — is the app's own behaviour against the live dev server.
 
 ## mobile/ — 393×852 @2× (iPhone 15 metrics), unless noted
 
+These shots, `measurements.json` and the report below were taken before Home (wave 29, ticket 0004) replaced the
+start screen and the Place sheet. `tests/mock-ui-mobile.spec.ts` now draws Home (`02`), Your places (`03`, `23`) and
+New place (`08`, `09`, `24`, `25`) under the same names, and no test writes `04` to `07`. Run the command above to
+draw them again before reading these rows as today's app.
+
 | File | Screen |
 | --- | --- |
 | `01-ftue-step-1.png` | FTUE step 1 of 2 — "Allow camera & motion" |

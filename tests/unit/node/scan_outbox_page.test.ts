@@ -298,7 +298,9 @@ test('the page keeps the fetch from before the page queue, and only the writer p
   const pageQueue = main.indexOf('installPageUploadQueue({ flush: !readOnlyScanner')
   assert.ok(scanFetch > 0, 'the outbox takes the fetch the page had')
   assert.ok(scanFetch < pageQueue, 'before the page queue is put in front of it, so a native shell\'s queue never holds a scan')
-  assert.match(main, /if \(!readOnlyScanner && !appHasNoServer\(\)\) \{\n\s*void openScanOutbox\(\{ fetch: scanFetch, notify: showQueueNotice, synced: announceScanUploaded \}\)\.then\(\(outbox\) => \{\n\s*if \(outbox\) mountScanOutbox\(outbox\)/)
+  assert.match(main, /if \(!readOnlyScanner && !appHasNoServer\(\)\) \{\n\s*void openScanOutbox\(\{ fetch: scanFetch, notify: showQueueNotice, synced: announceScanUploaded \}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox\)/)
+  // Home's Waiting to send is the outbox's: read again whenever a row changes (src/ui/fp/home-screen.ts).
+  assert.match(main, /scanOutbox = outbox\n\s*outbox\.subscribe\(\(\) => \{ void homeScreen\?\.refresh\(\) \}\)/)
 })
 
 test('the page asks the browser to keep its storage when it keeps a scan, not when it opens', () => {

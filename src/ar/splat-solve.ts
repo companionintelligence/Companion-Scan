@@ -1,6 +1,6 @@
 /**
- * "Make a splat on this iPhone": the card on the scanner's start screen, in the iOS app only. It opens the native
- * splat solve (ScanAR.openSplatSolve, mobile/ios/SplatKit): guided capture, then training on the phone. When that
+ * "Photo-real on this iPhone": the row under Home's Ways to scan (src/ui/fp/home.ts), in the iOS app only. It opens
+ * the native splat solve (ScanAR.openSplatSolve, mobile/ios/SplatKit): guided capture, then training on the phone. When that
  * closes with a splat, the editor shows it (/viewer.html?solvedSplat=<id>, src/viewer/solved-splat.ts). Nothing is
  * uploaded: this path needs no Scan server.
  */
@@ -20,8 +20,8 @@ export interface SplatCardOptions {
 }
 
 /**
- * Shows the card when this phone can solve splats, and wires it. Answers whether it did. Never throws: without the
- * card, the start screen is as it is in every other build.
+ * Shows the row when this phone can solve splats, and wires it. Answers whether it did. Never throws: without the
+ * row, Home is as it is in every other build.
  */
 export async function mountSplatSolveCard(options: SplatCardOptions = {}): Promise<boolean> {
   const doc = options.doc ?? document

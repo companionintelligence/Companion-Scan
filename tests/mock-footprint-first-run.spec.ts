@@ -166,7 +166,7 @@ test.describe('the first run', () => {
     await expect(sheet.getByText('Without a server, nothing gets named and nothing is built in 3D. Your scans wait on this phone until you connect.')).toBeVisible()
     await sheet.getByRole('button', { name: 'Try it without a server' }).click()
 
-    await expect(page.locator('.fp-page')).toHaveCount(0)
+    await expect(page.locator('.fp-page:not(.fp-home)')).toHaveCount(0)
     await expect(page.locator('#start-screen')).toBeVisible()
     expect(await stored(page, ONBOARDING_KEY)).toBe('1')
   })
@@ -376,7 +376,7 @@ test.describe('the first run', () => {
     await walking(page)
     await page.goto('/?mock=xr8&firstrun=welcome')
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('.fp-page')).toHaveCount(0)
+    await expect(page.locator('.fp-page:not(.fp-home)')).toHaveCount(0)
     await expect(page.locator('#onboarding-overlay')).toBeHidden()
   })
 })

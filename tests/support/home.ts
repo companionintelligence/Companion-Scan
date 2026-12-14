@@ -1,0 +1,18 @@
+import { expect, type Locator, type Page } from '@playwright/test'
+
+/**
+ * Opens Your places from Home's place name and returns the sheet.
+ *
+ * Home draws the place name, chevron and all, in section 0, but the switcher behind it is only made in section 1,
+ * once the stores are open (`homeScreen` in src/main.ts). A tap before that is kept and opens the switcher then
+ * (`switcherOwed`). The line under the name ("No rooms yet") is drawn by the switcher's own first render, so waiting
+ * for it opens the sheet on a page that has read its places.
+ */
+export async function openYourPlaces(page: Page, timeout = 30_000): Promise<Locator> {
+  await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout })
+  await expect(page.locator('#home-place-meta')).toBeVisible({ timeout })
+  await page.locator('#start-screen .fp-place-switch').click()
+  const places = page.getByRole('dialog', { name: 'Your places' })
+  await expect(places).toBeVisible({ timeout })
+  return places
+}

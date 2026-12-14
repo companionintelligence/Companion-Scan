@@ -646,20 +646,21 @@ test('the person is told what waits, why, and how to send it, with a sign-in tha
   }
 })
 
-test('on the scanner the banner sits on the start screen, and is not put over a scan in progress', () => {
+test('on the scanner the banner sits on Home, and is not put over a scan in progress', () => {
   const document = fakeDocument()
   const element = (id: string) => Object.assign(document.createElement('div'), { id }) as ReturnType<typeof document.createElement>
   const start = element('start-screen')
-  const question = element('capture-intent')
+  const body = element('home-body')
   const status = element('status-text')
-  ;(start['append'] as (node: unknown) => void)(question)
+  ;(start['append'] as (node: unknown) => void)(body)
   ;(document.body['append'] as (...nodes: unknown[]) => void)(start, status)
   globals.document = document
   globals.location = new URL(`${SERVER}/`)
   try {
     const held = { type: 'offline-held', count: 1, scans: 1, what: '1 scan upload', here: 1, elsewhere: [], added: true }
     showQueueNotice(held as QueueMessage)
-    assert.deepEqual(start.children.map((child) => child.id), ['queue-held-banner', 'capture-intent'])
+    assert.deepEqual(body.children.map((child) => child.id), ['queue-held-banner'], 'at the head of Home\'s page, under its top bar')
+    assert.deepEqual(start.children.map((child) => child.id), ['home-body'])
     const link = everything(document.getElementById('queue-held-banner')!).find((found) => found.tagName === 'A')
     assert.equal(link?.target, undefined, 'the start screen holds nothing to lose, so the sign-in is the account row\'s own')
 
@@ -940,20 +941,21 @@ test('deleting a held upload says again what is still held, so the other banner 
   }
 })
 
-test('the question sits on the start screen as the held banner does, and is not put over a scan in progress', () => {
+test('the question sits on Home as the held banner does, and is not put over a scan in progress', () => {
   const rig = overdueRig()
   const document = fakeDocument()
   const element = (id: string) => Object.assign(document.createElement('div'), { id }) as ReturnType<typeof document.createElement>
   const start = element('start-screen')
-  const question = element('capture-intent')
+  const body = element('home-body')
   const status = element('status-text')
-  ;(start['append'] as (node: unknown) => void)(question)
+  ;(start['append'] as (node: unknown) => void)(body)
   ;(document.body['append'] as (...nodes: unknown[]) => void)(start, status)
   globals.document = document
   globals.location = new URL(`${SERVER}/`)
   try {
     rig.ask()
-    assert.deepEqual(start.children.map((child) => child.id), ['queue-overdue-banner', 'capture-intent'])
+    assert.deepEqual(body.children.map((child) => child.id), ['queue-overdue-banner'], 'at the head of Home\'s page, under its top bar')
+    assert.deepEqual(start.children.map((child) => child.id), ['home-body'])
     ;(start['remove'] as () => void)()
     rig.ask([AGED])
     assert.equal(document.getElementById('queue-overdue-banner'), null, 'a scan under way is not interrupted')
@@ -994,7 +996,7 @@ test('the card after Stop says whether signing in or the network sends the scan'
       page.append(paths)
       Object.defineProperty(paths, 'parentElement', { value: page })
       Object.assign(page, { insertBefore: (card: FakeElement) => page.append(card) })
-      Object.assign(doc, { getElementById: (id: string) => (id === 'start-paths' ? paths : null) })
+      Object.assign(doc, { getElementById: (id: string) => (id === 'home-plan' ? paths : null) })
       rememberSavedScan({ photos: 3, objects: 2, frames: 0, where: 'queued', ...(signIn ? { signIn } : {}) })
       showSavedScanCard(() => {}, () => {}, doc as unknown as Document)
       assert.match(page.findAll((element) => element.tagName === 'P')[0]!.textContent, words)

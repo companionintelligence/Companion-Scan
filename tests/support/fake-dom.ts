@@ -286,6 +286,16 @@ export class FakeElement extends FakeNode {
     return node
   }
 
+  replaceChildren(...nodes: (FakeNode | string)[]): void {
+    const adopted = this.adopt(nodes)
+    for (const child of this.childNodes.splice(0)) child.parentNode = null
+    for (const node of adopted) {
+      node.parentNode = this
+      this.childNodes.push(node)
+    }
+    this.ownerDocument.refocusIfGone()
+  }
+
   prepend(...nodes: (FakeNode | string)[]): void {
     const adopted = this.adopt(nodes)
     for (const node of adopted) node.parentNode = this

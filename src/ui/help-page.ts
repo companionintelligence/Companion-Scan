@@ -50,7 +50,7 @@ export const NO_SIGN_IN_TEXT = 'There is no sign-in here now: the Scan server ha
 function signInSection(surface: HelpSurface, place: HelpPlace, offered: boolean): HelpSection {
   if (!offered) return { heading: 'Signing in', lines: [{ text: NO_SIGN_IN_TEXT }] }
   const where = surface === 'scanner'
-    ? 'Tap the round account button at the top left of the start screen, or Account under More.'
+    ? 'Tap Settings at the top of Home, or Account under More.'
     : 'Open the Navigate menu, and tap your account at the bottom of it.'
   const after = 'Signed in, it says who you are, with Sign out.'
   if (place === 'browser') {
@@ -84,13 +84,9 @@ interface ControlLine extends HelpLine {
   withoutServer?: string
 }
 
-/** The scanner's start screen, capture bar and More sheet (index.html). */
+/** Home's Scan a room, the capture bar and the More sheet (index.html). */
 const SCANNER_CONTROLS: ControlLine[] = [
-  {
-    name: 'What are you capturing?',
-    text: 'Pick Room, Building, Object or Person. The ways to capture it follow, the best one here first.',
-    withoutServer: 'Pick Room, Building or Object. The ways to capture it follow, the best one here first.',
-  },
+  { name: 'Scan a room', text: 'starts a scan of a room in the place Home shows. The other ways to scan are listed under it.' },
   { name: 'Objects', text: 'shows the objects found so far.' },
   { name: 'Tag', text: 'tags an object by hand: tap it on the camera view.' },
   { name: 'Capture', text: '(the round button) takes a photo for the scan.' },
