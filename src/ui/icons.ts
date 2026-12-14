@@ -232,6 +232,7 @@ export type LucideName =
   | 'check'
   | 'pause'
   | 'camera'
+  | 'info'
 
 /** Element bodies in Lucide's 24x24 box. */
 const LUCIDE: Record<LucideName, string> = {
@@ -300,7 +301,7 @@ const LUCIDE: Record<LucideName, string> = {
     '<path d="M14.564 14.558a3 3 0 1 1-4.122-4.121"/><path d="m2 2 20 20"/><path d="M20 20H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 .819-.175"/><path d="M9.695 4.024A2 2 0 0 1 10.004 4h3.993a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v7.344"/>',
   search:
     '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
-  // Component glyphs: Back, Close, row chevrons, selection, the paused pill, the camera line
+  // Component glyphs: Back, Close, row chevrons, selection, the paused pill, the camera line, the info toast
   'chevron-left':
     '<path d="m15 18-6-6 6-6"/>',
   'chevron-right':
@@ -314,7 +315,14 @@ const LUCIDE: Record<LucideName, string> = {
   pause:
     '<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>',
   camera:
-    '<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/>'
+    '<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/>',
+  info:
+    '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'
+}
+
+/** The element bodies of a Lucide icon, for code that builds its own <svg> (src/ui/fp/dom.ts). Fixed geometry only. */
+export function lucideBody(name: LucideName): string {
+  return LUCIDE[name]
 }
 
 /** The design's stroke for every Lucide icon. */

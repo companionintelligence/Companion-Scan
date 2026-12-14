@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
 import { LUCIDE_STROKE, lucideIcon, type LucideName } from '../../../src/ui/icons.ts'
-import { followTheme, readThemeChoice, resolveTheme, saveThemeChoice, type ThemeChoice } from '../../../src/ui/theme.ts'
+import { followTheme, readThemeChoice, resolveTheme, saveThemeChoice } from '../../../src/ui/theme.ts'
 import { THEME_KEY } from '../../../src/shared/storage-keys.ts'
 
 const ROOT = new URL('../../../', import.meta.url).pathname

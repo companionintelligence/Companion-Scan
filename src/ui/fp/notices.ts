@@ -1,0 +1,73 @@
+/**
+ * Three small blocks of words (the design's section 5).
+ *
+ * - The permission primer: a line, never a page, right above or below the native button that triggers the phone's
+ *   prompt (Your phone asks to use the camera next.).
+ * - The empty state: a 24 px Muted outline icon, what's missing, a nudge and at most one button, left-aligned.
+ * - The error card: a fact, then a fix. In a page it is a sheet-coloured card with a red edge, a 20 px icon, the
+ *   message at 17/24 and up to two actions; on Home the same card is the banner at the top, neutral for a state that
+ *   isn't a failure (No server yet) and amber for one that waits on something. Red text never sits on Mist: the
+ *   message is in Text colour and only the icon and the edge are red.
+ */
+import type { LucideName } from '../icons.ts'
+import { h, iconEl } from './dom.ts'
+
+export interface PrimerOptions {
+  text: string
+  icon?: LucideName
+}
+
+export function fpPrimer(doc: Document, options: PrimerOptions): HTMLElement {
+  return h(doc, 'p', 'fp-primer', {}, [iconEl(doc, options.icon ?? 'camera', 16), options.text])
+}
+
+export interface EmptyOptions {
+  icon: LucideName
+  /** What's missing: No notes yet. */
+  what: string
+  /** A nudge: Notes are for you and the people you share Home with. */
+  nudge?: string
+  /** At most one button. */
+  action?: HTMLElement
+}
+
+export function fpEmpty(doc: Document, options: EmptyOptions): HTMLElement {
+  return h(doc, 'div', 'fp-empty', {}, [
+    iconEl(doc, options.icon, 24),
+    h(doc, 'p', 'fp-empty-what', {}, [options.what]),
+    options.nudge ? h(doc, 'p', 'fp-empty-nudge', {}, [options.nudge]) : null,
+    options.action ?? null,
+  ])
+}
+
+export type ErrorTone = 'error' | 'neutral' | 'warn'
+
+export interface ErrorCardOptions {
+  /** The fact: beta-red didn't take the scan. */
+  message: string
+  /** What stays, or what to do: Photos and things stay on this phone. */
+  note?: string
+  /** Up to two: the fix, and a way around. */
+  actions?: readonly HTMLElement[]
+  icon?: LucideName
+  /** The banner at the top of Home. */
+  banner?: boolean
+  tone?: ErrorTone
+}
+
+export function fpErrorCard(doc: Document, options: ErrorCardOptions): HTMLElement {
+  const tone = options.tone ?? 'error'
+  const classes = ['fp-error']
+  if (options.banner) classes.push('is-banner')
+  if (tone !== 'error') classes.push(`is-${tone}`)
+  const icon = options.icon ?? (tone === 'warn' ? 'triangle-alert' : tone === 'neutral' ? 'info' : 'circle-alert')
+  const actions = (options.actions ?? []).slice(0, 2)
+  return h(doc, 'div', classes.join(' '), { role: tone === 'error' ? 'alert' : 'status' }, [
+    iconEl(doc, icon),
+    h(doc, 'div', 'fp-error-main', {}, [
+      h(doc, 'p', 'fp-error-msg', {}, [options.message]),
+      options.note ? h(doc, 'p', 'fp-error-note', {}, [options.note]) : null,
+      actions.length ? h(doc, 'div', 'fp-error-actions', {}, actions) : null,
+    ]),
+  ])
+}

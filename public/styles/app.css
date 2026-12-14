@@ -8,7 +8,8 @@
  * A page's defaults for every element (the `*` reset, `button, a { font: inherit }`, the focus ring) are written :where(.page-<name>),
  * and the reset lists the page element itself: they weigh what the bare element rules weighed, so a component's own class wins over
  * them, and the body is covered by the reset as the `*` it replaced covered it. tests/unit/node/wp-stylesheet-cascade.test.ts holds this.
- * Components built from TypeScript use namespaced classes (ui-*, geo-*, ar-*, viewer-*, scan-*).
+ * Components built from TypeScript use namespaced classes (ui-*, geo-*, ar-*, viewer-*, scan-*, and fp-* for the wave 29
+ * redesign's, src/ui/fp/).
  *
  * Contents:
  *  1. SCAN PAGE (index.html) and main.ts
@@ -105,6 +106,8 @@ html:has(> body.page-scan) {
         --scan-track-sheet: #143e48;
         --scan-mark: #1fa89e;
         --scan-mark-dash: #e8f2f4;
+        /* A danger pill's words: red on dark, Text on light, where red text never sits on the light ground. */
+        --scan-pill-danger: #ef7070;
         --qr-plate: #ffffff;
         --qr-module: #041620;
         /* Type roles: weight size/line family. Nothing is smaller than the label. */
@@ -3513,7 +3516,7 @@ body.page-scan.side-panel-open #help-btn { visibility: hidden; }
          tests/unit/node/viewport_zoom.test.ts fails if this page loses it. */
 
 @media (pointer: coarse) {
-        .page-scan input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"], .tripod-unit input), .page-scan select, .page-scan textarea {
+        .page-scan input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"], .tripod-unit input, .fp-input-el), .page-scan select, .page-scan textarea {
           font-size: 16px !important;
         }
         /* Touch targets: the place form's fields and selects are 44px tall on a
@@ -3648,6 +3651,7 @@ html[data-theme="light"]:has(> body.page-scan) :is(.fp-page, .fp-sheet, .fp-toas
         --scan-track-sheet: #dfece6;
         --scan-mark: #066c80;
         --scan-mark-dash: #0a222e;
+        --scan-pill-danger: #0a222e;
       }
 
 /* The camera and the 3D view are Night in both themes: a stage keeps the dark values wherever it sits. */
@@ -3675,6 +3679,7 @@ html:has(> body.page-scan) .fp-stage {
         --scan-trail: #3ae7ba;
         --scan-mark: #1fa89e;
         --scan-mark-dash: #e8f2f4;
+        --scan-pill-danger: #ef7070;
       }
 
 /* Body text on redesigned surfaces: Manrope at 17/24 with canon tracking. Today's screens keep their own type. */
@@ -3702,6 +3707,341 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-t-chip { font: var(--scan-type-chip); letter-spacing: 0; }
 .page-scan .fp-t-label { font: var(--scan-type-label); letter-spacing: 0; }
 .page-scan .fp-tnum { font-variant-numeric: tabular-nums; }
+
+/* ===== REDESIGN (wave 29): components (src/ui/fp/) ===== */
+/* The design's section 5, one block per component. Sizes come from the design: buttons 52 px on pages and 56 on the
+   camera, rows 56 (72 with a thumbnail), every target 48 px or more. Pressed states use --accent behind an outline
+   and the fill at 90% for the primary; nothing uses opacity for a state. */
+.page-scan .fp-icon { display: block; flex: none; }
+.page-scan :is(.fp-btn, .fp-bar-btn, .fp-chip, .fp-switch, .fp-seg-item, .fp-row, .fp-pill):focus-visible {
+        outline: 3px solid var(--ring);
+        outline-offset: 2px;
+      }
+
+/* Buttons: one primary per view; danger text on sheets only; the danger fill on the confirm sheet only. */
+.page-scan .fp-btn {
+        position: relative;
+        display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+        min-height: 52px; padding: 0 20px;
+        border: 1px solid transparent; border-radius: var(--radius-lg);
+        background: transparent; color: var(--foreground);
+        font: var(--scan-type-button); letter-spacing: 0;
+        white-space: nowrap; text-decoration: none; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition: background-color var(--scan-dur-chrome) var(--scan-ease);
+      }
+.page-scan .fp-btn.is-block { display: flex; width: 100%; }
+.page-scan .fp-btn.is-camera { min-height: 56px; }
+.page-scan .fp-btn.is-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+.page-scan .fp-btn.is-secondary { border-color: var(--scan-control-line); }
+.page-scan .fp-btn:is(.is-text, .is-danger-text) { min-height: 48px; padding: 0 12px; }
+.page-scan .fp-btn.is-text { color: var(--primary); }
+.page-scan .fp-btn.is-danger-text { color: var(--destructive); }
+.page-scan .fp-btn.is-danger { background: var(--destructive); border-color: var(--destructive); color: var(--destructive-foreground); }
+.page-scan .fp-btn.is-primary:active { background: color-mix(in srgb, var(--primary) 90%, var(--background)); }
+.page-scan .fp-btn:is(.is-secondary, .is-text, .is-danger-text):active { background: var(--accent); }
+.page-scan .fp-btn.is-busy { cursor: progress; }
+.page-scan .fp-btn.is-unavailable {
+        background: transparent; color: var(--muted-foreground);
+        border: 1px dashed var(--scan-control-line); cursor: default;
+      }
+.page-scan .fp-btn-reason { margin: 6px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+/* Spinner: only while waiting on the network, still under reduced motion. */
+.page-scan .fp-spin {
+        width: 18px; height: 18px; flex: none; border-radius: 50%;
+        border: 2px solid currentColor; border-right-color: transparent;
+        animation: fp-spin 0.9s linear infinite;
+      }
+@keyframes fp-spin { to { transform: rotate(360deg); } }
+
+/* Top bar: 56 px, the page's ground at 90% with a 16 px blur; a hairline only once the page has scrolled. */
+.page-scan .fp-topbar {
+        position: sticky; top: 0; z-index: 5;
+        display: flex; align-items: center; gap: 4px;
+        min-height: 56px; padding: 0 4px 0 16px;
+        background: color-mix(in srgb, var(--background) 90%, transparent);
+        -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+        border-bottom: 1px solid transparent;
+      }
+.page-scan .fp-topbar.is-scrolled { border-bottom-color: var(--border); }
+.page-scan .fp-topbar.is-page { padding-left: 4px; }
+.page-scan .fp-spacer { flex: 1; }
+.page-scan .fp-brand { display: flex; align-items: center; gap: 10px; font: 500 15px/20px var(--font-sans); letter-spacing: 0; }
+.page-scan .fp-bar-btn {
+        position: relative;
+        display: inline-flex; align-items: center; gap: 6px;
+        min-height: 48px; padding: 0 12px;
+        border: 0; border-radius: var(--radius-lg); background: transparent;
+        font: 500 15px/20px var(--font-sans); letter-spacing: 0;
+        color: var(--foreground); white-space: nowrap; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-bar-btn.is-back { padding-left: 8px; gap: 2px; }
+.page-scan .fp-bar-btn:active { background: var(--accent); }
+.page-scan .fp-mark { display: block; flex: none; }
+.page-scan .fp-mark-lines { fill: var(--scan-mark); opacity: 0.16; }
+.page-scan :is(.fp-mark-ring, .fp-mark-ticks, .fp-mark-dot) { fill: var(--scan-mark); }
+.page-scan .fp-mark-dash { fill: none; stroke: var(--scan-mark-dash); }
+
+/* List rows: the hairline starts under the text (a 20 px icon and a 16 px gap, or a 48 px thumbnail). */
+.page-scan .fp-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.page-scan .fp-list-item { display: block; }
+.page-scan .fp-row {
+        --fp-row-inset: 36px;
+        position: relative;
+        display: flex; align-items: center; gap: 16px;
+        width: 100%; min-height: 56px; padding: 8px 0;
+        border: 0; background: transparent; color: var(--foreground);
+        font: inherit; text-align: left;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan button.fp-row { cursor: pointer; }
+.page-scan :is(.fp-row:not(:last-child), .fp-list-item:not(:last-child) > .fp-row)::after {
+        content: ""; position: absolute; left: var(--fp-row-inset); right: 0; bottom: 0;
+        height: 1px; background: var(--border);
+      }
+.page-scan .fp-row.has-thumb { --fp-row-inset: 64px; min-height: 72px; }
+.page-scan .fp-row.no-lead { --fp-row-inset: 0px; }
+.page-scan button.fp-row:active { background: var(--accent); }
+.page-scan .fp-row-lead { flex: none; width: 20px; display: flex; justify-content: center; }
+.page-scan .fp-row-thumb { flex: none; width: 48px; height: 48px; border-radius: var(--radius-md); background: var(--card); overflow: hidden; }
+.page-scan .fp-row-thumb > * { display: block; width: 100%; height: 100%; object-fit: cover; }
+.page-scan .fp-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.page-scan .fp-row-title { font: var(--scan-type-row); letter-spacing: 0.2pt; }
+.page-scan .fp-row-meta {
+        display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+        font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground);
+      }
+.page-scan .fp-row-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.page-scan .fp-row-trail { flex: none; display: flex; align-items: center; color: var(--muted-foreground); }
+.page-scan .fp-row-value { flex: none; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); text-align: right; }
+.page-scan .fp-row-check { flex: none; display: flex; align-items: center; gap: 6px; color: var(--primary); font: 600 15px/20px var(--font-sans); }
+.page-scan .fp-row-reason { margin-top: 2px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-row.is-unavailable :is(.fp-row-title, .fp-row-lead) { color: var(--muted-foreground); }
+.page-scan .fp-row > .fp-btn.is-text:last-child { margin-right: -12px; }
+
+/* Room chips: 40 px in a 48 px target. Selected fills and shows a check, so selection never rests on colour. */
+.page-scan .fp-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.page-scan .fp-chip {
+        position: relative;
+        display: inline-flex; align-items: center; gap: 6px;
+        height: 40px; margin: 4px 0; padding: 0 16px;
+        border: 1px solid var(--scan-control-line); border-radius: var(--radius-full);
+        background: transparent; color: var(--foreground);
+        font: var(--scan-type-chip); letter-spacing: 0; white-space: nowrap; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-chips .fp-chip { margin: 0; }
+.page-scan .fp-chip::after { content: ""; position: absolute; inset: -4px 0; }
+.page-scan .fp-chip.is-selected { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); padding-left: 12px; }
+.page-scan .fp-chip.is-selected::before {
+        content: ""; width: 16px; height: 16px; flex: none; background: currentColor;
+        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+      }
+.page-scan .fp-chip:not(.is-selected):active { background: var(--accent); }
+.page-scan .fp-chip.is-unavailable { border-style: dashed; color: var(--muted-foreground); cursor: default; }
+
+/* Status pills: 28 px, a dot or a 16 px icon, then a word. A tappable pill has a 48 px target. */
+.page-scan .fp-pill {
+        position: relative;
+        display: inline-flex; align-items: center; gap: 6px;
+        height: 28px; padding: 0 10px;
+        border: 0; border-radius: var(--radius-full);
+        background: var(--scan-pill); color: var(--foreground);
+        font: var(--scan-type-label); letter-spacing: 0; white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+.page-scan .fp-pill-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: currentColor; }
+.page-scan .fp-pill.has-icon { padding-left: 8px; }
+.page-scan .fp-pill.is-success { color: var(--success); }
+.page-scan .fp-pill.is-warning { color: var(--warning); }
+.page-scan .fp-pill.is-info { color: var(--info); }
+.page-scan .fp-pill.is-danger { color: var(--scan-pill-danger); }
+.page-scan .fp-pill.is-danger :is(.fp-pill-dot, .fp-icon) { color: var(--destructive); }
+.page-scan .fp-pill.is-neutral :is(.fp-pill-dot, .fp-icon) { color: var(--muted-foreground); }
+/* The camera's pills sit on the HUD glass, in Text colour; Not sending stays amber. */
+.page-scan .fp-pill.is-glass {
+        background: var(--scan-hud-glass); color: var(--foreground);
+        -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+      }
+.page-scan .fp-pill.is-glass.is-warning { color: var(--warning); }
+.page-scan .fp-pill.is-rec .fp-pill-dot { width: 10px; height: 10px; background: var(--destructive); }
+.page-scan .fp-pill.is-tap { cursor: pointer; }
+.page-scan .fp-pill.is-tap::after { content: ""; position: absolute; inset: -10px -4px; }
+
+/* Switch: a 52 x 32 track and a 24 px thumb in a 48 px target. On shows a check on the thumb. */
+.page-scan .fp-switch {
+        position: relative; flex: none;
+        width: 52px; height: 48px; padding: 0;
+        border: 0; background: transparent; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-switch::before {
+        content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 32px;
+        box-sizing: border-box; border-radius: 16px;
+        border: 1.5px solid var(--scan-control-line); background: transparent;
+      }
+.page-scan .fp-switch-thumb {
+        position: absolute; top: 12px; left: 4px;
+        width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%;
+        background: var(--muted-foreground);
+        transition: left var(--scan-dur-chrome) var(--scan-ease);
+      }
+.page-scan .fp-switch.is-on::before { background: var(--primary); border-color: var(--primary); }
+.page-scan .fp-switch.is-on .fp-switch-thumb { left: 24px; background: var(--primary-foreground); }
+.page-scan .fp-switch.is-on .fp-switch-thumb::after {
+        content: ""; position: absolute; inset: 4px; background: var(--primary);
+        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+      }
+.page-scan .fp-switch.is-locked { cursor: default; }
+.page-scan .fp-switch.is-locked::before { border-style: dashed; border-color: var(--scan-control-line); background: transparent; }
+.page-scan .fp-switch.is-locked .fp-switch-thumb { background: var(--muted-foreground); }
+.page-scan .fp-switch.is-locked .fp-switch-thumb::after { display: none; }
+.page-scan .fp-switch.is-busy .fp-switch-thumb {
+        background: transparent;
+        border: 2px solid var(--muted-foreground); border-right-color: transparent;
+        animation: fp-spin 0.9s linear infinite;
+      }
+.page-scan .fp-switch.is-busy .fp-switch-thumb::after { display: none; }
+
+/* Text fields: 17 px, so iOS never zooms on focus; focus is the 2 px ring-coloured border, an error the 2 px red one. */
+.page-scan .fp-field { display: block; }
+.page-scan .fp-field-label { display: block; margin-bottom: 8px; font: 500 15px/21px var(--font-sans); letter-spacing: 0.2pt; color: var(--foreground); }
+.page-scan .fp-input {
+        display: flex; align-items: center; gap: 2px;
+        height: 52px; padding: 0 14px;
+        border: 1px solid var(--scan-control-line); border-radius: var(--radius-lg);
+        background: transparent;
+      }
+.page-scan .fp-input:focus-within { border: 2px solid var(--ring); padding: 0 13px; }
+.page-scan .fp-input.is-error { border: 2px solid var(--destructive); padding: 0 13px; }
+.page-scan .fp-input-prefix { flex: none; font: 400 17px/24px var(--font-sans); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-input-el {
+        flex: 1; min-width: 0; height: 100%; padding: 0;
+        border: 0; outline: none; background: transparent; color: var(--foreground);
+        font: 400 17px/24px var(--font-sans); letter-spacing: 0.2pt;
+      }
+.page-scan .fp-input-el::placeholder { color: var(--muted-foreground); opacity: 1; }
+.page-scan .fp-field-help { margin: 8px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-field-error {
+        display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 0;
+        font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--foreground);
+      }
+.page-scan .fp-field-error .fp-icon { margin-top: 2.5px; color: var(--destructive); }
+
+/* Segmented control: words only, 44 px in a 48 px target; the selected segment is raised and outlined. */
+.page-scan .fp-seg {
+        display: flex; height: 44px; margin: 2px 0; padding: 3px; gap: 3px;
+        border-radius: var(--radius-lg); background: var(--secondary);
+      }
+.page-scan .fp-seg-item {
+        flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px;
+        border: 1px solid transparent; border-radius: var(--radius-md);
+        background: transparent; color: var(--muted-foreground);
+        font: 500 15px/20px var(--font-sans); letter-spacing: 0; white-space: nowrap; cursor: pointer;
+      }
+.page-scan .fp-seg-item.is-on { background: var(--scan-seg-on); border-color: var(--scan-control-line); color: var(--foreground); font-weight: 600; }
+.page-scan .fp-seg-item.is-unavailable { border: 1px dashed var(--scan-control-line); cursor: default; }
+
+/* Bottom sheet: a modal <dialog> on the visible area, above the on-screen keyboard (--vv-top and --vv-h, src/ui/keyboard.ts).
+   Content height up to 60%, full at 92%. Hairlines on it are the sheet edge, which shows on the raised surface. */
+.page-scan .fp-sheet {
+        --border: var(--scan-sheet-edge);
+        position: fixed; left: 0; right: 0; top: auto;
+        bottom: max(0px, calc(100% - var(--vv-top, 0px) - var(--vv-h, 100%)));
+        width: 100%; max-width: 640px; max-height: calc(var(--vv-h, 100dvh) * 0.6);
+        margin: 0 auto; padding: 0 0 env(safe-area-inset-bottom, 0px);
+        border: 0; border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+        background: var(--scan-sheet); color: var(--foreground);
+        box-shadow: var(--shadow-md), inset 0 1px 0 var(--scan-sheet-edge);
+        overflow: hidden;
+        transition: transform var(--scan-dur-sheet) var(--scan-ease);
+      }
+.page-scan .fp-sheet[open] { display: flex; flex-direction: column; animation: fp-sheet-in var(--scan-dur-sheet) var(--scan-ease); }
+.page-scan .fp-sheet.is-full { height: calc(var(--vv-h, 100dvh) * 0.92); max-height: calc(var(--vv-h, 100dvh) * 0.92); }
+.page-scan .fp-sheet.is-closing { animation: fp-sheet-out var(--scan-dur-sheet) var(--scan-ease) forwards; pointer-events: none; }
+.page-scan .fp-sheet::backdrop { background: rgb(4 22 32 / 0.6); animation: fp-fade-in var(--scan-dur-sheet) var(--scan-ease); }
+.page-scan .fp-sheet.is-closing::backdrop { animation: fp-fade-out var(--scan-dur-sheet) var(--scan-ease) forwards; }
+@keyframes fp-sheet-in { from { transform: translateY(100%); } }
+@keyframes fp-sheet-out { to { transform: translateY(100%); } }
+@keyframes fp-fade-in { from { opacity: 0; } }
+@keyframes fp-fade-out { to { opacity: 0; } }
+.page-scan .fp-sheet-top { flex: none; touch-action: none; }
+.page-scan .fp-sheet-grab { display: flex; justify-content: center; height: 20px; padding-top: 8px; }
+.page-scan .fp-sheet-grab::before { content: ""; width: 40px; height: 4px; border-radius: 2px; background: var(--muted-foreground); }
+.page-scan .fp-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; padding: 0 4px 4px 16px; }
+.page-scan .fp-sheet-title { margin: 0; font: var(--scan-type-sheet); letter-spacing: 0; outline: none; }
+.page-scan .fp-sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
+.page-scan .fp-sheet-actions {
+        flex: none; display: flex; flex-direction: column; gap: 8px;
+        padding: 12px 16px; border-top: 1px solid var(--border);
+      }
+.page-scan .fp-sheet-actions > .fp-btn:is(.is-text, .is-danger-text) { align-self: flex-start; margin-left: -12px; }
+.page-scan .fp-sheet-note { margin: 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+/* The confirm sheet: the question, one sentence, the danger fill and Keep it. */
+.page-scan .fp-confirm-body { margin: 0; font: var(--scan-type-body); letter-spacing: 0.2pt; }
+.page-scan .fp-confirm .fp-sheet-actions { border-top: 0; padding-top: 8px; }
+
+/* Toast: bottom centre on --popover, 12 px above the pinned button or bar (src/ui/fp/toast.ts measures it into
+   --fp-toast-over), or above the bottom inset when there is none. The host is the page's one polite live region; each
+   toast is a manual popover, so it shows above an open sheet. */
+.page-scan .fp-toast-host { position: fixed; width: 0; height: 0; overflow: visible; }
+.page-scan .fp-toast {
+        position: fixed; inset: auto 16px calc(var(--fp-toast-over, env(safe-area-inset-bottom, 0px)) + 12px) 16px;
+        width: auto; max-width: 480px; margin: 0 auto;
+        display: flex; align-items: center; gap: 12px;
+        min-height: 52px; padding: 8px 4px 8px 14px;
+        border: 0; border-radius: var(--radius-lg);
+        background: var(--popover); color: var(--foreground);
+        box-shadow: var(--shadow-md), inset 0 1px 0 var(--scan-sheet-edge);
+        font: var(--scan-type-secondary); letter-spacing: 0.2pt;
+        overflow: visible;
+        animation: fp-fade-in var(--scan-dur-fade) var(--scan-ease);
+      }
+.page-scan .fp-toast-msg { flex: 1; min-width: 0; }
+.page-scan .fp-toast .fp-btn.is-text { min-height: 44px; }
+.page-scan .fp-toast.is-ok > .fp-icon { color: var(--success); }
+.page-scan .fp-toast.is-info > .fp-icon { color: var(--info); }
+.page-scan .fp-toast.is-warn > .fp-icon { color: var(--warning); }
+.page-scan .fp-toast.is-err > .fp-icon { color: var(--destructive); }
+
+/* The permission primer: a line, never a page. */
+.page-scan .fp-primer { display: flex; align-items: flex-start; gap: 8px; margin: 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-primer .fp-icon { margin-top: 2.5px; color: var(--foreground); }
+
+/* The empty state: a 24 px Muted icon, what's missing, a nudge and at most one button, left-aligned. */
+.page-scan .fp-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px 0; }
+.page-scan .fp-empty > .fp-icon { margin-bottom: 8px; color: var(--muted-foreground); }
+.page-scan .fp-empty-what { margin: 0; font: var(--scan-type-body); letter-spacing: 0.2pt; }
+.page-scan .fp-empty-nudge { margin: 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-empty > .fp-btn { margin-top: 12px; }
+
+/* The error card: a fact, then a fix. Red edge and icon, words in Text colour. Home's banner is the same card. */
+.page-scan .fp-error {
+        display: flex; gap: 12px; padding: 14px 16px 10px;
+        border: 1px solid var(--destructive); border-radius: var(--radius-xl);
+        background: var(--scan-sheet); color: var(--foreground);
+      }
+.page-scan .fp-error > .fp-icon { margin-top: 2px; color: var(--destructive); }
+.page-scan .fp-error-main { flex: 1; min-width: 0; }
+.page-scan .fp-error-msg { margin: 0; font: var(--scan-type-body); letter-spacing: 0.2pt; }
+.page-scan .fp-error-note { margin: 4px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-error-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.page-scan .fp-error.is-banner { margin: 8px 0 4px; }
+.page-scan .fp-error.is-neutral { border-color: var(--scan-control-line); }
+.page-scan .fp-error.is-neutral > .fp-icon { color: var(--foreground); }
+.page-scan .fp-error.is-warn { border-color: var(--warning); }
+.page-scan .fp-error.is-warn > .fp-icon { color: var(--warning); }
+
+/* Reduced motion: sheets and toasts crossfade in 150 ms, nothing slides, and spinners stand still. */
+@media (prefers-reduced-motion: reduce) {
+        .page-scan :is(.fp-btn, .fp-switch-thumb, .fp-sheet) { transition: none; }
+        .page-scan .fp-sheet[open] { animation: fp-fade-in var(--scan-dur-fade) linear; }
+        .page-scan .fp-sheet.is-closing { animation: fp-fade-out var(--scan-dur-fade) linear forwards; }
+        .page-scan :is(.fp-spin, .fp-switch.is-busy .fp-switch-thumb) { animation: none; }
+      }
 
 /* ################################################################
  * VIEWER PAGE (viewer.html) and src/viewer
