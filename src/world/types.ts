@@ -1903,6 +1903,15 @@ export interface DetectionObservation {
 
 export type ThingChangeKind = 'new' | 'matched' | 'moved' | 'removed' | 'ambiguous'
 
+/**
+ * The size and turn of the box that holds a Thing: a detection's `obb` (ObjectBox) without its centre, which is the
+ * Thing's `position` (Place frame). `size` is the full side lengths along the box's own x, y (up) and z, `rotation` its
+ * orientation in the Place frame, and `basis` how the box was found: measured by the runtime, estimated from a 2D box, or
+ * set by a person ('manual'). Optional wherever it appears: absent means no sighting had a box, and a world, a patch or an
+ * export without it reads as it always did. Carried and ranked in ./thing-extents.ts.
+ */
+export type ThingExtents = Omit<ObjectBox, 'center'>
+
 export interface Thing {
   thingId: string
   worldId: string
@@ -1924,6 +1933,12 @@ export interface Thing {
   /** Facts merged from its observations (see mergeFacts in src/shared/object-facts.ts); a person's edits are EditPatches on top. */
   facts?: ObjectFacts
   factSources?: ObjectFactSources
+  /**
+   * The box that holds it, about `position`: taken from its sightings' boxes (`ThingObservation.extents`) by `thingExtentsFrom`
+   * (server/thing_match.ts), and made again with them. Absent when no sighting had a box. `basis: 'manual'` is a person's and
+   * no run replaces it.
+   */
+  extents?: ThingExtents
 }
 
 export interface ThingObservation {
@@ -1943,6 +1958,8 @@ export interface ThingObservation {
   description?: string
   facts?: ObjectFacts
   factSources?: ObjectFactSources
+  /** This sighting's box in the Place frame, about `worldPos`, when the scan's sidecar gave one (`obb`). */
+  extents?: ThingExtents
 }
 
 export interface WorldProject {

@@ -34,7 +34,10 @@ import { floorPlanUnitsFor, scenePlanSource } from '../floor_plan.ts'
 import { buildInventory, type InventoryCategorySource, type InventoryRow, type InventoryScan } from '../inventory.ts'
 import { legacyScanId } from '../scan_id.ts'
 import { CORE_LABELS } from '../prompt.ts'
-import { captureCanon, type DetectionLike, normalizeThingLabel, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching, THING_ONLY_FOLDS, thingLikesForScan } from '../thing_match.ts'
+import {
+  captureCanon, type DetectionLike, normalizeThingLabel, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching, THING_MATCH_RADIUS_M,
+  THING_ONLY_FOLDS, THING_SIZE_MATCH_MAX_M, THING_SIZE_MATCH_MIN_M, thingLikesForScan,
+} from '../thing_match.ts'
 import { readSidecarDetections } from '../world/sidecar_detections.ts'
 import {
   areaFigure, type Basis, basisOfFactSource, type Confidence, type Figure, figure, oneLine, lowestConfidence, type Method,
@@ -195,6 +198,7 @@ function sightingsOf(scan: Parameters<typeof thingLikesForScan>[0], meta: Record
     confidence: d.confidence,
     worldPos: d.worldPos,
     ...(d.objectId ? { objectId: d.objectId } : {}),
+    ...(d.obb ? { obb: d.obb } : {}),
     ...(d.aiLabel ? { aiLabel: d.aiLabel } : {}),
     ...(d.description ? { description: d.description } : {}),
     ...(d.facts ? { facts: d.facts, factSources: d.factSources } : {}),
@@ -558,7 +562,7 @@ export function placeObjects(
   }
   if (people.count > 0) notes.push(`${people.count} sighting${people.count === 1 ? ' of a person or a hand was' : 's of people or hands were'} left out: they are not contents of the Place.`)
   if (things.length > 0) {
-    notes.push('Objects come from a small vision model run on the scan\'s frames: it sometimes names one object twice or sees one that is not there, and repeat sightings merge only within 0.75 m, so treat counts as approximate and more likely high than low.')
+    notes.push(`Objects come from a small vision model run on the scan's frames: it sometimes names one object twice or sees one that is not there, and repeat sightings merge by distance (within ${THING_MATCH_RADIUS_M} m, or when both have a box by their size, between ${THING_SIZE_MATCH_MIN_M} and ${THING_SIZE_MATCH_MAX_M} m), so treat counts as approximate and more likely high than low.`)
   }
   if (things.some(({ object }) => object.labelSource === 'person' || object.categorySource === 'person')) {
     notes.push('A label or category marked "person" was set by someone in the editor; it stands over what the scan said.')

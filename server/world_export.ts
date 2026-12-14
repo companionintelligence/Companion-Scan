@@ -9,7 +9,8 @@
  *   - one node per Thing, named `<label>-<last six of thingId>`, translated to
  *     where a person put it, else to `thing.position` (both in the Place frame,
  *     see the thing-correspondence job), with extras
- *     `{ tagId, thingId, label, observationCount, scanIds }`.
+ *     `{ tagId, thingId, label, observationCount, scanIds }` and, for a Thing that has them, `extents`: `{ size, rotation,
+ *     basis }`, the box that holds the Thing about the node's translation (`Thing.extents`, src/world/types.ts).
  *   - **What a person did is applied**, to the Thing nodes and to the scans' own
  *     nodes, as `resolveEdits` (src/shared/thing_tags.ts) reads it (the scans'
  *     through src/shared/scan-object-edits.ts): a hidden or deleted object is
@@ -296,6 +297,9 @@ export async function composeWorldDocument(
         thingId: thing.thingId,
         observationCount,
         scanIds,
+        // The box that holds it, about the node's translation: `{ size, rotation, basis }`, the shape of a detection's `obb`
+        // without its centre. Only a Thing that has one carries the key.
+        ...(thing.extents ? { extents: thing.extents } : {}),
         // What its observations say it is (server/thing_match.ts merges them), Companion Memory's names and units with
         // where each fact came from, and over that what a person said.
         ...editedExtras({ description: thing.description, facts: thing.facts, factSources: thing.factSources }, edit.tag, edit.moved),
