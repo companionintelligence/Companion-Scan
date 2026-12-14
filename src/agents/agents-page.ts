@@ -14,8 +14,14 @@
  * that same server.
  */
 import { apiBase, apiCredentials, apiUrl, editorPath } from '../shared/api-base.ts'
+import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
+import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
 import '../shared/shell-sign-in.ts'
-import { AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, EXAMPLE_QUESTIONS } from './agent-setup.ts'
+import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
+import { addressReach, type AgentAccess, AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, EXAMPLE_QUESTIONS, maskKey, REACH_TEXT, readAgentAccess } from './agent-setup.ts'
+
+// A page of the app: it holds the run open, and deletes the camera frames an earlier run kept (../capture/held-frames.ts).
+void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)
 
 /** A figure of the agent MCP answer contract (server/agent_mcp/answer_contract.ts), as far as the test prints it. */
 interface Figure {
@@ -57,10 +63,13 @@ const copyButton = document.getElementById('copy-snippet') as HTMLButtonElement
 const revealButton = document.getElementById('reveal-snippet') as HTMLButtonElement
 const testButton = document.getElementById('test-connection') as HTMLButtonElement
 const testResult = document.getElementById('test-result')!
+const statusEl = document.getElementById('server-status')!
 
 let places: PlaceRow[] = []
 const chosen = new Set<string>()
 let client: AgentClient = 'claude-code'
+/** Whether the key is shown, in the snippet and in any step that carries it. */
+let revealed = false
 
 function withToken(path: string): string {
   if (!pageToken) return path
@@ -143,6 +152,20 @@ function renderPlaces(): void {
     label.append(box, name, meta)
     placesEl.append(label)
   }
+  // Opened from one Place, only that one is ticked: one press takes the others too.
+  const includable = places.filter((p) => p.key)
+  if (includable.some((p) => !chosen.has(p.slug)) && includable.length > 1) {
+    const all = document.createElement('button')
+    all.type = 'button'
+    all.className = 'btn secondary'
+    all.textContent = `Tick all ${includable.length} Places`
+    all.addEventListener('click', () => {
+      for (const p of includable) chosen.add(p.slug)
+      renderPlaces()
+      render()
+    })
+    placesEl.append(all)
+  }
 }
 
 function currentKey(): string {
@@ -175,22 +198,54 @@ function renderTabs(): void {
 }
 
 function render(): void {
+  // A snippet held out for a copy by hand is not this one once the agent, the Places or the key's visibility change.
+  clearCopyFallback()
   const key = currentKey()
   const setup = agentSetup(client, { url: endpoint, key: key || '<choose a Place above>' })
   whereEl.replaceChildren()
   const strong = document.createElement('strong')
   strong.textContent = 'Where: '
   whereEl.append(strong, document.createTextNode(setup.where))
-  stepsEl.replaceChildren(...setup.steps.map((text) => Object.assign(document.createElement('li'), { textContent: text })))
+  stepsEl.replaceChildren(...setup.steps.map((text) => Object.assign(document.createElement('li'), { textContent: revealed ? text : maskKey(text, key) })))
   snippetEl.textContent = setup.snippet
   notesEl.replaceChildren(...setup.notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })))
   copyButton.disabled = !key
   testButton.disabled = !key
 }
 
+/** Asked without cookies, as an agent asks: a sign-in a browser would pass with its own session shows up here. */
+async function probeAccess(): Promise<AgentAccess> {
+  try {
+    return await readAgentAccess(await fetch(endpoint, { method: 'GET', headers: { Accept: 'text/event-stream' }, credentials: 'omit' }))
+  } catch {
+    return 'unreachable'
+  }
+}
+
+const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'problem'; title: string; detail: string }>> = {
+  on: { tone: 'ok', title: 'Agent access is on', detail: 'This server answers agents that send a Place\'s key.' },
+  off: { tone: 'problem', title: 'Agent access is off', detail: 'Set AGENT_MCP=1 in the server\'s settings and restart it. A service install reads ~/.config/cscan/env; a run from source (npm start) reads .env in the checkout. A Companion Hub store install has no switch for it in the app\'s settings yet. AGENT_MCP_URL_KEYS=1 is needed only for ChatGPT, and AGENT_MCP_PHOTOS=1 only to let agents see camera frames.' },
+  'sign-in': { tone: 'check', title: 'A sign-in stands in front of this address', detail: 'An agent has no browser sign-in, so it is turned away before its key is read. On a Companion Hub, let /api/mcp through without the Hub login, or use the app\'s Private VPN address that ends in a port number, which has no Hub login.' },
+  unreachable: { tone: 'problem', title: 'This address does not answer', detail: 'Check that the Scan server is running and that this device can reach it.' },
+}
+
+function renderAccess(access: AgentAccess): void {
+  const view = ACCESS_TEXT[access]
+  statusEl.dataset['tone'] = view.tone
+  const title = document.createElement('strong')
+  title.textContent = view.title
+  const detail = document.createElement('p')
+  detail.textContent = view.detail
+  const reach = document.createElement('p')
+  reach.className = 'hint'
+  reach.textContent = REACH_TEXT[addressReach(endpoint)]
+  statusEl.replaceChildren(title, detail, reach)
+}
+
 async function mcpCall(key: string, id: number, method: string, body: Record<string, unknown>, protocol?: string): Promise<{ result?: Record<string, unknown>; error?: { message: string }; protocol?: string }> {
   const response = await fetch(endpoint, {
     method: 'POST',
+    credentials: 'omit',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream',
@@ -228,12 +283,10 @@ async function testConnection(): Promise<void> {
   testButton.disabled = true
   testResult.replaceChildren(line('Asking the server…'))
   try {
-    const probe = await fetch(endpoint, { method: 'GET', headers: { Accept: 'text/event-stream' } })
-    if (probe.status === 404) {
-      testResult.replaceChildren(
-        line('Agent access is off on this server.', 'bad'),
-        line('On the server, set AGENT_MCP=1 in its settings (for a Hub install, ~/.config/cscan/env) and restart the scan server. AGENT_MCP_URL_KEYS=1 is needed only for ChatGPT, and AGENT_MCP_PHOTOS=1 only to let agents see camera frames.'),
-      )
+    const access = await probeAccess()
+    renderAccess(access)
+    if (access !== 'on') {
+      testResult.replaceChildren(line(`${ACCESS_TEXT[access].title}.`, 'bad'), line(ACCESS_TEXT[access].detail))
       return
     }
     const init = await mcpCall(key, 1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'companion-scan-setup-page', version: '1' } })
@@ -263,17 +316,18 @@ async function testConnection(): Promise<void> {
 }
 
 copyButton.addEventListener('click', () => {
-  const restore = copyButton.textContent
-  navigator.clipboard.writeText(snippetEl.textContent ?? '').then(
-    () => { copyButton.textContent = 'Copied' },
-    () => { copyButton.textContent = 'Copy failed' },
-  ).finally(() => setTimeout(() => { copyButton.textContent = restore }, 1500))
+  // The snippet holds the key: while it is hidden here, a field for a copy by hand is drawn blurred too.
+  void copyText(snippetEl.textContent ?? '', { after: copyButton.parentElement ?? copyButton, secret: !revealed }).then((outcome) => {
+    copyButton.textContent = outcome === 'copied' ? 'Copied' : 'Copy it below'
+    setTimeout(() => { copyButton.textContent = 'Copy' }, 1500)
+  })
 })
 
 revealButton.addEventListener('click', () => {
-  const shown = snippetEl.classList.toggle('masked') === false
-  revealButton.setAttribute('aria-pressed', String(shown))
-  revealButton.textContent = shown ? 'Hide key' : 'Show key'
+  revealed = snippetEl.classList.toggle('masked') === false
+  revealButton.setAttribute('aria-pressed', String(revealed))
+  revealButton.textContent = revealed ? 'Hide key' : 'Show key'
+  render()
 })
 
 testButton.addEventListener('click', () => { void testConnection() })
@@ -282,8 +336,29 @@ document.getElementById('endpoint')!.textContent = endpoint
 const back = document.getElementById('back-to-editor') as HTMLAnchorElement
 // Set with no Place too: agents.html's own href is /editor, which the app's bundle answers with the scanner.
 back.href = pageWorld ? withToken(editorPath(`?world=${encodeURIComponent(pageWorld)}`)) : editorPath()
-document.getElementById('questions')!.replaceChildren(...EXAMPLE_QUESTIONS.map((q) => Object.assign(document.createElement('li'), { textContent: `“${q}”` })))
+document.getElementById('questions')!.replaceChildren(...EXAMPLE_QUESTIONS.map(questionItem))
 
 renderTabs()
 render()
 void loadPlaces()
+void probeAccess().then(renderAccess)
+
+/** An example question with a button that copies it. */
+function questionItem(question: string): HTMLLIElement {
+  const item = document.createElement('li')
+  const text = document.createElement('span')
+  text.textContent = `“${question}”`
+  const copy = document.createElement('button')
+  copy.type = 'button'
+  copy.className = 'btn secondary copy-question'
+  copy.textContent = 'Copy'
+  copy.setAttribute('aria-label', `Copy the question: ${question}`)
+  copy.addEventListener('click', () => {
+    void copyText(question, { after: copy }).then((outcome) => {
+      copy.textContent = outcome === 'copied' ? 'Copied' : 'Copy it below'
+      setTimeout(() => { copy.textContent = 'Copy' }, 1500)
+    })
+  })
+  item.append(text, copy)
+  return item
+}

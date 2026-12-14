@@ -1,6 +1,7 @@
 /**
  * A scan captured with no connection is kept in the browser's own database, sent once the phone is back and the app
- * reloads, and sent again after a refusal, under the key the first try named.
+ * reloads, and sent again after a refusal, under the key the first try named. A scan the server wants a sign-in for is
+ * kept too, and sent at once when the person is back from signing in.
  *
  * This runs the real outbox (src/capture/scan-outbox-page.ts, IndexedDB and fetch) in a page of the dev server. The
  * server is a route. While the test is offline the browser has no network, as on a phone with no signal, and the page
@@ -133,4 +134,26 @@ test('a scan the server did not take is kept across a reload, and sent again und
   await sendNow(page, 'retry')
   await expect.poll(async () => (await storedRows(page))[0]?.state).toBe('synced')
   expect(keys).toEqual([`no-session:${first.localId}`, `no-session:${first.localId}`])
+})
+
+test('a scan the server refused for a sign-in is kept, and sent at once when the person is back from signing in', async ({ page }) => {
+  let calls = 0
+  const keys: string[] = []
+  await page.route('**/upload-scan', async (route) => {
+    calls += 1
+    keys.push(route.request().headers()['idempotency-key'] ?? '')
+    if (calls === 1) {
+      await route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"Sign in with your Companion Account to use this Scan."}' })
+      return
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'server-mock.glb', size: 9, job: 'job-mock' }) })
+  })
+  await page.goto('/404.html')
+  const first = await captureScan(page, 'room-scan-signin.glb')
+  expect(first.outcome).toBe('queued')
+  expect(await storedRows(page)).toEqual([{ state: 'queued', attempts: 0, localId: first.localId }])
+
+  await page.evaluate(() => window.dispatchEvent(new Event('companion-scan-retry-held')))
+  await expect.poll(async () => (await storedRows(page))[0]?.state).toBe('synced')
+  expect(new Set(keys)).toEqual(new Set([`no-session:${first.localId}`]))
 })

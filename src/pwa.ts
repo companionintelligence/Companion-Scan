@@ -1,16 +1,21 @@
 import { SW_SYNC_TAG } from './shared/storage-keys'
+import { forgetFramesFromBeforeLaunch } from './capture/held-frames.ts'
 import { whenPageLoaded } from './shared/page-load'
 import { showQueueNotice, type QueueMessage } from './ui/queue-notice.ts'
 
-export function registerPWA(options: { flushQueue?: boolean } = {}): void {
+export function registerPWA(options: { flushQueue?: boolean, withoutWorker?: () => void } = {}): void {
   // Only a page that owns the scan store flushes the offline queue. A read-only
   // scanner tab passes flushQueue: false, so it cannot resend a writer's uploads.
   const flushQueue = options.flushQueue !== false
   // The native shell is built with VITE_DISABLE_PWA set; see pwaSwitch() in vite.config.ts.
   if (import.meta.env.VITE_DISABLE_PWA) return
   if (typeof window === 'undefined') return
-  if (!('serviceWorker' in navigator)) return
-  if (!window.isSecureContext) return
+  // With no worker nothing else would send a queued upload, so `withoutWorker` lets the page run the queue itself:
+  // no support, a page that is not secure, or a registration that failed (a self-signed certificate is enough).
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) {
+    options.withoutWorker?.()
+    return
+  }
 
   // Not a bare 'load' listener: the scanner awaits its writer-role check before it calls this, so the
   // page may already have loaded, and a listener added after `load` never runs (see shared/page-load.ts).
@@ -21,9 +26,16 @@ export function registerPWA(options: { flushQueue?: boolean } = {}): void {
           const syncRegistration = registration as ServiceWorkerRegistration & {
             sync?: { register(tag: string): Promise<void> }
           }
-          registration.active?.postMessage({ type: 'flushQueue' })
-          syncRegistration.sync?.register(SW_SYNC_TAG).catch(() => {
-            // Background Sync is not available in every browser, especially iOS.
+          // Read before anything is waited for: a browser that blocks workers answers with no registration, and this
+          // throws into the catch below.
+          const worker = registration.active
+          // The camera frames an earlier build queued are deleted first, by this page: the worker in charge may still be
+          // that build's, which would send them. (This runs once a page, and never throws.)
+          void forgetFramesFromBeforeLaunch().then(() => {
+            ;(registration.active ?? worker)?.postMessage({ type: 'flushQueue' })
+            syncRegistration.sync?.register(SW_SYNC_TAG).catch(() => {
+              // Background Sync is not available in every browser, especially iOS.
+            })
           })
         }
         if (flushQueue) {
@@ -33,6 +45,10 @@ export function registerPWA(options: { flushQueue?: boolean } = {}): void {
       })
       .catch((error) => {
         console.warn('[pwa] Service worker registration failed:', error)
+        // A worker an earlier visit registered still runs the queue.
+        void navigator.serviceWorker.getRegistration().catch(() => undefined).then((existing) => {
+          if (!existing) options.withoutWorker?.()
+        })
       })
   })
 

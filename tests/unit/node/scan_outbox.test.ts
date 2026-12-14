@@ -30,7 +30,7 @@ import {
   type ScanOutboxRecord,
   type ScanOutboxStore,
 } from '../../../src/capture/scan-outbox.ts'
-import type { QueueNotice } from '../../../src/page-upload-queue.ts'
+import { HELD_RETRY_MS, type QueueNotice } from '../../../src/page-upload-queue.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -443,6 +443,30 @@ test('a 401, 403, 408 or 429 keeps the scan queued to be tried again, rather tha
     const result = await h.outbox.capture(scan('a'))
     assert.equal(result.outcome, 'queued', `${status} is tried again`)
     assert.equal((await h.outbox.list())[0]!.state, 'queued')
+  }
+})
+
+test('a 401 or 403 is a sign-in wait: not counted, tried again 15 minutes on, and tried at once when the person is back from signing in', async () => {
+  for (const status of [401, 403]) {
+    const h = harness({ online: true })
+    h.answerWith(async () => json(status, { error: 'sign in' }))
+    const result = await h.outbox.capture(scan('a'))
+    assert.equal(result.outcome, 'queued', `${status}: kept, not failed`)
+    assert.equal(result.outcome === 'queued' && result.heldForSignIn, true, `${status}: the page is told the person must sign in`)
+    const [held] = await h.outbox.list()
+    assert.equal(held!.state, 'queued')
+    assert.equal(held!.attempts, 0, 'a sign-in wait is not a counted failure')
+    assert.equal(scanOutboxStateText(held!), 'Saved on this phone. It is sent after you sign in.')
+    h.advance(HELD_RETRY_MS - 1)
+    await h.outbox.flush('timer')
+    assert.equal(h.sent.length, 1, 'not tried again before 15 minutes')
+    h.advance(1)
+    await h.outbox.flush('timer')
+    assert.equal(h.sent.length, 2, 'tried again at 15 minutes')
+    assert.deepEqual(h.notices, [], 'a sign-in wait tells the page nothing: the export and the list say it')
+    h.answerWith(async () => json(200, { filename: 'server-2.glb' }))
+    await h.outbox.flush('retry')
+    assert.equal((await h.outbox.list())[0]!.state, 'synced', 'tried at once when the person is back from signing in')
   }
 })
 

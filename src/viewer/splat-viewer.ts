@@ -55,7 +55,9 @@ let nextSplatId = 0
 export async function loadSplat(source: SplatSource): Promise<LoadedSplat> {
   // Ordinary geometry and measurement can start before Spark's worker bundle is needed.
   const { SplatMesh } = (sparkModule ??= await import('@sparkjsdev/spark'))
-  const label = source.kind === 'url' ? (source.url.split('/').pop() || source.url) : source.fileName
+  // The list shows this: an address's query or fragment can hold a signature or a key, so neither is part of the name.
+  const address = source.kind === 'url' ? source.url.split(/[?#]/)[0]! : ''
+  const label = source.kind === 'url' ? (address.split('/').pop() || address) : source.fileName
   const mesh = source.kind === 'url'
     ? new SplatMesh({ url: source.url })
     : new SplatMesh({ fileBytes: source.fileBytes, fileName: source.fileName })

@@ -59,7 +59,7 @@ const WEB = [
   { out: 'public/apple-touch-icon.png', width: 180, height: 180, mark: 0.82, rgb: true, badge: 'web' },
 ]
 
-// The desktop app, "Scan Editor". desktop/package.json's `icons` script makes the platform sizes from it.
+// The desktop app, "Companion Scan Editor". desktop/package.json's `icons` script makes the platform sizes from it.
 const DESKTOP = [{ out: 'desktop/app-icon.png', width: 1024, height: 1024, mark: 0.82, badge: 'editor' }]
 
 const IOS_ICON = 'mobile/ios/App/App/Assets.xcassets'

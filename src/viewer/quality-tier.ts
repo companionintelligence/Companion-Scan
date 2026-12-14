@@ -5,11 +5,11 @@
  *   Preview       point cloud / GLB only (every loaded scan has this)
  *   Reconstructed LingBot-Map point-cloud manifest is `ok`
  *                 (fetchLingBotMapArtifacts → lingbot-map.manifest.json)
- *   Photoreal     trained-splat manifest is `ok`
+ *   Photoreal     trained-splat manifest is `ok` and passed its quality check
  *                 (fetchScanSplatLayer → <base>.splat-train.manifest.json)
  *
  * This module is intentionally pure: it takes the *presence/status* of those
- * artifacts (booleans the caller reads off the already-cached overlay/layer
+ * artifacts (what the caller reads off the already-cached overlay/layer
  * objects) and returns the tier plus the next-step copy. The viewer owns the
  * fetching and DOM; keeping the mapping here makes it unit-testable and keeps
  * the internal engine names (LingBot-Map, Brush) out of the headline.
@@ -44,11 +44,23 @@ export function qualityBlurb(tier: QualityTier, splatNotShown: boolean): string 
   return QUALITY_TIER_BLURBS[tier]
 }
 
+/** 'poor' is a splat whose run finished and whose quality check failed: it is there to look at, and is not Photoreal. */
+export type SplatState = 'ok' | 'poor' | 'none'
+
+/** What a splat-train manifest says, by the rule the capture review reads it with (src/shared/capture-review.ts). */
+export function splatState(manifest: unknown): SplatState {
+  const read = manifest as { status?: unknown; quality?: { degenerate?: unknown; status?: unknown } } | null | undefined
+  if (read?.status !== 'ok') return 'none'
+  return read.quality?.degenerate === true || read.quality?.status === 'needs-rescan' ? 'poor' : 'ok'
+}
+
 export interface QualityArtifacts {
   /** LingBot-Map reconstruction manifest exists and status is `ok`. */
   reconstructedOk: boolean
-  /** Trained-splat manifest exists and status is `ok`. */
+  /** Trained-splat manifest exists, its status is `ok` and its quality check did not fail. */
   splatOk: boolean
+  /** A splat was trained and failed its quality check. */
+  splatPoor?: boolean
 }
 
 export interface QualityTierState {
@@ -66,15 +78,16 @@ export function computeQualityTier(artifacts: QualityArtifacts): QualityTierStat
   if (artifacts.splatOk) {
     return { tier: 'photoreal', nextStep: null }
   }
+  const poor = artifacts.splatPoor ? 'The trained splat failed its quality check. See Splat tools.' : null
   if (artifacts.reconstructedOk) {
     return {
       tier: 'reconstructed',
-      nextStep: 'Train a splat to reach Photoreal.',
+      nextStep: poor ?? 'Train a splat to reach Photoreal.',
     }
   }
   return {
     tier: 'preview',
-    nextStep: 'Reconstruct from your keyframes to reach Reconstructed.',
+    nextStep: poor ?? 'Reconstruct from your keyframes to reach Reconstructed.',
   }
 }
 

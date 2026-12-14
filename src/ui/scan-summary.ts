@@ -11,6 +11,8 @@ export interface ScanTally {
   objects: number
   /** Camera frames sent to the Scan server for 3D, or 0. */
   frames: number
+  /** Camera frames kept on this phone that have not been sent yet (../capture/held-frames.ts). */
+  waiting?: number
   /** Photos taken and not yet identified: their objects are not counted yet. */
   unread?: number
 }
@@ -21,8 +23,14 @@ export interface SavedScan extends ScanTally {
    * Scan server, its 3D model in the app's files.
    */
   where: 'uploaded' | 'queued' | 'kept'
+  /** With 'queued': the server asked for a sign-in, so signing in sends it, not the network coming back. */
+  signIn?: boolean
   /** The kept model's file name, when `where` is 'kept'. */
   model?: string
+  /** The Place it was filed under on the server, null with none. */
+  projectId?: string | null
+  /** The file it was stored as, when `where` is 'uploaded': the server names the scan from it. */
+  filename?: string
 }
 
 const count = (n: number, word: string): string => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
@@ -38,10 +46,15 @@ export function unreadLine(unread: number): string {
   return `${count(unread, 'photo')} still being identified.`
 }
 
+/** Frames kept to send later, and what happens to them if the app is closed first. */
+function waitingLine(waiting: number): string {
+  return `${count(waiting, 'camera frame')} still waiting to be sent. ${waiting === 1 ? 'It is' : 'They are'} deleted, unsent, if you close the app first.`
+}
+
 export function framesLine(tally: ScanTally): string {
-  return tally.frames > 0
-    ? `${count(tally.frames, 'camera frame')} sent to your server.`
-    : 'No camera frames sent. If your server can build 3D, turn on Stream under More before you walk.'
+  const waiting = tally.waiting ? waitingLine(tally.waiting) : ''
+  if (tally.frames > 0) return `${count(tally.frames, 'camera frame')} sent to your server.${waiting ? ` ${waiting}` : ''}`
+  return waiting || 'No camera frames sent. If your server can build 3D, turn on Stream under More before you walk.'
 }
 
 export function rememberSavedScan(saved: SavedScan): void {
@@ -67,12 +80,17 @@ function takeSavedScan(): SavedScan | null {
 
 /**
  * After a Stop, put the saved card at the head of the start screen's cards. A model kept on the phone is offered to
- * `onShare`; an uploaded or queued scan to the 3D view.
+ * `onShare`; an uploaded or queued scan to the 3D view. Returns what it showed, so the caller can point the view link
+ * at the scan itself (src/ui/server-library.ts).
  */
-export function showSavedScanCard(onHistory: () => void, onShare: (model: string) => void, doc: Document = document): void {
+export function showSavedScanCard(
+  onHistory: () => void,
+  onShare: (model: string) => void,
+  doc: Document = document,
+): { saved: SavedScan; view: HTMLAnchorElement | null } | null {
   const saved = takeSavedScan()
   const paths = doc.getElementById('start-paths')
-  if (!saved || !paths?.parentElement) return
+  if (!saved || !paths?.parentElement) return null
 
   const card = doc.createElement('section')
   card.id = 'saved-scan-card'
@@ -85,7 +103,7 @@ export function showSavedScanCard(onHistory: () => void, onShare: (model: string
   detail.textContent = saved.where === 'uploaded'
     ? `${found}.${left} ${framesLine(saved)}`
     : saved.where === 'queued'
-      ? `${found}.${left} It sends when your server is reachable.`
+      ? `${found}.${left} ${saved.signIn ? 'Sign in to send it to your server.' : 'It sends when your server is reachable.'}${saved.waiting ? ` ${waitingLine(saved.waiting)}` : ''}`
       : `${found}.${left} The 3D model is on this phone. ${MODEL_LOCATION_NOTE}`
   const actions = doc.createElement('div')
   actions.className = 'saved-scan-actions'
@@ -95,6 +113,7 @@ export function showSavedScanCard(onHistory: () => void, onShare: (model: string
   history.innerHTML = iconLabel('clock', 'Past scans', { size: '16px' })
   history.addEventListener('click', onHistory)
   let next: HTMLElement
+  let viewLink: HTMLAnchorElement | null = null
   const { model } = saved
   if (saved.where === 'kept' && model) {
     const share = doc.createElement('button')
@@ -106,7 +125,7 @@ export function showSavedScanCard(onHistory: () => void, onShare: (model: string
     const view = doc.createElement('a')
     view.href = '/viewer.html'
     view.innerHTML = iconLabel('monitor', 'View in 3D', { size: '16px' })
-    next = view
+    next = viewLink = view
   }
   next.className = 'ci-inline-btn ci-inline-btn--primary'
   const dismiss = doc.createElement('button')
@@ -118,4 +137,5 @@ export function showSavedScanCard(onHistory: () => void, onShare: (model: string
   actions.append(history, next)
   card.append(dismiss, title, detail, actions)
   paths.parentElement.insertBefore(card, paths)
+  return { saved, view: viewLink }
 }

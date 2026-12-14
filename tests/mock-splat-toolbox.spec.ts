@@ -269,8 +269,9 @@ test.describe('Web scanner walkthrough-video upload', () => {
 
     await expect(page.locator('#upload-video-open')).toBeVisible({ timeout: 10_000 })
     // The web scanner links the editor as /editor, which a Scan server and the public site rewrite to viewer.html. Only
-    // a native shell, which has no rewrite, links /viewer.html itself (editorPath in src/shared/api-base.ts).
-    await expect(page.locator('#upload-video-open')).toHaveAttribute('href', '/editor?world=default')
+    // a native shell, which has no rewrite, links /viewer.html itself (editorPath in src/shared/api-base.ts). The link
+    // names the uploaded scan, which the editor picks as soon as it is in the world.
+    await expect(page.locator('#upload-video-open')).toHaveAttribute('href', '/editor?world=default&scan=scan-sess-upload-test')
 
     // The AR start button must remain intact — upload never removes the start screen.
     await expect(page.locator('#start-ar-btn')).toBeVisible()

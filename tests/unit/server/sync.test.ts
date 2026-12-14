@@ -22,6 +22,7 @@ import {
   SW_SYNC_TAG,
 } from '../../../src/shared/storage-keys.ts'
 import { QUEUED_OFFLINE_HEADER, isQueuedOffline } from '../../../src/shared/offline-queue.ts'
+import { CROP_FIELD_PREFIX } from '../../../src/shared/scan-crops.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 
@@ -95,6 +96,11 @@ test('sw.js: QUEUE_DB matches OFFLINE_QUEUE_DB_NAME', async () => {
   const src = await readRepoFile('./public/sw.js')
   const queueDb = extractSingleQuoted(src, /const QUEUE_DB = '([^']+)'/, 'QUEUE_DB')
   assertEquals(queueDb, OFFLINE_QUEUE_DB_NAME)
+})
+
+test('sw.js: CROP_FIELD_PREFIX matches the prefix of the photo parts of a scan upload', async () => {
+  const src = await readRepoFile('./public/sw.js')
+  assertEquals(extractSingleQuoted(src, /const CROP_FIELD_PREFIX = '([^']+)'/, 'CROP_FIELD_PREFIX'), CROP_FIELD_PREFIX)
 })
 
 test('sw.js: both Background Sync tag occurrences match SW_SYNC_TAG', async () => {

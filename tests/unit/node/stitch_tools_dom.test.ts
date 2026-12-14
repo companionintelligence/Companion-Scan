@@ -7,6 +7,7 @@
  * lookup cannot slip past unexercised. A separate test checks every id and selector the tools look up
  * against viewer.html, so the markup and the code cannot drift apart. What is left to a real browser is
  * layout, the gizmo's own pointer handling and the look of the page: tests/mock-editor-stitching.spec.ts.
+ * Also here: what else takes a move back or counts it as unsaved, in viewer.ts and src/viewer/editor.ts.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/stitch_tools_dom.test.ts
  */
@@ -20,7 +21,7 @@ import { createStitchTools, type NeighbourMatchRefused, type NeighbourProposal, 
 import { createServerNeighbourMatch } from '../../../src/viewer/neighbour-match.ts'
 import type { NeighbourMatchAnswer, NeighbourMatchRequest } from '../../../src/world/neighbour-match.ts'
 import { matrixOf, type GizmoLike } from '../../../src/viewer/stitch-session.ts'
-import { SceneEditor, type ViewMode } from '../../../src/viewer/editor.ts'
+import { PendingSaves, SceneEditor, unsavedChanges, type ViewMode } from '../../../src/viewer/editor.ts'
 import { GHOST_OPACITY_FACTOR, TINT_PALETTE, baseMaterial } from '../../../src/viewer/compare-style.ts'
 import { degreesToRadians, matricesClose, NUDGE_COARSE_DEG, NUDGE_COARSE_M, NUDGE_FINE_DEG, NUDGE_FINE_M, pivotWorld, scaleOf, yawMatrix, type Matrix16 } from '../../../src/viewer/transform-tools.ts'
 import type { EditPatch, ScanManifest, Vec3, WorldProject } from '../../../src/world/types.ts'
@@ -218,7 +219,7 @@ interface Rig {
   tools: StitchTools
   roots: Map<string, THREE.Group>
   clouds: Map<string, THREE.Points>
-  calls: { save: string[]; post: Array<Parameters<StitchHost['postPlacement']>[0]>; revert: Array<{ scanId: string; patchId: string }>; changed: number; styled: number; modes: string[] }
+  calls: { save: string[]; drop: string[]; post: Array<Parameters<StitchHost['postPlacement']>[0]>; revert: Array<{ scanId: string; patchId: string }>; changed: number; styled: number; modes: string[] }
   fail: { post: boolean; revert: string | null; answer: number[] | null }
   select(scanId: string): void
 }
@@ -252,7 +253,7 @@ function rig(scanIds: string[] = ['scan-a'], overrides: Record<string, Partial<S
     dom.scanItems.push(item)
   }
   const gizmo = new Gizmo()
-  const calls: Rig['calls'] = { save: [], post: [], revert: [], changed: 0, styled: 0, modes: [] }
+  const calls: Rig['calls'] = { save: [], drop: [], post: [], revert: [], changed: 0, styled: 0, modes: [] }
   const fail = { post: false, revert: null as string | null, answer: null as number[] | null }
   // As the viewer's scanForObject: a scan is only known once its root is in the loaded-scan map.
   const scanIdOf = (object: THREE.Object3D): string | null => {
@@ -273,6 +274,7 @@ function rig(scanIds: string[] = ['scan-a'], overrides: Record<string, Partial<S
     loadedScanIds: () => [...roots.keys()],
     scanIdOf,
     applyMatrix: (object, matrix) => poseRoot(object, matrix),
+    drop: (key) => { calls.drop.push(key) },
     save: async (key, edit) => {
       calls.save.push(key)
       try {
@@ -529,6 +531,81 @@ test('Undo is off while the scan has a move that is not saved, and comes back wh
   assert.equal(el(r, 'stitch-undo').title, 'Save or discard your move first.')
   el(r, 'stitch-discard').click()
   assert.equal(el(r, 'stitch-undo').disabled, false)
+  // A save of the discarded move that had not gone through must not send it later.
+  assert.deepEqual(r.calls.drop, [`transform:${r.roots.get('scan-a')!.uuid}`])
+})
+
+test('restore takes back the move of one scan, selected or not, and forgets a save of it that had not gone through', () => {
+  // The Move banner's Discard calls this for every object with an unsaved move, not only the selected one.
+  const r = rig(['scan-a', 'scan-b'])
+  const a = r.roots.get('scan-a')!
+  const b = r.roots.get('scan-b')!
+  const startA = rootMatrix(r, 'scan-a')
+  const startB = rootMatrix(r, 'scan-b')
+  const back = (scanId: string, start: Matrix16): void => {
+    for (let i = 0; i < 16; i++) assert.ok(Math.abs(rootMatrix(r, scanId)[i]! - start[i]!) < 1e-12, `${scanId} is where it was`)
+  }
+  r.select('scan-a')
+  nudgeButton(r, 'x', 5).click()
+  r.select('scan-b')
+  nudgeButton(r, 'z', 5).click()
+  assert.equal(r.tools.unsavedCount(), 2)
+
+  const told = r.calls.changed
+  r.tools.restore(a)
+  back('scan-a', startA)
+  assert.deepEqual(r.calls.drop, [`transform:${a.uuid}`])
+  assert.deepEqual(r.tools.unsaved(), [b], 'the other move is still there')
+  assert.ok(r.calls.changed > told, 'the readout was told')
+  assert.equal(r.dom.scanItems[0]!.classes.has('scan-dirty'), false)
+
+  // The selected one, which the gizmo stands on.
+  r.tools.restore(b)
+  back('scan-b', startB)
+  assert.deepEqual(r.calls.drop, [`transform:${a.uuid}`, `transform:${b.uuid}`])
+  assert.equal(r.tools.unsavedCount(), 0)
+  assert.equal(el(r, 'stitch-z').value, '0')
+  assert.equal(el(r, 'stitch-discard').disabled, true)
+})
+
+test('the Move banner\'s Discard in viewer.ts restores every object with an unsaved move', () => {
+  // viewer.ts cannot be imported here, so its wiring is read.
+  const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+  const start = source.indexOf('function initMoveMode(')
+  const banner = source.slice(start, source.indexOf('\n}\n', start))
+  assert.ok(start > 0 && banner.includes('createMoveMode('))
+  assert.match(banner, /discard: \(\) => \{ for \(const object of stitch\?\.unsaved\(\) \?\? \[\]\) stitch\?\.restore\(object\) \},/)
+})
+
+test('a moved scan counts as one unsaved change, whether or not a save of the move is still waiting', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const r = rig(['scan-a', 'scan-b'])
+  const saves = new PendingSaves(() => {})
+  const count = (): number => unsavedChanges(saves, r.tools.unsaved().map((object) => object.uuid))
+  const refuse = (): Promise<void> => Promise.reject(new Error('offline'))
+  assert.equal(count(), 0)
+  r.select('scan-a')
+  nudgeButton(r, 'x', 5).click()
+  assert.equal(count(), 1, 'moved, and no save asked for yet')
+  // A save of the move under its own key, as viewer.ts makes it, that does not get through: still the one change.
+  await saves.save(`transform:${r.roots.get('scan-a')!.uuid}`, refuse)
+  assert.equal(count(), 1)
+  r.select('scan-b')
+  nudgeButton(r, 'z', 1).click()
+  assert.equal(count(), 2, 'a second scan moved')
+  await saves.save('a-note', refuse)
+  assert.equal(count(), 3, 'a waiting edit that is no move is a change of its own')
+})
+
+test('viewer.ts counts unsaved moves with the waiting saves, and asks before a Place switch drops them', () => {
+  const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+  assert.match(source, /function unsavedChangeCount\(\): number \{\n\s*return unsavedChanges\(editSaves, stitch\?\.unsaved\(\)\.map\(\(object\) => object\.uuid\) \?\? \[\]\)\n\}/)
+  const start = source.indexOf('function selectActiveProject(')
+  const choose = source.slice(start, source.indexOf('\n}\n', start))
+  // Ask, and keep this Place when the answer is no: nothing of the switch comes before the question.
+  const asked = /const unsaved = unsavedChangeCount\(\)\n\s*if \(unsaved > 0 && !window\.confirm\([^\n]*Switch Places anyway\?`\)\) return\n/.exec(choose)
+  assert.ok(start > 0 && asked, 'selectActiveProject asks')
+  assert.ok(choose.indexOf('activeProjectId = projectId') > asked.index, 'before it switches')
 })
 
 test('a note is about the placement it was made for: a gizmo drag that moves the scan on takes it off the line', () => {

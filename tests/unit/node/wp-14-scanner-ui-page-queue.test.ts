@@ -17,15 +17,24 @@ import vm from 'node:vm'
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER, isQueuedOffline } from '../../../src/shared/offline-queue.ts'
 import { OFFLINE_QUEUE_DB_NAME } from '../../../src/shared/storage-keys.ts'
 import {
+  HELD_SUFFIX,
+  STALLED_SUFFIX,
   MAX_FLUSH_ATTEMPTS,
+  MAX_HELD_AGE_MS,
   MAX_QUEUE_AGE_MS,
   MAX_QUEUE_ITEMS,
   QUEUE_KIND_NAMES,
   QUEUE_KIND_PREFIXES,
   QUEUE_STORE,
   RETRIABLE_FLUSH_STATUSES,
+  SIGN_IN_STATUSES,
+  answerOverdueUploads,
   createPageUploadQueue,
   describeQueueKinds,
+  dropQueuedFrames,
+  isReferencePhotoUpload,
+  isStalledQueueId,
+  overdueQueueIds,
   pageQueues,
   queueKindOfId,
   type QueueNotice,
@@ -47,6 +56,10 @@ test('the page queue keeps the worker\'s bounds', () => {
   assert.equal(MAX_QUEUE_AGE_MS, fromWorker<number>('MAX_QUEUE_AGE_MS'))
   assert.equal(MAX_FLUSH_ATTEMPTS, fromWorker<number>('MAX_FLUSH_ATTEMPTS'))
   assert.deepEqual([...RETRIABLE_FLUSH_STATUSES], fromWorker<number[]>('RETRIABLE_FLUSH_STATUSES'))
+  assert.deepEqual([...SIGN_IN_STATUSES], fromWorker<number[]>('SIGN_IN_STATUSES'))
+  assert.equal(MAX_HELD_AGE_MS, fromWorker<number>('MAX_HELD_AGE_MS'))
+  assert.equal(HELD_SUFFIX, fromWorker<string>('HELD_SUFFIX'))
+  assert.equal(STALLED_SUFFIX, fromWorker<string>('STALLED_SUFFIX'))
 })
 
 test('the page queue names kinds as the worker does', () => {
@@ -243,7 +256,7 @@ test('a network failure during a flush ends the pass and counts nothing', async 
   assert.deepEqual([...r.store.rows.values()].map((row) => row.attempts), [0, 0])
 })
 
-test('a retriable status keeps the body and counts an attempt; the fifth gives up and says so', async () => {
+test('a retriable status keeps the body and counts an attempt; the fifth sets it aside, kept, and asks the person', async () => {
   const r = rig()
   await upload(r)
   r.network.mode = 503
@@ -254,8 +267,17 @@ test('a retriable status keeps the body and counts an attempt; the fifth gives u
   }
   r.notices.length = 0
   await r.queue.flush()
-  assert.equal(r.store.rows.size, 0)
-  assert.equal(r.notices[0]?.type, 'offline-gave-up')
+  const [row] = [...r.store.rows.values()]
+  assert.ok(row, 'it is not deleted')
+  assert.ok(isStalledQueueId(row.id), 'it is set aside')
+  assert.equal(new TextDecoder().decode(row.body), 'glb-bytes', 'with its body')
+  assert.ok(!r.notices.some((n) => n.type === 'offline-gave-up'), 'nothing says it was given up on')
+  assert.deepEqual(r.notices.map((n) => n.type), ['offline-overdue'])
+  assert.deepEqual([(r.notices[0] as { count: number }).count, (r.notices[0] as { what: string }).what], [1, '1 scan upload'])
+  r.sent.length = 0
+  r.network.mode = 200
+  await r.queue.flush()
+  assert.equal(r.sent.length, 0, 'not sent again by itself')
   for (const status of [401, 403, 408, 429]) {
     const again = rig()
     await upload(again)
@@ -301,13 +323,87 @@ test('over the item cap, the oldest are dropped first, and the notice names them
   assert.ok(!bodies.includes('scan-0'), 'the oldest went')
 })
 
-test('a write older than a day is dropped when the next one is queued', async () => {
+test('a write older than a day is not dropped when the next one is queued: it is kept, and the person is asked', async () => {
   const r = rig()
   await upload(r, 'old')
   r.clock.now += MAX_QUEUE_AGE_MS + 1
   await upload(r, 'new')
-  assert.deepEqual([...r.store.rows.values()].map((row) => new TextDecoder().decode(row.body)), ['new'])
-  assert.equal((r.notices.find((n) => n.type === 'offline-dropped') as { expired: number }).expired, 1)
+  assert.deepEqual([...r.store.rows.values()].map((row) => new TextDecoder().decode(row.body)).sort(), ['new', 'old'])
+  assert.equal(r.notices.some((n) => n.type === 'offline-dropped'), false)
+  const ask = r.notices.find((n) => n.type === 'offline-overdue') as { count: number, what: string, ids: string[] }
+  assert.deepEqual([ask.count, ask.what], [1, '1 scan upload'])
+  assert.deepEqual(ask.ids, ['1700000000000-scan-r1'])
+})
+
+test('an overdue scan upload is not dropped to make room either: the new write is refused', async () => {
+  const r = rig()
+  for (let i = 0; i < MAX_QUEUE_ITEMS; i++) {
+    r.clock.now += 1
+    await upload(r, `scan-${i}`)
+  }
+  r.clock.now += MAX_QUEUE_AGE_MS + MAX_QUEUE_ITEMS + 1
+  r.notices.length = 0
+  const reply = await upload(r, 'one-too-many')
+  assert.equal(reply.status, 507)
+  assert.equal(r.store.rows.size, MAX_QUEUE_ITEMS)
+  assert.equal(r.notices.some((n) => n.type === 'offline-dropped'), false)
+  assert.match((r.notices.find((n) => n.type === 'offline-queue-failed') as { message: string }).message, /none is deleted until you say so/)
+})
+
+test('only the person\'s answer deletes what the queue asked about; "revive" lets a stalled one be sent again, and nothing else', async () => {
+  const r = rig()
+  await upload(r, 'a')
+  r.clock.now += 1
+  await upload(r, 'b')
+  r.network.mode = 503
+  for (let i = 0; i < MAX_FLUSH_ATTEMPTS; i++) await r.queue.flush()
+  const stalled = [...r.store.rows.keys()]
+  assert.ok(stalled.every(isStalledQueueId), 'both are set aside')
+
+  // "Keep waiting" and "Send now": the first is revived, the id loses its suffix and the tries start again.
+  assert.equal(await answerOverdueUploads(r.store, [stalled[0]!], 'revive'), 1)
+  assert.deepEqual([...r.store.rows.values()].map((row) => [isStalledQueueId(row.id), row.attempts]).sort(), [[false, 0], [true, 5]])
+  // A record that is not stalled is left as it is, and one that has gone is skipped.
+  assert.equal(await answerOverdueUploads(r.store, [stalled[0]!.slice(0, -'_stalled'.length), 'gone-stalled'], 'revive'), 0)
+  r.network.mode = 200
+  r.sent.length = 0
+  await r.queue.flush()
+  assert.deepEqual(r.sent.map((s) => s.body), ['a'], 'the revived one goes, the one still set aside waits')
+
+  assert.equal(await answerOverdueUploads(r.store, [stalled[1]!], 'delete'), 1)
+  assert.equal(r.store.rows.size, 0)
+})
+
+test('what waited is said again once the page is asked, even when the page starts offline, and not when nothing waits', async () => {
+  const r = rig()
+  await r.queue.reportOverdue()
+  assert.deepEqual(r.notices, [], 'nothing waits, and nothing was said before')
+  await upload(r, 'old')
+  r.clock.now += MAX_QUEUE_AGE_MS + 1
+  r.notices.length = 0
+  await r.queue.reportOverdue()
+  assert.deepEqual(r.notices.map((n) => n.type), ['offline-overdue'])
+  r.store.rows.clear()
+  await r.queue.reportOverdue()
+  assert.equal((r.notices[1] as { count: number }).count, 0, 'withdrawn once it has gone')
+  await r.queue.reportOverdue()
+  assert.equal(r.notices.length, 2, 'and not said again')
+})
+
+test('the page and the worker read the same ids as overdue', () => {
+  const now = 1_700_000_000_000
+  const ids = [
+    `${now - 1000}-scan-a`, `${now - MAX_QUEUE_AGE_MS - 1}-scan-b`, `${now - MAX_QUEUE_AGE_MS + 1}-scan-c`,
+    `${now - MAX_QUEUE_AGE_MS - 1}-scan-d${HELD_SUFFIX}`, `${now - MAX_HELD_AGE_MS - 1}-scan-e${HELD_SUFFIX}`,
+    `${now - 1000}-scan-f${STALLED_SUFFIX}`, `${now - 5}-place-g${STALLED_SUFFIX}`, 'not-an-id', `${now - MAX_QUEUE_AGE_MS - 1}-h`,
+  ]
+  const fromPage = overdueQueueIds(ids, now)
+  const fromSw = vm.runInContext(`overdueQueueIds(${JSON.stringify(ids)}, ${now})`, sw) as string[]
+  assert.deepEqual([...fromSw], fromPage)
+  assert.deepEqual(fromPage, [
+    `${now - MAX_HELD_AGE_MS - 1}-scan-e${HELD_SUFFIX}`, `${now - MAX_QUEUE_AGE_MS - 1}-h`, `${now - MAX_QUEUE_AGE_MS - 1}-scan-b`,
+    `${now - 1000}-scan-f${STALLED_SUFFIX}`, `${now - 5}-place-g${STALLED_SUFFIX}`,
+  ].sort(), 'a day for a plain one, 30 days for a held one, and a stalled one at any age')
 })
 
 test('kinds read from ids and named in a notice as the worker names them', () => {
@@ -319,10 +415,38 @@ test('kinds read from ids and named in a notice as the worker names them', () =>
 
 // ── The install ──────────────────────────────────────────────────────────────────────────────────
 
-test('source shape: the scanner installs it only where no worker is (a native shell, or a build without the PWA), after registerPWA, and flushes only as the writer', () => {
+test('source shape: the scanner runs it only where no worker can (a native shell, a build without the PWA, or a worker that cannot register), and flushes only as the writer', () => {
   const main = read('src/main.ts')
-  const pwa = main.indexOf('registerPWA({ flushQueue: !readOnlyScanner })')
-  const install = main.indexOf('if (isNativeShell() || import.meta.env.VITE_DISABLE_PWA) installPageUploadQueue({ flush: !readOnlyScanner, notify: showQueueNotice })')
-  assert.ok(pwa > 0 && install > pwa)
-  assert.equal(main.split('installPageUploadQueue(').length, 2, 'installed once')
+  const runs = main.indexOf('const runQueueHere = () => installPageUploadQueue({ flush: !readOnlyScanner, notify: showQueueNotice })')
+  const pwa = main.indexOf('registerPWA({ flushQueue: !readOnlyScanner, withoutWorker: runQueueHere })')
+  const native = main.indexOf('if (isNativeShell() || import.meta.env.VITE_DISABLE_PWA) runQueueHere()')
+  assert.ok(runs > 0 && pwa > runs && native > pwa)
+  assert.equal(main.split('installPageUploadQueue(').length, 2, 'installed in one place')
+})
+
+test('a Place\'s reference photo is never queued by the page, and one an earlier build queued is deleted unsent, by a flush or by the launch cleanup', async () => {
+  const none = new Headers()
+  assert.equal(pageQueues('POST', '/projects/p-1/frames/f-1/reference-photos', none), false)
+  assert.equal(isReferencePhotoUpload({ method: 'POST', url: `${SERVER}/projects/p-1/frames/f-1/reference-photos` }), true)
+  assert.equal(isReferencePhotoUpload({ method: 'POST', url: `${SERVER}/projects/p-1/reference-photos` }), true)
+  assert.equal(isReferencePhotoUpload({ method: 'PUT', url: `${SERVER}/projects/p-1/reference-photos` }), false)
+  assert.equal(isReferencePhotoUpload({ method: 'POST', url: `${SERVER}/projects/p-1/reference-photos-note` }), false)
+
+  const row = (id: string, path: string, body: string): QueuedRequest => ({ id, url: `${SERVER}${path}`, method: 'POST', headers: [], body: new TextEncoder().encode(body).buffer as ArrayBuffer, createdAt: 0, attempts: 0 })
+  const r = rig()
+  r.store.rows.set('1700000000000-place-a', row('1700000000000-place-a', '/projects/p-1/reference-photos', 'jpeg'))
+  r.store.rows.set('1700000000001-scan-b', row('1700000000001-scan-b', '/upload-scan', 'scan'))
+  r.network.mode = 200
+  await r.queue.flush()
+  assert.deepEqual(r.sent.map((s) => s.body), ['scan'], 'the photo was not sent')
+  assert.equal(r.store.rows.size, 0)
+
+  const again = rig()
+  again.store.rows.set('1700000000000-place-a', row('1700000000000-place-a', '/projects/p-1/frames/f-1/reference-photos', 'jpeg'))
+  again.store.rows.set('1700000000002-session-c', row('1700000000002-session-c', '/sessions/s-1/keyframes', 'frame'))
+  again.store.rows.set('1700000000003-place-d', { ...row('1700000000003-place-d', '/projects/p-1', 'rename'), method: 'PUT' })
+  let asked = 0
+  assert.equal(await dropQueuedFrames(again.store, async () => { asked++ }), 1, 'only the camera frame is counted')
+  assert.deepEqual([...again.store.rows.keys()], ['1700000000003-place-d'], 'the photo and the frame go, and a Place change stays')
+  assert.equal(asked, 1)
 })

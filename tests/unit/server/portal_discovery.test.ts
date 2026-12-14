@@ -203,7 +203,7 @@ test('initiate: sends the browser to the authorize endpoint CI-Portal advertises
     [mount]: () => Response.json(portalDoc(ORIGIN, { authorization_endpoint: `${ORIGIN}/oauth/authorize` })),
   })
   const app = new Hono()
-  registerPortalAuth(app, appConfig(ORIGIN), { ownerDestination: () => Promise.resolve('/'), fetch: portalFetch })
+  registerPortalAuth(app, appConfig(ORIGIN), { fetch: portalFetch })
   const res = await app.request('https://scan.example/authenticate/oidc')
   assertEquals(res.status, 302, 'redirects')
   const loc = new URL(res.headers.get('location')!)
@@ -222,9 +222,7 @@ test('whoami: a Portal token is checked against the discovered JWKS, under the d
   try {
     const origin = portal.url
     const app = new Hono()
-    registerPortalAuth(app, appConfig(origin, { allowedEmails: ['owner@example.com'] }), {
-      ownerDestination: () => Promise.resolve('/'),
-    })
+    registerPortalAuth(app, appConfig(origin, { allowedEmails: ['owner@example.com'] }), {})
     const sign = (iss: string) =>
       new SignJWT({ email: 'owner@example.com', email_verified: true, name: 'Owner' })
         .setProtectedHeader({ alg: 'RS256', kid: 'k1' })

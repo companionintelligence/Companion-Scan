@@ -243,7 +243,10 @@ import {
 } from './world/rtc_rooms.ts'
 import { pruneScansMissingFromDisk } from './world/world_prune.ts'
 import {
+  accountId,
+  accountRole,
   effectiveRole,
+  heldRole,
   redactWorldForCaller,
   ROLE_RANK,
   shareableRoles,
@@ -308,6 +311,8 @@ import { asPointCloudSource, POINT_CLOUD_LAS_MIME, scanPointCloudLas } from './p
 import {
   bearerClaimsFor,
   configFromEnv as portalAuthConfig,
+  headerSessionFor,
+  isOwnerEmail,
   isPersonClipFetch,
   portalConfigProblem,
   registerPortalAuth,
@@ -392,6 +397,7 @@ import * as worldOrigin from './world/world_origin.ts'
 import { registerGeoreferenceRoutes } from './world/georef_routes.ts'
 import { projectLocation } from './world/project_locations.ts'
 import { registerScanGeoRoutes } from './world/scan_geo_routes.ts'
+import { registerPlaceScanFileRoutes } from './world/place_scan_files.ts'
 import { registerScanDetailsRoutes, settleScanDetails } from './world/scan_details.ts'
 import { registerScanLocationsRoute } from './world/scan_locations.ts'
 import { registerVpsMapRoutes } from './vps/vps_map_routes.ts'
@@ -1616,8 +1622,11 @@ app.get('/scans', async (c) => {
 // ── Scan manifest + manual re-optimize ────────────────────────────────────────
 // (Semantic edit persistence lives in the worlds patch system: /worlds/:slug/patches)
 
-app.get('/scans/:filename/manifest', async (c) => {
-  const filename = safeScanName(c.req.param('filename'))
+app.get('/scans/:filename/manifest', (c) => servedOptimizationManifest(c, c.req.param('filename')))
+
+/** The optimizer's manifest of a scan's GLB: what `GET /scans/:filename/manifest` and the Place's route for it answer. */
+async function servedOptimizationManifest(c: Context, rawName: string): Promise<Response> {
+  const filename = safeScanName(rawName)
   if (!filename || !filename.endsWith('.glb')) return c.json({ error: 'Invalid filename' }, 400)
   try {
     const raw = await fs.readFile(`${SCANS_DIR}/${filename.replace(/\.glb$/, '.manifest.json')}`, 'utf8')
@@ -1625,7 +1634,7 @@ app.get('/scans/:filename/manifest', async (c) => {
   } catch {
     return c.json({ error: 'No manifest — scan not optimized yet' }, 404)
   }
-})
+}
 
 // The scan's stored point cloud as a LAS file, made on request (server/point_cloud_las.ts). Under /scans, so behind the
 // same session guard as the scan and its artifacts. Registered before /scans/:base/:frame, which would answer 404.
@@ -1666,15 +1675,18 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
 
 // The scan's layers (src/shared/scan-layers.ts): the records of `<base>.layers.json` whose file is on disk. A scan with
 // none answers an empty list. Registered before /scans/:base/:frame, which would answer 404.
-app.get('/scans/:filename/layers', async (c) => {
-  const filename = safeScanName(c.req.param('filename'))
+app.get('/scans/:filename/layers', (c) => servedScanLayers(c, c.req.param('filename')))
+
+/** A scan's layer list: what `GET /scans/:filename/layers` and the Place's route for it answer. */
+async function servedScanLayers(c: Context, rawName: string): Promise<Response> {
+  const filename = safeScanName(rawName)
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
   if (!(await fs.stat(`${SCANS_DIR}/${filename}`).then((info) => info.isFile(), () => false))) return c.json({ error: 'Scan not found' }, 404)
   return c.json(await presentScanLayers(SCANS_DIR, filename), 200, {
     ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
     'Cache-Control': 'private, no-store',
   })
-})
+}
 
 // The scan's scene and one node per layer in one GLB, made on request and never stored (server/layers/layer_bundle.ts).
 // One build per scan is shared by the requests that ask meanwhile; past BUNDLE_BUILDS_AT_ONCE builds of other scans
@@ -1722,8 +1734,7 @@ app.get('/scans/:filename/bundle.glb', async (c) => {
  *    never one for a POST: portal_auth.ts scanSessionFor). Where the scan records the account that made it (`owner`, in
  *    its sidecar or its capture session's record: scan_owner.ts, as GET /scans lists it), that account alone; anyone
  *    else is a 403 `not-owner`, which does not say whose it is. A scan that records none (made before owners were
- *    recorded, or by a request with no session) is every allowlisted account's: a sign-in lands each on the default
- *    world's owner link (ownerDestination, below).
+ *    recorded, or by a request with no session) is every allowlisted account's.
  *  - Otherwise, an owner token, as `?token=` or Bearer, of the scan's own world: its Place's when it is filed under one,
  *    else `default` (worldOfStoredScan). worldAccess(…, 'owner', { requireToken: true }), as the owner's routes of a
  *    Place's visual maps ask it of the Place's own world (server/vps/vps_map_routes.ts). Never a world the request
@@ -1960,8 +1971,13 @@ const FLOOR_PLAN_SVG_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 }
 
-app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-train\\.log|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|depth-reconstruct\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', async (c) => {
-  const filename = c.req.param('filename')
+app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-train\\.log|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|depth-reconstruct\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', (c) => servedScanArtifact(c, c.req.param('filename')))
+
+/**
+ * One of the files beside a scan that SPLAT_ARTIFACT_MIME lists, as `GET /scans/:filename` serves it, and as
+ * `GET /worlds/:slug/scans/:filename` does for a Place's scans (server/world/place_scan_files.ts).
+ */
+async function servedScanArtifact(c: Context, filename: string): Promise<Response> {
   if (!filename || filename.includes('/') || filename.includes('\\') || filename.startsWith('.')) {
     return c.json({ error: 'Invalid filename' }, 400)
   }
@@ -1981,7 +1997,7 @@ app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.m
   } catch {
     return c.json({ error: 'Splat artifact not found' }, 404)
   }
-})
+}
 
 app.get('/scans/:filename', async (c) => {
   const filename = c.req.param('filename')
@@ -2501,9 +2517,10 @@ const CLIP_FILE_MIME: Record<string, string> = {
 // listed as a scan. Same traversal guard as every other artifact route, applied
 // to both segments. One route for all three folders because a second one
 // registered after this would never run: this one answers 404 for any other base.
-app.get('/scans/:base/:frame', async (c) => {
-  const base = c.req.param('base')
-  const frame = c.req.param('frame')
+app.get('/scans/:base/:frame', (c) => servedScanFolderFile(c, c.req.param('base'), c.req.param('frame')))
+
+/** One file of a folder under the scans folder, as the route above serves it; the Place serves a 4D sequence's frames by it too. */
+async function servedScanFolderFile(c: Context, base: string, frame: string): Promise<Response> {
   const sequence = base.endsWith('.4d')
   const crop = base.endsWith(CROPS_DIR_SUFFIX)
   if (!sequence && !crop && !base.endsWith(INTERACTIVE_ASSET_DIR_SUFFIX)) return c.json({ error: 'Not found' }, 404)
@@ -2534,7 +2551,7 @@ app.get('/scans/:base/:frame', async (c) => {
   } catch {
     return c.json({ error: 'Not found' }, 404)
   }
-})
+}
 
 app.get('/sessions/:id/pose-track.json', async (c) => {
   const dir = sessionDir(c.req.param('id'))
@@ -2631,12 +2648,12 @@ function queueWalkSolve(
   if (solved) return null
   const { job, created } = findOrCreateWorldJob(world, 'colmap-poses', scan.scanId, walk)
   if (created && walk.frameCount < MIN_WALK_KEYFRAMES) {
-    const reason = `only ${walk.frameCount} camera frame(s), and a reconstruction needs at least ${MIN_WALK_KEYFRAMES}. ` +
-      'Walk the room again, further and more slowly.'
+    const remediation = 'Walk the room again, further and more slowly.'
+    const reason = `only ${walk.frameCount} camera frame(s), and a reconstruction needs at least ${MIN_WALK_KEYFRAMES}. ${remediation}`
     job.status = 'completed'
     job.progress = 1
     job.result = `COLMAP skipped: ${reason}`
-    job.artifacts = [{ type: 'colmap-poses-skip', label: 'COLMAP run skipped', metadata: { sessionId: walk.sessionId, skippedReason: reason } }]
+    job.artifacts = [{ type: 'colmap-poses-skip', label: 'COLMAP run skipped', metadata: { sessionId: walk.sessionId, skippedReason: reason, remediation } }]
     stampJobOutcome(job)
     scan.status = 'needs-rescan'
   }
@@ -5024,10 +5041,26 @@ async function worldAccess(
   opts: { allowAnonymous?: boolean; requireToken?: boolean } = {},
 ): Promise<{ caller: WorldCaller; denied: Response | null }> {
   const authorization = c.req.header('authorization')
-  const caller = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), authorization), companionSessionIn(authorization))
+  const seen = await worldCallerFor(world, worldRequestTokens(c.req.query('token'), authorization), companionSessionIn(authorization))
+  // A signed-in account holds a role here (SSO-01), and a valid one beside a stale link is not a refusal. The owner's routes
+  // of a Place's visual maps ask for a member token and for nothing else, so they read no account.
+  const account = opts.requireToken ? null : await accountOf(c)
+  const caller: WorldCaller = account ? { ...seen, invalid: false, account: account.role, accountId: account.id } : seen
   const strict = opts.requireToken === true || WORLD_STRICT_AUTH
   const denial = worldRoleDenial(caller, minimumRole, { allowAnonymous: opts.allowAnonymous, strict })
   return { caller, denied: denial ? c.json(denial.body, denial.status) : null }
+}
+
+/**
+ * The Companion account a request is signed in as, and the role it holds on every world here: an editor, and an owner for the
+ * first account on the allowlist (server/world/world_access.ts, "Accounts"). Read from the session cookie or the Bearer
+ * header and never from a URL (A-03), and only while sign-in is on: a session left over from when it was, with no
+ * allowlist to answer to, holds nothing.
+ */
+async function accountOf(c: WorldRequest): Promise<{ role: MemberRole; id: string } | null> {
+  if (!signInEnabled(scanAuthCfg)) return null
+  const claims = await headerSessionFor(c, scanAuthCfg)
+  return claims ? { role: accountRole(isOwnerEmail(scanAuthCfg, claims.email)), id: accountId(claims.sub) } : null
 }
 
 function objectKey(value: unknown): string | null {
@@ -8408,9 +8441,10 @@ app.post('/worlds/:slug/members', async (c) => {
   return c.json({ member: memberRecord(value.member), token: value.member.token }, 201)
 })
 
-// Revoking a member: the world's owner only, by its owner token, on every install (an install without strict world auth
-// lets a request with no token act as an editor, never as an owner). Any member but an owner; a share link's member is
-// replaced by a new one of its role, so the old link stops working and the Place keeps a link for that role.
+// Revoking a member: the world's owner only, by its owner token or as the owner account, on every install (an install
+// without strict world auth lets a request with no token act as an editor, never as an owner). Any member but an owner; a
+// share link's member is replaced by a new one of its role, so the old link stops working and the Place keeps a link for
+// that role.
 app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
   const slug = c.req.param('slug')
   const memberId = c.req.param('memberId')
@@ -8418,7 +8452,7 @@ app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { caller, denied } = await worldAccess(c, world, 'owner')
   if (denied) return denied
-  if (caller.member?.role !== 'owner') return c.json({ error: 'The owner\'s token is required to revoke a key' }, 401)
+  if (heldRole(caller) !== 'owner') return c.json({ error: 'The owner\'s token is required to revoke a key' }, 401)
   const target = world.members.find((member) => member.memberId === memberId)
   if (!target) return c.json({ error: 'No such member in this Place' }, 404)
   if (target.role === 'owner') return c.json({ error: 'An owner cannot be revoked' }, 400)
@@ -8504,7 +8538,7 @@ app.post('/worlds/:slug/patches', async (c) => {
       ...(fields.fields ? { fields: fields.fields } : {}),
       ...(fields.create ? { create: fields.create } : {}),
       visible: typeof body.visible === 'boolean' ? body.visible : undefined,
-      actorId: actor?.memberId ?? 'local-editor',
+      actorId: actor?.memberId ?? caller.accountId ?? 'local-editor',
       originTargetId: objectKey(body.originTargetId) ?? undefined,
       ...(guard.kind === 'ok' ? { provenance: guard.provenance } : {}),
       createdAt: new Date().toISOString(),
@@ -8574,7 +8608,7 @@ app.post('/worlds/:slug/patches/revert', async (c) => {
     const { world, value } = await updateWorld(slug, (world) => {
       const stamp = {
         patchId: `patch-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
-        actorId: actor?.memberId ?? 'local-editor',
+        actorId: actor?.memberId ?? caller.accountId ?? 'local-editor',
         createdAt: new Date().toISOString(),
       }
       if (namesObjectPatch(world.editPatches, request.patchId)) {
@@ -8633,7 +8667,7 @@ app.post('/worlds/:slug/neighbour-match', async (c) => {
 // to the world's open editors as the patches route's is (TAM-7), so each reads it and draws it.
 const scanRouteAccess = async (c: Context, world: WorldProject, role: 'viewer' | 'editor') => {
   const { caller, denied } = await worldAccess(c, world, role, role === 'viewer' ? { allowAnonymous: true } : {})
-  return { denied, actorId: caller.member?.memberId ?? 'local-editor' }
+  return { denied, actorId: caller.member?.memberId ?? caller.accountId ?? 'local-editor' }
 }
 registerScanGeoRoutes(app, {
   findWorld,
@@ -8695,8 +8729,8 @@ app.post('/worlds/:slug/comments', async (c) => {
       scanId,
       thingId,
       areaId,
-      actorId: actor?.memberId ?? 'local-commenter',
-      actorRole: actor?.role ?? 'local',
+      actorId: actor?.memberId ?? caller.accountId ?? 'local-commenter',
+      actorRole: actor?.role ?? caller.account ?? 'local',
       createdAt: new Date().toISOString(),
     }
     ;(world.comments ??= []).push(comment)
@@ -8829,23 +8863,28 @@ app.get('/worlds/:slug/export.glb', async (c) => {
   })
 })
 
-// One of the world's scan GLBs, under the export's rule above: a viewer's token wherever strict world auth is on, and no
-// token only on an install that is open by design. It is the file GET /scans/:filename serves, which needs a Companion
-// session once sign-in is on, and an agent's key is a member token of the world, never a session: get_3d_model gives this
-// path instead (server/agent_mcp/place_source.ts). Only a scan the world lists and that is filed under its Place (for a
-// world that is no Place's, under none) is served, which is the rule the agent's reads keep, so another Place's scan
-// that a world's file still lists is not.
-app.get('/worlds/:slug/scans/:filename', async (c) => {
-  const world = await findWorld(c.req.param('slug'))
-  if (!world) return c.json(WORLD_NOT_FOUND, 404)
-  const { denied } = await worldAccess(c, world, 'viewer')
-  if (denied) return denied
-  const filename = safeScanName(c.req.param('filename'))
-  if (!filename || !filename.endsWith('.glb') || !world.scans.some((scan) => scan.filename === filename)) return c.json({ error: 'Scan not found' }, 404)
-  const sidecar = await fs.readFile(scanMetaPath(filename), 'utf8').then((text): unknown => JSON.parse(text)).catch(() => null)
-  const meta = sidecar && typeof sidecar === 'object' && !Array.isArray(sidecar) ? sidecar as Record<string, unknown> : {}
-  if (!belongsToWorldProject(world.projectId ?? null, scanProjectId(meta))) return c.json({ error: 'Scan not found' }, 404)
-  return await scanGlbResponse(filename, c.req.header('origin')) ?? c.json({ error: 'Scan not found' }, 404)
+// The files of a Place's scans (server/world/place_scan_files.ts), under the export's rule above: a viewer's token wherever
+// strict world auth is on, and no token only on an install that is open by design. They are the files GET /scans/... serves,
+// which need a Companion session once sign-in is on, and an agent's key is a member token of the world, never a session:
+// get_3d_model gives the GLB's path here instead (server/agent_mcp/place_source.ts). Only a scan the world lists and that is
+// filed under its Place (for a world that is no Place's, under none) is served, which is the rule the agent's reads keep, so
+// another Place's scan that a world's file still lists is not.
+registerPlaceScanFileRoutes(app, {
+  findWorld,
+  worldNotFound: WORLD_NOT_FOUND,
+  viewerDenial: async (c, world) => (await worldAccess(c, world, 'viewer')).denied,
+  safeName: safeScanName,
+  filedUnderPlace: async (world, filename) => {
+    const sidecar = await fs.readFile(scanMetaPath(filename), 'utf8').then((text): unknown => JSON.parse(text)).catch(() => null)
+    const meta = sidecar && typeof sidecar === 'object' && !Array.isArray(sidecar) ? sidecar as Record<string, unknown> : {}
+    return belongsToWorldProject(world.projectId ?? null, scanProjectId(meta))
+  },
+  scanIsBeingDeleted,
+  glb: scanGlbResponse,
+  artifact: servedScanArtifact,
+  optimizationManifest: servedOptimizationManifest,
+  layers: servedScanLayers,
+  sequenceFrame: servedScanFolderFile,
 })
 
 // A summary is kept with the capture session it describes, so it goes when that session or its scan does, and when
@@ -10020,15 +10059,9 @@ app.get('/rtc-signal', (c, next) => {
 
 // ── "Sign in with Companion Account" (CI-Portal OIDC) ────────────────────────
 // Inert unless PORTAL_OIDC_ENABLED=1 — see portal_auth.ts for the flow and env.
-// A successful, allowlisted sign-in lands on the default world's owner link,
-// so the existing member-token authz stays the single authorization mechanism.
+// A successful, allowlisted sign-in holds a role on every world from its session (worldAccess, accountOf), so one that
+// asked for no return address ends in the default world's editor with no token in the address.
 registerPortalAuth(app, portalAuthConfig(), {
-  ownerDestination: async () => {
-    const world = await loadWorld('default')
-    const owner = world.members.find((m) => m.role === 'owner' && !m.revokedAt)
-    if (!owner) return '/editor?world=default'
-    return `/editor?world=${world.shareSlug}&token=${encodeURIComponent(owner.token)}`
-  },
   // The client's address, scheme and origin behind Vite or a Hub's Traefik (FORWARDED, above).
   forwarded: FORWARDED,
 })

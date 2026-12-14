@@ -14,6 +14,7 @@
  *   VITE_URL=https://127.0.0.1:5199 npx playwright test --project=chromium-mock mock-editor-panel-reach
  */
 import { test, expect, type CDPSession, type Page } from '@playwright/test'
+import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
 
 // page.route cannot see a request the editor's service worker makes.
 test.use({ serviceWorkers: 'block' })
@@ -84,16 +85,17 @@ interface Panel {
   title: string
   tab: 'world' | 'layers' | 'edit' | 'scans'
   root: string
-  /** A panel of the left drawer: on a phone the right drawer lies over it and is shut first. */
-  left?: boolean
+  /** A panel of the right drawer whose tab keeps to the left sheet on a phone: it is opened with the "Details" button. */
+  behindDetails?: boolean
 }
 
 const PANELS: Panel[] = [
   { title: 'Project', tab: 'world', root: '#tab-world' },
   { title: 'Layers', tab: 'layers', root: '#tab-layers' },
-  { title: 'Scene layers', tab: 'layers', root: '#sidebar-layer-info', left: true },
+  // Empty on a phone, where these controls head the Layers panel.
+  { title: 'Scene layers', tab: 'layers', root: '#sidebar-layer-info' },
   { title: 'Edit', tab: 'edit', root: '#tab-edit' },
-  { title: 'Items', tab: 'scans', root: '#details-items' },
+  { title: 'Items', tab: 'scans', root: '#details-items', behindDetails: true },
 ]
 
 const CONTROLS = 'button, a[href], input, select, textarea, summary'
@@ -200,13 +202,15 @@ async function showPanel(page: Page, panel: Panel, phone: boolean): Promise<void
     if (!(await collapsed('#details-drawer'))) await page.locator('#details-collapse-btn').click()
     if (await collapsed('#sidebar')) await page.locator('#sidebar-reopen-tab').click()
   }
-  // A scan is selected first, so the panels that describe one have their controls.
+  // A scan is selected first, so the panels that describe one have their controls. On a phone the Scans and Things tabs
+  // keep to the left sheet, and the other tabs' panels take its place in the right one.
   await page.locator('.sidebar-tab[data-tab="scans"]').click()
-  if (phone) await page.locator('#details-collapse-btn').click()
   await page.locator('.scan-item').first().click()
-  if (phone && !(await collapsed('#details-drawer'))) await page.locator('#details-collapse-btn').click()
   await page.locator(`.sidebar-tab[data-tab="${panel.tab}"]`).click()
-  if (phone && panel.left) await page.locator('#details-collapse-btn').click()
+  if (phone && panel.behindDetails) {
+    await page.locator('#sidebar-collapse-btn').click()
+    await page.locator('#details-reopen-tab').click()
+  }
   await page.waitForTimeout(400) // the drawers' width and slide transitions
 }
 
@@ -244,8 +248,128 @@ test.describe('editor side panels', () => {
     test('every control is reachable with a finger', async ({ page, context }) => {
       test.setTimeout(240_000)
       await openEditor(page)
+      // One sheet at a time, so the left rail's sections are at the head of their tabs' panels, not left behind.
+      await expect(page.locator('#tab-layers #quality-section')).toHaveCount(1)
+      await expect(page.locator('#tab-world #project-switcher')).toHaveCount(1)
       const cdp = await context.newCDPSession(page)
       expect(await unreachable(page, finger(cdp), true)).toEqual([])
     })
+  })
+})
+
+const MENUS = ['view-menu', 'help-menu', 'workspace-menu', 'share-menu']
+
+/** Whether a menu's panel is in the browser's top layer, and where it is on the page. */
+const panelState = (page: Page, id: string) => page.locator(`#${id} > :not(summary)`).evaluate((panel) => {
+  const box = panel.getBoundingClientRect()
+  return { popover: panel.matches(':popover-open'), attribute: panel.getAttribute('popover'), x: box.x, y: box.y, right: box.right, bottom: box.bottom }
+})
+
+test.describe('the top bar\'s menus', () => {
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+    // iOS Safari clips a fixed panel to the top bar when it scrolls sideways, which on a phone it does, and Chrome does not:
+    // there the menu opened and nothing showed. A panel drawn in the top layer cannot be clipped by the bar around it.
+    test('each menu\'s panel is drawn in the top layer, on the screen, and let go of when it closes', async ({ page }) => {
+      test.setTimeout(180_000)
+      await openEditor(page)
+      for (const id of MENUS) {
+        const summary = page.locator(`#${id} > summary`)
+        await summary.tap()
+        await expect(page.locator(`#${id}`)).toHaveJSProperty('open', true)
+        const open = await panelState(page, id)
+        expect(open.popover, `${id} is a popover`).toBe(true)
+        expect(open.x, `${id} starts on the screen`).toBeGreaterThanOrEqual(0)
+        expect(open.right, `${id} ends on the screen`).toBeLessThanOrEqual(390)
+        expect(open.y, `${id} is under the bar, not over it`).toBeGreaterThanOrEqual(56)
+        expect(open.bottom, `${id} fits the screen`).toBeLessThanOrEqual(844)
+        await expect(page.locator(`#${id} > :not(summary)`)).toBeVisible()
+        // Nothing of the 3D view shows through the panel: an opaque colour reads as rgb(), never as rgba().
+        await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
+        await summary.tap()
+        await expect(page.locator(`#${id}`)).toHaveJSProperty('open', false)
+        expect(await panelState(page, id), `${id} is an ordinary panel again`).toMatchObject({ popover: false, attribute: null })
+      }
+    })
+
+    test('opening another menu closes the one that was open, and the popover with it', async ({ page }) => {
+      test.setTimeout(180_000)
+      await openEditor(page)
+      await page.locator('#help-menu > summary').tap()
+      expect((await panelState(page, 'help-menu')).popover).toBe(true)
+      await page.locator('#share-menu > summary').tap()
+      await expect(page.locator('#help-menu')).toHaveJSProperty('open', false)
+      expect(await panelState(page, 'help-menu')).toMatchObject({ popover: false, attribute: null })
+      expect((await panelState(page, 'share-menu')).popover).toBe(true)
+    })
+
+    // The first press outside an open menu only closes it, and never picks anything: an object's label is part of the 3D
+    // view, so a press on it is like one on the empty view (wireMenuDismiss, src/viewer/editor-layout.ts). The chair's
+    // label is put where no menu's panel covers it and no button sits, so that the press is on the 3D view.
+    // Every menu with a finger, and every kind of pointer on the one menu that sits highest, which leaves the label most room.
+    const PRESSES = [
+      ...MENUS.map((id) => ({ pointer: 'touch' as const, id })),
+      { pointer: 'mouse' as const, id: 'help-menu' },
+      { pointer: 'pen' as const, id: 'help-menu' },
+    ]
+    for (const { pointer, id } of PRESSES) {
+      test(`with ${id} open, the first ${pointer} press on an object's label only closes it`, async ({ page, context }) => {
+        test.setTimeout(120_000)
+        await mockTinyPlace(page, [{ id: 'room', name: 'Room', capturedAt: NOW }])
+        await openTinyPlace(page, 1)
+        await tinyPlaceLoaded(page)
+        // The camera turned so that the chair's label is on the left of the 3D view, below every panel.
+        await page.evaluate(() => {
+          const hook = (window as unknown as { __editorTest: { lookFrom: (scan: string, from: number[], to: number[]) => unknown } }).__editorTest
+          hook.lookFrom('room', [0.5, 1.2, 3], [1.2, 1, -0.5])
+        })
+        const chip = page.locator('.label3d', { hasText: 'chair' }).first()
+        await expect(chip).toBeVisible()
+        const frames = (count: number) => page.evaluate(async (n) => { for (let i = 0; i < n; i++) await new Promise(requestAnimationFrame) }, count)
+        await frames(2)
+        const box = (await chip.boundingBox())!
+        // The right end of the label: clear of the buttons down the left side of the view.
+        const at = { x: box.x + box.width - 10, y: box.y + box.height / 2 }
+        const picked = () => page.locator('#inspector-title').textContent()
+        expect(await picked(), 'the newest scan is picked as the Place opens').toBe('Room')
+
+        await page.locator(`#${id} > summary`).tap()
+        await expect(page.locator(`#${id}`)).toHaveJSProperty('open', true)
+        expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, at), 'the label is on the 3D view, outside the panel').toBe('viewer-canvas')
+
+        const cdp = await context.newCDPSession(page)
+        const press = async (): Promise<void> => {
+          if (pointer === 'mouse') return page.mouse.click(at.x, at.y)
+          if (pointer === 'touch') return page.touchscreen.tap(at.x, at.y)
+          const pen = { ...at, button: 'left', clickCount: 1, pointerType: 'pen' } as const
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pen })
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...pen, buttons: 1 })
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...pen, buttons: 0 })
+        }
+
+        await press()
+        await expect(page.locator(`#${id}`), 'the press closes the menu').toHaveJSProperty('open', false)
+        await frames(3)
+        expect(await picked(), 'and picks nothing').toBe('Room')
+
+        // With no menu open the press picks the object, as it always did.
+        await press()
+        await expect.poll(picked).toContain('chair')
+      })
+    }
+  })
+
+  test('on a wide screen a panel stays under its button, and is not in the top layer', async ({ page }) => {
+    test.setTimeout(180_000)
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await openEditor(page)
+    for (const id of MENUS) {
+      await page.locator(`#${id} > summary`).click()
+      await expect(page.locator(`#${id} > :not(summary)`)).toBeVisible()
+      await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
+      expect(await panelState(page, id), id).toMatchObject({ popover: false, attribute: null })
+      await page.locator(`#${id} > summary`).click()
+    }
   })
 })

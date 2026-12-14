@@ -69,6 +69,13 @@ export interface ReferencePhotoRecord {
   blob: Blob
   thumbDataUrl: string
   capturedAt: string
+  /**
+   * The run of the app that took the photo (src/shared/app-launch.ts). It is a photograph of the inside of a home, so it is
+   * sent only by a page of that run: once the app has been opened again it stays on the phone, which is the only copy
+   * until the person says otherwise, and goes nowhere (src/project/frame-sync.ts `uploadPhotos`). A record with none was
+   * written by a build that did not know.
+   */
+  run?: string
 }
 
 /** The points a Place keeps a photo of: the landmark, the heading marker and up to three check points (the flow offers one). */

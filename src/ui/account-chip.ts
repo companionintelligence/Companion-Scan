@@ -10,7 +10,7 @@
  * an icon: its colour and shape show the state (an outline, a filled figure, an amber dot), and its words are its
  * accessible name and its tooltip. The More sheet's item shows them under its caption.
  *
- * A browser signs in on its own Scan server's page (SIGN_IN_HREF, as the first-run row does), and opens the account
+ * A browser signs in on its own Scan server's page (signInHref, as the first-run row does), and opens the account
  * screen once signed in, to sign out. A native shell opens the account screen in every state: signed out, that is the
  * Portal sign-in with a code, which also finds the person's Scan server, so a shell offers it with no server set too.
  * Where the server in use has sign-in off (/authenticate/whoami is a 404), there is nothing to sign in to there, and
@@ -22,7 +22,7 @@
  */
 import { apiBase, apiCredentials, apiUrl, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from '../shared/api-base.ts'
 import { loadPortalSession, portalSession } from '../shared/portal-session.ts'
-import { SIGN_IN_HREF } from './ftue-status.ts'
+import { signInHref } from '../shared/sign-in-link.ts'
 import { NO_SCAN_SERVER_TEXT, openPortalSignIn, signedInText } from './portal-sign-in-dialog.ts'
 
 /** The start screen's chip and the More sheet's item (index.html). */
@@ -212,7 +212,7 @@ export async function refreshAccountControls(doc: Document = document, fetchFn?:
  */
 export function openAccount(chip: AccountState, doc: Document = document): void {
   if (!opensAccountScreen(chip)) {
-    doc.defaultView?.location.assign(apiUrl(SIGN_IN_HREF))
+    doc.defaultView?.location.assign(apiUrl(signInHref(doc.defaultView.location.search)))
     return
   }
   const dialog = openPortalSignIn({ ...accountScreenOptions(chip), doc })

@@ -12,9 +12,18 @@
  * passes in (`companionSessionIn`) asks about the Bearer value only. A session in a URL is not read as one, and is
  * refused like any other value that is not this world's token (A-03). Each value is asked whether it is a member token
  * of this world, then whether it is a valid session (F-05). A session sent as Bearer is never "an invalid world
- * token": it reads as a request with no member token, so the open reads stay open to it and a strict install still asks
- * it for the world's token to write. The one place a session counts for more is the jobs that send data off the box or
- * delete it (`OFF_BOX_OR_DELETING`, server/world/job_request.ts).
+ * token".
+ *
+ * ## Accounts
+ *
+ * A signed-in account holds a role on every world of the server (`accountRole`, SSO-01): an editor, and an owner for the
+ * first account on the allowlist. Before, a session held none, so with sign-in on a person who was signed in could read
+ * a Place and not save to it, and the editor opened from the scanner or an app, which carries no world token, could do
+ * nothing but look. The session is read from the cookie of a browser or the Bearer of an app, and never from a URL
+ * (A-03). It is one more credential, so a caller holds the higher of its member token's role and its account's, and a
+ * stale link beside a valid account is not a refusal. It does not make a member token of the owner's routes of a Place's
+ * visual maps: those ask for the token itself (`requireToken`, ADR 0018). An account could already delete the scans and the
+ * Places of any world through the Place and scan routes; this gives it the world's own routes too.
  *
  * ## Roles
  *
@@ -23,6 +32,7 @@
  * role the editor opened without a token has always had. It is never an owner: `shareableRoles` gives it the links at
  * or below editor (F-02).
  */
+import { createHash } from 'node:crypto'
 import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
 
 export const ROLE_RANK: Record<MemberRole, number> = {
@@ -69,6 +79,30 @@ export interface WorldCaller {
   session: boolean
   /** A credential was presented that is neither a member token of this world nor a valid session. */
   invalid: boolean
+  /** The role the caller's Companion account holds here (`accountRole`), where the request carried one the route takes. */
+  account?: MemberRole | null
+  /** Who that account is, for the author of a patch or a comment (`accountId`). */
+  accountId?: string
+}
+
+/**
+ * Who an account is in the patches and comments it writes: a short digest of its subject. A world's patches and comments
+ * read without a token, so this is not its email or its name; it tells one account's edits from another's and from the
+ * links'.
+ */
+export function accountId(subject: string): string {
+  return `account-${createHash('sha256').update(subject).digest('hex').slice(0, 12)}`
+}
+
+/** The role a Companion account holds on every world: an owner for the server's first account, an editor for the rest. */
+export function accountRole(isOwner: boolean): MemberRole {
+  return isOwner ? 'owner' : 'editor'
+}
+
+/** The higher of the caller's member role and its account's: what it may do, or null when it holds neither. */
+export function heldRole(caller: WorldCaller): MemberRole | null {
+  const roles = [caller.member?.role, caller.account].filter((role): role is MemberRole => !!role)
+  return roles.sort((a, b) => ROLE_RANK[b] - ROLE_RANK[a])[0] ?? null
 }
 
 /**
@@ -111,24 +145,23 @@ export function worldRoleDenial(
   opts: { allowAnonymous?: boolean; strict: boolean },
 ): WorldDenial | null {
   if (caller.invalid) return { status: 403, body: { error: 'Invalid or expired world token' } }
-  const member = caller.member
-  if (!member) {
+  const role = heldRole(caller)
+  if (!role) {
     if (opts.allowAnonymous || !opts.strict) return null
     return { status: 401, body: { error: `A ${minimumRole} token is required` } }
   }
-  if (ROLE_RANK[member.role] < ROLE_RANK[minimumRole]) {
-    return { status: 403, body: { error: `${minimumRole} capability required`, role: member.role } }
+  if (ROLE_RANK[role] < ROLE_RANK[minimumRole]) {
+    return { status: 403, body: { error: `${minimumRole} capability required`, role } }
   }
   return null
 }
 
 /**
- * The role a caller acts as: its member's, or, with no member token, the open install's editor (and nothing on a strict
- * install, where such a caller is not let in to anything that needs a role).
+ * The role a caller acts as: the higher of its member's and its account's, or, with neither, the open install's editor
+ * (and nothing on a strict install, where such a caller is not let in to anything that needs a role).
  */
 export function effectiveRole(caller: WorldCaller, strict: boolean): MemberRole | null {
-  if (caller.member) return caller.member.role
-  return strict ? null : OPEN_INSTALL_ROLE
+  return heldRole(caller) ?? (strict ? null : OPEN_INSTALL_ROLE)
 }
 
 /** The roles whose share links a caller may be given: its own and every one below it. Only an owner gets the owner link. */
@@ -144,7 +177,7 @@ export function shareableRoles(caller: WorldCaller, strict: boolean): MemberRole
  */
 export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): WorldProject {
   const member = caller.member
-  const canSeeTokens = member?.role === 'owner'
+  const canSeeTokens = heldRole(caller) === 'owner'
   return {
     ...world,
     members: world.members.map((item) => ({

@@ -31,6 +31,9 @@ const state = (page: Page): Promise<Hook> =>
 async function openEditor(page: Page): Promise<string[]> {
   const errors: string[] = []
   page.on('pageerror', (err) => errors.push(err.message))
+  // The editor reloads the Place, with a loading overlay over the canvas and the tool closed, whenever any scan is deleted.
+  // The specs share one server and others delete scans while this one runs, so this page takes no events from it.
+  await page.routeWebSocket('**/events', () => {})
   // ?mock=editor: window.__areaMeasureTool exists only in a dev build opened with it (src/viewer/viewer.ts).
   await page.goto('/viewer.html?world=default&mock=editor')
   await expect(page.locator('.scan-status', { hasText: /Ready/ }).first()).toBeVisible({ timeout: 60_000 })

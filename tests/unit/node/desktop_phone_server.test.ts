@@ -19,7 +19,9 @@ const BASE = 'https://192.168.1.4:8443'
 test("a phone opens the Place's scanner link on this computer's address", () => {
   assert.deepEqual(phoneLink(BASE, 'https://scan.example.ts.net/scanner.html?world=w1&token=t'),
     { url: `${BASE}/scanner.html?world=w1&token=t`, grantsAccess: true })
-  assert.deepEqual(phoneLink(BASE, '/scanner.html?world=w1'), { url: `${BASE}/scanner.html?world=w1`, grantsAccess: true })
+  // A link with no key names the Place and grants nothing: the phone signs in (src/viewer/device-link.ts, `phoneScan`).
+  assert.deepEqual(phoneLink(BASE, '/scanner.html?world=w1'), { url: `${BASE}/scanner.html?world=w1`, grantsAccess: false })
+  assert.deepEqual(phoneLink(BASE, 'https://scan.example/scanner.html?project=proj-1'), { url: `${BASE}/scanner.html?project=proj-1`, grantsAccess: false })
   assert.deepEqual(phoneLink(BASE, undefined), { url: `${BASE}/`, grantsAccess: false })
 })
 
@@ -52,7 +54,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 function mount(options: { server?: string; running?: PhoneServerStatus | null; fail?: string } = {}) {
   const calls: Array<[string, Record<string, unknown> | undefined]> = []
   const codes: Array<[string, string | null]> = []
-  const copied: string[] = []
+  const copied: Array<[string, boolean]> = []
   const host = new Fake('div')
   let server = options.server ?? 'https://scan.example'
   const panel = createPhoneServerPanel({
@@ -73,7 +75,7 @@ function mount(options: { server?: string; running?: PhoneServerStatus | null; f
       codes.push([url, caption])
       return { button: new Fake('button') as unknown as HTMLElement, panel: new Fake('div') as unknown as HTMLElement }
     },
-    copy: (_button, url) => { copied.push(url) },
+    copy: (_button, url, secret) => { copied.push([url, secret]) },
     doc: { createElement: (tag: string) => new Fake(tag) } as unknown as Document,
   })
   const text = () => host.all().map((node) => node.textContent).filter(Boolean)
@@ -93,6 +95,10 @@ test('nothing is served until Start, and then the address and the code are shown
   assert.deepEqual(page.codes.at(-1), [`${BASE}/`, PHONE_SERVER_PLAIN_CAPTION])
   page.panel.setScannerLink('https://scan.example/scanner.html?world=w1&token=t')
   assert.deepEqual(page.codes.at(-1), [`${BASE}/scanner.html?world=w1&token=t`, null], "the share codes' own caption: this one carries access")
+  assert.deepEqual(page.copied.at(-1), [`${BASE}/scanner.html?world=w1&token=t`, true], 'copied as a secret')
+  page.panel.setScannerLink('https://scan.example/scanner.html?project=proj-1')
+  assert.deepEqual(page.codes.at(-1), [`${BASE}/scanner.html?project=proj-1`, PHONE_SERVER_PLAIN_CAPTION], 'a link with no key says it carries no access')
+  assert.deepEqual(page.copied.at(-1), [`${BASE}/scanner.html?project=proj-1`, false], 'and is not copied as a secret')
   page.button('Stop')!.click()
   await settle()
   assert.equal(page.calls.at(-1)![0], 'phone_server_stop')

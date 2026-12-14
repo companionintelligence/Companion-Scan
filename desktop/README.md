@@ -1,7 +1,7 @@
 # Companion Scan desktop shell
 
-Tauri 2 wraps the bundled Scan web app for Windows, macOS and Linux. The app, **Scan
-Editor**, is the Place Scan Editor and viewer. It connects to the Scan server whose https address the
+Tauri 2 wraps the bundled Scan web app for Windows, macOS and Linux. The app, **Companion
+Scan Editor**, is the Place Scan Editor and viewer. It connects to the Scan server whose https address the
 person sets in it (the editor asks for one when none is set); it does not run the Scan
 server, and its own window cannot capture. It can serve the web scanner to a phone on the
 same network ([Scan with a phone](#scan-with-a-phone-on-this-network)). On a Mac with Apple
@@ -75,7 +75,9 @@ developer's private LAN address in a public release.
 HTTPS (a browser gives a page the camera and WebXR only in a secure context), then shows its
 address and a QR code. The phone's browser runs WebXR with passthrough where it has it, and the
 8th Wall engine otherwise. The code is the open Place's scanner link moved onto this computer,
-so a scan goes into that Place.
+so a scan goes into that Place. The link names the Place (`?world=`, `?project=`) and holds no key
+where the editor's server has sign-in on or lets a request with no key change the Place; otherwise it
+is the scanner link the server gave, with its key, as the share codes are.
 
 - The pages come from the app. Every other request goes on to the Scan server the app is set
   to, which must be `https`, or `http` on this computer, so a phone needs no route of its own to

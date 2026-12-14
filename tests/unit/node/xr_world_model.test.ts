@@ -10,18 +10,33 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  CARD_LABELS,
+  DRAG_START_M,
   LABEL_CHOICES,
   STICK_PUSH,
   STICK_RELEASE,
+  cardPlacement,
   cycleLabel,
+  dragStarted,
+  draggedTo,
+  editorButtonAt,
+  editorButtons,
+  editorText,
+  hasThumbstick,
   moveThing,
+  startWorld,
   stepTagGroup,
   tagGroupIndexOf,
   thumbstickStep,
+  undoFields,
   worldSlugFrom,
+  type EditorCardState,
+  type EditorView,
   type StickLatch,
+  type WorldReads,
 } from '../../../src/viewer/xr-world-model.ts'
-import { NO_CATEGORY_GROUP, TAG_MENU } from '../../../src/shared/thing-categories.ts'
+import { PANEL_PX } from '../../../src/ar/xr-panel-layout.ts'
+import { NO_CATEGORY_GROUP, TAG_MENU, TAG_MENU_LABELS } from '../../../src/shared/thing-categories.ts'
 import { resolveEdits } from '../../../src/shared/thing_tags.ts'
 import type { EditPatch, Thing } from '../../../src/world/types.ts'
 
@@ -216,4 +231,148 @@ test('a resolved position is a copy, not the patch’s own object', () => {
   const edit = chairEdit([patch({ transform: { position } })])
   position.x = 99
   assert.equal(edit.position?.x, 1)
+})
+
+// ── a bare link opens where the newest scan is, as the desktop editor does ───
+
+function reads(places: Awaited<ReturnType<WorldReads['places']>>, scans: Record<string, Array<{ capturedAt: string }>> = {}) {
+  const asked: string[] = []
+  const from: WorldReads = {
+    places: async () => { asked.push('places'); return places },
+    scansOf: async (slug) => { asked.push(slug); return scans[slug] ?? [] },
+  }
+  return { asked, from }
+}
+
+const place = (projectId: string, scanCount: number, capturedAt: string | null) => ({ projectId, scanCount, capturedAt })
+
+test('a link that names a world or a Place opens it without looking for the newest scan', async () => {
+  const { asked, from } = reads([place('proj-new', 1, '2026-11-01T00:00:00Z')])
+  assert.deepEqual(await startWorld('?world=office-2&token=t', from), { slug: 'office-2', path: '/worlds/office-2' })
+  assert.deepEqual(await startWorld('?project=p 1', from), { slug: 'project-p 1', path: '/worlds/project-p%201' })
+  assert.deepEqual(asked, [])
+})
+
+test('a bare link opens the Place with the newest scan, and default when no Place has one', async () => {
+  const newest = reads([place('proj-old', 4, '2026-10-01T00:00:00Z'), place('proj-new', 1, '2026-11-01T00:00:00Z'), place('proj-none', 0, null)])
+  assert.deepEqual(await startWorld('', newest.from), { slug: 'project-proj-new', path: '/projects/proj-new/world' })
+  assert.deepEqual(await startWorld('?mock=webxr', reads([]).from), { slug: 'default', path: '/worlds/default' })
+})
+
+test('newest in Unassigned: whichever of its two worlds holds the newer scan', async () => {
+  const places = [place('proj-default', 2, '2026-11-02T00:00:00Z')]
+  const loose = reads(places, { 'project-proj-default': [{ capturedAt: '2026-11-01T00:00:00Z' }], default: [{ capturedAt: '2026-11-02T00:00:00Z' }] })
+  assert.deepEqual(await startWorld('', loose.from), { slug: 'default', path: '/worlds/default' })
+  assert.deepEqual(loose.asked, ['places', 'project-proj-default', 'default'])
+  const filed = reads(places, { 'project-proj-default': [{ capturedAt: '2026-11-02T00:00:00Z' }] })
+  assert.deepEqual(await startWorld('', filed.from), { slug: 'project-proj-default', path: '/worlds/project-proj-default' })
+})
+
+// ── pinch and trigger ────────────────────────────────────────────────────────
+
+test('a held pinch is a tap until the hand has gone DRAG_START_M, then the marker goes as far as the hand', () => {
+  const anchor = { x: 0, y: 1, z: -0.5 }
+  assert.equal(dragStarted(anchor, { x: DRAG_START_M - 0.001, y: 1, z: -0.5 }), false)
+  assert.equal(dragStarted(anchor, { x: DRAG_START_M, y: 1, z: -0.5 }), true)
+  assert.equal(dragStarted(anchor, { x: 0.025, y: 1.025, z: -0.475 }), true, 'along the straight line, not one axis')
+  assert.deepEqual(draggedTo({ x: 1, y: 1.2, z: -2 }, anchor, { x: 0.25, y: 1.5, z: -0.5 }), { x: 1.25, y: 1.7, z: -2 })
+})
+
+test('only a controller has a thumbstick: a hand, and eyes with a pinch, do not', () => {
+  assert.equal(hasThumbstick({ gamepad: { axes: [0, 0, 0, 0] } }), true)
+  assert.equal(hasThumbstick({ hand: {}, gamepad: { axes: [0, 0, 0, 0] } }), false)
+  assert.equal(hasThumbstick({ gamepad: { axes: [] } }), false)
+  assert.equal(hasThumbstick({}), false)
+})
+
+// ── undo ─────────────────────────────────────────────────────────────────────
+
+test('undo of a first rename clears the name, and of a later one restores it', () => {
+  assert.deepEqual(undoFields('label', { position: chair.position }), { label: null })
+  assert.deepEqual(undoFields('label', { label: 'sofa', position: chair.position }), { label: 'sofa' })
+  const renamed = [patch({ patchId: 'one', label: 'sofa' })]
+  const undone = chairEdit([...renamed, patch({ patchId: 'two', ...undoFields('label', { position: chair.position }) })])
+  assert.equal(undone.tag.label, undefined, 'nobody has named it, as before the change')
+})
+
+test('undo of a move goes back to where the thing stood, as a copy', () => {
+  const position = { x: 0, y: 1.2, z: -1.5 }
+  const fields = undoFields('move', { position })
+  position.x = 9
+  assert.deepEqual(fields, { transform: { position: { x: 0, y: 1.2, z: -1.5 } } })
+  const moved = patch({ patchId: 'one', transform: { position: { x: 2, y: 1.2, z: -1.5 } } })
+  assert.deepEqual(chairEdit([moved, patch({ patchId: 'two', ...fields })]).position, { x: 0, y: 1.2, z: -1.5 })
+})
+
+// ── the card in the headset ──────────────────────────────────────────────────
+
+const card = (over: Partial<EditorCardState> = {}): EditorCardState => ({
+  view: 'home', place: 'Kitchen', things: 2, loadNote: '', label: null, group: null, choosingGroup: false,
+  status: '', tone: 'info', canUndo: false, thumbstick: false, ...over,
+})
+
+test('the card hangs to the right of where the viewer looks, below the eyes, facing them', () => {
+  // Facing -Z, then turned a quarter turn to the left, facing -X.
+  for (const [rotation, forward, right] of [
+    [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, z: -1 }, { x: 1, z: 0 }],
+    [{ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, { x: -1, z: 0 }, { x: 0, z: -1 }],
+  ] as const) {
+    const viewer = { position: { x: 1, y: 1.6, z: 2 }, rotation }
+    const { position, yaw } = cardPlacement(viewer)
+    const to = { x: position.x - 1, z: position.z - 2 }
+    assert.ok(to.x * forward.x + to.z * forward.z > 0.5, 'in front')
+    assert.ok(to.x * right.x + to.z * right.z > 0.25, 'to the right')
+    assert.ok(Math.abs(Math.hypot(to.x, to.z) - 0.7) < 1e-9 && position.y < 1.6)
+    // The card's face (+Z turned by yaw) points back at the viewer.
+    assert.ok(-to.x * Math.sin(yaw) - to.z * Math.cos(yaw) > 0.69)
+  }
+})
+
+test('every button of every view is large, on the card, and apart from the others', () => {
+  for (const view of ['home', 'item', 'rename', 'move'] as EditorView[]) {
+    const buttons = editorButtons(card({ view, label: view === 'home' ? null : 'chair' }))
+    for (const [k, a] of buttons.entries()) {
+      // 1 px is half a millimetre: 92 px is 46 mm, seen from 0.7 m as more than 48 CSS px at arm's length.
+      assert.ok(a.w >= 92 && a.h >= 92, `${view} ${a.action} is ${a.w} x ${a.h}`)
+      assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.w <= PANEL_PX.width && a.y + a.h <= PANEL_PX.height, `${view} ${a.action} is off the card`)
+      for (const b of buttons.slice(k + 1)) {
+        assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${view}: ${a.action} over ${b.action}`)
+      }
+    }
+  }
+})
+
+test('the views offer their actions; Undo only when there is something to take back', () => {
+  const actions = (over: Partial<EditorCardState>) => editorButtons(card(over)).map((button) => button.action)
+  assert.deepEqual(actions({}), ['undo', 'exit'])
+  assert.deepEqual(actions({ view: 'item', label: 'chair' }), ['rename', 'move', 'undo', 'done'])
+  assert.deepEqual(actions({ view: 'move', label: 'chair' }), ['back', 'undo', 'done'])
+  assert.deepEqual(actions({ view: 'rename', label: 'chair' }), [...CARD_LABELS.map((label) => `label:${label}`), 'back', 'undo'])
+  assert.deepEqual(CARD_LABELS, [...TAG_MENU_LABELS, 'other'])
+  assert.deepEqual(editorButtons(card({ view: 'rename', label: 'sofa' })).filter((button) => button.current).map((button) => button.text), ['sofa'])
+  assert.equal(editorButtons(card()).find((button) => button.action === 'undo')!.enabled, false)
+  assert.equal(editorButtons(card({ canUndo: true })).find((button) => button.action === 'undo')!.enabled, true)
+})
+
+test('a point finds its button, or with slop the one it is near', () => {
+  const buttons = editorButtons(card())
+  const exit = buttons[1]!
+  assert.equal(editorButtonAt(exit.x + 1, exit.y + 1, buttons)?.action, 'exit')
+  assert.equal(editorButtonAt(exit.x + 1, exit.y - 20, buttons), null)
+  // Let go after a press: the page asks only whether the ray is still near the button pressed.
+  assert.equal(editorButtonAt(exit.x + 1, exit.y - 20, [exit], 48)?.action, 'exit')
+  assert.equal(editorButtonAt(1, 1, buttons, 48), null)
+})
+
+test('the card says what is selected and what to do next', () => {
+  const home = editorText(card({ loadNote: '1 scan has no geometry to show.' }))
+  assert.equal(home.title, 'Kitchen')
+  assert.match(home.hints.join(' '), /Point at a marker.*1 scan has no geometry/)
+  assert.match(editorText(card({ things: 0 })).hints[0]!, /No things in this Place yet/)
+  const item = editorText(card({ view: 'item', label: 'sofa', group: 'Furniture' }))
+  assert.deepEqual([item.title, item.hints[0]], ['sofa', 'Group: Furniture'])
+  assert.doesNotMatch(item.hints.join(' '), /thumbstick/, 'no controller, no stick to name')
+  assert.match(editorText(card({ view: 'item', label: 'sofa', group: 'Furniture', choosingGroup: true, thumbstick: true })).hints.join(' '), /Choosing a group.*thumbstick/)
+  assert.equal(editorText(card({ view: 'rename', label: 'sofa' })).title, 'Rename sofa')
+  assert.equal(editorText(card({ view: 'move', label: 'sofa' })).title, 'Move sofa')
 })

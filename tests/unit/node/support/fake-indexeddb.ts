@@ -79,6 +79,7 @@ export class FakeTx {
       },
       get: (key: unknown) => request('get', () => structuredClone(state.rows.get(key))),
       getAll: () => request('getAll', () => [...state.rows.values()].map((row) => structuredClone(row))),
+      getAllKeys: () => request('getAll', () => [...state.rows.keys()].sort()),
       delete: (key: unknown) => request('delete', () => write(key, null)),
       index: (indexName: string) => ({
         getAll: (value: unknown) =>

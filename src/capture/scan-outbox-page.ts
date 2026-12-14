@@ -11,7 +11,7 @@ import { CROP_FIELD_PREFIX } from '../shared/scan-crops.ts'
 import { SCAN_OUTBOX_DB_NAME } from '../shared/storage-keys.ts'
 import { ROOM_PLAN_PART } from '../world/room-plan.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
-import type { QueueNotice } from '../page-upload-queue.ts'
+import { RETRY_HELD_EVENT, type QueueNotice } from '../page-upload-queue.ts'
 import {
   createScanOutbox,
   OUTBOX_RETRY_MS,
@@ -195,6 +195,8 @@ export async function openScanOutbox(options: ScanOutboxPageOptions): Promise<Sc
     void outbox.flush(trigger)
   }
   globalThis.addEventListener?.('online', sendDue('online'))
+  // The person is back from a sign-in: a scan the server held for it goes now, as the page queue's held uploads do.
+  globalThis.addEventListener?.(RETRY_HELD_EVENT, sendDue('retry'))
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') void outbox.flush('visible')

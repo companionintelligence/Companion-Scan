@@ -572,13 +572,16 @@ export function placementVerdictForRead(read: ArtifactRead<ScanPanopticLayer>): 
  * what they did and what they could do instead. The mapping is one-to-one with
  * `liftRemediation`'s switch, so the two cannot drift apart silently.
  */
-export function placementVerdictOf(layer: ScanPanopticLayer | null): PlacementVerdict | null {
+export function placementVerdictOf(layer: ScanPanopticLayer | null, drawn = true): PlacementVerdict | null {
   if (!layer) {
     return {
       block: 'not-attempted',
       headline: 'Nothing has looked for things in this scan yet.',
-      detail: 'The room itself is here — it just has not been read for objects, '
-        + 'so there is nothing to list. Nothing is wrong with the scan.',
+      // Only a room that could be drawn is said to be there and sound.
+      detail: drawn
+        ? 'The room itself is here — it just has not been read for objects, '
+          + 'so there is nothing to list. Nothing is wrong with the scan.'
+        : 'Its 3D model is not here either, so there is nothing to list.',
     }
   }
   if (layer.placedCount > 0) return null

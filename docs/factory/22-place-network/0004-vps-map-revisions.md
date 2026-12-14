@@ -100,7 +100,7 @@ it lives: its files and derived features, its queued jobs, and the copy loaded o
   0001 hands its client in at that one place; no setting was added here.
 - Q: Who holds a Place's owner token? — OPEN. Nothing hands one out: the share menu offers viewer, commenter and editor
   links (`src/viewer/share-menu.ts`); `GET /worlds/:slug/share` gives the owner link only to a caller that holds it
-  (`shareableRoles`); sign-in lands on the default world's owner link only (`ownerDestination`). As built, only someone
+  (`shareableRoles`); a sign-in hands out none: it ends in the editor with no token in the address. As built, only someone
   who reads `worlds/project-<id>.json` on the server can use these routes. It does not block building them.
 - Q: Does the owner token protect the maps? — OPEN. It protects activation only. Tokenless routes still stale maps
   (`PUT /projects/:id/spatial-frame`) and delete them, as retention requires (`DELETE /scans/:filename`,

@@ -105,7 +105,8 @@ session opens `/webxr.html?camoffset=…&campitch=…&camfov=…` once.
 ## 3. The headset editor
 
 Open `https://<host>:<port>/xr-world.html?world=<slug>` in the Quest Browser and press Enter VR. Select a Thing with a
-controller, relabel it and move it, then check that the edit is saved ([DEVICE_TEST_KIT.md](DEVICE_TEST_KIT.md)).
+controller or a hand pinch, then rename and move it from the card (a controller can also use the thumbstick and grip),
+and check that the edit is saved ([DEVICE_TEST_KIT.md](DEVICE_TEST_KIT.md)).
 
 ## What to send back
 

@@ -89,11 +89,11 @@ fn main() {
             phone_server::phone_server_status
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Companion Scan");
+        .expect("error while running Companion Scan Editor");
     #[cfg(target_os = "macos")]
     splat_solve::register(builder)
         .build(tauri::generate_context!())
-        .expect("error while running Companion Scan")
+        .expect("error while running Companion Scan Editor")
         .run(splat_solve::on_run_event);
 }
 

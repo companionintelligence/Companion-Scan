@@ -24,7 +24,7 @@ test('a queued write is named by its kind, and only a scan upload touches the au
   assert.match(scan.status!, /^Offline — scan saved/)
   assert.equal(scan.autosave, 'Saved offline - sync pending')
   for (const [kind, words] of [
-    ['session', /camera frames/],
+    ['session', /camera session saved/],
     ['place', /Place change/],
     ['process', /processing request held/],
     ['summary', /summary saved/],

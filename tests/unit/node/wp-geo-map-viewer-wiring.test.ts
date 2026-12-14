@@ -202,7 +202,8 @@ test('the map under the scans (G26): each editor lays it out before it draws, th
   assert.match(page, /<section id="map-plane-panel" hidden><\/section>/)
 
   const xr = read('src/viewer/xr-world.ts')
-  const frame = xr.slice(xr.indexOf('  private frame(): void {'), xr.indexOf('\n  }\n', xr.indexOf('  private frame(): void {')))
+  const frameAt = xr.indexOf('  private frame(frame?: XRFrame): void {')
+  const frame = xr.slice(frameAt, xr.indexOf('\n  }\n', frameAt))
   inOrder(frame, 'this.mapPlane.frame(this.inputSources)', 'this.renderer.render(this.scene, this.preview)', 'the headset editor lays it out before it draws')
   assert.match(xr, /this\.mapPlane\.setWorld\(world\)/, 'the headset editor gives it the Place it opened')
   const redraw = xr.slice(xr.indexOf('  private redraw(world: WorldProject): void {'), xr.indexOf('\n  }\n', xr.indexOf('  private redraw(world: WorldProject): void {')))

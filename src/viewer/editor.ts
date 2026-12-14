@@ -623,6 +623,17 @@ export class PendingSaves {
     return count
   }
 
+  /** Whether an edit under `key` still waits for the server. */
+  has(key: string): boolean {
+    return this._pending.has(key)
+  }
+
+  /** Forgets the edit under `key`, which the person took back. A post already on its way still reaches the server. */
+  drop(key: string): void {
+    this._pending.delete(key)
+    this._newestRun.delete(key)
+  }
+
   /** True while a save is queued or posting, so an edit may still be on its way to the server. */
   get inFlight(): boolean {
     return this._queued > 0
@@ -721,6 +732,15 @@ export class PendingSaves {
     if (!current() || own.entry.conflicted) return false
     return this._pending.has(own.key) ? 'superseded' : true
   }
+}
+
+/**
+ * The changes the server does not hold: the edits still waiting to be saved, and each moved object whose move is not
+ * one of them. A move whose save failed is both, and is one change. `movedIds` are the uuids of the objects moved since
+ * they were last saved.
+ */
+export function unsavedChanges(saves: Pick<PendingSaves, 'pendingCount' | 'has'>, movedIds: readonly string[]): number {
+  return saves.pendingCount + movedIds.filter((id) => !saves.has(`transform:${id}`)).length
 }
 
 /** Pixels a press may travel before its release counts as a drag. */

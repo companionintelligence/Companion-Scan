@@ -14,6 +14,8 @@ export interface TinyScan {
   capturedAt: string
   /** Its GLB is answered only once `release` is called. */
   held?: boolean
+  /** What its calibration recorded one unit of its AR session to be worth. Absent, as on most scans, when it recorded none. */
+  scaleKind?: 'metric' | 'estimated-metric' | 'arbitrary'
 }
 
 export interface TinyPlace {
@@ -135,6 +137,7 @@ export async function mockTinyPlace(page: Page, scans: TinyScan[], options: Tiny
       scanId: scan.id, projectId: null, sessionId: null, filename: `${scan.id}.glb`, name: scan.name, glbUrl: `/scans/${scan.id}.glb`,
       geoPose: NO_GEO, localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, index * 6, 0, 0, 1], accuracyM: null,
       status: 'ready', capturedAt: scan.capturedAt, detectionCount: 1, layerIndex: [],
+      ...(scan.scaleKind ? { scaleKind: scan.scaleKind } : {}),
     })),
     things: [],
     thingObservations: [],

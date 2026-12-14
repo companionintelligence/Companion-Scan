@@ -140,6 +140,8 @@ export interface StitchHost {
   applyMatrix(object: THREE.Object3D, matrix: number[]): void
   /** Queue a save under the Edit panel's save line, replacing an earlier one with the same key. */
   save(key: string, edit: () => Promise<void>): Promise<boolean>
+  /** Forget a save under `key` that has not gone through: the change it would post was discarded. */
+  drop(key: string): void
   /** POST a patch and take the world it answers with (postEditPatch). */
   postPlacement(body: Partial<EditPatch> & { targetId: string; scope: EditPatch['scope'] }): Promise<void>
   /** POST the undo route and take the world it answers with. */
@@ -180,6 +182,10 @@ export interface StitchTools {
   unsavedCount(): number
   /** Whether `object` itself has a move that is not saved. */
   isUnsaved(object: THREE.Object3D): boolean
+  /** Every object with a move that is not saved. */
+  unsaved(): THREE.Object3D[]
+  /** Put `object` back where it was last saved: what "Discard changes" does, for whatever is moved. */
+  restore(object: THREE.Object3D): void
   /** WP-15a's hook: register the source of "Match to neighbour" proposals, or null to take the button away. */
   setNeighbourMatch(provider: NeighbourMatchProvider | null): void
 }
@@ -486,6 +492,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
     const baseline = root ? tracker.baselineOf(root) : undefined
     if (!root || !baseline) return
     setNote('')
+    host.drop(`transform:${root.uuid}`)
     session.setMatrix(baseline)
   }
 
@@ -831,6 +838,20 @@ export function createStitchTools(host: StitchHost): StitchTools {
     blocksScale: () => session.target !== null,
     unsavedCount: () => tracker.dirty(inScene).length,
     isUnsaved: (object) => tracker.isDirty(object),
+    unsaved: () => tracker.dirty(inScene),
+    restore(object) {
+      const baseline = tracker.baselineOf(object)
+      if (!baseline) return
+      setNote('')
+      host.drop(`transform:${object.uuid}`)
+      if (object === session.target) session.setMatrix(baseline)
+      else {
+        host.applyMatrix(object, baseline)
+        host.changed()
+      }
+      renderPanel()
+      renderMarkers(true)
+    },
     setNeighbourMatch(provider) {
       neighbour = provider
       renderPanel()

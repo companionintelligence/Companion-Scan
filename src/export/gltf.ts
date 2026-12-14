@@ -44,6 +44,8 @@ import type { PointCloud } from '../scene/pointcloud'
 import type { LidarCloud } from '../scene/lidar-cloud.ts'
 import type { Pose, SceneCapability } from '../ar/provider'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
+import { SIGN_IN_STATUSES, holdScanUpload, tagQueuedScan } from '../page-upload-queue.ts'
+import { showQueueNotice } from '../ui/queue-notice.ts'
 import type { ScanProvenance } from '../shared/provenance'
 import type { ScanEntry } from '../project/project-store'
 import type { GeoFix } from '../geo/geo-tracker'
@@ -231,7 +233,7 @@ export interface ExportOptions {
 export type UploadOutcome =
   /** The server has it; `uploadedFilename` is set. */
   | 'uploaded'
-  /** Kept on the device for a later try: the phone is offline, or the server did not take it this time. */
+  /** Kept on the device for a later try: the phone is offline, the server wants a sign-in (`heldForSignIn`), or it did not take the scan this time. */
   | 'queued-offline'
   /** The server rejected it, or the request errored. A scan the outbox kept says so in `keptOnDevice`. */
   | 'failed'
@@ -243,6 +245,8 @@ export interface ExportResult {
   size: number
   uploadedFilename?: string
   upload: UploadOutcome
+  /** With 'queued-offline': it waits for the person to sign in, not for the network (src/ui/queue-notice.ts says so). */
+  heldForSignIn?: boolean
   /**
    * Whether a local download was attempted under conditions that permit one.
    * False when `download: false`, when user activation had expired, and in the
@@ -653,14 +657,19 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   let uploadedFilename: string | undefined
   let uploadOutcome: UploadOutcome = 'skipped'
   let keptOnDevice = false
+  let heldForSignIn = false
   if (upload) {
     const result = await uploadToServer(buffer, filename, data, boxes, objectIds, crops, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar)
     uploadedFilename = result.filename
     uploadOutcome = result.outcome
     keptOnDevice = result.keptOnDevice ?? false
+    heldForSignIn = result.heldForSignIn === true
     if (uploadedFilename) tellUploadListeners(uploadedFilename, objectIds)
   }
-  return { filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally, keptOnDevice, glb: buffer }
+  return {
+    filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally, keptOnDevice, glb: buffer,
+    ...(heldForSignIn ? { heldForSignIn } : {}),
+  }
 }
 
 /** The bytes of a JPEG data URL (`data:image/jpeg;base64,…`), or null for any other kind of picture or a broken one. */
@@ -709,7 +718,7 @@ async function uploadToServer(
   serverSessionId: string | null,
   /** The LiDAR points the GLB's group was built from, or null for a scan without the layer: the sidecar names what the file holds. */
   lidar: LidarSnapshot | null,
-): Promise<{ filename?: string; outcome: UploadOutcome; keptOnDevice?: boolean }> {
+): Promise<{ filename?: string; outcome: UploadOutcome; keptOnDevice?: boolean; heldForSignIn?: boolean }> {
   const { pointCloud, poseHistory, scanEntry, geoFix, geoSession, qualitySummary, frameEpochs } = data
   // The generation of the Place's reference the scan was measured against (WP-08), when its calibration names one.
   const calibrationFrameId = calibrationFrameIdOf(scanEntry?.calibration)
@@ -807,6 +816,7 @@ async function uploadToServer(
         },
       })
       if (kept.outcome === 'uploaded') return { filename: kept.filename, outcome: 'uploaded' }
+      if (kept.outcome === 'queued' && kept.heldForSignIn) return { outcome: 'queued-offline', keptOnDevice: true, heldForSignIn: true }
       if (kept.outcome === 'queued') return { outcome: 'queued-offline', keptOnDevice: true }
       return { outcome: 'failed', keptOnDevice: kept.localId !== null }
     }
@@ -818,7 +828,10 @@ async function uploadToServer(
     for (const [objectId, crop] of crops) {
       form.append(`${CROP_FIELD_PREFIX}${objectId}`, new Blob([crop as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }), `${objectId}.jpg`)
     }
-    const resp = await fetch(apiUrl('/upload-scan'), { method: 'POST', body: form })
+    const url = apiUrl('/upload-scan')
+    const resp = await fetch(url, { method: 'POST', body: form })
+    // Which scan this is, so that a newer save of it can take the place of an autosave held for a sign-in.
+    const tag = { scanKey: scanEntry?.scanId, autoSaved }
     // Queued offline is a 2xx, so the success branch below used to run and
     // destructure a `filename` the queued response does not carry — yielding
     // undefined, which the caller reports as a failed server sync for an
@@ -826,6 +839,7 @@ async function uploadToServer(
     // There is still no server filename to return; what changes is that the
     // log and the caller now describe what actually happened.
     if (isQueuedOffline(resp)) {
+      await tagQueuedScan(resp, tag)
       console.log('[export] Offline — scan queued, will upload when the network returns')
       return { outcome: 'queued-offline' }
     }
@@ -836,6 +850,12 @@ async function uploadToServer(
       if (roomPlan) console.log(`[export] The RoomPlan room went with it: ${roomPlan}`)
       if (roomPlanRejected) console.warn(`[export] The server did not keep the RoomPlan room: ${roomPlanRejected}`)
       return { filename: saved, outcome: 'uploaded' }
+    }
+    // The server wants a sign-in. Nothing is wrong with the scan, and in an app this is its only copy, so it is kept on
+    // the device and sent once the person has signed in. When it cannot be kept, this is the failure it looks like.
+    if (SIGN_IN_STATUSES.includes(resp.status) && await holdScanUpload(url, form, resp.status, tag, showQueueNotice)) {
+      console.warn(`[export] The server wants a sign-in (${resp.status}): the scan is kept on this device until then`)
+      return { outcome: 'queued-offline', heldForSignIn: true }
     }
     console.warn(`[export] Server upload failed: ${resp.status}`)
   } catch (err) {

@@ -75,7 +75,7 @@ shrinking the model.
 | `facebook/mask2former-swin-base-coco-panoptic` | ~107M, better on small objects (laptop, mug, remote) | COCO stuff is merged buckets; weaker on architecture |
 | `shi-labs/oneformer_ade20k_swin_large` | same ontology, +2–3 PQ, HF card says MIT | ~2× the latency |
 | Grounding-DINO + SAM2 | open-vocabulary long tail | instance-only — cannot segment stuff, so it cannot replace this |
-| YOLOv8/11-seg | fast | instance-only **and** AGPL-3.0, against this repo's commercial `LICENSE.md` |
+| YOLOv8/11-seg | fast | instance-only **and** AGPL-3.0, against this repo's PolyForm Noncommercial `LICENSE` |
 
 ⚠️ **Licence, unresolved.** Mask2Former's *code* is MIT (Swin MIT,
 Deformable-DETR Apache-2.0), but the HF **checkpoint** is tagged

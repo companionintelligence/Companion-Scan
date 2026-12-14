@@ -10,6 +10,7 @@ import type { LingBotQualityReason } from '../../../server/lingbot-map/lingbot_m
 import type { SplatQualityReason } from '../../../server/splat/splat_quality.ts'
 import { REPO_ROOT } from '../../../server/repo-root.ts'
 import {
+  latestSettledJobs,
   type CaptureReview,
   type CaptureReviewInput,
   jobSkip,
@@ -318,4 +319,16 @@ test('only the latest settled job of a kind speaks, and a failed one is reported
   const unnamed = job({ jobId: 'unnamed', createdAt: at(10), type: 'sensenova-vision', status: 'failed' })
   const rerun = job({ jobId: 'rerun', createdAt: at(11), type: 'sensenova-vision', payload: { task: 'recon3d' } })
   assertEquals(codes(reviewCapture(clean({ jobs: { jobs: [unnamed, rerun], complete: true } }))), [])
+})
+
+test('a failure that a later run put right is history, scan by scan', () => {
+  const job = (jobId: string, scanId: string, status: 'completed' | 'failed' | 'queued', createdAt: string) =>
+    ({ jobId, scanId, type: 'splat-train' as const, status, createdAt })
+  const jobs = [
+    job('1', 'a', 'failed', '2026-12-01T00:00:00Z'),
+    job('2', 'b', 'failed', '2026-12-01T00:00:00Z'),
+    job('3', 'a', 'completed', '2026-12-02T00:00:00Z'),
+    job('4', 'b', 'queued', '2026-12-02T00:00:00Z'),
+  ]
+  assertEquals(latestSettledJobs(jobs, (each) => each.scanId).filter((each) => each.status === 'failed').map((each) => each.jobId), ['2'])
 })

@@ -268,6 +268,14 @@ test('sign-in on: the session guard runs first; a session alone is 401, and a se
     assertEquals(alone.status, 401, why('a session alone'))
     assertMatch(errorOf(alone), /owner token is required/, 'refused by the owner check, past the session guard')
     assertEquals((await deleteMap(server, rev(2), 2, { bearer: session })).status, 401, why('a session alone deletes nothing'))
+    // A signed-in account holds a role on a Place's own routes (SSO-01), and on none of these: they ask for the owner's token,
+    // and the first account on the allowlist, which is the owner of the server, is no token. By cookie as by Bearer.
+    const cookie = `cs_session=${encodeURIComponent(session)}`
+    const byCookie = await putStatus(server, rev(1), { status: 'active', expectedVersion: 2 }, { cookie })
+    assertEquals(byCookie.status, 401, why('the owner account, by cookie'))
+    assertMatch(errorOf(byCookie), /owner token is required/)
+    assertEquals((await deleteMap(server, rev(2), 2, { cookie })).status, 401, why('the owner account deletes nothing by cookie'))
+    assertEquals((await putStatus(server, rev(1), { status: 'active', expectedVersion: 2 }, { cookie, token: tokens['editor'] })).status, 403, why('the owner account and an editor token'))
     assertEquals((await putStatus(server, rev(1), { status: 'active', expectedVersion: 2 }, { bearer: session, token: tokens['editor'] })).status, 403, why('a session and an editor token'))
     // A revoked or expired owner token is no member token, and beside a valid session it is not "an invalid world token" either
     // (F-05): the request reads as one with no member token, which the owner's routes refuse.

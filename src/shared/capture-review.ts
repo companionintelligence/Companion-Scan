@@ -387,21 +387,25 @@ function jobSubject(job: ReviewJob): { work: string; evidence: Record<string, st
 }
 
 /**
- * Only the latest settled job of each kind speaks: an earlier skip or failure that a later run put right is history.
- * A queued or running job has no outcome yet and hides nothing.
+ * The latest settled job of each kind of work, within what `within` names (the scan, for jobs of several). An earlier
+ * skip or failure that a later run put right is history. A queued or running job has no outcome yet and hides nothing.
  */
-function reviewJobs(history: CaptureReviewInput['jobs']): CaptureReviewFinding[] {
-  const latest = new Map<string, ReviewJob>()
-  const newestFirst = [...history.jobs].sort((a, b) =>
+export function latestSettledJobs<Job extends ReviewJob>(jobs: readonly Job[], within: (job: Job) => string = () => ''): Job[] {
+  const latest = new Map<string, Job>()
+  const newestFirst = [...jobs].sort((a, b) =>
     String(b.createdAt).localeCompare(String(a.createdAt)) || String(a.jobId).localeCompare(String(b.jobId)))
   for (const job of newestFirst) {
     if (job.status !== 'completed' && job.status !== 'failed') continue
-    const key = `${job.type}\n${jobSubject(job).work}`
+    const key = `${within(job)}\n${job.type}\n${jobSubject(job).work}`
     if (!latest.has(key)) latest.set(key, job)
   }
+  return [...latest.values()]
+}
 
+/** What the jobs add to a review: only the latest settled job of each kind speaks. */
+function reviewJobs(history: CaptureReviewInput['jobs']): CaptureReviewFinding[] {
   const findings: CaptureReviewFinding[] = []
-  for (const job of [...latest.values()].sort((a, b) => String(a.type).localeCompare(String(b.type)))) {
+  for (const job of latestSettledJobs(history.jobs).sort((a, b) => String(a.type).localeCompare(String(b.type)))) {
     const about = { jobId: job.jobId, type: job.type, ...jobSubject(job).evidence, createdAt: job.createdAt }
     if (job.status === 'failed') {
       const error = text(job.error) ?? text(job.result)

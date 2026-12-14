@@ -618,6 +618,147 @@ Not fixed:
 
 - Android Chrome without ARCore moves to 8th Wall only after its install bar is dismissed.
 
+## Simulator and emulator run, 2026-12-13: the editor's menus and the launch rule
+
+What ran with no physical phone, tablet or headset, on the editor and on the rule that camera frames kept on a device
+are deleted, unsent, when the app is next opened (`src/shared/app-launch.ts`, `docs/operations/PRIVACY.md` section 3).
+None of it fills a row of the checklists or the results matrix, which are for hardware. The pages were served over plain
+HTTP by `vite.http.config.ts` (a secure context on `localhost`, and no certificate for a simulator to trust) in front of
+a server started with `INFERENCE_MODE=mock`. The iOS Simulator reaches the Mac as `localhost`; the Android emulator
+needs `adb reverse tcp:5199 tcp:5199`. Taps and drags were real: `axe tap` and `axe swipe` on iOS, DevTools
+`Input.dispatchTouchEvent` on Android.
+
+| What | Where it ran | Result |
+|---|---|---|
+| The editor's top-bar menus on a phone | iOS Simulator, iPhone 17 Pro, Safari on iOS 27 | **Found a fault no Chromium run showed.** Help, View, Share and Navigate opened (`toggle` fired, the panel was `display:block` and `visible`) and drew nothing. On a phone each panel is `position: fixed` under a top bar that scrolls sideways (`overflow-x: auto`), and iOS Safari clips a fixed panel to the bar that scrolls; Chrome does not. With the bar's `overflow` removed in the test page, the same panel drew. |
+| The same, after the change | The same, and Chrome 134 on an Android 16 emulator | `wireMenuPanels` (`src/viewer/editor-layout.ts`) draws an open phone-layout panel as a popover, in the browser's top layer, which no bar can clip. All four menus draw in the right place on both; a tap outside closes one; opening another closes the first. `tests/mock-editor-panel-reach.spec.ts` holds it in Chromium (fails with the wiring removed) |
+| The editor's touch editing | The same iPhone | Move mode with its arrows, a drag that moved a scan and turned the banner to "moved · not saved" with Discard, Save and Done, and Discard putting it back |
+| The editor on a tablet | iPad Pro 11-inch (M5) simulator | The wide layout draws, with the scan status chips. Its Help panel, placed under its button, draws unclipped (opened from script: touch was not delivered in that session) |
+| The launch rule in Safari | iOS Simulator: a page running the real `appLaunch()`, `forgetFramesFromBeforeLaunch()` and IndexedDB, leaving for another origin and returning by address | Opens the app again, a new run, the earlier frame deleted. Through the real `/scanner.html`: the start screen says "Deleted 1 camera frame not sent before the app closed." Safari has `window.navigation`, `navigation.activation` and `navigator.locks`. **The page Safari kept in its page cache (`pagehide` with `persisted: true`) was not holding the lock** when the app was reopened, even with the release removed, so the Chromium fault that `holdOpen` guards against did not show in Safari and the guard changes nothing there |
+| The launch rule on Android | Chrome 134, Android 16 emulator | The returning page opens the app again and the frame is deleted. The emulator's Chrome did not use its page cache (`persisted: false`), so the cache case was not exercised there: `tests/mock-held-frames.spec.ts` runs it in desktop Chromium with the cache on |
+| A headset | Not run | Meta Spatial Simulator runs Android app panels and Meta XR Simulator runs native OpenXR apps; neither is Quest Browser's WebXR. The headset editor is covered by the IWER specs. The Quest (Kotlin) and Unity clients keep no camera frame across launches: a bounded queue in memory, nothing written |
+| The world hand-over spec | `npm run spec:world`, with `QUINT_HOME` seeded from the registry's evaluator archive after its sha256 was checked | 67 of 67 steps |
+| Saving from a signed-in browser (SSO-01) | Chromium and the iOS Simulator, against a server with sign-in on and two allowlisted accounts | Before the change a signed-in account was refused: `POST /worlds/default/patches` answered 401 and the editor said "Not saved. This link cannot save changes." After it, each account gets 200 and "Saved" in Chromium. Safari on iOS 27 sends the session cookie on a same-origin write: a patch 200, the share links as owner, a comment 201. With no cookie, every one of them 401 |
+
+The Android emulator draws the 3D canvas dark under software rendering, and Playwright's own `page.goBack()` hangs on a
+page restored from the page cache: a test reads that from another tab (`tests/mock-held-frames.spec.ts`).
+
+## Simulator and emulator run, 2026-12-13: the native shells
+
+The launch rule (`src/shared/app-launch.ts`, `docs/operations/PRIVACY.md` sections 2, 3 and 8) had run in Safari and
+Chrome and never in the apps. This is what "opening the app" turned out to mean inside a WKWebView and an Android
+WebView. Nothing here fills a row of the checklists or the results matrix, which are for hardware. No camera, ARKit or
+ARCore was used.
+
+**What ran.** The Capacitor 8.6.0 shells of this branch (`mobile/`, `npm ci` there, `npm run build`, then the Debug builds):
+
+- *iOS*: `xcodebuild -scheme App -configuration Debug` for the Simulator with `CODE_SIGNING_ALLOWED=NO`, Xcode 27.2
+  (27B52), SDK 27.2, a derived-data folder outside the repository. It built, packages (mlx-swift, spz-swift, swift-numerics,
+  capacitor-swift-pm) included; the machine was at a load average of 300 to 800 and it took about 17 minutes. Run on the
+  iPhone 17 simulator, iOS 27.0 runtime.
+- *Android*: `./gradlew assembleDebug` in `mobile/android` (JDK 21, Gradle 8.14.3, Android Gradle plugin 8.13.0): built in
+  1 min 48 s. Run on the AVD `Medium_Phone_API_36.1` (Android 16, API 36, emulator 37.4.3.0), started with `-port 5570
+  -no-snapshot-save`. Its WebView was Chrome 134.0.6998.135, and **the emulator's Play Store updated it to 158.0.8127.92
+  while the run was under way**, which stopped the app (`am_kill: stop com.google.android.webview due to installPackageLI`).
+  The Store was disabled after that. The first pass (home, back) was seen on 134 and on 158 with the same result; every
+  other row was seen on 158.
+- *Server*: `INFERENCE_MODE=mock`, sign-in on (`PORTAL_OIDC_ENABLED=1`, an issuer address nothing answers on, one allowed
+  `example.com` account, a random `SESSION_SECRET`), so that the app's frame uploads are refused. From the page of each
+  shell `GET /authenticate/status` answered 200 and `POST /sessions` answered 401 `needs-session`.
+- *Reaching it*: the shells take https only, so a throwaway CA and a certificate for `localhost` stood in front of the
+  server's port in a small forwarder. iOS: `xcrun simctl keychain <udid> add-root-cert`. Android: a debug-only network
+  security config that trusts the CA (`mobile/android/app/src/debug`, not committed) and `adb reverse`. The server address
+  was saved on the device by script (`localStorage` key `companion-scan-server`). The first-run screen then read
+  "Server localhost:8181" and "Model mock/color-blob-v1 loaded" on both.
+- *Reading the store*: iOS, the Web Inspector protocol over the Simulator's `webinspectord` socket, from a small script.
+  Android, the DevTools protocol over `adb forward tcp:9444 localabstract:webview_devtools_remote_<pid>` (Capacitor's
+  debug build makes the WebView debuggable). Neither script is committed. Each read the run's name (`localStorage`
+  `companion-scan-app-run-id`), the keys of `sessionStorage`, `navigator.locks.query()`, the ids in the held-frames
+  database, and the notice on the start screen. A read straight after a page loads can list a frame the page is about to
+  delete: read the ids after the notice is up.
+- *The held frame* was written by hand, as `tests/mock-held-frames.spec.ts` writes one (`keepFrameOfThisRun`): the app took
+  none. The XR8 mock is left out of the shell bundle by design (`scripts/native/build-web.mjs`), and a simulator has no
+  camera. So the refusal itself was reached, but the streamer never ran, and what was tested is the rule, not the path
+  that keeps a frame.
+
+Both shells: `navigator.locks` and `window.navigation` exist, the page is a secure context, and the rule sees no arrival
+(`isNativeShell()`), so the tab's mark in `sessionStorage` and the lock decide.
+
+| What was done to the app | iOS Simulator (WKWebView) | Android emulator (WebView) |
+|---|---|---|
+| Installed, opened, first-run screens | Yes | Yes |
+| To the background with the home button, then back | The app is not listed by the inspector while suspended, so nothing was read there. Back: the same page (a marker set from the console was still there), the same run, the frame kept, both locks held, the same process | 5 s in: the page answers, `companion-scan-app-open` is still held. About 60 s in: **the page does not answer until the app is back**: `dumpsys activity processes` says the process is cached and `isFrozen=true`. Back: the same page, run and frame, the lock held. The page was never replaced, so the lock was never let go |
+| `location.reload()` | Same run, frame kept, navigation type `reload` | The same |
+| A step to `/viewer.html` and back | Same run, frame kept; the editor holds `companion-scan-app-open` | The same |
+| Swiped away. A real swipe did not register under automation on either, so: | `simctl terminate`, then open: a new process, **a new run, the frame deleted unsent**, "Deleted 1 camera frame not sent before the app closed." | `am force-stop`, then open: the same |
+| The process killed while in the background | `kill -9` of the app: a new run, the frame deleted, the notice | `am kill` after the home button: a new process, a new run, the frame deleted, the notice |
+| The web view's own process ended by the system, app still alive | `kill -9` of the WebContent process, with the app in front and again in the background: the app **reloaded its page by itself** (a new WebContent process), the same run, the frame kept, the locks taken again, `sessionStorage` kept | A renderer crash (`Page.crash`): **the app's process died with it** (the shell registers no handler for it, so Android's WebView ends the app). Opened again: a new run, the frame deleted |
+| The activity rebuilt, with a new web view, in the same process | Not applicable | The font size changed (`settings put system font_scale 1.3`, a change `MainActivity` does not handle itself in `configChanges`): the same process, **a new page, `sessionStorage` gone, a new run, the frame deleted**. "Don't keep activities" did not rebuild it, so this is the one way seen |
+| The sign-in return `com.companionintelligence.scan://auth` while in the background | Not run | The same page, run and frame |
+
+So the rule holds inside both shells. A reload, the app going to the background and back, and a step between the app's own
+pages do not open the app; ending the process does. Two results are not in `PRIVACY.md` section 3, which says only that a
+native app's new process opens the app:
+
+- **On Android a rebuilt activity opens the app, in the same process.** The new web view has no `sessionStorage`, and no
+  page holds the lock, so a font-size change, and so presumably the system destroying a backgrounded activity under memory
+  pressure (not tried), deletes the frames kept, unsent, with the notice "not sent before the app closed". That is the
+  safe direction for a photograph of a home, and the notice is true, but it is a loss the person did not ask for. Keeping
+  the run across a rebuilt activity needs the shell to carry it (`MainActivity`, a saved instance state), which is a
+  design question, so nothing was changed.
+- **On iOS a web view the system ended and the app reloaded does not.** The page comes back by itself, with its
+  `sessionStorage`, so the run is the same.
+
+Not checked: a frame the app took itself, and the held frames' sending, retry and 30-day limits in a shell; a swipe in the
+app switcher or in Android's recents, which did not register under automation, so `terminate`, `force-stop` and `kill`
+stand for them; the Android Back key, which did nothing on the first screen; the system ending a backgrounded app or its
+activity under real memory pressure (jetsam, the low-memory killer) and Android's own restore after it; a device of either
+kind, and iOS before 27; a long stay in the background; the iOS browser-sheet sign-in return and the Portal code sign-in;
+the release builds; the desktop app. Under the host's load the emulator's System UI stopped responding for minutes and lost
+taps, so the steps ran slowly, with settle times of 30 to 60 s.
+
+## The editor's menus on the iOS Simulator, run by a script
+
+The check that found the clipped menus in the run above can be repeated by anyone with a Mac, with no phone:
+
+```bash
+brew install cameroncooke/axe/axe      # once; AXe taps and reads the Simulator's accessibility tree
+npm run test:ios-sim
+npm run test:ios-sim -- --device "iPhone 17 Pro" --out /tmp/ios-sim-shots --keep
+```
+
+`scripts/ios-sim-smoke.mjs` starts a mock API server and the editor over plain HTTP (`vite.http.config.ts`) on free ports,
+seeds eight test homes, boots the simulator if it is not already booted, and opens the editor in Safari. It waits until
+the page is drawn, then taps Help, View, Share and Navigate in turn. For each it takes a screenshot and prints one row:
+the menu, whether it **opened**, whether it **drew**, the share of the area under the top bar that changed, and the
+screenshot's path. It exits 1 if any menu does not draw, and 2, with the install command, when `xcrun`, AXe or the
+simulator is missing. `--device` takes a simulator's name or UDID (default: the booted iPhone, else iPhone 17 Pro; with
+two iPhones booted it asks you to choose, and iPads are refused because their menus are laid out another way), `--out`
+the screenshot folder (default `.test-run/ios-sim-smoke`), and `--keep` leaves what the script started running.
+
+It stops only what it started: its two servers and, when the run booted it and `--keep` is not given, the simulator. A
+simulator that was booted already stays booted, and no other simulator or process is touched. It is not part of
+`npm run verify`; the checks that need no simulator are in `tests/unit/node/ios_sim_smoke.test.ts`.
+
+*Drawn* is decided from pixels: the area under the bar, where a phone shows every panel, is compared with a screenshot
+taken just before the tap, and a panel that is drawn changes between a sixth and two fifths of it (5% counts). The
+accessibility tree is not used for this because it is wrong in exactly the case the check exists for: with `wireMenuPanels`
+removed, AXe still names every panel's text at the right place, and no pixel changes. *Opened* is the page's own answer:
+a label under the bar that was not there with the menus closed. A row that reads opened *yes*, drawn *NO* is the clipped
+menu. Two screenshots of the closed editor must agree, or the script reports that the scene was moving and gives no
+verdict.
+
+What it proves: that in Safari on this simulator's iOS, on this Mac's graphics, each menu's panel reaches the screen. What
+it does not prove: anything about a physical phone, whose Safari, GPU and browser bars differ; the editor's other
+controls; the iPad layout; or Chrome on Android. It looks for the menu buttons on one row near the top of an iPhone
+screen and does not scroll the bar, so on a narrow iPhone it may report that a button was not found.
+
+Time: a fresh simulator and a first page load took 40 to 90 seconds on a busy Mac, and a whole run about four minutes. The
+script waits up to a minute for a just-booted simulator to take input and up to two and a half minutes for the page. Leave
+the port to the script. Once, a run on a port that an earlier run had used reported all four menus as not drawn with the fix
+in place, and the same code on a new port drew them. The cause was not found; the simulator's Safari may have kept a page
+from before the source changed. A "not drawn" row is worth one repeat, on another port, before it is believed.
+
 ## The splat solve on an iPhone, 2026-12-08
 
 *Make a splat on this iPhone* on hardware: an iPhone 17 Pro Max. The run of 2026-12-08 used a development build of

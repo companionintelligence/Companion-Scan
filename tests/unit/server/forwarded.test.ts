@@ -285,7 +285,6 @@ function signInApp(publicBaseUrl: string | null, issuer = 'https://portal.exampl
   }
   const app = new Hono()
   registerPortalAuth(app, cfg, {
-    ownerDestination: () => Promise.resolve('/editor?world=default'),
     fetch: fetchFn ?? metadataOnly(issuer),
     forwarded: forwardedView({ proxies: trustedProxies(HUB_PROXIES), hosts: TAILNET_HOSTS }),
   })

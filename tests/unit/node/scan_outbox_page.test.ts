@@ -317,10 +317,15 @@ test('the list gives every scan its status, and offers Retry or Send now and Del
 test('the export keeps the scan in the outbox when there is one, and keeps the one upload it had otherwise', () => {
   const gltf = read('src/export/gltf.ts')
   const outbox = gltf.indexOf('const outbox = scanOutboxForCapture()')
-  const legacy = gltf.indexOf("const resp = await fetch(apiUrl('/upload-scan')")
+  const legacy = gltf.indexOf("const resp = await fetch(url, { method: 'POST', body: form })")
   assert.ok(outbox > 0 && legacy > outbox, 'the outbox is asked first; the direct upload is the fallback')
   assert.match(gltf, /scanKey: scanEntry\?\.scanId \?\? null/)
+  assert.match(gltf, /if \(kept\.outcome === 'queued' && kept\.heldForSignIn\) return \{ outcome: 'queued-offline', keptOnDevice: true, heldForSignIn: true \}/)
   assert.match(gltf, /if \(kept\.outcome === 'queued'\) return \{ outcome: 'queued-offline', keptOnDevice: true \}/)
+})
+
+test('the outbox sends a scan held for a sign-in at once when the person is back from signing in, as the page queue does', () => {
+  assert.match(read('src/capture/scan-outbox-page.ts'), /globalThis\.addEventListener\?\.\(RETRY_HELD_EVENT, sendDue\('retry'\)\)/)
 })
 
 test('the scanner\'s button for the list is in the page, and is hidden until there is a scan to show', () => {

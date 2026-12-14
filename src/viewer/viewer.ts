@@ -12,7 +12,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
-import { SceneEditor, SEMANTIC_TAGS, PendingSaves, dragToleranceFor, isDragRelease, isEditConflictError, isPermanentEditError, objectRenderable, type EditSaveState, type ViewMode } from './editor'
+import { SceneEditor, SEMANTIC_TAGS, PendingSaves, dragToleranceFor, isDragRelease, isEditConflictError, isPermanentEditError, objectRenderable, unsavedChanges, type EditSaveState, type ViewMode } from './editor'
 import { mountObjectPanel, type ObjectPanel } from './object-panel'
 import {
   applyObjectFields,
@@ -36,7 +36,7 @@ import { mountOwnFieldsPanel, type OwnFieldsPanel } from './object-fields-panel'
 import { describeObject } from './object-details'
 import { pictureHiddenNodes, scannedInView } from './object-picture'
 import { mountMapPanel, type MapPanel, type MapScope } from './map-panel'
-import { buildSchematicMap, readFloorPlanFile, scanMapData, type PlanFileData, type SchematicScanInput } from './schematic-map'
+import { buildSchematicMap, convexHull, readFloorPlanFile, scanMapData, type PlanFileData, type SchematicScanInput } from './schematic-map'
 import { AddObjectTool, PHOTO_TAG_MAX_M, rayOnScanFloor, scanMeshAlong } from './add-object-tool'
 import { promptObjectLabel } from './object-prompt'
 import { sceneNodeOf } from './scene-nodes'
@@ -46,9 +46,15 @@ import { isObjectId } from '../shared/object-id.ts'
 import { MAX_LABEL_CHARS } from '../shared/tag-limits.ts'
 import { readTagFields, tagFieldsLine } from '../shared/tag-fields.ts'
 import { mountShareMenu, type ShareMenu } from './share-menu'
+import { installKeyboardAvoidance } from '../ui/keyboard'
+import { addressReach } from '../agents/agent-setup'
+import { fetchDeviceAccess, phoneScan, type PhoneScan } from './device-link.ts'
+import { drawScannerShare } from './scanner-share.ts'
 import { mountViewMenu, type ViewMenu } from './view-menu'
 import { MeasureTool } from './measure'
-import { installAreaMeasure } from './measure-area-tool'
+import { describeHit, installAreaMeasure } from './measure-area-tool'
+import { classifyPointScale } from './measure-area'
+import { scaleBarLabel, scaleBarNote } from './scale-bar'
 import { collectDetections, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
 import { createGeoPlacementMap } from './geo-placement-map'
@@ -99,11 +105,18 @@ import {
   QUALITY_TIERS,
   QUALITY_TIER_LABELS,
   qualityBlurb,
+  splatState,
   type QualityTier,
+  type SplatState,
 } from './quality-tier'
 import { readReconstructionQuality, reconstructionVerdictFor } from './reconstruction-quality'
 import { redrawScanMeta, scanMetaHtmlFor } from './scan-calibration-chip'
 import { createFrameReference } from './frame-banner'
+import { createMoveMode, type MoveMode } from './move-mode'
+import { createScanHealthPanel, type ScanHealthPanel, type HealthAction } from './scan-health-panel'
+import { editorScanFindings, findLikelyDuplicates, hasMeasuredBox, healthObject, objectFindings, type Aabb, type HealthObject, type HealthRow } from './scan-health'
+import { latestSettledJobs, type CaptureReview, type CaptureReviewFinding } from '../shared/capture-review'
+import { NARROW_LAYOUT_QUERY, SHEET_LAYOUT_QUERY } from './editor-layout'
 import { jobRowMarkup } from './job-row'
 import { distanceM, matrixTranslation, originDecalPlan, transformPoint } from '../world/geo'
 import { mirroredPlacementCount, placementFlagHtml, worldReadoutHtml } from './georef-hud'
@@ -129,7 +142,11 @@ import { buildAnchorPin } from '../world/anchor-marker'
 import { sessionAnchorPositions } from '../world/anchor-placement'
 import { buildOriginDecal, COMMITTED_ORIGIN_NAME } from '../world/origin-decal'
 import { registerPWA } from '../pwa'
-import { iconLabel } from '../ui/icons'
+import { mountKeptFrames } from '../ui/keyframe-consent-ui'
+import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
+import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
+import { leavingToSignIn } from '../shared/app-launch.ts'
+import { icon, iconLabel, type IconName } from '../ui/icons'
 import { qrCodeSvg } from '../ui/qr-code'
 import { EVENT, type EventPayload, type LegacyJobUpdateJob } from '../shared/events'
 import { WEBRTC_LIVE_ENABLED } from '../rtc/feature'
@@ -147,6 +164,7 @@ import type {
   WorldProject,
 } from '../world/types'
 import { apiBase, apiCredentials, apiUrl, isNativeShell } from '../shared/api-base.ts'
+import { beginShellSignIn } from '../shared/shell-sign-in.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { openPortalSignIn } from '../ui/portal-sign-in-dialog.ts'
 import { conflictingFields } from '../world/patch-revision.ts'
@@ -155,7 +173,8 @@ import { EditBases } from './edit-bases.ts'
 import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
 import { mountShellMenu } from './shell-menu'
 import { arrangeEditorLayout } from './editor-layout'
-import { applyLocalToWorld, fetchOptimizationManifest, fullScanGlbPath, newestPlace, previewScanGlb, unassignedWorldWithNewestScan, worldSlugFrom, standAt } from './world-rules'
+import { applyLocalToWorld, newestPlace, previewScanGlb, readScanSource, requestScanFile, scanFilePath, scanLoadFailureText, splatLoadFailureText, errorWords, isMissingFile, unassignedWorldWithNewestScan, worldSlugFrom, standAt, type ScanAccess } from './world-rules'
+import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
 import {
   FRAME_LAYER_TYPES,
   hiddenObjects,
@@ -208,6 +227,10 @@ const PLACE_COMPOSER_ENABLED = import.meta.env?.VITE_ENABLE_PLACE_COMPOSER === '
 // (./editor-layout.ts, formerly inline in viewer.html).
 arrangeEditorLayout()
 registerPWA()
+// The camera frames the scanner kept: those from before the app was last opened are deleted, and the rest are sent
+// from here too, so that a sign-in made in the editor sends them (src/capture/held-frames.ts).
+void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)
+mountKeptFrames()
 // Inside a native shell: the Scan server entry in the Navigate menu, and a prompt when none is set. A splat made on
 // the phone is shown without a server (./solved-splat.ts).
 mountShellMenu(document, { askForServer: solvedSplatIdFrom(location.search) === null })
@@ -258,6 +281,8 @@ interface InventoryItem {
   originTargetId: string | null
   /** Who made it: the vision model (absent), a person by hand, or the runtime's room setup. */
   origin?: 'user' | 'scene'
+  /** A detection no Thing holds yet, in a Place where matching has run. */
+  unlinked?: true
 }
 
 interface LoadedScan {
@@ -284,7 +309,11 @@ interface ShareLinksResponse {
 }
 
 const query = new URLSearchParams(location.search)
+// `?scan=` opens on that scan: the scanner's "open in the editor".
+let requestedScanId = query.get('scan')
 const accessToken = accessTokenFrom(location.search)
+/** A /scans request of this page answered 401: it has no session. With a link token, scans load through the Place. */
+let scansRefused = false
 let activeProjectId = query.get('project') || null
 // `?project=` picks the world, not just a filter within one: the rule both editors share (./world-rules.ts).
 const initialWorldSlug = worldSlugFrom(location.search)
@@ -301,6 +330,28 @@ function withAccessToken(url: string): string {
   return addAccessToken(url, accessToken)
 }
 
+/** How this page may read scans, as it knows it: its link, its Place, and whether `/scans` has refused it (./world-rules.ts). */
+function scanAccess(): ScanAccess {
+  return { worldSlug: world?.shareSlug ?? worldSlugFrom(location.search), linkToken: Boolean(accessToken), scansRefused }
+}
+
+/**
+ * GET a scan's file (the splat and its manifests, the layers, the floor plan, the detection files): through the Place when
+ * this page holds a link's token and has no session, else from `/scans`. A refusal from `/scans` is remembered, and the file
+ * is asked for again through the Place, so no read waits for another to find out.
+ */
+function fetchScanFile(path: string, init?: RequestInit): Promise<Response> {
+  return requestScanFile(path, (through) => fetch(withAccessToken(through), init), scanAccess, () => { scansRefused = true })
+}
+
+/** The URL of a scan's file for something that loads it by itself, as {@link fetchScanFile} would ask for it: a splat, an image, a link. */
+function scanFileUrl(path: string): string {
+  return withAccessToken(scanFilePath(path, scanAccess()))
+}
+
+/** What the server said of this person's sign-in: nothing yet, 'off' where sign-in is, 'signed-out', or 'signed-in'. */
+let accountState: 'unknown' | 'off' | 'signed-out' | 'signed-in' = 'unknown'
+
 async function refreshAccountChip(): Promise<void> {
   const chip = document.getElementById('account-chip') as HTMLAnchorElement | null
   if (!chip) return
@@ -310,10 +361,13 @@ async function refreshAccountChip(): Promise<void> {
     const response = await fetch(apiUrl('/authenticate/whoami'), { credentials: apiCredentials() })
     // No such route: sign-in is off on this install, or no server is here at all. The link would open a 404.
     if (response.status === 404) {
+      accountState = 'off'
       chip.remove()
       return
     }
+    if (response.status === 401) accountState = 'signed-out'
     if (!response.ok) return
+    accountState = 'signed-in'
     const account = await response.json() as { name?: string | null; email?: string | null }
     chip.textContent = account.name || account.email || 'Companion account'
     chip.dataset['account'] = chip.textContent
@@ -346,7 +400,11 @@ loader.setDRACOLoader(dracoLoader)
 // KHR_gaussian_splatting splat (SPZ_2, L-GSC) is refused, not drawn as transparent zeros (./khr-splat.ts).
 loader.register(khrSplatSourcePlugin)
 const editor = new SceneEditor()
-const measure = new MeasureTool(() => scene, document.getElementById('viewport')!)
+const measure = new MeasureTool(() => scene, document.getElementById('viewport')!, (object) =>
+  describeHit(object, (scanId) => world?.scans.find((scan) => scan.scanId === scanId), {
+    editPatches: () => world?.editPatches ?? [],
+    isUnsaved: (node) => stitch?.isUnsaved(node) ?? false,
+  }))
 /** The Add object tool: while on, a click on a scanned surface places a new object there (./add-object-tool.ts). */
 const addTool = new AddObjectTool(() => scene)
 /**
@@ -399,12 +457,17 @@ let objectUndoBusy = false
 const loadedTransforms = new WeakMap<THREE.Object3D, NonNullable<EditPatch['transform']>>()
 /** Where a node stood before it was first stood where its Thing was moved (standMovedThings): the move can be undone. */
 const stoodFrom = new WeakMap<THREE.Object3D, THREE.Vector3>()
+/** The last thing the saves reported, for what shows it besides the Edit panel. */
+let editSaveState: EditSaveState = 'saved'
 // Patch saves from the Edit panel. A failed save stays pending and the next save retries it.
 // initWorldScene() clears it, because the edits belong to the scene being replaced. Undo waits for the saves, so the
 // edit it takes back is the newest (renderObjectUndo).
 const editSaves = new PendingSaves((state) => {
+  editSaveState = state
   showEditSaveState(state)
   renderObjectUndo()
+  // The Move banner says when a save did not go through: on a phone the Edit panel is closed.
+  moveMode?.sync()
 })
 /**
  * The changed, unsaved fields of each object (label, tag, notes, description, facts), under its save key. A save posts
@@ -456,6 +519,10 @@ let world: WorldProject | null = null
 // started checks this and returns, so it cannot write into the Place now on screen.
 let worldGen = 0
 let selectedTransformTarget: THREE.Object3D | null = null
+/** Whether a drag may move things, and the banner that says what is moved (./move-mode.ts). */
+let moveMode: MoveMode | null = null
+/** The checklist each scan row opens (./scan-health-panel.ts). */
+let scanHealthPanel: ScanHealthPanel | null = null
 let selectedScanId: string | null = null
 // The scan to pick again once the Place has been reloaded. A delete reloads it twice, for the request and for the
 // server's event, and the second reload finds the selection already cleared by the first.
@@ -500,7 +567,7 @@ const scanLayers = createScanLayersPanel({
   selectedScan: () => (selectedScanId ? world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null : null),
   scanRoot: (scanId) => scanLayerRoot(scanId),
   generation: () => worldGen,
-  fetchServer: (path) => fetch(withAccessToken(path)),
+  fetchServer: (path) => fetchScanFile(path),
   parseGlb: (bytes) => parseGlbScene(bytes),
   loadSplat: (source) => loadSplat(source),
   disposeSplat: (loaded) => disposeSplat(loaded),
@@ -612,7 +679,7 @@ async function ensureSplat4DLayer(scanId: string, scan: ScanManifest) {
         root.add(mesh.mesh)
       }
     },
-  }, withAccessToken)
+  }, scanFileUrl)
   // A Place switch while the sequence loaded: it belongs to the Place that was left.
   if (gen !== worldGen) {
     layer?.dispose()
@@ -731,6 +798,12 @@ function initRenderer(): void {
     // The frustums themselves never stop a pick.
     const gizmo = transformControls?.getHelper() ?? null
     const passThrough = [...(gizmo ? [gizmo] : []), ...[...scanFrameLayers.values()].flatMap((layers) => [layers.frustums, layers.photos])]
+    // A tap on an object's chip picks that object. A finger gets some slack around the chip's one line of text.
+    const chipped = chipAt(event.clientX, event.clientY, (press?.tolerancePx ?? 0) > dragToleranceFor('mouse') ? 8 : 0)
+    if (chipped) {
+      pickFromView(chipped)
+      return
+    }
     const photo = photoHitAt(ndx, ndy)
     if (photo) {
       const object = editor.hitAt(ndx, ndy, camera, passThrough)
@@ -741,7 +814,7 @@ function initRenderer(): void {
     }
     const obj = editor.pick(ndx, ndy, camera, passThrough)
     if (obj) {
-      selectEditableObject(obj)
+      pickFromView(obj)
     } else {
       clearSelection()
     }
@@ -837,10 +910,12 @@ function initWorldScene(): void {
   for (const layers of scanFrameLayers.values()) layers.dispose()
   scanFrameLayers.clear()
   photoInventory.close()
-  // selectActiveProject() asks before a switch that would drop edits, so anything still
-  // unsaved here was dropped on purpose. The Edit panel says so until the next save.
-  if (editSaves.pendingCount > 0) droppedEdits = editSaves.pendingCount
+  // selectActiveProject() asks before a switch that would drop edits. Another device deleting a scan reloads the
+  // Place without asking. Either way the Edit panel says what was dropped, moves not yet saved included.
+  const unsavedEdits = unsavedChangeCount()
+  if (unsavedEdits > 0) droppedEdits = unsavedEdits
   editSaves.clear()
+  editSaveState = 'saved'
   objectFields.clear()
   editBases.clear()
   objectUndo.clear()
@@ -902,6 +977,7 @@ function initWorldScene(): void {
   }
   // The scans a pivot proxy and an unsaved-move record were holding belong to the scene that was just replaced.
   stitch?.reset()
+  moveMode?.sync()
 
   editor.setScene(scene)
   setAddToolActive(false)
@@ -1139,7 +1215,9 @@ async function loadWorldProject(): Promise<void> {
     refreshExpectedAnchorPins()
     document.title = `${scopedWorld.name} - Spatial Editor`
     setText('sidebar-title', scopedWorld.name)
-    document.getElementById('viewer-placeholder')!.classList.toggle('is-hidden', scopedWorld.scans.length > 0)
+    if (scopedWorld.scans.length === 0) {
+      showPlaceholder('No scans here yet', 'Scan a room with your phone or headset, and it appears here.', { label: 'Scan this Place', icon: 'camera', run: openScanner })
+    } else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
 
     buildScanList(scopedWorld.scans)
     stitch?.refresh()
@@ -1156,13 +1234,21 @@ async function loadWorldProject(): Promise<void> {
     for (const kept of placeSplatLayers(scopedWorld.editPatches)) keptSplatRows.set(kept.targetId, { kept, loading: false, message: null })
     renderSplatList()
 
+    const asked = requestedScanId !== null && scopedWorld.scans.some(scan => scan.scanId === requestedScanId)
+    if (asked) {
+      scanToPickAgain = requestedScanId
+      requestedScanId = null
+    }
     // A reload keeps the picked scan, unless it is the one that went. One picked while it was under way wins.
     const pick = selectedScanId ?? scanToPickAgain
-    if (pick) selectScan(pick, false, false)
+    if (pick) selectScan(pick, false, false, moveMode?.picked ?? true)
+    // ?scan=…&edit=1 (the scanner's "Edit", src/ui/server-library.ts): open the Edit tab on that scan, once.
+    if (asked && query.get('edit') === '1') switchSidebarTab('edit')
     scanToPickAgain = null
 
     if (scopedWorld.scans.length === 0) {
-      updateHudInfo('No scans in this world yet.')
+      // The empty state in the middle of the view says it; the running totals have nothing to add.
+      document.getElementById('hud-info')?.classList.remove('visible')
       return
     }
 
@@ -1181,13 +1267,10 @@ async function loadWorldProject(): Promise<void> {
         .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))[0]
       // A scan or a thing picked while the scans were loading stays picked: the job buttons run on it.
       if (selectedScanId || selectedTransformTarget) keepSelection(newest?.scanId)
-      else if (newest) selectScan(newest.scanId, true, false)
+      else if (newest) selectScan(newest.scanId, true, false, false)
       else fitCamera(worldGroup)
     } else {
-      const placeholder = document.getElementById('viewer-placeholder')!
-      placeholder.classList.remove('is-hidden')
-      const message = placeholder.querySelector('div:last-child')
-      if (message) message.textContent = 'No renderable scans were found. Empty or invalid GLBs are skipped gracefully.'
+      showPlaceholder('Nothing could be drawn', 'Open Scans to see what each scan is waiting for, or which one failed.', { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() })
     }
 
     updateHudInfo()
@@ -1195,13 +1278,70 @@ async function loadWorldProject(): Promise<void> {
   } catch (error) {
     if (gen !== worldGen) return
     console.error('[viewer] World load error:', error)
-    const placeholder = document.getElementById('viewer-placeholder')!
-    placeholder.classList.remove('is-hidden')
-    const message = placeholder.querySelector('div:last-child')
-    if (message) message.textContent = `Failed to load world: ${errorMessage(error)}`
+    showWorldLoadFailure((error as { status?: number }).status, gen)
   } finally {
     if (gen === worldGen) showLoading(false)
   }
+}
+
+/** The middle of an empty view: what is wrong or missing, and the one thing to do about it. */
+function showPlaceholder(text: string, hint: string, action?: { label: string; icon: IconName; run: () => void }): void {
+  const placeholder = document.getElementById('viewer-placeholder')
+  if (!placeholder) return
+  placeholder.classList.remove('is-hidden')
+  setText('viewer-placeholder-text', text)
+  setText('viewer-placeholder-hint', hint)
+  placeholder.querySelector('.placeholder-action')?.remove()
+  if (!action) return
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'placeholder-action'
+  button.innerHTML = `${icon(action.icon)}<span></span>`
+  button.querySelector('span')!.textContent = action.label
+  button.addEventListener('click', action.run)
+  placeholder.appendChild(button)
+}
+
+function openScanner(): void {
+  location.assign(activeProjectId ? `/?project=${encodeURIComponent(activeProjectId)}` : '/')
+}
+
+/** A Place that did not load says why in plain words, never the server's raw answer. */
+function showWorldLoadFailure(status: number | undefined, gen: number): void {
+  if (!world) setText('toolbar-project-name', 'No Place open')
+  const retry = { label: 'Try again', icon: 'refresh' as const, run: () => void loadWorldProject() }
+  if (status === 401 || status === 403) {
+    showPlaceholder(
+      status === 401 ? 'Sign in to open this Place' : 'This link cannot open this Place',
+      status === 401 ? 'This server only shows it to people who are signed in.' : 'Ask for a new share link, or sign in.',
+    )
+    void offerSignIn(gen)
+  } else if (status === 404) showPlaceholder('This Place is not on this server', 'Check the link, or choose another Place.')
+  else if (status) showPlaceholder('This Place could not be loaded', `The server answered ${status}.`, retry)
+  else showPlaceholder('The Scan server did not answer', 'Check that it is running and that this device can reach it.', retry)
+}
+
+/** A Sign in button under the message, where the server has sign-in on. */
+async function offerSignIn(gen: number): Promise<void> {
+  const enabled = await fetch(apiUrl('/authenticate/status'), { credentials: apiCredentials() })
+    .then((response) => response.ok ? response.json() as Promise<{ enabled?: boolean }> : null)
+    .then((body) => body?.enabled === true, () => false)
+  if (!enabled || gen !== worldGen) return
+  const placeholder = document.getElementById('viewer-placeholder')
+  if (!placeholder || placeholder.querySelector('.placeholder-action')) return
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'placeholder-action'
+  button.textContent = 'Sign in'
+  button.addEventListener('click', () => {
+    // An app signs in through the system browser; a web page goes to the server's sign-in and comes back.
+    if (isNativeShell()) void beginShellSignIn().catch((error: unknown) => updateHudInfo(errorMessage(error)))
+    else {
+      leavingToSignIn()
+      location.assign(apiUrl(`/authenticate/oidc?redirect=${encodeURIComponent(`/editor${location.search}`)}`))
+    }
+  })
+  placeholder.appendChild(button)
 }
 
 function scopeWorldToActiveProject(source: WorldProject): WorldProject {
@@ -1229,19 +1369,27 @@ function scopeWorldToActiveProject(source: WorldProject): WorldProject {
   }
 }
 
+/** Changes not on the server: pending saves, and moves not yet saved (a move whose save failed is one change). */
+function unsavedChangeCount(): number {
+  return unsavedChanges(editSaves, stitch?.unsaved().map((object) => object.uuid) ?? [])
+}
+
 function selectActiveProject(projectId: string): void {
   if (projectId === activeProjectId) {
     geoMap.close()
     return
   }
   // A switch drops the edits that have not reached the server. Ask first; cancel keeps this Place.
-  const unsaved = editSaves.pendingCount
+  // A move that was not saved is dropped by the reload too.
+  const unsaved = unsavedChangeCount()
   if (unsaved > 0 && !window.confirm(`${unsaved} ${unsaved === 1 ? 'change is' : 'changes are'} not saved. Switch Places anyway?`)) return
   activeProjectId = projectId
   followsNewestScan = false
   selectedScanId = null
   scanToPickAgain = null
   selectedTransformTarget = null
+  // Move mode was turned on for something in this Place, not for what the next one selects by itself.
+  moveMode?.exit()
   hideInspectorOnly()
   const nextUrl = new URL(location.href)
   nextUrl.searchParams.set('project', projectId)
@@ -1768,11 +1916,12 @@ function buildScanList(scans: ScanManifest[]): void {
   const listEl = document.getElementById('scan-list')!
   listEl.innerHTML = ''
   scanItems.clear()
+  scanHealthPanel?.reset()
 
   if (scans.length === 0) {
     listEl.innerHTML = `
       <div id="scan-list-empty">
-        No scans uploaded yet.<br>Open the scanner link and export a GLB into this world.
+        No scans here yet.<br>Scan a room with your phone or headset, and it appears here.
       </div>`
     // A Place with no scans has no banner to show: the last Place's must not stay on the screen.
     frameReference.sync()
@@ -1929,16 +2078,17 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
   })
 
   const details = document.createElement('div')
-  const quality = scan.qualitySummary
-  const qualityLabel = quality
-    ? `${quality.status.replace('-', ' ')} · ${Math.round(quality.coverageScore * 100)}% coverage`
-    : scan.status.replace('-', ' ')
+  // What the capture check found is the chip below (./scan-health.ts), which the load status does not overwrite.
+  const qualityLabel = scan.status.replace('-', ' ')
   details.innerHTML = `
     <div class="scan-name" title="${escHtml(scan.filename)}">${escHtml(scan.name || scan.filename.replace(/\.glb$/, ''))}</div>
     <div class="scan-notes"${scan.notes ? '' : ' hidden'}>${escHtml(scan.notes ?? '')}</div>
     <div class="scan-meta-block">${scanMetaHtmlFor(scan, currentProject?.spatialFrame?.method, escHtml, isHandPlaced(world?.editPatches ?? [], scan))}</div>
     <div class="scan-status" data-review-status="${escHtml(scan.status)}">${escHtml(qualityLabel)}</div>
   `
+  // The capture verdict and the checklist stay, whatever the load status says afterwards.
+  const health = scanHealthPanel?.elementFor(document, scan)
+  if (health) details.appendChild(health)
 
   // Read when it is used: the scan can be renamed after its row was built (Name and notes, or another editor).
   const displayName = () => {
@@ -1984,7 +2134,9 @@ async function removeScanFromServer(
   displayName: string,
   button: HTMLButtonElement,
 ): Promise<void> {
-  if (!confirm(`Delete "${displayName}" from your Companion Server? Its GLB, uploaded frames, and derived splats will be permanently deleted.`)) {
+  const moved = stitch?.unsavedCount() ?? 0
+  const alsoLost = moved > 0 ? ` ${moved} unsaved ${moved === 1 ? 'move' : 'moves'} in this Place will be lost too.` : ''
+  if (!confirm(`Delete "${displayName}" from your Companion Server? Its GLB, uploaded frames, and derived splats will be permanently deleted.${alsoLost}`)) {
     return
   }
   button.disabled = true
@@ -2263,12 +2415,17 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene): Promi
   setScanStatus(scan.scanId, 'Loading GLB...')
 
   try {
-    // The manifest, preview and full GLB rules are the headset editor's too (./world-rules.ts).
-    const optimization = await fetchOptimizationManifest(
-      scan.filename,
+    // The manifest, preview and full GLB rules are the headset editor's too (./world-rules.ts), and so is where a link
+    // holder with no session reads the GLB from: /scans/* refuses them, and the link's token reads it through the Place.
+    const source = await readScanSource(
+      scan,
       (path) => withTransientRetry(() => fetch(withAccessToken(path))),
+      scanAccess,
     )
+    // Remembered for the page: the next scan, and the events stream, which is not reopened for a refused link holder.
+    if (source.scansRefused) scansRefused = true
     if (isStale()) return
+    const optimization = source.manifest
     const preview = previewScanGlb(optimization)
     const optimized = optimization?.artifacts.optimized
 
@@ -2280,7 +2437,7 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene): Promi
       setScanStatus(scan.scanId, 'Preview shown - loading full quality...')
     }
 
-    const fullRoot = await loadGlbRoot(fullScanGlbPath(scan, optimization))
+    const fullRoot = await loadGlbRoot(source.glbPath)
     if (isStale()) { disposeDetachedRoot(fullRoot); return }
     integrateScanRoot(scan, fullRoot)
     setScanStatus(scan.scanId, optimized
@@ -2313,8 +2470,8 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene): Promi
     // if the reconstruction worker is not installed). Surfacing the raw
     // `fetch … responded with 404: Not Found` there tells them nothing — say what is
     // actually true and what produces the geometry.
-    const missingGeometry = scan.status === 'processing' || /\b404\b/.test(message)
-    setScanStatus(scan.scanId, missingGeometry ? noGeometryStatus(scan.scanId) : `Error: ${message}`)
+    const missingGeometry = scan.status === 'processing' || isMissingFile(message)
+    setScanStatus(scan.scanId, missingGeometry ? noGeometryStatus(scan.scanId) : scanLoadFailureText(message))
     throw error
   }
 }
@@ -2326,7 +2483,7 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene): Promi
 // surfaced immediately.
 function loadGlbRoot(url: string): Promise<THREE.Group> {
   return withTransientRetry(() => new Promise<THREE.Group>((resolve, reject) => {
-    loader.load(withAccessToken(url), (gltf) => {
+    loader.load(scanFileUrl(url), (gltf) => {
       const g = gltf as { scene?: THREE.Group; scenes?: THREE.Group[] }
       const root = g.scene ?? g.scenes?.[0]
       if (root) resolve(root)
@@ -2455,7 +2612,7 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
     // selected in the old one — the root itself for a whole-scan selection, since
     // its objectId is scan.scanId same as before.
     const match = findObjectByTargetId(root, reselectId)
-    if (match) selectEditableObject(match, false)
+    if (match) selectEditableObject(match, false, moveMode?.picked ?? true)
     else clearSelection()
   }
   // Lifted objects belong to the scan, not to the selection: a world of rooms
@@ -2516,8 +2673,11 @@ function upgradeSemanticMeshes(root: THREE.Object3D, scanId: string): void {
     lod.addLevel(mesh, 8)
     // The middle of the object's box, in the LOD's own frame: what a move says the object stands at (anchorOf).
     mesh.geometry.computeBoundingBox()
-    const centre = mesh.geometry.boundingBox?.getCenter(new THREE.Vector3())
+    const bounds = mesh.geometry.boundingBox
+    const centre = bounds?.getCenter(new THREE.Vector3())
     if (centre) lod.userData['boxCentre'] = { x: centre.x, y: centre.y, z: centre.z }
+    // Its extent too, for the duplicate check: the stand-in models added below are not the object's size.
+    if (bounds) lod.userData['boxExtent'] = { min: { ...bounds.min }, max: { ...bounds.max } }
 
     const medium = createMediumPolyAsset(label)
     medium.userData = lod.userData
@@ -3121,7 +3281,7 @@ function refreshLabelFor(target: THREE.Object3D): void {
 
 // ─── Selection, inspector, and edit patches ──────────────────────────────────
 
-function selectScan(scanId: string, focus: boolean, openEdit = true): void {
+function selectScan(scanId: string, focus: boolean, openEdit = true, byPerson = true): void {
   // Gating the whole selection on the 3D scene having loaded left every
   // freshly-ingested scan permanently unselectable: registerSessionScan()
   // gives video/photo-ingest scans a synthetic filename that never lands on
@@ -3147,6 +3307,7 @@ function selectScan(scanId: string, focus: boolean, openEdit = true): void {
     // selection made from the scan list (as opposed to a 3D-view pick) left it null.
     editor.selectObject(loaded.root)
     attachTransformTarget(loaded.root)
+    moveMode?.selected(byPerson)
     showInspector(loaded.root)
     syncEditPanel(loaded.root, openEdit)
     if (focus) fitCamera(loaded.root)
@@ -3200,14 +3361,14 @@ async function refreshQualityPanel(scanId: string): Promise<void> {
   // Processing line first — it doesn't depend on the (async) manifest reads.
   renderQualityProcessing(scanId)
 
-  const [reconstructedOk, splatOk] = await Promise.all([
+  const [reconstructedOk, splat] = await Promise.all([
     isReconstructedOk(scan),
-    isSplatOk(scan),
+    readSplatState(scan),
   ])
   // A later selection may have superseded this async read.
   if (selectedScanId !== scanId) return
 
-  const { tier, nextStep } = computeQualityTier({ reconstructedOk, splatOk })
+  const { tier, nextStep } = computeQualityTier({ reconstructedOk, splatOk: splat === 'ok', splatPoor: splat === 'poor' })
   renderQualityStepper(tier)
 
   const blurb = document.getElementById('quality-blurb')
@@ -3286,17 +3447,16 @@ function splatPlace(): SplatPlace {
   return { georeference: world?.georeference, spatialFrame: currentProject?.spatialFrame }
 }
 
-/** True when the scan's trained-splat manifest exists and is ok. */
-async function isSplatOk(scan: ScanManifest): Promise<boolean> {
+/** What the scan's trained-splat manifest says; 'none' when there is no usable one to read. */
+async function readSplatState(scan: ScanManifest): Promise<SplatState> {
   const cached = scanSplatLayers.get(scan.scanId)
-  if (cached) return cached.manifest.status === 'ok'
+  if (cached) return splatState(cached.manifest)
   try {
-    const resp = await fetch(withAccessToken(splatManifestUrl(scan)))
-    if (!resp.ok) return false
-    const m = await resp.json() as { status?: string }
-    return m.status === 'ok'
+    const resp = await fetchScanFile(splatManifestUrl(scan))
+    if (!resp.ok) return 'none'
+    return splatState(await resp.json())
   } catch {
-    return false
+    return 'none'
   }
 }
 
@@ -3500,12 +3660,12 @@ async function refreshFloorPlanPanel(scanId: string): Promise<void> {
   const readNumber = ++floorPlanReads
   // Revalidated rather than taken from the copy the route lets a browser keep for five minutes: this runs again when a
   // floor-plan job finishes, and must show that run.
-  const read = await readFloorPlanManifest(scan, (url) => fetch(withAccessToken(url), { cache: 'no-cache' }))
+  const read = await readFloorPlanManifest(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }))
   // A later read, or a Place switch, has superseded this one.
   if (gen !== worldGen || readNumber !== floorPlanReads) return
   const view = floorPlanPanelView(read)
   // The drawing loads by itself, so in a shell its URL carries a URL token, asked for before any of this read is shown.
-  const svgSrc = view.planVersion !== null ? await signedMediaUrl(floorPlanSvgUrl(scan, view.planVersion), accessToken) : ''
+  const svgSrc = view.planVersion !== null ? await signedMediaUrl(scanFilePath(floorPlanSvgUrl(scan, view.planVersion), scanAccess()), accessToken) : ''
   if (gen !== worldGen || readNumber !== floorPlanReads) return
   status.textContent = view.status
   setText('floor-plan-stats', view.stats)
@@ -3527,11 +3687,11 @@ function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc:
   }
   if (image) image.src = plan.svgSrc
   if (svgLink) {
-    svgLink.href = signedHref(floorPlanSvgUrl(plan.scan, plan.version), accessToken)
+    svgLink.href = signedHref(scanFilePath(floorPlanSvgUrl(plan.scan, plan.version), scanAccess()), accessToken)
     svgLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'svg'))
   }
   if (jsonLink) {
-    jsonLink.href = signedHref(floorPlanJsonUrl(plan.scan, plan.version), accessToken)
+    jsonLink.href = signedHref(scanFilePath(floorPlanJsonUrl(plan.scan, plan.version), scanAccess()), accessToken)
     jsonLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'json'))
   }
 }
@@ -3652,8 +3812,10 @@ function scanLayerRoot(scanId: string): THREE.Object3D | null {
 
 /** The scan row of a scan with no mesh to load. */
 function noGeometryStatus(scanId: string): string {
-  return refusedSplatScans.has(scanId)
-    ? 'Trained splat only, not shown here. See Splat tools under Layers.'
+  if (refusedSplatScans.has(scanId)) return 'Trained splat only, not shown here. See Splat tools under Layers.'
+  // A headset walk too short to solve is not waiting for anything: no job will build it.
+  return world?.scans.find((scan) => scan.scanId === scanId)?.status === 'needs-rescan'
+    ? 'No 3D model. Your server asks for this to be scanned again.'
     : 'No geometry yet — ingested, awaiting reconstruction. Run a reconstruct job for this scan.'
 }
 
@@ -3711,8 +3873,8 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
       // once, inside five minutes of the last read, left "Trained splat ready" on screen.
       const fetched = await fetchScanSplatLayer(
         scan,
-        (url) => fetch(withAccessToken(url), { cache: 'no-cache' }),
-        withAccessToken,
+        (url) => fetchScanFile(url, { cache: 'no-cache' }),
+        scanFileUrl,
         { place: splatPlace() },
       )
       if (gen !== worldGen) {
@@ -3734,7 +3896,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
       if (gen !== worldGen) return
       console.error('[viewer] splat layer fetch failed:', e)
       showSplatToggleFor(null)
-      status.textContent = `Failed to load trained splat: ${e instanceof Error ? e.message : String(e)}`
+      status.textContent = splatLoadFailureText(e instanceof Error ? e.message : String(e))
       stats.textContent = e instanceof SplatLoadError
         ? `Also not requested — ${e.refused.map(describeSplatRefusal).join('; ')}.`
         : ''
@@ -3813,7 +3975,8 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
       : layer.alignment
         ? 'Not measured against the real room yet, so it may appear much larger or smaller than life size.'
         : ''
-    stats.textContent = [trainedLine, finishLine, alignLine].filter(Boolean).join(' ')
+    const poorLine = splatState(m) === 'poor' ? m.remediation ?? 'Do not rely on what it shows.' : ''
+    stats.textContent = [poorLine, trainedLine, finishLine, alignLine].filter(Boolean).join(' ')
     // Only an unmeasured splat needs the note; a measured one says its scale inside the panel as before.
     splatAlignmentNote = layer.alignment && layer.alignment.state !== 'aligned' && layer.alignment.state !== 'capture'
       ? alignLine
@@ -3845,7 +4008,7 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
     if (!scan) {
       link.hidden = true
     } else {
-      link.href = signedHref(splatPlyUrl(scan), accessToken)
+      link.href = signedHref(scanFilePath(splatPlyUrl(scan), scanAccess()), accessToken)
       link.setAttribute('download', `${scan.name || scan.scanId}.splat.ply`)
       link.hidden = false
     }
@@ -3856,7 +4019,7 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
     if (!finishOk || !scan) {
       sogLink.hidden = true
     } else {
-      sogLink.href = signedHref(splatSogUrl(scan), accessToken)
+      sogLink.href = signedHref(scanFilePath(splatSogUrl(scan), scanAccess()), accessToken)
       sogLink.setAttribute('download', `${scan.name || scan.scanId}.sog`)
       sogLink.hidden = false
     }
@@ -3906,7 +4069,11 @@ function showSplatToggleFor(layer: ScanSplatLayer | null | undefined): void {
  */
 function renderSplatReadyStatus(): void {
   const status = document.getElementById('splat-layer-status')
-  if (status && splatReadyLayer) status.textContent = formatSplatReadyStatus(splatReadyLayer, trainedSplatShown(splatReadyLayer.scanId))
+  if (status && splatReadyLayer) {
+    status.textContent = formatSplatReadyStatus(splatReadyLayer, trainedSplatShown(splatReadyLayer.scanId))
+    // "Ready" alone would pass a splat its own quality check failed.
+    if (splatState(splatReadyLayer.manifest) === 'poor') status.textContent = `Failed its quality check. ${status.textContent}`
+  }
 }
 
 /** "Show trained splat": the static splat of every scan. The 4D person row drives the 4D sequences. */
@@ -3959,7 +4126,7 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
     const gen = worldGen
     try {
       // `no-cache` for the reason the splat panel gives: what just ran has to be what is read.
-      const fetched = await fetchScanDetectLayer(scan, (url) => fetch(withAccessToken(url), { cache: 'no-cache' }), splatPlace())
+      const fetched = await fetchScanDetectLayer(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }), splatPlace())
       // A Place switch while this loaded: its boxes and captions belong to the Place that was left.
       if (gen !== worldGen) {
         if (fetched) disposeOverlayGeometry(fetched.boxesGroup)
@@ -3979,6 +4146,7 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
       scanDetectLayers.set(scanId, layer)
       if (layer.objectCount > 0) {
         const loadedScan = loadedScans.get(scanId)
+        layer.boxesGroup.userData['overlay'] = true
         if (loadedScan) loadedScan.root.add(layer.boxesGroup)
         layer.boxesGroup.visible = scanDetectVisible
         for (const marker of layer.labels) {
@@ -4073,7 +4241,13 @@ function placementVerdictFor(scanId: string): PlacementVerdict | null {
   if (!panopticProbed.has(scanId)) return null
   const unreadable = panopticUnreadable.get(scanId)
   if (unreadable) return placementVerdictForRead(unreadable)
-  return placementVerdictOf(scanPanopticLayers.get(scanId) ?? null)
+  return placementVerdictOf(scanPanopticLayers.get(scanId) ?? null, !hasNoModel(scanId))
+}
+
+/** Whether the load of this scan's 3D file ended with nothing to draw. */
+function hasNoModel(scanId: string): boolean {
+  const load = loadedScans.get(scanId)
+  return !!load && !load.loaded && !!load.error
 }
 
 /**
@@ -4113,7 +4287,7 @@ async function ensureScanPanopticLayer(scanId: string): Promise<ScanPanopticLaye
   if (!scan) return null
 
   const gen = worldGen
-  const read = await readScanPanopticLayer(scan, (url) => fetch(withAccessToken(url)))
+  const read = await readScanPanopticLayer(scan, (url) => fetchScanFile(url))
   const layer = read.state === 'found' ? read.value : null
   // A Place switch while the probe was in flight: its answer is for the Place that was left.
   if (gen !== worldGen) {
@@ -4139,6 +4313,7 @@ async function ensureScanPanopticLayer(scanId: string): Promise<ScanPanopticLaye
 
   if (layer.markers.length > 0) {
     const root = ensureScanRootInWorld(scan)
+    layer.markerGroup.userData['overlay'] = true
     if (root) root.add(layer.markerGroup)
     layer.markerGroup.visible = panopticVisible
     // `marker.position` is the sidecar's own number, which lives INSIDE the
@@ -4189,8 +4364,12 @@ async function refreshPanopticPanel(scanId: string): Promise<void> {
   if (!layer) {
     // Same sentence the Things list shows for this scan — one wording for one
     // state, rather than a second copy of it that can drift (ADR 0001).
-    const verdict = placementVerdictFor(scanId) ?? placementVerdictOf(null)!
-    status.textContent = `${verdict.headline} ${verdict.detail}`
+    const verdict = placementVerdictFor(scanId) ?? placementVerdictOf(null, !hasNoModel(scanId))!
+    const listed = verdict.block === 'not-attempted' ? inventoryItems(scanId).length : 0
+    // "Nothing to list" above a list of things would contradict it.
+    status.textContent = listed > 0
+      ? `Object placement has not run on this scan. ${listed} ${listed === 1 ? 'thing is' : 'things are'} already listed for it.`
+      : `${verdict.headline} ${verdict.detail}`
     if (reasons) reasons.textContent = ''
     if (toggle) toggle.checked = panopticVisible
     return
@@ -4472,13 +4651,14 @@ async function addSplat(source: SplatSource, from: { typed?: string; kept?: Plac
     if (gen !== worldGen) return
     loadingSplatKeys.delete(key)
     const message = e instanceof Error ? e.message : String(e)
-    // A refusal for this device's limits says why in full; anything else failed to load.
+    // A refusal for this device's limits says why in full; anything else failed to load, said without the address.
     const refused = e instanceof RefusedHere
+    const failure = refused ? message : splatLoadFailureText(message, 'splat')
     if (row) {
       row.loading = false
-      row.message = refused ? message : `Not loaded: ${message}`
+      row.message = failure
     }
-    setSplatStatus(refused ? message : `Failed to load splat: ${message}`)
+    setSplatStatus(failure)
     if (!refused) console.error('[viewer] splat load failed:', e)
     renderSplatList()
     return
@@ -4687,7 +4867,7 @@ function renderSplatList(): void {
   }
 }
 
-function selectEditableObject(obj: THREE.Object3D, openEdit = true): void {
+function selectEditableObject(obj: THREE.Object3D, openEdit = true, byPerson = true): void {
   const scan = scanForObject(obj)
   selectedScanId = scan?.manifest.scanId ?? null
   // With the Photos tab open, a thing picked in 3D narrows it to the photos that show that thing.
@@ -4704,6 +4884,7 @@ function selectEditableObject(obj: THREE.Object3D, openEdit = true): void {
   // right after a reattach instead of silently no-op-ing on a selection the UI still shows.
   editor.selectObject(obj)
   attachTransformTarget(obj)
+  moveMode?.selected(byPerson)
   showInspector(obj)
   syncEditPanel(obj, openEdit)
   if (selectedScanId) {
@@ -4727,7 +4908,7 @@ function keepSelection(newestScanId: string | undefined): void {
     return
   }
   if (selectedScanId && loadedScans.get(selectedScanId)?.loaded) {
-    selectScan(selectedScanId, true, false)
+    selectScan(selectedScanId, true, false, moveMode?.picked ?? true)
     return
   }
   // The picked scan has no geometry to frame. Frame the newest one without picking it.
@@ -4742,11 +4923,13 @@ function keepSelection(newestScanId: string | undefined): void {
 function attachTransformTarget(target: THREE.Object3D): void {
   if (stitch) stitch.attach(target)
   else transformControls?.attach(target)
+  moveMode?.sync()
 }
 
 function detachTransformTarget(): void {
   if (stitch) stitch.detach()
   else transformControls?.detach()
+  moveMode?.sync()
 }
 
 function clearSelection(): void {
@@ -4757,6 +4940,7 @@ function clearSelection(): void {
   scanLayers.render()
   editor.clearSelection()
   detachTransformTarget()
+  moveMode?.selected(false)
   hideInspectorOnly()
   const noSelection = document.getElementById('edit-no-selection')!
   const selectedInfo = document.getElementById('edit-selected-info')!
@@ -4768,6 +4952,23 @@ function clearSelection(): void {
   renderJobTypeHint()
   renderItemsPanel()
   mapPanel.refresh()
+}
+
+/**
+ * `text`, a length or a position in the frame of the object's scan, with the unit the scan's record allows: the rule
+ * the distance tool reads it by (./measure.ts).
+ */
+function inScanUnit(obj: THREE.Object3D, text: string): string {
+  let root: THREE.Object3D | null = obj
+  while (root && root.userData['scope'] !== 'scan-root') root = root.parent
+  const scale = classifyPointScale({
+    reconstruction: false,
+    scan: scanForObject(obj)?.manifest,
+    rootScale: root?.getWorldScale(new THREE.Vector3()) ?? null,
+  })
+  if (scale === 'metric') return `${text}m`
+  if (scale === 'arbitrary' || scale === 'resized') return `${text} units`
+  return `≈ ${text}m`
 }
 
 function showInspector(obj: THREE.Object3D): void {
@@ -4805,8 +5006,8 @@ function showInspector(obj: THREE.Object3D): void {
     scan ? rowHtml('Scan', escHtml(scan.manifest.name)) : '',
     data.sourceScanIds?.length ? rowHtml('Source', escHtml(data.sourceScanIds.join(', '))) : '',
     data.captureIndex !== undefined ? rowHtml('Capture', `#${data.captureIndex}`) : '',
-    rowHtml('World', `${transform.x.toFixed(2)}, ${transform.y.toFixed(2)}, ${transform.z.toFixed(2)}m`),
-    data.dimensions && hasSize ? rowHtml(sizeLabel, `${data.dimensions.w} x ${data.dimensions.h} x ${data.dimensions.d}m`) : '',
+    rowHtml('World', inScanUnit(obj, `${transform.x.toFixed(2)}, ${transform.y.toFixed(2)}, ${transform.z.toFixed(2)}`)),
+    data.dimensions && hasSize ? rowHtml(sizeLabel, inScanUnit(obj, `${data.dimensions.w} x ${data.dimensions.h} x ${data.dimensions.d}`)) : '',
     data.roomName ? rowHtml('Room', escHtml(data.roomName)) : '',
     data.floorName ? rowHtml('Floor', escHtml(data.floorName)) : '',
     data.description ? `<div class="inspector-description">${escHtml(data.description)}</div>` : '',
@@ -4861,6 +5062,7 @@ function syncEditPanel(obj: THREE.Object3D, openEdit = true): void {
 
 function updateTransformReadout(): void {
   objectPanel.syncTransform()
+  moveMode?.sync()
   if (!selectedTransformTarget) return
   selectedTransformTarget.updateMatrix()
   const data = editor.getInspectorData(selectedTransformTarget)
@@ -4871,7 +5073,7 @@ function updateTransformReadout(): void {
   const base = [
     scan ? `Scan: ${escHtml(scan.manifest.name)}` : '',
     data.confidence !== undefined ? `Confidence: ${Math.round(data.confidence * 100)}%` : '',
-    `Local: ${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)}m`,
+    `Local: ${inScanUnit(selectedTransformTarget, `${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)}`)}`,
   ].filter(Boolean)
   metaEl.innerHTML = base.join('<br>')
 }
@@ -4902,6 +5104,7 @@ async function saveSelectedTransform(target: THREE.Object3D | null = selectedTra
   })
   // What the server holds is what was posted, not whatever the scan shows by now if it was moved again meanwhile.
   stitch?.markSaved(target, transform?.matrix)
+  moveMode?.sync()
   if (put && scan) {
     // Not saved until the Thing has it too: a save sent again posts both.
     await moveThingWith(scan.manifest.scanId, targetId, put, gen, base)
@@ -4929,6 +5132,8 @@ async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: n
   if (gen !== worldGen) return
   const edits = resolvedEdits()
   for (const loaded of loadedScans.values()) if (loaded.loaded) standMovedThings(loaded.root, loaded.manifest, edits, thing.thingId)
+  // The checklist was worked out before the other scans' boxes followed.
+  scheduleScanHealth()
   renderThingsPanel()
   mapPanel.refresh()
 }
@@ -5225,10 +5430,12 @@ function mapInputs(scope: MapScope): SchematicScanInput[] {
   void ensureFloorPlanFiles(scans.map((loaded) => loaded.manifest.scanId))
   worldGroup?.updateMatrixWorld(true)
   const fromGroup = new THREE.Matrix4().copy(worldGroup?.matrixWorld ?? new THREE.Matrix4()).invert()
+  const rootScale = new THREE.Vector3()
   return scans.map((loaded) => ({
     scanId: loaded.manifest.scanId,
     name: loaded.manifest.name || loaded.manifest.filename,
     data: scanMapData(loaded.root),
+    scale: classifyPointScale({ reconstruction: false, scan: loaded.manifest, rootScale: loaded.root.getWorldScale(rootScale) }),
     ...(scans.length > 1 ? { toMap: new THREE.Matrix4().multiplyMatrices(fromGroup, loaded.root.matrixWorld).elements } : {}),
     plan: floorPlanFiles.get(loaded.manifest.scanId)?.plan ?? null,
   }))
@@ -5244,9 +5451,9 @@ async function ensureFloorPlanFiles(scanIds: string[]): Promise<void> {
     const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
     let plan: PlanFileData | null = null
     if (scan) {
-      const manifest = await readFloorPlanManifest(scan, (url) => fetch(withAccessToken(url), { cache: 'no-cache' }))
+      const manifest = await readFloorPlanManifest(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }))
       if (manifest.state === 'found' && manifest.value.status === 'ok') {
-        const file = await readArtifact<unknown>(floorPlanJsonUrl(scan, manifest.value.createdAt || 'ok'), (url) => fetch(withAccessToken(url)))
+        const file = await readArtifact<unknown>(floorPlanJsonUrl(scan, manifest.value.createdAt || 'ok'), (url) => fetchScanFile(url))
         if (file.state === 'found') plan = readFloorPlanFile(file.value)
       }
     }
@@ -5269,6 +5476,7 @@ function setAddToolActive(on: boolean): void {
   if (on && measure.active) {
     measure.toggle()
     document.getElementById('btn-measure')?.classList.remove('active')
+    document.getElementById('btn-measure')?.setAttribute('aria-pressed', 'false')
   }
   const button = document.getElementById('btn-add-object')
   button?.classList.toggle('active', on)
@@ -5293,7 +5501,7 @@ function placeObjectAt(ndx: number, ndy: number): void {
     }
   }
   if (!target) {
-    updateHudInfo('Nothing to place it on there. Click a scanned surface, or select a scan to place it on its floor.')
+    updateHudInfo(`Nothing to place it on there. ${pressWord() === 'tap' ? 'Tap' : 'Click'} a scanned surface, or select a scan to place it on its floor.`)
     return
   }
   setAddToolActive(false)
@@ -5506,6 +5714,14 @@ function splatsAround(obj: THREE.Object3D): THREE.Object3D[] {
   return [...own.filter((splat) => splat != null), ...[...loadedSplats.values()].map((splat) => splat.mesh)]
 }
 
+/** Whether a node is one of a second pass's own markers (splat detection, placed objects), not the scan's. */
+function inOverlay(node: THREE.Object3D): boolean {
+  for (let current: THREE.Object3D | null = node; current; current = current.parent) {
+    if (current.userData['overlay'] === true) return true
+  }
+  return false
+}
+
 function thingForTarget(targetId: string) {
   if (!world) return null
   const observation = (world.thingObservations ?? []).find(obs => obs.targetId === targetId)
@@ -5667,7 +5883,11 @@ function inventoryItems(scanId: string | null = null, edits: ResolvedEdits = res
     for (const [loadedScanId, loaded] of loadedScans) {
       if (!loaded.loaded || (scanId && loadedScanId !== scanId)) continue
       loaded.root.updateMatrixWorld(true)
-      for (const node of objectNodesOf(loaded.root)) {
+      // The second passes (splat detection, placed objects) draw their own markers under the scan. Where the scan has
+      // objects of its own they would list most of them twice, so they are listed only for a scan that has none.
+      const nodes = objectNodesOf(loaded.root)
+      const own = nodes.filter((node) => !inOverlay(node))
+      for (const node of own.length > 0 ? own : nodes) {
         if (!only(node) || objectHidden(node)) continue
         const data = node.userData as Record<string, unknown>
         // `label` can already carry a relabel from applyStoredPatches(); the scan's own label is kept under
@@ -5716,10 +5936,15 @@ function inventoryItems(scanId: string | null = null, edits: ResolvedEdits = res
         originTargetId: observation?.targetId ?? null,
       }]
     })
-    // An object added by hand that no Thing claims is a row of its own: one added in the editor (the matcher reads the
-    // scans' own detections), or a tag placed with the scanner in a scan not matched yet. A tag the matcher took is
-    // its Thing's row.
-    return [...things, ...loadedObjectItems((node) => isUserObject(node) && !thingForTarget(stableObjectId(node)))]
+    // What no Thing holds a sighting of is a row of its own, as the server's inventory lists it (server/inventory.ts): an
+    // object added by hand, and what a scan saw that matching has not met (a scan added since it last ran, one outside
+    // the Place frame, a guessed position). A Place with Things must not hide them.
+    const claimed = new Set(observations.map((observation) => objectKey(observation.scanId, observation.targetId)))
+    const loose = loadedObjectItems((node) => {
+      const loadedScanId = scanForObject(node)?.manifest.scanId
+      return !loadedScanId || !claimed.has(objectKey(loadedScanId, stableObjectId(node)))
+    })
+    return [...things, ...loose.map((item): InventoryItem => (item.origin ? item : { ...item, unlinked: true }))]
   }
 
   // A correspondence job has not run yet. Surface the actual labelled nodes in
@@ -5871,6 +6096,7 @@ function formatItemPosition(position: InventoryItem['position']): string {
 function renderItemsPanel(): void {
   const list = document.getElementById('items-list')
   if (!list || !world) return
+  scheduleScanHealth()
 
   const selectedScan = selectedScanId
     ? world.scans.find(scan => scan.scanId === selectedScanId) ?? null
@@ -5886,6 +6112,8 @@ function renderItemsPanel(): void {
   if (visibleScans.length === 0) {
     list.innerHTML = filtered
       ? `<div class="inventory-empty">Nothing matches these catalogue filters.</div>`
+      : world.scans.length === 0
+      ? `<div class="inventory-empty">Nothing is scanned in this Place yet.</div>`
       : `<div class="inventory-empty">No scans are in this date range. Expand the range to show this Place.</div>`
     return
   }
@@ -6173,13 +6401,11 @@ function clearShareLinks(): void {
 }
 
 /** Copy-to-clipboard wiring, shared by the scanner block and the role rows. */
-function bindCopyLink(button: HTMLButtonElement, url: string): void {
+function bindCopyLink(button: HTMLButtonElement, url: string, secret = true): void {
   button.addEventListener('click', () => {
-    void navigator.clipboard.writeText(url).then(() => {
-      button.textContent = 'Copied'
-      setTimeout(() => { button.textContent = 'Copy' }, 1200)
-    }).catch(() => {
-      button.textContent = 'Copy failed'
+    // Works over plain http too; a link that carries a key has a field for a copy by hand drawn blurred.
+    void copyText(url, { after: button.parentElement ?? button, secret }).then((outcome) => {
+      button.textContent = outcome === 'copied' ? 'Copied' : 'Copy it below'
       setTimeout(() => { button.textContent = 'Copy' }, 1200)
     })
   })
@@ -6250,17 +6476,24 @@ function buildQrDisclosure(url: string, roleLabel: string, showLabel: string, si
 async function loadShareLinks(): Promise<void> {
   if (!world) return
   const gen = worldGen
+  // The Place on screen, for "Open on another device": a Place opened by itself (the newest scan's) is not in the URL.
+  const onScreen = new URLSearchParams({ world: world.shareSlug })
+  if (activeProjectId) onScreen.set('project', activeProjectId)
 
   try {
+    // What a phone with no key gets is asked while the links load: it decides what the phone-scan link holds (./device-link.ts).
+    const access = fetchDeviceAccess(world.shareSlug)
     const payload = await fetchJson<ShareLinksResponse>(`/worlds/${encodeURIComponent(world.shareSlug)}/share`)
     // Links for a Place that has since been switched away from do not fill this menu.
     if (gen !== worldGen) return
-    shareMenu.apply(payload.links)
-    renderScannerShare(payload.links['scanner'])
+    shareMenu.apply(payload.links, onScreen.toString())
+    const scan = payload.links['scanner'] ? phoneScan(payload.links, onScreen.toString(), apiBase() || location.origin, await access) : undefined
+    if (gen !== worldGen) return
+    renderScannerShare(scan)
   } catch (error) {
     // A failed fetch for a Place that has since been switched away from does not write to this menu.
     if (gen !== worldGen) return
-    shareMenu.apply(null, `Share links unavailable: ${errorMessage(error)}`)
+    shareMenu.apply(null, onScreen.toString(), `Share links unavailable: ${errorMessage(error)}`)
     // The last Place's phone-scan link must not stay in the Navigate menu.
     renderScannerShare(undefined)
   }
@@ -6269,34 +6502,21 @@ async function loadShareLinks(): Promise<void> {
 /**
  * The phone-scan link is not one of the three SHARE entries, so it is offered from the Navigate
  * menu instead, where "Scan a Place" already points to the scanner. Its QR stays behind an
- * explicit click, as before.
+ * explicit click, as before. The link names this Place and holds no key where a sign-in does the job
+ * (./device-link.ts, `phoneScan`).
  */
-function renderScannerShare(scannerUrl: string | undefined): void {
+function renderScannerShare(scan: PhoneScan | undefined): void {
   const target = document.getElementById('scanner-share-host')
   if (!target) return
   target.replaceChildren()
   shareQrClosers.length = 0
   // After the closers are reset, so the phone server's own code registers with them again.
-  phoneServer?.setScannerLink(scannerUrl)
-  if (!scannerUrl) return
-  const block = document.createElement('div')
-  block.className = 'scanner-share'
-  const head = document.createElement('div')
-  head.className = 'scanner-share-head'
-  head.innerHTML = '<span>Scan with a phone</span><small>Point a phone camera here to capture into this place.</small>'
-  head.title = scannerUrl
-  const actions = document.createElement('div')
-  actions.className = 'world-link-actions'
-  const scannerQr = buildQrDisclosure(scannerUrl, SHARE_ROLE_LABELS['scanner'] ?? 'Scanner', 'Show QR', 240)
-  scannerQr.button.classList.add('primary')
-  const scannerCopy = document.createElement('button')
-  scannerCopy.type = 'button'
-  scannerCopy.className = 'copy-link-btn'
-  scannerCopy.textContent = 'Copy'
-  bindCopyLink(scannerCopy, scannerUrl)
-  actions.append(scannerQr.button, scannerCopy)
-  block.append(head, actions, scannerQr.panel)
-  target.appendChild(block)
+  phoneServer?.setScannerLink(scan?.url)
+  if (!scan) return
+  drawScannerShare(target, scan, addressReach(new URL(scan.url, location.href).href), {
+    qr: (url, caption) => buildQrDisclosure(url, SHARE_ROLE_LABELS['scanner'] ?? 'Scanner', 'Show QR', 240, caption ?? undefined),
+    copy: bindCopyLink,
+  })
 }
 
 async function queueJob(type: WorldJobType): Promise<void> {
@@ -6459,6 +6679,9 @@ function syncViewMenu(): void {
   viewMenu.sync()
 }
 
+// The Place's name opens what there is to set about the Place. It read as a button and did nothing.
+document.getElementById('toolbar-project')?.addEventListener('click', () => switchSidebarTab('world'))
+
 function renderToolbarSummary(queueJobs: WorldJob[]): void {
   if (!world) return
   const finished = queueJobs.filter(job => job.status === 'completed').length
@@ -6471,9 +6694,15 @@ function renderToolbarSummary(queueJobs: WorldJob[]): void {
   setText('toolbar-job-count', `${finished} / ${queueJobs.length}`)
   const fill = document.getElementById('toolbar-job-fill')
   if (fill) fill.style.setProperty('width', queueJobs.length > 0 ? `${Math.round((finished / queueJobs.length) * 100)}%` : '0%')
+  // Counted as each scan's checks count them: a failure that a later run put right is history.
+  const failed = latestSettledJobs(queueJobs, (job) => job.scanId ?? '').filter(job => job.status === 'failed').length
   const jobs = document.getElementById('toolbar-jobs')
   jobs?.classList.toggle('is-active', running > 0)
-  jobs?.setAttribute('title', `${finished} of ${queueJobs.length} jobs finished${running > 0 ? `, ${running} running` : ''}`)
+  jobs?.classList.toggle('has-failed', failed > 0)
+  jobs?.setAttribute('title', `${finished} of ${queueJobs.length} jobs finished${running > 0 ? `, ${running} running` : ''}${failed > 0 ? `, ${failed} failed. Each scan's checks say which.` : ''}`)
+  // A failed job is neither finished nor running: the count alone would look like work still to come.
+  const word = jobs?.lastElementChild
+  if (word) word.textContent = failed > 0 ? `${failed} failed` : 'jobs'
 }
 
 /** The viewer's own switches, read as the View menu's flags: each layer's one switch, and the static splat's. */
@@ -6779,6 +7008,8 @@ function liveSetDetections(items: Array<{ label?: string; confidence?: number; p
 function updateHudInfo(message?: string): void {
   const hud = document.getElementById('hud-info')!
   hud.classList.add('visible')
+  // A message is shown on a phone even where the running totals make way for the info card (app.css).
+  hud.classList.toggle('is-message', message !== undefined && message !== '')
   if (message) {
     hud.textContent = message
     return
@@ -6849,8 +7080,9 @@ function renderPlacementFlag(): void {
 function updateScaleWidget(): void {
   const scaleBar = document.getElementById('scale-bar')
   const scaleLabel = document.getElementById('scale-label')
+  const scaleWidget = document.getElementById('scale-widget')
   const viewport = document.getElementById('viewport')
-  if (!scaleBar || !scaleLabel || !viewport) return
+  if (!scaleBar || !scaleLabel || !scaleWidget || !viewport) return
 
   // The bar's WIDTH is the claim; the label only says what unit it is in. So the
   // two have to be the same measurement, and the fallback is where that broke.
@@ -6897,7 +7129,23 @@ function updateScaleWidget(): void {
 
   scaleBar.style.setProperty('--scale-bar-width', `${Math.min(MAX_PX, px).toFixed(0)}px`)
   scaleBar.classList.add('is-measured')
-  scaleLabel.textContent = meters < 1 ? `${Math.round(meters * 100)} cm` : `${meters} m`
+  // Metres only where the scans on screen record metres (./scale-bar.ts).
+  const rootScale = new THREE.Vector3()
+  const scales = scansOnScreen().map((loaded) => classifyPointScale({
+    reconstruction: false,
+    scan: loaded.manifest,
+    rootScale: loaded.root.getWorldScale(rootScale),
+  }))
+  scaleLabel.textContent = scaleBarLabel(meters, scales)
+  const note = scaleBarNote(scales)
+  if (scaleWidget.title !== note) {
+    if (note) scaleWidget.title = note
+    else scaleWidget.removeAttribute('title')
+  }
+}
+
+function scansOnScreen(): LoadedScan[] {
+  return [...loadedScans.values()].filter((loaded) => loaded.loaded && scanRendered(loaded))
 }
 
 function projectedPixelDistance(a: THREE.Vector3, b: THREE.Vector3): number {
@@ -6997,6 +7245,29 @@ function createLabel(
   labels.push({ el, position: position.clone(), text, ...rest })
 }
 
+/**
+ * The object whose chip is drawn under a point. The chips take no pointer events, so a drag that starts on one still
+ * turns the view; layout is read here, on a tap, and never in updateLabels. A chip of a drawn box that is no object of
+ * the scan (a splat-detect result) picks nothing: a change to it would be saved and never applied again.
+ */
+function chipAt(clientX: number, clientY: number, slackPx: number): THREE.Object3D | null {
+  // The chip under the point wins (the one drawn on top, when two overlap); only then the nearest within the slack,
+  // since chips may sit closer together than it.
+  let under: THREE.Object3D | null = null
+  let near: THREE.Object3D | null = null
+  let nearGap = Infinity
+  for (const label of labels) {
+    if (!label.object || label.el.classList.contains('is-hidden')) continue
+    // An object of the scan, or a marker the 3D view can pick anyway (./panoptic-layer.ts); not a wireframe box.
+    if (!label.target && !(label.object instanceof THREE.Mesh)) continue
+    const box = label.el.getBoundingClientRect()
+    const gap = Math.max(box.left - clientX, clientX - box.right, box.top - clientY, clientY - box.bottom, 0)
+    if (gap === 0) under = label.target ?? label.object
+    else if (gap <= slackPx && gap < nearGap) { near = label.target ?? label.object; nearGap = gap }
+  }
+  return under ?? near
+}
+
 function clearLabels(): void {
   for (const label of labels) label.el.remove()
   labels = []
@@ -7045,6 +7316,7 @@ function scanForObject(obj: THREE.Object3D): LoadedScan | null {
 }
 
 function setScanStatus(scanId: string, status: string): void {
+  scheduleScanHealth()
   const statusEl = scanItems.get(scanId)?.querySelector<HTMLElement>('.scan-status')
   if (statusEl) statusEl.textContent = status
 }
@@ -7070,7 +7342,7 @@ function safeObjectToken(value: string): string {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return errorWords(error)
 }
 
 const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
@@ -7141,15 +7413,17 @@ const flashTimers = new WeakMap<HTMLElement, number>()
 function flashButton(id: string, text: string, tone: 'ok' | 'error' = 'ok'): void {
   const button = document.getElementById(id)
   if (!button) return
+  // A button with an icon keeps its words in a span, so a flash does not wipe the icon.
+  const words = button.querySelector?.<HTMLElement>(':scope > span') ?? button
   // The label before any flash, kept once. A second flash inside the window must not record
   // the first flash's text as the original, or the restore would keep that text for good.
-  if (button.dataset['flashLabel'] === undefined) button.dataset['flashLabel'] = button.textContent ?? ''
+  if (button.dataset['flashLabel'] === undefined) button.dataset['flashLabel'] = words.textContent ?? ''
   clearTimeout(flashTimers.get(button))
-  button.textContent = text
+  words.textContent = text
   button.classList.toggle('is-flash-error', tone === 'error')
   button.classList.toggle('is-flash-ok', tone !== 'error')
   flashTimers.set(button, window.setTimeout(() => {
-    button.textContent = button.dataset['flashLabel'] ?? ''
+    words.textContent = button.dataset['flashLabel'] ?? ''
     delete button.dataset['flashLabel']
     button.classList.remove('is-flash-ok', 'is-flash-error')
     flashTimers.delete(button)
@@ -7169,13 +7443,15 @@ const RETRY_COPY = 'Not saved. Save again to retry.'
  * The copy when the server refused an unsaved edit. A refused edit is never sent again, so a retry
  * is still promised while any edit can be sent. With only refusals left, a 401 or 403 means the
  * world link cannot save, unless a server refusal (a 400, say) is among them: that one is named
- * in place of the link. The Edit panel and Save Tags both use this copy, so they always agree.
+ * in place of the link. Where sign-in is on and the person is not signed in, it is the sign-in that is named.
+ * The Edit panel and Save Tags both use this copy, so they always agree.
  */
 function refusalCopy(): string {
   if (editSaves.pendingCount > editSaves.refusedCount) return RETRY_COPY
-  return editSaves.linkRefusedCount === editSaves.refusedCount
-    ? 'Not saved. This link cannot save changes.'
-    : 'Not saved. The server refused this change.'
+  if (editSaves.linkRefusedCount !== editSaves.refusedCount) return 'Not saved. The server refused this change.'
+  // With sign-in on, an account may save to any Place here, so a person the server has not signed in is refused for that,
+  // whatever link they opened, and the way forward is to sign in.
+  return accountState === 'signed-out' ? 'Not saved. Sign in to save changes.' : 'Not saved. This link cannot save changes.'
 }
 
 /** Writes the Edit panel's save line. It stays empty until the first save. */
@@ -7184,7 +7460,7 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
   if (!line) return
   if (state !== 'idle') droppedEdits = 0
   if (droppedEdits > 0) {
-    line.textContent = `✕ ${droppedEdits} ${droppedEdits === 1 ? 'change was' : 'changes were'} not saved before you switched Places.`
+    line.textContent = `✕ ${droppedEdits} ${droppedEdits === 1 ? 'change was' : 'changes were'} not saved before the Place reloaded.`
     line.className = 'vu-save-status is-error'
     return
   }
@@ -7206,6 +7482,39 @@ window.addEventListener('beforeunload', (event) => {
   event.preventDefault()
   event.returnValue = ''
 })
+
+/**
+ * Opens the right drawer on a tab's panel. On a phone the drawers are sheets over the foot of the view, one at a time:
+ * the Scans and Things lists are in the left sheet, so the right one stays shut; the other tabs' panels are only in the
+ * right sheet, which then takes the left one's place. On a narrow screen too the Scans and Things tabs leave the
+ * drawer as it is, since their lists are on the left and the view needs the room.
+ */
+function revealDetails(name: string): void {
+  const listTab = name === 'scans' || name === 'things'
+  if (listTab && (sheetLayout() || window.matchMedia(NARROW_LAYOUT_QUERY).matches)) return
+  if (sheetLayout() && !document.getElementById('sidebar')?.classList.contains('collapsed')) document.getElementById('sidebar-collapse-btn')?.click()
+  // Through the reopen tab, so the chevrons and aria-expanded stay in step with the drawer.
+  if (document.getElementById('details-drawer')?.classList.contains('collapsed')) document.getElementById('details-reopen-tab')?.click()
+}
+
+/** Whether the drawers are sheets over the foot of the view (a phone). */
+function sheetLayout(): boolean {
+  return window.matchMedia(SHEET_LAYOUT_QUERY).matches
+}
+
+/** Makes Edit the right drawer's panel without opening it, so a phone's "Details" then shows what is selected. */
+function readyEditPanel(): void {
+  document.querySelectorAll('.details-panel').forEach(panel => panel.classList.toggle('active', panel.id === 'tab-edit'))
+  const title = document.getElementById('details-drawer-title')
+  if (title) title.textContent = 'Edit & annotate'
+}
+
+/** A tap on a thing in the 3D view. On a phone the Edit sheet would cover it: the card names it instead. */
+function pickFromView(object: THREE.Object3D): void {
+  const sheets = sheetLayout()
+  selectEditableObject(object, !sheets)
+  if (sheets) readyEditPanel()
+}
 
 function switchSidebarTab(name: string): void {
   if (name === 'places' && !PLACE_COMPOSER_ENABLED) {
@@ -7238,8 +7547,7 @@ function switchSidebarTab(name: string): void {
     el.classList.toggle('active', isDetailsTab && el.id === detailsPanelId)
   })
 
-  const drawer = document.getElementById('details-drawer')
-  if (isDetailsTab) drawer?.classList.remove('collapsed')
+  if (isDetailsTab) revealDetails(name)
 
   const title = document.getElementById('details-drawer-title')
   if (title && isDetailsTab) {
@@ -7373,7 +7681,8 @@ document.getElementById('btn-flush-tags')!.addEventListener('click', () => {
   // Each tag and note is posted when it changes. This posts every one that has not
   // reached the server yet, not only the selected object's.
   if (editSaves.pendingCount === 0 && !editSaves.inFlight) {
-    flashButton('btn-flush-tags', 'Nothing to save')
+    // A move is saved from its own bar or the Stitch panel, so never "nothing" while one waits.
+    flashButton('btn-flush-tags', (stitch?.unsavedCount() ?? 0) > 0 ? 'A move is not saved' : 'Nothing to save')
     return
   }
   const gen = worldGen
@@ -7391,9 +7700,14 @@ document.getElementById('edit-save-transform')?.addEventListener('click', () => 
   void editSaves.save(`transform:${target.uuid}`, () => saveSelectedTransform(target))
 })
 
-document.getElementById('transform-translate')?.addEventListener('click', () => setTransformMode('translate'))
-document.getElementById('transform-rotate')?.addEventListener('click', () => setTransformMode('rotate'))
-document.getElementById('transform-scale')?.addEventListener('click', () => setTransformMode('scale'))
+// Choosing how to move turns Move mode on: without it a finger on the view only looks around.
+document.getElementById('transform-translate')?.addEventListener('click', () => { moveMode?.enter('translate'); closeSheets() })
+document.getElementById('transform-rotate')?.addEventListener('click', () => { moveMode?.enter('rotate'); closeSheets() })
+document.getElementById('transform-scale')?.addEventListener('click', () => { moveMode?.enter('scale'); closeSheets() })
+document.getElementById('btn-move')?.addEventListener('click', () => {
+  if (moveMode?.active) moveMode.exit()
+  else moveMode?.enter('translate')
+})
 
 document.getElementById('job-type')?.addEventListener('change', renderJobTypeHint)
 
@@ -7411,7 +7725,9 @@ document.getElementById('review-comment-submit')?.addEventListener('click', () =
 // Closing the Share menu collapses any open QR. The symbol encodes a bearer
 // token, so it should not survive the interaction that asked for it.
 document.getElementById('workspace-menu')?.addEventListener('toggle', (event) => {
-  if (!(event.currentTarget as HTMLDetailsElement).open) closeShareQrCodes()
+  if ((event.currentTarget as HTMLDetailsElement).open) return
+  closeShareQrCodes()
+  clearCopyFallback()
 })
 document.getElementById('share-menu')?.addEventListener('toggle', (event) => {
   if (!(event.currentTarget as HTMLDetailsElement).open) closeShareQrCodes()
@@ -7539,11 +7855,17 @@ document.getElementById('btn-livefeed')?.addEventListener('click', () => {
   if (liveFeed.isOpen) liveFeed.connect()
 })
 
+/** What a prompt asks for: a finger taps, a mouse clicks. */
+function pressWord(): 'tap' | 'click' {
+  return window.matchMedia('(pointer: coarse)').matches ? 'tap' : 'click'
+}
+
 document.getElementById('btn-measure')?.addEventListener('click', () => {
   const active = measure.toggle()
   document.getElementById('btn-measure')?.classList.toggle('active', active)
+  document.getElementById('btn-measure')?.setAttribute('aria-pressed', String(active))
   if (active) setAddToolActive(false)
-  updateHudInfo(active ? 'Measure: click two points on the scan' : undefined)
+  updateHudInfo(active ? `Measure: ${pressWord()} two points on the scan` : undefined)
 })
 
 // Area and angles (./measure-area-tool.ts), which wires its own button, panel, viewport clicks and keys.
@@ -7570,6 +7892,7 @@ document.getElementById('btn-add-object')?.addEventListener('click', () => {
 })
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !addTool.active) return
+  event.preventDefault()
   setAddToolActive(false)
   updateHudInfo()
 })
@@ -7720,7 +8043,187 @@ function setTransformMode(mode: 'translate' | 'rotate' | 'scale'): void {
   }
   for (const [key, id] of Object.entries(ids)) {
     document.getElementById(id)?.classList.toggle('active', key === mode)
+    document.getElementById(id)?.setAttribute('aria-pressed', String(key === mode))
   }
+}
+
+/** The name of what the gizmo would move, for the Move banner. */
+function moveName(object: THREE.Object3D): string {
+  if (object.userData['scope'] === 'scan-root') return scanForObject(object)?.manifest.name || 'this scan'
+  return String(object.userData['label'] ?? '') || 'this object'
+}
+
+function initMoveMode(): void {
+  const gizmo = transformControls
+  if (!gizmo) return
+  const button = document.getElementById('btn-move')
+  moveMode = createMoveMode({
+    gizmo,
+    canvas: renderer.domElement,
+    viewport: document.getElementById('banner-slot')!,
+    targetName: () => selectedTransformTarget ? moveName(selectedTransformTarget) : null,
+    unsaved: () => (stitch?.unsaved() ?? []).map(moveName),
+    save: () => Promise.all((stitch?.unsaved() ?? []).map((object) =>
+      editSaves.save(`transform:${object.uuid}`, () => saveSelectedTransform(object)))),
+    discard: () => { for (const object of stitch?.unsaved() ?? []) stitch?.restore(object) },
+    saveProblem: () => editSaveState !== 'failed' ? null : editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY,
+    setMode: setTransformMode,
+    mode: () => gizmo.mode,
+    changed: (chosen) => button?.setAttribute('aria-pressed', String(chosen)),
+  })
+}
+
+// ─── Scan health: the checklist under each scan row (./scan-health-panel.ts) ──
+
+/** What no check here can tell, so the list never reads as proof the scan is complete. */
+const HEALTH_LIMITS = [
+  'Whether something was never scanned: nothing records the parts of a room the camera did not see.',
+  'Whether an object is missing from the list: only what detection found, or you added, is listed.',
+  'How exact the sizes are: they are as good as the tracking of the device that scanned.',
+] as const
+
+function initScanHealth(): void {
+  scanHealthPanel = createScanHealthPanel({
+    readReview: (scan) => fetchJson<CaptureReview>(withAccessToken(`/scans/${encodeURIComponent(scan.filename)}/capture-review`))
+      .then((review) => (Array.isArray(review.findings) ? review : null)),
+    localFindings: scanFindings,
+    current: (scanId) => world?.scans.find((scan) => scan.scanId === scanId),
+    actionFor: healthAction,
+    limits: HEALTH_LIMITS,
+  })
+}
+
+/** Every listed object and which are in doubt, worked out once per change rather than once per scan. */
+let healthObjectList: {
+  objects: HealthObject[]
+  duplicates: ReadonlySet<string>
+  unlinked: ReadonlySet<string>
+} | null = null
+let healthRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let healthRefreshedAt = -Infinity
+const HEALTH_REDRAW_MS = 250
+
+/**
+ * Redraws the checklists after whatever changed them. A Place that is loading changes them hundreds of times, and each
+ * redraw works through every scan and object, so they are redrawn a few times a second at most.
+ */
+function scheduleScanHealth(): void {
+  healthObjectList = null
+  if (healthRefreshTimer !== null) return
+  healthRefreshTimer = setTimeout(() => {
+    healthRefreshTimer = null
+    healthRefreshedAt = performance.now()
+    healthObjectList = null
+    scanHealthPanel?.refresh()
+  }, Math.max(0, healthRefreshedAt + HEALTH_REDRAW_MS - performance.now()))
+}
+
+/** A job finished for one scan: its review is read again. */
+function refreshScanHealth(scanId: string): void {
+  healthObjectList = null
+  const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
+  if (scan) scanHealthPanel?.refresh(scan)
+}
+
+/**
+ * A finished job can change what the server says of its scan: a rescan asked for, or no longer. Only that is read again,
+ * so nothing else on screen is redrawn under someone who is using it.
+ */
+async function refreshScanStatus(scanId: string): Promise<void> {
+  if (!world) return
+  const gen = worldGen
+  try {
+    const updated = await fetchJson<WorldProject>(activeWorldUrl())
+    const scan = world.scans.find((candidate) => candidate.scanId === scanId)
+    const now = updated.scans.find((candidate) => candidate.scanId === scanId)
+    if (gen !== worldGen || !scan || !now || scan.status === now.status) return
+    scan.status = now.status
+    scheduleScanHealth()
+  } catch { /* the checklist keeps what it last read */ }
+}
+
+/** Every listed object, as the checks read it. */
+function healthObjects(): NonNullable<typeof healthObjectList> {
+  if (healthObjectList) return healthObjectList
+  const scans = new Map((world?.scans ?? []).map((scan) => [scan.scanId, scan]))
+  const items = inventoryItems()
+  const objects: HealthObject[] = items.map((item) => {
+    const root = loadedScans.get(item.scanId)?.root
+    const node = root ? findObjectByTargetId(root, itemTargetId(item)) : null
+    const extent = node?.userData['boxExtent'] as Aabb | undefined
+    let box: Aabb | null = null
+    if (node && extent && hasMeasuredBox(node.userData)) {
+      node.updateWorldMatrix(true, false)
+      const { min, max } = extent
+      // The box's own eight corners as they stand: a turned object's world-axis bounds cover far more floor than it does.
+      const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) =>
+        new THREE.Vector3(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).applyMatrix4(node.matrixWorld))
+      const bounds = new THREE.Box3().setFromPoints(corners)
+      const outline = convexHull(corners.map((corner) => ({ u: corner.x, v: corner.z }))).map(({ u, v }) => ({ x: u, z: v }))
+      box = { min: bounds.min, max: bounds.max, outline }
+    }
+    return healthObject(item, scans.get(item.scanId), node?.userData['placement'], box)
+  })
+  healthObjectList = {
+    objects,
+    duplicates: new Set(findLikelyDuplicates(objects).pairs.flatMap((pair) => [pair.a, pair.b])),
+    unlinked: new Set(items.filter((item) => item.unlinked).map((item) => `${item.scanId}:${item.id}`)),
+  }
+  return healthObjectList
+}
+
+/** The findings on one scan's objects, keyed by object, worst first as the list shows them. */
+function objectDoubts(scanId: string): Array<{ key: string; findings: CaptureReviewFinding[] }> {
+  const { objects, duplicates, unlinked } = healthObjects()
+  return objects.filter((object) => object.scanId === scanId).map((object) => ({
+    key: object.key,
+    findings: objectFindings(object, {
+      duplicate: duplicates.has(object.key),
+      unlinked: unlinked.has(object.key),
+    }),
+  }))
+}
+
+/** What the editor itself can say about one scan: where it sits, whether it loaded, and its objects. */
+function scanFindings(scan: ScanManifest): CaptureReviewFinding[] {
+  return editorScanFindings(scan, world, loadedScans.get(scan.scanId), () => objectDoubts(scan.scanId))
+}
+
+/** Which object "Check next" shows, per scan. */
+const reviewCursor = new Map<string, number>()
+
+function checkNextObject(scanId: string): void {
+  const doubtful = new Set(objectDoubts(scanId).filter((doubt) => doubt.findings.some((finding) => finding.severity !== 'info')).map((doubt) => doubt.key))
+  const items = inventoryItems(scanId).filter((item) => doubtful.has(`${item.scanId}:${item.id}`))
+  if (items.length === 0) return
+  const next = ((reviewCursor.get(scanId) ?? -1) + 1) % items.length
+  reviewCursor.set(scanId, next)
+  closeSheets()
+  focusItem(items[next]!)
+  if (sheetLayout()) readyEditPanel()
+  updateHudInfo(`Check ${next + 1} of ${items.length}: ${itemDisplayLabel(items[next]!)}`)
+}
+
+/** On a phone the sheets cover the view: a button that shows something in it shuts them first. */
+function closeSheets(): void {
+  if (!sheetLayout()) return
+  for (const [drawer, button] of [['details-drawer', 'details-collapse-btn'], ['sidebar', 'sidebar-collapse-btn']] as const) {
+    if (!document.getElementById(drawer)?.classList.contains('collapsed')) document.getElementById(button)?.click()
+  }
+}
+
+/** The one next step a checklist row offers. */
+function healthAction(scan: ScanManifest, row: HealthRow): HealthAction | null {
+  if (row.state === 'ok') return null
+  if (row.id === 'objects' && row.state === 'check') return { label: 'Check next', icon: 'target', run: () => checkNextObject(scan.scanId) }
+  if (row.id === 'placement') {
+    return { label: 'Move it', icon: 'move', run: () => { selectScan(scan.scanId, true, false); closeSheets(); moveMode?.enter('translate') } }
+  }
+  // Fix size cannot give a scan a unit its capture never had, so a unit problem is scanned again too.
+  if ((row.id === 'capture' || row.id === 'photos' || row.id === 'scale') && row.state !== 'unknown') {
+    return { label: 'Scan again', icon: 'camera', run: openScanner }
+  }
+  return null
 }
 
 // ─── Server event stream — live scan list + job status ──────────────────────
@@ -7763,6 +8266,10 @@ async function connectServerEvents(): Promise<void> {
       } else if (msg.type === EVENT.WORLD_JOB_UPDATE) {
         const wj: WorldJob = msg.job
         const t: WorldJobType = wj.type
+        if (wj.scanId && (wj.status === 'completed' || wj.status === 'failed')) {
+          refreshScanHealth(wj.scanId)
+          void refreshScanStatus(wj.scanId)
+        }
         if (t === 'lingbot-map-reconstruct' && wj.status === 'completed' && wj.scanId) {
           lingbotOverlays.delete(wj.scanId)
           if (selectedScanId === wj.scanId) void refreshLingBotMapPanel(wj.scanId)
@@ -7818,6 +8325,8 @@ async function connectServerEvents(): Promise<void> {
     } catch { /* malformed event — ignore */ }
   })
   ws.addEventListener('close', () => {
+    // A link holder with no session is refused by /events too, so it is not asked again every three seconds.
+    if (scansRefused && accessToken) return
     setTimeout(() => void connectServerEvents(), 3000)
   })
 }
@@ -8034,6 +8543,12 @@ function initStitchTools(): void {
     scanIdOf: (object) => scanForObject(object)?.manifest.scanId ?? null,
     applyMatrix,
     save: (key, edit) => editSaves.save(key, edit),
+    drop: (key) => {
+      editSaves.drop(key)
+      if (editSaves.pendingCount > 0 || editSaves.inFlight) return
+      editSaveState = 'saved'
+      showEditSaveState('idle')
+    },
     postPlacement: postEditPatch,
     revert: postPatchRevert,
     changed: () => {
@@ -8344,6 +8859,10 @@ const solvedSplatId = solvedSplatIdFrom(location.search)
 
 initRenderer()
 initStitchTools()
+initMoveMode()
+initScanHealth()
+// A field being typed in stays above the on-screen keyboard (the scanner does the same).
+installKeyboardAvoidance()
 startRenderLoop()
 mountMacSplatPanel()
 if (solvedSplatId) {

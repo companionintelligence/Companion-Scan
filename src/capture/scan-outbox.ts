@@ -16,7 +16,7 @@
  *
  * States:
  *   local      saved, and the device had no connection when the scan was captured
- *   queued     saved, and the next try is due: after a failed try, a wait for a connection, or an interrupted send
+ *   queued     saved, and the next try is due: after a failed try, a wait for a connection or a sign-in, or an interrupted send
  *   uploading  a try is in flight
  *   synced     the server holds it. Its bytes are dropped; the row is kept for a while
  *   failed     the server refused it, or the tries ran out. The bytes stay, and a retry starts it again
@@ -28,7 +28,7 @@
  * Imports only the upload contract and the notice type, so plain node tests run the queue against fakes.
  */
 import { isQueuedOffline } from '../shared/offline-queue.ts'
-import { RETRIABLE_FLUSH_STATUSES, type QueueNotice } from '../page-upload-queue.ts'
+import { HELD_RETRY_MS, RETRIABLE_FLUSH_STATUSES, SIGN_IN_STATUSES, type QueueNotice } from '../page-upload-queue.ts'
 
 /** The header an upload is named with. Must match UPLOAD_KEY_HEADER in server/scan_upload_replay.ts (a test holds them equal). */
 export const UPLOAD_KEY_HEADER = 'Idempotency-Key'
@@ -56,6 +56,8 @@ export const OUTBOX_RETRY_MS = 60_000
 const READ_WAIT_MS = 15_000
 const WAITING = 'waiting for a connection'
 const INTERRUPTED = 'the app stopped while sending it'
+/** The reason of a scan the server wants a sign-in for. Held until the person signs in: not a failed try, so not counted. */
+export const SIGN_IN_WAIT = 'the server wants a sign-in'
 const NOT_KEPT = 'Could not keep this scan on the phone, because device storage is full. It is sent now, and is lost if that fails.'
 
 export type ScanOutboxState = 'local' | 'queued' | 'uploading' | 'synced' | 'failed'
@@ -78,7 +80,7 @@ export interface ScanOutboxRecord {
   /** The Idempotency-Key every try of this scan sends (uploadKeyOf). Fixed at capture. */
   uploadKey: string
   state: ScanOutboxState
-  /** Counted tries that failed while the server could be reached. */
+  /** Counted tries that failed while the server could be reached. A sign-in wait is not counted (SIGN_IN_WAIT). */
   attempts: number
   /** When the next try is due, in ms since the epoch. Zero: as soon as the page can send. */
   nextAttemptAt: number
@@ -104,6 +106,7 @@ export type ScanOutboxEvent =
   | { type: 'synced'; filename: string; at: number }
   | { type: 'waiting'; at: number }
   | { type: 'tried-again'; reason: string; delayMs: number; at: number }
+  | { type: 'held'; at: number }
   | { type: 'refused'; reason: string; at: number }
   | { type: 'retry'; at: number }
   | { type: 'interrupted'; at: number }
@@ -143,6 +146,10 @@ export function nextRecord(row: ScanOutboxRecord, event: ScanOutboxEvent): ScanO
       }
       return { ...row, state: 'queued', attempts, nextAttemptAt: at + event.delayMs, reason: event.reason, updatedAt: at }
     }
+    case 'held':
+      // A sign-in is not a failed try: the scan waits for the person, and is not counted (the page queue's rule, src/page-upload-queue.ts).
+      if (row.state !== 'uploading') throw illegal(row, event)
+      return { ...row, state: 'queued', nextAttemptAt: at + HELD_RETRY_MS, reason: SIGN_IN_WAIT, updatedAt: at }
     case 'refused':
       // Refused by the server while uploading, or before any try: a scan too large to send is never sent.
       if (row.state !== 'uploading' && row.state !== 'local' && row.state !== 'queued') throw illegal(row, event)
@@ -196,7 +203,8 @@ function withinTime<T>(work: Promise<T>, ms: number): Promise<T> {
 /**
  * What the server's answer means for the row. A 2xx that names the file is the server holding the scan (a replayed
  * reply too). A queued-offline answer is not a send. 401, 403, 408, 429 and 5xx are tried again, as public/sw.js retries
- * them. Any other refusal is kept as failed, and its bytes stay: the same bytes get the same answer.
+ * them; sendOne holds a 401 or 403 for the sign-in instead of counting it. Any other refusal is kept as failed, and its
+ * bytes stay: the same bytes get the same answer.
  */
 export async function verdictOf(response: Response): Promise<SendVerdict> {
   if (isQueuedOffline(response)) return { kind: 'waiting' }
@@ -224,6 +232,7 @@ export function scanOutboxStateText(row: ScanOutboxRecord): string {
     case 'local':
       return 'Saved on this phone. It is sent when the phone is online.'
     case 'queued':
+      if (row.reason === SIGN_IN_WAIT) return 'Saved on this phone. It is sent after you sign in.'
       return row.reason === null || row.reason === WAITING
         ? 'Saved on this phone. It is sent when the phone is online.'
         : `Saved on this phone. It is sent again: ${row.reason}.`
@@ -248,10 +257,10 @@ export interface CapturedScan {
   body: ScanBody
 }
 
-/** What became of a captured scan, as the export reports it. */
+/** What became of a captured scan, as the export reports it. `heldForSignIn`: a queued scan the server wants a sign-in for. */
 export type CaptureResult =
   | { outcome: 'uploaded'; filename: string }
-  | { outcome: 'queued'; localId: string }
+  | { outcome: 'queued'; localId: string; heldForSignIn?: boolean }
   | { outcome: 'failed'; reason: string; localId: string | null }
 
 export type FlushTrigger = 'load' | 'online' | 'timer' | 'visible' | 'retry'
@@ -461,6 +470,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       if (verdict.kind === 'synced') return apply(localId, { type: 'synced', filename: verdict.filename, at: env.now() }, background)
       if (verdict.kind === 'waiting') return apply(localId, { type: 'waiting', at: env.now() }, background)
       if (verdict.kind === 'tried-again') {
+        if (SIGN_IN_STATUSES.includes(verdict.status)) return apply(localId, { type: 'held', at: env.now() }, background)
         const delayMs = backoffMs((rows.get(localId)?.attempts ?? 0) + 1, env.random())
         return apply(localId, { type: 'tried-again', reason: verdict.reason, delayMs, at: env.now() }, background, verdict.status)
       }
@@ -538,6 +548,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     const after = await inLane(() => sendOne(localId, false, true))
     if (after?.state === 'synced' && after.serverFilename !== null) return { outcome: 'uploaded', filename: after.serverFilename }
     if (after?.state === 'failed') return { outcome: 'failed', reason: after.reason ?? 'the server refused it', localId }
+    if (after?.reason === SIGN_IN_WAIT) return { outcome: 'queued', localId, heldForSignIn: true }
     return { outcome: 'queued', localId }
   }
 
