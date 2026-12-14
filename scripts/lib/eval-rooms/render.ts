@@ -2,7 +2,9 @@
  * The tables the harness prints, and the JSON report it can write. A ratio that has nothing to divide by prints as `-`.
  */
 import { FORMAT_VERSION, REPORT_FORMAT } from './format.ts'
+import { radToDeg } from './geometry.ts'
 import type { Evaluation, EvalOptions, RoomResult } from './metrics.ts'
+import type { RegisterOptions, RegistrationFit } from './registration.ts'
 
 const dash = '-'
 
@@ -83,6 +85,8 @@ export interface RunReport {
   /** The noise settings of a synthetic run. */
   noise?: unknown
   evaluation: Evaluation
+  /** The fits that put each prediction in the truth's frame, when the run registered them. */
+  registration?: readonly RegistrationFit[]
 }
 
 export interface ReportContext {
@@ -91,6 +95,8 @@ export interface ReportContext {
   scans?: number
   options: EvalOptions
   skipped?: Array<{ file: string; reason: string }>
+  /** What the run was asked to register with; absent when it did not register. */
+  register?: RegisterOptions
 }
 
 /** The JSON of a report. Nothing in it depends on the clock, the machine or a path. */
@@ -102,9 +108,53 @@ export function reportJson(context: ReportContext, runs: readonly RunReport[]): 
     ...(context.seed === undefined ? {} : { seed: context.seed }),
     ...(context.scans === undefined ? {} : { scansPerRoom: context.scans }),
     options: context.options,
+    ...(context.register ? { register: context.register } : {}),
     ...(context.skipped && context.skipped.length > 0 ? { skippedFiles: context.skipped } : {}),
-    runs: runs.map((run) => ({ name: run.name, ...(run.noise === undefined ? {} : { noise: run.noise }), ...run.evaluation })),
+    runs: runs.map((run) => ({
+      name: run.name,
+      ...(run.noise === undefined ? {} : { noise: run.noise }),
+      ...(run.registration ? { registration: run.registration.map(fitJson) } : {}),
+      ...run.evaluation,
+    })),
   }
+}
+
+/** A fit as the report keeps it: degrees and metres, no path of any machine. */
+export function fitJson(fit: RegistrationFit): unknown {
+  return {
+    roomId: fit.roomId,
+    scanId: fit.scanId,
+    yawDeg: radToDeg(fit.yaw),
+    shiftM: fit.shift,
+    scale: fit.scale,
+    scaled: fit.scaled,
+    rmsResidualM: fit.rmsResidualM,
+    maxResidualM: fit.maxResidualM,
+    worstPoint: fit.worstPoint,
+    points: fit.points,
+    truthOnly: fit.truthOnly,
+    predictionOnly: fit.predictionOnly,
+  }
+}
+
+/** A number with a fixed number of decimals, and no minus sign on a zero. */
+const fixed = (value: number, digits: number): string => {
+  const text = value.toFixed(digits)
+  return /^-0(\.0+)?$/.test(text) ? text.slice(1) : text
+}
+
+/** The fits as a table, one row per scan: the turn and shift that were applied, and the residual that was left. */
+export function registrationLines(fits: readonly RegistrationFit[]): string[] {
+  const scaled = fits.some((fit) => fit.scaled)
+  const header = ['room', 'scan', 'points', 'yaw deg', 'shift x', 'shift y', 'shift z', ...(scaled ? ['scale'] : []), 'rms m', 'max m']
+  const body = fits.map((fit) => [
+    fit.roomId, fit.scanId, String(fit.points.length), fixed(radToDeg(fit.yaw), 2),
+    fixed(fit.shift[0], 3), fixed(fit.shift[1], 3), fixed(fit.shift[2], 3),
+    ...(scaled ? [fixed(fit.scale, 4)] : []), fixed(fit.rmsResidualM, 3), fixed(fit.maxResidualM, 3),
+  ])
+  const widths = header.map((text, i) => Math.max(text.length, ...body.map((row) => row[i]!.length)))
+  const line = (cells: string[]): string => cells.map((cell, i) => (i < 2 ? cell.padEnd(widths[i]!) : cell.padStart(widths[i]!))).join('  ').trimEnd()
+  return [line(header), line(widths.map((width) => '-'.repeat(width))), ...body.map(line)]
 }
 
 /** One row per run, the pooled numbers: how the metrics move as the noise grows. */

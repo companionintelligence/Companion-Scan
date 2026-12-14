@@ -17,6 +17,8 @@ from documents and not from a device: see [Runtime anchors](#runtime-anchors-whe
 | Galaxy Tab S8 Ultra | Session start seen once (2026-08-23): an `immersive-ar` session with the HUD over it, on a tablet that never moved ([DEVICE_TESTING.md § Results — B2](../testing/DEVICE_TESTING.md#results--b2)). Tracking, capture and the calibration decal UNVERIFIED | Camera permission prompt never raised (one report; the camera status lines come from `src/ar/eighthwall.ts`) |
 | iPhone / Safari | UNVERIFIED | UNVERIFIED — the platform 8th Wall exists for, never measured here |
 | XREAL Aura (Android XR Puck, Android 14, WebView 157) | **VERIFIED absent in the app's WebView** (2026-11-24): `navigator.xr` is undefined. Chrome's `/webxr.html` not tried | Not in the build that ran: the WebXR-only APK leaves the engine out |
+| Steam Frame (Valve, SteamOS) | **UNVERIFIED.** Valve documents SteamVR, OpenXR and Android APKs; it does not document WebXR AR. Nothing has run on one. | **UNVERIFIED.** Not checked against 8th Wall's device list. Nothing has run on one. |
+| Arcturus Vision Camera (stereo colour camera module for Steam Frame) | Not a scan path: no scanner code reads its camera. | Not a scan path. |
 
 The apps have not run a session on any device: the native `ScanAR` runtime in the iOS and Android
 apps, and the native Quest app. Their pages say what has been built and tested without one
@@ -223,6 +225,23 @@ This pass found two things wrong in `src/ar/preflight.ts`, a file it did not own
    this time" as `degraded`, keeps the capture rail usable, says a second try often clears it,
    and does not send the person to upload. Whether "often" fits a start that succeeds about two
    times in eight is left to the owner.
+
+## Steam Frame
+
+Read on 2026-12-13 from [Valve's Steam Frame page](https://partner.steamgames.com/doc/steamhardware/steamframe). Nothing has been installed or started on one.
+
+- **What Valve documents:** a standalone VR headset running SteamOS, built mainly to stream a PC's Steam library, and also for standalone VR and non-VR apps. Its execution models are Windows and Linux PC titles, native ARM64 and Android APKs. It is compatible with SteamVR and OpenXR, and Valve has engine guides for Unity, Unreal, Godot and custom engines.
+- **What is not documented:** WebXR, and whether the headset's browser can start an `immersive-ar` session with camera access. The Scan web path depends on both.
+- **Community passthrough:** [steam-link-native-passthrough](https://github.com/McFredward/steam-link-native-passthrough) is an unofficial project, not affiliated with Valve. It streams PC VR games with the headset's camera image as passthrough, and supports Windows PCs with an NVIDIA GPU only. Its latest release, 0.3.18, is dated 2026-11-08 and reports Steam Frame SteamVR 2.18.2 and SteamOS 0.4.5 as tested. Scan does not use it.
+- **What a first run should record:** the browser's `navigator.xr.isSessionSupported('immersive-ar')` answer, whether a session starts with a camera feed, and the headset's OS and browser versions, in the same form as the Aura rows.
+
+## Arcturus Vision Camera
+
+Read on 2026-12-13 from [arcturus.vision](https://arcturus.vision/) and [its apps page](https://arcturus.vision/apps). It is a camera module for Steam Frame, not a headset. Nothing has been recorded with one here.
+
+- **What the vendor documents:** two 32 MP Sony RGB sensors with a 64 mm baseline. Recording is 5K at 2464 × 2464 per eye up to 60 fps, or 2.5K at 1232 × 1232 per eye up to 120 fps. Field of view is 125 × 105° binocular, colour is 10-bit HDR (HLG), it weighs under 10 g, and it has a front expansion port. Passthrough runs at 60 fps by default, and up to 72 Hz at 5K or 144 Hz at 2.5K with special configuration. The page says it is certified Steam Frame Compatible.
+- **Apps:** Arcturus Vision Camera and Gaussian XR run on Steam Frame and are free on Steam. Arcturus Vision Sync moves recordings to Windows and Mac, with Linux in beta for Ubuntu 24.04 and SteamOS, and converts them for other headsets and for 2D or 3D players.
+- **Scan relevance:** no Scan path reads this camera. The vendor's sample recordings carry per-frame timing, camera calibration and pose data, which is what a capture route would need. Whether to build one is an owner decision.
 
 ## Runtime anchors: where they exist and what the app does with them
 

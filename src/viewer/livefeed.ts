@@ -1,4 +1,5 @@
 import { signedWsUrl } from '../shared/url-token.ts'
+import { peerConnectionConfig } from '../rtc/ice-servers.ts'
 /**
  * LiveFeed — desktop viewer-side WebRTC receiver.
  *
@@ -31,11 +32,6 @@ export type MetaCallback = (meta: Record<string, unknown>) => void
  *   { t: 'pose', p: [x,y,z], q: [x,y,z,w] }    — phone camera pose
  */
 export type ScanDataCallback = (msg: Record<string, unknown>) => void
-
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-]
 
 /** Signal-reconnect backoff, matching RtcBroadcaster's 1s→15s. */
 const RECONNECT_BASE_MS = 1000
@@ -227,7 +223,7 @@ export class LiveFeed {
   }
 
   private async _answerOffer(offer: RTCSessionDescriptionInit): Promise<void> {
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    const pc = new RTCPeerConnection(peerConnectionConfig())
     this._pc = pc
 
     pc.addEventListener('track', (e) => {

@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { FormatError, fileText, predictionsToJson, truthToJson, type TruthRoom } from './format.ts'
 import { loadPredictions, loadTruth, type Skipped } from './load.ts'
 import { DEFAULT_IOUS, DEFAULT_LAYOUT_THICKNESS_M, defaultOptions, evaluate, type EvalOptions, type LabelMode } from './metrics.ts'
-import { ladderLines, noteLines, reportJson, tableLines, type RunReport } from './render.ts'
+import { DEFAULT_MAX_RESIDUAL_M, defaultRegisterOptions, registerPredictions, type RegisterOptions, type RegistrationFit } from './registration.ts'
+import { ladderLines, noteLines, registrationLines, reportJson, tableLines, type RunReport } from './render.ts'
 import { NOISE_PRESETS, NOISE_PRESET_NAMES, generateSynthetic, type NoiseModel, type NoisePreset } from './synthetic.ts'
 
 export interface Io {
@@ -35,6 +36,10 @@ Options:
   --scans N              scans per synthetic room, 2 or more for identity (default 2)
   --out DIR              write the synthetic truth and predictions as files under DIR
   --room ID              the room of a single prediction file whose name does not give it
+  --register             first fit each prediction to the truth's frame from the named points both give: a turn about the
+                         vertical axis and a shift (3 or more points, spread around the room)
+  --register-scale       with --register, also fit one uniform scale (without it a wrong scale is a residual)
+  --register-max-residual M  with --register, refuse a fit that leaves more than M metres rms (default ${DEFAULT_MAX_RESIDUAL_M})
   --help
 `
 
@@ -60,10 +65,13 @@ export interface Args {
   layoutThickness: number
   identityIou?: number
   json?: string
+  register: boolean
+  registerScale: boolean
+  registerMaxResidual?: number
 }
 
-const BOOLEAN_FLAGS = new Set(['synthetic', 'help'])
-const VALUE_FLAGS = new Set(['seed', 'noise', 'scans', 'out', 'truth', 'pred', 'room', 'iou', 'labels', 'layout-thickness', 'identity-iou', 'json'])
+const BOOLEAN_FLAGS = new Set(['synthetic', 'help', 'register', 'register-scale'])
+const VALUE_FLAGS = new Set(['seed', 'noise', 'scans', 'out', 'truth', 'pred', 'room', 'iou', 'labels', 'layout-thickness', 'identity-iou', 'json', 'register-max-residual'])
 
 /** Every option the command line takes, with its leading dashes. */
 export const OPTION_NAMES: readonly string[] = [...BOOLEAN_FLAGS, ...VALUE_FLAGS].map((name) => `--${name}`)
@@ -103,18 +111,38 @@ export function parseArgs(argv: readonly string[]): Args {
     ious,
     labels,
     layoutThickness: number('layout-thickness', given.get('layout-thickness') ?? String(DEFAULT_LAYOUT_THICKNESS_M), (value) => value > 0, 'a number above 0'),
+    register: given.has('register'),
+    registerScale: given.has('register-scale'),
   }
   for (const key of ['out', 'truth', 'pred', 'room', 'json'] as const) {
     const value = given.get(key)
     if (value !== undefined) args[key] = value
   }
   if (given.has('identity-iou')) args.identityIou = number('identity-iou', given.get('identity-iou')!, (value) => value > 0 && value <= 1, 'a number above 0 and at most 1')
+  if (given.has('register-max-residual')) args.registerMaxResidual = number('register-max-residual', given.get('register-max-residual')!, (value) => value > 0, 'a number above 0')
+  for (const dependent of ['register-scale', 'register-max-residual']) if (given.has(dependent) && !args.register) throw new UsageError(`--${dependent} needs --register`)
   if (args.noise !== 'all' && !NOISE_PRESET_NAMES.includes(args.noise as NoisePreset)) throw new UsageError(`--noise must be ${[...NOISE_PRESET_NAMES, 'all'].join(', ')}, not "${args.noise}"`)
   return args
 }
 
 function optionsOf(args: Args): EvalOptions {
   return defaultOptions({ ious: args.ious, labels: args.labels, layoutThicknessM: args.layoutThickness, ...(args.identityIou === undefined ? {} : { identityIou: args.identityIou }) })
+}
+
+function registerOptionsOf(args: Args): RegisterOptions {
+  return defaultRegisterOptions({ scale: args.registerScale, ...(args.registerMaxResidual === undefined ? {} : { maxResidualM: args.registerMaxResidual }) })
+}
+
+/** The sentence that tells a reader the numbers are for registered predictions. */
+function registrationSentence(args: Args): string {
+  return args.register ? ` Predictions are registered to the truth's frame from named points (a turn about the vertical axis${args.registerScale ? ', a uniform scale' : ''} and a shift).` : ''
+}
+
+/** The fits that were applied, as a table under the scores, or nothing when no prediction was registered. */
+function printRegistration(io: Io, fits: readonly RegistrationFit[] | undefined, options: RegisterOptions): void {
+  if (!fits || fits.length === 0) return
+  io.stdout(`\nRegistration: each prediction was turned about the vertical axis${options.scale ? ', scaled' : ''} and shifted to put its named points on the truth's. The residual is what is left between a point and its place in the truth, in metres; a fit above ${options.maxResidualM} m is refused.\n`)
+  io.stdout(`${registrationLines(fits).join('\n')}\n`)
 }
 
 const thresholdText = (ious: readonly number[]): string => ious.map((threshold) => String(threshold).replace(/^0\./, '.')).join(', ')
@@ -154,22 +182,28 @@ function printNotes(io: Io, lines: readonly string[]): void {
 function runSynthetic(args: Args, io: Io): number {
   if (args.truth !== undefined || args.pred !== undefined || args.room !== undefined) throw new UsageError('--synthetic cannot be combined with --truth, --pred or --room')
   const options = optionsOf(args)
+  const registerOptions = registerOptionsOf(args)
   const names: NoisePreset[] = args.noise === 'all' ? [...NOISE_PRESET_NAMES] : [args.noise as NoisePreset]
-  const runs: RunReport[] = []
-  io.stdout(`Synthetic rooms, seed ${args.seed}, ${args.scans} scans per room. ${headerLine(options)}\n`)
-  for (const name of names) {
+  // Everything is worked out before anything is printed, so a registration that is refused prints its reasons and nothing else.
+  const steps = names.map((name) => {
     const noise = NOISE_PRESETS[name]
     const run = generateSynthetic({ seed: args.seed, noise, scans: args.scans })
+    const registered = args.register ? registerPredictions(run.truths, run.sets, registerOptions) : undefined
+    return { name, noise, run, fits: registered?.fits, evaluation: evaluate(run.truths, registered?.sets ?? run.sets, options) }
+  })
+  const runs: RunReport[] = []
+  io.stdout(`Synthetic rooms, seed ${args.seed}, ${args.scans} scans per room. ${headerLine(options)}${registrationSentence(args)}\n`)
+  for (const { name, noise, run, fits, evaluation } of steps) {
     if (args.out !== undefined) writeSynthetic(args.out, run.truths, name, run.sets)
-    const evaluation = evaluate(run.truths, run.sets, options)
-    runs.push({ name, noise, evaluation })
+    runs.push({ name, noise, evaluation, ...(fits ? { registration: fits } : {}) })
     io.stdout(`\nNoise ${name}: ${describeNoise(noise)}\n`)
     io.stdout(`${tableLines(evaluation, options).join('\n')}\n`)
     printNotes(io, noteLines(evaluation))
+    printRegistration(io, fits, registerOptions)
   }
   if (runs.length > 1) io.stdout(`\nPooled over all rooms and scans, from no noise to the most:\n${ladderLines(runs, options).join('\n')}\n`)
   if (args.out !== undefined) io.stdout(`\nSynthetic truth and predictions written under ${args.out}\n`)
-  writeReport(args.json, io, reportJson({ mode: 'synthetic', seed: args.seed, scans: args.scans, options }, runs))
+  writeReport(args.json, io, reportJson({ mode: 'synthetic', seed: args.seed, scans: args.scans, options, ...(args.register ? { register: registerOptions } : {}) }, runs))
   return 0
 }
 
@@ -179,16 +213,19 @@ function runFiles(args: Args, io: Io): number {
   const truth = loadTruth(args.truth)
   const predictions = loadPredictions(args.pred, args.room === undefined ? {} : { roomId: args.room })
   const skipped: Skipped[] = [...truth.skipped, ...predictions.skipped]
-  const evaluation = evaluate(truth.rooms, predictions.sets, options)
-  io.stdout(`${truth.rooms.length} truth rooms, ${predictions.sets.length} prediction sets. ${headerLine(options)}\n\n`)
+  const registerOptions = registerOptionsOf(args)
+  const registered = args.register ? registerPredictions(truth.rooms, predictions.sets, registerOptions) : undefined
+  const evaluation = evaluate(truth.rooms, registered?.sets ?? predictions.sets, options)
+  io.stdout(`${truth.rooms.length} truth rooms, ${predictions.sets.length} prediction sets. ${headerLine(options)}${registrationSentence(args)}\n\n`)
   if (evaluation.rooms.length === 0) {
     io.stderr(`eval-rooms: none of the prediction sets (${[...new Set(predictions.sets.map((set) => set.roomId))].join(', ')}) is for a truth room (${truth.rooms.map((room) => room.roomId).join(', ')})\n`)
     return 1
   }
   io.stdout(`${tableLines(evaluation, options).join('\n')}\n`)
   printNotes(io, noteLines(evaluation))
+  printRegistration(io, registered?.fits, registerOptions)
   for (const item of skipped) io.stderr(`skipped ${item.file}: ${item.reason}\n`)
-  writeReport(args.json, io, reportJson({ mode: 'files', options, skipped }, [{ name: 'files', evaluation }]))
+  writeReport(args.json, io, reportJson({ mode: 'files', options, skipped, ...(args.register ? { register: registerOptions } : {}) }, [{ name: 'files', evaluation, ...(registered ? { registration: registered.fits } : {}) }]))
   return 0
 }
 
