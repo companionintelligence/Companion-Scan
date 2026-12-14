@@ -57,6 +57,7 @@ import { apiUrl, isCapacitorShell } from '../shared/api-base.ts'
 import { labelDisplayHex } from '../shared/cv-palette.ts'
 import { calibrationFrameIdOf } from '../world/frame-replacement.ts'
 import { CROP_FIELD_PREFIX, cropReference } from '../shared/scan-crops.ts'
+import { scanOutboxForCapture } from '../capture/scan-outbox-page.ts'
 import { OBJECT_FACT_KEYS, isFactsEmpty } from '../shared/object-facts.ts'
 import { isObjectId } from '../shared/object-id.ts'
 import { isMeasuredBox, reviewedByUser } from '../spatial/resolver.ts'
@@ -230,9 +231,9 @@ export interface ExportOptions {
 export type UploadOutcome =
   /** The server has it; `uploadedFilename` is set. */
   | 'uploaded'
-  /** The service worker queued it offline; it replays on reconnect. */
+  /** Kept on the device for a later try: the phone is offline, or the server did not take it this time. */
   | 'queued-offline'
-  /** The server rejected it, or the request errored. */
+  /** The server rejected it, or the request errored. A scan the outbox kept says so in `keptOnDevice`. */
   | 'failed'
   /** No upload was requested (`upload: false`). */
   | 'skipped'
@@ -249,6 +250,11 @@ export interface ExportResult {
    * callers must not say "saved locally".
    */
   savedLocally: boolean
+  /**
+   * Whether the scan is on this device, held by the scan outbox (src/capture/scan-outbox-page.ts), because the server has not
+   * taken it at once: a scan kept for a later try, or one the server refused and that stays for the person to retry or delete.
+   */
+  keptOnDevice?: boolean
   /** The file's bytes, for a phone app with no Scan server to keep (src/ui/kept-models.ts). */
   glb: ArrayBuffer
 }
@@ -278,6 +284,11 @@ function tellUploadListeners(filename: string, objectIds: readonly string[]): vo
       console.warn('[export] a listener failed after an upload:', err)
     }
   }
+}
+
+/** Tells the same listeners of a scan the outbox sent after its export had returned (src/main.ts, the outbox's `synced`). */
+export function announceScanUploaded(filename: string, objectIds: readonly string[]): void {
+  tellUploadListeners(filename, objectIds)
 }
 
 export async function exportToGLB(data: ExportData, options: ExportOptions = {}): Promise<ExportResult> {
@@ -641,13 +652,15 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
 
   let uploadedFilename: string | undefined
   let uploadOutcome: UploadOutcome = 'skipped'
+  let keptOnDevice = false
   if (upload) {
     const result = await uploadToServer(buffer, filename, data, boxes, objectIds, crops, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar)
     uploadedFilename = result.filename
     uploadOutcome = result.outcome
+    keptOnDevice = result.keptOnDevice ?? false
     if (uploadedFilename) tellUploadListeners(uploadedFilename, objectIds)
   }
-  return { filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally, glb: buffer }
+  return { filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally, keptOnDevice, glb: buffer }
 }
 
 /** The bytes of a JPEG data URL (`data:image/jpeg;base64,…`), or null for any other kind of picture or a broken one. */
@@ -696,7 +709,7 @@ async function uploadToServer(
   serverSessionId: string | null,
   /** The LiDAR points the GLB's group was built from, or null for a scan without the layer: the sidecar names what the file holds. */
   lidar: LidarSnapshot | null,
-): Promise<{ filename?: string; outcome: UploadOutcome }> {
+): Promise<{ filename?: string; outcome: UploadOutcome; keptOnDevice?: boolean }> {
   const { pointCloud, poseHistory, scanEntry, geoFix, geoSession, qualitySummary, frameEpochs } = data
   // The generation of the Place's reference the scan was measured against (WP-08), when its calibration names one.
   const calibrationFrameId = calibrationFrameIdOf(scanEntry?.calibration)
@@ -776,6 +789,27 @@ async function uploadToServer(
       // scan without it, so a scan made with the layer off sends the keys it always sent.
       ...(lidar ? { lidarPointCount: lidar.count, lidar: lidar.record } : {}),
     })
+    // Kept on the device before it is sent, and sent again until the server holds it (src/capture/scan-outbox.ts). Only the
+    // writer page has an outbox: a read-only tab, or a page whose database would not open, keeps the one upload below.
+    const outbox = scanOutboxForCapture()
+    if (outbox) {
+      const kept = await outbox.capture({
+        filename,
+        sessionId: serverSessionId,
+        scanKey: scanEntry?.scanId ?? null,
+        autoSaved,
+        objectIds,
+        body: {
+          glb: new Uint8Array(buffer),
+          metadata,
+          roomPlan: data.roomPlan ? JSON.stringify(data.roomPlan) : null,
+          crops: [...crops].map(([objectId, jpeg]) => ({ objectId, jpeg })),
+        },
+      })
+      if (kept.outcome === 'uploaded') return { filename: kept.filename, outcome: 'uploaded' }
+      if (kept.outcome === 'queued') return { outcome: 'queued-offline', keptOnDevice: true }
+      return { outcome: 'failed', keptOnDevice: kept.localId !== null }
+    }
     const form = new FormData()
     form.append('file', new Blob([buffer], { type: 'model/gltf-binary' }), filename)
     form.append('metadata', metadata)

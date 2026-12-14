@@ -67,6 +67,6 @@ test('the phone apps write no download, and a refused upload says no copy was sa
 
 test('the scanner labels a refused export "Saved on device" only when the device has the copy', () => {
   const page = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
-  assert.match(page, /const msg = result\.savedLocally\s+\? 'Scan saved locally — server sync failed'\s+: 'Export failed — server rejected it and no local copy was saved'/)
-  assert.match(page, /return \{ outcome: result\.savedLocally \? 'local-only' : 'failed' \}/)
+  assert.match(page, /const msg = result\.keptOnDevice\s+\? 'Server did not take the scan — it is kept on this phone'\s+: result\.savedLocally\s+\? 'Scan saved locally — server sync failed'\s+: 'Export failed — server rejected it and no local copy was saved'/)
+  assert.match(page, /return \{ outcome: result\.savedLocally \|\| result\.keptOnDevice \? 'local-only' : 'failed' \}/)
 })

@@ -32,3 +32,4 @@ shape future work, promote it to an ADR and link back to the issue.
 - [0016. The server runs on Node 26, and the repo has no Deno](0016-the-server-runs-on-node-26.md) — Accepted
 - [0017. The iOS geo view uses ARKit geo tracking in RealityKit, not ARKit-CoreLocation](0017-ios-geo-view-on-arkit-geo-tracking.md) — Accepted
 - [0018. Places join a Place network through measured Place links, and visual maps stay private revisions](0018-place-network-and-visual-localization.md) — Proposed
+- [0019. A scan stays on the device until the server holds it](0019-scans-stay-on-the-device-until-the-server-holds-them.md) — Accepted; device checks pending

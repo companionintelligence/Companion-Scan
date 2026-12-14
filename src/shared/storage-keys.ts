@@ -164,6 +164,14 @@ export const PORTAL_SIGN_IN_PENDING_KEY = 'companion-scan-portal-sign-in'
 export const OFFLINE_QUEUE_DB_NAME = 'companion-scan-offline-queue'
 
 /**
+ * IndexedDB database name for the scan outbox (src/capture/scan-outbox-page.ts): every scan a writer page captured and
+ * the server has not yet confirmed, with its bytes. Its two stores, `scans` and `bodies`, are at version 1. Brand new, so
+ * nothing depends on the name yet, and frozen from here on: renaming it leaves every scan waiting on a phone unreachable
+ * under the old name (CLAUDE.md, "Do not rename").
+ */
+export const SCAN_OUTBOX_DB_NAME = 'companion-scan-outbox'
+
+/**
  * Cache Storage bucket name for the service worker's app-shell cache.
  * public/sw.js keeps its own literal (classic script, cannot import);
  * sync.test.ts asserts it matches this constant. Grouped with the queue DB

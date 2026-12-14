@@ -962,7 +962,8 @@ app.use(
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     // MCP-Protocol-Version: the "Connect an AI agent" page tests /api/mcp as an agent would, with the header an agent
     // sends after initialize. In the app the page's origin is not the server's, so the header has to be allowed here.
-    allowHeaders: ['Content-Type', 'Authorization', 'MCP-Protocol-Version'],
+    // Idempotency-Key: a native shell names its scan upload with it from another origin (src/capture/scan-outbox-page.ts).
+    allowHeaders: ['Content-Type', 'Authorization', 'MCP-Protocol-Version', 'Idempotency-Key'],
     credentials: true,
   }),
 )

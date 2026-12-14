@@ -1,0 +1,68 @@
+# 0019. A scan stays on the device until the server holds it
+
+- **Status:** Accepted. Device checks pending (marked [VERIFY] in the PR).
+- **Date:** 2026-12-13
+- **Related issue:** none
+
+## Context
+
+A scan reached the Scan server in one upload from the page. When that upload could not be sent, the scan survived only
+where a service worker could queue it (`public/sw.js`). The worker's queue holds 24 writes and drops the oldest when it
+is full, and deletes a write after five failed replays, so a scan could be lost while the person was told it was saved.
+A native shell has no worker, so there the GLB existed only in memory until the upload succeeded. The worker's queue is
+built for small writes that supersede each other. A walk's GLB can be 290 MB, and `src/capture/clip-upload.ts` already
+records why a large body does not go through that queue: it is held on the device and sent again from there.
+
+## Decision
+
+- We will write a captured scan's bytes to IndexedDB (`companion-scan-outbox`) before anything is sent, and send each
+  scan until the server holds it. The outbox is opened by the writer page only, and only where there is a Scan server
+  (`src/capture/scan-outbox.ts`, the state machine and the queue; `src/capture/scan-outbox-page.ts`, the store and the
+  upload). It follows the Place-frame outbox in `src/project/frame-sync.ts`: the row is the one queue.
+- Each try names its upload with `Idempotency-Key`, `<session or no-session>:<row id>`, fixed when the scan is captured.
+  The server answers a repeat with the first reply, while the key and the bytes match, for 15 minutes
+  (`server/scan_upload_replay.ts`).
+- A try that gets no answer, a 5xx, or a 401, 403, 408 or 429 is tried again, with a wait that starts at 15 s and doubles
+  to 30 min, and is counted. Twenty-four counted failures mark the scan failed. Any other refusal marks it failed at once.
+  The outbox never deletes a scan the server refused: the person retries it or deletes it in "Scans on this phone".
+- A refused scan ends the walk as `held`, not `queued`. The walk is safe on the phone and the next scan may begin, but the
+  person is told the server did not take it, and that a retry or a delete is theirs to make (`src/ar/reanchor-host.ts`).
+- "Scans on this phone" lists every scan the outbox holds with its state: local, queued, uploading, on the server, or not
+  sent with the reason. Retry, or Send now, and Delete are offered on each scan the server does not hold. The button shows
+  only while a scan waits, so a phone with nothing waiting looks as it did.
+- A same-origin page with a worker sends the upload with `X-Companion-No-Queue: 1`, so the worker keeps no second copy.
+  A native shell sends through the fetch from before the page queue, so the page queue keeps none either.
+- A newer autosave of a walk replaces every older autosave of that walk the server does not hold, waiting or refused, but
+  never one being sent. A manual export is never replaced.
+- The server admits the `Idempotency-Key` header across origins, because a native shell's upload is cross-origin.
+- A phone app with no Scan server (the store reviewer's build) opens no outbox, and keeps its model on the phone as it
+  did. The page asks the browser to keep its storage when it keeps its first scan, not when it opens.
+
+## Consequences
+
+- A scan captured with no connection is kept on the phone and listed with its state. Nothing the server has not taken is
+  deleted by the app.
+- The phone holds a scan's bytes until the server has them. A synced scan keeps only its row, and the last 20 rows are kept.
+- Every export writes its GLB to IndexedDB before it is sent, autosaves included, so while the phone is online a long walk
+  writes its GLB once more on each autosave. A save also waits for the one upload in progress, which may be an earlier
+  scan's, for up to the 30-minute upload timeout. The person can end without saving, as before. [VERIFY] the write time,
+  memory and battery of this on a phone for a long walk.
+- A GLB above the contract's 290 MB client cap (`tests/fixtures/scan-contract/limits.json`) is refused without a send, and
+  kept as failed until it is deleted. The legacy path sent such a file and let the server answer, so a GLB between 290 and
+  300 MB is refused where it used to be sent. [VERIFY] whether any walk is that size.
+- The outbox sends to the Scan server the phone is set to when a scan is sent, not to the one it was captured for. [VERIFY]
+  how often the server changes with a scan waiting.
+- Keyframes are not made durable here. The keyframe streamer does not open a session offline (`_openSession` in
+  `src/capture/keyframes.ts` throws), so the frames of an offline walk are not captured at all. Changing that touches the
+  session model and the consent gate, and is a separate decision. Keyframes uploaded during a walk still wait in the
+  worker's queue, as before.
+- The outbox sends while the scanner page is open: on load, on `online`, when the page is shown again, and every minute.
+  It does not run while the app is closed. [VERIFY] whether a native shell resumes it on foreground.
+- The server's replay is held in memory for 15 minutes. A lost reply followed by a retry after that window, or after a
+  server restart, stores the scan a second time. Closing that gap needs a durable key on the server, which this change
+  does not add.
+- The worker's queue and the page queue keep every other queued write, and every scan queued before this change. Their
+  rules are unchanged.
+
+Revisit this decision if keyframes must survive being offline, if the server's replay must outlive a restart, or if a
+phone's storage proves too small for a walk's bytes.

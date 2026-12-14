@@ -2228,6 +2228,9 @@ body.page-scan:has(#project-calibration) #scan-bar,
 /* The models kept on the phone (src/ui/kept-models.ts): the way to them, and each in the list. */
 .page-scan #kept-models-btn { min-height: 44px; font-size: 13px; }
 
+/* The scans kept until the server has them (src/ui/scan-outbox-ui.ts): the way to them, and each in the list. */
+.page-scan #scan-outbox-btn { min-height: 44px; font-size: 14px; }
+
 .kept-model { display: grid; gap: 10px; }
 
 /* min-height stays comfortably over the 56px tap target mock-ftue
