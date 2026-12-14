@@ -113,8 +113,11 @@ test('the document is in the docs index, the private data folder is git-ignored,
   assert.equal(scripts['eval:rooms'], 'node scripts/eval-rooms.mjs')
   assert.match(scripts['test:eval-rooms']!, /tests\/unit\/node\/eval_rooms_\*\.test\.ts/)
   assert.ok(scripts['verify']!.split(' && ').includes('npm run test:eval-rooms'), 'npm run verify runs the harness tests')
+  // The glob in `test:eval-rooms` runs every such file. These must be there, so deleting one is a failure and adding another is not.
   const tests = readdirSync(join(ROOT, 'tests/unit/node')).filter((name) => /^eval_rooms_.*\.test\.ts$/.test(name))
-  assert.deepEqual(tests, ['eval_rooms_adapters.test.ts', 'eval_rooms_cli.test.ts', 'eval_rooms_doc.test.ts', 'eval_rooms_geometry.test.ts', 'eval_rooms_metrics.test.ts', 'eval_rooms_synthetic.test.ts'])
+  for (const required of ['eval_rooms_adapters.test.ts', 'eval_rooms_cli.test.ts', 'eval_rooms_doc.test.ts', 'eval_rooms_geometry.test.ts', 'eval_rooms_metrics.test.ts', 'eval_rooms_registration.test.ts', 'eval_rooms_synthetic.test.ts']) {
+    assert.ok(tests.includes(required), `${required} is in tests/unit/node`)
+  }
 })
 
 test('the harness, its tests and its document name no path of any machine and no host', () => {

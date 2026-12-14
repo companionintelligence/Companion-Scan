@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { main, parseArgs, type Io } from '../../../scripts/lib/eval-rooms/cli.ts'
-import { fileText, parsePredictionBoxes, predictionsToJson, type PredictionSet, type TruthRoom } from '../../../scripts/lib/eval-rooms/format.ts'
+import { fileText, parsePredictionBoxes, parseTruthRoom, predictionsToJson, type PredictionSet, type TruthRoom } from '../../../scripts/lib/eval-rooms/format.ts'
 import { degToRad, radToDeg, type Vec3 } from '../../../scripts/lib/eval-rooms/geometry.ts'
 import { defaultOptions, evaluate, type RoomResult } from '../../../scripts/lib/eval-rooms/metrics.ts'
 import {
@@ -536,6 +536,21 @@ test('the document\'s example and its numbers are the code\'s', () => {
   assert.ok(DOC.includes(`within ${MIN_OFF_LINE_M} m of one line`), 'the distance off a line')
   assert.ok(DOC.includes(`within ${MIN_SPAN_M} m of one another`), 'the span')
   assert.ok(DOC.includes(`${DEFAULT_MAX_RESIDUAL_M.toFixed(2)} m`), 'the residual limit')
+})
+
+test('the two file examples in the document register: three named points each, and a residual of a few centimetres', () => {
+  const block = (marker: string): unknown => {
+    const at = DOC.indexOf(`<!-- eval-rooms-example: ${marker} -->`)
+    const open = DOC.indexOf('```json\n', at)
+    return JSON.parse(DOC.slice(open + 8, DOC.indexOf('\n```', open + 8)))
+  }
+  const truth = parseTruthRoom(block('truth'), 'the truth example')
+  const prediction = parsePredictionBoxes(block('predictions'), 'the predictions example')
+  assert.equal(Object.keys(truth.points).length, MIN_REGISTRATION_POINTS)
+  const fit = fitRegistration(truth, prediction, RIGID)
+  assert.deepEqual(fit.points, ['wall-start', 'wall-end', 'far-corner'])
+  assert.ok(fit.rmsResidualM > 0 && fit.rmsResidualM < 0.05, `${fit.rmsResidualM}`)
+  assert.ok(Math.abs(radToDeg(fit.yaw)) < 2, `${radToDeg(fit.yaw)}`)
 })
 
 test('the document quotes the registered ladder and the refusal of a wrong scale exactly as the command prints them', () => {
