@@ -21,7 +21,7 @@ import { isStructuralTag, normalizeSceneLabel } from '../../../src/shared/scene-
 import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
 import { normalizeThingLabel } from '../../../server/thing_match.ts'
 import {
-  FormatError, PREDICTIONS_FORMAT, PLANE_KINDS, TRUTH_FORMAT, array, fail, finite, isRecord, parsePredictionBoxes, positive, record, text, vec3,
+  FormatError, PREDICTIONS_FORMAT, PLANE_KINDS, TRUTH_FORMAT, array, fail, finite, isRecord, parsePredictionBoxes, record, text, vec3,
   type PredictionDefaults, type PredictionSet, type Plane, type PlaneKind,
 } from './format.ts'
 import {
@@ -219,24 +219,21 @@ export function fromSpatialEntities(value: unknown, where: string, defaults: Pre
       if (!(PLANE_KINDS as readonly string[]).includes(tag)) return aside(`structure that is not a plane kind (${tag})`)
       if (box2d === null) return aside(`${tag} without a 2D box`)
       const size = record(box2d['size'], `${at}.bounding_box_2d.size`)
-      const plane = planeFromPose(
-        unique(name, index), tag as PlaneKind, entityPose(box2d, `${at}.bounding_box_2d`),
-        positive(size['width'], `${at}.bounding_box_2d.size.width`), positive(size['height'], `${at}.bounding_box_2d.size.height`),
-      )
+      const width = finite(size['width'], `${at}.bounding_box_2d.size.width`)
+      const height = finite(size['height'], `${at}.bounding_box_2d.size.height`)
+      const pose2d = entityPose(box2d, `${at}.bounding_box_2d`)
+      if (!(width > 0 && height > 0)) return aside('a box with a side of zero or less')
+      const plane = planeFromPose(unique(name, index), tag as PlaneKind, pose2d, width, height)
       if (plane === null) return aside(`${tag} that leans more than ${TILT_TOLERANCE_DEG} degrees`)
       set.planes.push(plane)
       return
     }
     if (box3d === null) return aside('objects with a 2D box only')
     const size = record(box3d['size'], `${at}.bounding_box_3d.size`)
+    const extents: Vec3 = [finite(size['width'], `${at}.bounding_box_3d.size.width`), finite(size['height'], `${at}.bounding_box_3d.size.height`), finite(size['depth'], `${at}.bounding_box_3d.size.depth`)]
     const pose = entityPose(box3d, `${at}.bounding_box_3d`)
-    const box: Box3 = boxFromPose({
-      id: unique(name, index),
-      label: normalizeThingLabel(tag),
-      center: pose.position,
-      rotation: pose.orientation,
-      extents: [positive(size['width'], `${at}.bounding_box_3d.size.width`), positive(size['height'], `${at}.bounding_box_3d.size.height`), positive(size['depth'], `${at}.bounding_box_3d.size.depth`)],
-    })
+    if (!extents.every((side) => side > 0)) return aside('a box with a side of zero or less')
+    const box: Box3 = boxFromPose({ id: unique(name, index), label: normalizeThingLabel(tag), center: pose.position, rotation: pose.orientation, extents })
     if (box.tilted) tilted++
     set.boxes.push(box)
   })

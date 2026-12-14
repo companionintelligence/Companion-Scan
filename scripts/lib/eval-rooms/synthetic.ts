@@ -23,8 +23,9 @@
  *  - the named points are placed with the same scan and scale errors and `pointSigmaM` of their own;
  *  - scores: a box that is right gets one from 0.6 to 1.0, a split half, a duplicate, a confused or a spurious box one
  *    from lower ranges, so a higher score is a better bet, as a working detector's is. `scores: false` leaves them out.
- * Every object and plane draws the same number of random numbers whatever happens to it, so changing one rate changes
- * the outcome of that one thing and leaves the errors of the rest as they were.
+ * The scan's registration, the objects, the spurious boxes, the planes and the points each have a random stream of their own,
+ * and every object and plane draws the same number of random numbers whatever happens to it. So changing one rate changes
+ * the outcome of that one kind of thing, and leaves the errors of the others, and of the objects it did not hit, as they were.
  */
 import { mulberry32 } from '../../../src/shared/test-homes.ts'
 import type { Measurement, Plane, PlaneKind, PredictionSet, ScalePair, TruthRoom } from './format.ts'
@@ -341,13 +342,23 @@ const scanTime = (index: number): string => new Date(Date.UTC(2026, 0, 1, 10, in
  * two scans of one room have independent errors and the same call twice gives the same scan.
  */
 export function degrade(truth: TruthRoom, noise: NoiseModel, seed: number, scanIndex: number): Degraded {
-  const rng = mulberry32(Math.imul(seed >>> 0, 2654435761) ^ hashText(truth.roomId) ^ Math.imul(scanIndex + 1, 40503))
-  const draw = (count: number): number[] => Array.from({ length: count }, () => rng())
+  const base = Math.imul(seed >>> 0, 2654435761) ^ hashText(truth.roomId) ^ Math.imul(scanIndex + 1, 40503)
+  // One random stream for each part of the scan, so that a rate that changes how many numbers one part draws (the spurious
+  // boxes) cannot move the errors of another.
+  const streamOf = (part: string): ((count: number) => number[]) => {
+    const rng = mulberry32(base ^ hashText(part))
+    return (count) => Array.from({ length: count }, () => rng())
+  }
+  const drawScan = streamOf('scan')
+  const drawObject = streamOf('object')
+  const drawSpurious = streamOf('spurious')
+  const drawPlane = streamOf('plane')
+  const drawPoint = streamOf('point')
   const scanId = `scan-${String.fromCharCode(97 + scanIndex)}`
   const sigmaOf = (sigma: number, u1: number, u2: number): number => normalPair(u1, u2)[0] * sigma
 
   // The scan's own registration error: a turn about the vertical axis and a shift.
-  const r = draw(8)
+  const r = drawScan(8)
   const scanYaw = degToRad(sigmaOf(noise.scanYawSigmaDeg, r[0]!, r[1]!))
   const shift: Vec3 = [sigmaOf(noise.scanOffsetM, r[2]!, r[3]!), sigmaOf(noise.scanOffsetM / 3, r[4]!, r[5]!), sigmaOf(noise.scanOffsetM, r[6]!, r[7]!)]
   const place = (point: Vec3): Vec3 => {
@@ -368,7 +379,7 @@ export function degrade(truth: TruthRoom, noise: NoiseModel, seed: number, scanI
   }
 
   for (const truthBox of truth.boxes) {
-    const u = draw(16)
+    const u = drawObject(16)
     const [gx, gy] = normalPair(u[4]!, u[5]!)
     const [gz, gsx] = normalPair(u[6]!, u[7]!)
     const [gsy, gsz] = normalPair(u[8]!, u[9]!)
@@ -403,7 +414,7 @@ export function degrade(truth: TruthRoom, noise: NoiseModel, seed: number, scanI
     }
   }
 
-  const spurious = Math.floor(noise.clutterRate * truth.boxes.length + rng())
+  const spurious = Math.floor(noise.clutterRate * truth.boxes.length + drawSpurious(1)[0]!)
   const minXZ: [number, number] = [Infinity, Infinity]
   const maxXZ: [number, number] = [-Infinity, -Infinity]
   for (const box of truth.boxes) {
@@ -413,7 +424,7 @@ export function degrade(truth: TruthRoom, noise: NoiseModel, seed: number, scanI
     maxXZ[1] = Math.max(maxXZ[1], box.center[2])
   }
   for (let i = 0; i < spurious; i++) {
-    const u = draw(8)
+    const u = drawSpurious(8)
     const size: Vec3 = [0.3 + 0.7 * u[2]!, 0.3 + 0.7 * u[3]!, 0.3 + 0.7 * u[4]!]
     const label = CLUTTER_LABELS[Math.floor(u[5]! * CLUTTER_LABELS.length)]!
     emit({ label, center: [minXZ[0] + (maxXZ[0] - minXZ[0]) * u[0]!, size[1] / 2, minXZ[1] + (maxXZ[1] - minXZ[1]) * u[1]!], size, yaw: u[6]! * Math.PI }, null, 0.05, 0.5, u[7]!)
@@ -421,7 +432,7 @@ export function degrade(truth: TruthRoom, noise: NoiseModel, seed: number, scanI
 
   const planes: Plane[] = []
   for (const plane of truth.planes) {
-    const u = draw(10)
+    const u = drawPlane(10)
     const [gx, gy] = normalPair(u[1]!, u[2]!)
     const [gz, gw] = normalPair(u[3]!, u[4]!)
     const [gh, gyaw] = normalPair(u[5]!, u[6]!)
@@ -437,7 +448,7 @@ export function degrade(truth: TruthRoom, noise: NoiseModel, seed: number, scanI
 
   const points: Record<string, Vec3> = {}
   for (const [name, point] of Object.entries(truth.points)) {
-    const u = draw(4)
+    const u = drawPoint(4)
     const [px, py] = normalPair(u[0]!, u[1]!)
     const [pz] = normalPair(u[2]!, u[3]!)
     const placed = place(point)

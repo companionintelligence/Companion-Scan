@@ -236,10 +236,13 @@ export function parseTruthRoom(value: unknown, where: string): TruthRoom {
   const scale = array(file['scale'] ?? [], `${where}.scale`).map((entry, index): ScalePair => {
     const at = `${where}.scale[${index}]`
     const item = record(entry, at)
+    const a = text(item['a'], `${at}.a`)
+    const b = text(item['b'], `${at}.b`)
+    if (a === b) fail(at, 'the two points of a pair must have different names')
     return {
       ...(item['name'] === undefined ? {} : { name: text(item['name'], `${at}.name`) }),
-      a: text(item['a'], `${at}.a`),
-      b: text(item['b'], `${at}.b`),
+      a,
+      b,
       distanceM: positive(item['distanceM'], `${at}.distanceM`),
     }
   })
@@ -353,11 +356,14 @@ export function predictionsToJson(set: PredictionSet): Json {
   }
 }
 
+/** Files the harness writes keep numbers to a micrometre (and a millionth of a degree), which is far finer than any scan. */
+const roundForFile = (value: number): number => Math.round(value * 1e6) / 1e6 + 0
+
 /** JSON with two-space indentation, a list of plain values on one line, and a final newline: short enough to read and to review. */
 export function stringifyCompact(value: unknown, indent = ''): string {
   const inner = `${indent}  `
   if (Array.isArray(value)) {
-    if (value.every((item) => item === null || typeof item !== 'object')) return JSON.stringify(value)
+    if (value.every((item) => item === null || typeof item !== 'object')) return `[${value.map((item) => stringifyCompact(item)).join(', ')}]`
     return `[\n${value.map((item) => `${inner}${stringifyCompact(item, inner)}`).join(',\n')}\n${indent}]`
   }
   if (isRecord(value)) {
@@ -365,7 +371,7 @@ export function stringifyCompact(value: unknown, indent = ''): string {
     if (entries.length === 0) return '{}'
     return `{\n${entries.map(([key, item]) => `${inner}${JSON.stringify(key)}: ${stringifyCompact(item, inner)}`).join(',\n')}\n${indent}}`
   }
-  return JSON.stringify(value)
+  return JSON.stringify(typeof value === 'number' ? roundForFile(value) : value)
 }
 
 export const fileText = (value: unknown): string => `${stringifyCompact(value)}\n`
