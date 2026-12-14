@@ -51,9 +51,9 @@ const NO_SERVERS: IceServersSetting = { servers: [], problems: [] }
 /** An address as RFC 7064 and 7065 write it: scheme, host, optional port, and for TURN an optional transport. */
 function parseIceUrl(url: unknown): IceUrl | string {
   if (typeof url !== 'string') return 'is not a string'
-  const match = /^(stuns?|turns?):([^?]*)(?:\?(.*))?$/s.exec(url)
+  const match = /^(stuns?|turns?):([^?]*)(?:\?(.*))?$/is.exec(url)
   if (!match) return 'does not start with stun:, stuns:, turn: or turns:'
-  const scheme = match[1] as IceScheme
+  const scheme = match[1]!.toLowerCase() as IceScheme
   const hostAndPort = match[2]!
   const query = match[3]
   // Nothing of the address is repeated in these reasons: one that held a user name and password must not reach a log.
@@ -99,7 +99,7 @@ function parseEntry(entry: unknown, number: number, problems: string[]): RTCIceS
       if (typeof parsed === 'string') problems.push(`${where}, url ${index + 1} ${parsed}`)
     })
     // By the scheme as written, so that an address refused for its host or port still gets the right rule for its credentials.
-    const kinds = urls.map((url) => (typeof url !== 'string' ? null : /^turns?:/.test(url) ? 'turn' : /^stuns?:/.test(url) ? 'stun' : null))
+    const kinds = urls.map((url) => (typeof url !== 'string' ? null : /^turns?:/i.test(url) ? 'turn' : /^stuns?:/i.test(url) ? 'stun' : null))
     const given = (field: string) => typeof entry[field] === 'string' && entry[field] !== ''
     if (kinds.includes('turn')) {
       if (!(given('username') && given('credential'))) {
@@ -111,7 +111,17 @@ function parseEntry(entry: unknown, number: number, problems: string[]): RTCIceS
   }
 
   if (problems.length > before) return null
-  return copyServer(entry as unknown as RTCIceServer)
+  const written = entry['urls'] as string | string[]
+  return copyServer({
+    urls: typeof written === 'string' ? lowerScheme(written) : written.map(lowerScheme),
+    username: entry['username'] as string | undefined,
+    credential: entry['credential'] as string | undefined,
+  })
+}
+
+/** A scheme is read without regard to case (RFC 3986), and a browser is handed it in lower case. */
+function lowerScheme(url: string): string {
+  return url.replace(/^[A-Za-z]+(?=:)/, (scheme) => scheme.toLowerCase())
 }
 
 /** A copy that holds only what RTCPeerConnection reads, with `urls` in the shape it was written in. */

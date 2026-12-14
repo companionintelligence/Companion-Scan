@@ -102,6 +102,22 @@ for (const [name, servers] of VALID) {
   })
 }
 
+test('a scheme is read without regard to case, as RFC 3986 reads it, and a browser is handed it in lower case', () => {
+  const parsed = parseIceServers(setting([
+    { urls: 'STUN:stun.example.org:3478' },
+    { urls: ['Turns:turn.example.org:5349?transport=tcp', 'TURN:turn.example.org'], username: 'u', credential: 'c' },
+  ]))
+  assert.deepEqual(parsed.problems, [])
+  assert.deepEqual(parsed.servers, [
+    { urls: 'stun:stun.example.org:3478' },
+    { urls: ['turns:turn.example.org:5349?transport=tcp', 'turn:turn.example.org'], username: 'u', credential: 'c' },
+  ])
+  assert.deepEqual(iceServerHosts(parsed.servers), ['stun.example.org:3478 (STUN)', 'turn.example.org:5349 (TURN over TLS)', 'turn.example.org (TURN)'])
+  // The rules for credentials hold in any case.
+  assert.match(parseIceServers(setting([{ urls: 'TURN:turn.example.org' }])).problems.join(' | '), /needs both a username and a credential/)
+  assert.match(parseIceServers(setting([{ urls: 'Stuns:stun.example.org', username: 'u', credential: 'c' }])).problems.join(' | '), /only turn: and turns: servers take/)
+})
+
 test('a setting may have blank space around it, and the servers come back in a new list each time', () => {
   const raw = `\n  ${setting([{ urls: ['stun:stun.example.org:3478'] }])}  \n`
   const config = createPeerConnectionConfig(raw, recorder())
@@ -132,7 +148,6 @@ const INVALID: Array<[string, string, RegExp]> = [
   ['a number for urls', setting([{ urls: 7 }]), /entry 1 has no urls/],
   ['a number in the urls', setting([{ urls: [7] }]), /entry 1, url 1 is not a string/],
   ['an address that is not an ICE address', setting([{ urls: 'https://stun.example.org' }]), /entry 1, url 1 does not start with stun:, stuns:, turn: or turns:/],
-  ['a scheme in capitals', setting([{ urls: 'STUN:stun.example.org' }]), /does not start with/],
   ['a space before the scheme', setting([{ urls: ' stun:stun.example.org' }]), /does not start with/],
   ['a host with no scheme', setting([{ urls: 'stun.example.org:3478' }]), /does not start with/],
   ['two slashes after the scheme', setting([{ urls: 'stun://stun.example.org:3478' }]), /no \/\/, space, user name or password/],
@@ -292,11 +307,11 @@ const PUBLIC_HOSTS = [
   ['openrelay', 'metered', 'ca'],
 ].map((labels) => labels.join('.'))
 
-/** Which of the named public hosts a text holds. */
-const namedPublicHosts = (text: string) => PUBLIC_HOSTS.filter((host) => text.includes(host))
+/** Which of the named public hosts a text holds, in any case. */
+const namedPublicHosts = (text: string) => PUBLIC_HOSTS.filter((host) => text.toLowerCase().includes(host))
 
 /** An ICE address in quotes, as code, JSON and a doc's code span write one: its scheme, and the text after it up to the next break. */
-const ICE_ADDRESS = /(?<=['"`])(stuns?|turns?):((?:\[[^\]\s'"`]*\])?[^'"`\s,;)\]}]*)/g
+const ICE_ADDRESS = /(?<=['"`])(stuns?|turns?):((?:\[[^\]\s'"`]*\])?[^'"`\s,;)\]}]*)/gi
 
 /** The host of what follows an address's scheme: no `//`, no user name, no query, no port. */
 function hostOf(afterScheme: string): string {
@@ -323,7 +338,7 @@ function isPublicHost(host: string): boolean {
 
 /** The public hosts that ICE addresses in a text name. */
 function publicIceHosts(text: string): string[] {
-  return [...text.matchAll(ICE_ADDRESS)].map((found) => hostOf(found[2]!)).filter(isPublicHost)
+  return [...text.matchAll(ICE_ADDRESS)].map((found) => hostOf(found[2]!).toLowerCase()).filter(isPublicHost)
 }
 
 test('source shape: no file names a public STUN or TURN host, as the two public ones this code used to be built with', () => {
@@ -362,6 +377,8 @@ test('the sweeps find what they are for: each public host, each scheme, a user n
   assert.deepEqual(hit(address('turn', `user:pass@${google}`, ':3478')), [google], 'a user name in the address does not hide the host')
   assert.deepEqual(hit(address('stun', '8.8.8.8', ':3478')), ['8.8.8.8'])
   assert.deepEqual(hit(address('stun', '[2001:db8::1]', ':3478')), ['[2001:db8::1]'])
+  assert.deepEqual(hit(address('STUN', google.toUpperCase(), ':19302')), [google], 'capitals do not hide it')
+  assert.deepEqual(namedPublicHosts(`{ host: '${google.toUpperCase()}' }`), [google], 'nor the name alone')
   assert.deepEqual(publicIceHosts(`urls: "${address('stun', google, ':19302')}"`), [google], 'double quotes')
   assert.deepEqual(publicIceHosts(`{"urls":"${address('stun', google)}"}`), [google], 'JSON')
   assert.deepEqual(publicIceHosts('use `' + address('stun', google, ':19302') + '` here'), [google], 'a doc\'s code span')
