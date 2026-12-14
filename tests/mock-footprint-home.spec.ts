@@ -276,6 +276,41 @@ test.describe('Home', () => {
     expect(await page.evaluate((key) => localStorage.getItem(key), PLACE_SELECTION_SESSION_KEY)).toBe(JSON.stringify({ projectId: 'workshop' }))
   })
 
+  test('A08: a place this account doesn\'t own is listed under Shared with you, with its role and its rooms', async ({ page }) => {
+    const corner = { ...place('corner', 'Corner shop', [['front', 'Front'], ['back', 'Back room']]), access: { owned: false, role: 'viewer' } }
+    await scanServer(page, {
+      places: [{ ...HOME, access: { owned: true, role: 'owner' } }, corner] as Place[],
+      worlds: { home: HOME_WORLD, corner: { scans: [scan('s-front', 'front', at(3)), scan('s-back', 'back', at(3))], things: things('front', 6), jobs: [], editPatches: [] } },
+    })
+    await openHome(page, { projectId: 'home' })
+    await page.getByRole('button', { name: 'Home' }).first().click()
+    const sheet = page.getByRole('dialog', { name: 'Your places' })
+    await expect(sheet.getByRole('list', { name: 'Your places' }).locator('.fp-place-name')).toHaveText(['Home'])
+    await expect(sheet.getByRole('heading', { name: 'Shared with you' })).toBeVisible()
+    const shared = sheet.getByRole('list', { name: 'Shared with you' }).locator('.fp-place')
+    await expect(shared).toHaveCount(1)
+    await expect(shared.locator('.fp-place-name')).toHaveText('Corner shop Can look')
+    await expect(shared.locator('.fp-pill')).toHaveText('Can look')
+    await expect(shared.locator('.fp-place-meta')).toHaveText('2 rooms.', { timeout: 15_000 })
+    await expect(shared).toHaveAccessibleName(/^Corner shop Can look 2 rooms\.$/)
+  })
+
+  test('A08 on a phone with no place yet lists the Home a first save makes, open', async ({ page }) => {
+    await scanServer(page, { places: [], worlds: {} })
+    await openHome(page)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Home')
+    await page.getByRole('button', { name: 'Home' }).first().click()
+    const sheet = page.getByRole('dialog', { name: 'Your places' })
+    const cards = sheet.locator('.fp-place')
+    await expect(cards.locator('.fp-place-name')).toHaveText(['Home'])
+    await expect(cards.locator('.fp-place-meta')).toHaveText(['No rooms yet'])
+    await expect(cards.first()).toHaveAttribute('aria-current', 'true')
+    await expect(cards.first().locator('.fp-row-check')).toHaveText('Open')
+    await cards.first().click()
+    await expect(sheet).toBeHidden()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Home')
+  })
+
   test('New place asks for a name, then makes a building and opens it on Home', async ({ page }) => {
     const server = await scanServer(page)
     await openHome(page, { projectId: 'home' })
