@@ -54,12 +54,16 @@ test('the baseline blocks in the document are what the command prints, to the ch
   assert.ok(DOC.includes(`\`\`\`text\n${medium}\n\`\`\``), 'the medium table is in the document as printed')
 })
 
-test('the tables of the Things-with-sizes section are what the commands print, to the character', () => {
-  const lines = printed(['--synthetic', '--seed', '1', '--noise', 'all', '--thing-sizes']).split('\n')
-  const ladderStart = lines.findIndex((line) => line.startsWith('Pooled over all rooms')) + 1
-  const ladder = lines.slice(ladderStart, lines.findIndex((line, index) => index > ladderStart && line === '')).join('\n')
-  assert.ok(ladder.startsWith('noise   F1@.25'), ladder)
-  assert.ok(DOC.includes(`\`\`\`text\n${ladder}\n\`\`\``), 'the pooled ladder with sizes is in the document as printed')
+test('the Things-with-sizes section: the ladder with sizes is the baseline\'s, and its Things table is what the commands print', () => {
+  const ladderOf = (args: string[]): string => {
+    const lines = printed(args).split('\n')
+    const start = lines.findIndex((line) => line.startsWith('Pooled over all rooms')) + 1
+    return lines.slice(start, lines.findIndex((line, index) => index > start && line === '')).join('\n')
+  }
+  const sized = ladderOf(['--synthetic', '--seed', '1', '--noise', 'all', '--thing-sizes'])
+  assert.ok(sized.startsWith('noise   F1@.25'), sized)
+  assert.equal(sized, ladderOf(['--synthetic', '--seed', '1', '--noise', 'all']), 'the document says the ladder with sizes is the baseline\'s')
+  assert.ok(DOC.includes("so the ladder this prints is the baseline's"), 'and the document says so')
 
   // The Things the matcher made, written as world files and scored for overlap by the harness's own command.
   const folder = mkdtempSync(join(tmpdir(), 'eval-rooms-doc-'))

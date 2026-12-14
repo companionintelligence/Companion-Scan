@@ -375,9 +375,9 @@ function sidecarBox(box: Box3): ObjectBox | null {
 export function sightingsForMatcher(set: PredictionSet, index: number, thingSizes = false): DetectionLike[] {
   return thingLikesForScan(
     { scanId: set.scanId, sessionId: null, capturedAt: set.capturedAt ?? new Date(Date.UTC(2000, 0, 1, 0, 0, index)).toISOString(), localToWorld: null },
-    set.boxes.map((box) => {
-      const obb = thingSizes ? sidecarBox(box) : null
-      return { label: box.label, confidence: box.score ?? null, worldPos: { x: box.center[0], y: box.center[1], z: box.center[2] }, objectId: box.id, ...(obb ? { obb } : {}) }
+    set.boxes.map((item) => {
+      const box = thingSizes ? sidecarBox(item) : null
+      return { label: item.label, confidence: item.score ?? null, worldPos: { x: item.center[0], y: item.center[1], z: item.center[2] }, objectId: item.id, ...(box ? { box } : {}) }
     }),
   )
 }

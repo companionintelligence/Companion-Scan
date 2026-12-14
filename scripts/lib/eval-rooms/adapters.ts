@@ -4,9 +4,9 @@
  *
  *  - `boxes`: the plain format of this harness (format.ts).
  *  - `scan-world`: a Scan world file (`WorldProject`, src/world/types.ts): one box per Thing. The position is the box
- *    centre. The size and turn are the Thing's `extents` (a size and a rotation, src/world/types.ts) when it has them; else
- *    the size comes from the Thing's facts (`lengthMm`, `widthMm`, `heightMm`) when all three are there, with yaw 0 because
- *    a Thing with no extents has no rotation.
+ *    centre. The size and turn are those of the Thing's representative observation's `box` (the sighting that made the Thing,
+ *    the one `Thing.representativeTargetId` names) when it has one; else the size comes from the Thing's facts (`lengthMm`,
+ *    `widthMm`, `heightMm`) when all three are there, with yaw 0 because a Thing with no box has no rotation.
  *  - `scan-sidecar`: a scan's upload sidecar (`<base>.json`, `detections`), read with the server's own reader
  *    (server/world/sidecar_detections.ts): the oriented box (`obb`) when a detection has one, else as a Thing.
  *  - `spatial-entities`: the output of Meta XR Operator's `openxr_list_spatial_entities`: `{base_space, entity_count,
@@ -99,11 +99,16 @@ export function fromScanWorld(value: unknown, where: string, defaults: Predictio
   const file = record(value, where)
   const set = emptySet(where, defaults, 'scan world')
   const best = new Map<string, number>()
+  // Each Thing's representative sighting is the one whose targetId the Thing names: its box gives the Thing its size and turn.
+  const boxes = new Map<string, { box: unknown; at: string }>()
   for (const [index, entry] of array(file['thingObservations'] ?? [], `${where}.thingObservations`).entries()) {
     const observation = record(entry, `${where}.thingObservations[${index}]`)
     const confidence = observation['confidence']
     if (typeof observation['thingId'] === 'string' && typeof confidence === 'number' && Number.isFinite(confidence)) {
       best.set(observation['thingId'], Math.max(best.get(observation['thingId']) ?? -Infinity, confidence))
+    }
+    if (typeof observation['thingId'] === 'string' && typeof observation['targetId'] === 'string' && observation['box'] !== undefined && observation['box'] !== null) {
+      boxes.set(`${observation['thingId']}\n${observation['targetId']}`, { box: observation['box'], at: `${where}.thingObservations[${index}].box` })
     }
   }
   let unsized = 0
@@ -119,14 +124,14 @@ export function fromScanWorld(value: unknown, where: string, defaults: Predictio
     const label = normalizeThingLabel(text(thing['canonicalLabel'], `${at}.canonicalLabel`))
     const center = xyz(thing['position'], `${at}.position`)
     const score = best.has(id) ? { score: best.get(id)! } : {}
-    // Its extents when it has them: a size and a turn about the position, in the frame of the position.
-    if (thing['extents'] !== undefined && thing['extents'] !== null) {
-      const extents = record(thing['extents'], `${at}.extents`)
-      const size = xyz(extents['size'], `${at}.extents.size`)
-      if (!(size[0] > 0 && size[1] > 0 && size[2] > 0)) fail(`${at}.extents.size`, 'must have three sides greater than zero')
-      const box = boxFromPose({ id, label, center, rotation: xyzw(extents['rotation'], `${at}.extents.rotation`), extents: size, ...score })
-      if (box.tilted) tilted++
-      set.boxes.push(box)
+    const representative = typeof thing['representativeTargetId'] === 'string' ? boxes.get(`${id}\n${thing['representativeTargetId']}`) : undefined
+    if (representative) {
+      const box = record(representative.box, representative.at)
+      const size = xyz(box['size'], `${representative.at}.size`)
+      if (!(size[0] > 0 && size[1] > 0 && size[2] > 0)) fail(`${representative.at}.size`, 'must have three sides greater than zero')
+      const posed = boxFromPose({ id, label, center, rotation: xyzw(box['rotation'], `${representative.at}.rotation`), extents: size, ...score })
+      if (posed.tilted) tilted++
+      set.boxes.push(posed)
       return
     }
     const size = sizeFromFacts(thing['facts'])
@@ -136,7 +141,7 @@ export function fromScanWorld(value: unknown, where: string, defaults: Predictio
   })
   if (unsized > 0) set.notes.push(countNote(unsized, 'Thing has no size in its facts: it has no box to overlap, so the overlap metrics leave it out', 'Things have no size in their facts: they have no box to overlap, so the overlap metrics leave them out'))
   if (fromFacts > 0) set.notes.push('a Thing has no rotation: the boxes made from facts are not turned (yaw 0)')
-  if (tilted > 0) set.notes.push(countNote(tilted, `Thing's extents lean more than ${TILT_TOLERANCE_DEG} degrees and are scored as their axis-aligned bound`, `Things' extents lean more than ${TILT_TOLERANCE_DEG} degrees and are scored as their axis-aligned bound`))
+  if (tilted > 0) set.notes.push(countNote(tilted, `Thing's box leans more than ${TILT_TOLERANCE_DEG} degrees and is scored as its axis-aligned bound`, `Things' boxes lean more than ${TILT_TOLERANCE_DEG} degrees and are scored as their axis-aligned bound`))
   return set
 }
 

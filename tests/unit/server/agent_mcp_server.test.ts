@@ -103,6 +103,19 @@ const INPUTS: Record<string, ScanInput[]> = {
   ],
 }
 
+/** A chair that drifted 0.6 m between four placed walks: one stored Thing, flagged for review (ticket 0001). */
+const DRIFT_INPUTS: ScanInput[] = [0, 1, 2, 3].map((i) => ({
+  scan: placedScan(`drift-${i + 1}`, `2026-11-${10 + i}T18:00:00.000Z`),
+  meta: { detections: [d('chair', i * 0.6, 1)] },
+  cameraPath: WALK,
+}))
+const drifted = runThingCorrespondence(
+  { worldId: 'world-drift', things: [], thingObservations: [] },
+  DRIFT_INPUTS.flatMap((input) => thingLikesForScan(input.scan, readSidecarDetections(input.meta['detections']))),
+)
+const DRIFT = { ...world('drift', 'Drift', DRIFT_INPUTS.map((input) => input.scan)), things: drifted.things, thingObservations: drifted.observations } as WorldProject
+INPUTS['drift'] = DRIFT_INPUTS
+
 function fakeSource(worlds: WorldProject[]): PlaceSource {
   return {
     places: async () => worlds,
@@ -235,6 +248,26 @@ test('describe_place answers the square-footage, seating, colour and material qu
   assertEquals((place['materials'] as Array<Structured>).map((m) => m['value']), ['fabric', 'wood', 'metal'])
   assertEquals((place['scans'] as Array<Structured>)[0]!['device'], 'Oculus Quest 3')
   await client.close()
+})
+
+test('an object whose sightings spread wider than its size allows is flagged, and the counts that include it are low confidence (ticket 0001)', async () => {
+  assertEquals(drifted.things.length, 1)
+  assertEquals(drifted.things[0]!.review?.reason, 'member-spread')
+  const client = await connect({ worlds: [DRIFT] })
+  const call = async (name: string, args: Record<string, unknown> = {}) => structured(await client.callTool({ name, arguments: args }))
+  const listed = await call('list_objects')
+  assertEquals((listed['objects'] as Structured[]).map((o) => [o['label'], o['needsReview']]), [['chair', true]])
+  assert((listed['notes'] as string[]).some((n) => n.startsWith('1 object needs review')), 'the notes say why')
+  assertEquals(((await call('find_object', { query: 'chair' }))['objects'] as Structured[]).map((o) => o['needsReview']), [true])
+  assertEquals(((await call('count_objects'))['total'] as Structured)['confidence'], 'low')
+  assertEquals(((await call('describe_place'))['objectCount'] as Structured)['confidence'], 'low')
+  assertEquals(((await call('estimate_seating'))['seats'] as Structured)['confidence'], 'low')
+
+  // A Place whose objects are all within their limit is unchanged.
+  const home = await connect()
+  const homeCall = async (name: string, args: Record<string, unknown> = {}) => structured(await home.callTool({ name, arguments: { place: 'home', ...args } }))
+  assertEquals(((await homeCall('list_objects'))['objects'] as Structured[]).every((o) => o['needsReview'] === false), true)
+  assertEquals(((await homeCall('count_objects'))['total'] as Structured)['confidence'], 'medium')
 })
 
 test('estimate_seating says whether 30 guests fit', async () => {

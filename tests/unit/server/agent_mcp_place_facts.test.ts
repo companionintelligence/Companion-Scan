@@ -25,7 +25,7 @@ import {
   SQFT_PER_M2,
   walkEnds,
 } from '../../../server/agent_mcp/place_facts.ts'
-import { EVIDENCE_MAX, figure, type SizeValue } from '../../../server/agent_mcp/answer_contract.ts'
+import { EVIDENCE_MAX, figure, METHODS, type SizeValue } from '../../../server/agent_mcp/answer_contract.ts'
 import { changesSince, findObjects, placeIndex } from '../../../server/agent_mcp/place_queries.ts'
 import { normalizeThingLabel, runThingCorrespondence, thingLikesForScan } from '../../../server/thing_match.ts'
 import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
@@ -108,6 +108,77 @@ test('ids stay the same from one request to the next, though the matcher runs ag
   assertEquals(again.map((o) => [o.id, o.observations]), first.map((o) => [o.id, o.observations]))
   assert(first.every((o) => /^thing-[0-9a-f]{16}$/.test(o.id)), first.map((o) => o.id).join(' '))
   assertEquals(new Set(first.map((o) => o.id)).size, first.length)
+})
+
+/** A scan's sofa as the sidecar writes it: a position, and the box the capture estimated for it (`obb`). */
+const sofaSeen = (x: number, withBox: boolean) => detection('sofa', x, 1, withBox
+  ? { obb: { center: { x, y: 0.4, z: 1 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, size: { x: 2.0, y: 0.85, z: 0.9 }, basis: 'bbox-at-distance' }, placement: 'scene-plane' }
+  : {})
+
+test('a sofa seen from two sides is one object when both sightings have a box, and two when they have none (ticket 0001)', () => {
+  const scans = (withBox: boolean): ScanInput[] => [
+    { scan: scanManifest({ ...placed('scan-a'), capturedAt: '2026-11-10T10:00:00.000Z' }), meta: { detections: [sofaSeen(2.0, withBox)] } },
+    { scan: scanManifest({ ...placed('scan-b'), capturedAt: '2026-11-11T10:00:00.000Z' }), meta: { detections: [sofaSeen(3.1, withBox)] } },
+  ]
+  const boxed = placeObjects(world(), scans(true)).objects
+  assertEquals(boxed.length, 1, '1.1 m is inside 0.6 of a 2 m box')
+  assertEquals(boxed[0]!.sightings, 2)
+  assertEquals(placeObjects(world(), scans(false)).objects.length, 2, 'with no box the fixed 0.75 m splits them')
+  // The ids do not change from one request to the next under the new rule either.
+  const again = placeObjects(world(), scans(true)).objects
+  assertEquals(again.map((o) => [o.id, o.observations]), boxed.map((o) => [o.id, o.observations]))
+  assert(/^thing-[0-9a-f]{16}$/.test(boxed[0]!.id), boxed[0]!.id)
+})
+
+/** A stored chair and table, the chair flagged for review (its sightings spread wider than one chair allows). */
+function flaggedChair(): Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'> {
+  const thing = (thingId: string, label: string, extra: Partial<Thing> = {}): Thing => ({
+    thingId, worldId: 'world-home', canonicalLabel: label, representativeTargetId: `scan-a:${label}_001:lod`, position: { x: 1, y: 0.4, z: 2 },
+    firstSeenScanId: 'scan-a', lastSeenScanId: 'scan-a', observationIds: [`obs-${thingId}`], createdAt: '2026-11-29T21:00:00.000Z', updatedAt: '2026-11-29T21:00:00.000Z',
+    origin: 'matcher', ...extra,
+  })
+  const sighting = (thingId: string, label: string): ThingObservation => ({
+    observationId: `obs-${thingId}`, thingId, scanId: 'scan-a', sessionId: 'sess-scan-a', targetId: `scan-a:${label}_001:lod`, label, canonicalLabel: label,
+    confidence: 0.9, worldPos: { x: 1, y: 0.4, z: 2 }, observedAt: null, origin: 'matcher',
+  })
+  return world(
+    [thing('thing-chair', 'chair', { review: { reason: 'member-spread', spreadM: 1.8, limitM: 1.125 } }), thing('thing-table', 'table')],
+    [sighting('thing-chair', 'chair'), sighting('thing-table', 'table')],
+  )
+}
+
+test('an object that needs review says so, and a count that includes it is low confidence (ticket 0001)', () => {
+  const a: ScanInput = { scan: placed('scan-a'), meta: { detections: [detection('lamp', 5, 5)] } }
+  const { objects, notes } = placeObjects(flaggedChair(), [a])
+  assertEquals(objects.map((o) => [o.label, o.needsReview]).sort(), [['chair', true], ['table', false]])
+  const [chair, table] = [objects.find((o) => o.label === 'chair')!, objects.find((o) => o.label === 'table')!]
+  assertEquals([countFigure([chair]).confidence, countFigure([table]).confidence], ['low', 'medium'])
+  assertEquals(countFigure(objects).confidence, 'low', 'one object that needs review makes the count of them all low')
+  assertEquals(labelCounts(objects).map((l) => [l.label, l.count.confidence]), [['chair', 'low'], ['table', 'medium']])
+  assertEquals(countFigure(objects).value, 2, 'it is still counted: the flag only says how far to trust the count')
+  assert(notes.some((n) => n.startsWith('1 object needs review: its sightings are spread wider than its size allows')), notes.join(' | '))
+  // Seats go by the same count.
+  assertEquals(estimateSeating(objects).seats.confidence, 'low')
+  // find_object lists it with the flag.
+  assertEquals(findObjects(placeObjects(flaggedChair(), [a]).things, 'chair', placeIndex([a], [])).map((found) => [found.label, found.needsReview]), [['chair', true]])
+  assertEquals(findObjects(placeObjects(flaggedChair(), [a]).things, 'table', placeIndex([a], [])).map((found) => [found.label, found.needsReview]), [['table', false]])
+})
+
+test('objects of a world with no flag do not need review, and the count keeps its confidence', () => {
+  const scan: ScanInput = { scan: placed('scan-a'), meta: { detections: [detection('chair', 1, 1)] } }
+  const { objects, notes } = placeObjects(world(), [scan])
+  assertEquals(objects.map((o) => o.needsReview), [false])
+  assertEquals(countFigure(objects).confidence, 'medium')
+  assert(!notes.some((n) => n.includes('needs review') || n.includes('need review')), notes.join(' | '))
+})
+
+test("the merge note states the rule by size, and the count's method says how objects were merged (ticket 0001)", () => {
+  const scan: ScanInput = { scan: placed('scan-a'), meta: { detections: [detection('chair', 1, 1)] } }
+  const note = placeObjects(world(), [scan]).notes.find((n) => n.startsWith('Objects come from a small vision model'))
+  assert(note !== undefined)
+  assert(note.includes("within 0.6 of their boxes' mean longest side (at least 0.75 m for an estimated box) or their boxes overlap, and within 0.75 m when either has no box"), note)
+  assert(!note.includes('merge only within 0.75 m'), note)
+  assertEquals(METHODS['thing-count'], 'objects after repeat sightings of one kind were merged, by size or overlapping boxes')
 })
 
 test('two scans outside the Place frame are counted on their own, and the answer says so', () => {

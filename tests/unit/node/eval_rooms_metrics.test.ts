@@ -309,7 +309,7 @@ test('the same inputs give the same evaluation twice, whatever ids the matcher m
 
 const SIZED = defaultOptions({ thingSizes: true })
 
-test('identity with sizes: a big object seen from the other side is one Thing, and a chair in a row is not merged into its neighbour', () => {
+test('identity with sizes: a big object seen from the other side is one Thing, and an estimated box is no nearer than the fixed radius', () => {
   // The sofa as in the test above: seen 0.8 m from the truth. With its box the matcher follows it (0.6 of 2 m is 1.2 m).
   const truth = room([box('sofa', 'sofa', 0, 0, [2, 0.85, 0.9]), box('chair', 'chair', 3, 0, [0.6, 0.9, 0.6])])
   const first = scan(truth.boxes.map((b) => ({ ...b, id: `a-${b.id}` })), { scanId: 'a', capturedAt: stamp(0) })
@@ -318,14 +318,16 @@ test('identity with sizes: a big object seen from the other side is one Thing, a
   const counts = identityCounts(truth, [first, second], SIZED)!
   assert.deepEqual([counts.truePairs, counts.predictedPairs, counts.correctPairs, counts.things], [2, 2, 2, 2])
 
-  // Three chairs in a row, 0.6 m apart. One scan saw the first two, the other only the third: no object is seen twice.
+  // Three chairs in a row, 0.6 m apart. One scan saw the first two, the other only the third: no object is seen twice. The
+  // synthetic boxes are estimates, and an estimated box is never matched nearer than the fixed 0.75 m, so the third chair is
+  // still called the second, moved, with or without its box: the rule only makes big objects merge more readily.
   const row = room([box('c1', 'chair', 0, 0, [0.5, 0.9, 0.5]), box('c2', 'chair', 0.6, 0, [0.5, 0.9, 0.5]), box('c3', 'chair', 1.2, 0, [0.5, 0.9, 0.5])])
   const a = scan([{ ...row.boxes[0]!, id: 'a-c1' }, { ...row.boxes[1]!, id: 'a-c2' }], { scanId: 'a', capturedAt: stamp(0) })
   const b = scan([{ ...row.boxes[2]!, id: 'b-c3' }], { scanId: 'b', capturedAt: stamp(1) })
-  const points = identityCounts(row, [a, b], OPTIONS)!
-  assert.deepEqual([points.truePairs, points.predictedPairs, points.correctPairs], [0, 1, 0], 'the 0.75 m radius calls the third chair the second, moved')
-  const sized = identityCounts(row, [a, b], SIZED)!
-  assert.deepEqual([sized.truePairs, sized.predictedPairs, sized.correctPairs], [0, 0, 0])
+  for (const options of [OPTIONS, SIZED]) {
+    const result = identityCounts(row, [a, b], options)!
+    assert.deepEqual([result.truePairs, result.predictedPairs, result.correctPairs], [0, 1, 0])
+  }
 })
 
 test('identity with sizes leaves a prediction with no size as a point, and changes nothing when no box has a size', () => {
