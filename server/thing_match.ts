@@ -222,7 +222,12 @@ export function thingCandidates<T extends Pick<Thing, 'canonicalLabel' | 'positi
   pos: Vec3,
   extents?: ThingExtents,
 ): T[] {
-  const near = things.filter(thing => distance(thing.position, pos) <= matchRadiusM(thing.extents, extents))
+  // The widest any pair's radius can be bounds the cheap test; the pair's own radius is worked out only for what passes it.
+  const widest = Math.max(THING_MATCH_RADIUS_M, THING_SIZE_MATCH_MAX_M)
+  const near = things.filter(thing => {
+    const d = distance(thing.position, pos)
+    return d <= widest && d <= matchRadiusM(thing.extents, extents)
+  })
   const canonical = normalizeThingLabel(label)
   const byCanon = near.filter(thing => thing.canonicalLabel === canonical)
   if (byCanon.length > 0) return byCanon
