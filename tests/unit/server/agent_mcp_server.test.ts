@@ -257,11 +257,19 @@ test('an object whose sightings spread wider than its size allows is flagged, an
   const call = async (name: string, args: Record<string, unknown> = {}) => structured(await client.callTool({ name, arguments: args }))
   const listed = await call('list_objects')
   assertEquals((listed['objects'] as Structured[]).map((o) => [o['label'], o['needsReview']]), [['chair', true]])
-  assert((listed['notes'] as string[]).some((n) => n.startsWith('1 object needs review')), 'the notes say why')
-  assertEquals(((await call('find_object', { query: 'chair' }))['objects'] as Structured[]).map((o) => o['needsReview']), [true])
-  assertEquals(((await call('count_objects'))['total'] as Structured)['confidence'], 'low')
-  assertEquals(((await call('describe_place'))['objectCount'] as Structured)['confidence'], 'low')
-  assertEquals(((await call('estimate_seating'))['seats'] as Structured)['confidence'], 'low')
+  const found = await call('find_object', { query: 'chair' })
+  assertEquals((found['objects'] as Structured[]).map((o) => o['needsReview']), [true])
+  const counted = await call('count_objects')
+  const described = await call('describe_place')
+  const seating = await call('estimate_seating')
+  assertEquals((counted['total'] as Structured)['confidence'], 'low')
+  assertEquals((described['objectCount'] as Structured)['confidence'], 'low')
+  assertEquals((seating['seats'] as Structured)['confidence'], 'low')
+  // All five say how many objects need review, and why that matters: in the notes, or for the seating answer in its assumptions.
+  for (const answer of [listed, found, counted, described]) {
+    assert((answer['notes'] as string[]).some((n) => n.startsWith('1 object needs review: its sightings are spread wider than its size allows')), JSON.stringify(answer['notes']))
+  }
+  assert((seating['assumptions'] as string[]).some((n) => n.startsWith('1 of the seating objects needs review: its sightings are spread wider than its size allows')), JSON.stringify(seating['assumptions']))
 
   // A Place whose objects are all within their limit is unchanged.
   const home = await connect()

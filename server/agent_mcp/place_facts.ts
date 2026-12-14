@@ -950,6 +950,10 @@ export function estimateSeating(objects: readonly PlaceObject[], guests?: number
     `A sofa seats one adult per ${SEAT_WIDTH_M} m of its length when the vision model estimated its size, else 3; a bench likewise, else 2.`,
     'Beds, the floor and standing room are not counted.',
   ]
+  const review = seating.filter((object) => object.needsReview).length
+  if (review > 0) {
+    assumptions.push(`${review} of the seating objects ${review === 1 ? 'needs' : 'need'} review: ${review === 1 ? 'its sightings are' : 'their sightings are'} spread wider than ${review === 1 ? 'its' : 'their'} size allows, so ${review === 1 ? 'it may be' : 'each may be'} more than one object merged into one, and the seat counts are low confidence.`)
+  }
   const result: SeatingEstimate = { seats: seatFigure(seats, seating), byType, beds: countFigure(beds), assumptions }
   if (byFrame.size > 1) result.seatsAtLeast = seatFigure(mostInOneFrame.seats, mostInOneFrame.list)
   if (guests !== undefined && Number.isFinite(guests) && guests > 0) {

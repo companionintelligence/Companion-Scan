@@ -210,7 +210,8 @@ export interface ThingReview {
 - [x] `thingLikesForScan` carries a box through a turned, translated `localToWorld`.
 - [x] `agent_mcp_place_facts`: `needsReview`, the `low` confidence of a count that includes it, and the new note.
 - [x] Every changed tool's answer still passes its output schema.
-- [ ] `world-hand-over` passes, since `server/main.ts` changed.
+- [x] `world-hand-over` passes, since `server/main.ts` changed. (`npm run spec:world`: 67 of 67 steps; `agentctl spec check --frozen`:
+  16 ok, 6 warn, 0 error.)
 
 ```
 npm run typecheck:server

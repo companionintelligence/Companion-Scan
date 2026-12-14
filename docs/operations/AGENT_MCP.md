@@ -226,7 +226,8 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   A sighting or a Thing with no box is matched within 0.75 m, as before. Within one scan the capture's own 0.4 m decides, since a scan
   lists an object once. An object whose sightings spread over more than 1.5 times the longest side of its first sighting's box (1.5
   times 0.75 m when that has no box) has `needsReview: true`: it may be several objects merged into one. It is still listed and
-  counted, every count that includes it is low confidence, and the notes say how many there are
+  counted, every count that includes it is low confidence, and the notes say how many there are (`estimate_seating` says it in its
+  assumptions)
   (`tests/unit/server/agent_mcp_place_facts.test.ts`, `tests/unit/server/thing_match.test.ts`).
 - **Ids** of a Thing matched in memory are made from the sighting it was first made from, and an observation's from its
   scan and GLB node, so they are the same on every request; the matcher's own are random.
