@@ -18,6 +18,7 @@ import { registerHooks } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { PIPELINE_GRACE_MS, pipelineDrewRecently, startFrameLoop } from '../../../src/ui/frame-loop.ts'
+import { FakeDocument } from '../../support/fake-dom.ts'
 
 /** How the load hook compiles a file Node cannot strip: Node 26's stripTypeScriptTypes has no transform mode. */
 const TRANSPILE = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
@@ -104,53 +105,19 @@ test('the pipeline grace: a pipeline draw in the last PIPELINE_GRACE_MS keeps th
 
 // ── The overlay, on a runtime with no pipeline module ────────────────────────────────────────────
 
-const registry = new Map<string, El>()
-
-class El {
-  readonly tag: string
-  className = ''
-  textContent = ''
-  dataset: Record<string, string> = {}
-  // Placement is passed as CSS custom properties (the stylesheet consumes them); a fake keeps them by name.
-  style: Record<string, unknown> & { setProperty(name: string, value: string): void } = {
-    setProperty(name: string, value: string) { this[name] = value },
+/** The camera's page: its overlay, the shutter and the feed, drawn 400 by 800. */
+function installDocument(): FakeDocument {
+  const doc = new FakeDocument()
+  for (const id of ['ar-overlay', 'capture-btn', 'camerafeed']) {
+    const el = doc.createElement('div')
+    el.id = id
+    doc.body.append(el)
   }
-  children: El[] = []
-  parent: El | null = null
-  private _id = ''
-  readonly classList = {
-    add: (name: string) => { this.className = `${this.className} ${name}`.trim() },
-    remove: (name: string) => { this.className = this.className.split(' ').filter((n) => n !== name).join(' ') },
-    contains: (name: string) => this.className.split(' ').includes(name),
-  }
-  constructor(tag: string) { this.tag = tag }
-  get id(): string { return this._id }
-  set id(value: string) { this._id = value; registry.set(value, this) }
-  append(...nodes: El[]): void { for (const node of nodes) { node.parent = this; this.children.push(node) } }
-  appendChild(node: El): El { this.append(node); return node }
-  remove(): void { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this) }
-  addEventListener(): void {}
-  querySelector(selector: string): El | null {
-    const want = selector.startsWith('.') ? selector.slice(1) : selector
-    const walk = (node: El): El | null => {
-      for (const child of node.children) {
-        if (child.className.split(' ').includes(want)) return child
-        const found = walk(child)
-        if (found) return found
-      }
-      return null
-    }
-    return walk(this)
-  }
-  getBoundingClientRect() { return { left: 0, top: 0, width: 400, height: 800 } }
-}
-
-function installDocument(): void {
-  registry.clear()
-  for (const id of ['ar-overlay', 'capture-btn', 'camerafeed']) new El('div').id = id
+  doc.getElementById('camerafeed')!.rect = { left: 0, top: 0, width: 400, height: 800 }
   const g = globalThis as unknown as Record<string, unknown>
-  g['document'] = { getElementById: (id: string) => registry.get(id) ?? null, createElement: (tag: string) => new El(tag) }
+  g['document'] = doc
   g['window'] = { innerWidth: 400, innerHeight: 800 }
+  return doc
 }
 
 const { DetectionStore } = await import('../../../src/scene/store.ts')
@@ -176,20 +143,22 @@ function lampAhead() {
   }
 }
 
-const pins = () => registry.get('ar-overlay')!.children.filter((child) => child.className.includes('ar-pin-wrap'))
+const marks = (doc: FakeDocument) => doc.getElementById('ar-overlay')!.querySelectorAll('.fp-ar')
 
-test('frame(): on a runtime with no pipeline module, the overlay places a pin from the provider\'s pose', async () => {
-  installDocument()
+test('frame(): on a runtime with no pipeline module, the overlay places a mark from the provider\'s pose', async () => {
+  const doc = installDocument()
   const store = new DetectionStore()
   const overlay = new AROverlay(store, false, provider as never)
   store.startArRun('run-A')
   await store.upsert(new Map([['lamp:0.0,0.0,-2.0', lampAhead() as never]]), new Map())
-  assert.equal(pins()[0]?.classList.contains('is-hidden'), true, 'a pin is built hidden')
-  assert.equal(pins()[0]?.style['--ar-pin-x'], undefined, 'and nothing has placed it yet')
+  assert.equal(marks(doc).length, 0, 'nothing is drawn until a frame places it')
   overlay.frame(10_000)
-  assert.equal(pins()[0]?.classList.contains('is-hidden'), false, 'the frame loop placed it, and showed it')
-  assert.ok(pins()[0]?.style['--ar-pin-x'] !== undefined && pins()[0]?.style['--ar-pin-y'] !== undefined, 'at a position it set')
-  assert.match(pins()[0]?.querySelector('.ar-pin-dist')?.textContent ?? '', /2\.0 m/, 'with its live distance')
+  const mark = marks(doc)[0]!
+  assert.ok(mark, 'the frame loop placed it')
+  assert.equal(mark.style.getPropertyValue('--x'), '200.0px', 'straight ahead, in the middle')
+  assert.equal(mark.style.getPropertyValue('--y'), '400.0px')
+  assert.equal(mark.querySelector('.fp-ar-word')?.textContent, 'lamp')
+  assert.equal(mark.querySelector('.fp-ar-dist')?.textContent, '2.0 m', 'with its live distance')
 })
 
 test('frame(): an empty scan costs nothing per frame', async () => {
@@ -199,13 +168,13 @@ test('frame(): an empty scan costs nothing per frame', async () => {
   const counting = { ...provider, getPose: () => { poses++; return provider.getPose() } }
   const overlay = new AROverlay(store, false, counting as never)
   overlay.frame(10_000)
-  assert.equal(poses, 0, 'no pin, so no camera is built')
+  assert.equal(poses, 0, 'no mark, so no camera is built')
 })
 
 test('source shape: main.ts runs the loop once AR is running, for every runtime', () => {
   const main = read('src/main.ts')
   const started = main.indexOf("document.getElementById('start-screen')?.remove()")
-  const loop = main.indexOf('startFrameLoop(() => arOverlay.frame())')
+  const loop = main.indexOf('startFrameLoop(() => {\n    arOverlay.frame()\n    observeFootprint()\n  })')
   assert.ok(started > 0 && loop > started, 'after the start screen is gone, which is after provider.start() resolved')
   assert.equal(main.split('startFrameLoop(').length, 2, 'started once')
   assert.doesNotMatch(main.slice(loop - 200, loop), /use8thWall/, 'not behind a runtime check')
@@ -214,7 +183,7 @@ test('source shape: main.ts runs the loop once AR is running, for every runtime'
 test('source shape: the 8th Wall pipeline still draws on 8th Wall, and notes when it did', () => {
   const overlay = read('src/ui/overlay.ts')
   assert.match(overlay, /onRender: \(\) => \{\n\s+self\._lastPipelineMs = performance\.now\(\)/)
-  assert.match(overlay, /if \(this\.pinMap\.size === 0 \|\| pipelineDrewRecently\(this\._lastPipelineMs, nowMs\)\) return/)
+  assert.match(overlay, /if \(pipelineDrewRecently\(this\._lastPipelineMs, nowMs\)\) return/)
   assert.doesNotMatch(overlay, /setStatus\(|setProgress\(/, 'the overlay writes no status line (FN-010)')
   assert.match(overlay, /more than 20 m away/, 'FN-018: the comment says the distance the code uses')
   assert.match(overlay, /const MAX_PIN_DISTANCE_M = 20/)

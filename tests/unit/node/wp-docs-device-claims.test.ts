@@ -290,11 +290,14 @@ test('O12: the bypass is reached the way the card allows, and the one-point butt
   assert.ok(o12.includes(RECORD_UNVERIFIED_LABEL) || /not in Place frame/.test(o12), 'a bypassed commit leaves its scan outside the Place frame')
 })
 
-test('O13: the needle and its label are the HUD\'s, and the row says when it is hidden again', () => {
+test('O13: the frame heading is a row in Developer tools, and the row says when it goes again', () => {
   const o13 = row('O13')
-  assert.ok(read('src/main.ts').includes('`frame heading ${'), 'the HUD writes "frame heading <n>°" under the compass')
-  assert.ok(o13.includes('frame heading'), 'O13 does not name the needle\'s label')
-  for (const when of [/one-point/, /Continue uncalibrated/, /Re-anchor/i, /lost a conflict|conflict/]) assert.match(o13, when, `O13 does not say the needle is hidden after ${when}`)
+  // The camera's compass went in wave 29 (docs/factory/29-footprint-redesign/0007); the heading is a Settings row.
+  assert.ok(read('src/main.ts').includes('frameHeadingLine = shown === null ? null : bearingWithNorth('), 'main.ts writes the row\'s words')
+  assert.ok(read('src/ui/fp/settings-copy.ts').includes("frameHeading: 'Frame heading'"), 'Developer tools names the row')
+  assert.ok(o13.includes('**Frame heading**'), 'O13 does not name the row')
+  assert.ok(o13.includes('Developer tools'), 'O13 does not say where the row is')
+  for (const when of [/one-point/, /Continue uncalibrated/, /Re-anchor/i, /lost a conflict|conflict/]) assert.match(o13, when, `O13 does not say the row goes after ${when}`)
 })
 
 test('the rows run O1 to O13 without a gap, and the documents that count them agree', () => {

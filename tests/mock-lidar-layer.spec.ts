@@ -116,7 +116,7 @@ async function installFakeIosScanAR(page: Page, lidar: LidarAnswer): Promise<voi
             lastPoseAt = performance.now() / 1000
             emit('pose', { timestamp: lastPoseAt, transform: identity, projection: perspective(60, aspect), tracking: 'normal' })
           }, 33)
-          // ARKit's feature points, which the scanner's own count (`#scan-stats`) is of, and which are not the LiDAR layer.
+          // ARKit's feature points, which the scanner's own count (`#camera-hud`'s `data-points`) is of, and which are not the LiDAR layer.
           pointsTimer = setInterval(() => {
             const points: number[] = []
             for (let i = 0; i < 30; i++) points.push((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, -1 - Math.random() * 2)
@@ -327,7 +327,7 @@ test.describe('the LiDAR layer in a page', () => {
     await installFakeIosScanAR(page, true)
     const uploads = await captureUploads(page)
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
 
     const counters = await scanAR(page)
     expect(counters.startOptions, 'one session').toHaveLength(1)
@@ -359,7 +359,7 @@ test.describe('the LiDAR layer in a page', () => {
     await page.addInitScript((key) => localStorage.setItem(key, 'on'), LIDAR_LAYER_KEY)
     const uploads = await captureUploads(page)
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
 
     // Asked for, and listened for, and sent: every batch is the same wall, so the cloud holds the wall once.
     await expect.poll(async () => (await scanAR(page)).lidarSent, { timeout: 30_000 }).toBeGreaterThanOrEqual(4)

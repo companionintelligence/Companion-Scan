@@ -79,6 +79,8 @@ export interface SettingsView {
   /** The web app only: where things in the camera's view get named. Null hides the row. */
   naming: { where: 'server' | 'device', device: boolean } | null
   autoPhotos: boolean
+  /** The walk's frame heading with its north (123° magnetic), moved here from the camera (ticket 0007). Null hides the row. */
+  frameHeading?: string | null
 }
 
 export interface SettingsHandlers {
@@ -392,7 +394,8 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
           title: ABOUT_COPY.autoPhotos,
           trailing: { kind: 'control', element: keyed(fpSwitch(doc, { label: ABOUT_COPY.autoPhotos, on: next.autoPhotos, onChange: (on) => handlers.setAutoPhotos(on) }), 'auto-photos') },
         }),
-      ])]
+        next.frameHeading ? fpRow(doc, { title: ABOUT_COPY.frameHeading, secondary: next.frameHeading }) : null,
+      ].filter((row): row is HTMLElement => row !== null))]
     })
   }
 

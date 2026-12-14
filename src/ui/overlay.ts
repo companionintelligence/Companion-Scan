@@ -1,28 +1,26 @@
 /**
- * AR overlay — 3D-projected label pins + the capture button.
+ * AR overlay: the camera's names and dots (the design's "AR names and dots", A10 and A12) and the shutter.
  *
- * Each detected object gets a pin that:
- *  - Builds a live Three.js PerspectiveCamera from the SLAM pose + camera intrinsics
- *    (since XR8.Threejs pipeline module is not loaded, we reconstruct the camera ourselves)
- *  - Projects world position → screen via frustum raycasting every render frame
- *  - Shows a coloured category dot + label + confidence + live distance
- *  - Scales with distance, hides when behind camera or more than 20 m away (MAX_PIN_DISTANCE_M)
- *  - Pulses briefly when newly added
+ * Each thing the walk placed gets a dot at its spot, projected through a camera built from the SLAM pose and the camera
+ * intrinsics every frame. Three at most carry a name pill with the live distance, and each shrinks to its dot after
+ * 3 s; dots that crowd merge into a count bubble; nothing sits in the top or bottom bands or on the HUD's glass. Where
+ * they go is ./ar-marks.ts's; this class projects and draws.
  *
  * What draws a frame: on 8th Wall, a camera pipeline module, in step with the engine's render. On every
  * runtime, src/main.ts's frame loop (./frame-loop.ts) calls frame(), which draws whenever that module
- * has not drawn recently. So WebXR and native ARKit or ARCore sessions get pins too (F-13).
+ * has not drawn recently. So WebXR and native ARKit or ARCore sessions get marks too (F-13).
  *
  * The status line is not this class's. Every write to it goes through src/main.ts's
  * setupStatusOverlay(), and from there through ./status-line.ts.
  */
 import * as THREE from 'three'
 import type { ARProvider } from '../ar/provider'
-import type { DetectionStore } from '../scene/store'
+import type { DetectionStore, StoredDetection } from '../scene/store'
 import { cameraViewRect, ndcToScreen } from './pin-geometry'
-import { categoryColor, categoryTextColor } from './category-color.ts'
 import { pipelineDrewRecently } from './frame-loop.ts'
 import { detectionSourceNote } from './detection-facts.ts'
+import { LOW_CONFIDENCE } from '../viewer/scan-health.ts'
+import { ArMarkLayout, type ArThing, type Rect } from './ar-marks.ts'
 
 declare const XR8: {
   addCameraPipelineModule(mod: object): void
@@ -30,27 +28,31 @@ declare const XR8: {
 
 export type CaptureButtonCallback = () => Promise<void>
 
-/** A pin further than this from the camera is hidden. */
+/** A thing more than 20 m away gets no mark. */
 const MAX_PIN_DISTANCE_M = 20
 
 export class AROverlay {
   private container: HTMLElement
   private captureBtn: HTMLButtonElement
-  private pinMap = new Map<string, HTMLDivElement>()
+  /** The marks drawn, by thing, and the count bubbles, by the things they stand for. */
+  private readonly dots = new Map<string, HTMLDivElement>()
+  private readonly bubbles = new Map<string, HTMLDivElement>()
+  private readonly layout = new ArMarkLayout()
   /** Reused Three.js camera — updated every frame from the SLAM pose */
   private _projCam: THREE.PerspectiveCamera | null = null
   /** performance.now() of the 8th Wall pipeline's last draw. Null until it has drawn, and on every other runtime. */
   private _lastPipelineMs: number | null = null
+  /** While the phone has lost its place nothing can be pinned to the room, so no mark shows (A11c1). */
+  private _suspended = false
 
   constructor(
     private readonly store: DetectionStore,
     private readonly use8thWall: boolean,
     private readonly provider: ARProvider,
   ) {
-    this.container = document.getElementById('ar-overlay')!
+    // The camera's marks layer (src/ui/fp/camera.ts), under its glass; the overlay itself where there is no camera HUD.
+    this.container = document.querySelector<HTMLElement>('#camera-hud .fp-cam-marks') ?? document.getElementById('ar-overlay')!
     this.captureBtn = document.getElementById('capture-btn') as HTMLButtonElement
-
-    store.subscribe(() => this.syncPins())
   }
 
   mount(onCapture: CaptureButtonCallback): void {
@@ -79,18 +81,26 @@ export class AROverlay {
     }
   }
 
-  /**
-   * One frame of src/main.ts's frame loop, on every runtime. Draws the pins from the provider's pose,
-   * unless the 8th Wall pipeline drew them within the last PIPELINE_GRACE_MS (./frame-loop.ts). With no
-   * pin to place, it does nothing, so an empty scan costs nothing per frame.
-   */
-  frame(nowMs: number = performance.now()): void {
-    if (this.pinMap.size === 0 || pipelineDrewRecently(this._lastPipelineMs, nowMs)) return
-    const cam = this._buildCameraFromProvider()
-    if (cam) this.tickPins(cam)
+  /** Hides every mark while the coach says the phone lost its place, and shows them again after. */
+  setSuspended(suspended: boolean): void {
+    if (suspended === this._suspended) return
+    this._suspended = suspended
+    this.container.classList.toggle('is-suspended', suspended)
   }
 
-  /** Draw the pins through `camera`. frame() is the per-frame caller. This takes a camera a caller already has. */
+  /**
+   * One frame of src/main.ts's frame loop, on every runtime. Draws the marks from the provider's pose,
+   * unless the 8th Wall pipeline drew them within the last PIPELINE_GRACE_MS (./frame-loop.ts). With no
+   * thing to place and none drawn, it does nothing, so an empty scan costs nothing per frame.
+   */
+  frame(nowMs: number = performance.now()): void {
+    if (this.store.currentRunDetections().size === 0 && this.dots.size === 0 && this.bubbles.size === 0) return
+    if (pipelineDrewRecently(this._lastPipelineMs, nowMs)) return
+    const cam = this._buildCameraFromProvider()
+    if (cam) this.tickPins(cam, nowMs)
+  }
+
+  /** Draw the marks through `camera`. frame() is the per-frame caller. This takes a camera a caller already has. */
   tick(camera: THREE.Camera): void {
     this.tickPins(camera)
   }
@@ -122,130 +132,137 @@ export class AROverlay {
     return this._projCam
   }
 
-  private syncPins(): void {
-    // A pin is drawn from a position in the live frame. An object an earlier run saved has a position in
-    // that run's frame, so it gets no pin (see DetectionStore.currentRunDetections).
-    const dets = this.store.currentRunDetections()
-
-    for (const [key, el] of this.pinMap) {
-      if (!dets.has(key)) {
-        el.remove()
-        this.pinMap.delete(key)
-      }
+  /** The HUD's glass that marks keep off, and the coach plate's foot. */
+  private _zoneGlass(): { avoid: Rect[], coachBottom: number | null } {
+    const avoid: Rect[] = []
+    let coachBottom: number | null = null
+    const hud = document.getElementById('camera-hud')
+    if (!hud || hud.hidden) return { avoid, coachBottom }
+    for (const el of hud.querySelectorAll<HTMLElement>('.fp-cam-top, .fp-coach, .fp-cam-panel, .fp-cam-shutter, .fp-cam-well')) {
+      if (el.hidden) continue
+      const r = el.getBoundingClientRect()
+      if (r.width === 0 && r.height === 0) continue
+      avoid.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+      if (el.classList.contains('fp-coach')) coachBottom = r.bottom
     }
-
-    for (const [key, det] of dets) {
-      const pinned = this.pinMap.get(key)
-      if (pinned) {
-        // A relabel, here or in the drawer, shows on the pin the object already has.
-        const shown = pinned.querySelector<HTMLElement>('.ar-pin-label')
-        if (shown && shown.textContent !== det.label) shown.textContent = det.label
-        continue
-      }
-
-      const color = categoryColor(det.label)
-      const textColor = categoryTextColor(det.label)
-
-      const wrap = document.createElement('div')
-      wrap.className = 'ar-pin-wrap is-hidden'
-      wrap.style.setProperty('--ar-pin-color', color)
-      wrap.style.setProperty('--ar-pin-text-color', textColor)
-      wrap.dataset['key'] = key
-
-      // Pill label
-      const pill = document.createElement('div')
-      pill.className = 'ar-pin-pill'
-
-      const dot = document.createElement('span')
-      dot.className = 'ar-pin-dot'
-
-      const labelSpan = document.createElement('span')
-      labelSpan.className = 'ar-pin-label'
-      labelSpan.textContent = det.label
-
-      const confSpan = document.createElement('span')
-      confSpan.className = 'ar-pin-conf'
-      // A tag placed by hand, or an object of the room setup, has no model confidence: it says where it came from.
-      confSpan.textContent = detectionSourceNote(det) ?? `${Math.round(det.confidence * 100)}%`
-
-      const distSpan = document.createElement('span')
-      distSpan.className = 'ar-pin-dist'
-
-      pill.append(dot, labelSpan, confSpan, distSpan)
-
-      // Anchor dot at the world-point location on screen
-      const anchor = document.createElement('div')
-      anchor.className = 'ar-pin-anchor'
-
-      // Connector line between anchor and pill
-      const line = document.createElement('div')
-      line.className = 'ar-pin-line'
-
-      wrap.append(anchor, line, pill)
-      wrap.classList.add('entering')
-      this.container.appendChild(wrap)
-      this.pinMap.set(key, wrap)
-      // Remove entrance class after animation completes
-      setTimeout(() => wrap.classList.remove('entering'), 400)
-    }
+    return { avoid, coachBottom }
   }
 
-  private tickPins(camera: THREE.Camera): void {
+  private tickPins(camera: THREE.Camera, nowMs: number = performance.now()): void {
     const w = window.innerWidth
     const h = window.innerHeight
-    // The camera canvas can be smaller than the viewport (contain fit). Pins map through its rect.
+    // The camera canvas can be smaller than the viewport (contain fit). Marks map through its rect.
     const canvas = document.getElementById('camerafeed')
     const view = cameraViewRect(canvas ? canvas.getBoundingClientRect() : null, { width: w, height: h })
     const camPos = new THREE.Vector3()
     camera.getWorldPosition(camPos)
     const proj = new THREE.Vector3()
-    // Read once a frame, from the live frame's detections only: a pin that outlived its detection's run
-    // (the run changed between two store notifications) hides instead of moving to a wrong place.
-    const dets = this.store.currentRunDetections()
+    // Read once a frame, from the live frame's detections only: an object an earlier run saved has a position in
+    // that run's frame, so it gets no mark (see DetectionStore.currentRunDetections).
+    const dets = this._suspended ? new Map<string, StoredDetection>() : this.store.currentRunDetections()
 
-    for (const [key, wrap] of this.pinMap) {
-      const det = dets.get(key)
-      if (!det) { wrap.classList.add('is-hidden'); continue }
-
+    const things: ArThing[] = []
+    for (const [key, det] of dets) {
       const { x, y, z } = det.worldPos
       proj.set(x, y, z).project(camera)
-
-      // Behind camera (NDC z > 1)
-      if (proj.z > 1) { wrap.classList.add('is-hidden'); continue }
-
+      // Behind the camera (NDC z > 1)
+      if (proj.z > 1) continue
       const screen = ndcToScreen(proj.x, proj.y, view)
-      const sx = screen.x
-      const sy = screen.y
-      const dist = camPos.distanceTo(new THREE.Vector3(x, y, z))
+      const distance = camPos.distanceTo(new THREE.Vector3(x, y, z))
+      if (distance > MAX_PIN_DISTANCE_M) continue
+      things.push({
+        key,
+        x: screen.x,
+        y: screen.y,
+        distance,
+        name: det.label.toLowerCase(),
+        // A tag placed by hand, or an object of the room setup, has no model confidence: never a question mark.
+        unsure: detectionSourceNote(det) === null && det.confidence < LOW_CONFIDENCE,
+        hollow: det.placement === 'fallback',
+        foundAt: det.captureTimestamp ?? 0,
+      })
+    }
+    const glass = this._zoneGlass()
+    const { dots, bubbles } = this.layout.layout(things, { width: w, height: h, ...glass }, nowMs)
+    this._draw(dots, bubbles)
+  }
 
-      if (sx < -100 || sx > w + 100 || sy < -100 || sy > h + 100 || dist > MAX_PIN_DISTANCE_M) {
-        wrap.classList.add('is-hidden')
+  private _draw(dots: ReturnType<ArMarkLayout['layout']>['dots'], bubbles: ReturnType<ArMarkLayout['layout']>['bubbles']): void {
+    const seen = new Set<string>()
+    for (const dot of dots) {
+      seen.add(dot.key)
+      let el = this.dots.get(dot.key)
+      if (!el) {
+        el = document.createElement('div')
+        el.className = 'fp-ar'
+        el.dataset['key'] = dot.key
+        const mark = document.createElement('span')
+        mark.className = 'fp-ar-dot'
+        el.append(mark)
+        this.container.append(el)
+        this.dots.set(dot.key, el)
+      }
+      el.style.setProperty('--x', `${dot.x.toFixed(1)}px`)
+      el.style.setProperty('--y', `${dot.y.toFixed(1)}px`)
+      el.querySelector('.fp-ar-dot')?.classList.toggle('is-hollow', dot.hollow)
+      el.classList.remove('is-left', 'is-above', 'is-below')
+      let pill = el.querySelector<HTMLElement>('.fp-ar-name')
+      if (!dot.name) {
+        pill?.remove()
         continue
       }
-
-      // Scale: full size at 1m, smallest at 8m
-      const scale = Math.max(0.45, Math.min(1, 1.2 - dist / 10))
-      const PILL_H = 32 // approximate pill height in px
-
-      wrap.classList.remove('is-hidden')
-      wrap.style.setProperty('--ar-pin-x', `${sx}px`)
-      wrap.style.setProperty('--ar-pin-y', `${sy}px`)
-      wrap.style.setProperty('--ar-pin-scale', scale.toFixed(2))
-
-      // Connector line from anchor (0,0) up to pill bottom
-      const lineEl = wrap.querySelector<HTMLElement>('.ar-pin-line')
-      if (lineEl) {
-        const lineH = PILL_H * scale + 8
-        lineEl.style.setProperty('--ar-pin-line-h', `${lineH}px`)
+      if (dot.name.side !== 'right') el.classList.add(`is-${dot.name.side}`)
+      if (!pill) {
+        pill = document.createElement('span')
+        pill.className = 'fp-ar-name is-glass'
+        const words = document.createElement('span')
+        words.className = 'fp-ar-word'
+        const dist = document.createElement('span')
+        dist.className = 'fp-ar-dist'
+        pill.append(words, dist)
+        el.append(pill)
       }
-
-      // Live distance in pill
-      const distEl = wrap.querySelector<HTMLElement>('.ar-pin-dist')
-      if (distEl) {
-        distEl.textContent = dist < 1
-          ? `${Math.round(dist * 100)} cm`
-          : `${dist.toFixed(1)} m`
+      pill.classList.toggle('is-unsure', dot.name.unsure)
+      const words = pill.querySelector('.fp-ar-word')
+      if (words && words.textContent !== dot.name.text) words.textContent = dot.name.text
+      const dist = pill.querySelector<HTMLElement>('.fp-ar-dist')
+      if (dist) {
+        dist.hidden = dot.name.distance === null
+        const text = dot.name.distance ?? ''
+        if (dist.textContent !== text) dist.textContent = text
       }
+    }
+    for (const [key, el] of this.dots) {
+      if (seen.has(key)) continue
+      el.remove()
+      this.dots.delete(key)
+    }
+
+    const bubbleKeys = new Set<string>()
+    for (const bubble of bubbles) {
+      bubbleKeys.add(bubble.key)
+      let el = this.bubbles.get(bubble.key)
+      if (!el) {
+        el = document.createElement('div')
+        el.className = 'fp-ar'
+        const count = document.createElement('span')
+        count.className = 'fp-ar-count is-glass'
+        el.append(count)
+        this.container.append(el)
+        this.bubbles.set(bubble.key, el)
+      }
+      el.style.setProperty('--x', `${bubble.x.toFixed(1)}px`)
+      el.style.setProperty('--y', `${bubble.y.toFixed(1)}px`)
+      const count = el.querySelector('.fp-ar-count')
+      if (count && count.textContent !== String(bubble.count)) {
+        count.textContent = String(bubble.count)
+        count.setAttribute('aria-label', `${bubble.count} things here`)
+      }
+    }
+    for (const [key, el] of this.bubbles) {
+      if (bubbleKeys.has(key)) continue
+      el.remove()
+      this.bubbles.delete(key)
     }
   }
 }

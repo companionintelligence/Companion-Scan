@@ -68,10 +68,13 @@ async function wordCount(page: Page, selector: string): Promise<number> {
  * the union of every visible element that paints a background — which is what
  * "UI over the camera" means to someone holding the phone.
  */
-async function occlusionPct(page: Page): Promise<number> {
+async function occlusion(page: Page): Promise<{ pct: number, outside: string[] }> {
   return page.evaluate(() => {
     const W = innerWidth, H = innerHeight, S = 8
     const painted: DOMRect[] = []
+    // What paints and is not one of the camera's own parts (src/ui/fp/camera.ts) or a toast over it.
+    const outside: string[] = []
+    const hud = document.getElementById('camera-hud')
     const walk = (n: Element) => {
       for (const e of Array.from(n.children)) {
         const cs = getComputedStyle(e)
@@ -84,7 +87,10 @@ async function occlusionPct(page: Page): Promise<number> {
         const m = (cs.backgroundColor || '').match(/rgba?\(([^)]+)\)/)
         const parts = m ? m[1].split(',') : []
         const alpha = m ? (parts[3] !== undefined ? parseFloat(parts[3]) : 1) : 0
-        if (alpha > 0.05 || cs.backdropFilter !== 'none') painted.push(r)
+        if (alpha > 0.05 || cs.backdropFilter !== 'none') {
+          painted.push(r)
+          if (!hud?.contains(e) && !e.closest('.fp-toast')) outside.push(`${e.tagName.toLowerCase()}#${e.id}.${String(e.className)}`)
+        }
         walk(e)
       }
     }
@@ -101,7 +107,7 @@ async function occlusionPct(page: Page): Promise<number> {
         }
       }
     }
-    return (grid.size / (Math.ceil(W / S) * Math.ceil(H / S))) * 100
+    return { pct: (grid.size / (Math.ceil(W / S) * Math.ceil(H / S))) * 100, outside }
   })
 }
 
@@ -174,47 +180,31 @@ test.describe('scanner startup budget', () => {
     // One tap: Scan a room opens the camera, with no Place sheet on the way (the walk names the place at Finish).
     await page.locator('#start-ar-btn').click()
     await expect(page.locator('#start-screen')).toHaveCount(0, { timeout: 15_000 })
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 25_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 25_000 })
   })
 
   test('the camera stays the subject once scanning', async ({ page }) => {
     await page.goto('/?mock=xr8')
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.locator('#start-ar-btn').click()
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
 
-    // No fix yet under mocks: the chip must be hidden, not showing "Locating…"
-    // / "Compass waiting" as if stuck. Asserted BEFORE the chip is populated
-    // below — order matters, these two assertions describe opposite states.
-    await expect(page.locator('#geo-chip')).toBeHidden()
+    // The coach says one sentence in at most two lines (the design's coach line, 20 / 26). Polled: the start lines give
+    // way to the walk's own as it goes, and every one must fit.
+    const coach = page.locator('#camera-hud .fp-coach-line')
+    await expect(coach).toBeVisible({ timeout: 20_000 })
+    for (let i = 0; i < 4; i++) {
+      const box = await coach.boundingBox()
+      expect(box?.height ?? 0, `"${await coach.textContent()}" fits two lines`).toBeLessThanOrEqual(2 * 26 + 2)
+      await page.waitForTimeout(1_500)
+    }
 
-    // The steady-state status must fit #status-row (~211px, about 25
-    // characters) on one line. "Tracking — tap to capture" wrapped, leaving
-    // "capture" dangling under the quality chip.
-    // Poll rather than sample once: setStatus() also carries transient notices
-    // (e.g. "Point cloud thinned to save memory"), so a single read can catch
-    // one mid-flight and fail on copy that is allowed to be long.
-    await expect.poll(
-      async () => ((await page.locator('#status-text').textContent()) ?? '').trim().length,
-      { timeout: 20_000, message: 'steady-state status copy must fit #status-row on one line' },
-    ).toBeLessThanOrEqual(28)
-
-    // Now measure the WORST case, not the convenient one. Under mocks there is
-    // never a GPS fix, so the HUD is at its smallest — which is exactly what
-    // made the desktop number (21.4%) look comfortable while a real phone with
-    // a fix measured 32.3% on the same build. Populate the chip the way
-    // updateGeoIndicator() does on hardware and hold the budget against that.
-    await page.evaluate(() => {
-      const chip = document.getElementById('geo-chip')
-      const address = document.getElementById('geo-address')
-      if (!chip || !address) return
-      address.textContent = '12345 Old Sample Road, Example City, California 00000'
-      chip.style.display = 'flex'
-    })
-
-    const pct = await occlusionPct(page)
-    expect(pct, 'viewport painted over by UI, geo chip populated (device measured 32.3 before)')
-      .toBeLessThanOrEqual(25)
+    // The camera is the design's (A10, docs/factory/29-footprint-redesign/0007): the top row, the coach plate, the
+    // footprint panel and the well, and nothing else on the feed. At this size, with a two-line coach line, that
+    // measures 34 on this grid; the old HUD's ceiling was 25 (it measured 32.3 on a device with its address chip).
+    const { pct, outside } = await occlusion(page)
+    expect(outside, 'nothing but the camera\'s own parts paints over the feed').toEqual([])
+    expect(pct, 'viewport painted over by UI').toBeLessThanOrEqual(36)
   })
 
   test('the first run reads what the model counts, on Welcome and on Your first room', async ({ page }) => {

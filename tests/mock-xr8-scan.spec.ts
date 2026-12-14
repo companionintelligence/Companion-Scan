@@ -23,9 +23,9 @@ test.describe('XR8 mock scan flow', () => {
     // Mock dispatches xrloaded → provider starts → points accumulate, which is
     // where startArScan leaves off.
     await startArScan(page)
-    const first = await page.locator('#scan-stats').textContent()
+    const first = await page.locator('#camera-hud').getAttribute('data-points')
     await page.waitForTimeout(2500)
-    const later = await page.locator('#scan-stats').textContent()
+    const later = await page.locator('#camera-hud').getAttribute('data-points')
     expect(parseInt(later ?? '0', 10)).toBeGreaterThan(parseInt(first ?? '0', 10))
   })
 

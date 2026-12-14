@@ -53,14 +53,14 @@ import { logLaunchTiming } from './shared/launch-timing'
  * start and keep a dead page lit.
  */
 const screenWakeLock = createScreenWakeLock()
-import { ScanQualityMonitor, isFrameUnusable, motionHintText } from './capture/quality-monitor'
-import type { FrameQuality } from './capture/quality-monitor'
+import { ScanQualityMonitor, isFrameUnusable } from './capture/quality-monitor'
+import type { FrameQuality, LightingLevel, QualitySnapshot } from './capture/quality-monitor'
 import { probeVerdict, startFailureVerdict, type PreflightVerdict } from './ar/preflight'
 import { engineExpected, engineInBundle, type XR8Load } from './ar/engine-state'
 import { InferenceRouter, WebGpuInferenceError } from './inference/router'
 import { InferServerError } from './inference/server'
 import { getProvisioningStatus, provisionModel, removeProvisionedModel, estimateModelCacheBytes } from './inference/model-provisioning'
-import { bucket, resolveDetections, mergeWithTargets } from './spatial/resolver'
+import { bucket, resolveDetections, mergeWithTargets, type WorldDetection } from './spatial/resolver'
 import { startSceneObjectSync, type SceneObjectSync } from './scene/scene-objects'
 import { manualTagDetection, manualTagKey } from './scene/manual-tag'
 import { onAddManualTag } from './shared/scan-events'
@@ -93,7 +93,7 @@ import {
   whenFramesSettled,
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
-import type { RoomPlanRoom, Vec3 } from './world/types'
+import type { RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
 import { writeStatus, type StatusPriority } from './ui/status-line'
@@ -114,6 +114,12 @@ import { mountHome, type Home } from './ui/fp/home.ts'
 import { createHomeScreen, type HomeScreen } from './ui/fp/home-screen.ts'
 import type { WayId } from './ui/fp/home-copy.ts'
 import { serverName } from './ui/fp/sign-in-page.ts'
+import { mountCamera, eventToast, walkThings, type CameraHud } from './ui/fp/camera.ts'
+import { contextText } from './ui/fp/camera-copy.ts'
+import { COACH_COPY, Coach, SendingWatch, type CoachLine } from './capture/coach.ts'
+import { FootprintTiles, footprintFloorY, gapDirection, toPlan, type GapDirection, type WallSegment } from './capture/footprint-tiles.ts'
+import { LOW_CONFIDENCE } from './viewer/scan-health.ts'
+import { segmentOfOutline } from './viewer/schematic-map.ts'
 import { serverBuilds3d } from './shared/server-capabilities.ts'
 import type { WaitingScan } from './project/home-model.ts'
 import { mountAccountControls, refreshAccountControls } from './ui/account-chip.ts'
@@ -243,6 +249,12 @@ let uploadPlaceTarget: { projectId: string | null; areaId: string | null } = { p
 let home: Home | null = null
 /** Home's places and its place switcher (src/ui/fp/home-screen.ts), read again after an upload or a sign-in. */
 let homeScreen: HomeScreen | null = null
+/** The camera during a walk (src/ui/fp/camera.ts), built hidden at the top of main(); null on a page with no #ar-overlay. */
+let cameraHud: CameraHud | null = null
+/** Opens today's More rail (wireScanMore), for the Sending pill until 0008's Sending sheet. */
+let openScanMore: () => void = () => {}
+/** The frame heading Developer tools shows (`showFrameHeading`), with its north; null when there is none. */
+let frameHeadingLine: string | null = null
 /** Settings > Where things get named, in the web app only: set once the inference router exists (main). */
 let settingsNaming: SettingsScreenOptions['naming'] = null
 /**
@@ -338,9 +350,9 @@ let quotaWarningShown = false
 let decimationNoticeShown = false
 /**
  * True while degraded tracking is suppressing point recording. Live state, not
- * a one-shot: it is read by updateVerdictUI() on every scanner tick, so it has
- * to clear the moment tracking recovers or the HUD would keep telling someone
- * who is now recording fine that they are not.
+ * a one-shot: it follows the runtime's tracking on every scanner tick, so it
+ * clears the moment tracking recovers. The console says when it changes; the
+ * coach says what to do (src/capture/coach.ts).
  */
 let recordingPaused = false
 
@@ -352,11 +364,6 @@ let recordingPaused = false
  */
 let preflightBannerShown = false
 
-// Last verdict state written to the HUD, so the 750 ms scanner tick only
-// touches the DOM when the verdict or its recommendation actually changes.
-let lastVerdictKey: string | null = null
-/** Last text written to #quality-motion-hint — see updateQualityOverlay(). */
-let lastMotionHint: string | null = null
 
 /** The capture status for a refused camera: an app's camera is turned on in its Settings, a page's in the browser. */
 function cameraDeniedStatus(): string {
@@ -416,6 +423,8 @@ async function main() {
   // secure context, so wire it before the isSecureContext bail-out below.
   // Home (A06, A07), drawn into #start-screen before anything below wires a control on it.
   mountHomePage()
+  // The camera during a walk (A09 to A12), hidden until Scan a room. Built before anything below looks up its buttons.
+  mountCameraHud()
   wireContentUpload(readOnlyScanner)
   // Tripod Scan, for the same reason: no AR runtime is involved in it at all,
   // and the phones this path exists for are the ones where the boot below
@@ -544,6 +553,8 @@ async function main() {
       return
     }
     startPressed = true
+    // The camera shows at once, in its loading state over Home (A09b), until AR has started or given up.
+    showCameraLoading(selectedProject?.name ?? null)
     // This runs from the Scan a room tap (or the first run's Start), a real user gesture, which keeps Safari's
     // motion permission request eligible.
     type PermAPI = { requestPermission?(): Promise<string> }
@@ -635,6 +646,22 @@ async function main() {
   // read-only page opens the same store with readOnly, and starts no scan, stream, upload, export or
   // capture (see READ_ONLY_NOTICE below).
   const store = readOnlyScanner ? new DetectionStore({ readOnly: true }) : new DetectionStore()
+  // The camera's coach line and Sending pill (src/capture/coach.ts), and the walk's footprint (0006's tiles), fed from
+  // the scanner tick and the frame loop once AR runs. Declared here, before anything that reports to them is wired.
+  const coach = new Coach()
+  const sendingWatch = new SendingWatch()
+  const footprintTiles = new FootprintTiles()
+  /** When the camera started: the Recording timer's zero. Null until AR runs. */
+  let walkStartedAt: number | null = null
+  /** The floor the tiles are seen on, from the scanner tick's ground estimate. */
+  let footprintFloor: number | null = null
+  /** Which way the biggest gap lies, from the last drawing of the panel. */
+  let footprintGap: GapDirection | null = null
+  let lastObserveAt: number | null = null
+  let lastFootprintDraw = Number.NEGATIVE_INFINITY
+  /** The line the coach shows, and the verdict it was picked with. */
+  let coachShown: CoachLine | null = null
+  let verdictShown: ReturnType<typeof displayedStatus> = 'needs-rescan'
   // Another tab has taken this scan over, so nothing this page writes is saved. Said in the
   // status line when the store reports it (see DetectionStore.onSuperseded), and kept there.
   const SUPERSEDED_NOTICE = 'This scan is open in another tab. Changes here are not saved. Reload this page to continue.'
@@ -1309,6 +1336,7 @@ async function main() {
       // needs it may still be sitting behind the open Place picker.
       arRuntimeError = reason
       console.error('[main] No AR runtime available:', webxrFailure)
+      cameraHud?.hide()
       settleFirstWalk(false)
       return
     }
@@ -1487,7 +1515,7 @@ async function main() {
       // needs its verdict to decide whether this frame is worth retaining.
       frameQuality = qualityMonitor.analyseFrame(blob)
       const quality = await frameQuality
-      updateQualityOverlay(qualityMonitor.tick(provider, pointCloud))
+      updateCamera(qualityMonitor.tick(provider, pointCloud))
       if (quality.uniformFrame) {
         overlay.setStatus('✕ Camera unavailable\n• Reopen the app, then retry', 'sticky')
         throw new Error('Camera frame is uniform; the live camera feed is not available')
@@ -1567,7 +1595,6 @@ async function main() {
       identification = identification.then(identify).then(
         () => {
           unread--
-          showReading()
           if (!endingScan) overlay.setStatus(tagging ? TAG_ARMED_TEXT : tallyLine(scanTally()), tagging ? 'sticky' : countPriority())
         },
         async (e: unknown) => {
@@ -1580,7 +1607,6 @@ async function main() {
       await captureFailed(e)
     } finally {
       overlay.setProgress(null)
-      showReading()
       captureInFlight = false
       setCaptureBusy(false)
       // A photo already being read when tagging started must not leave its words over the instruction.
@@ -1589,7 +1615,6 @@ async function main() {
 
     /** Why a photo failed, recorded and said, whether it failed being taken or being identified. */
     async function captureFailed(e: unknown): Promise<void> {
-      showReading()
       // The frame is already stored. Record why its inference failed and keep
       // it — that is what makes a failure cost a label instead of the
       // photograph. Null only when capture.capture() itself threw, in which
@@ -1696,12 +1721,6 @@ async function main() {
       }
       console.error('[capture]', e)
     }
-  }
-
-  /** The progress bar runs while photos wait to be identified. */
-  function showReading(): void {
-    document.getElementById('progress-bar-fill')?.classList.toggle('analyzing', unread > 0)
-    document.getElementById('progress-bar-wrap')?.classList.toggle('visible', unread > 0)
   }
 
   /**
@@ -2207,6 +2226,8 @@ async function main() {
   })
   kfStreamer.onStatus = (s) => {
     cameraFrames.onStatus(s)
+    // The camera's Sending pill and the coach's line 7 follow it (src/capture/coach.ts).
+    sendingWatch.observe(s, performance.now())
     const refused = startRefusedNotice(s)
     if (refused) overlay.setStatus(refused, 'sticky')
     if (s.active) keyframeCountClosed = false
@@ -2313,16 +2334,16 @@ async function main() {
   // dead zone and abort the whole teardown — losing the keyframe-session finalize.
   let rtc: RtcBroadcaster | null = null
 
-  // "Stop", on the capture bar: the way back to the start screen once a scan runs, which the native shells otherwise
-  // lack (no reload, no back). It saves the scan the way a re-anchor ends one (src/ar/reanchor-host.ts: it waits briefly
+  // Finish, on the camera's well (A10): the way back to Home once a scan runs, which the native shells otherwise
+  // lack (no reload, no back). Until the Finish sheet (A15, ticket 0009) it ends the scan as Stop did. It saves the scan the way a re-anchor ends one (src/ar/reanchor-host.ts: it waits briefly
   // for a photo still being identified, uploads, and queues while offline), finalizes a running keyframe stream, stops
   // the AR session and reloads. The next scan starts empty (SCAN_ENDED_AT_KEY); this one stays in the history.
-  const END_SCAN_LABEL = 'Stop'
+  const END_SCAN_LABEL = 'Finish'
   const endScanBtn = document.getElementById('stop-scan-btn') as HTMLButtonElement
+  // Finish's word never changes, except while a save it started waits (Save now, End now?) until ticket 0009.
   const setStopText = (text: string): void => {
-    const label = endScanBtn.querySelector('span')
+    const label = endScanBtn.querySelector('.fp-cam-finish-label')
     if (label) label.textContent = text
-    endScanBtn.setAttribute('aria-label', text === END_SCAN_LABEL ? 'Stop and save the scan' : text)
   }
   // Set while the button offers to stop waiting for a save that is taking long.
   let endWithoutSaving: (() => void) | null = null
@@ -2571,6 +2592,9 @@ async function main() {
     }
   })
 
+  /** What the camera spec holds the walk at (`holdCamera` below); null everywhere else. */
+  let cameraHeld: { lighting?: LightingLevel, verdict?: ScanReviewStatus } | null = null
+
   // Test hooks for the browser specs (tests/ar-scan.spec.ts). Installed in a dev build, which is what the
   // specs run against, and under ?mock=, and nowhere else: a production page and a shell bundle do not
   // carry a way to write into the live scan from the console (F-06, FN-016).
@@ -2581,7 +2605,31 @@ async function main() {
       },
       clearScanData: () => {
         poseHistory.length = 0
-      }
+      },
+      // tests/mock-footprint-camera.spec.ts: the camera in states the mock engine can't reach (a dark room, Ready), and
+      // things placed in front of it without a capture.
+      holdCamera: (held: { lighting?: LightingLevel, verdict?: ScanReviewStatus } | null) => {
+        cameraHeld = held
+      },
+      // tests/mock-reanchor.spec.ts: whether the scan counts a frame shift and is marked for it, which the camera says
+      // only once, in a coach line that anything above it in the design's order holds back.
+      qualitySummary: () => currentQualitySummary(),
+      placeThings: (things: Array<{ label: string, x: number, y: number, z: number, confidence?: number, fallback?: boolean }>) => {
+        const at = Date.now()
+        return store.upsert(new Map(things.map((thing, i): [string, WorldDetection] => [`${thing.label}:${i}`, {
+          label: thing.label,
+          bbox: [0.4, 0.4, 0.6, 0.6],
+          confidence: thing.confidence ?? 0.9,
+          description: thing.label,
+          detectionId: `test-${i}`,
+          observations: [],
+          lastSeenAt: at,
+          worldPos: { x: thing.x, y: thing.y, z: thing.z },
+          worldRot: { x: 0, y: 0, z: 0, w: 1 },
+          captureTimestamp: at + i,
+          ...(thing.fallback ? { placement: 'fallback' as const } : {}),
+        }])), new Map())
+      },
     }
   }
 
@@ -2679,6 +2727,8 @@ async function main() {
     // frame will ever arrive to correct that status text.
     disableCaptureControls('AR did not start — live capture is unavailable')
     overlay.setStatus(verdict.headline)
+    // Home says why, as before; the camera that waited over it goes (A32 is ticket 0016).
+    cameraHud?.hide()
     settleFirstWalk(false)
     return
   }
@@ -2693,10 +2743,20 @@ async function main() {
   // (tests/mock-ftue.spec.ts expects #start-screen gone once scanning begins).
   document.getElementById('start-screen')?.remove()
   settleFirstWalk(true)
-  // The pins follow the camera on every runtime from here on. The 8th Wall pipeline used to be their only
+  // The camera's walk begins: the Recording timer starts now and the coach takes over from the loading line (A09).
+  walkStartedAt = performance.now()
+  cameraHud?.show()
+  // At once, not on the scanner's first tick 750 ms on: until then the loading stage would still cover the live camera
+  // and take its taps (a calibration's first tap among them).
+  updateCamera(qualityMonitor.tick(provider, pointCloud))
+  // The marks follow the camera on every runtime from here on. The 8th Wall pipeline used to be their only
   // clock, so a WebXR or native session never showed one (F-13). The overlay leaves a frame to that
-  // pipeline when it has just drawn it, and draws it itself otherwise (src/ui/frame-loop.ts).
-  startFrameLoop(() => arOverlay.frame())
+  // pipeline when it has just drawn it, and draws it itself otherwise (src/ui/frame-loop.ts). The footprint
+  // is fed from the same loop, each frame, as 0006's tiles want it.
+  startFrameLoop(() => {
+    arOverlay.frame()
+    observeFootprint()
+  })
   // AR is live, so keep the screen up. Without this an unattended capture —
   // the gimbal-driven dome scan is the whole reason this exists — dies at the
   // phone's screen timeout: Chrome backgrounds, visibilityState flips to
@@ -2734,6 +2794,9 @@ async function main() {
     const held = reanchor.recordingHeld
     const inserted = trackingUsable && !held ? pointCloud.add(frame.points, frame.epoch) : []
     const added = inserted.length
+    // The footprint's surface points are the ones the cloud took, over the floor the cloud has found (0006).
+    footprintFloor = footprintFloorY(pointCloud.groundEstimate())
+    if (added > 0) footprintTiles.addPoints(inserted, footprintFloor)
     // The LiDAR layer's batches since the last tick (src/ar/native.ts), under the same two rules as the points above: nothing is
     // kept while tracking is not usable or the scan's frame is in question. They are taken out of the provider whether or not
     // they are kept, so none waits long enough to be from a pose that is gone. With the layer off there are none.
@@ -2742,11 +2805,8 @@ async function main() {
         if (trackingUsable && !held) lidarCloud.add(lidar.batch, lidar.epoch)
       }
     }
-    // A console warning is invisible to someone walking their kitchen. The only
-    // on-screen tell that recording had stopped was the #scan-stats counter no
-    // longer climbing, in 11px type, while #status-text still read "Tracking".
-    // updateVerdictUI() below turns this into the #verdict-hint line, on this
-    // same tick — and clears it again on the tick tracking recovers.
+    // A console warning is invisible to someone walking their kitchen. The coach says it on this same tick:
+    // The phone lost its place, once the loss has lasted (src/capture/coach.ts).
     if (recordingPaused !== !trackingUsable) {
       recordingPaused = !trackingUsable
       console.warn(recordingPaused
@@ -2765,8 +2825,6 @@ async function main() {
     })
 
     if (added > 0) {
-      const statsEl = document.getElementById('scan-stats')
-      if (statsEl) statsEl.textContent = `${pointCloud.count} pts`
       // First points arriving means SLAM has locked — update status once
       if (pointCloud.count === added) {
         // Just "Tracking". #status-row is ~211px on a 375px viewport, which
@@ -2785,16 +2843,15 @@ async function main() {
     }
     updatePoseReadout(frame.pose, provider.isTracking())
 
-    // Update quality overlay on every scanner tick.
+    // The camera on every scanner tick: the coach's line, the timer, the pills, Things and Finish.
     //
-    // The tracking-lost / moving-too-fast sentences used to be written to
+    // The tracking-lost and moving-too-fast sentences used to be written to
     // #status-text from right here, on every one of these 750 ms ticks, which
     // erased whatever the capture path had just reported. They are motion
-    // state, not events, so they now render beside the drift badge that
-    // already summarises them — see updateQualityOverlay().
+    // state, not events, so the coach says them (src/capture/coach.ts).
     const snap = qualityMonitor.tick(provider, pointCloud)
-    updateQualityOverlay(snap)
-    updateVerdictUI()
+    if (provider.sceneGraph) footprintTiles.setWalls(wallsOf(provider.sceneGraph.snapshot().planes))
+    updateCamera(snap)
 
     // Sample how much light the camera is getting, on a live frame rather than
     // a captured one. This is the whole fix for the 19:40 dark-room session:
@@ -3137,61 +3194,141 @@ async function main() {
     }
   }
 
-  function updateVerdictUI(): void {
-    // A scan whose recording is held (src/ar/reanchor-flow.ts) is not ready whatever it holds so far, and the hint says why.
+  /**
+   * The camera on a scanner tick (A09 to A12): the coach's line for what the walk says now, the Recording timer, the
+   * Sending pill, Things and Finish. Nothing here decides the verdict: it is today's, as the old chip showed it, and a
+   * scan whose recording is held (src/ar/reanchor-flow.ts) is not ready whatever it holds so far.
+   */
+  function updateCamera(snap: QualitySnapshot): void {
+    if (!cameraHud) return
     const heldHint = reanchor.heldHint
     const base = currentQualitySummary()
-    const summary = { ...base, status: displayedStatus(base.status, heldHint !== null) }
-    // Suppressed recording outranks any quality recommendation: the
-    // recommendations advise on a scan that is still being captured, and this
-    // says it is not being captured at all. Named in what the person can act on
-    // — not the tracking enum, which means nothing to someone in their kitchen.
-    const hintText = heldHint ?? (recordingPaused
-      ? '⚠ Not recording\n• Move slowly, aim at detail'
-      : summary.status !== 'ready' && summary.recommendations.length > 0
-        ? `⚠ ${summary.recommendations[0]}`
-        : '')
+    const verdict = cameraHeld?.verdict ?? displayedStatus(base.status, heldHint !== null)
+    const now = performance.now()
+    const walkMs = walkStartedAt === null ? 0 : now - walkStartedAt
+    const sending = sendingWatch.state(now, navigator.onLine)
+    const line = coach.update({
+      loading: walkStartedAt === null,
+      walkMs,
+      lighting: cameraHeld?.lighting ?? snap.lighting,
+      lostSustained: snap.trackingLostSustained && !snap.trackingNotStarted,
+      driftRisk: snap.driftRisk,
+      reflective: snap.reflectiveSurface,
+      unreadAtCap: autoCapture.enabled && unread >= MAX_UNREAD_PHOTOS,
+      notReaching: sending === 'not-sending',
+      serverName: appHasNoServer() ? '' : serverName(new URL(apiUrl('/'), location.href).href),
+      gap: footprintGap,
+      // 8th Wall's pose is too rough to name a direction by, so the coach points at the map instead (A11).
+      directionTrusted: !use8thWall,
+      trackingUsable: trackingIsUsable(provider.trackingStatus()),
+      verdict,
+      posed: !snap.trackingNotStarted,
+      frameShifts: scanFrameEpochs.frameShifts - reanchor.heldShifts,
+    }, now)
+    coachShown = line
+    verdictShown = verdict
+    // With the phone's place unknown nothing can be pinned to the room, so no mark shows (A11c1).
+    arOverlay.setSuspended(line.id === 'lost-place')
+    cameraHud.update({
+      loading: walkStartedAt === null,
+      walkMs,
+      sending,
+      coach: line,
+      hint: heldHint,
+      context: contextText(selectedProject?.name ?? null),
+      things: store.currentRunDetections().size,
+      verdict,
+      points: pointCloud.count,
+      // Photos are taken as you walk; a tester who turned Auto photos off in Developer tools gets the shutter (decision 6).
+      shutter: !autoCapture.enabled,
+    })
+  }
 
-    // Runs on every 750 ms scanner tick, and both targets are announced to
-    // screen readers — rewriting them unchanged re-announces the same sentence
-    // twice a second. Bail unless something actually moved.
-    const key = `${summary.status}|${hintText}`
-    if (key === lastVerdictKey) return
-    lastVerdictKey = key
-
-    const chip = document.getElementById('verdict-chip')
-    if (chip) {
-      chip.textContent = summary.status === 'ready'
-        ? '✓ Ready'
-        : summary.status === 'needs-review'
-          ? '⚠ Review'
-          : 'Sparse'
-
-      // Style details dynamically
-      chip.classList.remove('is-ready', 'is-review', 'is-sparse')
-      chip.classList.add(summary.status === 'ready'
-        ? 'is-ready'
-        : summary.status === 'needs-review'
-          ? 'is-review'
-          : 'is-sparse')
+  /**
+   * One frame of the footprint: the camera's view adds to the tiles while tracking is good and the scan's frame isn't in
+   * question, as the points are kept (0006), and the panel is drawn again at most every `FOOTPRINT_REDRAW_MS`.
+   */
+  function observeFootprint(now: number = performance.now()): void {
+    const dt = lastObserveAt === null ? 0 : (now - lastObserveAt) / 1000
+    lastObserveAt = now
+    if (provider.isTracking() && trackingIsUsable(provider.trackingStatus()) && !reanchor.recordingHeld) {
+      const pose = provider.getPose()
+      if (poseIsFinite(pose)) {
+        footprintTiles.observe({
+          position: pose.position,
+          rotation: pose.rotation,
+          fovYDeg: provider.getCameraFovY(),
+          aspect: provider.getCameraAspect(),
+        }, footprintFloor, dt)
+      }
     }
+    if (now - lastFootprintDraw < FOOTPRINT_REDRAW_MS) return
+    lastFootprintDraw = now
+    drawFootprintPanel(now)
+  }
 
-    // The recommendation belongs beside the verdict, not in #status-text.
-    // Written there, this tick overwrote every transient message within 750 ms:
-    // the typed inference-error ladder, "Camera access denied", "Export failed",
-    // "Scan exported & synced ✓", the low-light and reflection warnings. Every
-    // carefully-worded failure string in this file was unreadable in practice,
-    // because scan quality is persistent state and was competing for a line
-    // that reports events.
-    const hint = document.getElementById('verdict-hint')
-    if (hint) {
-      hint.textContent = hintText
-      hint.classList.toggle('is-hidden', !hintText)
-    }
+  /** The panel's drawing: live, paused while a blocking line shows, ready at Ready. Its gap is the coach's. */
+  function drawFootprintPanel(now: number): void {
+    if (!cameraHud) return
+    const grid = footprintTiles.snapshot()
+    const frame = footprintTiles.walkFrame
+    const things = frame
+      ? walkThings(store.currentRunDetections(), (x, z) => {
+        const [px, py] = toPlan(frame, x, z)
+        return [px - grid.col0, py - grid.row0]
+      }, LOW_CONFIDENCE)
+      : []
+    footprintGap = gapDirection(grid).dir
+    const paused = coachShown?.kind === 'block'
+    cameraHud.drawFootprint({ ...grid, name: '', things }, {
+      state: paused ? 'paused' : verdictShown === 'ready' ? 'ready' : 'live',
+      verdictReady: verdictShown === 'ready',
+      directionTrusted: !use8thWall,
+    }, now)
   }
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/** The camera's footprint is drawn again at most this often. */
+const FOOTPRINT_REDRAW_MS = 500
+
+/** Builds the camera (src/ui/fp/camera.ts) into #ar-overlay, hidden until Scan a room. */
+function mountCameraHud(): void {
+  const host = document.getElementById('ar-overlay')
+  if (!host || cameraHud) return
+  cameraHud = mountCamera(document, host, { sending: () => openScanMore() })
+}
+
+/** A09b: the camera over Home while AR starts, with only the loading line, no timer and no Sending pill. */
+function showCameraLoading(place: string | null): void {
+  if (!cameraHud) return
+  cameraHud.update({
+    loading: true,
+    walkMs: 0,
+    sending: 'none',
+    coach: { id: 'loading', text: COACH_COPY.loading, kind: 'start', icon: 'spinner' },
+    hint: null,
+    context: contextText(place),
+    things: 0,
+    verdict: 'needs-rescan',
+    points: 0,
+    shutter: false,
+  })
+  cameraHud.show()
+}
+
+/** The walls native AR has found, as the footprint takes them: each vertical plane's outline as one segment on the floor. */
+function wallsOf(planes: ReadonlyArray<ScenePlane>): WallSegment[] {
+  const walls: WallSegment[] = []
+  for (const plane of planes) {
+    // A door or a window is an opening, not a wall.
+    if (plane.orientation !== 'vertical' || plane.semanticLabel === 'door' || plane.semanticLabel === 'window') continue
+    const segment = segmentOfOutline(plane.outline.map(([x, , z]) => ({ u: x, v: z })))
+    if (segment) walls.push([{ x: segment[0].u, z: segment[0].v }, { x: segment[1].u, z: segment[1].v }])
+  }
+  return walls
+}
 
 /** The take a person clip is recorded in, and this device's member id in it (src/shared/take-id.ts). */
 interface ClipTake {
@@ -3228,20 +3365,18 @@ function setupStatusOverlay() {
      */
     setStatus(text: string, priority: StatusPriority = 'normal') {
       writeStatus(document.getElementById('status-text'), text, priority)
-    },
-    setProgress(pct: number | null, label?: string) {
-      const wrap = document.getElementById('progress-bar-wrap')
-      const fill = document.getElementById('progress-bar-fill')
-      if (!wrap || !fill) return
-      if (pct === null) {
-        wrap.classList.remove('visible')
-      } else {
-        wrap.classList.add('visible')
-        fill.style.setProperty('--progress-pct', `${Math.round(pct * 100)}%`)
-        // Normal priority: a progress stage is state, and must not displace a
-        // held message reporting what just happened.
-        if (label) writeStatus(document.getElementById('status-text'), label)
+      // On the camera an event the person must read shows as a toast above the footprint, for as long as the line holds
+      // it. Ordinary writes are state, which the coach and the pills say now (ticket 0007).
+      if (priority === 'sticky' && cameraHud) {
+        const toast = eventToast(text)
+        cameraHud.say(toast.message, toast.kind)
       }
+    },
+    /** A stage of a long step (the on-device model's download). The camera has no bar for it since ticket 0007. */
+    setProgress(pct: number | null, label?: string) {
+      // Normal priority: a progress stage is state, and must not displace a
+      // held message reporting what just happened.
+      if (pct !== null && label) writeStatus(document.getElementById('status-text'), label)
     },
   }
 }
@@ -3533,7 +3668,7 @@ function showStartScreenNotice(text: string): void {
   if (line) line.textContent = text
 }
 
-/** The capture bar's More button: shows the other scan actions, and closes once one is chosen or the person taps away. */
+/** The camera's More: shows the other scan actions, and closes once one is chosen or the person taps away. */
 function wireScanMore(): void {
   const button = document.getElementById('scan-more-btn')
   const sheet = document.getElementById('scanner-action-rail')
@@ -3542,6 +3677,7 @@ function wireScanMore(): void {
     sheet.classList.toggle('open', open)
     button.setAttribute('aria-expanded', String(open))
   }
+  openScanMore = () => setOpen(true)
   button.addEventListener('click', () => setOpen(!sheet.classList.contains('open')))
   sheet.addEventListener('click', (event) => {
     if ((event.target as Element).closest('button, a')) setOpen(false)
@@ -3920,6 +4056,7 @@ function openHomeSettings(): void {
     },
     naming: settingsNaming,
     autoPhotos: { on: autoCaptureWanted, set: rememberAutoCapture },
+    frameHeading: () => frameHeadingLine,
   })
 }
 
@@ -5023,64 +5160,6 @@ function shortName(filename: string): string {
   return filename.replace(/^\d+_/, '').replace(/\.glb$/, '')
 }
 
-function updateQualityOverlay(snap: import('./capture/quality-monitor').QualitySnapshot): void {
-  const overlay = document.getElementById('quality-overlay')
-  if (!overlay) return
-
-  const coverageFill = overlay.querySelector<HTMLElement>('#quality-coverage-fill')
-  const coverageText = overlay.querySelector<HTMLElement>('#quality-coverage-text')
-  const driftBadge   = overlay.querySelector<HTMLElement>('#quality-drift-badge')
-  const lightBadge   = overlay.querySelector<HTMLElement>('#quality-light-badge')
-  const reflBadge    = overlay.querySelector<HTMLElement>('#quality-refl-badge')
-  const motionHint   = overlay.querySelector<HTMLElement>('#quality-motion-hint')
-
-  if (coverageFill) {
-    const pct = Math.round(snap.coverageScore * 100)
-    coverageFill.style.setProperty('--coverage-pct', `${pct}%`)
-    coverageFill.classList.toggle('is-high', pct >= 80)
-    coverageFill.classList.toggle('is-mid', pct >= 50 && pct < 80)
-  }
-  // What is still missing says more than the score's word, so it takes that word's place rather than a line of its own.
-  if (coverageText) {
-    const missing = snap.missingAreas > 0
-    coverageText.textContent = missing ? `${snap.missingAreas} area${snap.missingAreas === 1 ? '' : 's'} missing` : snap.coverageText
-    coverageText.classList.toggle('is-missing', missing)
-  }
-
-  if (driftBadge) {
-    driftBadge.classList.toggle('is-hidden', snap.driftRisk === 'low')
-    driftBadge.textContent = snap.driftRisk === 'high' ? '⚡ Fast' : '↗ Speed'
-  }
-
-  // The long form of what the drift badge abbreviates, plus the tracking-lost
-  // case the badge has no glyph for. Lives here rather than in #status-text
-  // because it is refreshed on every 750 ms scanner tick — exactly the
-  // property that made it erase every capture result and error message.
-  if (motionHint) {
-    // One function picks this line (quality-monitor.ts `motionHintText`), so
-    // the signals cannot fight over the element. They used to: a dark room
-    // where tracking never acquired printed "Tracking lost — move slowly",
-    // advice that was not merely unhelpful but wrong — moving slowly in the
-    // dark was never going to produce a pose.
-    const motionText = motionHintText({
-      lighting: snap.lighting,
-      trackingLost: snap.trackingLost,
-      driftRisk: snap.driftRisk,
-    })
-    // aria-live, so an unconditional per-tick write would re-announce the same
-    // sentence twice a second. Same reasoning as updateVerdictUI().
-    if (motionText !== lastMotionHint) {
-      lastMotionHint = motionText
-      motionHint.textContent = motionText
-      motionHint.classList.toggle('is-hidden', !motionText)
-    }
-  }
-  if (lightBadge) lightBadge.classList.toggle('is-hidden', !snap.lowLight)
-  if (reflBadge)  reflBadge.classList.toggle('is-hidden', !snap.reflectiveSurface)
-
-  overlay.classList.add('is-visible')
-}
-
 /**
  * How long the 8th Wall engine gets to set `window.XR8` once xr.js has arrived.
  *
@@ -5408,81 +5487,46 @@ main().catch((e: unknown) => {
   setStartButtonState('unavailable', 'Start failed — reload the page')
 })
 
-// ─── Geo indicator (inside the unified top-left HUD) ─────────────────────────
+// ─── The device's compass and the frame heading ─────────────────────────────────
 
-/** What the device needle was last turned by (`updateGeoIndicator`): its bearing, its north and where: the frame heading is drawn from that north. */
+/** What the device's compass last read (`updateGeoIndicator`): its bearing, its north and where: the frame heading is read from that north. */
 let deviceNeedleFix: Pick<GeoFix, 'lat' | 'lng' | 'bearing' | 'bearingReference'> | null = null
-/** The frame heading the HUD shows (`setFrameHeadingNeedle`), as the calibration measured it, from magnetic north; null when none is shown. */
+/** The frame heading Developer tools shows (`setFrameHeadingNeedle`), as the calibration measured it, from magnetic north; null when none. */
 let frameHeadingMagneticDeg: number | null = null
 
+/**
+ * A fix from the geo tracker. The camera no longer shows the compass or the address (the design's feature map: Cut),
+ * but the frame heading is read against the north the device's compass turns from, so its bearing is kept.
+ */
 function updateGeoIndicator(fix: GeoFix): void {
-  const chip    = document.getElementById('geo-chip') as HTMLElement | null
-  const address = document.getElementById('geo-address')
-  const coords  = document.getElementById('geo-coords')
-  const needle  = document.getElementById('compass-needle') as SVGGElement | null
-  if (!chip) return
-
-  chip.classList.add('is-visible')
-  if (address) address.textContent = fix.address ?? `${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}`
-  if (coords) {
-    coords.textContent = `${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)} ±${Math.round(fix.accuracy)}m`
-    // Kept in the DOM and up to date either way — armed, it is a live readout;
-    // unarmed, it costs no height. See the #geo-coords rule in index.html for
-    // why the height matters.
-    // A ?debug= token like any other, so ?debug=geo,pose arms both (FN-007, src/shared/debug-flags.ts).
-    coords.classList.toggle('debug-armed', hasDebugFlag('geo'))
-  }
-
-  if (needle && fix.bearing !== null) {
-    needle.style.setProperty('--needle-rotate', `${fix.bearing}deg`)
-    // A copy: the tracker hands over the same fix every time, changed. The frame-heading needle beside this one is drawn
-    // again from the north this one now turns from (G31).
-    deviceNeedleFix = { lat: fix.lat, lng: fix.lng, bearing: fix.bearing, bearingReference: fix.bearingReference ?? null }
-    if (frameHeadingMagneticDeg !== null) setFrameHeadingNeedle(frameHeadingMagneticDeg)
-  }
-  // Read out with its north (G31): magnetic from the page's own compass, true from Core Location in the iOS shell.
-  document.querySelector('#compass-ring svg')?.setAttribute('aria-label', fix.bearing !== null
-    ? `Compass heading ${bearingWithNorth(fix.bearing, bearingReferenceOf(fix) ?? 'magnetic')}`
-    : 'Compass heading indicator')
+  if (fix.bearing === null) return
+  // A copy: the tracker hands over the same fix every time, changed. The frame heading is read again from the north
+  // this one now turns from (G31).
+  deviceNeedleFix = { lat: fix.lat, lng: fix.lng, bearing: fix.bearing, bearingReference: fix.bearingReference ?? null }
+  if (frameHeadingMagneticDeg !== null) setFrameHeadingNeedle(frameHeadingMagneticDeg)
 }
 
 /**
- * The origin's heading as a compass bearing (wave 12, ticket 0001): a second,
- * hollow needle beside the device's, so the two readings can be told apart. It
- * shows only after this scan commits an origin with a compass fix, and is hidden
- * otherwise, including when the calibration it describes is dropped
- * (`dropCalibrationDrawings`). The device needle in `updateGeoIndicator` is untouched.
+ * The origin's heading as a compass bearing (wave 12, ticket 0001), now a row in Settings > About > Developer tools
+ * (ticket 0007): set only after this scan commits an origin with a compass fix, and cleared when the calibration it
+ * describes is dropped (`dropCalibrationDrawings`).
  *
- * `bearingDeg` is the page compass's (pairedCompass), so from magnetic north. It is drawn from the north the device needle
- * turns from, so the two are read against one north (G31, `inFixNorth`): turned to true with the declination at the fix
- * where the device needle shows Core Location's true heading (the iOS shell), and as it is where that is magnetic. It is
- * drawn again each time the device needle turns, whose north can change. Where the model has no declination there and then
- * it stays magnetic beside a true device needle, and its label says so.
+ * `bearingDeg` is the page compass's (pairedCompass), so from magnetic north. It is read in the north the device's
+ * compass turns from, so the two agree (G31, `inFixNorth`): turned to true with the declination at the fix where the
+ * device shows Core Location's true heading (the iOS shell), and as it is where that is magnetic. It is read again each
+ * time the device's compass turns, whose north can change. Where the model has no declination there and then it stays
+ * magnetic beside a true device heading, and its words say so.
  */
 function setFrameHeadingNeedle(bearingDeg: number | null): void {
   frameHeadingMagneticDeg = bearingDeg
-  drawFrameHeadingNeedle(bearingDeg === null ? null : inFixNorth(bearingDeg, deviceNeedleFix, new Date()))
+  showFrameHeading(bearingDeg === null ? null : inFixNorth(bearingDeg, deviceNeedleFix, new Date()))
 }
 
-/** The frame-heading needle and its label (`setFrameHeadingNeedle`): hidden for null, else turned by `deg` and labelled with its north. */
-function drawFrameHeadingNeedle(shown: { deg: number, north: NorthReference } | null): void {
-  const needle = document.getElementById('compass-frame-needle') as SVGGElement | null
-  const label = document.getElementById('geo-frame')
-  if (shown === null) {
-    if (needle) needle.classList.add('is-hidden')
-    if (label) label.classList.add('is-hidden')
-    return
-  }
-  if (needle) {
-    needle.classList.remove('is-hidden')
-    needle.style.setProperty('--needle-rotate', `${shown.deg}deg`)
-  }
-  if (label) {
-    label.classList.remove('is-hidden')
-    // With its north, as every heading on the phone is (G31). A bearing that rounds up to 360 reads 0, as the compass
-    // readout does (`formatCompassSpin`).
-    label.textContent = `frame heading ${bearingWithNorth(shown.deg, shown.north)}`
-  }
+/** The frame heading's words (`setFrameHeadingNeedle`): none for null, else its bearing with its north. */
+function showFrameHeading(shown: { deg: number, north: NorthReference } | null): void {
+  // With its north, as every heading on the phone is (G31). A bearing that rounds up to 360 reads 0, as the compass
+  // readout does (`formatCompassSpin`).
+  frameHeadingLine = shown === null ? null : bearingWithNorth(shown.deg, shown.north)
 }
 
 // ─── Drawer geo-map (Leaflet, lazy init on first open) ─────────────────────────

@@ -435,13 +435,14 @@ test('the iOS plugin answers heading() with CLHeading as it is, and never asks f
   assert.match(read('src/ar/native-bridge.ts'), /heading\?\(options\?: \{ stop\?: boolean \}\): Promise<NativeHeadingAnswer>/)
 })
 
-test('the phone starts the poll with its geo tracking, and reads the device needle out with its north', () => {
+test('the phone starts the poll with its geo tracking, and reads the frame heading in the device compass\'s north', () => {
   const main = read('src/main.ts')
   assert.match(main, /startNativeHeadingPoll\(\{ plugin: scanARPlugin\(\), note: \(sample\) => geoTracker\.noteNativeHeading\(sample\) \}\)/)
-  assert.match(main, /`Compass heading \$\{bearingWithNorth\(fix\.bearing, bearingReferenceOf\(fix\) \?\? 'magnetic'\)\}`/)
-  // The frame heading is drawn from the device needle's north, and its label names that north (origin_lifecycle.test.ts runs both).
-  assert.match(main, /drawFrameHeadingNeedle\(bearingDeg === null \? null : inFixNorth\(bearingDeg, deviceNeedleFix, new Date\(\)\)\)/)
-  assert.match(main, /`frame heading \$\{bearingWithNorth\(shown\.deg, shown\.north\)\}`/)
+  // The camera no longer draws the device needle (wave 29, ticket 0007), but its fix keeps the north the frame heading
+  // is read in, and the row in Developer tools names that north (origin_lifecycle.test.ts runs both).
+  assert.match(main, /deviceNeedleFix = \{ lat: fix\.lat, lng: fix\.lng, bearing: fix\.bearing, bearingReference: fix\.bearingReference \?\? null \}/)
+  assert.match(main, /showFrameHeading\(bearingDeg === null \? null : inFixNorth\(bearingDeg, deviceNeedleFix, new Date\(\)\)\)/)
+  assert.match(main, /frameHeadingLine = shown === null \? null : bearingWithNorth\(shown\.deg, shown\.north\)/)
 })
 
 // ─── The two needles, from one north ────────────────────────────────────────

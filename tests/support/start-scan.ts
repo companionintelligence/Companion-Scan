@@ -63,6 +63,6 @@ export async function startArScan(page: Page, options: StartArScanOptions = {}):
   await page.click('#start-ar-btn')
 
   if (waitForPoints) {
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
   }
 }

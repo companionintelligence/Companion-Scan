@@ -1,0 +1,258 @@
+/**
+ * The camera's coach line (the design's section 5, A09 and A11): one sentence that says what to do now, picked by one
+ * function in one order, so the signals never fight over it. It took over from the old HUD's `motionHintText`, which
+ * picked one motion line the same way: a dark room is told about light, never to move slowly.
+ *
+ * `coachLine` is pure: it ranks what the walk says right now. `Coach` adds time: the first 5 s show only start lines, a
+ * line stays 4 s unless the next one blocks, the server has to have been behind for 10 s, and Tracking slipped is said
+ * once after a recovery: a loss that ended or a frame shift. Nothing here decides anything about the scan. The verdict is today's, passed in.
+ *
+ * The Sending pill's state is here too (`SendingWatch`), because the coach's line 7 and the pill say the same thing.
+ */
+import type { DriftRisk, LightingLevel } from './quality-monitor.ts'
+import type { GapDirection } from './footprint-tiles.ts'
+import type { StreamerStatus } from './keyframes.ts'
+import type { ScanQualitySummary } from '../world/types.ts'
+
+/** A line stays this long before another that doesn't block may take its place. */
+export const COACH_HOLD_MS = 4_000
+/** The walk's first seconds, by the Recording timer, show only start lines: nothing is judged yet. */
+export const COACH_START_MS = 5_000
+/** How long "Now walk slowly along the walls." stays after the first pose. */
+export const COACH_WALLS_MS = 5_000
+/** A walk this long is told to finish soon. */
+export const COACH_LONG_WALK_MS = 8 * 60_000
+/** Auto has to have held at its cap of unread photos this long before the server is said to be behind. */
+export const COACH_CATCHING_UP_MS = 10_000
+/** A second recovery this soon after Tracking slipped was said is the same slip, and isn't said again. */
+export const COACH_SLIPPED_MERGE_MS = 8_000
+/** A frame failed and none has been sent since, for this long: photos for 3D aren't reaching the server. */
+export const SENDING_STALL_MS = 10_000
+
+export type CoachVerdict = ScanQualitySummary['status']
+export type CoachKind = 'start' | 'guide' | 'gap' | 'block' | 'ready'
+export type CoachIcon = 'moon' | 'locate-off' | 'circle-check' | 'spinner'
+
+/** The design's words, in section 5's order. Each line is one state of the coach. */
+export const COACH_COPY = {
+  tooDark: 'Too dark to scan. Turn on a light.',
+  lostPlace: 'The phone lost its place. Hold still for a moment.',
+  loading: 'Getting the camera ready. The first time can take a minute.',
+  sideToSide: 'Move the phone slowly from side to side.',
+  slowDown: 'Slow down a little.',
+  catchingUp: 'Your server is catching up. Keep walking.',
+  longWalk: 'Long walk. Finish soon so it stays accurate.',
+  mapGap: 'Walk to the outlined tiles on the map.',
+  mirrors: 'Mirrors and glass can fool the scan. Pass them slowly.',
+  bitDark: "It's a bit dark. More light helps.",
+  slipped: 'Tracking slipped, so parts may be out of place.',
+  walls: 'Now walk slowly along the walls.',
+  keepGoing: 'Keep going. The floor is filling in.',
+  nearly: 'Nearly there.',
+  complete: "Looks complete. Finish when you're ready.",
+} as const
+
+/** Line 7, with the server's name: Photos for 3D aren't reaching beta-red. Check the connection. */
+export function notReachingText(server: string): string {
+  return `Photos for 3D aren't reaching ${server || 'your server'}. Check the connection.`
+}
+
+/** Line 9: The floor to your left isn't covered yet. (also right, ahead, behind) */
+export function gapText(direction: GapDirection): string {
+  if (direction === 'ahead') return "The floor ahead isn't covered yet."
+  if (direction === 'behind') return "The floor behind you isn't covered yet."
+  return `The floor to your ${direction} isn't covered yet.`
+}
+
+export interface CoachLine {
+  /** Stable for a state, so a caller can tell a change from a repeat. */
+  id: string
+  text: string
+  kind: CoachKind
+  icon: CoachIcon | null
+}
+
+export interface CoachInput {
+  /** From the Scan a room tap until the AR session has started. */
+  loading: boolean
+  /** The Recording timer, in ms. */
+  walkMs: number
+  /** Ms since the first pose, or null before it. */
+  sinceFirstPoseMs: number | null
+  lighting: LightingLevel
+  /** Tracking was lost after it started and has stayed lost for `TRACKING_LOST_HOLD_MS` (./quality-monitor.ts). */
+  lostSustained: boolean
+  driftRisk: DriftRisk
+  /** The last frame looked reflective. */
+  reflective: boolean
+  /** Auto has held at its cap of unread photos for `COACH_CATCHING_UP_MS`. */
+  catchingUp: boolean
+  /** The Sending pill reads Not sending. */
+  notReaching: boolean
+  /** The server's name, for line 7 (beta-red). */
+  serverName: string
+  /** `gapDirection` of the live tiles: two outlined tiles or more one way, or null. */
+  gap: GapDirection | null
+  /** Whether a direction can be named: false on 8th Wall, whose pose is too rough (the map's `directionTrusted`). */
+  directionTrusted: boolean
+  /** The runtime says its own tracking is good right now. */
+  trackingUsable: boolean
+  /** Tracking came back from a loss, or the frame shifted under the walk, and that hasn't been said yet. */
+  slipped: boolean
+  /** Today's verdict, as the old chip showed it (`displayedStatus`). */
+  verdict: CoachVerdict
+}
+
+const line = (id: string, text: string, kind: CoachKind, icon: CoachIcon | null = null): CoachLine => ({ id, text, kind, icon })
+
+/** The start lines: before the camera is ready, before the first pose and the first seconds after it. */
+function startLine(input: CoachInput): CoachLine {
+  if (input.loading) return line('loading', COACH_COPY.loading, 'start', 'spinner')
+  if (input.sinceFirstPoseMs === null) return line('side-to-side', COACH_COPY.sideToSide, 'start')
+  return line('walls', COACH_COPY.walls, 'start')
+}
+
+/** Today's verdict in words, one for one: Sparse is Keep going, Review is Nearly there and Ready is Looks complete. */
+export function verdictLine(verdict: CoachVerdict): CoachLine {
+  if (verdict === 'ready') return line('complete', COACH_COPY.complete, 'ready', 'circle-check')
+  if (verdict === 'needs-review') return line('nearly', COACH_COPY.nearly, 'guide')
+  return line('keep-going', COACH_COPY.keepGoing, 'guide')
+}
+
+/** A blocking line, or null. These take the line at once, whatever the pace. */
+export function blockingLine(input: CoachInput): CoachLine | null {
+  if (input.loading) return null
+  if (input.lighting === 'too-dark') return line('too-dark', COACH_COPY.tooDark, 'block', 'moon')
+  if (input.lostSustained && input.sinceFirstPoseMs !== null) return line('lost-place', COACH_COPY.lostPlace, 'block', 'locate-off')
+  return null
+}
+
+/**
+ * The line for this moment, in section 5's order, highest first. The first 5 s (`COACH_START_MS`) show only start lines.
+ * A gap is named only in Review (ticket 0007): in Sparse the floor is still filling and the coach says so, and at Ready
+ * it isn't named.
+ */
+export function coachLine(input: CoachInput): CoachLine {
+  if (input.loading) return startLine(input)
+  if (input.walkMs < COACH_START_MS) return startLine(input)
+  const blocking = blockingLine(input)
+  if (blocking) return blocking
+  if (input.sinceFirstPoseMs === null) return line('side-to-side', COACH_COPY.sideToSide, 'start')
+  if (input.driftRisk === 'high') return line('slow-down', COACH_COPY.slowDown, 'guide')
+  if (input.catchingUp) return line('catching-up', COACH_COPY.catchingUp, 'guide')
+  if (input.notReaching) return line('not-reaching', notReachingText(input.serverName), 'guide')
+  if (input.walkMs >= COACH_LONG_WALK_MS) return line('long-walk', COACH_COPY.longWalk, 'guide')
+  if (input.verdict === 'needs-review' && input.trackingUsable && input.gap) {
+    return input.directionTrusted
+      ? line(`gap-${input.gap}`, gapText(input.gap), 'gap')
+      : line('map-gap', COACH_COPY.mapGap, 'gap')
+  }
+  if (input.reflective) return line('mirrors', COACH_COPY.mirrors, 'guide')
+  if (input.lighting === 'dim') return line('bit-dark', COACH_COPY.bitDark, 'guide')
+  if (input.slipped) return line('slipped', COACH_COPY.slipped, 'guide')
+  if (input.sinceFirstPoseMs < COACH_WALLS_MS) return line('walls', COACH_COPY.walls, 'start')
+  return verdictLine(input.verdict)
+}
+
+/** What the walk says each tick, before the coach adds time to it. */
+export type CoachSignals = Omit<CoachInput, 'catchingUp' | 'slipped' | 'sinceFirstPoseMs'> & {
+  /** Auto is holding at its cap of unread photos right now. */
+  unreadAtCap: boolean
+  /** A pose has arrived. */
+  posed: boolean
+  /**
+   * The frame shifts this scan counts (src/ar/frame-epoch.ts), less any a re-anchor held: one more is a recovery the
+   * phone made on its own, which can move what was scanned before it (the old HUD's "Tracking was interrupted").
+   */
+  frameShifts: number
+}
+
+/**
+ * The coach over time: the pace of the line and the signals that need a memory. Feed it every scanner tick with
+ * `update`; it returns the line to show, which changes at most every `COACH_HOLD_MS` unless the next one blocks.
+ */
+export class Coach {
+  private shown: CoachLine | null = null
+  private shownAt = 0
+  private firstPoseAt: number | null = null
+  private unreadSince: number | null = null
+  private lostSeen = false
+  private slippedOwed = false
+  private slippedAt: number | null = null
+  private shifts = 0
+
+  update(signals: CoachSignals, now: number): CoachLine {
+    if (signals.posed && this.firstPoseAt === null) this.firstPoseAt = now
+    if (!signals.unreadAtCap) this.unreadSince = null
+    else if (this.unreadSince === null) this.unreadSince = now
+    const sinceFirstPoseMs = this.firstPoseAt === null ? null : now - this.firstPoseAt
+    // A recovery: tracking back after line 2, or a frame shift. Each is said once, and one that follows the line closely
+    // (a loss that ends in a shift a tick later) is the same slip.
+    const recovered = (): void => {
+      if (this.slippedAt === null || now - this.slippedAt >= COACH_SLIPPED_MERGE_MS) this.slippedOwed = true
+    }
+    if (signals.frameShifts > this.shifts) recovered()
+    this.shifts = signals.frameShifts
+    const lost = signals.lostSustained && sinceFirstPoseMs !== null
+    if (lost) {
+      this.lostSeen = true
+    } else if (this.lostSeen && signals.trackingUsable) {
+      this.lostSeen = false
+      recovered()
+    }
+    const input: CoachInput = {
+      ...signals,
+      sinceFirstPoseMs,
+      catchingUp: this.unreadSince !== null && now - this.unreadSince >= COACH_CATCHING_UP_MS,
+      slipped: this.slippedOwed,
+    }
+    const next = coachLine(input)
+    const current = this.shown
+    if (current && current.id === next.id) {
+      // The same state: its words may have changed (the server's name), its time on screen hasn't.
+      this.shown = next
+      return next
+    }
+    const blocks = next.kind === 'block'
+    const held = current !== null && current.kind !== 'block' && current.id !== 'loading' && now - this.shownAt < COACH_HOLD_MS
+    if (held && !blocks) return current
+    if (next.id === 'slipped') {
+      this.slippedOwed = false
+      this.slippedAt = now
+    }
+    this.shown = next
+    this.shownAt = now
+    return next
+  }
+}
+
+/** The Sending pill: none while photos for 3D aren't being sent, Offline, Not sending (a warning) or Sending. */
+export type SendingState = 'none' | 'offline' | 'not-sending' | 'sending'
+
+/**
+ * Follows `StreamerStatus` over time for the Sending pill: when a frame last went and when one last failed. A failure
+ * with nothing sent since for `SENDING_STALL_MS` reads as Not sending, as does a server that wants a sign-in.
+ */
+export class SendingWatch {
+  private failedSince: number | null = null
+  private status: StreamerStatus | null = null
+
+  observe(status: StreamerStatus, now: number): void {
+    const previous = this.status
+    this.status = status
+    if (!previous || previous.sessionId !== status.sessionId || status.sent > previous.sent) {
+      this.failedSince = null
+    } else if (status.failed > previous.failed && this.failedSince === null) {
+      this.failedSince = now
+    }
+  }
+
+  state(now: number, online: boolean): SendingState {
+    const status = this.status
+    if (!status?.active) return 'none'
+    if (status.offline || !online) return 'offline'
+    if (status.signInNeeded) return 'not-sending'
+    if (this.failedSince !== null && now - this.failedSince >= SENDING_STALL_MS) return 'not-sending'
+    return 'sending'
+  }
+}

@@ -156,6 +156,7 @@ export const ABOUT_COPY = {
   smokePage: 'Smoke page',
   gimbalLink: 'Gimbal link',
   autoPhotos: 'Auto photos',
+  frameHeading: 'Frame heading',
 } as const
 
 export function versionText(version: string): string {

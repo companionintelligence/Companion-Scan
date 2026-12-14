@@ -2,7 +2,8 @@
  * Wave 14, ticket 0003 (scanner-ui):
  *  - F-18 and FN-013: the scanner's runtime switch keeps the page's other query parameters
  *    (runtimeSwitchHref in src/ar/runtime-select.ts). Native still wins over both web runtimes.
- *  - FN-007: `?debug=geo` is a debug-flags token (src/shared/debug-flags.ts), so it combines with others.
+ *  - FN-007: every debug flag is a token (src/shared/debug-flags.ts), so they combine. `?debug=geo` armed the camera's
+ *    geo chip, which went with the compass in wave 29 (docs/factory/29-footprint-redesign/0007).
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-14-scanner-ui-runtime-switch.test.ts
  * Also run by npm run test:wave.
@@ -63,12 +64,11 @@ test('a build that forces WebXR (the WebXR-only APK) hides the switch: its bundl
     'and kept hidden once WebXR has started, where updateXrModeLink would offer the way back to 8th Wall')
 })
 
-test('FN-007: geo is a debug token like the others, so ?debug=geo,pose arms both', () => {
-  assert.equal(hasDebugFlag('geo', '?debug=geo,pose'), true)
-  assert.equal(hasDebugFlag('pose', '?debug=geo,pose'), true)
-  assert.equal(hasDebugFlag('geo', '?debug=GEO'), true)
-  assert.equal(hasDebugFlag('geo', '?debug=pose'), false)
+test('FN-007: each debug flag is a token, so ?debug=probe,pose arms both', () => {
+  assert.equal(hasDebugFlag('probe', '?debug=probe,pose'), true)
+  assert.equal(hasDebugFlag('pose', '?debug=probe,pose'), true)
+  assert.equal(hasDebugFlag('probe', '?debug=PROBE'), true)
+  assert.equal(hasDebugFlag('probe', '?debug=pose'), false)
   const main = read('src/main.ts')
-  assert.match(main, /coords\.classList\.toggle\('debug-armed', hasDebugFlag\('geo'\)\)/)
   assert.doesNotMatch(main, /get\('debug'\) === /, 'no exact match on the whole value is left')
 })

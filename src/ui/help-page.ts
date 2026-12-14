@@ -84,19 +84,19 @@ interface ControlLine extends HelpLine {
   withoutServer?: string
 }
 
-/** Home's Scan a room, the capture bar and the More sheet (index.html). */
+/** Home's Scan a room, the camera's buttons (src/ui/fp/camera.ts) and the More sheet (index.html). */
 const SCANNER_CONTROLS: ControlLine[] = [
   { name: 'Scan a room', text: 'starts a scan of a room in the place Home shows. The other ways to scan are listed under it.' },
-  { name: 'Objects', text: 'shows the objects found so far.' },
+  { name: 'Things', text: 'shows the things found so far.' },
   { name: 'Tag', text: 'tags an object by hand: tap it on the camera view.' },
-  { name: 'Capture', text: '(the round button) takes a photo for the scan.' },
-  { name: 'Stop', text: 'ends the scan and saves it.' },
+  { name: 'Capture', text: '(the round button, when Auto photos is off) takes a photo for the scan.' },
+  { name: 'Finish', text: 'ends the scan and saves it.' },
   { name: 'More', text: 'holds the rest:' },
   { name: 'Auto', text: 'takes photos by itself as you move or turn.' },
   { name: 'Stream', text: 'sends keyframes to the server as you scan.', needsServer: true },
   { name: 'Person', text: 'records a person, as a 4D clip.', needsServer: true },
   // Shown only where the iOS plugin says RoomPlan runs (roomModelOffered in src/main.ts).
-  { name: 'Room', text: '(an iPhone with LiDAR) also takes the room with RoomPlan when you tap Stop, while it is on.', places: ['phone'] },
+  { name: 'Room', text: '(an iPhone with LiDAR) also takes the room with RoomPlan when you tap Finish, while it is on.', places: ['phone'] },
   { name: 'History', text: 'shows the scans kept on this device.' },
   { name: '3D', text: 'opens the 3D viewer.', needsServer: true },
   { name: 'Export', text: 'opens the Export tab, to save the scan as a 3D file.' },

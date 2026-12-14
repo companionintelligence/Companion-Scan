@@ -116,9 +116,9 @@ test.describe('Account and Help in More, without onboarding', () => {
     await expect(item).toHaveAccessibleName('Account: Signed in as Ada.')
     await expect(item.locator('.rail-state')).toHaveText('Ada')
 
-    // Account and Help are held to the sheet's rules (tests/ar-scan.spec.ts): thumb-sized, above the bar, apart.
+    // Account and Help are held to the sheet's rules (tests/ar-scan.spec.ts): thumb-sized, above the camera's well, apart.
     const viewport = page.viewportSize()!
-    const barTop = Math.min(...(await boxes(page.locator('#scan-bar > *'))).map((box) => box.y))
+    const barTop = Math.min(...(await boxes(page.locator('#camera-hud .fp-cam-well'))).map((box) => box.y))
     const sheet = await boxes(page.locator('#scanner-action-rail > button, #scanner-action-rail > a'))
     const ours = sheet.filter((box) => box.id === 'account-rail-btn' || box.id === 'help-rail-btn')
     expect(ours.map((box) => box.id)).toEqual(['account-rail-btn', 'help-rail-btn'])

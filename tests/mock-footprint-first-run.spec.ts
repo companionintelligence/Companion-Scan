@@ -135,7 +135,7 @@ async function bootReady(page: Page): Promise<void> {
 async function walking(page: Page): Promise<void> {
   await expect(page.locator('#start-screen')).toHaveCount(0, { timeout: 20_000 })
   await expect(page.locator('.fp-page')).toHaveCount(0)
-  await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 25_000 })
+  await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 25_000 })
   expect(await stored(page, ONBOARDING_KEY)).toBe('1')
 }
 

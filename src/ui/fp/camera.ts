@@ -1,0 +1,325 @@
+/**
+ * The camera during a walk (the design's A09 to A12): along the top the Recording timer, the Sending pill and More;
+ * under them the coach plate with one sentence; the live footprint at the bottom left; and the well with Things and
+ * Finish. Everything on the feed is HUD glass, and the whole HUD is a `.fp-stage`, so it is Night in both themes.
+ *
+ * This module draws and says; it decides nothing. src/main.ts feeds it the coach's line (src/capture/coach.ts), the
+ * verdict, the counts and the footprint each tick. The buttons keep the ids the rest of the app knows them by:
+ * Things is `#panel-toggle`, Finish `#stop-scan-btn`, More `#scan-more-btn` and the shutter `#capture-btn`.
+ */
+import type { CoachLine, CoachVerdict, SendingState } from '../../capture/coach.ts'
+import type { LucideName } from '../icons.ts'
+import { CAMERA_COPY, thingsLabel, timerLabel, timerText } from './camera-copy.ts'
+import { h, iconEl } from './dom.ts'
+import {
+  FOOTPRINT_LEGEND,
+  FootprintView,
+  fpFootprintLegend,
+  type FootprintInfo,
+  type FootprintOptions,
+  type FootprintRoom,
+  type FootprintThing,
+} from './footprint.ts'
+import { openSheet, type SheetHandle } from './sheet.ts'
+import { showToast, type ToastKind } from './toast.ts'
+
+export interface CameraState {
+  /** From the Scan a room tap until the AR session has started (A09b): no timer and no Sending pill. */
+  loading: boolean
+  /** The Recording timer, in ms. */
+  walkMs: number
+  sending: SendingState
+  coach: CoachLine
+  /** The re-anchor flow's held line, under the sentence (the kit's marks-mode line), or null. */
+  hint: string | null
+  /** New room in Home. */
+  context: string
+  things: number
+  verdict: CoachVerdict
+  /** Points in the walk's cloud, for tests: `data-points`, set from the first update after the camera is ready. */
+  points: number
+  /** Auto photos is off in Developer tools, so the shutter shows (decision 6). */
+  shutter: boolean
+}
+
+export interface CameraHandlers {
+  /** The Sending pill: today's rail, where the Stream switch is, until 0008's Sending sheet. */
+  sending(): void
+}
+
+export interface CameraHud {
+  readonly element: HTMLElement
+  /** The footprint panel's button: a toast sits 12 px above it. */
+  readonly panel: HTMLButtonElement
+  /** Shows the HUD over whatever is behind it. */
+  show(): void
+  hide(): void
+  update(state: CameraState): void
+  /** Draws the live footprint in the panel, and in the map sheet while it is open. */
+  drawFootprint(room: FootprintRoom, options: Omit<FootprintOptions, 'preset'>, nowMs: number): FootprintInfo
+  /** One event line, as a toast above the footprint panel. */
+  say(text: string, kind?: ToastKind): void
+  /** Opens the map sheet (A10b) over the running camera. */
+  openMap(): void
+}
+
+const COACH_ICONS: Partial<Record<CoachLine['icon'] & string, LucideName>> = {
+  moon: 'moon',
+  'locate-off': 'locate-off',
+  'circle-check': 'circle-check',
+}
+
+/** Builds the HUD into `host` (`#ar-overlay`), hidden until `show()`. */
+export function mountCamera(doc: Document, host: Element, handlers: CameraHandlers): CameraHud {
+  const timer = h(doc, 'span', 'fp-pill is-neutral is-glass is-rec fp-cam-timer', { role: 'timer', 'aria-label': timerLabel(0) }, [
+    h(doc, 'span', 'fp-pill-dot', { 'aria-hidden': 'true' }),
+    h(doc, 'span', 'fp-pill-label', {}, [timerText(0)]),
+  ])
+  const sendingIcon = h(doc, 'span', 'fp-cam-sending-icon')
+  const sendingWord = h(doc, 'span', 'fp-pill-label', {}, [CAMERA_COPY.sending])
+  const sending = h(doc, 'button', 'fp-pill is-neutral is-glass has-icon is-tap fp-cam-sending', { type: 'button' }, [sendingIcon, sendingWord])
+  sending.addEventListener('click', () => handlers.sending())
+  const more = h(doc, 'button', 'fp-cam-btn is-glass', {
+    id: 'scan-more-btn',
+    type: 'button',
+    'aria-expanded': 'false',
+    'aria-controls': 'scanner-action-rail',
+  }, [iconEl(doc, 'ellipsis'), CAMERA_COPY.more])
+
+  const context = h(doc, 'div', 'fp-coach-ctx')
+  const sentence = h(doc, 'div', 'fp-coach-line')
+  const hint = h(doc, 'div', 'fp-coach-hint')
+  hint.hidden = true
+  const coach = h(doc, 'div', 'fp-coach is-glass', { 'aria-live': 'polite' }, [context, sentence, hint])
+
+  const panelView = new FootprintView(doc, 'panel')
+  const panel = h(doc, 'button', 'fp-cam-panel is-glass', { type: 'button', 'aria-label': CAMERA_COPY.mapButton }, [panelView.el])
+
+  // Today's shutter, for a tester who turned Auto photos off in Developer tools (decision 6). Its look is today's.
+  const shutter = h(doc, 'button', 'fp-cam-shutter', { id: 'capture-btn', type: 'button', 'aria-label': 'Capture' })
+  shutter.hidden = true
+  // The experimental live feed's badge (WEBRTC_LIVE_ENABLED): shown while it streams, a tap stops it.
+  const live = h(doc, 'button', 'fp-pill is-success is-glass is-tap fp-cam-live', { id: 'rtc-stream-btn', type: 'button', 'aria-label': CAMERA_COPY.liveLabel }, [
+    h(doc, 'span', 'fp-pill-dot', { 'aria-hidden': 'true' }),
+    h(doc, 'span', 'fp-pill-label', {}, [CAMERA_COPY.live]),
+  ])
+  // A photo's result when the shutter took it, or a server action's (src/main.ts showInferDialog, showProcessingResult).
+  const result = h(doc, 'div', 'fp-cam-result is-glass', { id: 'infer-dialog' }, [
+    h(doc, 'div', '', { id: 'infer-dialog-header' }, [
+      h(doc, 'span', '', { id: 'infer-dialog-title' }, ['Latest scan']),
+      h(doc, 'button', '', { id: 'infer-dialog-close', type: 'button', 'aria-label': 'Close' }, ['✕']),
+    ]),
+    h(doc, 'div', '', { id: 'infer-dialog-body' }),
+  ])
+  // Event lines are written here (src/ui/status-line.ts holds them) and shown as a toast; the element itself is not shown.
+  const status = h(doc, 'span', 'fp-cam-status', { id: 'status-text' })
+  status.hidden = true
+  // ?debug=pose's readout of the camera's pose, as before.
+  const pose = h(doc, 'div', '', { id: 'pose-readout', 'aria-hidden': 'true' })
+  const top = h(doc, 'div', 'fp-cam-top', {}, [timer, sending, live, h(doc, 'span', 'fp-cam-spacer'), more])
+
+  const count = h(doc, 'span', 'fp-cam-count', {}, ['0'])
+  const things = h(doc, 'button', 'fp-cam-things', { id: 'panel-toggle', type: 'button', 'aria-label': thingsLabel(0) }, [
+    iconEl(doc, 'box'),
+    h(doc, 'span', 'fp-cam-things-word', { 'aria-hidden': 'true' }, [CAMERA_COPY.things]),
+    count,
+  ])
+  count.setAttribute('aria-hidden', 'true')
+  const finishIcon = h(doc, 'span', 'fp-cam-finish-icon')
+  const finish = h(doc, 'button', 'fp-cam-finish', { id: 'stop-scan-btn', type: 'button' }, [
+    finishIcon,
+    h(doc, 'span', 'fp-cam-finish-label', {}, [CAMERA_COPY.finish]),
+  ])
+  const well = h(doc, 'div', 'fp-cam-well is-glass', {}, [things, finish])
+
+  // Names and dots (src/ui/overlay.ts) are drawn here, under the glass, so they take the stage's Night colours.
+  const marks = h(doc, 'div', 'fp-cam-marks')
+  const element = h(doc, 'div', 'fp-stage fp-camera', { id: 'camera-hud', 'data-verdict': 'needs-rescan' }, [
+    marks, top, coach, pose, panel, result, shutter, well, status,
+  ])
+  element.hidden = true
+  host.append(element)
+
+  let shownCoach = ''
+  let shownHint: string | null = null
+  let shownSending: SendingState | null = null
+  let ready = false
+  let paused = false
+  let mapSheet: SheetHandle | null = null
+  let mapView: FootprintView | null = null
+  let lastRoom: { room: FootprintRoom, options: Omit<FootprintOptions, 'preset'> } | null = null
+
+  const setSending = (state: SendingState, loading: boolean): void => {
+    const key = loading ? 'none' : state
+    if (key === shownSending) return
+    shownSending = key
+    sending.hidden = key === 'none'
+    sending.classList.toggle('is-warning', key === 'not-sending')
+    sendingIcon.replaceChildren(iconEl(doc, key === 'offline' ? 'cloud-off' : 'cloud-upload', 16))
+    sendingWord.textContent = key === 'offline' ? CAMERA_COPY.offline : key === 'not-sending' ? CAMERA_COPY.notSending : CAMERA_COPY.sending
+  }
+
+  const setCoach = (state: CameraState): void => {
+    const line = state.coach
+    const blocking = line.kind === 'block'
+    const key = `${line.id}|${line.text}|${blocking ? '' : state.context}`
+    if (key !== shownCoach) {
+      shownCoach = key
+      coach.classList.toggle('is-block', blocking)
+      coach.classList.toggle('is-ready', line.kind === 'ready')
+      // A blocking line is announced at once, with no context label; the rest politely, and only when it changes.
+      if (blocking) {
+        coach.setAttribute('role', 'alert')
+        coach.setAttribute('aria-live', 'assertive')
+      } else {
+        coach.removeAttribute('role')
+        coach.setAttribute('aria-live', 'polite')
+      }
+      context.hidden = blocking
+      context.textContent = state.context
+      const icon = line.icon === 'spinner'
+        ? h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' })
+        : line.icon && COACH_ICONS[line.icon] ? iconEl(doc, COACH_ICONS[line.icon]!, 20) : null
+      sentence.replaceChildren(...(icon ? [icon] : []), line.text)
+    }
+    if (state.hint !== shownHint) {
+      shownHint = state.hint
+      hint.hidden = !state.hint
+      hint.textContent = state.hint ?? ''
+    }
+  }
+
+  const setReady = (on: boolean): void => {
+    if (on === ready) return
+    ready = on
+    finish.classList.toggle('is-ready', on)
+    finishIcon.replaceChildren(...(on ? [iconEl(doc, 'circle-check', 20)] : []))
+    // One soft haptic as Finish fills, where the phone has one.
+    if (on) doc.defaultView?.navigator?.vibrate?.(10)
+  }
+
+  const drawMapSheet = (nowMs: number): void => {
+    if (!mapView || !lastRoom) return
+    mapView.draw(lastRoom.room, { ...lastRoom.options }, nowMs)
+  }
+
+  const openMap = (): void => {
+    if (mapSheet?.open) return
+    mapView = new FootprintView(doc, 'map')
+    const legend = fpFootprintLegend(doc)
+    mapSheet = openSheet(doc, {
+      title: CAMERA_COPY.mapTitle,
+      body: [mapView.el, legend],
+      className: 'fp-cam-map',
+      onClose: () => {
+        mapSheet = null
+        mapView = null
+      },
+    })
+    drawMapSheet(performance.now())
+  }
+  panel.addEventListener('click', openMap)
+
+  return {
+    element,
+    panel,
+    show() {
+      element.hidden = false
+    },
+    hide() {
+      element.hidden = true
+      mapSheet?.close()
+    },
+    update(state) {
+      element.classList.toggle('is-loading', state.loading)
+      element.dataset['verdict'] = state.verdict
+      if (!state.loading) element.dataset['points'] = String(state.points)
+      timer.hidden = state.loading
+      const words = timerText(state.walkMs)
+      const label = timer.querySelector('.fp-pill-label')
+      if (label && label.textContent !== words) {
+        label.textContent = words
+        timer.setAttribute('aria-label', timerLabel(state.walkMs))
+      }
+      setSending(state.sending, state.loading)
+      setCoach(state)
+      const nowPaused = state.coach.kind === 'block'
+      if (nowPaused !== paused) {
+        paused = nowPaused
+        panel.setAttribute('aria-label', paused ? CAMERA_COPY.mapButtonPaused : CAMERA_COPY.mapButton)
+      }
+      shutter.hidden = !state.shutter || state.loading
+      const n = String(state.things)
+      if (count.textContent !== n) {
+        count.textContent = n
+        things.setAttribute('aria-label', thingsLabel(state.things))
+      }
+      setReady(state.verdict === 'ready' && !state.loading)
+    },
+    drawFootprint(room, options, nowMs) {
+      lastRoom = { room, options }
+      const info = panelView.draw(room, options, nowMs)
+      drawMapSheet(nowMs)
+      return info
+    },
+    say(text, kind = 'plain') {
+      if (element.hidden) return
+      showToast(doc, { message: text, kind, above: panel })
+    },
+    openMap,
+  }
+}
+
+/** The map sheet's last line, for tests: Up is the way you faced when you started. */
+export const MAP_NOTE = FOOTPRINT_LEGEND.up
+
+/** A thing the walk placed, as the footprint draws it: where it stands on the walk's plan, how big and how sure. */
+export interface WalkThingSource {
+  label: string
+  confidence: number
+  bbox: readonly [number, number, number, number]
+  worldPos: { x: number, z: number }
+  placement?: string
+  origin?: string
+}
+
+/**
+ * The walk's things on the panel: each placed thing at its spot on the walk's plan, in the snapshot's tiles. A thing
+ * left at the fallback depth has no dot on any plan (the design's AR names and dots). Size ranks the names: the share
+ * of the photo its box took.
+ */
+export function walkThings(
+  detections: Iterable<[string, WalkThingSource]>,
+  toTiles: (x: number, z: number) => readonly [number, number],
+  lowConfidence: number,
+): FootprintThing[] {
+  const things: FootprintThing[] = []
+  for (const [id, det] of detections) {
+    if (det.placement === 'fallback') continue
+    const [x, y] = toTiles(det.worldPos.x, det.worldPos.z)
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+    const [x1, y1, x2, y2] = det.bbox
+    const unsure = det.origin !== 'user' && det.origin !== 'scene' && det.confidence < lowConfidence
+    things.push({ id, name: det.label, x, y, size: Math.max(0, (x2 - x1) * (y2 - y1)), confidence: det.confidence, unsure })
+  }
+  return things
+}
+
+/**
+ * One event line from the status line (src/ui/status-line.ts) as a toast: its mark (✕, ⚠, ✓) gives the toast's kind
+ * and its lines join into one sentence. The words stay today's until A17 (0009) and A33 (0016) rewrite them.
+ */
+export function eventToast(text: string): { message: string, kind: ToastKind } {
+  const lines = text.split('\n').map((line) => line.replace(/^\s*•\s*/, '').trim()).filter(Boolean)
+  let kind: ToastKind = 'plain'
+  const first = lines[0] ?? ''
+  const mark = /^([✕⚠✓])\s*/u.exec(first)
+  if (mark) {
+    kind = mark[1] === '✕' ? 'err' : mark[1] === '⚠' ? 'warn' : 'ok'
+    lines[0] = first.slice(mark[0].length)
+  }
+  const message = lines
+    .map((line, i) => (i < lines.length - 1 && !/[.!?…:]$/u.test(line) ? `${line}.` : line))
+    .join(' ')
+  return { message, kind }
+}

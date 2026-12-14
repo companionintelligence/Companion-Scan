@@ -42,7 +42,7 @@ async function stubPermissionApi(page: Page, outcome: 'granted' | 'denied' | 're
 
 async function startAR(page: Page): Promise<void> {
   // waitForPoints: false — the whole point of these cases is that AR may never
-  // reach a scan, so #scan-stats is not the signal to wait on. The banner is.
+  // reach a scan, so the camera's point count is not the signal to wait on. The banner is.
   await startArScan(page, { waitForPoints: false })
 }
 
@@ -74,7 +74,7 @@ test.describe('motion permission', () => {
 
     // Give the scan a moment to get going — a banner that appears late would
     // be just as wrong as one that never appears.
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
     await expect(page.locator('#permission-error-banner')).toBeHidden()
   })
 
@@ -91,7 +91,7 @@ test.describe('motion permission', () => {
     })
     await startAR(page)
 
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
     await expect(page.locator('#permission-error-banner')).toBeHidden()
   })
 })

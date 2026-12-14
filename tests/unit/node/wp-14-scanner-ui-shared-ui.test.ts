@@ -55,13 +55,16 @@ test('text gets the colour mixed halfway to white, so a dark colour stays readab
   assert.ok(Math.min(r!, g!, b!) >= 150, `walnut text is ${categoryTextColor('table')}`)
 })
 
-test('source shape: the pins, the panel and the history drawer have no colour table of their own', () => {
-  for (const path of ['src/ui/overlay.ts', 'src/ui/panel.ts', 'src/ui/history.ts']) {
+test('source shape: the panel and the history drawer have no colour table of their own, and the camera\'s marks have no colour per label', () => {
+  for (const path of ['src/ui/panel.ts', 'src/ui/history.ts']) {
     const source = read(path)
     assert.match(source, /from '\.\/category-color\.ts'/, `${path} imports the one lookup`)
     assert.doesNotMatch(source, /CATEGORY_COLORS|const COLORS\b/, `${path} has no table`)
     assert.doesNotMatch(source, /'#72ddd4', table|chair: '#/, `${path} has no colour literal per label`)
   }
+  // The camera's dots and names are the stage's own colours (the design's AR names and dots), drawn by app.css.
+  const overlay = read('src/ui/overlay.ts')
+  assert.doesNotMatch(overlay, /category-color|CATEGORY_COLORS|const COLORS\b|#[0-9a-f]{6}/i)
   const lookup = read('src/ui/category-color.ts')
   assert.match(lookup, /import \{ labelDisplayCss, labelDisplayRgb \} from '\.\.\/shared\/cv-palette\.ts'/, 'the one display table')
   assert.doesNotMatch(lookup, /#[0-9a-f]{6}'|\[\d+, \d+, \d+\]|'chair'|'sofa'/i, 'no colours, keys or aliases of its own')

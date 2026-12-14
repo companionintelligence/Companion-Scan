@@ -157,7 +157,7 @@ test.describe('scan persistence across a reload', () => {
 
     // The record is back, but none of it is in this run's view: nothing is counted and no pin is drawn.
     expect(await page.locator('#panel-toggle').getAttribute('data-count'), 'the panel counts this run only').toBe('')
-    await expect(page.locator('.ar-pin-wrap'), 'an earlier run\'s object has no pin in this run\'s view').toHaveCount(0)
+    await expect(page.locator('.fp-ar'), 'an earlier run\'s object has no mark in this run\'s view').toHaveCount(0)
     await openScanSheet(page, 'save')
     await expect(page.locator('#panel-export-glb-btn'), 'nothing of this run to export, so nothing is exported').toBeDisabled()
     await expect(page.locator('#panel-export-hint')).toBeVisible()

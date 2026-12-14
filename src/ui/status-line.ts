@@ -10,8 +10,8 @@
  * could be read. Observed on a real device: tapping Capture looked like the
  * button did nothing at all.
  *
- * The structural fix is to keep per-tick state off this node entirely (see
- * `#verdict-hint` and `#quality-motion-hint` in index.html). This module is the
+ * The structural fix is to keep per-tick state off this node entirely (the
+ * camera's coach line, src/ui/fp/camera.ts, carries it). This module is the
  * belt to that pair of braces: a `'sticky'` write owns the line for
  * STATUS_HOLD_MS, and an ordinary write during that window is dropped rather
  * than queued — a stale tick has nothing worth saying later.

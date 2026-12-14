@@ -1,13 +1,13 @@
 /**
- * What a person sees of an earlier run's objects: the AR pins, the side panel and the history drawer (WP-02).
+ * What a person sees of an earlier run's objects: the camera's marks, the side panel and the history drawer (WP-02).
  *
  * A reload starts a new AR run, and an object an earlier run saved has its position in that run's frame. The
  * store keeps it (detection_store.test.ts, wp-ar-run-reload.test.ts) and answers `currentRunDetections()` with
  * this run's objects only. This file runs the three classes that put a stored object in front of a person, against
  * a real store and a small stand-in for the document, and asks what they drew:
  *
- *  - the AR overlay builds a pin for this run's objects only, takes it down when the run changes, and hides rather
- *    than moves a pin whose object left the run between two store notifications;
+ *  - the AR overlay draws a mark for this run's objects only, each frame, so the frame after the run changes has none
+ *    of the earlier run's, whether or not the store has told anyone yet;
  *  - the side panel counts, lists and enables export for this run's objects only, says where an earlier run's went,
  *    and its Clear reports the scan it erased and not the record's whole size;
  *  - the history drawer lists an earlier run's object with "previous run, different frame", offers no selection on
@@ -19,7 +19,7 @@
  * globals installed below reach no other test.
  *
  * The stand-in document is only what these classes touch. It does not lay anything out, so what is asserted is what
- * was built and what was set on it: which pins exist and whether each is shown, which rows carry which text, which
+ * was built and what was set on it: which marks exist, which rows carry which text, which
  * buttons exist, and what a click hands to the host.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-ar-run-views.test.ts
@@ -174,6 +174,8 @@ function install(ids: string[]): void {
   const g = globalThis as unknown as Record<string, unknown>
   g['document'] = {
     getElementById: (id: string) => registry.get(id) ?? null,
+    // No camera HUD here: the overlay draws into #ar-overlay.
+    querySelector: () => null,
     createElement: (tag: string) => new El(tag),
     addEventListener() {},
     body: new El('body'),
@@ -186,7 +188,7 @@ function install(ids: string[]): void {
   g['confirm'] = () => true
 }
 
-const OVERLAY_IDS = ['ar-overlay', 'status-text', 'progress-bar-wrap', 'progress-bar-fill', 'capture-btn', 'camerafeed']
+const OVERLAY_IDS = ['ar-overlay', 'status-text', 'capture-btn', 'camerafeed']
 const HISTORY_IDS = ['history-drawer', 'history-btn', 'history-body', 'history-close']
 const PANEL_IDS = ['side-panel', 'panel-content', 'panel-footer', 'panel-toggle']
 
@@ -222,7 +224,7 @@ async function reloadedStore(): Promise<Store> {
   return store
 }
 
-// ── The AR pins ────────────────────────────────────────────────────────────────────────────────────
+// ── The camera's marks ────────────────────────────────────────────────────────────────────────────────────
 
 const provider = {
   isTracking: () => true,
@@ -231,8 +233,8 @@ const provider = {
   getCameraAspect: () => 0.5,
 }
 
-function pinsOf(): El[] {
-  return registry.get('ar-overlay')!.children.filter((child) => child.className.includes('ar-pin-wrap'))
+function marksOf(): El[] {
+  return registry.get('ar-overlay')!.children.filter((child) => child.className.split(' ').includes('fp-ar'))
 }
 
 function camera(): InstanceType<typeof THREE.PerspectiveCamera> {
@@ -242,51 +244,49 @@ function camera(): InstanceType<typeof THREE.PerspectiveCamera> {
   return cam
 }
 
-test('pins: one is built for each object this run found, and none for an earlier run\'s', async () => {
+test('marks: one is drawn for each object this run found, and none for an earlier run\'s', async () => {
   install(OVERLAY_IDS)
   const store = new DetectionStore()
   const overlay = new AROverlay(store, false, provider as never)
 
   store.startArRun('run-A')
   await store.upsert(new Map([[keyOf('sofa', 0), found('sofa', 0)]]), new Map())
-  assert.deepEqual(pinsOf().map((pin) => pin.dataset['key']), [keyOf('sofa', 0)], 'run A\'s own sofa has a pin while run A is the run')
+  overlay.tick(camera())
+  assert.deepEqual(marksOf().map((mark) => mark.dataset['key']), [keyOf('sofa', 0)], 'run A\'s own sofa has a mark while run A is the run')
 
   store.startArRun('run-B')                  // a reload, in effect
-  assert.deepEqual(pinsOf(), [], 'the new run\'s frame is not the sofa\'s: its pin is taken down')
-  await store.upsert(new Map([[keyOf('lamp', 0.5), found('lamp', 0.5)]]), new Map())
-  assert.deepEqual(pinsOf().map((pin) => pin.dataset['key']), [keyOf('lamp', 0.5)])
-  assert.equal(store.detections.size, 2, 'and the sofa is still in the record')
-
   overlay.tick(camera())
-  assert.deepEqual(pinsOf().map((pin) => pin.classList.contains('is-hidden')), [false], 'the lamp is placed on the next frame')
+  assert.deepEqual(marksOf(), [], 'the new run\'s frame is not the sofa\'s: its mark is taken down')
+  await store.upsert(new Map([[keyOf('lamp', 0.5), found('lamp', 0.5)]]), new Map())
+  overlay.tick(camera())
+  assert.deepEqual(marksOf().map((mark) => mark.dataset['key']), [keyOf('lamp', 0.5)], 'the lamp is placed on the next frame')
+  assert.equal(store.detections.size, 2, 'and the sofa is still in the record')
 })
 
-test('pins: a record that only an earlier run wrote has no pins at all, even once AR is running', async () => {
+test('marks: a record that only an earlier run wrote has no marks at all, even once AR is running', async () => {
   install(OVERLAY_IDS)
   const store = new DetectionStore()
   const overlay = new AROverlay(store, false, provider as never)
   await store.upsert(new Map([[keyOf('sofa', 0), found('sofa', 0)]]), new Map())     // a record from before runs were stamped
   store.startArRun('run-B')
   overlay.tick(camera())
-  assert.deepEqual(pinsOf(), [])
+  assert.deepEqual(marksOf(), [])
 })
 
-test('pins: one whose object left the run between two store notifications is hidden, not moved to a wrong place', async () => {
+test('marks: one whose object left the run is gone on the next frame, before any store notification', async () => {
   install(OVERLAY_IDS)
   const store = new DetectionStore()
   const overlay = new AROverlay(store, false, provider as never)
   store.startArRun('run-A')
   await store.upsert(new Map([[keyOf('sofa', 0), found('sofa', 0)]]), new Map())
   overlay.tick(camera())
-  const [pin] = pinsOf()
-  assert.equal(pin?.classList.contains('is-hidden'), false, 'placed while its run is the run')
+  assert.equal(marksOf().length, 1, 'placed while its run is the run')
 
-  // The run changes and the overlay is not told (a notification the page has not delivered yet).
+  // The run changes and nobody is told (a notification the page has not delivered yet).
   ;(store as unknown as { notify(): void }).notify = () => {}
   store.startArRun('run-B')
-  assert.equal(pinsOf().length, 1, 'the overlay still holds the pin')
   overlay.tick(camera())
-  assert.equal(pin?.classList.contains('is-hidden'), true, 'but a frame no longer places it')
+  assert.deepEqual(marksOf(), [], 'a frame no longer places it')
 })
 
 // ── The side panel ─────────────────────────────────────────────────────────────────────────────────

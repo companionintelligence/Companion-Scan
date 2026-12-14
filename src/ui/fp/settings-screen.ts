@@ -106,6 +106,8 @@ export interface SettingsScreenOptions {
   /** The web app only: where things in the camera's view get named. */
   naming: { where(): 'server' | 'device', device: boolean, set(where: 'server' | 'device'): void } | null
   autoPhotos: { on(): boolean, set(on: boolean): void }
+  /** This walk's frame heading with its north (123° magnetic), or null: a row in Developer tools. */
+  frameHeading?(): string | null
   /** Settings closed. */
   closed?(): void
 }
@@ -166,6 +168,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     version: null,
     naming: options.naming ? { where: options.naming.where(), device: options.naming.device } : null,
     autoPhotos: options.autoPhotos.on(),
+    frameHeading: options.frameHeading?.() ?? null,
   }
 
   const show = (next: Partial<SettingsView>): void => {
@@ -180,6 +183,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     theme: readThemeChoice(safeRead(THEME_KEY)),
     naming: options.naming ? { where: options.naming.where(), device: options.naming.device } : null,
     autoPhotos: options.autoPhotos.on(),
+    frameHeading: options.frameHeading?.() ?? null,
   })
 
   let reads = 0

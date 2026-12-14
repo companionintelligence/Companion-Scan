@@ -102,7 +102,7 @@ test.describe('a Scan a room tap before the place list is ready', () => {
     // The stores finish opening, and the walk the tap asked for starts.
     await releaseStores(page)
     await expect(page.locator('#start-screen')).toHaveCount(0, { timeout: 20_000 })
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
     expect(starts()).toBe(1)
   })
 
@@ -118,7 +118,7 @@ test.describe('a Scan a room tap before the place list is ready', () => {
     await expect(page.locator('#status-text')).toContainText(/Starting AR/, { timeout: 5_000 })
 
     await releaseStores(page)
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
     // Give a second start, had one been queued, the time to log itself.
     await page.waitForTimeout(1_000)
     expect(starts(), 'the two early taps start one walk').toBe(1)

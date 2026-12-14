@@ -1,0 +1,533 @@
+/**
+ * The camera during a walk (wave 29, docs/factory/29-footprint-redesign/0007): the coach's line and its pace, the Sending
+ * pill, the timer's words, where the AR names and dots go and the HUD itself on the fake DOM
+ * (tests/support/fake-dom.ts). tests/mock-footprint-camera.spec.ts walks the same in Chromium.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  Coach,
+  COACH_CATCHING_UP_MS,
+  COACH_COPY,
+  COACH_HOLD_MS,
+  COACH_LONG_WALK_MS,
+  COACH_SLIPPED_MERGE_MS,
+  COACH_START_MS,
+  COACH_WALLS_MS,
+  coachLine,
+  gapText,
+  notReachingText,
+  SENDING_STALL_MS,
+  SendingWatch,
+  verdictLine,
+  type CoachInput,
+  type CoachSignals,
+} from '../../../src/capture/coach.ts'
+import type { StreamerStatus } from '../../../src/capture/keyframes.ts'
+import {
+  AR_MAX_NAMES,
+  AR_NAME_MS,
+  AR_NAME_REST_MS,
+  AR_ZONE_BOTTOM_PX,
+  AR_ZONE_TOP_PX,
+  ArMarkLayout,
+  distanceText,
+  nameText,
+  zoneBounds,
+  type ArThing,
+  type ArZone,
+} from '../../../src/ui/ar-marks.ts'
+import { eventToast, MAP_NOTE, mountCamera, walkThings, type CameraState } from '../../../src/ui/fp/camera.ts'
+import { CAMERA_COPY, contextText, thingsLabel, timerLabel, timerText } from '../../../src/ui/fp/camera-copy.ts'
+import { canonicalRoom } from '../../../src/ui/fp/footprint-rooms.ts'
+import { asDocument, fake, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
+
+// ── The coach's words and order ─────────────────────────────────────────────────────────────────────────────────────
+
+/** Ten seconds into a walk, posed nine seconds ago, nothing wrong. */
+function walk(over: Partial<CoachInput> = {}): CoachInput {
+  return {
+    loading: false, walkMs: 10_000, sinceFirstPoseMs: 9_000, lighting: 'ok', lostSustained: false, driftRisk: 'low',
+    reflective: false, catchingUp: false, notReaching: false, serverName: 'beta-red', gap: null, directionTrusted: true,
+    trackingUsable: true, slipped: false, verdict: 'needs-rescan', ...over,
+  }
+}
+
+const said = (over: Partial<CoachInput> = {}): string => coachLine(walk(over)).text
+
+test('the coach\'s sentences are the design\'s, each ending with a period', () => {
+  assert.equal(COACH_COPY.tooDark, 'Too dark to scan. Turn on a light.')
+  assert.equal(COACH_COPY.lostPlace, 'The phone lost its place. Hold still for a moment.')
+  assert.equal(COACH_COPY.loading, 'Getting the camera ready. The first time can take a minute.')
+  assert.equal(COACH_COPY.complete, 'Looks complete. Finish when you\'re ready.')
+  assert.equal(notReachingText('beta-red'), 'Photos for 3D aren\'t reaching beta-red. Check the connection.')
+  assert.equal(gapText('left'), 'The floor to your left isn\'t covered yet.')
+  assert.equal(gapText('right'), 'The floor to your right isn\'t covered yet.')
+  assert.equal(gapText('ahead'), 'The floor ahead isn\'t covered yet.')
+  assert.equal(gapText('behind'), 'The floor behind you isn\'t covered yet.')
+  for (const text of Object.values(COACH_COPY)) assert.match(text, /\.$/, text)
+})
+
+test('the verdict in words, one for one: Sparse is Keep going, Review is Nearly there, Ready is Looks complete', () => {
+  assert.equal(verdictLine('needs-rescan').text, COACH_COPY.keepGoing)
+  assert.equal(verdictLine('needs-review').text, COACH_COPY.nearly)
+  const ready = verdictLine('ready')
+  assert.equal(ready.text, COACH_COPY.complete)
+  assert.equal(ready.kind, 'ready')
+  assert.equal(ready.icon, 'circle-check')
+})
+
+test('while the camera loads, only the loading line, with its spinner', () => {
+  const loading = coachLine(walk({ loading: true, walkMs: 0, sinceFirstPoseMs: null, lighting: 'too-dark' }))
+  assert.equal(loading.text, COACH_COPY.loading)
+  assert.equal(loading.icon, 'spinner')
+})
+
+test('the first 5 s show only start lines, whatever else is true', () => {
+  const early = { walkMs: COACH_START_MS - 1, lighting: 'too-dark' as const, driftRisk: 'high' as const, verdict: 'ready' as const }
+  assert.equal(said({ ...early, sinceFirstPoseMs: null }), COACH_COPY.sideToSide)
+  assert.equal(said({ ...early, sinceFirstPoseMs: 1_000 }), COACH_COPY.walls)
+  assert.equal(said({ ...early, walkMs: COACH_START_MS }), COACH_COPY.tooDark)
+})
+
+test('section 5\'s order, highest first', () => {
+  assert.equal(said({ lighting: 'too-dark', lostSustained: true }), COACH_COPY.tooDark)
+  assert.equal(said({ lostSustained: true, driftRisk: 'high' }), COACH_COPY.lostPlace)
+  assert.equal(said({ sinceFirstPoseMs: null, driftRisk: 'high' }), COACH_COPY.sideToSide)
+  assert.equal(said({ driftRisk: 'high', catchingUp: true }), COACH_COPY.slowDown)
+  assert.equal(said({ catchingUp: true, notReaching: true }), COACH_COPY.catchingUp)
+  assert.equal(said({ notReaching: true, walkMs: COACH_LONG_WALK_MS }), notReachingText('beta-red'))
+  assert.equal(said({ walkMs: COACH_LONG_WALK_MS, reflective: true }), COACH_COPY.longWalk)
+  assert.equal(said({ verdict: 'needs-review', gap: 'left', reflective: true }), gapText('left'))
+  assert.equal(said({ reflective: true, lighting: 'dim' }), COACH_COPY.mirrors)
+  assert.equal(said({ lighting: 'dim', slipped: true }), COACH_COPY.bitDark)
+  assert.equal(said({ slipped: true, sinceFirstPoseMs: 1_000 }), COACH_COPY.slipped)
+  assert.equal(said({ sinceFirstPoseMs: COACH_WALLS_MS - 1 }), COACH_COPY.walls)
+  assert.equal(said({ sinceFirstPoseMs: COACH_WALLS_MS }), COACH_COPY.keepGoing)
+})
+
+test('a lost place is said only once there was a pose to lose', () => {
+  assert.equal(said({ lostSustained: true, sinceFirstPoseMs: null }), COACH_COPY.sideToSide)
+})
+
+test('a gap is named only in Review, while tracking is good, by direction only where the direction is trusted', () => {
+  assert.equal(said({ verdict: 'needs-review', gap: 'right' }), gapText('right'))
+  assert.equal(said({ verdict: 'needs-review', gap: 'right', directionTrusted: false }), COACH_COPY.mapGap)
+  assert.equal(said({ verdict: 'needs-review', gap: 'right', trackingUsable: false }), COACH_COPY.nearly)
+  assert.equal(said({ verdict: 'needs-rescan', gap: 'right' }), COACH_COPY.keepGoing)
+  assert.equal(said({ verdict: 'ready', gap: 'right' }), COACH_COPY.complete)
+  assert.equal(said({ verdict: 'needs-review', gap: null }), COACH_COPY.nearly)
+})
+
+// ── The coach over time ─────────────────────────────────────────────────────────────────────────────────────────────
+
+function signals(over: Partial<CoachSignals> = {}): CoachSignals {
+  const { catchingUp: _c, slipped: _s, sinceFirstPoseMs: _p, ...rest } = walk()
+  return { ...rest, unreadAtCap: false, posed: true, frameShifts: 0, ...over }
+}
+
+test('the first pose starts the walls line, which gives way to the verdict 5 s later, each at the coach\'s pace', () => {
+  const coach = new Coach()
+  assert.equal(coach.update(signals({ posed: false, walkMs: 1_000 }), 1_000).text, COACH_COPY.sideToSide)
+  assert.equal(coach.update(signals({ walkMs: 2_000 }), 2_000).text, COACH_COPY.sideToSide, 'held 4 s')
+  assert.equal(coach.update(signals({ walkMs: 5_000 }), 5_000).text, COACH_COPY.walls)
+  assert.equal(coach.update(signals({ walkMs: 7_000 }), 7_000).text, COACH_COPY.walls, 'its 5 s are up, its 4 s are not')
+  assert.equal(coach.update(signals({ walkMs: 9_000 }), 9_000).text, COACH_COPY.keepGoing)
+})
+
+test('a line stays 4 s before another that doesn\'t block may take its place', () => {
+  const coach = new Coach()
+  coach.update(signals({ walkMs: 0 }), 0)
+  assert.equal(coach.update(signals(), 10_000).text, COACH_COPY.keepGoing)
+  assert.equal(coach.update(signals({ driftRisk: 'high' }), 11_000).text, COACH_COPY.keepGoing, 'held')
+  assert.equal(coach.update(signals({ driftRisk: 'high' }), 10_000 + COACH_HOLD_MS).text, COACH_COPY.slowDown)
+  assert.equal(coach.update(signals(), 15_000).text, COACH_COPY.slowDown, 'held')
+  assert.equal(coach.update(signals({ reflective: true }), 14_000 + COACH_HOLD_MS - 1).text, COACH_COPY.slowDown)
+  assert.equal(coach.update(signals({ reflective: true }), 14_000 + COACH_HOLD_MS).text, COACH_COPY.mirrors)
+})
+
+test('a blocking line takes the line at once, and gives it back at once', () => {
+  const coach = new Coach()
+  coach.update(signals({ walkMs: 0 }), 0)
+  coach.update(signals({ driftRisk: 'high' }), 10_000)
+  const dark = coach.update(signals({ lighting: 'too-dark' }), 10_100)
+  assert.equal(dark.text, COACH_COPY.tooDark)
+  assert.equal(dark.kind, 'block')
+  assert.equal(dark.icon, 'moon')
+  assert.equal(coach.update(signals(), 10_200).text, COACH_COPY.keepGoing, 'a block is never held')
+})
+
+test('the loading line is never held once the camera is ready', () => {
+  const coach = new Coach()
+  coach.update(signals({ loading: true, posed: false, walkMs: 0 }), 0)
+  assert.equal(coach.update(signals({ posed: false, walkMs: 0 }), 100).text, COACH_COPY.sideToSide)
+})
+
+test('the server is said to be behind only after Auto held at its cap for 10 s', () => {
+  const coach = new Coach()
+  coach.update(signals({ walkMs: 0 }), 0)
+  coach.update(signals({ unreadAtCap: true }), 10_000)
+  assert.equal(coach.update(signals({ unreadAtCap: true }), 10_000 + COACH_CATCHING_UP_MS - 1).text, COACH_COPY.keepGoing)
+  assert.equal(coach.update(signals({ unreadAtCap: true }), 10_000 + COACH_CATCHING_UP_MS).text, COACH_COPY.catchingUp)
+  coach.update(signals(), 30_000)
+  assert.equal(coach.update(signals({ unreadAtCap: true }), 40_000).text, COACH_COPY.keepGoing, 'the 10 s start again')
+})
+
+test('Tracking slipped is said once, after the phone finds its place again', () => {
+  const coach = new Coach()
+  coach.update(signals({ walkMs: 0 }), 0)
+  assert.equal(coach.update(signals({ lostSustained: true, trackingUsable: false }), 10_000).text, COACH_COPY.lostPlace)
+  assert.equal(coach.update(signals(), 11_000).text, COACH_COPY.slipped)
+  assert.equal(coach.update(signals(), 11_000 + COACH_HOLD_MS).text, COACH_COPY.keepGoing)
+  assert.equal(coach.update(signals(), 30_000).text, COACH_COPY.keepGoing, 'once only')
+})
+
+test('a frame shift is a recovery too: Tracking slipped once, and a loss that ends in a shift is one slip', () => {
+  const coach = new Coach()
+  coach.update(signals({ walkMs: 0 }), 0)
+  assert.equal(coach.update(signals(), 10_000).text, COACH_COPY.keepGoing)
+  assert.equal(coach.update(signals({ frameShifts: 1 }), 14_000).text, COACH_COPY.slipped, 'tracking stayed normal; the map moved')
+  assert.equal(coach.update(signals({ frameShifts: 1 }), 18_000).text, COACH_COPY.keepGoing)
+  // A loss, then the shift it caused a tick after the line.
+  coach.update(signals({ frameShifts: 1, lostSustained: true, trackingUsable: false }), 30_000)
+  assert.equal(coach.update(signals({ frameShifts: 1 }), 31_000).text, COACH_COPY.slipped)
+  coach.update(signals({ frameShifts: 2 }), 31_500)
+  assert.equal(coach.update(signals({ frameShifts: 2 }), 31_000 + COACH_HOLD_MS).text, COACH_COPY.keepGoing, 'the same slip')
+  assert.equal(coach.update(signals({ frameShifts: 3 }), 31_000 + COACH_SLIPPED_MERGE_MS).text, COACH_COPY.slipped, 'a later one is new')
+  assert.equal(coach.update(signals({ frameShifts: 0 }), 60_000).text, COACH_COPY.keepGoing, 'a cleared scan counts from 0 again')
+})
+
+// ── The Sending pill ────────────────────────────────────────────────────────────────────────────────────────────────
+
+function streamer(over: Partial<StreamerStatus> = {}): StreamerStatus {
+  return { active: true, sessionId: 's1', sent: 0, queued: 0, skipped: 0, failed: 0, offline: false, signInNeeded: false, ...over }
+}
+
+test('the Sending pill: none, Offline, Not sending and Sending', () => {
+  const watch = new SendingWatch()
+  assert.equal(watch.state(0, true), 'none', 'before the streamer reports')
+  watch.observe(streamer({ active: false }), 0)
+  assert.equal(watch.state(0, true), 'none')
+  watch.observe(streamer(), 0)
+  assert.equal(watch.state(0, true), 'sending')
+  assert.equal(watch.state(0, false), 'offline', 'the browser is offline')
+  watch.observe(streamer({ offline: true }), 0)
+  assert.equal(watch.state(0, true), 'offline')
+  watch.observe(streamer({ signInNeeded: true }), 0)
+  assert.equal(watch.state(0, true), 'not-sending')
+})
+
+test('a failure with nothing sent for 10 s reads Not sending; one frame sent clears it', () => {
+  const watch = new SendingWatch()
+  watch.observe(streamer({ sent: 3 }), 0)
+  watch.observe(streamer({ sent: 3, failed: 1 }), 1_000)
+  watch.observe(streamer({ sent: 3, failed: 2 }), 5_000)
+  assert.equal(watch.state(1_000 + SENDING_STALL_MS - 1, true), 'sending')
+  assert.equal(watch.state(1_000 + SENDING_STALL_MS, true), 'not-sending')
+  watch.observe(streamer({ sent: 4, failed: 2 }), 12_000)
+  assert.equal(watch.state(30_000, true), 'sending')
+  watch.observe(streamer({ sent: 4, failed: 3 }), 31_000)
+  watch.observe(streamer({ sessionId: 's2' }), 32_000)
+  assert.equal(watch.state(60_000, true), 'sending', 'a new walk starts clean')
+})
+
+// ── The timer and the labels ────────────────────────────────────────────────────────────────────────────────────────
+
+test('the Recording pill and its name', () => {
+  assert.equal(timerText(0), '0:00')
+  assert.equal(timerText(4_400), '0:04')
+  assert.equal(timerText(72_000), '1:12')
+  assert.equal(timerText(3_723_000), '1:02:03')
+  assert.equal(timerLabel(4_000), 'Recording, 4 seconds')
+  assert.equal(timerLabel(61_000), 'Recording, 1 minute 1 second')
+  assert.equal(timerLabel(72_000), 'Recording, 1 minute 12 seconds')
+  assert.equal(timerLabel(120_000), 'Recording, 2 minutes')
+  assert.equal(timerLabel(0), 'Recording, 0 seconds')
+})
+
+test('the context label and the Things count', () => {
+  assert.equal(contextText('Home'), 'New room in Home')
+  assert.equal(contextText(null), 'New room')
+  assert.equal(thingsLabel(7), 'Things, 7')
+})
+
+test('an event line as a toast: its mark gives the kind and its lines join into sentences', () => {
+  assert.deepEqual(eventToast('✕ Couldn\'t reach the server\n• Check the connection'), {
+    message: 'Couldn\'t reach the server. Check the connection',
+    kind: 'err',
+  })
+  assert.deepEqual(eventToast('⚠ Low light'), { message: 'Low light', kind: 'warn' })
+  assert.deepEqual(eventToast('✓ Saved.'), { message: 'Saved.', kind: 'ok' })
+  assert.deepEqual(eventToast('3 things found'), { message: '3 things found', kind: 'plain' })
+})
+
+test('the walk\'s things on the panel: placed ones only, sized by their box, unsure under the cutoff', () => {
+  const toTiles = (x: number, z: number): [number, number] => [x * 2, z * 2]
+  const things = walkThings([
+    ['a', { label: 'Chair', confidence: 0.9, bbox: [0, 0, 0.5, 0.4], worldPos: { x: 1, z: 2 } }],
+    ['b', { label: 'Lamp', confidence: 0.2, bbox: [0, 0, 0.1, 0.1], worldPos: { x: 0, z: 0 } }],
+    ['c', { label: 'Plant', confidence: 0.2, bbox: [0, 0, 0.1, 0.1], worldPos: { x: 0, z: 0 }, origin: 'user' }],
+    ['d', { label: 'Rug', confidence: 0.9, bbox: [0, 0, 1, 1], worldPos: { x: 0, z: 0 }, placement: 'fallback' }],
+  ], toTiles, 0.5)
+  assert.deepEqual(things.map((t) => t.id), ['a', 'b', 'c'], 'a thing at the fallback depth has no dot on the plan')
+  assert.deepEqual([things[0]!.x, things[0]!.y], [2, 4])
+  assert.ok(Math.abs(things[0]!.size - 0.2) < 1e-9)
+  assert.deepEqual(things.map((t) => t.unsure), [false, true, false], 'a thing you named is never unsure')
+})
+
+// ── AR names and dots ───────────────────────────────────────────────────────────────────────────────────────────────
+
+const ZONE: ArZone = { width: 412, height: 915, avoid: [] }
+const measure = (text: string): number => text.length * 8
+let foundAt = 0
+
+function thing(key: string, x: number, y: number, over: Partial<ArThing> = {}): ArThing {
+  foundAt += 1
+  return { key, x, y, distance: 2.8, name: key, unsure: false, hollow: false, foundAt, ...over }
+}
+
+test('the distance and the name, as the pills write them', () => {
+  assert.equal(distanceText(0.8), '80 cm')
+  assert.equal(distanceText(2.84), '2.8 m')
+  assert.equal(nameText({ name: 'lamp', unsure: true }), 'lamp?')
+  assert.equal(nameText({ name: 'lamp', unsure: false }), 'lamp')
+})
+
+test('the AR zone: nothing in the top 150 px, under the coach or in the bottom 200 px', () => {
+  assert.deepEqual(zoneBounds(ZONE), { top: AR_ZONE_TOP_PX, bottom: 915 - AR_ZONE_BOTTOM_PX })
+  assert.equal(zoneBounds({ ...ZONE, coachBottom: 200 }).top, 208)
+  const layout = new ArMarkLayout(measure)
+  const { dots } = layout.layout([thing('high', 100, 100), thing('low', 100, 800), thing('mid', 100, 400)], ZONE, 0)
+  assert.deepEqual(dots.map((d) => d.key), ['mid'])
+  const glass = { ...ZONE, avoid: [{ left: 80, top: 380, right: 120, bottom: 420 }] }
+  assert.equal(new ArMarkLayout(measure).layout([thing('mid', 100, 400)], glass, 0).dots.length, 0, 'nothing on the glass')
+})
+
+test('three names at most, newest first; the rest stay dots', () => {
+  const layout = new ArMarkLayout(measure)
+  const things = [thing('a', 60, 200), thing('b', 60, 300), thing('c', 60, 400), thing('d', 60, 500), thing('e', 60, 600)]
+  const { dots } = layout.layout(things, ZONE, 0)
+  assert.equal(dots.length, 5)
+  const named = dots.filter((d) => d.name).map((d) => d.key)
+  assert.equal(named.length, AR_MAX_NAMES)
+  assert.deepEqual(named.sort(), ['c', 'd', 'e'])
+})
+
+test('a name shrinks to its dot after 3 s and rests 6 s before it is named again', () => {
+  const layout = new ArMarkLayout(measure)
+  const lamp = thing('lamp', 100, 400)
+  const named = (now: number): boolean => layout.layout([lamp], ZONE, now).dots[0]!.name !== null
+  assert.ok(named(0))
+  assert.ok(named(AR_NAME_MS - 1))
+  assert.ok(!named(AR_NAME_MS))
+  assert.ok(!named(AR_NAME_MS + AR_NAME_REST_MS - 1))
+  assert.ok(named(AR_NAME_MS + AR_NAME_REST_MS))
+})
+
+test('an unsure name has its question mark; a hollow thing has no distance', () => {
+  const layout = new ArMarkLayout(measure)
+  const { dots } = layout.layout([
+    thing('lamp', 100, 250, { unsure: true }),
+    thing('rug', 100, 450, { hollow: true }),
+    thing('chair', 100, 650, { distance: 0.8 }),
+  ], ZONE, 0)
+  const byKey = new Map(dots.map((d) => [d.key, d]))
+  assert.deepEqual(byKey.get('lamp')!.name, { text: 'lamp?', distance: '2.8 m', unsure: true, side: 'right' })
+  assert.equal(byKey.get('rug')!.name!.distance, null)
+  assert.equal(byKey.get('rug')!.hollow, true)
+  assert.equal(byKey.get('chair')!.name!.distance, '80 cm')
+})
+
+test('dots closer than 24 px merge into a count bubble', () => {
+  const layout = new ArMarkLayout(measure)
+  const { dots, bubbles } = layout.layout([thing('a', 100, 400), thing('b', 110, 405), thing('c', 300, 400)], ZONE, 0)
+  assert.deepEqual(dots.map((d) => d.key), ['c'])
+  assert.equal(bubbles.length, 1)
+  assert.equal(bubbles[0]!.count, 2)
+  assert.equal(bubbles[0]!.key, 'a|b')
+  assert.deepEqual([bubbles[0]!.x, bubbles[0]!.y], [105, 402.5])
+})
+
+test('a dot a bubble grew over joins it, and no mark is ever drawn over another', () => {
+  // b is 30 px from a, so it starts its own group; c and d join a's and pull its middle to within 18 px of b.
+  const layout = new ArMarkLayout(measure)
+  const { dots, bubbles } = layout.layout([thing('a', 100, 400), thing('b', 130, 400), thing('c', 115, 400), thing('d', 122, 400)], ZONE, 0)
+  assert.deepEqual(dots.map((d) => d.key), [])
+  assert.equal(bubbles.length, 1)
+  assert.equal(bubbles[0]!.key, 'a|b|c|d')
+  assert.equal(bubbles[0]!.count, 4)
+
+  // A crowd of 120 dots in a 200 px square, the same every run.
+  let seed = 7
+  const next = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const crowd = Array.from({ length: 120 }, (_, i) => thing(`t${String(i).padStart(3, '0')}`, 100 + next() * 200, 300 + next() * 200))
+  const out = new ArMarkLayout(measure).layout(crowd, ZONE, 0)
+  const marks = [...out.dots.map((d) => ({ x: d.x, y: d.y, r: 7 })), ...out.bubbles.map((b) => ({ x: b.x, y: b.y, r: 12 }))]
+  for (let i = 0; i < marks.length; i++) {
+    for (let j = i + 1; j < marks.length; j++) {
+      const a = marks[i]!
+      const b = marks[j]!
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.r + b.r, `marks ${i} and ${j} overlap`)
+    }
+  }
+  assert.equal(out.dots.length + out.bubbles.reduce((sum, b) => sum + b.count, 0), 120, 'every dot is drawn or counted')
+})
+
+test('a name goes to the left where the right edge has no room, and above or below where neither side has', () => {
+  const layout = new ArMarkLayout(measure)
+  const { dots } = layout.layout([thing('bookshelf', 400, 400)], ZONE, 0)
+  assert.equal(dots[0]!.name!.side, 'left')
+  const narrow: ArZone = { width: 120, height: 915, avoid: [] }
+  const side = new ArMarkLayout(measure).layout([thing('bookshelf', 60, 400)], narrow, 0).dots[0]!.name?.side ?? null
+  assert.equal(side, null, 'no side fits a pill wider than the screen: it stays a dot')
+})
+
+// ── The HUD ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+function pageWithHistory() {
+  const history = new FakeHistory()
+  Object.assign(globalThis, {
+    window: { history, addEventListener: history.addEventListener.bind(history), removeEventListener: () => {} },
+  })
+  return { doc: new FakeDocument(), history }
+}
+
+function state(over: Partial<CameraState> = {}): CameraState {
+  return {
+    loading: false, walkMs: 72_000, sending: 'sending', coach: verdictLine('needs-rescan'), hint: null,
+    context: contextText('Home'), things: 3, verdict: 'needs-rescan', points: 1200, shutter: false, ...over,
+  }
+}
+
+function mounted() {
+  const { doc, history } = pageWithHistory()
+  const host = doc.createElement('div')
+  doc.body.append(host)
+  let sendingTaps = 0
+  const hud = mountCamera(asDocument(doc), host as unknown as Element, { sending: () => { sendingTaps += 1 } })
+  const el = fake(hud.element)
+  const q = (selector: string): FakeElement => el.querySelector(selector)!
+  return { doc, history, hud, el, q, taps: () => sendingTaps }
+}
+
+const shown = (element: FakeElement): boolean => !(element as unknown as { hidden: boolean }).hidden
+
+test('the HUD keeps the ids the app knows its buttons by, hidden until the walk starts', () => {
+  const { el, hud } = mounted()
+  assert.equal(el.id, 'camera-hud')
+  assert.ok(el.classList.contains('fp-stage'), 'Night in both themes')
+  assert.ok(!shown(el))
+  for (const id of ['panel-toggle', 'stop-scan-btn', 'scan-more-btn', 'capture-btn', 'status-text', 'rtc-stream-btn', 'infer-dialog', 'pose-readout']) {
+    assert.ok(el.querySelector(`#${id}`), id)
+  }
+  hud.show()
+  assert.ok(shown(el))
+})
+
+test('the HUD\'s words: the timer, Sending, More, Things and Finish', () => {
+  const { hud, q } = mounted()
+  hud.update(state())
+  const timer = q('.fp-cam-timer')
+  assert.equal(timer.getAttribute('role'), 'timer')
+  assert.equal(timer.textContent, '1:12')
+  assert.equal(timer.getAttribute('aria-label'), 'Recording, 1 minute 12 seconds')
+  assert.equal(q('.fp-cam-sending').textContent, CAMERA_COPY.sending)
+  assert.match(q('#scan-more-btn').textContent, /More$/)
+  assert.equal(q('#panel-toggle').getAttribute('aria-label'), 'Things, 3')
+  assert.equal(q('.fp-cam-count').textContent, '3')
+  assert.equal(q('.fp-cam-finish-label').textContent, CAMERA_COPY.finish)
+  assert.equal(q('.fp-coach-ctx').textContent, 'New room in Home')
+  assert.equal(q('.fp-coach-line').textContent, COACH_COPY.keepGoing)
+  assert.equal(q('.fp-cam-panel').getAttribute('aria-label'), CAMERA_COPY.mapButton)
+})
+
+test('while the camera loads: no timer, no Sending pill and the loading line', () => {
+  const { hud, el, q } = mounted()
+  hud.update(state({ loading: true, walkMs: 0, coach: coachLine(walk({ loading: true })) }))
+  assert.ok(el.classList.contains('is-loading'))
+  assert.ok(!shown(q('.fp-cam-timer')))
+  assert.ok(!shown(q('.fp-cam-sending')))
+  assert.equal(q('.fp-coach-line').textContent, COACH_COPY.loading)
+  assert.ok(q('.fp-coach-line .fp-spin'), 'the spinner')
+  assert.equal(el.getAttribute('data-points'), null, 'no count until the scanner has ticked')
+  hud.update(state({ points: 0 }))
+  assert.equal(el.getAttribute('data-points'), '0')
+})
+
+test('the Sending pill\'s states and its tap', () => {
+  const { hud, q, taps } = mounted()
+  hud.update(state({ sending: 'not-sending' }))
+  assert.equal(q('.fp-cam-sending').textContent, CAMERA_COPY.notSending)
+  assert.ok(q('.fp-cam-sending').classList.contains('is-warning'))
+  hud.update(state({ sending: 'offline' }))
+  assert.equal(q('.fp-cam-sending').textContent, CAMERA_COPY.offline)
+  assert.ok(!q('.fp-cam-sending').classList.contains('is-warning'))
+  hud.update(state({ sending: 'none' }))
+  assert.ok(!shown(q('.fp-cam-sending')))
+  hud.update(state())
+  q('.fp-cam-sending').click()
+  assert.equal(taps(), 1)
+})
+
+test('a blocking line is announced at once, without the context label, and pauses the map', () => {
+  const { hud, q } = mounted()
+  hud.update(state({ coach: coachLine(walk({ lighting: 'too-dark' })) }))
+  const coach = q('.fp-coach')
+  assert.equal(coach.getAttribute('role'), 'alert')
+  assert.equal(coach.getAttribute('aria-live'), 'assertive')
+  assert.ok(coach.classList.contains('is-block'))
+  assert.ok(!shown(q('.fp-coach-ctx')))
+  assert.equal(q('.fp-cam-panel').getAttribute('aria-label'), CAMERA_COPY.mapButtonPaused)
+  hud.update(state())
+  assert.equal(coach.getAttribute('role'), null)
+  assert.equal(coach.getAttribute('aria-live'), 'polite')
+  assert.ok(shown(q('.fp-coach-ctx')))
+  assert.equal(q('.fp-cam-panel').getAttribute('aria-label'), CAMERA_COPY.mapButton)
+})
+
+test('at Ready Finish fills and shows its check', () => {
+  const { hud, el, q } = mounted()
+  hud.update(state({ verdict: 'ready', coach: verdictLine('ready') }))
+  assert.equal(el.dataset['verdict'], 'ready')
+  assert.ok(q('#stop-scan-btn').classList.contains('is-ready'))
+  assert.ok(q('.fp-cam-finish-icon').children.length > 0)
+  assert.ok(q('.fp-coach').classList.contains('is-ready'))
+  hud.update(state({ verdict: 'needs-review', coach: verdictLine('needs-review') }))
+  assert.ok(!q('#stop-scan-btn').classList.contains('is-ready'))
+  assert.equal(q('.fp-cam-finish-icon').children.length, 0)
+})
+
+test('the shutter shows only when Auto photos is off, and never while the camera loads', () => {
+  const { hud, q } = mounted()
+  hud.update(state())
+  assert.ok(!shown(q('#capture-btn')))
+  hud.update(state({ shutter: true }))
+  assert.ok(shown(q('#capture-btn')))
+  hud.update(state({ shutter: true, loading: true }))
+  assert.ok(!shown(q('#capture-btn')))
+})
+
+test('the re-anchor hint sits under the sentence while it is held', () => {
+  const { hud, q } = mounted()
+  hud.update(state({ hint: 'Tap the floor where you started.' }))
+  assert.ok(shown(q('.fp-coach-hint')))
+  assert.equal(q('.fp-coach-hint').textContent, 'Tap the floor where you started.')
+  hud.update(state())
+  assert.ok(!shown(q('.fp-coach-hint')))
+})
+
+test('the footprint panel draws the walk; a tap opens the Floor map sheet with its legend', () => {
+  const { doc, history, hud, el } = mounted()
+  hud.show()
+  hud.drawFootprint(canonicalRoom('living', 0.5), {}, 0)
+  assert.equal(el.querySelectorAll('.fp-cam-panel svg').length, 1)
+  fake(hud.panel).click()
+  const sheet = doc.querySelector('.fp-cam-map')!
+  assert.ok(sheet, 'the map sheet')
+  assert.equal(sheet.querySelector('.fp-sheet-title')!.textContent, CAMERA_COPY.mapTitle)
+  assert.equal(sheet.querySelectorAll('svg').length >= 1, true, 'the map draws at once')
+  assert.match(sheet.textContent, new RegExp(MAP_NOTE))
+  hud.hide()
+  history.flush()
+  assert.ok(sheet.classList.contains('is-closing'), 'hiding the camera closes the map')
+})

@@ -12,7 +12,7 @@
  * Run: npx playwright test --project=chromium-mock mock-webxr-scene
  */
 import { test, expect, type Page } from '@playwright/test'
-import { SCAN_DB_NAME } from '../src/shared/storage-keys'
+import { AUTO_CAPTURE_KEY, SCAN_DB_NAME } from '../src/shared/storage-keys'
 import { OTHER_LABEL, TAG_MENU } from '../src/shared/thing-categories'
 
 type Vec3 = { x: number; y: number; z: number }
@@ -184,6 +184,9 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
     await page.route('**/upload-scan', (route) => route.fulfill({
       status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-headset.glb' }),
     }))
+    // Auto photos off: a photo taken just after the export writes "Capturing…" over the line this test reads, and on this
+    // mock it is never answered. The panel's Export comes on with the room's objects, not with photos.
+    await page.addInitScript((key) => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
     await page.goto('/?ar=webxr&xrscene=on&mock=webxr&mockscene=room')
     await expect.poll(() => page.evaluate(() => !!(window as never as { __iwerDevice?: unknown }).__iwerDevice), { timeout: 15_000 }).toBeTruthy()
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
@@ -192,7 +195,7 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
     // The room's couch and table are the scan's first objects, so the panel's Export comes on. Seconds in, the scan is
     // sparse, and the page's own Export would ask "Export anyway?" first: a question nobody in the headset can see.
     await expect.poll(async () => (await panel(page))?.buttons.find((b) => b.action === 'export')?.enabled, { timeout: 30_000 }).toBe(true)
-    await expect(page.locator('#verdict-chip')).toHaveText('Sparse', { timeout: 10_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-verdict', 'needs-rescan', { timeout: 10_000 })
     await pressButton(page, 'export')
 
     await expect.poll(async () => (await panel(page))?.state.status ?? '', {

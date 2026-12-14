@@ -133,6 +133,7 @@ async function runFallback(b: Boot) {
     'xr8Available', 'createEighthWallProvider', 'createWebXRProvider', 'overlay', 'nativeChoice', 'forcedMode', 'xr8Load',
     'desktopApp', 'showArHelp', 'console', 'buildRuntime', 'immersiveArAdvertised', 'webRuntimeOrder', 'engineExpected',
     'isDesktopShell', 'FallbackARProvider', 'eighthWallLoaded', 'createEighthWallRuntime', 'preloadSlamChunk', 'settleFirstWalk',
+    'cameraHud',
     `let use8thWall = false
      let arRuntimeError = null
      let provider = null
@@ -151,6 +152,7 @@ async function runFallback(b: Boot) {
     b.immersive ?? false, webRuntimeOrder, engineExpected,
     () => b.desktopApp ?? false, StandInFallback, eighthWallLoaded, next, () => { preloads++ },
     (started: boolean) => { settled.push(started) },
+    null,
   )
   return { ...out, help, statuses, asked, preloads, next, eighthWallLoaded, settled }
 }
@@ -369,7 +371,9 @@ test('F-06: the hooks are installed in a dev build or under ?mock=, and nowhere 
 
 test('FN-012: a capture result gets the dialog\'s own title back after a server action renamed it', () => {
   const title = /const INFER_DIALOG_TITLE = '([^']+)'/.exec(main)?.[1]
-  assert.ok(title && html.includes(`<span id="infer-dialog-title">${title}</span>`), 'the markup\'s own title')
+  // The dialog is the camera's since wave 29 (src/ui/fp/camera.ts builds it).
+  const camera = readFileSync(new URL('../../../src/ui/fp/camera.ts', import.meta.url), 'utf8')
+  assert.ok(title && camera.includes(`{ id: 'infer-dialog-title' }, ['${title}']`), 'the markup\'s own title')
   const dialog = topLevelFunction('showInferDialog')
   assert.match(dialog, /if \(title\) title\.textContent = INFER_DIALOG_TITLE/)
   assert.ok(dialog.indexOf('INFER_DIALOG_TITLE') > dialog.indexOf('if (dets.length === 0) return'), 'only when there is a result to title')
@@ -419,7 +423,7 @@ test('FN-028, FN-108: a person clip is recorded and uploaded in a take, with thi
 
 test('FN-017: the dead CSS rule and the never-visible placeholders are gone; #gimbal-link stays, and is listed', () => {
   assert.doesNotMatch(html, /#geo-accuracy\s*\{/)
-  assert.match(html, /<span id="geo-address"><\/span>/)
-  assert.match(html, /<span id="geo-coords"><\/span>/)
+  // The location chip went with the camera's compass (docs/factory/29-footprint-redesign/0007: the feature map's Cut).
+  assert.doesNotMatch(html, /id="geo-address"|id="geo-coords"/)
   assert.match(html, /id="gimbal-link" hidden/, 'left in place: a deletion candidate, not deleted')
 })

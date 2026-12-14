@@ -26,6 +26,9 @@ import { mountShellMenu } from '../../../src/viewer/shell-menu.ts'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 const scanner = readFileSync(join(ROOT, 'index.html'), 'utf8')
+/** The camera's buttons are built by src/ui/fp/camera.ts, from its words in camera-copy.ts, not written in index.html. */
+const camera = readFileSync(join(ROOT, 'src/ui/fp/camera.ts'), 'utf8')
+const cameraCopy = readFileSync(join(ROOT, 'src/ui/fp/camera-copy.ts'), 'utf8')
 const editor = readFileSync(join(ROOT, 'viewer.html'), 'utf8')
 const PLACES: HelpPlace[] = ['phone', 'desktop', 'browser']
 
@@ -157,7 +160,8 @@ test('every control the scanner Help names is in the scanner, as its caption or 
     assert.equal(controls.heading, 'The controls')
     for (const line of controls.lines) {
       const name = line.name!
-      assert.ok(namedOn(scanner, name), `index.html has ${name} (${place})`)
+      const onCamera = cameraCopy.includes(`: '${name}',`) || camera.includes(`'aria-label': '${name}'`)
+      assert.ok(namedOn(scanner, name) || onCamera, `index.html or the camera has ${name} (${place})`)
     }
   }
 })

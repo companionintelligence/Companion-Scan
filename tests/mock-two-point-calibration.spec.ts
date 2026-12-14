@@ -46,6 +46,12 @@ const LNG = -116.00159
  */
 const TAP_A = 0.28
 const TAP_B = 0.72
+/**
+ * The row the spots past 3 m are tapped on, at x 0.10 and 0.86. At 1280 x 720 the camera's floor map ends at 628 px and its Things
+ * button starts at 652 px on the left, so 0.92 (662 px) at x 0.10 is the Things button. 0.888 (639 px) is between them, still on the
+ * floor, and puts x 0.10 3.21 m from the frozen camera and 0.86 3.13 m.
+ */
+const FAR_ROW = 0.888
 const SHORT_A = 0.24
 const SHORT_B = 0.34
 
@@ -163,7 +169,15 @@ async function freezeMock(page: Page): Promise<void> {
 async function tapCanvas(page: Page, nx: number, ny: number): Promise<void> {
   const box = await page.locator('canvas').first().boundingBox()
   if (!box) throw new Error('no AR canvas')
-  await page.mouse.click(box.x + box.width * nx, box.y + box.height * ny)
+  const x = box.x + box.width * nx
+  const y = box.y + box.height * ny
+  // A tap that lands on the camera's HUD or the card places nothing, and the test would only time out on the card's words.
+  const under = await page.evaluate(([px, py]) => {
+    const el = document.elementFromPoint(px!, py!)
+    return el instanceof HTMLCanvasElement ? null : el ? `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}` : 'nothing'
+  }, [x, y])
+  if (under) throw new Error(`the tap at (${nx}, ${ny}) lands on ${under}, not the camera`)
+  await page.mouse.click(x, y)
   await page.waitForTimeout(800)
 }
 
@@ -365,7 +379,7 @@ test.describe('two-point calibration', () => {
 
       await expect(page.locator(CALIB)).toHaveCount(0)
       // Scanning continues regardless — calibration is not a prerequisite.
-      await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 20_000 })
+      await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 20_000 })
 
       // Nothing was committed, so the Place keeps no frame.
       const after = await (await request.get('/projects')).json()
@@ -865,14 +879,14 @@ test.describe('two-point calibration', () => {
       await reachLandmarkStage(page)
       const status = page.locator('#project-calibration-status')
 
-      // x 0.10 is 3.18 m from the scripted camera: past the 3 m the sampler reads.
-      await tapCanvas(page, 0.10, 0.92)
+      // x 0.10 on the far row is 3.2 m from the scripted camera: past the 3 m the sampler reads.
+      await tapCanvas(page, 0.10, FAR_ROW)
       await expect(status).toHaveText('That spot is 3.2 m away. Move closer and tap again. Or tap the same spot again to use it anyway.')
       await expect(page.locator('#project-calibration-confirm')).toBeHidden()
 
       // The same spot again is the person insisting: the hits land where the refused ones did, so the range limit is let
       // past, the landmark is placed, and the card says it was used anyway.
-      await tapCanvas(page, 0.10, 0.92)
+      await tapCanvas(page, 0.10, FAR_ROW)
       await expect(page.locator('#project-calibration-confirm')).toBeVisible()
       await expect(status).toContainText(/landmark placed/i)
       await expect(page.locator('#project-calibration-tapnote')).toHaveText(/^Used anyway: that spot is 3\.\d\d m away, over the 3 m limit\.$/)
@@ -880,7 +894,7 @@ test.describe('two-point calibration', () => {
       await expect(page.locator('#project-calibration-hold')).toBeHidden()
 
       // The landmark is still 3.2 m away. Tapping it only selects it: one hit and no limit, so nothing is refused.
-      await tapCanvas(page, 0.10, 0.92)
+      await tapCanvas(page, 0.10, FAR_ROW)
       await expect(status).toContainText(/landmark selected/i)
     } finally {
       await deletePlace(request, place.id)
@@ -1218,7 +1232,7 @@ test.describe('two-point calibration', () => {
  * the same `z`, and a third point 1 m off the line between the first two needs the camera to be somewhere else along Z. The mock is
  * deterministic, so a second visit that taps the same pixels taps the same points, and its three points agree exactly.
  *
- * **How far it reaches.** The pair is tapped at 0.10 and 0.86 across, which are 3.04 m apart, and 3.18 m and 3.10 m from the camera: past
+ * **How far it reaches.** The pair is tapped at 0.10 and 0.86 across on FAR_ROW, which are 3.04 m apart, and 3.21 m and 3.13 m from the camera: past
  * the 3 m a calibration tap is read from (`TAP_RANGE_MAX_M`, src/ar/tap-sampling.ts). A spot past it is refused with how far it is, and
  * the same spot tapped again is the person using it anyway (src/ar/calibration-taps.ts), so each of the two is tapped twice.
  * `?tap=single` reads one hit per tap, with no burst of hits and no hold-still wait, and it keeps the range limit: the second tap is
@@ -1320,9 +1334,9 @@ test.describe('check point', () => {
 
   /** Tap a spot that is past the range a tap is read from: refused the first time, with how far it is, and taken the second, at the same spot. */
   async function tapFarSpot(page: Page, nx: number): Promise<void> {
-    await tapCanvas(page, nx, 0.92)
+    await tapCanvas(page, nx, FAR_ROW)
     await expect(page.locator('#project-calibration-status')).toHaveText(/^That spot is 3\.\d m away\. Move closer and tap again\. Or tap the same spot again to use it anyway\.$/)
-    await tapCanvas(page, nx, 0.92)
+    await tapCanvas(page, nx, FAR_ROW)
   }
 
   /** Tap A and B (0.10 and 0.86 across, 3.04 m apart), confirming A between them, with the camera held still while they are read. */

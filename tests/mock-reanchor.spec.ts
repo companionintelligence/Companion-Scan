@@ -30,7 +30,7 @@
  * Run: npx playwright test --project=chromium-mock mock-reanchor
  */
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
-import { GEOCODE_CONSENT_KEY, ONBOARDING_KEY } from '../src/shared/storage-keys'
+import { AUTO_CAPTURE_KEY, GEOCODE_CONSENT_KEY, ONBOARDING_KEY } from '../src/shared/storage-keys'
 import { GEOCODER_HOST } from '../src/geo/geocode-consent'
 
 const CALIB = '#project-calibration'
@@ -93,6 +93,19 @@ async function storeFrame(request: APIRequestContext, id: string): Promise<void>
  * Boot the mock AR session with the Place `placeId` shown on Home (`?project=`), so Scan a room calibrates it. Home starts
  * the walk in the place it shows, with no sheet first (docs/factory/29-footprint-redesign/0004).
  */
+/**
+ * The scan counts a frame shift and is marked for it: the reason Review gives, "Tracking was interrupted". The camera says it
+ * once, in the coach's line 12 (tests/mock-frame-epoch.spec.ts), but the gap and mirror lines rank above it and the mock's walk
+ * shows both, so the line is not something to wait for here.
+ */
+async function expectShiftRecorded(page: Page, timeout = 10_000): Promise<void> {
+  await expect.poll(() => page.evaluate(() => {
+    const hooks = (window as unknown as { __playwright_hooks: { qualitySummary(): { frameShifts: number, guidanceCodes: string[] } } }).__playwright_hooks
+    const summary = hooks.qualitySummary()
+    return summary.frameShifts > 0 && summary.guidanceCodes.includes('tracking-interrupted')
+  }), { timeout }).toBe(true)
+}
+
 async function startArWithPlace(page: Page, placeId: string, query: string): Promise<void> {
   await page.goto(`/?mock=xr8&project=${encodeURIComponent(placeId)}${query}`)
   await page.locator('#start-ar-btn').waitFor({ state: 'attached', timeout: 30_000 })
@@ -345,6 +358,8 @@ test.describe('one scan, one frame', () => {
     const place = await createPlace(request, 'flow')
     try {
       const uploads = await captureUploads(page)
+      // The shutter shows only with Auto photos off (decision 6 of wave 29), and this walk taps it.
+      await page.addInitScript((key) => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
       // This calibration is the one that sets the Place's frame, so its floor has to lock, and the mock has to walk for that. Frozen
       // after that, where it is: the calibration's geometry is then exact, and nothing shifts until the script says so.
       await startArWithPlace(page, place.id, '')
@@ -377,8 +392,8 @@ test.describe('one scan, one frame', () => {
       await expect(button(page, 'reanchor')).toHaveAttribute('data-primary', 'true')
       await expect(page.locator(CHECK)).toBeHidden()
       // The HUD says so as well, and a scan that is held is not shown as ready, whatever it holds so far.
-      await expect(page.locator('#verdict-hint')).toContainText('Recording paused', { timeout: 10_000 })
-      await expect(page.locator('#verdict-chip')).not.toHaveText(/Ready/)
+      await expect(page.locator('#camera-hud .fp-coach-hint')).toContainText('Recording paused', { timeout: 10_000 })
+      await expect(page.locator('#camera-hud')).not.toHaveAttribute('data-verdict', 'ready')
       // Nothing is added to the scan while the choice is open: a capture is turned away in words.
       await page.click('#capture-btn')
       await expect(page.locator('#status-text')).toContainText('Choose Re-anchor or Keep going first')
@@ -422,8 +437,8 @@ test.describe('one scan, one frame', () => {
       await button(page, 'keep').click()
       await expect(page.locator(BANNER)).toBeHidden()
       // Kept through: the scan carries on, and stays marked for review.
-      await expect(page.locator('#verdict-chip')).not.toHaveText(/Ready/, { timeout: 10_000 })
-      await expect(page.locator('#verdict-hint')).toContainText('Tracking was interrupted: parts may be shifted', { timeout: 10_000 })
+      await expect(page.locator('#camera-hud')).not.toHaveAttribute('data-verdict', 'ready', { timeout: 10_000 })
+      await expectShiftRecorded(page)
 
       await page.locator(CHECK).click()
       await expect(page.locator(`${BANNER} .reanchor-text`)).toHaveText('Tap the landmark again')
@@ -491,8 +506,8 @@ test.describe('one scan, one frame', () => {
       await button(page, 'keep').click()
       await expect(page.locator(BANNER)).toBeHidden()
       await expect(page.locator(CHECK)).toBeVisible()
-      await expect(page.locator('#verdict-chip')).not.toHaveText(/Ready/, { timeout: 10_000 })
-      await expect(page.locator('#verdict-hint')).toContainText('Tracking was interrupted: parts may be shifted', { timeout: 10_000 })
+      await expect(page.locator('#camera-hud')).not.toHaveAttribute('data-verdict', 'ready', { timeout: 10_000 })
+      await expectShiftRecorded(page)
       expect(pageErrors, 'the page threw nothing').toEqual([])
     } finally {
       await deletePlace(request, place.id)
@@ -520,8 +535,8 @@ test.describe('one scan, one frame', () => {
       await expect(page.locator('#status-text')).toContainText('Tracking was interrupted while the points were set', { timeout: 20_000 })
       await expect(page.locator(BANNER)).toBeHidden()
       await expect(page.locator(CHECK)).toBeVisible()
-      await expect(page.locator('#verdict-chip')).not.toHaveText(/Ready/, { timeout: 10_000 })
-      await expect(page.locator('#verdict-hint')).toContainText('Tracking was interrupted: parts may be shifted', { timeout: 10_000 })
+      await expect(page.locator('#camera-hud')).not.toHaveAttribute('data-verdict', 'ready', { timeout: 10_000 })
+      await expectShiftRecorded(page)
       expect(pageErrors, 'the page threw nothing').toEqual([])
     } finally {
       await deletePlace(request, place.id)
@@ -534,11 +549,11 @@ test.describe('one scan, one frame', () => {
     await page.goto('/?mock=xr8&mockJumpAt=90')
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.click('#start-ar-btn')
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
     // Points are coming in, which a calibration would have held: none was asked for.
     await expect(page.locator(CALIB)).toHaveCount(0)
-    // The shift happens (the verdict says so: tests/mock-frame-epoch.spec.ts), and the person is not asked.
-    await expect(page.locator('#verdict-hint')).toHaveText(/Tracking was interrupted: parts may be shifted/, { timeout: 20_000 })
+    // The shift happens and the scan counts it, and the person is not asked.
+    await expectShiftRecorded(page, 20_000)
     await expect(page.locator(BANNER)).toBeHidden()
     await expect(page.locator(CHECK)).toBeHidden()
   })

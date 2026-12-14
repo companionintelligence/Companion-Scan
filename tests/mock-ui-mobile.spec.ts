@@ -222,18 +222,17 @@ test.describe('mobile scanner flow screenshots', () => {
 
     // Wait for the scripted SLAM mock to accumulate points / lock tracking.
     await page.waitForFunction(() => {
-      const s = document.getElementById('scan-stats')
+      const points = document.getElementById('camera-hud')?.dataset['points'] ?? ''
       const status = document.getElementById('status-text')?.textContent ?? ''
-      return (/[1-9]\d*/.test(s?.textContent ?? '')) || /track|capture/i.test(status)
+      return (/[1-9]\d*/.test(points)) || /track|capture/i.test(status)
     }, { timeout: 30_000 }).catch(() => { /* best-effort: screenshot whatever rendered */ })
-    await page.waitForTimeout(1500) // let the quality overlay populate
+    await page.waitForTimeout(1500) // let the coach move past its start lines
     await shot(page, '11-scanning-hud-tracking.png')
 
-    // Coverage/quality guidance sits in its own overlay; crop it so the
-    // wording is legible at 1:1 in the docs rather than 12px tall in a phone
-    // frame. Best-effort — if it has not populated, the full HUD above is the
-    // honest record of that.
-    await page.locator('#quality-overlay')
+    // The coach's plate holds the guidance; crop it so the wording is legible
+    // at 1:1 in the docs. Best-effort: if it has not populated, the full HUD
+    // above is the honest record of that.
+    await page.locator('#camera-hud .fp-coach')
       .screenshot({ path: join(SHOTS, '12-quality-guidance.png') })
       .catch(() => { /* overlay not up: the HUD shots already show that */ })
   })
@@ -243,7 +242,7 @@ test.describe('mobile scanner flow screenshots', () => {
     // waitForPoints: false — these are documentation shots, and each does its
     // own best-effort wait for whatever it needs to render below.
     await startArScan(page, { waitForPoints: false })
-    await page.waitForFunction(() => /[1-9]\d*/.test(document.getElementById('scan-stats')?.textContent ?? ''),
+    await page.waitForFunction(() => /[1-9]\d*/.test(document.getElementById('camera-hud')?.dataset['points'] ?? ''),
       { timeout: 30_000 }).catch(() => {})
     await page.waitForTimeout(1200)
     await page.click('#capture-btn')
@@ -258,7 +257,7 @@ test.describe('mobile scanner flow screenshots', () => {
     // waitForPoints: false — these are documentation shots, and each does its
     // own best-effort wait for whatever it needs to render below.
     await startArScan(page, { waitForPoints: false })
-    await page.waitForFunction(() => /[1-9]\d*/.test(document.getElementById('scan-stats')?.textContent ?? ''),
+    await page.waitForFunction(() => /[1-9]\d*/.test(document.getElementById('camera-hud')?.dataset['points'] ?? ''),
       { timeout: 30_000 }).catch(() => {})
     await page.waitForTimeout(1000)
 

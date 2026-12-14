@@ -195,13 +195,14 @@ test('View in 3D after an export opens the Place the scan went into, and is reve
   assert.ok(set > 0 && reveal > set, 'the link is revealed only once its href is set')
 })
 
-test('the HUD links opt back in to taps, after the HUD rule that switches them off', () => {
-  const index = read('public/styles/app.css')
-  const hud = index.indexOf('.page-scan #hud-panel {')
-  const optIn = index.indexOf('.page-scan #export-view-link, .page-scan #export-download-link { pointer-events: auto; }')
-  assert.ok(hud > 0, 'the HUD rule exists')
-  assert.ok(optIn > hud, 'the opt-in comes after the HUD rule')
-  assert.match(index.slice(hud, optIn), /pointer-events: none;/)
+test('the export links sit in the drawer\'s footer, where taps reach them, and no longer on the camera', () => {
+  // The camera's HUD takes no taps outside its buttons (src/ui/fp/camera.ts); the result of an export is the drawer's
+  // since wave 29 (docs/factory/29-footprint-redesign/0007).
+  const page = read('index.html')
+  const footer = page.slice(page.indexOf('<div id="panel-footer">'))
+  assert.match(footer, /^<div id="panel-footer"><div id="export-result" data-tab="save"><div id="autosave-status">[^<]*<\/div><a id="export-view-link"[^>]*>[^<]*<\/a><a id="export-download-link"/)
+  const styles = read('public/styles/app.css')
+  assert.doesNotMatch(styles, /#export-result[^{]*\{[^}]*pointer-events: none/)
 })
 
 test('the tripod sheet buttons meet the 44 px target, and the sheet takes and returns focus', () => {

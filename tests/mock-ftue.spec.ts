@@ -4,7 +4,7 @@
  * Home (A06, A07; docs/factory/29-footprint-redesign/0004) pins Scan a room at its foot and lists the other ways to
  * scan above it. This checks that each way in works:
  *   - the live path   : #start-ar-btn (Scan a room) starts live AR (?mock=xr8, points
- *                       accumulate in #scan-stats), with no sheet first
+ *                       accumulate in #camera-hud's data-points), with no sheet first
  *   - the upload path : Video and Photos (#home-way-video, #home-way-photos) open the hidden
  *                       #upload-video-input; a chosen file POSTs to the REAL
  *                       /ingest-video route on the isolated mock server (a
@@ -115,8 +115,8 @@ test.describe('FTUE: Home\'s ways in', () => {
 
     // Home goes and the mock SLAM engine accumulates points.
     await expect(page.locator('#start-screen')).toHaveCount(0, { timeout: 10_000 })
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 20_000 })
-    const pts = await page.locator('#scan-stats').textContent()
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 20_000 })
+    const pts = await page.locator('#camera-hud').getAttribute('data-points')
     expect(parseInt(pts ?? '0', 10)).toBeGreaterThan(0)
   })
 

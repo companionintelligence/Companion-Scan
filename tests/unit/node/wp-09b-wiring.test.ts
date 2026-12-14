@@ -189,16 +189,17 @@ test('points and poses are not added to the scan while recording is held, and th
   assert.match(tick, /if \(recordingPaused !== !trackingUsable\) \{/, 'the "Not recording" state still follows the runtime\'s tracking and nothing else: the hold has its own hint, below')
 })
 
-test('the HUD says that recording is paused while it is held, and a held scan is not shown as ready', () => {
-  const body = functionBody(main, '  function updateVerdictUI(): void {')
+test('the camera says that recording is paused while it is held, and a held scan is not shown as ready', () => {
+  const body = functionBody(main, '  function updateCamera(snap: QualitySnapshot): void {')
   assert.match(body, /const heldHint = reanchor\.heldHint\n/)
-  assert.match(body, /const summary = \{ \.\.\.base, status: displayedStatus\(base\.status, heldHint !== null\) \}/, 'the chip')
-  assert.match(body, /const hintText = heldHint \?\? \(recordingPaused\n/, 'the hold is said before anything else the HUD would say')
-  assert.ok(body.indexOf('heldHint ??') < body.indexOf("'⚠ Not recording"), 'ahead of the runtime\'s own line, which has gone by the time the choice is open')
+  // `cameraHeld` is the camera spec's hook (tests/mock-footprint-camera.spec.ts), null on every real page.
+  assert.match(body, /const verdict = cameraHeld\?\.verdict \?\? displayedStatus\(base\.status, heldHint !== null\)/, 'the verdict')
+  assert.match(body, /hint: heldHint,/, 'the hold is said under the coach\'s sentence')
   assert.match(main, /import \{ CAPTURE_HELD_TEXT, displayedStatus \} from '\.\/ar\/reanchor-copy'/)
-  const chip = body.slice(body.indexOf("chip.textContent = summary.status === 'ready'"))
-  assert.match(chip, /summary\.status/, 'drawn from the status that has been through displayedStatus, not the base one')
-  assert.doesNotMatch(chip, /base\.status/)
+  // Drawn from the status that has been through displayedStatus, not the base one: the coach's words and Finish both.
+  assert.match(body, /\n\s+verdict,\n\s+posed:/)
+  assert.match(body, /\n\s+verdict,\n\s+points:/)
+  assert.doesNotMatch(body.slice(body.indexOf('const now')), /base\.status/)
 })
 
 test('auto-capture does not ask for a capture while recording is held, so none is counted that was never taken', () => {
