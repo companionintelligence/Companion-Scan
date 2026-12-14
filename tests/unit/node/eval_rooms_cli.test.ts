@@ -266,3 +266,30 @@ test('the entry point runs as a process: scripts/eval-rooms.mjs --synthetic --no
   assert.equal(wrong.status, 2)
   assert.match(wrong.stderr, /unknown option --nope/)
 })
+
+test('--thing-sizes is off by default, gives the matcher each box, and with --out also writes the Things the matcher made', () => {
+  assert.equal(parseArgs(['--synthetic']).thingSizes, false)
+  assert.equal(parseArgs(['--synthetic', '--thing-sizes']).thingSizes, true)
+  assert.throws(() => parseArgs(['--synthetic', '--thing-sizes=yes']), /--thing-sizes takes no value/)
+
+  const plain = run(['--synthetic', '--seed', '1', '--noise', 'high'])
+  const sized = run(['--synthetic', '--seed', '1', '--noise', 'high', '--thing-sizes'])
+  assert.equal(plain.code, 0)
+  assert.equal(sized.code, 0)
+  const overall = (out: string): string[] => [...out.matchAll(/^overall .*$/gm)].map((line) => line[0])
+  assert.notDeepEqual(overall(sized.out), overall(plain.out), 'the sizes change what the matcher does at this noise')
+
+  const folder = mkdtempSync(join(tmpdir(), 'eval-rooms-worlds-'))
+  try {
+    assert.equal(run(['--synthetic', '--seed', '1', '--noise', 'none', '--out', join(folder, 'a')]).code, 0)
+    assert.equal(existsSync(join(folder, 'a', 'worlds')), false, 'no worlds without --thing-sizes')
+    const written = run(['--synthetic', '--seed', '1', '--noise', 'none', '--thing-sizes', '--out', join(folder, 'b')])
+    assert.equal(written.code, 0)
+    assert.deepEqual(readdirSync(join(folder, 'b', 'worlds', 'none')).sort(), ['bedroom-narrow.json', 'living-rect.json', 'office-l.json'])
+    const scored = run(['--truth', join(folder, 'b', 'truth'), '--pred', join(folder, 'b', 'worlds', 'none')])
+    assert.equal(scored.code, 0)
+    assert.match(scored.out, /overall +3 +26 +26 +1\.00 +1\.00 +1\.00 +1\.00/, 'the Things of clean rooms score 1 for overlap')
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})

@@ -9,7 +9,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PLANE_KINDS, RELATION_KINDS, parsePredictionBoxes, parseTruthRoom } from '../../../scripts/lib/eval-rooms/format.ts'
@@ -51,6 +52,28 @@ test('the baseline blocks in the document are what the command prints, to the ch
   const medium = lines.slice(mediumStart, lines.findIndex((line, index) => index > mediumStart && line === '')).join('\n')
   assert.ok(medium.includes('overall'), medium)
   assert.ok(DOC.includes(`\`\`\`text\n${medium}\n\`\`\``), 'the medium table is in the document as printed')
+})
+
+test('the tables of the Things-with-sizes section are what the commands print, to the character', () => {
+  const lines = printed(['--synthetic', '--seed', '1', '--noise', 'all', '--thing-sizes']).split('\n')
+  const ladderStart = lines.findIndex((line) => line.startsWith('Pooled over all rooms')) + 1
+  const ladder = lines.slice(ladderStart, lines.findIndex((line, index) => index > ladderStart && line === '')).join('\n')
+  assert.ok(ladder.startsWith('noise   F1@.25'), ladder)
+  assert.ok(DOC.includes(`\`\`\`text\n${ladder}\n\`\`\``), 'the pooled ladder with sizes is in the document as printed')
+
+  // The Things the matcher made, written as world files and scored for overlap by the harness's own command.
+  const folder = mkdtempSync(join(tmpdir(), 'eval-rooms-doc-'))
+  try {
+    printed(['--synthetic', '--seed', '1', '--noise', 'all', '--thing-sizes', '--out', folder])
+    const rows = ['noise   Things  F1@.25  F1@.5', '------  ------  ------  -----']
+    for (const name of NOISE_PRESET_NAMES) {
+      const overall = printed(['--truth', join(folder, 'truth'), '--pred', join(folder, 'worlds', name)]).split('\n').find((line) => line.startsWith('overall'))!.trim().split(/\s+/)
+      rows.push(`${name.padEnd(6)}  ${overall[3]!.padStart(6)}  ${overall[4]!.padStart(6)}  ${overall[5]!.padStart(5)}`)
+    }
+    assert.ok(DOC.includes(`\`\`\`text\n${rows.join('\n')}\n\`\`\``), `the Things table is in the document as printed:\n${rows.join('\n')}`)
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
 })
 
 test('the two file examples in the document are valid files of their formats', () => {

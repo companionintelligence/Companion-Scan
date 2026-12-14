@@ -11,9 +11,11 @@ import assert from 'node:assert/strict'
 import type { Plane, PredictionSet, TruthRoom } from '../../../scripts/lib/eval-rooms/format.ts'
 import { degToRad, type Box3, type SizedBox, type Vec3 } from '../../../scripts/lib/eval-rooms/geometry.ts'
 import {
-  defaultOptions, evaluate, identityCounts, matchBoxes, planeToBox, rates, relationHolds, scoreDetections, summarizeIdentity,
+  defaultOptions, evaluate, identityCounts, matchBoxes, planeToBox, rates, relationHolds, scoreDetections, summarizeIdentity, thingsFromScans,
   type ImageSet,
 } from '../../../scripts/lib/eval-rooms/metrics.ts'
+import { adaptPredictions, fromScanWorld } from '../../../scripts/lib/eval-rooms/adapters.ts'
+import { NOISE_PRESETS, generateSynthetic } from '../../../scripts/lib/eval-rooms/synthetic.ts'
 
 const OPTIONS = defaultOptions()
 
@@ -301,4 +303,57 @@ test('the same inputs give the same evaluation twice, whatever ids the matcher m
   const first = evaluate([truth], [make('a', 0), make('b', 1)], OPTIONS)
   const second = evaluate([truth], [make('a', 0), make('b', 1)], OPTIONS)
   assert.deepEqual(first, second)
+})
+
+// ── Things with sizes ───────────────────────────────────────────────────────────────────────────
+
+const SIZED = defaultOptions({ thingSizes: true })
+
+test('identity with sizes: a big object seen from the other side is one Thing, and a chair in a row is not merged into its neighbour', () => {
+  // The sofa as in the test above: seen 0.8 m from the truth. With its box the matcher follows it (0.6 of 2 m is 1.2 m).
+  const truth = room([box('sofa', 'sofa', 0, 0, [2, 0.85, 0.9]), box('chair', 'chair', 3, 0, [0.6, 0.9, 0.6])])
+  const first = scan(truth.boxes.map((b) => ({ ...b, id: `a-${b.id}` })), { scanId: 'a', capturedAt: stamp(0) })
+  const second = scan([{ ...box('sofa', 'sofa', 0.8, 0, [2, 0.85, 0.9]), id: 'b-sofa' }, { ...box('chair', 'chair', 3, 0, [0.6, 0.9, 0.6]), id: 'b-chair' }], { scanId: 'b', capturedAt: stamp(1) })
+  assert.deepEqual(Object.values(identityCounts(truth, [first, second], OPTIONS)!).slice(3), [2, 1, 1, 3], 'points only: truePairs, predictedPairs, correctPairs, things')
+  const counts = identityCounts(truth, [first, second], SIZED)!
+  assert.deepEqual([counts.truePairs, counts.predictedPairs, counts.correctPairs, counts.things], [2, 2, 2, 2])
+
+  // Three chairs in a row, 0.6 m apart. One scan saw the first two, the other only the third: no object is seen twice.
+  const row = room([box('c1', 'chair', 0, 0, [0.5, 0.9, 0.5]), box('c2', 'chair', 0.6, 0, [0.5, 0.9, 0.5]), box('c3', 'chair', 1.2, 0, [0.5, 0.9, 0.5])])
+  const a = scan([{ ...row.boxes[0]!, id: 'a-c1' }, { ...row.boxes[1]!, id: 'a-c2' }], { scanId: 'a', capturedAt: stamp(0) })
+  const b = scan([{ ...row.boxes[2]!, id: 'b-c3' }], { scanId: 'b', capturedAt: stamp(1) })
+  const points = identityCounts(row, [a, b], OPTIONS)!
+  assert.deepEqual([points.truePairs, points.predictedPairs, points.correctPairs], [0, 1, 0], 'the 0.75 m radius calls the third chair the second, moved')
+  const sized = identityCounts(row, [a, b], SIZED)!
+  assert.deepEqual([sized.truePairs, sized.predictedPairs, sized.correctPairs], [0, 0, 0])
+})
+
+test('identity with sizes leaves a prediction with no size as a point, and changes nothing when no box has a size', () => {
+  const truth = room([box('c1', 'chair', 0, 0, [0.5, 0.9, 0.5]), box('c2', 'chair', 0.6, 0, [0.5, 0.9, 0.5])])
+  const point = (b: SizedBox, scanId: string): Box3 => ({ id: `${scanId}-${b.id}`, label: b.label, center: b.center, size: null, yaw: 0 })
+  const a = scan(truth.boxes.map((b) => point(b, 'a')), { scanId: 'a', capturedAt: stamp(0) })
+  const b = scan(truth.boxes.map((b2) => point(b2, 'b')), { scanId: 'b', capturedAt: stamp(1) })
+  assert.deepEqual(identityCounts(truth, [a, b], SIZED), identityCounts(truth, [a, b], OPTIONS))
+})
+
+test('Things made with no size cannot be scored for overlap; made with sizes they can, and clean rooms score 1', () => {
+  const { truths, sets } = generateSynthetic({ seed: 1, noise: NOISE_PRESETS.none, scans: 2 })
+  const world = (roomId: string, thingSizes: boolean): unknown => {
+    const made = thingsFromScans(roomId, sets.filter((set) => set.roomId === roomId), thingSizes)
+    return JSON.parse(JSON.stringify({ worldId: roomId, things: made.things, thingObservations: made.observations }))
+  }
+  for (const truth of truths) {
+    const bare = adaptPredictions(world(truth.roomId, false), `${truth.roomId}.json`, { roomId: truth.roomId })
+    assert.ok(bare.boxes.length > 0 && bare.boxes.every((b) => b.size === null), 'with no size every Thing is a point: nothing to overlap')
+
+    const sized = adaptPredictions(world(truth.roomId, true), `${truth.roomId}.json`, { roomId: truth.roomId })
+    assert.equal(sized.boxes.length, truth.boxes.length, 'one Thing for each object of the truth')
+    assert.ok(sized.boxes.every((b) => b.size !== null))
+    const detection = evaluate([truth], [sized], defaultOptions()).rooms[0]!.detection
+    assert.equal(detection.unsizedPredictions, 0)
+    assert.deepEqual(detection.byIou.map((row) => row.f1), [1, 1], `${truth.roomId}: F1 at .25 and .5`)
+    const left = evaluate([truth], [bare], defaultOptions()).rooms[0]!.detection
+    assert.equal(left.unsizedPredictions, bare.boxes.length, 'before: every Thing was left out of the overlap metrics')
+    assert.deepEqual(left.byIou.map((row) => [row.tp, row.fp]), [[0, 0], [0, 0]], 'and there was nothing to match')
+  }
 })

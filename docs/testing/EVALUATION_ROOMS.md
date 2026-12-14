@@ -91,7 +91,7 @@ The harness reads four shapes, told apart by what is in the file:
 | Shape | What it is | How it is read |
 |---|---|---|
 | plain boxes (`companion-scan/eval-predictions`) | the format below | as written |
-| Scan world file (`worldId` and `things`) | `worlds/<slug>.json`, or a folder of them | one box per Thing: its `position` is the centre; the size is `lengthMm` x `heightMm` x `widthMm` from its facts when all three are there, and yaw is 0 (a Thing has no rotation). The score is its best sighting's confidence |
+| Scan world file (`worldId` and `things`) | `worlds/<slug>.json`, or a folder of them | one box per Thing: its `position` is the centre; the size and turn are its `extents` (a `size` and a `rotation`, as a detection's `obb` has them) when it has them, else the size is `lengthMm` x `heightMm` x `widthMm` from its facts when all three are there, with yaw 0. The score is its best sighting's confidence |
 | Scan sidecar (`detections`) | `<base>.json` beside a scan | through the server's own reader: the oriented box (`obb`) when a detection has one, else the facts, else only a point. `aiLabel` names the kind, as the Thing matcher does |
 | `openxr_list_spatial_entities` | `{base_space, entity_count, entities: [{name, semantic_label, bounding_box_2d, bounding_box_3d}]}` | structure (floor, ceiling, wall face, door frame, window frame) with a 2D box becomes a plane; an object with a 3D box becomes a box. A 3D box's local axes are not assumed: the one most aligned with up is its vertical (Meta's scene volumes have +Z up, see [Using the Scene Model](https://developers.meta.com/vr/documentation/unity/unity-scene-use-scene-anchors/)). Labels go through `normalizeSceneLabel`; an `OTHER` volume is `unknown` and matches no label unless `--labels ignore` |
 
@@ -138,8 +138,8 @@ that. `--iou` sets the thresholds (default `0.25,0.5`).
 most vertical axis leans 10 degrees or less. Past that it is replaced by the axis-aligned box around its eight corners, which
 only ever overstates its volume; it is counted and printed.
 
-*Predictions with no size* (today's Things carry a position, and a size only when the facts have one) have no box to overlap and
-are left out of F1 and AP, counted apart (`unsizedPredictions` in the report). They still count for identity.
+*Predictions with no size* (a Thing with no `extents` carries a position, and a size only when its facts have one) have no box to
+overlap and are left out of F1 and AP, counted apart (`unsizedPredictions` in the report). They still count for identity.
 
 **AP (`AP@.25`, `AP@.5`).** Predictions are ranked by score; within a scan each is matched greedily, highest score first, to the
 free truth box of its label with the best overlap at or above the threshold (the COCO way). The area under the precision-recall
@@ -157,6 +157,8 @@ pair* when both depict one truth object, and a *predicted pair* when the matcher
 correct pairs over predicted pairs, recall correct pairs over true pairs. A sighting that depicts nothing is in no true pair,
 and a Thing that holds it with a sighting from another scan makes a wrong pair. So identity is scored against the truth frame:
 a scan registered well off it depicts nothing.
+With `--thing-sizes` each sighting also gives the matcher its box (size and turn), as a scan's sidecar does, and the matcher then
+matches by size when a Thing and a sighting both have one (see *Things with sizes* below).
 
 **Scale (`scale%`).** For each truth pair of named points, the relative error `(predicted - measured) / measured` of the distance
 the prediction gives, from its `measurements` or else from its `points`. The table prints the mean absolute error in percent;
@@ -223,6 +225,52 @@ overall             6     52    52    0.79   0.58    0.79   0.55  1.00  0.90    
 `tests/unit/node/eval_rooms_doc.test.ts` fails when these blocks differ from what the command prints, so the figures here cannot
 drift from the code. What they mean is the section above.
 
+### Things with sizes
+
+A Thing carries `extents` when a sighting had an oriented box (a size, a turn, and how the box was found), and the matcher
+matches by size when a Thing and a sighting both have one: within 0.6 of the mean of their footprints' longest sides, but never
+under the capture's own same-scan radius (0.4 m) or over 1.5 m, and within the fixed 0.75 m when either has no box
+(`matchRadiusM` in `server/thing_match.ts`; `tests/unit/server/thing_extents.test.ts` has the cases in metres).
+`--thing-sizes` gives the matcher each synthetic box as a sidecar's `obb`, so the two runs differ in nothing else:
+
+```bash
+node scripts/eval-rooms.mjs --synthetic --seed 1 --noise all --thing-sizes
+```
+
+```text
+noise   F1@.25  F1@.5  AP@.25  AP@.5   idP   idR  scale%
+------  ------  -----  ------  -----  ----  ----  ------
+none      1.00   1.00    1.00   1.00  1.00  1.00     0.0
+low       1.00   1.00    1.00   1.00  1.00  1.00     0.2
+medium    0.79   0.58    0.79   0.55  1.00  0.90     2.2
+high      0.33   0.14    0.28   0.15  0.57  0.89     6.6
+```
+
+Only the identity columns can move (the overlap columns score each scan's own boxes), and only at the highest noise: sizes keep a
+spurious or confused box from being filed under a small neighbour 0.4 to 0.75 m away, and recall does not move. The synthetic
+noise does not depend on an object's size (a sofa seen from two sides is not modelled here), so the other half of the rule, a big
+object that the fixed radius split, shows in the unit tests and not in this table.
+
+With `--out DIR`, `--thing-sizes` also writes the Things the matcher made of each room's scans as world files, which the
+harness scores for overlap like any prediction (their `extents` are what the adapter reads):
+
+```bash
+node scripts/eval-rooms.mjs --synthetic --seed 1 --noise all --thing-sizes --out DIR
+node scripts/eval-rooms.mjs --truth DIR/truth --pred DIR/worlds/medium
+```
+
+```text
+noise   Things  F1@.25  F1@.5
+------  ------  ------  -----
+none        26    1.00   1.00
+low         26    1.00   1.00
+medium      33    0.85   0.58
+high        36    0.29   0.06
+```
+
+There are 26 truth objects. Before a Thing had extents none of these Things had a box, so the overlap metrics left all of them out
+(`unsizedPredictions`). `tests/unit/node/eval_rooms_doc.test.ts` fails when either table differs from what the commands print.
+
 ## Adding a real room
 
 1. **Make the folder.** `test-data/eval-rooms/` is the private data folder: it is git-ignored (`.gitignore`), so a room, its
@@ -256,6 +304,7 @@ drift from the code. What they mean is the section above.
 | `--iou 0.25,0.5` | overlap thresholds, each above 0 and at most 1 |
 | `--labels aware\|ignore` | whether a match needs the same label (default `aware`) |
 | `--identity-iou X` | overlap at which a sighting depicts a truth object (default: the lowest `--iou`) |
+| `--thing-sizes` | give the Thing matcher each sighting's box (size and turn), as a scan's sidecar does; with `--out`, also write the Things it made as world files under `DIR/worlds/<noise>/` |
 | `--layout-thickness M` | thickness given to planes for the layout overlap, metres |
 | `--json FILE` | also write the report as JSON |
 | `--help` | print the usage |

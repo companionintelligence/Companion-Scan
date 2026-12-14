@@ -270,7 +270,7 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   the next room that passes within 3 m of an object on the other side of a wall calls it gone, so every walk made after
   another room's walk can report that room's furniture removed. Read a `removed` as "not seen where it
   was", not as proof that it is gone. An object first seen where no earlier walk went is not called new, and the answer
-  counts those. A move longer than the 0.75 m merge radius can show as one object gone and one new. A Thing's stored
+  counts those. A move longer than the merge radius (0.75 m, or by size when both sightings carry a box: `matchRadiusM` in `server/thing_match.ts`) can show as one object gone and one new. A Thing's stored
   `changeKind` says only what the last matching run did, so it is not used for a question about a date. A placed scan
   added since the Understand step last ran is left out of the comparison until the step runs again, and the notes name
   it: none of its sightings is in a stored Thing yet, so its walk would seem to have passed every object without seeing

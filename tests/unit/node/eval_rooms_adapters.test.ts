@@ -178,6 +178,47 @@ test('a Scan world file reads as one box per Thing: the position is the centre, 
   assert.match(message(() => fromScanWorld(world, 'w1.json')), /the room is not named/)
 })
 
+test('a Scan world file reads a Thing\'s extents as its box: the size and the turn about the position, ahead of its facts', () => {
+  const quarterTurn = { x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }
+  const world = {
+    worldId: 'w2',
+    things: [
+      { thingId: 'a', canonicalLabel: 'couch', position: { x: 1, y: 0.4, z: 2 }, extents: { size: { x: 2, y: 0.85, z: 0.9 }, rotation: quarterTurn, basis: 'bbox-at-distance' }, facts: { lengthMm: 1000, widthMm: 1000, heightMm: 1000 } },
+      { thingId: 'b', canonicalLabel: 'chair', position: { x: 0, y: 0.45, z: 0 }, facts: { lengthMm: 500, widthMm: 500, heightMm: 900 } },
+      { thingId: 'c', canonicalLabel: 'plant', position: { x: 3, y: 0.5, z: 0 }, extents: null },
+    ],
+    thingObservations: [{ thingId: 'a', confidence: 0.7 }],
+  }
+  const set = fromScanWorld(world, 'w2.json', { roomId: 'w2' })
+  const [a, b, c] = set.boxes
+  assert.deepEqual(a!.center, [1, 0.4, 2])
+  assert.deepEqual(a!.size!.map((side) => Math.round(side * 1e9) / 1e9), [2, 0.85, 0.9])
+  near(a!.yaw, Math.PI / 2)
+  assert.equal(a!.score, 0.7)
+  assert.deepEqual(b!.size, [0.5, 0.9, 0.5], 'a Thing with no extents is sized by its facts as before')
+  assert.equal(c!.size, null)
+  const notes = set.notes.join('\n')
+  assert.match(notes, /1 Thing has no size in its facts: it has no box to overlap/)
+  assert.match(notes, /a Thing has no rotation: the boxes made from facts are not turned/)
+
+  // Only Things with extents: no note about missing sizes or turns.
+  const onlyExtents = fromScanWorld({ worldId: 'w3', things: [world.things[0]] }, 'w3.json', { roomId: 'w3' })
+  assert.deepEqual(onlyExtents.notes, [])
+})
+
+test('a Thing\'s extents that lean are scored as their axis-aligned bound, and wrong extents are refused with the field named', () => {
+  const lean = { x: Math.sin(Math.PI / 8), y: 0, z: 0, w: Math.cos(Math.PI / 8) }
+  const thing = (extents: unknown): unknown => ({ worldId: 'w', things: [{ thingId: 'a', canonicalLabel: 'sofa', position: { x: 0, y: 1, z: 0 }, extents }] })
+  const set = fromScanWorld(thing({ size: { x: 2, y: 1, z: 1 }, rotation: lean, basis: 'scene-volume' }), 'w.json', { roomId: 'w' })
+  assert.match(set.notes.join('\n'), /1 Thing's extents lean more than \d+ degrees and are scored as their axis-aligned bound/)
+  assert.ok(set.boxes[0]!.size![1]! > 1, 'the bound is taller than the box')
+  const ok = { rotation: { x: 0, y: 0, z: 0, w: 1 }, basis: 'bbox-at-distance' }
+  assert.match(message(() => fromScanWorld(thing({ ...ok, size: { x: 2, y: 0, z: 1 } }), 'w.json', { roomId: 'w' })), /things\[0\]\.extents\.size: must have three sides greater than zero/)
+  assert.match(message(() => fromScanWorld(thing({ ...ok, size: { x: 2, y: 1 } }), 'w.json', { roomId: 'w' })), /things\[0\]\.extents\.size\.z: must be a finite number/)
+  assert.match(message(() => fromScanWorld(thing({ size: { x: 1, y: 1, z: 1 }, rotation: { x: 0, y: 0, z: 0 } }), 'w.json', { roomId: 'w' })), /things\[0\]\.extents\.rotation\.w: must be a finite number/)
+  assert.match(message(() => fromScanWorld(thing('big'), 'w.json', { roomId: 'w' })), /things\[0\]\.extents/)
+})
+
 test('a scan sidecar reads through the server reader: an oriented box where there is one, else the facts, else a point; aiLabel names the kind', () => {
   const sidecar = {
     detections: [
