@@ -104,8 +104,9 @@ test.describe('mobile scanner flow screenshots', () => {
 
   test('01 FTUE onboarding, every step', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
-    // ?onboarding=1 forces the overlay the first-time user sees; the plain
-    // ?mock=xr8 boot skips it. Stepping it with the real Continue button (rather
+    // ?onboarding=1 forces the overlay the help button opens (a first-time
+    // user now sees the first run, tests/mock-footprint-first-run.spec.ts); the
+    // plain ?mock=xr8 boot skips both. Stepping it with the real Continue button (rather
     // than toggling .active by hand) is what makes these shots the actual
     // screens — including whichever step is last, since the count went 3 → 5
     // once already and a hardcoded loop would silently miss the new ones.

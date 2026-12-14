@@ -625,6 +625,12 @@ export interface CompleteOptions {
   now?: () => number
   /** Asks one Scan server about the token. Tests pass a stand-in. */
   check?: (origin: string, accessToken: string) => Promise<ScanCheck>
+  /**
+   * Looks the servers up without taking one: the sign-in keeps no server and this device's server stays as it was
+   * until {@link takeFoundServers} runs. The first run (src/ui/fp/sign-in-page.ts) shows the server found, with its
+   * full host and connects only when the person says Connect.
+   */
+  defer?: boolean
 }
 
 /**
@@ -657,7 +663,8 @@ export async function completeSignIn(portal: string, tokens: TokenPair, options:
  * what it found with the session. A Scan server that answers becomes this device's server, and a session the device
  * held from that server's own sign-in is dropped: the latest sign-in is the one sent. One that does not take the Portal
  * token yet (`refused`) keeps its own sign-in, since that may be the one that works there. A server found that this
- * device cannot keep with the session is not switched to, and nothing is dropped: the token would go nowhere.
+ * device cannot keep with the session is not switched to and nothing is dropped: the token would go nowhere. With
+ * `defer`, nothing is kept or switched here: {@link takeFoundServers} does it once the person says Connect.
  */
 export async function findServers(session: PortalSession, options: CompleteOptions = {}): Promise<FoundServers> {
   const transport = options.transport ?? portalTransport()
@@ -684,6 +691,23 @@ export async function findServers(session: PortalSession, options: CompleteOptio
       : onDevice(scanApps, session.device, session.portal).length > 0 ? 'unusable'
       : 'none-listed'
   }
+  if (options.defer) return found
+  return keepFound(found, session)
+}
+
+/**
+ * Takes what a deferred {@link findServers} found, when the person says Connect: keeps it with the sign-in this device
+ * holds and makes the Scan server found this device's server, as findServers does without `defer`. A sign-in that has
+ * ended since, or one this device could not keep the server with, takes nothing (`not-kept`).
+ */
+export async function takeFoundServers(found: FoundServers): Promise<FoundServers> {
+  const live = portalSession()
+  if (!live) return { scan: null, scanProblem: 'not-kept', memory: found.memory }
+  return keepFound(found, live)
+}
+
+/** Keeps `found` with `session`'s sign-in and switches to the Scan server found. See {@link findServers}. */
+async function keepFound(found: FoundServers, session: PortalSession): Promise<FoundServers> {
   // Signed out, or signed in afresh, while the servers were looked up: this sign-in is no longer the device's.
   const live = portalSession()
   if (live?.refreshToken !== session.refreshToken) return found

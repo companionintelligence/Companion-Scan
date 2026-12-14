@@ -46,10 +46,10 @@ test.describe('WebXR session-start failure', () => {
     // ?ar=webxr forces the native path (skips 8th Wall / xr.js entirely),
     // matching the real device — this app has no WebXR-scanner fallback to
     // 8th Wall once forced, so the failure has nowhere else to go but here.
-    // &onboarding=0 skips the first-run tutorial, which otherwise intercepts
-    // the very first click (skipOnboarding is keyed on ?mock= normally, and
-    // this test deliberately does not set ?mock= — it stubs navigator.xr
-    // itself instead of using the iwer/xr8 mock hooks).
+    // &onboarding=0 skips the first run, which otherwise covers the start
+    // screen and intercepts the very first click. The boot skips it under
+    // ?mock= normally, but this test does not set ?mock=: it stubs
+    // navigator.xr itself instead of using the iwer/xr8 mock hooks.
     await page.goto('/?ar=webxr&onboarding=0')
 
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })

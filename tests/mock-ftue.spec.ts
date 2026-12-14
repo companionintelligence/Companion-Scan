@@ -11,7 +11,10 @@
  *                       tiny fake blob — never a real video). We assert the
  *                       request reaches the route (a non-404 response) rather
  *                       than intercepting it.
- *   - onboarding overlay shows once, then not again (localStorage)
+ *   - onboarding overlay shows once, then not again (localStorage). Since
+ *     wave 29 a new phone opens on the first run instead and the overlay is
+ *     what the help button opens; the first run's own once-only check is in
+ *     tests/mock-footprint-first-run.spec.ts
  *
  * The paths are named by role above and never by label, because since #223
  * they have no fixed label: renderCaptureChoice() writes each card from

@@ -65,12 +65,14 @@ const noRuntimeReturn = () => at("console.error('[main] No AR runtime available:
 // ── F-14: what has to work before the boot can give up ───────────────────────────────────────────
 
 test('F-14: onboarding, the help button and the sign-in return are wired before main() can return', () => {
-  const wired = at('wireOnboarding(skipOnboarding)')
+  const wired = at('wireOnboarding(onboarding, firstRunWelcome)')
   assert.ok(wired < insecureReturn(), 'before the insecure-context return')
   assert.ok(wired < noRuntimeReturn(), 'before the no-runtime return')
   const wire = topLevelFunction('wireOnboarding')
   assert.match(wire, /void initShellSignIn\(\(signedIn\) => \{/, 'the shell sign-in return')
-  assert.match(wire, /if \(!skip && !localStorage\.getItem\(ONBOARDING_KEY\)\) void runOnboarding\(\)/, 'first run, not awaited')
+  assert.match(wire, /const onboarded = !!localStorage\.getItem\(ONBOARDING_KEY\)/, 'a phone that finished onboarding sees neither')
+  assert.match(wire, /else if \(onboarding === 'overlay'\) void runOnboarding\(\)/, 'the overlay on request, not awaited')
+  assert.match(wire, /else \{\n\s+openFirstRun\(\{/, 'the first run otherwise, not awaited')
   assert.match(wire, /helpBtn\.classList\.add\('visible'\)/, 'the help button')
   assert.equal(main.split('void initShellSignIn(').length, 2, 'the sign-in return is wired once')
   assert.doesNotMatch(mainBody, /await runOnboarding/, 'the boot waits on nothing the overlay does')
@@ -122,11 +124,12 @@ async function runFallback(b: Boot) {
   const block = stripTypeScriptTypes(`const block = async () => {\n${FALLBACK}\n}`)
   let preloads = 0
   const asked: unknown[] = []
+  const settled: boolean[] = []
   const next = async () => ({ kind: 'the runtime that takes over' })
   const run = new AsyncFunction(
     'xr8Available', 'createEighthWallProvider', 'createWebXRProvider', 'overlay', 'nativeChoice', 'forcedMode', 'xr8Load',
     'desktopApp', 'showArHelp', 'console', 'buildRuntime', 'immersiveArAdvertised', 'webRuntimeOrder', 'engineExpected',
-    'isDesktopShell', 'FallbackARProvider', 'eighthWallLoaded', 'createEighthWallRuntime', 'preloadSlamChunk',
+    'isDesktopShell', 'FallbackARProvider', 'eighthWallLoaded', 'createEighthWallRuntime', 'preloadSlamChunk', 'settleFirstWalk',
     `let use8thWall = false
      let arRuntimeError = null
      let provider = null
@@ -144,8 +147,9 @@ async function runFallback(b: Boot) {
     b.buildRuntime ?? null,
     b.immersive ?? false, webRuntimeOrder, engineExpected,
     () => b.desktopApp ?? false, StandInFallback, eighthWallLoaded, next, () => { preloads++ },
+    (started: boolean) => { settled.push(started) },
   )
-  return { ...out, help, statuses, asked, preloads, next, eighthWallLoaded }
+  return { ...out, help, statuses, asked, preloads, next, eighthWallLoaded, settled }
 }
 
 const fails = () => Promise.reject(new Error('no'))
@@ -156,6 +160,7 @@ test('F-16: 8th Wall fails, then WebXR fails: the reason reaches the start scree
   assert.deepEqual(r.help, ['AR not available on this device'], 'showArHelp(reason): #ar-help and the Start button')
   assert.equal(r.provider, null, 'the boot returned before a provider was set')
   assert.equal(r.use8thWall, false)
+  assert.deepEqual(r.settled, [false], 'a first run Start already waiting is told the walk did not start')
 })
 
 test('F-16: 8th Wall fails and WebXR works: the session runs on WebXR, and says so', async () => {

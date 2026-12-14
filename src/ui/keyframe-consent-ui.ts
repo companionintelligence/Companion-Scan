@@ -326,11 +326,28 @@ export interface KeyframeFrames {
 }
 
 /**
+ * The scanner's consent, once mountKeyframeFrames has built it. The first run records its answer through it, so the scan
+ * its Start begins reads that answer: another KeyframeConsent on the page would hold it alone until its next read.
+ */
+let scannerConsent: KeyframeConsent | null = null
+
+/**
+ * Records the first run's answer to photos for 3D (Your first room, src/ui/fp/first-run.ts) against the server in use:
+ * through the scanner's consent once it is built and straight into storage before then, where the scanner reads it.
+ */
+export function recordFirstRunAnswer(photos: boolean): void {
+  const consent = scannerConsent ?? new KeyframeConsent()
+  if (photos) consent.grant()
+  else consent.withdraw()
+}
+
+/**
  * Builds this device's consent, its ledger, the rules that tie them to the streamer, and the row in the panel, and
  * keeps the consent in step with other tabs. One call from the scanner.
  */
 export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames {
   const consent = new KeyframeConsent()
+  scannerConsent = consent
   const ledger = new KeyframeSessionLedger()
   let row: ConsentRow | null = null
   // Frames that cannot be sent are kept on this device, and sent once the server takes them.

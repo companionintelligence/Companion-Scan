@@ -30,14 +30,24 @@
  * It also holds the screen's shape: every method is on it, with no drawer to open,
  * because the owner asked for that on 2026-11-29 (the ceiling moved with it).
  *
+ * Since wave 29 a phone that has not finished onboarding opens on the first run
+ * (src/ui/fp/first-run.ts) instead of the overlay. The overlay is what the help
+ * button opens and `?onboarding=1` still forces it here, so the start screen it
+ * sits on keeps its measurement. The first run's own pages are measured by the
+ * last test below, against firstRunWords() in the same model.
+ *
  * Run: npx playwright test --project=chromium-mock mock-scanner-startup-budget
  */
 import { test, expect, type Page } from '@playwright/test'
 import {
   MOCK_CASE,
   WORDS_BEFORE_CAMERA_MAX,
+  countWords,
+  firstRoomText,
+  firstRunWords,
   wordsBeforeCamera,
 } from './support/startup-budget.ts'
+import { firstRoomView } from '../src/ui/fp/first-run.ts'
 
 test.use({
   viewport: { width: 375, height: 812 },
@@ -245,5 +255,32 @@ test.describe('scanner startup budget', () => {
     const pct = await occlusionPct(page)
     expect(pct, 'viewport painted over by UI, geo chip populated (device measured 32.3 before)')
       .toBeLessThanOrEqual(25)
+  })
+
+  test('the first run reads what the model counts, on Welcome and on Your first room', async ({ page }) => {
+    // Parity for firstRunWords(), as the start screen's above. `?firstrun=welcome` opens Welcome and connect as a phone
+    // with no server sees it; `?firstrun=1` opens Your first room on this page's own server, whose capability report is
+    // answered here so the line under the photos question is the one for a server that builds 3D.
+    await page.route('**/capabilities?versions=0', (route) => route.fulfill({
+      json: { pipelines: [{ id: 'lingbot-map-reconstruct', status: 'ready' }] },
+    }))
+    const pageWords = () => page.locator('.fp-page').evaluate((el) => (el as HTMLElement).innerText.trim().split(/\s+/).filter(Boolean).length)
+
+    await page.goto('/?mock=xr8&firstrun=welcome')
+    await expect(page.locator('.fp-welcome')).toBeVisible({ timeout: 15_000 })
+    const { welcome } = firstRunWords()
+    expect(await pageWords(), 'Welcome and connect: browser vs tests/support/startup-budget.ts').toBe(welcome)
+
+    await page.goto('/?mock=xr8&firstrun=1')
+    await expect(page.locator('.fp-first-room')).toBeVisible({ timeout: 15_000 })
+    const host = new URL(page.url()).host
+    const camera = await page.evaluate(async () => (await navigator.permissions.query({ name: 'camera' as PermissionName })).state)
+    const view = firstRoomView({
+      name: host.split(':')[0]!, host, builds: 'yes', consentGiven: false, ios: false, cameraAllowed: camera === 'granted',
+    })
+    const model = firstRoomText(view).reduce((a, t) => a + countWords(t), 0)
+    const words = await pageWords()
+    expect(words, 'Your first room: browser vs tests/support/startup-budget.ts').toBe(model)
+    expect(words, 'Your first room before the camera').toBeLessThanOrEqual(WORDS_BEFORE_CAMERA_MAX)
   })
 })

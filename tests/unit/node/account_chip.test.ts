@@ -459,6 +459,7 @@ test('the scanner wires both before the boot can give up, and reads the account 
   assert.ok(mounted !== -1 && mounted < main.indexOf('if (!window.isSecureContext) {'), 'before the insecure-context return')
   assert.match(main, /document\.getElementById\('help-rail-btn'\)\?\.addEventListener\('click', \(\) => \{ openHelp\('scanner'\) \}\)/)
   const wire = main.slice(main.indexOf('\nfunction wireOnboarding('), main.indexOf('\nfunction runOnboarding('))
-  // The shell sign-in's return, a resumed Portal sign-in, and the overlay closing (a sign-in on its second step).
-  assert.equal(wire.split('refreshAccountControls()').length - 1, 4)
+  // Five: the shell sign-in's return, a resumed Portal sign-in, the overlay closing when the boot opened it or the help
+  // button did (a sign-in on its second step) and the first run ending (a sign-in on its own page).
+  assert.equal(wire.split('refreshAccountControls()').length - 1, 5)
 })

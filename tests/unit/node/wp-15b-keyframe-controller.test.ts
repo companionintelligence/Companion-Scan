@@ -482,8 +482,23 @@ test('source shape: no part of the app but the consent modules and the panel row
     .filter((file) => /from '[^']*keyframe-consent(-controller|-ui)?(\.ts)?'/.test(readFileSync(join(ROOT, file), 'utf8')))
     .map((file) => relative(ROOT, join(ROOT, file)))
     .sort()
+  // The first run asks the question on Your first room (docs/factory/29-footprint-redesign/0003). It reads whether this
+  // server has a yes only to leave the question out, records the answer through the scanner's consent and starts the
+  // walk whichever Start was tapped: nothing it offers waits on the answer.
+  const firstRun = readFileSync(join(ROOT, 'src/ui/fp/first-run.ts'), 'utf8')
+  assert.deepEqual([...firstRun.matchAll(/new KeyframeConsent\(\)\.(\w+)/g)].map((m) => m[1]), ['granted'], 'one read, to ask or not')
+  assert.doesNotMatch(firstRun, /\.(grant|withdraw|subscribe|refresh)\(/, 'the answer is written only through recordFirstRunAnswer')
+  assert.equal(firstRun.match(/\bKeyframeConsent\b/g)?.length, 2, 'imported and read once')
+  const start = firstRun.slice(firstRun.indexOf('const start = (button'), firstRun.indexOf('startButtons.forEach'))
+  assert.match(start, /if \(photos !== null\) recordFirstRunAnswer\(photos\)\n(?:.*\n)*?\s+const started = options\.startWalk\(\)/, 'the walk starts after either answer')
+  // A page that names where frames go imports the host from the consent module and nothing that holds the answer.
+  const hostOnly = importers.filter((file) => !allowed.has(file) && file !== 'src/ui/fp/first-run.ts'
+    && /^import \{ serverHost \} from '[^']*keyframe-consent(\.ts)?'$/m.test(readFileSync(join(ROOT, file), 'utf8'))
+    && [...readFileSync(join(ROOT, file), 'utf8').matchAll(/from '[^']*keyframe-consent(-controller|-ui)?(\.ts)?'/g)].length === 1)
+  assert.deepEqual(hostOnly, ['src/ui/fp/sign-in-page.ts'])
   // main.ts and the editor each import one mount, and nothing that holds the answer.
-  assert.deepEqual(importers.filter((file) => !allowed.has(file)), ['src/main.ts', 'src/viewer/viewer.ts'])
+  assert.deepEqual(importers.filter((file) => !allowed.has(file) && file !== 'src/ui/fp/first-run.ts' && !hostOnly.includes(file)),
+    ['src/main.ts', 'src/viewer/viewer.ts'])
   const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
   assert.match(viewer, /import \{ mountKeptFrames \} from '\.\.\/ui\/keyframe-consent-ui'/)
   assert.doesNotMatch(viewer, /keyframe-consent['"]|KeyframeConsent\b|KEYFRAME_CONSENT/, 'the editor reads no consent state itself')

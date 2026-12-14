@@ -66,11 +66,16 @@ for a phone that hasn't finished onboarding.
 ## Files impacted
 
 - New: `src/ui/fp/first-run.ts` (A01, A03, A04), `src/ui/fp/sign-in-page.ts` (A02, A02b),
-  `src/shared/server-capabilities.ts` (the cached probe), `tests/unit/node/footprint_first_run.test.ts`,
+  `src/shared/server-capabilities.ts` (the cached probe), `src/ui/fp/page.ts` (the page shell A01, A02 and A04 sit
+  in), `src/ui/fp/room-art.ts` (A01's static Living room), `tests/unit/node/footprint_first_run.test.ts`,
   `tests/mock-footprint-first-run.spec.ts`.
-- Changed: `index.html`, `src/main.ts`, `public/styles/app.css`, `src/capture/keyframe-consent.ts`,
-  `tests/support/startup-budget.ts` and the tests that pin today's first run (`mock-ftue`,
-  `mock-scanner-startup-budget`, `startup_word_budget`, `help_page`, `wp-14-scanner-ui-boot`).
+- Changed: `src/main.ts`, `public/styles/app.css`, `src/capture/keyframe-consent.ts`, `src/ui/keyframe-consent-ui.ts`
+  (`recordFirstRunAnswer`, so the walk reads the answer), `src/shared/portal-device-sign-in.ts` (`defer` and
+  `takeFoundServers`, so the found server shows before anything connects), `src/ui/portal-sign-in-dialog.ts` (its
+  words exported for A02's states the design leaves to today's), `src/ui/icons.ts`, `package.json`
+  (`test:footprint`), `tests/support/startup-budget.ts` and the tests that pin today's first run (`mock-ftue`,
+  `mock-scanner-startup-budget`, `startup_word_budget`, `wp-14-scanner-ui-boot`, `account_chip`,
+  `wp-15b-keyframe-controller`). `index.html` and `help_page` needed no change: the overlay is as it was.
 
 ## Schema required
 
@@ -78,25 +83,33 @@ None.
 
 ## Definition of Done
 
-- [ ] A phone without `companion-scan-onboarded` opens on A01, and both paths reach the camera.
-- [ ] Every state the design lists for A01 to A05 and A02b is reachable and matches its copy.
-- [ ] The startup word budget counts A01 and A04 and stays inside 190 words.
+- [x] A phone without `companion-scan-onboarded` opens on A01 and both paths reach the camera.
+- [ ] Every state the design lists for A01 to A05 and A02b is reachable and matches its copy. All but three: A01
+  opened from a link that carries the address (no link reaches the app with one today and the ticket adds no
+  connection), A02's later banner on Home (Home is 0004) and A05's iOS camera and motion reasons, which are
+  Info.plist's and stay as they are.
+- [ ] The startup word budget counts A01 and A04 and stays inside 190 words. It counts both (`firstRunWords()`).
+  A04 alone is 133 to 153 words in every state. A01 then A04 is 203 at worst (a server that didn't answer, on an
+  iPhone), 13 over with the design's words and pinned in `startup_word_budget.test.ts` so it can only shrink. The
+  common path (a server that builds 3D, on Android) is 183. Closing the gap is a copy decision.
 
 ## Tests
 
-- [ ] Unit: the copy of each screen and state; the address field's folding; the capability reading's three
+- [x] Unit: the copy of each screen and state; the address field's folding; the capability reading's three
   variants; the consent record written against the host.
-- [ ] Browser (`?mock=`): sign-in path and typed path from A01 to the camera, each error state of A03, the three A04
+- [x] Browser (`?mock=`): sign-in path and typed path from A01 to the camera, each error state of A03, the three A04
   variants, consent already given, dark and light, at 411 x 960.
 - [ ] `npm run verify`
 
 ## Acceptance Criteria
 
 - [ ] Given a new install, when the owner types an address and taps Start with photos for 3D, then the camera opens
-  after 4 taps plus typing on Android.
+  after 4 taps plus typing on Android. Walked in the browser spec (Type the address, Connect, Start, then the
+  camera prompt); not yet on a phone.
 - [ ] Given a new install on the sign-in path, then the camera opens after 5 taps on the phone and one approval in
-  the browser, with no typing.
-- [ ] Given an existing install, when the app opens, then nothing of A01 to A04 shows.
+  the browser, with no typing. Walked in the browser spec (Sign in, Open sign-in page, Connect, Start, then the
+  camera prompt); not yet on a phone.
+- [x] Given an existing install, when the app opens, then nothing of A01 to A04 shows.
 
 ## Risks / potential issues
 
@@ -105,12 +118,26 @@ None.
 - **Risk:** Removing the overlay's auto-show hides the Server row from new owners who skip both paths.
   **Mitigation:** Try it without a server lands on the start screen, which keeps its ? button and its Add server
   note.
+- **Risk:** The found server sheet on A02 opens after approval, without a tap, so Android Back before any touch closes
+  A02 with it (Chromium marks the entry under a layer pushed without user activation skippable). Seen on the Fold7.
+  Cancel and Connect are not affected. Not worked around in 0003.
 
 ## Subtasks
 
-1. [ ] A01 and the No server yet? sheet.
-2. [ ] A03 with every error.
-3. [ ] A02 and A02b over today's sign-in.
-4. [ ] The capability probe and A04; the consent words.
-5. [ ] A05: camera and motion inside the Start tap.
-6. [ ] Startup budget, tests and `verify`.
+1. [x] A01 and the No server yet? sheet.
+2. [x] A03 with every error.
+3. [x] A02 and A02b over today's sign-in.
+4. [x] The capability probe and A04; the consent words.
+5. [x] A05: camera and motion inside the Start tap.
+6. [ ] Startup budget, tests and `verify`. The budget and tests are done; `verify` has not run.
+
+## Notes
+
+- A04's "To stop at any time, tap Sending on the camera" names a control that arrives with the camera screen in
+  0007. Until then the walk's own stream button stops sending.
+- The iOS primer ("the camera and motion") shows where a motion prompt follows: Safari on iOS. The iOS app's web view
+  grants motion without one (`tests/unit/node/mobile_shell_config.test.ts`), so it reads the camera line there.
+- A sign-in code that was on screen when the app reloaded (the person approving it in the browser) opens A02 again
+  over A01 and is followed there, as `resumePortalSignIn` does for today's dialog.
+- `?firstrun=welcome` opens A01 whatever the server and `?firstrun=1` opens the first run on the server in use, for
+  the browser specs; `?onboarding=1` still opens today's overlay, which the ? button opens too.

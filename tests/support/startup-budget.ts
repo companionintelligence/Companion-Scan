@@ -76,6 +76,8 @@ import {
   type ShellServer,
   type SignInStatus,
 } from '../../src/ui/ftue-status.ts'
+import { WELCOME_COPY, firstRoomView, type FirstRoomInput, type FirstRoomView } from '../../src/ui/fp/first-run.ts'
+import { ROOM_ART_THINGS } from '../../src/ui/fp/room-art.ts'
 
 // ── The budget ──────────────────────────────────────────────────────────────
 
@@ -136,6 +138,14 @@ import {
  * worst screen is 185 without the boot-help line. With it, 197: a shell was
  * already over this ceiling there, and that is still an open copy decision
  * (tests/unit/node/startup_word_budget.test.ts).
+ *
+ * Since wave 29's first run (src/ui/fp/first-run.ts), a phone that has not
+ * finished onboarding no longer opens on the overlay and the start screen. It
+ * reads Welcome and connect (A01) when it has no server, then Your first room
+ * (A04), whose Start opens the camera. Both are held to this ceiling too
+ * (firstRunWords()): A04 alone in every state and A01 with A04. The start
+ * screen model above still measures what an installed app opens on and what
+ * Try it without a server and the help button lead to.
  */
 export const WORDS_BEFORE_CAMERA_MAX = 190
 
@@ -621,4 +631,56 @@ export function bootCases(copy: StaticCopy = readStaticCopy()): Case[] {
     }
   }
   return out.sort((a, b) => b.words.withBootHelp - a.words.withBootHelp)
+}
+
+// ── The first run (wave 29, docs/factory/29-footprint-redesign/0003) ─────────────────────────────────────────────
+
+/** The server the first run's counts name. A name and a host are one word each, whatever they are. */
+export const FIRST_RUN_SERVER = { name: 'beta-red', host: 'beta-red.capybara-ulmer.ts.net:18443' } as const
+
+/** Everything Your first room says in one state, in reading order. */
+export function firstRoomText(view: FirstRoomView): string[] {
+  return [
+    view.status, view.title, ...view.tips, view.getHeading, view.get,
+    ...(view.ask ? [view.ask.title, view.ask.body, view.ask.server, view.ask.where] : []),
+    ...(view.given ? [view.given] : []),
+    ...view.starts,
+    ...(view.primer ? [view.primer] : []),
+    view.otherWays,
+  ]
+}
+
+/** Everything Welcome and connect says, the drawing's names with it. */
+export function welcomeText(): string[] {
+  return [
+    WELCOME_COPY.title, WELCOME_COPY.body,
+    ...ROOM_ART_THINGS.map((thing) => thing.name),
+    WELCOME_COPY.heading, WELCOME_COPY.signIn, WELCOME_COPY.signInNote, WELCOME_COPY.typeAddress, WELCOME_COPY.noServer,
+  ]
+}
+
+export interface FirstRunWords {
+  /** Welcome and connect (A01). */
+  welcome: number
+  /** Your first room (A04) in every state it can be drawn in, the most words first. */
+  firstRoom: Array<{ state: FirstRoomInput, words: number }>
+}
+
+/**
+ * The first run's pages before the camera. The sign-in page and the sheets on the way are steps, each read for its
+ * one action, as the design counts them; A04 is the screen the camera opens from. A04's states are every capability
+ * answer, with and without the photos question already answered, on iOS and elsewhere, with the camera primer shown.
+ */
+export function firstRunWords(): FirstRunWords {
+  const firstRoom: FirstRunWords['firstRoom'] = []
+  for (const builds of ['yes', 'no', 'unknown'] as const) {
+    for (const consentGiven of [false, true]) {
+      for (const ios of [false, true]) {
+        const state: FirstRoomInput = { ...FIRST_RUN_SERVER, builds, consentGiven, ios, cameraAllowed: false }
+        firstRoom.push({ state, words: firstRoomText(firstRoomView(state)).reduce((a, t) => a + countWords(t), 0) })
+      }
+    }
+  }
+  firstRoom.sort((a, b) => b.words - a.words)
+  return { welcome: welcomeText().reduce((a, t) => a + countWords(t), 0), firstRoom }
 }

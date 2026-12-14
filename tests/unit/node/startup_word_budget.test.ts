@@ -31,6 +31,7 @@ import {
   allCases,
   bootCases,
   countWords,
+  firstRunWords,
   ftueStatusWordsMax,
   readStaticCopy,
   staticVisibleText,
@@ -121,6 +122,44 @@ test('a native shell that also shows the boot-help line is over the ceiling by a
     worst - WORDS_BEFORE_CAMERA_MAX <= 7,
     `the shell overrun is ${worst - WORDS_BEFORE_CAMERA_MAX} words over the ${WORDS_BEFORE_CAMERA_MAX} ceiling; it was 5 when it was found, and 7 since Sign out`,
   )
+})
+
+test('the first run stays under the ceiling on Your first room, the screen the camera opens from', () => {
+  // Wave 29 (docs/factory/29-footprint-redesign/0003). A phone that has not finished onboarding reads Your first
+  // room (A04) last before the camera. Its words move with the server's answer (builds 3D, does not, did not say),
+  // with whether photos for 3D were already answered and with iOS's motion primer. Every state is held to the
+  // ceiling and the worst is pinned so a copy change has to come back here on purpose.
+  const { firstRoom } = firstRunWords()
+  for (const { state, words } of firstRoom) {
+    const label = `${state.builds}, consent ${state.consentGiven ? 'given' : 'asked'}, ${state.ios ? 'iOS' : 'Android'}`
+    assert.ok(words <= WORDS_BEFORE_CAMERA_MAX, `Your first room (${label}) is ${words} words, budget ${WORDS_BEFORE_CAMERA_MAX}`)
+  }
+  const worst = firstRoom[0]!
+  assert.equal(worst.words, 153, `Your first room now reads ${worst.words} words at worst, not 153`)
+  assert.deepEqual([worst.state.builds, worst.state.consentGiven, worst.state.ios], ['unknown', false, true],
+    'the worst state is a server that did not answer, asked on an iPhone')
+  const given = firstRoom.filter(({ state }) => state.consentGiven)
+  assert.ok(Math.max(...given.map(({ words }) => words)) <= 81, 'with photos already answered the question is one line')
+})
+
+test('Welcome and connect then Your first room is over the ceiling by a known amount', () => {
+  // OPEN, A COPY DECISION. Welcome and connect (A01) is 50 words, the drawing's four names with it. A phone with no
+  // server reads it, signs in or types an address, then reads Your first room. With the design's words as written
+  // the two together are 203 at worst (a server that did not answer, on an iPhone), 13 over WORDS_BEFORE_CAMERA_MAX.
+  // The sign-in page and the sheets between them are steps read for one action each and are not on this sum.
+  //
+  // This pins the overrun so it can only shrink, as the shell's above does. Closing it is a copy decision, not a
+  // test change: cut thirteen words from A04's unknown or iOS lines, or count the two screens apart on purpose and
+  // write the reason beside WORDS_BEFORE_CAMERA_MAX.
+  const { welcome, firstRoom } = firstRunWords()
+  assert.equal(welcome, 50, `Welcome and connect now reads ${welcome} words, not 50`)
+  assert.ok(welcome <= WORDS_BEFORE_CAMERA_MAX)
+  const worst = welcome + firstRoom[0]!.words
+  assert.equal(worst, 203, `Welcome then Your first room now reads ${worst} words at worst, not 203: it may shrink, never grow`)
+  assert.ok(worst - WORDS_BEFORE_CAMERA_MAX <= 13, `the first run is ${worst - WORDS_BEFORE_CAMERA_MAX} words over; it was 13 when it landed`)
+  // A server that builds 3D, on Android, with the question still to answer: the path most phones take.
+  const common = firstRoom.find(({ state }) => state.builds === 'yes' && !state.consentGiven && !state.ios)!
+  assert.equal(welcome + common.words, 183, 'the common path fits the ceiling')
 })
 
 test('no single method card outgrows its card', () => {

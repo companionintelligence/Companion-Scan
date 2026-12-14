@@ -4035,6 +4035,106 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-error.is-warn { border-color: var(--warning); }
 .page-scan .fp-error.is-warn > .fp-icon { color: var(--warning); }
 
+/* ===== REDESIGN (wave 29): pages and the first run (src/ui/fp/page.ts, first-run.ts, sign-in-page.ts) ===== */
+/* A page: the screen's own ground over the whole scanner, between the system bars. Its body scrolls; the top bar and the
+   pinned block stay. Above every scanner layer (the place picker is 80); sheets and toasts are in the top layer. */
+.page-scan .fp-page {
+        position: fixed; inset: 0; z-index: 100;
+        display: flex; flex-direction: column;
+        padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+        overflow: hidden;
+      }
+.page-scan .fp-page-body {
+        flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+        display: flex; flex-direction: column;
+        padding: 0 var(--scan-gutter) 24px;
+      }
+.page-scan .fp-page-body :where(h1, h2, p, ul) { margin: 0; }
+/* The heading takes focus when the page opens, for screen readers; it is not a control, so it draws no ring. */
+.page-scan .fp-page [tabindex="-1"] { outline: none; }
+.page-scan .fp-pinned {
+        flex: none; display: flex; flex-direction: column; gap: 8px;
+        padding: 12px var(--scan-gutter);
+        background: var(--background); border-top: 1px solid var(--border);
+      }
+/* A part a page or a sheet hides keeps hidden, whatever display its class gives it. */
+.page-scan :is(.fp-page, .fp-sheet) [hidden] { display: none !important; }
+/* A text button whose word lines up with the gutter; its target stays 48 px. */
+.page-scan .fp-btn.is-text.is-flush { margin-left: -12px; }
+.page-scan .fp-nowrap { white-space: nowrap; }
+.page-scan .fp-sheet-text { margin: 0; font: var(--scan-type-body); letter-spacing: 0.2pt; text-wrap: pretty; }
+/* The error card's buttons are the small size (40 px, with a 48 px target). */
+.page-scan .fp-error-actions .fp-btn.is-secondary { min-height: 40px; padding: 0 14px; font: 600 15px/20px var(--font-sans); }
+.page-scan .fp-error-actions .fp-btn.is-secondary::after { content: ""; position: absolute; inset: -4px 0; }
+
+/* Welcome and connect (A01): the words at the top, the drawing in the middle, the ways to connect under the thumb. */
+.page-scan .fp-welcome .fp-page-body { padding-top: 32px; padding-bottom: 12px; }
+.page-scan .fp-welcome-title { margin-top: 32px; }
+.page-scan .fp-welcome-lede { margin-top: 12px; text-wrap: pretty; }
+.page-scan .fp-art { margin-top: auto; padding-top: 32px; line-height: 0; }
+.page-scan .fp-art-svg { display: block; overflow: visible; }
+.page-scan .fp-welcome-connect { margin-top: auto; padding-top: 32px; display: flex; flex-direction: column; }
+.page-scan .fp-welcome-connect h2 { margin-bottom: 12px; }
+.page-scan .fp-welcome-connect .fp-t-secondary { margin: 8px 0 16px; }
+.page-scan .fp-welcome-connect .fp-btn.is-text { align-self: flex-start; margin-top: 8px; }
+/* The canonical Living room, still (src/ui/fp/room-art.ts): tiles, things and their names in the footprint's colours. */
+.page-scan .fp-art :is(.fp-seen, .fp-little) { fill: var(--scan-tile-seen); }
+.page-scan .fp-art .fp-unseen { fill: none; stroke: var(--scan-tile-unseen); stroke-width: 1; }
+.page-scan .fp-art .fp-dot { fill: var(--scan-fp-dot); }
+.page-scan .fp-art .fp-dot-ring { fill: var(--scan-tile-seen); }
+.page-scan .fp-art .fp-plate { fill: var(--scan-fp-ink); }
+.page-scan .fp-art .fp-name { fill: var(--scan-fp-ink-text); font: 600 13px var(--font-sans); letter-spacing: 0; }
+
+/* Sign in with Companion Account (A02): the code in the middle of the space left, the ways to approve under the thumb. */
+.page-scan .fp-signin .fp-page-body { padding-bottom: 12px; }
+.page-scan .fp-signin-title { margin-top: 12px; text-wrap: balance; }
+.page-scan .fp-signin-lede { margin-top: 8px; text-wrap: pretty; }
+.page-scan .fp-signin-code-block { margin: auto 0; padding: 32px 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.page-scan .fp-signin-code { margin: 0 -2px 0 0; font: 700 34px/40px var(--font-sans); letter-spacing: 2px; font-variant-numeric: tabular-nums; }
+.page-scan .fp-signin-expires { margin-top: 4px; }
+.page-scan .fp-signin-ways { display: flex; flex-direction: column; gap: 8px; }
+.page-scan .fp-signin-status { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+/* Turned so a still spinner (reduced motion) has its gap top right and never reads as a C. */
+.page-scan .fp-signin-status .fp-spin { width: 16px; height: 16px; color: var(--foreground); transform: rotate(-45deg); }
+.page-scan .fp-signin-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; }
+.page-scan .fp-signin-foot .fp-btn.is-text:last-child { margin-right: -12px; }
+.page-scan .fp-signin-error { margin-top: 24px; }
+.page-scan .fp-signin-error .fp-error-msg { text-wrap: pretty; }
+/* The server found (A02) and a typed server's sign-in (A02b): the full host under the title. */
+.page-scan :is(.fp-found, .fp-server-sign-in) .fp-sheet-head { padding-bottom: 0; }
+.page-scan .fp-found-host { margin: 2px 0 0; }
+.page-scan .fp-found-what { margin: 12px 0 0; text-wrap: pretty; }
+
+/* Type the address (A03): the sheet sits on the keyboard with the field in view. While Connect is busy the field is
+   locked, in the unavailable look: a dashed line and Muted text. */
+.page-scan .fp-address .fp-sheet-body { padding-bottom: 12px; }
+.page-scan .fp-address :is(.fp-field-help, .fp-field-error) { text-wrap: pretty; }
+.page-scan .fp-input.is-locked,
+.page-scan .fp-input.is-locked:focus-within { border: 1px dashed var(--scan-control-line); padding: 0 14px; }
+.page-scan .fp-input.is-locked :is(.fp-input-el, .fp-input-prefix) { color: var(--muted-foreground); }
+
+/* Your first room (A04): left-aligned on the gutter; the two Start buttons the same size and style, right under the
+   question they answer, with the primer under them where the person is already looking. */
+.page-scan .fp-first-room .fp-page-body { padding-top: 24px; padding-bottom: 12px; }
+.page-scan .fp-first-room .fp-pill { align-self: flex-start; }
+.page-scan .fp-first-room-title { margin-top: 20px; }
+.page-scan .fp-tips { margin-top: 20px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
+.page-scan .fp-tips li { display: flex; align-items: flex-start; gap: 12px; font: var(--scan-type-body); letter-spacing: 0.2pt; }
+.page-scan .fp-tips .fp-icon { margin-top: 2px; color: var(--foreground); }
+.page-scan .fp-get { margin-top: 28px; }
+.page-scan .fp-get p { margin-top: 4px; text-wrap: pretty; }
+.page-scan .fp-ask { margin-top: 20px; padding: 14px 16px 16px; background: var(--card); border-radius: var(--radius-xl); }
+.page-scan .fp-ask p { margin-top: 6px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; text-wrap: pretty; }
+.page-scan .fp-ask .fp-ask-server { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; }
+.page-scan .fp-ask-dot { width: 8px; height: 8px; margin-top: 6.5px; border-radius: 50%; flex: none; background: var(--muted-foreground); }
+.page-scan .fp-ask-server.is-yes .fp-ask-dot { background: var(--success); }
+.page-scan .fp-ask-server.is-no .fp-ask-dot { background: var(--warning); }
+.page-scan .fp-ask .fp-ask-where { margin-top: 10px; color: var(--muted-foreground); }
+.page-scan .fp-ask-given { margin-top: 20px; }
+.page-scan .fp-starts { margin-top: auto; padding-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+.page-scan .fp-first-room .fp-primer { margin-top: 12px; }
+.page-scan .fp-first-room .fp-page-body > .fp-btn.is-text { align-self: flex-start; margin-top: 2px; }
+
 /* Reduced motion: sheets and toasts crossfade in 150 ms, nothing slides, and spinners stand still. */
 @media (prefers-reduced-motion: reduce) {
         .page-scan :is(.fp-btn, .fp-switch-thumb, .fp-sheet) { transition: none; }

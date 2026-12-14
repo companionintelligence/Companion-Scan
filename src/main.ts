@@ -116,6 +116,7 @@ import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
 import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
+import { openFirstRun, type FirstRunEnd } from './ui/fp/first-run.ts'
 import { mountAccountControls, refreshAccountControls } from './ui/account-chip.ts'
 import { openHelp } from './ui/help-page.ts'
 import { apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
@@ -234,6 +235,13 @@ const LIGHT_SAMPLE_EVERY_TICKS = 4
 let requestPlaceSelection:
   | ((afterSelection?: () => void, purpose?: PlaceSelectionPurpose, onDismiss?: () => void) => void)
   | null = null
+/**
+ * Starts the walk from the first run's Start (src/ui/fp/first-run.ts, A04), inside that tap. Set by section 0 of main();
+ * null until then and on a page that returned before it. Resolves true once the camera runs, false when it did not.
+ */
+let startFirstWalk: (() => Promise<boolean> | null) | null = null
+/** Tells the first run's Start how the walk went: called where AR starts and where it gives up. */
+let settleFirstWalk: (started: boolean) => void = () => {}
 // Upload selection is wired before IndexedDB and Place data finish loading, so
 // retain its current target in module state for the upload handler.
 let uploadPlaceTarget: { projectId: string | null; areaId: string | null } = { projectId: null, areaId: null }
@@ -379,12 +387,15 @@ async function main() {
   // Defined with the role, so the start screen can say it before anything else is wired (F-17).
   const READ_ONLY_NOTICE = 'Scanner is open in another tab. Close it, or reload this page, to capture here.'
   const searchParams = new URLSearchParams(location.search)
-  // Onboarding is skipped under mocks (so scan-flow tests don't stall on it) and
-  // when explicitly disabled with ?onboarding=0. ?onboarding=1 forces it on even
-  // under a mock runtime, so the FTUE overlay can be exercised in tests.
-  const skipOnboarding = searchParams.get('onboarding') === '1'
-    ? false
-    : searchParams.has('mock') || searchParams.get('onboarding') === '0'
+  // A new owner gets the first run (src/ui/fp/first-run.ts). Onboarding is skipped under mocks (so scan-flow tests
+  // don't stall on it) and when explicitly disabled with ?onboarding=0. ?onboarding=1 forces today's overlay on, and
+  // ?firstrun=1 the first run, even under a mock runtime, so tests can exercise either; ?firstrun=welcome opens the
+  // first run at Welcome and connect whatever the server.
+  const onboarding: Onboarding = searchParams.get('onboarding') === '1' ? 'overlay'
+    : searchParams.has('firstrun') ? 'first-run'
+    : searchParams.has('mock') || searchParams.get('onboarding') === '0' ? 'skip'
+    : 'first-run'
+  const firstRunWelcome = searchParams.get('firstrun') === 'welcome'
 
   // A native shell serves its bundle as plain files, so the markup's `/editor` (a server and
   // Pages rewrite) would fall back to this scanner page. Point the editor links at the file
@@ -442,7 +453,7 @@ async function main() {
   // First-run onboarding, the help button that reopens it, and the return from a shell sign-in. Wired
   // here, before anything below can return (F-14): in a phone app the onboarding holds the Server row
   // and the Legal notices, and they matter most on the devices where the boot gives up.
-  wireOnboarding(skipOnboarding)
+  wireOnboarding(onboarding, firstRunWelcome)
   wireScanMore()
   // The Companion Account chip on the start screen and Account in More (src/ui/account-chip.ts), and Help in More
   // (src/ui/help-page.ts): sign-in and help without going through the overlay, wired here for the same reason.
@@ -541,6 +552,7 @@ async function main() {
     if (arRuntimeError) {
       showPermissionBanner(arRuntimeError, 'AR did not start')
       overlay.setStatus(arRuntimeError)
+      settleFirstWalk(false)
       return
     }
     startPressed = true
@@ -614,6 +626,26 @@ async function main() {
   if (!desktopApp) setStartButtonState('ready')
   // The phone apps say how long that took, for device row N-01 (src/shared/launch-timing.ts).
   if (isNativeShell() && !desktopApp) logLaunchTiming()
+  // The first run's Start (A04) starts the walk the way "Continue without a place" does. It names no Place (that comes
+  // at Finish) and asks for no location, which is off the first run's path. It runs inside that tap, so beginArSession's
+  // motion request is still in its gesture and the camera is asked for when AR starts, before ARCore's depth check (#383).
+  if (!desktopApp && !readOnlyScanner) {
+    startFirstWalk = () => {
+      if (startPressed) return null
+      const settled = new Promise<boolean>((resolve) => {
+        settleFirstWalk = (started) => {
+          settleFirstWalk = () => {}
+          resolve(started)
+        }
+      })
+      sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, JSON.stringify({ projectId: null }))
+      selectedProject = null
+      selectedAreaId = null
+      uploadPlaceTarget = { projectId: null, areaId: null }
+      void beginArSession()
+      return settled
+    }
+  }
 
   // ── 1. Store + scan accumulators ────────────────────────────────────────────
   // The role was settled at the top of main(), before anything was wired (MAIN9-1, MAIN10-1). A
@@ -1239,6 +1271,7 @@ async function main() {
       // needs it may still be sitting behind the open Place picker.
       arRuntimeError = reason
       console.error('[main] No AR runtime available:', webxrFailure)
+      settleFirstWalk(false)
       return
     }
     provider = webRuntime
@@ -2608,6 +2641,7 @@ async function main() {
     // frame will ever arrive to correct that status text.
     disableCaptureControls('AR did not start — live capture is unavailable')
     overlay.setStatus(verdict.headline)
+    settleFirstWalk(false)
     return
   }
   // A native session that could not start has handed the scan to the web runtime, which leaves the camera to a person clip.
@@ -2620,6 +2654,7 @@ async function main() {
   // so the live camera behind it is the thing to look at. A spec asserts this
   // (tests/mock-ftue.spec.ts expects #start-screen gone once scanning begins).
   document.getElementById('start-screen')?.remove()
+  settleFirstWalk(true)
   // The pins follow the camera on every runtime from here on. The 8th Wall pipeline used to be their only
   // clock, so a WebXR or native session never showed one (F-13). The overlay leaves a frame to that
   // pipeline when it has just drawn it, and draws it itself otherwise (src/ui/frame-loop.ts).
@@ -4073,19 +4108,24 @@ function wireScanMore(): void {
   }, true)
 }
 
+/** What a page that has not finished onboarding opens on: the first run, today's overlay (`?onboarding=1`), or neither. */
+type Onboarding = 'first-run' | 'overlay' | 'skip'
+
 /**
- * First-run onboarding, the help button that reopens it, and the return from a shell sign-in.
+ * First-run onboarding, the help button that reopens today's overlay and the return from a shell sign-in.
  *
  * Called near the top of main(), before the boot can return on an insecure page or when no AR
- * runtime can be made (F-14). In a phone app the overlay's second step holds the Server row and the
- * Legal notices (src/ui/ftue-status.ts), and a sign-in started there comes back through
- * initShellSignIn(). All three have to work on the devices where the boot gives up, which is where a
- * wrong server address or a missing sign-in is most likely to be the reason.
+ * runtime can be made (F-14). A phone that has not finished onboarding opens on the first run
+ * (src/ui/fp/first-run.ts): Welcome and connect without a server, Your first room with one. The overlay
+ * is no longer shown on its own and stays one tap away on the help button: its second step holds the
+ * Server row and the Legal notices (src/ui/ftue-status.ts). A sign-in started there comes back through
+ * initShellSignIn(). They have to work on the devices where the boot gives up, which is where a wrong
+ * server address or a missing sign-in is most likely to be the reason.
  *
- * Nothing awaits the overlay. It covers the start screen (z-index 25 over 20) until it is dismissed,
- * so no tap reaches the cards through it, and the boot carries on behind it.
+ * Nothing awaits the first run or the overlay. Each covers the start screen until it is done, so no tap
+ * reaches the cards through it and the boot carries on behind it.
  */
-function wireOnboarding(skip: boolean): void {
+function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void {
   // Shell sign-in: the browser sheet hands the app back here. Outside a shell this does nothing.
   void initShellSignIn((signedIn) => {
     if (signedIn) window.dispatchEvent(new Event(RETRY_HELD_EVENT))
@@ -4093,19 +4133,35 @@ function wireOnboarding(skip: boolean): void {
     serverLibrary?.refresh()
     void refreshAccountControls()
   })
+  const onboarded = !!localStorage.getItem(ONBOARDING_KEY)
   // A Portal sign-in whose code was on screen when the app was reloaded (while the person approved it in the browser)
-  // is taken up again, and the rows (and the account chip) are redrawn once it has finished. Outside a shell this does nothing.
-  resumePortalSignIn({
-    onChange: () => {
-      void renderFtueStatus(document.getElementById('ftue-status'))
-      void refreshAccountControls()
-    },
-  })
+  // is taken up again and the rows (and the account chip) are redrawn once it has finished. Outside a shell this does
+  // nothing. The first run takes a code up again on its own sign-in page.
+  if (onboarded || onboarding !== 'first-run') {
+    resumePortalSignIn({
+      onChange: () => {
+        void renderFtueStatus(document.getElementById('ftue-status'))
+        void refreshAccountControls()
+      },
+    })
+  }
 
-  // The server's scans wait for a first run to finish: the overlay covers them until then. A sign-in on the overlay's
-  // second step changes what the account chip says, so it is read again once the overlay closes.
-  if (!skip && !localStorage.getItem(ONBOARDING_KEY)) void runOnboarding().then(() => { void refreshAccountControls(); serverLibrary?.start() })
-  else serverLibrary?.start()
+  // The server's scans wait for a first run to finish: the first run or the overlay covers them until then. A sign-in
+  // there changes what the account chip says, so it is read again once it closes.
+  if (onboarded || onboarding === 'skip') serverLibrary?.start()
+  else if (onboarding === 'overlay') void runOnboarding().then(() => { void refreshAccountControls(); serverLibrary?.start() })
+  else {
+    openFirstRun({
+      welcome: firstRunWelcome,
+      startWalk: () => startFirstWalk?.() ?? null,
+      onEnd: (how: FirstRunEnd) => {
+        void refreshAccountControls()
+        serverLibrary?.start()
+        // Other ways to scan: the start screen's cards, until Home has its Ways to scan (0004).
+        if (how === 'other-ways') document.getElementById('start-paths')?.scrollIntoView({ block: 'start' })
+      },
+    })
+  }
 
   // The help button reopens the overlay at any time. It sits above #start-screen (index.html), so
   // "at any time" includes a start screen the boot has given up on.
