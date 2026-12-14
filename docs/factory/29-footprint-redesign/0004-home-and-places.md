@@ -118,7 +118,8 @@ Move for older scans that have no place. Scan a room starts the walk in the plac
 - Q: Shared with you needs to know which places were shared with this account and with which role. Nothing answers
   that today: every signed-in account holds a role on every world (`accountRole`), and `GET /worlds/:slug/share`
   gives the role only to editors. Should the server say, per place, whether this account owns it and its role?
-  OPEN for the owner. Until answered the section isn't drawn.
+  A: Yes, as a small server change (the owner, 2026-12-14; the design's decision 29). Until it lands the section
+  isn't drawn.
 - Q: A place used to be made with a latitude and a longitude typed in. A08 asks for a name and a type only, and a map
   position moves to Place settings (0005). A: As the design draws it (closes the 2026-11-02 P0).
 - Q: New place offline? A: Creating a place needs the server, as today: offline the sheet says today's words

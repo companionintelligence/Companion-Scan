@@ -100,12 +100,12 @@ plan) in each of its states. The screens that show it (0004, 0007, 0009, 0011, 0
   the path and the dots. A: The design's words: tiles, path and dots at 50%. This is the one drawing that differs
   from the kit. Decided here, 2026-12-14.
 - Q: The design's things are "6 px sage dots with a 2 px Night ring"; the kit draws a Night dot about 7 px with a
-  1.5 px ring in the tile colour. Its brief says so too. A: The kit, so the drawings match the mockups. OPEN for the
-  owner if the words should win.
+  1.5 px ring in the tile colour. Its brief says so too. A: The kit, so the drawings match the mockups. The owner
+  chose it on 2026-12-14 and the design's words now describe the kit's dot (decision 26).
 - Q: Which names do the hero and the plan show? A: By the design's rule: the 4 biggest on the hero ("names on the
   biggest things") and up to 8 on plans, biggest and surest first. The mockups hand-pick theirs (A15: tv, lamp, rug,
   cabinet; A18 and A21: TV, Desk, Lamp, Rug, Cabinet), so a screen that wants them passes the ids. The rule picks
-  the desk over the lamp on the hero. OPEN for the owner: the rule or a fixed count per screen.
+  the desk over the lamp on the hero. The owner chose the rule on 2026-12-14 (the design's decision 27).
 - Q: The panel fits "5 to 7 m across and then follows you". A: Tiles are never bigger than 10 across the panel
   (12 px). A walk wider than 14 tiles (7 m) is cropped to the 14 around you. At 14 tiles the 1 m bar's row leaves
   7.4 px tiles. Decided here, 2026-12-14.

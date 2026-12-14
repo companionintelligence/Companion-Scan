@@ -60,8 +60,10 @@ for a phone that hasn't finished onboarding.
 - Q: On that run the account had no Scan server or Memory the Portal could list, so the approval page offered no
   Hub, and the app said "No Hub was picked when the sign-in was approved". The design's A02 error for that state is
   "No Hub was picked when you approved, so no server was looked for. Sign in again and pick your Hub.", which sends
-  the person to pick a Hub that isn't there. Should that case read as "None on the account" instead? OPEN for the
-  owner. Until answered, A02 shows the design's words.
+  the person to pick a Hub that isn't there. Should that case read as "None on the account" instead? A: Yes. The
+  owner chose it on 2026-12-14 and the design now says so (decision 25). A token with no Hub in it now looks up the
+  account's Scan servers (`findServers`): none listed reads as None on the account. A list that names one, or one
+  that can't be read, keeps No Hub picked. No server is asked about the token either way.
 
 ## Files impacted
 
@@ -88,10 +90,11 @@ None.
   opened from a link that carries the address (no link reaches the app with one today and the ticket adds no
   connection), A02's later banner on Home (Home is 0004) and A05's iOS camera and motion reasons, which are
   Info.plist's and stay as they are.
-- [ ] The startup word budget counts A01 and A04 and stays inside 190 words. It counts both (`firstRunWords()`).
-  A04 alone is 133 to 153 words in every state. A01 then A04 is 203 at worst (a server that didn't answer, on an
-  iPhone), 13 over with the design's words and pinned in `startup_word_budget.test.ts` so it can only shrink. The
-  common path (a server that builds 3D, on Android) is 183. Closing the gap is a copy decision.
+- [x] The startup word budget counts A01 and A04 and stays inside 190 words. It counts both (`firstRunWords()`).
+  With the design's first words A01 then A04 was 203 at worst. The owner kept the ceiling on 2026-12-14 and A04's
+  can't-build and can't-tell lines were cut (the design's decision 24): A04 alone is 120 to 139 words in every
+  state and A01 then A04 is 189 at worst (a server that can't build 3D or didn't say, on an iPhone), pinned in
+  `startup_word_budget.test.ts` so it can only shrink. The common path (a server that builds 3D, on Android) is 183.
 
 ## Tests
 

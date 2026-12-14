@@ -65,7 +65,8 @@ what every later ticket builds on.
   values on `:root` for every page, keeps dark under `.dark` and defines its own `--ci-*` names, all of which collide
   with `app.css`'s per-page scoping and its legacy aliases. This ticket copies the canon values the design names into
   `app.css` and pins them in a test, and serves the fonts package's own `manrope-latin-var.woff2` byte for byte, so
-  moving to the packages later is a path change. Whether to move is the owner's call. OPEN.
+  moving to the packages later is a path change. The owner chose on 2026-12-14 to keep the copies until both
+  packages install without registry sign-in (the design's decision 28).
 - Q: Root 17 px and 0.2pt tracking on body text: on the page or on redesigned pages only? A: Redesigned surfaces only
   (`.fp-page`, `.fp-sheet`, `.fp-toast`, `.fp-stage`), so today's screens don't reflow.
 

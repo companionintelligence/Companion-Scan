@@ -61,8 +61,9 @@ old screen it replaces is removed in the same ticket.
 
 ## Decisions this wave follows
 
-The design states 23 decisions that are the owner's. Until the owner answers, the wave builds what the design
-draws, and each ticket that depends on one names it.
+The design states 29 decisions that are the owner's. The owner answered 24 to 29 on 2026-12-14, while the wave was
+being built. Until the owner answers the rest, the wave builds what the design draws. Each ticket that depends on one
+names it.
 
 | # | Decision | What this wave does |
 | --- | --- | --- |
@@ -80,6 +81,12 @@ draws, and each ticket that depends on one names it.
 | 12 | Strings that tests pin change with those tests | Every ticket |
 | 13 | The app's mark | The reticle the app ships with |
 | 14 to 23 | New marks, one-mark line-up, recording a person, map pictures, a place's heading, a scan's Photos list, adding a thing in 3D, a tripod plan, the old-WebView page, merging places | Named in the ticket each one touches, built as the design draws it |
+| 24 | The words before the camera stay inside 190 | 0003: A04's can't-build and can't-tell lines are shorter; 189 at worst |
+| 25 | An account with no Hub gets None on the account | 0003: a token with no Hub looks up the account's Scan servers |
+| 26 | Things on the footprint are the kit's dot | 0006, as built |
+| 27 | Names on drawings follow the rule | 0006, as built: 4 on the hero, up to 8 on plans |
+| 28 | Keep copying the tokens and Manrope | 0001, as built, until both packages install without registry sign-in |
+| 29 | Shared with you waits for the server | 0004: `GET /projects` reports owner and role, then the switcher draws the section |
 
 ## Atlas
 
