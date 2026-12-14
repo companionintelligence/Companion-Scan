@@ -1904,13 +1904,18 @@ export interface DetectionObservation {
 export type ThingChangeKind = 'new' | 'matched' | 'moved' | 'removed' | 'ambiguous'
 
 /**
- * The size and turn of the box that holds a Thing: a detection's `obb` (ObjectBox) without its centre, which is the
- * Thing's `position` (Place frame). `size` is the full side lengths along the box's own x, y (up) and z, `rotation` its
- * orientation in the Place frame, and `basis` how the box was found: measured by the runtime, estimated from a 2D box, or
- * set by a person ('manual'). Optional wherever it appears: absent means no sighting had a box, and a world, a patch or an
- * export without it reads as it always did. Carried and ranked in ./thing-extents.ts.
+ * Why a Thing is flagged for review (`reviewOf`, server/thing_match.ts). The one reason today is `'member-spread'`: its sightings
+ * are spread wider than the object's size allows, which is the shape an over-merge takes. The flag only says so: the Thing is
+ * shown, counted and kept as it is. It is not a change kind: `'ambiguous'` means two candidates for one sighting, which is a
+ * different thing from a wide spread.
  */
-export type ThingExtents = Omit<ObjectBox, 'center'>
+export interface ThingReview {
+  reason: 'member-spread'
+  /** The largest distance between any two of its sightings' centres (a box's centre, else the position), metres. */
+  spreadM: number
+  /** What that spread may be before the flag is set: REVIEW_SPREAD_FACTOR times the longest side of its representative's box. */
+  limitM: number
+}
 
 export interface Thing {
   thingId: string
@@ -1933,12 +1938,8 @@ export interface Thing {
   /** Facts merged from its observations (see mergeFacts in src/shared/object-facts.ts); a person's edits are EditPatches on top. */
   facts?: ObjectFacts
   factSources?: ObjectFactSources
-  /**
-   * The box that holds it, about `position`: taken from its sightings' boxes (`ThingObservation.extents`) by `thingExtentsFrom`
-   * (server/thing_match.ts), and made again with them. Absent when no sighting had a box. `basis: 'manual'` is a person's and
-   * no run replaces it.
-   */
-  extents?: ThingExtents
+  /** Present only while its sightings spread wider than one object of its size allows (`ThingReview`); made again on every run. */
+  review?: ThingReview
 }
 
 export interface ThingObservation {
@@ -1958,8 +1959,13 @@ export interface ThingObservation {
   description?: string
   facts?: ObjectFacts
   factSources?: ObjectFactSources
-  /** This sighting's box in the Place frame, about `worldPos`, when the scan's sidecar gave one (`obb`). */
-  extents?: ThingExtents
+  /**
+   * The sighting's box (the sidecar's `obb`), in the frame the observation was matched in: the Place frame for a scan placed in
+   * the Place. Absent when the scan gave none, and on an observation stored before the field.
+   */
+  box?: ObjectBox
+  /** How the sighting's position was found, when the sidecar says. */
+  placement?: ObjectPlacement
 }
 
 export interface WorldProject {

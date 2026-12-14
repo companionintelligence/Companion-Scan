@@ -35,8 +35,8 @@ import { buildInventory, type InventoryCategorySource, type InventoryRow, type I
 import { legacyScanId } from '../scan_id.ts'
 import { CORE_LABELS } from '../prompt.ts'
 import {
-  captureCanon, type DetectionLike, normalizeThingLabel, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching, THING_MATCH_RADIUS_M,
-  THING_ONLY_FOLDS, THING_SIZE_MATCH_MAX_M, THING_SIZE_MATCH_MIN_M, thingLikesForScan,
+  captureCanon, type DetectionLike, MERGE_CENTER_FRACTION, normalizeThingLabel, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching,
+  THING_MATCH_RADIUS_M, THING_ONLY_FOLDS, thingLikesForScan,
 } from '../thing_match.ts'
 import { readSidecarDetections } from '../world/sidecar_detections.ts'
 import {
@@ -128,6 +128,8 @@ export interface PlaceObject {
   sceneCategory?: string
   /** How many times scans saw it, after sightings of one object were merged. */
   sightings: number
+  /** Its sightings are spread wider than one object of its size allows (`Thing.review`): it may be several objects merged into one. */
+  needsReview: boolean
   /** The ids of those sightings (thing observations), oldest first: the evidence its figures cite. */
   observations: string[]
   scanIds: string[]
@@ -198,7 +200,8 @@ function sightingsOf(scan: Parameters<typeof thingLikesForScan>[0], meta: Record
     confidence: d.confidence,
     worldPos: d.worldPos,
     ...(d.objectId ? { objectId: d.objectId } : {}),
-    ...(d.obb ? { obb: d.obb } : {}),
+    ...(d.obb ? { box: d.obb } : {}),
+    ...(d.placement ? { placement: d.placement } : {}),
     ...(d.aiLabel ? { aiLabel: d.aiLabel } : {}),
     ...(d.description ? { description: d.description } : {}),
     ...(d.facts ? { facts: d.facts, factSources: d.factSources } : {}),
@@ -350,6 +353,7 @@ function toPlaceThing(
     id: thing.thingId,
     ...fields,
     sightings: Math.max(1, mine.length),
+    needsReview: thing.review !== undefined,
     observations: ids,
     scanIds: [...new Set(mine.length ? mine.map((o) => o.scanId) : [thing.firstSeenScanId, thing.lastSeenScanId])],
     position: { ...lengthFigure(units, { x: round(at.x), y: round(at.y), z: round(at.z) }, how.basis, how.method, how.confidence, !put && last ? [last.observationId] : []), frame },
@@ -385,6 +389,7 @@ function addedThing(row: InventoryRow, frame: PositionFrame, units: FrameUnits):
     id: row.id,
     ...fields,
     sightings: row.sightings,
+    needsReview: false,
     observations: [],
     scanIds: [row.scanId],
     position: { ...lengthFigure(units, { x: round(x), y: round(y), z: round(z) }, how.basis, how.method, how.confidence, []), frame },
@@ -562,7 +567,11 @@ export function placeObjects(
   }
   if (people.count > 0) notes.push(`${people.count} sighting${people.count === 1 ? ' of a person or a hand was' : 's of people or hands were'} left out: they are not contents of the Place.`)
   if (things.length > 0) {
-    notes.push(`Objects come from a small vision model run on the scan's frames: it sometimes names one object twice or sees one that is not there, and repeat sightings merge by distance (within ${THING_MATCH_RADIUS_M} m, or when both have a box by their size, between ${THING_SIZE_MATCH_MIN_M} and ${THING_SIZE_MATCH_MAX_M} m), so treat counts as approximate and more likely high than low.`)
+    notes.push(`Objects come from a small vision model run on the scan's frames: it sometimes names one object twice or sees one that is not there, and repeat sightings merge when their centres are within ${MERGE_CENTER_FRACTION} of their boxes' mean longest side (at least ${THING_MATCH_RADIUS_M} m for an estimated box) or their boxes overlap, and within ${THING_MATCH_RADIUS_M} m when either has no box, so treat counts as approximate and more likely high than low.`)
+    const review = things.filter(({ object }) => object.needsReview).length
+    if (review > 0) {
+      notes.push(`${review} object${review === 1 ? ' needs' : 's need'} review: ${review === 1 ? 'its sightings are' : 'their sightings are'} spread wider than ${review === 1 ? 'its' : 'their'} size allows, so ${review === 1 ? 'it may be' : 'each may be'} more than one object merged into one, and a count that includes ${review === 1 ? 'it' : 'them'} is low confidence.`)
+    }
   }
   if (things.some(({ object }) => object.labelSource === 'person' || object.categorySource === 'person')) {
     notes.push('A label or category marked "person" was set by someone in the editor; it stands over what the scan said.')
@@ -591,11 +600,13 @@ const frameOf = (object: PlaceObject) =>
 /**
  * How many objects, as a figure. Its evidence is the objects' sightings. Objects from more than one frame (the Place
  * frame and a walk not placed in it, or two such walks) may be one object counted twice, so such a count is low
- * confidence.
+ * confidence. So is a count of any object that needs review: its sightings are spread wider than its size allows, so it may
+ * be several objects merged into one.
  */
 export function countFigure(objects: readonly PlaceObject[]): Figure {
   const frames = new Set(objects.map(frameOf))
-  return figure(objects.length, 'objects', 'estimated', 'thing-count', frames.size > 1 ? 'low' : 'medium', objects.flatMap((o) => o.observations))
+  const doubtful = frames.size > 1 || objects.some((object) => object.needsReview)
+  return figure(objects.length, 'objects', 'estimated', 'thing-count', doubtful ? 'low' : 'medium', objects.flatMap((o) => o.observations))
 }
 
 // ── Floor area ─────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -262,7 +262,7 @@ function obj(label: string, size?: SizeValue, extra: Partial<PlaceObject> = {}):
   const id = `${label}-${++seq}`
   const evidence = [`obs-${id}`]
   return {
-    id, label, category: 'furniture', sightings: 1, observations: evidence, scanIds: ['s'],
+    id, label, category: 'furniture', sightings: 1, needsReview: false, observations: evidence, scanIds: ['s'],
     position: { ...figure({ x: 0, y: 0, z: 0 }, 'm', 'measured', 'depth', 'medium', evidence), frame: 'scan' },
     colors: [], materials: [],
     ...(size ? { size: figure(size, 'm', 'estimated', 'vision-model', 'low', evidence) } : {}),

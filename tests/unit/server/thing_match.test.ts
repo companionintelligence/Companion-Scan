@@ -1,20 +1,31 @@
-import { assertEquals } from './assert.ts'
+import { assert, assertEquals } from './assert.ts'
 import { assertThrows } from './assert.ts'
 import {
+  longestSide,
   MAX_THINGS_PER_WORLD,
+  MERGE_CENTER_FRACTION,
   mergeThingFacts,
   normalizeThingLabel,
+  pruneThingsToScans,
+  reviewOf,
+  REVIEW_SPREAD_FACTOR,
   runThingCorrespondence,
+  sameObjectBySize,
   guessedSightingsNote,
   isGuessedPlacement,
   scansLeftOutNote,
   scanTakesPartInThingMatching,
   THING_MATCH_RADIUS_M,
+  THING_MOVED_MIN_M,
   THING_SAME_SCAN_RADIUS_M,
+  thingCandidates,
   thingLikesForScan,
   withoutGuessedSightings,
 } from '../../../server/thing_match.ts'
-import type { Thing, ThingObservation } from '../../../src/world/types.ts'
+import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
+import { composeYUpTransform, transformPoint } from '../../../src/world/geo.ts'
+import { rotateVectorByQuat } from '../../../src/shared/pose-math.ts'
+import type { ObjectBox, Quat, Thing, ThingObservation, Vec3 } from '../../../src/world/types.ts'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
@@ -638,4 +649,345 @@ test('with no guess in the scans, the world and the detections come back as they
   assertEquals(split.observations === world.thingObservations, true)
   assertEquals(split.detections, detections)
   assertEquals(split.droppedThingIds, [])
+})
+
+// ── The size-relative rule and the review flag (wave 21, ticket 0001) ───────────────────────────────────────
+//
+// A sighting that has a box is the same object as a Thing whose representative (the sighting that made it) has one when their
+// centres are closer than 0.6 of the mean of the boxes' longest sides, never under 0.15 m for two measured boxes or 0.75 m
+// for any other pair, or when the boxes overlap. With either box missing the rule is the fixed radius, against where the
+// Thing stands, as it always was. All in metres.
+
+const v3 = (x: number, y: number, z: number): Vec3 => ({ x, y, z })
+const turnedBy = (deg: number): Quat => ({ x: 0, y: Math.sin((deg * Math.PI) / 360), z: 0, w: Math.cos((deg * Math.PI) / 360) })
+const oriented = (center: Vec3, size: Vec3, basis: ObjectBox['basis'] = 'bbox-at-distance', yawDeg = 0): ObjectBox => ({ center, rotation: turnedBy(yawDeg), size, basis })
+
+/** A sighting with a box in one scan: its position is the middle of its box. `day` is the day of November 2026 its scan was captured. */
+function boxedSeen(scanId: string, name: string, center: Vec3, size: Vec3, extra: { label?: string; basis?: ObjectBox['basis']; confidence?: number; day?: number } = {}) {
+  return {
+    scanId, sessionId: null, targetId: `${scanId}:${name}:lod`, label: extra.label ?? 'sofa', confidence: extra.confidence ?? 0.9,
+    worldPos: center, observedAt: `2026-11-${String(extra.day ?? 10).padStart(2, '0')}T10:00:00Z`, box: oriented(center, size, extra.basis),
+  }
+}
+
+const SOFA_SIZE = v3(2.0, 0.85, 0.9)
+
+/** A small deterministic generator, so a property test draws the same cases on every run. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+test("the rule's constants are the ticket's: 0.6 of the mean longest side, a spread limit of 1.5 sides, floors of 0.15 and 0.75 m", () => {
+  assertEquals([MERGE_CENTER_FRACTION, REVIEW_SPREAD_FACTOR, THING_MOVED_MIN_M, THING_MATCH_RADIUS_M], [0.6, 1.5, 0.15, 0.75])
+  assertEquals(longestSide({ size: v3(0.5, 0.9, 0.4) }), 0.9)
+})
+
+test("openreality's example, in metres: a desk and one 0.5 m away with the same 1 m box are one Thing", () => {
+  const desk = (scanId: string, x: number, day: number) => boxedSeen(scanId, 'desk_001', v3(x, 0, 0), v3(1, 1, 1), { label: 'desk', confidence: 0.8, day })
+  const result = runThingCorrespondence(emptyWorld(), [desk('scan-a', 0, 10), desk('scan-b', 0.5, 11)], NOW)
+  assertEquals(result.things.length, 1)
+  assertEquals(result.observations.length, 2)
+})
+
+test('two 2 m sofa sightings 1.1 m apart merge with estimated boxes, and stay two with no boxes, as before', () => {
+  const sofa = (scanId: string, x: number, day: number) => boxedSeen(scanId, 'sofa_001', v3(x, 0.43, 1), SOFA_SIZE, { day })
+  const withBoxes = runThingCorrespondence(emptyWorld(), [sofa('scan-a', 2.0, 10), sofa('scan-b', 3.1, 11)], NOW)
+  assertEquals(withBoxes.things.length, 1, '0.6 of 2 m is 1.2 m, and 1.1 m is inside it')
+  assertEquals(withBoxes.things[0]!.observationIds.length, 2)
+  const bare = ({ box: _box, ...rest }: ReturnType<typeof sofa>) => rest
+  const without = runThingCorrespondence(emptyWorld(), [bare(sofa('scan-a', 2.0, 10)), bare(sofa('scan-b', 3.1, 11))], NOW)
+  assertEquals(without.things.length, 2, 'the fixed 0.75 m splits them')
+})
+
+test('two measured 0.5 m chairs 0.55 m apart stay two; with estimated boxes they merge, as they do today', () => {
+  const chair = (scanId: string, x: number, basis: ObjectBox['basis'], day: number) => boxedSeen(scanId, 'chair_001', v3(x, 0.25, 0), v3(0.5, 0.5, 0.5), { label: 'chair', basis, day })
+  const measured = runThingCorrespondence(emptyWorld(), [chair('scan-a', 0, 'scene-volume', 10), chair('scan-b', 0.55, 'scene-volume', 11)], NOW)
+  assertEquals(measured.things.length, 2, 'under 0.6 x 0.5 = 0.3 m they are the same; at 0.55 m, with boxes that do not overlap, they are not')
+  const estimated = runThingCorrespondence(emptyWorld(), [chair('scan-a', 0, 'bbox-at-distance', 10), chair('scan-b', 0.55, 'bbox-at-distance', 11)], NOW)
+  assertEquals(estimated.things.length, 1, 'an estimated box is no nearer than the fixed 0.75 m')
+  // One measured, one estimated is an estimated pair.
+  const mixed = runThingCorrespondence(emptyWorld(), [chair('scan-a', 0, 'scene-mesh', 10), chair('scan-b', 0.55, 'manual', 11)], NOW)
+  assertEquals(mixed.things.length, 1)
+})
+
+test('boxes that only touch are two objects, and boxes that overlap on every axis are one', () => {
+  const at = (x: number, y = 0, z = 0, size = v3(1, 1, 1)) => oriented(v3(x, y, z), size, 'scene-volume')
+  assertEquals(sameObjectBySize(at(0), at(1.0)), false, 'touching along x: 1.0 is not under half the sum of the sizes, which is 1.0')
+  assertEquals(sameObjectBySize(at(0), at(0.99)), true, 'a hair of overlap on every axis')
+  assertEquals(sameObjectBySize(at(0), at(0.99, 1.0)), false, 'overlapping on x and z but only touching on y')
+  assertEquals(sameObjectBySize(at(0), at(0.5)), true, 'inside the reach of 0.6 as well')
+  // A small box inside a big one's footprint, beyond the reach of their centres, is the overlap's: 1.9 m is over 0.6 x 2.25 = 1.35 m.
+  assertEquals(sameObjectBySize(at(0, 0, 0, v3(4, 1, 1)), at(1.9, 0, 0, v3(0.5, 0.5, 0.5))), true)
+  assertEquals(sameObjectBySize(at(0, 0, 0, v3(4, 1, 1)), at(2.3, 0, 0, v3(0.5, 0.5, 0.5))), false, 'outside both')
+  // The distance is strict too: two small estimated boxes exactly the floor apart (0.75 m) are two objects, a hair under is one.
+  const small = (x: number) => oriented(v3(x, 0, 0), v3(0.1, 0.1, 0.1))
+  assertEquals(sameObjectBySize(small(0), small(0.75)), false)
+  assertEquals(sameObjectBySize(small(0), small(0.7499)), true)
+})
+
+test("the overlap ignores rotation: a box turned any way is tested as an axis-aligned box of its own size", () => {
+  const big = (yawDeg: number) => oriented(v3(0, 0, 0), v3(2, 1, 0.5), 'scene-volume', yawDeg)
+  const near = oriented(v3(1.4, 0, 0.2), v3(1, 1, 1), 'scene-volume')
+  for (const yawDeg of [0, 20, 45, 90, 135]) assertEquals(sameObjectBySize(big(yawDeg), near), true, `yaw ${yawDeg}`)
+  const far = oriented(v3(1.6, 0, 0.2), v3(1, 1, 1), 'scene-volume')
+  for (const yawDeg of [0, 45, 90]) assertEquals(sameObjectBySize(big(yawDeg), far), false, `yaw ${yawDeg}`)
+})
+
+test('the rule is symmetric, and a box that grows never un-merges a pair (random boxes)', () => {
+  const next = mulberry32(5)
+  const side = (): number => 0.1 + 3 * next()
+  const bases: ObjectBox['basis'][] = ['scene-volume', 'scene-mesh', 'bbox-at-distance', 'manual']
+  const random = (): ObjectBox => oriented(v3(3 * next(), 3 * next(), 3 * next()), v3(side(), side(), side()), bases[Math.floor(next() * bases.length)]!, 360 * next())
+  const grown = (b: ObjectBox, by: number): ObjectBox => ({ ...b, size: v3(b.size.x + by, b.size.y + by, b.size.z + by) })
+  let merged = 0
+  for (let i = 0; i < 400; i++) {
+    const a = random()
+    const b = random()
+    assertEquals(sameObjectBySize(a, b), sameObjectBySize(b, a), `trial ${i}`)
+    if (sameObjectBySize(a, b)) {
+      merged++
+      assert(sameObjectBySize(grown(a, 0.4), b) && sameObjectBySize(a, grown(b, 0.4)), `trial ${i}: a bigger box un-merged them`)
+    }
+  }
+  assert(merged > 20 && merged < 400, `the cases include both merges and splits (${merged} merged)`)
+})
+
+test('sightings do not chain: a Thing is tested on the sighting that made it, not where it has come to stand', () => {
+  // A scan with two sightings, 0.7 and 1.4 m from a Thing seen earlier at 0: the nearer joins it, and 1.4 m is another, though
+  // it is only 0.7 m from the one that joined.
+  const first = runThingCorrespondence(emptyWorld(), [seenOn('scan-a', 'chair_001', 0, 10)], NOW)
+  const second = runThingCorrespondence(carried(first), [seenOn('scan-b', 'chair_001', 0.7, 11), seenOn('scan-b', 'chair_002', 1.4, 11)], NOW)
+  assertEquals(second.things.length, 2)
+  assertEquals(second.things.filter((t) => t.observationIds.length === 2).length, 1)
+
+  // With boxes, over three scans: 0.7 m is inside 0.75 m of the first sighting, and 1.4 m is not, however near the second it is.
+  const view = (scanId: string, x: number, day: number) => boxedSeen(scanId, 'chair_001', v3(x, 0.5, 0), v3(1, 1, 1), { label: 'chair', day })
+  const boxed = runThingCorrespondence(emptyWorld(), [view('scan-a', 0, 10), view('scan-b', 0.7, 11), view('scan-c', 1.4, 12)], NOW)
+  assertEquals(boxed.things.map((t) => t.observationIds.length).sort(), [1, 2])
+})
+
+test('a sofa seen from three sides is one Thing: each view is tested on the first one', () => {
+  // The middle of its box moves with what each view saw of it: 1.1 m either side of the first, 2.2 m from each other.
+  const views = [['scan-a', 2.0, 10], ['scan-b', 3.1, 11], ['scan-c', 0.9, 12]] as const
+  const withBoxes = runThingCorrespondence(emptyWorld(), views.map(([scanId, x, day]) => boxedSeen(scanId, 'sofa_001', v3(x, 0.43, 1), SOFA_SIZE, { day })), NOW)
+  assertEquals(withBoxes.things.length, 1)
+  assertEquals(withBoxes.observations.length, 3)
+  assertEquals(withBoxes.things[0]!.representativeTargetId, 'scan-a:sofa_001:lod', 'the sighting that made it')
+  const without = runThingCorrespondence(emptyWorld(), views.map(([scanId, x, day]) => seenOn(scanId, 'sofa_001', x, day, 'sofa')), NOW)
+  assertEquals(without.things.length, 3, 'with no boxes the third is 2.2 m from where the second left it')
+})
+
+test('a sighting with no box, or a Thing whose representative has none, is matched by the fixed radius against where the Thing stands', () => {
+  const sofa = (scanId: string, x: number, day: number) => boxedSeen(scanId, 'sofa_001', v3(x, 0.43, 1), SOFA_SIZE, { day })
+  const bare = ({ box: _box, ...rest }: ReturnType<typeof sofa>) => rest
+  // A box on one side only: 1.1 m is outside 0.75 m, either way round.
+  assertEquals(runThingCorrespondence(emptyWorld(), [sofa('scan-a', 2.0, 10), bare(sofa('scan-b', 3.1, 11))], NOW).things.length, 2)
+  assertEquals(runThingCorrespondence(emptyWorld(), [bare(sofa('scan-a', 2.0, 10)), sofa('scan-b', 3.1, 11)], NOW).things.length, 2)
+  assertEquals(runThingCorrespondence(emptyWorld(), [sofa('scan-a', 2.0, 10), bare(sofa('scan-b', 2.6, 11))], NOW).things.length, 1, '0.6 m is inside it')
+})
+
+test('thingCandidates tests each Thing on its representative\'s box when both have one, else on where it stands', () => {
+  const things = [
+    { canonicalLabel: 'sofa', position: v3(10, 0.4, 0), id: 'far-position, near representative' },
+    { canonicalLabel: 'sofa', position: v3(0, 0.4, 0), id: 'near position, far representative' },
+    { canonicalLabel: 'sofa', position: v3(0.5, 0.4, 0), id: 'no representative box' },
+  ]
+  const representatives = new Map<string, ObjectBox | undefined>([
+    ['far-position, near representative', oriented(v3(0.4, 0.4, 0), SOFA_SIZE)],
+    ['near position, far representative', oriented(v3(5, 0.4, 0), SOFA_SIZE)],
+  ])
+  const sighting = oriented(v3(0, 0.4, 0), SOFA_SIZE)
+  const bySize = { box: sighting, representativeBox: (thing: { id: string }) => representatives.get(thing.id) }
+  assertEquals(thingCandidates(things, 'sofa', v3(0, 0.4, 0), bySize).map((t) => t.id), ['far-position, near representative', 'no representative box'])
+  // No box on the sighting: today's rule against where each Thing stands.
+  assertEquals(thingCandidates(things, 'sofa', v3(0, 0.4, 0)).map((t) => t.id), ['near position, far representative', 'no representative box'])
+})
+
+test('a re-run over the same boxed sightings keeps every Thing and its sightings', () => {
+  const sofa = (scanId: string, x: number, day: number) => boxedSeen(scanId, 'sofa_001', v3(x, 0.43, 1), SOFA_SIZE, { day })
+  const sightings = [sofa('scan-a', 2.0, 10), sofa('scan-b', 3.1, 11), sofa('scan-c', 0.9, 12)]
+  const once = runThingCorrespondence(emptyWorld(), sightings, NOW)
+  const again = runThingCorrespondence(carried(once), sightings, NOW)
+  assertEquals(again.things.map((t) => [t.thingId, t.observationIds, t.position, t.review]), once.things.map((t) => [t.thingId, t.observationIds, t.position, t.review]))
+  assertEquals(again.observations.map((o) => [o.observationId, o.thingId, o.box]), once.observations.map((o) => [o.observationId, o.thingId, o.box]))
+})
+
+test('the box and the placement are stored on the observation, and an observation with neither has neither key', () => {
+  const placed = { ...boxedSeen('scan-a', 'sofa_001', v3(2, 0.43, 1), SOFA_SIZE), placement: 'scene-volume' as const }
+  const plain = seenAt('scan-a', 'chair_001', 0)
+  const result = runThingCorrespondence(emptyWorld(), [placed, plain], NOW)
+  const [sofa, chair] = ['sofa_001', 'chair_001'].map((name) => result.observations.find((o) => o.targetId === `scan-a:${name}:lod`)!)
+  assertEquals(sofa!.box, placed.box)
+  assertEquals(sofa!.placement, 'scene-volume')
+  assertEquals(['box' in chair!, 'placement' in chair!], [false, false])
+  assertEquals(result.things.some((t) => 'review' in t), false)
+})
+
+test('a detection\'s box goes through its scan\'s placement: moved, turned and scaled with it', () => {
+  const placement = composeYUpTransform(v3(10, 0, -4), 90, 2)
+  const local = oriented(v3(1, 0.43, 2), SOFA_SIZE, 'scene-volume', 30)
+  const [like] = thingLikesForScan({ scanId: 'scan-a', sessionId: null, capturedAt: null, localToWorld: placement }, [{ label: 'sofa', worldPos: local.center, box: local, placement: 'scene-volume' }])
+  const out = like!.box!
+  assertEquals(out.center, transformPoint(placement, local.center))
+  for (const [axis, side] of [['x', 4.0], ['y', 1.7], ['z', 1.8]] as const) assert(Math.abs(out.size[axis] - side) < 1e-9, `${axis}: ${out.size[axis]} is not ${side}`)
+  assertEquals(out.basis, 'scene-volume')
+  assertEquals(like!.placement, 'scene-volume')
+  // The box's own x axis is where the placement's linear part takes it, with the scale divided out.
+  const along = rotateVectorByQuat(out.rotation, v3(1, 0, 0))
+  const own = rotateVectorByQuat(local.rotation, v3(1, 0, 0))
+  const expected = v3(
+    (placement[0]! * own.x + placement[4]! * own.y + placement[8]! * own.z) / 2,
+    (placement[1]! * own.x + placement[5]! * own.y + placement[9]! * own.z) / 2,
+    (placement[2]! * own.x + placement[6]! * own.y + placement[10]! * own.z) / 2,
+  )
+  for (const axis of ['x', 'y', 'z'] as const) assert(Math.abs((along as Vec3)[axis] - expected[axis]) < 1e-9, `${axis}: ${(along as Vec3)[axis]} is not ${expected[axis]}`)
+  // No localToWorld: the scan's own frame, as before.
+  const [same] = thingLikesForScan({ scanId: 'scan-a', sessionId: null }, [{ label: 'sofa', worldPos: local.center, box: local }])
+  assertEquals(same!.box!.size, SOFA_SIZE)
+})
+
+test('a carried box agrees with moving its eight corners (random boxes and placements, full 3D turns)', () => {
+  const next = mulberry32(7)
+  const between = (lo: number, hi: number): number => lo + (hi - lo) * next()
+  for (let trial = 0; trial < 200; trial++) {
+    const half = between(0, Math.PI)
+    const box: ObjectBox = {
+      center: v3(between(-5, 5), between(0, 2), between(-5, 5)), rotation: { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) },
+      size: v3(between(0.1, 3), between(0.1, 2), between(0.1, 3)), basis: 'bbox-at-distance',
+    }
+    const axis = [between(-1, 1), between(-1, 1), between(-1, 1)]
+    const norm = Math.hypot(axis[0]!, axis[1]!, axis[2]!)
+    const angle = between(0, 2 * Math.PI)
+    const q: Quat = { x: axis[0]! * Math.sin(angle / 2) / norm, y: axis[1]! * Math.sin(angle / 2) / norm, z: axis[2]! * Math.sin(angle / 2) / norm, w: Math.cos(angle / 2) }
+    const scale = between(0.5, 2)
+    const { x, y, z, w } = q
+    const r = [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]
+    const matrix = [r[0]! * scale, r[1]! * scale, r[2]! * scale, 0, r[3]! * scale, r[4]! * scale, r[5]! * scale, 0, r[6]! * scale, r[7]! * scale, r[8]! * scale, 0, between(-20, 20), between(-3, 3), between(-20, 20), 1]
+    const [like] = thingLikesForScan({ scanId: 's', sessionId: null, localToWorld: matrix }, [{ label: 'sofa', worldPos: box.center, box }])
+    const out = like!.box!
+    for (const sx of [-0.5, 0.5]) for (const sy of [-0.5, 0.5]) for (const sz of [-0.5, 0.5]) {
+      const offset = rotateVectorByQuat(box.rotation, v3(sx * box.size.x, sy * box.size.y, sz * box.size.z)) as Vec3
+      const moved = transformPoint(matrix, v3(box.center.x + offset.x, box.center.y + offset.y, box.center.z + offset.z))
+      const turned = rotateVectorByQuat(out.rotation, v3(sx * out.size.x, sy * out.size.y, sz * out.size.z)) as Vec3
+      for (const axisName of ['x', 'y', 'z'] as const) {
+        assert(Math.abs(out.center[axisName] + turned[axisName] - moved[axisName]) < 1e-9, `trial ${trial} corner ${sx} ${sy} ${sz} ${axisName}`)
+      }
+    }
+  }
+})
+
+test('a box that cannot be carried is left off, and the sighting is matched as one with no box', () => {
+  const box = oriented(v3(1, 0.5, 1), v3(1, 1, 1))
+  const input = [{ label: 'sofa', worldPos: box.center, box }]
+  const scanWith = (localToWorld: number[]) => thingLikesForScan({ scanId: 's', sessionId: null, localToWorld }, input)[0]!
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  assert(scanWith(identity).box)
+  const mirror = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  const stretched = [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  const broken = [...identity]
+  broken[5] = Number.NaN
+  for (const matrix of [mirror, stretched, broken]) {
+    const like = scanWith(matrix)
+    assertEquals('box' in like, false)
+  }
+  // A malformed matrix is no placement at all: the scan keeps its own frame, with its box.
+  assert(thingLikesForScan({ scanId: 's', sessionId: null, localToWorld: [1, 0, 0] }, input)[0]!.box)
+})
+
+test('the sidecar\'s obb reaches the matcher as the sighting\'s box, with how it was placed', () => {
+  const entries = readSidecarDetections([
+    { label: 'sofa', worldPos: v3(2, 0.43, 1), confidence: 0.9, placement: 'scene-volume', obb: { center: v3(2, 0.43, 1), rotation: turnedBy(0), size: SOFA_SIZE, basis: 'scene-volume' } },
+    { label: 'chair', worldPos: v3(0, 0.45, 0), confidence: 0.8, placement: 'depth', obb: { center: v3(0, 0.45, 0), rotation: turnedBy(0), size: v3(0.5, 0, 0.5), basis: 'scene-volume' } },
+    { label: 'lamp', worldPos: v3(1, 1, 1), confidence: 0.7 },
+  ])
+  const likes = thingLikesForScan({ scanId: 'scan-a', sessionId: null, capturedAt: NOW }, entries.map((e) => ({
+    label: e.label, confidence: e.confidence, worldPos: e.worldPos, ...(e.obb ? { box: e.obb } : {}), ...(e.placement ? { placement: e.placement } : {}),
+  })))
+  assertEquals(likes[0]!.box!.size, SOFA_SIZE)
+  assertEquals(likes[0]!.placement, 'scene-volume')
+  assertEquals('box' in likes[1]!, false, 'a box with a side of zero is not read (readObjectBox)')
+  assertEquals(likes[1]!.placement, 'depth')
+  assertEquals(['box' in likes[2]!, 'placement' in likes[2]!], [false, false])
+})
+
+test('the stored job and the agent\'s in-memory pass both hand the matcher the sidecar\'s box and its placement', () => {
+  const main = readFileSync(new URL('../../../server/main.ts', import.meta.url), 'utf8')
+  const facts = readFileSync(new URL('../../../server/agent_mcp/place_facts.ts', import.meta.url), 'utf8')
+  const body = (source: string, name: string): string => {
+    const start = source.indexOf(`function ${name}(`)
+    assert(start >= 0, `${name} is not in the source`)
+    return source.slice(start, source.indexOf('\n}\n', start))
+  }
+  assert(body(main, 'detectionsFromMeta').includes('box: detection.obb') && body(main, 'detectionsFromMeta').includes('placement: detection.placement'), 'server/main.ts detectionsFromMeta')
+  assert(body(facts, 'sightingsOf').includes('box: d.obb') && body(facts, 'sightingsOf').includes('placement: d.placement'), 'server/agent_mcp/place_facts.ts sightingsOf')
+})
+
+// ── The review flag ────────────────────────────────────────────────────────────────────────────────────────
+
+test('review is set when the sightings spread over more than 1.5 times the representative\'s longest side, and not at the limit', () => {
+  const sight = (name: string, x: number, size?: Vec3) => ({ targetId: `s:${name}:lod`, worldPos: v3(x, 0, 0), ...(size ? { box: oriented(v3(x, 0, 0), size) } : {}) })
+  const thing = { representativeTargetId: 's:a:lod' }
+  const near = (review: ReturnType<typeof reviewOf>, spreadM: number, limitM: number): void => {
+    assert(review !== undefined, 'a review was expected')
+    assertEquals(review.reason, 'member-spread')
+    assert(Math.abs(review.spreadM - spreadM) < 1e-9 && Math.abs(review.limitM - limitM) < 1e-9, JSON.stringify(review))
+  }
+  // A 1 m box: the limit is 1.5 m.
+  assertEquals(reviewOf(thing, [sight('a', 0, v3(1, 0.5, 0.5)), sight('b', 1.5, v3(1, 0.5, 0.5))]), undefined, 'exactly at the limit is within it')
+  near(reviewOf(thing, [sight('a', 0, v3(1, 0.5, 0.5)), sight('b', 1.51, v3(1, 0.5, 0.5))]), 1.51, 1.5)
+  // The spread is between any two, not from the representative.
+  near(reviewOf(thing, [sight('a', 0, v3(1, 0.5, 0.5)), sight('b', 0.9, v3(1, 1, 1)), sight('c', -0.9, v3(1, 1, 1))]), 1.8, 1.5)
+  // No box on the representative: 1.5 x 0.75 m.
+  assertEquals(reviewOf(thing, [sight('a', 0), sight('b', 1.1)]), undefined)
+  near(reviewOf(thing, [sight('a', 0), sight('b', 1.2)]), 1.2, 1.125)
+  // The middle of a sighting's box when it has one, else its position.
+  const offset = { targetId: 's:b:lod', worldPos: v3(0, 0, 0), box: oriented(v3(2, 0, 0), v3(1, 1, 1)) }
+  assertEquals(reviewOf(thing, [sight('a', 0, v3(1, 1, 1)), offset])?.spreadM, 2)
+  // A Thing seen once has nothing to spread, and a sighting set that names no representative falls back to the fixed radius.
+  assertEquals(reviewOf(thing, [sight('a', 0, v3(1, 1, 1))]), undefined)
+  assertEquals(reviewOf({ representativeTargetId: 'gone' }, [sight('a', 0, v3(5, 5, 5)), sight('b', 1.2, v3(5, 5, 5))])?.limitM, 1.125)
+})
+
+test('a chair that drifts 0.6 m between four scans is flagged for review, and unflagged when the scans that spread it go', () => {
+  let world = emptyWorld()
+  for (const [i, scanId] of ['scan-a', 'scan-b', 'scan-c', 'scan-d'].entries()) {
+    world = carried(runThingCorrespondence(world, [seenOn(scanId, 'chair_001', i * 0.6, 10 + i)], NOW))
+  }
+  const [chair] = world.things
+  assertEquals(world.things.length, 1)
+  assertEquals(chair!.review?.reason, 'member-spread')
+  assert(Math.abs(chair!.review!.spreadM - 1.8) < 1e-9 && chair!.review!.limitM === 1.125, JSON.stringify(chair!.review))
+  // Nothing else about it changed: it is still one Thing, where the last scan saw it.
+  assertEquals([Math.round(chair!.position.x * 10) / 10, chair!.lastSeenScanId], [1.8, 'scan-d'])
+
+  // A run over the same sightings flags it again, the same.
+  const again = runThingCorrespondence(world, ['scan-a', 'scan-b', 'scan-c', 'scan-d'].map((scanId, i) => seenOn(scanId, 'chair_001', i * 0.6, 10 + i)), NOW)
+  assertEquals(again.things.map((t) => [t.thingId, t.review]), world.things.map((t) => [t.thingId, t.review]))
+
+  // The two scans that are left are 0.6 m apart, within the limit: the flag goes with the sightings that spread it.
+  const kept = pruneThingsToScans(world, new Set(['scan-a', 'scan-b']), NOW)
+  assertEquals('review' in kept.things[0]!, false)
+
+  // A flag left on a Thing whose sightings are within their limit is taken off by the next run.
+  const tight = runThingCorrespondence(emptyWorld(), [seenOn('scan-a', 'chair_001', 0, 10), seenOn('scan-b', 'chair_001', 0.6, 11)], NOW)
+  const flagged = { ...carried(tight), things: tight.things.map((t) => ({ ...t, review: { reason: 'member-spread' as const, spreadM: 9, limitM: 1 } })) }
+  const cleared = runThingCorrespondence(flagged, [seenOn('scan-a', 'chair_001', 0, 10), seenOn('scan-b', 'chair_001', 0.6, 11)], NOW)
+  assertEquals('review' in cleared.things[0]!, false)
+})
+
+test('a world with no boxes comes back with no box, no placement and no review on a Thing that stays within its limit', () => {
+  const sightings = [seenAt('scan-a', 'sofa_001', 0, 'sofa', '2026-11-10T10:00:00Z'), seenAt('scan-b', 'sofa_001', 0.3, 'sofa', '2026-11-11T10:00:00Z'), seenAt('scan-a', 'chair_001', 3)]
+  const result = runThingCorrespondence(emptyWorld(), sightings, NOW)
+  for (const thing of result.things) assertEquals('review' in thing, false)
+  for (const observation of result.observations) assertEquals(['box' in observation, 'placement' in observation], [false, false])
+  const stored = JSON.parse(JSON.stringify(carried(result))) as ReturnType<typeof emptyWorld>
+  const again = runThingCorrespondence(stored, sightings, NOW)
+  assertEquals(again.things.map((t) => [t.thingId, t.observationIds, t.position]), result.things.map((t) => [t.thingId, t.observationIds, t.position]))
 })
