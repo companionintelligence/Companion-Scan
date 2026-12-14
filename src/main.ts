@@ -717,7 +717,11 @@ async function main() {
       home,
       selected: () => selectedProject,
       select: (project) => {
+        const samePlace = (project?.projectId ?? null) === (selectedProject?.projectId ?? null)
         selectedProject = project
+        // Home reads the place again whenever the outbox or the list changes, and hands back the newer record of the same
+        // place (its frame saved, a rename). The walk going on in it keeps its entry, its area and its upload target.
+        if (samePlace) return
         selectedAreaId = null
         uploadPlaceTarget = { projectId: project?.projectId ?? null, areaId: null }
         sessionScanEntry = null
