@@ -65,6 +65,9 @@ export interface Args {
 const BOOLEAN_FLAGS = new Set(['synthetic', 'help'])
 const VALUE_FLAGS = new Set(['seed', 'noise', 'scans', 'out', 'truth', 'pred', 'room', 'iou', 'labels', 'layout-thickness', 'identity-iou', 'json'])
 
+/** Every option the command line takes, with its leading dashes. */
+export const OPTION_NAMES: readonly string[] = [...BOOLEAN_FLAGS, ...VALUE_FLAGS].map((name) => `--${name}`)
+
 function number(flag: string, text: string, test: (value: number) => boolean, expected: string): number {
   const value = Number(text)
   if (text.trim() === '' || !Number.isFinite(value) || !test(value)) throw new UsageError(`--${flag} must be ${expected}, not "${text}"`)

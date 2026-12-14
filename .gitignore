@@ -104,6 +104,11 @@ test-data/*
 !test-data/real/
 !test-data/real/**
 
+# Hand-checked evaluation rooms and the predictions scored against them (scripts/eval-rooms.mjs,
+# docs/testing/EVALUATION_ROOMS.md). A real room can show a private interior, so they stay on the machine that made them.
+# `test-data/*` above already covers it; this line says so, and stays if that one is ever narrowed.
+test-data/eval-rooms/
+
 # LingBot-Map reference clip — fetched on demand via npm run test:lingbot:fetch-video.
 # Large CC-BY video; only LICENSE.txt is committed.
 tests/fixtures/lingbot-map/source.mp4

@@ -89,6 +89,7 @@ The desktop app, the one target that does not capture, is documented in
 | [testing/user-test-suite.md](testing/user-test-suite.md) | Scripted user-facing test scenarios. |
 | [testing/REAL_CAMERA_FIXTURE_BANK.md](testing/REAL_CAMERA_FIXTURE_BANK.md) | Privacy-safe local bank of validated Android camera evidence. |
 | [testing/REAL-SCAN-FIXTURE.md](testing/REAL-SCAN-FIXTURE.md) | The real-scan fixture used by the pipeline tests. |
+| [testing/EVALUATION_ROOMS.md](testing/EVALUATION_ROOMS.md) | The room evaluation harness: F1, AP, identity, layout and scale error against hand-checked rooms, its file formats, the synthetic rooms that check it, and how to add a real room. |
 
 ## pipelines/ — reconstruction processors
 

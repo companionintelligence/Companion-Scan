@@ -21,6 +21,7 @@
   "include": [
     "server/**/*.ts",
     "scripts/*.ts",
-    "scripts/lib/eval-rooms/*.ts"
+    "scripts/lib/eval-rooms/*.ts",
+    "tests/unit/node/eval_rooms_*.test.ts"
   ]
 }
