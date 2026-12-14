@@ -37,7 +37,8 @@ const paragraph = (doc: Document, text: string): HTMLParagraphElement => {
 const savedOn = (createdAt: number): string =>
   new Date(createdAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
 
-async function openScanList(outbox: ScanOutbox, doc: Document): Promise<void> {
+/** The list of scans this phone keeps: from the button here and from Settings' Scans on this phone (0005). */
+export async function openScanList(outbox: ScanOutbox, doc: Document): Promise<void> {
   const list = doc.createElement('div')
   const render = async (): Promise<void> => {
     const rows = await outbox.list()

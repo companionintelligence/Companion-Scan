@@ -18,6 +18,8 @@ import { noQueueHeaders } from '../project/frame-sync.ts'
 import {
   CONFIRM_DELETE_SCANS_TEXT,
   confirmDeleteText,
+  deleteResultText,
+  deleteSentFrames,
   waitingDeletedText,
   KEYFRAME_CONSENT_COPY,
   KeyframeConsent,
@@ -323,6 +325,15 @@ export interface KeyframeFrames {
   noteSession(sessionId: string): void
   /** A scan has begun: streams by default, but only on a device that has agreed (D15). */
   autoStart(): boolean
+  /** The walks this phone remembers sending, for Settings' Delete photos this phone sent. */
+  ledger: KeyframeSessionLedger
+  /**
+   * Settings' Photos for 3D switch, which carries A04's words. On records the yes as the first run does. Off is the
+   * panel switch's Off (the yes withdrawn, a stream stopped and the frames waiting dropped).
+   */
+  setPhotos(on: boolean): Promise<void>
+  /** Settings' Delete photos this phone sent, after its confirm: the frames and the scans made from them. */
+  deletePhotos(): Promise<string>
 }
 
 /**
@@ -330,6 +341,7 @@ export interface KeyframeFrames {
  * its Start begins reads that answer: another KeyframeConsent on the page would hold it alone until its next read.
  */
 let scannerConsent: KeyframeConsent | null = null
+let scannerFrames: KeyframeFrames | null = null
 
 /**
  * Records the first run's answer to photos for 3D (Your first room, src/ui/fp/first-run.ts) against the server in use:
@@ -384,7 +396,7 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
     globalThis.addEventListener?.(SCAN_SERVER_CHANGE_EVENT, () => opts.streamer.retryNow?.(true))
     sendKeptFrames(held)
   }
-  return {
+  const frames: KeyframeFrames = {
     consent,
     requestStart: (start) => controller.requestStart(start),
     onStatus: (status) => row?.update(status),
@@ -393,5 +405,54 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
       row?.refresh()
     },
     autoStart: () => controller.autoStart(),
+    ledger,
+    setPhotos: async (on) => {
+      if (on) consent.grant()
+      else await controller.setSwitch(false)
+      row?.refresh()
+    },
+    deletePhotos: async () => {
+      const text = await controller.deleteConfirmed()
+      row?.refresh()
+      return text
+    },
+  }
+  scannerFrames = frames
+  return frames
+}
+
+/** Settings' Photos for 3D (docs/factory/29-footprint-redesign/0005), read when Settings draws. */
+export interface SettingsPhotos {
+  /** A yes for the server in use, as the switch shows it. */
+  granted: boolean
+  /** The walks this phone remembers sending to it, for the delete confirm's count. */
+  walks: number
+  /** The switch, which carries A04's words. */
+  set(on: boolean): Promise<void>
+  /** Delete photos this phone sent, after Settings' confirm: the frames and the scans made from them. */
+  deleteSent(): Promise<string>
+}
+
+/**
+ * Settings reaches photos for 3D through here and nowhere else. Once the scanner has mounted, through its mount, so a
+ * change stops a stream and redraws the panel's row. Before then, through the same consent and ledger in storage,
+ * with no stream to stop.
+ */
+export function settingsPhotos(): SettingsPhotos {
+  const frames = scannerFrames
+  const consent = frames?.consent ?? new KeyframeConsent()
+  const ledger = frames?.ledger ?? new KeyframeSessionLedger()
+  return {
+    granted: consent.granted,
+    walks: ledger.count,
+    set: async (on) => {
+      if (frames) await frames.setPhotos(on)
+      else recordFirstRunAnswer(on)
+    },
+    deleteSent: async () => {
+      if (frames) return frames.deletePhotos()
+      const hadAny = ledger.count > 0
+      return deleteResultText(await deleteSentFrames(ledger, undefined, { withScans: true }), hadAny, true)
+    },
   }
 }

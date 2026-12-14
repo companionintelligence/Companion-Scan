@@ -409,13 +409,16 @@ function element(id: string, tag: string): string {
   return html.slice(start, end + tag.length + 3)
 }
 
-test('Home has no account chip: its Settings opens the sign-in rows, and More keeps Account', () => {
+test('Home has no account chip: its Settings opens Settings, which holds Account. More keeps Account', () => {
   assert.doesNotMatch(html, /start-account-chip/)
   assert.doesNotMatch(css, /start-account-chip/)
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
   const home = main.slice(main.indexOf('\nfunction mountHomePage('))
-  // Settings is today's overlay until the Settings page (0005), and what it changes is read again once it closes.
-  assert.match(home, /settings: \(\) => \{ void runOnboarding\(\)\.then\(\(\) => refreshAccountControls\(\)\) \}/)
+  assert.match(home, /settings: \(\) => \{ openHomeSettings\(\) \}/)
+  // A sign-in, a sign-out or a new server there reads the account again (0005). So does the overlay Help and tips opens.
+  const settings = main.slice(main.indexOf('\nfunction openHomeSettings('), main.indexOf('\nfunction mountHomePage('))
+  assert.match(settings, /changed: \(\) => \{\n\s+void refreshAccountControls\(\)/)
+  assert.match(settings, /help: \(\) => \{ void runOnboarding\(\)\.then\(\(\) => refreshAccountControls\(\)\) \}/)
 })
 
 test('More holds Account, with its state under its caption, and Help', () => {
@@ -439,7 +442,7 @@ test('the scanner wires both before the boot can give up, and reads the account 
   assert.match(main, /document\.getElementById\('help-rail-btn'\)\?\.addEventListener\('click', \(\) => \{ openHelp\('scanner'\) \}\)/)
   const wire = main.slice(main.indexOf('\nfunction wireOnboarding('), main.indexOf('\nfunction runOnboarding('))
   // Four: the shell sign-in's return, a resumed Portal sign-in, the overlay closing when the boot opened it (a sign-in
-  // on its second step) and the first run ending (a sign-in on its own page). Home's Settings and Connect read it again
-  // when what they open closes (mountHomePage).
+  // on its second step) and the first run ending (a sign-in on its own page). Home's Connect and Settings read it again
+  // (mountHomePage, openHomeSettings).
   assert.equal(wire.split('refreshAccountControls()').length - 1, 4)
 })

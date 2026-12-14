@@ -385,6 +385,20 @@ test('deleting asks first, names the phone\'s sessions, and says what happened',
   assert.equal(h.deleted(), 1)
 })
 
+test('Settings\' delete has asked already: it asks nothing more, stops a stream and deletes the scans too', async () => {
+  // docs/factory/29-footprint-redesign/0005: Settings' confirm names the walks and says the scans go with them.
+  const h = harness({ seed: 'granted' })
+  h.ledger.add(S1)
+  h.ledger.add(S2)
+  h.streamer.active = true
+  assert.equal(await h.controller.deleteConfirmed(), 'Deleted the frames and saved scans from 2 scan sessions on your server.')
+  assert.equal(h.confirms(), 0, 'neither of the panel\'s questions')
+  assert.deepEqual(h.events.filter((event) => event !== 'drop'), ['abandon', 'delete+scans'], 'the stream stops before the delete')
+  const none = harness()
+  assert.match(await none.controller.deleteConfirmed(), /^This phone does not remember sending frames to this server\./)
+  assert.equal(none.deleted(), 0)
+})
+
 test('agreeing to the second question deletes the scans too, and says so; saying no keeps them', async () => {
   const keep = harness({ seed: 'withdrawn' })
   keep.ledger.add(S1)
@@ -496,8 +510,17 @@ test('source shape: no part of the app but the consent modules and the panel row
     && /^import \{ serverHost \} from '[^']*keyframe-consent(\.ts)?'$/m.test(readFileSync(join(ROOT, file), 'utf8'))
     && [...readFileSync(join(ROOT, file), 'utf8').matchAll(/from '[^']*keyframe-consent(-controller|-ui)?(\.ts)?'/g)].length === 1)
   assert.deepEqual(hostOnly, ['src/ui/fp/sign-in-page.ts'])
+  // Settings (docs/factory/29-footprint-redesign/0005) shows Photos for 3D and changes it through settingsPhotos() alone:
+  // the scanner's mount once it is built, the stored answer before. It names the server's host with serverHost.
+  const settings = readFileSync(join(ROOT, 'src/ui/fp/settings-screen.ts'), 'utf8')
+  assert.deepEqual([...settings.matchAll(/^import .* from '[^']*keyframe-consent(-controller|-ui)?(\.ts)?'$/gm)].map((m) => m[0]), [
+    "import { serverHost } from '../../capture/keyframe-consent.ts'",
+    "import { settingsPhotos } from '../keyframe-consent-ui.ts'",
+  ])
+  assert.doesNotMatch(settings, /KeyframeConsent\b|KEYFRAME_CONSENT|\.(grant|withdraw)\(/, 'Settings holds no consent of its own')
   // main.ts and the editor each import one mount, and nothing that holds the answer.
-  assert.deepEqual(importers.filter((file) => !allowed.has(file) && file !== 'src/ui/fp/first-run.ts' && !hostOnly.includes(file)),
+  assert.deepEqual(importers.filter((file) => !allowed.has(file) && file !== 'src/ui/fp/first-run.ts' && !hostOnly.includes(file)
+    && file !== 'src/ui/fp/settings-screen.ts'),
     ['src/main.ts', 'src/viewer/viewer.ts'])
   const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
   assert.match(viewer, /import \{ mountKeptFrames \} from '\.\.\/ui\/keyframe-consent-ui'/)

@@ -37,35 +37,76 @@ export function readBuilds3d(report: unknown): Builds3d {
   return ready ? 'yes' : 'no'
 }
 
-const answers = new Map<string, Promise<Builds3d>>()
-
 /**
- * Asks the server at `origin` (the one in use when empty) whether it builds 3D, once for the page's life. A failed
- * request answers `unknown` and is kept too: the screen it is for reads it once.
+ * What Settings > Your server says the server makes (docs/factory/29-footprint-redesign/0005), by the report's stages
+ * that are ready: naming things, LingBot-Map's 3D models, floor plans, a splat trainer's photo-real 3D and the deeper
+ * analysis of a splat or a panoptic scan.
  */
-export function serverBuilds3d(origin = '', fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<Builds3d> {
-  const base = origin || apiBase()
-  const kept = answers.get(base)
+export interface ServerStages {
+  things: boolean
+  models: boolean
+  floorPlans: boolean
+  photoReal: boolean
+  deeper: boolean
+}
+
+/** Reads a report's ready stages: null for anything that is not a report. */
+export function readServerStages(report: unknown): ServerStages | null {
+  const pipelines = (report as { pipelines?: unknown } | null)?.pipelines
+  if (!Array.isArray(pipelines)) return null
+  const ready = new Set<string>()
+  for (const entry of pipelines as unknown[]) {
+    const stage = entry as { id?: unknown, status?: unknown } | null
+    if (typeof stage?.id === 'string' && stage.status === 'ready') ready.add(stage.id)
+  }
+  return {
+    things: ready.has('capture-inference'),
+    models: ready.has('lingbot-map-reconstruct'),
+    floorPlans: ready.has('floor-plan'),
+    photoReal: ['splat-train', 'splat-train-splatkit', 'splat-train-spirula'].some((id) => ready.has(id)),
+    deeper: ready.has('splat-detect') || ready.has('panoptic-scan'),
+  }
+}
+
+const reports = new Map<string, Promise<unknown>>()
+
+/** The report from the server at `base`, once for the page's life; null when the request failed. */
+function serverReport(base: string, fetchFn: typeof fetch): Promise<unknown> {
+  const kept = reports.get(base)
   if (kept) return kept
   const url = resolveApiUrl(base, CAPABILITIES_PATH)
-  const answer = (async (): Promise<Builds3d> => {
+  const report = (async (): Promise<unknown> => {
     try {
       const res = await fetchFn(url, {
         credentials: apiCredentials(),
         cache: 'no-cache',
         signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       })
-      if (!res.ok) return 'unknown'
-      return readBuilds3d(await res.json())
+      if (!res.ok) return null
+      return await res.json()
     } catch {
-      return 'unknown'
+      return null
     }
   })()
-  answers.set(base, answer)
-  return answer
+  reports.set(base, report)
+  return report
+}
+
+/**
+ * Asks the server at `origin` (the one in use when empty) whether it builds 3D, once for the page's life. A failed
+ * request answers `unknown` and is kept too: the screen it is for reads it once.
+ */
+export async function serverBuilds3d(origin = '', fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<Builds3d> {
+  const report = await serverReport(origin || apiBase(), fetchFn)
+  return report === null ? 'unknown' : readBuilds3d(report)
+}
+
+/** What the server at `origin` (the one in use when empty) makes, from the same report; null without one. */
+export async function serverStages(origin = '', fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<ServerStages | null> {
+  return readServerStages(await serverReport(origin || apiBase(), fetchFn))
 }
 
 /** Forgets every kept answer. For tests. */
 export function forgetBuilds3d(): void {
-  answers.clear()
+  reports.clear()
 }

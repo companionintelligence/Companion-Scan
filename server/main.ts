@@ -581,7 +581,8 @@ const AGENT_MCP = process.env.AGENT_MCP === '1'
 const AGENT_MCP_PHOTOS = process.env.AGENT_MCP_PHOTOS === '1'
 const AGENT_MCP_VALUES = process.env.AGENT_MCP_VALUES === '1'
 const AGENT_MCP_URL_KEYS = process.env.AGENT_MCP_URL_KEYS === '1'
-// The version the agent MCP server reports in its initialize answer.
+// The server's version: the agent MCP server reports it in its initialize answer and /health names it (Settings >
+// Your server > Details on the phone).
 const PACKAGE_VERSION = (() => {
   try {
     return String((JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: unknown }).version ?? '0.0.0')
@@ -1060,6 +1061,7 @@ function firstPathPart(path: string, prefix: string): string | null {
 
 app.get('/health', (c) => c.json({
   status: 'ok',
+  version: PACKAGE_VERSION,
   model: engine.modelId,
   modelReady: modelLoaded,
   mode: engine.mode,

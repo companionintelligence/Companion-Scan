@@ -260,6 +260,126 @@ function openExternal(doc: Document, url: string): void {
   else doc.defaultView?.open(url, '_blank', 'noopener')
 }
 
+export interface AddressSheetOptions {
+  doc?: Document
+  /** The server answered and is this device's now. `above` is the sheet, which the next page closes once it is up. */
+  onConnected: (server: FoundServer, above?: SheetHandle) => Promise<void>
+  /** The server asks for a sign-in and the person chose the Companion Account (A02). */
+  onCompanion: () => void
+}
+
+/**
+ * Type the address (A03): the address, checked, then the server saved as this device's. A server that asks for a
+ * sign-in turns the sheet into A02b. The first run opens it from Welcome and connect. Settings opens it from Change server
+ * (docs/factory/29-footprint-redesign/0005).
+ */
+export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
+  const doc = options.doc ?? document
+
+  // ── A02b ──
+  const openServerSignIn = (server: FoundServer): void => {
+    openServerSignInSheet({
+      doc,
+      server,
+      onCompanion: () => options.onCompanion(),
+      onServer: () => {
+        if (!saveServerAddress(server.origin)) return
+        // The server's own sign-in, in the browser. Its return is finished by the page (initShellSignIn), which this
+        // page sits under.
+        void beginShellSignIn().catch(() => undefined)
+        void options.onConnected(server)
+      },
+    })
+  }
+
+  const field: Field = fpField(doc, {
+    label: ADDRESS_COPY.label,
+    prefix: ADDRESS_COPY.prefix,
+    placeholder: ADDRESS_COPY.placeholder,
+    help: ADDRESS_COPY.help,
+    type: 'url',
+    inputMode: 'url',
+    autocomplete: 'url',
+  })
+  const prefix = field.element.querySelector<HTMLElement>('.fp-input-prefix')
+  const box = field.element.querySelector<HTMLElement>('.fp-input')
+  const help = field.element.querySelector<HTMLElement>('.fp-field-help')
+  const connect = fpButton(doc, { label: ADDRESS_COPY.connect, kind: 'primary', block: true })
+  let busy = false
+  const sheet = openSheet(doc, {
+    title: ADDRESS_COPY.title,
+    body: [field.element],
+    actions: [connect],
+    className: 'fp-address',
+    initialFocus: field.input,
+  })
+  const fold = (): void => {
+    const folded = foldAddress(field.input.value)
+    if (folded.value !== field.input.value) field.input.value = folded.value
+    if (prefix) prefix.hidden = !folded.prefix
+  }
+  const showError = (message: string | null): void => {
+    setFieldError(doc, field, message)
+    // The error takes the help line's place, as the design draws it.
+    if (help) help.hidden = message !== null
+  }
+  field.input.addEventListener('input', () => {
+    fold()
+    if (field.input.getAttribute('aria-invalid') === 'true') showError(null)
+  })
+  const lock = (locked: boolean): void => {
+    busy = locked
+    field.input.readOnly = locked
+    box?.classList.toggle('is-locked', locked)
+    setButtonBusy(doc, connect, locked ? ADDRESS_COPY.busy : null)
+    setSheetBusy(sheet, locked)
+  }
+  const submit = async (): Promise<void> => {
+    if (busy) return
+    fold()
+    const address = typedAddress(field.input.value)
+    if (!address.ok) {
+      showError(addressProblemText(address))
+      field.input.focus()
+      return
+    }
+    showError(null)
+    lock(true)
+    const answered = await checkServer(address.origin)
+    if (!sheet.open) return
+    if (answered !== 'ok') {
+      lock(false)
+      showError(answered === 'no-answer' ? ADDRESS_COPY.noAnswer : ADDRESS_COPY.wrongServer)
+      return
+    }
+    const need = await serverSignInNeed(address.origin)
+    if (!sheet.open) return
+    const server: FoundServer = { origin: address.origin, name: serverName(address.origin) }
+    if (need === 'asks') {
+      // The address sheet turns into A02b.
+      lock(false)
+      sheet.close()
+      openServerSignIn(server)
+      return
+    }
+    if (!saveServerAddress(server.origin)) {
+      lock(false)
+      showError(STORAGE_BLOCKED)
+      return
+    }
+    // The busy Connect stays up while what the server builds is read; the sheet goes as Your first room comes up.
+    await options.onConnected(server, sheet)
+  }
+  connect.addEventListener('click', () => { void submit() })
+  field.input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      void submit()
+    }
+  })
+  return sheet
+}
+
 /** Opens the first run: Welcome and connect on a phone with no server, else Your first room with the server in use. */
 export function openFirstRun(options: FirstRunOptions): FirstRun {
   const doc = options.doc ?? document
@@ -341,111 +461,12 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     return sheet
   }
 
-  // ── A03 ──
-  const openAddress = (): SheetHandle => {
-    const field: Field = fpField(doc, {
-      label: ADDRESS_COPY.label,
-      prefix: ADDRESS_COPY.prefix,
-      placeholder: ADDRESS_COPY.placeholder,
-      help: ADDRESS_COPY.help,
-      type: 'url',
-      inputMode: 'url',
-      autocomplete: 'url',
-    })
-    const prefix = field.element.querySelector<HTMLElement>('.fp-input-prefix')
-    const box = field.element.querySelector<HTMLElement>('.fp-input')
-    const help = field.element.querySelector<HTMLElement>('.fp-field-help')
-    const connect = fpButton(doc, { label: ADDRESS_COPY.connect, kind: 'primary', block: true })
-    let busy = false
-    const sheet = openSheet(doc, {
-      title: ADDRESS_COPY.title,
-      body: [field.element],
-      actions: [connect],
-      className: 'fp-address',
-      initialFocus: field.input,
-    })
-    const fold = (): void => {
-      const folded = foldAddress(field.input.value)
-      if (folded.value !== field.input.value) field.input.value = folded.value
-      if (prefix) prefix.hidden = !folded.prefix
-    }
-    const showError = (message: string | null): void => {
-      setFieldError(doc, field, message)
-      // The error takes the help line's place, as the design draws it.
-      if (help) help.hidden = message !== null
-    }
-    field.input.addEventListener('input', () => {
-      fold()
-      if (field.input.getAttribute('aria-invalid') === 'true') showError(null)
-    })
-    const lock = (locked: boolean): void => {
-      busy = locked
-      field.input.readOnly = locked
-      box?.classList.toggle('is-locked', locked)
-      setButtonBusy(doc, connect, locked ? ADDRESS_COPY.busy : null)
-      setSheetBusy(sheet, locked)
-    }
-    const submit = async (): Promise<void> => {
-      if (busy) return
-      fold()
-      const address = typedAddress(field.input.value)
-      if (!address.ok) {
-        showError(addressProblemText(address))
-        field.input.focus()
-        return
-      }
-      showError(null)
-      lock(true)
-      const answered = await checkServer(address.origin)
-      if (!sheet.open) return
-      if (answered !== 'ok') {
-        lock(false)
-        showError(answered === 'no-answer' ? ADDRESS_COPY.noAnswer : ADDRESS_COPY.wrongServer)
-        return
-      }
-      const need = await serverSignInNeed(address.origin)
-      if (!sheet.open) return
-      const server: FoundServer = { origin: address.origin, name: serverName(address.origin) }
-      if (need === 'asks') {
-        // The address sheet turns into A02b.
-        lock(false)
-        sheet.close()
-        openServerSignIn(server)
-        return
-      }
-      if (!saveServerAddress(server.origin)) {
-        lock(false)
-        showError(STORAGE_BLOCKED)
-        return
-      }
-      // The busy Connect stays up while what the server builds is read; the sheet goes as Your first room comes up.
-      await connected(server, sheet)
-    }
-    connect.addEventListener('click', () => { void submit() })
-    field.input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault()
-        void submit()
-      }
-    })
-    return sheet
-  }
-
-  // ── A02b ──
-  const openServerSignIn = (server: FoundServer): void => {
-    openServerSignInSheet({
-      doc,
-      server,
-      onCompanion: () => openSignIn(),
-      onServer: () => {
-        if (!saveServerAddress(server.origin)) return
-        // The server's own sign-in, in the browser. Its return is finished by the page (initShellSignIn), which this
-        // page sits under, on Your first room.
-        void beginShellSignIn().catch(() => undefined)
-        void connected(server)
-      },
-    })
-  }
+  // ── A03 and A02b ──
+  const openAddress = (): SheetHandle => openAddressSheet({
+    doc,
+    onConnected: (server, above) => connected(server, above),
+    onCompanion: () => openSignIn(),
+  })
 
   // ── A04 ──
   /**

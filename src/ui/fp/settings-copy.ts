@@ -1,0 +1,173 @@
+/**
+ * Settings' words (A31; docs/factory/29-footprint-redesign/0005), copied from the design. Where the design gives an
+ * example and not a rule, the rule is here: the server's name is `serverName()`'s, a count of walks reads "the walk"
+ * and "the 12 walks". What a server makes is built from its capability report (`makesText`).
+ */
+import type { ServerStages } from '../../shared/server-capabilities.ts'
+
+export const SETTINGS_COPY = {
+  title: 'Settings',
+  back: 'Home',
+  serverHeading: 'Your server',
+  connected: 'Connected',
+  notAnswering: 'Not answering',
+  namingReady: 'Naming things: Ready',
+  namingNotWorking: 'Naming things: Not working',
+  noServer: 'No server yet',
+  account: 'Account',
+  memory: 'Companion Memory',
+  memoryConnected: 'Connected',
+  memoryNotReachable: 'Not reachable',
+  memoryNotConnected: 'Not connected',
+  photos: 'Photos for 3D',
+  deletePhotos: 'Delete photos this phone sent',
+  location: 'Location',
+  appearance: 'Appearance',
+  help: 'Help and tips',
+  privacy: 'Privacy policy',
+  accountDeletion: 'Account and deletion',
+  legal: 'Legal notices',
+  otherDevices: 'Other devices',
+  about: 'About',
+  tryAgain: 'Try again',
+} as const
+
+/** The server row's state line while it doesn't answer. */
+export function notAnsweringText(name: string): string {
+  return `${name} isn't answering.`
+}
+
+/** Under Naming things: Not working, what still works. */
+export function namingNotWorkingText(name: string): string {
+  return `${name} can't name things right now. Scans still save. Things get named once it works again.`
+}
+
+/** Under Companion Memory when the server can't reach it. */
+export function memoryNotReachableText(name: string): string {
+  return `${name} can't reach your Memory right now. Sending to Memory waits until it can.`
+}
+
+/** Under Photos for 3D. The switch carries A04's words when it asks. */
+export function photosLine(name: string): string {
+  return `Sends photos to ${name} while you walk, to build rooms in 3D.`
+}
+
+/** The row for scans kept on the phone, only while one waits. */
+export function scansOnPhone(n: number): string {
+  return `Scans on this phone (${n})`
+}
+
+export function waitingToSend(name: string): string {
+  return `Waiting to send to ${name}`
+}
+
+export const DELETE_PHOTOS_COPY = {
+  title: 'Delete the photos this phone sent?',
+  action: 'Delete photos and scans',
+  keep: 'Keep them',
+} as const
+
+/** The confirm's body: the walks this phone remembers sending to this server. */
+export function deletePhotosBody(walks: number, name: string): string {
+  const which = walks === 1 ? 'the walk' : `the ${walks} walks`
+  return `This deletes the photos for 3D from ${which} this phone remembers sending to ${name}. The scans made from them ` +
+    'are deleted too. Walks this phone doesn\'t remember and walks from other phones aren\'t touched.'
+}
+
+export const SERVER_PAGE_COPY = {
+  changeServer: 'Change server',
+  details: 'Details',
+  model: 'Model',
+  signIn: 'Sign-in',
+  on: 'On',
+  off: 'Off',
+  version: 'Version',
+} as const
+
+/**
+ * Your server's sentence: what it makes, then what it doesn't. Things with photos and rough plans come from the walk
+ * itself on any server that names things. The design's "Photo-real 3D runs on gpu-host.example" needs the report to
+ * say where a stage runs, which it doesn't, so photo-real 3D is listed with the rest.
+ */
+export function makesText(makes: ServerStages, name: string): string {
+  const yes: string[] = []
+  const no: string[] = []
+  if (makes.things) yes.push('things with photos')
+  yes.push('rough plans')
+  ;(makes.models ? yes : no).push('3D models')
+  ;(makes.floorPlans ? yes : no).push('floor plans')
+  ;(makes.photoReal ? yes : no).push('photo-real 3D')
+  ;(makes.deeper ? yes : no).push('deeper analysis')
+  const made = `Makes ${listText(yes)}.`
+  return no.length ? `${made} Not on ${name}: ${listText(no)}.` : made
+}
+
+function listText(items: readonly string[]): string {
+  if (items.length <= 1) return items.join('')
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+}
+
+export const ACCOUNT_COPY = {
+  title: 'Companion Account',
+  signOut: 'Sign out',
+  signIn: 'Sign in with Companion Account',
+  signInLine: 'Finds your server and Companion Memory on your account.',
+} as const
+
+export function signedInAs(account: string | null): string {
+  return account ? `Signed in as ${account}.` : 'Signed in.'
+}
+
+/** What the sign-in found: the server and Companion Memory, each when the account has one. */
+export function foundOnAccount(server: string | null, memory: boolean): string | null {
+  if (!server && !memory) return null
+  const found = [server, memory ? 'Companion Memory' : null].filter((item): item is string => !!item)
+  return `Found on your account: ${listText(found)}.`
+}
+
+export const LOCATION_COPY = {
+  suggest: 'Suggest the nearest place',
+  suggestLine: 'Uses this phone\'s location when you add or switch places.',
+  lookUp: 'Look up street addresses',
+  lookUpLine: 'Sends an address you type to OpenStreetMap to find it on the map.',
+} as const
+
+export const APPEARANCE_COPY = {
+  label: 'Appearance',
+  system: 'Match phone',
+  light: 'Light',
+  dark: 'Dark',
+} as const
+
+/**
+ * Other devices. The design asks for one line each and gives none: these say what each one is, from the README's
+ * table of builds. Open for the owner to word (0005's open question).
+ */
+export const OTHER_DEVICES = [
+  { name: 'Scan for Quest', line: 'Scans rooms on a Quest 3 or 3S, with the headset\'s own app.' },
+  { name: 'Scan Mapper', line: 'Maps rooms on a Quest 3 from a web page in an app.' },
+  { name: 'Companion Scan Editor', line: 'The desktop app for Windows, macOS and Linux. It opens places in 3D and serves this app to phones.' },
+] as const
+
+export const ABOUT_COPY = {
+  developerTools: 'Developer tools',
+  cameraCheck: 'Camera check',
+  compassBench: 'Compass bench',
+  smokePage: 'Smoke page',
+  gimbalLink: 'Gimbal link',
+  autoPhotos: 'Auto photos',
+} as const
+
+export function versionText(version: string): string {
+  return `Version ${version}`
+}
+
+/** The web app only: where things in the camera's view get named. */
+export const NAMING_COPY = {
+  title: 'Where things get named',
+  device: 'On this device',
+} as const
+
+export function namingOnServer(name: string): string {
+  return `On ${name}`
+}

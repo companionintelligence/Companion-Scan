@@ -104,11 +104,12 @@ import { renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { followServerState } from './ui/no-server.ts'
 import { mountStartPrivacyLink } from './ui/legal-notices.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
-import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
+import { mountScanOutbox, openScanList } from './ui/scan-outbox-ui.ts'
 import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
 import { openFirstRun, type FirstRunEnd } from './ui/fp/first-run.ts'
+import { openSettingsScreen, readSuggestNearest, type SettingsScreenOptions } from './ui/fp/settings-screen.ts'
 import { mountHome, type Home } from './ui/fp/home.ts'
 import { createHomeScreen, type HomeScreen } from './ui/fp/home-screen.ts'
 import type { WayId } from './ui/fp/home-copy.ts'
@@ -242,6 +243,8 @@ let uploadPlaceTarget: { projectId: string | null; areaId: string | null } = { p
 let home: Home | null = null
 /** Home's places and its place switcher (src/ui/fp/home-screen.ts), read again after an upload or a sign-in. */
 let homeScreen: HomeScreen | null = null
+/** Settings > Where things get named, in the web app only: set once the inference router exists (main). */
+let settingsNaming: SettingsScreenOptions['naming'] = null
 /**
  * What Home's ways to scan run, set by the function that owns each method: the upload input (wireContentUpload) and
  * the tripod sheet (mountTripodCapture). A walk is Scan a room's own handler (section 0 of main()).
@@ -713,8 +716,10 @@ async function main() {
       opened: () => {
         if (!readOnlyScanner) void retryPendingFrames(projectStore, undefined, 'picker')
       },
-      // New place is made where the phone is, as the Place sheet made it: the fix's pose with its north (G31).
+      // New place is made where the phone is, as the Place sheet made it: the fix's pose with its north (G31). Only
+      // with Settings > Location > Suggest the nearest place on (0005): off, as it is at first, a place has no pose.
       newPlacePose: () => {
+        if (!readSuggestNearest()) return null
         const fix = newPlaceFix()
         return fix ? fixToGeoPose(fix) : null
       },
@@ -869,6 +874,14 @@ async function main() {
 
   // ── 2. Inference router & early UI mounting (prevents test timeouts) ───────
   const router = new InferenceRouter()
+  // Settings > Where things get named: the scan sheet's AI engine (Server, On-device), in the web app only.
+  if (!isNativeShell()) {
+    settingsNaming = {
+      where: () => (router.path === 'webgpu' ? 'device' : 'server'),
+      get device() { return router.hasWebGPU },
+      set: (where) => router.setMode(where === 'device' ? 'webgpu' : 'server'),
+    }
+  }
 
   // Assigned once the AR provider exists; the export callback below runs on
   // user action, long after assignment.
@@ -3590,7 +3603,6 @@ function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void 
       },
     })
   }
-  // Home's Settings opens the overlay (mountHomePage), as the ? button did, until the Settings page (0005).
 }
 
 /** Show the onboarding overlay from its first step. Resolves when it is finished. */
@@ -3887,6 +3899,22 @@ function openEditorOn(projectId: string | null, scanId: string | null = null, ed
   location.assign(editorPath(`?${query.toString()}`))
 }
 
+/** Settings (src/ui/fp/settings-screen.ts), from Home's Settings. */
+function openHomeSettings(): void {
+  openSettingsScreen({
+    waiting: async () => (scanOutbox ? (await scanOutbox.list()).filter((row) => row.state !== 'synced').length : 0),
+    openWaiting: () => { if (scanOutbox) void openScanList(scanOutbox, document).catch((error: unknown) => console.warn('[scan outbox]', error)) },
+    help: () => { void runOnboarding().then(() => refreshAccountControls()) },
+    // A new server or a sign-in changes what Home and the account controls say.
+    changed: () => {
+      void refreshAccountControls()
+      void homeScreen?.refresh()
+    },
+    naming: settingsNaming,
+    autoPhotos: { on: autoCaptureWanted, set: rememberAutoCapture },
+  })
+}
+
 /**
  * Home (A06, A07) in #start-screen, with Scan a room (#start-ar-btn) pinned at its foot and the start screen's other
  * controls kept under its ways to scan until their tickets move them (docs/factory/29-footprint-redesign/0004).
@@ -3938,8 +3966,8 @@ function mountHomePage(): void {
     }
   }
   home = mountHome(document, container, startButton, {
-    // Settings: today's overlay, with the server, sign-in and legal rows, until the Settings page (0005).
-    settings: () => { void runOnboarding().then(() => refreshAccountControls()) },
+    // Settings (A31, 0005). Help and tips there opens today's overlay.
+    settings: () => { openHomeSettings() },
     connect,
     // A tap before the stores open is kept, and the switcher opens once they have (section 1).
     switchPlace: () => {

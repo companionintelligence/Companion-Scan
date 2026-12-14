@@ -38,6 +38,8 @@ export interface EngineStatus {
   /** The model in use, as /health names it, e.g. "Ollama/qwen3-vl:4b". */
   model: string
   engineLoadState: 'loading' | 'ready' | 'failed'
+  /** The server's version, when it names one (Settings > Your server > Details). */
+  version?: string
 }
 
 export interface SignInStatus {
@@ -167,7 +169,7 @@ export function ftueRowText(row: FtueRow): string {
 }
 
 interface MemoryReply { enabled?: unknown, reachable?: unknown }
-interface HealthReply { model?: unknown, engineLoadState?: unknown }
+interface HealthReply { model?: unknown, engineLoadState?: unknown, version?: unknown }
 interface SignInReply { enabled?: unknown }
 
 async function getJson<T extends object>(fetchFn: typeof fetch, path: string): Promise<T | typeof SIGNED_OUT | null> {
@@ -261,7 +263,7 @@ function toEngine(r: HealthReply | null): EngineStatus | null {
   if (!r || typeof r.model !== 'string') return null
   const state = r.engineLoadState
   if (state !== 'loading' && state !== 'ready' && state !== 'failed') return null
-  return { model: r.model, engineLoadState: state }
+  return typeof r.version === 'string' ? { model: r.model, engineLoadState: state, version: r.version } : { model: r.model, engineLoadState: state }
 }
 
 /**

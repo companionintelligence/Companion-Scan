@@ -133,15 +133,15 @@ test('the words Home draws from outside its copy module are still in their files
   assert.deepEqual(homeMirrorsMissing(), [], 'update HOME_MIRRORS in tests/support/startup-budget.ts')
 })
 
-test('the onboarding overlay is Settings\' stand-in, not on the way to the camera, and keeps its own ceiling', () => {
-  // Since Home (0004) the overlay opens only from Settings and ?onboarding=1. A phone that has not finished
-  // onboarding reads the first run (counted below); an installed app opens on Home. So its words are held to their own
-  // ceiling and not added to Home's.
+test('the onboarding overlay is Settings\' Help and tips, not on the way to the camera. It keeps its own ceiling', () => {
+  // Since Settings (0005) the overlay opens only from Settings > Help and tips and ?onboarding=1. A phone that has not
+  // finished onboarding reads the first run (counted below); an installed app opens on Home. So its words are held to
+  // their own ceiling and not added to Home's.
   const main = read('src/main.ts')
   const opened = [...main.matchAll(/runOnboarding\(\)\.then/g)].length
-  assert.equal(opened, 2, 'runOnboarding() is called from ?onboarding=1 and from Settings, nowhere else')
+  assert.equal(opened, 2, 'runOnboarding() is called from ?onboarding=1 and from Help and tips, nowhere else')
   assert.match(main, /else if \(onboarding === 'overlay'\) void runOnboarding\(\)/)
-  assert.match(main, /settings: \(\) => \{ void runOnboarding\(\)/)
+  assert.match(main, /help: \(\) => \{ void runOnboarding\(\)/)
   assert.ok(
     readStaticCopy().onboarding <= ONBOARDING_WORDS_MAX,
     `onboarding bodies are ${readStaticCopy().onboarding} words, budget ${ONBOARDING_WORDS_MAX}`,

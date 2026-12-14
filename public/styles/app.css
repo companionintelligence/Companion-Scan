@@ -3854,6 +3854,42 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-move-list { margin-top: 12px; }
 .page-scan .fp-move-choice { cursor: pointer; }
 .page-scan .fp-move-choice:not(.is-selected) .fp-row-check { visibility: hidden; }
+
+/* Settings (A31, 0005): the server first under its own heading, with what goes to it, then a 24 px gap and the app's own
+   settings. Rows carry no icons except the server and the one destructive row, whose icon is red with Text words: a
+   page never carries red text. A warning's pill takes the value's place and one line in Text says what waits. */
+.page-scan .fp-settings .fp-page-body > * { flex-shrink: 0; }
+.page-scan .fp-settings .fp-set-rows { display: flex; flex-direction: column; }
+.page-scan .fp-settings .fp-set-rows > * { flex-shrink: 0; }
+.page-scan .fp-settings .fp-set-title { margin-top: 12px; }
+.page-scan .fp-settings .fp-row-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.page-scan .fp-settings .fp-row-head > .fp-row-title { flex: 1; min-width: 0; }
+.page-scan .fp-settings .fp-row-note { margin-top: 4px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--foreground); }
+.page-scan .fp-settings .fp-set-server { --fp-row-inset: 0px; }
+.page-scan .fp-settings .fp-row.is-danger .fp-row-lead { color: var(--destructive); }
+.page-scan .fp-settings .fp-set-group { margin-top: 24px; }
+.page-scan .fp-settings .fp-list-item > .fp-btn.is-text { margin-left: -12px; }
+/* Settings > Your server: the name, the full host to check against Companion Hub, the state, then what it does for you.
+   The version, model and sign-in wait under Details. */
+.page-scan .fp-settings .fp-set-host { margin-top: 4px; }
+.page-scan .fp-settings .fp-set-status { margin-top: 12px; }
+.page-scan .fp-settings .fp-set-problem { margin-top: 12px; }
+.page-scan .fp-settings .fp-set-problem + .fp-btn { align-self: flex-start; margin-top: 12px; }
+.page-scan .fp-settings .fp-set-rows > .fp-list:first-child, .page-scan .fp-settings .fp-set-rows > p + .fp-list { margin-top: 16px; }
+.page-scan .fp-settings .fp-row-lead.is-ok { color: var(--success); }
+.page-scan .fp-settings .fp-row-lead.is-warn { color: var(--warning); }
+.page-scan .fp-settings .fp-set-change { margin-top: 24px; }
+.page-scan .fp-settings .fp-set-details {
+        display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+        min-height: 48px; margin-top: 8px; padding: 0;
+        border: 0; background: transparent; color: var(--foreground); cursor: pointer;
+        font: var(--scan-type-row); letter-spacing: 0.2pt;
+      }
+.page-scan .fp-settings .fp-set-details > .fp-icon { color: var(--muted-foreground); transition: transform 150ms ease; }
+.page-scan .fp-settings .fp-set-details[aria-expanded="true"] > .fp-icon { transform: rotate(180deg); }
+.page-scan .fp-settings .fp-set-rows > .fp-seg { margin-top: 16px; }
+.page-scan .fp-settings .fp-set-version { margin-top: 4px; }
+.page-scan .fp-settings .fp-set-version + .fp-list { margin-top: 16px; }
 @media (prefers-reduced-motion: reduce) {
         .page-scan #start-ar-btn[aria-busy="true"]:disabled { animation: none; opacity: 0.7; }
       }

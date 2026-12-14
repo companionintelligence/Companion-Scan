@@ -9,7 +9,8 @@ import { h, iconEl, type Child } from './dom.ts'
 
 export type RowTrailing =
   | { kind: 'chevron' }
-  | { kind: 'value', text: string }
+  /** A value in Muted, with a chevron after it when the row opens a page (Appearance  Match phone  >). */
+  | { kind: 'value', text: string, opens?: boolean }
   | { kind: 'check', text: string }
   | { kind: 'control', element: HTMLElement }
 
@@ -46,28 +47,30 @@ export function fpRow(doc: Document, options: RowOptions): HTMLElement {
   const trailing = rowTrailing(doc, options.trailing)
 
   if (options.onClick && !options.unavailable && options.trailing?.kind !== 'control') {
-    const button = h(doc, 'button', classes.join(' '), { type: 'button' }, [lead, main, trailing])
+    const button = h(doc, 'button', classes.join(' '), { type: 'button' }, [lead, main, ...trailing])
     if (options.trailing?.kind === 'check') button.setAttribute('aria-current', 'true')
     button.addEventListener('click', () => options.onClick?.())
     return button
   }
-  const row = h(doc, 'div', classes.join(' '), {}, [lead, main, trailing])
+  const row = h(doc, 'div', classes.join(' '), {}, [lead, main, ...trailing])
   if (options.unavailable) row.setAttribute('aria-disabled', 'true')
   return row
 }
 
-function rowTrailing(doc: Document, trailing: RowTrailing | undefined): Child {
+function rowTrailing(doc: Document, trailing: RowTrailing | undefined): Child[] {
   switch (trailing?.kind) {
     case 'chevron':
-      return h(doc, 'span', 'fp-row-trail', {}, [iconEl(doc, 'chevron-right')])
-    case 'value':
-      return h(doc, 'span', 'fp-row-value', {}, [trailing.text])
+      return [h(doc, 'span', 'fp-row-trail', {}, [iconEl(doc, 'chevron-right')])]
+    case 'value': {
+      const value = h(doc, 'span', 'fp-row-value', {}, [trailing.text])
+      return trailing.opens ? [value, h(doc, 'span', 'fp-row-trail', {}, [iconEl(doc, 'chevron-right')])] : [value]
+    }
     case 'check':
-      return h(doc, 'span', 'fp-row-check', {}, [iconEl(doc, 'check', 16), trailing.text])
+      return [h(doc, 'span', 'fp-row-check', {}, [iconEl(doc, 'check', 16), trailing.text])]
     case 'control':
-      return trailing.element
+      return [trailing.element]
     default:
-      return null
+      return []
   }
 }
 

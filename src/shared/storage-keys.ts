@@ -304,6 +304,14 @@ export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'
 export const AUTO_CAPTURE_KEY = 'companion-scan-auto-capture'
 
 /**
+ * localStorage key: Settings > Location > Suggest the nearest place (wave 29, 0005), '1' when on. Off at first, as the
+ * design has it: with it off, New place sends no pose, so a place has no pin until it is turned on. Read and written by
+ * src/ui/fp/settings-screen.ts. Brand new; treat it as frozen from here on, because renaming it turns the switch off
+ * on every device that turned it on.
+ */
+export const SUGGEST_NEAREST_KEY = 'companion-scan-suggest-nearest'
+
+/**
  * localStorage key: which tags each scan this device uploaded holds, as JSON `[{filename, objectIds, at}]`, newest last
  * (src/scene/uploaded-tags.ts). A tag edited or deleted after its scan went up is sent to those scans (TAM-5). Renaming it
  * forgets them: an edit made after that reaches only the phone and the next scan it uploads.

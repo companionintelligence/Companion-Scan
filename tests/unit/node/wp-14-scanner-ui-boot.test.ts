@@ -77,7 +77,7 @@ test('F-14: onboarding and the sign-in return are wired before main() can return
   assert.doesNotMatch(mainBody, /await runOnboarding/, 'the boot waits on nothing the overlay does')
 })
 
-test('F-14: Home paints under the overlay its Settings opens, where the help button used to', () => {
+test('F-14: Home paints under Settings and under the overlay its Help and tips opens, where the help button used to', () => {
   const css = readFileSync(new URL('../../../public/styles/app.css', import.meta.url), 'utf8')
   const z = (selector: string) => {
     const rule = new RegExp(`\\.page-scan ${selector.replace(/\./g, '\\.')} \\{[^}]*?z-index: (\\d+)`).exec(css)
@@ -87,7 +87,9 @@ test('F-14: Home paints under the overlay its Settings opens, where the help but
   assert.ok(z('#start-screen.fp-page') < z('#onboarding-overlay'), 'the overlay opens over Home')
   assert.ok(z('#start-screen.fp-page') < z('.fp-page'), 'the redesign\'s other pages open over Home')
   const home = topLevelFunction('mountHomePage')
-  assert.match(home, /settings: \(\) => \{ void runOnboarding\(\)/, 'Settings opens the overlay until the Settings page (0005)')
+  assert.match(home, /settings: \(\) => \{ openHomeSettings\(\) \}/, 'Settings is a page (0005)')
+  // Help and tips closes Settings first, so the overlay opens over Home (src/ui/fp/settings-screen.ts).
+  assert.match(topLevelFunction('openHomeSettings'), /help: \(\) => \{ void runOnboarding\(\)/)
 })
 
 // ── F-16: the web runtimes, tried in order ───────────────────────────────────────────────────────
