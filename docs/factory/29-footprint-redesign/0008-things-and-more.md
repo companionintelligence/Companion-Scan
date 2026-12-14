@@ -199,7 +199,7 @@ None.
   and Undo; Yes; Rename; Add a thing with a miss and a hit; a dot card; a bubble; More's rows; Pause photos and its
   pill; Discard with Keep scanning and with Discard; Back with no sheet open; screenshots of each state.
 - [x] The specs and unit tests that pinned the rail, the tag sheet and the Objects tab, changed to the new ones.
-- [ ] `npm run verify`.
+- [x] `npm run verify`.
 
 ```
 npx tsc --noEmit -p .
@@ -233,5 +233,5 @@ VITE_URL=https://localhost:5193 npx playwright test --project=chromium-mock mock
 4. [x] Add a thing.
 5. [x] More, Sending, Pause photos, Discard and Leave this scan?.
 6. [x] Wiring in `src/main.ts`; the rail, tag sheet and Objects tab out.
-7. [ ] The old tests changed; the browser spec; `verify`.
+7. [x] The old tests changed; the browser spec; `verify`.
 8. [ ] The Fold7 run.
