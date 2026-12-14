@@ -164,6 +164,14 @@ export const PORTAL_SIGN_IN_PENDING_KEY = 'companion-scan-portal-sign-in'
 export const OFFLINE_QUEUE_DB_NAME = 'companion-scan-offline-queue'
 
 /**
+ * IndexedDB database name for the scan outbox (src/capture/scan-outbox-page.ts): every scan a writer page captured and
+ * the server has not yet confirmed, with its bytes. Its two stores, `scans` and `bodies`, are at version 1. Brand new, so
+ * nothing depends on the name yet, and frozen from here on: renaming it leaves every scan waiting on a phone unreachable
+ * under the old name (CLAUDE.md, "Do not rename").
+ */
+export const SCAN_OUTBOX_DB_NAME = 'companion-scan-outbox'
+
+/**
  * IndexedDB database name for camera frames the server refused for sign-in, kept until they can be sent
  * (src/capture/held-frames.ts). Brand new, frozen from here on: renaming it strands the frames of anyone who has
  * some waiting, where they can be neither sent nor deleted.

@@ -111,9 +111,11 @@ export interface ReanchorView {
 
 /**
  * What became of saving the scan so far. 'kept' is a phone app with no Scan server, which keeps the model on the phone.
- * 'failed' means nothing was ended and nothing was lost.
+ * 'held' is a scan the server refused that the scan outbox keeps on the phone, for the person to retry or delete
+ * (src/capture/scan-outbox.ts): it is ended, and it is not sent again on its own. 'failed' means nothing was ended and
+ * nothing was lost.
  */
-export type FinishOutcome = 'uploaded' | 'queued' | 'kept' | 'empty' | 'failed'
+export type FinishOutcome = 'uploaded' | 'queued' | 'kept' | 'held' | 'empty' | 'failed'
 
 /** Everything that belongs to the page and not to the flow. */
 export interface ReanchorHost {

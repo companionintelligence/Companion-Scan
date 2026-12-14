@@ -1,0 +1,692 @@
+/**
+ * The scan outbox (src/capture/scan-outbox.ts): the state machine, and the queue run against an in-memory store and a
+ * fake server. A scan is kept before it is sent, sent again until the server holds it, answered from the server's
+ * replay when a reply was lost, and never deleted by the queue because the server refused it.
+ *
+ * The page's IndexedDB store and its upload are in tests/unit/node/scan_outbox_page.test.ts.
+ *
+ * Run: npm run test:scan-outbox
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  BACKOFF_FIRST_MS,
+  BACKOFF_MAX_MS,
+  MAX_SYNC_TRIES,
+  SYNCED_KEPT,
+  UPLOAD_MAX_GLB_BYTES,
+  backoffMs,
+  createScanOutbox,
+  nextRecord,
+  scanOutboxStateText,
+  uploadKeyOf,
+  verdictOf,
+  type CapturedScan,
+  type ScanBody,
+  type ScanOutboxEnv,
+  type ScanOutboxRecord,
+  type ScanOutboxStore,
+} from '../../../src/capture/scan-outbox.ts'
+import { HELD_RETRY_MS, type QueueNotice } from '../../../src/page-upload-queue.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+
+// ── Fixtures ──────────────────────────────────────────────────────────────────────────────────────
+
+const T0 = Date.UTC(2026, 11, 13, 9, 0, 0)
+
+function row(overrides: Partial<ScanOutboxRecord> = {}): ScanOutboxRecord {
+  return {
+    localId: 'scan-1-abc',
+    filename: 'room-scan-a.glb',
+    createdAt: T0,
+    updatedAt: T0,
+    sizeBytes: 16,
+    objectIds: [],
+    scanKey: 'entry-1',
+    autoSaved: false,
+    uploadKey: 'sess-abc:scan-1-abc',
+    state: 'queued',
+    attempts: 0,
+    nextAttemptAt: 0,
+    reason: null,
+    serverFilename: null,
+    syncedAt: null,
+    ...overrides,
+  }
+}
+
+const body = (size = 16, tag = 'a'): ScanBody => ({
+  glb: new Uint8Array(size).fill(tag.charCodeAt(0)),
+  metadata: JSON.stringify({ scanName: `room-scan-${tag}`, detectionCount: 1 }),
+  roomPlan: null,
+  crops: [{ objectId: 'obj-1', jpeg: new Uint8Array([1, 2, 3]) }],
+})
+
+const scan = (tag = 'a', overrides: Partial<CapturedScan> = {}): CapturedScan => ({
+  filename: `room-scan-${tag}.glb`,
+  sessionId: 'sess-abc',
+  scanKey: 'entry-1',
+  autoSaved: false,
+  objectIds: ['obj-1'],
+  body: body(16, tag),
+  ...overrides,
+})
+
+const json = (status: number, value: unknown, headers: Record<string, string> = {}): Response =>
+  new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', ...headers } })
+
+const queuedOffline = (): Response =>
+  new Response(JSON.stringify({ ok: false, queuedOffline: true }), { status: 202, headers: { 'X-Companion-Queued-Offline': '1' } })
+
+/** An in-memory store with the same rules as the IndexedDB one: a row never overwrites, and a body is kept beside its row. */
+function memoryStore() {
+  const rows = new Map<string, ScanOutboxRecord>()
+  const bodies = new Map<string, ScanBody>()
+  const store: ScanOutboxStore = {
+    async list() {
+      return [...rows.values()].map((record) => structuredClone(record))
+    },
+    async add(record, scanBody) {
+      if (rows.has(record.localId)) throw new Error('ConstraintError: the row already exists')
+      rows.set(record.localId, structuredClone(record))
+      bodies.set(record.localId, structuredClone(scanBody))
+    },
+    async body(localId) {
+      const found = bodies.get(localId)
+      return found ? structuredClone(found) : null
+    },
+    async put(record) {
+      rows.set(record.localId, structuredClone(record))
+    },
+    async dropBody(localId) {
+      bodies.delete(localId)
+    },
+    async remove(localId) {
+      rows.delete(localId)
+      bodies.delete(localId)
+    },
+  }
+  return { store, rows, bodies }
+}
+
+/** Lets every queued promise and write settle. */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+interface Sent {
+  filename: string
+  uploadKey: string
+  body: ScanBody
+}
+
+/** A page with an outbox: its clock, its connection, its server, and what it tells the person. */
+function harness(options: { online?: boolean; random?: number; maxGlbBytes?: number; store?: ReturnType<typeof memoryStore> } = {}) {
+  const memory = options.store ?? memoryStore()
+  let now = T0
+  let online = options.online ?? true
+  const sent: Sent[] = []
+  const notices: QueueNotice[] = []
+  const synced: ScanOutboxRecord[] = []
+  let answer: (sent: Sent, call: number) => Promise<Response> = async () => json(200, { filename: 'server-1.glb', size: 16, job: 'job-1' })
+  let ids = 0
+  const env: ScanOutboxEnv = {
+    store: memory.store,
+    send: async (scanBody, filename, uploadKey) => {
+      const attempt: Sent = { filename, uploadKey, body: scanBody }
+      sent.push(attempt)
+      return answer(attempt, sent.length)
+    },
+    online: () => online,
+    now: () => now,
+    random: () => options.random ?? 0.5,
+    newId: (at) => {
+      ids += 1
+      return `scan-${at}-${ids}`
+    },
+    notify: (notice) => notices.push(notice),
+    synced: (record) => synced.push(record),
+    maxGlbBytes: options.maxGlbBytes,
+  }
+  const outbox = createScanOutbox(env)
+  return {
+    outbox,
+    memory,
+    sent,
+    notices,
+    synced,
+    setOnline: (value: boolean) => {
+      online = value
+    },
+    advance: (ms: number) => {
+      now += ms
+    },
+    answerWith: (fn: (sent: Sent, call: number) => Promise<Response>) => {
+      answer = fn
+    },
+  }
+}
+
+/**
+ * The server, as far as a replay goes: a repeat with the same key and bytes gets the first reply and stores nothing,
+ * as server/scan_upload_replay.ts does within its window.
+ */
+function fakeServer() {
+  const replies = new Map<string, Record<string, unknown>>()
+  let stored = 0
+  const answer = async (attempt: Sent): Promise<Response> => {
+    const fingerprint = `${attempt.uploadKey}\n${attempt.body.metadata}\n${attempt.body.glb.byteLength}:${attempt.body.glb[0]}`
+    const replay = replies.get(fingerprint)
+    if (replay) return json(200, replay, { 'Idempotent-Replayed': 'true' })
+    stored += 1
+    const reply = { filename: `1765-${stored}_${attempt.filename}`, size: attempt.body.glb.byteLength, job: `job-${stored}` }
+    replies.set(fingerprint, reply)
+    return json(200, reply)
+  }
+  return { answer, stored: () => stored }
+}
+
+// ── The state machine ─────────────────────────────────────────────────────────────────────────────
+
+test('a row moves from sending to synced, and nothing moves a synced row', () => {
+  const sending = nextRecord(row({ state: 'queued' }), { type: 'sending', at: T0 })
+  assert.equal(sending.state, 'uploading')
+  const synced = nextRecord(sending, { type: 'synced', filename: 'server-1.glb', at: T0 + 5 })
+  assert.equal(synced.state, 'synced')
+  assert.equal(synced.serverFilename, 'server-1.glb')
+  assert.equal(synced.attempts, 0)
+  assert.throws(() => nextRecord(synced, { type: 'sending', at: T0 }), /not a change from synced/)
+  assert.throws(() => nextRecord(synced, { type: 'retry', at: T0 }), /not a change from synced/)
+})
+
+test('a send can only start from local or queued, and an answer can only come from uploading', () => {
+  assert.throws(() => nextRecord(row({ state: 'uploading' }), { type: 'sending', at: T0 }))
+  assert.throws(() => nextRecord(row({ state: 'failed' }), { type: 'sending', at: T0 }))
+  assert.throws(() => nextRecord(row({ state: 'queued' }), { type: 'synced', filename: 'x.glb', at: T0 }))
+  assert.throws(() => nextRecord(row({ state: 'local' }), { type: 'tried-again', reason: 'x', delayMs: 1, at: T0 }))
+})
+
+test('a scan can be refused before any try, and a synced scan is never refused or sent again', () => {
+  const refused = nextRecord(row({ state: 'queued' }), { type: 'refused', reason: 'too large to send', at: T0 })
+  assert.equal(refused.state, 'failed')
+  assert.throws(() => nextRecord(row({ state: 'synced' }), { type: 'refused', reason: 'x', at: T0 }))
+})
+
+test('waiting for a connection is not a failed try: the count stays, and the row is due as soon as the phone is online', () => {
+  const uploading = row({ state: 'uploading', attempts: 2, nextAttemptAt: T0 + 999 })
+  const waiting = nextRecord(uploading, { type: 'waiting', at: T0 })
+  assert.equal(waiting.state, 'queued')
+  assert.equal(waiting.attempts, 2)
+  assert.equal(waiting.nextAttemptAt, 0)
+})
+
+test('an interrupted send is due again, with its count and its key kept', () => {
+  const back = nextRecord(row({ state: 'uploading', attempts: 1 }), { type: 'interrupted', at: T0 })
+  assert.equal(back.state, 'queued')
+  assert.equal(back.attempts, 1)
+  assert.equal(back.uploadKey, 'sess-abc:scan-1-abc')
+})
+
+test('a failed try is counted and due after its wait', () => {
+  const tried = nextRecord(row({ state: 'uploading' }), { type: 'tried-again', reason: 'the server did not take it (503)', delayMs: 15_000, at: T0 })
+  assert.equal(tried.state, 'queued')
+  assert.equal(tried.attempts, 1)
+  assert.equal(tried.nextAttemptAt, T0 + 15_000)
+  assert.equal(tried.reason, 'the server did not take it (503)')
+})
+
+test('the wait starts at 15 s, doubles, and stops at 30 min, give or take a fifth', () => {
+  assert.equal(BACKOFF_FIRST_MS, 15_000)
+  assert.equal(BACKOFF_MAX_MS, 30 * 60_000)
+  const waits = [1, 2, 3, 4, 5].map((attempts) => backoffMs(attempts, 0.5))
+  assert.deepEqual(waits, [15_000, 30_000, 60_000, 120_000, 240_000])
+  assert.equal(backoffMs(20, 0.5), BACKOFF_MAX_MS)
+  assert.equal(backoffMs(1, 0), Math.round(15_000 * 0.8))
+  assert.ok(backoffMs(1, 0.999) <= Math.round(15_000 * 1.2))
+})
+
+test('the count of failed tries ends at MAX_SYNC_TRIES, and the row is then failed with that count and the last reason', () => {
+  let current = row({ state: 'uploading' })
+  for (let n = 1; n < MAX_SYNC_TRIES; n++) {
+    current = nextRecord(current, { type: 'tried-again', reason: 'could not reach the server', delayMs: 1, at: T0 })
+    assert.equal(current.state, 'queued', `try ${n} is still queued`)
+    current = nextRecord(current, { type: 'sending', at: T0 })
+  }
+  const last = nextRecord(current, { type: 'tried-again', reason: 'could not reach the server', delayMs: 1, at: T0 })
+  assert.equal(MAX_SYNC_TRIES, 24)
+  assert.equal(last.state, 'failed')
+  assert.equal(last.attempts, MAX_SYNC_TRIES)
+  assert.equal(last.reason, `gave up after ${MAX_SYNC_TRIES} tries: could not reach the server`)
+})
+
+test('a retry starts a failed row again with its count reset, and a queued row is due now', () => {
+  const failed = row({ state: 'failed', attempts: 24, reason: 'the server refused it (400)' })
+  const again = nextRecord(failed, { type: 'retry', at: T0 })
+  assert.equal(again.state, 'queued')
+  assert.equal(again.attempts, 0)
+  assert.equal(again.reason, null)
+  const due = nextRecord(row({ state: 'queued', nextAttemptAt: T0 + 60_000 }), { type: 'retry', at: T0 })
+  assert.equal(due.state, 'queued')
+  assert.equal(due.nextAttemptAt, 0)
+  assert.throws(() => nextRecord(row({ state: 'uploading' }), { type: 'retry', at: T0 }))
+})
+
+test('a scan kept with no connection is due now when it is retried, and a scan on the server or being sent is not', () => {
+  const again = nextRecord(row({ state: 'local', nextAttemptAt: T0 + 60_000 }), { type: 'retry', at: T0 })
+  assert.equal(again.state, 'local')
+  assert.equal(again.nextAttemptAt, 0)
+  assert.throws(() => nextRecord(row({ state: 'synced' }), { type: 'retry', at: T0 }))
+})
+
+test('a refusal marks the row failed with its reason, and leaves its count as it was', () => {
+  const refused = nextRecord(row({ state: 'uploading' }), { type: 'refused', reason: 'the server refused it (400)', at: T0 })
+  assert.equal(refused.state, 'failed')
+  assert.equal(refused.reason, 'the server refused it (400)')
+})
+
+// ── What the server's answer means ────────────────────────────────────────────────────────────────
+
+test('a 2xx that names the file is the server holding the scan, a replayed reply included', async () => {
+  assert.deepEqual(await verdictOf(json(200, { filename: 'server-1.glb' })), { kind: 'synced', filename: 'server-1.glb' })
+  assert.deepEqual(await verdictOf(json(200, { filename: 'server-1.glb' }, { 'Idempotent-Replayed': 'true' })), { kind: 'synced', filename: 'server-1.glb' })
+})
+
+test('a 2xx with no file name is tried again, not taken for the scan being held', async () => {
+  assert.equal((await verdictOf(json(200, {}))).kind, 'tried-again')
+  assert.equal((await verdictOf(new Response('not json', { status: 200 }))).kind, 'tried-again')
+})
+
+test('a queued-offline answer is a wait, not a send', async () => {
+  assert.deepEqual(await verdictOf(queuedOffline()), { kind: 'waiting' })
+})
+
+test('401, 403, 408, 429 and 5xx are tried again, the way the worker retries them', async () => {
+  for (const status of [401, 403, 408, 429, 500, 503]) {
+    const verdict = await verdictOf(json(status, { error: 'x' }))
+    assert.equal(verdict.kind, 'tried-again', `${status} is tried again`)
+    assert.equal(verdict.kind === 'tried-again' ? verdict.status : 0, status)
+  }
+})
+
+test('413 and every other refusal are kept as failed, with the reason; 413 names the limit the server gave', async () => {
+  const large = await verdictOf(json(413, { error: 'scan exceeds', maxBytes: 300_000_000 }))
+  assert.equal(large.kind, 'refused')
+  assert.equal(large.kind === 'refused' && large.reason, 'too large for the server (it takes up to 300 MB)')
+  const bad = await verdictOf(json(400, { error: 'Missing file field' }))
+  assert.deepEqual(bad, { kind: 'refused', reason: 'the server refused it (400)', status: 400 })
+})
+
+// ── The upload key ────────────────────────────────────────────────────────────────────────────────
+
+test('the key names the session, or no-session, then the row id', () => {
+  assert.equal(uploadKeyOf('sess-abc', 'scan-1-abc'), 'sess-abc:scan-1-abc')
+  assert.equal(uploadKeyOf(null, 'scan-1-abc'), 'no-session:scan-1-abc')
+  assert.equal(uploadKeyOf('has a space', 'scan-1-abc'), 'no-session:scan-1-abc', 'a session the server cannot read as a header is not sent')
+  assert.equal(uploadKeyOf('s'.repeat(101), 'scan-1-abc'), 'no-session:scan-1-abc')
+})
+
+test('every key the outbox sends is a printable header under the server\'s length limit', async () => {
+  const limits = JSON.parse(readFileSync(join(ROOT, 'tests/fixtures/scan-contract/limits.json'), 'utf8')) as { uploadKeyMaxChars: number }
+  const h = harness({ online: true })
+  await h.outbox.capture(scan('a', { sessionId: 's'.repeat(100) }))
+  const key = h.sent[0]!.uploadKey
+  assert.ok(key.length <= limits.uploadKeyMaxChars)
+  assert.match(key, /^[\x21-\x7e]+$/)
+})
+
+// ── The queue ─────────────────────────────────────────────────────────────────────────────────────
+
+test('online, a captured scan is kept, sent once with its key, reported as uploaded, and its bytes are dropped', async () => {
+  const h = harness({ online: true })
+  const result = await h.outbox.capture(scan('a'))
+  assert.deepEqual(result, { outcome: 'uploaded', filename: 'server-1.glb' })
+  assert.equal(h.sent.length, 1)
+  assert.match(h.sent[0]!.uploadKey, /^sess-abc:scan-/)
+  await settle()
+  const [record] = await h.outbox.list()
+  assert.equal(record!.state, 'synced')
+  assert.equal(h.memory.bodies.size, 0, 'the server holds it, so the phone keeps no copy of the bytes')
+  assert.deepEqual(h.synced, [], 'the export that sent it already told the tags, so the background does not')
+  assert.deepEqual(h.notices, [], 'the export reports its own result; no queue notice for it')
+})
+
+test('offline, a captured scan is kept as local, nothing is sent, and the page is told it is queued', async () => {
+  const h = harness({ online: false })
+  const result = await h.outbox.capture(scan('a'))
+  assert.equal(result.outcome, 'queued')
+  assert.equal(h.sent.length, 0)
+  const [record] = await h.outbox.list()
+  assert.equal(record!.state, 'local')
+  assert.equal(h.memory.bodies.size, 1, 'the bytes are kept before anything else happens')
+  assert.deepEqual(h.notices, [{ type: 'offline-queued', queueId: record!.localId, url: '/upload-scan', method: 'POST', kind: 'scan' }])
+})
+
+test('reconnect: the next pass sends a local scan once, and tells the page it is on the server now', async () => {
+  const h = harness({ online: false })
+  await h.outbox.capture(scan('a'))
+  h.setOnline(true)
+  await h.outbox.flush('online')
+  assert.equal(h.sent.length, 1)
+  const [record] = await h.outbox.list()
+  assert.equal(record!.state, 'synced')
+  assert.equal(h.memory.bodies.size, 0)
+  assert.deepEqual(h.notices.filter((n) => n.type === 'offline-flushed').map((n) => n.queueId), [record!.localId])
+  assert.equal(h.synced.length, 1)
+  assert.equal(h.synced[0]!.serverFilename, 'server-1.glb')
+  assert.deepEqual(h.synced[0]!.objectIds, ['obj-1'], 'the tags travel with the scan, for the page to record')
+})
+
+test('a scan kept offline is sent now from the list once the phone is back, without waiting for the next pass', async () => {
+  const h = harness({ online: false })
+  const kept = await h.outbox.capture(scan('a'))
+  const id = kept.outcome === 'queued' ? kept.localId : ''
+  h.setOnline(true)
+  assert.equal(await h.outbox.retry(id), true)
+  await h.outbox.flush('timer')
+  assert.equal(h.sent.length, 1)
+  assert.equal((await h.outbox.list())[0]!.state, 'synced')
+})
+
+test('a server that does not answer keeps the scan queued, and the next try waits for its wait', async () => {
+  const h = harness({ online: true })
+  h.answerWith(async () => json(503, { error: 'busy' }))
+  const result = await h.outbox.capture(scan('a'))
+  assert.equal(result.outcome, 'queued')
+  const [record] = await h.outbox.list()
+  assert.equal(record!.state, 'queued')
+  assert.equal(record!.attempts, 1)
+  assert.equal(record!.reason, 'the server did not take it (503)')
+  h.answerWith(async () => json(200, { filename: 'server-1.glb' }))
+  await h.outbox.flush('timer')
+  assert.equal(h.sent.length, 1, 'the wait has not passed, so nothing is sent')
+  h.advance(15_000)
+  await h.outbox.flush('timer')
+  assert.equal(h.sent.length, 2)
+  assert.equal((await h.outbox.list())[0]!.state, 'synced')
+})
+
+test('a try that cannot reach the server is counted; one made while the phone is offline is not', async () => {
+  const h = harness({ online: true })
+  h.answerWith(async () => {
+    throw new TypeError('Failed to fetch')
+  })
+  await h.outbox.capture(scan('a'))
+  assert.equal((await h.outbox.list())[0]!.attempts, 1, 'the server could not be reached while the phone said it was online')
+  h.setOnline(false)
+  h.advance(60 * 60_000)
+  await h.outbox.flush('timer')
+  assert.equal(h.sent.length, 1, 'offline, nothing is tried')
+  assert.equal((await h.outbox.list())[0]!.attempts, 1)
+})
+
+test('a scan the server refuses is kept as failed with its bytes, and no timer sends it again', async () => {
+  const h = harness({ online: true })
+  h.answerWith(async () => json(413, { error: 'scan exceeds', maxBytes: 300_000_000 }))
+  const result = await h.outbox.capture(scan('a'))
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.outcome === 'failed' && result.localId !== null, true, 'the scan is still on the phone, so the export can say so')
+  assert.equal(h.memory.bodies.size, 1)
+  h.advance(24 * 60 * 60_000)
+  await h.outbox.flush('timer')
+  assert.equal(h.sent.length, 1, 'the same bytes would get the same answer, so the outbox does not send them again by itself')
+  const [record] = await h.outbox.list()
+  assert.equal(record!.state, 'failed')
+  assert.match(record!.reason ?? '', /too large for the server/)
+})
+
+test('a 401, 403, 408 or 429 keeps the scan queued to be tried again, rather than refused', async () => {
+  for (const status of [401, 403, 408, 429]) {
+    const h = harness({ online: true })
+    h.answerWith(async () => json(status, { error: 'x' }))
+    const result = await h.outbox.capture(scan('a'))
+    assert.equal(result.outcome, 'queued', `${status} is tried again`)
+    assert.equal((await h.outbox.list())[0]!.state, 'queued')
+  }
+})
+
+test('a 401 or 403 is a sign-in wait: not counted, tried again 15 minutes on, and tried at once when the person is back from signing in', async () => {
+  for (const status of [401, 403]) {
+    const h = harness({ online: true })
+    h.answerWith(async () => json(status, { error: 'sign in' }))
+    const result = await h.outbox.capture(scan('a'))
+    assert.equal(result.outcome, 'queued', `${status}: kept, not failed`)
+    assert.equal(result.outcome === 'queued' && result.heldForSignIn, true, `${status}: the page is told the person must sign in`)
+    const [held] = await h.outbox.list()
+    assert.equal(held!.state, 'queued')
+    assert.equal(held!.attempts, 0, 'a sign-in wait is not a counted failure')
+    assert.equal(scanOutboxStateText(held!), 'Saved on this phone. It is sent after you sign in.')
+    h.advance(HELD_RETRY_MS - 1)
+    await h.outbox.flush('timer')
+    assert.equal(h.sent.length, 1, 'not tried again before 15 minutes')
+    h.advance(1)
+    await h.outbox.flush('timer')
+    assert.equal(h.sent.length, 2, 'tried again at 15 minutes')
+    assert.deepEqual(h.notices, [], 'a sign-in wait tells the page nothing: the export and the list say it')
+    h.answerWith(async () => json(200, { filename: 'server-2.glb' }))
+    await h.outbox.flush('retry')
+    assert.equal((await h.outbox.list())[0]!.state, 'synced', 'tried at once when the person is back from signing in')
+  }
+})
+
+test('a scan larger than the largest one the app sends is refused without a send', async () => {
+  const h = harness({ online: true, maxGlbBytes: 8 })
+  const result = await h.outbox.capture(scan('a'))
+  assert.equal(result.outcome, 'failed')
+  assert.equal(h.sent.length, 0, 'nothing is sent that the server would refuse')
+  assert.match((await h.outbox.list())[0]!.reason ?? '', /too large to send/)
+  assert.equal(UPLOAD_MAX_GLB_BYTES, 290_000_000, 'the default is the contract limit, not a guess')
+})
+
+test('after 24 counted failures the scan is failed, and a retry sends it again', async () => {
+  const h = harness({ online: true })
+  h.answerWith(async () => json(503, { error: 'busy' }))
+  await h.outbox.capture(scan('a'))
+  for (let n = 1; n < MAX_SYNC_TRIES; n++) {
+    h.advance(BACKOFF_MAX_MS)
+    await h.outbox.flush('timer')
+  }
+  const [failed] = await h.outbox.list()
+  assert.equal(failed!.state, 'failed')
+  assert.equal(failed!.attempts, MAX_SYNC_TRIES)
+  assert.ok(failed!.reason?.startsWith(`gave up after ${MAX_SYNC_TRIES} tries`))
+  assert.ok(h.notices.some((n) => n.type === 'offline-gave-up'), 'the page says so, with the count')
+  assert.equal(h.memory.bodies.size, 1, 'a scan the tries ran out on is still on the phone')
+  h.answerWith(async () => json(200, { filename: 'server-2.glb' }))
+  assert.equal(await h.outbox.retry(failed!.localId), true)
+  await settle()
+  assert.equal((await h.outbox.list())[0]!.state, 'synced')
+})
+
+test('a duplicate: a reply lost after the server stored the scan is answered from its replay, and the scan is stored once', async () => {
+  const server = fakeServer()
+  const h = harness({ online: true })
+  let calls = 0
+  h.answerWith(async (attempt) => {
+    calls += 1
+    const reply = await server.answer(attempt)
+    if (calls === 1) throw new TypeError('Failed to fetch') // the server stored it; the reply never arrived
+    return reply
+  })
+  const first = await h.outbox.capture(scan('a'))
+  assert.equal(first.outcome, 'queued')
+  assert.equal(server.stored(), 1)
+  h.advance(15_000)
+  await h.outbox.flush('timer')
+  assert.equal(h.sent.length, 2)
+  assert.equal(h.sent[0]!.uploadKey, h.sent[1]!.uploadKey, 'the retry names the same upload')
+  assert.equal(server.stored(), 1, 'the server answered the repeat with its first reply, and stored nothing')
+  assert.equal((await h.outbox.list())[0]!.state, 'synced')
+})
+
+test('restart: a scan captured offline is sent by a new page, over the same store', async () => {
+  const memory = memoryStore()
+  const before = harness({ online: false, store: memory })
+  await before.outbox.capture(scan('a'))
+  const after = harness({ online: true, store: memory })
+  await after.outbox.start()
+  assert.equal(after.sent.length, 1)
+  const [record] = await after.outbox.list()
+  assert.equal(record!.state, 'synced')
+  assert.equal(memory.bodies.size, 0)
+})
+
+test('restart: a page that stopped mid-send leaves its scan due again, and the next page sends it with the same key', async () => {
+  const memory = memoryStore()
+  const first = harness({ online: true, store: memory })
+  first.answerWith(() => new Promise<Response>(() => {})) // never answers: the page is closed here
+  void first.outbox.capture(scan('a'))
+  await settle()
+  assert.equal((await memory.store.list())[0]!.state, 'uploading')
+  const key = first.sent[0]!.uploadKey
+  const second = harness({ online: true, store: memory })
+  await second.outbox.start()
+  assert.equal(second.sent.length, 1)
+  assert.equal(second.sent[0]!.uploadKey, key)
+  assert.equal((await second.outbox.list())[0]!.state, 'synced')
+})
+
+test('one send at a time: two passes at once send each scan once, never together', async () => {
+  const h = harness({ online: false })
+  await h.outbox.capture(scan('a'))
+  await h.outbox.capture(scan('b'))
+  h.setOnline(true)
+  let inFlight = 0
+  let peak = 0
+  h.answerWith(async () => {
+    inFlight += 1
+    peak = Math.max(peak, inFlight)
+    await settle()
+    inFlight -= 1
+    return json(200, { filename: `server-${h.sent.length}.glb` })
+  })
+  await Promise.all([h.outbox.flush('online'), h.outbox.flush('timer'), h.outbox.flush('online')])
+  assert.equal(h.sent.length, 2)
+  assert.equal(peak, 1)
+  assert.equal(new Set(h.sent.map((s) => s.uploadKey)).size, 2)
+})
+
+test('remove: a queued scan is forgotten with its bytes, and one being sent is kept', async () => {
+  const h = harness({ online: false })
+  const queued = await h.outbox.capture(scan('a'))
+  assert.equal(queued.outcome, 'queued')
+  const id = queued.outcome === 'queued' ? queued.localId : ''
+  assert.equal(await h.outbox.remove(id), 'removed')
+  assert.equal(h.memory.rows.size, 0)
+  assert.equal(h.memory.bodies.size, 0)
+  assert.equal(await h.outbox.remove(id), 'missing')
+
+  const busy = harness({ online: true })
+  busy.answerWith(() => new Promise<Response>(() => {}))
+  void busy.outbox.capture(scan('b'))
+  await settle()
+  const [inFlight] = await busy.outbox.list()
+  assert.equal(await busy.outbox.remove(inFlight!.localId), 'busy')
+})
+
+test('retry refuses a scan that is on the server, and one that is being sent', async () => {
+  const h = harness({ online: true })
+  await h.outbox.capture(scan('a'))
+  const [synced] = await h.outbox.list()
+  assert.equal(await h.outbox.retry(synced!.localId), false)
+  assert.equal(await h.outbox.retry('scan-unknown'), false)
+})
+
+test('the list is newest first, and only the last SYNCED_KEPT synced scans stay, with no bytes', async () => {
+  const h = harness({ online: true })
+  for (let n = 0; n < SYNCED_KEPT + 3; n++) {
+    h.advance(1000)
+    await h.outbox.capture(scan(`s${n}`, { scanKey: `entry-${n}` }))
+  }
+  await settle()
+  const listed = await h.outbox.list()
+  assert.equal(listed.length, SYNCED_KEPT)
+  assert.ok(listed[0]!.createdAt > listed[1]!.createdAt, 'newest first')
+  assert.equal(h.memory.bodies.size, 0)
+})
+
+test('a newer autosave of a scan replaces an older one that is not yet sent; a manual export and another scan are kept', async () => {
+  const h = harness({ online: false })
+  await h.outbox.capture(scan('manual', { autoSaved: false }))
+  await h.outbox.capture(scan('auto-1', { autoSaved: true }))
+  h.advance(1000)
+  await h.outbox.capture(scan('auto-2', { autoSaved: true }))
+  await h.outbox.capture(scan('other', { autoSaved: true, scanKey: 'entry-2' }))
+  const kept = (await h.outbox.list()).map((r) => r.filename).sort()
+  assert.deepEqual(kept, ['room-scan-auto-2.glb', 'room-scan-manual.glb', 'room-scan-other.glb'])
+})
+
+test('a newer autosave replaces an older one the server refused, so a walk it keeps refusing keeps one copy', async () => {
+  const h = harness({ online: true })
+  h.answerWith(async () => json(400, { error: 'bad sidecar' }))
+  await h.outbox.capture(scan('auto-1', { autoSaved: true }))
+  h.advance(1000)
+  await h.outbox.capture(scan('auto-2', { autoSaved: true }))
+  const listed = await h.outbox.list()
+  assert.deepEqual(listed.map((r) => [r.filename, r.state]), [['room-scan-auto-2.glb', 'failed']])
+  assert.equal(h.memory.bodies.size, 1)
+})
+
+test('a newer autosave does not replace an older one the server already holds', async () => {
+  const h = harness({ online: true })
+  await h.outbox.capture(scan('auto-1', { autoSaved: true }))
+  h.answerWith(async () => json(400, { error: 'bad sidecar' }))
+  h.advance(1000)
+  await h.outbox.capture(scan('auto-2', { autoSaved: true }))
+  assert.deepEqual((await h.outbox.list()).map((r) => r.state).sort(), ['failed', 'synced'])
+})
+
+test('a store that refuses the scan does not lose it: it is sent now, and the page is told it was not kept', async () => {
+  const h = harness({ online: true })
+  h.memory.store.add = async () => {
+    throw new Error('QuotaExceededError')
+  }
+  const result = await h.outbox.capture(scan('a'))
+  assert.deepEqual(result, { outcome: 'uploaded', filename: 'server-1.glb' })
+  assert.equal(h.sent.length, 1)
+  assert.equal(h.notices[0]?.type, 'offline-queue-failed')
+})
+
+test('a store that refuses the scan while the phone is offline says the scan was not kept, and nothing is sent', async () => {
+  const h = harness({ online: false })
+  h.memory.store.add = async () => {
+    throw new Error('QuotaExceededError')
+  }
+  const result = await h.outbox.capture(scan('a'))
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.outcome === 'failed' ? result.localId : 'x', null)
+  assert.equal(h.sent.length, 0)
+})
+
+test('a row never holds a credential: nothing stored names an authorization header or a token', async () => {
+  const h = harness({ online: false })
+  await h.outbox.capture(scan('a'))
+  const stored = JSON.stringify([...h.memory.rows.values()])
+  assert.doesNotMatch(stored, /authorization|bearer/i)
+})
+
+test('the page is told of each change through subscribe, and a listener that left is not told', async () => {
+  const h = harness({ online: false })
+  let told = 0
+  const stop = h.outbox.subscribe(() => {
+    told += 1
+  })
+  await h.outbox.capture(scan('a'))
+  const before = told
+  assert.ok(before >= 1)
+  stop()
+  h.setOnline(true)
+  await h.outbox.flush('online')
+  assert.equal(told, before)
+})
+
+test('the state text says in plain words what each state means', () => {
+  const text = (state: ScanOutboxRecord['state'], reason: string | null = null) => scanOutboxStateText(row({ state, reason }))
+  assert.equal(text('local'), 'Saved on this phone. It is sent when the phone is online.')
+  assert.equal(text('queued', 'waiting for a connection'), 'Saved on this phone. It is sent when the phone is online.')
+  assert.equal(text('queued', 'the server did not take it (503)'), 'Saved on this phone. It is sent again: the server did not take it (503).')
+  assert.equal(text('uploading'), 'Sending to the server.')
+  assert.equal(text('synced'), 'On the server.')
+  assert.equal(text('failed', 'the server refused it (400)'), 'Not sent: the server refused it (400). It is kept on this phone.')
+})

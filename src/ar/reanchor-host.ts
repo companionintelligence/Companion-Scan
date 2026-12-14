@@ -20,10 +20,11 @@
  * ended without it, and its objects are not written into either scan (the photo stays in the history of the old one).
  *
  * What the outcome means. `'uploaded'` and `'queued'` (the service worker holds it and sends it when the network
- * returns) both mean the scan is safe and the next one may begin. `'empty'` means there was nothing to save (the
- * interruption came before anything was recorded): the next scan begins and no empty scan is sent. `'failed'` means the
- * server turned it away and the phone kept no copy it can offer: nothing is ended, because ending it would empty the
- * point cloud, which exists nowhere else.
+ * returns) both mean the scan is safe and the next one may begin. `'held'` means the server turned it away and the scan
+ * outbox kept it on the phone: it is safe too, and it waits in "Scans on this phone" for a retry or a delete. `'empty'`
+ * means there was nothing to save (the interruption came before anything was recorded): the next scan begins and no
+ * empty scan is sent. `'failed'` means the server turned it away and the phone kept no copy it can offer: nothing is
+ * ended, because ending it would empty the point cloud, which exists nowhere else.
  *
  * ## Beginning the next one
  *
@@ -69,11 +70,13 @@ const CAPTURE_POLL_MS = 100
 
 /**
  * What of an export the host reads: the same shape `exportToGLB` (src/export/gltf.ts) answers with. 'kept' is the page's
- * own, for a phone app with no Scan server: it kept the model on the phone instead (src/ui/kept-models.ts).
+ * own, for a phone app with no Scan server: it kept the model on the phone instead (src/ui/kept-models.ts). `keptOnDevice`
+ * with 'failed' is a scan the server refused and the scan outbox kept (src/capture/scan-outbox.ts): 'held'.
  */
 export interface ExportedScan {
   uploadedFilename?: string
   upload: 'uploaded' | 'queued-offline' | 'failed' | 'skipped' | 'kept'
+  keptOnDevice?: boolean
 }
 
 /** What of `DetectionStore` (src/scene/store.ts) the host uses. */
@@ -161,6 +164,7 @@ export function createScanHost(ports: ScanHostPorts, timing: ScanHostTiming = {}
           const result = await ports.exportScan()
           if (result.upload === 'queued-offline') return 'queued'
           if (result.upload === 'kept') return 'kept'
+          if (result.upload === 'failed' && result.keptOnDevice) return 'held'
           if (result.upload !== 'uploaded' || !result.uploadedFilename) return 'failed'
           // Bookkeeping must not undo a scan that is on the server: its failure is logged, and the scan is saved.
           await ports.recordUploaded(result.uploadedFilename).catch((error: unknown) => {

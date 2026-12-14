@@ -1,0 +1,630 @@
+/**
+ * The scan outbox: a captured scan stays on the device until the Scan server holds it.
+ *
+ * A scan used to leave the page as one upload. When that upload could not be sent, the scan survived only where a
+ * worker could queue it: public/sw.js keeps 24 writes, drops the oldest, and gives up on a write after five tries,
+ * deleting its bytes. A native shell has no worker, so there the GLB existed only in memory. Now a scan's bytes are
+ * written to IndexedDB (companion-scan-outbox) before anything is sent, and each row is sent until the server holds
+ * it, as a Place's frame waits in its own row (src/project/frame-sync.ts). The outbox never deletes a scan the server
+ * refused: the person keeps the only copy and decides, in the list, between Retry and Delete.
+ *
+ * Every try names its upload with the Idempotency-Key the server answers a repeat from (server/scan_upload_replay.ts):
+ * the session (or `no-session`), a colon and the row's id, fixed when the scan is captured. The server keys a repeat by
+ * that header and by a hash of the bytes, so a try whose reply was lost is answered with the first reply, and nothing is
+ * stored twice, within the server's 15-minute window. companion-unity sends its session and the GLB's SHA-256 instead;
+ * the row id stands in for the hash here, because SubtleCrypto is not there in an insecure page.
+ *
+ * States:
+ *   local      saved, and the device had no connection when the scan was captured
+ *   queued     saved, and the next try is due: after a failed try, a wait for a connection or a sign-in, or an interrupted send
+ *   uploading  a try is in flight
+ *   synced     the server holds it. Its bytes are dropped; the row is kept for a while
+ *   failed     the server refused it, or the tries ran out. The bytes stay, and a retry starts it again
+ *
+ * The rules are one reducer, nextRecord, and the queue runs every change through it, so the rules' tests read the
+ * function the queue runs. Only the writer page runs an outbox (src/shared/scanner-lock.ts): its rows are kept in
+ * memory and written in order, so one page writes them.
+ *
+ * Imports only the upload contract and the notice type, so plain node tests run the queue against fakes.
+ */
+import { isQueuedOffline } from '../shared/offline-queue.ts'
+import { HELD_RETRY_MS, RETRIABLE_FLUSH_STATUSES, SIGN_IN_STATUSES, type QueueNotice } from '../page-upload-queue.ts'
+
+/** The header an upload is named with. Must match UPLOAD_KEY_HEADER in server/scan_upload_replay.ts (a test holds them equal). */
+export const UPLOAD_KEY_HEADER = 'Idempotency-Key'
+/** The route a scan is sent to. */
+export const UPLOAD_PATH = '/upload-scan'
+/** The session part of a key that names no session (tests/fixtures/scan-contract/scan-upload.json). */
+export const NO_SESSION = 'no-session'
+/** The largest GLB a client sends: uploadScanMaxGlbBytes in tests/fixtures/scan-contract/limits.json. */
+export const UPLOAD_MAX_GLB_BYTES = 290_000_000
+/** The largest whole upload the server takes: uploadScanMaxBytes in the same file. */
+export const UPLOAD_MAX_BYTES = 300_000_000
+/** A try that is not answered in this long is a failed try. A 290 MB upload on a slow link takes a long time. */
+export const UPLOAD_TIMEOUT_MS = 30 * 60_000
+/** The wait after the first failed try. It doubles after each one, up to BACKOFF_MAX_MS. */
+export const BACKOFF_FIRST_MS = 15_000
+export const BACKOFF_MAX_MS = 30 * 60_000
+/** Failed tries counted before a scan is marked failed. Its bytes stay, and a retry starts it again. */
+export const MAX_SYNC_TRIES = 24
+/** Synced scans kept in the rows, newest first. Their bytes are gone. */
+export const SYNCED_KEPT = 20
+/** How often a writer page tries what is due, besides the `online` event, the page load and its return to view. */
+export const OUTBOX_RETRY_MS = 60_000
+
+/** How long a capture waits for the outbox to be read before it sends the scan without keeping it. */
+const READ_WAIT_MS = 15_000
+const WAITING = 'waiting for a connection'
+const INTERRUPTED = 'the app stopped while sending it'
+/** The reason of a scan the server wants a sign-in for. Held until the person signs in: not a failed try, so not counted. */
+export const SIGN_IN_WAIT = 'the server wants a sign-in'
+const NOT_KEPT = 'Could not keep this scan on the phone, because device storage is full. It is sent now, and is lost if that fails.'
+
+export type ScanOutboxState = 'local' | 'queued' | 'uploading' | 'synced' | 'failed'
+
+/** One scan's row, as the list shows it. Its bytes are kept beside it, in a store of their own (ScanBody). */
+export interface ScanOutboxRecord {
+  /** The row's key: `scan-<ms>-<random>`, made when the scan is captured and never reused. */
+  localId: string
+  /** The GLB's file name, as the upload names it. */
+  filename: string
+  createdAt: number
+  updatedAt: number
+  /** The GLB's size. Kept here so the list and the size check need no body. */
+  sizeBytes: number
+  /** The tags the scan holds: the server's copy is told of them when the outbox sends it in the background. */
+  objectIds: string[]
+  /** The scan's identity on this device (the Place's scan entry), and whether it was an autosave: see supersedeOlder. */
+  scanKey: string | null
+  autoSaved: boolean
+  /** The Idempotency-Key every try of this scan sends (uploadKeyOf). Fixed at capture. */
+  uploadKey: string
+  state: ScanOutboxState
+  /** Counted tries that failed while the server could be reached. A sign-in wait is not counted (SIGN_IN_WAIT). */
+  attempts: number
+  /** When the next try is due, in ms since the epoch. Zero: as soon as the page can send. */
+  nextAttemptAt: number
+  /** Why the scan is not on the server, for queued and failed rows. */
+  reason: string | null
+  /** The file name the server gave the scan, once it holds it. */
+  serverFilename: string | null
+  syncedAt: number | null
+}
+
+/** A scan's bytes, as the upload sends them. The sidecar text and the RoomPlan JSON are frozen at capture. */
+export interface ScanBody {
+  glb: Uint8Array
+  /** The sidecar, as JSON text. Every try sends these same bytes, so the server's replay key matches. */
+  metadata: string
+  /** The RoomPlan room as JSON text, or null for a scan with none. */
+  roomPlan: string | null
+  crops: Array<{ objectId: string; jpeg: Uint8Array }>
+}
+
+export type ScanOutboxEvent =
+  | { type: 'sending'; at: number }
+  | { type: 'synced'; filename: string; at: number }
+  | { type: 'waiting'; at: number }
+  | { type: 'tried-again'; reason: string; delayMs: number; at: number }
+  | { type: 'held'; at: number }
+  | { type: 'refused'; reason: string; at: number }
+  | { type: 'retry'; at: number }
+  | { type: 'interrupted'; at: number }
+
+/** What one try came to. `status` is the answer's, 0 when none came. */
+export type SendVerdict =
+  | { kind: 'synced'; filename: string }
+  | { kind: 'waiting' }
+  | { kind: 'tried-again'; reason: string; status: number }
+  | { kind: 'refused'; reason: string; status: number }
+
+function illegal(row: ScanOutboxRecord, event: ScanOutboxEvent): Error {
+  return new Error(`scan outbox: ${event.type} is not a change from ${row.state} (${row.localId})`)
+}
+
+/**
+ * The row after `event`. The one place the rules are written: a change the rules do not allow throws, so a queue bug
+ * cannot quietly move a scan to a state it was never in.
+ */
+export function nextRecord(row: ScanOutboxRecord, event: ScanOutboxEvent): ScanOutboxRecord {
+  const at = event.at
+  switch (event.type) {
+    case 'sending':
+      if (row.state !== 'local' && row.state !== 'queued') throw illegal(row, event)
+      return { ...row, state: 'uploading', updatedAt: at }
+    case 'synced':
+      if (row.state !== 'uploading') throw illegal(row, event)
+      return { ...row, state: 'synced', attempts: 0, nextAttemptAt: 0, reason: null, serverFilename: event.filename, syncedAt: at, updatedAt: at }
+    case 'waiting':
+      if (row.state !== 'uploading') throw illegal(row, event)
+      return { ...row, state: 'queued', nextAttemptAt: 0, reason: WAITING, updatedAt: at }
+    case 'tried-again': {
+      if (row.state !== 'uploading') throw illegal(row, event)
+      const attempts = row.attempts + 1
+      if (attempts >= MAX_SYNC_TRIES) {
+        return { ...row, state: 'failed', attempts, nextAttemptAt: 0, reason: `gave up after ${attempts} tries: ${event.reason}`, updatedAt: at }
+      }
+      return { ...row, state: 'queued', attempts, nextAttemptAt: at + event.delayMs, reason: event.reason, updatedAt: at }
+    }
+    case 'held':
+      // A sign-in is not a failed try: the scan waits for the person, and is not counted (the page queue's rule, src/page-upload-queue.ts).
+      if (row.state !== 'uploading') throw illegal(row, event)
+      return { ...row, state: 'queued', nextAttemptAt: at + HELD_RETRY_MS, reason: SIGN_IN_WAIT, updatedAt: at }
+    case 'refused':
+      // Refused by the server while uploading, or before any try: a scan too large to send is never sent.
+      if (row.state !== 'uploading' && row.state !== 'local' && row.state !== 'queued') throw illegal(row, event)
+      return { ...row, state: 'failed', nextAttemptAt: 0, reason: event.reason, updatedAt: at }
+    case 'retry':
+      if (row.state === 'failed') return { ...row, state: 'queued', attempts: 0, nextAttemptAt: 0, reason: null, updatedAt: at }
+      if (row.state === 'queued' || row.state === 'local') return { ...row, nextAttemptAt: 0, updatedAt: at }
+      throw illegal(row, event)
+    case 'interrupted':
+      if (row.state !== 'uploading') throw illegal(row, event)
+      return { ...row, state: 'queued', nextAttemptAt: 0, reason: INTERRUPTED, updatedAt: at }
+  }
+}
+
+/** The wait before the try after `attempts` counted failures: 15 s, 30 s, 1 min, … up to 30 min, give or take a fifth. */
+export function backoffMs(attempts: number, random: number): number {
+  const base = Math.min(BACKOFF_MAX_MS, BACKOFF_FIRST_MS * 2 ** Math.max(0, attempts - 1))
+  return Math.round(base * (0.8 + 0.4 * random))
+}
+
+/** The Idempotency-Key of a scan: its session, or `no-session`, a colon, and the row's id. */
+export function uploadKeyOf(sessionId: string | null, localId: string): string {
+  const session = sessionId !== null && /^[\x21-\x7e]{1,100}$/.test(sessionId) ? sessionId : NO_SESSION
+  return `${session}:${localId}`
+}
+
+/** A row id: when it was made, and eight random characters. */
+export function newLocalId(at: number, random: number): string {
+  return `scan-${at}-${Math.floor(random * 36 ** 8).toString(36).padStart(8, '0')}`
+}
+
+const megabytes = (bytes: number): number => Math.round(bytes / 1_000_000)
+
+/** The answer of `work`, or a refusal once `ms` have passed without one. */
+function withinTime<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms)
+    work.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
+/**
+ * What the server's answer means for the row. A 2xx that names the file is the server holding the scan (a replayed
+ * reply too). A queued-offline answer is not a send. 401, 403, 408, 429 and 5xx are tried again, as public/sw.js retries
+ * them; sendOne holds a 401 or 403 for the sign-in instead of counting it. Any other refusal is kept as failed, and its
+ * bytes stay: the same bytes get the same answer.
+ */
+export async function verdictOf(response: Response): Promise<SendVerdict> {
+  if (isQueuedOffline(response)) return { kind: 'waiting' }
+  const { status } = response
+  if (response.ok) {
+    const body = await response.json().catch(() => null) as { filename?: unknown } | null
+    return typeof body?.filename === 'string' && body.filename !== ''
+      ? { kind: 'synced', filename: body.filename }
+      : { kind: 'tried-again', reason: 'the server answered without a file name', status }
+  }
+  if (RETRIABLE_FLUSH_STATUSES.includes(status) || status >= 500) {
+    return { kind: 'tried-again', reason: `the server did not take it (${status})`, status }
+  }
+  if (status === 413) {
+    const body = await response.json().catch(() => null) as { maxBytes?: unknown } | null
+    const limit = typeof body?.maxBytes === 'number' ? body.maxBytes : UPLOAD_MAX_BYTES
+    return { kind: 'refused', reason: `too large for the server (it takes up to ${megabytes(limit)} MB)`, status }
+  }
+  return { kind: 'refused', reason: `the server refused it (${status})`, status }
+}
+
+/** What the list says of a row, in plain words. */
+export function scanOutboxStateText(row: ScanOutboxRecord): string {
+  switch (row.state) {
+    case 'local':
+      return 'Saved on this phone. It is sent when the phone is online.'
+    case 'queued':
+      if (row.reason === SIGN_IN_WAIT) return 'Saved on this phone. It is sent after you sign in.'
+      return row.reason === null || row.reason === WAITING
+        ? 'Saved on this phone. It is sent when the phone is online.'
+        : `Saved on this phone. It is sent again: ${row.reason}.`
+    case 'uploading':
+      return 'Sending to the server.'
+    case 'synced':
+      return 'On the server.'
+    case 'failed':
+      return `Not sent: ${row.reason ?? 'the server refused it'}. It is kept on this phone.`
+  }
+}
+
+/** A scan the page captured, and what the outbox needs to keep and send it. */
+export interface CapturedScan {
+  filename: string
+  /** The server session the scan was streamed to, or null when it has none. */
+  sessionId: string | null
+  /** The Place's scan entry (src/main.ts): every autosave of one walk carries the same key. */
+  scanKey: string | null
+  autoSaved: boolean
+  objectIds: readonly string[]
+  body: ScanBody
+}
+
+/** What became of a captured scan, as the export reports it. `heldForSignIn`: a queued scan the server wants a sign-in for. */
+export type CaptureResult =
+  | { outcome: 'uploaded'; filename: string }
+  | { outcome: 'queued'; localId: string; heldForSignIn?: boolean }
+  | { outcome: 'failed'; reason: string; localId: string | null }
+
+export type FlushTrigger = 'load' | 'online' | 'timer' | 'visible' | 'retry'
+
+/** The store the outbox writes through. The page's is IndexedDB (scan-outbox-page.ts); a test passes one in memory. */
+export interface ScanOutboxStore {
+  list(): Promise<ScanOutboxRecord[]>
+  /** Stores a new scan and its body in one step. Refuses a localId already stored: a captured scan is never overwritten. */
+  add(record: ScanOutboxRecord, body: ScanBody): Promise<void>
+  body(localId: string): Promise<ScanBody | null>
+  put(record: ScanOutboxRecord): Promise<void>
+  dropBody(localId: string): Promise<void>
+  remove(localId: string): Promise<void>
+}
+
+export interface ScanOutboxEnv {
+  store: ScanOutboxStore
+  /** One try: the upload of `body`, named with `uploadKey`. Resolves with the answer, or rejects when none came. */
+  send(body: ScanBody, filename: string, uploadKey: string): Promise<Response>
+  online(): boolean
+  now(): number
+  /** A number in [0, 1): for the jitter of a wait, and for the row ids unless `newId` gives them. */
+  random(): number
+  /** A row's id, made from the capture's time. Defaults to a random id. */
+  newId?: (at: number) => string
+  notify(notice: QueueNotice): void
+  /** A scan the server took in the background (not one whose export was waiting for it): its file name and tags. */
+  synced(record: ScanOutboxRecord): void
+  /** The largest GLB this outbox sends. Defaults to UPLOAD_MAX_GLB_BYTES. */
+  maxGlbBytes?: number
+}
+
+export interface ScanOutbox {
+  /** Keeps a captured scan, then tries to send it now. Resolves with what became of that try. */
+  capture(scan: CapturedScan): Promise<CaptureResult>
+  /** Sends what is due. Overlapping calls share one pass. */
+  flush(trigger: FlushTrigger): Promise<void>
+  /** At the page's start: reads the rows, makes an interrupted send due again, and sends what is due. */
+  start(): Promise<void>
+  /** The rows, newest first. Bodies are not read. */
+  list(): Promise<ScanOutboxRecord[]>
+  /** Sends a scan the server does not hold yet, now: a failed one again, or a waiting one without its wait. Resolves false otherwise. */
+  retry(localId: string): Promise<boolean>
+  /** Forgets a scan and its bytes. Refused while its upload is in flight. */
+  remove(localId: string): Promise<'removed' | 'busy' | 'missing'>
+  subscribe(listener: () => void): () => void
+}
+
+const byCreatedOldestFirst = (a: ScanOutboxRecord, b: ScanOutboxRecord): number => a.createdAt - b.createdAt
+const byCreatedNewestFirst = (a: ScanOutboxRecord, b: ScanOutboxRecord): number => b.createdAt - a.createdAt
+const bySyncedNewestFirst = (a: ScanOutboxRecord, b: ScanOutboxRecord): number => (b.syncedAt ?? 0) - (a.syncedAt ?? 0)
+
+function refusedNotice(localId: string, status: number): QueueNotice {
+  return {
+    type: 'offline-rejected',
+    queueId: localId,
+    url: UPLOAD_PATH,
+    status,
+    message: status === 413
+      ? 'A scan is too large for the server. It is kept on this phone: open Scans on this phone to delete it.'
+      : `The server refused a scan (${status}). It is kept on this phone: open Scans on this phone to retry it or delete it.`,
+  }
+}
+
+export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
+  const maxGlbBytes = env.maxGlbBytes ?? UPLOAD_MAX_GLB_BYTES
+  const rows = new Map<string, ScanOutboxRecord>()
+  const listeners = new Set<() => void>()
+  /** Rows whose upload is being sent right now, from the moment a send starts until its answer is applied. */
+  const inFlight = new Set<string>()
+  let writes: Promise<unknown> = Promise.resolve()
+  /** One send at a time: a scan's upload never overlaps another's. */
+  let lane: Promise<unknown> = Promise.resolve()
+  let running: Promise<void> | null = null
+  let rerun: { force: boolean } | null = null
+
+  const notify = (notice: QueueNotice): void => {
+    try {
+      env.notify(notice)
+    } catch (error) {
+      console.warn('[scan-outbox] a notice could not be shown:', error)
+    }
+  }
+
+  /** Writes run in the order their changes were made, one after another. A failed write is logged, and the next still runs. */
+  const write = (work: () => Promise<unknown>): Promise<unknown> => {
+    const done = writes.then(work)
+    writes = done.catch((error: unknown) => {
+      console.warn('[scan-outbox] a change could not be written:', error)
+    })
+    return done
+  }
+
+  const announce = (): void => {
+    for (const listener of [...listeners]) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[scan-outbox] a listener failed:', error)
+      }
+    }
+  }
+
+  const persist = (row: ScanOutboxRecord): void => {
+    rows.set(row.localId, row)
+    void write(() => env.store.put(row))
+    announce()
+  }
+
+  const absorb = (listed: ScanOutboxRecord[]): void => {
+    for (const row of listed) rows.set(row.localId, row)
+    const at = env.now()
+    for (const row of listed) {
+      // A page that stopped during a send left the row uploading. Nothing is sending now, so it is due again.
+      if (row.state === 'uploading') persist(nextRecord(row, { type: 'interrupted', at }))
+      // A body a page left behind after its scan was synced is dropped now.
+      else if (row.state === 'synced') void write(() => env.store.dropBody(row.localId))
+    }
+  }
+
+  let loaded: Promise<void> | null = null
+  const load = (): Promise<void> => {
+    loaded ??= env.store.list().then(absorb, (error: unknown) => {
+      loaded = null
+      throw error
+    })
+    return loaded
+  }
+
+  const sendable = (row: ScanOutboxRecord, at: number, force: boolean): boolean =>
+    (row.state === 'local' || row.state === 'queued') && (force || row.nextAttemptAt <= at)
+
+  const inLane = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = lane.then(work)
+    lane = run.catch(() => undefined)
+    return run
+  }
+
+  const pruneSynced = (): void => {
+    const synced = [...rows.values()].filter((row) => row.state === 'synced').sort(bySyncedNewestFirst)
+    const old = synced.slice(SYNCED_KEPT)
+    for (const row of old) {
+      rows.delete(row.localId)
+      void write(() => env.store.remove(row.localId))
+    }
+    if (old.length > 0) announce()
+  }
+
+  /** Applies a change to a row, and what the person is told of it when the change came from the background. */
+  const apply = (localId: string, event: ScanOutboxEvent, background: boolean, status = 0): ScanOutboxRecord | null => {
+    const row = rows.get(localId)
+    if (!row) return null
+    const next = nextRecord(row, event)
+    persist(next)
+    if (event.type === 'synced') {
+      void write(() => env.store.dropBody(localId))
+      pruneSynced()
+      if (background) {
+        notify({ type: 'offline-flushed', queueId: localId, ok: true, status: 200 })
+        try {
+          env.synced(next)
+        } catch (error) {
+          console.warn('[scan-outbox] a synced scan could not be told on:', error)
+        }
+      }
+    } else if (background && event.type === 'refused') {
+      notify(refusedNotice(localId, status))
+    } else if (background && event.type === 'tried-again' && next.state === 'failed') {
+      notify({
+        type: 'offline-gave-up',
+        queueId: localId,
+        url: UPLOAD_PATH,
+        attempts: next.attempts,
+        lastError: event.reason,
+        message: `Gave up sending a scan after ${next.attempts} tries. It is kept on this phone: open Scans on this phone to try again.`,
+      })
+    }
+    return next
+  }
+
+  const attempt = async (body: ScanBody, filename: string, uploadKey: string): Promise<SendVerdict> => {
+    try {
+      return await verdictOf(await env.send(body, filename, uploadKey))
+    } catch {
+      return env.online() ? { kind: 'tried-again', reason: 'could not reach the server', status: 0 } : { kind: 'waiting' }
+    }
+  }
+
+  /** One try for a row. Runs in the lane. Returns the row as the try left it, or null when the row is gone. */
+  const sendOne = async (localId: string, background: boolean, force: boolean): Promise<ScanOutboxRecord | null> => {
+    inFlight.add(localId)
+    try {
+      const row = rows.get(localId)
+      if (!row || !sendable(row, env.now(), force)) return row ?? null
+      if (row.sizeBytes > maxGlbBytes) {
+        return apply(localId, {
+          type: 'refused',
+          reason: `too large to send: ${megabytes(row.sizeBytes)} MB, and the largest scan the app sends is ${megabytes(maxGlbBytes)} MB`,
+          at: env.now(),
+        }, background, 413)
+      }
+      apply(localId, { type: 'sending', at: env.now() }, background)
+      const body = await env.store.body(localId).catch(() => null)
+      const verdict: SendVerdict = body === null
+        ? { kind: 'tried-again', reason: 'its copy on this phone could not be read', status: 0 }
+        : await attempt(body, row.filename, row.uploadKey)
+      if (verdict.kind === 'synced') return apply(localId, { type: 'synced', filename: verdict.filename, at: env.now() }, background)
+      if (verdict.kind === 'waiting') return apply(localId, { type: 'waiting', at: env.now() }, background)
+      if (verdict.kind === 'tried-again') {
+        if (SIGN_IN_STATUSES.includes(verdict.status)) return apply(localId, { type: 'held', at: env.now() }, background)
+        const delayMs = backoffMs((rows.get(localId)?.attempts ?? 0) + 1, env.random())
+        return apply(localId, { type: 'tried-again', reason: verdict.reason, delayMs, at: env.now() }, background, verdict.status)
+      }
+      return apply(localId, { type: 'refused', reason: verdict.reason, at: env.now() }, background, verdict.status)
+    } finally {
+      inFlight.delete(localId)
+    }
+  }
+
+  /**
+   * An autosave is the whole walk so far, so a newer autosave of a scan makes an older one out of date. Every older
+   * autosave of the scan the server does not hold goes, waiting or refused, and never one being sent. So a walk the server
+   * keeps refusing holds one copy on the phone, not one per autosave. A manual export is never superseded.
+   */
+  const supersedeOlder = (record: ScanOutboxRecord): void => {
+    if (!record.autoSaved || record.scanKey === null) return
+    for (const older of [...rows.values()]) {
+      if (older.localId === record.localId || older.scanKey !== record.scanKey || !older.autoSaved) continue
+      if (older.state === 'uploading' || older.state === 'synced') continue
+      if (inFlight.has(older.localId)) continue
+      rows.delete(older.localId)
+      void write(() => env.store.remove(older.localId))
+    }
+  }
+
+  const sendUnkept = async (scan: CapturedScan, uploadKey: string): Promise<CaptureResult> => {
+    if (!env.online()) return { outcome: 'failed', reason: 'it could not be kept on this phone, and the phone is offline', localId: null }
+    const verdict = await attempt(scan.body, scan.filename, uploadKey)
+    if (verdict.kind === 'synced') return { outcome: 'uploaded', filename: verdict.filename }
+    return { outcome: 'failed', reason: verdict.kind === 'waiting' ? 'the phone lost its connection' : verdict.reason, localId: null }
+  }
+
+  const capture = async (scan: CapturedScan): Promise<CaptureResult> => {
+    const at = env.now()
+    const online = env.online()
+    const localId = env.newId ? env.newId(at) : newLocalId(at, env.random())
+    const uploadKey = uploadKeyOf(scan.sessionId, localId)
+    const readable = await withinTime(load(), READ_WAIT_MS).then(() => true, (error: unknown) => {
+      console.warn('[scan-outbox] the outbox could not be read:', error)
+      return false
+    })
+    const record: ScanOutboxRecord = {
+      localId,
+      filename: scan.filename,
+      createdAt: at,
+      updatedAt: at,
+      sizeBytes: scan.body.glb.byteLength,
+      objectIds: [...scan.objectIds],
+      scanKey: scan.scanKey,
+      autoSaved: scan.autoSaved,
+      uploadKey,
+      state: online ? 'queued' : 'local',
+      attempts: 0,
+      nextAttemptAt: 0,
+      reason: null,
+      serverFilename: null,
+      syncedAt: null,
+    }
+    try {
+      if (!readable) throw new Error('the outbox is not readable')
+      // Kept before anything is sent: a page that dies mid-upload leaves the scan here, not in memory.
+      await write(() => env.store.add(record, scan.body))
+    } catch (error) {
+      console.warn('[scan-outbox] the scan could not be kept on this phone:', error)
+      notify({ type: 'offline-queue-failed', url: UPLOAD_PATH, message: NOT_KEPT })
+      return inLane(() => sendUnkept(scan, uploadKey))
+    }
+    rows.set(localId, record)
+    supersedeOlder(record)
+    announce()
+    if (!online) {
+      notify({ type: 'offline-queued', queueId: localId, url: UPLOAD_PATH, method: 'POST', kind: 'scan' })
+      return { outcome: 'queued', localId }
+    }
+    const after = await inLane(() => sendOne(localId, false, true))
+    if (after?.state === 'synced' && after.serverFilename !== null) return { outcome: 'uploaded', filename: after.serverFilename }
+    if (after?.state === 'failed') return { outcome: 'failed', reason: after.reason ?? 'the server refused it', localId }
+    if (after?.reason === SIGN_IN_WAIT) return { outcome: 'queued', localId, heldForSignIn: true }
+    return { outcome: 'queued', localId }
+  }
+
+  const pass = async (force: boolean): Promise<void> => {
+    await load()
+    for (const listed of [...rows.values()].sort(byCreatedOldestFirst)) {
+      if (!env.online()) return
+      const row = rows.get(listed.localId)
+      if (!row || !sendable(row, env.now(), force)) continue
+      await inLane(() => sendOne(row.localId, true, force))
+    }
+  }
+
+  const flush = (trigger: FlushTrigger): Promise<void> => {
+    // A request from the online event or a retry skips the waits: the connection is what has changed, or the person asked.
+    const force = trigger === 'online' || trigger === 'retry'
+    if (running) {
+      rerun = { force: (rerun?.force ?? false) || force }
+      return running
+    }
+    running = (async () => {
+      let next: { force: boolean } | null = { force }
+      try {
+        while (next) {
+          rerun = null
+          try {
+            await pass(next.force)
+          } catch (error) {
+            console.warn('[scan-outbox] a pass failed:', error)
+          }
+          next = rerun
+        }
+      } finally {
+        running = null
+      }
+    })()
+    return running
+  }
+
+  const start = async (): Promise<void> => {
+    await load()
+    await flush('load')
+  }
+
+  const list = async (): Promise<ScanOutboxRecord[]> => {
+    await load()
+    return [...rows.values()].sort(byCreatedNewestFirst)
+  }
+
+  const retry = async (localId: string): Promise<boolean> => {
+    await load()
+    const row = rows.get(localId)
+    if (!row || (row.state !== 'failed' && row.state !== 'queued' && row.state !== 'local')) return false
+    persist(nextRecord(row, { type: 'retry', at: env.now() }))
+    void flush('retry')
+    return true
+  }
+
+  const remove = async (localId: string): Promise<'removed' | 'busy' | 'missing'> => {
+    await load()
+    if (inFlight.has(localId)) return 'busy'
+    const row = rows.get(localId)
+    if (!row) return 'missing'
+    if (row.state === 'uploading') return 'busy'
+    rows.delete(localId)
+    void write(() => env.store.remove(localId))
+    announce()
+    return 'removed'
+  }
+
+  const subscribe = (listener: () => void): (() => void) => {
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
+  }
+
+  return { capture, flush, start, list, retry, remove, subscribe }
+}

@@ -155,7 +155,7 @@ test('source shape: the page reads the Scan server through apiUrl() signed in as
 
 test('the server lets the page send MCP-Protocol-Version from another origin, as its test does after initialize', () => {
   const server = readFileSync(join(ROOT, 'server/main.ts'), 'utf8')
-  assert.match(server, /allowHeaders: \['Content-Type', 'Authorization', 'MCP-Protocol-Version'\]/)
+  assert.match(server, /allowHeaders: \['Content-Type', 'Authorization', 'MCP-Protocol-Version', 'Idempotency-Key'\]/)
   assert.match(readFileSync(join(ROOT, 'src/agents/agents-page.ts'), 'utf8'), /'MCP-Protocol-Version': protocol/)
 })
 

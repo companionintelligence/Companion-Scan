@@ -435,6 +435,12 @@ test('a scan a phone app kept itself, with no Scan server, is saved, and nothing
   assert.deepEqual(recorded, [])
 })
 
+test('a scan the server refused that the outbox kept is held: it is ended, and nothing is recorded as uploaded', async () => {
+  const { host, recorded } = bareHost(async () => ({ upload: 'failed', keptOnDevice: true }))
+  assert.equal(await host.finishScan(), 'held')
+  assert.deepEqual(recorded, [])
+})
+
 test('an export that throws answers failed, so the flow is told and the autosave lock is let go', async () => {
   const { host } = bareHost(async () => {
     throw new Error('the upload threw')
@@ -455,6 +461,15 @@ test('a scan the service worker holds for later is ended: it is safe, and nothin
   assert.equal(outcome.ok, true)
   assert.equal(p.calls.includes('recordUploaded'), false, 'there is no file name to record')
   assert.equal(p.entries[0]!.status, 'draft')
+  assert.equal(p.calls.includes('beginSession'), true)
+})
+
+test('a scan the server refused that the outbox kept is ended like a queued one, and the next scan begins', async () => {
+  const p = await page({ exportOutcome: { upload: 'failed', keptOnDevice: true } })
+  p.provider.discontinuity()
+  const outcome = await p.flow.reanchor()
+  assert.equal(outcome.ok, true)
+  assert.equal(p.calls.includes('recordUploaded'), false, 'there is no file name to record: the scan waits on the phone')
   assert.equal(p.calls.includes('beginSession'), true)
 })
 

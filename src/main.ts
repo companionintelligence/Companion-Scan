@@ -112,6 +112,7 @@ import { hideWithoutServer, renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-s
 import { followServerState } from './ui/no-server.ts'
 import { mountStartPrivacyLink } from './ui/legal-notices.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
+import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
 import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
@@ -119,7 +120,7 @@ import { mountAccountControls, refreshAccountControls } from './ui/account-chip.
 import { openHelp } from './ui/help-page.ts'
 import { apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
-import { exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
+import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
 import { newClientId, newTakeId } from './shared/take-id.ts'
 import { acquireScannerRole } from './shared/scanner-lock.ts'
@@ -136,6 +137,7 @@ import type { RtcBroadcaster } from './rtc/broadcaster'
 import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT } from './page-upload-queue.ts'
+import { openScanOutbox } from './capture/scan-outbox-page.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
 import { forgetFramesFromBeforeLaunch } from './capture/held-frames.ts'
 import { startFailedNotice, startRefusedNotice, streamButtonTitle } from './ui/stream-status.ts'
@@ -455,6 +457,9 @@ async function main() {
     return
   }
 
+  // The fetch the page had before the page queue below is put in front of it. The scan outbox sends with this one, so a
+  // native shell's page queue never keeps a scan as well: the outbox is the one place a scan waits (src/capture/scan-outbox-page.ts).
+  const scanFetch = globalThis.fetch.bind(globalThis)
   // A native shell has no service worker, and its server is on another origin, which a worker could not
   // see anyway. Nor has a build without the PWA, such as the scanner the desktop app serves to phones, or a
   // browser where the worker cannot register. The page runs the worker's queue itself there, in the same
@@ -463,6 +468,13 @@ async function main() {
   const runQueueHere = () => installPageUploadQueue({ flush: !readOnlyScanner, notify: showQueueNotice })
   registerPWA({ flushQueue: !readOnlyScanner, withoutWorker: runQueueHere })
   if (isNativeShell() || import.meta.env.VITE_DISABLE_PWA) runQueueHere()
+  // Only the writer page keeps and sends scans (src/shared/scanner-lock.ts), and only where there is a Scan server to send
+  // them to: a phone app with no server keeps the model instead (src/ui/kept-models.ts). Elsewhere nothing here runs.
+  if (!readOnlyScanner && !appHasNoServer()) {
+    void openScanOutbox({ fetch: scanFetch, notify: showQueueNotice, synced: announceScanUploaded }).then((outbox) => {
+      if (outbox) mountScanOutbox(outbox)
+    })
+  }
 
   const canvas = document.getElementById('camerafeed') as HTMLCanvasElement
   const overlay = setupStatusOverlay()
@@ -1718,13 +1730,16 @@ async function main() {
       // whether the local download could still run — on a phone it usually
       // could not, and telling someone their scan is "saved locally" when no
       // file exists is worse than telling them it failed.
-      const msg = result.savedLocally
-        ? 'Scan saved locally — server sync failed'
-        : 'Export failed — server rejected it and no local copy was saved'
+      // A scan the outbox kept is on this phone, in "Scans on this phone": that is a copy the device has, not "no local copy".
+      const msg = result.keptOnDevice
+        ? 'Server did not take the scan — it is kept on this phone'
+        : result.savedLocally
+          ? 'Scan saved locally — server sync failed'
+          : 'Export failed — server rejected it and no local copy was saved'
       overlay.setStatus(msg, 'sticky')
       setAutosaveStatus(msg)
       // 'local-only' labels the button "Saved on device", which is true only of a copy the device wrote.
-      return { outcome: result.savedLocally ? 'local-only' : 'failed' }
+      return { outcome: result.savedLocally || result.keptOnDevice ? 'local-only' : 'failed' }
     } catch (error) {
       overlay.setStatus('✕ Export failed\n• Try again', 'sticky')
       setAutosaveStatus('Export failed — try again')
@@ -2395,8 +2410,8 @@ async function main() {
       rememberScan = () => rememberSavedScan({ ...exported, frames: latestKeyframeCount, waiting: keyframes?.waiting ?? 0, where: outcome, ...filed, ...(outcome === 'queued' && savedScanNeedsSignIn ? { signIn: true } : {}) })
       rememberScan()
     }
-    setStopText(outcome === 'uploaded' || outcome === 'kept' ? 'Saved ✓' : outcome === 'queued' ? 'Will send' : 'Ending…')
-    overlay.setStatus(outcome === 'uploaded' ? '✓ Saved to the server' : outcome === 'queued' ? (savedScanNeedsSignIn ? '✓ Saved. Sign in to send it' : '✓ Saved. It sends when the server is reachable') : outcome === 'kept' ? '✓ 3D model saved on this phone' : 'Ending…', 'sticky')
+    setStopText(outcome === 'uploaded' || outcome === 'kept' || outcome === 'held' ? 'Saved ✓' : outcome === 'queued' ? 'Will send' : 'Ending…')
+    overlay.setStatus(outcome === 'uploaded' ? '✓ Saved to the server' : outcome === 'queued' ? (savedScanNeedsSignIn ? '✓ Saved. Sign in to send it' : '✓ Saved. It sends when the server is reachable') : outcome === 'kept' ? '✓ 3D model saved on this phone' : outcome === 'held' ? '✓ Saved on this phone\n• The server did not take it. Retry or delete it in Scans on this phone' : 'Ending…', 'sticky')
     const savedAt = Date.now()
     try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[end scan] rtc', e) }
     try {
