@@ -165,7 +165,8 @@ test('New place makes a Building, so a house is one Place with its rooms as Area
   assert.deepEqual(NEW_PLACE_TYPE_OPTIONS.map((option) => option.value), ['building', 'floor', 'room', 'other'], 'all four are still named, in the order they were')
   // The scanner's New place (A08) asks only a name and what the place is used as: its type is this one.
   const list = sourceOf('src/project/place-list.ts')
-  assert.match(list, /JSON\.stringify\(\{ name: name\.trim\(\), placeType: NEW_PLACE_DEFAULT_TYPE, placeKind: kind \}\)/)
+  assert.match(list, /const body = \{ name: name\.trim\(\), placeType: NEW_PLACE_DEFAULT_TYPE, placeKind: kind, /)
+  assert.match(list, /send\(JSON\.stringify\(body\)\)/)
 })
 
 test('the words for the four Place types are in one table, and the Place picker names a level by them', () => {
