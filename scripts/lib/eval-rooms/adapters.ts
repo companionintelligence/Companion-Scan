@@ -72,7 +72,7 @@ function emptySet(where: string, defaults: PredictionDefaults, pipeline: string)
   }
 }
 
-const countNote = (count: number, what: string): string => `${count} ${what}`
+const countNote = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`
 
 // ── Scan world and sidecar ──────────────────────────────────────────────────────────────────────
 
@@ -119,7 +119,7 @@ export function fromScanWorld(value: unknown, where: string, defaults: Predictio
       ...(best.has(id) ? { score: best.get(id)! } : {}),
     })
   })
-  if (unsized > 0) set.notes.push(countNote(unsized, 'Things have no size in their facts: they have no box to overlap, so the overlap metrics leave them out'))
+  if (unsized > 0) set.notes.push(countNote(unsized, 'Thing has no size in its facts: it has no box to overlap, so the overlap metrics leave it out', 'Things have no size in their facts: they have no box to overlap, so the overlap metrics leave them out'))
   if (set.boxes.length > unsized) set.notes.push('a Thing has no rotation: the boxes made from facts are not turned (yaw 0)')
   return set
 }
@@ -147,8 +147,8 @@ export function fromScanSidecar(value: unknown, where: string, defaults: Predict
     if (size === null) unsized++
     set.boxes.push({ id, label, center: [detection.worldPos.x, detection.worldPos.y, detection.worldPos.z], size, yaw: 0, ...score })
   })
-  if (unsized > 0) set.notes.push(countNote(unsized, 'detections have neither an oriented box nor a size in their facts: the overlap metrics leave them out'))
-  if (tilted > 0) set.notes.push(countNote(tilted, `oriented boxes lean more than ${TILT_TOLERANCE_DEG} degrees and are scored as their axis-aligned bound`))
+  if (unsized > 0) set.notes.push(countNote(unsized, 'detection has neither an oriented box nor a size in its facts: the overlap metrics leave it out', 'detections have neither an oriented box nor a size in their facts: the overlap metrics leave them out'))
+  if (tilted > 0) set.notes.push(countNote(tilted, `oriented box leans more than ${TILT_TOLERANCE_DEG} degrees and is scored as its axis-aligned bound`, `oriented boxes lean more than ${TILT_TOLERANCE_DEG} degrees and are scored as their axis-aligned bound`))
   return set
 }
 
@@ -237,7 +237,7 @@ export function fromSpatialEntities(value: unknown, where: string, defaults: Pre
     if (box.tilted) tilted++
     set.boxes.push(box)
   })
-  for (const [reason, count] of setAside) set.notes.push(countNote(count, `entities set aside: ${reason}`))
-  if (tilted > 0) set.notes.push(countNote(tilted, `3D boxes lean more than ${TILT_TOLERANCE_DEG} degrees and are scored as their axis-aligned bound`))
+  for (const [reason, count] of setAside) set.notes.push(countNote(count, `entity set aside: ${reason}`, `entities set aside: ${reason}`))
+  if (tilted > 0) set.notes.push(countNote(tilted, `3D box leans more than ${TILT_TOLERANCE_DEG} degrees and is scored as its axis-aligned bound`, `3D boxes lean more than ${TILT_TOLERANCE_DEG} degrees and are scored as their axis-aligned bound`))
   return set
 }
