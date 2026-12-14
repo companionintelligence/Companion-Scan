@@ -134,8 +134,9 @@ import { ROOM_ART_THINGS } from '../../src/ui/fp/room-art.ts'
  * Settings and `?onboarding=1`, so its words and its status rows are no longer
  * added to this count, and the apps' overrun that the status rows caused (197,
  * pinned in tests/unit/node/startup_word_budget.test.ts until then) is gone. The
- * ceiling stays 190: the first run is still over it (A01 with A04 is 203), and
- * that is a copy decision, not a reason to move this number.
+ * ceiling stays 190. The first run came to 203 with the design's first words
+ * (A01 with A04); the owner kept the ceiling and A04's can't-build and
+ * can't-tell lines were cut, so it is 189 at worst.
  */
 export const WORDS_BEFORE_CAMERA_MAX = 190
 

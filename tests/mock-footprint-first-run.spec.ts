@@ -301,7 +301,7 @@ test.describe('the first run', () => {
     await expect(page.locator('.fp-signin')).toHaveCount(0)
     await expect(page.locator('.fp-welcome')).toHaveCount(0)
     expect(await stored(page, SCAN_SERVER_KEY)).toBe(ORIGIN)
-    await expect(room.getByText('beta-red can\'t build 3D yet. It keeps the photos, so the room can be built later.')).toBeVisible()
+    await expect(room.getByText('beta-red can\'t build 3D yet. It keeps the photos for later.')).toBeVisible()
 
     await room.getByRole('button', { name: 'Start without them' }).click()
     await walking(page)
@@ -323,10 +323,10 @@ test.describe('the first run', () => {
 
   for (const [builds, get, server] of [
     ['yes', 'The room as a 3D model, the things in it with a photo of each and a plan of the floor.', 'beta-red can build 3D now.'],
-    ['no', 'The things in the room with a photo of each, a rough plan of the floor and the room in 3D dots you can look around.',
-      'beta-red can\'t build 3D yet. It keeps the photos, so the room can be built later.'],
-    ['unknown', 'The things in the room with a photo of each and a rough plan of the floor. A 3D model too if beta-red can build one.',
-      'beta-red didn\'t say whether it can build 3D. If it can\'t yet, it keeps the photos for later.'],
+    ['no', 'The things in the room with a photo of each, a rough plan of the floor and 3D dots.',
+      'beta-red can\'t build 3D yet. It keeps the photos for later.'],
+    ['unknown', 'The things in the room with a photo of each and a rough plan of the floor.',
+      'beta-red didn\'t say if it builds 3D. It keeps the photos for later.'],
   ] as const) {
     test(`A04 for a server whose report says ${builds}`, async ({ page }) => {
       await androidApp(page, { [SCAN_SERVER_KEY]: ORIGIN })

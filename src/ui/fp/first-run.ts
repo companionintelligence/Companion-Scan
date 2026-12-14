@@ -92,13 +92,13 @@ export const FIRST_ROOM_COPY = {
   getHeading: 'You\'ll get',
   get: {
     yes: () => 'The room as a 3D model, the things in it with a photo of each and a plan of the floor.',
-    no: () => 'The things in the room with a photo of each, a rough plan of the floor and the room in 3D dots you can look around.',
-    unknown: (name: string) => `The things in the room with a photo of each and a rough plan of the floor. A 3D model too if ${name} can build one.`,
+    no: () => 'The things in the room with a photo of each, a rough plan of the floor and 3D dots.',
+    unknown: () => 'The things in the room with a photo of each and a rough plan of the floor.',
   },
   server: {
     yes: (name: string) => `${name} can build 3D now.`,
-    no: (name: string) => `${name} can't build 3D yet. It keeps the photos, so the room can be built later.`,
-    unknown: (name: string) => `${name} didn't say whether it can build 3D. If it can't yet, it keeps the photos for later.`,
+    no: (name: string) => `${name} can't build 3D yet. It keeps the photos for later.`,
+    unknown: (name: string) => `${name} didn't say if it builds 3D. It keeps the photos for later.`,
   },
   primer: 'Your phone asks to use the camera next.',
   primerIos: 'Your phone asks to use the camera and motion next.',
@@ -143,7 +143,7 @@ export function firstRoomView(input: FirstRoomInput): FirstRoomView {
     title: FIRST_ROOM_COPY.title,
     tips: FIRST_ROOM_COPY.tips.map((tip) => tip.text),
     getHeading: FIRST_ROOM_COPY.getHeading,
-    get: FIRST_ROOM_COPY.get[input.builds](input.name),
+    get: FIRST_ROOM_COPY.get[input.builds](),
     ask: input.consentGiven ? null : {
       title: consent.title,
       body: consent.body,

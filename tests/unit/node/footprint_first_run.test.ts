@@ -246,11 +246,11 @@ test('A04 says what the design says, for a server that builds 3D', () => {
 
 test('A04 for a server that can\'t build 3D yet and for one that didn\'t say', () => {
   const no = firstRoomView(state({ builds: 'no' }))
-  assert.equal(no.get, 'The things in the room with a photo of each, a rough plan of the floor and the room in 3D dots you can look around.')
-  assert.equal(no.ask?.server, 'beta-red can\'t build 3D yet. It keeps the photos, so the room can be built later.')
+  assert.equal(no.get, 'The things in the room with a photo of each, a rough plan of the floor and 3D dots.')
+  assert.equal(no.ask?.server, 'beta-red can\'t build 3D yet. It keeps the photos for later.')
   const unknown = firstRoomView(state({ builds: 'unknown' }))
-  assert.equal(unknown.get, 'The things in the room with a photo of each and a rough plan of the floor. A 3D model too if beta-red can build one.')
-  assert.equal(unknown.ask?.server, 'beta-red didn\'t say whether it can build 3D. If it can\'t yet, it keeps the photos for later.')
+  assert.equal(unknown.get, 'The things in the room with a photo of each and a rough plan of the floor.')
+  assert.equal(unknown.ask?.server, 'beta-red didn\'t say if it builds 3D. It keeps the photos for later.')
   // The rest of the screen does not move with the answer.
   for (const view of [no, unknown]) {
     assert.equal(view.ask?.where, firstRunWhere(HOST))
