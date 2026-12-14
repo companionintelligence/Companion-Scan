@@ -183,6 +183,17 @@ test.describe('Home', () => {
     expect(photos && pinned && photos.y + photos.height <= pinned.y + 1, 'Photos is above the pinned block').toBe(true)
   })
 
+  test('A06 on a short screen keeps the empty plan its full height and scrolls the page', async ({ page }) => {
+    // The Fold7's cover screen: the body overflows, and the plan used to shrink to its border to make room.
+    await page.setViewportSize({ width: 411, height: 600 })
+    await scanServer(page, { places: [place('empty', 'Home', [])], worlds: {} })
+    await openHome(page)
+    const plan = await page.locator('#home-plan').boundingBox()
+    expect(plan?.height, 'the empty plan is 136 px tall').toBe(136)
+    const body = await page.locator('#home-body').evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }))
+    expect(body.scroll, 'Home\'s body scrolls instead').toBeGreaterThan(body.client)
+  })
+
   test('a server that can\'t build rooms says so under Photos', async ({ page }) => {
     await scanServer(page, { places: [place('empty', 'Home', [])], worlds: {}, builds: false })
     await openHome(page)

@@ -3795,6 +3795,9 @@ html:has(> body.page-scan) .fp-stage {
         background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden;
       }
 .page-scan .fp-plan.is-empty { height: 136px; }
+/* Home's body is a scrolling column: its blocks keep their own height and the page scrolls. Shrunk, the empty plan, whose
+   dots and sentence are drawn out of flow, would fold to its border on a short screen. */
+.page-scan .fp-home .fp-page-body > * { flex-shrink: 0; }
 .page-scan .fp-plan-dots { position: absolute; inset: 0; overflow: hidden; }
 .page-scan .fp-plan-say {
         position: absolute; left: 28px; top: 50%; transform: translateY(-50%); max-width: calc(100% - 56px);
