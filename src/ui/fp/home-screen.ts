@@ -13,7 +13,7 @@ import { PLACE_NEEDS_CONNECTION } from '../../project/frame-sync.ts'
 import type { ProjectStore } from '../../project/project-store.ts'
 import { readPlaceScans, readPlaceWorld } from '../server-library.ts'
 import type { Home, HomeState } from './home.ts'
-import { placeMeta } from './home-copy.ts'
+import { placeMeta, SHARED_ROLE_WORDS } from './home-copy.ts'
 import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlaceCard, type PlaceSwitcher, type PlacesView } from './places.ts'
 
 /** The place Home shows before a first save creates one. */
@@ -100,7 +100,10 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const model = homeModel(place, worlds.get(place.projectId) ?? null, waiting)
     const rooms = model.rooms.length
     const unsent = waiting.filter((scan) => scan.projectId === place.projectId).length
-    return { projectId: place.projectId, name: place.name, meta: placeMeta(rooms, model.things), waiting: unsent, empty: rooms === 0 }
+    // A place the signed-in account doesn't own is shared with it: its role's words, and its rooms alone (A08).
+    const role = place.access && !place.access.owned ? SHARED_ROLE_WORDS[place.access.role] : undefined
+    const meta = placeMeta(rooms, role ? null : model.things)
+    return { projectId: place.projectId, name: place.name, meta, waiting: unsent, empty: rooms === 0, ...(role ? { role } : {}) }
   }
 
   const view = (): PlacesView => {

@@ -3845,6 +3845,7 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-place.is-empty .fp-place-plan { border: 1px dashed var(--scan-control-line); background: transparent; }
 .page-scan .fp-place-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .page-scan .fp-place .fp-place-name { font: 600 17px/24px var(--font-sans); letter-spacing: 0.2pt; overflow-wrap: anywhere; }
+.page-scan .fp-place .fp-place-name > .fp-pill { margin-left: 4px; vertical-align: 2px; }
 .page-scan .fp-place-meta { font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-places-sheet .fp-pill { background: var(--scan-track-sheet); }
 .page-scan .fp-places-older { gap: 8px; }

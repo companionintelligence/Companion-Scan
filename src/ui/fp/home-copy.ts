@@ -5,6 +5,7 @@
  * the search, Nearby and Shared with you) come with their tickets.
  */
 import type { LucideName } from '../icons.ts'
+import type { MemberRole } from '../../world/types.ts'
 
 /** Home's fixed words. */
 export const HOME_COPY = {
@@ -104,7 +105,18 @@ export const PLACES_COPY = {
   notInPlace: 'Not in a place',
   moveToPlace: 'Move to a place',
   newPlace: 'New place',
+  shared: 'Shared with you',
 } as const
+
+/**
+ * The pill on a place shared with this account, by the role it holds there: the share control's words (A29). An owner's
+ * place isn't shared, and a scanner's key never lists places, so neither has words.
+ */
+export const SHARED_ROLE_WORDS: Readonly<Partial<Record<MemberRole, string>>> = {
+  viewer: 'Can look',
+  commenter: 'Can comment',
+  editor: 'Can edit',
+}
 
 /** The pill on a place with scans this phone hasn't sent. */
 export function scansWaiting(n: number): string {

@@ -86,7 +86,7 @@ names it.
 | 26 | Things on the footprint are the kit's dot | 0006, as built |
 | 27 | Names on drawings follow the rule | 0006, as built: 4 on the hero, up to 8 on plans |
 | 28 | Keep copying the tokens and Manrope | 0001, as built, until both packages install without registry sign-in |
-| 29 | Shared with you waits for the server | 0004: `GET /projects` reports owner and role, then the switcher draws the section |
+| 29 | Shared with you waits for the server | 0004: `GET /projects` reports owner and role and the switcher draws the section |
 
 ## Atlas
 

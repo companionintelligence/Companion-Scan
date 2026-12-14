@@ -30,6 +30,7 @@ import {
   roomMeta,
   scannedWhen,
   scansWaiting,
+  SHARED_ROLE_WORDS,
   WAYS,
   type WayId,
 } from '../../../src/ui/fp/home-copy.ts'
@@ -110,6 +111,7 @@ test('the switcher, New place and Move say what A08 says', () => {
     notInPlace: 'Not in a place',
     moveToPlace: 'Move to a place',
     newPlace: 'New place',
+    shared: 'Shared with you',
   })
   assert.equal(scansWaiting(1), '1 scan waiting to send')
   assert.equal(scansWaiting(2), '2 scans waiting to send')
@@ -659,6 +661,37 @@ test('A08: Your places lists each place, marks the open one, and offers the olde
   switcher.update({ ...VIEW, older: 0 })
   assert.equal(doc.getElementById('places-move'), null, 'no older scans, no Move')
   switcher.sheet.close()
+})
+
+test('A08: a place shared with this account is listed under Shared with you, with its role in words', () => {
+  const doc = pageWithHistory()
+  const chosen: string[] = []
+  const switcher = openPlaceSwitcher({
+    doc: asDocument(doc),
+    view: { ...VIEW, cards: [...VIEW.cards, { projectId: 'corner', name: 'Corner shop', meta: '2 rooms.', waiting: 0, empty: false, role: 'Can look' }] },
+    onOpen: (id) => chosen.push(id),
+    onNewPlace: () => {},
+    onMove: () => {},
+  })
+  const sheet = fake(switcher.sheet.element)
+  const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
+  const lists = sheet.querySelectorAll('.fp-place-list')
+  assert.deepEqual(lists.map((list) => list.getAttribute('aria-label')), ['Your places', 'Shared with you'])
+  assert.deepEqual(lists[0]!.querySelectorAll('.fp-place-name').map(text), ['Home', 'Workshop', 'Shop'])
+  const shared = lists[1]!.querySelectorAll('.fp-place')
+  assert.deepEqual(shared.map((card) => [text(card.querySelector('.fp-place-name')), text(card.querySelector('.fp-place-name .fp-pill')), text(card.querySelector('.fp-place-meta'))]),
+    [['Corner shop Can look', 'Can look', '2 rooms.']])
+  assert.ok(text(sheet).indexOf('Shared with you') < text(sheet).indexOf('Not in a place'), 'Shared with you sits above Not in a place')
+  shared[0]!.click()
+  assert.deepEqual(chosen, ['corner'])
+  switcher.update(VIEW)
+  assert.equal(sheet.querySelectorAll('.fp-place-list').length, 1, 'nothing shared, no section')
+  switcher.sheet.close()
+})
+
+test('the roles a shared place can be listed with use the share control\'s words', () => {
+  assert.equal(PLACES_COPY.shared, 'Shared with you')
+  assert.deepEqual(SHARED_ROLE_WORDS, { viewer: 'Can look', commenter: 'Can comment', editor: 'Can edit' })
 })
 
 test('A08 with no place yet lists the Home a first save makes, open, and a tap on it closes the sheet', () => {

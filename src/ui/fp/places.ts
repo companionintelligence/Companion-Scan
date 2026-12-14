@@ -27,6 +27,8 @@ export interface PlaceCard {
   waiting: number
   /** No rooms yet: the plan tile is a dashed outline. */
   empty: boolean
+  /** Shared with this account by someone else: its role's words (Can look). Listed under Shared with you. */
+  role?: string
 }
 
 export interface PlacesView {
@@ -62,7 +64,8 @@ function placeCard(doc: Document, card: PlaceCard, current: boolean, onOpen: () 
   const button = h(doc, 'button', classes.join(' '), { type: 'button' }, [
     h(doc, 'span', 'fp-place-plan', { 'aria-hidden': 'true' }),
     h(doc, 'span', 'fp-place-main', {}, [
-      h(doc, 'span', 'fp-place-name', {}, [card.name]),
+      // A space before the pill, so the card's name reads Corner shop Can look and not Corner shopCan look.
+      h(doc, 'span', 'fp-place-name', {}, card.role ? [card.name, ' ', fpPill(doc, { label: card.role, kind: 'neutral' })] : [card.name]),
       h(doc, 'span', 'fp-place-meta', {}, [card.meta]),
       card.waiting > 0
         ? h(doc, 'span', 'fp-row-pills', {}, [fpPill(doc, { label: scansWaiting(card.waiting), kind: 'warning' })])
@@ -84,15 +87,21 @@ export function openPlaceSwitcher(options: PlaceSwitcherOptions): PlaceSwitcher 
   newPlace.id = 'places-new'
 
   const draw = (view: PlacesView): void => {
-    const cards = view.cards.map((card) => {
-      const item = h(doc, 'li', 'fp-list-item', {}, [placeCard(doc, card, card.projectId === view.current, () => options.onOpen(card.projectId))])
-      return item
-    })
+    const item = (card: PlaceCard): HTMLElement =>
+      h(doc, 'li', 'fp-list-item', {}, [placeCard(doc, card, card.projectId === view.current, () => options.onOpen(card.projectId))])
+    const cards = view.cards.filter((card) => !card.role).map(item)
+    const shared = view.cards.filter((card) => card.role).map(item)
     if (view.current === null && view.firstPlace) {
       const first: PlaceCard = { projectId: '', name: view.firstPlace, meta: placeMeta(0, null), waiting: 0, empty: true }
       cards.unshift(h(doc, 'li', 'fp-list-item', {}, [placeCard(doc, first, true, () => sheet.close())]))
     }
     content.replaceChildren(h(doc, 'ul', 'fp-list fp-place-list', { 'aria-label': PLACES_COPY.title }, cards))
+    if (shared.length > 0) {
+      content.append(
+        h(doc, 'h3', 'fp-t-heading fp-h-section', {}, [PLACES_COPY.shared]),
+        h(doc, 'ul', 'fp-list fp-place-list fp-places-shared', { 'aria-label': PLACES_COPY.shared }, shared),
+      )
+    }
     if (view.older > 0) {
       const move = fpButton(doc, { label: PLACES_COPY.moveToPlace, kind: 'text', onClick: () => options.onMove() })
       move.append(iconEl(doc, 'chevron-right'))
