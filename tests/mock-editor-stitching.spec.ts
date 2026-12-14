@@ -45,6 +45,12 @@ const CALIBRATED = twoPointToProjectTransform({ x: 1.5, y: 0, z: -0.4 }, { x: 3.
 test.describe('editor stitching tools', () => {
   test.skip(!homesAvailable, 'test-data missing — run: npm run gen:test-data')
   test.describe.configure({ mode: 'serial' })
+
+  // The editor reloads the Place, with a loading overlay over the canvas and the tool closed, whenever any scan is deleted.
+  // The specs share one server and others delete scans while these run, so no page here takes events from it.
+  test.beforeEach(async ({ page }) => {
+    await page.routeWebSocket('**/events', () => {})
+  })
   test.setTimeout(120_000)
 
   /** The filename the server gave the seeded scan. */
