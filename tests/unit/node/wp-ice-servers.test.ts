@@ -31,6 +31,7 @@ import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseEnv } from 'node:util'
 import {
   ICE_SERVERS_VARIABLE,
   createPeerConnectionConfig,
@@ -73,6 +74,14 @@ test('the configuration of this build is the default: outside Vite there is no i
 
 test('an explicit empty list is accepted and is the same as none', () => {
   assert.deepEqual(parseIceServers('[]'), { servers: [], problems: [] })
+})
+
+test('the default result is new each time: nothing a caller does to one shows in the next', () => {
+  const first = parseIceServers(undefined)
+  first.servers.push({ urls: 'stun:stun.example.org' })
+  first.problems.push('left behind')
+  assert.deepEqual(parseIceServers(undefined), { servers: [], problems: [] })
+  assert.deepEqual(parseIceServers(''), { servers: [], problems: [] })
 })
 
 // ── A valid setting is used as written ───────────────────────────────────────
@@ -420,12 +429,14 @@ test('source shape: the module reads the setting as the preview switch is read, 
 
 // ── The docs ─────────────────────────────────────────────────────────────────
 
-test('.env.example shows the setting, and the example it shows is one the code accepts', () => {
-  const line = read('.env.example').match(/^#VITE_WEBRTC_ICE_SERVERS=(.*)$/m)
+test('.env.example shows the setting, and the example it shows is one the code accepts, as Node reads an env file', () => {
+  const line = read('.env.example').match(/^#(VITE_WEBRTC_ICE_SERVERS=.*)$/m)
   assert.ok(line, '.env.example has a commented-out #VITE_WEBRTC_ICE_SERVERS= line')
-  const value = line[1]!.trim()
-  assert.ok(value.startsWith("'") && value.endsWith("'"), 'in single quotes, as a shell and an EnvironmentFile need it')
-  const parsed = parseIceServers(value.slice(1, -1))
+  assert.ok(line[1]!.startsWith("VITE_WEBRTC_ICE_SERVERS='") && line[1]!.endsWith("'"), 'in single quotes, as a shell and an EnvironmentFile need it')
+  // Uncommented, as someone would use it: what Node's --env-file reads from the line is the JSON.
+  const value = parseEnv(line[1]!).VITE_WEBRTC_ICE_SERVERS
+  assert.ok(value?.startsWith('[{"urls":'), 'the quotes are the file format\'s, not part of the value')
+  const parsed = parseIceServers(value)
   assert.deepEqual(parsed.problems, [])
   assert.ok(parsed.servers.length >= 2, 'the example shows a STUN and a TURN server')
   assert.ok(parsed.servers.some((server) => server.username !== undefined), 'and the credentials of the TURN one')

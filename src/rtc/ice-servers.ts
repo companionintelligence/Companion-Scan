@@ -5,13 +5,13 @@
  * connection's packets, so it learns both ends' addresses and when and how much they send. Either is a third
  * party, and a build contacts none of its own choosing. With an empty list the browser gathers the device's local
  * addresses only: enough for two devices that can reach each other's local addresses (one network, one tailnet),
- * not for two devices behind different networks.
+ * and not, in general, for two devices behind different networks.
  *
  * Naming a server is the operator's choice, made at build time as the other VITE_ settings are (src/rtc/feature.ts):
  * VITE_WEBRTC_ICE_SERVERS holds a JSON array of RTCIceServer objects, `[{"urls": "stun:HOST:PORT"}]`. Each address
- * starts with stun:, stuns:, turn: or turns:. A TURN server needs a username and a credential and a STUN server
- * takes none. Anything else refuses the whole setting, with every reason, and the build uses no servers at all: a
- * list that is half applied would contact hosts the operator did not mean to.
+ * starts with stun:, stuns:, turn: or turns:, in any case. A TURN server needs a username and a credential and a STUN
+ * server takes none. Anything else refuses the whole setting, with every reason, and the build uses no servers at
+ * all: a list that is half applied would contact hosts the operator did not mean to.
  *
  * Every peer connection in the app is made with peerConnectionConfig(), so this file is the one place a server can
  * come from (tests/unit/node/wp-ice-servers.test.ts holds the source to that). Anything that makes a peer connection
@@ -46,7 +46,8 @@ const SCHEME_NAMES: Record<IceScheme, string> = {
 
 const FIELDS = new Set(['urls', 'username', 'credential'])
 
-const NO_SERVERS: IceServersSetting = { servers: [], problems: [] }
+/** Nothing set: no servers, and nothing to say. A new object each time, so that no caller shares an array with another. */
+const none = (): IceServersSetting => ({ servers: [], problems: [] })
 
 /** An address as RFC 7064 and 7065 write it: scheme, host, optional port, and for TURN an optional transport. */
 function parseIceUrl(url: unknown): IceUrl | string {
@@ -137,10 +138,10 @@ function copyServer(server: RTCIceServer): RTCIceServer {
  * nothing. A setting that is not valid gives no servers and says why in `problems`.
  */
 export function parseIceServers(raw: unknown): IceServersSetting {
-  if (raw === undefined || raw === null) return { ...NO_SERVERS }
+  if (raw === undefined || raw === null) return none()
   if (typeof raw !== 'string') return { servers: [], problems: ['it is not text'] }
   const text = raw.trim()
-  if (text === '') return { ...NO_SERVERS }
+  if (text === '') return none()
 
   let value: unknown
   try {
