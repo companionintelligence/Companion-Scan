@@ -3266,6 +3266,55 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-name-sheet .fp-sheet-body { padding-bottom: 12px; }
 .page-scan .fp-walk-suggest { margin-top: 12px; }
 .page-scan .fp-walk-suggest:empty { display: none; }
+
+/* Finish (A15) and saving and sending (A17, src/ui/fp/finish-sheet.ts): the sheet takes its content's height, so the
+   dimmed camera and its coach stay in view above it. The verdict names the sheet in body type; while saving, the title
+   is the sheet's own. */
+.page-scan .fp-finish-sheet { max-height: calc(var(--vv-h, 100dvh) * 0.92); }
+.page-scan .fp-finish-sheet .fp-sheet-body { padding-top: 4px; padding-bottom: 12px; }
+.page-scan .fp-finish-sheet:not(.is-saving) .fp-sheet-title { font: var(--scan-type-body); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.page-scan .fp-finish-sheet .fp-sheet-head:empty { display: none; }
+/* The sheet fades in; its picture grows out of the camera's panel (finish-sheet.ts, growHero). */
+.page-scan .fp-finish-sheet[open] { animation: fp-fade-in var(--scan-dur-sheet) var(--scan-ease); }
+.page-scan .fp-finish-sheet .fp-sheet-body > .fp-sheet-title { margin-top: 4px; }
+.page-scan .fp-finish-hero { display: grid; place-items: center; margin: 0 0 8px; }
+.page-scan .fp-finish-hero > .fp-footprint { width: 100%; }
+.page-scan .fp-finish-hero svg { display: block; width: 100%; height: auto; max-height: 240px; }
+.page-scan .fp-finish-trouble { margin-top: 4px; }
+.page-scan .fp-finish-name { margin-top: 12px; }
+.page-scan .fp-finish-chips { margin-top: 8px; }
+.page-scan .fp-finish-hint { margin: 8px 0 0; }
+.page-scan .fp-finish-hint[hidden], .page-scan .fp-finish-moved[hidden] { display: none; }
+.page-scan .fp-finish-place { display: flex; align-items: center; gap: 12px; margin-top: 8px; min-height: 48px; padding: 0; }
+.page-scan .fp-finish-place .fp-row-label { color: var(--muted-foreground); font: var(--scan-type-row); }
+.page-scan .fp-finish-place .fp-row-main { flex: 1; min-width: 0; }
+.page-scan .fp-finish-place .fp-btn { margin-right: -12px; }
+.page-scan .fp-finish-moved, .page-scan .fp-finish-3d { margin-top: 4px; }
+.page-scan .fp-finish-actions { display: flex; flex-direction: column; gap: 8px; }
+.page-scan .fp-finish-actions > .fp-btn.is-danger-text { align-self: flex-start; }
+.page-scan .fp-finish-actions > .fp-btn-reason { margin: -2px 0 8px; }
+.page-scan .fp-finish-reading { color: var(--foreground); margin-bottom: 4px; }
+/* A17: the bar is 6 px sage on the sheet's track, radius full, with the bytes under it. */
+.page-scan .fp-progress { height: 6px; margin-top: 12px; border-radius: var(--radius-full); background: var(--scan-track-sheet); overflow: hidden; }
+.page-scan .fp-progress > i { display: block; height: 100%; background: var(--primary); border-radius: inherit; transition: width 200ms linear; }
+.page-scan .fp-progress-meta { margin: 8px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.page-scan .fp-finish-slow { margin-top: 16px; }
+.page-scan .fp-finish-sheet.is-ended .fp-sheet-title { display: flex; align-items: flex-start; gap: 8px; }
+.page-scan .fp-finish-sheet.is-ended .fp-sheet-title svg { flex: none; margin-top: 3px; }
+.page-scan .fp-finish-sheet.is-refused .fp-sheet-title svg { color: var(--destructive); }
+.page-scan .fp-finish-state-line { margin-top: 8px; }
+.page-scan .fp-finish-details { margin-top: 8px; }
+.page-scan .fp-finish-details[hidden] { display: none; }
+.page-scan .fp-finish-sheet .fp-sheet-actions > .fp-finish-details-btn { align-self: flex-start; }
+/* Scans on this phone (A17f): what it is, why it waits, then its two actions under it. */
+.page-scan .fp-outbox .fp-outbox-intro { margin-top: 4px; color: var(--muted-foreground); }
+.page-scan .fp-outbox .fp-outbox-list { margin-top: 16px; }
+.page-scan .fp-outbox .fp-outbox-row { padding-top: 12px; padding-bottom: 12px; }
+.page-scan .fp-outbox-acts { display: flex; gap: 8px; margin-top: 8px; }
+.page-scan .fp-outbox-acts .fp-outbox-delete .fp-icon { color: var(--destructive); }
+@media (prefers-reduced-motion: reduce) {
+  .page-scan .fp-progress > i { transition: none; }
+}
 /* The Export tab's line on the last export or autosave, with its two links. */
 .page-scan #export-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 0; font-size: 12px; color: var(--ci-muted); }
 .page-scan #export-result #autosave-status { flex: 1 1 100%; }

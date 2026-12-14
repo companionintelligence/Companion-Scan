@@ -25,6 +25,7 @@ export const HOME_COPY = {
   noLiveScanning: 'This phone can\'t scan as you walk',
   building: 'Building 3D model',
   waiting: 'Waiting to send',
+  sending: 'Sending',
   noRoom: 'No room set',
 } as const
 

@@ -7,7 +7,7 @@
  * The place Home shows is the scanner's selected place: src/main.ts owns it and hands over `selected` and `select`.
  * Everything that reads the network goes through src/project/place-list.ts and src/ui/server-library.ts.
  */
-import type { GeoPose, Project, WorldProject } from '../../world/types.ts'
+import type { GeoPose, PlaceArea, Project, WorldProject } from '../../world/types.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, suggestedFixes, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
 import { createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
@@ -76,6 +76,18 @@ export interface HomeScreen {
   openPlaceSettings(): void
   /** Asks, then deletes the place Home shows with its scans (More > Delete place, or Place settings'). */
   deletePlace(): Promise<void>
+  /**
+   * Finish's Change (0009): the switcher over the Finish sheet, on the walk's place. Resolves with the place picked for
+   * this walk, or null when none was. Home's place stays as it is.
+   */
+  pickPlace(current: Project | null): Promise<Project | null>
+  /** The place a first save makes (0009): Home, of the type Home. Null when it couldn't be made. */
+  createHome(): Promise<Project | null>
+  /**
+   * A new room in a place (0009): the place with one more area, a room under its site, written whole. Resolves with the
+   * place as saved and the room's area, or null when it couldn't be written.
+   */
+  addRoom(place: Project, name: string): Promise<{ place: Project, areaId: string } | null>
 }
 
 /** Whether this account can change a place's name and type: its own, or one shared with it to edit. */
@@ -343,6 +355,69 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     void refresh()
   }
 
+  /** A place the server just made, listed first. */
+  const listNew = (place: Project): void => {
+    places = [place, ...places.filter((candidate) => candidate.projectId !== place.projectId)]
+    worlds.set(place.projectId, null)
+  }
+
+  const pickPlace = (current: Project | null): Promise<Project | null> => new Promise((resolve) => {
+    let picked: Project | null = null
+    const listed = current && !places.some((place) => place.projectId === current.projectId) ? [current, ...places] : places
+    const pickView: PlacesView = {
+      cards: listed.map(card),
+      current: current?.projectId ?? null,
+      ...(current ? {} : { firstPlace: FIRST_PLACE_NAME }),
+      // Moving older scans is Home's, not a save's.
+      older: 0,
+    }
+    const picker = openPlaceSwitcher({
+      doc,
+      view: pickView,
+      onOpen: (projectId) => {
+        picked = listed.find((place) => place.projectId === projectId) ?? null
+        picker.sheet.close()
+      },
+      onNewPlace: () => {
+        openNewPlace({
+          doc,
+          save: async (name, word) => {
+            const made = await createPlace(name, PLACE_KIND_BY_WORD[word] ?? 'other', options.sendNewPlace, store, options.newPlacePose?.() ?? null)
+            if (!made.ok) return made.reason === 'needs-connection' ? PLACE_NEEDS_CONNECTION : PLACE_NOT_SAVED
+            listNew(made.place)
+            picked = made.place
+            picker.sheet.close()
+            return null
+          },
+        })
+      },
+      onMove: () => {},
+      onClose: () => resolve(picked),
+    })
+  })
+
+  const createHome = async (): Promise<Project | null> => {
+    const made = await createPlace(FIRST_PLACE_NAME, 'home', options.sendNewPlace, store, options.newPlacePose?.() ?? null).catch(() => null)
+    if (!made?.ok) return null
+    listNew(made.place)
+    return made.place
+  }
+
+  const addRoom = async (place: Project, name: string): Promise<{ place: Project, areaId: string } | null> => {
+    const areaId = `area-${crypto.randomUUID()}`
+    const response = await putPlaceChange(options.putPlace, place, (base) => {
+      const site = (base.areas ?? []).find((area) => area.kind === 'site')
+      const room: PlaceArea = { areaId, name, kind: 'room', parentAreaId: site?.areaId ?? null }
+      return withoutAccess({ ...base, areas: [...(base.areas ?? []), room] })
+    }).catch(() => null)
+    const saved = response ? await readCreatedPlace(response) : null
+    if (!saved?.ok || !(saved.place.areas ?? []).some((area) => area.areaId === areaId)) return null
+    const next: Project = { ...saved.place, ...(place.access ? { access: place.access } : {}) }
+    places = places.map((candidate) => (candidate.projectId === next.projectId ? next : candidate))
+    await store?.updateProject({ ...next }).catch(() => undefined)
+    return { place: next, areaId }
+  }
+
   return {
     setStore: (next) => { store = next },
     render,
@@ -351,5 +426,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     rooms: () => state().model?.rooms ?? [],
     openPlaceSettings: openSettings,
     deletePlace: removePlace,
+    pickPlace,
+    createHome,
+    addRoom,
   }
 }

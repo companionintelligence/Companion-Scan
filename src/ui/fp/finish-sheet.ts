@@ -1,0 +1,421 @@
+/**
+ * Finish (the design's A15) and saving and sending (A17): one sheet over the running camera. It opens on the walk's
+ * footprint grown into the room's picture, the verdict, the room's name and the place, with Save room pinned. Save room
+ * swaps its body for the save's progress, in bytes, under the same picture, and then for how the save ended.
+ *
+ * The page decides everything here (src/main.ts): what the walk found, the room a name saves into, the save itself. The
+ * sheet only shows it and hands the person's answers back.
+ */
+import { backStack, type BackStack } from './back-stack.ts'
+import { fpButton, setButtonBusy, setButtonUnavailable } from './button.ts'
+import { fpChip, fpChips } from './chip.ts'
+import { h, iconEl } from './dom.ts'
+import { fpField } from './field.ts'
+import { openSheet, type SheetHandle } from './sheet.ts'
+import {
+  FINISH_COPY,
+  goesLater,
+  noCopyTitle,
+  openRoom,
+  photosBeingRead,
+  placeChangedLine,
+  refusedTitle,
+  savingTitle,
+  sendingLine,
+  threeDLine,
+  tooBigLine,
+  troubleLines,
+  verdictLine,
+} from './finish-copy.ts'
+import { OTHER_CHIP, roomChips, startingName, type WalkKind } from './room-name.ts'
+
+/** What the walk came to, as the sheet opens. */
+export interface FinishFacts {
+  /** Today's verdict is Ready. */
+  ready: boolean
+  things: number
+  walkMs: number
+  driftEvents: number
+  lowLightFrames: number
+  kind: WalkKind
+  /** The labels of the walk's things, for the suggested name. */
+  labels: readonly string[]
+  /** The place the walk saves into, or null when the save creates Home. */
+  place: string | null
+  /** The place whose marks the walk is lined up with, or null when it isn't lined up. */
+  linedUpWith: string | null
+  /** The Scan server's name, or null with none. */
+  server: string | null
+  /** Photos for 3D sent on this walk. */
+  photosSent: number
+  /** The server can build 3D now. */
+  canBuild: boolean
+  /** A tab that only shows the scan: it has nothing to name or save. */
+  readOnly: boolean
+  /**
+   * What the LiDAR layer kept and where it goes (`lidarStopLine`, src/ar/lidar-layer.ts), said where the scan is saved
+   * as PRIVACY.md section 10 says. Null with no LiDAR points. Not in the design, which has no LiDAR layer.
+   */
+  lidarLine?: string | null
+}
+
+export interface FinishAnswer {
+  name: string
+  /** Wait, then save: the photos still being read are waited for first. */
+  wait: boolean
+}
+
+export interface FinishDeps {
+  /** Draws the walk's footprint into the hero. */
+  drawHero(into: HTMLElement): void
+  /** Where the camera's footprint panel is: the hero grows out of it. Null or absent, it fades in. */
+  from?: () => DOMRect | null
+  /** Photos still being read, now. */
+  unread(): number
+  /** Nothing to save yet, now. */
+  empty(): boolean
+  /** Called when either may have changed. Returns the unsubscribe. */
+  subscribe(listener: () => void): () => void
+  /** Change: the place switcher. Resolves with the place picked, or null to keep the one shown. */
+  changePlace(): Promise<string | null>
+  save(answer: FinishAnswer): void
+  discard(): void
+  /** A read-only tab's Stop. */
+  stop(): void
+  /** The sheet has gone, however it went: Keep scanning, Back, or the page's own close. */
+  closed?: () => void
+}
+
+/** How a save ended, when it didn't end on the server. */
+export type SaveEnding =
+  | { kind: 'offline', name: string, server: string, signIn: boolean, open(): void }
+  | { kind: 'kept-model', name: string, open(): void }
+  | { kind: 'refused', server: string, tooBig: boolean, details: string | null, tryAgain: (() => void) | null, scans(): void }
+  | { kind: 'no-copy', server: string | null, tryAgain(): void, keepOpen(): void }
+
+export interface FinishSheet {
+  readonly open: boolean
+  readonly element: HTMLDialogElement
+  close(): void
+  /** A17: the form goes, the picture stays and the save shows under it. */
+  saving(name: string, server: string | null): void
+  /** The upload's bytes so far. */
+  progress(sent: number, total: number): void
+  /** A17b: still sending after 20 s. */
+  slow(goHome: () => void): void
+  /** A17d to A17e, and the save that kept nothing. */
+  ended(ending: SaveEnding): void
+  /** Back, the scrim and Close leave the ended sheet through here. */
+  onLeave(leave: () => void): void
+}
+
+const note = (doc: Document, text: string, extra = ''): HTMLParagraphElement =>
+  h(doc, 'p', `fp-sheet-note ${extra}`.trim(), {}, [text])
+
+/** The hero's grow, the app's one orchestrated motion (A15). */
+export const HERO_GROW_MS = 320
+
+/**
+ * The footprint grows out of the camera's 136 px panel into the hero, in 320 ms; under reduced motion it crossfades.
+ * The sheet itself fades in under it (app.css), so the picture is what moves.
+ */
+function growHero(doc: Document, hero: HTMLElement, from: DOMRect | null): void {
+  if (typeof hero.animate !== 'function') return
+  const reduced = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+  const to = hero.getBoundingClientRect()
+  if (reduced || !from || from.width <= 0 || to.width <= 0) {
+    hero.animate([{ opacity: 0 }, { opacity: 1 }], { duration: HERO_GROW_MS, easing: 'linear' })
+    return
+  }
+  const scale = from.width / to.width
+  hero.animate([
+    { transformOrigin: '0 0', transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${scale})` },
+    { transformOrigin: '0 0', transform: 'none' },
+  ], { duration: HERO_GROW_MS, easing: 'cubic-bezier(0.2, 0, 0, 1)' })
+}
+
+export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishDeps, stack: BackStack = backStack()): FinishSheet {
+  const hero = h(doc, 'div', 'fp-finish-hero')
+  deps.drawHero(hero)
+  const verdict = verdictLine(facts.ready, facts.things, facts.walkMs)
+  const trouble = troubleLines(facts.driftEvents, facts.lowLightFrames).map((line) => note(doc, line, 'fp-finish-trouble'))
+
+  // While saving, and once the save has ended, the sheet is left only by its own buttons or by leave(). So it is while
+  // Wait, then save waits for the photos: the save has begun.
+  let saving = false
+  let waiting = false
+  let leave: (() => void) | null = null
+
+  if (facts.readOnly) {
+    const stop = fpButton(doc, { label: FINISH_COPY.stop, kind: 'primary', block: true, onClick: () => { sheet.close(); deps.stop() } })
+    const keep = fpButton(doc, { label: FINISH_COPY.keepScanning, kind: 'secondary', block: true, onClick: () => sheet.close() })
+    const sheet = openSheet(doc, {
+      title: verdict,
+      body: [hero, note(doc, FINISH_COPY.readOnly)],
+      actions: [stop, keep],
+      className: 'fp-finish-sheet',
+      onClose: () => deps.closed?.(),
+    }, stack)
+    growHero(doc, hero, deps.from?.() ?? null)
+    return handle(doc, sheet, hero, () => {}, (l) => { leave = l })
+  }
+
+  // The name: Room name, or Name of the thing on an Object walk, with its chips and the hint.
+  const start = startingName(facts.kind, facts.labels)
+  const object = facts.kind === 'object'
+  const field = fpField(doc, {
+    label: object ? FINISH_COPY.thingName : FINISH_COPY.roomName,
+    value: start.name,
+    placeholder: object ? FINISH_COPY.thingName : FINISH_COPY.roomName,
+    autocomplete: 'off',
+  })
+  field.input.setAttribute('autocapitalize', 'words')
+  field.input.setAttribute('enterkeyhint', 'done')
+  field.element.classList.add('fp-finish-name')
+  const hint = h(doc, 'p', 'fp-field-help fp-finish-hint', {}, [FINISH_COPY.suggested])
+  hint.hidden = !start.suggested
+  const chips = h(doc, 'div', 'fp-finish-chips')
+  const drawChips = (): void => {
+    if (object) return
+    chips.replaceChildren(fpChips(doc, roomChips(field.input.value).map((label) => fpChip(doc, {
+      label,
+      onClick: () => {
+        field.input.value = label === OTHER_CHIP ? '' : label
+        hint.hidden = true
+        drawChips()
+        field.input.focus()
+      },
+    })), 'Other names'))
+  }
+  drawChips()
+  field.input.addEventListener('input', () => {
+    hint.hidden = true
+    drawChips()
+  })
+
+  // The place it saves into.
+  const placeValue = h(doc, 'span', 'fp-row-main fp-row-title', {}, [facts.place ?? FINISH_COPY.newHome])
+  const change = fpButton(doc, { label: FINISH_COPY.change, kind: 'text' })
+  change.append(iconEl(doc, 'chevron-right', 20))
+  const placeRow = h(doc, 'div', 'fp-row no-lead fp-finish-place', {}, [
+    h(doc, 'span', 'fp-row-label', {}, [FINISH_COPY.place]),
+    placeValue,
+    change,
+  ])
+  const moved = note(doc, '', 'fp-finish-moved')
+  moved.hidden = true
+  change.addEventListener('click', () => {
+    void deps.changePlace().then((picked) => {
+      if (picked === null) return
+      placeValue.textContent = picked
+      const away = facts.linedUpWith !== null && picked !== facts.linedUpWith
+      moved.hidden = !away
+      if (away) moved.textContent = placeChangedLine(facts.linedUpWith!, picked)
+    })
+  })
+
+  const body: HTMLElement[] = [hero, ...trouble, field.element]
+  if (!object) body.push(chips)
+  body.push(hint, placeRow, moved)
+  if (facts.server !== null) body.push(note(doc, threeDLine(facts.server, facts.photosSent, facts.canBuild), 'fp-finish-3d'))
+  if (facts.lidarLine) body.push(note(doc, facts.lidarLine, 'fp-finish-3d fp-finish-lidar'))
+  const form = h(doc, 'div', 'fp-finish-form', {}, body.slice(1))
+
+  // The pinned area: Save room, or the two ways to save while photos are still being read.
+  const answer = (wait: boolean): void => {
+    if (saving || (waiting && wait)) return
+    if (wait) {
+      waiting = true
+      setButtonBusy(doc, waitThenSave, FINISH_COPY.waitThenSave)
+    }
+    deps.save({ name: field.input.value.trim(), wait })
+  }
+  const save = fpButton(doc, { label: FINISH_COPY.saveRoom, kind: 'primary', block: true, onClick: () => answer(false) })
+  const waitThenSave = fpButton(doc, { label: FINISH_COPY.waitThenSave, kind: 'primary', block: true, onClick: () => answer(true) })
+  const saveNow = fpButton(doc, { label: FINISH_COPY.saveNow, kind: 'secondary', block: true, onClick: () => answer(false) })
+  const keep = fpButton(doc, { label: FINISH_COPY.keepScanning, kind: 'secondary', block: true, onClick: () => sheet.close() })
+  const discard = fpButton(doc, { label: FINISH_COPY.discard, kind: 'danger-text', onClick: () => deps.discard() })
+  const reading = note(doc, '', 'fp-finish-reading')
+  const actions = h(doc, 'div', 'fp-finish-actions')
+
+  // Redrawn only when what it shows changes: moving a focused button out and back in would take the focus off it.
+  let shown = ''
+  const drawActions = (): void => {
+    if (saving) return
+    const unread = deps.unread()
+    if (unread > 0) {
+      reading.textContent = photosBeingRead(unread)
+      if (shown === 'reading') return
+      shown = 'reading'
+      actions.replaceChildren(reading, waitThenSave, saveNow, keep, discard)
+      return
+    }
+    // Wait, then save has been tapped: the save starts as the last photo is read, so Save room doesn't show first.
+    if (waiting) return
+    const empty = deps.empty()
+    const state = empty ? 'empty' : 'ready'
+    if (shown === state) return
+    const refocus = doc.activeElement === waitThenSave || doc.activeElement === saveNow
+    shown = state
+    const reason = setButtonUnavailable(doc, save, empty ? FINISH_COPY.nothingYet : null)
+    actions.replaceChildren(...[save, reason, keep, discard].filter((part): part is HTMLElement => part !== null))
+    // The photos were read while one of their two buttons had the focus: Save room takes it.
+    if (refocus) save.focus()
+  }
+  drawActions()
+
+  let unsubscribe = (): void => {}
+  const sheet = openSheet(doc, {
+    title: verdict,
+    body: [hero, form],
+    actions: [actions],
+    className: 'fp-finish-sheet',
+    initialFocus: save,
+    ask: () => {
+      if (!saving && !waiting) return true
+      leave?.()
+      return false
+    },
+    onClose: () => {
+      unsubscribe()
+      deps.closed?.()
+    },
+  }, stack)
+  unsubscribe = deps.subscribe(drawActions)
+  growHero(doc, hero, deps.from?.() ?? null)
+  // The name field with the keyboard up: the sheet rises with the visual viewport (A15c), and the field stays in view.
+  field.input.addEventListener('focus', () => {
+    field.element.scrollIntoView?.({ block: 'center' })
+  })
+  field.input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') field.input.blur()
+  })
+
+  return handle(doc, sheet, hero, () => {
+    saving = true
+    unsubscribe()
+  }, (l) => { leave = l })
+}
+
+/** The handle, with A17's states drawn into the same sheet. */
+function handle(
+  doc: Document,
+  sheet: SheetHandle,
+  hero: HTMLElement,
+  startSaving: () => void,
+  setLeave: (leave: () => void) => void,
+): FinishSheet {
+  const dialog = sheet.element
+  const title = dialog.querySelector('.fp-sheet-title') as HTMLElement
+  const body = dialog.querySelector('.fp-sheet-body') as HTMLElement
+  const pinned = dialog.querySelector('.fp-sheet-actions') as HTMLElement | null
+  // The design draws the picture first, then the verdict (A15) or the save's title (A17): the title moves under the
+  // hero, in the body, and still names the sheet. With the keyboard up both scroll away (A15c).
+  hero.after(title)
+  /** The body after the picture and the title. */
+  const show = (...parts: HTMLElement[]): void => body.replaceChildren(hero, title, ...parts)
+  let bar: HTMLElement | null = null
+  let fill: HTMLElement | null = null
+  let line: HTMLElement | null = null
+  let server = ''
+
+  const setPinned = (buttons: readonly HTMLElement[]): void => {
+    if (!pinned) return
+    pinned.replaceChildren(...buttons)
+    pinned.hidden = buttons.length === 0
+  }
+
+  return {
+    get open() { return sheet.open },
+    element: dialog,
+    close: () => sheet.close(),
+    saving(name, serverName) {
+      startSaving()
+      server = serverName ?? ''
+      // Try again after an ending saves once more, in the same sheet.
+      dialog.classList.remove('is-ended', 'is-refused')
+      dialog.classList.add('is-saving')
+      title.textContent = savingTitle(name)
+      fill = h(doc, 'i', '')
+      fill.style.width = '0%'
+      bar = h(doc, 'div', 'fp-progress', {
+        role: 'progressbar',
+        'aria-labelledby': title.id,
+        'aria-valuemin': '0',
+      }, [fill])
+      line = h(doc, 'p', 'fp-progress-meta', {}, [serverName ? sendingLine(serverName, null, null) : ''])
+      show(bar, line)
+      setPinned([])
+    },
+    progress(sent, total) {
+      if (!bar || !fill || !line || total <= 0) return
+      const at = Math.min(sent, total)
+      fill.style.width = `${(at / total) * 100}%`
+      const words = sendingLine(server, at, total)
+      bar.setAttribute('aria-valuemax', String(total))
+      bar.setAttribute('aria-valuenow', String(at))
+      bar.setAttribute('aria-valuetext', words.slice(words.indexOf('. ') + 2))
+      line.textContent = words
+    },
+    slow(goHome) {
+      if (body.querySelector('.fp-finish-slow')) return
+      body.append(h(doc, 'p', 'fp-sheet-note fp-finish-slow', {}, [FINISH_COPY.stillSending]))
+      setPinned([fpButton(doc, { label: FINISH_COPY.goHome, kind: 'secondary', block: true, onClick: goHome })])
+    },
+    ended(ending) {
+      dialog.classList.add('is-ended')
+      switch (ending.kind) {
+        case 'offline':
+        case 'kept-model': {
+          title.textContent = FINISH_COPY.savedOnPhone
+          show(...(ending.kind === 'offline' ? [note(doc, goesLater(ending.server, ending.signIn), 'fp-finish-state-line')] : []))
+          title.prepend(iconEl(doc, 'cloud-off', 20))
+          setPinned([fpButton(doc, { label: openRoom(ending.name), kind: 'primary', block: true, onClick: ending.open })])
+          setLeave(ending.open)
+          return
+        }
+        case 'refused': {
+          title.textContent = refusedTitle(ending.server)
+          title.prepend(iconEl(doc, 'circle-alert', 20))
+          dialog.classList.add('is-refused')
+          const parts: HTMLElement[] = [note(doc, ending.tooBig ? tooBigLine(ending.server) : FINISH_COPY.keptLine, 'fp-finish-state-line')]
+          const details = ending.details
+          const buttons: HTMLElement[] = []
+          if (ending.tryAgain && !ending.tooBig) buttons.push(fpButton(doc, { label: FINISH_COPY.tryAgain, kind: 'primary', block: true, onClick: ending.tryAgain }))
+          buttons.push(fpButton(doc, { label: FINISH_COPY.scansOnPhone, kind: ending.tooBig ? 'primary' : 'secondary', block: true, onClick: ending.scans }))
+          if (details) {
+            const more = h(doc, 'p', 'fp-sheet-note fp-finish-details', {}, [details])
+            more.hidden = true
+            const toggle = fpButton(doc, { label: FINISH_COPY.details, kind: 'text' })
+            toggle.classList.add('fp-finish-details-btn')
+            toggle.setAttribute('aria-expanded', 'false')
+            toggle.addEventListener('click', () => {
+              more.hidden = !more.hidden
+              toggle.setAttribute('aria-expanded', String(!more.hidden))
+            })
+            buttons.push(toggle)
+            parts.push(more)
+          }
+          show(...parts)
+          setPinned(buttons)
+          return
+        }
+        case 'no-copy': {
+          title.textContent = noCopyTitle(ending.server)
+          title.prepend(iconEl(doc, 'circle-alert', 20))
+          dialog.classList.add('is-refused')
+          show(note(doc, FINISH_COPY.noCopyLine, 'fp-finish-state-line'))
+          setPinned([
+            fpButton(doc, { label: FINISH_COPY.tryAgain, kind: 'primary', block: true, onClick: ending.tryAgain }),
+            fpButton(doc, { label: FINISH_COPY.keepOpen, kind: 'secondary', block: true, onClick: ending.keepOpen }),
+          ])
+          setLeave(ending.keepOpen)
+          return
+        }
+      }
+    },
+    onLeave(leave) {
+      setLeave(leave)
+    },
+  }
+}

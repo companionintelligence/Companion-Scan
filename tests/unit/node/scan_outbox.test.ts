@@ -120,6 +120,8 @@ interface Sent {
   filename: string
   uploadKey: string
   body: ScanBody
+  /** Whether the try was asked to report its bytes. */
+  progress: boolean
 }
 
 /** A page with an outbox: its clock, its connection, its server, and what it tells the person. */
@@ -134,8 +136,9 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
   let ids = 0
   const env: ScanOutboxEnv = {
     store: memory.store,
-    send: async (scanBody, filename, uploadKey) => {
-      const attempt: Sent = { filename, uploadKey, body: scanBody }
+    send: async (scanBody, filename, uploadKey, onProgress) => {
+      onProgress?.(scanBody.glb.byteLength, scanBody.glb.byteLength)
+      const attempt: Sent = { filename, uploadKey, body: scanBody, progress: onProgress !== undefined }
       sent.push(attempt)
       return answer(attempt, sent.length)
     },
@@ -689,4 +692,22 @@ test('the state text says in plain words what each state means', () => {
   assert.equal(text('uploading'), 'Sending to the server.')
   assert.equal(text('synced'), 'On the server.')
   assert.equal(text('failed', 'the server refused it (400)'), 'Not sent: the server refused it (400). It is kept on this phone.')
+})
+
+test('a capture\'s bytes are reported for its own try only: a later try from flush sends as it always did (wave 29, 0009)', async () => {
+  const h = harness()
+  h.answerWith(async () => json(500, { error: 'disk full' }))
+  const bytes: Array<[number, number]> = []
+  const result = await h.outbox.capture({ ...scan('a'), onProgress: (sent, total) => bytes.push([sent, total]) })
+  assert.equal(result.outcome, 'queued')
+  assert.equal(h.sent.length, 1)
+  assert.equal(h.sent[0]!.progress, true, 'the capture\'s own try is asked for its bytes')
+  assert.equal(bytes.length, 1)
+  h.answerWith(async () => json(200, { filename: 'server-1.glb', size: 16, job: 'job-1' }))
+  h.advance(60 * 60_000)
+  await h.outbox.flush('timer')
+  await settle()
+  assert.equal(h.sent.length, 2)
+  assert.equal(h.sent[1]!.progress, false, 'a later try reports nothing')
+  assert.equal(bytes.length, 1)
 })

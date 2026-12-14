@@ -177,7 +177,7 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
 - **The LiDAR depth layer has a switch and words of its own.** It is not a camera frame and not part of the stream above:
   `KEYFRAME_CONSENT_COPY` does not mention it and its version is not raised. On an iPhone or iPad with a LiDAR scanner the start
   screen shows a "LiDAR depth points" switch, **off** until the person turns it on, with the line "Saved in the 3D model, in
-  colour." beside it once it is on. When the scan is saved, the Stop question says what was kept: "LiDAR depth: 840,000 points,
+  colour." beside it once it is on. When the scan is saved, the Finish sheet says what was kept: "LiDAR depth: 840,000 points,
   saved in the 3D model on your server. Sharing the model shares them." ("on this phone" with no server saved) (`lidarStopLine`,
   `src/ar/lidar-layer.ts`). **These words are a proposal**: the decision is open in section 10. Off, the native plugin is not asked
   for the scanner's depth, no listener is added, nothing is collected, and the GLB has the nodes it has always had
@@ -315,10 +315,11 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
 - **Other clients of the same routes.** The gimbal grid capture and the ingest scripts (`scripts/ingest-*.mjs`) post to the same
   session routes from the owner's own hardware. They are not the phone app and are not asked: the consent here is the phone
   app's, for what a phone sends from a pocket or a hand.
-- **What the person sees while it runs.** The Stream button turns green with a count of frames sent, and the row says
+- **What the person sees while it runs.** The camera shows the Sending pill, whose sheet says "Sending photos to
+  <server> to build the room in 3D. 12 sent." with Stop sending (`src/ui/fp/walk-copy.ts`). The row says
   "Sending frames. 12 sent", adding how many were skipped because uploads lagged and how many failed. When frames are
-  waiting the row says how many, and that they are deleted, unsent, the next time the app is opened; the Stop question and
-  the card after it say the same of closing the app. When the server asks
+  waiting the row says how many, and that they are deleted, unsent, the next time the app is opened; the card a save leaves
+  on Home says the same of closing the app. When the server asks
   for a sign-in the row, the status line and a banner on the start screen and in the editor say so. When the device holds
   300 the status line says that no more are kept until some are sent.
 
@@ -724,7 +725,7 @@ for what the Scan server holds; the Companion Account is deleted on its settings
 | Whether an app that other people use is built with depth in keyframes (`VITE_ENABLE_KEYFRAME_DEPTH`, section 3), and what the consent words then say, with `KEYFRAME_CONSENT_COPY_VERSION` raised | Owner | Decision, before such a build is given to anyone else |
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |
 | Whether assistant tools may send scan text to a hosted model or only a local one, and what words say so (every holder of a Place's viewer link can use the assist reads and the agent MCP server; an agent can instead be given an agent key, which expires and which the owner can revoke, as can the viewer link's token) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` or `AGENT_MCP` on |
-| The LiDAR depth layer (sections 2 and 3): its consent words (the switch's label and note, and the Stop line), that it is off by default and asked on the start screen, whether the yes should be tied to a Scan server as the frame consent is, whether a build other people use offers it at all, and App Store Connect's answer for it (Environment scanning, as the room model; section 9's row names the points now). `NSCameraUsageDescription` (`mobile/ios/App/App/Info.plist`) says that the optional Room scan uses LiDAR and does not name the layer; whether it should also say that, with the switch on, the scanner's depth points can be kept in the 3D model that goes to the Scan server is the owner's (section 8) | Owner | Decision, before a build with the switch is given to anyone else |
+| The LiDAR depth layer (sections 2 and 3): its consent words (the switch's label and note, and the Finish sheet's LiDAR line), that it is off by default and asked on the start screen, whether the yes should be tied to a Scan server as the frame consent is, whether a build other people use offers it at all, and App Store Connect's answer for it (Environment scanning, as the room model; section 9's row names the points now). `NSCameraUsageDescription` (`mobile/ios/App/App/Info.plist`) says that the optional Room scan uses LiDAR and does not name the layer; whether it should also say that, with the switch on, the scanner's depth points can be kept in the 3D model that goes to the Scan server is the owner's (section 8) | Owner | Decision, before a build with the switch is given to anyone else |
 | Should the iOS app delete a Place's ARKit world map, and when: with the Place, from a control in the app, or not at all? Today the maps stay on the phone and the app never deletes one; only removing the app does (section 2, `docs/adr/0010-ios-world-maps-stay-on-the-phone.md`, `tests/unit/node/mobile_shell_config.test.ts`) | Owner | Decision |
 
 **Draft: what the iOS app sends off the phone, and to whom** (for the decision on `PrivacyInfo.xcprivacy` above). Read

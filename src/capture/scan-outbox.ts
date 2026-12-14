@@ -255,7 +255,15 @@ export interface CapturedScan {
   autoSaved: boolean
   objectIds: readonly string[]
   body: ScanBody
+  /**
+   * The bytes of this capture's own upload as they go (Finish's progress bar, src/ui/fp/finish-sheet.ts): only the try
+   * the capture makes. A later try from `flush` reports nothing.
+   */
+  onProgress?: UploadProgress
 }
+
+/** The bytes of one upload so far, and its total. */
+export type UploadProgress = (sent: number, total: number) => void
 
 /** What became of a captured scan, as the export reports it. `heldForSignIn`: a queued scan the server wants a sign-in for. */
 export type CaptureResult =
@@ -278,8 +286,11 @@ export interface ScanOutboxStore {
 
 export interface ScanOutboxEnv {
   store: ScanOutboxStore
-  /** One try: the upload of `body`, named with `uploadKey`. Resolves with the answer, or rejects when none came. */
-  send(body: ScanBody, filename: string, uploadKey: string): Promise<Response>
+  /**
+   * One try: the upload of `body`, named with `uploadKey`. Resolves with the answer, or rejects when none came. With
+   * `onProgress`, the same request reports its bytes as they go.
+   */
+  send(body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress): Promise<Response>
   online(): boolean
   now(): number
   /** A number in [0, 1): for the jitter of a wait, and for the row ids unless `newId` gives them. */
@@ -441,16 +452,16 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     return next
   }
 
-  const attempt = async (body: ScanBody, filename: string, uploadKey: string): Promise<SendVerdict> => {
+  const attempt = async (body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress): Promise<SendVerdict> => {
     try {
-      return await verdictOf(await env.send(body, filename, uploadKey))
+      return await verdictOf(await (onProgress ? env.send(body, filename, uploadKey, onProgress) : env.send(body, filename, uploadKey)))
     } catch {
       return env.online() ? { kind: 'tried-again', reason: 'could not reach the server', status: 0 } : { kind: 'waiting' }
     }
   }
 
   /** One try for a row. Runs in the lane. Returns the row as the try left it, or null when the row is gone. */
-  const sendOne = async (localId: string, background: boolean, force: boolean): Promise<ScanOutboxRecord | null> => {
+  const sendOne = async (localId: string, background: boolean, force: boolean, onProgress?: UploadProgress): Promise<ScanOutboxRecord | null> => {
     inFlight.add(localId)
     try {
       const row = rows.get(localId)
@@ -466,7 +477,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       const body = await env.store.body(localId).catch(() => null)
       const verdict: SendVerdict = body === null
         ? { kind: 'tried-again', reason: 'its copy on this phone could not be read', status: 0 }
-        : await attempt(body, row.filename, row.uploadKey)
+        : await attempt(body, row.filename, row.uploadKey, onProgress)
       if (verdict.kind === 'synced') return apply(localId, { type: 'synced', filename: verdict.filename, at: env.now() }, background)
       if (verdict.kind === 'waiting') return apply(localId, { type: 'waiting', at: env.now() }, background)
       if (verdict.kind === 'tried-again') {
@@ -498,7 +509,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
 
   const sendUnkept = async (scan: CapturedScan, uploadKey: string): Promise<CaptureResult> => {
     if (!env.online()) return { outcome: 'failed', reason: 'it could not be kept on this phone, and the phone is offline', localId: null }
-    const verdict = await attempt(scan.body, scan.filename, uploadKey)
+    const verdict = await attempt(scan.body, scan.filename, uploadKey, scan.onProgress)
     if (verdict.kind === 'synced') return { outcome: 'uploaded', filename: verdict.filename }
     return { outcome: 'failed', reason: verdict.kind === 'waiting' ? 'the phone lost its connection' : verdict.reason, localId: null }
   }
@@ -545,7 +556,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       notify({ type: 'offline-queued', queueId: localId, url: UPLOAD_PATH, method: 'POST', kind: 'scan' })
       return { outcome: 'queued', localId }
     }
-    const after = await inLane(() => sendOne(localId, false, true))
+    const after = await inLane(() => sendOne(localId, false, true, scan.onProgress))
     if (after?.state === 'synced' && after.serverFilename !== null) return { outcome: 'uploaded', filename: after.serverFilename }
     if (after?.state === 'failed') return { outcome: 'failed', reason: after.reason ?? 'the server refused it', localId }
     if (after?.reason === SIGN_IN_WAIT) return { outcome: 'queued', localId, heldForSignIn: true }

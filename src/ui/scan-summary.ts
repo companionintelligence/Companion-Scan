@@ -31,6 +31,8 @@ export interface SavedScan extends ScanTally {
   projectId?: string | null
   /** The file it was stored as, when `where` is 'uploaded': the server names the scan from it. */
   filename?: string
+  /** The room (or thing) Finish named it, for Home's "Living room saved" (A17c, 0009). */
+  room?: string
 }
 
 const count = (n: number, word: string): string => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
@@ -89,8 +91,10 @@ export function showSavedScanCard(
   doc: Document = document,
 ): { saved: SavedScan; view: HTMLAnchorElement | null } | null {
   const saved = takeSavedScan()
+  if (!saved) return null
   const anchor = doc.getElementById('home-plan')
-  if (!saved || !anchor?.parentElement) return null
+  // With nowhere to put the card, what was saved is still handed back, for Home's toast.
+  if (!anchor?.parentElement) return { saved, view: null }
 
   const card = doc.createElement('section')
   card.id = 'saved-scan-card'

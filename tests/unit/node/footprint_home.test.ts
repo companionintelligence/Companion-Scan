@@ -65,6 +65,7 @@ test('Home says what A06 and A07 say', () => {
     noLiveScanning: 'This phone can\'t scan as you walk',
     building: 'Building 3D model',
     waiting: 'Waiting to send',
+    sending: 'Sending',
     noRoom: 'No room set',
   })
   assert.equal(cantRebuildLine('beta-red'), 'beta-red can\'t build rooms from these yet.')
@@ -258,6 +259,18 @@ test('scans this phone hasn\'t sent count against their room, and a room known o
     ['living', 1, 0],
     ['bedroom', 2, null],
     [NO_ROOM_ID, 1, null],
+  ])
+})
+
+test('a scan being sent now counts as sending in its room, and still as not sent (wave 29, 0009)', () => {
+  const model = homeModel(HOME, world([scan('s-l', 'living', '2026-12-14T08:00:00Z')]), [
+    { projectId: 'home', areaId: 'living', sending: true },
+    { projectId: 'home', areaId: 'bedroom' },
+    { projectId: 'home', areaId: 'bedroom', sending: true },
+  ])
+  assert.deepEqual(model.rooms.map((room) => [room.id, room.waiting, room.sending]), [
+    ['living', 1, 1],
+    ['bedroom', 2, 1],
   ])
 })
 
@@ -508,7 +521,7 @@ test('a server that can\'t build rooms from Tripod, Video and Photos says so und
 })
 
 function room(overrides: Partial<HomeRoom> & Pick<HomeRoom, 'id'>): HomeRoom {
-  return { name: overrides.id, things: 0, scannedAt: null, linedUp: true, building: false, waiting: 0, latestScanId: null, ...overrides }
+  return { name: overrides.id, things: 0, scannedAt: null, linedUp: true, building: false, waiting: 0, sending: 0, latestScanId: null, ...overrides }
 }
 
 const A07: HomeModel = (() => {
@@ -566,6 +579,21 @@ test('A07: a place with rooms lists them with their lines and pills, and the tra
   assert.ok(rows[3]!.querySelector('.fp-pill.is-warning'))
   rows[2]!.click()
   assert.deepEqual(opened, ['hall'])
+})
+
+test('a room whose scan is being sent shows Sending (info), and Waiting to send only for another still waiting (0009)', () => {
+  const { home, byId, text } = drawHome()
+  const pills = () => byId('home-rooms').querySelectorAll('.fp-row').map((row) => row.querySelectorAll('.fp-pill').map((pill) => [text(pill), pill.className.includes('is-info') ? 'info' : 'warning']))
+  home.update(state({ model: { projectId: 'home', things: 3, tray: [], rooms: [
+    room({ id: 'living', name: 'Living room', things: 1, waiting: 1, sending: 1 }),
+    room({ id: 'office', name: 'Office', things: 1, waiting: 2, sending: 1 }),
+    room({ id: 'hall', name: 'Hall', things: 1, waiting: 1 }),
+  ] } }))
+  assert.deepEqual(pills(), [
+    [['Sending', 'info']],
+    [['Sending', 'info'], ['Waiting to send', 'warning']],
+    [['Waiting to send', 'warning']],
+  ])
 })
 
 test('one room has no tray, and Look around in 3D stays hidden offline or with no server', () => {

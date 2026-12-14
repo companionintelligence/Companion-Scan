@@ -21,6 +21,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { LIDAR_LAYER_KEY } from '../src/shared/storage-keys'
 import { startArScan } from './support/start-scan'
+import { openFinish, saveFrom } from './support/finish.ts'
 
 /** The wall the stand-in plugin sends: GRID x GRID points, 5 cm apart, so each is a cell of its own on the cloud's 2 cm grid. */
 const GRID = 20
@@ -259,6 +260,27 @@ async function captureUploads(page: Page): Promise<Upload[]> {
       await record(btoa(text), String(form?.get('metadata') ?? '{}'))
       return new Response(JSON.stringify({ filename: 'room-scan-test.glb' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }
+    // Finish's own upload goes by XMLHttpRequest, for its progress (wave 29, 0009): recorded as it is sent, and sent on.
+    const opened = new WeakMap<XMLHttpRequest, string>()
+    const open = XMLHttpRequest.prototype.open
+    XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) {
+      opened.set(this, String(url))
+      Reflect.apply(open, this, [method, url, ...rest])
+    } as typeof XMLHttpRequest.prototype.open
+    const send = XMLHttpRequest.prototype.send
+    XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
+      if (!(opened.get(this) ?? '').includes('/upload-scan') || !(body instanceof FormData)) {
+        Reflect.apply(send, this, [body])
+        return
+      }
+      const file = body.get('file')
+      void (file instanceof Blob ? file.arrayBuffer() : Promise.resolve(new ArrayBuffer(0))).then(async (buffer) => {
+        let text = ''
+        for (const byte of new Uint8Array(buffer)) text += String.fromCharCode(byte)
+        await record(btoa(text), String(body.get('metadata') ?? '{}'))
+        Reflect.apply(send, this, [body])
+      })
+    }
   })
   return uploads
 }
@@ -338,11 +360,9 @@ test.describe('the LiDAR layer in a page', () => {
     await page.waitForTimeout(1_500)
     expect((await scanAR(page)).lidarSent).toBe(0)
 
-    await page.locator('#stop-scan-btn').click()
-    const question = page.getByRole('dialog', { name: 'Stop scanning?' })
-    await expect(question).toBeVisible()
-    await expect(question).not.toContainText('LiDAR')
-    await page.locator('#sheet-confirm').click()
+    const finish = await openFinish(page)
+    await expect(finish).not.toContainText('LiDAR')
+    await saveFrom(finish)
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
 
     expect(uploads, 'one upload for the walk').toHaveLength(1)
@@ -368,12 +388,11 @@ test.describe('the LiDAR layer in a page', () => {
     expect(counters.startOptions[0]).toMatchObject({ lidar: true })
     expect(counters.listening).toContain('lidar')
 
-    await page.locator('#stop-scan-btn').click()
-    const question = page.getByRole('dialog', { name: 'Stop scanning?' })
-    await expect(question).toBeVisible()
-    // What was kept, and where it goes, said where the person decides to save: a fixed count, since the wall is thinned to itself.
-    await expect(question).toContainText(`LiDAR depth: ${WALL_POINTS} points, saved in the 3D model on your server. Sharing the model shares them.`)
-    await page.locator('#sheet-confirm').click()
+    const finish = await openFinish(page)
+    // What was kept, and where it goes, said where the person decides to save (the Finish sheet, 0009): a fixed count, since the
+    // wall is thinned to itself.
+    await expect(finish.locator('.fp-finish-lidar')).toHaveText(`LiDAR depth: ${WALL_POINTS} points, saved in the 3D model on your server. Sharing the model shares them.`)
+    await saveFrom(finish)
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
 
     expect(uploads, 'one upload for the walk').toHaveLength(1)

@@ -129,13 +129,14 @@ test('Room outline is a row of More only where Room is offered, and a tap turns 
   assert.ok(!read('index.html').includes('room-model-btn'), 'the rail\'s button went with it')
 })
 
-test('Stop takes the room before the save, only with Room on and a provider that can, and only that save carries it', () => {
+test('Save room takes the room before the save, only with Room on and a provider that can, and only that save carries it', () => {
   const main = read('src/main.ts')
-  const stop = main.slice(main.indexOf('async function stopScan(): Promise<void> {'), main.indexOf("endScanBtn.addEventListener('click', () => void stopScan())"))
-  const room = stop.indexOf('if (!readOnlyScanner) await captureRoomForScan()')
-  assert.ok(room > 0, 'Stop asks for the room')
-  assert.ok(room < stop.indexOf('await saveBeforeEnding()'), 'before the save, so the save carries it')
-  const capture = main.slice(main.indexOf('async function captureRoomForScan(): Promise<void> {'), main.indexOf('// True while the question is up'))
+  // Finish's Save room (wave 29, 0009): a read-only tab has no Save room, so it never gets here.
+  const save = main.slice(main.indexOf('async function saveWalk('), main.indexOf('/** What a save needs once it has ended'))
+  const room = save.indexOf('await captureRoomForScan()')
+  assert.ok(room > 0, 'Save room asks for the room')
+  assert.ok(room < save.indexOf('await sendWalk('), 'before the save, so the save carries it')
+  const capture = main.slice(main.indexOf('async function captureRoomForScan(): Promise<void> {'), main.indexOf('// Set once AR has stopped under the scan'))
   assert.match(capture, /^async function captureRoomForScan\(\): Promise<void> \{\n\s*if \(!roomModelWanted\(\) \|\| !\(provider instanceof NativeARProvider\) \|\| !provider\.canCaptureRoom\(\)\) return\n/,
     'nothing runs unless Room is on and the native provider can')
   assert.match(capture, /roomForUpload = room\.room/)

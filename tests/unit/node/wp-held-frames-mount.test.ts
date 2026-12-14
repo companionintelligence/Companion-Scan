@@ -413,15 +413,17 @@ test('source shape: the scanner says what is not sent, and what waits', () => {
   assert.match(handler, /walkMore\?\.refresh\(\)/)
   assert.match(main, /const failed = startFailedNotice\(e\)\n +if \(failed\) overlay\.setStatus\(failed\)/)
   assert.match(main, /function scanTally\(\)[\s\S]{0,300}waiting: keyframes\?\.waiting \?\? 0/)
-  // The card after Stop is written again once the stream has stopped: the stop keeps frames the first writing missed. Only
+  // The card after a save is written again once the stream has stopped: the stop keeps frames the first writing missed. Only
   // those change: photos and objects are counted as the scan is exported, so that one identified while the stream stops, and
   // so not in the scan, is neither counted nor taken off the "not identified" line.
-  const stopping = main.slice(main.indexOf('async function stopScan()'))
-  assert.match(stopping, /const exported = scanTally\(\)\n +const outcome = readOnlyScanner \? 'empty' : await saveBeforeEnding\(\)/)
-  const ending = stopping.slice(stopping.indexOf('rememberScan = () => rememberSavedScan('), stopping.indexOf('window.location.reload()'))
-  assert.match(ending, /^rememberScan = \(\) => rememberSavedScan\(\{ \.\.\.exported, frames: latestKeyframeCount, waiting: keyframes\?\.waiting \?\? 0, where: outcome,/)
-  assert.doesNotMatch(ending, /scanTally\(\)/)
-  assert.match(ending, /rememberScan\(\)[\s\S]*await Promise\.race\(\[\s*kfStreamer\.stop\([\s\S]*\n +rememberScan\?\.\(\)\n/)
+  const saving = main.slice(main.indexOf('async function saveWalk('))
+  assert.match(saving, /const exported = scanTally\(\)\n +const ended: WalkEnd = \{ sheet, name, server, exported,[^\n]*\n +const outcome = await sendWalk\(/)
+  const remember = main.slice(main.indexOf('function rememberSave('), main.indexOf('function closeWalk('))
+  assert.match(remember, /rememberSavedScan\(\{\n +\.\.\.end\.exported,\n +frames: latestKeyframeCount,\n +waiting: keyframes\?\.waiting \?\? 0,\n +where,/)
+  assert.doesNotMatch(remember, /scanTally\(\)/)
+  // Home only once the stream has stopped (closeWalk waits for it, bounded), and the card is written once more then.
+  assert.match(main.slice(main.indexOf('function closeWalk('), main.indexOf('async function goHome(')), /await Promise\.race\(\[\s*kfStreamer\.stop\(/)
+  assert.match(main.slice(main.indexOf('async function goHome('), main.indexOf('async function leaveSending(')), /await closeWalk\(end\)\n +remember\?\.\(\)\n/)
 })
 
 test('the row says kept frames are sending once the server takes them, and not over a standing sign-in before that', (t) => {

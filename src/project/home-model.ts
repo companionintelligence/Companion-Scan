@@ -44,8 +44,10 @@ export interface HomeRoom {
   scannedAt: number | null
   linedUp: boolean
   building: boolean
-  /** Scans of this room this phone hasn't sent. */
+  /** Scans of this room this phone hasn't sent, the one being sent among them. */
   waiting: number
+  /** Of those, the ones being sent now. */
+  sending: number
   /** Its newest scan, which the editor opens on until the Room page (0011). */
   latestScanId: string | null
 }
@@ -64,6 +66,8 @@ export interface HomeModel {
 export interface WaitingScan {
   projectId: string | null
   areaId: string | null
+  /** Being sent now (the outbox row is uploading). */
+  sending?: boolean
 }
 
 function capturedMs(scan: Pick<ScanManifest, 'capturedAt'>): number | null {
@@ -104,8 +108,10 @@ export function homeModel(place: Project | null, world: WorldProject | null, wai
   const areas = roomAreas(place)
   const areaIds = new Set(areas.map((area) => area.areaId))
   const mine = waiting.filter((scan) => projectId !== null && scan.projectId === projectId)
-  const waitingIn = (id: string): number =>
-    mine.filter((scan) => (id === NO_ROOM_ID ? !scan.areaId || !areaIds.has(scan.areaId) : scan.areaId === id)).length
+  const inRoom = (id: string): WaitingScan[] =>
+    mine.filter((scan) => (id === NO_ROOM_ID ? !scan.areaId || !areaIds.has(scan.areaId) : scan.areaId === id))
+  const waitingIn = (id: string): number => inRoom(id).length
+  const sendingIn = (id: string): number => inRoom(id).filter((scan) => scan.sending === true).length
 
   if (!world) {
     const rooms = areas.map((area): HomeRoom => ({
@@ -116,6 +122,7 @@ export function homeModel(place: Project | null, world: WorldProject | null, wai
       linedUp: true,
       building: false,
       waiting: waitingIn(area.areaId),
+      sending: sendingIn(area.areaId),
       latestScanId: null,
     }))
     return { projectId, rooms, things: null, tray: [] }
@@ -132,7 +139,7 @@ export function homeModel(place: Project | null, world: WorldProject | null, wai
       // A room whose only scan is still on this phone: the server knows nothing of it yet.
       const unsent = waitingIn(id)
       if (!unsent) return null
-      return { id, name, things: null, scannedAt: null, linedUp: true, building: false, waiting: unsent, latestScanId: null }
+      return { id, name, things: null, scannedAt: null, linedUp: true, building: false, waiting: unsent, sending: sendingIn(id), latestScanId: null }
     }
     return {
       id,
@@ -142,6 +149,7 @@ export function homeModel(place: Project | null, world: WorldProject | null, wai
       linedUp: scanLinedUp(newest, world),
       building: own.some((scan) => scanBuilding(scan, world.jobs)),
       waiting: waitingIn(id),
+      sending: sendingIn(id),
       latestScanId: newest.scanId,
     }
   }

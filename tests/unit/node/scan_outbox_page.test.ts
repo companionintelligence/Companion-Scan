@@ -16,6 +16,8 @@ import {
   indexedDbOutboxStore,
   scanForm,
   sendScan,
+  sendScanWithProgress,
+  type ProgressRequest,
 } from '../../../src/capture/scan-outbox-page.ts'
 import {
   NO_SESSION,
@@ -23,6 +25,7 @@ import {
   UPLOAD_MAX_BYTES,
   UPLOAD_MAX_GLB_BYTES,
   UPLOAD_PATH,
+  UPLOAD_TIMEOUT_MS,
   type ScanBody,
   type ScanOutboxRecord,
 } from '../../../src/capture/scan-outbox.ts'
@@ -267,6 +270,82 @@ test('a try is a POST to the upload route, named with its key, and it is not a w
   assert.ok(sent[0]!.init.signal, 'a try that never answers ends')
 })
 
+/** An XMLHttpRequest stand-in that keeps what it was asked to send and answers as the test says. */
+class FakeRequest implements ProgressRequest {
+  method = ''
+  url = ''
+  headers: Record<string, string> = {}
+  body: FormData | null = null
+  timeout = 0
+  responseType: XMLHttpRequestResponseType = ''
+  status = 0
+  statusText = ''
+  response: unknown = null
+  private responseHeaders = ''
+  private listeners = new Map<string, Array<() => void>>()
+  private progress: Array<(event: { loaded: number; total: number; lengthComputable: boolean }) => void> = []
+  readonly upload = { addEventListener: (_type: 'progress', listener: (event: { loaded: number; total: number; lengthComputable: boolean }) => void) => { this.progress.push(listener) } }
+  open(method: string, url: string): void { this.method = method; this.url = url }
+  setRequestHeader(name: string, value: string): void { this.headers[name] = value }
+  send(body: FormData): void { this.body = body }
+  getAllResponseHeaders(): string { return this.responseHeaders }
+  addEventListener(type: string, listener: () => void): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]) }
+  sent(loaded: number, total: number): void { for (const listener of this.progress) listener({ loaded, total, lengthComputable: true }) }
+  answer(status: number, body: string, headers = 'content-type: application/json\r\n'): void {
+    this.status = status
+    this.statusText = status === 200 ? 'OK' : 'Error'
+    this.response = new TextEncoder().encode(body).buffer
+    this.responseHeaders = headers
+    for (const listener of this.listeners.get('load') ?? []) listener()
+  }
+  fail(type: 'error' | 'timeout'): void { for (const listener of this.listeners.get(type) ?? []) listener() }
+}
+
+test('Finish\'s send is the same request as the fetch it stands in for, and reports its bytes (wave 29, 0009)', async () => {
+  const fetched: Array<{ url: string; init: RequestInit }> = []
+  const send = (async (url: string, init: RequestInit) => {
+    fetched.push({ url, init })
+    return new Response('{}', { status: 200 })
+  }) as unknown as typeof fetch
+  await sendScan(send, sampleBody(), 'room-scan.glb', 'sess-abc:scan-1')
+  const xhr = new FakeRequest()
+  const progress: Array<[number, number]> = []
+  const answer = sendScanWithProgress(sampleBody(), 'room-scan.glb', 'sess-abc:scan-1', (sent, total) => progress.push([sent, total]), () => xhr)
+  assert.equal(xhr.method, fetched[0]!.init.method)
+  assert.equal(xhr.url, fetched[0]!.url)
+  assert.deepEqual(xhr.headers, fetched[0]!.init.headers, 'the same headers: the upload key, and the worker header where there is a worker')
+  const entries = (form: FormData) => [...form.entries()].map(([name, value]) => [name, typeof value === 'string' ? value : `${value.type}:${value.size}`])
+  assert.deepEqual(entries(xhr.body!), entries(fetched[0]!.init.body as FormData), 'the same parts')
+  assert.equal(xhr.timeout, UPLOAD_TIMEOUT_MS, 'a try that never answers ends, at the fetch\'s limit')
+  xhr.sent(3e6, 5e6)
+  xhr.sent(5e6, 5e6)
+  assert.deepEqual(progress, [[3e6, 5e6], [5e6, 5e6]])
+  xhr.answer(200, '{"filename":"room-scan-1.glb"}', 'content-type: application/json\r\nx-scan: 1\r\n')
+  const response = await answer
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('x-scan'), '1')
+  assert.deepEqual(await response.json(), { filename: 'room-scan-1.glb' })
+})
+
+test('Finish\'s send answers a refusal as fetch does, and rejects when nothing answers', async () => {
+  const refused = new FakeRequest()
+  const answer = sendScanWithProgress(sampleBody(), 'room-scan.glb', 'k', () => {}, () => refused)
+  refused.answer(500, '{"error":"disk full"}')
+  const response = await answer
+  assert.equal(response.ok, false)
+  assert.equal(response.status, 500)
+  const empty = new FakeRequest()
+  const noBody = sendScanWithProgress(sampleBody(), 'room-scan.glb', 'k', () => {}, () => empty)
+  empty.answer(204, '')
+  assert.equal((await noBody).status, 204, 'a status with no body is answered with none')
+  for (const how of ['error', 'timeout'] as const) {
+    const lost = new FakeRequest()
+    const tried = sendScanWithProgress(sampleBody(), 'room-scan.glb', 'k', () => {}, () => lost)
+    lost.fail(how)
+    await assert.rejects(tried, undefined, `${how}: rejected, as fetch rejects`)
+  }
+})
+
 // ── The constants the page shares with the server ─────────────────────────────────────────────────
 
 test('the upload header and key length are the server\'s: server/scan_upload_replay.ts and the contract fixture', () => {
@@ -298,7 +377,7 @@ test('the page keeps the fetch from before the page queue, and only the writer p
   const pageQueue = main.indexOf('installPageUploadQueue({ flush: !readOnlyScanner')
   assert.ok(scanFetch > 0, 'the outbox takes the fetch the page had')
   assert.ok(scanFetch < pageQueue, 'before the page queue is put in front of it, so a native shell\'s queue never holds a scan')
-  assert.match(main, /if \(!readOnlyScanner && !appHasNoServer\(\)\) \{\n\s*void openScanOutbox\(\{ fetch: scanFetch, notify: showQueueNotice, synced: announceScanUploaded \}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox\)/)
+  assert.match(main, /if \(!readOnlyScanner && !appHasNoServer\(\)\) \{\n\s*void openScanOutbox\(\{ fetch: scanFetch, notify: showQueueNotice, synced: announceScanUploaded \}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
   // Home's Waiting to send is the outbox's: read again whenever a row changes (src/ui/fp/home-screen.ts).
   assert.match(main, /scanOutbox = outbox\n\s*outbox\.subscribe\(\(\) => \{ void homeScreen\?\.refresh\(\) \}\)/)
 })
@@ -309,11 +388,12 @@ test('the page asks the browser to keep its storage when it keeps a scan, not wh
   assert.match(source, /function askingForPersistence\(store: ScanOutboxStore\): ScanOutboxStore \{[\s\S]*?add: \(record, body\) => \{\n\s*if \(!asked\) \{/)
 })
 
-test('the list gives every scan its status, and offers Retry or Send now and Delete only on a scan the server does not hold', () => {
+test('the button counts the scans the server does not hold, and opens Scans on this phone (A17f, wave 29 0009)', () => {
   const ui = read('src/ui/scan-outbox-ui.ts')
-  assert.match(ui, /rows\.length === 0\n\s*\? \[paragraph\(doc, 'No scan is kept on this phone\.'\)\]/)
-  assert.match(ui, /if \(row\.state === 'local' \|\| row\.state === 'queued' \|\| row\.state === 'failed'\) \{/)
   assert.match(ui, /const notSent = \(rows: ScanOutboxRecord\[\]\): ScanOutboxRecord\[\] => rows\.filter\(\(row\) => row\.state !== 'synced'\)/)
+  assert.match(ui, /button\.addEventListener\('click', \(\) => open\(\)\)/)
+  // The list itself, its rows and Delete's question are the page's (src/ui/fp/scans-on-phone.ts, footprint_finish.test.ts).
+  assert.doesNotMatch(ui, /openShellDialog|askSheet/)
 })
 
 test('the export keeps the scan in the outbox when there is one, and keeps the one upload it had otherwise', () => {
@@ -333,5 +413,5 @@ test('the outbox sends a scan held for a sign-in at once when the person is back
 test('the scanner\'s button for the list is in the page, and is hidden until there is a scan to show', () => {
   const html = read('index.html')
   assert.match(html, /<button type="button" id="scan-outbox-btn" class="ci-inline-btn" hidden><\/button>/)
-  assert.match(read('src/main.ts'), /mountScanOutbox\(outbox\)/)
+  assert.match(read('src/main.ts'), /mountScanOutbox\(outbox, openOutboxPage\)/)
 })

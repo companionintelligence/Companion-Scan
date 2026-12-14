@@ -105,7 +105,14 @@ import { renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { followServerState } from './ui/no-server.ts'
 import { mountStartPrivacyLink } from './ui/legal-notices.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
-import { mountScanOutbox, openScanList } from './ui/scan-outbox-ui.ts'
+import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
+import { openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
+import { savedToast } from './ui/fp/finish-copy.ts'
+import { roomNamed, type WalkKind } from './ui/fp/room-name.ts'
+import { openScansOnPhone, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
+import { fpFootprint, type FootprintRoom } from './ui/fp/footprint.ts'
+import { SETTINGS_COPY } from './ui/fp/settings-copy.ts'
+import { SIGN_IN_WAIT, type ScanOutboxRecord, type UploadProgress } from './capture/scan-outbox.ts'
 import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
@@ -161,7 +168,7 @@ import { iconLabel, type LucideName } from './ui/icons'
 import { thingIsUnsure } from './ui/detection-facts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
-import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, unreadLine, type ScanTally } from './ui/scan-summary.ts'
+import { rememberSavedScan, showSavedScanCard, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
 import { addUploadedScan, pointSavedScanLink } from './ui/server-library.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
@@ -281,6 +288,8 @@ let settingsNaming: SettingsScreenOptions['naming'] = null
  * the tripod sheet (mountTripodCapture). A walk is Scan a room's own handler (section 0 of main()).
  */
 const homeWays: { upload?: (kind: 'video' | 'photos') => void, tripod?: () => void, walk?: () => void } = {}
+/** The way on Home that started the walk (0009): Finish names a room, the whole home or a thing by it. */
+let walkKind: WalkKind = 'room'
 /** What the upload input offers for Video, and for Photos and a tripod's spots. */
 const VIDEO_ACCEPT = 'video/*'
 const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp'
@@ -503,7 +512,7 @@ async function main() {
   if (!readOnlyScanner && !appHasNoServer()) {
     void openScanOutbox({ fetch: scanFetch, notify: showQueueNotice, synced: announceScanUploaded }).then((outbox) => {
       if (!outbox) return
-      mountScanOutbox(outbox)
+      mountScanOutbox(outbox, openOutboxPage)
       scanOutbox = outbox
       outbox.subscribe(() => { void homeScreen?.refresh() })
       void homeScreen?.refresh()
@@ -723,6 +732,12 @@ async function main() {
   }
   void checkStorageQuota(store, overlay)
   const projectStore = new ProjectStore()
+  outboxScanName = async (row) => {
+    const entry = row.scanKey ? await projectStore.getScan(row.scanKey) : null
+    if (!entry?.projectId || !entry.areaId) return null
+    const place = await projectStore.getProject(entry.projectId)
+    return place?.areas?.find((area) => area.areaId === entry.areaId)?.name ?? null
+  }
   await projectStore.open()
   selectedProject = await resolveInitialProject(projectStore)
   projectSelectionReady = true
@@ -897,7 +912,6 @@ async function main() {
   // Stop waits only this long for a photo still being identified: a model can take half a minute, and the walk matters
   // more than the last photo's labels.
   const END_SCAN_CAPTURE_WAIT_MS = 3_000
-  const END_SCAN_OFFER_MS = 20_000
   let latestKeyframeCount = 0
   // Set by a scan reset, which closes the keyframe stream whose count this is. Its
   // late status (uploads still draining) must not write the count back; an open
@@ -1009,7 +1023,7 @@ async function main() {
       // With no Scan server there is nowhere to send it: the phone keeps the model instead (src/ui/kept-models.ts).
       const noServer = appHasNoServer()
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, roomPlan: roomForUpload },
+        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload },
         { download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       )
       savedScanNeedsSignIn = result.heldForSignIn === true
@@ -1128,6 +1142,8 @@ async function main() {
     (model) => void shareKeptModel(model).catch((error: unknown) => console.warn('[kept models] could not share', error)),
   )
   if (savedCard?.view) pointSavedScanLink(savedCard.view, savedCard.saved)
+  // A17c: Home says the room was saved, for a scan the server has (on the Room page once 0011 builds it).
+  if (savedCard?.saved.where === 'uploaded') showToast(document, { message: savedToast(savedCard.saved.room ?? ''), kind: 'ok' })
 
   // Deliberately no saveSnapshot() here. Persisting at boot wrote an empty
   // record on every page load, so the history drawer filled with "0 objects"
@@ -2312,71 +2328,16 @@ async function main() {
   let rtc: RtcBroadcaster | null = null
 
   // Finish, on the camera's well (A10): the way back to Home once a scan runs, which the native shells otherwise
-  // lack (no reload, no back). Until the Finish sheet (A15, ticket 0009) it ends the scan as Stop did. It saves the scan the way a re-anchor ends one (src/ar/reanchor-host.ts: it waits briefly
-  // for a photo still being identified, uploads, and queues while offline), finalizes a running keyframe stream, stops
-  // the AR session and reloads. The next scan starts empty (SCAN_ENDED_AT_KEY); this one stays in the history.
-  const END_SCAN_LABEL = 'Finish'
+  // lack (no reload, no back). It opens the Finish sheet (A15, ticket 0009), whose Save room saves the scan the way a
+  // re-anchor ends one (src/ar/reanchor-host.ts: it waits briefly for a photo still being identified, uploads, and keeps
+  // it on the phone while offline), finalizes a running keyframe stream, stops the AR session and goes back to Home. The
+  // next scan starts empty (SCAN_ENDED_AT_KEY); this one stays in the history.
   const endScanBtn = document.getElementById('stop-scan-btn') as HTMLButtonElement
-  // Finish's word never changes, except while a save it started waits (Save now, End now?) until ticket 0009.
-  const setStopText = (text: string): void => {
-    const label = endScanBtn.querySelector('.fp-cam-finish-label')
-    if (label) label.textContent = text
-  }
-  // Set while the button offers to stop waiting for a save that is taking long.
-  let endWithoutSaving: (() => void) | null = null
 
   /** What this scan holds now, for the question Stop asks and the card after it. */
   function scanTally(): ScanTally {
     const photos = [...store.captures.values()].filter((record) => record.arRunId !== undefined && record.arRunId === store.arRunId).length
     return { photos, objects: store.currentRunDetections().size, frames: latestKeyframeCount, waiting: keyframes?.waiting ?? 0, unread }
-  }
-
-  /** Wait for the photos still being identified, unless Stop is tapped again to save without the rest. */
-  function waitForReading(): Promise<void> {
-    return new Promise((resolve) => {
-      let timer: ReturnType<typeof setInterval> | undefined
-      const done = () => {
-        clearInterval(timer)
-        endWithoutSaving = null
-        resolve()
-      }
-      endScanBtn.disabled = false
-      setStopText('Save now')
-      endWithoutSaving = done
-      const look = () => {
-        if (unread === 0) done()
-        else overlay.setStatus(unreadLine(unread), 'sticky')
-      }
-      timer = setInterval(look, 500)
-      look()
-    })
-  }
-
-  async function saveBeforeEnding(): Promise<FinishOutcome | 'abandoned'> {
-    if (pointCloud.count === 0 && store.currentRunDetections().size === 0 && poseHistory.length === 0 && !captureInFlight) return 'empty'
-    let offer: ReturnType<typeof setTimeout> | undefined
-    const abandoned = new Promise<'abandoned'>((resolve) => {
-      offer = setTimeout(() => {
-        endScanBtn.disabled = false
-        setStopText('End now?')
-        endWithoutSaving = () => {
-          void askSheet({
-            title: 'Still saving',
-            lines: ['Stop waiting? Photos and objects stay on this phone, but the 3D points are lost.'],
-            confirm: 'End without saving',
-            cancel: 'Keep waiting',
-            danger: true,
-          }).then((end) => { if (end) resolve('abandoned') })
-        }
-      }, END_SCAN_OFFER_MS)
-    })
-    try {
-      return await Promise.race([scanHost.finishScan(END_SCAN_CAPTURE_WAIT_MS), abandoned])
-    } finally {
-      clearTimeout(offer)
-      endWithoutSaving = null
-      endScanBtn.disabled = true
-    }
   }
 
   /**
@@ -2408,113 +2369,389 @@ async function main() {
     overlay.setStatus(told, 'sticky')
   }
 
-  // True while the question is up, so a second tap does not stack another.
-  let askingToStop = false
-  // Set once AR has stopped under the scan (onSessionFailed, below): there is no scanning to go back to, so Stop ends the scan
-  // without asking, and a Stop question already up leaves auto-capture paused.
+  // Set once AR has stopped under the scan (onSessionFailed, below): there is nothing more to capture, and Finish's Keep
+  // scanning leaves auto-capture paused.
   let arStopped = false
   const AR_STOPPED_TEXT = 'AR stopped. Tap Stop to save the scan.'
+  /** The Finish sheet (A15, then A17 while it saves) while it is up. */
+  let finishSheet: FinishSheet | null = null
+  /** The bytes of Finish's own upload as they go, for the sheet's bar: exportScan hands it to the outbox. */
+  let finishUploadProgress: UploadProgress | undefined
+  /** Set while Wait, then save waits for the photos being read. Save now clears it. */
+  let waitingForPhotos = false
+  /** Whether Auto photos was on when Save room was tapped: Keep the scan open turns it back on. Null when no save ran. */
+  let autoBeforeSave: boolean | null = null
+  /** A17b: after this long a save offers Go to Home. */
+  const STILL_SENDING_MS = 20_000
+
+  /**
+   * Finish (A15): one sheet over the running camera with the room's picture, what the walk found, its name and its
+   * place. AR, the coach and the photos keep running under it, so Keep scanning loses nothing.
+   */
   async function stopScan(): Promise<void> {
-    if (endingScan) {
-      endWithoutSaving?.()
-      return
-    }
-    if (askingToStop) return
-    askingToStop = true
+    if (endingScan || finishSheet?.open) return
     autoCapture.paused = true
-    const tally = scanTally()
-    const waiting = tally.unread && !readOnlyScanner ? tally.unread : 0
-    // With no Scan server no camera frames go anywhere: what matters is where the model ends up.
-    const noServer = appHasNoServer()
-    const keptLine = !noServer ? framesLine(tally)
-      : canKeepModels() ? 'The 3D model is saved on this phone.' : 'With no Scan server, the 3D points are lost when you stop.'
-    // What the LiDAR layer kept, said where the person decides to save it: it goes into the 3D model, and so wherever that goes.
-    const lidarLine = readOnlyScanner ? null : lidarStopLine(lidarCloud.count, noServer ? 'phone' : 'server')
-    const stop = arStopped || await askSheet({
-      title: 'Stop scanning?',
-      lines: readOnlyScanner
-        ? ['This tab only shows the scan.']
-        : [tallyLine({ ...tally, unread: 0 }), ...(waiting ? [`${unreadLine(waiting)} Saving now leaves their objects out.`] : []), keptLine, ...(lidarLine ? [lidarLine] : [])],
-      confirm: readOnlyScanner ? 'Stop' : waiting ? 'Save now' : 'Save and stop',
-      ...(waiting ? { alternative: 'Wait for them, then save' } : {}),
-      cancel: 'Keep scanning',
+    const detections = walkDetections()
+    const quality = currentQualitySummary()
+    const server = appHasNoServer() ? null : walkServerName()
+    // The capability report is read once per server and kept (src/shared/server-capabilities.ts): Home has read it.
+    const builds = server === null ? 'unknown' : await Promise.race([
+      serverBuilds3d().catch(() => 'unknown' as const),
+      new Promise<'unknown'>((resolve) => setTimeout(() => resolve('unknown'), 400)),
+    ])
+    if (endingScan || finishSheet?.open) return
+    let place = selectedProject
+    const sheet = openFinishSheet(document, {
+      ready: verdictShown === 'ready',
+      things: detections.size,
+      walkMs: walkStartedAt === null ? 0 : performance.now() - walkStartedAt,
+      driftEvents: quality.driftEvents,
+      lowLightFrames: quality.lowLightFrames,
+      kind: walkKind,
+      labels: [...detections.values()].map((det) => det.label),
+      place: place?.name ?? null,
+      linedUpWith: sessionCalibration && place ? place.name : null,
+      server,
+      photosSent: latestKeyframeCount,
+      canBuild: builds === 'yes',
+      readOnly: readOnlyScanner,
+      // What the LiDAR layer kept, said where the person decides to save it: it goes into the 3D model, and so wherever that goes.
+      lidarLine: readOnlyScanner ? null : lidarStopLine(lidarCloud.count, server === null ? 'phone' : 'server'),
+    }, {
+      drawHero: (into) => {
+        into.append(fpFootprint(document, walkFootprintRoom(), { preset: 'hero', directionTrusted: !use8thWall }))
+      },
+      from: () => cameraHud?.panel.getBoundingClientRect() ?? null,
+      unread: () => (readOnlyScanner ? 0 : unread),
+      empty: () => !hasUnsavedData() && !captureInFlight,
+      subscribe: (listener) => {
+        const timer = setInterval(listener, 500)
+        return () => clearInterval(timer)
+      },
+      changePlace: async () => {
+        const picked = (await homeScreen?.pickPlace(place)) ?? null
+        if (!picked) return null
+        place = picked
+        return picked.name
+      },
+      save: (answer) => {
+        // Save now while Wait, then save waits: the save goes on without the photos still being read.
+        if (waitingForPhotos) {
+          if (!answer.wait) waitingForPhotos = false
+          return
+        }
+        void saveWalk(sheet, answer, () => place, (next) => { place = next })
+      },
+      discard: () => { void askDiscard() },
+      stop: () => { void endWalk() },
+      closed: () => {
+        if (finishSheet === sheet) finishSheet = null
+        // Keep scanning: the walk goes on. With AR stopped there is nothing to capture, so auto-capture stays paused.
+        if (!endingScan) autoCapture.paused = arStopped
+      },
     })
-    askingToStop = false
-    // AR may have stopped while the question was up: "Keep scanning" then goes back to a scanner with nothing to capture.
-    autoCapture.paused = arStopped
-    if (!stop || endingScan) return
+    finishSheet = sheet
+  }
+  endScanBtn.addEventListener('click', () => void stopScan())
+
+  /**
+   * Save room (A15 to A17): the walk is named and filed in its place, then saved and sent as Finish always saved it
+   * (src/ar/reanchor-host.ts): the export, the outbox's upload, or the model kept on the phone with no Scan server.
+   */
+  async function saveWalk(sheet: FinishSheet, answer: FinishAnswer, placeOf: () => Project | null, setPlace: (place: Project) => void): Promise<void> {
+    if (endingScan) return
     endingScan = true
     addThing.disarm()
     // A thing removed with its Undo still showing is removed now, so the save leaves it out.
     await settleRemovals()
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
-    const autoWasOn = autoCapture.enabled
-    if (autoWasOn) autoCapture.disable()
-    if (stop === 'alternative') await waitForReading()
+    autoBeforeSave ??= autoCapture.enabled
+    if (autoCapture.enabled) autoCapture.disable()
     endScanBtn.disabled = true
-    setStopText('Saving…')
-    overlay.setStatus('Saving the scan…', 'sticky')
-    // With Room on, RoomPlan takes the room first, and the save carries it. A read-only tab has no scan of its own to save.
-    if (!readOnlyScanner) await captureRoomForScan()
+    if (answer.wait) {
+      waitingForPhotos = true
+      while (waitingForPhotos && unread > 0) await new Promise((resolve) => setTimeout(resolve, 250))
+      waitingForPhotos = false
+    }
+    const name = answer.name
+    const server = appHasNoServer() ? null : walkServerName()
+    sheet.saving(name, server)
+    // Back while the save runs leaves the sheet up: the save is under way, and Go to Home is offered after 20 s.
+    sheet.onLeave(() => {})
+    const place = await placeForSave(placeOf(), setPlace)
+    const areaId = await roomForSave(place, name, setPlace)
+    await fileWalk(place, areaId, name)
+    // With Room on, RoomPlan takes the room first, and the save carries it.
+    await captureRoomForScan()
     // What the saved scan holds is what there is as it is exported: photos identified after that are not in it.
     const exported = scanTally()
-    const outcome = readOnlyScanner ? 'empty' : await saveBeforeEnding()
-    const endAnyway = outcome !== 'failed' || await askSheet({
-      title: noServer ? 'The model was not saved' : 'The server did not take it',
-      lines: ['Photos and objects stay on this phone, but the 3D points are lost if you end now.'],
-      confirm: 'End anyway',
-      cancel: 'Keep the scan open',
-      danger: true,
-    })
-    if (!endAnyway) {
-      endingScan = false
-      endScanBtn.disabled = false
-      setStopText(END_SCAN_LABEL)
-      if (autoWasOn) autoCapture.enable()
-      // AR may have stopped while the scan was ending (onSessionFailed, below), which said nothing then: it says so now.
-      if (arStopped) overlay.setStatus(AR_STOPPED_TEXT, 'sticky')
-      queueAutoSave()
-      return
+    const ended: WalkEnd = { sheet, name, server, exported, placeOf, setPlace, closing: null }
+    const outcome = await sendWalk(sheet, () => { void leaveSending(ended) })
+    await showOutcome(ended, outcome)
+  }
+
+  /** What a save needs once it has ended: the sheet, the room's name, the server and the walk's end once it began. */
+  interface WalkEnd {
+    sheet: FinishSheet
+    name: string
+    server: string | null
+    exported: ScanTally
+    placeOf: () => Project | null
+    setPlace: (place: Project) => void
+    /** The walk's teardown, once started: the stream finalized, AR stopped. */
+    closing: Promise<void> | null
+  }
+
+  /** The place a save goes into: the one shown or picked, or Home, made now on a first save (decision 2). */
+  async function placeForSave(place: Project | null, setPlace: (place: Project) => void): Promise<Project | null> {
+    if (place || appHasNoServer()) return place
+    // Offline, Home can't be made: the scan saves with no place and Home lists it under Not in a place.
+    const home = (await homeScreen?.createHome()) ?? null
+    if (home) setPlace(home)
+    return home
+  }
+
+  /**
+   * The room a name saves into (ADR 0001: a room is an area of the place): the place's room of that name, or one added
+   * now. Null for none: an Object walk, no name, no place, or a place that couldn't be written.
+   */
+  async function roomForSave(place: Project | null, name: string, setPlace: (place: Project) => void): Promise<string | null> {
+    if (!place || walkKind === 'object' || !name) return null
+    const known = roomNamed((place.areas ?? []).filter((area) => area.kind !== 'site'), name)
+    if (known) return known.areaId
+    const added = (await homeScreen?.addRoom(place, name)) ?? null
+    if (!added) return null
+    setPlace(added.place)
+    return added.areaId
+  }
+
+  /** The walk's scan entry names its place and room before the export reads it, so the scan is sent with them. */
+  async function fileWalk(place: Project | null, areaId: string | null, name: string): Promise<void> {
+    const entry = await ensureSessionScanEntry()
+    const projectId = place?.projectId ?? null
+    const moved = (entry.projectId ?? null) !== projectId
+    // Lined up with one place's marks and saved into another: it saves as not lined up, as an uncalibrated walk does.
+    if (moved && (sessionCalibration || entry.calibration)) {
+      sessionCalibration = undefined
+      entry.calibration = undefined
+      scanFrameEpochs.forgetCalibration()
+      // A save that keeps nothing leaves the walk open: what the calibration drew goes with it. The scan is the same one,
+      // in the frame it was, so its floor grid stays.
+      dropCalibrationDrawings({ floor: false })
     }
-    // Said again on the start screen once the page reloads.
-    let rememberScan: (() => void) | undefined
-    if (outcome === 'uploaded' || outcome === 'queued' || outcome === 'kept') {
-      // Where it went on the server, for the card's "View in 3D".
-      const filed = outcome === 'kept'
-        ? { model: keptModelName }
-        : { projectId: sessionScanEntry?.projectId ?? null, ...(outcome === 'uploaded' ? { filename: lastUploadedFilename } : {}) }
-      rememberScan = () => rememberSavedScan({ ...exported, frames: latestKeyframeCount, waiting: keyframes?.waiting ?? 0, where: outcome, ...filed, ...(outcome === 'queued' && savedScanNeedsSignIn ? { signIn: true } : {}) })
-      rememberScan()
+    entry.projectId = projectId
+    if (walkKind === 'object') {
+      // A thing's name is the scan's name, not a room.
+      if (moved) entry.areaId = null
+      if (name) entry.name = name
+    } else {
+      entry.areaId = areaId
     }
-    setStopText(outcome === 'uploaded' || outcome === 'kept' || outcome === 'held' ? 'Saved ✓' : outcome === 'queued' ? 'Will send' : 'Ending…')
-    overlay.setStatus(outcome === 'uploaded' ? '✓ Saved to the server' : outcome === 'queued' ? (savedScanNeedsSignIn ? '✓ Saved. Sign in to send it' : '✓ Saved. It sends when the server is reachable') : outcome === 'kept' ? '✓ 3D model saved on this phone' : outcome === 'held' ? '✓ Saved on this phone\n• The server did not take it. Retry or delete it in Scans on this phone' : 'Ending…', 'sticky')
-    const savedAt = Date.now()
-    try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[end scan] rtc', e) }
+    await projectStore.updateScan(entry).catch((error: unknown) => console.warn('[finish] the scan entry keeps what it had:', error))
+    // Home opens on the place the scan went into.
+    if (place) rememberPlaceSelection(place.projectId)
+  }
+
+  /** The save itself, with its bytes on the bar, and Go to Home once it has been sending for 20 s (A17b). */
+  async function sendWalk(sheet: FinishSheet, goHome: () => void): Promise<FinishOutcome> {
+    let sending = false
+    let slow = false
+    const offer = (): void => {
+      sheet.slow(goHome)
+      sheet.onLeave(goHome)
+    }
+    // Only once the upload has begun is the scan in the outbox, which goes on sending it after the page reloads.
+    finishUploadProgress = (sent, total) => {
+      sheet.progress(sent, total)
+      if (sending) return
+      sending = true
+      if (slow) offer()
+    }
+    const timer = setTimeout(() => {
+      slow = true
+      if (sending) offer()
+    }, STILL_SENDING_MS)
     try {
-      if (kfStreamer.active) {
-        // Bounded, so a server that does not answer cannot hold the screen: after 10 s the reload drops what is unsent.
-        await Promise.race([
-          kfStreamer.stop({
-            glbFilename: currentSessionGlbFilename,
-            pointCount: pointCloud.count,
-            detectionCount: store.currentRunDetections().size,
-            poseCount: poseHistory.length,
-            qualitySummary: currentQualitySummary(),
-          }),
-          new Promise((resolve) => setTimeout(resolve, 10_000)),
-        ])
-      }
-    } catch (e) { console.warn('[end scan] keyframes', e) }
-    // Once more, with the frames the stop sent and the ones it kept on this phone: nothing else about the scan changes.
-    rememberScan?.()
-    try { provider.stop() } catch (e) { console.warn('[end scan] AR', e) }
-    if (!readOnlyScanner) markScanEnded()
-    // Long enough to read what happened to the scan before the page reloads.
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, 800 - (Date.now() - savedAt))))
+      return await scanHost.finishScan(END_SCAN_CAPTURE_WAIT_MS)
+    } finally {
+      clearTimeout(timer)
+      finishUploadProgress = undefined
+    }
+  }
+
+  /** The card a save leaves on Home, and the toast for a scan the server has (A17c). */
+  function rememberSave(end: WalkEnd, where: SavedScan['where']): void {
+    const filed = where === 'kept'
+      ? { model: keptModelName }
+      : { projectId: sessionScanEntry?.projectId ?? null, ...(where === 'uploaded' ? { filename: lastUploadedFilename } : {}) }
+    rememberSavedScan({
+      ...end.exported,
+      frames: latestKeyframeCount,
+      waiting: keyframes?.waiting ?? 0,
+      where,
+      ...filed,
+      ...(where === 'queued' && savedScanNeedsSignIn ? { signIn: true } : {}),
+      ...(end.name ? { room: end.name } : {}),
+    })
+  }
+
+  /** The walk ends once its scan is kept: the stream is finalized, AR stops and the next scan starts empty. Once. */
+  function closeWalk(end: WalkEnd | null): Promise<void> {
+    if (end?.closing) return end.closing
+    const closing = (async () => {
+      try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[end scan] rtc', e) }
+      try {
+        if (kfStreamer.active) {
+          // Bounded, so a server that does not answer cannot hold the screen: after 10 s the reload drops what is unsent.
+          await Promise.race([
+            kfStreamer.stop(leaveFinalizePayload()),
+            new Promise((resolve) => setTimeout(resolve, 10_000)),
+          ])
+        }
+      } catch (e) { console.warn('[end scan] keyframes', e) }
+      try { provider.stop() } catch (e) { console.warn('[end scan] AR', e) }
+      if (!readOnlyScanner) markScanEnded()
+    })()
+    if (end) end.closing = closing
+    return closing
+  }
+
+  /** Back to Home once the walk has ended: `remember` runs again with the frames the stream's stop sent. */
+  async function goHome(end: WalkEnd | null, remember?: () => void): Promise<void> {
+    await closeWalk(end)
+    remember?.()
     await dropWalkBack()
     window.location.reload()
   }
-  endScanBtn.addEventListener('click', () => void stopScan())
+
+  /** Go to Home while the scan is still sending (A17b): the outbox sends it after the reload. */
+  async function leaveSending(end: WalkEnd): Promise<void> {
+    const remember = (): void => rememberSave(end, 'queued')
+    remember()
+    await goHome(end, remember)
+  }
+
+  /** A read-only tab's Stop: it has no scan of its own to save. */
+  async function endWalk(): Promise<void> {
+    if (endingScan) return
+    endingScan = true
+    finishSheet?.close()
+    await goHome(null)
+  }
+
+  /** This walk's scan in the outbox, as Finish's save left it: its newest row that no autosave wrote. */
+  async function walkOutboxRow(): Promise<ScanOutboxRecord | null> {
+    const key = sessionScanEntry?.scanId
+    if (!scanOutbox || !key) return null
+    const rows = await scanOutbox.list().catch(() => [] as ScanOutboxRecord[])
+    return rows.find((row) => row.scanKey === key && !row.autoSaved) ?? null
+  }
+
+  /** How the save ended, on the sheet (A17c to A17e), or Home for a scan the server has. */
+  async function showOutcome(end: WalkEnd, outcome: FinishOutcome): Promise<void> {
+    const { sheet, name } = end
+    const server = end.server ?? ''
+    if (outcome === 'uploaded') {
+      const remember = (): void => rememberSave(end, 'uploaded')
+      remember()
+      await goHome(end, remember)
+      return
+    }
+    if (outcome === 'empty') {
+      await goHome(end)
+      return
+    }
+    if (outcome === 'failed') {
+      // Nothing was kept, so ending the walk would lose its 3D dots: Try again, or Keep the scan open.
+      sheet.ended({
+        kind: 'no-copy',
+        server: end.server,
+        tryAgain: () => {
+          endingScan = false
+          void saveWalk(sheet, { name, wait: false }, end.placeOf, end.setPlace)
+        },
+        keepOpen: () => {
+          reopenWalk()
+          sheet.close()
+        },
+      })
+      return
+    }
+    // The scan is kept on this phone from here on, so the walk ends under the sheet.
+    void closeWalk(end)
+    if (outcome === 'kept') {
+      const remember = (): void => rememberSave(end, 'kept')
+      remember()
+      sheet.ended({ kind: 'kept-model', name, open: () => { void goHome(end, remember) } })
+      return
+    }
+    const row = await walkOutboxRow()
+    if (outcome === 'queued' && !(row && rowRefused(row))) {
+      const remember = (): void => rememberSave(end, 'queued')
+      remember()
+      sheet.ended({ kind: 'offline', name, server, signIn: savedScanNeedsSignIn, open: () => { void goHome(end, remember) } })
+      return
+    }
+    if (outcome === 'queued') rememberSave(end, 'queued')
+    showRefused(end, row)
+  }
+
+  /** A17e: the server answered and didn't take the scan, which is kept on this phone until it's sent or deleted. */
+  function showRefused(end: WalkEnd, row: ScanOutboxRecord | null): void {
+    const { sheet } = end
+    sheet.onLeave(() => { void goHome(end) })
+    sheet.ended({
+      kind: 'refused',
+      server: end.server ?? '',
+      tooBig: row !== null && rowTooLarge(row),
+      details: row?.reason ?? null,
+      tryAgain: row ? () => { void sendAgain(end, row) } : null,
+      // A page can't open over a sheet (the sheet is in the top layer). The walk has ended, so the sheet goes, and Back
+      // from the page goes to Home.
+      scans: () => {
+        sheet.close()
+        openOutboxPage(SETTINGS_COPY.back, () => { void goHome(end) })
+      },
+    })
+  }
+
+  /** Try again on A17e: the outbox sends the kept scan now, and the sheet says how that went. */
+  async function sendAgain(end: WalkEnd, row: ScanOutboxRecord): Promise<void> {
+    const outbox = scanOutbox
+    if (!outbox) return
+    end.sheet.saving(end.name, end.server)
+    end.sheet.onLeave(() => {})
+    await outbox.retry(row.localId)
+    // retry() starts the send; the pass it starts is the one flush() waits for.
+    await outbox.flush('retry')
+    const after = (await outbox.list().catch(() => [] as ScanOutboxRecord[])).find((candidate) => candidate.localId === row.localId) ?? null
+    if (!after || after.state === 'synced') {
+      const remember = (): void => rememberSave(end, 'uploaded')
+      remember()
+      await goHome(end, remember)
+      return
+    }
+    if (rowRefused(after)) {
+      showRefused(end, after)
+      return
+    }
+    const remember = (): void => rememberSave(end, 'queued')
+    remember()
+    end.sheet.onLeave(() => { void goHome(end, remember) })
+    end.sheet.ended({ kind: 'offline', name: end.name, server: end.server ?? '', signIn: after.reason === SIGN_IN_WAIT, open: () => { void goHome(end, remember) } })
+  }
+
+  /** Keep the scan open after a save that kept nothing: the walk goes on as it was. */
+  function reopenWalk(): void {
+    endingScan = false
+    endScanBtn.disabled = false
+    if (autoBeforeSave) autoCapture.enable()
+    autoBeforeSave = null
+    autoCapture.paused = arStopped
+    // AR may have stopped while the scan was saving (onSessionFailed, below), which said nothing then: it says so now.
+    if (arStopped) overlay.setStatus(AR_STOPPED_TEXT, 'sticky')
+    queueAutoSave()
+  }
 
   /** What the keyframe session's finalize says when the page goes: the stop below sends it, and the streamer keeps it beside the frames it keeps. */
   const leaveFinalizePayload = () => ({
@@ -2767,7 +3004,7 @@ async function main() {
       ask: async () => {
         if (endingScan) return true
         const answer = await askLeaveScan(document)
-        // Save room runs Finish, which asks its own question until the Finish sheet (ticket 0009).
+        // Save room opens the Finish sheet, where the room is named and saved.
         if (answer === 'save') void stopScan()
         else if (answer === 'discard') void askDiscard()
         return false
@@ -2865,13 +3102,12 @@ async function main() {
       autoCapture.paused = true
       // The Person button's title, and the line a tap on it writes, now say that AR stopped (src/capture/clip-camera.ts).
       if (!clipRecorder) setPersonCaptureUI(false, '')
-      // A scan already ending goes on ending, under its own status line. If it stays open ("Keep the scan open"), it says then
-      // that AR stopped (stopScan).
+      // A scan already ending goes on ending, on the Finish sheet. If it stays open ("Keep the scan open"), it says then
+      // that AR stopped (reopenWalk).
       if (endingScan) return
       overlay.setStatus(AR_STOPPED_TEXT, 'sticky')
-      // The Stop question is up: its own answer to stop ends the scan, and a sheet over it could not (stopScan waits for the
-      // question). "Keep scanning" goes back to this status line, and the next Stop ends the scan without asking.
-      if (askingToStop) return
+      // The Finish sheet is up: its Save room ends the scan. Keep scanning goes back to this status line.
+      if (finishSheet?.open) return
       void askSheet({
         title: 'AR stopped',
         lines: [`The phone stopped tracking the room: ${failure.message}`, 'The scan so far is saved when it ends. Start a new scan to go on.'],
@@ -3478,9 +3714,8 @@ async function main() {
     drawFootprintPanel(now)
   }
 
-  /** The panel's drawing: live, paused while a blocking line shows, ready at Ready. Its gap is the coach's. */
-  function drawFootprintPanel(now: number): void {
-    if (!cameraHud) return
+  /** The walk's footprint as the panel draws it, and Finish's hero (0009): its tiles, and its things on them. */
+  function walkFootprintRoom(): FootprintRoom {
     const grid = footprintTiles.snapshot()
     const frame = footprintTiles.walkFrame
     const things = frame
@@ -3489,9 +3724,16 @@ async function main() {
         return [px - grid.col0, py - grid.row0]
       }, LOW_CONFIDENCE)
       : []
-    footprintGap = gapDirection(grid).dir
+    return { ...grid, name: '', things }
+  }
+
+  /** The panel's drawing: live, paused while a blocking line shows, ready at Ready. Its gap is the coach's. */
+  function drawFootprintPanel(now: number): void {
+    if (!cameraHud) return
+    const room = walkFootprintRoom()
+    footprintGap = gapDirection(room).dir
     const paused = coachShown?.kind === 'block'
-    cameraHud.drawFootprint({ ...grid, name: '', things }, {
+    cameraHud.drawFootprint(room, {
       state: paused ? 'paused' : verdictShown === 'ready' ? 'ready' : 'live',
       verdictReady: verdictShown === 'ready',
       directionTrusted: !use8thWall,
@@ -4168,13 +4410,36 @@ let switcherOwed = false
 /** The scans this phone keeps and hasn't sent (src/capture/scan-outbox.ts), once it is open. */
 let scanOutbox: Awaited<ReturnType<typeof openScanOutbox>> = null
 
+/** The room a kept scan saves into, for Scans on this phone: read from its scan entry once the Place store is open. */
+let outboxScanName: (row: ScanOutboxRecord) => Promise<string | null> = async () => null
+
+/**
+ * Scans on this phone (A17f, 0009): from a refused save, Settings and the scanner's button. `back` names Back, and
+ * `closed` runs once the page has gone.
+ */
+function openOutboxPage(back = 'Back', closed?: () => void): void {
+  const outbox = scanOutbox
+  if (!outbox) return
+  openScansOnPhone(document, {
+    list: () => outbox.list(),
+    retry: (localId) => outbox.retry(localId),
+    remove: (localId) => outbox.remove(localId),
+    subscribe: (listener) => outbox.subscribe(listener),
+    nameOf: (row) => outboxScanName(row),
+    server: () => serverName(new URL(apiUrl('/'), location.href).href),
+    now: () => Date.now(),
+    back,
+    ...(closed ? { closed } : {}),
+  })
+}
+
 /** The place and room of each scan this phone keeps and hasn't sent, from its scan entry. */
 async function unsentScans(projectStore: ProjectStore): Promise<WaitingScan[]> {
   if (!scanOutbox) return []
   const rows = (await scanOutbox.list()).filter((row) => row.state !== 'synced')
   return Promise.all(rows.map(async (row): Promise<WaitingScan> => {
     const entry = row.scanKey ? await projectStore.getScan(row.scanKey).catch(() => null) : null
-    return { projectId: entry?.projectId ?? null, areaId: entry?.areaId ?? null }
+    return { projectId: entry?.projectId ?? null, areaId: entry?.areaId ?? null, ...(row.state === 'uploading' ? { sending: true } : {}) }
   }))
 }
 
@@ -4237,7 +4502,7 @@ function openEditorOn(projectId: string | null, scanId: string | null = null, ed
 function openHomeSettings(): void {
   openSettingsScreen({
     waiting: async () => (scanOutbox ? (await scanOutbox.list()).filter((row) => row.state !== 'synced').length : 0),
-    openWaiting: () => { if (scanOutbox) void openScanList(scanOutbox, document).catch((error: unknown) => console.warn('[scan outbox]', error)) },
+    openWaiting: () => openOutboxPage(SETTINGS_COPY.title),
     help: () => { void runOnboarding().then(() => refreshAccountState()) },
     // A new server or a sign-in changes what Home and the account controls say.
     changed: () => {
@@ -4279,6 +4544,7 @@ function mountHomePage(): void {
     switch (id) {
       case 'whole-home':
       case 'object':
+        walkKind = id
         homeWays.walk?.()
         return
       case 'person': {

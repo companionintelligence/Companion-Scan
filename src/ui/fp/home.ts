@@ -226,7 +226,9 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     const name = (room: HomeRoom): string => room.name ?? HOME_COPY.noRoom
     const pillsOf = (room: HomeRoom): HTMLElement[] => {
       const pills: HTMLElement[] = []
-      if (room.waiting > 0) pills.push(fpPill(doc, { label: HOME_COPY.waiting, kind: 'warning' }))
+      // A scan of the room being sent now reads Sending (info); one still waiting, Waiting to send (warning).
+      if (room.sending > 0) pills.push(fpPill(doc, { label: HOME_COPY.sending, kind: 'info' }))
+      if (room.waiting > room.sending) pills.push(fpPill(doc, { label: HOME_COPY.waiting, kind: 'warning' }))
       if (room.building) pills.push(fpPill(doc, { label: HOME_COPY.building, kind: 'info' }))
       return pills
     }

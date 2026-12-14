@@ -17,6 +17,7 @@ import { CAMERA_COPY } from '../src/ui/fp/camera-copy'
 import { MAP_NOTE } from '../src/ui/fp/camera'
 import { FOOTPRINT_PAUSED } from '../src/ui/fp/footprint'
 import { startArScan } from './support/start-scan'
+import { keepScanning, openFinish } from './support/finish.ts'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -116,11 +117,9 @@ test.describe('the camera during a walk', () => {
     await expect.poll(() => seconds(page), { timeout: 5_000 }).toBeGreaterThan(at)
     await shot(page, 'a11-too-dark')
 
-    await page.locator('#stop-scan-btn').click()
-    const ask = page.getByRole('dialog', { name: 'Stop scanning?' })
-    await expect(ask).toBeVisible()
-    await ask.getByRole('button', { name: 'Keep scanning' }).click()
-    await expect(ask).toBeHidden()
+    // Finish opens over the running camera, and Keep scanning goes back to it (A15, 0009).
+    await openFinish(page)
+    await keepScanning(page)
 
     await hold(page, null)
     await expect(coach(page)).not.toHaveText(COACH_COPY.tooDark, { timeout: 2_000 })

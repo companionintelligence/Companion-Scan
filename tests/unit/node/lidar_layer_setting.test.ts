@@ -174,7 +174,8 @@ test('the scanner keeps a batch only while tracking is usable and the scan\'s fr
   assert.match(main, /const inserted = trackingUsable && !held \? pointCloud\.add\(frame\.points, frame\.epoch\) : \[\]/)
 })
 
-test('the Stop question carries the layer\'s line only when there are points, and not on a tab that only shows the scan', () => {
-  assert.match(main, /const lidarLine = readOnlyScanner \? null : lidarStopLine\(lidarCloud\.count, noServer \? 'phone' : 'server'\)/)
-  assert.match(main, /keptLine, \.\.\.\(lidarLine \? \[lidarLine\] : \[\]\)\]/)
+test('the Finish sheet carries the layer\'s line only when there are points, and not on a tab that only shows the scan', () => {
+  assert.match(main, /lidarLine: readOnlyScanner \? null : lidarStopLine\(lidarCloud\.count, server === null \? 'phone' : 'server'\)/)
+  // The sheet says it under the 3D line, only when there is one to say (src/ui/fp/finish-sheet.ts).
+  assert.match(read('src/ui/fp/finish-sheet.ts'), /if \(facts\.lidarLine\) body\.push\(note\(doc, facts\.lidarLine, 'fp-finish-3d fp-finish-lidar'\)\)/)
 })

@@ -1,0 +1,178 @@
+/**
+ * The words of Finish (the design's A15) and of saving and sending (A17, with A17f, Scans on this phone), copied from
+ * the design. Where it gives an example and not a rule, the rule is here: counts in the singular, the walk's time as
+ * "1 min 52 s", sizes in MB to the precision of the larger one and dates as "today at 21:20". `server` is the Scan
+ * server's name as the camera's coach says it (beta-red).
+ */
+
+export const FINISH_COPY = {
+  // A15
+  notComplete: "Some of the floor wasn't seen. Keep scanning to fill the outlined tiles or save it as it is.",
+  tooDark: 'It was too dark in places.',
+  roomName: 'Room name',
+  thingName: 'Name of the thing',
+  suggested: 'Suggested from the things found.',
+  place: 'Place',
+  newHome: 'Home (new)',
+  change: 'Change',
+  noPhotos: 'No photos for 3D were sent on this walk.',
+  saveRoom: 'Save room',
+  keepScanning: 'Keep scanning',
+  discard: 'Discard scan',
+  waitThenSave: 'Wait, then save',
+  saveNow: 'Save now',
+  nothingYet: 'Nothing to save yet. Walk a little further or discard the scan.',
+  readOnly: 'This tab only shows the scan.',
+  stop: 'Stop',
+  coachReady: "Looks complete. Finish when you're ready.",
+  // A17
+  savingScan: 'Saving the scan',
+  stillSending: 'Still sending. You can leave this screen and it carries on.',
+  goHome: 'Go to Home',
+  savedOnPhone: 'Saved on this phone',
+  tryAgain: 'Try again',
+  scansOnPhone: 'Scans on this phone',
+  details: 'Details',
+  keptLine: "It's kept on this phone with its 3D dots, photos and things, until it's sent or you delete it.",
+  keepOpen: 'Keep the scan open',
+  noCopyLine: 'The scan stays open, because ending it would lose its 3D dots.',
+  // A17f
+  scanRow: 'Scan',
+  waiting: 'Waiting to send.',
+  sending: 'Sending.',
+  tooLarge: 'Too large to send.',
+  delete: 'Delete',
+  deleteTitle: 'Delete this scan?',
+  deleteBody: "This phone holds the only copy of it. This can't be undone.",
+  keepIt: 'Keep it',
+  none: 'No scan is kept on this phone.',
+} as const
+
+const things = (count: number): string => (count === 1 ? '1 thing' : `${count} things`)
+
+/** A walk's time: "52 s", "1 min 52 s", "2 min", "1 h 5 min". */
+export function walkTime(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000))
+  if (seconds < 60) return `${seconds} s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return seconds % 60 === 0 ? `${minutes} min` : `${minutes} min ${seconds % 60} s`
+  const hours = Math.floor(minutes / 60)
+  return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`
+}
+
+/** A15's verdict line: today's verdict in words. Ready reads with what was found and how long it took. */
+export function verdictLine(ready: boolean, count: number, ms: number): string {
+  return ready ? `Looks complete. ${things(count)} found in ${walkTime(ms)}.` : FINISH_COPY.notComplete
+}
+
+/** A15's trouble lines, only for what happened: the phone losing its place, then the dark. */
+export function troubleLines(driftEvents: number, lowLightFrames: number): string[] {
+  const lines: string[] = []
+  if (driftEvents > 0) {
+    const times = driftEvents === 1 ? 'once' : driftEvents === 2 ? 'twice' : `${driftEvents} times`
+    lines.push(`The phone lost its place ${times}, so parts may be out of place.`)
+  }
+  if (lowLightFrames > 0) lines.push(FINISH_COPY.tooDark)
+  return lines
+}
+
+/** A15's 3D line: what becomes of the photos for 3D. `canBuild`: the server can build 3D now. */
+export function threeDLine(server: string, sent: number, canBuild: boolean): string {
+  if (sent <= 0) return FINISH_COPY.noPhotos
+  return canBuild ? `${server} builds the 3D model after you save.` : `${server} keeps the photos until it can build 3D.`
+}
+
+/** A15b2's line in the pinned area. */
+export function photosBeingRead(count: number): string {
+  const photos = count === 1 ? '1 photo is' : `${count} photos are`
+  return `${photos} still being read. Saving now leaves their things out.`
+}
+
+/** A15's place changed after lining up. */
+export function placeChangedLine(from: string, to: string): string {
+  return `This walk was lined up with ${from}. In ${to} it saves as Not lined up.`
+}
+
+/** A17's title: "Saving Living room". */
+export function savingTitle(name: string): string {
+  return name.trim() ? `Saving ${name.trim()}` : FINISH_COPY.savingScan
+}
+
+/** A size in MB, to the precision `of` needs: one decimal under 10 MB, whole above. */
+function megabytes(bytes: number, of: number): string {
+  const mb = Math.max(0, bytes) / 1e6
+  if (of / 1e6 >= 10) return String(Math.round(mb))
+  const text = mb.toFixed(1)
+  return text.endsWith('.0') ? text.slice(0, -2) : text
+}
+
+/** A17's line under the bar: "Sending to beta-red. 3 of 5 MB", or the first half before the bytes are known. */
+export function sendingLine(server: string, sent: number | null, total: number | null): string {
+  if (sent === null || total === null || total <= 0) return `Sending to ${server}.`
+  return `Sending to ${server}. ${megabytes(Math.min(sent, total), total)} of ${megabytes(total, total)} MB`
+}
+
+/** A17c's toast on the page the save goes back to. */
+export function savedToast(name: string): string {
+  return name.trim() ? `${name.trim()} saved` : 'Scan saved'
+}
+
+/** A17d's button. */
+export function openRoom(name: string): string {
+  return name.trim() ? `Open ${name.trim()}` : 'Open Home'
+}
+
+/** A17d's line: when it goes. Waiting for a sign-in has no words in the design (ticket 0009's open questions). */
+export function goesLater(server: string, signIn: boolean): string {
+  return signIn ? `It goes to ${server} once you sign in.` : `It goes to ${server} when you're back online.`
+}
+
+/** A17e's title. */
+export function refusedTitle(server: string): string {
+  return `${server} didn't take the scan`
+}
+
+/**
+ * The save that kept no copy on the phone (rare): the design gives its buttons and why the scan stays open, not a
+ * title. The refusal's title says what happened; with no Scan server, today's words.
+ */
+export function noCopyTitle(server: string | null): string {
+  return server ? refusedTitle(server) : 'The model was not saved'
+}
+
+/** A17e for a scan too large for the server. */
+export function tooBigLine(server: string): string {
+  return `${server} can't take a scan this size. It's kept on this phone, where you can delete it.`
+}
+
+/** A17f's line at the top of the page. */
+export function outboxIntro(server: string): string {
+  return `A scan stays on this phone until ${server} has it. It's sent again when it can be. Nothing here is deleted unless you delete it.`
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** When a scan was saved, as A17f's rows say it: "today at 21:20", "yesterday at 9:05", "9 Dec at 21:20". */
+export function savedWhen(at: number, now: number): string {
+  const when = new Date(at)
+  const clock = `${when.getHours()}:${String(when.getMinutes()).padStart(2, '0')}`
+  const day = (time: number): number => {
+    const d = new Date(time)
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  }
+  const days = Math.round((day(now) - day(at)) / 86_400_000)
+  if (days === 0) return `today at ${clock}`
+  if (days === 1) return `yesterday at ${clock}`
+  const year = when.getFullYear() === new Date(now).getFullYear() ? '' : ` ${when.getFullYear()}`
+  return `${when.getDate()} ${MONTHS[when.getMonth()]}${year} at ${clock}`
+}
+
+/** A17f's row title: "Living room, today at 21:20". */
+export function outboxRowTitle(name: string | null, at: number, now: number): string {
+  return `${name?.trim() || FINISH_COPY.scanRow}, ${savedWhen(at, now)}`
+}
+
+/** A17f's refused state: "Waiting to send. beta-red refused it (500)." */
+export function refusedState(server: string, status: number | null): string {
+  return status === null ? FINISH_COPY.waiting : `${FINISH_COPY.waiting} ${server} refused it (${status}).`
+}

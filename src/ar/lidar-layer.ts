@@ -56,7 +56,7 @@ export function rememberLidarLayer(on: boolean, storage: Pick<Storage, 'setItem'
 }
 
 /**
- * The line the Stop question carries when the walk kept LiDAR points, or null when it kept none (the layer was off, or nothing
+ * The line the Finish sheet carries when the walk kept LiDAR points, or null when it kept none (the layer was off, or nothing
  * came): what was kept, and that it is in the 3D model, and where that model goes.
  */
 export function lidarStopLine(points: number, where: 'server' | 'phone'): string | null {

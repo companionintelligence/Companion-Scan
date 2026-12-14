@@ -1,0 +1,277 @@
+/**
+ * Finish, saving and sending (wave 29, docs/factory/29-footprint-redesign/0009) in Chromium at 411 x 960, on the mock
+ * 8th Wall engine: the Finish sheet over the running camera with the suggested name and the place (A15), Keep scanning,
+ * Save room naming a new room in the place and Home saying so (A17 to A17c), a save with no connection (A17d) and one
+ * the server refuses (A17e) with Scans on this phone and Delete (A17f). Each state is screenshotted to the test's output
+ * folder, to set beside the mockups.
+ *
+ * The places are this spec's own: `GET /projects` answers what each test says, and the writes Save room makes (`POST
+ * /projects` for Home, `PUT /projects/:id` for a new room) are answered here and kept, so the shared mock server's
+ * places are not touched. The upload goes to the mock server unless a test answers it. The words, the room rule and the
+ * sheet's states are unit-tested in tests/unit/node/footprint_finish.test.ts.
+ *
+ * Run: npx playwright test --project=chromium-mock mock-footprint-finish
+ */
+import { test, expect, type Page, type Route } from '@playwright/test'
+import { startArScan } from './support/start-scan'
+import { finishSheet, keepScanning, openFinish, saveFrom } from './support/finish'
+import { PLACE_SELECTION_SESSION_KEY } from '../src/shared/storage-keys'
+
+test.use({
+  viewport: { width: 411, height: 960 },
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+})
+
+interface Hooks {
+  holdCamera(held: { lighting?: string, verdict?: string } | null): void
+  placeThings(things: Array<{ label: string, x: number, y: number, z: number, confidence?: number, fallback?: boolean }>): Promise<boolean>
+}
+
+const shot = (page: Page, name: string) => page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
+
+function place(page: Page, things: Parameters<Hooks['placeThings']>[0]): Promise<boolean> {
+  return page.evaluate((list) => (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings(list), things)
+}
+function hold(page: Page, held: { verdict?: string } | null): Promise<void> {
+  return page.evaluate((h) => (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.holdCamera(h), held)
+}
+
+/** A place as `GET /projects` lists it: a whole-place site area, and the rooms given. */
+function placeOf(projectId: string, name: string, rooms: Array<{ areaId: string, name: string }> = []) {
+  return {
+    projectId,
+    name,
+    placeType: 'building',
+    placeKind: 'home',
+    parentProjectId: null,
+    createdAt: 1797200000000,
+    updatedAt: 1797200000000,
+    areas: [
+      { areaId: `${projectId}-site`, name, kind: 'site', parentAreaId: null },
+      ...rooms.map((room) => ({ ...room, kind: 'room', parentAreaId: `${projectId}-site` })),
+    ],
+    floors: [{ floorId: `${projectId}-floor`, name: 'Ground Floor', level: 0, rooms: [] }],
+  }
+}
+
+type Place = ReturnType<typeof placeOf>
+
+/** The server's places for this test, and the writes Save room makes to them. */
+async function places(page: Page, start: Place[]) {
+  const state = { places: [...start], created: [] as unknown[], written: [] as Place[], refuseWrites: false }
+  const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+  await page.route(/\/projects(\?[^/]*)?$/, async (route) => {
+    const request = route.request()
+    if (request.method() === 'GET') return json(route, 200, state.places)
+    if (request.method() === 'POST') {
+      const body = request.postDataJSON() as { name: string, placeKind?: string }
+      state.created.push(body)
+      const made = placeOf(`p-${state.created.length}`, body.name)
+      state.places = [made, ...state.places]
+      return json(route, 201, made)
+    }
+    return route.fallback()
+  })
+  await page.route(/\/projects\/[^/?]+$/, async (route) => {
+    const request = route.request()
+    if (request.method() !== 'PUT') return route.fallback()
+    if (state.refuseWrites) return route.abort('internetdisconnected')
+    const body = request.postDataJSON() as Place & { expectedUpdatedAt?: number }
+    const { expectedUpdatedAt: _named, ...saved } = { ...body, updatedAt: body.updatedAt + 1 }
+    state.written.push(saved)
+    state.places = state.places.map((one) => (one.projectId === saved.projectId ? saved : one))
+    return json(route, 200, saved)
+  })
+  return state
+}
+
+/** The place Home showed last time, as the app keeps it: the walk saves into it. */
+async function remember(page: Page, projectId: string): Promise<void> {
+  await page.addInitScript(([key, id]) => localStorage.setItem(key!, JSON.stringify({ projectId: id })), [PLACE_SELECTION_SESSION_KEY, projectId])
+}
+
+/** A walk in a remembered place opens with the place's calibration card over the camera; these tests go on without it. */
+async function skipCalibration(page: Page): Promise<void> {
+  await page.locator('#project-calibration-skip').click({ timeout: 30_000 })
+  await expect(page.locator('#project-calibration')).toHaveCount(0)
+}
+
+/** The metadata part of an upload's multipart body. */
+function metadataOf(body: Buffer): Record<string, unknown> {
+  const text = body.toString('latin1')
+  const at = text.indexOf('name="metadata"')
+  const start = text.indexOf('\r\n\r\n', at) + 4
+  return JSON.parse(text.slice(start, text.indexOf('\r\n--', start))) as Record<string, unknown>
+}
+
+test.describe('Finish, saving and sending', () => {
+  test.setTimeout(120_000)
+
+  test('A15: Finish opens over the running camera with the picture, the suggested name and Home (new); Keep scanning goes back', async ({ page }) => {
+    await places(page, [])
+    await startArScan(page)
+    await place(page, [
+      { label: 'bed', x: -0.6, y: 0.6, z: -8 },
+      { label: 'lamp', x: 0.6, y: 1.2, z: -8 },
+    ])
+    await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 2')
+    await hold(page, { verdict: 'ready' })
+    await expect(page.locator('#stop-scan-btn')).toHaveClass(/is-ready/)
+
+    const sheet = await openFinish(page)
+    // The picture first, then the verdict, which names the sheet.
+    await expect(sheet.locator('.fp-sheet-body > .fp-finish-hero svg')).toHaveCount(1)
+    await expect(sheet.locator('.fp-sheet-body > .fp-sheet-title')).toHaveText(/^Looks complete\. 2 things found in \d+ (s|min)/)
+    const name = sheet.getByLabel('Room name')
+    await expect(name).toHaveValue('Bedroom')
+    await expect(sheet.locator('.fp-finish-hint')).toHaveText('Suggested from the things found.')
+    await expect(sheet.locator('.fp-finish-chips button')).toHaveText(['Office', 'Kitchen', 'Other'])
+    await expect(sheet.locator('.fp-finish-place .fp-row-title')).toHaveText('Home (new)')
+    await expect(sheet.locator('.fp-finish-3d').first()).toHaveText('No photos for 3D were sent on this walk.')
+    await expect(sheet.locator('.fp-finish-actions button')).toHaveText(['Save room', 'Keep scanning', 'Discard scan'])
+    await expect(sheet.getByRole('button', { name: 'Save room' })).toBeFocused()
+    await shot(page, 'A15-finish')
+
+    // A chip puts its name in the field; Other empties it for typing, and the hint goes.
+    await sheet.locator('.fp-finish-chips button', { hasText: 'Office' }).click()
+    await expect(name).toHaveValue('Office')
+    await expect(sheet.locator('.fp-finish-hint')).toBeHidden()
+    await expect(sheet.locator('.fp-finish-chips button')).toHaveText(['Bedroom', 'Kitchen', 'Other'])
+    await sheet.locator('.fp-finish-chips button', { hasText: 'Other' }).click()
+    await expect(name).toHaveValue('')
+    await expect(name).toBeFocused()
+
+    // The camera runs on under the sheet, and Keep scanning goes back to it.
+    const timer = page.locator('#camera-hud .fp-cam-timer')
+    const before = await timer.textContent()
+    await expect.poll(() => timer.textContent(), { timeout: 5_000 }).not.toBe(before)
+    await keepScanning(page)
+    await expect(page.locator('#camera-hud')).toBeVisible()
+    await expect(page.locator('#stop-scan-btn')).toBeEnabled()
+  })
+
+  test('Save room names a new room in the place, shows the save in bytes, and Home says the room was saved', async ({ page }) => {
+    const server = await places(page, [placeOf('home', 'Home', [{ areaId: 'kitchen', name: 'Kitchen' }])])
+    await remember(page, 'home')
+    let upload: Buffer | null = null
+    let answer = (): void => {}
+    const answered = new Promise<void>((resolve) => { answer = resolve })
+    await page.route('**/upload-scan', async (route) => {
+      upload = route.request().postDataBuffer()
+      await answered
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-living.glb' }) })
+    })
+    await startArScan(page)
+    await skipCalibration(page)
+    await place(page, [
+      { label: 'sofa', x: -0.6, y: 0.6, z: -8 },
+      { label: 'television', x: 0.6, y: 1.2, z: -8 },
+    ])
+    const sheet = await openFinish(page)
+    await expect(sheet.getByLabel('Room name')).toHaveValue('Living room')
+    await expect(sheet.locator('.fp-finish-place .fp-row-title')).toHaveText('Home')
+    await saveFrom(sheet)
+
+    // A17: the picture stays, the title is the save's and the bar has no buttons under it.
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saving Living room')
+    await expect(sheet.locator('.fp-progress')).toHaveAttribute('role', 'progressbar')
+    await expect(sheet.locator('.fp-progress-meta')).toHaveText(/^Sending to localhost\./)
+    await expect.poll(() => upload !== null, { timeout: 30_000 }).toBe(true)
+    await shot(page, 'A17-saving')
+
+    // The new room went to the server with the place, before the upload, and the scan names it.
+    expect(server.written).toHaveLength(1)
+    const added = server.written[0]!.areas.find((area) => area.name === 'Living room')
+    expect(added).toMatchObject({ kind: 'room', parentAreaId: 'home-site' })
+    expect(added!.areaId).toMatch(/^area-/)
+    expect(server.written[0]!.areas.map((area) => area.name)).toEqual(['Home', 'Kitchen', 'Living room'])
+    const metadata = metadataOf(upload!)
+    expect(metadata['projectId']).toBe('home')
+    expect(metadata['areaId']).toBe(added!.areaId)
+
+    answer()
+    // A17c: Home on the place, with the toast and the room's row.
+    await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('.fp-toast').last()).toContainText('Living room saved')
+    await expect(page.locator('#home-rooms .fp-row-title', { hasText: /^Living room$/ })).toBeVisible()
+    await shot(page, 'A17c-saved')
+  })
+
+  test('A17d: with no connection the scan is saved on this phone, with no room the place could not take', async ({ page }) => {
+    const server = await places(page, [placeOf('home', 'Home')])
+    await remember(page, 'home')
+    await startArScan(page)
+    await skipCalibration(page)
+    await place(page, [{ label: 'desk', x: -0.6, y: 0.8, z: -8 }, { label: 'monitor', x: 0.6, y: 1.2, z: -8 }])
+    const sheet = await openFinish(page)
+    await expect(sheet.getByLabel('Room name')).toHaveValue('Office')
+    server.refuseWrites = true
+    await page.context().setOffline(true)
+    await saveFrom(sheet)
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this phone', { timeout: 30_000 })
+    await expect(sheet.locator('.fp-finish-state-line')).toHaveText('It goes to localhost when you\'re back online.')
+    await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Open Office'])
+    expect(server.written, 'the place could not be written offline').toHaveLength(0)
+    await shot(page, 'A17d-on-this-phone')
+    await page.context().setOffline(false)
+    await sheet.locator('.fp-sheet-actions button').click()
+    await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
+  })
+
+  test('A17e: a server that refuses the scan keeps it on this phone, with Details, Scans on this phone and Delete', async ({ page }) => {
+    await places(page, [placeOf('home', 'Home')])
+    await remember(page, 'home')
+    await page.route('**/upload-scan', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"disk full"}' }))
+    await startArScan(page)
+    await skipCalibration(page)
+    await place(page, [{ label: 'oven', x: 0, y: 0.8, z: -8 }])
+    const sheet = await openFinish(page)
+    await expect(sheet.getByLabel('Room name')).toHaveValue('Kitchen')
+    await saveFrom(sheet)
+
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('localhost didn\'t take the scan', { timeout: 30_000 })
+    await expect(sheet.locator('.fp-finish-state-line')).toHaveText('It\'s kept on this phone with its 3D dots, photos and things, until it\'s sent or you delete it.')
+    const actions = sheet.locator('.fp-sheet-actions')
+    await expect(actions.getByRole('button')).toHaveText(['Try again', 'Scans on this phone', 'Details'])
+    await actions.getByRole('button', { name: 'Details' }).click()
+    await expect(sheet.locator('.fp-finish-details')).toHaveText('the server did not take it (500)')
+    await shot(page, 'A17e-refused')
+
+    // A17f: the walk has ended, so the sheet goes and the page shows the scan, its room and why it waits, with Try again
+    // and Delete. Its Back goes to Home.
+    await actions.getByRole('button', { name: 'Scans on this phone' }).click()
+    await expect(finishSheet(page)).toHaveCount(0)
+    const outbox = page.locator('.fp-page.fp-outbox')
+    await expect(outbox.locator('.fp-topbar')).toContainText('Home')
+    await expect(outbox.locator('.fp-page-title')).toHaveText('Scans on this phone')
+    await expect(outbox.locator('.fp-outbox-intro')).toHaveText('A scan stays on this phone until localhost has it. It\'s sent again when it can be. Nothing here is deleted unless you delete it.')
+    const row = outbox.locator('.fp-outbox-row')
+    await expect(row).toHaveCount(1)
+    await expect(row.locator('.fp-row-title')).toHaveText(/^Kitchen, today at \d{1,2}:\d{2}$/)
+    await expect(row.locator('.fp-row-meta')).toHaveText('Waiting to send. localhost refused it (500).')
+    await expect(row.getByRole('button')).toHaveText(['Try again', 'Delete'])
+    // The walk's last toast (the skipped calibration's line) lasts its 4 s and goes.
+    await expect(page.locator('.fp-toast')).toHaveCount(0, { timeout: 10_000 })
+    // A page follows the phone's light or dark setting; only the trash icon is red.
+    const deleteButton = row.getByRole('button', { name: 'Delete' })
+    expect(await deleteButton.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(await deleteButton.locator('.fp-icon').evaluate((el) => getComputedStyle(el).color))
+    await shot(page, 'A17f-scans-on-this-phone')
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await shot(page, 'A17f-scans-on-this-phone-dark')
+    await page.emulateMedia({ colorScheme: 'light' })
+
+    await row.getByRole('button', { name: 'Delete' }).click()
+    const confirm = page.locator('dialog.fp-confirm[open]:not(.is-closing)')
+    await expect(confirm.locator('.fp-sheet-title')).toHaveText('Delete this scan?')
+    await expect(confirm).toContainText('This phone holds the only copy of it. This can\'t be undone.')
+    await expect(confirm.getByRole('button', { name: 'Keep it' })).toBeFocused()
+    await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect(outbox.locator('.fp-outbox-none')).toHaveText('No scan is kept on this phone.')
+
+    // Back goes to Home.
+    await page.goBack()
+    await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
+  })
+})
