@@ -1,0 +1,116 @@
+> **Type:** Frontend
+> **Wave:** 29-footprint-redesign
+> **Branch:** `feat/footprint-redesign`
+> **Commit style:** `feat(ui): summary`
+> **Design:** the wave's design, section 4 (design tokens)
+> **Dependencies:** None
+
+## Goal
+
+Give the redesigned screens the design's colour roles, type roles, spacing, radii, motion and icons, in dark and
+light, with Manrope served by the app itself instead of Google Fonts. No screen changes look in this ticket: it is
+what every later ticket builds on.
+
+## Non-goals
+
+- Do not restyle any of today's screens. They keep their dark look and their `--ci-*` aliases until the ticket that
+  replaces each one removes it.
+- Do not add a light theme to today's screens. Light applies only inside a redesigned page (`.fp-page`).
+- Do not change the camera, the AR overlay or the editor's tokens.
+- Do not add `@companionintelligence/tokens` or `@companionintelligence/fonts` to `package.json` (see Open
+  questions).
+
+## Pinned conventions
+
+- All styling stays in `public/styles/app.css`, as its header requires. The scan page's tokens stay scoped to
+  `html:has(> body.page-scan)` (`tests/unit/node/wp-stylesheet-cascade.test.ts`).
+- The redesign's classes are namespaced `fp-` (unused before this wave). Type roles are `.fp-t-display`,
+  `.fp-t-title`, `.fp-t-coach`, `.fp-t-sheet`, `.fp-t-heading`, `.fp-t-body`, `.fp-t-row`, `.fp-t-secondary`,
+  `.fp-t-button`, `.fp-t-chip` and `.fp-t-label`.
+- Canon roles keep canon names (`--background`, `--foreground`, `--muted-foreground`, `--card`, `--popover`,
+  `--border`, `--primary`, `--primary-foreground`, `--secondary`, `--accent`, `--ring`, `--destructive`,
+  `--destructive-foreground`, `--success`, `--warning`, `--info`, `--shadow-md`, `--radius-md` to `--radius-2xl`).
+  Scan-only values are `--scan-*`. Values are the design's table, which equals `@companionintelligence/tokens`
+  1.6.0's `.dark` and `:root` sets for every canon role it names.
+- Dark is the default. A redesigned page turns light when `html[data-theme="light"]`. `src/ui/theme.ts` sets that
+  attribute from the phone's setting, or from a saved choice under `vite-ui-theme` (`light`, `dark` or `system`, the
+  key Companion Memory uses), before first paint. `.fp-stage` keeps the dark values in both themes.
+- Icons are Lucide's (ISC, from lucide 1.52.0), 24-unit box, 1.75 stroke, `currentColor`, added to
+  `src/ui/icons.ts`, which stays free of npm dependencies.
+- Config: one localStorage key is added, `vite-ui-theme`, in `src/shared/storage-keys.ts`. ADR 0001: nothing in the
+  app stored a theme before (searched `storage-keys.ts`, `src/`), and the key reuses Companion Memory's name so the
+  two apps agree.
+
+## Before implementation
+
+- `public/styles/app.css` header and the scan token block; `tests/unit/node/wp-stylesheet-cascade.test.ts`.
+- `src/ui/icons.ts`; `src/shared/storage-keys.ts`; the inline script at the end of `index.html`.
+- `docs/operations/PRIVACY.md` section 7 (Google Fonts rows); `THIRD_PARTY.md` "Not in any manifest";
+  `scripts/native/third-party-notices.mjs` (the vendored group).
+
+## Open questions & answers
+
+- Q: The design says the app imports `@companionintelligence/tokens/tokens.css` and self-hosts Manrope from
+  `@companionintelligence/fonts`, with `lint:canon` in CI. Do we add the packages now? A: Not in this ticket. Both
+  are on GitHub Packages (`npm.pkg.github.com`): every `npm ci` (CI, Docker, the app builds) would need registry
+  auth, and `fonts` is private, so CI needs the org to grant this repo read access. `tokens.css` also sets light
+  values on `:root` for every page, keeps dark under `.dark` and defines its own `--ci-*` names, all of which collide
+  with `app.css`'s per-page scoping and its legacy aliases. This ticket copies the canon values the design names into
+  `app.css` and pins them in a test, and serves the fonts package's own `manrope-latin-var.woff2` byte for byte, so
+  moving to the packages later is a path change. Whether to move is the owner's call. OPEN.
+- Q: Root 17 px and 0.2pt tracking on body text: on the page or on redesigned pages only? A: Redesigned pages only
+  (`.fp-page`), so today's screens don't reflow.
+
+## Files impacted
+
+- New: `public/fonts/manrope-latin-var.woff2`, `public/fonts/LICENSE-Manrope.txt`, `src/ui/theme.ts`,
+  `tests/unit/node/footprint_tokens.test.ts`.
+- Changed: `public/styles/app.css`, `index.html`, `viewer.html`, `agents.html`, `src/main.ts` (theme wiring),
+  `src/ui/icons.ts`, `src/shared/storage-keys.ts`, `docs/operations/PRIVACY.md`, `THIRD_PARTY.md`,
+  `scripts/native/third-party-notices.mjs`, `package.json` (a `test:footprint` script in `verify`).
+
+## Schema required
+
+None.
+
+## Definition of Done
+
+- [ ] The scan page's token block holds every role in the design's colour table, dark and light, and the type,
+  spacing, radius and motion tokens.
+- [ ] Manrope is served from `/fonts/`, and no page requests `fonts.googleapis.com` or `fonts.gstatic.com`.
+- [ ] `src/ui/theme.ts` sets `data-theme` before first paint and follows the phone's setting while the app runs.
+- [ ] The design's icon table is in `src/ui/icons.ts`.
+- [ ] Privacy, third-party and notices docs name the font and the icons, and drop Google Fonts.
+
+## Tests
+
+- [ ] `tests/unit/node/footprint_tokens.test.ts`: each dark and light role value equals the design's table; the
+  `@font-face` points at a file that exists and whose SHA-256 equals the fonts package's; no HTML page links Google
+  Fonts; the theme resolver maps `light`, `dark`, `system` and junk; every icon in the design's table exists.
+- [ ] `npm run verify`
+
+```
+npm run test:footprint
+npm run verify
+```
+
+## Acceptance Criteria
+
+- [ ] Given a phone in light mode, when the scanner opens, then today's screens look as they did, and an element
+  inside `.fp-page` reads the light values.
+- [ ] Given no network, when the app opens, then text is set in Manrope.
+
+## Risks / potential issues
+
+- **Risk:** The light block leaks into today's screens.
+  **Mitigation:** it is scoped to `.fp-page`, and the test checks no light value is declared outside that scope.
+- **Risk:** The vendored font drifts from canon.
+  **Mitigation:** the test pins its SHA-256 to fonts 1.0.0's file.
+
+## Subtasks
+
+1. [ ] Tokens and type roles in `app.css`; `@font-face`; the font file and its licence.
+2. [ ] `theme.ts`, the boot line in `index.html`, the storage key.
+3. [ ] Icons.
+4. [ ] Drop Google Fonts from the three pages; privacy, third-party and notices docs.
+5. [ ] Tests and `verify`.
