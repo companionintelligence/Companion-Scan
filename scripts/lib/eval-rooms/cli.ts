@@ -140,7 +140,12 @@ function writeSynthetic(out: string, truths: readonly TruthRoom[], preset: strin
 function writeReport(path: string | undefined, io: Io, json: unknown): void {
   if (path === undefined) return
   writeFileSync(path, `${JSON.stringify(json, null, 2)}\n`)
-  io.stdout(`Report written to ${path}\n`)
+  io.stdout(`\nReport written to ${path}\n`)
+}
+
+/** The notes under a table, set apart from it by a blank line, or nothing when there are none. */
+function printNotes(io: Io, lines: readonly string[]): void {
+  if (lines.length > 0) io.stdout(`\n${lines.join('\n')}\n`)
 }
 
 function runSynthetic(args: Args, io: Io): number {
@@ -157,7 +162,7 @@ function runSynthetic(args: Args, io: Io): number {
     runs.push({ name, noise, evaluation })
     io.stdout(`\nNoise ${name}: ${describeNoise(noise)}\n`)
     io.stdout(`${tableLines(evaluation, options).join('\n')}\n`)
-    for (const line of noteLines(evaluation)) io.stdout(`${line}\n`)
+    printNotes(io, noteLines(evaluation))
   }
   if (runs.length > 1) io.stdout(`\nPooled over all rooms and scans, from no noise to the most:\n${ladderLines(runs, options).join('\n')}\n`)
   if (args.out !== undefined) io.stdout(`\nSynthetic truth and predictions written under ${args.out}\n`)
@@ -178,7 +183,7 @@ function runFiles(args: Args, io: Io): number {
     return 1
   }
   io.stdout(`${tableLines(evaluation, options).join('\n')}\n`)
-  for (const line of noteLines(evaluation)) io.stdout(`${line}\n`)
+  printNotes(io, noteLines(evaluation))
   for (const item of skipped) io.stderr(`skipped ${item.file}: ${item.reason}\n`)
   writeReport(args.json, io, reportJson({ mode: 'files', options, skipped }, [{ name: 'files', evaluation }]))
   return 0
