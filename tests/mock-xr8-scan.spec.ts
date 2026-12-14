@@ -45,8 +45,9 @@ test.describe('XR8 mock scan flow', () => {
     await expect
       .poll(async () => {
         const status = await page.locator('#status-text').textContent() ?? ''
-        const panelCount = await page.locator('#panel-toggle').getAttribute('data-count') ?? ''
-        return /object/.test(status) || /[1-9]/.test(panelCount)
+        // The camera's Things button names this walk's count in its label, "Things, N".
+        const things = Number(/(\d+)$/.exec(await page.locator('#things-btn').getAttribute('aria-label') ?? '')?.[1] ?? '0')
+        return /object/.test(status) || things > 0
       }, { timeout: 45_000, message: 'expected detections after capture' })
       .toBeTruthy()
   })

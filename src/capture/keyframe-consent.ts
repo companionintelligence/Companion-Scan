@@ -91,6 +91,8 @@ export const KEYFRAME_CONSENT_COPY = {
     body: 'While you walk, your phone sends camera photos and where it stood to your server, which builds the room in 3D from them. Photos can show people, screens and papers.',
     allow: 'Start with photos for 3D',
     decline: 'Start without them',
+    /** The same question asked during a walk, by More's Photos for 3D (A14): its yes, beside `decline` (Not now). */
+    ask: 'Send photos for 3D',
     given: 'Photos for 3D are on. Change it in Settings.',
   },
 } as const

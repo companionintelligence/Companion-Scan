@@ -1,6 +1,7 @@
 /**
- * The screen half of the re-anchor flow (./reanchor-flow.ts): one banner that asks, and one control that starts a
- * drift check.
+ * The screen half of the re-anchor flow (./reanchor-flow.ts): one banner that asks. A drift check starts from More's
+ * Check it lines up row during a walk (wave 29's A14, src/ui/fp/walk-sheets.ts), which reads `ReanchorFlow.checkOffered`
+ * when More opens, so this view draws no control for it.
  *
  * The flow decides what is asked and what the words are; this file draws it and reports presses and canvas taps. It
  * keeps to the standard DOM (`createElement`, `appendChild`, `addEventListener`) so a small stand-in document can drive
@@ -13,7 +14,7 @@
  * top is sized against an occlusion budget that a second card would break. On a screen too short to leave room there, a
  * phone on its side, it goes down over the capture button, which turns a capture away while a choice is open. Its words
  * scroll when they are longer than the room it has, and its buttons stay in view. It takes pointer events itself and
- * nothing around it, so the camera behind stays tappable. Its rules, and the Check drift control's, are written into the page
+ * nothing around it, so the camera behind stays tappable. Its rules are written into the page
  * by this file the first time it is used, instead of into index.html, which several packages are editing at once and
  * whose copy is held to a word budget (tests/unit/node/startup_word_budget.test.ts). Nothing here is part of the start
  * screen.
@@ -26,11 +27,9 @@
  * calls `preventDefault`: the tap is for whoever else is listening too.
  */
 import type { Prompt, ReanchorView } from './reanchor-flow.ts'
-import { CHECK_DRIFT_LABEL, CHECK_DRIFT_TITLE } from './reanchor-copy.ts'
 import { listenForCanvasTaps } from './canvas-taps.ts'
 
 export const BANNER_ID = 'reanchor-banner'
-export const CHECK_BUTTON_ID = 'check-drift-btn'
 
 
 export interface ReanchorViewOptions {
@@ -45,7 +44,6 @@ interface Parts {
   text: HTMLElement
   detail: HTMLElement
   actions: HTMLElement
-  check: HTMLElement
 }
 
 /**
@@ -84,22 +82,12 @@ export function createReanchorView(options: ReanchorViewOptions): ReanchorView {
     banner.appendChild(actions)
     doc.body.appendChild(banner)
 
-    const check = doc.createElement('button')
-    check.id = CHECK_BUTTON_ID
-    check.setAttribute('type', 'button')
-    check.setAttribute('title', CHECK_DRIFT_TITLE)
-    check.setAttribute('aria-label', `${CHECK_DRIFT_LABEL}: ${CHECK_DRIFT_TITLE}`)
-    check.textContent = CHECK_DRIFT_LABEL
-    check.hidden = true
-    check.addEventListener('click', () => handlers?.check())
-    doc.body.appendChild(check)
-
     // One single-finger tap is `touchstart` and then `pointerdown`, so `pointerdown` skips touch, as the calibration
     // card's does: both read a tap through ./canvas-taps.ts. Neither calls `preventDefault`: the tap is for whoever else
     // listens. The banner lives as long as the page, so its listeners are never removed.
     listenForCanvasTaps(canvas, tapAt)
 
-    parts = { banner, text, detail, actions, check }
+    parts = { banner, text, detail, actions }
     return parts
   }
 
@@ -134,10 +122,8 @@ export function createReanchorView(options: ReanchorViewOptions): ReanchorView {
       parts.banner.hidden = true
       clearActions()
     },
-    setCheckButton(state: { visible: boolean }): void {
-      if (!parts && !state.visible) return
-      ensure().check.hidden = !state.visible
-    },
+    // Whether a check is on offer is read by More's row when it opens (ReanchorFlow.checkOffered): nothing to draw here.
+    setCheckButton(): void {},
     bind(next: { check(): void; tap(x: number, y: number): void }): void {
       handlers = next
     },

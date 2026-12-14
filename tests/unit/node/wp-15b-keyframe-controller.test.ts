@@ -539,8 +539,9 @@ test('source shape: no part of the app but the consent modules and the panel row
 
 test('source shape: the stream tap asks before it starts, and a tap that stops needs no consent', () => {
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
-  const start = main.indexOf("document.getElementById('stream-btn')?.addEventListener('click'")
-  const handler = main.slice(start, main.indexOf('\n  })\n', start))
+  // More's Photos for 3D switch (#stream-btn) and the Sending sheet's Stop sending both go through toggleStream.
+  const start = main.indexOf('function toggleStream(): void {')
+  const handler = main.slice(start, main.indexOf('\n  }\n', start))
   const stop = handler.indexOf('void kfStreamer.stop({')
   const begin = handler.indexOf('cameraFrames.requestStart(() => kfStreamer.start())')
   assert.ok(stop > 0 && begin > stop, 'stopping is the first branch and starts nothing')

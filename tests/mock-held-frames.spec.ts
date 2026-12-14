@@ -15,7 +15,7 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { APP_RUN_ID_KEY, APP_RUN_SESSION_KEY, HELD_FRAMES_DB_NAME, KEYFRAME_CONSENT_KEY, OFFLINE_QUEUE_DB_NAME } from '../src/shared/storage-keys'
 import { KEYFRAME_CONSENT_COPY_VERSION } from '../src/capture/keyframe-consent'
 import { APP_OPEN_LOCK } from '../src/shared/app-launch'
-import { openScanMore } from './support/scan-more'
+import { pressPhotosFor3d } from './support/scan-more'
 import { startArScan } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
 
@@ -27,6 +27,12 @@ async function agreed(page: Page): Promise<void> {
     if (window.localStorage.getItem(key as string)) return
     window.localStorage.setItem(key as string, JSON.stringify({ state: 'granted', at: '2026-12-12T09:00:00.000Z', copyVersion, server: window.location.origin }))
   }, [KEYFRAME_CONSENT_KEY, KEYFRAME_CONSENT_COPY_VERSION])
+}
+
+/** Shuts More once Photos for 3D has been turned off in it, as the person would, so the camera is clear again. */
+async function closeScanMore(page: Page): Promise<void> {
+  await page.locator('dialog.fp-more-sheet .fp-sheet-close').click()
+  await expect(page.locator('dialog.fp-more-sheet')).toHaveCount(0)
 }
 
 interface Gate { refuse: boolean, sessionId: string, accepted: string[] }
@@ -73,7 +79,7 @@ const session = async (page: Page, id: string): Promise<Session> => (await (awai
 /** Streams until the server refuses, then stops the stream: frames and the finalize of their session are kept. */
 async function walkWithSignInRunningOut(page: Page, gate: Gate): Promise<number> {
   await startArScan(page)
-  await openScanMore(page)
+  // Photos for 3D's switch (#stream-btn) is on the page with More shut, so its state is read without opening it.
   await expect(page.locator('#stream-btn')).toHaveClass(/active/, { timeout: 15_000 })
   await expect.poll(() => gate.accepted.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1)
 
@@ -84,9 +90,9 @@ async function walkWithSignInRunningOut(page: Page, gate: Gate): Promise<number>
   await expect(page.locator('#keyframe-consent-status')).toContainText('deleted unsent the next time you open the app')
   await page.keyboard.press('Escape')
 
-  await openScanMore(page)
-  await page.click('#stream-btn')
+  await pressPhotosFor3d(page)
   await expect(page.locator('#stream-btn')).not.toHaveClass(/active/, { timeout: 15_000 })
+  await closeScanMore(page)
   await expect.poll(async () => (await keptIds(page)).filter((id) => id.includes('|end|')).length).toBe(1)
   return keptFrames(page)
 }
@@ -284,7 +290,6 @@ test.describe('camera frames waiting when a page is left mid-walk', () => {
   async function walkWithFramesWaiting(page: Page): Promise<Stall> {
     const stall = await slowServer(page)
     await startArScan(page)
-    await openScanMore(page)
     await expect(page.locator('#stream-btn')).toHaveClass(/active/, { timeout: 15_000 })
     await expect.poll(() => stall.accepted.filter((path) => path.endsWith('/keyframes')).length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1)
     stall.holding = true
@@ -354,7 +359,6 @@ test.describe('camera frames and the offline queue', () => {
     await workerReady(page)
     const gate = await signInGate(page)
     await startArScan(page)
-    await openScanMore(page)
     await expect(page.locator('#stream-btn')).toHaveClass(/active/, { timeout: 15_000 })
     await expect.poll(() => gate.sessionId, { timeout: 30_000 }).not.toBe('')
     await expect.poll(async () => (await session(page, gate.sessionId)).keyframeIndices.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1)
@@ -362,8 +366,7 @@ test.describe('camera frames and the offline queue', () => {
     await context.setOffline(true)
     await expect.poll(() => keptFrames(page), { timeout: 45_000 }).toBeGreaterThanOrEqual(2)
     expect((await queued(page)).filter((id) => id.includes('-session-')), 'the queue holds no frame').toEqual([])
-    await openScanMore(page)
-    await page.click('#stream-btn')
+    await pressPhotosFor3d(page)
     await expect(page.locator('#stream-btn')).not.toHaveClass(/active/, { timeout: 30_000 })
 
     await context.setOffline(false)

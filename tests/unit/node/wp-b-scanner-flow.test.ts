@@ -68,8 +68,9 @@ test('a pending verdict leaves the permission banner as it is, and only a ready 
 
 test('source shape: a stream tap is ignored while the streamer is transitioning, and a throw on the way in still clears the busy flag', () => {
   const main = read('src/main.ts')
-  const start = main.indexOf("document.getElementById('stream-btn')?.addEventListener('click'")
-  const handler = main.slice(start, main.indexOf('\n  })\n', start))
+  // More's Photos for 3D switch (#stream-btn) and the Sending sheet both go through toggleStream.
+  const start = main.indexOf('function toggleStream(): void {')
+  const handler = main.slice(start, main.indexOf('\n  }\n', start))
   assert.match(handler, /if \(streamToggleBusy \|\| kfStreamer\.isTransitioning\) return/, 'a transition started from anywhere else also ignores the tap')
   assert.match(read('src/capture/keyframes.ts'), /get isTransitioning\(\): boolean/, 'the streamer exposes the getter the handler reads')
   assert.match(handler, /let transitionStarted = false\n\s+try \{/)
@@ -131,7 +132,8 @@ test('Clear, deleting the active session and loading another session each reset 
 
 test('a second tap while the person recorder is opening asks for a stop, never a second recorder', () => {
   const main = read('src/main.ts')
-  const handler = main.slice(main.indexOf("getElementById('person-capture-btn')?.addEventListener('click'"))
+  // More's Record a person here row runs togglePersonCapture.
+  const handler = main.slice(main.indexOf('function togglePersonCapture(): void {'))
   assert.ok(handler.indexOf('if (clipStarting)') >= 0, 'the in-flight guard exists')
   assert.ok(
     handler.indexOf('if (clipStarting)') < handler.indexOf('if (clipRecorder)'),
@@ -150,9 +152,9 @@ test('the shell editor links open the viewer with the same project suffix the sc
   assert.doesNotMatch(index, /href="\/editor"/)
   // Home's ways into the editor (Look around in 3D, a room, Line up) go through editorPath(): /editor on a server and the
   // public site, which rewrite it, and /viewer.html in a native shell, which has no rewrite (src/shared/api-base.ts).
-  // The More sheet's 3D is always the viewer file. main.ts never spells '/editor' itself.
+  // main.ts never spells '/editor' itself. The More sheet's 3D link went with the rail (wave 29's 0008).
   assert.match(main, /location\.assign\(editorPath\(`\?\$\{query\.toString\(\)\}`\)\)/)
-  assert.match(main, /if \(link instanceof HTMLAnchorElement\) link\.href = `\/viewer\.html\$\{suffix\}`/)
+  assert.doesNotMatch(main, /getElementById\('viewer-link'\)/)
   assert.match(main, /import \{[^}]*\beditorPath\b[^}]*\} from '\.\/shared\/api-base\.ts'/)
   assert.match(
     main,

@@ -15,7 +15,8 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
-import { openScanMore } from './support/scan-more'
+import { WALK_COPY } from '../src/ui/fp/walk-copy'
+import { openScanHistory, openScanMore } from './support/scan-more'
 import { openScanSheet } from './support/scan-sheet'
 
 // A neutral last-resort default: localhost on VITE_PORT's own default (vite.config.ts). Set VITE_URL to the
@@ -60,19 +61,18 @@ test.describe('App loads', () => {
     await expect(page.locator('#start-ar-btn')).toContainText('Scan a room')
   })
 
-  test('status bar is visible and initialising', async ({ page }) => {
+  test('the status line is kept in the camera, out of sight: its lines are shown as toasts', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#status-text')).toBeVisible()
+    // Wave 29's 0007 moved it from the page's top bar into the camera (src/ui/fp/camera.ts).
+    await expect(page.locator('#camera-hud #status-text')).toHaveCount(1)
+    await expect(page.locator('#status-text')).toBeHidden()
   })
 
-  test('panel toggle button is present', async ({ page }) => {
+  test('the camera has its Things button, which names the count', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#panel-toggle')).toBeVisible()
-  })
-
-  test('history button is present, in the More sheet', async ({ page }) => {
-    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#scanner-action-rail > #history-btn')).toHaveCount(1)
+    // The camera is hidden on Home until a walk starts, so this is in the page rather than on screen.
+    await expect(page.locator('#camera-hud #things-btn')).toHaveCount(1)
+    await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', /^Things, \d+$/)
   })
 
   test('PWA manifest is linked', async ({ page }) => {
@@ -319,9 +319,15 @@ test.describe('Side panel', () => {
     await expect(panel).not.toHaveClass(/open/)
   })
 
-  test('clicking panel toggle opens the panel', async ({ page }) => {
-    await page.locator('#panel-toggle').click()
-    await expect(page.locator('#side-panel')).toHaveClass(/open/)
+  test('Things opens the Things sheet, not the side panel', async ({ page }) => {
+    // The camera shows over a walk; with no walk here it is shown by hand, as src/main.ts shows it.
+    await page.evaluate(() => {
+      const hud = document.getElementById('camera-hud')
+      if (hud) { hud.hidden = false; hud.classList.remove('is-loading') }
+    })
+    await page.locator('#things-btn').click()
+    await expect(page.locator('dialog.fp-things-sheet[open]')).toBeVisible()
+    await expect(page.locator('#side-panel')).not.toHaveClass(/open/)
   })
 })
 
@@ -338,32 +344,27 @@ test.describe('History drawer', () => {
     await expect(page.locator('#history-drawer')).not.toHaveClass(/open/)
   })
 
-  test('clicking history button opens the drawer', async ({ page }) => {
-    await openScanMore(page)
-    await page.locator('#history-btn').click()
+  // The drawer has no button during a walk since the rail went (wave 29's 0008), until the Room page (0011): the dev
+  // build's hook opens it, as a tap there will.
+  test('the drawer opens', async ({ page }) => {
+    await openScanHistory(page)
     await expect(page.locator('#history-drawer')).toHaveClass(/open/)
   })
 
   test('clicking close button closes the drawer', async ({ page }) => {
-    await openScanMore(page)
-    await page.locator('#history-btn').click()
-    await expect(page.locator('#history-drawer')).toHaveClass(/open/)
+    await openScanHistory(page)
     await page.locator('#history-close').click()
     await expect(page.locator('#history-drawer')).not.toHaveClass(/open/)
   })
 
   test('pressing Escape closes the drawer', async ({ page }) => {
-    await openScanMore(page)
-    await page.locator('#history-btn').click()
-    await expect(page.locator('#history-drawer')).toHaveClass(/open/)
+    await openScanHistory(page)
     await page.keyboard.press('Escape')
     await expect(page.locator('#history-drawer')).not.toHaveClass(/open/)
   })
 
   test('clicking backdrop closes the drawer', async ({ page }) => {
-    await openScanMore(page)
-    await page.locator('#history-btn').click()
-    await expect(page.locator('#history-drawer')).toHaveClass(/open/)
+    await openScanHistory(page)
 
     // The backdrop is what the sheet leaves showing above it, so the point comes from the sheet's real box,
     // once it has slid up.
@@ -460,8 +461,8 @@ test.describe('UI element positions', () => {
     }
   })
 
-  test('Things and Finish fill the well, and the More sheet holds the rest above it', async ({ page }) => {
-    const [things, finish, well] = await cameraBoxes(page, ['#panel-toggle', '#stop-scan-btn', '.fp-cam-well'])
+  test('Things and Finish fill the well, and More holds the walk\'s other rows in its sheet', async ({ page }) => {
+    const [things, finish, well] = await cameraBoxes(page, ['#things-btn', '#stop-scan-btn', '.fp-cam-well'])
     const viewport = page.viewportSize() ?? { width: 390, height: 844 }
     for (const box of [things!, finish!]) {
       expect(box.height, box.selector).toBeGreaterThanOrEqual(47)
@@ -471,34 +472,34 @@ test.describe('UI element positions', () => {
     expect(things!.right).toBeLessThanOrEqual(finish!.x)
     expect(finish!.width, 'Finish is 160 wide').toBe(160)
 
-    const boxesOf = (ids: string[]) => page.evaluate((list) => list.map((id) => {
-      const el = document.getElementById(id)!
+    // More is a sheet over the camera (A14) whose rows are built again on each opening, so they are read inside it.
+    await openScanMore(page)
+    const sheet = page.locator('dialog.fp-more-sheet[open]')
+    const sheetBox = await sheet.boundingBox()
+    if (!sheetBox) throw new Error('More has no box')
+    const rows = await sheet.locator('.fp-list .fp-row').evaluateAll((els) => els.map((el) => {
       const rect = el.getBoundingClientRect()
       return {
-        id, parent: el.parentElement?.id, display: getComputedStyle(el).display,
+        title: el.querySelector('.fp-row-title')?.textContent ?? '',
         x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right, bottom: rect.bottom,
       }
-    }), ids)
-    await openScanMore(page)
-    const sheet = await boxesOf(['add-tag-btn', 'xr-mode-link', 'viewer-link', 'stream-btn', 'auto-capture-btn', 'person-capture-btn', 'history-btn', 'finish-scan-btn'])
-    // #xr-mode-link is hidden by design on engines without WebXR (updateXrModeLink),
-    // so the user is not sent to a dead-end page — Safari/WebKit is exactly that
-    // case. Only the WebXR link may be hidden; anything else missing is a bug.
-    const hidden = sheet.filter((b) => b.display === 'none')
-    expect(hidden.map((b) => b.id)).toEqual(hidden.length ? ['xr-mode-link'] : [])
-
-    const visible = sheet.filter((b) => b.display !== 'none')
-    for (const box of visible) {
-      expect(box.parent, box.id).toBe('scanner-action-rail')
-      expect(box.width, box.id).toBeGreaterThanOrEqual(47)
-      expect(box.height, box.id).toBeGreaterThanOrEqual(47)
-      expect(box.bottom, box.id).toBeLessThanOrEqual(well!.y)
-      expect(box.right, box.id).toBeLessThanOrEqual(viewport.width)
+    }))
+    // Room outline and Check it lines up are offered only where they work (an iPhone with LiDAR, a lined-up walk), so
+    // they may be missing; the rest are on every walk.
+    expect(rows.map((row) => row.title)).toEqual(expect.arrayContaining([
+      WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.recordPerson, WALK_COPY.tips,
+    ]))
+    await expect(sheet.locator('#stream-btn'), 'Photos for 3D\'s switch is in the sheet while it is open').toBeVisible()
+    await expect(sheet.locator('#discard-scan-btn')).toBeVisible()
+    for (const row of rows) {
+      expect(row.height, row.title).toBeGreaterThanOrEqual(47)
+      expect(row.x, row.title).toBeGreaterThanOrEqual(sheetBox.x - 0.5)
+      expect(row.right, row.title).toBeLessThanOrEqual(Math.min(viewport.width, sheetBox.x + sheetBox.width) + 0.5)
     }
-    for (const [i, a] of visible.entries()) {
-      for (const b of visible.slice(i + 1)) {
+    for (const [i, a] of rows.entries()) {
+      for (const b of rows.slice(i + 1)) {
         const apart = a.right <= b.x || b.right <= a.x || a.bottom <= b.y || b.bottom <= a.y
-        expect(apart, a.id + ' and ' + b.id + ' do not overlap').toBeTruthy()
+        expect(apart, a.title + ' and ' + b.title + ' do not overlap').toBeTruthy()
       }
     }
   })
@@ -662,7 +663,7 @@ test.describe('Scan review edit export flow', () => {
   })
 
   test('review panel exposes edit, export, processing, and clear controls', async ({ page }) => {
-    await page.locator('#panel-toggle').click()
+    await openScanSheet(page, 'objects')
     await expect(page.locator('#side-panel')).toHaveClass(/open/)
     for (const tab of ['objects', 'save', 'settings']) await expect(page.locator(`#panel-tab-${tab}`)).toBeVisible()
     await expect(page.locator('#panel-tab-objects')).toHaveAttribute('aria-selected', 'true')
@@ -675,8 +676,7 @@ test.describe('Scan review edit export flow', () => {
   })
 
   test('autosave status is in the scan sheet\'s Export tab before scanning', async ({ page }) => {
-    await page.locator('#panel-toggle').click()
-    await page.locator('#panel-tab-save').click()
+    await openScanSheet(page, 'save')
     await expect(page.locator('#autosave-status')).toBeVisible()
     await expect(page.locator('#autosave-status')).toContainText('Autosave')
   })
@@ -686,31 +686,9 @@ test.describe('Scan review edit export flow', () => {
     await expect(page.locator('#stop-scan-btn')).toContainText('Finish')
   })
 
-  test('Export in the More sheet opens the side panel', async ({ page }) => {
-    await openScanMore(page)
-    await expect(page.locator('#finish-scan-btn')).toBeVisible()
-    await page.locator('#finish-scan-btn').click()
-    await expect(page.locator('#side-panel')).toHaveClass(/open/)
-    await expect(page.locator('#panel-tab-save')).toHaveAttribute('aria-selected', 'true')
-  })
-
   test('a scan that has not started is not ready: Finish is an outline', async ({ page }) => {
     await expect(page.locator('#camera-hud')).toHaveAttribute('data-verdict', 'needs-rescan')
     await expect(page.locator('#stop-scan-btn')).not.toHaveClass(/is-ready/)
-  })
-
-  test('navigation guards confirm dialog on leaving active scan', async ({ page }) => {
-    await page.evaluate(() => {
-      (window as any).__playwright_hooks?.simulateScanData()
-    })
-    let dialogMessage = ''
-    page.on('dialog', async (dialog) => {
-      dialogMessage = dialog.message()
-      await dialog.dismiss()
-    })
-    await openScanMore(page)
-    await page.click('#viewer-link')
-    expect(dialogMessage).toContain('Leave scan? Unsaved progress will be lost.')
   })
 })
 

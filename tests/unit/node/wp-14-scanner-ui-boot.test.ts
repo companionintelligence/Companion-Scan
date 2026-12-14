@@ -421,9 +421,11 @@ test('FN-028, FN-108: a person clip is recorded and uploaded in a take, with thi
   assert.match(mainBody, /takeId: take\?\.takeId \?\? null,\n\s+clientId: take\?\.clientId \?\? null,\n\s+onProgress:/, 'the upload names the same take')
 })
 
-test('FN-017: the dead CSS rule and the never-visible placeholders are gone; #gimbal-link stays, and is listed', () => {
+test('FN-017: the dead CSS rule and the never-visible placeholders are gone, and Gimbal is a Developer tool', () => {
   assert.doesNotMatch(html, /#geo-accuracy\s*\{/)
   // The location chip went with the camera's compass (docs/factory/29-footprint-redesign/0007: the feature map's Cut).
   assert.doesNotMatch(html, /id="geo-address"|id="geo-coords"/)
-  assert.match(html, /id="gimbal-link" hidden/, 'left in place: a deletion candidate, not deleted')
+  // The never-shown link went with the rail (0008); Settings > Developer tools opens Gimbal Control (0005).
+  assert.doesNotMatch(html, /id="gimbal-link"/)
+  assert.match(read('src/ui/fp/settings.ts'), /tool\(ABOUT_COPY\.gimbalLink, 'gimbal'\)/)
 })

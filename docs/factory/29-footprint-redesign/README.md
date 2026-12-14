@@ -39,7 +39,7 @@ Each ticket changes the tests that pin what it replaces, and says which in its T
 | 0005 | [Settings and Place settings](0005-settings.md) | A31 | 0004 | built; not yet run on a phone |
 | 0006 | [The footprint: tiles from the walk, drawn at every size](0006-footprint.md) | used by A07, A10, A15, A18, A21 | 0001 | built; Home draws its empty plan with it, 0007 and 0009 the rest |
 | 0007 | [The camera: coach line, footprint panel, bottom well, names with distance and sureness](0007-camera.md) | A09 to A12 | 0002, 0006 | built; not yet run on a phone |
-| 0008 | Things and More during the walk | A13, A14 | 0007 | planned |
+| 0008 | [Things and More during the walk](0008-things-and-more.md) | A13, A14 | 0007 | built; not yet run on a phone |
 | 0009 | Finish, saving and sending | A15, A17 | 0007 | planned |
 | 0010 | Marks as a walk begins | A16, A25 | 0007 | planned |
 | 0011 | The Room page | A18 | 0009 | planned |

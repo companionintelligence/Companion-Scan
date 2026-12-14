@@ -22,6 +22,7 @@
 import { test, expect } from '@playwright/test'
 import { startArScan } from './support/start-scan'
 import { requireUsableInferenceEngine } from './support/inference-engine'
+import { openScanSheet } from './support/scan-sheet'
 
 const EDIT_BTN = 'button[title="Edit label & description"]'
 
@@ -36,14 +37,16 @@ async function scanUntilDetection(page: import('@playwright/test').Page) {
 
   // Capture until the store has at least one object (the mock feed is deterministic,
   // but a capture can land before tracking reaches NORMAL).
+  // The camera's Things button names this walk's count in its label, "Things, N".
   await expect.poll(async () => {
     await page.click('#capture-btn')
     await page.waitForTimeout(1500)
-    return page.locator('#panel-toggle').getAttribute('data-count')
+    return Number(/(\d+)$/.exec(await page.locator('#things-btn').getAttribute('aria-label') ?? '')?.[1] ?? '0')
   }, { timeout: 60_000, message: 'expected at least one detection' })
-    .toMatch(/[1-9]/)
+    .toBeGreaterThan(0)
 
-  await page.click('#panel-toggle')
+  // The edit form is the scan sheet's (src/ui/panel.ts), not the Things sheet's.
+  await openScanSheet(page, 'objects')
   await page.locator('#side-panel').waitFor({ state: 'visible', timeout: 10_000 })
   await expect(page.locator('#side-panel [data-key]').first()).toBeVisible({ timeout: 10_000 })
 }

@@ -105,13 +105,14 @@ export function webRuntimeOrder(forced: string | null, immersiveAr: boolean): We
 }
 
 /**
- * Where the scanner's runtime switch (#xr-mode-link) goes: the scanner, with every query parameter this page
+ * Where a switch to the other runtime goes: the scanner, with every query parameter this page
  * has except `ar`, and `ar=webxr` or `ar=8thwall` when it switches to that runtime. `'default'` drops `ar`, which
  * lets the page choose (webRuntimeOrder).
  *
  * The switch used to go to '/?ar=webxr' or '/', so `?debug=pose`, `?project=`, `?world=` and the rest were lost
  * on the way, while webxr.html, the other entry to WebXR, carries them (its scannerUrl()) (FN-013). `ar` is set
- * last, as webxr.html sets it, so the switch always wins over an `ar` the page already had.
+ * last, as webxr.html sets it, so the switch always wins over an `ar` the page already had. The scanner's own switch
+ * (#xr-mode-link) went with the rail in wave 29's 0008, so the scanner page no longer links with it.
  */
 export function runtimeSwitchHref(search: string, target: WebRuntime | 'default'): string {
   const params = new URLSearchParams(search)

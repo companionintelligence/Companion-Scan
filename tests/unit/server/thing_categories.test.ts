@@ -99,7 +99,7 @@ test('every label is in one group: the category the scanner gives it, in Memory\
 
 test('no surface keeps a list of its own: each reads the menu, not the lists it is built from', () => {
   const surfaces = [
-    'src/ui/add-tag.ts',
+    'src/ui/fp/walk-things.ts',
     'src/ar/xr-session-panel.ts',
     'src/viewer/xr-world.ts',
     'src/viewer/object-details.ts',

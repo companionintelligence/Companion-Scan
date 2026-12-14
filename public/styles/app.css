@@ -293,117 +293,7 @@ html:has(> body.page-scan),
         opacity: 0.5;
       }
 
-/* ── History button + drawer ── */
-
-.page-scan #history-btn {
-        pointer-events: all;
-        position: absolute;
-        right: max(16px, env(safe-area-inset-right));
-        bottom: calc(70px + env(safe-area-inset-bottom));
-        width: 48px;
-        height: 48px;
-        border-radius: 50%;
-        border: 1px solid var(--ci-line);
-        background: linear-gradient(180deg, rgba(16, 44, 57, 0.9), rgba(5, 22, 31, 0.94));
-        color: var(--ci-text);
-        font-size: 18px;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        backdrop-filter: blur(12px);
-        box-shadow: var(--ci-shadow);
-        transition: border-color 0.2s ease-out, background 0.2s ease-out, transform 0.15s ease-out, box-shadow 0.2s ease-out;
-      }
-
-.page-scan #history-btn:hover { border-color: rgba(114, 221, 212, 0.38); box-shadow: var(--ci-shadow), 0 0 0 5px rgba(114, 221, 212, 0.06); }
-
-.page-scan #history-btn:active { background: rgba(255, 255, 255, 0.12); transform: scale(0.94); }
-
-/* ── Auto-capture button ── */
-
-.page-scan #auto-capture-btn {
-        pointer-events: all;
-        position: absolute;
-        right: max(16px, env(safe-area-inset-right));
-        bottom: calc(130px + env(safe-area-inset-bottom));
-        width: 48px;
-        height: 48px;
-        border-radius: 50%;
-        border: 1px solid var(--ci-line);
-        background: linear-gradient(180deg, rgba(16, 44, 57, 0.9), rgba(5, 22, 31, 0.94));
-        color: var(--ci-text);
-        font-size: 16px;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        backdrop-filter: blur(12px);
-        box-shadow: var(--ci-shadow);
-        transition: border-color 0.2s ease-out, background 0.2s ease-out, transform 0.15s ease-out, box-shadow 0.2s ease-out;
-      }
-
-.page-scan #auto-capture-btn:hover { border-color: rgba(114, 221, 212, 0.38); box-shadow: var(--ci-shadow), 0 0 0 5px rgba(114, 221, 212, 0.06); }
-
-.page-scan #auto-capture-btn:active { background: rgba(255, 255, 255, 0.12); transform: scale(0.94); }
-
-.page-scan #auto-capture-btn.active {
-        background: rgba(114,221,212, 0.25);
-        border-color: #72ddd4;
-        color: #72ddd4;
-      }
-
-/* ── Keyframe stream button (server capture session) ── */
-
-.page-scan #stream-btn {
-        pointer-events: all;
-        position: absolute;
-        right: max(16px, env(safe-area-inset-right));
-        bottom: calc(250px + env(safe-area-inset-bottom));
-        width: 48px;
-        height: 48px;
-        border-radius: 50%;
-        border: 1px solid var(--ci-line);
-        background: linear-gradient(180deg, rgba(16, 44, 57, 0.9), rgba(5, 22, 31, 0.94));
-        color: var(--ci-text);
-        font-size: 16px;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        backdrop-filter: blur(12px);
-        box-shadow: var(--ci-shadow);
-        transition: border-color 0.2s ease-out, background 0.2s ease-out, transform 0.15s ease-out, box-shadow 0.2s ease-out;
-      }
-
-.page-scan #stream-btn:hover { border-color: rgba(114, 221, 212, 0.34); box-shadow: var(--ci-shadow), 0 0 0 5px rgba(114, 221, 212, 0.05); }
-
-.page-scan #stream-btn:active { background: rgba(255, 255, 255, 0.12); transform: scale(0.94); }
-
-.page-scan #stream-btn.active {
-        background: rgba(74, 222, 128, 0.25);
-        border-color: #4ade80;
-        color: #4ade80;
-      }
-
-.page-scan #stream-count {
-        position: absolute;
-        top: -4px;
-        right: -4px;
-        min-width: 17px;
-        height: 17px;
-        border-radius: 5px;
-        background: #4ade80;
-        color: #052e16;
-        font-size: 10px;
-        font-weight: 800;
-        align-items: center;
-        justify-content: center;
-        padding: 0 3px;
-        display: none;
-      }
-
-.page-scan #stream-btn.active #stream-count { display: flex; }
+/* ── History drawer ── */
 
 /* Pulsing ring when auto-capture is in-flight */
 
@@ -420,188 +310,6 @@ html:has(> body.page-scan),
 @keyframes auto-ring {
         0%   { transform: scale(1);   opacity: 0.8; }
         100% { transform: scale(1.5); opacity: 0; }
-      }
-
-.page-scan #auto-capture-count {
-        position: absolute;
-        top: -4px;
-        right: -4px;
-        min-width: 17px;
-        height: 17px;
-        border-radius: 5px;
-        background: #72ddd4;
-        color: #000;
-        font-size: 10px;
-        font-weight: 800;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 0 3px;
-        display: none;
-      }
-
-.page-scan #auto-capture-btn.active #auto-capture-count { display: flex; }
-
-/* ── Person capture button (4D clip) ── Placed by #scanner-action-rail, so only
-         its look is set here. It matches the Stream and Auto circles beside it. */
-
-.page-scan #person-capture-btn {
-        pointer-events: all;
-        width: 48px;
-        height: 48px;
-        border-radius: 50%;
-        border: 1px solid var(--ci-line);
-        background: linear-gradient(180deg, rgba(16, 44, 57, 0.9), rgba(5, 22, 31, 0.94));
-        color: var(--ci-text);
-        font-size: 16px;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        backdrop-filter: blur(12px);
-        box-shadow: var(--ci-shadow);
-        transition: border-color 0.2s ease-out, background 0.2s ease-out, transform 0.15s ease-out, box-shadow 0.2s ease-out;
-      }
-
-.page-scan #person-capture-btn:hover { border-color: rgba(114, 221, 212, 0.38); box-shadow: var(--ci-shadow), 0 0 0 5px rgba(114, 221, 212, 0.06); }
-
-.page-scan #person-capture-btn:active { background: rgba(255, 255, 255, 0.12); transform: scale(0.94); }
-
-/* While recording: the same red as the capture button's record ring */
-
-.page-scan #person-capture-btn.active {
-        background: rgba(239, 112, 112, 0.25);
-        border-color: #ef7070;
-        color: #ef7070;
-      }
-
-.page-scan #person-capture-count {
-        position: absolute;
-        top: -4px;
-        right: -4px;
-        min-width: 17px;
-        height: 17px;
-        border-radius: 5px;
-        background: #ef7070;
-        color: #000;
-        font-size: 10px;
-        font-weight: 800;
-        align-items: center;
-        justify-content: center;
-        padding: 0 3px;
-        display: none;
-      }
-
-.page-scan #person-capture-btn.active #person-capture-count { display: flex; }
-
-/* ── Desktop viewer link ── */
-
-.page-scan #viewer-link {
-        pointer-events: all;
-        position: absolute;
-        right: max(16px, env(safe-area-inset-right));
-        bottom: calc(190px + env(safe-area-inset-bottom));
-        min-width: 126px;
-        height: 48px;
-        padding: 0 16px;
-        border-radius: 999px;
-        border: 1px solid var(--ci-line);
-        background: linear-gradient(180deg, rgba(16, 44, 57, 0.9), rgba(5, 22, 31, 0.94));
-        color: var(--ci-text);
-        font-size: 14px;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        backdrop-filter: blur(12px);
-        box-shadow: var(--ci-shadow);
-        text-decoration: none;
-        transition: border-color 0.2s ease-out, background 0.2s ease-out, color 0.2s ease-out, transform 0.15s ease-out, box-shadow 0.2s ease-out;
-      }
-
-.page-scan #viewer-link:hover, .page-scan #viewer-link:active {
-        background: rgba(114,221,212, 0.18);
-        border-color: #72ddd4;
-        color: #72ddd4;
-        transform: scale(0.94);
-      }
-
-/* Hidden for every visitor for now: the link targets localhost:8787 on the visitor's own phone, which never answers.
-         Remove the hidden attribute in the markup to show it again. */
-
-.page-scan #gimbal-link[hidden] { display: none !important; }
-
-/* Gimbal Control — subsystems/osmo-ble, its own web app/server (see docs/operations/GIMBAL_INTEGRATION.md);
-         opens in a new tab so no unsaved-scan-progress guard is needed (that guard only applies
-         to same-tab nav links — see navLinks in src/main.ts). */
-
-.page-scan #gimbal-link {
-        pointer-events: all;
-        position: absolute;
-        right: max(16px, env(safe-area-inset-right));
-        bottom: calc(190px + env(safe-area-inset-bottom));
-        min-width: 126px;
-        height: 48px;
-        padding: 0 16px;
-        border-radius: 999px;
-        border: 1px solid var(--ci-line);
-        background: linear-gradient(180deg, rgba(16, 44, 57, 0.9), rgba(5, 22, 31, 0.94));
-        color: var(--ci-text);
-        font-size: 14px;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        backdrop-filter: blur(12px);
-        box-shadow: var(--ci-shadow);
-        text-decoration: none;
-        transition: border-color 0.2s ease-out, background 0.2s ease-out, color 0.2s ease-out, transform 0.15s ease-out, box-shadow 0.2s ease-out;
-      }
-
-.page-scan #gimbal-link:hover, .page-scan #gimbal-link:active {
-        background: rgba(114,221,212, 0.18);
-        border-color: #72ddd4;
-        color: #72ddd4;
-        transform: scale(0.94);
-      }
-
-/* ── AR runtime switch (8th Wall ↔ WebXR / HelloXR) ── */
-
-.page-scan #xr-mode-link {
-        pointer-events: all;
-        position: absolute;
-        right: max(16px, env(safe-area-inset-right));
-        bottom: calc(310px + env(safe-area-inset-bottom));
-        width: 48px;
-        height: 48px;
-        border-radius: 50%;
-        border: 1px solid var(--ci-line);
-        background: linear-gradient(180deg, rgba(16, 44, 57, 0.9), rgba(5, 22, 31, 0.94));
-        color: var(--ci-text);
-        font-size: 16px;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        backdrop-filter: blur(12px);
-        box-shadow: var(--ci-shadow);
-        text-decoration: none;
-        transition: border-color 0.2s ease-out, background 0.2s ease-out, color 0.2s ease-out, transform 0.15s ease-out, box-shadow 0.2s ease-out;
-      }
-
-.page-scan #xr-mode-link:hover, .page-scan #xr-mode-link:active {
-        background: rgba(114,221,212, 0.18);
-        border-color: #72ddd4;
-        color: #72ddd4;
-        transform: scale(0.94);
-      }
-
-.page-scan #xr-mode-link.active {
-        background: rgba(114,221,212, 0.25);
-        border-color: #72ddd4;
-        color: #72ddd4;
       }
 
 /* Full-screen backdrop + slide-in drawer */
@@ -913,7 +621,7 @@ body.page-scan.side-panel-open #panel-backdrop { opacity: 1; pointer-events: all
 .page-scan #side-panel[data-tab='save'] #panel-footer > :not([data-tab='save']),
       .page-scan #side-panel[data-tab='settings'] #panel-footer > [data-tab='save'] { display: none !important; }
 
-body.page-scan:has(#person-capture-btn.active) #scan-more-btn::after {
+body.page-scan.is-recording-person #scan-more-btn::after {
         content: '';
         position: absolute;
         top: 6px;
@@ -923,103 +631,6 @@ body.page-scan:has(#person-capture-btn.active) #scan-more-btn::after {
         border-radius: 50%;
         background: #ef7070;
       }
-
-/* Calibration and tagging read taps on the camera view, often low on it, which the bar would swallow. */
-
-body.page-scan:has(#project-calibration) #scanner-action-rail { display: none; }
-
-/* ── The More sheet ── the other scanner actions, over the camera's well, closed until asked for. */
-
-.page-scan #scanner-action-rail {
-        position: absolute;
-        left: max(10px, env(safe-area-inset-left));
-        right: max(10px, env(safe-area-inset-right));
-        bottom: calc(96px + env(safe-area-inset-bottom));
-        max-width: 520px;
-        margin: 0 auto;
-        display: none;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 8px;
-        padding: 12px;
-        border-radius: 5px;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        background: rgba(5, 22, 31, 0.97);
-        box-shadow: var(--ci-shadow);
-        pointer-events: all;
-        z-index: 17;
-      }
-
-.page-scan #scanner-action-rail.open { display: grid; }
-
-.page-scan #scanner-action-rail > button,
-      .page-scan #scanner-action-rail > a {
-        pointer-events: all;
-        position: relative;
-        right: auto;
-        bottom: auto;
-        width: 100%;
-        min-width: 0;
-        height: 68px;
-        padding: 0;
-        border-radius: 5px;
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        background: rgba(255, 255, 255, 0.05);
-        color: #fff;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 5px;
-        font-size: 13px;
-        text-decoration: none;
-        cursor: pointer;
-        transform: none;
-      }
-
-.page-scan #scanner-action-rail > [hidden] { display: none; }
-
-.page-scan #scanner-action-rail > #room-model-btn.active { background: rgba(114, 221, 212, 0.25); border-color: #72ddd4; color: #72ddd4; }
-
-/* A control that cannot run here stays, dimmed, and a tap says why: the person clip while the apps' native AR has the camera. */
-
-.page-scan #scanner-action-rail > [aria-disabled='true'] { opacity: 0.45; cursor: not-allowed; }
-
-.page-scan #scanner-action-rail .rail-caption {
-        color: var(--ci-text);
-        font-size: 12px;
-        font-weight: 700;
-        line-height: 14px;
-        white-space: nowrap;
-      }
-
-.page-scan #scanner-action-rail .rail-group {
-        grid-column: 1 / -1;
-        margin: 2px 2px -2px;
-        color: rgba(239, 240, 240, 0.62);
-        font-size: 12px;
-        font-weight: 800;
-      }
-
-/* A toggle says whether it is on, under its word. */
-
-.page-scan #scanner-action-rail .rail-state { color: rgba(239, 240, 240, 0.55); font-size: 11px; font-weight: 700; line-height: 12px; }
-
-.page-scan #scanner-action-rail .rail-state:empty { display: none; }
-
-.page-scan #scanner-action-rail > .active .rail-state { color: inherit; }
-
-.page-scan #scanner-action-rail > [aria-pressed] { gap: 3px; }
-
-/* Account's state (src/ui/account-chip.ts) is a name, which can be long: one line, cut short, and in full in its name and tooltip. */
-
-.page-scan #scanner-action-rail > #account-rail-btn { gap: 3px; }
-
-.page-scan #account-rail-btn .rail-state {
-        box-sizing: border-box; max-width: 100%; padding: 0 6px;
-        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-      }
-
-.page-scan #account-rail-btn[data-state="no-server"] .rail-state { color: #ffd166; }
 
 /* Panel content scroll */
 
@@ -3610,6 +3221,51 @@ html:has(> body.page-scan) .fp-stage {
         font: 600 13px/16px var(--font-sans); letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--foreground);
         box-shadow: 0 0 0 1.5px var(--primary);
       }
+/* A dot, its name and a bubble take a tap (A12: the dot card, or Things on a bubble's things); a 44 px target round
+   each dot and bubble. The layer itself lets taps through to the camera, and so does every mark during Add a thing. */
+.page-scan .fp-ar-dot, .page-scan .fp-ar-name, .page-scan .fp-ar-count { pointer-events: auto; cursor: pointer; }
+.page-scan .fp-ar-dot::after, .page-scan .fp-ar-count::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+.page-scan .fp-camera.is-adding .fp-cam-marks * { pointer-events: none; }
+/* Add a thing (A13): the crosshair in the middle of the view, as the kit draws it, and one Cancel in the well. */
+.page-scan .fp-cam-aim { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; pointer-events: none; }
+.page-scan .fp-cam-aim[hidden] { display: none; }
+.page-scan .fp-cam-aim .fp-aim-case { fill: none; stroke: var(--scan-stage); stroke-width: 6.5; stroke-linecap: round; }
+.page-scan .fp-cam-aim .fp-aim-line { fill: none; stroke: var(--primary); stroke-width: 2.5; stroke-linecap: round; }
+.page-scan .fp-cam-aim .fp-aim-pip { fill: var(--primary); stroke: var(--scan-stage); stroke-width: 2; }
+.page-scan .fp-camera.is-adding .fp-cam-panel, .page-scan .fp-camera.is-adding .fp-cam-shutter { display: none; }
+.page-scan .fp-camera.is-adding .fp-cam-well { padding-left: 16px; }
+.page-scan .fp-cam-cancel { flex: 1 1 auto; }
+.page-scan :is(.fp-cam-cancel, .fp-cam-paused, .fp-cam-things, .fp-cam-finish)[hidden] { display: none; }
+
+/* The walk's sheets (A12 to A14, src/ui/fp/walk-sheets.ts) over the running camera: Things at half the height, More at
+   most 70%. */
+.page-scan .fp-things-sheet { max-height: calc(var(--vv-h, 100dvh) * 0.5); }
+.page-scan .fp-more-sheet { max-height: calc(var(--vv-h, 100dvh) * 0.7); }
+.page-scan .fp-more-sheet .fp-sheet-body { padding-bottom: 0; }
+.page-scan .fp-row.is-top .fp-switch { margin-top: -2px; }
+.fp-walk-more-holder[hidden] { display: none; }
+/* Things: the waiting line under the title, then Add a thing on one row. */
+.page-scan .fp-walk-add { display: flex; align-items: center; gap: 12px; min-height: 56px; }
+.page-scan .fp-walk-add .fp-sheet-note { flex: 1; min-width: 0; }
+.page-scan .fp-walk-group { font: var(--scan-type-heading); letter-spacing: 0; margin: 16px 0 8px; }
+/* A row's More keeps its 48 px target and lines its word up with the gutter. */
+.page-scan .fp-walk-things .fp-row > .fp-walk-more:last-child { margin-right: -12px; }
+.page-scan .fp-row-thumb > .fp-walk-thumb.is-none { display: grid; place-items: center; color: var(--muted-foreground); }
+/* Check these: the name with its question mark and the Not sure tag on one line, then the question and its answers. */
+.page-scan .fp-row.is-check .fp-row-main { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+.page-scan .fp-row.is-check .fp-row-title { flex: 1; min-width: 0; }
+.page-scan .fp-row.is-check .fp-row-pills { margin-top: 0; }
+.page-scan .fp-walk-ask { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.page-scan .fp-walk-ask .fp-row-meta { margin-right: 4px; }
+/* On a sheet the pill's own colour is the sheet's, so the tag takes the track colour. */
+.page-scan :is(.fp-things-sheet, .fp-thing-card) .fp-pill { background: var(--scan-track-sheet); }
+/* A thing's card (A12) and What is it? (A13). */
+.page-scan .fp-walk-card-line, .page-scan .fp-walk-card-ask { margin: 0 0 8px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-walk-card-ask { margin-top: 12px; color: var(--foreground); }
+.page-scan .fp-walk-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.page-scan .fp-name-sheet .fp-sheet-body { padding-bottom: 12px; }
+.page-scan .fp-walk-suggest { margin-top: 12px; }
+.page-scan .fp-walk-suggest:empty { display: none; }
 /* The Export tab's line on the last export or autosave, with its two links. */
 .page-scan #export-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 0; font-size: 12px; color: var(--ci-muted); }
 .page-scan #export-result #autosave-status { flex: 1 1 100%; }
@@ -7221,26 +6877,6 @@ html:has(> body.page-viewer) {
   font-weight: 700;
   text-decoration: none;
 }
-#check-drift-btn {
-  position: fixed;
-  z-index: 15;
-  left: max(10px, env(safe-area-inset-left));
-  /* Above the capture bar (index.html #scan-bar), which ends 88 px up. */
-  bottom: calc(98px + env(safe-area-inset-bottom));
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid rgba(114, 221, 212, 0.7);
-  border-radius: 5px;
-  background: rgba(5, 22, 31, 0.72);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-  color: #72ddd4;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-  pointer-events: auto;
-}
-#check-drift-btn[hidden] { display: none; }
 
 /* ===== COMPONENT: shell-dialog ===== */
 .cs-dialog {

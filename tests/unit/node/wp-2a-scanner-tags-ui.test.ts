@@ -1,11 +1,11 @@
 /**
  * WP-2A scanner tags, the scanner UI: the edit form's facts, the facts line on cards and rows, the panel's Delete,
- * and the Add tag control.
+ * and Add a thing (wave 29's A13, src/ui/add-tag.ts).
  *
  *  - the form shows the stored facts in the units chosen beside them, and a save sends only what a person changed
  *    (an emptied field clears), validated as the server validates it; a unit change converts what is shown;
  *  - the panel's card shows the facts line and where a tag came from, and its form's Delete removes the detection;
- *  - the Tag control arms the next tap on the camera view, reads it through the host, asks for a label, and places it.
+ *  - Add a thing arms the next tap on the camera view, reads it through the host, asks What is it?, and places it.
  *
  * panel.ts uses constructor parameter properties, which Node's strip-only loader cannot run, so a load hook compiles it
  * with the TypeScript compiler, as wp-ar-run-views.test.ts does; the stand-in document is a smaller copy of that file's.
@@ -177,8 +177,8 @@ function install(ids: string[]): El {
 install([])
 const { buildDetectionEditForm, factsPatchFromText, factsText } = await import('../../../src/ui/detection-edit-form.ts')
 const { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } = await import('../../../src/ui/detection-facts.ts')
-const { MAX_TAG_RANGE_M, TAG_ARMED_TEXT, TAG_CANCELLED_TEXT, TAG_CHOICES, TAG_READING_TEXT, canvasPoint, mountAddTag, tagRefusalText } = await import('../../../src/ui/add-tag.ts')
-const { NO_CATEGORY_GROUP, TAG_MENU, TAG_MENU_LABELS } = await import('../../../src/shared/thing-categories.ts')
+const { MAX_TAG_RANGE_M, canvasPoint, mountAddTag, tagRefusalText } = await import('../../../src/ui/add-tag.ts')
+const { WALK_COPY } = await import('../../../src/ui/fp/walk-copy.ts')
 const { DetectionStore } = await import('../../../src/scene/store.ts')
 const { SidePanel } = await import('../../../src/ui/panel.ts')
 
@@ -390,16 +390,14 @@ test('the card\'s Save writes the facts a person typed, as theirs', async () => 
   assert.deepEqual(det?.factSources, { lengthMm: 'measured', colors: 'user' })
 })
 
-// ── The Tag control ────────────────────────────────────────────────────────────────────────────────
+// ── Add a thing ────────────────────────────────────────────────────────────────────────────────────
 
-test('the tag refusals say what to do, and the sheet\'s labels are the tag menu\'s without its catch-all', () => {
-  assert.match(tagRefusalText({ reason: 'no-hit' }), /No surface found there/)
-  assert.match(tagRefusalText({ reason: 'too-few-hits' }), /No surface found there/)
-  assert.match(tagRefusalText({ reason: 'too-far', rangeM: 6.4 }), /6\.4 m away/)
+test('a tap that finds no spot, or one out of reach, says the design\'s miss line; a phone that moved says to hold still', () => {
+  assert.equal(tagRefusalText({ reason: 'no-hit' }), WALK_COPY.miss)
+  assert.equal(tagRefusalText({ reason: 'too-few-hits' }), WALK_COPY.miss)
+  assert.equal(tagRefusalText({ reason: 'too-far', rangeM: 6.4 }), WALK_COPY.miss)
   assert.match(tagRefusalText({ reason: 'tracking' }), /Tracking is recovering/)
   assert.match(tagRefusalText({ reason: 'unsteady' }), /Hold the phone still/)
-  assert.ok(TAG_CHOICES.includes('sofa') && !TAG_CHOICES.includes('other'))
-  assert.equal(TAG_CHOICES, TAG_MENU_LABELS, 'read from TAG_MENU, not a list of its own')
   assert.equal(MAX_TAG_RANGE_M, 5)
   assert.deepEqual(canvasPoint(100, 200, { left: 0, top: 0, width: 400, height: 800 }), { x: 0.25, y: 0.25 })
   assert.equal(canvasPoint(500, 200, { left: 0, top: 0, width: 400, height: 800 }), null)
@@ -407,150 +405,126 @@ test('the tag refusals say what to do, and the sheet\'s labels are the tag menu\
 })
 
 function tagRig(overrides: Partial<Parameters<typeof mountAddTag>[0]> = {}) {
-  const body = install(['add-tag-btn', 'camerafeed'])
+  install(['camerafeed'])
   const said: string[] = []
-  const placed: Array<{ position: unknown; label: string; category?: string | null }> = []
+  const failed: string[] = []
+  const modes: boolean[] = []
+  const placed: Array<{ position: unknown; label: string }> = []
   const reads: Array<[number, number]> = []
-  const button = registry.get('add-tag-btn')!
+  /** What is it?'s answers, in turn; 'chair' once they run out. */
+  const names: Array<string | null> = []
+  let asked = 0
   const canvas = registry.get('camerafeed')!
   const tag = mountAddTag({
-    button: button as unknown as HTMLButtonElement,
     canvas: canvas as unknown as HTMLElement,
     blocked: () => null,
     readTap: async (x, y) => { reads.push([x, y]); return { position: { x: 1, y: 0.5, z: -2 } } },
-    place: async (position, label, _tap, category) => { placed.push({ position, label, category }); return `Tagged ${label}` },
+    ask: async () => {
+      asked += 1
+      return names.length > 0 ? names.shift()! : 'chair'
+    },
+    place: async (position, label) => { placed.push({ position, label }); return null },
     say: (text) => said.push(text),
+    fail: (text) => failed.push(text),
+    onArmedChange: (on) => modes.push(on),
     ...overrides,
   })
-  assert.ok(tag)
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
   const tap = async (x: number, y: number) => {
     canvas.fire('pointerdown', { pointerType: 'mouse', clientX: x, clientY: y })
-    await new Promise<void>((resolve) => setImmediate(resolve))
+    await settle()
+    await settle()
   }
-  const sheet = () => body.find((n) => n.id === 'tag-sheet')[0] ?? null
-  /** The sheet's buttons of one kind, by their words. */
-  const chips = (kind: string) => sheet()!.find((n) => n.className.split(' ').includes(kind))
-  const chip = (kind: string, text: string) => chips(kind).find((n) => n.textContent === text) ?? null
-  return { tag, button, canvas, said, placed, reads, tap, sheet, chips, chip }
+  return { tag, canvas, said, failed, modes, placed, reads, names, asked: () => asked, tap, settle }
 }
 
-test('Tag arms the next tap; the tap is read, a label is chosen from the list, and the tag is placed', async () => {
+test('Add a thing arms the next tap: the plate says what to do, the tap is read, What is it? names it and it is placed', async () => {
   const rig = tagRig()
   await rig.tap(100, 100)
-  assert.equal(rig.reads.length, 0, 'an unarmed tap is not a tag')
-  rig.button.click()
+  assert.equal(rig.reads.length, 0, 'an unarmed tap is not a thing')
+  assert.equal(rig.tag.arm(), true)
   assert.equal(rig.tag.armed, true)
-  assert.equal(rig.button.getAttribute('aria-pressed'), 'true')
-  assert.deepEqual(rig.said, [TAG_ARMED_TEXT])
+  assert.deepEqual(rig.modes, [true], 'the page is told, so the camera shows the mode')
+  assert.deepEqual(rig.said, [WALK_COPY.plate])
   await rig.tap(200, 400)
   assert.deepEqual(rig.reads, [[0.5, 0.5]])
-  assert.equal(rig.said.at(-1), TAG_READING_TEXT, 'the person is asked to hold still while the spot is read')
-  const sheet = rig.sheet()
-  assert.ok(sheet, 'the label sheet is open')
-  assert.equal(rig.chips('tag-sheet-choice').length, 0, 'no group is open yet, so no labels show')
-  rig.chip('tag-sheet-group', 'Furniture')!.click()
-  const chair = rig.chip('tag-sheet-choice', 'chair')
-  assert.ok(chair)
-  chair.click()
-  await new Promise<void>((resolve) => setImmediate(resolve))
-  assert.deepEqual(rig.placed, [{ position: { x: 1, y: 0.5, z: -2 }, label: 'chair', category: 'Furniture' }])
-  assert.equal(rig.said.at(-1), 'Tagged chair')
-  assert.equal(rig.tag.armed, false, 'one tap, one tag')
-  assert.equal(rig.sheet(), null)
+  assert.equal(rig.asked(), 1)
+  assert.deepEqual(rig.placed, [{ position: { x: 1, y: 0.5, z: -2 }, label: 'chair' }])
+  assert.equal(rig.tag.armed, false, 'one tap, one thing')
+  assert.deepEqual(rig.modes, [true, false])
+  assert.deepEqual(rig.failed, [])
 })
 
-test('a typed name is used as the label; Cancel places nothing and disarms', async () => {
+test('What is it? closed without a name goes back to the plate, still armed, and the next tap names one', async () => {
   const rig = tagRig()
-  rig.button.click()
+  rig.names.push(null, 'Espresso machine')
+  rig.tag.arm()
   await rig.tap(10, 10)
-  const sheet = rig.sheet()!
-  ;(sheet.find((n) => n.className.includes('tag-sheet-input'))[0]!).value = '  Espresso   machine '
-  sheet.find((n) => n.className.includes('tag-sheet-add'))[0]!.click()
-  await new Promise<void>((resolve) => setImmediate(resolve))
-  assert.equal(rig.placed[0]?.label, 'Espresso machine')
-  assert.equal(rig.placed[0]?.category, null, 'typed with no group open: filed under none')
-
-  rig.button.click()
+  assert.equal(rig.placed.length, 0)
+  assert.equal(rig.tag.armed, true)
+  assert.equal(rig.said.at(-1), WALK_COPY.plate)
   await rig.tap(10, 10)
-  rig.sheet()!.find((n) => n.className.includes('tag-sheet-cancel'))[0]!.click()
-  await new Promise<void>((resolve) => setImmediate(resolve))
-  assert.equal(rig.placed.length, 1)
-  assert.equal(rig.tag.armed, false)
-  assert.equal(rig.said.at(-1), TAG_CANCELLED_TEXT)
+  assert.deepEqual(rig.placed.map((p) => p.label), ['Espresso machine'])
 })
 
-test('a tap that finds no spot says why and stays armed for another try', async () => {
+test('a tap that finds no spot says why on the plate and stays armed for another try', async () => {
   let refusals = 1
   const rig = tagRig({
-    readTap: async () => (refusals-- > 0 ? { refusal: 'No surface found there. Aim at the object, then tap it again.' } : { position: { x: 0, y: 0, z: -1 } }),
+    readTap: async () => (refusals-- > 0 ? { refusal: WALK_COPY.miss } : { position: { x: 0, y: 0, z: -1 } }),
   })
-  rig.button.click()
+  rig.tag.arm()
   await rig.tap(10, 10)
-  assert.equal(rig.said.at(-1), 'No surface found there. Aim at the object, then tap it again.')
+  assert.equal(rig.said.at(-1), WALK_COPY.miss)
   assert.equal(rig.tag.armed, true)
-  assert.equal(rig.sheet(), null)
+  assert.equal(rig.asked(), 0, 'no name is asked for a tap with no spot')
   await rig.tap(10, 10)
-  assert.ok(rig.sheet(), 'the second tap found a spot')
+  assert.equal(rig.asked(), 1, 'the second tap found a spot')
 })
 
-test('pressing Tag while the label sheet is open closes it, places nothing, and the next tag still works', async () => {
-  const rig = tagRig()
-  rig.button.click()
+test('Cancel while What is it? is open places nothing, and the next thing still works', async () => {
+  let answer: (name: string | null) => void = () => {}
+  let first = true
+  const rig = tagRig({
+    ask: () => {
+      if (!first) return Promise.resolve('lamp')
+      first = false
+      return new Promise((resolve) => { answer = resolve })
+    },
+  })
+  rig.tag.arm()
   await rig.tap(10, 10)
-  assert.ok(rig.sheet())
-  rig.button.click()
-  await new Promise<void>((resolve) => setImmediate(resolve))
-  assert.equal(rig.sheet(), null)
+  rig.tag.disarm()
+  answer('sofa')
+  await rig.settle()
+  assert.equal(rig.placed.length, 0)
   assert.equal(rig.tag.armed, false)
-  assert.equal(rig.said.at(-1), TAG_CANCELLED_TEXT)
-  rig.button.click()
+  rig.tag.arm()
   await rig.tap(20, 20)
-  assert.ok(rig.sheet(), 'the tap was read: the first one is not still waiting on a closed sheet')
-  rig.chip('tag-sheet-group', NO_CATEGORY_GROUP)!.click()
-  rig.chip('tag-sheet-choice', 'lamp')!.click()
-  await new Promise<void>((resolve) => setImmediate(resolve))
-  assert.deepEqual(rig.placed.map((p) => [p.label, p.category]), [['lamp', null]])
+  assert.deepEqual(rig.placed.map((p) => p.label), ['lamp'], 'the first tap is not still waiting on a closed sheet')
 })
 
-test('the sheet is the tag menu: its quick groups in order, the rest behind More, the open group\'s labels; a typed name is filed under the open group', async () => {
-  const rig = tagRig()
-  rig.button.click()
-  await rig.tap(10, 10)
-  const groups = rig.chips('tag-sheet-group')
-  assert.deepEqual(groups.map((n) => n.textContent), TAG_MENU.filter((g) => g.quick).concat(TAG_MENU.filter((g) => !g.quick)).map((g) => g.name), 'every group, in the menu\'s order')
-  assert.deepEqual(groups.map((n) => n.textContent), TAG_MENU.map((g) => g.name))
-  const more = rig.sheet()!.find((n) => n.className.includes('tag-sheet-more-groups'))[0]!
-  assert.equal(more.hidden, true, 'the groups past the quick ones wait behind More')
-  assert.ok(!more.children.some((n) => TAG_MENU.find((g) => g.name === n.textContent)?.quick), 'only the rest are behind More')
-  rig.chips('tag-sheet-more')[0]!.click()
-  assert.equal(more.hidden, false)
-  rig.chip('tag-sheet-group', 'Electronics')!.click()
-  assert.deepEqual(rig.chips('tag-sheet-choice').map((n) => n.textContent), ['tv'], 'the open group\'s labels, without the catch-all')
-  assert.equal(rig.chip('tag-sheet-group', 'Electronics')!.getAttribute('aria-expanded'), 'true')
-  rig.chip('tag-sheet-group', 'Photography')!.click()
-  assert.equal(rig.chips('tag-sheet-choice').length, 0, 'a group with no label of its own: a typed name is how to fill it')
-  ;(rig.sheet()!.find((n) => n.className.includes('tag-sheet-input'))[0]!).value = 'Film camera'
-  rig.sheet()!.find((n) => n.className.includes('tag-sheet-add'))[0]!.click()
-  await new Promise<void>((resolve) => setImmediate(resolve))
-  assert.deepEqual(rig.placed.map((p) => [p.label, p.category]), [['Film camera', 'Photography']])
-})
-
-test('Tag says why when a tag cannot be added now, and does not arm', () => {
+test('Add a thing says why when a thing cannot be added now, and does not arm', () => {
   const rig = tagRig({ blocked: () => 'Start the scan first, then add a tag.' })
-  rig.button.click()
+  assert.equal(rig.tag.arm(), false)
   assert.equal(rig.tag.armed, false)
-  assert.deepEqual(rig.said, ['Start the scan first, then add a tag.'])
+  assert.deepEqual(rig.failed, ['Start the scan first, then add a tag.'])
+  assert.deepEqual(rig.said, [])
+  assert.deepEqual(rig.modes, [])
 })
 
-test('a second press of Tag disarms it, and a touch tap is read once, not twice', async () => {
-  const rig = tagRig()
-  rig.button.click()
-  rig.button.click()
+test('a thing the store refuses is said as a toast, and the mode has ended', async () => {
+  const rig = tagRig({ place: async () => 'The thing was not added. Try again.' })
+  rig.tag.arm()
+  await rig.tap(10, 10)
+  assert.deepEqual(rig.failed, ['The thing was not added. Try again.'])
   assert.equal(rig.tag.armed, false)
-  assert.equal(rig.said.at(-1), TAG_CANCELLED_TEXT)
-  rig.button.click()
+})
+
+test('a touch tap is read once, not twice', async () => {
+  const rig = tagRig()
+  rig.tag.arm()
   rig.canvas.fire('touchstart', { touches: [{ clientX: 40, clientY: 80 }] })
   rig.canvas.fire('pointerdown', { pointerType: 'touch', clientX: 40, clientY: 80 })
-  await new Promise<void>((resolve) => setImmediate(resolve))
+  await rig.settle()
   assert.deepEqual(rig.reads, [[0.1, 0.1]])
 })

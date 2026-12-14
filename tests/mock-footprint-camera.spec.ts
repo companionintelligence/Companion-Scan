@@ -84,7 +84,7 @@ test.describe('the camera during a walk', () => {
     await expect(page.locator('#camera-hud .fp-cam-panel svg .fp-seen').first()).toBeAttached({ timeout: 20_000 })
     await expect(coach(page)).not.toHaveText(COACH_COPY.sideToSide, { timeout: 15_000 })
     await expect(page.locator('#stop-scan-btn')).toHaveText(CAMERA_COPY.finish)
-    await expect(page.locator('#panel-toggle')).toHaveAccessibleName(/^Things, \d+$/)
+    await expect(page.locator('#things-btn')).toHaveAccessibleName(/^Things, \d+$/)
     await shot(page, 'a10-walk')
   })
 
@@ -160,7 +160,7 @@ test.describe('the camera during a walk', () => {
       })),
     ]
     await place(page, things)
-    await expect(page.locator('#panel-toggle')).toHaveAccessibleName('Things, 80', { timeout: 5_000 })
+    await expect(page.locator('#things-btn')).toHaveAccessibleName('Things, 80', { timeout: 5_000 })
     const marks = page.locator('#camera-hud .fp-cam-marks .fp-ar')
     await expect(marks.first()).toBeAttached({ timeout: 5_000 })
     await expect(page.locator('#camera-hud .fp-ar-count').first()).toBeAttached()

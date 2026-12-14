@@ -29,14 +29,17 @@ test.describe('WebXR emulated scanner', () => {
     await expect(page.locator('#btn-start')).toBeVisible()
   })
 
-  test('with no runtime in the address, a browser with immersive-ar starts on WebXR and offers 8th Wall', async ({ page }) => {
+  test('with no runtime in the address, a browser with immersive-ar starts on WebXR', async ({ page }) => {
     await page.goto('/?mock=webxr')
-    // The switch offers the other runtime, so it names which one this page chose.
-    await expect(page.locator('#xr-mode-link')).toHaveAttribute('aria-label', 'Switch to 8th Wall scanner', { timeout: 60_000 })
-    await expect(page.locator('#xr-mode-link')).toHaveAttribute('href', /[?&]ar=8thwall/)
-    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 60_000 })
     await page.click('#start-ar-btn')
     await expect(page.locator('#status-text')).not.toContainText('not available', { timeout: 20_000 })
+    // The scanner has no runtime switch since wave 29 took the rail away (0008), so nothing on the page names the runtime
+    // it chose. The emulated headset does: WebXR asked it for a session, which 8th Wall never would.
+    await expect.poll(() => page.evaluate(() => !!(window as never as { __iwerDevice?: { activeSession?: unknown } }).__iwerDevice?.activeSession), {
+      timeout: 20_000,
+      message: 'the page started a WebXR session on the emulated headset',
+    }).toBe(true)
   })
 
   test('forced WebXR mode starts an emulated immersive-ar session', async ({ page }) => {

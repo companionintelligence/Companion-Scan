@@ -17,7 +17,7 @@ import { LIDAR_TRACKING_STATUS, lidarLayerOffered, lidarLayerWanted, lidarStopLi
 import { LidarCloud } from './scene/lidar-cloud.ts'
 import { roomPlanSurfaceCount } from './world/room-plan.ts'
 import { probeNativeAR, scanARPlugin } from './ar/native-bridge'
-import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, runtimeSwitchHref, settleNativeProbe, webRuntimeOrder } from './ar/runtime-select'
+import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, settleNativeProbe, webRuntimeOrder } from './ar/runtime-select'
 import { FallbackARProvider } from './ar/fallback-provider'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
 import { pressedByXrPanel } from './ar/xr-session-panel'
@@ -56,7 +56,7 @@ const screenWakeLock = createScreenWakeLock()
 import { ScanQualityMonitor, isFrameUnusable } from './capture/quality-monitor'
 import type { FrameQuality, LightingLevel, QualitySnapshot } from './capture/quality-monitor'
 import { probeVerdict, startFailureVerdict, type PreflightVerdict } from './ar/preflight'
-import { engineExpected, engineInBundle, type XR8Load } from './ar/engine-state'
+import { engineExpected, type XR8Load } from './ar/engine-state'
 import { InferenceRouter, WebGpuInferenceError } from './inference/router'
 import { InferServerError } from './inference/server'
 import { getProvisioningStatus, provisionModel, removeProvisionedModel, estimateModelCacheBytes } from './inference/model-provisioning'
@@ -65,10 +65,11 @@ import { startSceneObjectSync, type SceneObjectSync } from './scene/scene-object
 import { manualTagDetection, manualTagKey } from './scene/manual-tag'
 import { onAddManualTag } from './shared/scan-events'
 import type { ThingCategory } from './shared/thing-categories'
-import { MAX_TAG_RANGE_M, mountAddTag, TAG_ARMED_TEXT, tagRefusalText } from './ui/add-tag'
+import { MAX_TAG_RANGE_M, mountAddTag, tagRefusalText, type AddTag } from './ui/add-tag'
 import {
   DetectionStore,
   type CaptureRecord,
+  type StoredDetection,
   clearTripodCapture,
   deleteTripodSpot,
   loadTripodCapture,
@@ -114,7 +115,14 @@ import { mountHome, type Home } from './ui/fp/home.ts'
 import { createHomeScreen, type HomeScreen } from './ui/fp/home-screen.ts'
 import type { WayId } from './ui/fp/home-copy.ts'
 import { serverName } from './ui/fp/sign-in-page.ts'
-import { mountCamera, eventToast, walkThings, type CameraHud } from './ui/fp/camera.ts'
+import { mountCamera, eventToast, walkThings, type CameraHandlers, type CameraHud } from './ui/fp/camera.ts'
+import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, thingTitle } from './ui/fp/walk-copy.ts'
+import { nameCategory, walkThingGroups } from './ui/fp/walk-things.ts'
+import { askLeaveScan, askThingName, mountWalkMore, openSendingSheet, openThingCard, openThingsSheet, type ThingsSheetDeps, type WalkMore } from './ui/fp/walk-sheets.ts'
+import { showToast } from './ui/fp/toast.ts'
+import { confirmSheet } from './ui/fp/confirm.ts'
+import { backStack, type LayerHandle } from './ui/fp/back-stack.ts'
+import { distanceText } from './ui/ar-marks.ts'
 import { contextText } from './ui/fp/camera-copy.ts'
 import { COACH_COPY, Coach, SendingWatch, type CoachLine } from './capture/coach.ts'
 import { FootprintTiles, footprintFloorY, gapDirection, toPlan, type GapDirection, type WallSegment } from './capture/footprint-tiles.ts'
@@ -122,7 +130,7 @@ import { LOW_CONFIDENCE } from './viewer/scan-health.ts'
 import { segmentOfOutline } from './viewer/schematic-map.ts'
 import { serverBuilds3d } from './shared/server-capabilities.ts'
 import type { WaitingScan } from './project/home-model.ts'
-import { mountAccountControls, refreshAccountControls } from './ui/account-chip.ts'
+import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { openHelp } from './ui/help-page.ts'
 import { apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
@@ -146,10 +154,11 @@ import { installPageUploadQueue, RETRY_HELD_EVENT } from './page-upload-queue.ts
 import { openScanOutbox } from './capture/scan-outbox-page.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
 import { forgetFramesFromBeforeLaunch } from './capture/held-frames.ts'
-import { startFailedNotice, startRefusedNotice, streamButtonTitle } from './ui/stream-status.ts'
+import { startFailedNotice, startRefusedNotice } from './ui/stream-status.ts'
 import { isQueuedOffline } from './shared/offline-queue.ts'
 import { installRemoteLog } from './debug/remote-log'
-import { iconLabel } from './ui/icons'
+import { iconLabel, type LucideName } from './ui/icons'
+import { thingIsUnsure } from './ui/detection-facts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
 import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, unreadLine, type ScanTally } from './ui/scan-summary.ts'
@@ -251,8 +260,18 @@ let home: Home | null = null
 let homeScreen: HomeScreen | null = null
 /** The camera during a walk (src/ui/fp/camera.ts), built hidden at the top of main(); null on a page with no #ar-overlay. */
 let cameraHud: CameraHud | null = null
-/** Opens today's More rail (wireScanMore), for the Sending pill until 0008's Sending sheet. */
-let openScanMore: () => void = () => {}
+/**
+ * What the camera's Things, More, Sending pill, marks and Cancel do (A12 to A14). The camera is built at the top of main()
+ * and these are set once the walk's wiring is in place further down; until then a tap does nothing.
+ */
+const walkActions: CameraHandlers = {
+  sending: () => {},
+  things: () => {},
+  more: () => {},
+  thing: () => {},
+  bubble: () => {},
+  cancelAdding: () => {},
+}
 /** The frame heading Developer tools shows (`showFrameHeading`), with its north; null when there is none. */
 let frameHeadingLine: string | null = null
 /** Settings > Where things get named, in the web app only: set once the inference router exists (main). */
@@ -452,11 +471,9 @@ async function main() {
   // here, before anything below can return (F-14): in a phone app the onboarding holds the Server row
   // and the Legal notices, and they matter most on the devices where the boot gives up.
   wireOnboarding(onboarding, firstRunWelcome)
-  wireScanMore()
-  // The Companion Account chip on the start screen and Account in More (src/ui/account-chip.ts), and Help in More
-  // (src/ui/help-page.ts): sign-in and help without going through the overlay, wired here for the same reason.
-  mountAccountControls()
-  document.getElementById('help-rail-btn')?.addEventListener('click', () => { openHelp('scanner') })
+  // The account's state (src/ui/account-chip.ts), which Help reads to say where to sign in, read here for the same
+  // reason. Account itself is in Settings; during a walk, help is More's Scanning tips (wave 29's A14).
+  watchAccountState()
 
   // Camera, WebXR, and IndexedDB all need a secure context; fail fast with
   // actionable guidance instead of a cascade of cryptic permission errors.
@@ -725,7 +742,6 @@ async function main() {
         selectedAreaId = null
         uploadPlaceTarget = { projectId: project?.projectId ?? null, areaId: null }
         sessionScanEntry = null
-        pointEditorLinksAtPlace(project?.projectId ?? null)
         rememberPlaceSelection(project?.projectId ?? null)
       },
       noServer: appHasNoServer,
@@ -837,21 +853,6 @@ async function main() {
   const startGeoIfAllowed = async (): Promise<void> => {
     if (await locationAllowed()) void startGeoTracking()
   }
-  /**
-   * Point every "open the editor / viewer" link at the Place being scanned.
-   *
-   * Without this they open a bare `/viewer.html`, which loads the `default` world — and that
-   * world admits only scans with no projectId, so a scan captured into a Place is invisible
-   * there by construction. The user finishes a scan, taps through, and sees an empty editor
-   * with their work apparently gone. It is not gone; it is in `project-<id>`.
-   */
-  function pointEditorLinksAtPlace(projectId: string | null): void {
-    const suffix = projectId ? `?project=${encodeURIComponent(projectId)}` : ''
-    // The More sheet's 3D is always the viewer file. Home's ways into the editor go through openEditorOn().
-    const link = document.getElementById('viewer-link')
-    if (link instanceof HTMLAnchorElement) link.href = `/viewer.html${suffix}`
-  }
-  pointEditorLinksAtPlace(selectedProject?.projectId ?? null)
   // Home's place, again once a server is set or changed.
   globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => { void homeScreen?.refresh() })
   // Tripod, Video and Photos run at once, into the place Home shows (decision 2). A read-only page refuses them: each
@@ -889,8 +890,8 @@ async function main() {
   let identification: Promise<void> = Promise.resolve()
   let unread = 0 // photos taken and not yet identified
   const MAX_UNREAD_PHOTOS = 6
-  // True while the person is tagging: the tag instruction stays on the status line.
-  let tagging = false
+  // Pause photos (More, A14): no photo is taken for naming or for 3D until it is turned off. For this walk only.
+  let photosPaused = false
   // Set while Stop saves: no new capture, tag or autosave joins a scan that is being saved.
   let endingScan = false
   // Stop waits only this long for a photo still being identified: a model can take half a minute, and the walk matters
@@ -1120,7 +1121,10 @@ async function main() {
   history.mount()
   // After a Stop reloaded the page: what was saved, and the ways on from it.
   const savedCard = showSavedScanCard(
-    () => document.getElementById('history-btn')?.click(),
+    () => {
+      void initDrawerGeoMap(geoTracker.snapshot())
+      void history.open()
+    },
     (model) => void shareKeptModel(model).catch((error: unknown) => console.warn('[kept models] could not share', error)),
   )
   if (savedCard?.view) pointSavedScanLink(savedCard.view, savedCard.saved)
@@ -1130,10 +1134,6 @@ async function main() {
   // rows that buried the real scans. The first capture persists; until then
   // there is nothing worth storing.
   void checkStorageQuota(store, overlay)
-
-  document.getElementById('history-btn')?.addEventListener('click', () => {
-    void initDrawerGeoMap(geoTracker.snapshot())
-  })
 
   // The On-device toggle and its model row read hasWebGPU when the panel is built,
   // so the adapter probe runs first. It is bounded (2 s), and router.init() below
@@ -1222,13 +1222,10 @@ async function main() {
   // with ?ar=webxr, which is WebXR alone, and ?ar=8thwall starts on 8th Wall. A build made with
   // VITE_AR_RUNTIME=8thwall forces it too, when the URL names no runtime (the Android 8th Wall APK).
   // A build made with VITE_AR_RUNTIME=webxr (the WebXR-only APK) forces WebXR whatever the URL says:
-  // its bundle leaves the 8th Wall engine out, so it has no other runtime, and no switch to one.
+  // its bundle leaves the 8th Wall engine out, so it has no other runtime. The scanner has no switch between the two
+  // since wave 29's 0008 took the rail away: webxr.html is the way to WebXR.
   const buildRuntime = buildForcedRuntime(import.meta.env.VITE_AR_RUNTIME)
   const forcedMode = pageForcedRuntime(searchParams.get('ar'), import.meta.env.VITE_AR_RUNTIME)
-  if (buildRuntime === 'webxr') {
-    const modeLink = document.getElementById('xr-mode-link')
-    if (modeLink) modeLink.classList.add('is-hidden')
-  }
 
   // Test hook: ?mock=webxr installs the iwer emulation runtime (Meta's
   // immersive-web-emulator engine) so WebXR flows run in headless browsers.
@@ -1346,16 +1343,6 @@ async function main() {
     }
     provider = webRuntime
   }
-  // The switch is offered only where the other runtime can be had: WebXR where the browser has an immersive session,
-  // 8th Wall where this bundle carries the engine.
-  if (nativeActive || buildRuntime === 'webxr') {
-    // The WebXR / 8th Wall switch is a web-only choice. The native runtime has no such switch, and a
-    // build that forces WebXR has no 8th Wall to switch to (it was hidden above, and stays hidden).
-    const modeLink = document.getElementById('xr-mode-link')
-    if (modeLink) modeLink.classList.add('is-hidden')
-  } else {
-    updateXrModeLink(use8thWall, use8thWall ? immersiveArAdvertised : engineInBundle(desktopApp, buildRuntime))
-  }
 
   // ── The LiDAR layer's switch ────────────────────────────────────────────────
   // Offered only where the plugin says this device has a LiDAR scanner (src/ar/lidar-layer.ts), and off until the person turns it
@@ -1402,7 +1389,8 @@ async function main() {
   document.getElementById('start-screen')?.setAttribute('data-probe', 'settled')
 
   // ── 4. AR Overlay & Capture setup ──────────────────────────────────────────
-  keyframes = new KeyframeStreamer(provider, { hold: () => reanchor.recordingHeld, runId: () => store.arRunId })
+  // Held while the choice about the scan's frame is open, and while Pause photos is on (A14).
+  keyframes = new KeyframeStreamer(provider, { hold: () => reanchor.recordingHeld || photosPaused, runId: () => store.arRunId })
   const arOverlay = new AROverlay(store, use8thWall, provider)
   const capture = new CaptureModule(provider)
   // The asynchronous hit test serves calibration exactly: WebXR asks its session, and native asks
@@ -1599,12 +1587,11 @@ async function main() {
       identification = identification.then(identify).then(
         () => {
           unread--
-          if (!endingScan) overlay.setStatus(tagging ? TAG_ARMED_TEXT : tallyLine(scanTally()), tagging ? 'sticky' : countPriority())
+          if (!endingScan) overlay.setStatus(tallyLine(scanTally()), countPriority())
         },
         async (e: unknown) => {
           unread--
           await captureFailed(e)
-          if (tagging) overlay.setStatus(TAG_ARMED_TEXT, 'sticky')
         },
       ).catch((error: unknown) => console.error('[capture] the queue could not settle a photo', error))
     } catch (e) {
@@ -1613,8 +1600,6 @@ async function main() {
       overlay.setProgress(null)
       captureInFlight = false
       setCaptureBusy(false)
-      // A photo already being read when tagging started must not leave its words over the instruction.
-      if (tagging) overlay.setStatus(TAG_ARMED_TEXT, 'sticky')
     }
 
     /** Why a photo failed, recorded and said, whether it failed being taken or being identified. */
@@ -1950,7 +1935,7 @@ async function main() {
   arOverlay.mount(doCapture)
 
   // ── Tags by hand, and the room's own objects ─────────────────────────────────
-  // A tag a person places is a detection with origin 'user' (src/scene/manual-tag.ts). On the phone the Tag control arms
+  // A tag a person places is a detection with origin 'user' (src/scene/manual-tag.ts). On the phone Add a thing (A13) arms
   // the next tap on the camera view, read through the tap sampler the calibration reads its taps with (src/ui/add-tag.ts);
   // in a headset the panel's "Add tag here" sends ADD_MANUAL_TAG_EVENT with the point its ray hit (src/shared/scan-events.ts).
   function tagBlocked(): string | null {
@@ -1969,23 +1954,31 @@ async function main() {
   async function addManualTag(
     worldPos: Vec3, label: string, sceneObjectId?: string, category?: ThingCategory | null,
   ): Promise<string> {
+    const stored = await storeManualTag(worldPos, label, sceneObjectId, category)
+    return 'refused' in stored ? stored.refused : `✓ Tagged ${stored.label}`
+  }
+
+  /** addManualTag's work: the key the tag is stored under and its label, or the line that says why it was not. */
+  async function storeManualTag(
+    worldPos: Vec3, label: string, sceneObjectId?: string, category?: ThingCategory | null,
+  ): Promise<{ key: string, label: string } | { refused: string }> {
     const why = tagBlocked()
-    if (why) return why
+    if (why) return { refused: why }
     const det = manualTagDetection({
       worldPos, label, now: Date.now(), sessionId: store.sessionId || 'local', heading: provider.getPose().rotation,
       ...(sceneObjectId ? { sceneObjectId } : {}),
       ...(category !== undefined ? { category } : {}),
     })
-    if (!det) return '✕ A tag needs a name and a place. Try again.'
+    if (!det) return { refused: '✕ A tag needs a name and a place. Try again.' }
     const key = await store.addDetection(manualTagKey(), det)
-    if (!key) return '✕ The tag was not saved. Try again.'
+    if (!key) return { refused: '✕ The tag was not saved. Try again.' }
     // It goes to the server with the scan, as a capture's objects do.
     queueAutoSave()
-    return `✓ Tagged ${det.label}`
+    return { key, label: det.label }
   }
 
-  mountAddTag({
-    button: document.getElementById('add-tag-btn') as HTMLButtonElement | null,
+  // Add a thing (A13): the camera's plate, a crosshair and Cancel while it waits for the tap, and What is it? after.
+  const addThing: AddTag = mountAddTag({
     canvas,
     blocked: tagBlocked,
     // The scatter limit is a calibration's; a tag only needs the spot. The range is the resolver's.
@@ -1993,14 +1986,22 @@ async function main() {
       const tap = await tapSampler(x, y, { spreadMaxM: Number.POSITIVE_INFINITY, rangeMaxM: MAX_TAG_RANGE_M })
       return tap.ok ? { position: tap.position } : { refusal: tagRefusalText(tap) }
     },
-    place: (position, label, _tap, category) => addManualTag(position, label, undefined, category),
-    say: (text) => overlay.setStatus(text, 'sticky'),
-    // A photo taken mid-tag would write over the instruction.
+    ask: () => askThingName(document),
+    place: async (position, label) => {
+      const stored = await storeManualTag(position, label, undefined, nameCategory(label))
+      if ('refused' in stored) return stored.refused
+      walkToast(addedToast(stored.label), 'plus', () => { void store.removeDetection(stored.key) })
+      return null
+    },
+    say: (text) => cameraHud?.setAdding(text),
+    fail: (text) => overlay.setStatus(text, 'sticky'),
+    // A photo taken mid-tap would be of the thing being tagged, half named; photos wait until the mode ends.
     onArmedChange: (armed) => {
-      tagging = armed
       autoCapture.paused = armed
+      if (!armed) cameraHud?.setAdding(null)
     },
   })
+  walkActions.cancelAdding = () => addThing.disarm()
   onAddManualTag((detail) => {
     void addManualTag(detail.worldPos, detail.label, detail.sceneObjectId, detail.category).then((line) => overlay.setStatus(line, 'sticky'))
   })
@@ -2018,17 +2019,10 @@ async function main() {
   }
 
   // ── Auto-capture ───────────────────────────────────────────────────────────
-  const autoCapture = new AutoCapture(provider, doCapture, { hold: () => reanchor.recordingHeld })
+  // Held while the choice about the scan's frame is open, and while Pause photos is on.
+  const autoCapture = new AutoCapture(provider, doCapture, { hold: () => reanchor.recordingHeld || photosPaused })
   autoCapture.busy = () => unread >= MAX_UNREAD_PHOTOS
   autoCapture.onStatusChange = (status) => {
-    const btn = document.getElementById('auto-capture-btn') as HTMLButtonElement | null
-    if (!btn) return
-    showToggleState(btn, status.enabled)
-    btn.title = status.enabled
-      ? `Auto-capture ON · ${status.captureCount} captures`
-      : 'Enable auto-capture'
-    const countEl = document.getElementById('auto-capture-count')
-    if (countEl) countEl.textContent = status.enabled ? `${status.captureCount}` : ''
     // Visual: the shutter reads Auto while it takes photos by itself, and its ring pulses while one is being read.
     const captureBtn = document.getElementById('capture-btn')
     if (captureBtn) {
@@ -2038,36 +2032,21 @@ async function main() {
     }
   }
 
-  const autoCaptureBtn = document.getElementById('auto-capture-btn')
-  autoCaptureBtn?.addEventListener('click', () => {
-    autoCapture.toggle()
-    rememberAutoCapture(autoCapture.enabled)
-    if (autoCapture.enabled) {
-      overlay.setStatus('Auto-capture on\n• Move the camera to scan')
-    } else {
-      overlay.setStatus(`Auto-capture off\n• ${autoCapture.captureCount} auto captures`)
-    }
-  })
-
   // ── Room (RoomPlan), a prototype ──────────────────────────────────────────
   // R-18 of the 2026-12-02 iOS review (src/ar/room-model.ts): with Room on, Stop takes the room with Apple's RoomPlan before
-  // the save (captureRoomForScan). The button shows only where the plugin says RoomPlan runs (an iPhone with LiDAR), and
-  // Room stays off until the person turns it on.
-  const roomModelBtn = document.getElementById('room-model-btn')
-  if (roomModelBtn && roomModelOffered(nativeProbe, nativeActive)) {
-    roomModelBtn.hidden = false
-    showToggleState(roomModelBtn, roomModelWanted())
-    roomModelBtn.addEventListener('click', () => {
-      rememberRoomModel(!roomModelWanted())
-      const on = roomModelWanted()
-      showToggleState(roomModelBtn, on)
-      overlay.setStatus(on ? 'Room on\n• RoomPlan takes the room when you tap Stop' : 'Room off')
-    })
+  // the save (captureRoomForScan). More's Room outline row (A14) shows only where the plugin says RoomPlan runs (an iPhone
+  // with LiDAR), and Room stays off until the person turns it on. The row has no state of its own: a tap turns it on or
+  // off and says which.
+  const roomOffered = roomModelOffered(nativeProbe, nativeActive)
+  /** More's Room outline: turns Room on or off. RoomPlan ends the AR session, so the outline is taken at Finish. */
+  function toggleRoomModel(): void {
+    rememberRoomModel(!roomModelWanted())
+    walkToast(roomModelWanted() ? 'Room outline on. It is taken when you tap Finish.' : 'Room outline off.', 'square-dashed')
   }
 
   // ── Person capture — record a clip of a person for 4D reconstruction ──────
   //
-  // A capture *mode*, so it lives on the action rail beside the other toggles
+  // A capture *mode*, so it is a row of More during the walk (A14), Record a person here,
   // rather than in the side panel where server-job triggers live.
   //
   // Deliberately records a raw camera stream rather than the AR canvas: the
@@ -2080,23 +2059,16 @@ async function main() {
   let clipTake: ClipTake | null = null
   let clipClientId: string | null = null
   // While the apps' native AR session has the scan it holds the camera, and a clip cannot open it
-  // (src/capture/clip-camera.ts). The button stays, dimmed, with the reason as its title, and a tap says why.
+  // (src/capture/clip-camera.ts). More's row is then unavailable, with A14b1's line (decision 16).
   const clipEngine = nativeProbe?.engine ?? null
   const personClipReason = () => personClipBlocked(provider, clipEngine)
+  /** The recording's length while one runs (12s), for More's row; null while none does. */
+  let personRecordingLabel: string | null = null
 
   const setPersonCaptureUI = (recording: boolean, label: string) => {
-    const btn = document.getElementById('person-capture-btn') as HTMLButtonElement | null
-    if (btn) {
-      const blocked = recording ? null : personClipReason()
-      btn.classList.toggle('active', recording)
-      if (blocked) btn.setAttribute('aria-disabled', 'true')
-      else btn.removeAttribute('aria-disabled')
-      btn.title = recording ? `Recording a person · ${label}` : blocked ?? 'Record a person (4D capture)'
-      const state = btn.querySelector('.rail-state')
-      if (state) state.textContent = recording ? 'Recording' : blocked ? 'Off' : ''
-    }
-    const countEl = document.getElementById('person-capture-count')
-    if (countEl) countEl.textContent = recording ? label : ''
+    personRecordingLabel = recording ? label : null
+    // More carries a red dot while a person is being recorded, so it shows with the sheet shut.
+    document.body.classList.toggle('is-recording-person', recording)
   }
   setPersonCaptureUI(false, '')
 
@@ -2157,7 +2129,7 @@ async function main() {
   // second recorder, which is what the null check alone allowed.
   let clipStarting = false
   let clipStopAsked = false
-  document.getElementById('person-capture-btn')?.addEventListener('click', () => {
+  function togglePersonCapture(): void {
     if (clipStarting) {
       clipStopAsked = true
       return
@@ -2209,10 +2181,14 @@ async function main() {
       }
       overlay.setStatus('Recording a person\n• Keep the phone upright, move gently')
     })()
-  })
+  }
 
   // ── Keyframe streaming — pose-tagged frames to the server during the scan ──
   const kfStreamer = keyframes
+  /** More during the walk (A14), built further down once everything its rows reach is wired. */
+  let walkMore: WalkMore | null = null
+  /** The Sending sheet, while it is open, follows the stream's count. */
+  const streamListeners = new Set<() => void>()
   // Sending camera frames needs this device's yes, and nothing else in the scanner does (src/capture/keyframe-consent.ts).
   // A scan streams by default only once it has been given. It also owns the panel's "Camera frames" row.
   const cameraFrames = mountKeyframeFrames({
@@ -2236,12 +2212,11 @@ async function main() {
     if (refused) overlay.setStatus(refused, 'sticky')
     if (s.active) keyframeCountClosed = false
     if (!keyframeCountClosed) latestKeyframeCount = s.sent
-    const btn = document.getElementById('stream-btn') as HTMLButtonElement | null
-    if (!btn) return
-    showToggleState(btn, s.active)
-    btn.title = streamButtonTitle(s)
+    // More's Photos for 3D switch (#stream-btn) and the count beside it, which the headset panel reads, and the Sending sheet.
+    walkMore?.refresh()
     const countEl = document.getElementById('stream-count')
     if (countEl) countEl.textContent = s.active ? `${s.sent}` : ''
+    for (const listener of [...streamListeners]) listener()
   }
 
   // The server session is the only id that names a real keyframe directory, so
@@ -2284,7 +2259,8 @@ async function main() {
   const settleStreamToggle = () => {
     streamToggleBusy = false
   }
-  document.getElementById('stream-btn')?.addEventListener('click', () => {
+  /** Photos for 3D (More's switch, `#stream-btn`, which the headset panel presses too): starts or stops sending. */
+  function toggleStream(): void {
     if (streamToggleBusy || kfStreamer.isTransitioning) return
     streamToggleBusy = true
     // settleStreamToggle() clears the flag once a transition is running. Until one is,
@@ -2301,11 +2277,10 @@ async function main() {
           qualitySummary: currentQualitySummary(),
         }).finally(settleStreamToggle)
         transitionStarted = true
-        overlay.setStatus('Streaming off')
       } else {
         // A tap that would start sending asks first when this device has not agreed. A tap that stops never does.
+        // More's line and the camera's Sending pill say it has started.
         cameraFrames.requestStart(() => kfStreamer.start())
-          .then((started) => { if (started) overlay.setStatus('✓ Streaming on\n• Walk the room') })
           .catch((e) => {
             const failed = startFailedNotice(e)
             if (failed) overlay.setStatus(failed)
@@ -2317,14 +2292,12 @@ async function main() {
     } finally {
       if (!transitionStarted) settleStreamToggle()
     }
-  })
+  }
 
   // ── 4b. Onboarding overlay ───────────────────────────────────────────────────
   // Wired at the top of main() by wireOnboarding(), with the help button and the shell sign-in return,
   // so that a page which returns before this point still has them (F-14).
 
-  // More → Export opens the side panel on its Export tab
-  document.getElementById('finish-scan-btn')?.addEventListener('click', () => panel.setOpen(true, 'save'))
 
   // Best-effort teardown when the tab goes away. pagehide is the only
   // teardown event that fires reliably on iOS Safari (beforeunload does not) —
@@ -2471,6 +2444,9 @@ async function main() {
     autoCapture.paused = arStopped
     if (!stop || endingScan) return
     endingScan = true
+    addThing.disarm()
+    // A thing removed with its Undo still showing is removed now, so the save leaves it out.
+    await settleRemovals()
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
     const autoWasOn = autoCapture.enabled
     if (autoWasOn) autoCapture.disable()
@@ -2535,6 +2511,7 @@ async function main() {
     if (!readOnlyScanner) markScanEnded()
     // Long enough to read what happened to the scan before the page reloads.
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, 800 - (Date.now() - savedAt))))
+    await dropWalkBack()
     window.location.reload()
   }
   endScanBtn.addEventListener('click', () => void stopScan())
@@ -2580,21 +2557,243 @@ async function main() {
     }
   })
 
-  // Guard action rail navigation links
-  const navLinks = ['xr-mode-link', 'viewer-link']
-  navLinks.forEach((id) => {
-    const link = document.getElementById(id)
-    if (link) {
-      link.addEventListener('click', (e) => {
-        if (hasUnsavedData()) {
-          const ok = confirm('Leave scan? Unsaved progress will be lost.')
-          if (!ok) {
-            e.preventDefault()
-          }
-        }
-      })
+  // ── Things and More during the walk (A12 to A14) ──────────────────────────────
+  /** The Scan server's name, as the coach says it (beta-red). */
+  const walkServerName = (): string => (appHasNoServer() ? '' : serverName(new URL(apiUrl('/'), location.href).href))
+
+  /**
+   * Things removed while their Undo is on offer, each with the call that removes it for good. They are left out of the
+   * sheet, the marks, the count and the footprint at once, and leave the store when the toast goes or the walk is saved.
+   * Undo puts one back as it was.
+   */
+  const removing = new Map<string, () => void>()
+  arOverlay.hidden = (key) => removing.has(key)
+  const thingsListeners = new Set<() => void>()
+  const thingsChanged = (): void => {
+    for (const listener of [...thingsListeners]) listener()
+  }
+  store.subscribe(thingsChanged)
+
+  /** The walk's things, less those being removed. */
+  function walkDetections(): Map<string, StoredDetection> {
+    const all = store.currentRunDetections()
+    if (removing.size === 0) return all
+    return new Map([...all].filter(([key]) => !removing.has(key)))
+  }
+
+  /** A13's toasts, above the footprint, or above the bottom over an open sheet. */
+  function walkToast(message: string, icon: LucideName, undo?: () => void, gone?: (undone: boolean) => void): void {
+    const sheetOpen = document.querySelector('.fp-sheet[open]:not(.is-closing)') !== null
+    showToast(document, {
+      message,
+      kind: 'plain',
+      icon,
+      ...(undo ? { action: { label: WALK_COPY.undo, run: undo } } : {}),
+      ...(!sheetOpen && cameraHud ? { above: cameraHud.panel } : {}),
+      ...(gone ? { onDismiss: gone } : {}),
+    })
+  }
+
+  function removeThing(key: string): void {
+    const det = store.currentRunDetections().get(key)
+    if (!det || removing.has(key)) return
+    const finish = (): void => {
+      if (!removing.delete(key)) return
+      void store.removeDetection(key).finally(thingsChanged)
     }
+    removing.set(key, finish)
+    thingsChanged()
+    walkToast(removedToast(det.label), 'trash-2', () => {
+      removing.delete(key)
+      thingsChanged()
+    }, (undone) => {
+      if (!undone) finish()
+    })
+  }
+
+  /** Removals still waiting on their Undo, done now: the walk is about to be saved. */
+  async function settleRemovals(): Promise<void> {
+    const keys = [...removing.keys()]
+    removing.clear()
+    for (const key of keys) await store.removeDetection(key)
+  }
+
+  async function renameThing(key: string): Promise<void> {
+    const det = store.currentRunDetections().get(key)
+    if (!det) return
+    const name = await askThingName(document, { value: thingTitle(det.label), action: WALK_COPY.save })
+    if (name === null || name === thingTitle(det.label)) return
+    await store.updateDetection(key, { label: name })
+  }
+
+  const confirmThing = (key: string): void => {
+    void store.updateDetection(key, { confirmed: true })
+  }
+
+  const thingsDeps: ThingsSheetDeps = {
+    groups: (only) => walkThingGroups(walkDetections(), LOW_CONFIDENCE, only),
+    waiting: () => unread,
+    offline: () => sendingWatch.state(performance.now(), navigator.onLine) === 'offline',
+    server: walkServerName,
+    subscribe: (listener) => {
+      thingsListeners.add(listener)
+      return () => { thingsListeners.delete(listener) }
+    },
+    addThing: () => { addThing.arm() },
+    rename: (key) => { void renameThing(key) },
+    confirm: confirmThing,
+    remove: removeThing,
+  }
+  walkActions.things = () => { openThingsSheet(document, thingsDeps) }
+  walkActions.bubble = (keys) => { openThingsSheet(document, thingsDeps, keys) }
+  walkActions.thing = (key) => {
+    const det = walkDetections().get(key)
+    if (!det) return
+    const lost = det.placement === 'fallback'
+    const at = provider.getPose().position
+    const metres = Math.hypot(det.worldPos.x - at.x, det.worldPos.y - at.y, det.worldPos.z - at.z)
+    openThingCard(document, {
+      label: det.label,
+      confidence: det.confidence,
+      unsure: thingIsUnsure(det, LOW_CONFIDENCE),
+      lost,
+      distance: lost || !Number.isFinite(metres) ? null : distanceText(metres),
+    }, {
+      rename: () => { void renameThing(key) },
+      confirm: () => confirmThing(key),
+      remove: () => removeThing(key),
+    })
+  }
+
+  /** Pause photos (A14): no photo for naming or for 3D until it is turned off, and the camera says so. */
+  function setPhotosPaused(on: boolean): void {
+    photosPaused = on
+    cameraHud?.setPhotosPaused(on)
+  }
+
+  walkMore = mountWalkMore(document, {
+    server: walkServerName,
+    sending: () => kfStreamer.active,
+    setSending: (on) => {
+      if (on === kfStreamer.active) return
+      toggleStream()
+      if (!on) walkToast(sendingStopped(walkServerName()), 'cloud-off')
+    },
+    paused: () => photosPaused,
+    setPaused: setPhotosPaused,
+    addThing: () => { addThing.arm() },
+    captureOff: () => captureOffReason,
+    personBlocked: personClipReason,
+    personRecording: () => personRecordingLabel,
+    person: togglePersonCapture,
+    roomOffered: () => roomOffered,
+    room: toggleRoomModel,
+    checkOffered: () => reanchor.checkOffered,
+    check: () => reanchor.startCheck(),
+    tips: () => openHelp('scanner'),
+    discard: () => { void askDiscard() },
   })
+  walkActions.more = () => { walkMore?.open() }
+  walkActions.sending = () => {
+    openSendingSheet(document, {
+      server: walkServerName,
+      sent: () => latestKeyframeCount,
+      stop: () => {
+        if (kfStreamer.active) toggleStream()
+        walkToast(sendingStopped(walkServerName()), 'cloud-off')
+      },
+      subscribe: (listener) => {
+        streamListeners.add(listener)
+        return () => { streamListeners.delete(listener) }
+      },
+    })
+  }
+
+  /** A14c2: Discard scan always asks, and the safe answer has the focus. */
+  async function askDiscard(): Promise<void> {
+    if (endingScan) return
+    const discard = await confirmSheet(document, {
+      title: WALK_COPY.discardTitle,
+      body: discardBody(walkDetections().size, walkServerName()),
+      action: WALK_COPY.discard,
+      keep: WALK_COPY.keepScanning,
+    })
+    if (discard) await discardScan()
+  }
+
+  /**
+   * Discard: the walk is deleted from this phone and the scan ends without saving, back to Home. Photos already sent
+   * stay on the server, as A14c2 says, and so does a scan an autosave already sent, whose Place entry is kept with it.
+   */
+  async function discardScan(): Promise<void> {
+    if (endingScan) return
+    endingScan = true
+    addThing.disarm()
+    if (autoSaveTimer) clearTimeout(autoSaveTimer)
+    if (autoCapture.enabled) autoCapture.disable()
+    endScanBtn.disabled = true
+    try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[discard] rtc', e) }
+    try {
+      // Nothing more is sent: what is waiting goes unsent, as a withdrawal drops it.
+      if (kfStreamer.active) await Promise.race([kfStreamer.abandon(leaveFinalizePayload()), new Promise((resolve) => setTimeout(resolve, 5_000))])
+    } catch (e) { console.warn('[discard] keyframes', e) }
+    const entry = sessionScanEntry
+    const count = store.currentRunDetections().size
+    removing.clear()
+    // The walk's record and its photos leave this phone, so History does not list it as an empty scan.
+    const erased = await store.deleteSession(store.sessionId).catch((error: unknown) => {
+      console.warn('[discard] the record stays:', error)
+      return false
+    })
+    if (!erased) await store.clear()
+    if (entry && !entry.scanFilename) {
+      await projectStore.deleteScan(entry.scanId).catch((error: unknown) => console.warn('[discard] the Place entry stays:', error))
+    }
+    resetScanner(count)
+    try { provider.stop() } catch (e) { console.warn('[discard] AR', e) }
+    if (!readOnlyScanner) markScanEnded()
+    await dropWalkBack()
+    window.location.reload()
+  }
+
+  /** A14c1: once the walk has begun, Back with no sheet open asks before it leaves. Pushed once, under every sheet. */
+  let walkBackGuarded = false
+  let walkBackLayer: LayerHandle | null = null
+  function guardWalkBack(): void {
+    if (walkBackGuarded || readOnlyScanner) return
+    walkBackGuarded = true
+    walkBackLayer = backStack().push({
+      close: () => {},
+      ask: async () => {
+        if (endingScan) return true
+        const answer = await askLeaveScan(document)
+        // Save room runs Finish, which asks its own question until the Finish sheet (ticket 0009).
+        if (answer === 'save') void stopScan()
+        else if (answer === 'discard') void askDiscard()
+        return false
+      },
+    })
+  }
+
+  /**
+   * The walk's Back entry comes off the history before the page reloads to Home. Left on, the reloaded page starts on it,
+   * and Home's first Back is spent stepping off it.
+   */
+  async function dropWalkBack(): Promise<void> {
+    const layer = walkBackLayer
+    walkBackLayer = null
+    if (!layer?.open) return
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        window.removeEventListener('popstate', done)
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(done, 500)
+      window.addEventListener('popstate', done)
+      layer.dismiss()
+    })
+  }
 
   /** What the camera spec holds the walk at (`holdCamera` below); null everywhere else. */
   let cameraHeld: { lighting?: LightingLevel, verdict?: ScanReviewStatus } | null = null
@@ -2618,6 +2817,13 @@ async function main() {
       // tests/mock-reanchor.spec.ts: whether the scan counts a frame shift and is marked for it, which the camera says
       // only once, in a coach line that anything above it in the design's order holds back.
       qualitySummary: () => currentQualitySummary(),
+      // The side panel's tabs and the History drawer have no button during a walk on the phone since the rail went (wave
+      // 29's 0008), until the Finish sheet and the Room page (0009, 0011). The specs that test them open them here.
+      openPanel: (tab: 'objects' | 'save' | 'settings') => panel.setOpen(true, tab),
+      openHistory: () => {
+        void initDrawerGeoMap(geoTracker.snapshot())
+        return history.open()
+      },
       placeThings: (things: Array<{ label: string, x: number, y: number, z: number, confidence?: number, fallback?: boolean }>) => {
         const at = Date.now()
         return store.upsert(new Map(things.map((thing, i): [string, WorldDetection] => [`${thing.label}:${i}`, {
@@ -2750,6 +2956,7 @@ async function main() {
   // The camera's walk begins: the Recording timer starts now and the coach takes over from the loading line (A09).
   walkStartedAt = performance.now()
   cameraHud?.show()
+  guardWalkBack()
   // At once, not on the scanner's first tick 750 ms on: until then the loading stage would still cover the live camera
   // and take its taps (a calibration's first tap among them).
   updateCamera(qualityMonitor.tick(provider, pointCloud))
@@ -3240,7 +3447,7 @@ async function main() {
       coach: line,
       hint: heldHint,
       context: contextText(selectedProject?.name ?? null),
-      things: store.currentRunDetections().size,
+      things: walkDetections().size,
       verdict,
       points: pointCloud.count,
       // Photos are taken as you walk; a tester who turned Auto photos off in Developer tools gets the shutter (decision 6).
@@ -3277,7 +3484,7 @@ async function main() {
     const grid = footprintTiles.snapshot()
     const frame = footprintTiles.walkFrame
     const things = frame
-      ? walkThings(store.currentRunDetections(), (x, z) => {
+      ? walkThings(walkDetections(), (x, z) => {
         const [px, py] = toPlan(frame, x, z)
         return [px - grid.col0, py - grid.row0]
       }, LOW_CONFIDENCE)
@@ -3301,7 +3508,14 @@ const FOOTPRINT_REDRAW_MS = 500
 function mountCameraHud(): void {
   const host = document.getElementById('ar-overlay')
   if (!host || cameraHud) return
-  cameraHud = mountCamera(document, host, { sending: () => openScanMore() })
+  cameraHud = mountCamera(document, host, {
+    sending: () => walkActions.sending(),
+    things: () => walkActions.things(),
+    more: () => walkActions.more(),
+    thing: (key) => walkActions.thing(key),
+    bubble: (keys) => walkActions.bubble(keys),
+    cancelAdding: () => walkActions.cancelAdding(),
+  })
 }
 
 /** A09b: the camera over Home while AR starts, with only the loading line, no timer and no Sending pill. */
@@ -3391,14 +3605,6 @@ function autosaveOutcomeText(result: { uploadedFilename?: string; upload: Upload
   if (result.upload === 'queued-offline') return result.heldForSignIn ? 'Waiting for sign-in' : 'Saved offline - sync pending'
   if (result.upload === 'failed') return `Not uploaded: only on this phone · ${time}`
   return `Autosaved locally · ${time}`
-}
-
-/** A More-sheet toggle shows whether it is on: its colour, the word under it, and aria-pressed. */
-function showToggleState(button: HTMLElement, on: boolean): void {
-  button.classList.toggle('active', on)
-  button.setAttribute('aria-pressed', String(on))
-  const state = button.querySelector('.rail-state')
-  if (state) state.textContent = on ? 'On' : 'Off'
 }
 
 /** The LiDAR layer's start-screen switch shows whether it is on: its colour, the word in it, aria-checked, and its note. */
@@ -3672,26 +3878,6 @@ function showStartScreenNotice(text: string): void {
   if (line) line.textContent = text
 }
 
-/** The camera's More: shows the other scan actions, and closes once one is chosen or the person taps away. */
-function wireScanMore(): void {
-  const button = document.getElementById('scan-more-btn')
-  const sheet = document.getElementById('scanner-action-rail')
-  if (!button || !sheet) return
-  const setOpen = (open: boolean): void => {
-    sheet.classList.toggle('open', open)
-    button.setAttribute('aria-expanded', String(open))
-  }
-  openScanMore = () => setOpen(true)
-  button.addEventListener('click', () => setOpen(!sheet.classList.contains('open')))
-  sheet.addEventListener('click', (event) => {
-    if ((event.target as Element).closest('button, a')) setOpen(false)
-  })
-  document.addEventListener('pointerdown', (event) => {
-    const target = event.target as Node
-    if (sheet.classList.contains('open') && !sheet.contains(target) && !button.contains(target)) setOpen(false)
-  }, true)
-}
-
 /** What a page that has not finished onboarding opens on: the first run, today's overlay (`?onboarding=1`), or neither. */
 type Onboarding = 'first-run' | 'overlay' | 'skip'
 
@@ -3715,7 +3901,7 @@ function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void 
     if (signedIn) window.dispatchEvent(new Event(RETRY_HELD_EVENT))
     void renderFtueStatus(document.getElementById('ftue-status'), fetch, signedIn ? undefined : SIGN_IN_FAILED)
     void homeScreen?.refresh()
-    void refreshAccountControls()
+    void refreshAccountState()
   })
   const onboarded = !!localStorage.getItem(ONBOARDING_KEY)
   // A Portal sign-in whose code was on screen when the app was reloaded (while the person approved it in the browser)
@@ -3725,7 +3911,7 @@ function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void 
     resumePortalSignIn({
       onChange: () => {
         void renderFtueStatus(document.getElementById('ftue-status'))
-        void refreshAccountControls()
+        void refreshAccountState()
       },
     })
   }
@@ -3737,13 +3923,13 @@ function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void 
     void homeScreen?.refresh()
   }
   if (onboarded || onboarding === 'skip') readHome()
-  else if (onboarding === 'overlay') void runOnboarding().then(() => { void refreshAccountControls(); readHome() })
+  else if (onboarding === 'overlay') void runOnboarding().then(() => { void refreshAccountState(); readHome() })
   else {
     openFirstRun({
       welcome: firstRunWelcome,
       startWalk: () => startFirstWalk?.() ?? null,
       onEnd: (how: FirstRunEnd) => {
-        void refreshAccountControls()
+        void refreshAccountState()
         renderHome()
         readHome()
         // Other ways to scan: Home's Ways to scan.
@@ -4052,10 +4238,10 @@ function openHomeSettings(): void {
   openSettingsScreen({
     waiting: async () => (scanOutbox ? (await scanOutbox.list()).filter((row) => row.state !== 'synced').length : 0),
     openWaiting: () => { if (scanOutbox) void openScanList(scanOutbox, document).catch((error: unknown) => console.warn('[scan outbox]', error)) },
-    help: () => { void runOnboarding().then(() => refreshAccountControls()) },
+    help: () => { void runOnboarding().then(() => refreshAccountState()) },
     // A new server or a sign-in changes what Home and the account controls say.
     changed: () => {
-      void refreshAccountControls()
+      void refreshAccountState()
       void homeScreen?.refresh()
     },
     naming: settingsNaming,
@@ -4078,7 +4264,7 @@ function mountHomePage(): void {
       welcome: true,
       startWalk: () => startFirstWalk?.() ?? null,
       onEnd: () => {
-        void refreshAccountControls()
+        void refreshAccountState()
         renderHome()
         void homeScreen?.refresh()
       },
@@ -5307,32 +5493,6 @@ function probeRuntimeLabel(provider: ARProvider, use8thWall: boolean): 'native' 
   return use8thWall || running !== provider ? '8thwall' : 'webxr'
 }
 
-/**
- * Points the runtime-switch nav button at the other web runtime, for the person who wants to override the page's choice
- * (webRuntimeOrder). Hidden when the other one cannot be had (`otherAvailable`), rather than sending them to a dead end.
- */
-function updateXrModeLink(use8thWall: boolean, otherAvailable: boolean): void {
-  const link = document.getElementById('xr-mode-link') as HTMLAnchorElement | null
-  if (!link) return
-  if (!otherAvailable) {
-    link.classList.add('is-hidden')
-    return
-  }
-  link.classList.remove('is-hidden')
-  if (use8thWall) {
-    // The page's other query parameters go with it (FN-013).
-    link.href = runtimeSwitchHref(location.search, 'webxr')
-    link.title = 'Switch to WebXR scanner'
-    link.setAttribute('aria-label', 'Switch to WebXR scanner')
-    link.classList.remove('active')
-  } else {
-    link.href = runtimeSwitchHref(location.search, '8thwall')
-    link.title = 'WebXR mode active — switch to 8th Wall scanner'
-    link.setAttribute('aria-label', 'Switch to 8th Wall scanner')
-    link.classList.add('active')
-  }
-}
-
 let _inferDialogTimer: ReturnType<typeof setTimeout> | null = null
 /** #infer-dialog-title as index.html ships it: the title of a capture's result. */
 const INFER_DIALOG_TITLE = 'Latest scan'
@@ -5655,6 +5815,9 @@ function showPermissionBanner(message: string, title = 'Permission Access Requir
   }
 }
 
+/** Why this page captures nothing, once disableCaptureControls has said so. */
+let captureOffReason: string | null = null
+
 /**
  * Disables the buttons that start or extend a capture — the only ones whose
  * static markup implies a live AR session is actually feeding them. Their
@@ -5664,13 +5827,14 @@ function showPermissionBanner(message: string, title = 'Permission Access Requir
  * reach. `disabled` is enough on its own: browsers suppress click events,
  * including scripted ones, on a disabled <button>.
  *
- * Navigation-only controls (viewer-link, gimbal-link, panel-toggle,
- * finish-scan-btn/"Export", stop-scan-btn) are deliberately left alone — they don't imply a
- * running session and Export/History stay useful for whatever was captured
- * before the failure, if anything was.
+ * Things and Finish (stop-scan-btn) are left alone: they don't need a running session, and what was captured before
+ * the failure, if anything, can still be listed and saved. More's rows that capture read the reason
+ * (`captureOff`) and say it.
  */
 function disableCaptureControls(reason: string): void {
-  for (const id of ['capture-btn', 'stream-btn', 'auto-capture-btn', 'person-capture-btn', 'add-tag-btn']) {
+  // More's rows are built at each opening, and read it then.
+  captureOffReason = reason
+  for (const id of ['capture-btn', 'stream-btn']) {
     const btn = document.getElementById(id) as HTMLButtonElement | null
     if (!btn) continue
     btn.disabled = true

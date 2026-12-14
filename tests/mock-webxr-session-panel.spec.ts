@@ -100,8 +100,9 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     await expect.poll(async () => (await clicks())['stream-btn'], { timeout: 5_000 }).toBe(1)
     expect((await panel(page))!.pressed).toContain('toggle-scan')
 
-    // This browser has never agreed to send camera frames, so Start scan opens the scanner's "Send camera frames?"
-    // question, which the headset cannot show: the panel asks it instead. Answer "Not now", so nothing is sent.
+    // This browser has never agreed to send camera frames, so Start scan, which presses Photos for 3D's switch (parked
+    // in its hidden holder while More is shut), opens the scanner's "Send photos for 3D?" question, which the headset
+    // cannot show: the panel asks it instead. Answer "Not now", so nothing is sent.
     await expect.poll(async () => (await panel(page))?.state.mode, { timeout: 5_000 }).toBe('consent')
     expect((await panel(page))!.buttons.map((b) => b.action)).toEqual(['consent-allow', 'consent-decline'])
     await expect(page.locator('#keyframe-consent-allow')).toHaveCount(1)

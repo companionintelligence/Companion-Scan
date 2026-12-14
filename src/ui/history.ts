@@ -19,7 +19,8 @@ const READ_ONLY_DELETE_TITLE = 'The scan is open in another tab, so sessions can
 
 export class SessionHistory {
   private drawer: HTMLElement
-  private trigger: HTMLButtonElement
+  /** A page's own button for the drawer, if it has one. The phone's camera has none: Home's saved-scan card opens it. */
+  private trigger: HTMLButtonElement | null
   private body: HTMLElement
   private isOpen = false
   /** Tracks which session cards are expanded to show their detections */
@@ -39,15 +40,17 @@ export class SessionHistory {
     private readonly onScanReset: (detectionCount: number) => void = () => {},
   ) {
     this.drawer = document.getElementById('history-drawer')!
-    this.trigger = document.getElementById('history-btn') as HTMLButtonElement
+    this.trigger = document.getElementById('history-btn') as HTMLButtonElement | null
     this.body = document.getElementById('history-body')!
   }
 
   mount(): void {
-    this.trigger.addEventListener('click', () => this.toggle())
-    // index.html ships the button disabled, as it does the Walk the room button: until this
-    // line a tap on it reached no handler and was lost without a word.
-    this.trigger.disabled = false
+    if (this.trigger) {
+      this.trigger.addEventListener('click', () => this.toggle())
+      // A page ships the button disabled, as it does the Walk the room button: until this
+      // line a tap on it reached no handler and was lost without a word.
+      this.trigger.disabled = false
+    }
     document.getElementById('history-close')?.addEventListener('click', () => this.close())
     const header = document.getElementById('history-header')
     const panel = document.getElementById('history-panel')

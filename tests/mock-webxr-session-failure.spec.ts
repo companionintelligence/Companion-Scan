@@ -25,7 +25,7 @@ import { test, expect } from '@playwright/test'
 test.describe('WebXR session-start failure', () => {
   test.setTimeout(60_000)
 
-  test('a requestSession rejection disables the capture rail instead of leaving it live', async ({ page }) => {
+  test('a requestSession rejection disables the capture controls instead of leaving them live', async ({ page }) => {
     // Stubs navigator.xr to reproduce the exact real-device shape: the API
     // exists and claims support, but starting a session fails. Installed via
     // addInitScript so it exists before any of the page's own scripts run —
@@ -77,24 +77,45 @@ test.describe('WebXR session-start failure', () => {
     await expect(banner, 'this device never hit a permission prompt — do not claim one')
       .not.toContainText(/permission|denied|blocked/i)
 
-    // The capture rail must be disabled — not merely present in the DOM,
-    // which the old bug's buttons always were.
-    for (const id of ['capture-btn', 'stream-btn', 'auto-capture-btn', 'person-capture-btn']) {
+    // The shutter and Photos for 3D's switch must be disabled, not merely
+    // present in the DOM, which the old bug's buttons always were. The switch
+    // is checked in its hidden holder, with More shut, where the headset
+    // panel presses it.
+    for (const id of ['capture-btn', 'stream-btn']) {
       await expect(page.locator(`#${id}`), `#${id} must be disabled after a failed AR start`)
         .toBeDisabled({ timeout: 5_000 })
     }
 
     // The regression itself: a disabled <button> suppresses click events —
     // including scripted ones — so this proves the handler cannot fire, not
-    // just that the button looks disabled.
-    // The start screen covers the bar after a failed start, so the tap is scripted, as the app's own panel does.
+    // just that the button looks disabled. A live switch would ask to send
+    // photos (this browser never agreed) and then open a server session.
+    // The start screen covers the camera after a failed start, so the tap is scripted, as the app's own panel does.
+    let opened = 0
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/sessions') opened += 1
+    })
     await page.evaluate(() => (document.getElementById('stream-btn') as HTMLButtonElement).click())
-    await expect(page.locator('#status-text')).not.toContainText('Streaming on', { timeout: 3_000 })
+    await page.waitForTimeout(3_000)
+    await expect(page.locator('#keyframe-consent-allow'), 'no question about sending photos').toHaveCount(0)
+    expect(opened, 'no server session was opened').toBe(0)
+
+    // More's rows that start a capture say why they can't, rather than offering a tap that does nothing. More is
+    // opened by a scripted tap too, for the same reason.
+    await page.evaluate(() => (document.getElementById('scan-more-btn') as HTMLButtonElement).click())
+    const more = page.locator('dialog.fp-more-sheet[open]')
+    await expect(more).toBeVisible()
+    for (const id of ['add-thing-btn', 'person-capture-btn']) {
+      await expect(more.locator(`#${id}`), `More's #${id} must be unavailable after a failed AR start`).toHaveAttribute('aria-disabled', 'true')
+      await expect(more.locator(`#${id} .fp-row-reason`)).toHaveText('AR did not start — live capture is unavailable')
+    }
+    await expect(more.locator('#stream-btn')).toBeDisabled()
+    await more.locator('.fp-sheet-close').click()
+    await expect(page.locator('dialog.fp-more-sheet')).toHaveCount(0)
 
     // Navigation controls are deliberately left alone — they don't imply a
-    // live session and stay useful (e.g. Export, History) after a failure.
-    await expect(page.locator('#viewer-link')).toBeAttached()
-    await expect(page.locator('#finish-scan-btn')).toBeEnabled()
+    // live session and stay useful (the scan's Things, Finish) after a failure.
+    await expect(page.locator('#things-btn')).toBeEnabled()
     await expect(page.locator('#stop-scan-btn'), 'the way out stays after a failed start').toBeEnabled()
   })
 })

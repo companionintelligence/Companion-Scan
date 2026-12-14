@@ -34,3 +34,11 @@ export function detectionSourceNote(det: Pick<WorldDetection, 'origin'>): string
   if (det.origin === 'scene') return 'room'
   return null
 }
+
+/**
+ * A find the walk asks about (A12's question mark, A13's Check these): a model's label under `low` sure (LOW_CONFIDENCE)
+ * that no person named or confirmed. A tag a person placed and an object of the room setup are never unsure.
+ */
+export function thingIsUnsure(det: Pick<WorldDetection, 'origin' | 'confidence' | 'labelSource'>, low: number): boolean {
+  return detectionSourceNote(det) === null && det.labelSource !== 'user' && det.confidence < low
+}

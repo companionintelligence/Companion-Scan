@@ -4,12 +4,19 @@
  * Finish. Everything on the feed is HUD glass, and the whole HUD is a `.fp-stage`, so it is Night in both themes.
  *
  * This module draws and says; it decides nothing. src/main.ts feeds it the coach's line (src/capture/coach.ts), the
- * verdict, the counts and the footprint each tick. The buttons keep the ids the rest of the app knows them by:
- * Things is `#panel-toggle`, Finish `#stop-scan-btn`, More `#scan-more-btn` and the shutter `#capture-btn`.
+ * verdict, the counts and the footprint each tick. Things (`#things-btn`) opens the Things sheet and More
+ * (`#scan-more-btn`) the More sheet (A13, A14: ./walk-sheets.ts); Finish is `#stop-scan-btn` and the shutter `#capture-btn`.
+ * A tap on a dot or its name, or on a count bubble, is handed to src/main.ts by its keys (A12).
+ *
+ * Add a thing (A13) is a mode of this HUD: the coach plate says "Point at the thing and tap it." under the label Add a
+ * thing, a crosshair marks the middle of the view and the well holds one Cancel. The tap itself goes to the camera.
  */
 import type { CoachLine, CoachVerdict, SendingState } from '../../capture/coach.ts'
+import type { WorldDetection } from '../../spatial/resolver.ts'
+import { thingIsUnsure } from '../detection-facts.ts'
 import type { LucideName } from '../icons.ts'
 import { CAMERA_COPY, thingsLabel, timerLabel, timerText } from './camera-copy.ts'
+import { WALK_COPY } from './walk-copy.ts'
 import { h, iconEl } from './dom.ts'
 import {
   FOOTPRINT_LEGEND,
@@ -43,8 +50,18 @@ export interface CameraState {
 }
 
 export interface CameraHandlers {
-  /** The Sending pill: today's rail, where the Stream switch is, until 0008's Sending sheet. */
+  /** The Sending pill: the Sending sheet. */
   sending(): void
+  /** Things: the Things sheet. */
+  things(): void
+  /** More: the More sheet. */
+  more(): void
+  /** A tap on a dot or its name: the thing's card. */
+  thing(key: string): void
+  /** A tap on a count bubble: the Things sheet on the things it stands for. */
+  bubble(keys: readonly string[]): void
+  /** Cancel, while Add a thing waits for its tap. */
+  cancelAdding(): void
 }
 
 export interface CameraHud {
@@ -61,7 +78,17 @@ export interface CameraHud {
   say(text: string, kind?: ToastKind): void
   /** Opens the map sheet (A10b) over the running camera. */
   openMap(): void
+  /** The Photos paused pill along the top, while Pause photos is on. */
+  setPhotosPaused(paused: boolean): void
+  /** Add a thing's mode with the plate's line (the instruction, or the miss), or null to leave it. */
+  setAdding(line: string | null): void
 }
+
+/** The crosshair of Add a thing, as the kit draws it: sage on a Night casing, like the dots. */
+const AIM_SVG = '<svg width="64" height="64" viewBox="-32 -32 64 64" aria-hidden="true" focusable="false">'
+  + '<g class="fp-aim-case"><circle r="19"/><path d="M0 -29V-11M0 11V29M-29 0H-11M11 0H29"/></g>'
+  + '<g class="fp-aim-line"><circle r="19"/><path d="M0 -29V-11M0 11V29M-29 0H-11M11 0H29"/></g>'
+  + '<circle class="fp-aim-pip" r="3.5"/></svg>'
 
 const COACH_ICONS: Partial<Record<CoachLine['icon'] & string, LucideName>> = {
   moon: 'moon',
@@ -78,13 +105,19 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   const sendingIcon = h(doc, 'span', 'fp-cam-sending-icon')
   const sendingWord = h(doc, 'span', 'fp-pill-label', {}, [CAMERA_COPY.sending])
   const sending = h(doc, 'button', 'fp-pill is-neutral is-glass has-icon is-tap fp-cam-sending', { type: 'button' }, [sendingIcon, sendingWord])
+  sending.setAttribute('aria-haspopup', 'dialog')
   sending.addEventListener('click', () => handlers.sending())
+  const pausedPill = h(doc, 'span', 'fp-pill is-neutral is-glass has-icon fp-cam-paused', {}, [
+    iconEl(doc, 'pause', 16),
+    h(doc, 'span', 'fp-pill-label', {}, [WALK_COPY.photosPaused]),
+  ])
+  pausedPill.hidden = true
   const more = h(doc, 'button', 'fp-cam-btn is-glass', {
     id: 'scan-more-btn',
     type: 'button',
-    'aria-expanded': 'false',
-    'aria-controls': 'scanner-action-rail',
+    'aria-haspopup': 'dialog',
   }, [iconEl(doc, 'ellipsis'), CAMERA_COPY.more])
+  more.addEventListener('click', () => handlers.more())
 
   const context = h(doc, 'div', 'fp-coach-ctx')
   const sentence = h(doc, 'div', 'fp-coach-line')
@@ -116,10 +149,10 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   status.hidden = true
   // ?debug=pose's readout of the camera's pose, as before.
   const pose = h(doc, 'div', '', { id: 'pose-readout', 'aria-hidden': 'true' })
-  const top = h(doc, 'div', 'fp-cam-top', {}, [timer, sending, live, h(doc, 'span', 'fp-cam-spacer'), more])
+  const top = h(doc, 'div', 'fp-cam-top', {}, [timer, sending, pausedPill, live, h(doc, 'span', 'fp-cam-spacer'), more])
 
   const count = h(doc, 'span', 'fp-cam-count', {}, ['0'])
-  const things = h(doc, 'button', 'fp-cam-things', { id: 'panel-toggle', type: 'button', 'aria-label': thingsLabel(0) }, [
+  const things = h(doc, 'button', 'fp-cam-things', { id: 'things-btn', type: 'button', 'aria-haspopup': 'dialog', 'aria-label': thingsLabel(0) }, [
     iconEl(doc, 'box'),
     h(doc, 'span', 'fp-cam-things-word', { 'aria-hidden': 'true' }, [CAMERA_COPY.things]),
     count,
@@ -130,12 +163,30 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     finishIcon,
     h(doc, 'span', 'fp-cam-finish-label', {}, [CAMERA_COPY.finish]),
   ])
-  const well = h(doc, 'div', 'fp-cam-well is-glass', {}, [things, finish])
+  things.addEventListener('click', () => handlers.things())
+  // Add a thing's way out, in the well's place while the mode is on.
+  const cancel = h(doc, 'button', 'fp-btn is-secondary is-camera is-block fp-cam-cancel', { type: 'button' }, [
+    h(doc, 'span', 'fp-btn-label', {}, [WALK_COPY.cancel]),
+  ])
+  cancel.hidden = true
+  cancel.addEventListener('click', () => handlers.cancelAdding())
+  const well = h(doc, 'div', 'fp-cam-well is-glass', {}, [things, finish, cancel])
+  const aim = h(doc, 'div', 'fp-cam-aim')
+  aim.innerHTML = AIM_SVG
+  aim.hidden = true
 
   // Names and dots (src/ui/overlay.ts) are drawn here, under the glass, so they take the stage's Night colours.
   const marks = h(doc, 'div', 'fp-cam-marks')
+  // A dot, its name and a bubble take taps; the rest of the layer lets them through to the camera.
+  marks.addEventListener('click', (event) => {
+    const mark = (event.target as Element | null)?.closest?.('.fp-ar') as HTMLElement | null
+    if (!mark) return
+    const keys = mark.dataset['keys']
+    if (keys) handlers.bubble(keys.split('\n'))
+    else if (mark.dataset['key']) handlers.thing(mark.dataset['key'])
+  })
   const element = h(doc, 'div', 'fp-stage fp-camera', { id: 'camera-hud', 'data-verdict': 'needs-rescan' }, [
-    marks, top, coach, pose, panel, result, shutter, well, status,
+    marks, top, coach, pose, panel, aim, result, shutter, well, status,
   ])
   element.hidden = true
   host.append(element)
@@ -147,6 +198,9 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   let paused = false
   let mapSheet: SheetHandle | null = null
   let mapView: FootprintView | null = null
+  /** Add a thing's line while the mode is on. */
+  let adding: string | null = null
+  let lastState: CameraState | null = null
   let lastRoom: { room: FootprintRoom, options: Omit<FootprintOptions, 'preset'> } | null = null
 
   const setSending = (state: SendingState, loading: boolean): void => {
@@ -160,9 +214,11 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   }
 
   const setCoach = (state: CameraState): void => {
-    const line = state.coach
+    // Add a thing takes the plate: its label, and its instruction or the miss.
+    const line: CoachLine = adding === null ? state.coach : { id: 'adding', text: adding, kind: 'start', icon: null }
     const blocking = line.kind === 'block'
-    const key = `${line.id}|${line.text}|${blocking ? '' : state.context}`
+    const label = adding === null ? state.context : WALK_COPY.addThing
+    const key = `${line.id}|${line.text}|${blocking ? '' : label}`
     if (key !== shownCoach) {
       shownCoach = key
       coach.classList.toggle('is-block', blocking)
@@ -176,7 +232,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
         coach.setAttribute('aria-live', 'polite')
       }
       context.hidden = blocking
-      context.textContent = state.context
+      context.textContent = label
       const icon = line.icon === 'spinner'
         ? h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' })
         : line.icon && COACH_ICONS[line.icon] ? iconEl(doc, COACH_ICONS[line.icon]!, 20) : null
@@ -231,6 +287,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       mapSheet?.close()
     },
     update(state) {
+      lastState = state
       element.classList.toggle('is-loading', state.loading)
       element.dataset['verdict'] = state.verdict
       if (!state.loading) element.dataset['points'] = String(state.points)
@@ -267,6 +324,19 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       showToast(doc, { message: text, kind, above: panel })
     },
     openMap,
+    setPhotosPaused(on) {
+      pausedPill.hidden = !on
+    },
+    setAdding(line) {
+      adding = line
+      const on = line !== null
+      element.classList.toggle('is-adding', on)
+      aim.hidden = !on
+      cancel.hidden = !on
+      things.hidden = on
+      finish.hidden = on
+      if (lastState) setCoach(lastState)
+    },
   }
 }
 
@@ -280,7 +350,8 @@ export interface WalkThingSource {
   bbox: readonly [number, number, number, number]
   worldPos: { x: number, z: number }
   placement?: string
-  origin?: string
+  origin?: WorldDetection['origin']
+  labelSource?: WorldDetection['labelSource']
 }
 
 /**
@@ -299,7 +370,7 @@ export function walkThings(
     const [x, y] = toTiles(det.worldPos.x, det.worldPos.z)
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue
     const [x1, y1, x2, y2] = det.bbox
-    const unsure = det.origin !== 'user' && det.origin !== 'scene' && det.confidence < lowConfidence
+    const unsure = thingIsUnsure(det, lowConfidence)
     things.push({ id, name: det.label, x, y, size: Math.max(0, (x2 - x1) * (y2 - y1)), confidence: det.confidence, unsure })
   }
   return things

@@ -3,8 +3,8 @@
  *
  * The row is always there: a switch, the one line that says what is sent and where, what is happening now, and, once
  * this phone has sent frames to this server, a button to delete them, with what that list does not hold. The dialog is
- * what a tap on Stream shows to a device that has not agreed. Both say the same words, which live in keyframe-consent.ts
- * so the privacy note can quote them.
+ * what turning on Photos for 3D (More during a walk) shows to a device that has not agreed: Your first room's question
+ * (A04), word for word. The words live in keyframe-consent.ts so the privacy note can quote them.
  *
  * Text goes in with textContent, so nothing a server answers is ever read as markup. The dialog is the shell dialog
  * (./shell-dialog.ts), a native `<dialog>`: modal, closes on Escape, and Escape or the close button is "Not now".
@@ -19,6 +19,7 @@ import {
   CONFIRM_DELETE_SCANS_TEXT,
   confirmDeleteText,
   deleteResultText,
+  firstRunWhere,
   deleteSentFrames,
   waitingDeletedText,
   KEYFRAME_CONSENT_COPY,
@@ -28,7 +29,6 @@ import {
   ledgerNote,
   scanServerOrigin,
   serverHost,
-  serverLine,
   type StreamCounts,
 } from '../capture/keyframe-consent.ts'
 import {
@@ -43,12 +43,16 @@ import { openShellDialog } from './shell-dialog.ts'
 /** The host the frames go to, as the person would recognise it: the Scan server's, or the page's own. */
 export { serverHost }
 
-/** The dialog's paragraphs, in order. Pure, so the words are tested without a document. */
+/** The dialog's paragraphs, in order: A04's block, naming the host. Pure, so the words are tested without a document. */
 export function consentDialogParagraphs(host: string): string[] {
-  return [KEYFRAME_CONSENT_COPY.line, ...KEYFRAME_CONSENT_COPY.details, serverLine(host)]
+  return [KEYFRAME_CONSENT_COPY.firstRun.body, firstRunWhere(host)]
 }
 
-/** Shows the consent words. Resolves true for Allow, and false for Not now, Escape or the close button. */
+/**
+ * Asks A04's question (Send photos for 3D?) where the walk turns photos for 3D on and this server was never answered.
+ * Its two answers are the same size and style, so no is as easy as yes. Resolves true for Send photos for 3D, and false
+ * for Not now, Escape or the close button.
+ */
 export function askKeyframeConsent(host: string = serverHost(), doc: Document = document): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     let answered = false
@@ -64,18 +68,18 @@ export function askKeyframeConsent(host: string = serverHost(), doc: Document = 
     })
     const allow = doc.createElement('button')
     allow.type = 'button'
-    allow.className = 'cs-btn cs-btn-primary'
+    allow.className = 'cs-btn cs-btn-quiet'
     allow.id = 'keyframe-consent-allow'
-    allow.textContent = KEYFRAME_CONSENT_COPY.allow
+    allow.textContent = KEYFRAME_CONSENT_COPY.firstRun.ask
     const decline = doc.createElement('button')
     decline.type = 'button'
     decline.className = 'cs-btn cs-btn-quiet'
     decline.id = 'keyframe-consent-decline'
     decline.textContent = KEYFRAME_CONSENT_COPY.decline
     const actions = doc.createElement('div')
-    actions.className = 'cs-actions'
+    actions.className = 'cs-actions cs-actions-stacked'
     actions.append(allow, decline)
-    const dialog = openShellDialog(KEYFRAME_CONSENT_COPY.title, [...paragraphs, actions], doc)
+    const dialog = openShellDialog(KEYFRAME_CONSENT_COPY.firstRun.title, [...paragraphs, actions], doc)
     allow.addEventListener('click', () => {
       answer(true)
       dialog.close()

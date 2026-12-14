@@ -23,6 +23,8 @@ export interface ToastOptions {
   action?: { label: string, run: () => void }
   /** The pinned button or bar to sit 12 px above, in place of the one found on the page. */
   above?: Element
+  /** Called once the toast has gone, by any route: `acted` when its action was pressed. */
+  onDismiss?: (acted: boolean) => void
 }
 
 export interface ToastHandle {
@@ -106,12 +108,14 @@ export function showToast(doc: Document, options: ToastOptions, clock: ToastCloc
     const { label, run } = options.action
     const button = h(doc, 'button', 'fp-btn is-text', { type: 'button' }, [h(doc, 'span', 'fp-btn-label', {}, [label])])
     button.addEventListener('click', () => {
+      acted = true
       handle.dismiss()
       run()
     })
     toast.append(button)
   }
 
+  let acted = false
   let remaining = options.action ? TOAST_WITH_ACTION_MS : TOAST_MS
   let startedAt = 0
   let timer: unknown = null
@@ -159,6 +163,7 @@ export function showToast(doc: Document, options: ToastOptions, clock: ToastCloc
       toast.hidePopover?.()
       toast.remove()
       if (showing.get(doc) === handle) showing.delete(doc)
+      options.onDismiss?.(acted)
     },
   }
   const pinned = pinnedHeight(doc, options.above ?? pinnedBlock(doc))

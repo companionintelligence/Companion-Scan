@@ -438,12 +438,11 @@ test('Checklist D row 14 is the device check of leaving a scan, and what it name
   assert.ok(row.includes("`location.assign('/?world=leave-1')`") && row.includes('with `leave-2`'))
   assert.equal(worldMapNameFor('leave-1'), 'leave-1')
   assert.equal(worldMapNameFor('leave-2'), 'leave-2')
-  // The way out: the rail's 3D link, behind the leave guard's question.
+  // The way out: a page load from the console. The walk has no link off the page (the rail's 3D went with it), and its
+  // own ways out, Finish and Discard scan, end the scan first.
   const index = read('index.html')
-  const main = read('src/main.ts')
-  assert.match(index, /<a href="\/viewer\.html" id="viewer-link"[^>]*>[\s\S]*?<span class="rail-caption" aria-hidden="true">3D<\/span><\/a>/)
-  assert.ok(row.includes('Tap **3D** in the rail and confirm "Leave scan?"'))
-  assert.ok(main.includes("const navLinks = ['xr-mode-link', 'viewer-link']") && main.includes("confirm('Leave scan? Unsaved progress will be lost.')"))
+  assert.ok(row.includes("Leave the page from the console with `location.assign('/viewer.html')`"))
+  assert.ok(!index.includes('id="viewer-link"'))
   // The geo view's page is in the app's bundle and hands the Places to the plugin in the iOS app.
   assert.ok(row.includes("`location.assign('/locar-viewer.html')`"))
   assert.ok(read('vite.config.ts').includes("locarViewer: path.resolve(process.cwd(), 'locar-viewer.html')"))

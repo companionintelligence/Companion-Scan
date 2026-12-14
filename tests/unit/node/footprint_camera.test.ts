@@ -404,7 +404,14 @@ function mounted() {
   const host = doc.createElement('div')
   doc.body.append(host)
   let sendingTaps = 0
-  const hud = mountCamera(asDocument(doc), host as unknown as Element, { sending: () => { sendingTaps += 1 } })
+  const hud = mountCamera(asDocument(doc), host as unknown as Element, {
+    sending: () => { sendingTaps += 1 },
+    things: () => {},
+    more: () => {},
+    thing: () => {},
+    bubble: () => {},
+    cancelAdding: () => {},
+  })
   const el = fake(hud.element)
   const q = (selector: string): FakeElement => el.querySelector(selector)!
   return { doc, history, hud, el, q, taps: () => sendingTaps }
@@ -417,7 +424,7 @@ test('the HUD keeps the ids the app knows its buttons by, hidden until the walk 
   assert.equal(el.id, 'camera-hud')
   assert.ok(el.classList.contains('fp-stage'), 'Night in both themes')
   assert.ok(!shown(el))
-  for (const id of ['panel-toggle', 'stop-scan-btn', 'scan-more-btn', 'capture-btn', 'status-text', 'rtc-stream-btn', 'infer-dialog', 'pose-readout']) {
+  for (const id of ['things-btn', 'stop-scan-btn', 'scan-more-btn', 'capture-btn', 'status-text', 'rtc-stream-btn', 'infer-dialog', 'pose-readout']) {
     assert.ok(el.querySelector(`#${id}`), id)
   }
   hud.show()
@@ -433,7 +440,7 @@ test('the HUD\'s words: the timer, Sending, More, Things and Finish', () => {
   assert.equal(timer.getAttribute('aria-label'), 'Recording, 1 minute 12 seconds')
   assert.equal(q('.fp-cam-sending').textContent, CAMERA_COPY.sending)
   assert.match(q('#scan-more-btn').textContent, /More$/)
-  assert.equal(q('#panel-toggle').getAttribute('aria-label'), 'Things, 3')
+  assert.equal(q('#things-btn').getAttribute('aria-label'), 'Things, 3')
   assert.equal(q('.fp-cam-count').textContent, '3')
   assert.equal(q('.fp-cam-finish-label').textContent, CAMERA_COPY.finish)
   assert.equal(q('.fp-coach-ctx').textContent, 'New room in Home')

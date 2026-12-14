@@ -1,13 +1,12 @@
 /**
- * The More sheet, the camera's buttons and the side-panel footer icons (publish-readiness fix wave 4,
- * UI-2 to UI-5 and UI-7; the sheet replaced the vertical rail and the Details button).
+ * The walk's More, the camera's buttons and the side-panel footer icons (publish-readiness fix wave 4, UI-2 to UI-5 and
+ * UI-7, since redrawn by wave 29).
  *
- * The capture bar went in wave 29 (docs/factory/29-footprint-redesign/0007): Things, More, Finish and
- * the shutter are the camera's, built by src/ui/fp/camera.ts, and Tag waits in the More sheet. Every
- * More-sheet control carries one visible caption, and its accessible name contains that word. Each footer action keeps its text and gains an icon from the
- * icon set. Clear resets the live scan right after its erase starts. panel.ts builds the footer at
- * run time, so those checks read its source and run the icon helper directly. The DOM itself is for a
- * browser spec, which this package does not run.
+ * The capture bar went in wave 29's 0007 and the rail's More sheet in 0008: Things, More, Finish and the shutter are the
+ * camera's, built by src/ui/fp/camera.ts, and More is the design's A14 sheet (src/ui/fp/walk-sheets.ts), whose rows keep
+ * the ids the headset panel and the specs press. Each footer action keeps its text and gains an icon from the icon set.
+ * Clear resets the live scan right after its erase starts. panel.ts builds the footer at run time, so those checks read
+ * its source and run the icon helper directly.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-ui-rail-and-footer.test.ts
  */
@@ -30,99 +29,46 @@ const panel = read('src/ui/panel.ts')
 /** The camera's buttons, built at run time (src/ui/fp/camera.ts). */
 const camera = read('src/ui/fp/camera.ts')
 
-/** The More sheet's markup (it keeps the rail's id), up to the side panel that follows it. */
-const rail = html.slice(html.indexOf('<div id="scanner-action-rail"'), html.indexOf('<div id="side-panel">'))
+/** More during the walk, built at each opening (src/ui/fp/walk-sheets.ts). */
+const sheets = read('src/ui/fp/walk-sheets.ts')
 
-/** A control's opening tag in `markup`, and everything inside it up to its closing tag. */
-function controlIn(markup: string, where: string, id: string): { open: string, inner: string } {
-  const found = markup.match(new RegExp('<(a|button)\\b([^>]*\\sid="' + id + '"[^>]*)>([\\s\\S]*?)</\\1>'))
-  assert.ok(found, '#' + id + ' is in ' + where)
-  return { open: found[2] ?? '', inner: found[3] ?? '' }
-}
-const railControl = (id: string) => controlIn(rail, 'the More sheet', id)
-
-/** Every More-sheet control, with the one-word caption it must show. */
-const RAIL: Array<[id: string, caption: string]> = [
-  // Until ticket 0008 makes it Add a thing in the Things sheet.
-  ['add-tag-btn', 'Tag'],
-  ['xr-mode-link', 'Switch'],
-  ['viewer-link', '3D'],
-  ['gimbal-link', 'Gimbal'],
-  ['stream-btn', 'Stream'],
-  ['auto-capture-btn', 'Auto'],
-  ['person-capture-btn', 'Person'],
-  // Shown only on an iPhone with LiDAR (R-18, tests/unit/node/native_ar_room_plan.test.ts), and held to the same rules.
-  ['room-model-btn', 'Room'],
-  ['history-btn', 'History'],
-  ['finish-scan-btn', 'Export'],
-  // Shown once the account is read, hidden where there is nothing to sign in to (tests/unit/node/account_chip.test.ts).
-  ['account-rail-btn', 'Account'],
-  ['help-rail-btn', 'Help'],
-]
-
-const CAPTIONED = RAIL.map(([id, caption]) => ({ control: () => railControl(id), id, caption, captionClass: 'rail-caption' }))
-
-test('every sheet control has an aria-label and one visible caption', () => {
-  for (const { control, id, caption, captionClass } of CAPTIONED) {
-    const { open, inner } = control()
-    assert.match(open, /\saria-label="[^"]+"/, '#' + id + ' keeps its aria-label')
-    const captions = inner.match(new RegExp('<span class="' + captionClass + '"[^>]*>[^<]*</span>', 'g')) ?? []
-    assert.equal(captions.length, 1, '#' + id + ' has exactly one caption')
-    assert.equal(captions[0]?.replace(/<[^>]+>/g, ''), caption, '#' + id + ' is captioned ' + caption)
-    assert.doesNotMatch(captions[0] ?? '', /\shidden\b|display:\s*none/, 'the caption on #' + id + ' is not hidden')
+test('the rail is gone from the page and its stylesheet', () => {
+  assert.doesNotMatch(html, /scanner-action-rail|rail-caption|rail-group/)
+  assert.doesNotMatch(css, /#scanner-action-rail|\.rail-caption|\.rail-group/)
+  for (const id of ['add-tag-btn', 'auto-capture-btn', 'xr-mode-link', 'viewer-link', 'gimbal-link', 'history-btn', 'finish-scan-btn', 'account-rail-btn', 'help-rail-btn']) {
+    assert.doesNotMatch(html, new RegExp(`id="${id}"`), `#${id} went with it`)
   }
 })
 
-test('each sheet control name contains its visible caption word (WCAG 2.5.3)', () => {
-  for (const { control, id, caption } of CAPTIONED) {
-    const name = control().open.match(/\saria-label="([^"]+)"/)?.[1] ?? ''
-    assert.ok(name.includes(caption), '#' + id + ' is named "' + name + '", which has its caption ' + caption)
+test('More holds the design\'s rows, in its order, each named by its own words, and keeps the ids the headset panel and the specs press', () => {
+  const rows = sheets.slice(sheets.indexOf('const rows = (): HTMLElement[] => {'), sheets.indexOf('const open = (): SheetHandle => {'))
+  const order = ['WALK_COPY.photos3d', 'WALK_COPY.pausePhotos', 'WALK_COPY.addThing', 'WALK_COPY.recordPerson', 'WALK_COPY.roomOutline', 'WALK_COPY.checkLinesUp', 'WALK_COPY.tips']
+  const at = order.map((word) => rows.indexOf(`title: ${word}`))
+  assert.ok(at.every((i) => i >= 0), 'every row is there')
+  assert.deepEqual([...at].sort((a, b) => a - b), at, 'in the design\'s order')
+  for (const id of ['pause-photos-btn', 'add-thing-btn', 'person-capture-btn', 'room-model-btn', 'check-lines-up-btn']) {
+    assert.match(rows, new RegExp(`\\.id = '${id}'`), `#${id}`)
   }
+  // Photos for 3D's switch is #stream-btn, named by the row's words, and Discard scan sits apart in the actions.
+  assert.match(sheets, /id: 'stream-btn', type: 'button', role: 'switch', 'aria-label': WALK_COPY\.photos3d/)
+  assert.match(sheets, /discard\.id = 'discard-scan-btn'/)
+  assert.match(sheets, /actions: \[discard\],/)
 })
 
 test('Things, More, Finish and the shutter are the camera\'s, not in the sheet or the drawer', () => {
-  assert.match(camera, /id: 'panel-toggle', type: 'button', 'aria-label': thingsLabel\(0\)/)
-  assert.match(camera, /id: 'scan-more-btn',\n\s+type: 'button',\n\s+'aria-expanded': 'false',\n\s+'aria-controls': 'scanner-action-rail',/, 'More says what it opens')
+  assert.match(camera, /id: 'things-btn', type: 'button', 'aria-haspopup': 'dialog', 'aria-label': thingsLabel\(0\)/)
+  assert.match(camera, /id: 'scan-more-btn',\n\s+type: 'button',\n\s+'aria-haspopup': 'dialog',\n/, 'More says it opens a dialog')
   assert.match(camera, /id: 'stop-scan-btn', type: 'button' \}, \[\n\s+finishIcon,\n\s+h\(doc, 'span', 'fp-cam-finish-label', \{\}, \[CAMERA_COPY\.finish\]\)/, 'Finish is named by its word')
   assert.match(camera, /id: 'capture-btn', type: 'button', 'aria-label': 'Capture'/)
-  assert.doesNotMatch(html, /id="(stop-scan-btn|capture-btn|panel-toggle|scan-more-btn)"/, 'none is in the page\'s markup')
+  assert.doesNotMatch(html, /id="(stop-scan-btn|capture-btn|things-btn|panel-toggle|scan-more-btn)"/, 'none is in the page\'s markup')
   assert.doesNotMatch(html + panel, /panel-end-scan-btn/, 'the drawer End button is gone')
 })
 
-test('the rail names and tooltips keep their wording, with the caption words added', () => {
-  // src/main.ts sets the xr-mode-link name to the runtime it switches to; both names contain Switch.
-  assert.match(railControl('xr-mode-link').open, /aria-label="Switch AR runtime" title="Switch to WebXR scanner/)
-  assert.match(railControl('viewer-link').open, /aria-label="Open 3D Viewer" title="Desktop 3D Viewer"/)
-  assert.match(railControl('gimbal-link').open, /aria-label="Open Gimbal Control"/)
-  assert.match(railControl('stream-btn').open, /aria-label="Stream: keyframes to server" title="Stream keyframes to server"/)
-  assert.match(railControl('auto-capture-btn').open, /aria-label="Auto: auto-capture" title="Enable auto-capture"/)
-  assert.match(railControl('person-capture-btn').open, /aria-label="Person: record a person" title="Record a person \(4D capture\)"/)
-  assert.match(railControl('history-btn').open, /aria-label="History: session history"/)
-  assert.match(railControl('add-tag-btn').open, /aria-label="Tag: add a tag by hand" title="Tag an object: tap it on the camera view"/)
-})
-
-test('the captions are styled once, at 12 px on one line, inside controls a thumb can hit', () => {
-  assert.doesNotMatch(rail, /-caption"[^>]*style=/, 'no caption carries its own inline style')
-  for (const selector of ['#scanner-action-rail \\.rail-caption']) {
-    const caption = css.match(new RegExp('\\.page-scan ' + selector + ' \\{([^}]*)\\}'))
-    assert.ok(caption, selector + ' has its rule in the stylesheet block')
-    assert.match(caption[1] ?? '', /font-size:\s*12px;/)
-    assert.match(caption[1] ?? '', /white-space:\s*nowrap;/, 'one line, no wrapping')
-  }
-  const sheetControls = css.match(/\.page-scan #scanner-action-rail > button,\s*\.page-scan #scanner-action-rail > a \{([^}]*)\}/)
-  assert.ok(sheetControls, 'the sheet controls have their own rule')
-  assert.equal(declaration(sheetControls[1] ?? '', 'height'), '68px')
+test('the shutter is a thumb-sized circle', () => {
   const shutter = ruleBody('#capture-btn')
   assert.equal(declaration(shutter, 'width'), '74px')
   assert.equal(declaration(shutter, 'height'), '74px')
-})
-
-test('the More sheet is closed until asked for, and the capture bar is gone', () => {
-  const sheet = ruleBody('#scanner-action-rail')
-  assert.equal(declaration(sheet, 'display'), 'none')
-  assert.match(css, /\.page-scan #scanner-action-rail\.open \{ display: grid; \}/)
-  assert.doesNotMatch(html + css, /scan-bar|bar-caption/)
-  assert.doesNotMatch(css, /@media \(max-width: 380px\) \{[\s\S]{0,200}-caption/, 'narrow phones keep every word')
+  assert.doesNotMatch(html + css, /scan-bar|bar-caption/, 'the capture bar is gone')
 })
 
 /** The declarations in the stylesheet rule whose selector is exactly `selector`. */
@@ -136,28 +82,6 @@ function ruleBody(selector: string): string {
 function declaration(body: string, property: string): string | undefined {
   return body.match(new RegExp('(?:^|[\\s{;])' + property + ':\\s*([^;]+);'))?.[1]?.trim()
 }
-
-test('the Person control is the same glass circle as its rail siblings, and its count sits where theirs does', () => {
-  const sibling = ruleBody('#auto-capture-btn')
-  const person = ruleBody('#person-capture-btn')
-  for (const property of ['background', 'border', 'color', 'width', 'height', 'border-radius', 'font-size', 'display', 'backdrop-filter', 'box-shadow']) {
-    assert.ok(declaration(sibling, property), '#auto-capture-btn sets ' + property)
-    assert.equal(declaration(person, property), declaration(sibling, property), '#person-capture-btn keeps the ' + property + ' of its siblings')
-  }
-  const count = ruleBody('#person-capture-count')
-  assert.equal(declaration(count, 'position'), 'absolute')
-  assert.equal(declaration(count, 'top'), '-4px')
-  assert.equal(declaration(count, 'right'), '-4px')
-  assert.equal(declaration(count, 'display'), 'none', 'the count stays hidden until the control is recording')
-  assert.ok(css.includes('.page-scan #person-capture-btn.active #person-capture-count {'), 'the count shows while the control is recording')
-  assert.match(rail, /<span id="person-capture-count"><\/span>/, 'the count hook is kept')
-})
-
-test('Export in the sheet opens scan details, with the box glyph the footer uses', () => {
-  const { open, inner } = railControl('finish-scan-btn')
-  assert.match(open, /\saria-label="Export: scan details"/, 'the name says what the button opens')
-  assert.ok(inner.includes(icon('box', { size: '22px' })), 'the icon is the box glyph the footer uses for Export GLB')
-})
 
 test('each footer action keeps its text and gains an icon from the set', () => {
   const actions: Array<[name: IconName, text: string]> = [

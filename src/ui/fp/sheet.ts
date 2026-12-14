@@ -25,6 +25,10 @@ export interface SheetOptions {
   full?: boolean
   /** Called once the sheet is closed, by any route. */
   onClose?: () => void
+  /** Called once the closed sheet has left the page, after its falling animation. */
+  onRemoved?: () => void
+  /** Close on the right even with pinned actions, as More during a walk (A14) draws it. */
+  closeWord?: boolean
   /** Back, Escape and the scrim ask this first; resolve true to let the sheet close. */
   ask?: () => boolean | Promise<boolean>
   /** The element that gets focus on open, in place of the title. */
@@ -49,7 +53,7 @@ export function openSheet(doc: Document, options: SheetOptions, stack: BackStack
   const titleId = uid('fp-sheet-title')
   const title = h(doc, 'h2', 'fp-sheet-title', { id: titleId, tabindex: '-1' }, [options.title])
   const hasActions = (options.actions?.length ?? 0) > 0
-  const closeButton = hasActions
+  const closeButton = hasActions && !options.closeWord
     ? null
     : h(doc, 'button', 'fp-btn is-text fp-sheet-close', { type: 'button' }, [h(doc, 'span', 'fp-btn-label', {}, ['Close'])])
   const top = h(doc, 'div', 'fp-sheet-top', {}, [
@@ -77,6 +81,7 @@ export function openSheet(doc: Document, options: SheetOptions, stack: BackStack
   const remove = (): void => {
     if (dialog.open) dialog.close()
     dialog.remove()
+    options.onRemoved?.()
     if (opener && opener.isConnected) opener.focus()
   }
   const finish = (): void => {

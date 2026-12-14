@@ -103,7 +103,7 @@ export interface ReanchorView {
   /** Show a prompt, replacing whatever was showing. */
   showPrompt(prompt: Prompt): void
   hidePrompt(): void
-  /** Show or hide the Check drift control. */
+  /** Whether a drift check is on offer. The page's control for it (More's Check it lines up) reads `checkOffered`. */
   setCheckButton(state: { visible: boolean }): void
   /** Where the person's presses and canvas taps arrive. Called once, by the flow, as it is made. */
   bind(handlers: { check(): void; tap(x: number, y: number): void }): void
@@ -725,7 +725,12 @@ export class ReanchorFlow {
     })
   }
 
+  /** A drift check can start now: More's Check it lines up row shows only then (wave 29's A14). */
+  get checkOffered(): boolean {
+    return this._phase === 'watching' && this.checkable(this.host.calibration())
+  }
+
   private refreshButton(): void {
-    this.view.setCheckButton({ visible: this._phase === 'watching' && this.checkable(this.host.calibration()) })
+    this.view.setCheckButton({ visible: this.checkOffered })
   }
 }

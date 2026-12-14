@@ -203,7 +203,8 @@ test('the camera says that recording is paused while it is held, and a held scan
 })
 
 test('auto-capture does not ask for a capture while recording is held, so none is counted that was never taken', () => {
-  assert.match(main, /const autoCapture = new AutoCapture\(provider, doCapture, \{ hold: \(\) => reanchor\.recordingHeld \}\)/)
+  // More's Pause photos (wave 29's A14) holds it too.
+  assert.match(main, /const autoCapture = new AutoCapture\(provider, doCapture, \{ hold: \(\) => reanchor\.recordingHeld \|\| photosPaused \}\)/)
 })
 
 test('a capture asked for while the choice is open is refused in words, before it takes a frame', () => {
@@ -213,7 +214,8 @@ test('a capture asked for while the choice is open is refused in words, before i
 })
 
 test('keyframes are not taken while it is held, and each carries the run the store is in', () => {
-  assert.match(main, /keyframes = new KeyframeStreamer\(provider, \{ hold: \(\) => reanchor\.recordingHeld, runId: \(\) => store\.arRunId \}\)/)
+  // More's Pause photos (wave 29's A14) holds them too.
+  assert.match(main, /keyframes = new KeyframeStreamer\(provider, \{ hold: \(\) => reanchor\.recordingHeld \|\| photosPaused, runId: \(\) => store\.arRunId \}\)/)
 })
 
 // ── The verdict ─────────────────────────────────────────────────────────────────────────────────────

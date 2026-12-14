@@ -18,7 +18,7 @@ import type { ARProvider } from '../ar/provider'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import { cameraViewRect, ndcToScreen } from './pin-geometry'
 import { pipelineDrewRecently } from './frame-loop.ts'
-import { detectionSourceNote } from './detection-facts.ts'
+import { thingIsUnsure } from './detection-facts.ts'
 import { LOW_CONFIDENCE } from '../viewer/scan-health.ts'
 import { ArMarkLayout, type ArThing, type Rect } from './ar-marks.ts'
 
@@ -44,6 +44,10 @@ export class AROverlay {
   private _lastPipelineMs: number | null = null
   /** While the phone has lost its place nothing can be pinned to the room, so no mark shows (A11c1). */
   private _suspended = false
+  /** A thing removed with its Undo still on offer (src/main.ts): it has no mark until the removal is undone or done. */
+  hidden: (key: string) => boolean = () => false
+  /** Each drawn thing's name, for its mark's label: a tap on a mark opens its card (A12). */
+  private readonly names = new Map<string, string>()
 
   constructor(
     private readonly store: DetectionStore,
@@ -162,7 +166,10 @@ export class AROverlay {
     const dets = this._suspended ? new Map<string, StoredDetection>() : this.store.currentRunDetections()
 
     const things: ArThing[] = []
+    this.names.clear()
     for (const [key, det] of dets) {
+      if (this.hidden(key)) continue
+      this.names.set(key, det.label)
       const { x, y, z } = det.worldPos
       proj.set(x, y, z).project(camera)
       // Behind the camera (NDC z > 1)
@@ -176,8 +183,8 @@ export class AROverlay {
         y: screen.y,
         distance,
         name: det.label.toLowerCase(),
-        // A tag placed by hand, or an object of the room setup, has no model confidence: never a question mark.
-        unsure: detectionSourceNote(det) === null && det.confidence < LOW_CONFIDENCE,
+        // A tag placed by hand, an object of the room setup or a find a person confirmed: never a question mark.
+        unsure: thingIsUnsure(det, LOW_CONFIDENCE),
         hollow: det.placement === 'fallback',
         foundAt: det.captureTimestamp ?? 0,
       })
@@ -196,6 +203,7 @@ export class AROverlay {
         el = document.createElement('div')
         el.className = 'fp-ar'
         el.dataset['key'] = dot.key
+        el.setAttribute('role', 'button')
         const mark = document.createElement('span')
         mark.className = 'fp-ar-dot'
         el.append(mark)
@@ -204,6 +212,8 @@ export class AROverlay {
       }
       el.style.setProperty('--x', `${dot.x.toFixed(1)}px`)
       el.style.setProperty('--y', `${dot.y.toFixed(1)}px`)
+      const name = this.names.get(dot.key) ?? ''
+      if (el.getAttribute('aria-label') !== name) el.setAttribute('aria-label', name)
       el.querySelector('.fp-ar-dot')?.classList.toggle('is-hollow', dot.hollow)
       el.classList.remove('is-left', 'is-above', 'is-below')
       let pill = el.querySelector<HTMLElement>('.fp-ar-name')
@@ -245,6 +255,9 @@ export class AROverlay {
       if (!el) {
         el = document.createElement('div')
         el.className = 'fp-ar'
+        el.setAttribute('role', 'button')
+        // The things it stands for, one key a line: a tap opens the Things sheet on them (A12).
+        el.dataset['keys'] = bubble.keys.join('\n')
         const count = document.createElement('span')
         count.className = 'fp-ar-count is-glass'
         el.append(count)

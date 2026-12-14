@@ -1,6 +1,6 @@
 /**
  * One scan, one frame, in the page (WP-09b): a frame shift after the Place calibration asks the person what to do,
- * Re-anchor ends the scan and calibrates the next one, and Check drift measures what a shift did.
+ * Re-anchor ends the scan and calibrates the next one, and More's Check it lines up measures what a shift did.
  *
  * Driven headlessly against the scripted XR8 mock, no device and no SLAM binary. The mock's `?mockJumpAt=<tick>` puts the
  * scripted camera 1 m further along Z from that tick on, with tracking still NORMAL: the whole map moving under the camera,
@@ -8,7 +8,7 @@
  * (src/ar/frame-epoch.ts) can tell from walking. `XR8.jumpAt(tick)` is the same hook called from a script, and
  * `jumpAt(null)` takes the shift away again: another shift, the other way. `?mockFreeze=<tick>` pins the session before its
  * first frame, so every hit test answers the same until a script moves it: the geometry of a calibration is then exact, and
- * so is what Check drift finds after the shift (1 m).
+ * so is what Check it lines up finds after the shift (1 m).
  *
  * A pinned session cannot lock a floor, though: the floor is fitted again only when the map gains points (src/scene/pointcloud.ts),
  * and a pinned map gains none after its first harvest. A calibration there can go on only by "Place anchor without floor
@@ -32,10 +32,12 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 import { AUTO_CAPTURE_KEY, GEOCODE_CONSENT_KEY, ONBOARDING_KEY } from '../src/shared/storage-keys'
 import { GEOCODER_HOST } from '../src/geo/geocode-consent'
+import { openScanMore } from './support/scan-more'
 
 const CALIB = '#project-calibration'
 const BANNER = '#reanchor-banner'
-const CHECK = '#check-drift-btn'
+/** More's Check it lines up row (wave 29's A14, src/ui/fp/walk-sheets.ts), which starts a drift check. */
+const CHECK = 'dialog.fp-more-sheet #check-lines-up-btn'
 const LAT = 35.00466
 const LNG = -116.00159
 
@@ -349,10 +351,36 @@ async function jumpAt(page: Page, tick: number | null): Promise<void> {
 
 const button = (page: Page, action: string) => page.locator(`${BANNER} button[data-action="${action}"]`)
 
+/** Shuts More and waits until it has left the page, so the next tap reaches the camera. */
+async function closeMore(page: Page): Promise<void> {
+  await page.locator('dialog.fp-more-sheet .fp-sheet-close').click()
+  await expect(page.locator('dialog.fp-more-sheet')).toHaveCount(0)
+}
+
+/**
+ * Whether More offers Check it lines up. More builds its rows each time it opens, from `ReanchorFlow.checkOffered` (a
+ * lined-up walk that is watching), so this opens it, reads the row and shuts it again, until the answer is `offered`.
+ */
+async function expectCheckOffered(page: Page, offered: boolean): Promise<void> {
+  await expect(async () => {
+    await openScanMore(page)
+    const rows = await page.locator(CHECK).count()
+    await closeMore(page)
+    expect(rows, offered ? 'More offers Check it lines up' : 'More does not offer Check it lines up').toBe(offered ? 1 : 0)
+  }).toPass({ timeout: 10_000 })
+}
+
+/** Starts a drift check from More's row. More shuts as the row is pressed, and the check's taps go to the camera. */
+async function startCheck(page: Page): Promise<void> {
+  await openScanMore(page)
+  await page.locator(CHECK).click()
+  await expect(page.locator('dialog.fp-more-sheet')).toHaveCount(0)
+}
+
 test.describe('one scan, one frame', () => {
   test.setTimeout(240_000)
 
-  test('a shift after the calibration asks; Re-anchor ends the scan and calibrates the next one; Check drift measures the next shift', async ({ page, request }) => {
+  test('a shift after the calibration asks; Re-anchor ends the scan and calibrates the next one; Check it lines up measures the next shift', async ({ page, request }) => {
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
     const place = await createPlace(request, 'flow')
@@ -372,9 +400,9 @@ test.describe('one scan, one frame', () => {
         expect(projects.find((p) => p['projectId'] === place.id)?.['spatialFrame']?.method).toBe('two-point-ground')
       }).toPass({ timeout: 20_000 })
 
-      // Calibrated, recording, and nothing has happened: nothing is asked, and Check drift is on offer.
+      // Calibrated, recording, and nothing has happened: nothing is asked, and Check it lines up is on offer.
       await expect(page.locator(BANNER)).toBeHidden()
-      await expect(page.locator(CHECK)).toBeVisible()
+      await expectCheckOffered(page, true)
 
       // ── The runtime's frame shifts by a metre ──────────────────────────────────────────────────
       // From tick 0 on: the mock is frozen at whatever tick its walk had got to, so the shift is on at once.
@@ -390,7 +418,7 @@ test.describe('one scan, one frame', () => {
       )
       await expect(page.locator(`${BANNER} button`)).toHaveText(['Re-anchor here', 'Keep going'])
       await expect(button(page, 'reanchor')).toHaveAttribute('data-primary', 'true')
-      await expect(page.locator(CHECK)).toBeHidden()
+      await expectCheckOffered(page, false)
       // The HUD says so as well, and a scan that is held is not shown as ready, whatever it holds so far.
       await expect(page.locator('#camera-hud .fp-coach-hint')).toContainText('Recording paused', { timeout: 10_000 })
       await expect(page.locator('#camera-hud')).not.toHaveAttribute('data-verdict', 'ready')
@@ -415,7 +443,7 @@ test.describe('one scan, one frame', () => {
       await placeBothMarkers(page)
       // The second scan is calibrated in the epoch the runtime moved to, and is watched as the first was.
       await expect(page.locator(BANNER)).toBeHidden()
-      await expect(page.locator(CHECK)).toBeVisible()
+      await expectCheckOffered(page, true)
       await expect(async () => {
         const entries = await scanEntries(page, place.id)
         expect(entries, 'a second entry').toHaveLength(2)
@@ -431,7 +459,7 @@ test.describe('one scan, one frame', () => {
         expect(entries[1]).toMatchObject({ calibrationMethod: 'two-point-ground', calibrationStatus: 'provisional', calibrationCheckedBy: 'separation' })
       }).toPass({ timeout: 15_000 })
 
-      // ── Another shift, the other way: Keep going, then Check drift ─────────────────────────────
+      // ── Another shift, the other way: Keep going, then Check it lines up ───────────────────────
       await jumpAt(page, null)
       await expect(page.locator(BANNER)).toBeVisible({ timeout: 20_000 })
       await button(page, 'keep').click()
@@ -440,7 +468,7 @@ test.describe('one scan, one frame', () => {
       await expect(page.locator('#camera-hud')).not.toHaveAttribute('data-verdict', 'ready', { timeout: 10_000 })
       await expectShiftRecorded(page)
 
-      await page.locator(CHECK).click()
+      await startCheck(page)
       await expect(page.locator(`${BANNER} .reanchor-text`)).toHaveText('Tap the landmark again')
       await tapCanvas(page, LANDMARK_AT.x, LANDMARK_AT.y)
       await expect(page.locator(`${BANNER} .reanchor-text`)).toHaveText('Tap the heading marker', { timeout: 15_000 })
@@ -471,7 +499,7 @@ test.describe('one scan, one frame', () => {
       // The person may continue without calibrating the next scan: it has none, so nothing is offered for it.
       await page.locator('#project-calibration-skip').click()
       await expect(page.locator(CALIB)).toHaveCount(0)
-      await expect(page.locator(CHECK)).toBeHidden()
+      await expectCheckOffered(page, false)
       await expect(page.locator(BANNER)).toBeHidden()
       expect(pageErrors, 'the page threw nothing').toEqual([])
     } finally {
@@ -501,11 +529,11 @@ test.describe('one scan, one frame', () => {
       await expect(page.locator(BANNER)).toBeVisible({ timeout: 20_000 })
       await expect(page.locator(`${BANNER} .reanchor-text`)).toHaveText('Tracking was interrupted. Parts of this scan may be shifted.')
       await expect(page.locator(`${BANNER} button`)).toHaveText(['Re-anchor here', 'Keep going'])
-      await expect(page.locator(CHECK)).toBeHidden()
+      await expectCheckOffered(page, false)
 
       await button(page, 'keep').click()
       await expect(page.locator(BANNER)).toBeHidden()
-      await expect(page.locator(CHECK)).toBeVisible()
+      await expectCheckOffered(page, true)
       await expect(page.locator('#camera-hud')).not.toHaveAttribute('data-verdict', 'ready', { timeout: 10_000 })
       await expectShiftRecorded(page)
       expect(pageErrors, 'the page threw nothing').toEqual([])
@@ -534,7 +562,7 @@ test.describe('one scan, one frame', () => {
       // shifted, and a re-anchor would be measured against them. The person is told and nothing is held.
       await expect(page.locator('#status-text')).toContainText('Tracking was interrupted while the points were set', { timeout: 20_000 })
       await expect(page.locator(BANNER)).toBeHidden()
-      await expect(page.locator(CHECK)).toBeVisible()
+      await expectCheckOffered(page, true)
       await expect(page.locator('#camera-hud')).not.toHaveAttribute('data-verdict', 'ready', { timeout: 10_000 })
       await expectShiftRecorded(page)
       expect(pageErrors, 'the page threw nothing').toEqual([])
@@ -555,6 +583,6 @@ test.describe('one scan, one frame', () => {
     // The shift happens and the scan counts it, and the person is not asked.
     await expectShiftRecorded(page, 20_000)
     await expect(page.locator(BANNER)).toBeHidden()
-    await expect(page.locator(CHECK)).toBeHidden()
+    await expectCheckOffered(page, false)
   })
 })

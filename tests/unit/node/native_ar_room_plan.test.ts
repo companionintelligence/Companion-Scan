@@ -115,20 +115,18 @@ test('Room is off until the person turns it on, and reads off when storage canno
   assert.doesNotThrow(() => rememberRoomModel(true, storage({}, true)), 'storage that refuses keeps nothing, quietly')
 })
 
-test('the Room button is in More, hidden and off, and the page shows it only where Room is offered', () => {
-  const html = read('index.html')
-  const rail = html.slice(html.indexOf('<div id="scanner-action-rail"'), html.indexOf('<div id="side-panel">'))
-  const button = rail.match(/<button id="room-model-btn"([^>]*)>([\s\S]*?)<\/button>/)
-  assert.ok(button, 'the Room button is in the More sheet')
-  assert.match(button[1] ?? '', /\shidden\s/, 'hidden until the page finds RoomPlan runs here')
-  assert.match(button[1] ?? '', /aria-pressed="false"/)
-  assert.match(button[2] ?? '', /<span class="rail-state" aria-hidden="true">Off<\/span>/)
+test('Room outline is a row of More only where Room is offered, and a tap turns Room on or off', () => {
+  const sheets = read('src/ui/fp/walk-sheets.ts')
+  const row = sheets.slice(sheets.indexOf('if (deps.roomOffered()) {'), sheets.indexOf('if (deps.checkOffered()) {'))
+  assert.ok(row.length > 0, 'More asks whether Room is offered each time it opens')
+  assert.match(row, /title: WALK_COPY\.roomOutline, secondary: WALK_COPY\.roomOutlineLine, icon: 'square-dashed'/)
+  assert.match(row, /room\.id = 'room-model-btn'/)
   const main = read('src/main.ts')
-  const offered = main.indexOf('if (roomModelBtn && roomModelOffered(nativeProbe, nativeActive)) {')
-  assert.ok(offered > 0, 'the page asks whether Room is offered')
-  const unhidden = main.indexOf('roomModelBtn.hidden = false')
-  assert.ok(unhidden > offered && unhidden < main.indexOf('}', main.indexOf('addEventListener', unhidden)), 'and unhides the button only then')
-  assert.equal(main.split('roomModelBtn.hidden = false').length - 1, 1, 'nowhere else')
+  assert.match(main, /const roomOffered = roomModelOffered\(nativeProbe, nativeActive\)/)
+  assert.match(main, /roomOffered: \(\) => roomOffered,\n\s*room: toggleRoomModel,/)
+  const toggle = main.slice(main.indexOf('function toggleRoomModel(): void {'), main.indexOf('// ── Person capture'))
+  assert.match(toggle, /rememberRoomModel\(!roomModelWanted\(\)\)/)
+  assert.ok(!read('index.html').includes('room-model-btn'), 'the rail\'s button went with it')
 })
 
 test('Stop takes the room before the save, only with Room on and a provider that can, and only that save carries it', () => {

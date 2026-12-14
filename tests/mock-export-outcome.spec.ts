@@ -54,8 +54,9 @@ async function scanThenOpenPanel(page: Page, confirmLowQuality = true): Promise<
   await startArScan(page, { confirmLowQuality })
   await page.waitForTimeout(1_200)
   await page.click('#capture-btn')
+  // The camera's Things button names this walk's count in its label, "Things, N".
   await expect
-    .poll(async () => Number(await page.locator('#panel-toggle').getAttribute('data-count') ?? '0'),
+    .poll(async () => Number(/(\d+)$/.exec(await page.locator('#things-btn').getAttribute('aria-label') ?? '')?.[1] ?? '0'),
       { timeout: 45_000 })
     .toBeGreaterThan(0)
   await openScanSheet(page, 'save')

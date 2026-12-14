@@ -16,10 +16,9 @@ import { startArScan } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
 import { openYourPlaces } from './support/home'
 
-test('the gimbal link stays hidden for visitors', async ({ page }) => {
+test('the scanner page has no gimbal link: Gimbal Control is a Developer tool', async ({ page }) => {
   await page.goto('/?mock=xr8')
-  await expect(page.locator('#gimbal-link')).toHaveAttribute('hidden', '')
-  await expect(page.locator('#gimbal-link')).toBeHidden()
+  await expect(page.locator('#gimbal-link')).toHaveCount(0)
 })
 
 test('the first-run copy names the prompt the phone shows', async ({ page }) => {
@@ -54,7 +53,7 @@ test('a blank new-place save explains itself under the name it needs', async ({ 
 
 test('the scan sheet takes the taps in its own top corner, not what is beneath it', async ({ page }) => {
   await startArScan(page, { waitForPoints: false })
-  await page.click('#panel-toggle')
+  await openScanSheet(page)
   const panel = page.locator('#side-panel')
   await expect(panel).toHaveClass(/open/, { timeout: 10_000 })
   // The sheet slides up over 0.3s. Measure only once it has landed.
@@ -77,7 +76,7 @@ test('the first-run overlay is a labelled dialog and takes focus', async ({ page
 
 test('the panel controls meet the 44px target floor', async ({ page }) => {
   await startArScan(page, { waitForPoints: false })
-  await page.click('#panel-toggle')
+  await openScanSheet(page)
   await expect(page.locator('#side-panel')).toHaveClass(/open/, { timeout: 10_000 })
   const byTab = [
     ['objects', '.ci-icon-btn--sm[aria-label="Close panel"]'],

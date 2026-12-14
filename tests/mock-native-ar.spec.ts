@@ -13,7 +13,9 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { AUTO_CAPTURE_KEY } from '../src/shared/storage-keys'
-import { openScanMore } from './support/scan-more'
+import { WALK_COPY } from '../src/ui/fp/walk-copy'
+import { openScanHistory, openScanMore } from './support/scan-more'
+import { openScanSheet } from './support/scan-sheet'
 import { startArScan } from './support/start-scan'
 
 /** Where the native layer shows the camera picture, in CSS pixels of the page: what start() answers with. */
@@ -209,12 +211,15 @@ test.describe('native AR runtime', () => {
       expect(picture.y, 'black above the picture').toBeGreaterThan(110)
       expect(852 - (picture.y + picture.height), 'black below the picture').toBeGreaterThan(110)
 
-      // The Tag control arms the next tap on the camera view. The tap goes to the native layer's hit test as a point of the
-      // picture, in fractions of its width and height, which is the box the canvas has to be. Tag waits in More until
-      // ticket 0008 of wave 29 makes it Add a thing, and a tap on it closes the sheet.
+      // More's Add a thing arms the next tap on the camera view. The tap goes to the native layer's hit test as a point of
+      // the picture, in fractions of its width and height, which is the box the canvas has to be. A tap on the row closes
+      // More, and the camera's plate says what to do, with Cancel in the well.
       await openScanMore(page)
-      await page.locator('#add-tag-btn').click()
-      await expect(page.locator('#add-tag-btn')).toHaveAttribute('aria-pressed', 'true')
+      await page.locator('dialog.fp-more-sheet #add-thing-btn').click()
+      await expect(page.locator('dialog.fp-more-sheet')).toHaveCount(0)
+      await expect(page.locator('#camera-hud')).toHaveClass(/is-adding/)
+      await expect(page.locator('#camera-hud .fp-coach-line')).toHaveText(WALK_COPY.plate)
+      await expect(page.locator('#camera-hud .fp-cam-cancel')).toBeVisible()
       // One tap may ask more than once (a read that finds nothing is tried again), so the points are counted as distinct ones.
       const asked = async () => {
         const points: Array<{ x: number; y: number }> = []
@@ -226,7 +231,7 @@ test.describe('native AR runtime', () => {
       const above = { x: 200, y: 100 }
       const first = { x: 120, y: 330 }
       const below = { x: 200, y: 740 }
-      // High in the picture: the first tap's read finds nothing, and the toast that says so sits above the floor map.
+      // High in the picture, clear of the plate, which says the first tap's read found nothing.
       const second = { x: 300, y: 250 }
       const onCamera = (point: { x: number; y: number }) => page.evaluate(({ x, y }) => document.elementFromPoint(x, y) instanceof HTMLCanvasElement, point)
       const fractionsOf = (point: { x: number; y: number }) => ({ x: (point.x - picture.x) / picture.width, y: (point.y - picture.y) / picture.height })
@@ -236,6 +241,8 @@ test.describe('native AR runtime', () => {
       expect(await onCamera(first), 'nothing of the HUD over the first tap').toBe(true)
       await page.mouse.click(first.x, first.y)
       await expect.poll(async () => (await asked()).length).toBe(1)
+      // Nothing was found there (the stand-in's hit test finds nothing), so the mode stays on for another try.
+      await expect(page.locator('#camera-hud .fp-coach-line')).toHaveText(WALK_COPY.miss)
       await page.mouse.click(below.x, below.y)
       expect(await onCamera(second), 'nothing of the HUD over the second tap').toBe(true)
       await page.mouse.click(second.x, second.y)
@@ -296,7 +303,7 @@ test.describe('native AR runtime', () => {
     await expect(page.locator('#autosave-status')).toContainText('Not uploaded', { timeout: 15_000 })
   })
 
-  test('auto-capture is on by default, uploads nothing until Finish, and is remembered once off', async ({ page }) => {
+  test('auto-capture is on by default, uploads nothing until Finish, and is remembered once Settings turns it off', async ({ page }) => {
     await installFakeScanAR(page, { failStart: null })
     let uploads = 0
     await page.route('**/upload-scan', async (route) => {
@@ -304,7 +311,9 @@ test.describe('native AR runtime', () => {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-test.glb' }) })
     })
     await startArScan(page, { url: '/?ar=native&mock=xr8', autoCapture: true })
-    await expect(page.locator('#auto-capture-btn')).toHaveClass(/active/)
+    // With Auto photos on the camera takes the photos itself, so it shows no shutter (decision 6 of wave 29).
+    await expect(page.locator('#camera-hud')).toBeVisible()
+    await expect(page.locator('#capture-btn')).toBeHidden()
     const taken = () => page.evaluate(() => (window as unknown as { __scanAR: { captures: number } }).__scanAR.captures)
     await expect.poll(taken, { timeout: 20_000 }).toBeGreaterThan(0)
     await expect(page.locator('#autosave-status')).toContainText('Saves when you stop', { timeout: 30_000 })
@@ -315,11 +324,21 @@ test.describe('native AR runtime', () => {
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
     expect(uploads, 'one upload for the walk, from Stop').toBe(1)
 
-    await startArScan(page, { url: '/?ar=native&mock=xr8', autoCapture: true })
-    await openScanMore(page)
-    await page.locator('#auto-capture-btn').click()
-    await expect(page.locator('#auto-capture-btn')).not.toHaveClass(/active/)
+    // A walk has no Auto photos control: it is a developer switch in Home's Settings (About > Developer tools).
+    await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click()
+    const settings = page.locator('.fp-page.fp-settings').last()
+    const row = (title: string) => settings.locator('.fp-row').filter({ has: page.locator('.fp-row-title', { hasText: new RegExp(`^${title}$`) }) })
+    await row('About').click()
+    await row('Developer tools').click()
+    const auto = settings.getByRole('switch', { name: 'Auto photos' })
+    await expect(auto).toHaveAttribute('aria-checked', 'true')
+    await auto.click()
+    await expect(auto).toHaveAttribute('aria-checked', 'false')
     expect(await page.evaluate((key) => localStorage.getItem(key), AUTO_CAPTURE_KEY)).toBe('off')
+
+    // The next walk keeps the answer: the shutter is back, for the photos the person takes.
+    await startArScan(page, { url: '/?ar=native&mock=xr8', autoCapture: true })
+    await expect(page.locator('#capture-btn')).toBeVisible()
   })
 
   test('the shutter is free while a photo is still being identified, and Stop can wait for them', async ({ page }) => {
@@ -357,16 +376,14 @@ test.describe('native AR runtime', () => {
     await session.send('Emulation.setSafeAreaInsetsOverride' as never, { insets: { top: 59 } } as never)
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
 
-    await openScanMore(page)
-    await page.locator('#finish-scan-btn').click()
+    await openScanSheet(page, 'save')
     await expect(page.locator('#side-panel')).toHaveClass(/open/)
     const panelClose = page.getByRole('button', { name: 'Close panel' })
     await expect.poll(async () => (await panelClose.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(59)
     await panelClose.click()
     await expect(page.locator('#side-panel')).not.toHaveClass(/open/)
 
-    await openScanMore(page)
-    await page.locator('#history-btn').click()
+    await openScanHistory(page)
     await expect.poll(async () => (await page.locator('#history-close').boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(59)
   })
 

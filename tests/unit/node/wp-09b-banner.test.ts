@@ -1,6 +1,6 @@
 /**
- * The screen half of the re-anchor flow (WP-09b, src/ar/reanchor-banner.ts): one banner that asks, one control that
- * starts a drift check, and the canvas taps a check waits for.
+ * The screen half of the re-anchor flow (WP-09b, src/ar/reanchor-banner.ts): one banner that asks, and the canvas taps
+ * a check waits for. A check starts from More's Check it lines up row (wave 29's A14), which the walk's tests cover.
  *
  * Driven against a small stand-in for the document (the standard calls the view makes and nothing else), as
  * wp-calibration-modal.test.ts does for the calibration card. What it cannot say is how the banner looks or whether a
@@ -13,7 +13,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   BANNER_ID,
-  CHECK_BUTTON_ID,
   createReanchorView,
 } from '../../../src/ar/reanchor-banner.ts'
 import { readFileSync } from 'node:fs'
@@ -120,7 +119,6 @@ function setup() {
     taps,
     checks: () => checks,
     banner: () => doc.getElementById(BANNER_ID),
-    check: () => doc.getElementById(CHECK_BUTTON_ID),
     buttons: () => doc.getElementById(BANNER_ID)?.all((node) => node.tag === 'button') ?? [],
   }
 }
@@ -144,18 +142,16 @@ test('a view that has shown nothing has added nothing to the page: no markup, no
   assert.equal(s.canvas.listeners.size, 0)
 })
 
-test('the first prompt builds the banner and the control hidden, injects no stylesheet, and listens to the canvas', () => {
+test('the first prompt builds the banner, injects no stylesheet, and listens to the canvas', () => {
   const s = setup()
   s.view.showPrompt(prompt())
   assert.ok(s.banner())
-  assert.ok(s.check())
-  assert.equal(s.check()!.hidden, true, 'the control stays hidden until it is asked for')
   assert.equal(s.doc.head.children.length, 0, 'the rules are in the page stylesheet: nothing is injected')
   assert.deepEqual([...s.canvas.listeners.keys()].sort(), ['pointerdown', 'touchstart'])
   s.view.showPrompt(prompt())
   s.view.hidePrompt()
   assert.equal(s.doc.head.children.length, 0, 'still nothing injected')
-  assert.equal(s.doc.body.children.length, 2, 'and one banner and one control')
+  assert.equal(s.doc.body.children.length, 1, 'and one banner')
 })
 
 test('a second view on the same page adds no stylesheet either', () => {
@@ -166,12 +162,11 @@ test('a second view on the same page adds no stylesheet either', () => {
   assert.equal(s.doc.head.children.length, 0)
 })
 
-test('the control is built when it is first wanted, even before any prompt', () => {
+test('Check it lines up is a row of More, so the view draws no control of its own for it', () => {
   const s = setup()
   s.view.setCheckButton({ visible: true })
-  assert.equal(s.check()?.hidden, false)
-  s.view.setCheckButton({ visible: false })
-  assert.equal(s.check()?.hidden, true)
+  assert.equal(s.doc.body.children.length, 0)
+  assert.equal(s.canvas.listeners.size, 0)
 })
 
 // ── The banner ──────────────────────────────────────────────────────────────────────────────────────
@@ -230,20 +225,6 @@ test('words are written as text, never as markup', () => {
   assert.equal(s.banner()!.all((node) => node.tag === 'img' || node.tag === 'b').length, 0)
 })
 
-// ── The control ─────────────────────────────────────────────────────────────────────────────────────
-
-test('the Check drift control says so, explains itself to assistive technology, and asks the flow when pressed', () => {
-  const s = setup()
-  s.view.setCheckButton({ visible: true })
-  const button = s.check()!
-  assert.equal(button.textContent, 'Check drift')
-  assert.equal(button.getAttribute('type'), 'button')
-  assert.match(button.getAttribute('title') ?? '', /Tap the landmark again/)
-  assert.match(button.getAttribute('aria-label') ?? '', /^Check drift: /)
-  button.click()
-  assert.equal(s.checks(), 1)
-})
-
 // ── Taps ────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A canvas event with no preventDefault: calling it would throw, and the tap belongs to whoever else listens. */
@@ -251,7 +232,7 @@ const touch = (clientX: number, clientY: number, count = 1) => ({ touches: Array
 
 test('a single-finger touch is reported as normalised canvas coordinates', () => {
   const s = setup()
-  s.view.setCheckButton({ visible: true })
+  s.view.showPrompt(prompt())
   s.canvas.fire('touchstart', touch(210, 420))
   s.canvas.fire('touchstart', touch(10, 20))
   s.canvas.fire('touchstart', touch(410, 820))
@@ -260,7 +241,7 @@ test('a single-finger touch is reported as normalised canvas coordinates', () =>
 
 test('a pinch is not a tap, and a touch with no point is not one either', () => {
   const s = setup()
-  s.view.setCheckButton({ visible: true })
+  s.view.showPrompt(prompt())
   s.canvas.fire('touchstart', touch(210, 420, 2))
   s.canvas.fire('touchstart', { touches: [] })
   assert.deepEqual(s.taps, [])
@@ -268,7 +249,7 @@ test('a pinch is not a tap, and a touch with no point is not one either', () => 
 
 test('a mouse or controller press is a tap, and the pointer event a touch makes beside its touch event is not a second one', () => {
   const s = setup()
-  s.view.setCheckButton({ visible: true })
+  s.view.showPrompt(prompt())
   s.canvas.fire('pointerdown', { pointerType: 'mouse', clientX: 110, clientY: 220 })
   s.canvas.fire('pointerdown', { pointerType: 'touch', clientX: 110, clientY: 220 })
   assert.deepEqual(s.taps, [[0.25, 0.25]])
@@ -276,7 +257,7 @@ test('a mouse or controller press is a tap, and the pointer event a touch makes 
 
 test('a canvas with no size reports nothing: a tap there would divide by zero', () => {
   const s = setup()
-  s.view.setCheckButton({ visible: true })
+  s.view.showPrompt(prompt())
   s.canvas.rect = { left: 0, top: 0, width: 0, height: 800 }
   s.canvas.fire('touchstart', touch(5, 5))
   s.canvas.rect = { left: 0, top: 0, width: 400, height: 0 }
@@ -286,29 +267,23 @@ test('a canvas with no size reports nothing: a tap there would divide by zero', 
 
 // ── The rules ───────────────────────────────────────────────────────────────────────────────────────
 
-test('the rules keep the camera tappable around the banner, and a hidden banner or control really is hidden', () => {
+test('the rules keep the camera tappable around the banner, and a hidden banner really is hidden', () => {
   assert.match(REANCHOR_CSS, new RegExp(`#${BANNER_ID} \\{[^}]*pointer-events: auto`), 'the banner takes pointer events itself')
   assert.match(REANCHOR_CSS, new RegExp(`#${BANNER_ID}\\[hidden\\] \\{ display: none; \\}`))
-  assert.match(REANCHOR_CSS, new RegExp(`#${CHECK_BUTTON_ID}\\[hidden\\] \\{ display: none; \\}`))
   assert.match(REANCHOR_CSS, /\.reanchor-detail\[hidden\] \{ display: none; \}/)
   // Each rule on its own: a 44 px rule elsewhere in the sheet must not stand in for the one that is missing.
   const bannerButton = new RegExp(`#${BANNER_ID} button \\{([^}]*)\\}`).exec(REANCHOR_CSS)
   assert.ok(bannerButton, 'a rule for the banner\'s buttons')
   assert.match(bannerButton![1]!, /min-height: 44px/, 'a thumb can hit a button of the banner')
-  const checkButton = new RegExp(`#${CHECK_BUTTON_ID} \\{([^}]*)\\}`).exec(REANCHOR_CSS)
-  assert.ok(checkButton, 'a rule for the Check drift control')
-  assert.match(checkButton![1]!, /min-height: 44px/, 'and of the Check drift control')
   assert.doesNotMatch(REANCHOR_CSS, /inset: 0|top: 0;[^}]*bottom: 0/, 'it is not a full-screen layer, which would swallow every tap on the camera')
 })
 
-test('the banner and Check drift stay above the capture bar, and no rail narrows the banner on a phone', () => {
+test('the banner stays above the capture bar, and no rail narrows it on a phone', () => {
   assert.doesNotMatch(REANCHOR_CSS, /\+ 62px/, 'nothing runs down the right edge to stop short of')
   // The capture bar's shutter is 74 px tall and 14 px up from the bottom, so the bar ends 88 px up.
   const barTop = 14 + 74
   const bottom = /#reanchor-banner \{[^}]*bottom: calc\(max\(18px, env\(safe-area-inset-bottom\)\) \+ (\d+)px\)/.exec(REANCHOR_CSS)
   assert.ok(bottom && Number(bottom[1]) + 18 > barTop, `the banner's lower edge is ${Number(bottom?.[1]) + 18} px up and the bar's upper edge ${barTop}`)
-  const check = new RegExp(`#${CHECK_BUTTON_ID} \\{[^}]*bottom: calc\\((\\d+)px \\+ env\\(safe-area-inset-bottom\\)\\)`).exec(REANCHOR_CSS)
-  assert.ok(check && Number(check[1]) > barTop, 'Check drift starts above the bar, so it covers none of its buttons')
 })
 
 test('the banner sits below the calibration overlay, so the two never fight for the same place on the screen', () => {

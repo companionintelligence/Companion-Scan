@@ -28,7 +28,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { startArScan } from './support/start-scan'
 import { requireUsableInferenceEngine } from './support/inference-engine'
-import { openScanMore } from './support/scan-more'
+import { openScanHistory } from './support/scan-more'
 import { openScanSheet } from './support/scan-sheet'
 
 // The database name is load-bearing and deliberately not renameable — see the
@@ -91,6 +91,11 @@ async function seedOlderSession(page: Page, sessionId: string): Promise<void> {
   }), { dbName: DB_NAME, id: sessionId })
 }
 
+/** This walk's things, as the camera's Things button names them in its label, "Things, N". */
+async function thingsCount(page: Page): Promise<number> {
+  return Number(/(\d+)$/.exec(await page.locator('#things-btn').getAttribute('aria-label') ?? '')?.[1] ?? '0')
+}
+
 async function bootComplete(page: Page): Promise<void> {
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
 }
@@ -139,8 +144,7 @@ async function scanAndCapture(page: Page): Promise<void> {
   await page.click('#capture-btn')
 
   await expect
-    .poll(async () => Number(await page.locator('#panel-toggle').getAttribute('data-count') ?? '0'),
-      { timeout: 45_000, message: 'expected a detection to reach the store' })
+    .poll(() => thingsCount(page), { timeout: 45_000, message: 'expected a detection to reach the store' })
     .toBeGreaterThan(0)
 }
 
@@ -156,7 +160,7 @@ test.describe('scan persistence across a reload', () => {
     await startArScan(page)
 
     // The record is back, but none of it is in this run's view: nothing is counted and no pin is drawn.
-    expect(await page.locator('#panel-toggle').getAttribute('data-count'), 'the panel counts this run only').toBe('')
+    await expect(page.locator('#things-btn'), 'Things counts this run only').toHaveAccessibleName('Things, 0')
     await expect(page.locator('.fp-ar'), 'an earlier run\'s object has no mark in this run\'s view').toHaveCount(0)
     await openScanSheet(page, 'save')
     await expect(page.locator('#panel-export-glb-btn'), 'nothing of this run to export, so nothing is exported').toBeDisabled()
@@ -164,8 +168,7 @@ test.describe('scan persistence across a reload', () => {
     await page.getByRole('button', { name: 'Close panel' }).click()
 
     // They are in the history drawer, and it says why they are not in the view.
-    await openScanMore(page)
-    await page.click('#history-btn')
+    await openScanHistory(page)
     const card = page.locator('#history-body [data-session-id]').first()
     await expect(card).toBeVisible({ timeout: 10_000 })
     await card.locator(':scope > div').first().click()
@@ -186,7 +189,7 @@ test.describe('scan persistence across a reload', () => {
 
     // The second run: a new page load, a new capture, in the same stored session.
     await scanAndCapture(page)
-    const thisRun = Number(await page.locator('#panel-toggle').getAttribute('data-count') ?? '0')
+    const thisRun = await thingsCount(page)
     expect(thisRun).toBeGreaterThan(0)
 
     // The record holds both runs' objects: this run's merge did not touch, overwrite or absorb the earlier ones.

@@ -16,11 +16,11 @@ import assert from 'node:assert/strict'
 import {
   CONFIRM_DELETE_SCANS_TEXT,
   confirmDeleteText,
+  firstRunWhere,
   KEYFRAME_CONSENT_COPY,
   KeyframeConsent,
   KeyframeSessionLedger,
   ledgerNote,
-  serverLine,
   type ConsentStorage,
 } from '../../../src/capture/keyframe-consent.ts'
 import { KeyframeConsentController, type StreamerPort } from '../../../src/capture/keyframe-consent-controller.ts'
@@ -165,14 +165,16 @@ test('the dialog says what is sent, where it goes and that it stops at once, and
   await onPage(async ({ dialog }) => {
     const asking = askKeyframeConsent('scan.example.ts.net')
     const shown = dialog()
-    assert.equal(shown.all().find((el) => el.tag === 'h2')?.textContent, KEYFRAME_CONSENT_COPY.title)
-    assert.deepEqual(text(shown), [KEYFRAME_CONSENT_COPY.line, ...KEYFRAME_CONSENT_COPY.details, serverLine('scan.example.ts.net')])
-    const labels = buttons(shown).filter((b) => b.id.startsWith('keyframe-consent-')).map((b) => b.textContent)
-    assert.deepEqual(labels, ['Allow', 'Not now'])
+    // Your first room's question (A04), word for word, asked again by More's Photos for 3D (A14).
+    assert.equal(shown.all().find((el) => el.tag === 'h2')?.textContent, KEYFRAME_CONSENT_COPY.firstRun.title)
+    assert.deepEqual(text(shown), [KEYFRAME_CONSENT_COPY.firstRun.body, firstRunWhere('scan.example.ts.net')])
+    const answers = buttons(shown).filter((b) => b.id.startsWith('keyframe-consent-'))
+    assert.deepEqual(answers.map((b) => b.textContent), ['Send photos for 3D', 'Not now'])
+    assert.equal(answers[0]!.className, answers[1]!.className, 'the same size and style, so no is as easy as yes')
     shown.byId('keyframe-consent-decline').emit('click')
     assert.equal(await asking, false)
   })
-  assert.deepEqual(consentDialogParagraphs('h'), [KEYFRAME_CONSENT_COPY.line, ...KEYFRAME_CONSENT_COPY.details, 'Server: h'])
+  assert.deepEqual(consentDialogParagraphs('h'), [KEYFRAME_CONSENT_COPY.firstRun.body, firstRunWhere('h')])
 })
 
 test('only Allow is a yes: Not now, the close button and Escape are each a no', async () => {
@@ -206,7 +208,7 @@ test('the dialog puts text in with textContent, so nothing it shows is read as m
     const asking = askKeyframeConsent('<img src=x onerror=alert(1)>')
     const shown = dialog()
     const server = text(shown).at(-1)!
-    assert.equal(server, 'Server: <img src=x onerror=alert(1)>')
+    assert.equal(server, firstRunWhere('<img src=x onerror=alert(1)>'))
     assert.equal(shown.all().some((el) => el.tag === 'img'), false)
     shown.byId('keyframe-consent-decline').emit('click')
     await asking

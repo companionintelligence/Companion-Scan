@@ -28,7 +28,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { QUEUED_OFFLINE_HEADER } from '../src/shared/offline-queue'
 import { startArScan } from './support/start-scan'
-import { openScanMore } from './support/scan-more'
+import { openScanHistory } from './support/scan-more'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { openScanSheet } from './support/scan-sheet'
@@ -264,7 +264,7 @@ test.describe('mobile scanner flow screenshots', () => {
     // The empty panel is where the "No objects yet" copy and the greyed-out
     // export actions live, and it is the first thing a curious user opens. The
     // populated one needs a stubbed /infer, so it lives in the group below.
-    await page.click('#panel-toggle')
+    await openScanSheet(page, 'objects')
     await page.locator('#side-panel').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {})
     await page.waitForTimeout(500)
     await shot(page, '14-detections-panel-empty.png')
@@ -276,8 +276,7 @@ test.describe('mobile scanner flow screenshots', () => {
     // own best-effort wait for whatever it needs to render below.
     await startArScan(page, { waitForPoints: false })
     await page.waitForTimeout(2500)
-    await openScanMore(page)
-    await page.click('#history-btn')
+    await openScanHistory(page)
     await page.locator('#history-drawer').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {})
     await page.waitForTimeout(600)
     await shot(page, '16-history-drawer.png')
@@ -376,11 +375,12 @@ test.describe('mobile detections and export result states', () => {
     await startArScan(page, { confirmLowQuality })
     await page.waitForTimeout(1_200)
     await page.click('#capture-btn')
+    // The camera's Things button names this walk's count in its label, "Things, N".
     await expect
-      .poll(async () => Number(await page.locator('#panel-toggle').getAttribute('data-count') ?? '0'),
+      .poll(async () => Number(/(\d+)$/.exec(await page.locator('#things-btn').getAttribute('aria-label') ?? '')?.[1] ?? '0'),
         { timeout: 45_000 })
       .toBeGreaterThan(0)
-    await page.click('#panel-toggle')
+    await openScanSheet(page, 'objects')
     await page.locator('#side-panel').waitFor({ state: 'visible', timeout: 10_000 })
   }
 

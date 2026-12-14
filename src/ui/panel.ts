@@ -67,7 +67,8 @@ export class SidePanel {
   private panel: HTMLElement
   private content: HTMLElement
   private footer: HTMLElement
-  private toggle: HTMLButtonElement
+  /** A page's own button for the panel, if it has one. The phone's camera has none: Things is its sheet (A13). */
+  private toggle: HTMLButtonElement | null
   private isOpen = false
   private readonly _tabs = new Map<PanelTab, HTMLButtonElement>()
   /** Set on a read-only page by setReadOnly(). Clear then erases and resets nothing (MAIN10-5). */
@@ -133,7 +134,7 @@ export class SidePanel {
     this.panel = document.getElementById('side-panel')!
     this.content = document.getElementById('panel-content')!
     this.footer = document.getElementById('panel-footer')!
-    this.toggle = document.getElementById('panel-toggle') as HTMLButtonElement
+    this.toggle = document.getElementById('panel-toggle') as HTMLButtonElement | null
   }
 
   mount(): void {
@@ -177,7 +178,7 @@ export class SidePanel {
     })
 
     // ── Toggle button (outside panel) ──────────────────────────────────────
-    this.toggle.addEventListener('click', () => this.setOpen(!this.isOpen, 'objects'))
+    this.toggle?.addEventListener('click', () => this.setOpen(!this.isOpen, 'objects'))
 
     // ── Footer buttons ─────────────────────────────────────────────────────
     // Says why the export actions are unavailable. _setActionsEnabled() shows it
@@ -442,7 +443,7 @@ export class SidePanel {
     // The help button sits in the panel's top corner; while the panel is open that corner belongs to the panel.
     document.body.classList.toggle('side-panel-open', open)
     const count = this.store.currentRunDetections().size
-    this.toggle.setAttribute('data-count', count > 0 ? String(count) : '')
+    this.toggle?.setAttribute('data-count', count > 0 ? String(count) : '')
   }
 
   /** Update the AI engine toggle to reflect the current active mode. */
@@ -573,7 +574,7 @@ export class SidePanel {
       this._editing = null
     }
     const count = dets.size
-    this.toggle.setAttribute('data-count', count > 0 ? String(count) : '')
+    this.toggle?.setAttribute('data-count', count > 0 ? String(count) : '')
     this._setActionsEnabled(count > 0)
 
     if (count === 0) {
