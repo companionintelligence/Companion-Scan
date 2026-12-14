@@ -60,13 +60,13 @@ test('desktop build generates all required platform icons', () => {
   assert.match(pkg.scripts.build, /npm run icons && tauri build/);
 });
 
-// The app was "Companion Scan" up to 0.2.2. These keep its installers upgrading one another under the new name:
-// the MSI by the upgrade code Tauri derived from the old name, deb and rpm by replacing the old package.
+// Earlier builds installed as companion-scan or scan-editor. The MSI keeps the upgrade code Tauri derived from the old name;
+// deb and rpm replace both packages, so the new build upgrades either one in place.
 test('a build under the new name replaces an installed Companion Scan', () => {
   assert.equal(config.bundle.windows.wix.upgradeCode, 'dc662131-829b-56e5-ac01-0ed6ead45284');
-  assert.deepEqual(config.bundle.linux.deb.replaces, ['companion-scan']);
-  assert.deepEqual(config.bundle.linux.deb.conflicts, ['companion-scan']);
-  assert.deepEqual(config.bundle.linux.rpm.obsoletes, ['companion-scan']);
+  assert.deepEqual(config.bundle.linux.deb.replaces, ['companion-scan', 'scan-editor']);
+  assert.deepEqual(config.bundle.linux.deb.conflicts, ['companion-scan', 'scan-editor']);
+  assert.deepEqual(config.bundle.linux.rpm.obsoletes, ['companion-scan', 'scan-editor']);
 });
 
 const capabilities = JSON.parse(await readFile(path.join(here, '../src-tauri/capabilities/default.json'), 'utf8'));
