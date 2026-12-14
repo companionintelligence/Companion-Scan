@@ -178,8 +178,10 @@ from named points: the points the truth names with a position, and the predictio
 **What each side provides.** The truth: `points` with at least 3 named points, positions in the truth's frame. They need not be
 objects: the corners of the floor, the ends of a wall at floor level and a door jamb are good, and the ones the scale pairs use
 can be the same. The prediction: `points` with the same names, placed in its own frame (read off the scan, tapped in a viewer,
-or given by an adapter that has them). Only the names both give are used; the others are listed in the JSON report
-(`truthOnly`, `predictionOnly`). Each scan has its own fit.
+or written by whatever produced the file). Only the plain prediction format carries `points` today: a Scan world file, a scan
+sidecar and `openxr_list_spatial_entities` output give none, so a prediction read from one of them is refused until its output
+is written as a plain file with the points added. Only the names both sides give are used; the others are listed in the JSON
+report (`truthOnly`, `predictionOnly`). Each scan has its own fit.
 
 **The fit.** A turn about the vertical axis and a shift, `q = R_y(yaw) p + shift`, and with `--register-scale` also one uniform
 scale, `q = s R_y(yaw) p + shift`, where `p` is a point in the prediction's frame and `q` its place in the truth's. It is found in

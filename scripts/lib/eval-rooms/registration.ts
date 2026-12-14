@@ -218,7 +218,9 @@ export function fitRegistration(truth: TruthRoom, set: PredictionSet, options: R
   const truthNames = Object.keys(truth.points)
   const predictionNames = Object.keys(set.points)
   if (truthNames.length === 0) throw new RegistrationError('the truth room has no named points to register by: add "points" to its file (at least 3, spread around the room)')
-  if (predictionNames.length === 0) throw new RegistrationError('the prediction names no points: give "points" with the truth\'s point names (at least 3), placed in the prediction\'s own frame')
+  if (predictionNames.length === 0) {
+    throw new RegistrationError('the prediction names no points: give "points" with the truth\'s point names (at least 3), placed in the prediction\'s own frame. Only the plain prediction format carries points; a Scan world file, a sidecar and spatial entities do not')
+  }
   const shared = truthNames.filter((name) => name in set.points)
   const truthOnly = truthNames.filter((name) => !(name in set.points))
   const predictionOnly = predictionNames.filter((name) => !(name in truth.points))
