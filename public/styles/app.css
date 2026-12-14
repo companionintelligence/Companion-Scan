@@ -4035,6 +4035,42 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-error.is-warn { border-color: var(--warning); }
 .page-scan .fp-error.is-warn > .fp-icon { color: var(--warning); }
 
+/* ===== REDESIGN (wave 29): the footprint (src/ui/fp/footprint.ts) ===== */
+/* The geometry is in the SVG; only colour, stroke and type are here, so a page's theme and a camera's .fp-stage colour
+   every drawing. A01's still Living room (room-art.ts) is the same drawing. */
+.page-scan .fp-footprint { position: relative; line-height: 0; }
+.page-scan .fp-footprint-svg { display: block; overflow: visible; }
+.page-scan .fp-footprint-svg :is(.fp-seen, .fp-little) { fill: var(--scan-tile-seen); }
+.page-scan .fp-footprint-svg .fp-unseen { fill: none; stroke: var(--scan-tile-unseen); stroke-width: 1; }
+.page-scan .fp-footprint-svg .fp-casing { fill: none; stroke: var(--scan-fp-ink); stroke-linecap: round; stroke-linejoin: round; }
+.page-scan .fp-footprint-svg .fp-trail { fill: none; stroke: var(--scan-trail); stroke-linecap: round; stroke-linejoin: round; }
+.page-scan .fp-footprint-svg .fp-wedge { fill: var(--scan-trail); fill-opacity: 0.3; }
+.page-scan .fp-footprint-svg .fp-you { fill: var(--scan-tile-seen); stroke: var(--scan-fp-ink); stroke-width: 2; stroke-linejoin: round; }
+.page-scan .fp-footprint-svg .fp-dot { fill: var(--scan-fp-dot); }
+.page-scan .fp-footprint-svg .fp-dot-ring { fill: var(--scan-tile-seen); }
+.page-scan .fp-footprint-svg .fp-plate { fill: var(--scan-fp-ink); }
+.page-scan .fp-footprint-svg .fp-name { fill: var(--scan-fp-ink-text); font: 600 13px var(--font-sans); letter-spacing: 0; }
+.page-scan .fp-footprint-svg .fp-room { fill: var(--scan-fp-ink-text); font: 600 14px var(--font-sans); letter-spacing: 0; }
+.page-scan .fp-footprint-svg .fp-scale { stroke: var(--foreground); stroke-width: 1.5; fill: none; stroke-linecap: square; }
+.page-scan .fp-footprint-svg .fp-scale-t { fill: var(--foreground); font: 600 13px var(--font-sans); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.page-scan .fp-footprint-svg .fp-dash { fill: none; stroke: var(--scan-control-line); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.page-scan .fp-footprint-svg .fp-wall { stroke: var(--foreground); stroke-width: 3; stroke-linecap: square; }
+.page-scan .fp-footprint-svg .fp-wall.is-tapped { stroke: var(--primary); stroke-width: 5; }
+.page-scan .fp-footprint-svg .fp-wall-end { fill: var(--primary); stroke: var(--scan-fp-ink); stroke-width: 2; }
+.page-scan .fp-footprint-svg .fp-compass-arrow { fill: var(--foreground); }
+.page-scan .fp-footprint-svg .fp-compass-needle { stroke: var(--foreground); stroke-width: 2; stroke-linecap: round; }
+.page-scan .fp-footprint-svg .fp-paused-plate { fill: var(--scan-fp-ink); }
+.page-scan .fp-footprint-svg .fp-paused-t { fill: var(--scan-fp-ink-text); font: 600 13px var(--font-sans); letter-spacing: 0; }
+.page-scan .fp-footprint-svg .fp-emptydot { fill: var(--muted-foreground); fill-opacity: 0.55; }
+/* The legend, on the Floor map sheet and in Help: each tile's glyph beside its words, then the line about up. */
+.page-scan .fp-legend-items { display: flex; flex-direction: column; gap: 8px; }
+.page-scan .fp-legend-item { display: flex; align-items: center; gap: 12px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--foreground); }
+.page-scan .fp-lg { position: relative; flex: none; width: 16px; height: 16px; }
+.page-scan .fp-lg.is-seen { background: var(--scan-tile-seen); border-radius: var(--scan-radius-tile); }
+.page-scan .fp-lg.is-little::before { content: ""; position: absolute; inset: 4px; background: var(--scan-tile-seen); border-radius: 1px; }
+.page-scan .fp-lg.is-unseen { border: 1px solid var(--scan-tile-unseen); border-radius: var(--scan-radius-tile); }
+.page-scan .fp-legend-up { margin-top: 16px; }
+
 /* ===== REDESIGN (wave 29): pages and the first run (src/ui/fp/page.ts, first-run.ts, sign-in-page.ts) ===== */
 /* A page: the screen's own ground over the whole scanner, between the system bars. Its body scrolls; the top bar and the
    pinned block stay. Above every scanner layer (the place picker is 80); sheets and toasts are in the top layer. */
@@ -4077,13 +4113,6 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-welcome-connect h2 { margin-bottom: 12px; }
 .page-scan .fp-welcome-connect .fp-t-secondary { margin: 8px 0 16px; }
 .page-scan .fp-welcome-connect .fp-btn.is-text { align-self: flex-start; margin-top: 8px; }
-/* The canonical Living room, still (src/ui/fp/room-art.ts): tiles, things and their names in the footprint's colours. */
-.page-scan .fp-art :is(.fp-seen, .fp-little) { fill: var(--scan-tile-seen); }
-.page-scan .fp-art .fp-unseen { fill: none; stroke: var(--scan-tile-unseen); stroke-width: 1; }
-.page-scan .fp-art .fp-dot { fill: var(--scan-fp-dot); }
-.page-scan .fp-art .fp-dot-ring { fill: var(--scan-tile-seen); }
-.page-scan .fp-art .fp-plate { fill: var(--scan-fp-ink); }
-.page-scan .fp-art .fp-name { fill: var(--scan-fp-ink-text); font: 600 13px var(--font-sans); letter-spacing: 0; }
 
 /* Sign in with Companion Account (A02): the code in the middle of the space left, the ways to approve under the thumb. */
 .page-scan .fp-signin .fp-page-body { padding-bottom: 12px; }

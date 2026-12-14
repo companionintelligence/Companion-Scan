@@ -1,0 +1,856 @@
+/**
+ * The footprint, drawn (wave 29, docs/factory/29-footprint-redesign/0006): one room at every size the design uses,
+ * Home's place plan and the empty plan.
+ *
+ * The geometry is the design kit's `footprint.js`, ported line for line so the drawings match the mockups: tile
+ * gutters and corners by tile size, the 2 px trail on a casing, you as an arrow with a 60 degree wedge at 30%, things
+ * as dots in a ring of the tile colour, the 1 m bar, names that never overlap, the Paused plate and the dashed outline
+ * of a room not lined up. Presets set each size: `panel` (the camera's 136 px panel), `map` (the Floor map sheet),
+ * `hero` (Finish, 200 px tall), `plan` (the Room page and Plan, 240 px tall), `art` (A01) and `thumb` (48 px rows).
+ *
+ * SVG built from numbers. Colours are classes, styled in public/styles/app.css under `.page-scan`, so the theme and a
+ * `.fp-stage` colour them. Names a caller hands in are text nodes. A drawing is a picture with a name (role `img`),
+ * never a live region: a live map's name changes at most every 10 s (`FootprintLabel`).
+ */
+import {
+  gapDirection,
+  seenShare,
+  type FootprintGrid,
+  type GapDirection,
+  type PlanXY,
+  type TileState,
+} from '../../capture/footprint-tiles.ts'
+import { h, uid } from './dom.ts'
+import { manropeMeasure, type MeasureText } from './text-width.ts'
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+/** A thing on the floor: where it stands in tiles, how big it is (to rank names) and whether the AI is sure. */
+export interface FootprintThing {
+  id: string
+  /** Its name in Title case, as plans write it. */
+  name: string
+  /** Its name as the AR pills write it, lower case. Defaults to `name` in lower case. */
+  ar?: string
+  x: number
+  y: number
+  /** How big it is, any unit: the biggest are named first. */
+  size: number
+  /** How sure the AI is, 0 to 1: among things of one size, the surest are named first. */
+  confidence?: number
+  /** The AI isn't sure what it is: a dot, never a name. */
+  unsure?: boolean
+}
+
+/** One room to draw: its grid, its name and what stands in it. Walls (in tiles) are drawn only when asked. */
+export interface FootprintRoom extends FootprintGrid {
+  id?: string
+  name: string
+  things?: ReadonlyArray<FootprintThing>
+  walls?: ReadonlyArray<readonly [number, number, number, number]>
+  /** Where the room's name sits on a place plan, in tiles. */
+  label?: PlanXY
+}
+
+export type FootprintState = 'live' | 'paused' | 'ready' | 'finished' | 'notLinedUp'
+export type FootprintPreset = 'panel' | 'map' | 'hero' | 'plan' | 'art' | 'thumb'
+
+export interface FootprintOptions {
+  preset?: FootprintPreset
+  state?: FootprintState
+  /** The drawing's size in px. A preset's own size is used when it has one and none is given. */
+  width?: number
+  height?: number
+  /** A fixed tile size in px, instead of fitting the room to the size. */
+  tile?: number
+  pad?: number
+  align?: 'center' | 'left'
+  you?: boolean
+  path?: boolean
+  scale?: boolean
+  scaleAt?: 'bottom' | 'right'
+  dots?: boolean
+  /** Only things this big or bigger get a dot. */
+  dotMin?: number
+  /** Only these things get a dot. */
+  only?: readonly string[]
+  /** Which things are named: these ids, the biggest that many (8 at most), or none. */
+  names?: readonly string[] | number | false
+  nameCase?: 'lower' | 'title'
+  /** Names may use the whole drawing, not only the room's frame. */
+  labelRoom?: boolean
+  intTile?: boolean
+  tileOpacity?: number
+  /** The arrow's direction in degrees clockwise from up, instead of the walk's. */
+  heading?: number
+  /** Draws N with an arrow, turned this many degrees, top right. Only when the heading is known. */
+  compass?: number
+  walls?: boolean
+  wallTap?: number
+  /** Fit 5 to 7 m across and follow you: tiles no bigger than [0] across, the room cropped to [1] around you. */
+  fit?: readonly [number, number]
+  /** The gap the name speaks of. Worked out from the outlined tiles when left out. */
+  gap?: GapDirection | null
+  /** The verdict is Ready: the name says "Looks complete." The tiles never decide it. */
+  verdictReady?: boolean
+  /** False when the pose can't be trusted for a direction (8th Wall): the name leaves the direction out. */
+  directionTrusted?: boolean
+  /** The screen-reader name, instead of the drawing's own. */
+  alt?: string
+  measure?: MeasureText
+}
+
+interface Resolved {
+  state: FootprintState
+  w?: number
+  h?: number
+  tile?: number
+  pad: number
+  align: 'center' | 'left'
+  you: boolean
+  path: boolean
+  scale: boolean
+  scaleAt: 'bottom' | 'right'
+  dots: boolean
+  dotMin?: number
+  only?: readonly string[]
+  names: readonly string[] | number | false
+  nameCase: 'lower' | 'title'
+  labelRoom: boolean
+  intTile: boolean
+  tileOpacity: number
+  heading?: number
+  compass?: number
+  walls: boolean
+  wallTap?: number
+  fit?: readonly [number, number]
+}
+
+type PresetValues = Partial<Resolved>
+
+/** The kit's presets. Names on the hero and plans follow the design's rule (biggest and surest first). */
+export const FOOTPRINT_PRESETS: Readonly<Record<FootprintPreset, PresetValues>> = {
+  panel: { w: 136, h: 136, pad: 6, state: 'live', you: true, path: true, scale: true, dots: true, dotMin: 6, names: false, scaleAt: 'bottom', intTile: true, fit: [10, 14] },
+  map: { pad: 16, state: 'live', you: true, path: true, scale: true, dots: true, names: false, scaleAt: 'bottom', intTile: true },
+  hero: { h: 200, pad: 12, state: 'finished', path: true, scale: true, dots: true, names: 4, nameCase: 'lower', scaleAt: 'right', intTile: true },
+  plan: { h: 240, pad: 16, state: 'finished', path: false, scale: true, dots: true, names: 8, nameCase: 'title', scaleAt: 'right', intTile: true },
+  art: { tile: 22, pad: 0, align: 'left', state: 'finished', path: false, scale: false, dots: true, names: 4, nameCase: 'lower', labelRoom: true },
+  thumb: { w: 48, h: 48, pad: 4, state: 'finished', path: false, scale: false, dots: false, names: false },
+}
+
+const DEFAULTS: Resolved = {
+  state: 'finished', pad: 12, align: 'center', you: false, path: false, scale: false, scaleAt: 'bottom', dots: false,
+  names: false, nameCase: 'lower', labelRoom: false, intTile: false, tileOpacity: 1, walls: false,
+}
+
+/** The legend's words, on the Floor map sheet and in Help. */
+export const FOOTPRINT_LEGEND = {
+  seen: 'Filled: seen.',
+  little: 'Small square: seen a little.',
+  unseen: 'Outline: not seen yet.',
+  up: 'Up is the way you faced when you started.',
+} as const
+
+export const FOOTPRINT_PAUSED = 'Paused'
+export const FOOTPRINT_SCALE_LABEL = '1 m'
+export const FOOTPRINT_NORTH = 'N'
+
+/** A live map's name changes at most this often. */
+export const FOOTPRINT_LABEL_INTERVAL_MS = 10_000
+
+/** The most names one drawing carries. */
+export const FOOTPRINT_MAX_NAMES = 8
+
+const r2 = (v: number): number => Math.round(v * 100) / 100
+
+function svgEl(doc: Document, tag: string, attrs: Record<string, string | number | null | undefined>, parent?: Element | null): Element {
+  const el = doc.createElementNS(SVG_NS, tag)
+  for (const [name, value] of Object.entries(attrs)) if (value !== undefined && value !== null) el.setAttribute(name, String(value))
+  parent?.append(el)
+  return el
+}
+
+function svgText(doc: Document, attrs: Record<string, string | number | null | undefined>, text: string, parent: Element): Element {
+  const el = svgEl(doc, 'text', attrs, parent)
+  el.textContent = text
+  return el
+}
+
+interface Box { x: number, y: number, w: number, h: number }
+interface Obstacle extends Box { id: string }
+
+const overlaps = (a: Box, b: Box): boolean => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+const inside = (box: Box, bounds: Box): boolean =>
+  box.x >= bounds.x && box.y >= bounds.y && box.x + box.w <= bounds.x + bounds.w && box.y + box.h <= bounds.y + bounds.h
+
+/** A dot's size at a tile size: about 7 px on plans, smaller on the camera panel. */
+export function dotSize(t: number): number {
+  return t >= 20 ? 7 : t >= 14 ? 6 : t >= 10 ? 5 : 4
+}
+
+/** A thing: a solid dot in a 1.5 px ring of the tile colour, so it reads as a dot on a tile. Returns its outer radius. */
+function drawDot(doc: Document, g: Element, cx: number, cy: number, t: number): number {
+  const d = dotSize(t)
+  svgEl(doc, 'circle', { cx: r2(cx), cy: r2(cy), r: r2(d / 2 + 1.5), class: 'fp-dot-ring' }, g)
+  svgEl(doc, 'circle', { cx: r2(cx), cy: r2(cy), r: r2(d / 2), class: 'fp-dot' }, g)
+  return d / 2 + 1.5
+}
+
+function drawTiles(doc: Document, g: Element, grid: FootprintGrid, ox: number, oy: number, t: number): void {
+  const gut = t >= 9 ? 1 : t >= 6 ? 0.8 : 0.6
+  const rad = Math.min(2, t * 0.16)
+  for (let r = 0; r < grid.rows; r++) {
+    for (let c = 0; c < grid.cols; c++) {
+      const s = grid.tiles[r * grid.cols + c]
+      if (!s) continue
+      const x = ox + c * t + gut / 2
+      const y = oy + r * t + gut / 2
+      const w = t - gut
+      if (s === 'seen') {
+        svgEl(doc, 'rect', { x: r2(x), y: r2(y), width: r2(w), height: r2(w), rx: rad, class: 'fp-seen' }, g)
+      } else if (s === 'little') {
+        const hw = w / 2
+        svgEl(doc, 'rect', { x: r2(x + hw / 2), y: r2(y + hw / 2), width: r2(hw), height: r2(hw), rx: Math.min(1.5, rad), class: 'fp-little' }, g)
+      } else {
+        svgEl(doc, 'rect', { x: r2(x + 0.5), y: r2(y + 0.5), width: r2(w - 1), height: r2(w - 1), rx: rad, class: 'fp-unseen' }, g)
+      }
+    }
+  }
+}
+
+/**
+ * Floor plan walls: 3 px Text lines over the tiles. A tapped wall is a 5 px sage line with a handle at each end, so it
+ * reads as picked by its shape as well as its colour. Returns the tapped wall's midpoint, for a caption.
+ */
+function drawWalls(doc: Document, svg: Element, room: FootprintRoom, ox: number, oy: number, t: number, tap?: number): PlanXY | null {
+  const g = svgEl(doc, 'g', { class: 'fp-walls' }, svg)
+  let picked: [PlanXY, PlanXY] | null = null
+  ;(room.walls ?? []).forEach((w, i) => {
+    const a: PlanXY = [r2(ox + w[0] * t), r2(oy + w[1] * t)]
+    const b: PlanXY = [r2(ox + w[2] * t), r2(oy + w[3] * t)]
+    if (i === tap) {
+      picked = [a, b]
+      return
+    }
+    svgEl(doc, 'line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'fp-wall' }, g)
+  })
+  if (!picked) return null
+  const [a, b] = picked as [PlanXY, PlanXY]
+  svgEl(doc, 'line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'fp-wall is-tapped' }, g)
+  for (const p of [a, b]) svgEl(doc, 'circle', { cx: p[0], cy: p[1], r: 5.5, class: 'fp-wall-end' }, g)
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+}
+
+/** A name to place: its text and the point it names, in px. */
+interface LabelItem { id: string, text: string, x: number, y: number }
+
+/**
+ * Names on plates beside their dots, each at the first of eight spots that stays inside `bounds` and clear of the
+ * names already placed and of every obstacle but its own dot. A name with no such spot is left out. Returns the names
+ * placed, in order.
+ */
+function placeLabels(
+  doc: Document,
+  svg: Element,
+  items: readonly LabelItem[],
+  obstacles: readonly Obstacle[],
+  bounds: Box,
+  px: number,
+  gap: number,
+  measure: MeasureText,
+): Array<Box & { id: string, text: string }> {
+  const placed: Array<Box & { id: string, text: string }> = []
+  const g = svgEl(doc, 'g', { class: 'fp-labels' })
+  for (const it of items) {
+    const w = Math.ceil(measure(it.text, px) + 12)
+    const hgt = px === 13 ? 20 : 22
+    const cands: Array<readonly [number, number]> = [
+      [gap, -hgt / 2], [-gap - w, -hgt / 2], [-w / 2, -gap - hgt], [-w / 2, gap],
+      [gap - 2, -hgt - 1], [gap - 2, 1], [-gap - w + 2, -hgt - 1], [-gap - w + 2, 1],
+    ]
+    for (const [dx, dy] of cands) {
+      const box = { x: it.x + dx, y: it.y + dy, w, h: hgt }
+      if (!inside(box, bounds)) continue
+      if (placed.some((p) => overlaps(box, p))) continue
+      if (obstacles.some((o) => o.id !== it.id && overlaps(box, o))) continue
+      placed.push({ ...box, id: it.id, text: it.text })
+      svgEl(doc, 'rect', { x: r2(box.x), y: r2(box.y), width: w, height: hgt, rx: 4, class: 'fp-plate' }, g)
+      svgText(doc, { x: r2(box.x + 6), y: r2(box.y + hgt / 2 + px * 0.36), class: px === 13 ? 'fp-name' : 'fp-room' }, it.text, g)
+      break
+    }
+  }
+  svg.append(g)
+  return placed
+}
+
+/** The things to name: these ids in this order, or the biggest and surest that are sure, 8 at most. */
+export function namedThings(things: readonly FootprintThing[], names: readonly string[] | number | false): FootprintThing[] {
+  if (names === false || names === 0) return []
+  if (Array.isArray(names)) {
+    return (names as readonly string[])
+      .map((id) => things.find((th) => th.id === id))
+      .filter((th): th is FootprintThing => th !== undefined)
+      .slice(0, FOOTPRINT_MAX_NAMES)
+  }
+  const count = Math.min(FOOTPRINT_MAX_NAMES, typeof names === 'number' ? names : FOOTPRINT_MAX_NAMES)
+  return things
+    .filter((th) => !th.unsure)
+    .slice()
+    .sort((a, b) => b.size - a.size || (b.confidence ?? 0) - (a.confidence ?? 0))
+    .slice(0, count)
+}
+
+/** What a drawing shows, for the screen-reader name and the coach. */
+export interface FootprintInfo {
+  /** The share of the grid's tiles seen or seen a little. */
+  share: number
+  gap: GapDirection | null
+  /** How many things have a dot. */
+  things: number
+  /** The names placed, in order. */
+  names: string[]
+  /** The name the drawing carries. */
+  label: string
+  /** The tapped wall's midpoint in px, when one is tapped. */
+  wallMid: PlanXY | null
+  /** The tile size, in px. */
+  tile: number
+}
+
+/**
+ * The live map's name: "Floor map.", how much is seen and which way the biggest gap lies. "Looks complete." is said
+ * only when the verdict is Ready; the tiles never decide it.
+ */
+export function footprintSpeech(input: { ready: boolean, share: number, gap: GapDirection | null }): string {
+  let text = 'Floor map. ' + (input.ready ? 'Looks complete.' : input.share > 0.6 ? 'Mostly seen.' : 'Partly seen.')
+  if (input.ready) return text
+  if (input.gap === 'left' || input.gap === 'right') text += ` Some floor to your ${input.gap} isn't covered yet.`
+  else if (input.gap === 'ahead') text += " Some floor ahead isn't covered yet."
+  else if (input.gap === 'behind') text += " Some floor behind you isn't covered yet."
+  return text
+}
+
+/** Keeps a live map's name steady: it changes at most every `FOOTPRINT_LABEL_INTERVAL_MS`. */
+export class FootprintLabel {
+  private text = ''
+  private changedAt = Number.NEGATIVE_INFINITY
+
+  /** The name to show at `nowMs`, given the sentence the drawing would say now. */
+  next(sentence: string, nowMs: number): string {
+    if (sentence === this.text) return this.text
+    if (!this.text || nowMs - this.changedAt >= FOOTPRINT_LABEL_INTERVAL_MS) {
+      this.text = sentence
+      this.changedAt = nowMs
+    }
+    return this.text
+  }
+}
+
+/**
+ * The room cropped to `max` tiles around you each way it is bigger, so a long walk keeps you in view. Things, the path
+ * and walls move with the crop.
+ */
+export function cropAround(room: FootprintRoom, max: number): FootprintRoom {
+  if (room.cols <= max && room.rows <= max) return room
+  const you = room.you
+  const start = (size: number, at: number | undefined): number =>
+    size <= max ? 0 : Math.max(0, Math.min(size - max, Math.round((at ?? size / 2) - max / 2)))
+  const c0 = start(room.cols, you?.x)
+  const r0 = start(room.rows, you?.y)
+  const cols = Math.min(room.cols, max)
+  const rows = Math.min(room.rows, max)
+  const tiles: Array<TileState | null> = []
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) tiles.push(room.tiles[(r + r0) * room.cols + (c + c0)] ?? null)
+  const within = (x: number, y: number): boolean => x >= 0 && y >= 0 && x <= cols && y <= rows
+  return {
+    ...room,
+    cols,
+    rows,
+    tiles,
+    path: room.path?.map(([x, y]) => [x - c0, y - r0] as const),
+    you: you ? { ...you, x: you.x - c0, y: you.y - r0 } : you,
+    things: room.things?.map((th) => ({ ...th, x: th.x - c0, y: th.y - r0 })).filter((th) => within(th.x, th.y)),
+    walls: room.walls?.map(([x1, y1, x2, y2]) => [x1 - c0, y1 - r0, x2 - c0, y2 - r0] as const),
+  }
+}
+
+function resolve(options: FootprintOptions): Resolved & { verdictReady: boolean } {
+  const preset = FOOTPRINT_PRESETS[options.preset ?? 'plan']
+  const o: Resolved = { ...DEFAULTS, ...preset }
+  const set = <K extends keyof Resolved>(key: K, value: Resolved[K] | undefined): void => {
+    if (value !== undefined) o[key] = value
+  }
+  set('state', options.state)
+  set('w', options.width)
+  set('h', options.height)
+  set('tile', options.tile)
+  set('pad', options.pad)
+  set('align', options.align)
+  set('you', options.you)
+  set('path', options.path)
+  set('scale', options.scale)
+  set('scaleAt', options.scaleAt)
+  set('dots', options.dots)
+  set('dotMin', options.dotMin)
+  set('only', options.only)
+  set('names', options.names)
+  set('nameCase', options.nameCase)
+  set('labelRoom', options.labelRoom)
+  set('intTile', options.intTile)
+  set('tileOpacity', options.tileOpacity)
+  set('heading', options.heading)
+  set('compass', options.compass)
+  set('walls', options.walls)
+  set('wallTap', options.wallTap)
+  set('fit', options.fit)
+  let verdictReady = options.verdictReady === true
+  if (o.state === 'ready') {
+    verdictReady = true
+    if (options.you === undefined) o.you = true
+  }
+  if (o.state === 'paused') o.you = false
+  if (options.tileOpacity === undefined) {
+    if (o.state === 'notLinedUp') o.tileOpacity = 0.6
+    // The design: tiles at 50% with the word Paused.
+    if (o.state === 'paused') o.tileOpacity = 0.5
+  }
+  return { ...o, verdictReady }
+}
+
+/** The drawing's size and tile size (the kit's `sizeOf`). */
+function sizeOf(o: Resolved, cols: number, rows: number): { W: number, H: number, t: number } {
+  let W = o.w ?? 0
+  let H = o.h ?? 0
+  if (o.tile) {
+    const t = o.tile
+    if (!W) W = cols * t + 2 * o.pad
+    if (!H) H = rows * t + 2 * o.pad + (o.scale && o.scaleAt === 'bottom' ? 24 : 0)
+    return { W, H, t }
+  }
+  if (!W) W = 379
+  const reserveB = o.scale && o.scaleAt === 'bottom' ? 20 : 0
+  if (!cols || !rows) return { W, H: H || Math.round(2 * o.pad + reserveB), t: 0 }
+  let t1 = (W - 2 * o.pad) / cols
+  if (!H) {
+    if (o.intTile) t1 = Math.floor(t1)
+    H = Math.round(rows * t1 + 2 * o.pad + reserveB)
+  }
+  const tw = (W - 2 * o.pad) / cols
+  const th = (H - 2 * o.pad - reserveB) / rows
+  let tt = Math.min(tw, th)
+  if (o.fit) tt = Math.min(tt, (W - 2 * o.pad) / o.fit[0])
+  if (o.intTile && tt >= 8) tt = Math.floor(tt)
+  return { W, H, t: tt }
+}
+
+/** One room drawn as an `<svg>`, with what it shows. */
+export function drawFootprint(doc: Document, input: FootprintRoom, options: FootprintOptions = {}): { svg: SVGSVGElement, info: FootprintInfo } {
+  const o = resolve(options)
+  const measure = options.measure ?? manropeMeasure(doc)
+  const room = o.fit ? cropAround(input, o.fit[1]) : input
+  const { W, H, t } = sizeOf(o, room.cols, room.rows)
+  const rw = room.cols * t
+  const rh = room.rows * t
+  const reserveB = o.scale && o.scaleAt === 'bottom' ? 20 : 0
+  let ox = o.align === 'left' ? o.pad : (W - rw) / 2
+  if (o.scale && o.scaleAt === 'right' && o.align !== 'left') {
+    // Room for the bar: centre the room in the space left of it when the frame is wide enough.
+    const need = 2 * t + measure(FOOTPRINT_SCALE_LABEL, 13) + 16
+    if (W - rw - 2 * o.pad >= 2 * need) ox = (W - rw) / 2
+    else ox = o.pad + Math.max(0, (W - 2 * o.pad - rw - need) / 2)
+  }
+  let oy = o.pad + (H - 2 * o.pad - reserveB - rh) / 2
+  if (o.align === 'left') oy = o.pad
+  ox = Math.round(ox)
+  oy = Math.round(oy)
+
+  const svg = svgEl(doc, 'svg', {
+    class: 'fp-footprint-svg',
+    width: W,
+    height: H,
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'data-state': o.state,
+  }) as SVGSVGElement
+
+  const live = o.state === 'live' || o.state === 'paused'
+  const share = seenShare(room)
+  let gap: GapDirection | null = null
+  if (options.gap !== undefined) gap = options.gap
+  else if (live) gap = gapDirection(room).dir
+  const info: FootprintInfo = { share, gap, things: 0, names: [], label: '', wallMid: null, tile: t }
+
+  if (t > 0) drawRoom(doc, svg, room, o, { W, H, t, ox, oy }, info, measure)
+  if (o.compass !== undefined) drawCompass(doc, svg, W, o.pad, o.compass)
+
+  let label = options.alt
+  if (!label) {
+    if (o.state === 'live' || o.state === 'paused' || o.state === 'ready') {
+      label = footprintSpeech({ ready: o.verdictReady, share, gap: options.directionTrusted === false ? null : gap })
+    } else {
+      label = `Plan of ${room.name}.`
+    }
+  }
+  info.label = label
+  svg.setAttribute('aria-label', label)
+  return { svg, info }
+}
+
+function drawRoom(
+  doc: Document,
+  svg: Element,
+  room: FootprintRoom,
+  o: Resolved,
+  at: { W: number, H: number, t: number, ox: number, oy: number },
+  info: FootprintInfo,
+  measure: MeasureText,
+): void {
+  const { W, H, t, ox, oy } = at
+  const tileAt = (x: number, y: number): TileState | null => {
+    const c = Math.floor(x)
+    const r = Math.floor(y)
+    return c < 0 || r < 0 || c >= room.cols || r >= room.rows ? null : room.tiles[r * room.cols + c] ?? null
+  }
+  const live = o.state === 'live' || o.state === 'paused'
+
+  const tiles = svgEl(doc, 'g', { class: 'fp-tiles', opacity: o.tileOpacity < 1 ? o.tileOpacity : null }, svg)
+  drawTiles(doc, tiles, room, ox, oy, t)
+
+  const you = room.you
+  const showYou = o.you && !!you && o.state !== 'paused' && o.state !== 'finished'
+  const lw = t >= 9 ? 2 : 1.5
+  const obstacles: Obstacle[] = []
+  const angle = (): number => (o.heading !== undefined ? ((o.heading - 90) * Math.PI) / 180 : Math.atan2(you!.heading[1], you!.heading[0]))
+
+  // You see a 60 degree wedge at 30%, under the path and the dots, clipped to the room's floor.
+  if (showYou) {
+    const clipId = uid('fp-clip')
+    const defs = svgEl(doc, 'defs', {}, svg)
+    const clip = svgEl(doc, 'clipPath', { id: clipId }, defs)
+    svgEl(doc, 'rect', { x: ox, y: oy, width: room.cols * t, height: room.rows * t }, clip)
+    const ex = ox + you!.x * t
+    const ey = oy + you!.y * t
+    const ang = angle()
+    const rad = Math.max(2.6 * t, 34)
+    const a1 = ang - Math.PI / 6
+    const a2 = ang + Math.PI / 6
+    svgEl(doc, 'path', {
+      d: `M${r2(ex)} ${r2(ey)} L${r2(ex + rad * Math.cos(a1))} ${r2(ey + rad * Math.sin(a1))} A${r2(rad)} ${r2(rad)} 0 0 1 ${r2(ex + rad * Math.cos(a2))} ${r2(ey + rad * Math.sin(a2))} Z`,
+      class: 'fp-wedge',
+      'clip-path': `url(#${clipId})`,
+    }, svg)
+  }
+
+  // The path you walked: a 2 px trail on a Night casing, so it reads on the tiles.
+  const path = room.path ?? []
+  if (o.path && path.length > 1) {
+    const d = path.map((p, i) => `${i ? 'L' : 'M'}${r2(ox + p[0] * t)} ${r2(oy + p[1] * t)}`).join(' ')
+    const dim = o.state === 'paused' ? 0.5 : null
+    svgEl(doc, 'path', { d, class: 'fp-casing', 'stroke-width': lw + 2.5, opacity: dim }, svg)
+    svgEl(doc, 'path', { d, class: 'fp-trail', 'stroke-width': lw, opacity: dim }, svg)
+  }
+
+  // Things: dots only where the floor has been seen on a live walk, all of them otherwise.
+  const shown: FootprintThing[] = []
+  if (o.dots) {
+    const dg = svgEl(doc, 'g', { class: 'fp-things', opacity: o.state === 'paused' ? 0.5 : o.tileOpacity < 1 ? o.tileOpacity : null }, svg)
+    for (const th of room.things ?? []) {
+      if (o.only && !o.only.includes(th.id)) continue
+      if (o.dotMin && (th.size || 0) < o.dotMin) continue
+      if (live && tileAt(th.x, th.y) !== 'seen') continue
+      const cx = ox + th.x * t
+      const cy = oy + th.y * t
+      const rr = drawDot(doc, dg, cx, cy, t)
+      obstacles.push({ x: cx - rr - 1, y: cy - rr - 1, w: 2 * rr + 2, h: 2 * rr + 2, id: th.id })
+      shown.push(th)
+    }
+  }
+  info.things = shown.length
+
+  // You: a sage arrow with a Night outline.
+  if (showYou) {
+    const ax = ox + you!.x * t
+    const ay = oy + you!.y * t
+    const deg = o.heading !== undefined ? o.heading : (Math.atan2(you!.heading[1], you!.heading[0]) * 180) / Math.PI + 90
+    const s = Math.max(13, Math.min(22, t * 0.9)) / 14
+    const yg = svgEl(doc, 'g', { transform: `translate(${r2(ax)} ${r2(ay)}) rotate(${r2(deg)}) scale(${r2(s)})` }, svg)
+    svgEl(doc, 'path', { d: 'M0 -8 L6 6 L0 3 L-6 6 Z', class: 'fp-you', 'stroke-width': 3 / s, 'paint-order': 'stroke' }, yg)
+    obstacles.push({ x: ax - 10 * s, y: ay - 10 * s, w: 20 * s, h: 20 * s, id: '_you' })
+  }
+
+  // The 1 m bar.
+  const bounds = { x: 3, y: 3, w: W - 6, h: H - 6 }
+  if (o.scale) {
+    const L = 2 * t
+    const lw2 = measure(FOOTPRINT_SCALE_LABEL, 13) + 6
+    let sx: number
+    let sy: number
+    if (o.scaleAt === 'bottom') {
+      sx = W - o.pad - L - lw2 - 2
+      sy = H - o.pad - 7
+      if (W < 160) sx = ox + room.cols * t - L - lw2
+    } else {
+      sx = W - o.pad - L - lw2
+      sy = oy + room.rows * t - 7
+    }
+    const sg = svgEl(doc, 'g', { class: 'fp-scale-bar' }, svg)
+    svgEl(doc, 'path', {
+      d: `M${r2(sx)} ${r2(sy - 4)} V${r2(sy + 4)} M${r2(sx)} ${r2(sy)} H${r2(sx + L)} M${r2(sx + L)} ${r2(sy - 4)} V${r2(sy + 4)}`,
+      class: 'fp-scale',
+    }, sg)
+    svgText(doc, { x: r2(sx + L + 6), y: r2(sy + 4.5), class: 'fp-scale-t' }, FOOTPRINT_SCALE_LABEL, sg)
+    obstacles.push({ x: sx - 2, y: sy - 9, w: L + lw2 + 6, h: 18, id: '_scale' })
+  }
+
+  if (o.walls) info.wallMid = drawWalls(doc, svg, room, ox, oy, t, o.wallTap)
+
+  // Names: up to 8, biggest and surest first, never overlapping.
+  if (o.names !== false && shown.length) {
+    const want = namedThings(shown, o.names)
+    const labelBounds = o.labelRoom ? { x: 0, y: 0, w: W, h: H } : bounds
+    const placed = placeLabels(doc, svg, want.map((th) => ({
+      id: th.id,
+      text: o.nameCase === 'title' ? th.name : (th.ar ?? th.name.toLowerCase()),
+      x: ox + th.x * t,
+      y: oy + th.y * t,
+    })), obstacles, labelBounds, 13, dotSize(t) / 2 + 5, measure)
+    info.names = placed.map((p) => p.text)
+  }
+
+  if (o.state === 'paused') {
+    const pw = measure(FOOTPRINT_PAUSED, 13) + 20
+    const ph = 24
+    const px = ox + (room.cols * t) / 2 - pw / 2
+    const py = oy + (room.rows * t) / 2 - ph / 2
+    svgEl(doc, 'rect', { x: r2(px), y: r2(py), width: r2(pw), height: ph, rx: 12, class: 'fp-paused-plate' }, svg)
+    svgText(doc, { x: r2(px + pw / 2), y: r2(py + 16.5), 'text-anchor': 'middle', class: 'fp-paused-t' }, FOOTPRINT_PAUSED, svg)
+  }
+  if (o.state === 'notLinedUp') {
+    svgEl(doc, 'rect', {
+      x: r2(ox - 2.5), y: r2(oy - 2.5), width: r2(room.cols * t + 5), height: r2(room.rows * t + 5), rx: 3,
+      class: 'fp-dash', 'stroke-width': t < 6 ? 1 : 1.5, 'stroke-dasharray': t < 6 ? '3 2' : '5 4',
+    }, svg)
+  }
+}
+
+/** N with an arrow pointing north, top right, turned `deg` clockwise from the top of the plan. */
+function drawCompass(doc: Document, svg: Element, W: number, pad: number, deg: number): void {
+  const cx = W - pad - 10
+  const cy = pad + 11
+  const g = svgEl(doc, 'g', { class: 'fp-compass', 'aria-hidden': 'true' }, svg)
+  const a = svgEl(doc, 'g', { transform: `translate(${r2(cx)} ${r2(cy)}) rotate(${r2(deg)})` }, g)
+  svgEl(doc, 'path', { d: 'M0 9 V-4', class: 'fp-compass-needle' }, a)
+  svgEl(doc, 'path', { d: 'M0 -11 L5 -2.5 L-5 -2.5 Z', class: 'fp-compass-arrow' }, a)
+  svgText(doc, { x: r2(cx), y: r2(cy + 27), 'text-anchor': 'middle', class: 'fp-scale-t' }, FOOTPRINT_NORTH, g)
+}
+
+/** One room drawn, in a `div.fp-footprint` sized to it. */
+export function fpFootprint(doc: Document, room: FootprintRoom, options: FootprintOptions = {}): HTMLElement {
+  const { svg } = drawFootprint(doc, room, options)
+  return h(doc, 'div', `fp-footprint is-${options.preset ?? 'plan'}`, {}, [svg])
+}
+
+/**
+ * A footprint that redraws, for a live walk: the same element throughout, its name changed at most every 10 s and
+ * never announced (no live region).
+ */
+export class FootprintView {
+  readonly el: HTMLElement
+  private readonly doc: Document
+  private readonly preset: FootprintPreset
+  private readonly label = new FootprintLabel()
+
+  constructor(doc: Document, preset: FootprintPreset = 'panel') {
+    this.doc = doc
+    this.preset = preset
+    this.el = h(doc, 'div', `fp-footprint is-${preset}`)
+  }
+
+  /** Draws `room` as it is at `nowMs`. */
+  draw(room: FootprintRoom, options: Omit<FootprintOptions, 'preset'>, nowMs: number): FootprintInfo {
+    const { svg, info } = drawFootprint(this.doc, room, { ...options, preset: this.preset })
+    const state = svg.getAttribute('data-state')
+    if (!options.alt && (state === 'live' || state === 'paused' || state === 'ready')) {
+      info.label = this.label.next(info.label, nowMs)
+      svg.setAttribute('aria-label', info.label)
+    }
+    for (const child of Array.from(this.el.children)) child.remove()
+    this.el.append(svg)
+    return info
+  }
+}
+
+/* ------------------------------------------------------------ Home's place plan */
+
+/** A room on a place plan: where its top left corner sits in tiles and its turn while it is dragged into place. */
+export interface PlacedRoom {
+  room: FootprintRoom
+  x: number
+  y: number
+  /** Degrees, while it is dragged (A26). */
+  rot?: number
+  /** Being dragged: at 60% with a dashed outline. */
+  drag?: boolean
+}
+
+export interface PlacePlanOptions {
+  /** The place's name, for the screen-reader name. */
+  place: string
+  width?: number
+  height?: number
+  pad?: number
+  names?: boolean
+  dots?: boolean
+  /** This room at full strength, the others at 60%. */
+  highlight?: string
+  tileOpacity?: number
+  /** The 64 px plan on a place card: no names, no dots. */
+  thumb?: boolean
+  walls?: boolean
+  /** A tapped wall: the room's id and the wall's index. */
+  wallTap?: readonly [string, number]
+  /** Dots are drawn as for tiles no bigger than this, in px. */
+  dotTile?: number
+  alt?: string
+  measure?: MeasureText
+}
+
+/** "A, B and C". */
+function listWords(words: readonly string[]): string {
+  return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : (words[0] ?? '')
+}
+
+/** Home's place plan: the lined-up rooms at one scale, names on plates inside each room. */
+export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], options: PlacePlanOptions): { svg: SVGSVGElement, tile: number, width: number, height: number } {
+  const thumb = options.thumb === true
+  const names = thumb ? false : options.names !== false
+  const dots = thumb ? false : options.dots !== false
+  const pad = options.pad ?? (thumb ? 7 : 14)
+  const tileOpacity = options.tileOpacity ?? 1
+  const measure = options.measure ?? manropeMeasure(doc)
+
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const p of rooms) {
+    const ext = p.rot ? 0.8 : 0
+    minX = Math.min(minX, p.x - ext)
+    minY = Math.min(minY, p.y - ext)
+    maxX = Math.max(maxX, p.x + p.room.cols + ext)
+    maxY = Math.max(maxY, p.y + p.room.rows + ext)
+  }
+  const W = options.width ?? 379
+  const spanX = maxX - minX
+  const spanY = maxY - minY
+  let t = rooms.length ? (W - 2 * pad) / spanX : 0
+  const H = options.height ?? Math.round(spanY * t + 2 * pad)
+  if (rooms.length) t = Math.min(t, (H - 2 * pad) / spanY)
+  const offX = (W - spanX * t) / 2 - minX * t
+  const offY = (H - spanY * t) / 2 - minY * t
+
+  const svg = svgEl(doc, 'svg', { class: 'fp-footprint-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img' }) as SVGSVGElement
+  const obstacles: Obstacle[] = []
+  const labels: Array<LabelItem & { roomId: string }> = []
+  const dt = Math.min(t, options.dotTile ?? 14)
+  rooms.forEach((p, index) => {
+    const rm = p.room
+    const roomId = rm.id ?? String(index)
+    const ox = offX + p.x * t
+    const oy = offY + p.y * t
+    const dim = options.highlight && options.highlight !== roomId ? 0.6 : 1
+    const opacity = p.drag ? 0.6 : dim * tileOpacity
+    const g = svgEl(doc, 'g', { class: 'fp-place-room', opacity: opacity < 1 ? opacity : null }, svg)
+    const turn = p.rot ? `rotate(${p.rot} ${r2(ox + (rm.cols * t) / 2)} ${r2(oy + (rm.rows * t) / 2)})` : null
+    if (turn) g.setAttribute('transform', turn)
+    drawTiles(doc, g, rm, ox, oy, t)
+    if (dots) {
+      for (const th of rm.things ?? []) {
+        const cx = ox + th.x * t
+        const cy = oy + th.y * t
+        const rr = drawDot(doc, g, cx, cy, dt)
+        if (!p.rot) obstacles.push({ x: cx - rr - 1, y: cy - rr - 1, w: 2 * rr + 2, h: 2 * rr + 2, id: roomId + th.id })
+      }
+    }
+    if (options.walls && !p.rot) drawWalls(doc, svg, rm, ox, oy, t, options.wallTap && options.wallTap[0] === roomId ? options.wallTap[1] : -1)
+    if (p.drag) {
+      const dash = svgEl(doc, 'rect', { x: r2(ox - 3), y: r2(oy - 3), width: r2(rm.cols * t + 6), height: r2(rm.rows * t + 6), rx: 4, class: 'fp-dash' }, svg)
+      if (turn) dash.setAttribute('transform', turn)
+    }
+    if (names) {
+      const [lx, ly] = rm.label ?? [rm.cols / 2, rm.rows / 2]
+      labels.push({ id: `_room${roomId}`, text: rm.name, x: ox + lx * t, y: oy + ly * t, roomId })
+    }
+  })
+  if (names) {
+    const placed: Box[] = []
+    const g2 = svgEl(doc, 'g', { class: 'fp-labels' }, svg)
+    for (const lb of labels) {
+      const w = Math.ceil(measure(lb.text, 14) + 14)
+      const hgt = 22
+      // Spots around the label point. Never on another name; if every spot covers a dot, the one that covers fewest.
+      const tries: Array<readonly [number, number]> = [
+        [0, 0], [0, -0.6], [0, 0.6], [-0.8, 0], [0.8, 0], [0, -1.2], [0, 1.2], [-1, -0.8], [1, 0.8],
+        [-1, 0.8], [1, -0.8], [0, -1.8], [0, 1.8], [-1.6, 0], [1.6, 0], [-0.5, -0.5], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5],
+      ]
+      let best: Box | null = null
+      let bestHits = Infinity
+      for (const [dx, dy] of tries) {
+        const cx = lb.x + dx * t
+        const cy = lb.y + dy * t
+        const cand = { x: cx - w / 2, y: cy - hgt / 2, w, h: hgt }
+        if (cand.x < 2 || cand.y < 2 || cand.x + w > W - 2 || cand.y + hgt > H - 2) continue
+        if (placed.some((p) => overlaps(cand, p))) continue
+        const hits = obstacles.filter((ob) => overlaps(cand, ob)).length
+        if (hits < bestHits) {
+          best = cand
+          bestHits = hits
+        }
+        if (!hits) break
+      }
+      if (!best) continue
+      placed.push(best)
+      const lg = svgEl(doc, 'g', { opacity: options.highlight && options.highlight !== lb.roomId ? 0.6 : null }, g2)
+      svgEl(doc, 'rect', { x: r2(best.x), y: r2(best.y), width: w, height: hgt, rx: 5, class: 'fp-plate' }, lg)
+      svgText(doc, { x: r2(best.x + w / 2), y: r2(best.y + 15.5), 'text-anchor': 'middle', class: 'fp-room' }, lb.text, lg)
+    }
+  }
+  svg.setAttribute('aria-label', options.alt ?? `Plan of ${options.place}: ${listWords(rooms.map((p) => p.room.name))}.`)
+  return { svg, tile: t, width: W, height: H }
+}
+
+/** Home's place plan in a `div.fp-footprint`. */
+export function fpPlacePlan(doc: Document, rooms: readonly PlacedRoom[], options: PlacePlanOptions): HTMLElement {
+  return h(doc, 'div', `fp-footprint ${options.thumb ? 'is-place-thumb' : 'is-place'}`, {}, [drawPlacePlan(doc, rooms, options).svg])
+}
+
+/* ------------------------------------------------------------ the empty plan (A06) */
+
+/** The empty plan: a field of hairline dots, never tiles, so it can't be read as floor not seen. Hidden from readers. */
+export function fpEmptyPlan(doc: Document, options: { width?: number, height?: number, step?: number } = {}): HTMLElement {
+  const W = options.width ?? 379
+  const H = options.height ?? 160
+  const step = options.step ?? 16
+  const svg = svgEl(doc, 'svg', { class: 'fp-footprint-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' })
+  const cols = Math.floor((W - 16) / step)
+  const rows = Math.floor((H - 16) / step)
+  const x0 = (W - (cols - 1) * step) / 2
+  const y0 = (H - (rows - 1) * step) / 2
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) svgEl(doc, 'circle', { cx: r2(x0 + c * step), cy: r2(y0 + r * step), r: 1, class: 'fp-emptydot' }, svg)
+  }
+  return h(doc, 'div', 'fp-footprint is-empty', {}, [svg])
+}
+
+/* ------------------------------------------------------------ the legend */
+
+/** The legend: the three tile glyphs with their words, then the line about up. */
+export function fpFootprintLegend(doc: Document): HTMLElement {
+  const item = (kind: 'seen' | 'little' | 'unseen'): HTMLElement =>
+    h(doc, 'div', 'fp-legend-item', {}, [h(doc, 'span', `fp-lg is-${kind}`, { 'aria-hidden': 'true' }), FOOTPRINT_LEGEND[kind]])
+  return h(doc, 'div', 'fp-legend', {}, [
+    h(doc, 'div', 'fp-legend-items', {}, [item('seen'), item('little'), item('unseen')]),
+    h(doc, 'p', 'fp-legend-up fp-t-secondary', {}, [FOOTPRINT_LEGEND.up]),
+  ])
+}
+

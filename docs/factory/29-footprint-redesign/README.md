@@ -37,7 +37,7 @@ Each ticket changes the tests that pin what it replaces, and says which in its T
 | 0003 | [First run: welcome, sign-in, address, first room](0003-first-run.md) | A01 to A05 | 0002 | planned |
 | 0004 | Home and the place switcher | A06 to A08 | 0003 | planned |
 | 0005 | Settings and Place settings | A31 | 0004 | planned |
-| 0006 | The footprint: tiles from the walk, drawn at every size | used by A07, A10, A15, A18, A21 | 0001 | planned |
+| 0006 | [The footprint: tiles from the walk, drawn at every size](0006-footprint.md) | used by A07, A10, A15, A18, A21 | 0001 | planned |
 | 0007 | The camera: coach line, footprint panel, bottom well, names with distance and sureness | A09 to A12 | 0002, 0006 | planned |
 | 0008 | Things and More during the walk | A13, A14 | 0007 | planned |
 | 0009 | Finish, saving and sending | A15, A17 | 0007 | planned |
