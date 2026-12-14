@@ -36,8 +36,10 @@ A box is gravity-aligned and turned about +Y by `yawDeg`, the right-hand rotatio
 -z, so a box 2 m long in x with `yawDeg: 90` is 2 m long in z. A box has a centre (its middle, so a table 0.75 m tall standing on
 the floor has `y: 0.375`) and a full size along its own x, y (vertical) and z.
 
-The harness does not register a prediction to the truth: both must be in one frame. A prediction in another frame is scored as
-the mismatch it is. The scale error is the exception: it compares two distances read in the prediction's own frame.
+By default the harness does not register a prediction to the truth: both must be in one frame, and a prediction in another
+frame is scored as the mismatch it is. `--register` puts a prediction in the truth's frame first, from named points (see
+[Registration](#registration)). The scale error is the exception: it compares two distances read in the prediction's own frame,
+and registration does not change it.
 
 ## The ground-truth format (version 1)
 
@@ -63,7 +65,7 @@ One file per room, `"format": "companion-scan/eval-room"`, `"version": 1`.
     { "id": "ceiling-1", "kind": "ceiling", "center": [1.6, 2.6, 2], "size": [3.2, 4] }
   ],
   "relations": [{ "kind": "supported-by", "subject": "lamp-1", "object": "desk-1" }],
-  "points": { "wall-start": [0, 0, 0], "wall-end": [3.2, 0, 0] },
+  "points": { "wall-start": [0, 0, 0], "wall-end": [3.2, 0, 0], "far-corner": [0, 0, 4] },
   "scale": [{ "name": "window wall, floor level", "a": "wall-start", "b": "wall-end", "distanceM": 3.2 }]
 }
 ```
@@ -74,9 +76,9 @@ One file per room, `"format": "companion-scan/eval-room"`, `"version": 1`.
   the length runs along the yawed local x axis; for a floor or ceiling `size` is the extent along the yawed local x and z.
   `center` is the middle of the rectangle. A floor that is not a rectangle is several planes.
 - `relations`: `supported-by` (the subject rests on the object) or `inside`, between box ids. Optional.
-- `points` and `scale`: named points and a distance somebody measured between two of them. A prediction answers with the same
-  point names (or a measured distance directly). Optional; `points` in the truth are only for people reading it and for the
-  synthetic rooms.
+- `points` and `scale`: named points, with their positions in the truth's frame, and a distance somebody measured between two
+  of them. A prediction answers with the same point names (or a measured distance directly). Optional, except that `--register`
+  needs at least 3 named points in the truth (see [Registration](#registration)).
 
 A wrong file is refused with the file and the field named (`study.json.boxes[2].size[1]: must be greater than zero`).
 
@@ -109,12 +111,13 @@ The harness reads four shapes, told apart by what is in the file:
     { "id": "p2", "label": "lamp", "center": [1.5, 0.9, 0.4], "score": 0.6 }
   ],
   "planes": [{ "kind": "wall", "center": [1.6, 1.3, 0.02], "size": [3.2, 2.6] }],
-  "points": { "wall-start": [0, 0, 0], "wall-end": [3.17, 0, 0] },
+  "points": { "wall-start": [0, 0, 0], "wall-end": [3.17, 0, 0], "far-corner": [0.02, 0, 3.97] },
   "measurements": [{ "a": "wall-start", "b": "wall-end", "distanceM": 3.17 }]
 }
 ```
 
-`size` and `yawDeg` are optional (a point prediction has neither), and so is `score`. What an adapter set aside or assumed (a
+`size` and `yawDeg` are optional (a point prediction has neither), and so is `score`. `points` are the truth's point names placed in the prediction's own frame, for the scale
+error and for `--register`. What an adapter set aside or assumed (a
 Thing with no size, an entity with only a 2D box, a box that leans) is counted and printed under the table, not dropped
 silently.
 
@@ -156,7 +159,7 @@ sighting with no size depicts the box that holds its centre, to 0.1 m. A pair of
 pair* when both depict one truth object, and a *predicted pair* when the matcher filed both under one Thing. Precision is
 correct pairs over predicted pairs, recall correct pairs over true pairs. A sighting that depicts nothing is in no true pair,
 and a Thing that holds it with a sighting from another scan makes a wrong pair. So identity is scored against the truth frame:
-a scan registered well off it depicts nothing.
+a scan registered well off it depicts nothing, which is what `--register` is for.
 
 **Scale (`scale%`).** For each truth pair of named points, the relative error `(predicted - measured) / measured` of the distance
 the prediction gives, from its `measurements` or else from its `points`. The table prints the mean absolute error in percent;
@@ -166,6 +169,110 @@ the report has the signed mean too (positive when the prediction is too large) a
 scans. `supported-by` holds when the subject's bottom is within 0.1 m of the object's top and its centre is over the object's
 footprint, to 0.1 m; `inside` when at least half of the subject's volume is within the object. A relation whose two boxes were
 not both matched (at the lowest `--iou`) does not hold.
+
+## Registration
+
+By default a prediction is scored as it comes, so it must already be in the truth's frame. `--register` puts it there first,
+from named points: the points the truth names with a position, and the prediction places in its own frame under the same name.
+
+**What each side provides.** The truth: `points` with at least 3 named points, positions in the truth's frame. They need not be
+objects: the corners of the floor, the ends of a wall at floor level and a door jamb are good, and the ones the scale pairs use
+can be the same. The prediction: `points` with the same names, placed in its own frame (read off the scan, tapped in a viewer,
+or written by whatever produced the file). Only the plain prediction format carries `points` today: a Scan world file, a scan
+sidecar and `openxr_list_spatial_entities` output give none, so a prediction read from one of them is refused until its output
+is written as a plain file with the points added. Only the names both sides give are used; the others are listed in the JSON
+report (`truthOnly`, `predictionOnly`). Each scan has its own fit.
+
+**The fit.** A turn about the vertical axis and a shift, `q = R_y(yaw) p + shift`, and with `--register-scale` also one uniform
+scale, `q = s R_y(yaw) p + shift`, where `p` is a point in the prediction's frame and `q` its place in the truth's. It is found in
+closed form by least squares (Umeyama's solution restricted to turns about the vertical; the formulas are in
+`scripts/lib/eval-rooms/registration.ts`), with no iteration and no dependency. The yaw has the sign a box's `yawDeg` has: it
+turns local +x toward -z.
+
+**Why a turn about the vertical and not a full rotation.** Both frames are +Y up (the formats say so), and a box is
+gravity-aligned and turned only about +Y. A rigid transform leaves such a box a box of the same kind only if it keeps +Y pointing
+up, and that leaves a turn about +Y and a shift: a tilt could not be written into a box. So a full 3D fit would not be more
+general, it would produce boxes the metrics cannot represent. A prediction whose up axis is not gravity (an arbitrary
+structure-from-motion frame, say) has to be levelled first. Its points then agree with no turn and shift, and the fit is refused
+with the disagreement in height named. `tests/unit/node/eval_rooms_registration.test.ts` fits each of the 360 whole-degree yaws
+from -179 to 180 to within 1e-7 degrees, with a residual under 1e-9 m, and refuses a prediction leaned 8 degrees.
+
+**What is applied.** The turn, the scale (if fitted) and the shift to every box centre, plane and named point; the turn to every
+yaw; the scale to every size. Then the prediction is scored as usual. Its named points and measured distances stay as it gave
+them, so `scale%` is the prediction's own and registration does not change it, with or without `--register-scale`.
+
+**What it refuses**, before anything is scored, with a message that says what to change. Every refused prediction is listed with
+its room and scan, so one run shows them all (exit 1).
+
+| When | Why |
+|---|---|
+| the truth has no named points, or the prediction none, or they share no name | nothing to fit; the message lists the names each side has |
+| fewer than 3 shared names | a mirror image cannot be told from the real thing |
+| the shared points are all within 0.5 m of one another, horizontally | a turn cannot be read from so short a baseline |
+| the shared points lie within 0.25 m of one line in the horizontal plane | a turn cannot be told from its mirror image; the message names the line |
+| the prediction's points are one above another | no turn can be read from them |
+| the points fit better as a mirror image of the prediction | its frame is left-handed or has an axis flipped; convert it to a right-handed frame with +Y up |
+| the residual is above the limit, 0.10 m rms by default (`--register-max-residual`) | the message names the worst point, and says when a uniform scale would make the points agree (use `--register-scale`), when most of the disagreement is in height (the prediction is not level), or else to check that point |
+| with a scale asked for, the fitted scale is not above 0 | the points do not follow the truth's: not a scaled copy of the room |
+
+**What is printed.** Under the scores, one row per scan: the points used, the yaw in degrees (the turn applied to the prediction),
+the shift in metres, the scale when it was fitted, and the residual, rms and largest, in metres: the distance left between a
+point and its place in the truth after the fit. The JSON report has the same under `runs[].registration`, and the options under
+`register`. Without `--register` nothing about registration is printed or written.
+
+**What it does and does not fix.** It undoes a scan that is in the wrong place or turned, such as one placed at the origin of its
+own session. It does not fix:
+
+- *a wrong scale*, unless asked: without `--register-scale` it is a residual, and a fit above the limit is refused. With it the
+  fitted factor is printed and the boxes are scaled to the truth's lengths, and `scale%` still shows the prediction's own error,
+  so a pipeline that gets the scale wrong still shows it;
+- *a different model of the room*: points on different things (a wall's inner face in the truth, its middle in the prediction)
+  agree to no better than the difference, and an object the prediction does not have stays missing;
+- *a frame that is not level*, or a distortion that is not rigid (a long walk that drifts and bends): the residual rises, and a
+  fit above the limit is refused;
+- *the pipeline's own registration*. The fit reads the truth's points, so identity after `--register` scores the matcher on
+  scans registered through the truth, not on how well a pipeline registers its own. Score with and without to see the cost of
+  that.
+
+**An example.** The synthetic scans of seed 1 at low noise, in the truth's frame, then moved 0.6 m and 20 degrees
+(`applyTransform` in `registration.ts`, with a shift of 0.36 m and -0.48 m on the floor), then registered with `--register`:
+
+```text
+scans                      F1@.25  F1@.5   idP   idR  lay@.25    rel
+-------------------------  ------  -----  ----  ----  -------  -----
+in the truth's frame         1.00   1.00  1.00  1.00     1.00  12/12
+0.6 m and 20 degrees off     0.21   0.12  0.19  1.00     0.24   1/12
+the same, with --register    1.00   1.00  1.00  1.00     1.00  12/12
+```
+
+Off the truth's frame the boxes no longer overlap their truth boxes, and the matcher's pairs are mostly wrong: its sightings
+depict no truth object. Registered, the scan scores as the aligned one does: exactly when the points are exact, and, with 1 cm of
+noise on the points, with the boxes within 5 cm and 1 degree of the aligned scan's and the scores within 0.1 (a box at the edge of
+a threshold can cross it).
+
+`--synthetic --register` registers the synthetic scans, whose points carry the noise model's `pointSigmaM` and whose scan error
+(`scanOffsetM`, `scanYawSigmaDeg`, `scaleFactor`) is what the fit removes. A rigid fit cannot undo a scale factor: the `high`
+step is refused,
+
+```text
+registration refused for 6 predictions, so nothing was scored:
+```
+
+followed by one line for each scan, naming the residual and the scale that would make its points agree. With a scale asked for,
+`node scripts/eval-rooms.mjs --synthetic --seed 1 --noise all --register --register-scale` runs all four steps:
+
+```text
+noise   F1@.25  F1@.5  AP@.25  AP@.5   idP   idR  scale%
+------  ------  -----  ------  -----  ----  ----  ------
+none      1.00   1.00    1.00   1.00  1.00  1.00     0.0
+low       1.00   1.00    1.00   1.00  1.00  1.00     0.2
+medium    0.79   0.67    0.79   0.64  1.00  0.82     2.2
+high      0.41   0.27    0.35   0.25  0.60  0.90     6.6
+```
+
+Compare it with the baseline above: `scale%` does not change (it is the prediction's own), and the overlap and identity columns
+are those of scans put in the truth's frame with the scale taken out. It removes the offsets and the scale, not the rest of the
+noise, so a column can move either way.
 
 ## The synthetic rooms and the noise model
 
@@ -233,9 +340,11 @@ drift from the code. What they mean is the section above.
 3. **Measure and write the truth.** For each object that matters: its kind, the middle of its box, the three sides, and its
    turn about the vertical. For the room: its walls, doors, windows, floor and ceiling as planes. A few relations (the lamp on
    the table). Two or three distances between named points, measured with a tape (a wall end to end at floor level, the room's
-   height). Write `truth/<roomId>.json` in the format above.
-4. **Capture and export.** Run each pipeline on the room and write what it found in the truth's frame as
-   `pred/<pipeline>/<roomId>.<scanId>.json`, in one of the shapes above. Capture a second scan of the room to get identity.
+   height). If a pipeline's output will not be in this frame, name 3 or more points to register by (the corners of the floor are
+   good) and give their positions in `points`. Write `truth/<roomId>.json` in the format above.
+4. **Capture and export.** Run each pipeline on the room and write what it found as `pred/<pipeline>/<roomId>.<scanId>.json`,
+   in one of the shapes above: in the truth's frame, or in its own with the named points placed in it, for `--register` to fit.
+   Capture a second scan of the room to get identity.
 5. **Score.** `node scripts/eval-rooms.mjs --truth test-data/eval-rooms/truth --pred test-data/eval-rooms/pred/<pipeline> --json test-data/eval-rooms/report-<pipeline>.json`.
    The JSON holds every number and the options, and names no path of the machine.
 6. **Keep the result with the build it scored**: the pipeline's version and settings, and the harness's version (`"version"` of
@@ -258,9 +367,13 @@ drift from the code. What they mean is the section above.
 | `--identity-iou X` | overlap at which a sighting depicts a truth object (default: the lowest `--iou`) |
 | `--layout-thickness M` | thickness given to planes for the layout overlap, metres |
 | `--json FILE` | also write the report as JSON |
+| `--register` | first fit each prediction to the truth's frame from the named points both give: a turn about the vertical axis and a shift (see [Registration](#registration)) |
+| `--register-scale` | with `--register`, also fit one uniform scale (without it a wrong scale is a residual) |
+| `--register-max-residual M` | with `--register`, refuse a fit that leaves more than M metres rms (default 0.1) |
 | `--help` | print the usage |
 
 ## Exit codes
 
-`0` scored; `1` a file was wrong, a path was missing, or no prediction was for a truth room (the message is on stderr and names
-the file and the field); `2` a mistake in the arguments (the usage follows the message).
+`0` scored; `1` a file was wrong, a path was missing, no prediction was for a truth room, or a registration was refused (the
+message is on stderr and names the file and the field, or each refused room and scan); `2` a mistake in the arguments (the usage
+follows the message).
