@@ -811,6 +811,31 @@ test('Back two levels at once closes both layers', () => {
   assert.equal(p.stack.depth, 1)
 })
 
+test('a page reloaded on a sheet\'s entry counts its layers from there, so Back still closes the next sheet', () => {
+  // On the Fold7 the app reloads after a sign-in; with a sheet open, the page comes back on that sheet's entry.
+  const history = new FakeHistory()
+  history.entries[0] = { route: 'home' }
+  history.pushState({ route: 'home', fpDepth: 1 }, '')
+  const stack = createBackStack(history, history)
+  const closed: string[] = []
+  const sheet = stack.push({ close: () => closed.push('sheet') })
+  assert.deepEqual(history.state, { route: 'home', fpDepth: 2 })
+  history.back()
+  history.flush()
+  assert.deepEqual(closed, ['sheet'])
+  assert.equal(sheet.open, false)
+  history.back()
+  history.flush()
+  assert.equal(history.index, 0, 'Back past where the page loaded is left to the browser')
+  assert.equal(history.pendingTraversals, 0)
+  const again = stack.push({ close: () => closed.push('again') })
+  assert.deepEqual(history.state, { route: 'home', fpDepth: 2 }, 'still counted from the load')
+  history.go(-2)
+  history.flush()
+  assert.equal(again.open, false, 'a Back below the load closes every layer')
+  assert.equal(stack.depth, 0)
+})
+
 test('Forward onto an entry whose layer closed steps straight back', () => {
   const p = page()
   const { closed } = layers(p.stack, p.history, 1)

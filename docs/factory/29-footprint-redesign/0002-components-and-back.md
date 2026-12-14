@@ -60,6 +60,8 @@ browser's Back all pop one level.
   first (the camera's Leave this scan? sheet, 0007): Back puts its entry back, asks, and closes it only on a yes.
   The question can be a confirm sheet on the same stack. Forward onto an entry whose layer has closed steps back
   over it.
+- Depths count from the entry the page loaded on. A reload while a sheet is open (the app reloads after a sign-in)
+  lands on that sheet's entry with the sheet gone, and the next sheet's Back must still close it.
 - Escape, a drag down, a tap on the scrim and a dialog the browser closes by itself (Chrome skips `cancel` when
   there has been no tap since the last close) all go through `BackStack.back()`, so a sheet that asks is asked.
 - The stack is made on first use (`backStack()`), so `src/main.ts` needs no wiring.
@@ -98,20 +100,22 @@ None.
 - [x] Each component in Pinned conventions builds with every state the design lists for it.
 - [x] The confirm sheet and the toast are callable from anywhere on the scan page (`confirm` and `toast` in
   `src/ui/fp/index.ts`).
-- [ ] Back closes the top sheet, then the top page, on Android's Back, the browser's Back and the Back control. The
-  browser's Back and the Back control are tested; Android's takes the same `popstate` path and still needs a phone.
+- [x] Back closes the top sheet, then the top page, on Android's Back, the browser's Back and the Back control.
+  Android's was tried on a Galaxy Z Fold7 on 2026-12-14 with a debug build of this ticket: one sheet, then two
+  stacked (each Back closed the top one), Close then Back (Back left the page alone), and the confirm sheet (Back
+  answered No).
 
 ## Tests
 
 - [x] Unit: each builder's classes and ARIA for each state; the confirm sheet's focus order; the toast's timing
-  rules; the back stack's push, pop and ask-first.
+  rules; the back stack's push, pop and ask-first; a page loaded onto a layer's entry.
 - [x] Browser (`?mock=`): every component rendered on one page at 411 x 960, dark and light, with a screenshot;
   Back closes a sheet and keeps the page.
 - [ ] `npm run verify`
 
 ## Acceptance Criteria
 
-- [ ] Given a sheet over a page, when Android's Back is pressed, then the sheet closes and the page stays.
+- [x] Given a sheet over a page, when Android's Back is pressed, then the sheet closes and the page stays.
 - [x] Given a confirm sheet, when it opens, then focus is on Keep it.
 
 ## Risks / potential issues
@@ -121,6 +125,10 @@ None.
 - **Risk:** Android's Back now goes back through entries the stack pushed.
   **Mitigation:** only while a layer is open; with an empty stack there are no entries, and Back does what it does
   today.
+- **Risk:** a layer opened without a tap (by a timer or a server's answer) leaves Android's Back dead until the next
+  touch, or makes it close the layer under it too. Each `pushState` uses up the page's user activation, Chromium
+  marks an entry added without one as one Back skips, and the WebView's `canGoBack()` follows it. Seen on the Fold7.
+  **Mitigation:** layers open from taps. One that opens by itself (A02's found server, 0003) keeps its own Cancel.
 
 ## Subtasks
 

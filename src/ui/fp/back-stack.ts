@@ -8,6 +8,9 @@
  * whenever it can go back, and these entries are what lets it. With no layer open nothing here runs, and Back does
  * what it did before.
  *
+ * The page can load onto a layer's entry: a reload while a sheet was open lands on the sheet's entry, and the sheet is
+ * gone. Depths count from where the page loaded, so the next layer's Back still lands one level below it.
+ *
  * A layer may ask first (the camera's Leave this scan? sheet): Back then puts its entry back and asks, and closes it
  * only on a yes. A layer closed by its own control (Close, the scrim, an answer) closes at once, and its entry (with
  * those of any layers above it) is taken off the history after it in one step, without asking.
@@ -65,6 +68,8 @@ interface Entry {
 
 export function createBackStack(history: HistoryLike, events: PopSource): BackStack {
   const entries: Entry[] = []
+  /** The depth of the entry the page loaded on: 0, unless it loaded onto a layer's entry. */
+  const base = depthOf(history.state)
   /** Steps back this stack has taken itself, each one `go(-n)` and one popstate, which is not a Back. */
   let ownPops = 0
   /** Layers opened while one of those was still on its way, waiting to add their entries. */
@@ -72,7 +77,7 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
   let asking = false
 
   const pushEntry = (): void => {
-    history.pushState({ ...(history.state as object | null), [STATE_KEY]: entries.length - waiting }, '')
+    history.pushState({ ...(history.state as object | null), [STATE_KEY]: base + entries.length - waiting }, '')
   }
 
   const closeTop = (): void => {
@@ -99,7 +104,8 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
       }
       return
     }
-    const target = depthOf(event.state)
+    // Below `base` is a Back past where the page loaded, which leaves no layer open.
+    const target = Math.max(0, depthOf(event.state) - base)
     // Forward onto an entry whose layer has closed: step back over it, so the next Back is not spent on nothing.
     if (target > entries.length) {
       stepBack(target - entries.length)
@@ -109,7 +115,7 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
       const top = entries[entries.length - 1]!
       if (top.layer.ask && !top.leaving) {
         // Back on a layer that asks: its entry is gone, so put it back, then ask.
-        history.pushState({ ...(event.state as object | null), [STATE_KEY]: entries.length }, '')
+        history.pushState({ ...(event.state as object | null), [STATE_KEY]: base + entries.length }, '')
         if (asking) return
         asking = true
         void Promise.resolve(top.layer.ask()).then((leave) => {
