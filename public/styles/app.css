@@ -2051,7 +2051,7 @@ body.page-scan:has(#project-calibration) #scan-bar,
         max-width: 380px;
       }
 
-/* The brand mark is the scanner reticle, the same SVG the app icon is drawn from. */
+/* The brand mark is the room, the same SVG the app icon is drawn from. */
 
 .page-scan #start-brand-mark {
         display: block;

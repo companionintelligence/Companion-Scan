@@ -208,7 +208,7 @@ async function artworkRows(path: string) {
   return { first, last, side: height }
 }
 
-test("every badged icon is centred top to bottom as it shows: the reticle's top as far from the top edge as the pill's foot from the bottom", async () => {
+test("every badged icon is centred top to bottom as it shows: the room's top as far from the top edge as the pill's foot from the bottom", async () => {
   const icons = [
     'public/icon-web-192.png', 'public/icon-web-512.png', 'public/icon-maskable-512.png', 'public/apple-touch-icon.png',
     'desktop/app-icon.png',
