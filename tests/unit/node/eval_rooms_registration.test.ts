@@ -76,15 +76,18 @@ test('a known turn and shift is found: a prediction turned 90 degrees and shifte
   assert.deepEqual([fit.roomId, fit.scanId], ['r', 'scan-a'])
 })
 
-test('the turn is a turn about the vertical: every yaw from -179 to 180 degrees comes back as itself, and the height shift is separate', () => {
-  for (const degrees of [-179, -135, -90, -20, 0, 20, 45, 90, 135, 180]) {
+test('the turn is a turn about the vertical: every whole-degree yaw from -179 to 180 (360 of them) is undone to within 1e-7 degrees and 1e-9 m, and the height shift is separate', () => {
+  let tried = 0
+  for (let degrees = -179; degrees <= 180; degrees++) {
     const prediction = applyTransform(scan(POINTS), { yaw: degToRad(degrees), shift: [0.3, -0.7, 0.2], scale: 1 })
     const fit = fitRegistration(truthRoom(), prediction, RIGID)
     const wrapped = ((radToDeg(fit.yaw) + degrees + 180) % 360 + 360) % 360 - 180
     near(wrapped, 0, 1e-7) // the fit is the inverse turn, whichever side of 180 it falls on
     assert.ok(fit.rmsResidualM < 1e-9, `${degrees}: ${fit.rmsResidualM}`)
     assert.ok(radToDeg(fit.yaw) > -180 - 1e-9 && radToDeg(fit.yaw) <= 180 + 1e-9)
+    tried++
   }
+  assert.equal(tried, 360)
   const raised = applyTransform(scan(POINTS), { yaw: 0, shift: [0, 0.3, 0], scale: 1 })
   nearVec(fitRegistration(truthRoom(), raised, RIGID).shift, [0, -0.3, 0])
 })

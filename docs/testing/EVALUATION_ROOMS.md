@@ -194,8 +194,8 @@ gravity-aligned and turned only about +Y. A rigid transform leaves such a box a 
 up, and that leaves a turn about +Y and a shift: a tilt could not be written into a box. So a full 3D fit would not be more
 general, it would produce boxes the metrics cannot represent. A prediction whose up axis is not gravity (an arbitrary
 structure-from-motion frame, say) has to be levelled first. Its points then agree with no turn and shift, and the fit is refused
-with the disagreement in height named. `tests/unit/node/eval_rooms_registration.test.ts` fits every yaw from -179 to 180 degrees
-exactly and refuses a prediction leaned 8 degrees.
+with the disagreement in height named. `tests/unit/node/eval_rooms_registration.test.ts` fits each of the 360 whole-degree yaws
+from -179 to 180 to within 1e-7 degrees, with a residual under 1e-9 m, and refuses a prediction leaned 8 degrees.
 
 **What is applied.** The turn, the scale (if fitted) and the shift to every box centre, plane and named point; the turn to every
 yaw; the scale to every size. Then the prediction is scored as usual. Its named points and measured distances stay as it gave
