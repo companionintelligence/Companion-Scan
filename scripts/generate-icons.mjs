@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * Generates every app icon and launch image from Companion Scan's own icon, the
- * scanner reticle, so the PWA, the iOS and Android shells, the desktop app, the
+ * room diorama, so the PWA, the iOS and Android shells, the desktop app, the
  * Quest app and the Android XR probe ship one design:
  *
  *   npm run gen-icons
  *
- * The phone apps wear the reticle alone. Each other build adds a badge
+ * The phone apps wear the room alone. Each other build adds a badge
  * (scripts/icon-source/badges.mjs), so builds on one home screen can be told
  * apart. README.md, "Builds", names each of them.
  *
@@ -22,7 +22,7 @@
  *   app-icon-512.png           Companion-Scan-Meta webxr-ar-ai/public/app-icon-512.png
  *   app-icon-maskable-512.png  Companion-Scan-Meta webxr-ar-ai/public/app-icon-maskable-512.png
  *
- * The source is scripts/icon-source/scan-reticle.svg. The background is the night-space
+ * The source is scripts/icon-source/scan-room.svg. The background is the night-space
  * colour the app already uses (--background, theme_color, the Capacitor
  * backgroundColor). Chromium draws each image through Playwright, which is
  * already a dev dependency, so nothing new is installed.
@@ -152,7 +152,7 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 
 /** The mark's own markup, without its <svg> wrapper, so it can be placed at any size. */
 function markInner() {
-  const svg = readFileSync(join(ROOT, 'scripts/icon-source/scan-reticle.svg'), 'utf8')
+  const svg = readFileSync(join(ROOT, 'scripts/icon-source/scan-room.svg'), 'utf8')
   return svg.slice(svg.indexOf('>', svg.indexOf('<svg')) + 1, svg.lastIndexOf('</svg>'))
 }
 
