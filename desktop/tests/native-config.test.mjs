@@ -161,5 +161,5 @@ test('the phone server is off until asked, speaks only TLS, and adds no sign-in 
   assert.doesNotMatch(mainRs, /phone_server::start\(|phone_server_start\(app/, 'nothing starts it at launch');
   assert.doesNotMatch(phoneRs, /Command::new\(/, 'it runs no program');
   assert.doesNotMatch(phoneRs, /AUTHORIZATION|header::COOKIE/, 'it adds no credential: a phone has only what its link gives it');
-  assert.match(phoneRs, /headers\.remove\(name\);\n    }\n    if websocket/, 'the phone\'s Origin and forwarding claims are dropped');
+  assert.match(phoneRs, /headers\.remove\(name\);\r?\n    }\r?\n    if websocket/, 'the phone\'s Origin and forwarding claims are dropped');
 });
