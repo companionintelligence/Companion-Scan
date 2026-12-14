@@ -689,7 +689,7 @@ test("the rule's constants are the ticket's: 0.6 of the mean longest side, a spr
   assertEquals(longestSide({ size: v3(0.5, 0.9, 0.4) }), 0.9)
 })
 
-test("openreality's example, in metres: a desk and one 0.5 m away with the same 1 m box are one Thing", () => {
+test('a desk sighting and one 0.5 m away with the same 1 m box (confidence 0.8) are one Thing, in metres', () => {
   const desk = (scanId: string, x: number, day: number) => boxedSeen(scanId, 'desk_001', v3(x, 0, 0), v3(1, 1, 1), { label: 'desk', confidence: 0.8, day })
   const result = runThingCorrespondence(emptyWorld(), [desk('scan-a', 0, 10), desk('scan-b', 0.5, 11)], NOW)
   assertEquals(result.things.length, 1)

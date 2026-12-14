@@ -31,7 +31,7 @@ is where a user decides how much processing to run and reviews its results.
 | **Scan segment** | A non-destructive frame/time range within a session. | planned durable record |
 | **Scan** | The spatial/media output associated with a session or segment. | `scanId` |
 | **Layer** | A typed, independently visible representation attached to a Scan. | layer manifest ID/type |
-| **Thing** | A persistent physical object inferred from multiple observations. It has a `position` and, when a sighting had an oriented box, `extents` (a size and a turn about that position, taken from the sightings' boxes: `tests/unit/server/thing_extents.test.ts`). | `thingId` |
+| **Thing** | A persistent physical object inferred from multiple observations. | `thingId` |
 | **Observation** | One immutable sighting of a Thing or detection in a scan. | observation ID |
 
 `Project` is the existing storage/API name for a Place. It is retained for
