@@ -157,6 +157,27 @@ with the date, the device and its PICO OS version, back into [Status](#status) a
    and 6 there, and say how they differ from the APK.
 8. **Location.** Does the Places map get a fix, and how accurate is it?
 
+## Set up PICO CLI (native PICO projects only)
+
+Read on 2026-12-13. The guide's commands were not run here.
+
+This repository's PICO target is WebXR only. PICO CLI is for a native PICO Spatial or PICO Unity project, and this repository does not contain one, so do not configure this repository as a PICO project. Its Unity project, [`unity/aura-scanner`](../../unity/aura-scanner/README.md), is the Aura client, and it is not a PICO project either. Do not point PICO CLI at it: its `ProjectSettings/ProjectVersion.txt` makes the guide's detection suggest the Unity target.
+
+**Prerequisites:** Node.js 20 or later, npm and Git.
+
+Each of these needs the owner's explicit approval before it runs:
+
+- **Install:** `npm install -g @picoxr/pico-cli`.
+- **Setup:** `pico-cli setup`. It installs PICO's general plugin for each Agent tool the owner chooses, registers PICO's user-level MCP servers, and installs a Java runtime, PICO's knowledge data and the Unity CLI.
+- **Project configure:** `pico-cli project configure`. It installs a PICO Spatial or PICO Unity plugin into a project.
+- **Doctor with `--fix`:** `pico-cli doctor --fix`. It repairs findings, and may download or install software.
+
+`pico-cli doctor` without `--fix` is read-only.
+
+The official guide, [PICO CLI Installation and Setup Guide](https://developer.picoxr.com/document/pico-cli-installation-guide.md), is written for AI agents. It is linked here rather than copied. The CLI's own `--help` output is the final authority: where the guide and `pico-cli <command> --help` differ, follow the help.
+
+Do not hand-copy PICO's Skills, MCP entries or hooks into any directory. The CLI manages them, and a step that fails is reported, not reproduced by hand.
+
 ## Known gaps
 
 - **PICO OS 5's WebView:** no page read says whether it has WebXR. Until check 4 runs, the APK
