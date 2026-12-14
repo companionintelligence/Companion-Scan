@@ -506,6 +506,7 @@ contact other services, and the brief for this note said there are none. That is
 | **A map tile host the Scan server fetches from**, when `MAP_TILE_SOURCE` has `"proxy": true` | From the Scan server, not the device: which map tiles are requested, so roughly where a map is looking, the server's own IP address and its User-Agent (`Companion-Scan-tile-proxy/1.0`). No cookie, token, Referer or visitor address is forwarded. The server keeps the tiles it fetched in `TILE_CACHE_DIR` (64 MiB at most, for as long as the provider's Cache-Control allows, seven days when it says nothing), which records which tiles were looked at | When a map is shown and its tile is not in the server's cache. The device is not asked about the host, because none of its requests leaves the Scan server's origin. OpenStreetMap's own tile servers are refused for this | `server/gis/tile_proxy.ts`, `server/gis/tile_cache_store.ts` (`tests/unit/server/tile_proxy.test.ts`, `tests/unit/node/wp-geo-map-tiles.test.ts`) |
 | **Google Play Services for AR (ARCore)**, Android app only | Whatever Google's service collects, under Google's privacy policy | While AR runs | Disclosed in the app's Legal notices (`src/ui/legal-notices.ts`) |
 | **Apple's ARKit geo tracking**, iOS app only | Whatever ARKit sends Apple, under Apple's privacy policy, to check its coverage at the phone's position and download its localization imagery there: both need a network connection (`ARConfiguration.h` in the iOS SDK). **Not verified** what the request carries | When the person opens the geo view (Places around you) on a phone that supports geo tracking, once location is allowed | `mobile/ios/App/App/GeoViewController.swift` (ADR 0017) |
+| **A STUN or TURN host**, only one the build names (`VITE_WEBRTC_ICE_SERVERS`; none by default, and none is built in) | A STUN host: the public address and port a device connects from, and when. A TURN host also relays the stream's packets, so it sees both devices' addresses and when and how much each sends; the packets are encrypted between the two devices, so it can read no picture, scan data or room name | Only in a build with `VITE_ENABLE_WEBRTC_LIVE=true` (off by default) that also names the host, while the live view connects and runs | `src/rtc/ice-servers.ts`, used by `src/rtc/broadcaster.ts` and `src/viewer/livefeed.ts` (`tests/unit/node/wp-ice-servers.test.ts`) |
 
 **Not verified:** whether the vendored 8th Wall XR Engine (`public/xr.js`) makes any network request of its own. It cannot be
 read for this (the licence bars it and counsel has not answered), so it needs a network capture on a device (below).
@@ -589,6 +590,31 @@ the owner, by the owner token, revokes a key; revoking the view-only link's toke
 and the old one stops working everywhere. A revoked or expired key is refused at once by every route that takes a member
 token, the agent endpoint and the scan assist reads among them. What an agent's model provider already received is not
 taken back by revoking its key.
+
+**ICE servers for the live preview, when the build names them** (`VITE_WEBRTC_ICE_SERVERS`; `src/rtc/ice-servers.ts`,
+`tests/unit/node/wp-ice-servers.test.ts`). The live preview (`VITE_ENABLE_WEBRTC_LIVE`, off by default) sends the phone's
+camera picture to the editor over a peer-to-peer connection, and the Scan server only relays the two devices' signalling.
+A build names no ICE server of its own: **the default is none**, and the preview then contacts no third party. With none,
+each device offers only its own local addresses, so the preview connects when each can reach the other's local address, on
+one network or one tailnet. **Two devices on different networks cannot, in general, connect peer to peer without a
+server**: neither can learn an address on which the other can reach it.
+
+- A **STUN** server is told the public address and port a device connects from, and when. It receives no picture, scan data
+  or room name.
+- A **TURN** server relays the stream's packets. It sees both devices' addresses and when and how much each sends. The
+  packets are encrypted between the two devices, so it can read no picture, scan data or room name. It needs a username and a
+  credential, which are in the page that every visitor loads: use one that only relays and that the server limits.
+
+To set your own, run a STUN or TURN server, or choose one whose terms you have read, and put its addresses in
+`VITE_WEBRTC_ICE_SERVERS`, in the environment of the build (`.env.example` shows the format; the native apps' web build
+refuses a `.env` file that sets a `VITE_` name). Each address starts with `stun:`, `stuns:`, `turn:` or `turns:`. A setting
+that is not valid is refused whole, so the preview uses no server, and the browser console says why. When a build does name
+servers, the console lists their hosts, never a credential, once, at the first connection.
+
+**A rule for what is added later.** A live link or media server added to the app is configured with ICE servers of its own,
+or none. Some media servers hand public STUN servers to the clients that connect, and a client then contacts a third party
+that no setting here names. Read what a client is given when it connects, not only what this app sets, and add every host it
+will contact to the tables in this note.
 
 No camera, depth or ARKit data is used for advertising, marketing or data mining (5.1.2(vi)), and none is sold or shared for
 tracking: there is no code that does either.
@@ -722,7 +748,7 @@ User-Agent, with `CompanionScan` added (`mobile/capacitor.config.ts`).
 | Apple, ARKit geo tracking | What ARKit sends to check its coverage and fetch localization imagery at the phone's position (section 7) | In the geo view, on a phone that supports geo tracking | Precise or Coarse Location, if Apple's own service is the developer's to declare at all | Not by the app | No | No |
 | A map tile host the Scan server names | The addresses of the tiles a map shows, so roughly where it is looking (section 7) | When a map is shown, after this device's yes for that host | Coarse Location (`NSPrivacyCollectedDataTypeCoarseLocation`), if a map's area counts as the person's location | No | No | No |
 | Google Fonts | The IP address and User-Agent, to serve the Manrope typeface (section 7) | When a page loads with a network | None of Apple's types, on this reading | No | No | No |
-| Google's STUN servers, and the editor that watches | The phone's network addresses (STUN); the live camera picture, with the scan's points, detections and pose, to the editor over WebRTC, signalled through the Scan server (`src/rtc/broadcaster.ts`) | Only in a build with `VITE_ENABLE_WEBRTC_LIVE=true` (off by default), while the live view runs | Photos or Videos, for the picture, if a stream nothing keeps counts as collected | Yes, for the picture | No | The type is declared |
+| The editor that watches, and a STUN or TURN host only if the build names one | The live camera picture, with the scan's points, detections and pose, to the editor over WebRTC, signalled through the Scan server (`src/rtc/broadcaster.ts`). To a STUN or TURN host, when the build names one (`VITE_WEBRTC_ICE_SERVERS`; none by default, section 7): the phone's public address and port, and through a TURN host the stream's packets, encrypted between the two devices | Only in a build with `VITE_ENABLE_WEBRTC_LIVE=true` (off by default), while the live view runs; to a STUN or TURN host only when the build names one (`src/rtc/ice-servers.ts`) | Photos or Videos, for the picture, if a stream nothing keeps counts as collected | Yes, for the picture | No | The type is declared |
 | The 8th Wall engine (`public/xr.js`) | **Not verified** (section 7) | `index.html` loads and runs `xr.js` at every launch of the scanner page; the engine tracks only when the native session cannot start. The network capture must cover both | Not known until a network capture (the Device row above) | | | |
 
 Not sent: what the splat capture records and makes stays on the phone unless the person shares a splat through iOS's share
