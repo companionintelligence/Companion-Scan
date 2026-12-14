@@ -109,6 +109,19 @@ test('every stylesheet a precached page links is precached with it, so a page ca
   assert.ok(linked >= 4, 'the pages do link the one stylesheet')
 })
 
+test('every font the stylesheet loads is precached with it, so offline text is still set in the app\'s typeface', () => {
+  const shell = [...read<string[]>('APP_SHELL')]
+  const css = readFileSync(join(ROOT, 'public/styles/app.css'), 'utf8')
+  // url() in a stylesheet is resolved against the stylesheet's own address, /styles/app.css.
+  const fonts = [...css.matchAll(/@font-face\s*\{[^}]*\burl\(['"]?([^'")]+)['"]?\)/g)]
+    .map((match) => new URL(match[1], 'https://scan.example/styles/app.css').pathname)
+  assert.deepEqual(fonts, ['/fonts/manrope-latin-var.woff2'])
+  for (const font of fonts) {
+    assert.ok(shell.includes(font), `${font} is not in APP_SHELL`)
+    assert.ok(existsSync(join(ROOT, 'public', font)), `${font} is a file in public/`)
+  }
+})
+
 /**
  * The worker's fetch handler, answering one request at a time from a Cache Storage stand-in and a network the test controls.
  * `keep` puts a copy in the cache as an earlier load would have left it.

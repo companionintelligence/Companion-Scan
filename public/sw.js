@@ -16,6 +16,9 @@ const APP_SHELL = [
   '/scanner.html',
   '/viewer.html',
   STYLESHEET_PATH,
+  // The typeface the stylesheet's @font-face loads, so a page opened offline before any visit has fetched it is still
+  // set in Manrope.
+  '/fonts/manrope-latin-var.woff2',
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',

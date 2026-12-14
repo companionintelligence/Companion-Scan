@@ -18,6 +18,17 @@
  */
 
 
+/* Manrope, served by the app: the file @companionintelligence/fonts 1.0.0 ships (files/manrope-latin-var.woff2, OFL-1.1,
+ * public/fonts/LICENSE-Manrope.txt), byte for byte. One variable face covers 400 to 700. No page asks Google Fonts for it,
+ * so an offline phone sets text in Manrope too (tests/unit/node/footprint_tokens.test.ts). */
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('../fonts/manrope-latin-var.woff2') format('woff2');
+}
+
 /* ################################################################
  * SCAN PAGE (index.html) and main.ts
  * ################################################################ */
@@ -60,6 +71,78 @@ html:has(> body.page-scan) {
         --ci-pill-radius: 999px;
         --ci-font-body: var(--font-sans);
         --ci-font-display: var(--font-sans);
+
+        /* The redesign's colour roles, dark (wave 29, docs/factory/29-footprint-redesign/0001). Canon names where
+           canon has the role, with the values of @companionintelligence/tokens 1.6.0's .dark set; the ones above
+           already had them. Nothing outside the redesign reads these. The light values are under .fp-page below. */
+        --foreground: #e8f2f4;
+        --muted-foreground: #a3babf;
+        --popover: #143e48;
+        --secondary: #073038;
+        --accent: #0a2e38;
+        --ring: #c5e8dc;
+        --destructive-foreground: #041620;
+        --info: #38bdf8;
+        --shadow-md: 0 1px 3px rgba(0, 0, 0, 0.24), 0 6px 18px -8px rgba(0, 0, 0, 0.32);
+        /* Scan-only roles. */
+        --scan-sheet: #0c323c;
+        --scan-sheet-edge: rgb(232 242 244 / 0.08);
+        --scan-control-line: #4c9aa3;
+        --scan-stage: #041620;
+        --scan-hud-glass: rgb(4 22 32 / 0.88);
+        --scan-scrim: rgb(4 22 32 / 0.6);
+        --scan-tile-seen: #c5e8dc;
+        --scan-tile-unseen: #a3babf;
+        --scan-trail: #3ae7ba;
+        --scan-height-low: #1fa89e;
+        --scan-height-high: #c5e8dc;
+        --scan-fp-dot: #041620;
+        --scan-fp-ink: #041620;
+        --scan-fp-ink-text: #e8f2f4;
+        --scan-pill: #0c323c;
+        --scan-seg-on: #0c323c;
+        --scan-track: #0c323c;
+        --scan-track-sheet: #143e48;
+        --scan-mark: #1fa89e;
+        --scan-mark-dash: #e8f2f4;
+        --qr-plate: #ffffff;
+        --qr-module: #041620;
+        /* Type roles: weight size/line family. Nothing is smaller than the label. */
+        --scan-type-display: 500 32px/36px var(--font-sans);
+        --scan-type-title: 500 26px/32px var(--font-sans);
+        --scan-type-coach: 600 20px/26px var(--font-sans);
+        --scan-type-sheet: 600 20px/26px var(--font-sans);
+        --scan-type-heading: 600 17px/24px var(--font-sans);
+        --scan-type-body: 400 17px/24px var(--font-sans);
+        --scan-type-row: 500 17px/24px var(--font-sans);
+        --scan-type-secondary: 400 15px/21px var(--font-sans);
+        --scan-type-button: 600 16px/20px var(--font-sans);
+        --scan-type-chip: 500 15px/20px var(--font-sans);
+        --scan-type-label: 600 13px/16px var(--font-sans);
+        /* Spacing in 4 px steps, the page gutter and radii by role. */
+        --scan-space-1: 4px;
+        --scan-space-2: 8px;
+        --scan-space-3: 12px;
+        --scan-space-4: 16px;
+        --scan-space-6: 24px;
+        --scan-space-8: 32px;
+        --scan-space-12: 48px;
+        --scan-gutter: 16px;
+        --scan-radius-tile: 2px;
+        --radius-md: 8px;
+        --radius-lg: 10px;
+        --radius-xl: 14px;
+        --radius-2xl: 20px;
+        --radius-full: 9999px;
+        /* Motion: chrome, sheets, the footprint growing into the Finish sheet, fades and the AR name pop. */
+        --scan-ease: cubic-bezier(0.2, 0, 0, 1);
+        --scan-ease-grow: cubic-bezier(0.22, 1, 0.36, 1);
+        --scan-ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+        --scan-dur-chrome: 200ms;
+        --scan-dur-sheet: 240ms;
+        --scan-dur-grow: 320ms;
+        --scan-dur-fade: 150ms;
+        --scan-dur-pop: 380ms;
       }
 
 /* ===== BASE: scan ===== */
@@ -3527,6 +3610,98 @@ body.page-scan.side-panel-open #help-btn { visibility: hidden; }
 .page-scan .scan-geo-marker-scan { width: 8px; height: 8px; background: #ef7070; border-radius: 50%; border: 1.5px solid #fff; }
 .page-scan .scan-geo-marker-arrow { display: block; }
 .page-scan .scan-link-accent { color: var(--ci-accent); }
+
+/* ===== REDESIGN (wave 29): themes, base and type roles ===== */
+/* The redesign's pages, sheets and toasts (.fp-page, .fp-sheet, .fp-toast) follow the phone's light or dark setting:
+   src/ui/theme.ts writes html[data-theme] before first paint. Today's screens carry none of these classes, so they
+   stay dark. Light values are @companionintelligence/tokens 1.6.0's :root set for each canon role. */
+html[data-theme="light"]:has(> body.page-scan) :is(.fp-page, .fp-sheet, .fp-toast) {
+        color-scheme: light;
+        --background: #f3faf7;
+        --foreground: #0a222e;
+        --muted-foreground: #3a524b;
+        --card: #f0f9f5;
+        --popover: #f4fdfa;
+        --border: #dfece6;
+        --primary: #0a6358;
+        --primary-foreground: #f0fdf4;
+        --secondary: #e8f2ec;
+        --accent: #edf6f0;
+        --ring: #0a6358;
+        --destructive: #da302f;
+        --destructive-foreground: #f8fafc;
+        --success: #0f5132;
+        --warning: #855500;
+        --info: #0272ad;
+        --shadow-md: 0 1px 3px rgba(4, 22, 32, 0.05), 0 6px 18px -6px rgba(10, 99, 88, 0.07);
+        --scan-sheet: #ffffff;
+        --scan-sheet-edge: #dfece6;
+        --scan-tile-seen: #0a6358;
+        --scan-tile-unseen: #3a524b;
+        --scan-trail: #066c80;
+        --scan-fp-dot: #f3faf7;
+        --scan-fp-ink: #f3faf7;
+        --scan-fp-ink-text: #0a222e;
+        --scan-pill: #e8f2ec;
+        --scan-seg-on: #ffffff;
+        --scan-track: #dfece6;
+        --scan-track-sheet: #dfece6;
+        --scan-mark: #066c80;
+        --scan-mark-dash: #0a222e;
+      }
+
+/* The camera and the 3D view are Night in both themes: a stage keeps the dark values wherever it sits. */
+html:has(> body.page-scan) .fp-stage {
+        color-scheme: dark;
+        --background: #041620;
+        --foreground: #e8f2f4;
+        --muted-foreground: #a3babf;
+        --card: #0c323c;
+        --popover: #143e48;
+        --border: #073038;
+        --primary: #c5e8dc;
+        --primary-foreground: #041620;
+        --secondary: #073038;
+        --accent: #0a2e38;
+        --ring: #c5e8dc;
+        --destructive: #ef7070;
+        --destructive-foreground: #041620;
+        --success: #34d399;
+        --warning: #fbbf24;
+        --info: #38bdf8;
+        --scan-sheet: #0c323c;
+        --scan-tile-seen: #c5e8dc;
+        --scan-tile-unseen: #a3babf;
+        --scan-trail: #3ae7ba;
+        --scan-mark: #1fa89e;
+        --scan-mark-dash: #e8f2f4;
+      }
+
+/* Body text on redesigned surfaces: Manrope at 17/24 with canon tracking. Today's screens keep their own type. */
+.page-scan :is(.fp-page, .fp-sheet, .fp-toast, .fp-stage) {
+        font: var(--scan-type-body);
+        letter-spacing: 0.2pt;
+        color: var(--foreground);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+.page-scan .fp-page {
+        background: var(--background);
+      }
+
+/* Type roles. Tabular figures where numbers line up; no uppercase labels anywhere. */
+.page-scan .fp-t-display { font: var(--scan-type-display); letter-spacing: -0.02em; }
+.page-scan .fp-t-title { font: var(--scan-type-title); letter-spacing: -0.015em; }
+.page-scan .fp-t-coach { font: var(--scan-type-coach); letter-spacing: 0; }
+.page-scan .fp-t-sheet { font: var(--scan-type-sheet); letter-spacing: 0; }
+.page-scan .fp-t-heading { font: var(--scan-type-heading); letter-spacing: 0; }
+.page-scan .fp-t-body { font: var(--scan-type-body); letter-spacing: 0.2pt; }
+.page-scan .fp-t-row { font: var(--scan-type-row); letter-spacing: 0.2pt; }
+.page-scan .fp-t-secondary { font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-t-button { font: var(--scan-type-button); letter-spacing: 0; }
+.page-scan .fp-t-chip { font: var(--scan-type-chip); letter-spacing: 0; }
+.page-scan .fp-t-label { font: var(--scan-type-label); letter-spacing: 0; }
+.page-scan .fp-tnum { font-variant-numeric: tabular-nums; }
 
 /* ################################################################
  * VIEWER PAGE (viewer.html) and src/viewer

@@ -9,12 +9,17 @@
     <meta name="color-scheme" content="dark" />
     <link rel="canonical" href="https://scan.ci.computer/" />
     <link rel="manifest" href="/manifest.json" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <!-- Manrope (CI-Common canon font) — loaded async so an offline/slow
-         fonts CDN never blocks first paint; system-ui fallback covers the gap. -->
-    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-    <noscript><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
+    <!-- Manrope is served by the app (@font-face in /styles/app.css, the file in /fonts/), so no page asks a font CDN. -->
+    <script>
+      // Light or dark for the redesign's pages, before first paint. src/ui/theme.ts makes the same choice and keeps it
+      // in step; tests/unit/node/footprint_tokens.test.ts holds the two together. Today's screens stay dark either way.
+      (function () {
+        var choice = null
+        try { choice = localStorage.getItem('vite-ui-theme') } catch (e) {}
+        var light = choice === 'light' || (choice !== 'dark' && !!window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches)
+        document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark')
+      })()
+    </script>
     <link rel="icon" href="/icon-192.png" type="image/png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta name="theme-color" content="#041620" />

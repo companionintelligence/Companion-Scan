@@ -15,7 +15,8 @@ what every later ticket builds on.
 
 - Do not restyle any of today's screens. They keep their dark look and their `--ci-*` aliases until the ticket that
   replaces each one removes it.
-- Do not add a light theme to today's screens. Light applies only inside a redesigned page (`.fp-page`).
+- Do not add a light theme to today's screens. Light applies only inside a redesigned page, sheet or toast (`.fp-page`,
+  `.fp-sheet`, `.fp-toast`).
 - Do not change the camera, the AR overlay or the editor's tokens.
 - Do not add `@companionintelligence/tokens` or `@companionintelligence/fonts` to `package.json` (see Open
   questions).
@@ -36,7 +37,13 @@ what every later ticket builds on.
   attribute from the phone's setting, or from a saved choice under `vite-ui-theme` (`light`, `dark` or `system`, the
   key Companion Memory uses), before first paint. `.fp-stage` keeps the dark values in both themes.
 - Icons are Lucide's (ISC, from lucide 1.52.0), 24-unit box, 1.75 stroke, `currentColor`, added to
-  `src/ui/icons.ts`, which stays free of npm dependencies.
+  `src/ui/icons.ts` as their own map (`LUCIDE`) and renderer (`lucideIcon()`), so today's screens keep `icon()` and
+  its 1.8 stroke. The module stays free of npm dependencies. This ticket adds the design's table and the glyphs the
+  shared components need (chevrons, check, x, pause, camera). Each later ticket adds what its own screens use, from
+  the same Lucide version. Keys are the design's names: `trash-2` and `message-circle-question` are drawn as 1.52.0's
+  `trash` and `message-circle-question-mark`.
+- Manrope's face is declared at `400 700`, the weights the design uses and the ones Google Fonts served before, from a
+  URL relative to the stylesheet. The service worker precaches the file with the stylesheet.
 - Config: one localStorage key is added, `vite-ui-theme`, in `src/shared/storage-keys.ts`. ADR 0001: nothing in the
   app stored a theme before (searched `storage-keys.ts`, `src/`), and the key reuses Companion Memory's name so the
   two apps agree.
@@ -44,7 +51,8 @@ what every later ticket builds on.
 ## Before implementation
 
 - `public/styles/app.css` header and the scan token block; `tests/unit/node/wp-stylesheet-cascade.test.ts`.
-- `src/ui/icons.ts`; `src/shared/storage-keys.ts`; the inline script at the end of `index.html`.
+- `src/ui/icons.ts`; `src/shared/storage-keys.ts`; the inline scripts in `index.html`.
+- `public/sw.js` (`APP_SHELL`); `desktop/src-tauri/tauri.conf.json` (the CSP allowed Google Fonts and its handler).
 - `docs/operations/PRIVACY.md` section 7 (Google Fonts rows); `THIRD_PARTY.md` "Not in any manifest";
   `scripts/native/third-party-notices.mjs` (the vendored group).
 
@@ -58,16 +66,19 @@ what every later ticket builds on.
   with `app.css`'s per-page scoping and its legacy aliases. This ticket copies the canon values the design names into
   `app.css` and pins them in a test, and serves the fonts package's own `manrope-latin-var.woff2` byte for byte, so
   moving to the packages later is a path change. Whether to move is the owner's call. OPEN.
-- Q: Root 17 px and 0.2pt tracking on body text: on the page or on redesigned pages only? A: Redesigned pages only
-  (`.fp-page`), so today's screens don't reflow.
+- Q: Root 17 px and 0.2pt tracking on body text: on the page or on redesigned pages only? A: Redesigned surfaces only
+  (`.fp-page`, `.fp-sheet`, `.fp-toast`, `.fp-stage`), so today's screens don't reflow.
 
 ## Files impacted
 
 - New: `public/fonts/manrope-latin-var.woff2`, `public/fonts/LICENSE-Manrope.txt`, `src/ui/theme.ts`,
-  `tests/unit/node/footprint_tokens.test.ts`.
+  `scripts/native/licence-texts/lucide-LICENSE.txt`, `tests/unit/node/footprint_tokens.test.ts`.
 - Changed: `public/styles/app.css`, `index.html`, `viewer.html`, `agents.html`, `src/main.ts` (theme wiring),
-  `src/ui/icons.ts`, `src/shared/storage-keys.ts`, `docs/operations/PRIVACY.md`, `THIRD_PARTY.md`,
-  `scripts/native/third-party-notices.mjs`, `package.json` (a `test:footprint` script in `verify`).
+  `src/ui/icons.ts`, `src/shared/storage-keys.ts`, `public/sw.js`, `desktop/src-tauri/tauri.conf.json`,
+  `docs/operations/PRIVACY.md`, `THIRD_PARTY.md`, `scripts/native/third-party-notices.mjs`, `package.json` (a
+  `test:footprint` script in `verify`), `tests/unit/node/sw_offline_queue.test.ts`,
+  `tests/unit/node/wp-stylesheet-cascade.test.ts` (its rule reader skips `@font-face`, the first at-rule in the
+  stylesheet that holds declarations), `desktop/tests/native-config.test.mjs`.
 
 ## Schema required
 
@@ -103,7 +114,8 @@ npm run verify
 ## Risks / potential issues
 
 - **Risk:** The light block leaks into today's screens.
-  **Mitigation:** it is scoped to `.fp-page`, and the test checks no light value is declared outside that scope.
+  **Mitigation:** it is scoped to `.fp-page`, `.fp-sheet` and `.fp-toast`, and the test checks that the one rule naming
+  `data-theme` is that one.
 - **Risk:** The vendored font drifts from canon.
   **Mitigation:** the test pins its SHA-256 to fonts 1.0.0's file.
 

@@ -144,6 +144,7 @@ import { startFailedNotice, startRefusedNotice, streamButtonTitle } from './ui/s
 import { isQueuedOffline } from './shared/offline-queue.ts'
 import { installRemoteLog } from './debug/remote-log'
 import { iconLabel } from './ui/icons'
+import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
 import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, unreadLine, type ScanTally } from './ui/scan-summary.ts'
 import { addUploadedScan, mountServerLibrary, pointSavedScanLink, type ServerLibrary } from './ui/server-library.ts'
@@ -362,6 +363,9 @@ async function main() {
   // Camera frames kept from before the app was last opened are deleted, before anything that can fail or return: a
   // page that never gets as far as sending must not keep them either (src/capture/held-frames.ts).
   void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)
+  // The redesigned screens follow the phone's light or dark setting, or the choice saved in Settings, while the page
+  // is open. The inline script in index.html set the first value before the first paint (src/ui/theme.ts).
+  followTheme()
 
   // Which page may write the scan store is settled first, before anything is wired (MAIN10-1; see
   // src/shared/scanner-lock.ts). The lock decision needs no store, so it runs here. Each write path

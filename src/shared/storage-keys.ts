@@ -57,6 +57,13 @@ export const INFER_MODE_KEY = 'infer-mode'
 export const ONBOARDING_KEY = 'companion-scan-onboarded'
 
 /**
+ * localStorage key: the person's Appearance choice for the redesign's pages, `light`, `dark` or `system` (unset reads
+ * as `system`). Read by src/ui/theme.ts and by the boot line in index.html's head, which must agree with it
+ * (tests/unit/node/footprint_tokens.test.ts). The name is Companion Memory's, so the two apps share one word for it.
+ */
+export const THEME_KEY = 'vite-ui-theme'
+
+/**
  * localStorage key: the Scan server a native shell talks to, as an https origin
  * the person typed on the first-run screen or in the editor. Read/written by
  * src/shared/api-base.ts, and only inside a shell: the hosted web app never

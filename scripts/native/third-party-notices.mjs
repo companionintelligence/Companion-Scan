@@ -35,8 +35,8 @@
  *     to mobile/build/ios/, and mobile/scripts/ios-notices.mjs puts it into the iOS app on cap copy and cap sync.
  *   - Components no package manager knows: the vendored XR Engine (mobile, except a build that forces
  *     WebXR, which leaves it out; the scanner the desktop app serves to phones, and so the desktop app:
- *     scripts/native/build-web.mjs, shipsEngine), the Draco decoder,
- *     qrcodegen, and the WebView2 loader (Windows). No app carries the onnxruntime-web WASM files
+ *     scripts/native/build-web.mjs, shipsEngine), the Draco decoder, qrcodegen, the Manrope typeface,
+ *     Lucide's icons and the WebView2 loader (Windows). No app carries the onnxruntime-web WASM files
  *     (build-web.mjs, ON_DEVICE_RUNTIME).
  *   - Data the bundle includes by its module: the World Magnetic Model coefficients (NOAA NCEI), when
  *     the web bundle holds src/world/wmm<year>-coefficients.ts (addBundledData).
@@ -85,6 +85,9 @@ export const SUPPLIED_TEXT_SOURCES = {
   // ARCore's AAR ships no licence file. Its terms are Google's ARCore Additional Terms of Service,
   // copied from the page on 2026-11-16; the page says the terms were last modified on 2022-05-11.
   'arcore-additional-terms.txt': 'https://developers.google.com/ar/develop/terms, retrieved 2026-11-16',
+  // The redesigned screens draw Lucide's icons from src/ui/icons.ts, which copies their geometry and ships no licence
+  // file. This is the LICENSE the lucide-react package ships, the same file in 1.49.0 and 1.89.0.
+  'lucide-LICENSE.txt': 'https://github.com/lucide-icons/lucide/blob/main/LICENSE',
 }
 
 /**
@@ -472,6 +475,21 @@ function addVendored(notices, shell, targets, engineBundled) {
     licence: 'MIT',
     source: 'https://www.nayuki.io/page/qr-code-generator-library',
   }, qrHeader ? [qrHeader] : [])
+  // The typeface every page sets its text in, served as fonts/ with its licence beside it, and the icons of the
+  // redesigned screens, whose geometry src/ui/icons.ts copies from Lucide.
+  notices.add({
+    group: 'vendored',
+    name: 'Manrope typeface (The Manrope Project Authors), in fonts/manrope-latin-var.woff2',
+    licence: 'OFL-1.1',
+    source: 'https://github.com/sharanda/manrope',
+  }, [readFileSync(join(ROOT, 'public', 'fonts', 'LICENSE-Manrope.txt'), 'utf8').replace(/\r\n/g, '\n').trim()])
+  notices.add({
+    group: 'vendored',
+    name: 'Lucide icons, in src/ui/icons.ts',
+    version: '1.52.0',
+    licence: 'ISC, and MIT for the icons derived from Feather',
+    source: 'https://lucide.dev',
+  }, [suppliedText('lucide-LICENSE.txt')])
   if (targets.some((target) => target.includes('windows'))) {
     notices.add({
       group: 'vendored',
