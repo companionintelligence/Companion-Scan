@@ -193,6 +193,16 @@ export interface Floor {
   rooms: Room[]
 }
 
+/**
+ * What the account that read a Place holds on it, as `GET /projects` answers that account: whether it owns the Place and
+ * its role there. On this server the first account on the allowlist owns every Place and every other account edits it
+ * (`accountRole`, server/world/world_access.ts).
+ */
+export interface PlaceAccess {
+  owned: boolean
+  role: MemberRole
+}
+
 export interface Project {
   projectId: string
   name: string
@@ -258,6 +268,13 @@ export interface Project {
    * was never replaced since the field existed: absence is not proof that it never was.
    */
   georeferenceHistory?: GeoreferenceHistoryEntry[]
+  /**
+   * What the signed-in account that listed this Place holds on it ({@link PlaceAccess}). Never stored: `GET /projects` adds
+   * it for the account that asks, and a whole-record PUT drops it (`placeFromBody` keeps only the stored fields). Absent
+   * with sign-in off, where no account is asked about. The phone's place switcher lists a Place the account doesn't own
+   * under Shared with you, with its role (wave 29, 0004; the design's decision 29).
+   */
+  access?: PlaceAccess
   /**
    * The Place's visual maps (ADR 0018 decision 3): every {@link VpsMapRevision} it holds, oldest first. Only the server
    * writes it, through the writers in server/vps/vps_map_write.ts: the map jobs, the owner's routes

@@ -9144,7 +9144,12 @@ async function mutateProjects<T>(
 app.get('/projects', async (c) => {
   const projects = await loadProjects()
   projects.sort((a, b) => b.updatedAt - a.updatedAt)
-  return c.json(projects)
+  // What the signed-in account holds on each Place (Project.access), for the phone's place switcher: the owner account
+  // owns every Place and the others edit them. With sign-in off no account asks, and nothing is added.
+  const account = await accountOf(c)
+  if (!account) return c.json(projects)
+  const access = { owned: account.role === 'owner', role: account.role }
+  return c.json(projects.map((project) => ({ ...project, access })))
 })
 
 app.post('/projects', async (c) => {

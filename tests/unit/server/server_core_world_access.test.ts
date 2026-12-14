@@ -307,6 +307,49 @@ test('world access, sign-in on (strict world auth)', async (t) => {
 
 const SECOND_EMAIL = 'second@example.com'
 
+test('GET /projects tells each account whether it owns each Place and its role, and a write never stores that', async () => {
+  // The phone's place switcher lists Places under Your places and Shared with you by it (the design's decision 29).
+  const server = await startServer({ ...SIGN_IN_ON, PORTAL_OIDC_ALLOWED_EMAILS: `${TEST_EMAIL},${SECOND_EMAIL}` })
+  const why = (what: string) => `${what}\n${server.log()}`
+  type Listed = { projectId: string, updatedAt: number, access?: { owned: boolean, role: string } }
+  try {
+    const first = await companionSession(TEST_EMAIL)
+    const second = await companionSession(SECOND_EMAIL)
+    const made = await server.post('/projects', { name: 'Workshop', placeType: 'building', placeKind: 'workshop' }, { cookie: cookieOf(first) })
+    assertEquals(made.status, 201, why('a new Place'))
+    const listed = async (session: string) => {
+      const reply = await server.get('/projects', { cookie: cookieOf(session) })
+      assertEquals(reply.status, 200, why('the list'))
+      return reply.json<Listed[]>()
+    }
+    const owners = await listed(first)
+    assert(owners.length >= 1, 'the list holds the new Place')
+    for (const place of owners) assertEquals(place.access, { owned: true, role: 'owner' }, why(`the owner account on ${place.projectId}`))
+    for (const place of await listed(second)) assertEquals(place.access, { owned: false, role: 'editor' }, why(`another account on ${place.projectId}`))
+
+    // A Place written back with what the list said is stored without it.
+    const place = owners.find((item) => item.projectId === made.json<Listed>().projectId)!
+    const put = await server.request('PUT', `/projects/${place.projectId}`, { json: { ...place, name: 'Workshop 2' }, cookie: cookieOf(second) })
+    assertEquals(put.status, 200, why('a whole-record write'))
+    assertFalse('access' in put.json<Listed>(), 'the stored Place holds no access')
+    const stored = JSON.parse(await fs.readFile(server.projectsFile, 'utf8')) as Listed[]
+    assertFalse(stored.some((item) => 'access' in item), 'nor does the registry on disk')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('GET /projects adds no access with sign-in off', async () => {
+  const server = await startServer({})
+  try {
+    const reply = await server.get('/projects')
+    assertEquals(reply.status, 200)
+    assertFalse(reply.text.includes('"access"'), 'no account, nothing said')
+  } finally {
+    await server.stop()
+  }
+})
+
 /** The session cookie a browser sends, as server/portal_auth.ts sets it. */
 const cookieOf = (session: string): string => `cs_session=${encodeURIComponent(session)}`
 
