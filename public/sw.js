@@ -19,6 +19,8 @@ const APP_SHELL = [
   // The typeface the stylesheet's @font-face loads, so a page opened offline before any visit has fetched it is still
   // set in Manrope.
   '/fonts/manrope-latin-var.woff2',
+  // The app's mark in Home's top bar.
+  '/brand-mark.svg',
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',

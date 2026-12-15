@@ -79,7 +79,7 @@ names it.
 | 10 | Turning off keys and links is for owners | 0015 |
 | 11 | The consent words change, version stays 1 | 0003 |
 | 12 | Strings that tests pin change with those tests | Every ticket |
-| 13 | The app's mark | The reticle the design draws. The app's icon is a small room since #468 and #469, so the owner picks one for the screens |
+| 13 | The app's mark | The room the app's icon has been since #468 and #469, on Home and the welcome page too. The design draws the reticle; the owner chose the room on 2026-12-15 |
 | 14 to 23 | New marks, one-mark line-up, recording a person, map pictures, a place's heading, a scan's Photos list, adding a thing in 3D, a tripod plan, the old-WebView page, merging places | Named in the ticket each one touches, built as the design draws it |
 | 24 | The words before the camera stay inside 190 | 0003: A04's can't-build and can't-tell lines are shorter; 189 at worst |
 | 25 | An account with no Hub gets None on the account | 0003: a token with no Hub looks up the account's Scan servers |

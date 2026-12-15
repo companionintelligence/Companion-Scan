@@ -114,8 +114,6 @@ html:has(> body.page-scan) {
         --scan-seg-on: #0c323c;
         --scan-track: #0c323c;
         --scan-track-sheet: #143e48;
-        --scan-mark: #1fa89e;
-        --scan-mark-dash: #e8f2f4;
         /* A danger pill's words: red on dark, Text on light, where red text never sits on the light ground. */
         --scan-pill-danger: #ef7070;
         --qr-plate: #ffffff;
@@ -1861,8 +1859,6 @@ html[data-theme="light"]:has(> body.page-scan) :is(.fp-page, .fp-sheet, .fp-menu
         --scan-seg-on: #ffffff;
         --scan-track: #dfece6;
         --scan-track-sheet: #dfece6;
-        --scan-mark: #066c80;
-        --scan-mark-dash: #0a222e;
         --scan-pill-danger: #0a222e;
       }
 
@@ -1889,8 +1885,6 @@ html:has(> body.page-scan) .fp-stage {
         --scan-tile-seen: #c5e8dc;
         --scan-tile-unseen: #a3babf;
         --scan-trail: #3ae7ba;
-        --scan-mark: #1fa89e;
-        --scan-mark-dash: #e8f2f4;
         --scan-pill-danger: #ef7070;
       }
 
@@ -1991,9 +1985,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-bar-btn.is-back { padding-left: 8px; gap: 2px; }
 .page-scan .fp-bar-btn:active { background: var(--accent); }
 .page-scan .fp-mark { display: block; flex: none; }
-.page-scan .fp-mark-lines { fill: var(--scan-mark); opacity: 0.16; }
-.page-scan :is(.fp-mark-ring, .fp-mark-ticks, .fp-mark-dot) { fill: var(--scan-mark); }
-.page-scan .fp-mark-dash { fill: none; stroke: var(--scan-mark-dash); }
+/* The room spans 162 of the file's 200 units, centred. Drawn larger by that much, it fills the mark's box. */
+.page-scan .fp-mark > img { display: block; width: 123.4%; height: 123.4%; max-width: none; margin: -11.7%; }
 
 /* List rows: the hairline starts under the text (a 20 px icon and a 16 px gap, or a 48 px thumbnail). */
 .page-scan .fp-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }

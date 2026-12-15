@@ -1,5 +1,5 @@
 /**
- * The top bar (the design's section 5). Home: the reticle mark and Companion Scan on the left, Settings on the right.
+ * The top bar (the design's section 5). Home: the app's mark and Companion Scan on the left, Settings on the right.
  * Every other page: a Back button that names the parent (< Home) and actions with words (Share, More). The page's
  * title is its heading under the bar, never in it. States: at rest, scrolled (a hairline under it), offline (an
  * Offline pill on the right).

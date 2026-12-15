@@ -8,6 +8,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { LUCIDE_STROKE } from '../../../src/ui/icons.ts'
 import { createBackStack, type BackStack } from '../../../src/ui/fp/back-stack.ts'
 import { fpButton, setButtonBusy, setButtonUnavailable } from '../../../src/ui/fp/button.ts'
@@ -57,12 +58,14 @@ test('an icon is a hidden 20 px Lucide outline at the design stroke, named for t
   assert.equal(fake(iconEl(doc, 'check', 16)).getAttribute('height'), '16')
 })
 
-test('the reticle mark is hidden unless it is given a name', () => {
+test('the mark is the app icon\'s room, with no name unless it is given one', () => {
   const { doc } = page()
-  assert.equal(attr(fpMark(doc, 24), 'aria-hidden'), 'true')
-  const named = fake(fpMark(doc, 40, 'Companion Scan'))
-  assert.equal(named.getAttribute('role'), 'img')
-  assert.equal(named.getAttribute('aria-label'), 'Companion Scan')
+  const picture = (mark: HTMLElement) => fake(mark).children[0]!
+  assert.equal(picture(fpMark(doc, 24)).getAttribute('src'), '/brand-mark.svg')
+  assert.equal(picture(fpMark(doc, 24)).getAttribute('alt'), '')
+  assert.equal(picture(fpMark(doc, 40, 'Companion Scan')).getAttribute('alt'), 'Companion Scan')
+  const art = (file: string) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim()
+  assert.equal(art('public/brand-mark.svg'), art('scripts/icon-source/scan-room.svg'), 'the file the icons are made from')
 })
 
 // ── buttons ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -161,7 +164,7 @@ test('Home\'s bar has the mark and the name; a page\'s has Back naming its paren
   assert.equal(home.localName, 'header')
   assert.equal(home.className, 'fp-topbar')
   assert.equal(home.querySelector('.fp-brand')?.textContent, 'Companion Scan')
-  assert.ok(home.querySelector('.fp-brand > svg'))
+  assert.ok(home.querySelector('.fp-brand > .fp-mark'))
   const settingsButton = home.querySelector('.fp-bar-btn')!
   assert.equal(settingsButton.textContent, 'Settings')
   click(settingsButton)
