@@ -12,6 +12,11 @@ the mobile AR scanner (`index.html` + `src/main.ts` + `src/ui/*`), the WebXR lan
 page (`webxr.html`), the phone smoke-test page (`public/smoke.html`), and the desktop
 Companion Scan Spatial Editor (`/editor`, implemented by `viewer.html` + `src/viewer/*`).
 
+> **Sections 1 to 7 describe the phone before wave 29** and their pictures show it. Home, the new camera
+> screen, Things, the Finish sheet, the Room page and Settings have since replaced those surfaces.
+> [docs/ui-flow/](../ui-flow/README.md) has today's phone screens and
+> [the wave's plan](../factory/29-footprint-redesign/README.md) says what each one does.
+
 All screenshots in `ui-manual/` were captured from a live instance (the API server in
 `INFERENCE_MODE=mock`, Vite dev server, seeded with the generated test-home corpus and
 the LingBot-Map fixture session) driven by Playwright — iPhone 15 viewport (393×852)

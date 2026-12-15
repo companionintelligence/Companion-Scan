@@ -1,52 +1,35 @@
 /**
- * Mobile UI/UX flow screenshots (scanner, index.html).
+ * The phone app's screens, photographed in the order a person meets them, into ../docs/ui-flow/mobile/, which
+ * ../docs/ui-flow/README.md indexes: the first run, Home, the camera, Finish and saving, the Room page, Video, Settings
+ * and the pages that say why a walk can't start.
  *
- * Drives the phone scanner through every everyday-user state in the mock 8th
- * Wall runtime (?mock=xr8) and writes documentation screenshots into
- * ../docs/ui-flow/mobile/, indexed by ../docs/ui-flow/README.md. These
- * illustrate ../docs/product/UX_FLOW.md Phases 0-1 (Install/FTUE + Scan a room).
+ * They are a visual record, not assertions about how a screen should look: each wait names the screen its picture is
+ * of, so a picture can't be blank or of something else. The screens' words and states are tested in the
+ * mock-footprint-* specs. measurements.json holds what a picture can't state, which is whether New place fits a small
+ * phone.
  *
- * These are a visual *baseline*, not assertions about how a screen should look:
- * every wait below is best-effort, and a screen that renders badly is supposed
- * to be photographed badly rather than skipped. The one thing a shot must not
- * be is blank, so each test asserts the element it exists to show is on screen
- * before the shutter, and the run writes measurements.json for the geometry a
- * PNG cannot state — panel heights against the fold, which is what settles a
- * "does not fit on screen" report that a screenshot alone only illustrates.
+ * The walk runs on the scripted 8th Wall mock (?mock=xr8). The place, its scans and the AI's answers are made up here,
+ * so a picture never shows what another spec left on the shared mock server.
  *
- * The real phone available for this work (a XREAL Beam Pro) has no ARCore and
- * its 8th Wall pipeline never emits a camera frame, so on-device AR capture
- * cannot produce these. The mock engine is not a convenience here, it is the
- * only path.
- *
- * Runs under the chromium-mock project (matches /mock-.*\.spec\.ts/). Needs the
- * Vite + servers up (npm start), and --workers=1: these share server-side
- * session state with the other mock specs.
- *   PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 \
- *     npx playwright test --project=chromium-mock mock-ui-mobile --workers=1
+ * Runs under the chromium-mock project and needs the Vite and API servers up (npm start):
+ *   npx playwright test --project=chromium-mock mock-ui-mobile --workers=1
+ * UI_FLOW_SHOTS writes the pictures somewhere else.
  */
-import { test, expect, type Page } from '@playwright/test'
-import { QUEUED_OFFLINE_HEADER } from '../src/shared/offline-queue'
-import { startArScan } from './support/start-scan'
-import { openScanHistory } from './support/scan-more'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { openScanSheet } from './support/scan-sheet'
+import { test, expect, type Page, type Route } from '@playwright/test'
+import { PLACE_SELECTION_SESSION_KEY } from '../src/shared/storage-keys'
+import { openFinish, saveFrom } from './support/finish'
 import { openYourPlaces } from './support/home'
+import { openScanMore } from './support/scan-more'
+import { startArScan } from './support/start-scan'
 
 // UI_FLOW_SHOTS writes the run somewhere else, so a run that only checks the flow leaves the documented shots alone.
 const SHOTS = process.env['UI_FLOW_SHOTS'] ?? join(process.cwd(), 'docs', 'ui-flow', 'mobile')
 
-/**
- * Geometry a screenshot cannot state on its own — how far a panel overflows
- * the phone, which is the whole question for the New place form.
- * Written once at the end of the run so the README can cite numbers.
- */
 const measurements: Record<string, unknown> = {}
 
-// iPhone-15-ish viewport on the chromium-mock browser (a webkit device
-// descriptor can't be used under the chromium project, so set the metrics
-// explicitly). deviceScaleFactor 2 keeps the PNGs a reasonable size.
+// iPhone 15's metrics on the chromium-mock browser. Two device pixels each keeps the pictures a reasonable size.
 const PHONE = {
   viewport: { width: 393, height: 852 },
   deviceScaleFactor: 2,
@@ -54,440 +37,330 @@ const PHONE = {
   hasTouch: true,
 } as const
 
-test.use(PHONE)
+// The service worker would take /upload-scan before the answers below do.
+test.use({ ...PHONE, serviceWorkers: 'block' })
 
-const shot = (page: Page, name: string) => page.screenshot({ path: join(SHOTS, name) })
+const shot = async (page: Page, name: string): Promise<void> => {
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: 'disabled' })
+}
+
+// ── The made-up home ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+const HOUR = 60 * 60_000
+
+function placeOf(projectId: string, name: string, rooms: readonly string[]) {
+  return {
+    projectId,
+    name,
+    placeType: 'building',
+    placeKind: 'home',
+    parentProjectId: null,
+    floors: [{ floorId: `${projectId}-floor`, name: 'Ground Floor', level: 0, rooms: [] }],
+    areas: [
+      { areaId: `${projectId}-site`, name, kind: 'site', parentAreaId: null },
+      ...rooms.map((room) => ({ areaId: room.toLowerCase().replace(' ', '-'), name: room, kind: 'room', parentAreaId: `${projectId}-site` })),
+    ],
+    createdAt: 1,
+    updatedAt: 1,
+  }
+}
+
+const scanOf = (areaId: string, hoursAgo: number, detectionCount: number, calibrationStatus = 'verified') => ({
+  scanId: `s-${areaId}`,
+  sessionId: `sess-${areaId}`,
+  filename: `s-${areaId}.glb`,
+  areaId,
+  capturedAt: new Date(Date.now() - hoursAgo * HOUR).toISOString(),
+  calibrationStatus,
+  localToWorld: MATRIX,
+  calibratedLocalToWorld: MATRIX,
+  detectionCount,
+})
+
+const THINGS: Record<string, readonly (readonly [label: string, description: string])[]> = {
+  'living-room': [
+    ['TV', 'Wall-mounted, black'], ['Desk', 'Wood, with a monitor'], ['Cabinet', 'Dark wood, with drawers'],
+    ['Lamp', 'Floor lamp, white shade'], ['Rug', 'Grey wool'], ['Sofa', 'Orange, two seats'],
+  ],
+  kitchen: [['Fridge', 'White, two doors'], ['Kettle', 'Steel'], ['Table', 'Round, oak'], ['Stool', 'Oak']],
+}
+
+/** The place's things as the server's inventory lists them. They are what Home and the Room page count. */
+const thingsOf = (room: string, things: readonly (readonly [label: string, description: string])[]) => things.map(([label, description]) => ({
+  id: `s-${room}:${label}:lod`,
+  thingId: null,
+  label,
+  labelSource: 'scan',
+  description,
+  confidence: 0.92,
+  position: { x: 0, y: 0, z: 0 },
+  scanId: `s-${room}`,
+  scanIds: [`s-${room}`],
+  photos: [],
+}))
+
+const INVENTORY = Object.entries(THINGS).flatMap(([room, things]) => thingsOf(room, things))
+
+interface HomeOptions {
+  /** What POST /upload-scan answers. */
+  upload?: 'taken' | 'refused'
+  /** No place at all: the first time. */
+  empty?: boolean
+}
+
+/** The Scan server a home with two rooms lives on. */
+async function homeServer(page: Page, options: HomeOptions = {}): Promise<void> {
+  let places = options.empty ? [] : [placeOf('home', 'Home', ['Living room', 'Kitchen']), placeOf('workshop', 'Workshop', [])]
+  const scans = [scanOf('living-room', 1, 6), scanOf('kitchen', 120, 4, 'uncalibrated')]
+  const world = (id: string) => (id === 'home' && !options.empty
+    ? { scans, things: [], jobs: [], editPatches: [], comments: [] }
+    : { scans: [], things: [], jobs: [], editPatches: [], comments: [] })
+  await page.route('**/projects', (route: Route) => (route.request().method() === 'GET' ? route.fulfill({ json: places }) : route.fallback()))
+  await page.route(/\/projects\/[^/?]+$/, (route: Route) => {
+    const id = new URL(route.request().url()).pathname.split('/').pop()!
+    if (route.request().method() === 'PUT') {
+      const saved = { ...(route.request().postDataJSON() as ReturnType<typeof placeOf>), updatedAt: 2 }
+      places = places.map((one) => (one.projectId === id ? saved : one))
+      return route.fulfill({ json: saved })
+    }
+    const found = places.find((one) => one.projectId === id)
+    return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: {} })
+  })
+  await page.route(/\/projects\/[^/]+\/world$/, (route: Route) => route.fulfill({ json: world(new URL(route.request().url()).pathname.split('/')[2]!) }))
+  await page.route('**/worlds/default', (route: Route) => route.fulfill({ status: 404, json: {} }))
+  const inventory = [...INVENTORY]
+  await page.route('**/worlds/*/inventory', (route: Route) => route.fulfill({ json: { rows: inventory } }))
+  // Without a stage to build rooms with, Video takes no video.
+  await page.route('**/capabilities?versions=0', (route: Route) => route.fulfill({
+    json: { pipelines: ['capture-inference', 'lingbot-map-reconstruct', 'splat-train', 'floor-plan'].map((id) => ({ id, status: 'ready' })) },
+  }))
+  // Each box is over something the mock's camera shows, since a box over nothing is never placed in the room.
+  await page.route('**/infer', (route: Route) => route.fulfill({
+    json: [
+      { label: 'sofa', bbox: [0.32, 0.34, 0.62, 0.74], confidence: 0.93, description: 'Orange, two seats' },
+      { label: 'table', bbox: [0.18, 0.46, 0.86, 0.88], confidence: 0.88, description: 'Dark wood' },
+    ],
+  }))
+  await page.route('**/upload-scan', (route: Route) => {
+    if (options.upload === 'refused') return route.fulfill({ status: 500, json: { error: 'disk full' } })
+    // The server lists a scan as soon as it answers, in the room the walk added to the place.
+    const office = places[0]!.areas.find((area) => area.name === 'Office')
+    if (office) {
+      scans.push({ ...scanOf('office', 0, 2, 'uncalibrated'), areaId: office.areaId })
+      inventory.push(...thingsOf('office', [['Desk', 'Wood, with a drawer'], ['Monitor', 'Black, on a stand']]))
+    }
+    return route.fulfill({ json: { filename: 's-office.glb' } })
+  })
+  await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ projectId: 'home' })), PLACE_SELECTION_SESSION_KEY)
+}
+
+async function openHome(page: Page): Promise<void> {
+  await page.goto('/?mock=xr8')
+  await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+  await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
+}
 
 /**
- * Does New place (A08) fit the phone it is on?
- *
- * A user reported that the old Create New Place form did not. The screenshots
- * show what is on screen; this says by how much, at whichever viewport the
- * calling test is using, so the viewports below can be compared without
- * eyeballing pixels.
+ * A walk as the app has it: photos taken as you walk, with no shutter. A place with marks asks to line up first, which
+ * these pictures go past.
  */
-async function measureNewPlaceForm(page: Page): Promise<unknown> {
-  return await page.evaluate(() => {
-    const panel = document.querySelector('.fp-new-place')
-    const save = document.getElementById('new-place-save')
-    if (!panel) return null
-    const p = panel.getBoundingClientRect()
-    const s = save?.getBoundingClientRect()
-    return {
-      viewport: `${window.innerWidth}x${window.innerHeight}`,
-      panelHeight: Math.round(p.height),
-      panelScrollHeight: Math.round(panel.scrollHeight),
-      panelTop: Math.round(p.top),
-      panelBottom: Math.round(p.bottom),
-      saveButtonBottom: s ? Math.round(s.bottom) : null,
-      // The user-visible symptom: is the primary action reachable without
-      // scrolling, and does the panel spill past either edge of the phone?
-      saveButtonBelowFold: s ? s.bottom > window.innerHeight : null,
-      panelOverflowsViewport: p.bottom > window.innerHeight || p.top < 0,
-      panelScrollsInternally: panel.scrollHeight > Math.ceil(p.height) + 1,
-    }
-  })
+async function walk(page: Page, options: HomeOptions = {}): Promise<void> {
+  await homeServer(page, options)
+  await startArScan(page, { autoCapture: true })
+  await page.locator('#project-calibration-skip').click({ timeout: 30_000 })
+  await expect(page.locator('#project-calibration')).toHaveCount(0)
 }
 
-/** Open Your places (A08) from Home's place name. */
-async function openPlaceSwitcher(page: Page): Promise<void> {
-  await page.goto('/?mock=xr8')
-  await openYourPlaces(page)
-  await expect(page.locator('#places-new')).toBeVisible()
+/** Puts things in front of the camera at once, through the dev build's hook, so a picture doesn't wait on photos. */
+async function placeThings(page: Page): Promise<void> {
+  await page.evaluate(() => (window as unknown as { __playwright_hooks: { placeThings(things: unknown[]): Promise<boolean> } }).__playwright_hooks.placeThings([
+    { label: 'desk', x: -0.6, y: 0.8, z: -8, description: 'Wood, with a drawer' },
+    { label: 'monitor', x: 0.6, y: 1.2, z: -8, description: 'Black, on a stand' },
+  ]))
+  await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', /^Things, [1-9]/)
 }
 
-/** Open New place from Your places. */
-async function openNewPlace(page: Page): Promise<void> {
-  await openPlaceSwitcher(page)
-  await page.click('#places-new')
-  await expect(page.locator('.fp-new-place')).toBeVisible({ timeout: 10_000 })
-  await expect(page.locator('#new-place-save')).toBeAttached()
-}
+// ── The pictures ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-test.describe('mobile scanner flow screenshots', () => {
-  test.describe.configure({ mode: 'serial' })
+test.describe.configure({ mode: 'serial' })
+
+test.describe('the phone\'s screens in order', () => {
   test.setTimeout(150_000)
 
   test.beforeAll(async () => {
     await mkdir(SHOTS, { recursive: true })
   })
 
-  test('01 FTUE onboarding, every step', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    // ?onboarding=1 forces the overlay the help button opens (a first-time
-    // user now sees the first run, tests/mock-footprint-first-run.spec.ts); the
-    // plain ?mock=xr8 boot skips both. Stepping it with the real Continue button (rather
-    // than toggling .active by hand) is what makes these shots the actual
-    // screens — including whichever step is last, since the count went 3 → 5
-    // once already and a hardcoded loop would silently miss the new ones.
-    await page.goto('/?mock=xr8&onboarding=1')
-    const overlay = page.locator('#onboarding-overlay')
-    await expect(overlay).toBeVisible({ timeout: 30_000 })
-
-    const next = page.locator('#onboard-next-btn')
-    let steps = 0
-    for (let i = 0; i < 12 && await overlay.isVisible(); i++) {
-      steps = i + 1
-      await page.waitForTimeout(250)
-      await shot(page, `01-ftue-step-${steps}.png`)
-      await next.click()
-    }
-    measurements['ftueSteps'] = steps
-    await expect(overlay).toBeHidden({ timeout: 10_000 })
+  test('the first run', async ({ page }) => {
+    await homeServer(page, { empty: true })
+    await page.goto('/?mock=xr8&firstrun=welcome')
+    await expect(page.locator('.fp-page.fp-welcome')).toBeVisible({ timeout: 30_000 })
+    await shot(page, '01-welcome')
+    await page.goto('/?mock=xr8&firstrun=1')
+    await expect(page.locator('.fp-page.fp-first-room')).toBeVisible({ timeout: 30_000 })
+    await shot(page, '02-your-first-room')
   })
 
-  test('02 Home', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    // ?mock skips onboarding, so this is Home as a returning phone sees it (A06, A07).
-    // Wait for *enabled*, not merely visible: #start-ar-btn paints disabled
-    // with a "Preparing…" line until boot attaches its click handler, and the
-    // documentation shot should show the ready state a user can actually tap.
-    await page.goto('/?mock=xr8')
-    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-    // Every way to scan is on the screen, and Scan a room is pinned below them.
-    for (const id of ['home-way-tripod', 'home-way-video', 'home-way-photos']) {
-      await expect(page.locator('#' + id), '#' + id).toBeVisible()
-    }
-    await shot(page, '02-start-screen.png')
-
-    // Does Home fit the phone? Recorded rather than asserted: its body
-    // scrolls, and the pinned Scan a room stays on screen whatever it holds.
-    measurements['startScreen'] = await page.evaluate(() => {
-      const ways = document.getElementById('home-ways')?.getBoundingClientRect()
-      const pinned = document.querySelector('#start-screen .fp-pinned')?.getBoundingClientRect()
-      return {
-        viewportHeight: window.innerHeight,
-        waysBottom: ways ? Math.round(ways.bottom) : null,
-        pinnedTop: pinned ? Math.round(pinned.top) : null,
-        pinnedOnScreen: pinned ? pinned.bottom <= window.innerHeight : null,
-        waysUnderPinned: ways && pinned ? ways.bottom > pinned.top : null,
-      }
-    })
+  test('Home, empty', async ({ page }) => {
+    await homeServer(page, { empty: true })
+    await openHome(page)
+    await shot(page, '03-home-empty')
   })
 
-  test('03 place switcher', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    await openPlaceSwitcher(page)
-    await page.waitForTimeout(400)
-    await shot(page, '03-place-picker.png')
-
-    // The switcher is a full sheet: its list scrolls, and New place stays in
-    // its actions. Measured for the same reason as the form below.
-    measurements['placeSheetPanel'] = await page.evaluate(() => {
-      const panel = document.querySelector('.fp-places-sheet')
-      const last = document.getElementById('places-new')
-      if (!panel) return null
-      const p = panel.getBoundingClientRect()
-      const s = last?.getBoundingClientRect()
-      return {
-        viewportHeight: window.innerHeight,
-        panelHeight: Math.round(p.height),
-        panelScrollHeight: Math.round(panel.scrollHeight),
-        panelTop: Math.round(p.top),
-        panelBottom: Math.round(p.bottom),
-        lastActionBottom: s ? Math.round(s.bottom) : null,
-        lastActionBelowFold: s ? s.bottom > window.innerHeight : null,
-        panelOverflowsViewport: p.bottom > window.innerHeight || p.top < 0,
-      }
-    })
+  test('Home with rooms, Your places and New place', async ({ page }) => {
+    await homeServer(page)
+    await openHome(page)
+    await expect(page.locator('#home-place-meta')).toHaveText('2 rooms. 10 things.')
+    await shot(page, '04-home')
+    await openYourPlaces(page)
+    await shot(page, '05-your-places')
+    await page.click('#places-new')
+    await expect(page.locator('.fp-new-place')).toBeVisible()
+    await shot(page, '06-new-place')
+    measurements['newPlace@393x852'] = await measureNewPlace(page)
   })
 
-  test('08 New place form', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    await openNewPlace(page)
-    await page.waitForTimeout(400)
-
-    // Two shots on purpose. The viewport one is what the phone shows — if the
-    // Save button is off the bottom, that is the bug a user reported and it
-    // belongs in the record uncropped and unscrolled. The element one captures
-    // the panel's full box (Playwright stitches past the viewport), so the two
-    // together say both "here is what fits" and "here is what there was".
-    await shot(page, '08-place-new-form-viewport.png')
-    await page.locator('.fp-new-place').screenshot({ path: join(SHOTS, '09-place-new-form-full.png') })
-
-    measurements['placeNewForm@393x852'] = await measureNewPlaceForm(page)
+  test('the camera, Things and More', async ({ page }) => {
+    await walk(page)
+    await expect(page.locator('#camera-hud .fp-coach')).toBeVisible()
+    await expect(page.locator('#capture-btn'), 'a shutter is for a tester who turned automatic photos off').toBeHidden()
+    await shot(page, '07-camera-first-seconds')
+    await placeThings(page)
+    await shot(page, '08-camera-walking')
+    await page.locator('#things-btn').click()
+    await expect(page.locator('dialog.fp-things-sheet[open] .fp-row').first()).toBeVisible()
+    await shot(page, '09-things')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('dialog.fp-things-sheet')).toHaveCount(0)
+    await openScanMore(page)
+    await shot(page, '10-more')
   })
 
-  test('10 live scanning HUD (tracking)', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    // waitForPoints: false — these are documentation shots, and each does its
-    // own best-effort wait for whatever it needs to render below.
-    await startArScan(page, { waitForPoints: false })
-
-    // The HUD before the mock SLAM has locked on: "Move camera to initialise
-    // tracking…", zero points, empty coverage. It is a real screen a user sees
-    // for several seconds and it looks nothing like the tracking one.
-    await expect(page.locator('#capture-btn')).toBeVisible({ timeout: 20_000 })
-    await shot(page, '10-scanning-hud-initialising.png')
-
-    // Wait for the scripted SLAM mock to accumulate points / lock tracking.
-    await page.waitForFunction(() => {
-      const points = document.getElementById('camera-hud')?.dataset['points'] ?? ''
-      const status = document.getElementById('status-text')?.textContent ?? ''
-      return (/[1-9]\d*/.test(points)) || /track|capture/i.test(status)
-    }, { timeout: 30_000 }).catch(() => { /* best-effort: screenshot whatever rendered */ })
-    await page.waitForTimeout(1500) // let the coach move past its start lines
-    await shot(page, '11-scanning-hud-tracking.png')
-
-    // The coach's plate holds the guidance; crop it so the wording is legible
-    // at 1:1 in the docs. Best-effort: if it has not populated, the full HUD
-    // above is the honest record of that.
-    await page.locator('#camera-hud .fp-coach')
-      .screenshot({ path: join(SHOTS, '12-quality-guidance.png') })
-      .catch(() => { /* overlay not up: the HUD shots already show that */ })
+  test('Back during a walk asks first', async ({ page }) => {
+    await walk(page)
+    await page.goBack()
+    await expect(page.locator('dialog.fp-leave-sheet[open]')).toBeVisible()
+    await shot(page, '11-leave-this-scan')
   })
 
-  test('13 capture + latest-scan dialog', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    // waitForPoints: false — these are documentation shots, and each does its
-    // own best-effort wait for whatever it needs to render below.
-    await startArScan(page, { waitForPoints: false })
-    await page.waitForFunction(() => /[1-9]\d*/.test(document.getElementById('camera-hud')?.dataset['points'] ?? ''),
-      { timeout: 30_000 }).catch(() => {})
-    await page.waitForTimeout(1200)
-    await page.click('#capture-btn')
-    // The "Latest scan" dialog auto-shows on a resolved capture.
-    await page.locator('#infer-dialog').waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {})
-    await page.waitForTimeout(800)
-    await shot(page, '13-capture-dialog.png')
+  test('Finish, then the room it was saved into', async ({ page }) => {
+    await walk(page)
+    await placeThings(page)
+    const sheet = await openFinish(page)
+    await expect(sheet.getByLabel('Room name')).toHaveValue('Office')
+    await shot(page, '12-finish')
+    await saveFrom(sheet)
+    await expect(page.locator('#room-page-title')).toHaveText('Office', { timeout: 60_000 })
+    await expect(page.locator('.fp-toast').last()).toContainText('Office saved')
+    await shot(page, '13-saved')
   })
 
-  test('14 detections side panel, empty', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    // waitForPoints: false — these are documentation shots, and each does its
-    // own best-effort wait for whatever it needs to render below.
-    await startArScan(page, { waitForPoints: false })
-    await page.waitForFunction(() => /[1-9]\d*/.test(document.getElementById('camera-hud')?.dataset['points'] ?? ''),
-      { timeout: 30_000 }).catch(() => {})
-    await page.waitForTimeout(1000)
-
-    // The empty panel is where the "No objects yet" copy and the greyed-out
-    // export actions live, and it is the first thing a curious user opens. The
-    // populated one needs a stubbed /infer, so it lives in the group below.
-    await openScanSheet(page, 'objects')
-    await page.locator('#side-panel').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {})
-    await page.waitForTimeout(500)
-    await shot(page, '14-detections-panel-empty.png')
+  test('Finish with no connection', async ({ page }) => {
+    await walk(page)
+    await placeThings(page)
+    const sheet = await openFinish(page)
+    await page.context().setOffline(true)
+    await saveFrom(sheet)
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this phone', { timeout: 60_000 })
+    await shot(page, '14-saved-on-this-phone')
+    await page.context().setOffline(false)
   })
 
-  test('16 history drawer', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    // waitForPoints: false — these are documentation shots, and each does its
-    // own best-effort wait for whatever it needs to render below.
-    await startArScan(page, { waitForPoints: false })
-    await page.waitForTimeout(2500)
-    await openScanHistory(page)
-    await page.locator('#history-drawer').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {})
-    await page.waitForTimeout(600)
-    await shot(page, '16-history-drawer.png')
+  test('Finish with a server that refuses the scan', async ({ page }) => {
+    await walk(page, { upload: 'refused' })
+    await placeThings(page)
+    const sheet = await openFinish(page)
+    await saveFrom(sheet)
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('localhost didn\'t take the scan', { timeout: 60_000 })
+    await shot(page, '15-server-refused')
   })
 
-  test('21 motion access refused', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    // Headless Chromium has DeviceOrientationEvent but not requestPermission
-    // (iOS Safari only), so install the iOS-shaped API and have it answer
-    // 'denied' — the same stub mock-motion-permission.spec.ts uses. This is
-    // the one error state reachable without breaking the server for the other
-    // specs sharing it.
-    await page.addInitScript(() => {
-      const respond = () => Promise.resolve('denied')
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ;(DeviceOrientationEvent as any).requestPermission = respond
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ;(DeviceMotionEvent as any).requestPermission = respond
-    })
-    await startArScan(page, { waitForPoints: false })
-    await expect(page.locator('#cant-start')).toHaveAttribute('data-problem', 'motion', { timeout: 20_000 })
-    await page.waitForTimeout(400)
-    await shot(page, '21-permission-denied-banner.png')
+  test('the Room page', async ({ page }) => {
+    await homeServer(page)
+    await openHome(page)
+    await page.locator('#home-rooms .fp-row', { hasText: 'Living room' }).first().click()
+    await expect(page.locator('#room-page-things')).toBeVisible({ timeout: 15_000 })
+    await shot(page, '16-room-page')
   })
 
-  test('22 walkthrough-video upload path', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    // The mock server builds nothing, so its report is stubbed: without a stage to build with, the page takes no video.
-    await page.route('**/capabilities?versions=0', (route) => route.fulfill({ json: { pipelines: [{ id: 'capture-inference', status: 'ready' }, { id: 'lingbot-map-reconstruct', status: 'ready' }] } }))
-    await page.goto('/?mock=xr8')
-    const video = page.locator('#home-way-video')
-    await expect(video).toBeVisible({ timeout: 20_000 })
-    // Video on Home opens its page; the picture is the page with a video chosen and its room named.
-    await video.click()
+  test('Video with a video chosen', async ({ page }) => {
+    await homeServer(page)
+    await openHome(page)
+    await page.locator('#home-way-video').click()
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 20_000 }), page.locator('#upload-choose').click()])
     await chooser.setFiles({ name: 'walkthrough.mp4', mimeType: 'video/mp4', buffer: Buffer.from('FAKE-VIDEO-BYTES') })
     await page.locator('#upload-change-saves').click()
     await page.locator('#upload-room-name').fill('Living room')
     await page.locator('#upload-saves-done').click()
-    await page.locator('#upload-send').waitFor({ state: 'visible', timeout: 10_000 })
-    await page.waitForTimeout(500)
-    await shot(page, '22-video-upload.png')
+    await expect(page.locator('#upload-send')).toBeVisible()
+    await shot(page, '17-video')
+  })
+
+  test('Settings', async ({ page }) => {
+    await homeServer(page)
+    await openHome(page)
+    await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click()
+    await expect(page.locator('.fp-settings .fp-set-server .fp-pill')).toBeVisible()
+    await shot(page, '18-settings')
+  })
+
+  test('motion access refused', async ({ page }) => {
+    await homeServer(page)
+    // Headless Chromium has DeviceOrientationEvent but not requestPermission, which only iOS Safari has.
+    await page.addInitScript(() => {
+      const refuse = () => Promise.resolve('denied')
+      Object.assign(DeviceOrientationEvent, { requestPermission: refuse })
+      Object.assign(DeviceMotionEvent, { requestPermission: refuse })
+    })
+    await startArScan(page, { waitForPoints: false })
+    await expect(page.locator('#cant-start')).toHaveAttribute('data-problem', 'motion', { timeout: 20_000 })
+    await shot(page, '19-motion-off')
   })
 })
 
-/**
- * The panel with objects in it, and every export result state.
- *
- * Separate describe for two reasons.
- *
- * The service worker has to be blocked: since the cert flag landed (#95) the
- * worker actually installs under chromium-mock and /upload-scan is one of its
- * queueable prefixes, so page.route() would stop intercepting and every shot
- * would show whatever the real server said. The point of this group is one
- * screenshot per outcome, so the outcome has to be exact. Same reasoning as
- * mock-export-outcome.spec.ts, which asserts the labels these photograph.
- *
- * And /infer is stubbed, because the dev server these run against answers with
- * the real Ollama engine (`/health` reports mode "ollama"), not the mock the
- * spec headers assume — and the real VLM finds nothing in the mock runtime's
- * synthetic frame, so the panel stays empty and there is nothing to export.
- * Stubbing the response client-side is what INFERENCE_MODE=mock does on the
- * server; it just does not need the server restarted out from under the other
- * specs sharing it.
- */
-test.describe('mobile detections and export result states', () => {
-  test.describe.configure({ mode: 'serial' })
-  test.setTimeout(180_000)
-  test.use({ ...PHONE, serviceWorkers: 'block' })
-
-  /**
-   * Two centred, high-confidence detections in the RawDetection shape
-   * src/inference/prompt.ts declares. Centred because the client raycasts each
-   * bbox centre into the point cloud to place the object — a box over empty
-   * screen resolves to nothing and never reaches the panel.
-   */
-  const STUB_DETECTIONS = [
-    { label: 'chair', bbox: [0.32, 0.34, 0.62, 0.74], confidence: 0.93, description: 'wooden dining chair' },
-    { label: 'table', bbox: [0.18, 0.46, 0.86, 0.88], confidence: 0.88, description: 'light oak table' },
-  ]
-
-  async function stubInference(page: Page): Promise<void> {
-    await page.route('**/infer', (route) => route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(STUB_DETECTIONS),
-    }))
-  }
-
-  /** Scan until there is something worth exporting, then open the panel. */
-  async function scanThenOpenPanel(page: Page, confirmLowQuality = true): Promise<void> {
-    await stubInference(page)
-    // A short mock scan lands at `needs-rescan`, so exporting raises the
-    // low-quality confirm; the handler must be registered before navigation,
-    // so it is passed into startArScan rather than attached here.
-    await startArScan(page, { confirmLowQuality })
-    await page.waitForTimeout(1_200)
-    await page.click('#capture-btn')
-    // The camera's Things button names this walk's count in its label, "Things, N".
-    await expect
-      .poll(async () => Number(/(\d+)$/.exec(await page.locator('#things-btn').getAttribute('aria-label') ?? '')?.[1] ?? '0'),
-        { timeout: 45_000 })
-      .toBeGreaterThan(0)
-    await openScanSheet(page, 'objects')
-    await page.locator('#side-panel').waitFor({ state: 'visible', timeout: 10_000 })
-  }
-
-  test('15 detections side panel, populated', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    await scanThenOpenPanel(page)
-    await page.waitForTimeout(600)
-    await shot(page, '15-detections-panel.png')
+/** Does New place (A08) fit the phone it is on? Someone reported that the old form didn't. */
+async function measureNewPlace(page: Page): Promise<unknown> {
+  return await page.evaluate(() => {
+    const sheet = document.querySelector('.fp-new-place')
+    const save = document.getElementById('new-place-save')
+    if (!sheet || !save) return null
+    const box = sheet.getBoundingClientRect()
+    const button = save.getBoundingClientRect()
+    return {
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      sheetHeight: Math.round(box.height),
+      sheetTop: Math.round(box.top),
+      saveButtonBottom: Math.round(button.bottom),
+      saveButtonBelowFold: button.bottom > window.innerHeight,
+    }
   })
+}
 
-  /** Click Export and wait for the button to settle on a verdict label. */
-  async function exportAndSettle(page: Page): Promise<void> {
-    await openScanSheet(page, 'save')
-    const btn = page.locator('#panel-export-glb-btn')
-    await btn.click()
-    // "Exporting..." is transient; the verdict is the screen worth shooting.
-    await expect
-      .poll(async () => await btn.textContent(), { timeout: 45_000 })
-      .not.toMatch(/Exporting/)
-  }
-
-  test('17 export succeeded', async ({ page }) => {
-    await page.route('**/upload-scan', (route) => route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ filename: 'room-scan-doc.glb' }),
-    }))
-    await scanThenOpenPanel(page)
-    await exportAndSettle(page)
-    await expect(page.locator('#export-view-link')).toBeVisible({ timeout: 10_000 })
-    await shot(page, '17-export-succeeded.png')
-  })
-
-  test('18 export saved on device, server sync failed', async ({ page }) => {
-    await page.route('**/upload-scan', (route) => route.fulfill({ status: 500, body: 'nope' }))
-    await scanThenOpenPanel(page)
-    await exportAndSettle(page)
-    await shot(page, '18-export-server-rejected.png')
-  })
-
-  test('19 export queued offline', async ({ page }) => {
-    await page.route('**/upload-scan', (route) => route.fulfill({
-      status: 202,
-      headers: { 'Content-Type': 'application/json', [QUEUED_OFFLINE_HEADER]: '1' },
-      body: JSON.stringify({ ok: false, queuedOffline: true, queueId: 'q1' }),
-    }))
-    await scanThenOpenPanel(page)
-    await exportAndSettle(page)
-    await shot(page, '19-export-queued-offline.png')
-  })
-
-  test('20 export cancelled at the low-quality confirm', async ({ page }) => {
-    // Dismissing the confirm is the cancel path; nothing is written.
-    await scanThenOpenPanel(page, false)
-    await exportAndSettle(page)
-    await shot(page, '20-export-cancelled.png')
-  })
-})
-
-/**
- * The same two sheets on the smallest phone still in circulation.
- *
- * The "Create New Place Project form does not fit on screen" report does not
- * reproduce at 393x852 — measurements.json shows the panel ending 243 px above
- * the fold there. Rather than close the report on one viewport, shoot it again
- * at iPhone-SE metrics (375x667), which is 185 px shorter and the shape most
- * likely to have been the reporter's. Whatever these show is the answer: if it
- * fits here too, the report is about something else (a keyboard-shrunk visual
- * viewport, or a build older than this tree) and that is worth knowing.
- */
-test.describe('small-phone place sheets (iPhone SE metrics)', () => {
-  test.describe.configure({ mode: 'serial' })
+/** iPhone SE's metrics: the smallest phone still about and the shape of the one New place was said not to fit. */
+test.describe('New place on a small phone', () => {
   test.setTimeout(120_000)
-  test.use({ ...PHONE, viewport: { width: 375, height: 667 } })
+  test.use({ viewport: { width: 375, height: 667 } })
 
   test.afterAll(async () => {
     await writeFile(join(SHOTS, 'measurements.json'), JSON.stringify(measurements, null, 2) + '\n')
   })
 
-  test('23 place switcher and New place at 375x667', async ({ page }) => {
-    page.on('pageerror', (err) => console.error('[page]', err))
-    await openPlaceSwitcher(page)
-    await page.waitForTimeout(400)
-    await shot(page, '23-place-picker-small.png')
-
+  test('New place at 375x667 and with the keyboard up', async ({ page }) => {
+    await homeServer(page)
+    await openHome(page)
+    await openYourPlaces(page)
     await page.click('#places-new')
-    await expect(page.locator('.fp-new-place')).toBeVisible({ timeout: 10_000 })
-    await expect(page.locator('#new-place-save')).toBeAttached()
-    await page.waitForTimeout(400)
-    await shot(page, '24-place-new-form-small-viewport.png')
-    measurements['placeNewForm@375x667'] = await measureNewPlaceForm(page)
+    await expect(page.locator('.fp-new-place')).toBeVisible()
+    await shot(page, '20-new-place-small')
+    measurements['newPlace@375x667'] = await measureNewPlace(page)
 
-    // The sheet opens with the name field focused (recorded, not shot: focus alone changes nothing on screen).
+    // The state the form is filled in on a phone. iOS Safari's keyboard leaves about 340 px on an SE. Headless
+    // Chromium has no keyboard, so the height is set directly.
     await page.locator('.fp-new-place .fp-input-el').focus()
-    await page.waitForTimeout(300)
-    measurements['placeNewForm@375x667+focus'] = await measureNewPlaceForm(page)
-
-    // The state the form is *actually* filled in on a phone: keyboard up. iOS
-    // Safari's soft keyboard leaves roughly 340 px of visual viewport on an SE,
-    // and headless Chromium has no keyboard to raise — so the height is set
-    // directly. That is a simulation and is labelled as one, but it is the only
-    // way to test the geometry the reporter was probably looking at, and the
-    // sheet is sized to the visible viewport, so shrinking the viewport is
-    // what the keyboard does to it.
     await page.setViewportSize({ width: 375, height: 340 })
-    await page.waitForTimeout(400)
-    await shot(page, '25-place-new-form-keyboard-sim.png')
-    measurements['placeNewForm@375x340 (keyboard simulated)'] = await measureNewPlaceForm(page)
+    await shot(page, '21-new-place-keyboard')
+    measurements['newPlace@375x340 (keyboard simulated)'] = await measureNewPlace(page)
   })
 })

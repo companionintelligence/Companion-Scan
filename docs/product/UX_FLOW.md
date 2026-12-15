@@ -13,6 +13,10 @@ This doc sits between ../architecture.md (the engineer's system sequence) and UI
 > legacy `WorldProject` language in implementation details refers to the
 > compatible ENU scene record, not a separate user concept.
 
+> **Phases 0 and 1 describe the phone before wave 29.** Home, the Finish sheet and the Room page have since replaced
+> the start screen, the onboarding steps, the scan sheet and the history drawer. [docs/ui-flow/](../ui-flow/README.md)
+> has today's phone screens and [the wave's plan](../factory/29-footprint-redesign/README.md) says what each one does.
+
 **📸 Screenshot gallery:** [ui-flow/](./ui-flow/) shows mobile + desktop screenshots of every flow below, generated automatically from the running app by [`tests/mock-ui-mobile.spec.ts`](../../tests/mock-ui-mobile.spec.ts) and [`tests/mock-ui-desktop.spec.ts`](../../tests/mock-ui-desktop.spec.ts). Representative shots are embedded per phase in §4.
 
 ---

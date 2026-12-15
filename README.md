@@ -297,20 +297,21 @@ both ran on 8th Wall. The native ARKit and ARCore camera views, and the iPhone's
   </tr>
 </table>
 
-**Other states**, from [docs/ui-flow/](docs/ui-flow/README.md): headless Chromium with a scripted 8th Wall mock
+**The new screens and other states**, from [docs/ui-flow/](docs/ui-flow/README.md): headless Chromium with a scripted 8th Wall mock. The
+photos above are from phones and show the app before Home, the Finish sheet and the Room page (wave 29).
 
 <table>
   <tr>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/04-place-picker-nearby-empty.png" width="190" alt="No location fix"><br><sub>No location fix</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/07-place-picker-areas.png" width="190" alt="Areas inside a Place"><br><sub>Areas inside a Place</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/13-capture-dialog.png" width="190" alt="Latest scan"><br><sub>Latest scan</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/18-export-server-rejected.png" width="190" alt="The server refused: kept on the phone"><br><sub>The server refused: kept on the phone</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/04-home.png" width="190" alt="Home"><br><sub>Home</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/08-camera-walking.png" width="190" alt="Walking, with things found"><br><sub>Walking, with things found</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/12-finish.png" width="190" alt="Finish"><br><sub>Finish</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/13-saved.png" width="190" alt="The room it was saved into"><br><sub>The room it was saved into</sub></td>
   </tr>
   <tr>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/19-export-queued-offline.png" width="190" alt="Offline: queued to sync"><br><sub>Offline: queued to sync</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/20-export-cancelled.png" width="190" alt="Export cancelled"><br><sub>Export cancelled</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/21-permission-denied-banner.png" width="190" alt="Motion access denied"><br><sub>Motion access denied</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/22-video-upload.png" width="190" alt="A walkthrough video uploaded"><br><sub>A walkthrough video uploaded</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/14-saved-on-this-phone.png" width="190" alt="No connection: kept on the phone"><br><sub>No connection: kept on the phone</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/15-server-refused.png" width="190" alt="The server refused the scan"><br><sub>The server refused the scan</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/19-motion-off.png" width="190" alt="Motion access refused"><br><sub>Motion access refused</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/17-video.png" width="190" alt="Scan from a video"><br><sub>Scan from a video</sub></td>
   </tr>
 </table>
 

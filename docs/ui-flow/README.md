@@ -12,96 +12,52 @@ every other `mock-*` spec, and a parallel run interleaves scans.
 
 ## What produced these
 
-The phone screens are driven by the scripted 8th Wall mock (`?mock=xr8`), not a
-real device. That is a constraint, not a shortcut — the test phone on hand
-(XREAL Beam Pro) has no ARCore, so the WebXR path cannot run on it, and its 8th
-Wall pipeline loads but never emits a camera frame. There is no on-device AR
-capture to photograph.
+The phone screens run on the scripted 8th Wall mock (`?mock=xr8`), not on a phone, so the camera's picture is the
+mock's coloured blocks. Real phones are in `docs/images/screens/phone/`.
 
-Two things are stubbed client-side, each for a stated reason:
+`mock-ui-mobile` makes up what the app would read from a Scan server: a home with two rooms and their things, the
+AI's answers, what `/upload-scan` says and which video stages the server has. So a picture never shows a scan that
+another spec left on the server. Everything drawn is the app's own.
 
-- **`/infer`** for the shots that need objects in the panel. The dev server
-  these ran against answers with the real Ollama engine (`/health` → mode
-  `ollama`), not `INFERENCE_MODE=mock`, and the real VLM finds nothing in the
-  mock runtime's synthetic frame — so without a stub the panel is empty and
-  there is nothing to export. The stub returns two detections in the
-  `RawDetection` shape, which is what `INFERENCE_MODE=mock` does server-side.
-- **`/upload-scan`** for the four export outcomes, so each screenshot shows one
-  exact outcome rather than whatever the server happened to say.
+## mobile/: 393×852 at 2× (iPhone 15 metrics), unless noted
 
-Everything else — the Place sheet's contents, the HUD, the quality guidance,
-the history drawer — is the app's own behaviour against the live dev server.
-
-## mobile/ — 393×852 @2× (iPhone 15 metrics), unless noted
-
-These shots, `measurements.json` and the report below were taken before Home (wave 29, ticket 0004) replaced the
-start screen and the Place sheet. `tests/mock-ui-mobile.spec.ts` now draws Home (`02`), Your places (`03`, `23`) and
-New place (`08`, `09`, `24`, `25`) under the same names, and no test writes `04` to `07`. Run the command above to
-draw them again before reading these rows as today's app.
+They are in the order a person meets them. The screens' words and states are tested in the `mock-footprint-*` specs.
 
 | File | Screen |
 | --- | --- |
-| `01-ftue-step-1.png` | FTUE step 1 of 2 — "Allow camera & motion" |
-| `01-ftue-step-2.png` | FTUE step 2 of 2 — "Walk slowly"; the button reads "Get Started" here |
-| `02-start-screen.png` | Start screen, ready state — every method, the recommended one first, and the Place Scan Editor |
-| `03-place-picker.png` | Place sheet as a Scan tap opens it (location card, two nav rows, Areas, "Continue without a place") |
-| `04-place-picker-nearby-empty.png` | "Places nearby" popup with no GPS fix — the empty state, and the "Show all N saved places" escape hatch |
-| `05-place-picker-all-places.png` | The same popup after tapping Show all |
-| `06-place-picker-selected.png` | Sheet with a place chosen — "Selected project" row filled, Continue button appears |
-| `07-place-picker-areas.png` | Areas section expanded, with the "Add an area" form |
-| `08-place-new-form-viewport.png` | **Create New Place Project**, as the phone shows it. Not scrolled, not cropped |
-| `09-place-new-form-full.png` | The same form's panel captured as an element, so the whole box is in one image |
-| `10-scanning-hud-initialising.png` | HUD before tracking locks — "Move the camera to start tracking…", over the capture bar |
-| `11-scanning-hud-tracking.png` | HUD tracking — SPARSE verdict chip, coverage bar, "2 areas missing" |
-| `12-quality-guidance.png` | The coverage/quality overlay cropped out of the HUD, legible at 1:1 |
-| `13-capture-dialog.png` | The "Latest scan" dialog that auto-opens on a resolved capture |
-| `14-detections-panel-empty.png` | Scan sheet, Objects tab, with no objects — "No objects yet" |
-| `15-detections-panel.png` | Scan sheet, Objects tab, populated (stubbed `/infer`) |
-| `16-history-drawer.png` | History sheet, "Past scans" |
-| `17-export-succeeded.png` | Export → **"Exported"**, and the "View in 3D" link revealed |
-| `18-export-server-rejected.png` | Export → **"Saved on device"** (server returned 500) |
-| `19-export-queued-offline.png` | Export → **"Saved — will sync"** (service worker queued it) |
-| `20-export-cancelled.png` | Export → **"Cancelled"** (backed out of the low-quality confirm) |
-| `21-permission-denied-banner.png` | The motion/orientation denial banner over a running scan |
-| `22-video-upload.png` | Walkthrough-video upload path after picking a file |
-| `23-place-picker-small.png` | Place sheet at **375×667** (iPhone SE metrics) |
-| `24-place-new-form-small-viewport.png` | Create New Place Project at **375×667** |
-| `25-place-new-form-keyboard-sim.png` | The same form at **375×340** — a simulated keyboard-shrunk viewport. See below |
-| `measurements.json` | Panel geometry against the fold for the shots above |
+| `01-welcome.png` | The first run, in the app |
+| `02-your-first-room.png` | The first run's second page: how to walk a room and whether to send photos for 3D |
+| `03-home-empty.png` | Home before anything has been scanned |
+| `04-home.png` | Home with two rooms, their things and the ways to scan |
+| `05-your-places.png` | Your places |
+| `06-new-place.png` | New place |
+| `07-camera-first-seconds.png` | The camera as a walk starts |
+| `08-camera-walking.png` | The camera with things found and labelled |
+| `09-things.png` | Things, opened during the walk |
+| `10-more.png` | More, opened during the walk |
+| `11-leave-this-scan.png` | Back during a walk asks first |
+| `12-finish.png` | Finish: what the walk found, the room's name and where it saves |
+| `13-saved.png` | The Room page a save opens, with its toast |
+| `14-saved-on-this-phone.png` | Finish with no connection |
+| `15-server-refused.png` | Finish when the server refuses the scan |
+| `16-room-page.png` | A room opened from Home |
+| `17-video.png` | Scan from a video, with a video chosen |
+| `18-settings.png` | Settings |
+| `19-motion-off.png` | Safari was refused motion, so the walk can't start |
+| `20-new-place-small.png` | New place at **375×667** (iPhone SE metrics) |
+| `21-new-place-keyboard.png` | The same sheet at **375×340**, a simulated keyboard. See below |
+| `measurements.json` | Where New place and its button end at each of the three sizes |
 
-## The "Create New Place Project doesn't fit" report
+## Does New place fit a small phone?
 
-Partly reproduced, and the numbers say where the line is. From
-`measurements.json`:
+Someone reported that the old form, Create New Place Project, didn't and it ended 23 px past the bottom once a
+keyboard was up. New place (wave 29, ticket 0004) fits all three, from `measurements.json`:
 
-| Viewport | Panel height | Save button bottom | Below the fold? |
+| Viewport | Sheet height | Save place ends at | Below the fold? |
 | --- | --- | --- | --- |
-| 393×852 (iPhone 15) | 366 px | 594 px | no — 258 px of clearance |
-| 375×667 (iPhone SE) | 366 px | 502 px | no — 165 px of clearance |
-| 375×667, name field focused | 366 px | 502 px | no — focus alone changes nothing |
-| 375×340 (keyboard simulated) | 316 px | 363 px | **yes — 23 px past the bottom** |
+| 393×852 (iPhone 15) | 375 px | 840 px | no |
+| 375×667 (iPhone SE) | 375 px | 655 px | no |
+| 375×340 (keyboard simulated) | 204 px | 328 px | no, the form scrolls above the button |
 
-The popup is vertically centred and 366 px tall, so it fits any viewport taller
-than about 380 px and clips below that. The soft keyboard is what takes a phone
-under that line: iOS Safari leaves roughly 340 px of visual viewport on an SE
-with the keyboard up, which is exactly the state the form is filled in.
-`25-place-new-form-keyboard-sim.png` is that geometry — the "Save new place"
-button is sliced by the bottom edge and only reachable by scrolling the panel.
-
-Headless Chromium has no soft keyboard, so that height is set directly rather
-than raised by a real keyboard. It is a simulation and the file name says so.
-What it is not is a guess: the popup is centred in the viewport, so shrinking
-the viewport is precisely what a keyboard does to it.
-
-## Other things these shots show, unprompted
-
-- **Onboarding is 2 steps, not 5.** The previous version of this spec drove the
-  overlay by toggling `.active` on `.onboard-step` indices 0–4 and wrote five
-  PNGs. `index.html` has only `data-step="0"` and `data-step="1"`, so shots 3, 4
-  and 5 were the same screen photographed three more times. The spec now steps
-  the real Next button and stops when it says "Get Started", and
-  `measurements.json` records the count it found.
-- **No GPS fix in a headless browser**, so `04` shows the Place sheet's
-  no-fix path. That is not an artefact of testing: it is what a user gets
-  indoors, and it is the state where "Suggested Places Nearby" is empty and the
-  only way to an existing place is the "Show all" control.
+iOS Safari leaves roughly 340 px on an SE with its keyboard up. Headless Chromium has no keyboard, so the height is
+set directly. No one has checked this on an iPhone.

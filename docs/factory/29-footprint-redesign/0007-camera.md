@@ -195,7 +195,8 @@ None.
   fallback, bubbles, zones.
 - [x] Today's status panel, verdict chip, coverage bar, compass and five-button bar are gone; Frame heading is in
   Developer tools.
-- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010).
+- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15 with no server set: the camera and the
+  walk start and the screen matches the design. Still to run: a walk of a room, for the tiles, the gap rule and the names.
 
 ## Tests
 

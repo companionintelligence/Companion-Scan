@@ -148,8 +148,11 @@ panel's Objects tab go.
   named. A: Left as the design has it, which draws no such state. OPEN for the owner.
 - Q: History, the 3D viewer and the side panel's Export and Settings tabs have no way in during a walk on the phone.
   A: History is the Room page's Scans (0011; 0009 says what is left of the old drawer); Export waits for 0009 and 0011. The dev
-  build's test hooks (`__playwright_hooks.openPanel`, `openHistory`) open them for the specs. OPEN for the owner, with
-  the Export question above.
+  build's test hooks (`__playwright_hooks.openPanel`, `openHistory`) open them for the specs. Finish,
+  the Room page and Settings have since taken over saving, Download and the naming choices. The code stays for now: the
+  headset's Export button is the panel's (`#panel-export-glb-btn`), the live view that is off by default
+  (`WEBRTC_LIVE_ENABLED`) has its button there and 13 specs open it. OPEN for the owner: take `src/ui/panel.ts` and the
+  History drawer out in a PR of their own, once 0009's question on kept sessions is answered.
 - Q: Today's stream lines on the status line ("Streaming on", "Streaming off") and a refused start's "Sign in, then
   tap Stream". A: The first two go, since More's line and the Sending pill say it. The refusal now says "Sign in, then
   turn on Photos for 3D under More". Decided here, 2026-12-15.
@@ -190,7 +193,8 @@ None.
 - [x] The Sending pill opens the Sending sheet; Pause photos holds photos and shows the pill.
 - [x] Back during a walk asks Leave this scan?.
 - [x] Today's rail, tag sheet and the Objects tab's way in are gone; the headset panel still works.
-- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010).
+- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15 with no server set: Things with nothing
+  found, More, Back's "Leave this scan?" and Discard scan, which goes back to Home. Still to run: a walk that finds things.
 
 ## Tests
 

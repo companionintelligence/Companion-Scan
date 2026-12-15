@@ -124,7 +124,7 @@ answered. Nothing reads it but the card's Details.
 - [x] Browser at 411 x 960 (`mock-footprint-problems.spec.ts`): each page from a failed start, Try again, the ways round,
   each card and the failed job against a stubbed server.
 - [ ] Android: the app's page in the phone's settings opens, on the Fold7.
-- [ ] `npm run verify`.
+- [x] `npm run verify`.
 
 ## Acceptance Criteria
 
@@ -149,4 +149,4 @@ answered. Nothing reads it but the card's Details.
 3. [x] `openSettings` on the plugin, both platforms; the old-WebView page.
 4. [x] `serverProblem` and Home's card.
 5. [x] `jobProblem` and Make more's row.
-6. [ ] The browser spec (done); `verify`.
+6. [x] The browser spec; `verify`.
