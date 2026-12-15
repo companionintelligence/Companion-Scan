@@ -170,7 +170,7 @@ None.
   close, done, a later walk lined up, a mismatch, the frame-shift sheet; screenshots of each state.
 - [x] The specs that drive the card (`mock-two-point-calibration`, `mock-reanchor`, `mock-frame-generation`,
   `mock-offline-queue`) and the unit tests that read its words, changed.
-- [ ] `npm run verify`.
+- [x] `npm run verify`.
 
 ## Acceptance Criteria
 

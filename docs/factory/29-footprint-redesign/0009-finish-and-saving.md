@@ -207,7 +207,7 @@ None.
   offline (Saved on this phone), refused (500, Details, Scans on this phone, Delete with its confirm); screenshots of
   each state.
 - [x] The specs and unit tests that pinned "Stop scanning?", End anyway and the save's status lines, changed.
-- [ ] `npm run verify`.
+- [x] `npm run verify`.
 
 ## Acceptance Criteria
 
