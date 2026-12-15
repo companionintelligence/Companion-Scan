@@ -250,7 +250,7 @@ before this keeps its `source` when its meta has one; one with none reads as wal
   Carry on, Send to the Room page, refused and not answering; Video chosen, Cancel, too big, offline, Film now with a
   fake camera; Photos chosen and sent; the Room page's shape only.
 - [x] The specs that drove the old sheet and picker changed to the pages.
-- [ ] `npm run verify`.
+- [x] `npm run verify`.
 
 ## Acceptance Criteria
 
@@ -278,4 +278,4 @@ before this keeps its `source` when its meta has one; one with none reads as wal
 2. [x] A27: the Tripod page, Home's Carry on row and the shared save helpers, with their tests; the old sheet removed.
 3. [x] A28: the Video and Photos page, Film now, the Room page's shape only and the server's `source`, with their
    tests; the old picker removed.
-4. [ ] The browser specs; `verify`.
+4. [x] The browser specs; `verify`.
