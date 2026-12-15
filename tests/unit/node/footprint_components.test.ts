@@ -10,7 +10,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { LUCIDE_STROKE } from '../../../src/ui/icons.ts'
-import { createBackStack, type BackStack } from '../../../src/ui/fp/back-stack.ts'
+import { createBackStack, handleBackButton, type BackStack } from '../../../src/ui/fp/back-stack.ts'
 import { fpButton, setButtonBusy, setButtonUnavailable } from '../../../src/ui/fp/button.ts'
 import { fpChip, fpChips, setChipSelected } from '../../../src/ui/fp/chip.ts'
 import { confirmSheet } from '../../../src/ui/fp/confirm.ts'
@@ -755,6 +755,36 @@ test('with nothing open, Back is left alone', () => {
   p.stack.back()
   assert.equal(p.history.pendingTraversals, 0)
   assert.equal(p.history.entries.length, 1)
+})
+
+// Chromium passes over a history entry added with no touch, so the WebView can't go back from a layer that opened by itself.
+test("Android's Back closes the top layer even where the WebView says it can't go back", () => {
+  const p = page()
+  let press: ((event: { canGoBack?: boolean }) => void) | undefined
+  handleBackButton(p.stack, p.history, { addListener: (event, listener) => {
+    assert.equal(event, 'backButton')
+    press = listener
+  } })
+  assert.ok(press)
+  const { closed } = layers(p.stack, p.history, 2)
+  press({ canGoBack: false })
+  p.history.flush()
+  assert.deepEqual(closed, ['L1'])
+  press({ canGoBack: true })
+  p.history.flush()
+  assert.deepEqual(closed, ['L1', 'L0'])
+})
+
+test("with nothing open, Android's Back goes back where the WebView can and stays put where it can't", () => {
+  const p = page()
+  let press: ((event: { canGoBack?: boolean }) => void) | undefined
+  handleBackButton(p.stack, p.history, { addListener: (_event, listener) => { press = listener } })
+  press?.({ canGoBack: false })
+  assert.equal(p.history.pendingTraversals, 0)
+  press?.({ canGoBack: true })
+  assert.equal(p.history.pendingTraversals, 1)
+  // No App plugin: a browser, or an app with nothing to hand over.
+  handleBackButton(p.stack, p.history, undefined)
 })
 
 test('each layer adds one entry for the same address, keeping what the state held', () => {
