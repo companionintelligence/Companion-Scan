@@ -14,7 +14,13 @@ import { xrSessionModeFrom } from '../../../src/ar/xr-session-features.ts'
 
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const HTML = read('quest.html')
-const SCRIPT = /<script>([\s\S]*?)<\/script>/.exec(HTML)![1]!
+// The head records the arrival in session storage. Exercise the scanner even if
+// another page-wide script is added before or after the camera prompt.
+const scannerScripts = [...HTML.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+  .map((match) => match[1]!)
+  .filter((script) => script.includes('btn-start') && script.includes('xr-status'))
+assert.equal(scannerScripts.length, 1, 'expected one Quest scanner entry script')
+const SCRIPT = scannerScripts[0]!
 
 interface Element {
   id: string
