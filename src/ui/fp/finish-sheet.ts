@@ -211,6 +211,9 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     if (wait) {
       waiting = true
       setButtonBusy(doc, waitThenSave, FINISH_COPY.waitThenSave)
+      // Wait commits to this save and its name and place. Only Save now can still change what happens.
+      field.input.setAttribute('readonly', '')
+      for (const button of [keep, discard, ...form.querySelectorAll('button')]) setButtonUnavailable(doc, button, undefined)
     }
     deps.save({ name: field.input.value.trim(), wait })
   }

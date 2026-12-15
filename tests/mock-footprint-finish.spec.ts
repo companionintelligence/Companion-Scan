@@ -15,7 +15,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { startArScan } from './support/start-scan'
 import { finishSheet, keepScanning, openFinish, saveFrom } from './support/finish'
-import { PLACE_SELECTION_SESSION_KEY } from '../src/shared/storage-keys'
+import { PLACE_SELECTION_SESSION_KEY, PROJECTS_DB_NAME } from '../src/shared/storage-keys'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -205,6 +205,45 @@ test.describe('Finish, saving and sending', () => {
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('#home-rooms .fp-row-title', { hasText: /^Living room$/ })).toBeVisible()
     await expect(page.locator('#room-page'), 'a reload shows Home').toHaveCount(0)
+  })
+
+  test('a failed Place write offers recovery, and Discard drops the offline autosave before reloading', async ({ page }) => {
+    await places(page, [])
+    const uploads: string[] = []
+    await page.route('**/upload-scan', (route) => {
+      uploads.push(route.request().url())
+      return route.fulfill({ json: { filename: 'unexpected.glb' } })
+    })
+    await startArScan(page)
+    await place(page, [{ label: 'bed', x: 0, y: 0.6, z: -8 }])
+    const sheet = await openFinish(page)
+    await page.evaluate((dbName) => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.transaction.db.name === dbName && this.name === 'scans') {
+          IDBObjectStore.prototype.put = put
+          throw new DOMException('No space', 'QuotaExceededError')
+        }
+        return put.apply(this, args)
+      }
+    }, PROJECTS_DB_NAME)
+    await saveFrom(sheet)
+    await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Try again', 'Keep the scan open'])
+    // This page is offline. The reload can reach the dev server again.
+    await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }))
+    await sheet.getByRole('button', { name: 'Keep the scan open' }).click()
+    await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 1')
+    const stored = () => page.evaluate(async (module) => {
+      const { indexedDbOutboxStore } = await import(/* @vite-ignore */ module) as typeof import('../src/capture/scan-outbox-page.ts')
+      return (await indexedDbOutboxStore(indexedDB).list()).map((row) => [row.autoSaved, row.state])
+    }, '/src/capture/scan-outbox-page.ts')
+    await expect.poll(stored, { timeout: 15_000 }).toEqual([[true, 'local']])
+    const again = await openFinish(page)
+    await again.getByRole('button', { name: 'Discard scan' }).click()
+    await page.locator('dialog.fp-confirm[open]').getByRole('button', { name: 'Discard scan' }).click()
+    await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
+    expect(await stored()).toEqual([])
+    expect(uploads).toEqual([])
   })
 
   test('A17d: with no connection the scan is saved on this phone, with no room the place could not take', async ({ page }) => {

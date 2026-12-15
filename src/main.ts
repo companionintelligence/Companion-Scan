@@ -982,6 +982,7 @@ async function main() {
   const leftCaptureCount = new Map<string, number>()
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
   let autoSaveInFlight = false
+  let pendingAutosaveEntry: Promise<ScanEntry> | null = null
   let autoSaveQueued = false
   let captureInFlight = false
   // Photos are identified one at a time behind the shutter, so a slow model does not stop the walk's photos. Past
@@ -1916,6 +1917,14 @@ async function main() {
         // Not a failure: it is held on the phone and sent later, when the network is back or, where the server asked for
         // a sign-in, after one. Calling this "server sync failed" sent people hunting for a problem that did not exist.
         const needsSignIn = result.heldForSignIn === true
+        // A transient refusal (for example HTTP 500) is retried automatically even while the phone is online.
+        const row = result.keptOnDevice && !needsSignIn ? await walkOutboxRow() : null
+        if (row?.state === 'queued' && rowRefused(row)) {
+          const message = "Saved on this phone. The server didn't take the scan. We'll try again automatically."
+          overlay.setStatus(message, 'sticky')
+          setAutosaveStatus(message)
+          return { outcome: 'queued' }
+        }
         overlay.setStatus(needsSignIn ? '⚠ Saved on this phone\n• Sends after you sign in' : '⚠ Saved on this phone\n• Syncs when you are back online', 'sticky')
         setAutosaveStatus(needsSignIn ? 'Scan saved — sign in to send it' : 'Scan saved — will sync when back online')
         return { outcome: 'queued' }
@@ -1998,8 +2007,17 @@ async function main() {
         setAutosaveStatus('Autosaved locally')
         return
       }
+      // Only the writer's outbox can cancel an unsent autosave on Discard. Leave the snapshot on the phone if the
+      // outbox could not open. An explicit Save still has the direct upload path.
+      if (!scanOutbox) {
+        setAutosaveStatus('Autosaved locally')
+        return
+      }
+      pendingAutosaveEntry = ensureSessionScanEntry()
+      const scanEntry = await pendingAutosaveEntry
+      if (endingScan) return
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud },
+        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud },
         { download: false, upload: true, filenamePrefix: 'autosave-room-scan', autoSaved: true },
       )
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -2039,6 +2057,7 @@ async function main() {
       setAutosaveStatus('Autosave failed')
       console.error('[autosave]', error)
     } finally {
+      pendingAutosaveEntry = null
       autoSaveInFlight = false
       if (autoSaveQueued) queueAutoSave()
     }
@@ -2579,12 +2598,19 @@ async function main() {
     sheet.saving(name, server)
     // Back while the save runs leaves the sheet up: the save is under way, and Go to Home is offered after 20 s.
     sheet.onLeave(() => {})
-    const place = await placeForSave(placeOf(), setPlace)
-    const areaId = await roomForSave(place, name, setPlace)
-    await fileWalk(place, areaId, name)
-    // With Room on, RoomPlan takes the room first, and the save carries it.
-    await captureRoomForScan()
-    const ended: WalkEnd = { sheet, name, server, areaId, placeOf, setPlace, closing: null }
+    const ended: WalkEnd = { sheet, name, server, areaId: null, placeOf, setPlace, closing: null }
+    try {
+      const place = await placeForSave(placeOf(), setPlace)
+      ended.areaId = await roomForSave(place, name, setPlace)
+      await fileWalk(place, ended.areaId, name)
+      // With Room on, RoomPlan takes the room first, and the save carries it.
+      await captureRoomForScan()
+    } catch (error) {
+      // A failed Place write can stop the save before the exporter has a chance to report a failure.
+      console.warn('[finish] could not prepare the scan:', error)
+      await showOutcome(ended, 'failed')
+      return
+    }
     const outcome = await sendWalk(sheet, () => { void leaveSending(ended) })
     await showOutcome(ended, outcome)
   }
@@ -3088,11 +3114,24 @@ async function main() {
     if (autoCapture.enabled) autoCapture.disable()
     endScanBtn.disabled = true
     try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[discard] rtc', e) }
+    // Stop both senders now. A slow frame upload must not give the outbox time to start sending this walk.
+    const stopped = (async () => {
+      try {
+        if (kfStreamer.active) await Promise.race([kfStreamer.abandon(leaveFinalizePayload()), new Promise((resolve) => setTimeout(resolve, 5_000))])
+      } catch (e) { console.warn('[discard] keyframes', e) }
+    })()
+    const entry = sessionScanEntry ?? await pendingAutosaveEntry?.catch(() => null)
     try {
-      // Nothing more is sent: what is waiting goes unsent, as a withdrawal drops it.
-      if (kfStreamer.active) await Promise.race([kfStreamer.abandon(leaveFinalizePayload()), new Promise((resolve) => setTimeout(resolve, 5_000))])
-    } catch (e) { console.warn('[discard] keyframes', e) }
-    const entry = sessionScanEntry
+      if (entry) await scanOutbox?.discardAutosaves(entry.scanId)
+    } catch (error) {
+      // A reload could still send the stored scan. Leave the walk open for a retry.
+      console.warn('[discard] could not remove the pending scan:', error)
+      endingScan = false
+      endScanBtn.disabled = false
+      walkToast("Couldn't delete the saved copy. Try Discard scan again.", 'circle-alert')
+      return
+    }
+    await stopped
     const count = store.currentRunDetections().size
     removing.clear()
     // The walk's record and its photos leave this phone, so History does not list it as an empty scan.

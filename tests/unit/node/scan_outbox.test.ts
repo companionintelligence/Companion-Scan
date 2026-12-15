@@ -711,3 +711,83 @@ test('a capture\'s bytes are reported for its own try only: a later try from flu
   assert.equal(h.sent[1]!.progress, false, 'a later try reports nothing')
   assert.equal(bytes.length, 1)
 })
+
+test('Finish never gets the safe-to-leave progress signal for an upload with no copy on the phone', async () => {
+  for (const method of ['list', 'add'] as const) {
+    const h = harness()
+    h.memory.store[method] = async () => { throw new Error('QuotaExceededError') }
+    let progress = 0
+    const result = await h.outbox.capture(scan('a', { onProgress: () => { progress += 1 } }))
+    assert.deepEqual(result, { outcome: 'uploaded', filename: 'server-1.glb' })
+    assert.equal(progress, 0, method)
+    assert.equal(h.memory.bodies.size, 0)
+  }
+})
+
+test('Discard removes only this walk’s unsent autosaves before reload, including their bodies', async () => {
+  const h = harness()
+  await h.outbox.capture(scan('sent', { autoSaved: true }))
+  h.setOnline(false)
+  await h.outbox.capture(scan('local', { autoSaved: true }))
+  await h.outbox.capture(scan('manual'))
+  await h.outbox.capture(scan('other', { autoSaved: true, scanKey: 'entry-2' }))
+  await h.outbox.discardAutosaves('entry-1')
+  assert.equal(h.memory.bodies.size, 2)
+  assert.deepEqual((await h.outbox.list()).map((r) => r.filename).sort(), ['room-scan-manual.glb', 'room-scan-other.glb', 'room-scan-sent.glb'])
+  const reload = harness({ store: h.memory })
+  await reload.outbox.start()
+  assert.deepEqual(reload.sent.map((s) => s.filename).sort(), ['room-scan-manual.glb', 'room-scan-other.glb'])
+})
+
+test('Discard drains a write in progress and blocks a late export and a reconnect from sending it', async () => {
+  const h = harness()
+  const { add } = h.memory.store
+  let resume = (): void => {}
+  const wait = new Promise<void>((resolve) => { resume = resolve })
+  h.memory.store.add = async (...args) => {
+    await wait
+    await add(...args)
+  }
+  const saving = h.outbox.capture(scan('writing', { autoSaved: true }))
+  await settle()
+  const discard = h.outbox.discardAutosaves('entry-1')
+  const reconnect = h.outbox.flush('online')
+  resume()
+  await Promise.all([discard, reconnect, saving])
+  await h.outbox.capture(scan('late', { autoSaved: true }))
+  assert.equal(h.sent.length, 0)
+  assert.equal(h.memory.rows.size, 0)
+  assert.equal(h.memory.bodies.size, 0)
+  assert.deepEqual(await h.outbox.list(), [])
+})
+
+test('Discard does not wait for an upload and a late reply cannot queue a retry', async () => {
+  const h = harness()
+  let reply = (): void => {}
+  h.answerWith(() => new Promise<Response>((resolve) => { reply = () => resolve(json(500, {})) }))
+  const sending = h.outbox.capture(scan('uploading', { autoSaved: true }))
+  await settle()
+  assert.equal(h.sent.length, 1)
+  await h.outbox.discardAutosaves('entry-1')
+  reply()
+  await sending
+  await h.outbox.flush('online')
+  assert.equal(h.sent.length, 1)
+  assert.equal(h.memory.rows.size, 0)
+  assert.equal(h.memory.bodies.size, 0)
+})
+
+test('Discard reports a failed deletion and keeps the walk from uploading while the user retries', async () => {
+  const h = harness({ online: false })
+  await h.outbox.capture(scan('local', { autoSaved: true }))
+  const { remove } = h.memory.store
+  h.memory.store.remove = async () => { throw new Error('delete failed') }
+  await assert.rejects(h.outbox.discardAutosaves('entry-1'), /delete failed/)
+  h.setOnline(true)
+  await h.outbox.flush('online')
+  assert.equal(h.sent.length, 0)
+  h.memory.store.remove = remove
+  await h.outbox.discardAutosaves('entry-1')
+  assert.equal(h.memory.rows.size, 0)
+  assert.equal(h.memory.bodies.size, 0)
+})

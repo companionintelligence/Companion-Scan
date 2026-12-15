@@ -222,6 +222,13 @@ test('photos still being read change the pinned area, and nothing scanned yet ma
   assert.deepEqual(reading.saved, [{ name: 'Living room', wait: true }])
   sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
   assert.equal(reading.saved.length, 1, 'a second Wait, then save asks nothing more')
+  sheet.querySelectorAll('.fp-sheet-actions button')[2]!.click()
+  sheet.querySelectorAll('.fp-sheet-actions button')[3]!.click()
+  assert.equal(finish.open, true, 'Keep scanning cannot dismiss a save already in progress')
+  assert.equal(reading.state.discarded, 0)
+  assert.equal(sheet.querySelector('.fp-finish-name input')!.hasAttribute('readonly'), true)
+  assert.equal(sheet.querySelector('.fp-finish-place button')!.getAttribute('aria-disabled'), 'true')
+  sheet.querySelector('.fp-chip')!.click()
   reading.state.unread = 0
   reading.poke()
   assert.deepEqual(buttonsOf(sheet), ['Wait, then save', 'Save now', 'Keep scanning', 'Discard scan'])
