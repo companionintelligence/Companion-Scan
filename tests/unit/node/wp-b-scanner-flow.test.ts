@@ -177,15 +177,22 @@ test('a phone app with no server hides what needs one, even before or without th
   const early = [...index.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!)
     .filter((body) => body.includes('companion-scan-server'))
   assert.equal(early.length, 1)
-  const run = (protocol: string, saved: string | null) => {
+  const run = (protocol: string, saved: string | null, simulation = false) => {
     const classes: string[] = []
     new Function('location', 'localStorage', 'document', early[0]!)(
       { protocol },
-      { getItem: (key: string) => (key === 'companion-scan-server' ? saved : null) },
-      { documentElement: { classList: { add: (name: string) => classes.push(name) } }, getElementById: () => null },
+      { getItem: (key: string) => {
+        assert.equal(simulation, false, 'simulation must not read the saved server')
+        return key === 'companion-scan-server' ? saved : null
+      } },
+      { documentElement: { classList: {
+        add: (name: string) => classes.push(name),
+        contains: (name: string) => simulation && name === 'scan-simulation',
+      } }, getElementById: () => null },
     )
     return classes
   }
+  assert.deepEqual(run('capacitor:', null, true), [])
   assert.deepEqual(run('capacitor:', null), ['scan-no-server'])
   assert.deepEqual(run('capacitor:', 'https://scan.example.test'), [])
   assert.deepEqual(run('https:', null), [])

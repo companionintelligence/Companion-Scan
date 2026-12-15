@@ -50,20 +50,33 @@ function startButton(disabled: boolean, text: string): { button: StartButton, li
  * Runs the fallback as the page would, with `button` as the start button, and fires
  * the timer it set. Returns the delay it asked for.
  */
-function runFallback(button: StartButton | null): number {
+function runFallback(button: StartButton | null, simulation = false): number | null {
   const timers: Array<{ run: () => void, ms: number }> = []
   const stubTimeout = (run: () => void, ms: number): number => {
     timers.push({ run, ms })
     return 0
   }
-  const doc = { getElementById: (id: string) => (id === 'start-ar-btn' ? button : null) }
+  const doc = {
+    documentElement: { classList: { contains: (name: string) => simulation && name === 'scan-simulation' } },
+    getElementById: (id: string) => (id === 'start-ar-btn' ? button : null),
+  }
   new Function('document', 'setTimeout', fallbackScript())(doc, stubTimeout)
+  if (simulation) {
+    assert.equal(timers.length, 0, 'simulation has no AR start timer')
+    return null
+  }
   assert.equal(timers.length, 1, 'the fallback sets exactly one timer')
   const timer = timers[0]
   assert.ok(timer, 'the timer exists')
   timer.run()
   return timer.ms
 }
+
+test('simulation starts without the scanner boot timer', () => {
+  const { button, line } = startButton(true, 'Preparing…')
+  assert.equal(runFallback(button, true), null)
+  assert.equal(line.textContent, 'Preparing…')
+})
 
 test('the fallback still waits 10 s before it says anything', () => {
   const { button } = startButton(true, 'Preparing…')

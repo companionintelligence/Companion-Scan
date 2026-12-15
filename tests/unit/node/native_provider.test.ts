@@ -1235,7 +1235,10 @@ test('the registration check fails for a shell that no longer registers ScanAR, 
   const commentedAndroid = registrationProblems('ScanARPlugin', withEdit(activity, (t) => t.replace('registerPlugin(ScanARPlugin.class);', '/* registerPlugin(ScanARPlugin.class); */')))
   assert.deepEqual(commentedAndroid, ['MainActivity.java does not register ScanARPlugin'])
 
-  const late = registrationProblems('ScanARPlugin', withEdit(activity, (t) => t.replace('registerPlugin(ScanARPlugin.class);\n        super.onCreate(savedInstanceState);', 'super.onCreate(savedInstanceState);\n        registerPlugin(ScanARPlugin.class);')))
+  // Move only ScanAR after bridge creation, even when other plugins are registered between them.
+  const late = registrationProblems('ScanARPlugin', withEdit(activity, (t) => t
+    .replace('registerPlugin(ScanARPlugin.class);', '')
+    .replace('super.onCreate(savedInstanceState);', 'super.onCreate(savedInstanceState);\n        registerPlugin(ScanARPlugin.class);')))
   assert.deepEqual(late, ['MainActivity.java registers ScanARPlugin after the bridge is created, so the web app cannot reach it'])
 
   const notCompiled = registrationProblems('ScanARPlugin', withEdit(pbxproj, (t) => t.replace(/.*ScanARPlugin\.swift in Sources \*\/.*\n/g, '')))

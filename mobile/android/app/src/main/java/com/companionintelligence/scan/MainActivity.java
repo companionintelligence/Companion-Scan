@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         // ScanKeystore keeps the Companion Portal sign-in, sealed with a Keystore key (src/shared/portal-session.ts).
         registerPlugin(ScanKeystorePlugin.class);
         registerPlugin(ScanARPlugin.class);
+        registerPlugin(ScanExportPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

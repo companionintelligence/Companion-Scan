@@ -1,0 +1,69 @@
+package com.companionintelligence.scan;
+
+import static org.junit.Assert.*;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.Base64;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+public class ScanExportFilesTest {
+    @Rule public final TemporaryFolder cache = new TemporaryFolder();
+
+    private File prepare(String name, String data) throws IOException {
+        return ScanExportFiles.prepare(cache.getRoot(), name, data, Base64.getDecoder()::decode);
+    }
+
+    @Test public void sharesNeverOverwriteOneAnother() throws IOException {
+        File first = prepare("room_1-2.glb", "AAECAw==");
+        File second = prepare("room_1-2.glb", "+/8=");
+        assertNotEquals(first.getParent(), second.getParent());
+        assertEquals("ScanSimulationExports", first.getParentFile().getParentFile().getName());
+        assertEquals("room_1-2.glb", first.getName());
+        assertArrayEquals(new byte[] {0, 1, 2, 3}, Files.readAllBytes(first.toPath()));
+        assertArrayEquals(new byte[] {-5, -1}, Files.readAllBytes(second.toPath()));
+        assertTrue(prepare("x".repeat(180) + ".json", "e30=").isFile());
+    }
+
+    @Test public void rejectsPathsExtensionsAndMalformedPayloadsBeforeWriting() {
+        for (String name : new String[] {null, "", ".json", "../a.glb", "/a.glb", "a/b.json", "a\\b.json",
+                "a.b.glb", "a.GLB", "a.JSON", "a.zip", "a.glb\n", "x".repeat(181) + ".json"}) {
+            assertThrows(IllegalArgumentException.class, () -> prepare(name, "e30="));
+        }
+        for (String data : new String[] {null, "", "=", "AA", "A===", "AA=+", "AAA\n", "AA-_", "AAAA====",
+                "e31=", "Zh==", "data:application/json;base64,e30="}) {
+            assertThrows(IllegalArgumentException.class, () -> prepare("a.json", data));
+        }
+        assertFalse(new File(cache.getRoot(), "ScanSimulationExports").exists());
+    }
+
+    @Test public void enforcesTheDecodedBoundaryEvenWhenEncodedLengthsMatch() throws IOException {
+        int limit = 32 * 1024 * 1024;
+        int encodedLength = (limit + 2) / 3 * 4;
+        assertThrows(IllegalArgumentException.class, () -> prepare("a.glb", "A".repeat(encodedLength)));
+        assertEquals(limit, prepare("a.glb", "A".repeat(encodedLength - 1) + "=").length());
+    }
+
+    @Test public void reapsOnlyExpiredExportsAndDoesNotFollowLinkedDirectories() throws IOException {
+        File expired = prepare("old.json", "e30=").getParentFile();
+        File root = expired.getParentFile();
+        File fresh = prepare("new.json", "e30=");
+        File other = cache.newFolder("other");
+        File protectedFile = new File(other, "keep.glb");
+        assertTrue(protectedFile.createNewFile());
+        Files.createSymbolicLink(new File(root, UUID.randomUUID().toString()).toPath(), other.toPath());
+        long ago = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(25);
+        assertTrue(expired.setLastModified(ago));
+        assertTrue(other.setLastModified(ago));
+        prepare("again.glb", "AAAA");
+        assertFalse(expired.exists());
+        assertTrue(fresh.isFile());
+        assertTrue(protectedFile.isFile());
+    }
+}

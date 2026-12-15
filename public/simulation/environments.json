@@ -1,0 +1,3202 @@
+[
+  {
+    "name": "relax_inn_seaview_suite_4k",
+    "title": "Seaview suite",
+    "yaw": 90,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.16938087344169617,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "8078d68a9c75a972131914f6afd0c1723be0da7f",
+    "frameSha256": "8e9678f21fc2c906f2f03c37132550325047ba5efddd6dce445b9926f1829a1a",
+    "source": "https://polyhaven.com/a/relax_inn_seaview_suite",
+    "exrSha256": "69dd89107bcb7ad4f98452d6232009ca35fbc98ef9819c5c74733fce2f5ab476",
+    "gridSha256": "897e2e1c215e110b6406b4f8f64bb25f51695a6fe0a83a8e08f164623e8e04c4",
+    "textureSha256": "c4e591b39a023cda8c8e511b66b09b48c0c7636efbf89991b9100d892f389043",
+    "objects": [
+      {
+        "id": "thing-sg-3c32558d3b4936eb084af75fc51cff89",
+        "objectId": "27f3f7bb-4214-4e6d-87dd-33f5e8bd65bc",
+        "maskId": "edea15dadbf53d9e",
+        "position": [
+          3.3566778478296286,
+          -0.4230812704035261,
+          -1.0874237611198068
+        ],
+        "label": "curtain",
+        "confidence": 0.9001,
+        "placement": "hit-test",
+        "rangeM": 3.553698688933032,
+        "ray": [
+          0.9445589346905046,
+          -0.11905378239328235,
+          -0.30599773821744475
+        ],
+        "bbox": [
+          0.2635416666666667,
+          0.34305555555555556,
+          0.43020833333333336,
+          0.8527777777777777
+        ],
+        "pixel": [
+          324,
+          420
+        ],
+        "maskIoU": 0.9586,
+        "maskSha256": "0c52ba08b234876f43f5a6fa258fb50c8bb5df870c2111630b5e8c67adee27bd"
+      },
+      {
+        "id": "thing-sg-7f43faf9c75c34ed94b7cfc268ebcd58",
+        "objectId": "f6a53a97-a7c6-4558-aad7-0282bbf81816",
+        "maskId": "3a5c65ab16282c1e",
+        "position": [
+          3.4514204717029626,
+          -1.0605927491170561,
+          -0.33435635819622467
+        ],
+        "label": "nightstand",
+        "confidence": 0.7339,
+        "placement": "hit-test",
+        "rangeM": 3.626148704374411,
+        "ray": [
+          0.9518143774797035,
+          -0.29248462641303385,
+          -0.09220701781834632
+        ],
+        "bbox": [
+          0.3958333333333333,
+          0.6527777777777778,
+          0.5104166666666666,
+          0.7708333333333334
+        ],
+        "pixel": [
+          433,
+          507
+        ],
+        "maskIoU": 0.8459,
+        "maskSha256": "50191bac498e629505d3a84278bdb91d309dc69f22f7965a8c3f640b8d0ef2d6"
+      },
+      {
+        "id": "thing-sg-4eb61af276fe321ab75eb454d45f470e",
+        "objectId": "bb8ec15a-2d43-4a94-b2ec-69c19e0ccde3",
+        "maskId": "23ad797a077f2e94",
+        "position": [
+          2.131754508427543,
+          -0.7971873630473831,
+          1.2057736438293287
+        ],
+        "label": "pillow",
+        "confidence": 0.5768,
+        "placement": "hit-test",
+        "rangeM": 2.5756115887604345,
+        "ray": [
+          0.8276692486282424,
+          -0.3095138127682698,
+          0.4681504187553495
+        ],
+        "bbox": [
+          0.7229166666666667,
+          0.6708333333333333,
+          0.846875,
+          0.8319444444444445
+        ],
+        "pixel": [
+          751,
+          539
+        ],
+        "maskIoU": 0.9804,
+        "maskSha256": "9bafb1b02cac4441763c23a88df38876f84b8f8bd66689127b25f99d63c2ae1d"
+      },
+      {
+        "id": "thing-sg-7900c9124aaf2447c722edb87af0851e",
+        "objectId": "451ea091-9de6-4b86-8016-65d1021cd91c",
+        "maskId": "b5b10b372a094f0d",
+        "position": [
+          3.491758036151779,
+          -0.5419499451943907,
+          -0.192774141579213
+        ],
+        "label": "lamp",
+        "confidence": 0.7896,
+        "placement": "hit-test",
+        "rangeM": 3.538819830930693,
+        "ray": [
+          0.9867012741458114,
+          -0.1531442602580478,
+          -0.05447413284346673
+        ],
+        "bbox": [
+          0.446875,
+          0.5361111111111111,
+          0.49895833333333334,
+          0.6902777777777778
+        ],
+        "pixel": [
+          453,
+          434
+        ],
+        "maskIoU": 0.776,
+        "maskSha256": "803e80f186310de5306aeb779b9926e7a7b922a05eacbf3026e0cd2166bba25d"
+      },
+      {
+        "id": "thing-sg-36888bf15072fc57b3076d4971ca6548",
+        "objectId": "fbea3607-9eab-4e3c-9f4d-7bd55874c301",
+        "maskId": "dbf1aecdf2b9323d",
+        "position": [
+          2.8160790361407764,
+          -0.8066893072278265,
+          0.2610739939755509
+        ],
+        "label": "pillow",
+        "confidence": 0.5786,
+        "placement": "hit-test",
+        "rangeM": 2.9409536559622325,
+        "ray": [
+          0.9575394125751365,
+          -0.27429514422725265,
+          0.08877188304081989
+        ],
+        "bbox": [
+          0.5041666666666667,
+          0.6291666666666667,
+          0.5864583333333333,
+          0.75
+        ],
+        "pixel": [
+          524,
+          497
+        ],
+        "maskIoU": 0.963,
+        "maskSha256": "f4e27e435b73fd1ccb08080ec5df433526b5982d7508e62d9d133dbf03784fdd"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "5c22e20899e8531a498de4ee4415a378",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-36888bf15072fc57b3076d4971ca6548",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000253010595967,
+              0.9999976389370355,
+              9.193311319686472
+            ]
+          },
+          "properties": {
+            "name": "pillow",
+            "thingId": "thing-sg-36888bf15072fc57b3076d4971ca6548",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-3c32558d3b4936eb084af75fc51cff89",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.000030158067437,
+              1.0000098342834973,
+              9.576919707469642
+            ]
+          },
+          "properties": {
+            "name": "curtain",
+            "thingId": "thing-sg-3c32558d3b4936eb084af75fc51cff89",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-4eb61af276fe321ab75eb454d45f470e",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000191527464073,
+              0.9999890954003382,
+              9.202813109382987
+            ]
+          },
+          "properties": {
+            "name": "pillow",
+            "thingId": "thing-sg-4eb61af276fe321ab75eb454d45f470e",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-7900c9124aaf2447c722edb87af0851e",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000313716957083,
+              1.00000174338241,
+              9.458051015622914
+            ]
+          },
+          "properties": {
+            "name": "lamp",
+            "thingId": "thing-sg-7900c9124aaf2447c722edb87af0851e",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-7f43faf9c75c34ed94b7cfc268ebcd58",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000310092854445,
+              1.0000030238031856,
+              8.939408195205033
+            ]
+          },
+          "properties": {
+            "name": "nightstand",
+            "thingId": "thing-sg-7f43faf9c75c34ed94b7cfc268ebcd58",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "suburban_garden_4k",
+    "title": "Suburban garden",
+    "yaw": 90,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.1869872659444809,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Outdoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "fd2c22027eaf20374204f14099b8341e1925ad39",
+    "frameSha256": "b61d5bb75093f3927f949addbd15f934651921fa6f4ec4e3cb2f64ff489e92ae",
+    "source": "https://polyhaven.com/a/suburban_garden",
+    "exrSha256": "fe13dafff24598869e908a9e4fc73b5b8f2cf973767774be76a108e5a8f2171c",
+    "gridSha256": "b579dc4c749bf23dfb83b05be178257359f26c8baa583eb57551a6c83341e4d6",
+    "textureSha256": "7f263440d90d15fc832731bf8d90cf7965e3956983e4e353dbe8425b792f750b",
+    "objects": [
+      {
+        "id": "thing-sg-8799254ecbda25335cb9c66d509b1077",
+        "objectId": "6d8121ac-238b-41d0-a73c-631a9a515c30",
+        "maskId": "922d4312d8e234cf",
+        "position": [
+          6.408079741539734,
+          1.261590699115635,
+          -2.7835096377313224
+        ],
+        "label": "tree",
+        "confidence": 0.5031,
+        "placement": "depth",
+        "rangeM": 7.099508642812556,
+        "ray": [
+          0.9026089077343662,
+          0.17770112871020333,
+          -0.39207074429711536
+        ],
+        "bbox": [
+          0.20104166666666667,
+          0.2263888888888889,
+          0.3770833333333333,
+          0.47638888888888886
+        ],
+        "pixel": [
+          271,
+          265
+        ],
+        "maskIoU": 0.9523,
+        "maskSha256": "ec10ea856e56ee05e9bed7f33214ed949b6fbe3b1427c41fcaad97714ef8ada6"
+      },
+      {
+        "id": "thing-sg-7803f717e3a05536c9a012a3e45fb95d",
+        "objectId": "3510d27e-4302-435c-a0e2-6c56f3ec86b4",
+        "maskId": "c7f91ce6ef798092",
+        "position": [
+          8.165425177100499,
+          0.6209125395086837,
+          -2.79835925340215
+        ],
+        "label": "house",
+        "confidence": 0.6813,
+        "placement": "depth",
+        "rangeM": 8.653930622303792,
+        "ray": [
+          0.9435510328746723,
+          0.07174919312484487,
+          -0.3233628018914242
+        ],
+        "bbox": [
+          0,
+          0.3194444444444444,
+          0.63125,
+          0.4861111111111111
+        ],
+        "pixel": [
+          315,
+          323
+        ],
+        "maskIoU": 0.8125,
+        "maskSha256": "b540d34823d401274d01e044a2dc70cbe0b7f59b021f033001bbc0f47b16546f"
+      },
+      {
+        "id": "thing-sg-31f0187c75e3c6df1b0007c00403fc34",
+        "objectId": "05d516bd-3438-436a-8d19-2f8082826df9",
+        "maskId": "636705603363d8b3",
+        "position": [
+          10.516825840809028,
+          1.4789286338637695,
+          3.735664178870706
+        ],
+        "label": "tree",
+        "confidence": 0.3915,
+        "placement": "depth",
+        "rangeM": 11.258154490291401,
+        "ray": [
+          0.9341518496551396,
+          0.131365103857754,
+          0.33181852159625264
+        ],
+        "bbox": [
+          0.603125,
+          0.31527777777777777,
+          0.7479166666666667,
+          0.4847222222222222
+        ],
+        "pixel": [
+          650,
+          292
+        ],
+        "maskIoU": 0.9175,
+        "maskSha256": "f90ff76fd9a2003816e6e413eb6ca036d10ba7081405cc7c1501238e60f24beb"
+      },
+      {
+        "id": "thing-sg-3c31d3373c7cb1e55eb15013b294964c",
+        "objectId": "e4d4ec3d-07e0-459d-b412-1390ee2238b1",
+        "maskId": "a367d6896edc0f57",
+        "position": [
+          9.813337905699706,
+          -0.23511122065738876,
+          -1.543556274750683
+        ],
+        "label": "fence",
+        "confidence": 0.6213,
+        "placement": "depth",
+        "rangeM": 9.936772318557162,
+        "ray": [
+          0.9875780173983719,
+          -0.023660723333502658,
+          -0.15533779231995226
+        ],
+        "bbox": [
+          0,
+          0.4666666666666667,
+          1,
+          0.5888888888888889
+        ],
+        "pixel": [
+          404,
+          371
+        ],
+        "maskIoU": 0.8251,
+        "maskSha256": "21552ddb784ec700946c6adc14b6e63ba950507ff4e35022154a811951df6361"
+      },
+      {
+        "id": "thing-sg-ff5ee56078782cb641438ad5a6cbdd0f",
+        "objectId": "73d13292-ab4c-464f-81b1-5795d245daed",
+        "maskId": "688952eafd4e6199",
+        "position": [
+          4.39079279736728,
+          -0.8918797869652285,
+          -2.9866538507092018
+        ],
+        "label": "flower bed",
+        "confidence": 0.5381,
+        "placement": "depth",
+        "rangeM": 5.384664536233025,
+        "ray": [
+          0.8154255047500075,
+          -0.16563330565234524,
+          -0.5546592235434947
+        ],
+        "bbox": [
+          0,
+          0.5708333333333333,
+          0.3458333333333333,
+          0.7013888888888888
+        ],
+        "pixel": [
+          153,
+          457
+        ],
+        "maskIoU": 0.9399,
+        "maskSha256": "94d525ca25562f80b6451cf58a3ef70631021a38f1f5b9705f33d66cd1c1816f"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "38ae613cd46ca709baeb74121995dcbd",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-31f0187c75e3c6df1b0007c00403fc34",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000944883776588,
+              0.9999662159565705,
+              11.478938405402005
+            ]
+          },
+          "properties": {
+            "name": "tree",
+            "thingId": "thing-sg-31f0187c75e3c6df1b0007c00403fc34",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-3c31d3373c7cb1e55eb15013b294964c",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.000088167918224,
+              1.0000139593864064,
+              9.764896518550813
+            ]
+          },
+          "properties": {
+            "name": "fence",
+            "thingId": "thing-sg-3c31d3373c7cb1e55eb15013b294964c",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-7803f717e3a05536c9a012a3e45fb95d",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000733622394384,
+              1.0000253073862895,
+              10.620918383821845
+            ]
+          },
+          "properties": {
+            "name": "house",
+            "thingId": "thing-sg-7803f717e3a05536c9a012a3e45fb95d",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-8799254ecbda25335cb9c66d509b1077",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000575733685508,
+              1.0000251730893048,
+              11.26159453112632
+            ]
+          },
+          "properties": {
+            "name": "tree",
+            "thingId": "thing-sg-8799254ecbda25335cb9c66d509b1077",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-ff5ee56078782cb641438ad5a6cbdd0f",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000394490748619,
+              1.000027010264127,
+              9.108122428879142
+            ]
+          },
+          "properties": {
+            "name": "flower bed",
+            "thingId": "thing-sg-ff5ee56078782cb641438ad5a6cbdd0f",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "warm_restaurant_4k",
+    "title": "Warm restaurant",
+    "yaw": 135,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.18547090888023376,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "8078d68a9c75a972131914f6afd0c1723be0da7f",
+    "frameSha256": "1bce3d818fab325714ec35ded561abfad1699717ebef25c2827b93d90984a245",
+    "source": "https://polyhaven.com/a/warm_restaurant",
+    "exrSha256": "fd0d4cb7ef91017525ab71a270a62da8d8457227cfd555399a45ea62b7655567",
+    "gridSha256": "c06e127308310424da2f7013ba2aecf096fd6cc7e4898fd0be616aab35c0e03c",
+    "textureSha256": "859857f6a79a64a7ebda66d37c9c87acbc06952b762857b16f267ac5627264d8",
+    "objects": [
+      {
+        "id": "thing-sg-73ed0992a6bc5b07d2c167798556802b",
+        "objectId": "0b925ca8-f5d0-4735-9608-b1fedd92d039",
+        "maskId": "8f6f4be6587cab16",
+        "position": [
+          10.20336932408691,
+          0.04495247127733741,
+          2.0025304280918235
+        ],
+        "label": "window",
+        "confidence": 0.6301,
+        "placement": "depth",
+        "rangeM": 10.398119753293155,
+        "ray": [
+          0.9812706110501787,
+          0.004323134599704975,
+          0.19258582086031545
+        ],
+        "bbox": [
+          0.06666666666666667,
+          0.43333333333333335,
+          0.2520833333333333,
+          0.5611111111111111
+        ],
+        "pixel": [
+          157,
+          357
+        ],
+        "maskIoU": 0.9463,
+        "maskSha256": "2ec38087a76c9b89ff7d62e86e5fa78d72592a26c2e2c8345871589792e9c5fe"
+      },
+      {
+        "id": "thing-sg-5c024a703c65b904e183186554601792",
+        "objectId": "e7c2cd94-3e8b-4374-aeb6-efce9ea877c3",
+        "maskId": "99b5e893dd2cff74",
+        "position": [
+          3.7383464904428116,
+          -0.7646909706151278,
+          3.730566372876853
+        ],
+        "label": "chair",
+        "confidence": 0.5254,
+        "placement": "depth",
+        "rangeM": 5.336395058987476,
+        "ray": [
+          0.7005378067252995,
+          -0.14329729380272302,
+          0.699079871643665
+        ],
+        "bbox": [
+          0.4583333333333333,
+          0.525,
+          0.534375,
+          0.6861111111111111
+        ],
+        "pixel": [
+          479,
+          429
+        ],
+        "maskIoU": 0.8539,
+        "maskSha256": "b120b615cbf4c8f1a267ade474eb3c6f5f14d49ae1a2b57f975d7183a3616cc1"
+      },
+      {
+        "id": "thing-sg-9fe23fd6f16111b4df34a15fe308dd12",
+        "objectId": "a336eef5-78c3-4890-979f-969b6dcf5be5",
+        "maskId": "a1c506c12917555a",
+        "position": [
+          1.4009102694554474,
+          -1.1821215569313523,
+          4.191080826915567
+        ],
+        "label": "table",
+        "confidence": 0.6012,
+        "placement": "hit-test",
+        "rangeM": 4.574398261647843,
+        "ray": [
+          0.3062501752855238,
+          -0.25842121505736904,
+          0.9162037468521175
+        ],
+        "bbox": [
+          0.590625,
+          0.5791666666666667,
+          0.8822916666666667,
+          0.8361111111111111
+        ],
+        "pixel": [
+          719,
+          503
+        ],
+        "maskIoU": 0.6963,
+        "maskSha256": "d0145f85b334fbb0ac39479729ff251938274ff7ba03ed8d8a5eddf6ca38148e"
+      },
+      {
+        "id": "thing-sg-58b8ece13ab29c72d5701b5ca51cfce5",
+        "objectId": "4601a7ff-39e1-4437-bb43-645491518fba",
+        "maskId": "9393c6aabe45493b",
+        "position": [
+          4.6554893864838975,
+          -0.8704477180546402,
+          3.275779133524162
+        ],
+        "label": "chair",
+        "confidence": 0.4628,
+        "placement": "depth",
+        "rangeM": 5.758644770183611,
+        "ray": [
+          0.8084348961041158,
+          -0.15115495968105816,
+          0.5688454947742358
+        ],
+        "bbox": [
+          0.38229166666666664,
+          0.5277777777777778,
+          0.4583333333333333,
+          0.6777777777777778
+        ],
+        "pixel": [
+          396,
+          434
+        ],
+        "maskIoU": 0.7116,
+        "maskSha256": "508b7412b9f81ed9eb6ae44be224dc6a75efaeba80b59f7952485651e79866e8"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "17f4eabe0109713acb50a183c209e6d9",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-58b8ece13ab29c72d5701b5ca51cfce5",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.000041827240327,
+              0.9999703749864096,
+              9.129554828628898
+            ]
+          },
+          "properties": {
+            "name": "chair",
+            "thingId": "thing-sg-58b8ece13ab29c72d5701b5ca51cfce5",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-5c024a703c65b904e183186554601792",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.00003358717018,
+              0.9999662620485953,
+              9.235311223194003
+            ]
+          },
+          "properties": {
+            "name": "chair",
+            "thingId": "thing-sg-5c024a703c65b904e183186554601792",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-73ed0992a6bc5b07d2c167798556802b",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.000091672149944,
+              0.9999818898088549,
+              10.04496094956994
+            ]
+          },
+          "properties": {
+            "name": "window",
+            "thingId": "thing-sg-73ed0992a6bc5b07d2c167798556802b",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-9fe23fd6f16111b4df34a15fe308dd12",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000125864776757,
+              0.9999620973128953,
+              8.817879982292652
+            ]
+          },
+          "properties": {
+            "name": "table",
+            "thingId": "thing-sg-9fe23fd6f16111b4df34a15fe308dd12",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "buikslotermeerplein_4k",
+    "title": "Buikslotermeerplein",
+    "yaw": 135,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.18630777299404144,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Outdoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "fd2c22027eaf20374204f14099b8341e1925ad39",
+    "frameSha256": "b8fbe38ad01863712d5861756c0cae25e369b5671b3ce134b918bc8668e43273",
+    "source": "https://polyhaven.com/a/buikslotermeerplein",
+    "exrSha256": "b7dd99133838af7d7c70c741c16770fba05ef0278695e7f3f37caaae6eb464ba",
+    "gridSha256": "9119d889a2131a76f6bf3cef0877c2f87c4327877b92add154c895a199f23903",
+    "textureSha256": "ea1a961548a45adcae74f4115b27928c758c3d74b92e210f0d2f86ea1ff06d6c",
+    "objects": [
+      {
+        "id": "thing-sg-c921b9e1726b721c11b33f7dcec47aa2",
+        "objectId": "876b79ca-4669-4c6d-92b5-3a5d19c08b80",
+        "maskId": "450d458f6d6af7e3",
+        "position": [
+          14.107228211742791,
+          3.965051269857318,
+          7.169973804397161
+        ],
+        "label": "building",
+        "confidence": 0.59,
+        "placement": "depth",
+        "rangeM": 16.31392177701396,
+        "ray": [
+          0.8647355555927476,
+          0.2430470933999456,
+          0.43950031772859993
+        ],
+        "bbox": [
+          0.24375,
+          0.1125,
+          0.43125,
+          0.5263888888888889
+        ],
+        "pixel": [
+          323,
+          233
+        ],
+        "maskIoU": 0.9488,
+        "maskSha256": "063b6324c66f094540f12fa757edd586db2bf2da7958d36147e17fcdbfa5b2b5"
+      },
+      {
+        "id": "thing-sg-242a6d3fc4369d1ff7b4089e7a4a7e6c",
+        "objectId": "fbaad90b-bdde-4b6e-b88c-4bd5c58af68e",
+        "maskId": "2a0394a6c01f7435",
+        "position": [
+          12.61329992968713,
+          -0.8616864436065261,
+          0.8334162640937073
+        ],
+        "label": "bench",
+        "confidence": 0.6975,
+        "placement": "depth",
+        "rangeM": 12.67013896185028,
+        "ray": [
+          0.9955139377449376,
+          -0.06800923385300343,
+          0.06577798922356881
+        ],
+        "bbox": [
+          0.0125,
+          0.5444444444444444,
+          0.115625,
+          0.5819444444444445
+        ],
+        "pixel": [
+          59,
+          403
+        ],
+        "maskIoU": 0.821,
+        "maskSha256": "d8f9337a8fc5c838399e0abc42726e7313093100958c15a9be90c9863f7a128f"
+      },
+      {
+        "id": "thing-sg-3fd19c413cbe9cbefcc757120aee0d9f",
+        "objectId": "caeec985-2193-4341-b334-27c0e98253d9",
+        "maskId": "83545c226e1e5f12",
+        "position": [
+          15.458371110759076,
+          3.778371130928213,
+          0.9304044456503253
+        ],
+        "label": "building",
+        "confidence": 0.5677,
+        "placement": "depth",
+        "rangeM": 15.940607837641211,
+        "ray": [
+          0.9697479084992349,
+          0.23702804619571596,
+          0.058366936513758474
+        ],
+        "bbox": [
+          0,
+          0,
+          0.13125,
+          0.5319444444444444
+        ],
+        "pixel": [
+          54,
+          203
+        ],
+        "maskIoU": 0.975,
+        "maskSha256": "2c1d0d33536f28f66ecac77011335391a430c7efc4627067b11245c3ae78641d"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "0315cc7fbc7fd63ab20ff1f3986fc710",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-242a6d3fc4369d1ff7b4089e7a4a7e6c",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0001133241828044,
+              0.999992462869646,
+              9.138326083309948
+            ]
+          },
+          "properties": {
+            "name": "bench",
+            "thingId": "thing-sg-242a6d3fc4369d1ff7b4089e7a4a7e6c",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-3fd19c413cbe9cbefcc757120aee0d9f",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.000138885621407,
+              0.999991585747258,
+              13.778389932587743
+            ]
+          },
+          "properties": {
+            "name": "building",
+            "thingId": "thing-sg-3fd19c413cbe9cbefcc757120aee0d9f",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-c921b9e1726b721c11b33f7dcec47aa2",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0001267462821068,
+              0.9999351572841795,
+              13.965070931240916
+            ]
+          },
+          "properties": {
+            "name": "building",
+            "thingId": "thing-sg-c921b9e1726b721c11b33f7dcec47aa2",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "cayley_interior_4k",
+    "title": "Cayley interior",
+    "yaw": 270,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.17234547436237335,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "8078d68a9c75a972131914f6afd0c1723be0da7f",
+    "frameSha256": "ce529deae331c12ac823cf86a219c38260e49095c4a75eb6428143e85d4247bc",
+    "source": "https://polyhaven.com/a/cayley_interior",
+    "exrSha256": "f126fc5636fda11ae3073c6a758f411c3e81f77d0ed9dc8d533b74abb0d35897",
+    "gridSha256": "311aabf01f272dba182d6812eec843f0e5ca2f6c9d81e54ff49ce827926b4456",
+    "textureSha256": "4103b49dc37b8314e1883fdec8faccfea27e215c4cfff9a7c138eed2579773a5",
+    "objects": [
+      {
+        "id": "thing-sg-a1a367c924d6736b5c8787596a907997",
+        "objectId": "37a77827-3ffd-40c8-9428-8e7d462f6e03",
+        "maskId": "04b099d2a937c550",
+        "position": [
+          -3.176429187061297,
+          -0.3209516991093184,
+          -2.0746053127994086
+        ],
+        "label": "curtain",
+        "confidence": 0.5902,
+        "placement": "hit-test",
+        "rangeM": 3.8074531615597826,
+        "ray": [
+          -0.8342661228588887,
+          -0.08429563949720018,
+          -0.5448800614922114
+        ],
+        "bbox": [
+          0.7041666666666667,
+          0.06388888888888888,
+          0.946875,
+          0.9958333333333333
+        ],
+        "pixel": [
+          793,
+          408
+        ],
+        "maskIoU": 0.8344,
+        "maskSha256": "2ec5b11a1e7fb90130e9996ed1dfb82a635e795bba885a8614c93647f3e3090d"
+      },
+      {
+        "id": "thing-sg-aaa6c581438efd4acd35f6e630d86c54",
+        "objectId": "b1cfe8de-c75f-43e4-81a6-2f25b29d5bec",
+        "maskId": "5472af1fb2dea601",
+        "position": [
+          -0.7971984003890358,
+          -0.3379789051649349,
+          0.4542370052216695
+        ],
+        "label": "table",
+        "confidence": 0.6953,
+        "placement": "hit-test",
+        "rangeM": 0.9777966490186374,
+        "ray": [
+          -0.8153008104385933,
+          -0.3456535727588619,
+          0.46455160761449027
+        ],
+        "bbox": [
+          0,
+          0.5833333333333334,
+          0.5614583333333333,
+          1
+        ],
+        "pixel": [
+          206,
+          563
+        ],
+        "maskIoU": 0.8126,
+        "maskSha256": "2a2d3416b5c3ab6bf67e36680440d676b950669eaaf0828531792eb91efae624"
+      },
+      {
+        "id": "thing-sg-0bb7144ff0c6fc8dc29bab200ded46ac",
+        "objectId": "4b0f61c5-7369-4b7a-9d62-f257702fd18c",
+        "maskId": "2f6e5887a760cbde",
+        "position": [
+          -5.933632146361069,
+          0.8220552869437732,
+          4.802533518460992
+        ],
+        "label": "painting",
+        "confidence": 0.516,
+        "placement": "depth",
+        "rangeM": 7.677766181583221,
+        "ray": [
+          -0.7728331400081141,
+          0.10706959127195748,
+          0.6255118226940676
+        ],
+        "bbox": [
+          0.04583333333333333,
+          0.3347222222222222,
+          0.11666666666666667,
+          0.46944444444444444
+        ],
+        "pixel": [
+          91,
+          293
+        ],
+        "maskIoU": 0.8261,
+        "maskSha256": "0dac43dd2eab2af61b12a9d8b4467494be9a32e18cf321fad8adf0d1dc5a097a"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "6d86679849c83727fb299b8d39c705ba",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-0bb7144ff0c6fc8dc29bab200ded46ac",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999466893015321,
+              0.9999565675593225,
+              10.822059868834913
+            ]
+          },
+          "properties": {
+            "name": "painting",
+            "thingId": "thing-sg-0bb7144ff0c6fc8dc29bab200ded46ac",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-a1a367c924d6736b5c8787596a907997",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999714613767834,
+              1.0000187620110441,
+              9.679049431346357
+            ]
+          },
+          "properties": {
+            "name": "curtain",
+            "thingId": "thing-sg-a1a367c924d6736b5c8787596a907997",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-aaa6c581438efd4acd35f6e630d86c54",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999928375722104,
+              0.9999958920379926,
+              9.662021161988378
+            ]
+          },
+          "properties": {
+            "name": "table",
+            "thingId": "thing-sg-aaa6c581438efd4acd35f6e630d86c54",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "church_meeting_room_4k",
+    "title": "Church meeting room",
+    "yaw": 0,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.1810576468706131,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "8078d68a9c75a972131914f6afd0c1723be0da7f",
+    "frameSha256": "6d303631b1e9b9850a990a0a0c401353455c7ce2a8e3a8a9f73282a0de99036d",
+    "source": "https://polyhaven.com/a/church_meeting_room",
+    "exrSha256": "24edf0994dec93ab314c71168aa8e22c603744e23aab8f7938b111fdd94c8c54",
+    "gridSha256": "8a103bc73379b3dde9bf44b302ce8aab8cbdb587c1ffe605acfcad9c7c69726e",
+    "textureSha256": "d26a202d52eeb79049dd7d47effe9d0d5a366297e113f377871e776bc880d076",
+    "objects": [
+      {
+        "id": "thing-sg-0ec3cbb488b6dfa8f80c222d9621a52e",
+        "objectId": "7f23c2b2-f7cb-4dea-996d-5920717c0a1f",
+        "maskId": "847ab590335dbf64",
+        "position": [
+          0.9420751120709167,
+          0.6474625315687391,
+          -3.288698573047564
+        ],
+        "label": "clock",
+        "confidence": 0.7386,
+        "placement": "hit-test",
+        "rangeM": 3.4817023926427018,
+        "ray": [
+          0.270578873731898,
+          0.18596148049210443,
+          -0.9445662501186258
+        ],
+        "bbox": [
+          0.615625,
+          0.25833333333333336,
+          0.6739583333333333,
+          0.475
+        ],
+        "pixel": [
+          617,
+          265
+        ],
+        "maskIoU": 0.9443,
+        "maskSha256": "56d5d0b444fa13bb106921b5afecde9478db2b8483ad6d4a9a4807237f9eaabf"
+      },
+      {
+        "id": "thing-sg-aff3d695e936cb5bea931fac60b30fbd",
+        "objectId": "e4b4dbea-e91d-436d-abde-ad9c9af9069c",
+        "maskId": "c6ce99258032c5ed",
+        "position": [
+          1.0431431579952637,
+          -0.7435020361013223,
+          -1.3441844720475882
+        ],
+        "label": "table",
+        "confidence": 0.8219,
+        "placement": "hit-test",
+        "rangeM": 1.8568184673394965,
+        "ray": [
+          0.5617905984583994,
+          -0.40041719165289946,
+          -0.723918086604112
+        ],
+        "bbox": [
+          0.7510416666666667,
+          0.75,
+          1,
+          1
+        ],
+        "pixel": [
+          852,
+          625
+        ],
+        "maskIoU": 0.8814,
+        "maskSha256": "54dac13cccc7f55fa22f7f72fb12f8332ae699ca7437c542076e7945549beebc"
+      },
+      {
+        "id": "thing-sg-c9a77903a6db585a11e5c06ba4946cdc",
+        "objectId": "566a1451-4db5-4e9e-8cb5-6383968590a8",
+        "maskId": "7cd8f569601a82c6",
+        "position": [
+          0.7420417996270972,
+          -0.6784731446343308,
+          -1.1735751690972214
+        ],
+        "label": "chair",
+        "confidence": 0.6839,
+        "placement": "hit-test",
+        "rangeM": 1.545390085999451,
+        "ray": [
+          0.4801647210951247,
+          -0.43903034630608595,
+          -0.7594038422591759
+        ],
+        "bbox": [
+          0.75,
+          0.7472222222222222,
+          0.890625,
+          1
+        ],
+        "pixel": [
+          783,
+          637
+        ],
+        "maskIoU": 0.8806,
+        "maskSha256": "b350751d09b16587b82473da02d08845ce297b4da703257b0a7d60995abfc15d"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "483137d7af043a7494e95eb42a0e15d3",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-0ec3cbb488b6dfa8f80c222d9621a52e",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000084640711593,
+              1.000029741845122,
+              10.647463456727564
+            ]
+          },
+          "properties": {
+            "name": "clock",
+            "thingId": "thing-sg-0ec3cbb488b6dfa8f80c222d9621a52e",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-aff3d695e936cb5bea931fac60b30fbd",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000093721187238,
+              1.0000121563391244,
+              9.256498193368316
+            ]
+          },
+          "properties": {
+            "name": "table",
+            "thingId": "thing-sg-aff3d695e936cb5bea931fac60b30fbd",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-c9a77903a6db585a11e5c06ba4946cdc",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.000006666873781,
+              1.0000106134075348,
+              9.321527007967234
+            ]
+          },
+          "properties": {
+            "name": "chair",
+            "thingId": "thing-sg-c9a77903a6db585a11e5c06ba4946cdc",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "cowboy_town_hall_4k",
+    "title": "Cowboy town hall",
+    "yaw": 90,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.1752752810716629,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "8078d68a9c75a972131914f6afd0c1723be0da7f",
+    "frameSha256": "8dad5c57a27cfc3f2e4bd8d7b6f6a73484a82fee3fef39303414ff6dbc4dc882",
+    "source": "https://polyhaven.com/a/cowboy_town_hall",
+    "exrSha256": "ad81c1ccd333bd9473d1cf9b377e94abb98a765412d2f7a701d419f7db35f4f4",
+    "gridSha256": "d69b82b998c02c75b16eefae82a594f922f81e77b974f4819a188441363fed73",
+    "textureSha256": "3028cecd250763372b96ad02e695432d7192cc4188a5e999a19843e51cbb1a25",
+    "objects": [
+      {
+        "id": "thing-sg-baed200ad576e6e45af0b747f02b5c57",
+        "objectId": "ad603a8a-ecb1-46b7-8f01-896e3ec84b09",
+        "maskId": "30a7c35601ecd6d1",
+        "position": [
+          1.8538431773925044,
+          -0.7550548774588219,
+          -0.6816735850203688
+        ],
+        "label": "table",
+        "confidence": 0.5323,
+        "placement": "hit-test",
+        "rangeM": 2.114597188793557,
+        "ray": [
+          0.8766885661330984,
+          -0.3570679472479598,
+          -0.3223656915051914
+        ],
+        "bbox": [
+          0.125,
+          0.6611111111111111,
+          0.4979166666666667,
+          0.9944444444444445
+        ],
+        "pixel": [
+          303,
+          555
+        ],
+        "maskIoU": 0.8627,
+        "maskSha256": "379472b8fd3a37b86f613eb5948802410b98215d6d0b0a1330a0e29afe7f834e"
+      },
+      {
+        "id": "thing-sg-6255821c8d6e173c86b2ee4e420d4cce",
+        "objectId": "03714f7e-b30d-4f22-8463-9adec1482b07",
+        "maskId": "2b4bce2c8ff466f7",
+        "position": [
+          4.883566011869258,
+          -1.1038894005996132,
+          1.0428448254512472
+        ],
+        "label": "table",
+        "confidence": 0.463,
+        "placement": "depth",
+        "rangeM": 5.114226640559765,
+        "ray": [
+          0.9548982387950525,
+          -0.2158467893942983,
+          0.2039105614093601
+        ],
+        "bbox": [
+          0.5270833333333333,
+          0.5875,
+          0.6958333333333333,
+          0.7263888888888889
+        ],
+        "pixel": [
+          582,
+          468
+        ],
+        "maskIoU": 0.7802,
+        "maskSha256": "90a2d4aa42487f7c02e9d25002031601c439e04cf1b3e3eb7a416db0021df34f"
+      },
+      {
+        "id": "thing-sg-f8bdbc579e1edc23dd675d5c56f8c76d",
+        "objectId": "0e7fbe1c-bd58-4201-993b-83fec0aa1fbd",
+        "maskId": "96db98ced6e62eaa",
+        "position": [
+          6.756373567470032,
+          -1.1471759286433492,
+          3.9623315817558615
+        ],
+        "label": "chair",
+        "confidence": 0.4281,
+        "placement": "depth",
+        "rangeM": 7.916101815808484,
+        "ray": [
+          0.8534975578481734,
+          -0.1449167728429711,
+          0.5005407552797099
+        ],
+        "bbox": [
+          0.7666666666666667,
+          0.5555555555555556,
+          0.821875,
+          0.6819444444444445
+        ],
+        "pixel": [
+          761,
+          441
+        ],
+        "maskIoU": 0.8146,
+        "maskSha256": "0fab2bab4e9f2cdebe33299fb05909030e8901e4302b117c3f4b6fc64bc14956"
+      },
+      {
+        "id": "thing-sg-0206c71eb92ac3a579f0dae4563dc1a4",
+        "objectId": "802bf4bb-ea95-4ac7-8bcf-39bd90ae0047",
+        "maskId": "6313f1cd58959333",
+        "position": [
+          7.5189417482481264,
+          -1.0886801072984267,
+          -0.5874173240818852
+        ],
+        "label": "chair",
+        "confidence": 0.4682,
+        "placement": "depth",
+        "rangeM": 7.620024179896507,
+        "ray": [
+          0.9867346311163866,
+          -0.14287095179706014,
+          -0.07708864305596774
+        ],
+        "bbox": [
+          0.43333333333333335,
+          0.5666666666666667,
+          0.4895833333333333,
+          0.625
+        ],
+        "pixel": [
+          442,
+          429
+        ],
+        "maskIoU": 0.8752,
+        "maskSha256": "bb031bd2ca6f2f7d44929a50d3c90ef18651aca39972e84d267038d466ca88ed"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "a6ce0d94bb3bfe75c12fbc09a1dd2ea0",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-0206c71eb92ac3a579f0dae4563dc1a4",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000675539285961,
+              1.0000053123985615,
+              8.91132435388863
+            ]
+          },
+          "properties": {
+            "name": "chair",
+            "thingId": "thing-sg-0206c71eb92ac3a579f0dae4563dc1a4",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-6255821c8d6e173c86b2ee4e420d4cce",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000438763964425,
+              0.9999905688714983,
+              8.8961125575006
+            ]
+          },
+          "properties": {
+            "name": "table",
+            "thingId": "thing-sg-6255821c8d6e173c86b2ee4e420d4cce",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-baed200ad576e6e45af0b747f02b5c57",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000166558522874,
+              1.000006164819942,
+              9.244945428334177
+            ]
+          },
+          "properties": {
+            "name": "table",
+            "thingId": "thing-sg-baed200ad576e6e45af0b747f02b5c57",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-f8bdbc579e1edc23dd675d5c56f8c76d",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.000060702634936,
+              0.9999641660416982,
+              8.85282889008522
+            ]
+          },
+          "properties": {
+            "name": "chair",
+            "thingId": "thing-sg-f8bdbc579e1edc23dd675d5c56f8c76d",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "empty_play_room_4k",
+    "title": "Play room",
+    "yaw": 315,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.18489386141300201,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "8078d68a9c75a972131914f6afd0c1723be0da7f",
+    "frameSha256": "fadefe472904bb8087b4d7ac6813e6504b0656efd0ff3143b423dea570f09aff",
+    "source": "https://polyhaven.com/a/empty_play_room",
+    "exrSha256": "b15e8796b4941d40be136214345d04343cdc9794fbfb839db33bc8b4df316731",
+    "gridSha256": "88e0c013a2ed1b2c8d2285c442f57dc0b4e23fd3224b3353340fe82e255484aa",
+    "textureSha256": "a3882f19bb501b005c9fe078b5c5c6407d1522c5f8f0ff8c219bddf3aa325274",
+    "objects": [
+      {
+        "id": "thing-sg-01eb7689eb6bdd5276286a28771ee69b",
+        "objectId": "55fcdf28-d1ee-4dcc-9415-e925ad741343",
+        "maskId": "35840d8617c02b0e",
+        "position": [
+          -2.4878244037802206,
+          -0.08782871544007147,
+          -4.526306073838019
+        ],
+        "label": "curtain",
+        "confidence": 0.6541,
+        "placement": "depth",
+        "rangeM": 5.16569751547293,
+        "ray": [
+          -0.4816047390170221,
+          -0.01700229546484209,
+          -0.8762236000618061
+        ],
+        "bbox": [
+          0.6020833333333333,
+          0.3375,
+          0.6895833333333333,
+          0.675
+        ],
+        "pixel": [
+          619,
+          368
+        ],
+        "maskIoU": 0.9698,
+        "maskSha256": "c9184fc1a601e82aba3afdf04c682a1385abd6c78b497f3f4fb87f99287c3ab7"
+      },
+      {
+        "id": "thing-sg-51fe993172536555fbdbc80d8100487f",
+        "objectId": "96b7a780-18da-40d1-9090-6e2f840687ad",
+        "maskId": "a78fc74efb1eb217",
+        "position": [
+          -4.930362308599401,
+          0.06354468739567384,
+          -2.9124675443507635
+        ],
+        "label": "curtain",
+        "confidence": 0.6181,
+        "placement": "depth",
+        "rangeM": 5.726689935578002,
+        "ray": [
+          -0.8609445183977421,
+          0.011096233270967235,
+          -0.5085778306690886
+        ],
+        "bbox": [
+          0.3333333333333333,
+          0.35694444444444445,
+          0.40520833333333334,
+          0.6222222222222222
+        ],
+        "pixel": [
+          356,
+          354
+        ],
+        "maskIoU": 0.9497,
+        "maskSha256": "490dc3494647fdacb9ef3a5b30e26344a2c63297bc06eb4b389305eb13ffad52"
+      },
+      {
+        "id": "thing-sg-cf02621fd39319721d22774a2fbf8636",
+        "objectId": "f7779e34-9620-4d38-ad45-cddfb2851ffd",
+        "maskId": "e273e22f74496a77",
+        "position": [
+          -3.9153403221849574,
+          -0.09918984778080459,
+          -4.006106904996408
+        ],
+        "label": "window",
+        "confidence": 0.6,
+        "placement": "depth",
+        "rangeM": 5.60255486351451,
+        "ray": [
+          -0.6988490818149428,
+          -0.01770439561899842,
+          -0.7150500088960053
+        ],
+        "bbox": [
+          0.4,
+          0.3972222222222222,
+          0.6072916666666667,
+          0.6277777777777778
+        ],
+        "pixel": [
+          485,
+          368
+        ],
+        "maskIoU": 0.9543,
+        "maskSha256": "397f054e70be4b55c79203056ebd0380d53159815d048b3f5bc459da1ac0f1f7"
+      },
+      {
+        "id": "thing-sg-71f00828834179113079e5ba0da2ec74",
+        "objectId": "8c12c3f4-0e42-4da1-846a-ca182b52b9ef",
+        "maskId": "9f85b7f7ca900ccc",
+        "position": [
+          -1.5253834952888419,
+          -0.5343845357759419,
+          -0.5298700562582289
+        ],
+        "label": "table",
+        "confidence": 0.7567,
+        "placement": "hit-test",
+        "rangeM": 1.7009185507528488,
+        "ray": [
+          -0.8967998465380292,
+          -0.3141740887824501,
+          -0.3115199466921573
+        ],
+        "bbox": [
+          0,
+          0.6111111111111112,
+          0.5385416666666667,
+          0.9972222222222222
+        ],
+        "pixel": [
+          247,
+          536
+        ],
+        "maskIoU": 0.8523,
+        "maskSha256": "0805a5cdd97e1293fe7c94556ffaa0aec5aaef48613975ca8af932e7226efe63"
+      },
+      {
+        "id": "thing-sg-88f2528ef9b12d17f7d2a90df391800d",
+        "objectId": "c5f36f89-016f-46bb-889f-a2c747667526",
+        "maskId": "d5c1629b7425f9ef",
+        "position": [
+          -2.5784070662738143,
+          1.5202480035658092,
+          -2.3475049409358593
+        ],
+        "label": "lamp",
+        "confidence": 0.5406,
+        "placement": "hit-test",
+        "rangeM": 3.803960625384395,
+        "ray": [
+          -0.6778217022194499,
+          0.3996487222872308,
+          -0.6171212512744242
+        ],
+        "bbox": [
+          0.384375,
+          0.18888888888888888,
+          0.5697916666666667,
+          0.23055555555555557
+        ],
+        "pixel": [
+          457,
+          150
+        ],
+        "maskIoU": 0.8561,
+        "maskSha256": "142488493cef9ead5761fc0a97b58679fa47130b95a609c1334a879aab169df9"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "aee233bb0ed3ed37669dbb0e5bc0f751",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-01eb7689eb6bdd5276286a28771ee69b",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999776481460821,
+              1.0000409343412444,
+              9.912173388525844
+            ]
+          },
+          "properties": {
+            "name": "curtain",
+            "thingId": "thing-sg-01eb7689eb6bdd5276286a28771ee69b",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-51fe993172536555fbdbc80d8100487f",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999557031698803,
+              1.0000263393447986,
+              10.063547261990607
+            ]
+          },
+          "properties": {
+            "name": "curtain",
+            "thingId": "thing-sg-51fe993172536555fbdbc80d8100487f",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-71f00828834179113079e5ba0da2ec74",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999862951938977,
+              1.000004791961212,
+              9.46561566926539
+            ]
+          },
+          "properties": {
+            "name": "table",
+            "thingId": "thing-sg-71f00828834179113079e5ba0da2ec74",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-88f2528ef9b12d17f7d2a90df391800d",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999768343122913,
+              1.0000212300145372,
+              11.520248960703611
+            ]
+          },
+          "properties": {
+            "name": "lamp",
+            "thingId": "thing-sg-88f2528ef9b12d17f7d2a90df391800d",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-cf02621fd39319721d22774a2fbf8636",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.999964822631847,
+              1.000036229840444,
+              9.900812621228397
+            ]
+          },
+          "properties": {
+            "name": "window",
+            "thingId": "thing-sg-cf02621fd39319721d22774a2fbf8636",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "glasshouse_interior_4k",
+    "title": "Glasshouse interior",
+    "yaw": 135,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.181106835603714,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "8078d68a9c75a972131914f6afd0c1723be0da7f",
+    "frameSha256": "1f99473631283c57bf6b2461ea9fb7834e31eed380970041921f3919b5551bd0",
+    "source": "https://polyhaven.com/a/glasshouse_interior",
+    "exrSha256": "cc5646ada83c13dcb53329f3fed40a2a55af3a24e2d3275b67048224e02a108c",
+    "gridSha256": "ab376adce5b253e510d9b9362af4d14acb9d6b052ae22338e2e3b275f7855dd1",
+    "textureSha256": "a1c552fb768bf18fa94442368dd41d1dafbac8f6cf29d86d7b0e979da1dc5aa9",
+    "objects": [
+      {
+        "id": "thing-sg-a69685aec525b60cda3760e465317247",
+        "objectId": "6f706383-8557-4aaf-8d2b-b0a7fe803781",
+        "maskId": "8bf2c242c10f4277",
+        "position": [
+          1.6015801996030548,
+          -0.7330173231113639,
+          0.5294204817814671
+        ],
+        "label": "table",
+        "confidence": 0.6969,
+        "placement": "hit-test",
+        "rangeM": 1.8392007987905048,
+        "ray": [
+          0.8708022531614198,
+          -0.39855209044787865,
+          0.2878535514608435
+        ],
+        "bbox": [
+          0,
+          0.6069444444444444,
+          0.525,
+          1
+        ],
+        "pixel": [
+          238,
+          593
+        ],
+        "maskIoU": 0.8373,
+        "maskSha256": "6f9fe9ccc52b07e1d960d5e0873334c205b31560bf95eb443f8810a5c5b6e93e"
+      },
+      {
+        "id": "thing-sg-31dde60c056398306c87d90556be911a",
+        "objectId": "898e7ab5-62aa-4ce5-a946-79ff54326e5f",
+        "maskId": "114110cdc656c29d",
+        "position": [
+          1.9676037632441812,
+          -0.999630256367794,
+          1.613248583133854
+        ],
+        "label": "chair",
+        "confidence": 0.4825,
+        "placement": "hit-test",
+        "rangeM": 2.7337330172425385,
+        "ray": [
+          0.7197497893297801,
+          -0.36566491682355323,
+          0.5901266045215731
+        ],
+        "bbox": [
+          0.38333333333333336,
+          0.6027777777777777,
+          0.5125,
+          0.9069444444444444
+        ],
+        "pixel": [
+          432,
+          549
+        ],
+        "maskIoU": 0.7419,
+        "maskSha256": "423def1ef70818bb3b0d60f38ad942e7f7e3210779971740a34e73e9586d8a12"
+      },
+      {
+        "id": "thing-sg-a4a3b34a8f71ab7ddc8d2e2d6abaa707",
+        "objectId": "76fb92ed-f81d-453f-a568-8360077e5f47",
+        "maskId": "c4fddaadf714dcaa",
+        "position": [
+          1.5990411429907765,
+          -0.9420950582827978,
+          0.8279620147501648
+        ],
+        "label": "chair",
+        "confidence": 0.64,
+        "placement": "hit-test",
+        "rangeM": 2.0322393495076483,
+        "ray": [
+          0.7868370147336124,
+          -0.4635748532824343,
+          0.40741363213479537
+        ],
+        "bbox": [
+          0.22395833333333334,
+          0.6722222222222223,
+          0.446875,
+          1
+        ],
+        "pixel": [
+          327,
+          623
+        ],
+        "maskIoU": 0.8336,
+        "maskSha256": "7d7b30dafd798bd56f1e5d48960892a2f35b9c6bdcd5946b1dc98a1f83bbf950"
+      },
+      {
+        "id": "thing-sg-6423074e79e9151af0906f141f53bcdf",
+        "objectId": "2d403af5-bc25-4377-9dee-587feaba05e4",
+        "maskId": "1460c1dd918b4219",
+        "position": [
+          2.2480962597581886,
+          -0.49114851930248904,
+          1.0046127219567489
+        ],
+        "label": "potted plant",
+        "confidence": 0.4611,
+        "placement": "hit-test",
+        "rangeM": 2.5108584950707855,
+        "ray": [
+          0.8953496440247662,
+          -0.1956097965164869,
+          0.40010726368250665
+        ],
+        "bbox": [
+          0.2677083333333333,
+          0.5902777777777778,
+          0.346875,
+          0.6972222222222222
+        ],
+        "pixel": [
+          296,
+          462
+        ],
+        "maskIoU": 0.7342,
+        "maskSha256": "99818cc5824faa3e91e64f3255f82f8f82474e0d740680f25099782c7e6c0996"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "4f5543a5e66ed307b5c5079f0c62e33e",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-31dde60c056398306c87d90556be911a",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.000017677934731,
+              0.9999854103375262,
+              9.000370252877474
+            ]
+          },
+          "properties": {
+            "name": "chair",
+            "thingId": "thing-sg-31dde60c056398306c87d90556be911a",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-6423074e79e9151af0906f141f53bcdf",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000201980178067,
+              0.9999909146305411,
+              9.508851957507432
+            ]
+          },
+          "properties": {
+            "name": "potted plant",
+            "thingId": "thing-sg-6423074e79e9151af0906f141f53bcdf",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-a4a3b34a8f71ab7ddc8d2e2d6abaa707",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000143665840104,
+              0.9999925121978325,
+              9.05790519528091
+            ]
+          },
+          "properties": {
+            "name": "chair",
+            "thingId": "thing-sg-a4a3b34a8f71ab7ddc8d2e2d6abaa707",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-a69685aec525b60cda3760e465317247",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000143893957028,
+              0.9999952121043729,
+              9.266982899047434
+            ]
+          },
+          "properties": {
+            "name": "table",
+            "thingId": "thing-sg-a69685aec525b60cda3760e465317247",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "glasshouse_sunset_4k",
+    "title": "Glasshouse at sunset",
+    "yaw": 225,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.18406353890895844,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Outdoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "fd2c22027eaf20374204f14099b8341e1925ad39",
+    "frameSha256": "e88d01f7dca60f0c5693c1513043180bbc4efd3743095fab437e56c59de1d10f",
+    "source": "https://polyhaven.com/a/glasshouse_sunset",
+    "exrSha256": "03aca94e0e16fe3493e3fc1c6de372f0662fa882cc7d775c44dab0af103bf94b",
+    "gridSha256": "a04e42028b05155b96241c438a328f086050f9da2d0e9aef14597be69bd430da",
+    "textureSha256": "34edecd67a9a68a9d92de5a9317a7c53df1ea954f007f41cc8386c79555f7bde",
+    "objects": [
+      {
+        "id": "thing-sg-cbac763487eba9824468f2e1d7817310",
+        "objectId": "df63c64b-ca15-4ff8-8d8f-d3c64e577225",
+        "maskId": "111f6d58abe50869",
+        "position": [
+          -3.7590923479380933,
+          1.3728037222172944,
+          8.749499173796984
+        ],
+        "label": "glasshouse",
+        "confidence": 0.7764,
+        "placement": "depth",
+        "rangeM": 9.621283756980379,
+        "ray": [
+          -0.39070590192403554,
+          0.1426840489161652,
+          0.9093899935597571
+        ],
+        "bbox": [
+          0,
+          0.20277777777777778,
+          0.5645833333333333,
+          0.5416666666666666
+        ],
+        "pixel": [
+          288,
+          285
+        ],
+        "maskIoU": 0.9361,
+        "maskSha256": "33c386930c720af1d3b1f7eb5836dda38054c9af79d2da59765a386efc416766"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "f9fe4e06f031e66414d495144ba28644",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-cbac763487eba9824468f2e1d7817310",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.999966226450467,
+              0.9999208725839398,
+              11.372810871340334
+            ]
+          },
+          "properties": {
+            "name": "glasshouse",
+            "thingId": "thing-sg-cbac763487eba9824468f2e1d7817310",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "ladybrand_heritage_house_4k",
+    "title": "Ladybrand heritage house",
+    "yaw": 0,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.18441340327262878,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Outdoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "fd2c22027eaf20374204f14099b8341e1925ad39",
+    "frameSha256": "8822a561ffeabc8a3e8f8c4171965e6819cfaa783ce60bb98fb5a8bcc35af80e",
+    "source": "https://polyhaven.com/a/ladybrand_heritage_house",
+    "exrSha256": "c4c271dde60af31b67f857ec277f8f1a5a78daedeefed2b581a5d9a9f89e9bff",
+    "gridSha256": "ed5d914f91ec0122a3b2f7ca4b24a269638847260bd0fbf700ff0bdb5b036ab7",
+    "textureSha256": "bd248ea1f6289a2177a20f6e3cb94e9450b517393f46cd1792866887d0e05112",
+    "objects": [
+      {
+        "id": "thing-sg-920b5bb420508dbd96ef1dc37003ac24",
+        "objectId": "56bd0ccb-2980-44b7-97cc-1fbf957dba6d",
+        "maskId": "a8aae800b46885fb",
+        "position": [
+          -6.105490799113133,
+          3.7036613607843303,
+          -9.688051515948112
+        ],
+        "label": "window",
+        "confidence": 0.4572,
+        "placement": "depth",
+        "rangeM": 12.035467068173402,
+        "ray": [
+          -0.5072915545802537,
+          0.30772892649744316,
+          -0.804958499829824
+        ],
+        "bbox": [
+          0.16354166666666667,
+          0.19583333333333333,
+          0.20625,
+          0.29305555555555557
+        ],
+        "pixel": [
+          177,
+          176
+        ],
+        "maskIoU": 0.9626,
+        "maskSha256": "99b56b6974dd919875be1c0ea211248d4e7278420ba347c5988d934878f72f53"
+      },
+      {
+        "id": "thing-sg-c443acbeaf74686f538880a9b5ffebef",
+        "objectId": "04c48cec-a39f-4956-8fab-5a602d498af3",
+        "maskId": "e022a0c9d3b20503",
+        "position": [
+          -3.665090868866574,
+          0.3350360074033156,
+          -9.746502033551
+        ],
+        "label": "door",
+        "confidence": 0.4879,
+        "placement": "depth",
+        "rangeM": 10.418226437034265,
+        "ray": [
+          -0.3517960461905556,
+          0.03215864134151893,
+          -0.9355241117532781
+        ],
+        "bbox": [
+          0.2947916666666667,
+          0.42916666666666664,
+          0.33125,
+          0.5222222222222223
+        ],
+        "pixel": [
+          299,
+          343
+        ],
+        "maskIoU": 0.8514,
+        "maskSha256": "d72030fe3f467f93462a4abdf2b7cca50825b6437c11bbf233efa35e6c96ce5b"
+      },
+      {
+        "id": "thing-sg-49d4b20fa4b6f74b2b96bf16b2a7d516",
+        "objectId": "e5cd04da-6793-4ff1-9be0-9cc0ec6becbb",
+        "maskId": "ed845e72c838ac9c",
+        "position": [
+          -1.8141343465278976,
+          3.81089966753847,
+          -11.688382366891153
+        ],
+        "label": "window",
+        "confidence": 0.4629,
+        "placement": "depth",
+        "rangeM": 12.427080190372518,
+        "ray": [
+          -0.14598234812497146,
+          0.3066609057927253,
+          -0.9405574107380713
+        ],
+        "bbox": [
+          0.40625,
+          0.24166666666666667,
+          0.43854166666666666,
+          0.3236111111111111
+        ],
+        "pixel": [
+          405,
+          203
+        ],
+        "maskIoU": 0.9581,
+        "maskSha256": "9d40c4e74143abc0f9df2850d21a157bfc51dea8269955cd4cd50742792c9d09"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "4bf029ce94aaace259094c10b57e3827",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-49d4b20fa4b6f74b2b96bf16b2a7d516",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999837009228432,
+              1.0001057056086753,
+              13.810910708270967
+            ]
+          },
+          "properties": {
+            "name": "window",
+            "thingId": "thing-sg-49d4b20fa4b6f74b2b96bf16b2a7d516",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-920b5bb420508dbd96ef1dc37003ac24",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999451452606404,
+              1.0000876153228584,
+              13.70367169007659
+            ]
+          },
+          "properties": {
+            "name": "window",
+            "thingId": "thing-sg-920b5bb420508dbd96ef1dc37003ac24",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-c443acbeaf74686f538880a9b5ffebef",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999670709993395,
+              1.0000881439759002,
+              10.335044558160007
+            ]
+          },
+          "properties": {
+            "name": "door",
+            "thingId": "thing-sg-c443acbeaf74686f538880a9b5ffebef",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "newman_lobby_4k",
+    "title": "Newman lobby",
+    "yaw": 315,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.18441204726696014,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "8078d68a9c75a972131914f6afd0c1723be0da7f",
+    "frameSha256": "a1a883f10e6e6766e8c7d5d448ebb814d3e81190889e329bc5cc0a45a4b42e10",
+    "source": "https://polyhaven.com/a/newman_lobby",
+    "exrSha256": "e36cf4c62b1517be331e4b52331ca5a6efd3835ebddc5e20afccea628354f16c",
+    "gridSha256": "347b09da49638c7784db9ff3dcf65418f79a8d8799c9c7ac7dbe9636dc492ec7",
+    "textureSha256": "1673d3800c205211f38998bf282adced99c6527ca1405ccc3d6143d6c8f49384",
+    "objects": [
+      {
+        "id": "thing-sg-0217d44dea44ff659b727db75d5bd811",
+        "objectId": "cdd463d7-8aa7-469d-9066-af429efb7c99",
+        "maskId": "188d209f270a6170",
+        "position": [
+          -1.1680577484431085,
+          -0.5333091630061474,
+          -0.9065684097537166
+        ],
+        "label": "table",
+        "confidence": 0.7671,
+        "placement": "hit-test",
+        "rangeM": 1.5718281867327877,
+        "ray": [
+          -0.7431205002571184,
+          -0.3392922760309365,
+          -0.5767604992744885
+        ],
+        "bbox": [
+          0.315625,
+          0.6402777777777777,
+          0.5791666666666667,
+          0.9958333333333333
+        ],
+        "pixel": [
+          419,
+          534
+        ],
+        "maskIoU": 0.8518,
+        "maskSha256": "7413e3e470d75a3ed7bd42dbf0646e8b644b50d895d5abcfdfd0a49405f655e9"
+      },
+      {
+        "id": "thing-sg-318431758bea7649b6ff0e2b349139c1",
+        "objectId": "505701d3-5562-4a2b-a443-d7f8df9ed59d",
+        "maskId": "02a3f81de6282cc6",
+        "position": [
+          -0.8614647665620202,
+          -0.4670543297272853,
+          -2.4935298618336748
+        ],
+        "label": "door",
+        "confidence": 0.5796,
+        "placement": "hit-test",
+        "rangeM": 2.679170107104255,
+        "ray": [
+          -0.32154164615292863,
+          -0.17432798630024082,
+          -0.9307097952540136
+        ],
+        "bbox": [
+          0.6,
+          0.29444444444444445,
+          0.871875,
+          0.9958333333333333
+        ],
+        "pixel": [
+          713,
+          454
+        ],
+        "maskIoU": 0.8412,
+        "maskSha256": "236cea23928e8f377827465eb275249fda5a9687ebffba44bacbed06350cc575"
+      },
+      {
+        "id": "thing-sg-07659f2fbba356db9048fc28d5bd24bc",
+        "objectId": "45525464-667a-43be-a159-79bf56e25e31",
+        "maskId": "3ef48a8ea47f4c8f",
+        "position": [
+          -1.4863581920264652,
+          -1.3293356697332257,
+          -1.9644371268257863
+        ],
+        "label": "stool",
+        "confidence": 0.7474,
+        "placement": "hit-test",
+        "rangeM": 2.7991797411171753,
+        "ray": [
+          -0.530997767022009,
+          -0.4749018615012829,
+          -0.7017902773338034
+        ],
+        "bbox": [
+          0.5135416666666667,
+          0.7194444444444444,
+          0.6270833333333333,
+          1
+        ],
+        "pixel": [
+          546,
+          621
+        ],
+        "maskIoU": 0.8075,
+        "maskSha256": "3301065fc432a67bf12306eb5734e5d31de9db387097943c7307a2d24d7b3b99"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "63fcc41adcf588f829a3460194afbdba",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-0217d44dea44ff659b727db75d5bd811",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999895055866135,
+              1.0000081986906424,
+              9.46669101063162
+            ]
+          },
+          "properties": {
+            "name": "table",
+            "thingId": "thing-sg-0217d44dea44ff659b727db75d5bd811",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-07659f2fbba356db9048fc28d5bd24bc",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999866458149692,
+              1.0000177656910914,
+              8.6706648087129
+            ]
+          },
+          "properties": {
+            "name": "stool",
+            "thingId": "thing-sg-07659f2fbba356db9048fc28d5bd24bc",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-318431758bea7649b6ff0e2b349139c1",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999922601709242,
+              1.0000225506200568,
+              9.532946220599115
+            ]
+          },
+          "properties": {
+            "name": "door",
+            "thingId": "thing-sg-318431758bea7649b6ff0e2b349139c1",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "penguin_museum_4k",
+    "title": "Penguin museum",
+    "yaw": 270,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.18453635275363922,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "8078d68a9c75a972131914f6afd0c1723be0da7f",
+    "frameSha256": "c8bc7b3cfd535b571874afdf5d7b24766476737b6e2acfbe06324b45529c59d0",
+    "source": "https://polyhaven.com/a/penguin_museum",
+    "exrSha256": "9876677b1d307550f39e60a935a58c75dbe64157144182cb8c5c16b626410b3a",
+    "gridSha256": "3d597494e3c427bd6748d44e842f6337be0303d29c758235f7abdb85d62258a0",
+    "textureSha256": "75e44a99a8445be2aaa5ceb14f4e80aa4e8ed987cf1a766516107614f7239569",
+    "objects": [
+      {
+        "id": "thing-sg-d8dea344d5127aa40d3f9c93da308266",
+        "objectId": "5574a36e-ddb6-4973-9354-14f335314e01",
+        "maskId": "dd0588b7f89f84c4",
+        "position": [
+          -1.916413319646608,
+          0.053899124615060835,
+          -1.235687338397135
+        ],
+        "label": "window",
+        "confidence": 0.5852,
+        "placement": "hit-test",
+        "rangeM": 2.2808920021842765,
+        "ray": [
+          -0.8402034457621718,
+          0.023630721912061073,
+          -0.5417561801320666
+        ],
+        "bbox": [
+          0.73125,
+          0.3680555555555556,
+          0.9114583333333334,
+          0.5944444444444444
+        ],
+        "pixel": [
+          789,
+          346
+        ],
+        "maskIoU": 0.9729,
+        "maskSha256": "238a8fd8fba507b35f4a1034588c6cbf0aa274b88aa93d26338ede38fdf3f3d4"
+      },
+      {
+        "id": "thing-sg-957f76ac402d38376d312b668d6ecd52",
+        "objectId": "89297e4a-a5e8-46d0-9ced-4fb327950e4f",
+        "maskId": "06fed7495aaf9e0b",
+        "position": [
+          -2.293371443188711,
+          0.05972321466637268,
+          -0.2986160733318629
+        ],
+        "label": "window",
+        "confidence": 0.5775,
+        "placement": "hit-test",
+        "rangeM": 2.3135018906531495,
+        "ray": [
+          -0.991298711470361,
+          0.025815070611207316,
+          -0.12907535305603637
+        ],
+        "bbox": [
+          0.4895833333333333,
+          0.38333333333333336,
+          0.634375,
+          0.5805555555555556
+        ],
+        "pixel": [
+          542,
+          347
+        ],
+        "maskIoU": 0.9639,
+        "maskSha256": "ef349e959cfcde9dea458173e0eea161ce936050104abaf60fe92ca0ced6f106"
+      },
+      {
+        "id": "thing-sg-715956f68abc0a1e2dee801f64e6f902",
+        "objectId": "8caadb0c-dda3-419e-8bec-609eb0c52758",
+        "maskId": "1b67840499f0cb2f",
+        "position": [
+          -2.2099691375189088,
+          -1.130307131793525,
+          0.36602613840156956
+        ],
+        "label": "penguin",
+        "confidence": 0.5647,
+        "placement": "hit-test",
+        "rangeM": 2.5090900611501645,
+        "ray": [
+          -0.8807850988441046,
+          -0.4504848786796409,
+          0.14588003199605495
+        ],
+        "bbox": [
+          0.384375,
+          0.7180555555555556,
+          0.4552083333333333,
+          0.9527777777777777
+        ],
+        "pixel": [
+          400,
+          605
+        ],
+        "maskIoU": 0.829,
+        "maskSha256": "e3550f705667f18ccb61a06a8c447465a6d176768a9c1e72bd424a0cd24c475f"
+      },
+      {
+        "id": "thing-sg-3f2c359a119f6690b95206b7686959f5",
+        "objectId": "e6e2ef6f-c46c-45a0-8504-b20840c04722",
+        "maskId": "7d57c611b32fc2aa",
+        "position": [
+          -1.7768516876301939,
+          -1.0420494793081243,
+          1.2271381967696031
+        ],
+        "label": "chair",
+        "confidence": 0.76,
+        "placement": "hit-test",
+        "rangeM": 2.3976941404465153,
+        "ray": [
+          -0.7410668682283622,
+          -0.43460484042975833,
+          0.5117993058702128
+        ],
+        "bbox": [
+          0,
+          0.7416666666666667,
+          0.28125,
+          1
+        ],
+        "pixel": [
+          148,
+          641
+        ],
+        "maskIoU": 0.8899,
+        "maskSha256": "eea1fc814edb61625ffd64e15c948d0879bfbdd28e3999880cec9ab748dec11b"
+      },
+      {
+        "id": "thing-sg-d8caea6e16aaa54207c878c659b6220a",
+        "objectId": "384f856c-ed88-4dd7-aa9f-e3ce40a74da1",
+        "maskId": "47c9c820bd4c78f7",
+        "position": [
+          -2.087528073792587,
+          -1.159012982636926,
+          -0.11959796256103324
+        ],
+        "label": "penguin",
+        "confidence": 0.5348,
+        "placement": "hit-test",
+        "rangeM": 2.3906878142998687,
+        "ray": [
+          -0.8731914143310827,
+          -0.48480314983173656,
+          -0.05002659144605145
+        ],
+        "bbox": [
+          0.49583333333333335,
+          0.7902777777777777,
+          0.5583333333333333,
+          0.9458333333333333
+        ],
+        "pixel": [
+          507,
+          626
+        ],
+        "maskIoU": 0.7656,
+        "maskSha256": "3fc1a0dec84ea7045b8e8359010a1dff2884d8f18049d5e497c871d4a24063f7"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "05fb1fb60551a5e14ed9cbb50a576539",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-3f2c359a119f6690b95206b7686959f5",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.999984035877045,
+              0.9999889021863023,
+              8.957950889132917
+            ]
+          },
+          "properties": {
+            "name": "chair",
+            "thingId": "thing-sg-3f2c359a119f6690b95206b7686959f5",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-715956f68abc0a1e2dee801f64e6f902",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999801445332466,
+              0.9999966897860245,
+              8.869693262502551
+            ]
+          },
+          "properties": {
+            "name": "penguin",
+            "thingId": "thing-sg-715956f68abc0a1e2dee801f64e6f902",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-957f76ac402d38376d312b668d6ecd52",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999793952090746,
+              1.0000027005800076,
+              10.059723635204136
+            ]
+          },
+          "properties": {
+            "name": "window",
+            "thingId": "thing-sg-957f76ac402d38376d312b668d6ecd52",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-d8caea6e16aaa54207c878c659b6220a",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999812446048212,
+              1.000001081602597,
+              8.840987361967564
+            ]
+          },
+          "properties": {
+            "name": "penguin",
+            "thingId": "thing-sg-d8caea6e16aaa54207c878c659b6220a",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-d8dea344d5127aa40d3f9c93da308266",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999827819884858,
+              1.0000111751271605,
+              10.053899533115327
+            ]
+          },
+          "properties": {
+            "name": "window",
+            "thingId": "thing-sg-d8dea344d5127aa40d3f9c93da308266",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "symmetrical_garden_02_4k",
+    "title": "Symmetrical garden",
+    "yaw": 225,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.18820108473300934,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Outdoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "fd2c22027eaf20374204f14099b8341e1925ad39",
+    "frameSha256": "dc0529ce493d9ec21151b75b0225197ceae406a4d728ab52a37dc84a753339e8",
+    "source": "https://polyhaven.com/a/symmetrical_garden_02",
+    "exrSha256": "27454418ccd0c0014907b9f25fa9f05cfcee23747f4409c6984946b8f2747fc9",
+    "gridSha256": "292937e6b856e3c8cc41a2831415e8ddc29be8dc4faad9ed27a788420f246e7e",
+    "textureSha256": "e79d9b00caa2cea7ce8d08021293cad66bb6e37d0a37351df17102056a492d88",
+    "objects": [
+      {
+        "id": "thing-sg-e3ac7bc0ae4b3ca6a057766732667b38",
+        "objectId": "635f1efd-9485-4072-b361-ff824e9a27c5",
+        "maskId": "f9a63421037ee33f",
+        "position": [
+          -2.0189007928084437,
+          1.5697182859263552,
+          14.761573329235773
+        ],
+        "label": "tree",
+        "confidence": 0.4546,
+        "placement": "depth",
+        "rangeM": 14.98145597272772,
+        "ray": [
+          -0.13475998571057818,
+          0.1047774187491439,
+          0.9853230124033191
+        ],
+        "bbox": [
+          0.06041666666666667,
+          0.3597222222222222,
+          0.17708333333333334,
+          0.4638888888888889
+        ],
+        "pixel": [
+          115,
+          296
+        ],
+        "maskIoU": 0.9081,
+        "maskSha256": "f8331f055259ca7ec98593eb0b2226cef4b30c9518179ba509fc456bc746b101"
+      },
+      {
+        "id": "thing-sg-1b20ea82915704df11dfc260e5bdff77",
+        "objectId": "a5ba0a78-53c3-4abb-a9e6-13bdb81b409f",
+        "maskId": "cca3d1592afdca1e",
+        "position": [
+          -4.233534230075208,
+          1.3374154554674567,
+          12.735955794443377
+        ],
+        "label": "tree",
+        "confidence": 0.397,
+        "placement": "depth",
+        "rangeM": 13.48762626171698,
+        "ray": [
+          -0.313882824740747,
+          0.09915869772159619,
+          0.9442696251595337
+        ],
+        "bbox": [
+          0.19791666666666666,
+          0.37777777777777777,
+          0.3,
+          0.4666666666666667
+        ],
+        "pixel": [
+          239,
+          306
+        ],
+        "maskIoU": 0.9196,
+        "maskSha256": "3d779e4c1e46553a3dc5f855c93e31be76ee0b94da8fee16a4de595ad5282518"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "1dcc9e8e864b1f30769cb7f3404150b2",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-1b20ea82915704df11dfc260e5bdff77",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999619638295582,
+              0.9998848204613193,
+              11.337429661303759
+            ]
+          },
+          "properties": {
+            "name": "tree",
+            "thingId": "thing-sg-1b20ea82915704df11dfc260e5bdff77",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-e3ac7bc0ae4b3ca6a057766732667b38",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              0.9999818611950995,
+              0.9998665014884769,
+              11.569735801778734
+            ]
+          },
+          "properties": {
+            "name": "tree",
+            "thingId": "thing-sg-e3ac7bc0ae4b3ca6a057766732667b38",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "warm_reception_dinner_4k",
+    "title": "Reception dinner",
+    "yaw": 135,
+    "origin": {
+      "lat": 1,
+      "lon": 1,
+      "altitude": 10
+    },
+    "reachM": 0.1862093210220337,
+    "model": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "models": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    },
+    "depthRevision": "8078d68a9c75a972131914f6afd0c1723be0da7f",
+    "frameSha256": "d8ae3d3893dd0f55838358598817d4a1fe0fb3be24b142124f644c79e12fd8a6",
+    "source": "https://polyhaven.com/a/warm_reception_dinner",
+    "exrSha256": "f5b6ca1513c52ea298638805f519dccc49fe65898341b2c14847d26b8423e9e1",
+    "gridSha256": "9fc22e3c3e8a8d57990739569f8e3a9cf92c44908e054e130fc8bd357d5af20b",
+    "textureSha256": "de6f2873740539e9c50c5a9f7af3e5126a183471c91654fa446ea63e6db6f187",
+    "objects": [
+      {
+        "id": "thing-sg-113f4696fb7cae0c0001f59bfe583620",
+        "objectId": "1e1ef549-5ad1-4359-bcf2-42be924dd500",
+        "maskId": "558db5e7438ff4f3",
+        "position": [
+          3.1733960121303717,
+          1.0605406448961843,
+          1.049002008167836
+        ],
+        "label": "chandelier",
+        "confidence": 0.763,
+        "placement": "hit-test",
+        "rangeM": 3.5065073680832204,
+        "ray": [
+          0.9050019518039858,
+          0.3024492845928092,
+          0.29915864934892666
+        ],
+        "bbox": [
+          0.20520833333333333,
+          0.059722222222222225,
+          0.2916666666666667,
+          0.3458333333333333
+        ],
+        "pixel": [
+          238,
+          189
+        ],
+        "maskIoU": 0.7752,
+        "maskSha256": "3217ea1dc4e43868330c00cbfd2f4f1679e24e5f03147e262a2b7deddfa8861e"
+      },
+      {
+        "id": "thing-sg-011ab78b361677fb8d7214c3698056b0",
+        "objectId": "d129541f-dea2-484a-a860-50fd7b99677d",
+        "maskId": "9275f4eb802af589",
+        "position": [
+          8.702097818562429,
+          -0.1330824532533056,
+          0.8073090178859854
+        ],
+        "label": "window",
+        "confidence": 0.5057,
+        "placement": "depth",
+        "rangeM": 8.740478547170797,
+        "ray": [
+          0.9956088527188489,
+          -0.015225991635936572,
+          0.09236439555672876
+        ],
+        "bbox": [
+          0.051041666666666666,
+          0.4583333333333333,
+          0.11875,
+          0.5736111111111111
+        ],
+        "pixel": [
+          81,
+          369
+        ],
+        "maskIoU": 0.8537,
+        "maskSha256": "abbd8d98b63195d165e500bd1b4c0701e99d1b5afcc5335b46b93dac38d77e46"
+      },
+      {
+        "id": "thing-sg-df7f50d2e7164d1c3e18fe5b9e8e9b47",
+        "objectId": "d290f87c-f047-4db3-af11-02d38d8ad758",
+        "maskId": "b23e24502531634c",
+        "position": [
+          1.9321835220223067,
+          -1.0585438387299426,
+          4.752127040649455
+        ],
+        "label": "table",
+        "confidence": 0.5285,
+        "placement": "depth",
+        "rangeM": 5.237991946515325,
+        "ray": [
+          0.36887867368863164,
+          -0.20208962700566188,
+          0.907242143396364
+        ],
+        "bbox": [
+          0.6020833333333333,
+          0.5819444444444445,
+          0.7989583333333333,
+          0.7125
+        ],
+        "pixel": [
+          682,
+          467
+        ],
+        "maskIoU": 0.7581,
+        "maskSha256": "40836de3d72eb0f11ba070452617fb585a3498903c0153c02b0e5c8857927f0e"
+      },
+      {
+        "id": "thing-sg-43dee520dce6114bbc8b3af9c9295e5b",
+        "objectId": "bb8451fa-534c-4b21-b739-c02b8d64960f",
+        "maskId": "d18c1a912c85d710",
+        "position": [
+          5.530548898579265,
+          -1.1642312380069586,
+          1.4325028294680717
+        ],
+        "label": "chair",
+        "confidence": 0.5044,
+        "placement": "depth",
+        "rangeM": 5.830477669244738,
+        "ray": [
+          0.9485584564970427,
+          -0.19968024989584932,
+          0.2456921903713651
+        ],
+        "bbox": [
+          0.17604166666666668,
+          0.6097222222222223,
+          0.23541666666666666,
+          0.7125
+        ],
+        "pixel": [
+          197,
+          473
+        ],
+        "maskIoU": 0.7958,
+        "maskSha256": "8fe7c93c21982707ad4fe0761e5456ccca16ab4d157be845915954717b7b4a70"
+      },
+      {
+        "id": "thing-sg-fa8ec76d58fc4140826e72c5d7e0d753",
+        "objectId": "f3a7891d-992b-4358-afce-922d60c8a2fc",
+        "maskId": "c73f040c7dd00932",
+        "position": [
+          6.510761942912316,
+          -1.0924280489380405,
+          0.7952947083978222
+        ],
+        "label": "chair",
+        "confidence": 0.44,
+        "placement": "depth",
+        "rangeM": 6.64950477799569,
+        "ray": [
+          0.9791348619610747,
+          -0.16428712895328168,
+          0.11960209593796879
+        ],
+        "bbox": [
+          0.08020833333333334,
+          0.5944444444444444,
+          0.13645833333333332,
+          0.6944444444444444
+        ],
+        "pixel": [
+          104,
+          461
+        ],
+        "maskIoU": 0.8437,
+        "maskSha256": "10930e4a8faf77bb92ac661cac2d767c24f516371c6952e364b40b3a72bc5c44"
+      }
+    ],
+    "projection": {
+      "type": "FeatureCollection",
+      "version": "0c151a26a8d76382d79141354b339ed8",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "thing-sg-011ab78b361677fb8d7214c3698056b0",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000781839817408,
+              0.9999926989764206,
+              9.866923534311354
+            ]
+          },
+          "properties": {
+            "name": "window",
+            "thingId": "thing-sg-011ab78b361677fb8d7214c3698056b0",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-113f4696fb7cae0c0001f59bfe583620",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000285113652414,
+              0.9999905131914774,
+              11.060541521757841
+            ]
+          },
+          "properties": {
+            "name": "chandelier",
+            "thingId": "thing-sg-113f4696fb7cae0c0001f59bfe583620",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-43dee520dce6114bbc8b3af9c9295e5b",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000496892142887,
+              0.9999870449389644,
+              8.835771324113011
+            ]
+          },
+          "properties": {
+            "name": "chair",
+            "thingId": "thing-sg-43dee520dce6114bbc8b3af9c9295e5b",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-df7f50d2e7164d1c3e18fe5b9e8e9b47",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.0000173597016078,
+              0.9999570234055818,
+              8.941458236426115
+            ]
+          },
+          "properties": {
+            "name": "table",
+            "thingId": "thing-sg-df7f50d2e7164d1c3e18fe5b9e8e9b47",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "thing-sg-fa8ec76d58fc4140826e72c5d7e0d753",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              1.000058495937423,
+              0.9999928076289905,
+              8.907575324177742
+            ]
+          },
+          "properties": {
+            "name": "chair",
+            "thingId": "thing-sg-fa8ec76d58fc4140826e72c5d7e0d753",
+            "approximate": true,
+            "accuracyM": 4,
+            "overlays": []
+          }
+        }
+      ]
+    }
+  }
+]
