@@ -106,9 +106,10 @@ None.
 
 ## Acceptance Criteria
 
-- [ ] Given a new install, when the owner types an address and taps Start with photos for 3D, then the camera opens
+- [x] Given a new install, when the owner types an address and taps Start with photos for 3D, then the camera opens
   after 4 taps plus typing on Android. Walked in the browser spec (Type the address, Connect, Start, then the
-  camera prompt); not yet on a phone.
+  camera prompt) and on the Fold7 on 2026-12-15 with a server on the laptop. Its A04 no longer speaks of motion, which
+  Android never asks for (`motionAsked`).
 - [ ] Given a new install on the sign-in path, then the camera opens after 5 taps on the phone and one approval in
   the browser, with no typing. Walked in the browser spec (Sign in, Open sign-in page, Connect, Start, then the
   camera prompt); not yet on a phone.
@@ -123,7 +124,8 @@ None.
   note.
 - **Risk:** The found server sheet on A02 opens after approval, without a tap, so Android Back before any touch closes
   A02 with it (Chromium marks the entry under a layer pushed without user activation skippable). Seen on the Fold7.
-  Cancel and Connect are not affected. Not worked around in 0003.
+  Cancel and Connect are not affected. The app now takes Back itself (0002), which is built to close the sheet alone.
+  This case hasn't been run on the phone again.
 
 ## Subtasks
 

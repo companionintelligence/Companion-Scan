@@ -194,7 +194,8 @@ None.
 - [x] Back during a walk asks Leave this scan?.
 - [x] Today's rail, tag sheet and the Objects tab's way in are gone; the headset panel still works.
 - [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15 with no server set: Things with nothing
-  found, More, Back's "Leave this scan?" and Discard scan, which goes back to Home. Still to run: a walk that finds things.
+  found, More, Back's "Leave this scan?" and Discard scan, which goes back to Home. A walk the same day found 61 things
+  and a dot opened its card. Still to run: the Things sheet and a bubble with that many in it, during a walk.
 
 ## Tests
 

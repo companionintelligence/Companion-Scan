@@ -134,8 +134,11 @@ None.
   today.
 - **Risk:** a layer opened without a tap (by a timer or a server's answer) leaves Android's Back dead until the next
   touch, or makes it close the layer under it too. Each `pushState` uses up the page's user activation, Chromium
-  marks an entry added without one as one Back skips, and the WebView's `canGoBack()` follows it. Seen on the Fold7.
-  **Mitigation:** layers open from taps. One that opens by itself (A02's found server, 0003) keeps its own Cancel.
+  marks an entry added without one as one Back skips and the WebView's `canGoBack()` follows it. Seen on the Fold7,
+  again on 2026-12-15 on the room's page after a save and on a second sheet after a first Back.
+  **Mitigation:** in the Android app the page takes Back itself (`handleBackButton`, `@capacitor/app`'s `backButton`)
+  and goes back from the page, which passes over nothing. Share, Ask an AI, Back, Back runs on the Fold7. In a browser
+  layers still open from taps and one that opens by itself keeps its own Cancel.
 
 ## Subtasks
 

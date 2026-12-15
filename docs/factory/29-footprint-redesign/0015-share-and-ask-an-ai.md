@@ -155,7 +155,8 @@ None. `GET /worlds/:slug/summary.md` is a read of what is stored. The scanner's 
 - [x] Download, with the whole place made on request and the Summary route.
 - [x] Ask an AI: access off, ready, key made, each assistant, setup shown, copied and sent, the three test answers, the
   keys with and without the owner, 20 keys.
-- [ ] The share sheet in the app. Built into the Android app; not yet opened on a phone.
+- [x] The share sheet in the app. Opened on the Fold7 on 2026-12-15 from Send the setup; cancelling it comes back. An
+  iPhone hasn't been tried.
 
 ## Tests
 

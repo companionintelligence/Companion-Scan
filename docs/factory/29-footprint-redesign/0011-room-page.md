@@ -101,7 +101,12 @@ the tap opens the editor on the room's newest scan (`openEditorOn`, `src/main.ts
   up. The page uses Home's rule, so the two agree. OPEN for the owner.
 - Q: "About 6 minutes left." and "Finding things in 3 more photos." A: Neither is known after the walk: a job has no time
   left and the server counts no photos still to read. Not shown. OPEN for the owner.
-- Q: The plan has no saved footprint. A: The empty plan until 0009's question is answered. OPEN for the owner.
+- Q: The plan has no saved footprint. A: The page works it out from the scan's own model: the points as 0.5 m tiles, by
+  the 3D view's rule (`tilesFromPoints`), with up as the way the walk began and the inventory's things on it
+  (`src/project/room-plan.ts`). It reads the optimizer's full model, or the scan's own file until there is one. A room
+  from a video, photos or a tripod, a model over 6 MB and one that can't be read keep the empty plan. On the Fold7 a real
+  office drew 133 seen tiles and 43 seen a little. Decided here, 2026-12-15. The thresholds are the 3D view's, so the
+  plan can differ a little from the map the walk drew.
 - Q: Move to another place. A: No route moves a room. Not in More until there is one. OPEN for the owner.
 - Q: Room description and Things report. A: Left out of Make more: the server reports no stage for either.
 - Q: "This scan didn't send photos for 3D. Turn on Photos for 3D, then scan the room again." with Turn on. A: Over the

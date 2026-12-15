@@ -34,20 +34,20 @@ Each ticket changes the tests that pin what it replaces, and says which in its T
 |---|---|---|---|---|
 | 0001 | [Tokens, type, font, icons and themes](0001-tokens-type-and-themes.md) | none (foundation) | none | built |
 | 0002 | [Components, one confirm sheet, one toast and Back](0002-components-and-back.md) | none (foundation) | 0001 | built; Back run on a Fold7 |
-| 0003 | [First run: welcome, sign-in, address, first room](0003-first-run.md) | A01 to A05 | 0002 | built; not yet run on a phone |
-| 0004 | [Home and the place switcher](0004-home-and-places.md) | A06 to A08 | 0003 | built; opened on a Fold7 with no server, the rest not yet |
-| 0005 | [Settings and Place settings](0005-settings.md) | A31 | 0004 | built; not yet run on a phone |
+| 0003 | [First run: welcome, sign-in, address, first room](0003-first-run.md) | A01 to A05 | 0002 | built; the typed address run on a Fold7, the sign-in path from a new install not yet |
+| 0004 | [Home and the place switcher](0004-home-and-places.md) | A06 to A08 | 0003 | built; run on a Fold7 with and without a server, the place switcher not yet |
+| 0005 | [Settings and Place settings](0005-settings.md) | A31 | 0004 | built; Settings run on a Fold7, Place settings not yet |
 | 0006 | [The footprint: tiles from the walk, drawn at every size](0006-footprint.md) | used by A07, A10, A15, A18, A21 | 0001 | built; Home draws its empty plan with it, 0007 and 0009 the rest |
-| 0007 | [The camera: coach line, footprint panel, bottom well, names with distance and sureness](0007-camera.md) | A09 to A12 | 0002, 0006 | built; opened on a Fold7 with no server, the rest not yet |
-| 0008 | [Things and More during the walk](0008-things-and-more.md) | A13, A14 | 0007 | built; opened on a Fold7 with no server, the rest not yet |
-| 0009 | [Finish, saving and sending](0009-finish-and-saving.md) | A15, A17 | 0007 | built; not yet run on a phone |
+| 0007 | [The camera: coach line, footprint panel, bottom well, names with distance and sureness](0007-camera.md) | A09 to A12 | 0002, 0006 | built; a real walk run on a Fold7, its fixes to run in a second |
+| 0008 | [Things and More during the walk](0008-things-and-more.md) | A13, A14 | 0007 | built; run on a Fold7 but for Things with many finds |
+| 0009 | [Finish, saving and sending](0009-finish-and-saving.md) | A15, A17 | 0007 | built; a real walk saved on a Fold7, its fixes to run in a second |
 | 0010 | [Marks as a walk begins](0010-marks-as-a-walk-begins.md) | A16, A25 | 0007 | built; not yet run on a phone |
-| 0011 | [The Room page](0011-room-page.md) | A18 | 0009 | built; not yet run on a phone |
-| 0012 | [The 3D view: Show, Measure, Plan and the Thing sheet](0012-3d-view.md) | A19 to A22 | 0011 | built; not yet run on a phone |
+| 0011 | [The Room page](0011-room-page.md) | A18 | 0009 | built; a real room opened on a Fold7 with its plan |
+| 0012 | [The 3D view: Show, Measure, Plan and the Thing sheet](0012-3d-view.md) | A19 to A22 | 0011 | built; a real room run on a Fold7, Measure and Place it not yet |
 | 0013 | [Things in Home, Home in 3D and lining up by hand](0013-things-home-3d-line-up.md) | A23, A24, A26 | 0012 | built; not yet run on a phone |
 | 0014 | [Tripod, video and photos](0014-tripod-video-photos.md) | A27, A28 | 0004, 0009, 0011 | built; not yet run on a phone |
-| 0015 | [Share Home and Ask an AI](0015-share-and-ask-an-ai.md) | A29, A30 | 0004 | built; not yet run on a phone |
-| 0016 | [When a walk can't start, and server and job problems](0016-cant-start-and-server-problems.md) | A32, A33 | 0004 | built; not yet run on a phone |
+| 0015 | [Share Home and Ask an AI](0015-share-and-ask-an-ai.md) | A29, A30 | 0004 | built; Share, Ask an AI and the share sheet run on a Fold7 |
+| 0016 | [When a walk can't start, and server and job problems](0016-cant-start-and-server-problems.md) | A32, A33 | 0004 | built; a refused camera run on a Fold7, the server cards not yet |
 
 Tickets 0004 to 0016 are listed with their scope. Each one's file is written before its work starts, from the code
 as it is then, because the tickets before it move most of what it would name.
