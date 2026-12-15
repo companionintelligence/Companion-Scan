@@ -67,6 +67,24 @@ async function boxesOf(locator: Locator): Promise<Box[]> {
 test.describe('the camera during a walk', () => {
   test.setTimeout(120_000)
 
+  test('no shutter at any moment of a walk that takes its own photos, from the first draw to Finish', async ({ page }) => {
+    // Every state the shutter has been in since the camera was built, not only the ones a test happens to look at.
+    await page.addInitScript(() => {
+      const seen = window as unknown as { shutterShown: number }
+      seen.shutterShown = 0
+      const look = (): void => {
+        const shutter = document.getElementById('capture-btn')
+        if (shutter && !shutter.hidden) seen.shutterShown++
+      }
+      new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] })
+    })
+    await startArScan(page, { autoCapture: true })
+    await page.locator('#stop-scan-btn').click()
+    await expect(page.locator('dialog.fp-finish-sheet[open]')).toBeVisible()
+    await page.waitForTimeout(1_500)
+    expect(await page.evaluate(() => (window as unknown as { shutterShown: number }).shutterShown)).toBe(0)
+  })
+
   test('A09 to A10: the timer runs, the coach starts with its start lines and the footprint fills', async ({ page }) => {
     await startArScan(page, { waitForPoints: false })
     await shot(page, 'a09b-loading')

@@ -2132,6 +2132,9 @@ async function main() {
 
   // ── Auto-capture ───────────────────────────────────────────────────────────
   // Held while the choice about the scan's frame is open, and while Pause photos is on.
+  // The shutter follows the setting, not whether photos are being taken now: the camera is drawn before they start and
+  // Finish stops them with its sheet up.
+  const testerShutter = !autoCaptureWanted()
   const autoCapture = new AutoCapture(provider, doCapture, { hold: () => reanchor.recordingHeld || photosPaused })
   autoCapture.busy = () => unread >= MAX_UNREAD_PHOTOS
   autoCapture.onStatusChange = (status) => {
@@ -3163,13 +3166,13 @@ async function main() {
         void initDrawerGeoMap(geoTracker.snapshot())
         return history.open()
       },
-      placeThings: (things: Array<{ label: string, x: number, y: number, z: number, confidence?: number, fallback?: boolean }>) => {
+      placeThings: (things: Array<{ label: string, x: number, y: number, z: number, confidence?: number, fallback?: boolean, description?: string }>) => {
         const at = Date.now()
         return store.upsert(new Map(things.map((thing, i): [string, WorldDetection] => [`${thing.label}:${i}`, {
           label: thing.label,
           bbox: [0.4, 0.4, 0.6, 0.6],
           confidence: thing.confidence ?? 0.9,
-          description: thing.label,
+          description: thing.description ?? thing.label,
           detectionId: `test-${i}`,
           observations: [],
           lastSeenAt: at,
@@ -3797,7 +3800,7 @@ async function main() {
       verdict,
       points: pointCloud.count,
       // Photos are taken as you walk; a tester who turned Auto photos off in Developer tools gets the shutter (decision 6).
-      shutter: !autoCapture.enabled,
+      shutter: testerShutter,
     })
   }
 
