@@ -158,6 +158,9 @@ interface Session {
 let cameraYawDeg = 0
 const cameraRotation = () => ({ x: 0, y: Math.sin((cameraYawDeg * Math.PI) / 360), z: 0, w: Math.cos((cameraYawDeg * Math.PI) / 360) })
 
+/** Whether the phone is tracking, which a test turns off to lose its place. */
+let tracking = true
+
 /** Settles every promise the modal has started: a tap's hit-test, and the redraw after it. */
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve)) }
 
@@ -171,7 +174,7 @@ async function openModal(project: Project, extra: Record<string, unknown> = {}):
     value: { createElement: () => section, body: { appendChild: () => {} } },
   })
   const provider = {
-    isTracking: () => true,
+    isTracking: () => tracking,
     getPose: () => ({ position: { x: 0, y: 1.5, z: 0 }, rotation: cameraRotation() }),
     getScene: () => null,
   }
@@ -203,7 +206,7 @@ async function openModal(project: Project, extra: Record<string, unknown> = {}):
     poll: async () => { mock.timers.tick(200); await settle() },
     async tapAt(across, ahead) {
       const touch = { clientX: (across / 4 + 0.5) * 400, clientY: (ahead / 3) * 800 }
-      for (const fn of canvas.listeners.get('touchstart') ?? []) fn({ touches: [touch] })
+      for (const fn of canvas.listeners.get('touchstart') ?? []) fn({ targetTouches: [touch] })
       await settle()
       mock.timers.tick(200)
       await settle()
@@ -219,7 +222,7 @@ const ONE_POINT_LABEL = 'Continue with one point (this scan will not line up wit
 /** The flow's stage, which the overlay carries for a test to read now that the words no longer name it. */
 const stageOf = (session: Session): string | undefined => session.section.dataset['stage']
 
-test.beforeEach(() => { cameraYawDeg = 0; mock.timers.enable({ apis: ['setInterval', 'Date'] }) })
+test.beforeEach(() => { cameraYawDeg = 0; tracking = true; mock.timers.enable({ apis: ['setInterval', 'Date'] }) })
 test.afterEach(() => { mock.timers.reset(); Reflect.deleteProperty(globalThis, 'document') })
 
 test('a first visit is offered the one-point tier from the landmark on, under the label that says what it costs', async () => {
@@ -251,6 +254,49 @@ test('a Place with a two-point frame is never offered it, at the landmark, the h
   assert.equal(el(FALLBACK).hidden, true, 'review step')
   assert.equal(el('project-calibration-skip').hidden, false, 'a person with no second point can still skip lining up')
   assert.equal(el('project-calibration-skip').textContent, MARKS_COPY.skip)
+})
+
+test('a tap before the floor is found says so and places nothing; at 20 s the card with a way on takes over', async () => {
+  let locked = false
+  const { el, tapAt, poll } = await openModal(placeWith(undefined), { offerMarks: true, ground: () => ({ y: 0, locked }) })
+  await tapAt(-1.2, 1)
+  assert.equal(el('project-calibration-offer').hidden, false, 'a tap over the offer is not a mark and is not answered')
+  el('project-calibration-leave').click()
+  await poll()
+  assert.equal(el('project-calibration-title').textContent, MARKS_COPY.mark1Line)
+
+  await tapAt(-1.2, 1)
+  assert.equal(el('project-calibration-title').textContent, MARKS_COPY.findingFloor, 'on the plate, where the person is looking')
+  assert.equal(el('project-calibration-confirm').hidden, true, 'nothing is placed')
+  await poll()
+  assert.equal(el('project-calibration-title').textContent, MARKS_COPY.findingFloor, 'the poll does not wipe it')
+
+  mock.timers.tick(20_200)
+  await poll()
+  assert.equal(el('project-calibration-title').textContent, MARKS_COPY.mark1Line)
+  assert.equal(el('project-calibration-status').textContent, MARKS_COPY.noFloor, 'said once, on the card')
+  assert.equal(el('project-calibration-skip-ground').hidden, false)
+  await tapAt(-1.2, 1)
+  assert.equal(el('project-calibration-title').textContent, MARKS_COPY.mark1Line, 'and not twice over')
+
+  locked = true
+  await poll()
+  await tapAt(-1.2, 1)
+  assert.equal(el('project-calibration-confirm').hidden, false, 'the floor is found: the next tap is mark 1')
+})
+
+test('a tap while the phone has lost its place says so and one before it has found it says what to do', async () => {
+  tracking = false
+  const { el, tapAt, poll } = await openModal(placeWith(undefined))
+  await tapAt(-1.2, 1)
+  assert.equal(el('project-calibration-title').textContent, MARKS_COPY.findingPlace)
+  tracking = true
+  await poll()
+  assert.equal(el('project-calibration-title').textContent, MARKS_COPY.mark1Line)
+  tracking = false
+  await tapAt(-1.2, 1)
+  assert.equal(el('project-calibration-title').textContent, 'Hold still, tracking is recovering')
+  assert.equal(el('project-calibration-confirm').hidden, true, 'nothing is placed')
 })
 
 test('a Place whose frame is itself one-point is offered it as a first visit is', async () => {

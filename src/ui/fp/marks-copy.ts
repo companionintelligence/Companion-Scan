@@ -22,6 +22,10 @@ export const MARKS_COPY = {
   mark3Step: 'Mark 3 (optional)',
   mark3Line: 'It helps later rooms check they line up.',
   noFloor: "The floor isn't found yet. Point the phone at the floor or set the mark anyway.",
+  // A tap while the floor is still being looked for, before noFloor is due: its first sentence, then the coach's advice.
+  findingFloor: "The floor isn't found yet. Move the phone slowly from side to side.",
+  // A tap before tracking has started: the coach's line 4.
+  findingPlace: 'Move the phone slowly from side to side.',
   setAnyway: 'Set the mark anyway',
   cancel: 'Cancel',
   // A25, a later room.

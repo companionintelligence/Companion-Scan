@@ -202,7 +202,7 @@ async function startFlow(t: TestContext, setup: Setup) {
   }
   const tap = async (session: Vec3, x = 0.5, y = 0.5) => {
     hit = session
-    canvas.fire('touchstart', { touches: [{ clientX: x * 100, clientY: y * 100 }] })
+    canvas.fire('touchstart', { targetTouches: [{ clientX: x * 100, clientY: y * 100 }] })
     await settle()
   }
   const physical = (enu: { east: number; north: number; up: number }) => enuToSession(setup.psi, enu)

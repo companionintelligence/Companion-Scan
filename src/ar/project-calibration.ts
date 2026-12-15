@@ -45,6 +45,7 @@ import { generationActions, improveShown, isUpgrade, keepShown, replaceQuestionO
 import { ONE_POINT_LABEL, onePointOffered } from './one-point-offer'
 import { describeTracking } from './frame-epoch'
 import { createCalibrationTaps, type CalibrationTapSampler } from './calibration-taps'
+import { TRACKING_RECOVERING_TEXT } from './tracking-quality'
 import { calibrationEpochField } from './calibration-epoch'
 import {
   checkAction,
@@ -1434,6 +1435,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       && Date.now() - groundWaitStartedAt > GROUND_WAIT_TIMEOUT_MS
     const trackingStalled = stage === 'ground' && !trackingEverEstablished && Date.now() - trackingWaitStartedAt > TRACKING_TIMEOUT_MS
     const tooCloseNow = stage === 'review' && !farEnough && points.heading !== null
+    // The 20 s card says the same and offers a way on, so an early tap's answer gives way to it.
+    if (noFloor && transientStatus === MARKS_COPY.findingFloor) transientStatus = null
 
     show(offerEl, mode === 'offer')
     setText(contextEl, options.context?.() ?? '')
@@ -1998,7 +2001,15 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       // unestablished ground plane, and a mismatch must be resolved by an
       // explicit choice rather than by another stray tap. Nor is anything moved
       // while a commit waits for its photos: they are of the markers as they are.
-      if (stage === 'ground' || stage === 'mismatch' || commitInFlight || !marksChosen) return
+      if (stage === 'mismatch' || commitInFlight || !marksChosen) return
+      // The plate already asks for the tap, so one that comes before the floor is found, or while tracking is lost, is
+      // answered: ignored without a word it reads as a broken screen (a Fold7, 2026-12-15).
+      const tracking = options.provider.isTracking()
+      if (!tracking || stage === 'ground') {
+        transientStatus = tracking ? MARKS_COPY.findingFloor : trackingEverEstablished ? TRACKING_RECOVERING_TEXT : MARKS_COPY.findingPlace
+        renderStage()
+        return
+      }
 
       const begunIn = stage
       // Read before the hit test answers: where the camera is now is where this touch was made from.
@@ -2208,7 +2219,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     // controller ray and select on a Quest. A two-finger touch is a recenter/pinch gesture elsewhere in this app, as the
     // placeground reference's own guard has it, not a placement tap. Whether a tap may place is this card's to say.
     const stopCanvasTaps = listenForCanvasTaps(options.canvas, (clientX, clientY) => {
-      if (tapInFlight || !options.provider.isTracking()) return
+      if (tapInFlight) return
       const at = fractionOfBox(options.canvas, clientX, clientY)
       placeAt(at.x, at.y)
     })

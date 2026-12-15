@@ -85,6 +85,7 @@
 import { hasDebugFlag } from '../shared/debug-flags.ts'
 import { cameraYawInSessionDeg, normaliseBearingDeg, transformPoint } from '../world/geo.ts'
 import { screenTurnDeg, type CompassSample } from '../geo/compass-heading.ts'
+import { oneFinger } from '../ar/canvas-taps.ts'
 import type { HitResult, Pose } from '../ar/provider'
 import type { CheckedBy } from '../world/calibration-evidence'
 import type { ScanCalibration } from '../world/types'
@@ -675,9 +676,8 @@ export function installProbeLog(deps: ProbeLogDeps, search?: string): (() => voi
 
   const onTouchStart = (event: TouchEvent): void => {
     // A two-finger touch is a pinch, not a tap.
-    if (event.touches.length !== 1) return
-    const touch = event.touches[0]!
-    tap(touch.clientX, touch.clientY)
+    const finger = oneFinger(event)
+    if (finger) tap(finger.clientX, finger.clientY)
   }
   // Real touchscreens fire touchstart and pointerdown for one tap; this takes the touch one
   // and skips the pointer one. Controller-driven runtimes (Quest) have no touches and only

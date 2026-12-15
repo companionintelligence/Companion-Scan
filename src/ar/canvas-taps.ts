@@ -12,13 +12,21 @@
  * where one landed.
  */
 
+/**
+ * The one finger a `touchstart` leaves on the element that listens, or null for none or for two. Only that element's own
+ * fingers count (`targetTouches`): a thumb that rests on a card is not on the canvas and a WebView can go on listing a
+ * touch that ended long ago. On a Fold7 (2026-12-15) one of those, on the bare page, made every tap read as two fingers.
+ */
+export function oneFinger(event: Event): { clientX: number; clientY: number } | null {
+  const fingers = (event as TouchEvent).targetTouches
+  return fingers?.length === 1 ? fingers[0] ?? null : null
+}
+
 /** Listens for single taps on `canvas` and calls `onTap` with the client coordinates of each. Returns the remover. */
 export function listenForCanvasTaps(canvas: EventTarget, onTap: (clientX: number, clientY: number) => void): () => void {
   const onTouchStart = (event: Event): void => {
-    const touches = (event as TouchEvent).touches
-    const touch = touches?.[0]
-    if (touches?.length !== 1 || !touch) return
-    onTap(touch.clientX, touch.clientY)
+    const finger = oneFinger(event)
+    if (finger) onTap(finger.clientX, finger.clientY)
   }
   const onPointerDown = (event: Event): void => {
     const pointer = event as PointerEvent

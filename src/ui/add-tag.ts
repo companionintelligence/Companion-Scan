@@ -16,6 +16,7 @@
  * The tap is normalised against the canvas as the calibration and the probe log normalise theirs, and read from the
  * same two events: a touch on a touch screen, a pointer elsewhere (a controller-driven runtime has no touches).
  */
+import { oneFinger } from '../ar/canvas-taps.ts'
 import type { TapRefusal } from '../ar/tap-sampling.ts'
 import type { Vec3 } from '../world/types.ts'
 import { MAX_DEPTH_M } from '../shared/panoptic_lift.ts'
@@ -145,9 +146,8 @@ export function mountAddTag(deps: AddTagDeps): AddTag {
 
   const onTouchStart = (event: TouchEvent) => {
     // A two-finger touch is a pinch, not a tap.
-    if (event.touches.length !== 1) return
-    const touch = event.touches[0]!
-    void tap(touch.clientX, touch.clientY)
+    const finger = oneFinger(event)
+    if (finger) void tap(finger.clientX, finger.clientY)
   }
   // Real touchscreens fire touchstart and pointerdown for one tap; this takes the touch one and skips the pointer one.
   const onPointerDown = (event: PointerEvent) => {

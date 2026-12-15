@@ -351,7 +351,7 @@ async function openFlow(o: FlowOptions = {}): Promise<Flow> {
     advance: async (ms) => { mock.timers.tick(ms); await settle() },
     tapStart(across, ahead) {
       const touch = { clientX: (across / 4 + 0.5) * 400, clientY: (ahead / 3) * 800 }
-      for (const fn of canvas.listeners.get('touchstart') ?? []) fn({ touches: [touch] })
+      for (const fn of canvas.listeners.get('touchstart') ?? []) fn({ targetTouches: [touch] })
     },
     holdBursts: () => { burstGate = new Promise<void>((resolve) => { openBurstGate = resolve }) },
     async releaseBursts() {

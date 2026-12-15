@@ -282,7 +282,7 @@ export async function openVisit(setup: VisitSetup = {}): Promise<Visit> {
       const hit = floorRayPoint({ ...camera.pose, fovYDeg: FOV_Y_DEG, aspect: ASPECT }, u, v, floorY)
       if (!hit) throw new Error(`the ray through (${u}, ${v}) does not meet the floor`)
       nextHit = { x: hit.position.x + (snap?.x ?? 0), y: hit.position.y, z: hit.position.z + (snap?.z ?? 0) }
-      canvas.fire('touchstart', { touches: [{ clientX: u * VIEW.width, clientY: v * VIEW.height }] })
+      canvas.fire('touchstart', { targetTouches: [{ clientX: u * VIEW.width, clientY: v * VIEW.height }] })
       await settle()
       return nextHit
     },

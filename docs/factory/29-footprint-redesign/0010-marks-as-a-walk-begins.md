@@ -133,6 +133,13 @@ was interrupted" and "Re-anchor here" words: a frame shift asks in a sheet. Chec
   asked for again with its Next. Decided here, 2026-12-15.
 - Q: A place whose frame is one point has no second mark to find. A: Its walk is offered the marks like a place with
   none (before wave 29 its card asked it to walk 3 m or more, as a first visit). Decided here, 2026-12-15.
+- Q: The first run on the Fold7 (2026-12-15) stopped at mark 1: "When i tap nothing happens". A: Two faults. The page
+  listed a touch that had already ended, on the bare page, so each tap counted as two fingers and was dropped. The
+  canvas now counts its own fingers alone (`oneFinger` in `src/ar/canvas-taps.ts`), for the marks, Add tag, the
+  re-anchor and the probe log. What left that touch behind is not known. And a tap before the floor is found got no
+  answer until the 20 s card. It now says "The floor isn't found yet. Move the phone slowly from side to side."; before
+  tracking starts, its second sentence alone; while tracking is lost, the words the camera already has for that. The
+  sentences are the design's, their pairing is ours. OPEN for the owner.
 - Q: A25b3's note says the footprint waits for the marks. A: Not built: the footprint panel draws as today while the
   card is open. OPEN for the owner.
 
@@ -160,7 +167,8 @@ None.
 - [x] A later walk finds the marks with their photos. It says Lined up with Home or the mismatch, with Skip lining up.
 - [x] The frame-shift sheet and Check it lines up's card replace the banner's words.
 - [x] Today's card and banner words are gone; the tests that pinned them change with them.
-- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010).
+- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Tried once on 2026-12-15; it stopped at mark 1 on the two
+  faults above. Not run to the end yet.
 
 ## Tests
 
@@ -168,6 +176,8 @@ None.
   says what; the offer's rule.
 - [x] Browser (`tests/mock-footprint-marks.spec.ts`) at 411 x 960: the offer, Not now, mark 1 and its name, too
   close, done, a later walk lined up, a mismatch, the frame-shift sheet; screenshots of each state.
+- [x] Unit: a tap with a touch left over elsewhere on the page (`wp-capture-core-ui-plumbing.test.ts`); a tap before the
+  floor is found and while tracking is lost (`wp-calibration-modal.test.ts`).
 - [x] The specs that drive the card (`mock-two-point-calibration`, `mock-reanchor`, `mock-frame-generation`,
   `mock-offline-queue`) and the unit tests that read its words, changed.
 - [x] `npm run verify`.

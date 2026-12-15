@@ -221,7 +221,7 @@ export async function runRealCalibration(scenario: FlowScenario = {}): Promise<C
       }
       const tap = async (at: Vec3, x: number): Promise<void> => {
         hit = at
-        canvas.fire('touchstart', { touches: [{ clientX: x * 100, clientY: 50 }] })
+        canvas.fire('touchstart', { targetTouches: [{ clientX: x * 100, clientY: 50 }] })
         await settle()
       }
       const name = (text: string | undefined): void => {

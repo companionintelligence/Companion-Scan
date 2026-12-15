@@ -331,7 +331,7 @@ export async function runScenario(runModal: RunModal, scenario: Scenario): Promi
         answer = 'miss' in step ? step.miss : 'hit'
         const at = step.at ?? { x: 0.25 + 0.1 * taps, y: 0.5 }
         taps += 1
-        canvas.fire('touchstart', { touches: [{ clientX: at.x * 100, clientY: at.y * 100 }] })
+        canvas.fire('touchstart', { targetTouches: [{ clientX: at.x * 100, clientY: at.y * 100 }] })
       } else if ('press' in step) {
         part(BUTTON_IDS[step.press]).click()
       } else if ('type' in step) {

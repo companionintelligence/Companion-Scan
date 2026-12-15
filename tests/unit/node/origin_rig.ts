@@ -185,7 +185,7 @@ export async function startFlow(t: TestContext, setup: FlowSetup) {
   const tap = async (session: Vec3) => {
     hit = session
     const x = 0.25 + 0.07 * (taps++ % 8)
-    canvas.fire('touchstart', { touches: [{ clientX: x * 100, clientY: 50 }] })
+    canvas.fire('touchstart', { targetTouches: [{ clientX: x * 100, clientY: 50 }] })
     await settle()
   }
   return {
