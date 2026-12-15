@@ -232,6 +232,7 @@ export function thingRows(thing: ViewThing, now: number): SheetRow[] {
   const rows: SheetRow[] = []
   const description = thing.description?.trim()
   if (description) rows.push({ key: 'what', label: VIEW_COPY.whatItIs, value: description })
+  else if (viewThingUnsure(thing)) rows.push({ key: 'what', label: VIEW_COPY.whatItIs, value: VIEW_COPY.notSureWhat })
   if (thing.byHand) rows.push({ key: 'sure', label: VIEW_COPY.howSure, value: VIEW_COPY.addedByYou })
   else if (thing.confidence !== undefined && !thing.named) rows.push({ key: 'sure', label: VIEW_COPY.howSure, value: howSure(thing.confidence, viewThingUnsure(thing)) })
   const facts = thing.facts ?? {}

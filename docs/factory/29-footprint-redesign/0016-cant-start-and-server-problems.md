@@ -96,6 +96,8 @@ if it was never asked for.
   page, so there the walk goes on.
 - Q: Two places say sign-in is needed, the card and the queue's own banner on Home. A: The card says it and the banner
   stays for what waits past a day.
+- Q: A02's later banner on Home ("This phone lost its sign-in. Sign in again."), which 0003 left to Home. A: A33b's card
+  is that banner: the server asks this phone to sign in again, with Sign in. Two for one state would say it twice.
 - Q: iOS closes an app whose camera setting is changed. A: Then the app opens again on Home and nothing starts by itself.
   Needs an iPhone to see.
 - Q: The design's list of states puts Not answering before Offline. A: With the phone offline both are true and only one

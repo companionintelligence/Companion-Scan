@@ -53,6 +53,7 @@ export const VIEW_COPY = {
   makeFloorPlan: 'Make floor plan',
   whatItIs: 'What it is',
   howSure: 'How sure',
+  notSureWhat: 'The AI isn\'t sure what this is.',
   addedByYou: 'Added by you',
   size: 'Size',
   weight: 'Weight',

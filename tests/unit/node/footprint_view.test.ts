@@ -200,6 +200,9 @@ test('a thing\'s rows: what it is, how sure, its size and the facts a person or 
   assert.equal(rows[2]!.value, 'About 0.8 m wide')
   assert.equal(rows[3]!.note, '(AI guess)')
   assert.equal(thingRows(viewThing({ byHand: true }), now)[0]!.value, 'Added by you')
+  const unsure = { confidence: 0.54, description: undefined }
+  assert.equal(thingRows(viewThing(unsure), now)[0]!.value, 'The AI isn\'t sure what this is.')
+  assert.notEqual(thingRows(viewThing({ ...unsure, confidence: 0.92 }), now)[0]!.key, 'what', 'a sure thing with no description says nothing')
   assert.equal(thingRows(viewThing({ named: true }), now).some((row) => row.key === 'sure'), false, 'a person named it')
   assert.equal(thingRows(viewThing({ metres: false, boxWidth: 3 }), now).some((row) => row.key === 'size'), false, 'no true size')
 })
