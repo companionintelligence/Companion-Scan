@@ -109,6 +109,28 @@ test('a section that throws reports its own error, and the next section for that
   assertEquals(await queueKeyframeWrite('queue-failure-session', () => Promise.resolve('next ran')), 'next ran')
 })
 
+test('a depth-free Android XR keyframe and its retry keep exactly the probe recording fields', async () => {
+  await withSessionDir(async (dir) => {
+    const file = 'kf-00003.jpg'
+    for (const epoch of [1, 2]) {
+      const meta = {
+        index: 3, timestamp: 123456.789, capturedAt: 1763900000123,
+        pose: { position: { x: 0.1, y: 1.6, z: -0.4 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+        epoch, intrinsics: { fx: 1440, fy: 1440, cx: 960, cy: 540, width: 1920, height: 1080 },
+      }
+      const bytes = 100 + epoch
+      const result = await writeKeyframe(dir, { ...frame(file, epoch, bytes, 10000), meta })
+      assertEquals(result, 'written')
+      const lines = await recordLines(dir)
+      assertEquals(lines.length, 1)
+      const record = JSON.parse(lines[0]!)
+      assertEquals(Number.isSafeInteger(record.receivedAt), true)
+      assertEquals(Object.keys(record), [...Object.keys(meta), 'file', 'bytes', 'receivedAt'])
+      assertEquals(record, { ...meta, file, bytes, receivedAt: record.receivedAt })
+    }
+  })
+})
+
 test('a retry replaces the image and its pose together, including a change of tracking epoch', async () => {
   await withSessionDir(async (dir) => {
     for (const epoch of [0, 1]) {
