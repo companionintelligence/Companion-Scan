@@ -27,6 +27,7 @@ import { openSignOutResult } from '../portal-sign-in-dialog.ts'
 import { checkServer } from '../server-setting.ts'
 import { readThemeChoice, saveThemeChoice, type ThemeChoice } from '../theme.ts'
 import { confirmSheet } from './confirm.ts'
+import type { DeviceModelSource } from './device-model.ts'
 import { connectedText, openAddressSheet } from './first-run.ts'
 import { openSettings, type DeveloperTool, type SettingsAccount, type SettingsMemory, type SettingsPage, type SettingsServer, type SettingsView } from './settings.ts'
 import { DELETE_PHOTOS_COPY, deletePhotosBody, makesText } from './settings-copy.ts'
@@ -104,7 +105,13 @@ export interface SettingsScreenOptions {
   /** The server or the sign-in changed: Home and the account controls read again. */
   changed(): void
   /** The web app only: where things in the camera's view get named. */
-  naming: { where(): 'server' | 'device', device: boolean, set(where: 'server' | 'device'): void } | null
+  naming: {
+    where(): 'server' | 'device'
+    device: boolean
+    set(where: 'server' | 'device'): void
+    /** The AI model this browser names things with. Null where it can't. */
+    model: DeviceModelSource | null
+  } | null
   autoPhotos: { on(): boolean, set(on: boolean): void }
   /** This walk's frame heading with its north (123° magnetic), or null: a row in Developer tools. */
   frameHeading?(): string | null
@@ -199,6 +206,11 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     }
   }
 
+  const namingNow = (): SettingsView['naming'] => {
+    const naming = options.naming
+    return naming ? { where: naming.where(), device: naming.device, model: naming.model?.now ?? null } : null
+  }
+
   // What is known without asking anyone.
   let view: SettingsView = {
     server: serverNow(),
@@ -209,7 +221,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     location: { suggestNearest: readSuggestNearest(), lookUp: savedGeocodeAnswer(browserConsentStorage(), GEOCODER_HOST) === true },
     theme: readThemeChoice(safeRead(THEME_KEY)),
     version: null,
-    naming: options.naming ? { where: options.naming.where(), device: options.naming.device } : null,
+    naming: namingNow(),
     autoPhotos: options.autoPhotos.on(),
     frameHeading: options.frameHeading?.() ?? null,
   }
@@ -224,7 +236,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     photos: settingsPhotos().granted,
     location: { suggestNearest: readSuggestNearest(), lookUp: savedGeocodeAnswer(browserConsentStorage(), GEOCODER_HOST) === true },
     theme: readThemeChoice(safeRead(THEME_KEY)),
-    naming: options.naming ? { where: options.naming.where(), device: options.naming.device } : null,
+    naming: namingNow(),
     autoPhotos: options.autoPhotos.on(),
     frameHeading: options.frameHeading?.() ?? null,
   })
@@ -331,6 +343,8 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
       options.naming?.set(where)
       show(local())
     },
+    downloadModel: () => { void options.naming?.model?.download() },
+    removeModel: () => { void options.naming?.model?.remove() },
     help: () => {
       page.close()
       options.help()
@@ -346,8 +360,15 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
       options.autoPhotos.set(on)
       show(local())
     },
-    closed: () => options.closed?.(),
+    closed: () => {
+      stopModel?.()
+      options.closed?.()
+    },
   })
+  // The model's download goes on with Settings shut. Opened again, it is drawn where it has got to.
+  const model = options.naming?.device ? options.naming.model : null
+  const stopModel = model?.onChange(() => show(local()))
+  void model?.read()
   read()
   return page
 }

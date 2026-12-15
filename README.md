@@ -1248,9 +1248,9 @@ What's new is getting those bytes onto the phone durably. `src/inference/model-p
 - verifies every file's received size against the server's before trusting it, so a truncated download is never handed to the inference runtime as a working session;
 - caches the result in a dedicated IndexedDB database (survives reloads — a re-download only happens if the cache is explicitly cleared or the server's file size changes);
 - requests persistent storage (`navigator.storage.persist()`) so the ~2.2 GB isn't the first thing evicted under storage pressure, and reports honestly when the browser declines;
-- reports progress through the same `{stage, pct}` protocol `webgpu.worker.ts` and the AR overlay's progress bar already use — no second progress UI.
+- reports progress through the same `{stage, pct}` protocol `webgpu.worker.ts` already uses, which Settings draws as a bar with its sizes.
 
-None of this starts implicitly. It's an explicit "Download" action in the side panel's AI Engine section (shown under the same `hasWebGPU` capability check as the toggle itself), and it never touches scan data to make room — `checkStorageQuota` (`src/main.ts`) accounts for the model cache alongside scan data and, when storage is tight, suggests removing the model first, since weights are re-downloadable and scans are not.
+None of this starts implicitly. It's an explicit "Download it" in Settings > Where things get named (shown under the same `hasWebGPU` capability check as On this device itself) and it never touches scan data to make room — `checkStorageQuota` (`src/main.ts`) accounts for the model cache alongside scan data and, when storage is tight, suggests removing the model first, since weights are re-downloadable and scans are not.
 
 Measured on a Lume Pad 2 over a warm Tailscale link (2026-08-18): 21.6 MB/s, ~104 s for the full 2.2 GB, against a 10.04 GB origin quota. See `docs/factory/05-on-device-inference/0002-browser-model-provisioning.md` for the full measurement and design rationale.
 

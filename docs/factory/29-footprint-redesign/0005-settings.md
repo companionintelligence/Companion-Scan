@@ -145,6 +145,10 @@ None.
 - Q: Account on a server with sign-in off, or Companion Memory with no answer or one that wants a sign-in. A: Neither
   row is drawn. There is nothing to sign in to and nothing known about Memory yet.
 - Q: Where Where things get named goes. A: After Appearance, with its value and a chevron.
+- Q: On this device needs a 2.2 GB model in the browser first. Its Download and Remove were on the scan sheet's Settings
+  tab, which nobody could open once 0008 took the rail away and the design draws only the two choices. A: They are under
+  the two choices now (`src/ui/fp/device-model.ts`): what is missing and how big it is, a bar while it downloads, Finish
+  the download after a stop and Remove it from this device. Our words. OPEN for the owner.
 - Q: Help and tips over Settings. A: It closes Settings and opens the overlay over Home, so Back from the overlay is
   Home, as it was before Settings.
 - Q: Place settings' values when a place has something: the design draws a place with no address, no map position

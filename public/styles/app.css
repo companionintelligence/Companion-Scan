@@ -2553,6 +2553,9 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-settings .fp-set-details > .fp-icon { color: var(--muted-foreground); transition: transform 150ms ease; }
 .page-scan .fp-settings .fp-set-details[aria-expanded="true"] > .fp-icon { transform: rotate(180deg); }
 .page-scan .fp-settings .fp-set-rows > .fp-seg { margin-top: 16px; }
+.page-scan .fp-settings .fp-set-model { margin-top: 24px; }
+.page-scan .fp-settings .fp-set-model ~ .fp-btn { margin-top: 16px; }
+.page-scan .fp-settings .fp-set-model ~ .fp-row-meta { margin: 4px 0 0; }
 .page-scan .fp-settings .fp-set-version { margin-top: 4px; }
 .page-scan .fp-settings .fp-set-version + .fp-list { margin-top: 16px; }
 /* Place settings (A31): the list starts 16 px under the title, Lining up has its heading, Delete place sits 32 px apart,

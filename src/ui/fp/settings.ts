@@ -7,8 +7,10 @@
  * 24 px gap, then the app's own settings. Rows carry no icons except the server and the one destructive row, which gets
  * a red icon and Text words: a page never carries red text.
  */
+import { formatBytes } from '../../inference/model-provisioning.ts'
 import type { ThemeChoice } from '../theme.ts'
 import { fpButton } from './button.ts'
+import type { DeviceModel } from './device-model.ts'
 import { h, iconEl } from './dom.ts'
 import { openPage, type PageHandle } from './page.ts'
 import { fpPill } from './pill.ts'
@@ -22,7 +24,13 @@ import {
   foundOnAccount,
   LOCATION_COPY,
   memoryNotReachableText,
+  MODEL_FAILED_LINE,
   NAMING_COPY,
+  modelAbsentLine,
+  modelDownloadingLine,
+  modelNoRoomLine,
+  modelPartLine,
+  modelReadyLine,
   namingNotWorkingText,
   namingOnServer,
   notAnsweringText,
@@ -77,7 +85,7 @@ export interface SettingsView {
   /** The app's version, where the app knows one. */
   version: string | null
   /** The web app only: where things in the camera's view get named. Null hides the row. */
-  naming: { where: 'server' | 'device', device: boolean } | null
+  naming: { where: 'server' | 'device', device: boolean, model?: DeviceModel | null } | null
   autoPhotos: boolean
   /** The walk's frame heading with its north (123° magnetic), moved here from the camera (ticket 0007). Null hides the row. */
   frameHeading?: string | null
@@ -95,6 +103,9 @@ export interface SettingsHandlers {
   setLookUp(on: boolean): void
   setTheme(choice: ThemeChoice): void
   setNaming(where: 'server' | 'device'): void
+  /** The AI model that names things on this device: downloads what is missing, or removes it. */
+  downloadModel(): void
+  removeModel(): void
   help(): void
   privacy(): void
   accountDeletion(): void
@@ -211,6 +222,32 @@ function switchRow(doc: Document, text: string, line: string, on: boolean, onCha
     h(doc, 'span', 'fp-row-main', {}, [h(doc, 'span', 'fp-row-title', {}, [text]), h(doc, 'span', 'fp-row-meta', {}, [line])]),
     toggle,
   ])
+}
+
+/** What the AI model on this device is doing, under Where things get named. */
+function modelParts(doc: Document, model: DeviceModel, handlers: SettingsHandlers): HTMLElement[] {
+  const have = formatBytes(model.have)
+  const total = model.total === null ? null : formatBytes(model.total)
+  const line = (text: string): HTMLElement => h(doc, 'p', 'fp-t-body fp-set-model', { id: 'fp-set-model' }, [text])
+  const action = (label: string, onClick: () => void, icon?: 'download' | 'trash-2'): HTMLElement => (
+    keyed(fpButton(doc, { label, kind: 'secondary', ...(icon ? { icon } : {}), block: true, onClick }), 'model')
+  )
+  const download = (label: string): HTMLElement => action(label, () => handlers.downloadModel(), 'download')
+  const mayGo = model.mayGo && model.have > 0 ? [note(doc, NAMING_COPY.mayGo)] : []
+  if (model.state === 'downloading') {
+    const fill = h(doc, 'i')
+    const part = model.total ? Math.min(1, model.have / model.total) : 0
+    fill.style.width = `${(part * 100).toFixed(1)}%`
+    const bar = h(doc, 'div', 'fp-progress', { role: 'progressbar', 'aria-label': NAMING_COPY.downloading, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(part * 100)) }, [fill])
+    return [line(NAMING_COPY.downloading), bar, h(doc, 'p', 'fp-progress-meta', {}, [modelDownloadingLine(have, total)])]
+  }
+  if (model.state === 'ready') {
+    return [line(modelReadyLine(total)), ...mayGo, action(NAMING_COPY.remove, () => handlers.removeModel(), 'trash-2')]
+  }
+  if (model.state === 'no-room') return [line(modelNoRoomLine(total)), download(NAMING_COPY.tryAgain)]
+  if (model.state === 'failed') return [line(MODEL_FAILED_LINE), download(NAMING_COPY.tryAgain)]
+  if (model.state === 'partial') return [line(modelPartLine(have, total)), ...mayGo, download(NAMING_COPY.carryOn)]
+  return [line(modelAbsentLine(total)), download(NAMING_COPY.download)]
 }
 
 /** Opens Settings over Home. */
@@ -370,7 +407,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
         options: [{ label: namingOnServer(server) }, { label: NAMING_COPY.device, unavailable: !next.naming.device }],
         selected: next.naming.where === 'device' ? 1 : 0,
         onChange: (index) => handlers.setNaming(index === 1 ? 'device' : 'server'),
-      })]
+      }), ...(next.naming.model ? modelParts(doc, next.naming.model, handlers) : [])]
     })
   }
 

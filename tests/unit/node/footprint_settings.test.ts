@@ -7,6 +7,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readServerStages } from '../../../src/shared/server-capabilities.ts'
 import { SUGGEST_NEAREST_KEY } from '../../../src/shared/storage-keys.ts'
+import type { ProvisioningStatus } from '../../../src/inference/model-provisioning.ts'
+import { deviceModelSource, readDeviceModel, type DeviceModel } from '../../../src/ui/fp/device-model.ts'
 import { openSettings, type SettingsHandlers, type SettingsServer, type SettingsView } from '../../../src/ui/fp/settings.ts'
 import {
   deletePhotosBody,
@@ -167,6 +169,8 @@ function handlers(): { calls: string[], handlers: SettingsHandlers } {
       setLookUp: note('setLookUp'),
       setTheme: note('setTheme'),
       setNaming: note('setNaming'),
+    downloadModel: note('downloadModel'),
+    removeModel: note('removeModel'),
       help: note('help'),
       privacy: note('privacy'),
       accountDeletion: note('accountDeletion'),
@@ -342,6 +346,86 @@ test('Location, Appearance and Where things get named write what is chosen', () 
   assert.deepEqual(where.map(text), ['On beta-red', 'On this device'])
   assert.equal(where[1]!.getAttribute('aria-disabled'), 'true', 'no on-device naming on this browser')
   assert.deepEqual(calls, ['setSuggestNearest:true', 'setLookUp:true', 'setTheme:light'])
+})
+
+const GB = 1024 ** 3
+
+test('Where things get named: the AI model this device needs, downloaded, carried on, removed', () => {
+  const doc = pageWithHistory()
+  const { calls, handlers: h } = handlers()
+  const model = (next: Partial<DeviceModel>): SettingsView => ({
+    ...VIEW,
+    naming: { where: 'device', device: true, model: { state: 'absent', have: 0, total: 2.2 * GB, mayGo: false, ...next } },
+  })
+  const settings = openSettings(asDocument(doc), model({}), h)
+  rowTitled(top(doc), 'Where things get named')!.click()
+  const button = (): FakeElement => top(doc).querySelector('.fp-set-rows .fp-btn') as FakeElement
+  assert.equal(text(top(doc).querySelector('.fp-set-model')), 'This device needs the AI model before it can name things. It\'s 2.2 GB.')
+  assert.equal(text(button()), 'Download it')
+  button().click()
+
+  settings.update(model({ state: 'downloading', have: 1.1 * GB }))
+  assert.equal(text(top(doc).querySelector('.fp-set-model')), 'Downloading the AI model')
+  assert.equal(top(doc).querySelector('.fp-progress')?.getAttribute('aria-valuenow'), '50')
+  assert.equal(text(top(doc).querySelector('.fp-progress-meta')), '1.1 GB of 2.2 GB')
+  assert.equal(button(), null, 'nothing to press while it downloads')
+
+  settings.update(model({ state: 'partial', have: 1.1 * GB, mayGo: true }))
+  assert.equal(text(top(doc).querySelector('.fp-set-model')), 'The AI model isn\'t all here yet: 1.1 GB of 2.2 GB. Nothing gets named on this device until it is.')
+  assert.match(text(top(doc)), /Your browser may delete it when space runs low\./)
+  assert.equal(text(button()), 'Finish the download')
+
+  settings.update(model({ state: 'no-room' }))
+  assert.equal(text(top(doc).querySelector('.fp-set-model')), 'This device doesn\'t have enough free space for the AI model. It\'s 2.2 GB.')
+  assert.equal(text(button()), 'Try again')
+  settings.update(model({ state: 'failed', have: GB }))
+  assert.equal(text(top(doc).querySelector('.fp-set-model')), 'The AI model didn\'t finish downloading. What\'s here is kept.')
+
+  settings.update(model({ state: 'ready', have: 2.2 * GB }))
+  assert.equal(text(top(doc).querySelector('.fp-set-model')), 'The AI model is on this device, 2.2 GB.')
+  assert.equal(text(button()), 'Remove it from this device')
+  button().click()
+  assert.deepEqual(calls, ['downloadModel', 'removeModel'])
+
+  // A browser that can't name things has no model to talk about.
+  settings.update({ ...VIEW, naming: { where: 'server', device: false, model: null } })
+  assert.equal(top(doc).querySelector('.fp-set-model'), null)
+})
+
+test('the model\'s source: what the store says, one download at a time that never goes back, then removed', async () => {
+  const status = (next: Partial<ProvisioningStatus>): ProvisioningStatus => ({ state: 'absent', files: [], bytesReady: 0, bytesTotal: 1000, persisted: null, ...next })
+  let held = status({ state: 'partial', bytesReady: 400 })
+  let runs = 0
+  let progress: (stage: string, pct: number) => void = () => undefined
+  let finish: (done: ProvisioningStatus) => void = () => undefined
+  const source = deviceModelSource({
+    status: async () => held,
+    provision: (onProgress) => {
+      runs++
+      progress = onProgress
+      return new Promise((resolve) => { finish = resolve })
+    },
+    remove: async () => { held = status({}) },
+  })
+  const seen: string[] = []
+  source.onChange(() => seen.push(`${source.now!.state}:${source.now!.have}`))
+  assert.equal(source.now, null)
+  await source.read()
+  const run = source.download()
+  void source.download()
+  progress('Checking model size…', 0)
+  progress('Downloading', 0.6)
+  await source.read()
+  held = status({ state: 'ready', bytesReady: 1000, persisted: false })
+  finish(held)
+  await run
+  assert.equal(runs, 1, 'a second tap starts nothing')
+  assert.deepEqual(seen, ['partial:400', 'downloading:400', 'downloading:400', 'downloading:600', 'ready:1000'])
+  assert.equal(source.now!.mayGo, true)
+  await source.remove()
+  assert.equal(source.now!.state, 'absent')
+  assert.equal(readDeviceModel(status({ state: 'error', error: 'insufficient-storage' })).state, 'no-room')
+  assert.equal(readDeviceModel(status({ state: 'error', error: 'HTTP 404' })).state, 'failed')
 })
 
 test('Other devices lists the three with a line each; About shows the version and Developer tools', () => {

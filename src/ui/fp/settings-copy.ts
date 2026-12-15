@@ -167,7 +167,40 @@ export function versionText(version: string): string {
 export const NAMING_COPY = {
   title: 'Where things get named',
   device: 'On this device',
+  // The model's words are not in the design, which draws the two choices and no more (0005's open questions).
+  download: 'Download it',
+  carryOn: 'Finish the download',
+  tryAgain: 'Try again',
+  remove: 'Remove it from this device',
+  downloading: 'Downloading the AI model',
+  mayGo: 'Your browser may delete it when space runs low.',
 } as const
+
+/** A size as the model's lines say it. Null until the server has said how big the model is. */
+type Size = string | null
+
+/** Nothing gets named on this device until the model is here. */
+export function modelAbsentLine(total: Size): string {
+  return `This device needs the AI model before it can name things.${total ? ` It's ${total}.` : ''}`
+}
+
+export function modelPartLine(have: string, total: Size): string {
+  return `The AI model isn't all here yet: ${total ? `${have} of ${total}` : have}. Nothing gets named on this device until it is.`
+}
+
+export function modelDownloadingLine(have: string, total: Size): string {
+  return total ? `${have} of ${total}` : 'Checking its size'
+}
+
+export function modelReadyLine(total: Size): string {
+  return `The AI model is on this device${total ? `, ${total}` : ''}.`
+}
+
+export function modelNoRoomLine(total: Size): string {
+  return `This device doesn't have enough free space for the AI model.${total ? ` It's ${total}.` : ''}`
+}
+
+export const MODEL_FAILED_LINE = 'The AI model didn\'t finish downloading. What\'s here is kept.'
 
 export function namingOnServer(name: string): string {
   return `On ${name}`

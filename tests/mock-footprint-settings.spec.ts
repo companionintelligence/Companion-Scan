@@ -1,7 +1,8 @@
 /**
  * Settings (wave 29, docs/factory/29-footprint-redesign/0005) in Chromium at 411 x 960: Settings from Home's Settings
  * and Back to Home, Your server with Details, the server's warning states, Photos for 3D and Delete photos this phone
- * sent, Location, Appearance (Light at once and after a reload), Other devices and About's Developer tools. Then Home's
+ * sent, Location, Appearance (Light at once and after a reload), Other devices and About's Developer tools and the AI
+ * model a browser downloads to name things itself. Then Home's
  * More and Place settings: each row's value, Name and Type saved, Delete place asked and done. Settings, Your server,
  * More and Place settings are drawn in the dark and the light theme. The words and each row's state are unit-tested in
  * tests/unit/node/footprint_settings.test.ts and tests/unit/node/footprint_place_settings.test.ts.
@@ -494,6 +495,54 @@ test.describe('Place settings', () => {
     ])
     await expect(placeSettings(page)).toHaveCount(0)
     await expect(page.locator('#home-place-name')).toHaveText('Workshop')
+  })
+})
+
+test.describe('Where things get named, in a browser that can name things itself', () => {
+  test.setTimeout(90_000)
+
+  test('the AI model is downloaded, kept over a reload and removed', async ({ page }, testInfo) => {
+    await scanServer(page)
+    // Headless Chromium has no WebGPU adapter. The page only asks whether there is one.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'gpu', { configurable: true, value: { requestAdapter: async () => ({}) } })
+    })
+    // The model in files of 300 KB. The decoder's weights, the last of them, wait for the test.
+    const body = Buffer.alloc(300 * 1024, 7)
+    let sendTheLast: () => void = () => undefined
+    const last = new Promise<void>((resolve) => { sendTheLast = resolve })
+    const fetched: string[] = []
+    await page.route('**/models/**', async (route: Route) => {
+      const url = route.request().url()
+      if (route.request().method() === 'HEAD') return route.fulfill({ headers: { 'content-length': String(body.length) } })
+      fetched.push(url.split('/').pop()!)
+      if (url.endsWith('decoder_q4.onnx_data')) await last
+      return route.fulfill({ body, contentType: 'application/octet-stream' })
+    })
+    await openHome(page)
+    await openSettings(page)
+    await row(page, 'Where things get named').click()
+    const naming = settings(page)
+    await expect(naming.locator('#fp-set-model')).toHaveText(/^This device needs the AI model before it can name things\. It's \d+ MB\.$/)
+    await page.screenshot({ path: testInfo.outputPath('naming-absent.png'), animations: 'disabled' })
+    expect(fetched, 'nothing downloads by itself').toEqual([])
+
+    await naming.getByRole('button', { name: 'Download it' }).click()
+    await expect.poll(() => fetched.at(-1)).toBe('decoder_q4.onnx_data')
+    await expect(naming.getByRole('progressbar', { name: 'Downloading the AI model' })).toBeVisible()
+    await expect(naming.locator('.fp-progress-meta')).toHaveText(/^\d MB of \d MB$/)
+    await page.screenshot({ path: testInfo.outputPath('naming-downloading.png'), animations: 'disabled' })
+    sendTheLast()
+    await expect(naming.locator('#fp-set-model')).toHaveText(/^The AI model is on this device, \d MB\.$/)
+    await page.screenshot({ path: testInfo.outputPath('naming-ready.png'), animations: 'disabled' })
+
+    await page.reload()
+    await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
+    await openSettings(page)
+    await row(page, 'Where things get named').click()
+    const remove = settings(page).getByRole('button', { name: 'Remove it from this device' })
+    await remove.click()
+    await expect(settings(page).getByRole('button', { name: 'Download it' })).toBeVisible()
   })
 })
 

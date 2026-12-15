@@ -107,6 +107,7 @@ import { followServerState } from './ui/no-server.ts'
 import { mountStartPrivacyLink } from './ui/legal-notices.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
 import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
+import { deviceModelSource } from './ui/fp/device-model.ts'
 import { openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
 import { roomNamed, type WalkKind } from './ui/fp/room-name.ts'
 import { openScansOnPhone, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
@@ -1011,12 +1012,19 @@ async function main() {
 
   // ── 2. Inference router & early UI mounting (prevents test timeouts) ───────
   const router = new InferenceRouter()
-  // Settings > Where things get named: the scan sheet's AI engine (Server, On-device), in the web app only.
+  // Settings > Where things get named: the scan sheet's AI engine (Server, On-device), in the web app only, with the model
+  // this browser needs before it can name things itself.
   if (!isNativeShell()) {
+    const deviceModel = deviceModelSource({
+      status: getProvisioningStatus,
+      provision: (onProgress) => provisionModel(onProgress).finally(() => { void checkStorageQuota(store, overlay) }),
+      remove: removeProvisionedModel,
+    })
     settingsNaming = {
       where: () => (router.path === 'webgpu' ? 'device' : 'server'),
       get device() { return router.hasWebGPU },
       set: (where) => router.setMode(where === 'device' ? 'webgpu' : 'server'),
+      get model() { return router.hasWebGPU ? deviceModel : null },
     }
   }
 
@@ -1750,7 +1758,7 @@ async function main() {
             break
           case 'model-failed':
           case 'unavailable':
-            overlay.setStatus(`✕ Inference unavailable${router.hasWebGPU ? '\n• Try WebGPU in the panel' : ''}`, 'sticky')
+            overlay.setStatus(`✕ Inference unavailable${router.hasWebGPU ? '\n• Settings can name things on this device' : ''}`, 'sticky')
             break
           default:
             overlay.setStatus('✕ Capture failed\n• Try again', 'sticky')
@@ -1764,13 +1772,13 @@ async function main() {
         // left the device.
         switch (e.code) {
           case 'timeout':
-            overlay.setStatus('✕ On-device timed out\n• Try again, or switch to Server', 'sticky')
+            overlay.setStatus('✕ Naming things on this device took too long\n• Try again, or use your server in Settings', 'sticky')
             break
           case 'not-provisioned':
-            overlay.setStatus('✕ Model not downloaded\n• Download it in the panel, or use Server', 'sticky')
+            overlay.setStatus('✕ The AI model isn\'t on this device\n• Download it in Settings, or use your server', 'sticky')
             break
           default:
-            overlay.setStatus('✕ On-device failed\n• Try again, or switch to Server', 'sticky')
+            overlay.setStatus('✕ This device couldn\'t name things\n• Try again, or use your server in Settings', 'sticky')
         }
       } else {
         const message = e instanceof Error ? e.message : String(e)
@@ -4062,7 +4070,7 @@ async function checkStorageQuota(store: DetectionStore, overlay: ReturnType<type
   const modelBytes = await estimateModelCacheBytes().catch(() => 0)
   overlay.setStatus(
     modelBytes > 0 && modelBytes / q.usage > 0.3
-      ? 'Storage nearly full — remove the on-device model to free space'
+      ? 'Storage nearly full\n• Remove the AI model in Settings to free space'
       : 'Storage nearly full — old sessions may not save',
   )
 }
