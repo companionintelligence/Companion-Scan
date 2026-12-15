@@ -54,6 +54,10 @@ android {
                 val screens = (findProperty("uiScreensDir") as String?)?.let { file(it) }
                     ?: layout.buildDirectory.dir("outputs/ui-screens").get().asFile
                 test.systemProperty("uiScreensDir", screens.absolutePath)
+                // The server and headset exercise the same room and camera payload.
+                val roomFixture = rootDir.parentFile.resolve("tests/fixtures/quest-room.json")
+                test.inputs.file(roomFixture)
+                test.systemProperty("questRoomFixture", roomFixture.absolutePath)
                 test.outputs.dir(screens)
             }
         }

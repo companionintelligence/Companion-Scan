@@ -39,6 +39,8 @@ import com.companionintelligence.scan.quest.scene.SceneOverlay
 import com.companionintelligence.scan.quest.scene.SceneQuestion
 import com.companionintelligence.scan.quest.scene.SceneSpeech
 import com.companionintelligence.scan.quest.scene.roomJson
+import com.companionintelligence.scan.quest.scene.RoomCapture
+import com.companionintelligence.scan.quest.scene.RoomSnapshot
 import com.companionintelligence.scan.quest.scene.intersection
 import com.companionintelligence.scan.quest.scene.overlayMarks
 import com.meta.spatial.mruk.MRUKFeature
@@ -283,6 +285,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private val speech by lazy { SceneSpeech(this) }
     private val roomIo = Executors.newSingleThreadExecutor { r -> Thread(r, "room-export") }
     private var pendingRoom: List<RoomPlane>? = null
+    private var captureRoom: RoomCapture? = null
+    private var roomQuestion: RoomSnapshot? = null
+    private val skipRoom = Runnable { onRoomDecision(false) }
 
     @OptIn(SpatialSDKExperimentalSplatAPI::class)
     override fun registerFeatures(): List<SpatialFeature> = listOf(
@@ -428,6 +433,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             qrReader.stop()
             pairing.enter("QR scanning paused. Tap Scan QR to start again.")
         }
+        // Losing focus must never approve sharing a room.
+        captureRoom = null
+        if (roomQuestion != null) onRoomDecision(false)
         // The camera is not available in the background; a running capture ends and is finalized.
         if (::capture.isInitialized) {
             capture.stop()
@@ -442,6 +450,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onDestroy() {
         speech.cancel()
         pendingRoom = null
+        main.removeCallbacks(skipRoom)
+        roomQuestion = null
         roomIo.shutdown()
         qrReader.stop()
         if (panel.shownPage == ControlPanel.Page.PAIR) pairing.cancel()
@@ -776,20 +786,61 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 return
             }
         }
+        captureRoom = if (client == null) null else RoomCapture.begin(epochs.current(), trackedPlanes())
         selection = null
         sceneGeneration++
         scanStartedMs = SystemClock.elapsedRealtime()
         message = buildString {
+            if (captureRoom != null) append("Choose Add room when you stop. ")
             append("Capturing")
             if (client != null) append(", uploading to ${client.baseUrl.host}")
             if (datasetDir != null) append(", recording ${datasetDir.name}")
         }
     }
 
+    /** Refresh containment at each end of a walk. Do not attach stale outlines after losing the viewer pose. */
+    private fun trackedPlanes(): List<RoomPlane> {
+        val head = lastPose ?: return emptyList()
+        if (!room.permitted() || SystemClock.elapsedRealtimeNanos() - lastPoseNs !in -100_000_000L..500_000_000L) {
+            return emptyList()
+        }
+        room.update(SystemClock.uptimeMillis(), head.position, force = true)
+        return room.planes
+    }
+
     override fun onStopCapture() {
+        if (roomQuestion != null) return
         capture.stop()
+        val atStart = captureRoom
+        captureRoom = null
+        val upload = uploader.status()
+        val map = atStart?.snapshot(epochs.current(), trackedPlanes())
+        if (map != null && upload.server != null && uploader.busy()) {
+            // Keep the same authenticated uploader generation open as its last frames drain.
+            roomQuestion = map
+            panel.render(snapshot())
+            panel.askAboutRoom(map.count, upload.server.toString())
+            main.postDelayed(skipRoom, 45_000)
+            return
+        }
         uploader.finish()
-        message = "Capture stopped."
+        message = if (atStart != null && map == null) "Room skipped. Check tracking and scan in one room."
+            else "Capture stopped."
+    }
+
+    override fun onRoomDecision(add: Boolean) {
+        val map = roomQuestion ?: return
+        roomQuestion = null
+        main.removeCallbacks(skipRoom)
+        val approved = map.approve(add, epochs.current(), room.permitted())
+        uploader.finish(approved)
+        message = when {
+            !add -> "Room skipped."
+            approved == null -> "Room skipped. Check tracking and room access."
+            else -> "Capture stopped."
+        }
+        panel.show(ControlPanel.Page.MAIN)
+        panel.render(snapshot())
     }
 
     /** The consent page's answer. Allow grants the server and account the page showed, then starts: Start asks again if either changed. */
@@ -809,6 +860,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      * being opened. A local dataset stays on the headset: nothing of it was sent.
      */
     override fun onWithdraw() {
+        main.removeCallbacks(skipRoom)
+        roomQuestion = null
+        captureRoom = null
         capture.stop()
         forgetScene()
         // First, so a session the uploader hands over (now, or from the worker once it opens) is this withdrawal's.
@@ -942,7 +996,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         if (!pose.isFinite() || pose.rotation.norm() < 0.5) return
         val previous = lastPose
         if (previous != null && EpochTracker.isTrackingJump(previous, pose, stamp.realtimeNs - lastPoseNs)) {
-            epochs.noteJump(stamp.realtimeNs)
+            if (epochs.noteJump(stamp.realtimeNs)) room.invalidate()
         }
         if (poses.add(stamp.realtimeNs, pose, stamp.xrTimeNs, stamp.source)) {
             lastPose = pose

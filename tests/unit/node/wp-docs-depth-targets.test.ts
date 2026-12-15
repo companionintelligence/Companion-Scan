@@ -127,5 +127,6 @@ test('Quest: the app sends no depth, and its consent screen says so', () => {
     ['meta/app/src/main/java/com/companionintelligence/scan/quest/ScanConsent.kt'],
     `something in the Quest app besides its consent text mentions depth: if it reads or sends depth, the Quest row is out of date (${ROW_HINT})`,
   )
-  assert.match(read(mentioning[0]!), /No room layout, depth images or device details are sent/, 'the consent screen says no depth is sent')
+  assert.match(read(mentioning[0]!), /Room boundaries are shared only if you choose Add room after this scan/)
+  assert.match(read(mentioning[0]!), /Depth images and device details stay on the headset/, 'the consent screen says no depth is sent')
 })

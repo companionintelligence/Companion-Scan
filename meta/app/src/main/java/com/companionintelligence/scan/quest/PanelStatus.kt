@@ -567,6 +567,11 @@ internal object PanelStatus {
             State.FINALIZING -> Status("saving session $id", Tone.BUSY)
             State.FINISHED -> when {
                 u.sent == 0 -> Status("No frames confirmed$elsewhere. Try another scan.", Tone.BAD)
+                u.room != null -> {
+                    val partial = if (u.failed > 0) " · ${u.failed} frames missing" else ""
+                    Status("Scan saved$elsewhere · ${u.room.message}$partial",
+                        if (u.room.count > 0 && u.failed == 0) Tone.OK else Tone.BUSY)
+                }
                 u.failed > 0 -> Status("session $id saved$elsewhere · ${u.failed} keyframes not sent", Tone.BUSY)
                 else -> Status("session $id saved " + (if (elsewhere.isEmpty()) "on the server" else elsewhere.trim()), Tone.OK)
             }
@@ -605,6 +610,7 @@ internal object PanelStatus {
         u.sessionId?.let { append(" — session $it") }
         append(" — sent ${u.sent}, queued ${u.queued}, skipped ${u.skipped}, failed ${u.failed}")
         if (u.finalized) append(", finalized")
+        u.room?.let { append("\n${it.message}") }
         u.lastError?.let { append("\n$it") }
         // Every delete still waiting, by server, as Unity's PendingWithdrawalStore.Describe lists them.
         Withdrawals.describe(w.waiting, w.framesOnly)?.let { append("\n$it") }
