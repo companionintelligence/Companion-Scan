@@ -19,6 +19,7 @@
  * A ratio with nothing to divide by is null, not 0 or 1.
  */
 import { runThingCorrespondence, thingLikesForScan, type DetectionLike } from '../../../server/thing_match.ts'
+import type { ObjectBox } from '../../../src/world/types.ts'
 import { bestOneToOne } from './assignment.ts'
 import type { Measurement, Plane, PredictionSet, Relation, ScalePair, TruthRoom } from './format.ts'
 import { distance3, intersectionVolume, iou3d, isSized, labelAwareIou, volume, type Box3, type SizedBox, type Vec3 } from './geometry.ts'
@@ -33,6 +34,8 @@ export interface EvalOptions {
   layoutThicknessM: number
   /** The overlap at or above which a sighting is taken to depict a truth object. */
   identityIou: number
+  /** Give the Thing matcher each sighting's box (its size and turn), as a scan's sidecar does, and not only its position. Off by default. */
+  thingSizes?: boolean
 }
 
 export const DEFAULT_IOUS = [0.25, 0.5]
@@ -357,19 +360,43 @@ export function depicts(truth: readonly SizedBox[], box: Box3, minIou: number): 
   return best
 }
 
+/** A box with a size as the oriented box (`obb`) a scan's sidecar would carry for it; null for a point. A turn is about +Y. */
+function sidecarBox(box: Box3): ObjectBox | null {
+  if (!isSized(box)) return null
+  return {
+    center: { x: box.center[0], y: box.center[1], z: box.center[2] },
+    rotation: { x: 0, y: Math.sin(box.yaw / 2), z: 0, w: Math.cos(box.yaw / 2) },
+    size: { x: box.size[0], y: box.size[1], z: box.size[2] },
+    basis: 'bbox-at-distance',
+  }
+}
+
+/** One scan's boxes as the sightings Scan's matcher takes (`thingLikesForScan`): with their size and turn when `thingSizes`. */
+export function sightingsForMatcher(set: PredictionSet, index: number, thingSizes = false): DetectionLike[] {
+  return thingLikesForScan(
+    { scanId: set.scanId, sessionId: null, capturedAt: set.capturedAt ?? new Date(Date.UTC(2000, 0, 1, 0, 0, index)).toISOString(), localToWorld: null },
+    set.boxes.map((item) => {
+      const box = thingSizes ? sidecarBox(item) : null
+      return { label: item.label, confidence: item.score ?? null, worldPos: { x: item.center[0], y: item.center[1], z: item.center[2] }, objectId: item.id, ...(box ? { box } : {}) }
+    }),
+  )
+}
+
+/** The Things Scan's matcher makes of a room's scans, oldest first, from a world with no Things. */
+export function thingsFromScans(roomId: string, scans: readonly PredictionSet[], thingSizes = false): ReturnType<typeof runThingCorrespondence> {
+  return runThingCorrespondence({ worldId: roomId, things: [], thingObservations: [] }, scans.flatMap((set, index) => sightingsForMatcher(set, index, thingSizes)), MATCH_TIME)
+}
+
 /**
  * Identity across the scans of one room, with Scan's matcher as it is: the sightings of every scan go in one run of
  * `runThingCorrespondence`, from a world with no Things, the scans oldest first. Needs two scans; null otherwise.
  */
-export function identityCounts(truth: TruthRoom, scans: readonly PredictionSet[], options: Pick<EvalOptions, 'identityIou'>): IdentityCounts | null {
+export function identityCounts(truth: TruthRoom, scans: readonly PredictionSet[], options: Pick<EvalOptions, 'identityIou' | 'thingSizes'>): IdentityCounts | null {
   if (scans.length < 2) return null
   const sightings: Array<{ scanId: string; key: string; truthId: string | null }> = []
   const likes: DetectionLike[] = []
   scans.forEach((set, index) => {
-    const found = thingLikesForScan(
-      { scanId: set.scanId, sessionId: null, capturedAt: set.capturedAt ?? new Date(Date.UTC(2000, 0, 1, 0, 0, index)).toISOString(), localToWorld: null },
-      set.boxes.map((box) => ({ label: box.label, confidence: box.score ?? null, worldPos: { x: box.center[0], y: box.center[1], z: box.center[2] }, objectId: box.id })),
-    )
+    const found = sightingsForMatcher(set, index, options.thingSizes)
     found.forEach((like, i) => {
       sightings.push({ scanId: set.scanId, key: `${like.scanId}:${like.targetId}`, truthId: depicts(truth.boxes, set.boxes[i]!, options.identityIou) })
       likes.push(like)

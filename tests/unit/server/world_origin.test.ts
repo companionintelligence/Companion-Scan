@@ -64,6 +64,7 @@ import {
   trueSessionZBearing,
   type V3,
 } from './physical_oracle.ts'
+import { runThingCorrespondence, thingLikesForScan } from '../../../server/thing_match.ts'
 import { test } from 'node:test'
 
 const LONDON = { lat: 51.5007, lng: -0.1246 }
@@ -1131,6 +1132,51 @@ test('applyPlaceGeoreference: Things and their observations follow the scans tha
   applyPlaceGeoreference(world, frameFacts(georef({ bearingDeg: 75, registeredAt: '2026-11-17T14:00:00.000Z' }), 3), host())
   assert(cDistance(world.things[0]!.position, at1) < 1e-9, 'and back')
   assert(invertAffine(a.localToWorld) !== null)
+})
+
+test('re-georeferencing carries a box with its scan and reviews its distance from a hand-placed scan', () => {
+  const world = sceneWorld()
+  const a = byName(world, 'cal-a')
+  const b = byName(world, 'cal-b')
+  move(world, 'cal-b', nudged(b.localToWorld, 0.05), 'p-b')
+  const chair = (scan: ScanManifest) => thingLikesForScan(scan, [{
+    label: 'chair', worldPos: { x: 0.4, y: 0, z: 2 },
+    box: {
+      center: { x: 0.45, y: 0.45, z: 2 }, rotation: { x: 0, y: 0, z: 0, w: 1 },
+      size: { x: 0.5, y: 0.9, z: 0.4 }, basis: 'scene-volume',
+    },
+  }])[0]!
+  const matched = runThingCorrespondence(world, [chair(a), chair(b)])
+  world.things = matched.things
+  world.thingObservations = matched.observations
+  assertEquals(world.things.length, 1)
+  const thing = world.things[0]!
+  const [first, held] = world.thingObservations
+  const pinned = structuredClone(held)
+  assertEquals(thing.review, undefined)
+
+  // The first scan turns and its calibration changes scale. Its stored box must agree with a fresh reading of its sidecar.
+  const scaled = multiplyColumnMajor(PROJECT_TRANSFORM, composeYUpTransform({ x: 0, y: 0, z: 0 }, 0, 1.2))
+  const changed = host({ 'cal-a.glb': { projectTransform: scaled, calibrationMethod: 'two-point-ground' } })
+  applyPlaceGeoreference(world, frameFacts(georef({ bearingDeg: 200 }), 2), changed)
+  const expected = chair(a).box!
+  const carried = first!.box!
+  for (const axis of ['x', 'y', 'z'] as const) {
+    assertAlmostEquals(carried.center[axis], expected.center[axis], 1e-9)
+    assertAlmostEquals(carried.size[axis], expected.size[axis], 1e-9)
+  }
+  const q = carried.rotation
+  const r = expected.rotation
+  assertAlmostEquals(Math.abs(q.x * r.x + q.y * r.y + q.z * r.z + q.w * r.w), 1, 1e-9)
+  assertEquals(held, pinned, 'the scan held by a person keeps its original observation')
+  const other = held!.box!.center
+  const distance = Math.hypot(expected.center.x - other.x, expected.center.y - other.y, expected.center.z - other.z)
+  assertEquals(thing.review?.reason, 'member-spread')
+  assertAlmostEquals(thing.review!.spreadM, distance, 1e-9)
+  assertAlmostEquals(thing.review!.limitM, 1.5 * 1.2 * 0.9, 1e-9)
+
+  applyPlaceGeoreference(world, frameFacts(georef({ bearingDeg: 75 }), 3), host())
+  assertEquals('review' in thing, false, 'the two boxes agree again')
 })
 
 test('placeFactsFor and placeSceneScan: a registration made for another alignment of the Place is not used, and a scan of an earlier alignment is not carried by this one', () => {

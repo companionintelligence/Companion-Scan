@@ -25,7 +25,7 @@ import {
   SQFT_PER_M2,
   walkEnds,
 } from '../../../server/agent_mcp/place_facts.ts'
-import { EVIDENCE_MAX, figure, type SizeValue } from '../../../server/agent_mcp/answer_contract.ts'
+import { EVIDENCE_MAX, figure, METHODS, type SizeValue } from '../../../server/agent_mcp/answer_contract.ts'
 import { changesSince, findObjects, placeIndex } from '../../../server/agent_mcp/place_queries.ts'
 import { normalizeThingLabel, runThingCorrespondence, thingLikesForScan } from '../../../server/thing_match.ts'
 import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
@@ -108,6 +108,85 @@ test('ids stay the same from one request to the next, though the matcher runs ag
   assertEquals(again.map((o) => [o.id, o.observations]), first.map((o) => [o.id, o.observations]))
   assert(first.every((o) => /^thing-[0-9a-f]{16}$/.test(o.id)), first.map((o) => o.id).join(' '))
   assertEquals(new Set(first.map((o) => o.id)).size, first.length)
+})
+
+/** A scan's sofa as the sidecar writes it: a position, and the box the capture estimated for it (`obb`). */
+const sofaSeen = (x: number, withBox: boolean) => detection('sofa', x, 1, withBox
+  ? { obb: { center: { x, y: 0.4, z: 1 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, size: { x: 2.0, y: 0.85, z: 0.9 }, basis: 'bbox-at-distance' }, placement: 'scene-plane' }
+  : {})
+
+test('one scan of a sofa from three sides contributes one sofa to the Place count (ticket 0001)', () => {
+  const scan: ScanInput = { scan: placed('scan-a'), meta: { detections: [2, 3.1, 0.9].map(x => sofaSeen(x, true)) } }
+  const { objects } = placeObjects(world(), [scan])
+  assertEquals(labelCounts(objects).map(line => [line.label, line.count.value]), [['sofa', 1]])
+  assertEquals(objects[0]!.sightings, 3)
+})
+
+test('a sofa seen from two sides is one object when both sightings have a box, and two when they have none (ticket 0001)', () => {
+  const scans = (withBox: boolean): ScanInput[] => [
+    { scan: scanManifest({ ...placed('scan-a'), capturedAt: '2026-11-10T10:00:00.000Z' }), meta: { detections: [sofaSeen(2.0, withBox)] } },
+    { scan: scanManifest({ ...placed('scan-b'), capturedAt: '2026-11-11T10:00:00.000Z' }), meta: { detections: [sofaSeen(3.1, withBox)] } },
+  ]
+  const boxed = placeObjects(world(), scans(true)).objects
+  assertEquals(boxed.length, 1, '1.1 m is inside 0.6 of a 2 m box')
+  assertEquals(boxed[0]!.sightings, 2)
+  assertEquals(placeObjects(world(), scans(false)).objects.length, 2, 'with no box the fixed 0.75 m splits them')
+  // The ids do not change from one request to the next under the new rule either.
+  const again = placeObjects(world(), scans(true)).objects
+  assertEquals(again.map((o) => [o.id, o.observations]), boxed.map((o) => [o.id, o.observations]))
+  assert(/^thing-[0-9a-f]{16}$/.test(boxed[0]!.id), boxed[0]!.id)
+})
+
+/** A stored chair and table, the chair flagged for review (its sightings spread wider than one chair allows). */
+function flaggedChair(): Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'> {
+  const thing = (thingId: string, label: string, extra: Partial<Thing> = {}): Thing => ({
+    thingId, worldId: 'world-home', canonicalLabel: label, representativeTargetId: `scan-a:${label}_001:lod`, position: { x: 1, y: 0.4, z: 2 },
+    firstSeenScanId: 'scan-a', lastSeenScanId: 'scan-a', observationIds: [`obs-${thingId}`], createdAt: '2026-11-29T21:00:00.000Z', updatedAt: '2026-11-29T21:00:00.000Z',
+    origin: 'matcher', ...extra,
+  })
+  const sighting = (thingId: string, label: string): ThingObservation => ({
+    observationId: `obs-${thingId}`, thingId, scanId: 'scan-a', sessionId: 'sess-scan-a', targetId: `scan-a:${label}_001:lod`, label, canonicalLabel: label,
+    confidence: 0.9, worldPos: { x: 1, y: 0.4, z: 2 }, observedAt: null, origin: 'matcher',
+  })
+  return world(
+    [thing('thing-chair', 'chair', { review: { reason: 'member-spread', spreadM: 1.8, limitM: 1.125 } }), thing('thing-table', 'table')],
+    [sighting('thing-chair', 'chair'), sighting('thing-table', 'table')],
+  )
+}
+
+test('an object that needs review says so, and a count that includes it is low confidence (ticket 0001)', () => {
+  const a: ScanInput = { scan: placed('scan-a'), meta: { detections: [detection('lamp', 5, 5)] } }
+  const { objects, notes } = placeObjects(flaggedChair(), [a])
+  assertEquals(objects.map((o) => [o.label, o.needsReview]).sort(), [['chair', true], ['table', false]])
+  const [chair, table] = [objects.find((o) => o.label === 'chair')!, objects.find((o) => o.label === 'table')!]
+  assertEquals([countFigure([chair]).confidence, countFigure([table]).confidence], ['low', 'medium'])
+  assertEquals(countFigure(objects).confidence, 'low', 'one object that needs review makes the count of them all low')
+  assertEquals(labelCounts(objects).map((l) => [l.label, l.count.confidence]), [['chair', 'low'], ['table', 'medium']])
+  assertEquals(countFigure(objects).value, 2, 'it is still counted: the flag only says how far to trust the count')
+  assert(notes.some((n) => n.startsWith('1 object needs review: its sightings are spread wider than its size allows')), notes.join(' | '))
+  // Seats go by the same count.
+  assertEquals(estimateSeating(objects).seats.confidence, 'low')
+  // find_object lists it with the flag.
+  assertEquals(findObjects(placeObjects(flaggedChair(), [a]).things, 'chair', placeIndex([a], [])).map((found) => [found.label, found.needsReview]), [['chair', true]])
+  assertEquals(findObjects(placeObjects(flaggedChair(), [a]).things, 'table', placeIndex([a], [])).map((found) => [found.label, found.needsReview]), [['table', false]])
+})
+
+test('objects of a world with no flag do not need review, and the count keeps its confidence', () => {
+  const scan: ScanInput = { scan: placed('scan-a'), meta: { detections: [detection('chair', 1, 1)] } }
+  const { objects, notes } = placeObjects(world(), [scan])
+  assertEquals(objects.map((o) => o.needsReview), [false])
+  assertEquals(countFigure(objects).confidence, 'medium')
+  assert(!notes.some((n) => n.includes('needs review') || n.includes('need review')), notes.join(' | '))
+})
+
+test("the merge note states the rule by size, and the count's method says how objects were merged (ticket 0001)", () => {
+  const scan: ScanInput = { scan: placed('scan-a'), meta: { detections: [detection('chair', 1, 1)] } }
+  const note = placeObjects(world(), [scan]).notes.find((n) => n.startsWith('Objects come from a small vision model'))
+  assert(note !== undefined)
+  assert(note.includes("within 0.6 of their boxes' mean longest side (at least 0.75 m for an estimated box) or their boxes overlap, and within 0.75 m when either has no box"), note)
+  assert(note.includes('Within one scan, the estimated floor and the fallback radius are 0.4 m'), note)
+  assert(!note.includes('merge only within 0.75 m'), note)
+  assertEquals(METHODS['thing-count'], 'objects after repeat sightings of one kind were merged, by size or overlapping boxes')
 })
 
 test('two scans outside the Place frame are counted on their own, and the answer says so', () => {
@@ -262,7 +341,7 @@ function obj(label: string, size?: SizeValue, extra: Partial<PlaceObject> = {}):
   const id = `${label}-${++seq}`
   const evidence = [`obs-${id}`]
   return {
-    id, label, category: 'furniture', sightings: 1, observations: evidence, scanIds: ['s'],
+    id, label, category: 'furniture', sightings: 1, needsReview: false, observations: evidence, scanIds: ['s'],
     position: { ...figure({ x: 0, y: 0, z: 0 }, 'm', 'measured', 'depth', 'medium', evidence), frame: 'scan' },
     colors: [], materials: [],
     ...(size ? { size: figure(size, 'm', 'estimated', 'vision-model', 'low', evidence) } : {}),
@@ -586,6 +665,45 @@ function twoWalks() {
 
 const edit = (patchId: string, targetId: string, fields: Partial<EditPatch>): EditPatch => ({
   patchId, worldId: 'world-home', scope: 'object', scanId: targetId.split(':')[0]!, targetId, createdAt: '2026-12-10T08:00:00Z', ...fields,
+})
+
+test('only visible sightings contribute to review and count confidence in stored and in-memory answers', () => {
+  const chair = (id: string, x: number, side: number): ScanInput => ({
+    scan: placed(id),
+    meta: { detections: [detection('chair', x, 1, {
+      objectId: 'chair_001', placement: 'scene-plane',
+      obb: { center: { x, y: 0.4, z: 1 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, size: { x: side, y: side, z: side }, basis: 'bbox-at-distance' },
+    })] },
+  })
+  const stored = (scans: ScanInput[]) => {
+    const result = runThingCorrespondence(world(), scans.flatMap(({ scan, meta }) => thingLikesForScan(scan,
+      readSidecarDetections(meta['detections']).map((d) => ({ ...d, box: d.obb })))))
+    return world(result.things, result.observations)
+  }
+  const scans = [chair('walk-a', 0, 0.2), chair('walk-b', 0.6, 0.2)]
+  const hideB = edit('hide-b', 'walk-b:chair_001:lod', { visible: false })
+  for (const source of [world(), stored(scans)]) {
+    const answer = placeObjects({ ...source, editPatches: [hideB] }, scans)
+    assertEquals(answer.objects.map((o) => [o.sightings, o.needsReview]), [[1, false]])
+    assertEquals(countFigure(answer.objects).confidence, 'medium')
+    assertEquals(estimateSeating(answer.objects).seats.confidence, 'medium')
+    assert(!answer.notes.some((note) => note.includes('needs review')))
+    assertEquals(findObjects(answer.things, 'chair', placeIndex(scans, [])).map((o) => o.needsReview), [false])
+    assertEquals(placeObjects(source, scans).objects.map((o) => [o.sightings, o.needsReview]), [[2, true]], 'hiding does not mutate the stored flag')
+  }
+  // A sidecar now marks the outlier as a guess. Its old stored observation is omitted, just like a hidden one.
+  const guess = { scan: placed('walk-b'), meta: { detections: [detection('chair', 0.6, 1, { objectId: 'chair_001', placement: 'fallback' })] } }
+  assertEquals(placeObjects(stored(scans), [scans[0]!, guess]).objects.map((o) => [o.sightings, o.needsReview]), [[1, false]])
+
+  // Hiding the representative can also expose an over-merge. The first visible box is now the one that sets the limit.
+  const wider = [chair('walk-first', 0, 1), ...scans]
+  const hideFirst = edit('hide-first', 'walk-first:chair_001:lod', { visible: false })
+  for (const source of [world(), stored(wider)]) {
+    assertEquals(placeObjects(source, wider).objects.map((o) => [o.sightings, o.needsReview]), [[3, false]])
+    const shown = placeObjects({ ...source, editPatches: [hideFirst] }, wider)
+    assertEquals(shown.objects.map((o) => [o.sightings, o.needsReview]), [[2, true]])
+    assertEquals(countFigure(shown.objects).confidence, 'low')
+  }
 })
 
 test('an agent hears what a person did on any walk: the name and brand, the deletions, and where they moved it', () => {

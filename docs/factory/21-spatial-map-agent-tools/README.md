@@ -38,7 +38,7 @@ At planning time (`f6d8bff`; checked again at `f5d7215`), the agent MCP's read-o
 
 | # | Ticket | Tool(s) added | Status |
 |---|---|---|---|
-| 0001 | [Size-relative merge of repeat sightings](0001-size-relative-thing-merge.md) | none | planned |
+| 0001 | [Size-relative merge of repeat sightings](0001-size-relative-thing-merge.md) | none | partial: built in #466, but for the corpus counts |
 | 0002 | [Place readiness in answers, and clean-up guidance](0002-place-readiness-guidance.md) | none (`describe_place` gains `readiness`) | planned |
 | 0003 | [Spatial map per frame](0003-spatial-map.md) | `get_spatial_map` | planned |
 | 0004 | [Occupancy grid](0004-occupancy-grid.md) | none (used by 0009 to 0011) | planned |
@@ -204,7 +204,7 @@ This wave's atlas pass adds:
 Scan assist, the stdio MCP server behind `SCAN_ASSIST=1`, had no atlas entry either. This wave does not change it, so the
 pass leaves that gap for a wave that does.
 
-Every diff is marked planned. No ticket has been built.
+Every diff is marked planned except 0001's, which is done (#466) but for the corpus counts its ticket asks for. No other ticket has been built.
 
 ## Verification available on this machine
 

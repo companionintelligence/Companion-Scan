@@ -1,25 +1,77 @@
+/*
+ * The size-relative rule that decides whether a sighting is a Thing already on file (`sameObjectBySize`, MERGE_CENTER_FRACTION)
+ * and the review flag on a Thing whose sightings spread too wide (`reviewOf`, REVIEW_SPREAD_FACTOR) are translated from
+ * `deduplicate_detections` and the functions around it in openreality's core/vggt_slam/object_detector.py, at commit 86f545d
+ * (lines 50 to 252 and 395 to 472): https://github.com/reality-opened/openreality. The rest of this file is not.
+ *
+ * What the translation changes: the candidate is a Thing and its representative is the sighting that made it
+ * (`Thing.representativeTargetId`), not the most confident member of a cluster; two measured boxes may be as near as
+ * THING_MOVED_MIN_M, and other pairs use the within-scan or cross-scan floor, where openreality has no metre threshold at all;
+ * boxes that only touch are two objects (the overlap test is strict, openreality's is not); no fused box is made, since a Thing
+ * keeps its sightings and its position as the matcher always set them; and there is no switch to turn the rule off.
+ *
+ * openreality's licence, which applies to what is translated:
+ *
+ * BSD 2-Clause License
+ *
+ * Copyright (c) 2026, Open Reality (reality-opened)
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice, this
+ *    list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
 import { identityMatrix, transformPoint } from '../src/world/geo.ts'
 import { isInPlaceFrame, type PlaceFrameFacts } from '../src/world/frame-generations.ts'
+import { decomposeMat4, isMatrix16 } from '../src/world/mat4.ts'
 import { type FactsWithSources, isFactsEmpty, mergeFacts, OBJECT_FACT_KEYS, sourcesFor } from '../src/shared/object-facts.ts'
+import { multiplyQuat } from '../src/shared/object-move.ts'
 import { earliestSighting, latestSighting } from '../src/shared/thing_tags.ts'
 import type {
-  ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingChangeKind, ThingObservation, Vec3, WorldProject,
+  ObjectBox, ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingChangeKind, ThingObservation, ThingReview, Vec3,
+  WorldProject,
 } from '../src/world/types.ts'
 import { CORE_LABELS, normalizeDetections } from './prompt.ts'
+import { MEASURED_BOX_BASES } from './world/sidecar_detections.ts'
 
 export { earliestSighting, latestSighting }
 export const THING_MATCH_RADIUS_M = 0.75
 export const THING_MOVED_MIN_M = 0.15
 export const THING_COVERAGE_RADIUS_M = 3.0
 /**
- * How far apart two sightings of one scan may be and still be one object: the capture's own merge radius (DEDUP_RADIUS_M in
- * src/spatial/resolver.ts, which imports three.js and so cannot be imported here). A scan lists an object once, so two records
- * of one kind closer than this are the same object seen again, and two further apart are two objects, however near both are
- * to a Thing already on file. THING_MATCH_RADIUS_M is wider because it must also cover an object that was moved and the
- * alignment error between two scans; neither is at work inside one scan.
+ * The capture's own merge radius (DEDUP_RADIUS_M in src/spatial/resolver.ts, which imports three.js). This is the
+ * within-scan fallback and the floor for estimated boxes. Across scans THING_MATCH_RADIUS_M also allows for alignment
+ * error and objects that have moved.
  */
 export const THING_SAME_SCAN_RADIUS_M = 0.4
 export const MAX_THINGS_PER_WORLD = 5000
+/**
+ * Two sightings of one kind are one object when their boxes' centres are closer than this fraction of the mean of the two
+ * boxes' longest sides (`sameObjectBySize`): the rule is size-relative, so a sofa seen from two sides is one object and two
+ * chairs side by side are two.
+ */
+export const MERGE_CENTER_FRACTION = 0.6
+/**
+ * A Thing whose sightings spread over more than this many times the longest side of its representative's box is flagged for
+ * review (`reviewOf`): that spread is the shape an over-merge takes, so it is shown rather than hidden.
+ */
+export const REVIEW_SPREAD_FACTOR = 1.5
 
 /**
  * Folds the capture canon in server/prompt.ts does not make, applied only to a
@@ -67,6 +119,8 @@ export interface DetectionLike {
   confidence?: number | null
   worldPos: Vec3
   observedAt?: string | null
+  /** The sighting's box in the same frame as `worldPos` (the Place frame once `thingLikesForScan` has carried it), when it has one. */
+  box?: ObjectBox
   /** How the capture found `worldPos`, when the sidecar says (`isGuessedPlacement`). */
   placement?: ObjectPlacement
   /**
@@ -178,8 +232,33 @@ export function sameThingKind(thingLabel: string, label: string): boolean {
   return thingLabel === normalizeThingLabel(label) || thingLabel === legacyThingLabel(label)
 }
 
+/** The longest of a box's three sides, metres. */
+export function longestSide(box: Pick<ObjectBox, 'size'>): number {
+  return Math.max(box.size.x, box.size.y, box.size.z)
+}
+
 /**
- * The Things near `pos` that a sighting of `label` could be. Those filed under
+ * Whether a sighting with box `a` is the same object as a Thing whose representative has box `b`. Their centres are closer than
+ * the larger of MERGE_CENTER_FRACTION of the mean of their longest sides and a floor (THING_MOVED_MIN_M when both boxes were
+ * measured by the runtime, else the estimated floor for this scan or across scans),
+ * or their boxes overlap: the distance between the centres is under half the sum of the sizes on every axis, each box taken
+ * as axis-aligned whatever its rotation. Both comparisons are strict. Face contact alone does not count as overlap.
+ */
+export function sameObjectBySize(a: ObjectBox, b: ObjectBox, estimatedFloorM = THING_MATCH_RADIUS_M): boolean {
+  const measured = MEASURED_BOX_BASES.has(a.basis) && MEASURED_BOX_BASES.has(b.basis)
+  const reach = Math.max(MERGE_CENTER_FRACTION * (longestSide(a) + longestSide(b)) / 2, measured ? THING_MOVED_MIN_M : estimatedFloorM)
+  const dx = Math.abs(a.center.x - b.center.x)
+  const dy = Math.abs(a.center.y - b.center.y)
+  const dz = Math.abs(a.center.z - b.center.z)
+  if (Math.hypot(dx, dy, dz) < reach) return true
+  return dx < (a.size.x + b.size.x) / 2 && dy < (a.size.y + b.size.y) / 2 && dz < (a.size.z + b.size.z) / 2
+}
+
+/**
+ * The Things near `pos` that a sighting of `label` could be. Near is `sameObjectBySize` when the sighting has a box
+ * (`bySize.box`) and the Thing's representative has one (`bySize.representativeBox`, the box of the sighting that made it):
+ * each candidate is tested on its own representative, never on a box grown from several sightings, so Things cannot chain across
+ * a room. Otherwise it is today's rule: the Thing's position within THING_MATCH_RADIUS_M of `pos`. Those filed under
  * its canon, when there are any; only when there are none, those filed under
  * the old normaliser's name. The legacy name is a fallback, never a peer: a
  * stored `swivel` (the old first word) beside a `chair` would otherwise be two
@@ -190,8 +269,12 @@ export function thingCandidates<T extends Pick<Thing, 'canonicalLabel' | 'positi
   things: readonly T[],
   label: string,
   pos: Vec3,
+  bySize?: { box: ObjectBox; representativeBox: (thing: T) => ObjectBox | undefined },
 ): T[] {
-  const near = things.filter(thing => distance(thing.position, pos) <= THING_MATCH_RADIUS_M)
+  const near = things.filter(thing => {
+    const representative = bySize?.representativeBox(thing)
+    return bySize && representative ? sameObjectBySize(bySize.box, representative) : distance(thing.position, pos) <= THING_MATCH_RADIUS_M
+  })
   const canonical = normalizeThingLabel(label)
   const byCanon = near.filter(thing => thing.canonicalLabel === canonical)
   if (byCanon.length > 0) return byCanon
@@ -208,6 +291,8 @@ export interface ScanDetectionInput {
   objectId?: string
   /** How the capture found `worldPos`, when the sidecar says (`isGuessedPlacement`). */
   placement?: ObjectPlacement
+  /** The sidecar's oriented box (`obb`), in the scan's own frame like `worldPos`. */
+  box?: ObjectBox
   aiLabel?: string
   description?: string
   facts?: ObjectFacts
@@ -223,6 +308,35 @@ export function isGuessedPlacement(placement: ObjectPlacement | undefined): bool
   return placement === 'fallback'
 }
 
+/** How far apart the three axis scales of a placement may be, as a fraction of the first, and still be one scale. */
+const SCALE_TOLERANCE = 1e-3
+
+/**
+ * A box in a scan's frame as the Place frame has it: the centre through the scan's `localToWorld`, the rotation turned by the
+ * matrix's rotation, the sides scaled by the matrix's one scale. Undefined when the matrix is not a rotation with one positive
+ * scale (a mirror, a skew or a scale that differs by axis would turn a box into something that is not one), or when a number
+ * comes out that is not finite.
+ */
+export function boxInPlaceFrame(matrix: number[], box: ObjectBox): ObjectBox | undefined {
+  if (!isMatrix16(matrix) || matrix[3] !== 0 || matrix[7] !== 0 || matrix[11] !== 0 || matrix[15] !== 1) return undefined
+  const { rotation: turn, scale } = decomposeMat4(matrix)
+  const s = scale.x
+  if (!(s > 0) || Math.abs(scale.y - s) > SCALE_TOLERANCE * s || Math.abs(scale.z - s) > SCALE_TOLERANCE * s) return undefined
+  // Equal lengths alone still allow shear. Test each column pair in units of the squared scale.
+  const dot = (i: number, j: number) => matrix[i]! * matrix[j]! + matrix[i + 1]! * matrix[j + 1]! + matrix[i + 2]! * matrix[j + 2]!
+  if (Math.max(Math.abs(dot(0, 4)), Math.abs(dot(0, 8)), Math.abs(dot(4, 8))) > 1e-6 * s * s) return undefined
+  const turned = multiplyQuat(turn, box.rotation)
+  const length = Math.hypot(turned.x, turned.y, turned.z, turned.w)
+  const carried: ObjectBox = {
+    center: transformPoint(matrix, box.center),
+    rotation: { x: turned.x / length, y: turned.y / length, z: turned.z / length, w: turned.w / length },
+    size: { x: box.size.x * s, y: box.size.y * s, z: box.size.z * s },
+    basis: box.basis,
+  }
+  const numbers = [...Object.values(carried.center), ...Object.values(carried.rotation), ...Object.values(carried.size)]
+  return numbers.every(Number.isFinite) && carried.size.x > 0 && carried.size.y > 0 && carried.size.z > 0 ? carried : undefined
+}
+
 /**
  * One scan's detections, ready for correspondence. Each position arrives in the scan's own
  * session frame, so it goes through the scan's localToWorld into the Place frame. Without
@@ -233,6 +347,9 @@ export function isGuessedPlacement(placement: ObjectPlacement | undefined): bool
  * The targetId is the editor's id for the GLB node, `${scanId}:<node name>:lod`. A sidecar from 0.2.2 on names the node
  * (`objectId`); an older one does not, and the name is rebuilt as src/export/gltf.ts numbers its boxes, which holds only
  * while the sidecar lists every box in the GLB's order.
+ *
+ * A detection's box goes through the same matrix (`boxInPlaceFrame`): its centre is moved, its rotation turned and its sides
+ * scaled with the scan. One that cannot be carried is left off, and the sighting is matched as one with no box.
  */
 export function thingLikesForScan(
   scan: { scanId: string; sessionId: string | null; capturedAt?: string | null; localToWorld?: number[] | null },
@@ -242,6 +359,7 @@ export function thingLikesForScan(
   return withPositions.map((detection, index) => {
     const safeName = detection.label.replace(/[^a-zA-Z0-9]/g, '_').replace(/^_+/, '') || 'Object'
     const name = detection.objectId ?? `${safeName}_${String(index + 1).padStart(3, '0')}`
+    const box = detection.box ? boxInPlaceFrame(matrix, detection.box) : undefined
     return {
       scanId: scan.scanId,
       sessionId: scan.sessionId,
@@ -250,6 +368,7 @@ export function thingLikesForScan(
       confidence: detection.confidence,
       worldPos: transformPoint(matrix, detection.worldPos),
       observedAt: scan.capturedAt,
+      ...(box ? { box } : {}),
       ...(detection.placement ? { placement: detection.placement } : {}),
       ...(detection.aiLabel ? { aiLabel: detection.aiLabel } : {}),
       ...(detection.description ? { description: detection.description } : {}),
@@ -315,7 +434,7 @@ function bestDescription(
 
 /**
  * Where a Thing is: where the latest scan that saw it saw it, and the middle of those sightings when that scan saw it
- * more than once (the same object, seen again within THING_SAME_SCAN_RADIUS_M). Undefined when there are no sightings.
+ * more than once (the same object, seen from several sides). Undefined when there are no sightings.
  */
 export function thingPositionFrom(
   sightings: ReadonlyArray<Pick<ThingObservation, 'scanId' | 'worldPos' | 'observedAt'>>,
@@ -349,6 +468,34 @@ export function thingStateFrom(
   }
 }
 
+/**
+ * Whether a Thing's sightings spread wider than one object of its size allows: the largest distance between any two of them
+ * (the middle of its box when it has one, else its position) over REVIEW_SPREAD_FACTOR times the longest side of its
+ * representative's box, or times THING_MATCH_RADIUS_M when the representative has none. Undefined for a Thing with fewer than two
+ * sightings, and for one that is within its limit.
+ */
+export function reviewOf(
+  thing: Pick<Thing, 'representativeTargetId'>,
+  seen: ReadonlyArray<Pick<ThingObservation, 'targetId' | 'worldPos' | 'box'>>,
+): ThingReview | undefined {
+  if (seen.length < 2) return undefined
+  const centres = seen.map(sighting => sighting.box?.center ?? sighting.worldPos)
+  let spreadM = 0
+  for (let i = 0; i < centres.length; i++) {
+    for (let j = i + 1; j < centres.length; j++) spreadM = Math.max(spreadM, distance(centres[i]!, centres[j]!))
+  }
+  const representative = seen.find(sighting => sighting.targetId === thing.representativeTargetId)
+  const limitM = REVIEW_SPREAD_FACTOR * (representative?.box ? longestSide(representative.box) : THING_MATCH_RADIUS_M)
+  return spreadM > limitM ? { reason: 'member-spread', spreadM, limitM } : undefined
+}
+
+/** Sets or takes off a Thing's review flag as its sightings now say (`reviewOf`). */
+export function settleReview(thing: Thing, seen: readonly ThingObservation[]): void {
+  const review = reviewOf(thing, seen)
+  if (review) thing.review = review
+  else delete thing.review
+}
+
 export interface ThingPruneResult {
   things: Thing[]
   observations: ThingObservation[]
@@ -378,12 +525,17 @@ function thingFromSightings(thing: Thing, seen: readonly ThingObservation[], now
   }
   const first = earliestSighting(seen)
   const last = latestSighting(seen)
-  if (!first || !last) return next // a Thing a person placed, with no sighting left: its own words stay
+  if (!first || !last) {
+    // A Thing a person placed, with no sighting left: its own words stay.
+    delete next.review
+    return next
+  }
   const description = bestDescription(seen)
   if (description) next.description = description
   else delete next.description
   next.firstSeenScanId = first.scanId
   if (!seen.some(sighting => sighting.targetId === thing.representativeTargetId)) next.representativeTargetId = first.targetId
+  settleReview(next, seen)
   Object.assign(next, thingStateFrom(seen)!)
   return next
 }
@@ -511,6 +663,8 @@ function writeObservation(run: MatchRun, detection: DetectionLike, thing: Thing)
     worldPos: detection.worldPos,
     observedAt: detection.observedAt ?? null,
     origin: existing?.origin ?? 'matcher',
+    ...(detection.box ? { box: detection.box } : {}),
+    ...(detection.placement ? { placement: detection.placement } : {}),
     ...(description ? { description } : {}),
     ...(!isFactsEmpty(facts.facts) ? { facts: facts.facts, factSources: facts.sources } : {}),
   }
@@ -539,19 +693,12 @@ function settlePosition(run: MatchRun, thing: Thing): void {
 }
 
 /**
- * One scan's detections, matched to the Things on file. A scan lists each object it found once, so its sightings are
- * different objects, and the rules follow from that:
+ * One scan's detections, matched to the Things on file.
  *
- *  1. A sighting already on file keeps its Thing. A Thing does not keep two of them further apart than
- *     THING_SAME_SCAN_RADIUS_M: a pair an older run fused (two chairs 0.5 m apart) is told apart again, the sighting the
- *     Thing began with staying and the other taking a Thing of its own. A sighting a person pinned (origin 'user') is
- *     never moved.
- *  2. A new sighting goes to the nearest Thing of its kind within THING_MATCH_RADIUS_M that holds no other sighting of
- *     this scan, the nearest pair of sighting and Thing first. Two candidates are not a reason to make a third Thing
- *     (that made a new one at every rescan, since each new Thing was one more candidate): the nearer wins, and the
- *     ambiguity is recorded.
- *  3. What is left joins a Thing this scan already has only when it is within THING_SAME_SCAN_RADIUS_M of a sighting
- *     that Thing holds, which is the same object seen again. Otherwise it is a new Thing.
+ *  1. Retain filed sightings with their Thing, splitting old over-merges under the same rule used for fresh sightings.
+ *     Keep the representative first and never move a pinned sighting.
+ *  2. Assign new sightings to free Things of their kind, nearest candidate pair first. Record ambiguous choices.
+ *  3. Match remaining sightings against this scan's anchors (`sameScanDistance`), else make new Things.
  */
 function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void {
   const { things, observations } = run
@@ -568,24 +715,25 @@ function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void 
     if (list) list.push(detection)
     else onFile.set(existing.thingId, [detection])
   }
-  const anchors = new Map<string, Vec3[]>()
+  const anchors = new Map<string, DetectionLike[]>()
   const released = new Set<DetectionLike>()
   for (const [thingId, sightings] of onFile) {
     const thing = things.get(thingId)!
     const ordered = [...sightings].sort((a, b) => Number(b.targetId === thing.representativeTargetId) - Number(a.targetId === thing.representativeTargetId))
-    const kept: Vec3[] = []
+    const kept: DetectionLike[] = []
     for (const detection of ordered) {
       const pinned = observations.get(naturalKey(detection))!.origin === 'user'
-      if (kept.length > 0 && !pinned && nearestDistance(detection.worldPos, kept) > THING_SAME_SCAN_RADIUS_M) {
+      // Adding box metadata must not split an existing assignment that passed the capture radius.
+      if (kept.length > 0 && !pinned && sameScanDistance(detection, kept, true) === Infinity) {
         released.add(detection)
         continue
       }
-      kept.push(detection.worldPos)
+      kept.push(detection)
       writeObservation(run, detection, thing)
     }
     anchors.set(thingId, kept)
   }
-  const claim = (thing: Thing, at: Vec3): void => {
+  const claim = (thing: Thing, at: DetectionLike): void => {
     const held = anchors.get(thing.thingId)
     if (held) held.push(at)
     else anchors.set(thing.thingId, [at])
@@ -595,10 +743,20 @@ function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void 
   // 2. The nearest pairs of new sighting and free Thing first.
   const order = new Map([...things.keys()].map((id, index) => [id, index]))
   const free = [...things.values()].filter(thing => !anchors.has(thing.thingId))
+  // The box of each free Thing's representative: the sighting that made it. A free Thing has no sighting of this scan, so these
+  // do not change while the scan is matched.
+  const representativeBoxes = new Map<string, ObjectBox | undefined>()
+  const representativeBox = (thing: Thing): ObjectBox | undefined => {
+    if (!representativeBoxes.has(thing.thingId)) {
+      const held = run.sightings.get(thing.thingId)?.values() ?? []
+      representativeBoxes.set(thing.thingId, [...held].find(sighting => sighting.targetId === thing.representativeTargetId)?.box)
+    }
+    return representativeBoxes.get(thing.thingId)
+  }
   const pairs: Array<{ index: number; thing: Thing; d: number }> = []
   const candidates = new Map<number, Thing[]>()
   fresh.forEach((detection, index) => {
-    const found = thingCandidates(free, kindOf(detection), detection.worldPos)
+    const found = thingCandidates(free, kindOf(detection), detection.worldPos, detection.box ? { box: detection.box, representativeBox } : undefined)
     if (found.length > 1) candidates.set(index, found)
     for (const thing of found) pairs.push({ index, thing, d: distance(thing.position, detection.worldPos) })
   })
@@ -621,11 +779,11 @@ function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void 
       thing.changeKind = moved ? 'moved' : 'matched'
     } else {
       let nearest = Infinity
-      for (const [thingId, positions] of anchors) {
+      for (const [thingId, sights] of anchors) {
         const held = things.get(thingId)!
         if (!sameThingKind(held.canonicalLabel, kindOf(detection))) continue
-        const d = nearestDistance(detection.worldPos, positions)
-        if (d <= THING_SAME_SCAN_RADIUS_M && d < nearest) {
+        const d = sameScanDistance(detection, sights)
+        if (d < nearest) {
           nearest = d
           thing = held
         }
@@ -649,7 +807,7 @@ function matchScan(run: MatchRun, scanId: string, group: DetectionLike[]): void 
       }
       things.set(thing.thingId, thing)
     }
-    claim(thing, detection.worldPos)
+    claim(thing, detection)
     writeObservation(run, detection, thing)
 
     const found = candidates.get(index)
@@ -719,6 +877,7 @@ export function runThingCorrespondence(
     }
     const description = bestDescription(seen)
     if (description) thing.description = description
+    settleReview(thing, seen)
     const state = thing.origin === 'user' ? undefined : thingStateFrom(seen)
     if (state) {
       thing.position = state.position
@@ -736,9 +895,16 @@ function distance(a: Vec3, b: Vec3): number {
   return Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2)
 }
 
-function nearestDistance(pos: Vec3, among: readonly Vec3[]): number {
+/** Distance for repeat views in a single scan, or Infinity if they cannot match. Use the first box so a series
+ * of overlapping views cannot bridge the room. Without both boxes keep the original nearest-position test. */
+function sameScanDistance(detection: DetectionLike, held: readonly DetectionLike[], alreadyFiled = false): number {
+  const anchor = held[0]?.box
+  if (anchor && detection.box) {
+    if (sameObjectBySize(detection.box, anchor, THING_SAME_SCAN_RADIUS_M)) return distance(detection.box.center, anchor.center)
+    if (!alreadyFiled) return Infinity
+  }
   let best = Infinity
-  for (const other of among) best = Math.min(best, distance(pos, other))
-  return best
+  for (const other of held) best = Math.min(best, distance(detection.worldPos, other.worldPos))
+  return best <= THING_SAME_SCAN_RADIUS_M ? best : Infinity
 }
 

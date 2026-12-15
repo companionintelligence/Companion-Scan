@@ -178,6 +178,58 @@ test('a Scan world file reads as one box per Thing: the position is the centre, 
   assert.match(message(() => fromScanWorld(world, 'w1.json')), /the room is not named/)
 })
 
+test('a Scan world file reads a Thing\'s size and turn from its representative observation\'s box, ahead of its facts', () => {
+  const quarterTurn = { x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }
+  const box = (size: { x: number; y: number; z: number }, center = { x: 9, y: 9, z: 9 }) => ({ center, rotation: quarterTurn, size, basis: 'bbox-at-distance' })
+  const world = {
+    worldId: 'w2',
+    things: [
+      { thingId: 'a', canonicalLabel: 'couch', representativeTargetId: 'scan-a:couch_001:lod', position: { x: 1, y: 0.4, z: 2 }, facts: { lengthMm: 1000, widthMm: 1000, heightMm: 1000 } },
+      { thingId: 'b', canonicalLabel: 'chair', representativeTargetId: 'scan-a:chair_001:lod', position: { x: 0, y: 0.45, z: 0 }, facts: { lengthMm: 500, widthMm: 500, heightMm: 900 } },
+      { thingId: 'c', canonicalLabel: 'plant', representativeTargetId: 'scan-a:plant_001:lod', position: { x: 3, y: 0.5, z: 0 } },
+    ],
+    thingObservations: [
+      { thingId: 'a', targetId: 'scan-a:couch_001:lod', confidence: 0.7, box: box({ x: 2, y: 0.85, z: 0.9 }) },
+      // Another sighting's box is not the Thing's: it is the representative's that gives the size.
+      { thingId: 'a', targetId: 'scan-b:couch_001:lod', confidence: 0.6, box: box({ x: 9, y: 9, z: 9 }) },
+      { thingId: 'b', targetId: 'scan-a:chair_001:lod', confidence: 0.8 },
+      { thingId: 'c', targetId: 'scan-a:plant_001:lod', confidence: null, box: null },
+    ],
+  }
+  const set = fromScanWorld(world, 'w2.json', { roomId: 'w2' })
+  const [a, b, c] = set.boxes
+  assert.deepEqual(a!.center, [1, 0.4, 2], 'the position is the centre, whatever centre the box has')
+  assert.deepEqual(a!.size!.map((side) => Math.round(side * 1e9) / 1e9), [2, 0.85, 0.9])
+  near(a!.yaw, Math.PI / 2)
+  assert.equal(a!.score, 0.7)
+  assert.deepEqual(b!.size, [0.5, 0.9, 0.5], 'a Thing whose representative has no box is sized by its facts, as before')
+  assert.equal(c!.size, null)
+  const notes = set.notes.join('\n')
+  assert.match(notes, /1 Thing has no size in its facts: it has no box to overlap/)
+  assert.match(notes, /a Thing has no rotation: the boxes made from facts are not turned/)
+
+  // Only Things with a box: no note about missing sizes or turns.
+  const onlyBoxed = fromScanWorld({ worldId: 'w3', things: [world.things[0]], thingObservations: [world.thingObservations[0]] }, 'w3.json', { roomId: 'w3' })
+  assert.deepEqual(onlyBoxed.notes, [])
+})
+
+test('a Thing\'s box that leans is scored as its axis-aligned bound, and a wrong box is refused with the field named', () => {
+  const lean = { x: Math.sin(Math.PI / 8), y: 0, z: 0, w: Math.cos(Math.PI / 8) }
+  const file = (box: unknown): unknown => ({
+    worldId: 'w',
+    things: [{ thingId: 'a', canonicalLabel: 'sofa', representativeTargetId: 'x:sofa:lod', position: { x: 0, y: 1, z: 0 } }],
+    thingObservations: [{ thingId: 'a', targetId: 'x:sofa:lod', confidence: 0.5, box }],
+  })
+  const set = fromScanWorld(file({ center: { x: 0, y: 1, z: 0 }, size: { x: 2, y: 1, z: 1 }, rotation: lean, basis: 'scene-volume' }), 'w.json', { roomId: 'w' })
+  assert.match(set.notes.join('\n'), /1 Thing's box leans more than \d+ degrees and is scored as its axis-aligned bound/)
+  assert.ok(set.boxes[0]!.size![1]! > 1, 'the bound is taller than the box')
+  const ok = { center: { x: 0, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, basis: 'bbox-at-distance' }
+  assert.match(message(() => fromScanWorld(file({ ...ok, size: { x: 2, y: 0, z: 1 } }), 'w.json', { roomId: 'w' })), /thingObservations\[0\]\.box\.size: must have three sides greater than zero/)
+  assert.match(message(() => fromScanWorld(file({ ...ok, size: { x: 2, y: 1 } }), 'w.json', { roomId: 'w' })), /thingObservations\[0\]\.box\.size\.z: must be a finite number/)
+  assert.match(message(() => fromScanWorld(file({ size: { x: 1, y: 1, z: 1 }, rotation: { x: 0, y: 0, z: 0 } }), 'w.json', { roomId: 'w' })), /thingObservations\[0\]\.box\.rotation\.w: must be a finite number/)
+  assert.match(message(() => fromScanWorld(file('big'), 'w.json', { roomId: 'w' })), /thingObservations\[0\]\.box/)
+})
+
 test('a scan sidecar reads through the server reader: an oriented box where there is one, else the facts, else a point; aiLabel names the kind', () => {
   const sidecar = {
     detections: [

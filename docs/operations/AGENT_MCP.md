@@ -145,11 +145,11 @@ its newest 12 sightings and scans, with `observationsOmitted` and `scanIdsOmitte
 | --- | --- |
 | `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |
 | `describe_place` | One Place at a glance: its scans (each with its id and how many camera frames it keeps), its Areas, floor area, object counts, seats, object colours and materials. |
-| `list_objects` | Objects after repeat sightings merged, with where each was last seen, the ids of its sightings and its `facts` (subcategory, brand, model and condition, each with its basis; left out for an object with none), filterable by label (see [matching a label](#matching-a-label)), category, material and colour, [a page at a time](#bounds). |
+| `list_objects` | Objects after repeat sightings merged, with where each was last seen, the ids of its sightings, whether it `needsReview` ([repeat sightings](#repeat-sightings)) and its `facts` (subcategory, brand, model and condition, each with its basis; left out for an object with none), filterable by label (see [matching a label](#matching-a-label)), category, material and colour, [a page at a time](#bounds). |
 | `estimate_floor_area` | m² and ft² (in [session units](#units) when no record says the capture's unit is a metre), with the method (floor plan, the runtime's floor planes, or the walk's footprint), its basis and confidence. |
 | `estimate_seating` | Seats by type (chair 1; sofa one per 0.6 m of its estimated length, else 3; bench, ottoman), and whether `guests` fit: `enough` is `yes`, `no` or `unsure`, with `shortBy` ([how](#seats-and-repeat-scans)). Only when `guests` is passed: without it the answer is the seat count alone, so an agent asked "could I seat 30?" must pass `guests: 30`. |
 | `room_colors` | Object colours by category, and the palette of the camera frames: upper part (mostly walls and ceiling), lower part (mostly floor and furniture). |
-| `find_object` | "Where is my drill?" The objects whose label, kind, name, category, brand, model, colour or material match the query (a couch is found as a sofa; see [matching a label](#matching-a-label)), best first, each with its Area, the scan and date that saw it last, where it was then, its sightings and its `facts` (subcategory, brand, model and condition, each with its basis; left out for an object with none), so "What brand is the drill?" needs no second call. `matchedOn` names the fields the query hit, `brand` or `model` among them. |
+| `find_object` | "Where is my drill?" The objects whose label, kind, name, category, brand, model, colour or material match the query (a couch is found as a sofa; see [matching a label](#matching-a-label)), best first, each with its Area, the scan and date that saw it last, where it was then, whether it `needsReview`, its sightings and its `facts` (subcategory, brand, model and condition, each with its basis; left out for an object with none), so "What brand is the drill?" needs no second call. `matchedOn` names the fields the query hit, `brand` or `model` among them. |
 | `what_changed` | What moved, went missing or appeared since a date (by default, what the newest placed scan showed), from scans placed in the Place only: each change with the scan that showed it, how far a moved object went, and the sightings behind it. |
 | `inventory` | The full set of object facts by Area: category, subcategory, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
 | `count_objects` | How many objects by Area and by label, filterable by label (see [matching a label](#matching-a-label)) and Area ("How many chairs are in the living room?"). |
@@ -188,7 +188,7 @@ file sizes are plain numbers, not figures.
 | `room-planes` | The runtime's floor planes, summed | `measured`, high |
 | `scan-footprint` | The floor the walk saw around its path and the objects it placed | `estimated`, low |
 | `sum-of-scans` | Several placed scans' areas added up, floor that two of them cover counted once | The weakest of the parts; `estimated`, low confidence, when they share floor |
-| `thing-count` | Objects after repeat sightings merged | `estimated`; low confidence when the objects come from more than one frame (the Place's, or a walk outside it), since one object may then be counted twice |
+| `thing-count` | Objects after repeat sightings of one kind were merged, by size or overlapping boxes | `estimated`; low confidence when the objects come from more than one frame (the Place's, or a walk outside it), since one object may then be counted twice, and when any object it counts `needsReview` ([repeat sightings](#repeat-sightings)) |
 | `seat-rule` | Seats per object by type | `estimated` |
 | `vision-model`, `scene-box`, `measured-fact`, `entered` | A size, weight, capacity or value from the vision model, a box the runtime measured, another recorded measurement, or a person | From the facts' sources; for a size, the weakest side decides |
 | `between-sightings` | How far an object moved: the distance between its last sighting before a date and its last one after | The weaker of the two sightings' |
@@ -218,6 +218,16 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   hand, is where they put it, citing no sighting. Counts and
   seats go by `kind`. The label filter matches the label, the kind or the vision model's name, and the category filter
   matches either category.
+- <a id="repeat-sightings"></a>**Repeat sightings** of one kind are one object when they are close in proportion to their size
+  (`sameObjectBySize`, `server/thing_match.ts`). A sighting that has a box (the scan's `obb`) and a Thing whose first sighting has
+  one are the same object when the centres of the two boxes are closer than 0.6 of the mean of their longest sides, or when the boxes
+  overlap, so a sofa seen from three sides is one sofa. The distance is never under 0.15 m for two boxes the AR runtime measured, and
+  otherwise the minimum is 0.75 m across scans and 0.4 m within one scan. These last two radii also apply when a box is missing.
+  Within a scan, compare each box to that object's first view in the scan. An object whose sightings spread over more than 1.5 times the longest side of its first sighting's box (1.5
+  times 0.75 m when that has no box) has `needsReview: true`: it may be several objects merged into one. It is still listed and
+  counted, every count that includes it is low confidence, and the notes say how many there are (`estimate_seating` says it in its
+  assumptions)
+  (`tests/unit/server/agent_mcp_place_facts.test.ts`, `tests/unit/server/thing_match.test.ts`).
 - **Ids** of a Thing matched in memory are made from the sighting it was first made from, and an observation's from its
   scan and GLB node, so they are the same on every request; the matcher's own are random.
 - **Where an object is** is where a person put it, when they moved it in either editor (basis `user`, method `manual`);
@@ -270,7 +280,7 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   the next room that passes within 3 m of an object on the other side of a wall calls it gone, so every walk made after
   another room's walk can report that room's furniture removed. Read a `removed` as "not seen where it
   was", not as proof that it is gone. An object first seen where no earlier walk went is not called new, and the answer
-  counts those. A move longer than the 0.75 m merge radius can show as one object gone and one new. A Thing's stored
+  counts those. A move longer than the merge radius (0.75 m, or by size when both sightings have a box) can show as one object gone and one new. A Thing's stored
   `changeKind` says only what the last matching run did, so it is not used for a question about a date. A placed scan
   added since the Understand step last ran is left out of the comparison until the step runs again, and the notes name
   it: none of its sightings is in a stored Thing yet, so its walk would seem to have passed every object without seeing

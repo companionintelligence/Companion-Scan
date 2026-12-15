@@ -5862,7 +5862,8 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
 /**
  * The `detections` array gltf.ts writes alongside the plain `labels` list, as thing correspondence takes them: label,
  * confidence and position, how the capture found the position (`placement`), and from 0.2.2 the GLB node's objectId, the
- * AI label, the description and the facts (server/world/sidecar_detections.ts reads and checks them).
+ * AI label, the description, the facts and the oriented box (`obb`, passed on as `box`: thingLikesForScan carries it into the
+ * Place frame) (server/world/sidecar_detections.ts reads and checks them).
  */
 function detectionsFromMeta(value: unknown): ScanDetectionInput[] {
   return readSidecarDetections(value).map((detection) => ({
@@ -5870,6 +5871,7 @@ function detectionsFromMeta(value: unknown): ScanDetectionInput[] {
     confidence: detection.confidence,
     worldPos: detection.worldPos,
     ...(detection.objectId ? { objectId: detection.objectId } : {}),
+    ...(detection.obb ? { box: detection.obb } : {}),
     ...(detection.placement ? { placement: detection.placement } : {}),
     ...(detection.aiLabel ? { aiLabel: detection.aiLabel } : {}),
     ...(detection.description ? { description: detection.description } : {}),

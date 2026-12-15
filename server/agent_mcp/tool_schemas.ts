@@ -82,6 +82,8 @@ const fact = z.object({ value: z.string(), basis: z.enum(BASES) })
 const objectFacts = z.object({ subcategory: fact.optional(), brand: fact.optional(), model: fact.optional(), condition: fact.optional() })
 const FACTS_NOTE = 'Its subcategory, brand, model and condition, each with its basis (the vision model\'s reading unless it says otherwise). Absent when none is known. inventory also gives weight and capacity.'
 
+const NEEDS_REVIEW = 'True when its sightings are spread wider than one object of its size allows, so it may be several objects merged into one. A count that includes it is low confidence.'
+
 const placeObject = z.object({
   id: z.string().describe('The object\'s id, the same on every request.'),
   label: z.string().describe('What it is called: a person\'s name for it when they gave one, else the label it is filed under.'),
@@ -93,6 +95,7 @@ const placeObject = z.object({
   sceneCategory: z.string().optional().describe('The editor\'s room word for it (furniture, lighting, decor, plant…).'),
   facts: objectFacts.optional().describe(FACTS_NOTE),
   sightings: z.number().int(),
+  needsReview: z.boolean().describe(NEEDS_REVIEW),
   observations: z.array(z.string()).describe('Its newest sightings\' ids (thing observations), oldest first: the evidence its figures cite.'),
   observationsOmitted: z.number().int().optional().describe('How many older sightings `observations` leaves out.'),
   scanIds: z.array(z.string()).describe('The scans that saw it, oldest first, the newest of them when there are many.'),
@@ -176,6 +179,7 @@ export const findObjectOutput = {
     lastSeen: scanRef.describe('The scan that saw it last, and when.'),
     position: positionFigureSchema.describe('Where that scan saw it.'),
     sightings: z.number().int(),
+    needsReview: z.boolean().describe(NEEDS_REVIEW),
     observations: z.array(z.string()),
     observationsOmitted: z.number().int().optional(),
     matchedOn: z.array(z.string()).describe('Which of its fields the query matched.'),
