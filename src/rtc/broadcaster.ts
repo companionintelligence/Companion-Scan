@@ -1,4 +1,5 @@
 import { signedWsUrl } from '../shared/url-token.ts'
+import { peerConnectionConfig } from './ice-servers.ts'
 /**
  * RtcBroadcaster — phone-side WebRTC video broadcaster.
  *
@@ -18,11 +19,6 @@ export interface BroadcasterStatus {
 }
 
 export type StatusCallback = (status: BroadcasterStatus) => void
-
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-]
 
 /** Cap on queued-but-unsent data before geometry messages are dropped */
 const DC_BACKPRESSURE_BYTES = 256 * 1024
@@ -257,7 +253,7 @@ export class RtcBroadcaster {
     // first offer and keeps the local capture stream alive.
     this._teardownPeer()
 
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    const pc = new RTCPeerConnection(peerConnectionConfig())
     this._pc = pc
 
     // Data channel for live geometry, detections, and spatial metadata.
