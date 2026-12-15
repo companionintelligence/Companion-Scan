@@ -91,9 +91,10 @@ export function sendingStopped(server: string): string {
   return `Stopped. Photos already sent stay on ${server} until you delete them.`
 }
 
-/** A14c2's body. */
+/** A14c2's body. With no server (''), no photo was sent anywhere, so it says nothing of them. */
 export function discardBody(count: number, server: string): string {
-  return `The walk and its ${things(count)} are deleted from this phone. Photos already sent for 3D stay on ${server} until you delete them in Settings.`
+  const here = `The walk and its ${things(count)} are deleted from this phone.`
+  return server ? `${here} Photos already sent for 3D stay on ${server} until you delete them in Settings.` : here
 }
 
 /** A name as a row or a card shows it: its first letter a capital. */

@@ -144,6 +144,8 @@ panel's Objects tab go.
   off.", our words). OPEN for the owner: a switch, or a page that says what the outline is.
 - Q: Yes on a find that an autosave already sent? A: The phone keeps the person's word (`labelSource: 'user'`); it is
   not sent on its own. The next save sends it with the scan. Decided here, 2026-12-15.
+- Q: Things with no server set (seen on the Fold7, 2026-12-15): it says "Things appear as you walk." and nothing will be
+  named. A: Left as the design has it, which draws no such state. OPEN for the owner.
 - Q: History, the 3D viewer and the side panel's Export and Settings tabs have no way in during a walk on the phone.
   A: History is the Room page's (0011) and opens from Home's saved-scan card; Export waits for 0009 and 0011. The dev
   build's test hooks (`__playwright_hooks.openPanel`, `openHistory`) open them for the specs. OPEN for the owner, with

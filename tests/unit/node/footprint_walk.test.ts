@@ -59,6 +59,7 @@ test('the walk\'s words are the design\'s, its counts in the singular too', () =
   assert.equal(sendingBody('beta-red', 214), 'Sending photos to beta-red to build the room in 3D. 214 sent.')
   assert.equal(sendingStopped('beta-red'), 'Stopped. Photos already sent stay on beta-red until you delete them.')
   assert.equal(discardBody(14, 'beta-red'), 'The walk and its 14 things are deleted from this phone. Photos already sent for 3D stay on beta-red until you delete them in Settings.')
+  assert.equal(discardBody(0, ''), 'The walk and its 0 things are deleted from this phone.', 'no server, so no photos were sent')
   assert.equal(addedToast('toy box'), 'Toy box added.')
   assert.equal(removedToast('Curtain'), 'Curtain removed.')
   assert.equal(notSureLine(0.54), 'Not sure (54%)')
