@@ -117,7 +117,7 @@ test('a scan is ended through the export the autosave uses, uploaded (kept on th
   assert.match(body, /const noServer = appHasNoServer\(\)/)
   assert.match(body, /\{ download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false \}/)
   // A phone app with no Scan server keeps the model, and the room RoomPlan took, instead of losing them.
-  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload\)\n\s+keptModelName = result\.filename\n\s+return \{ upload: 'kept' \}/)
+  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload\)\n\s+return \{ upload: 'kept' \}/)
   assert.match(body, /hasContent: \(\) => pointCloud\.count > 0 \|\| store\.currentRunDetections\(\)\.size > 0 \|\| poseHistory\.length > 0,/, 'the same emptiness the autosave tests')
 })
 

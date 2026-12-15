@@ -518,7 +518,8 @@ test('source shape: no part of the app but the consent modules and the panel row
     "import { settingsPhotos } from '../keyframe-consent-ui.ts'",
   ])
   assert.doesNotMatch(settings, /KeyframeConsent\b|KEYFRAME_CONSENT|\.(grant|withdraw)\(/, 'Settings holds no consent of its own')
-  // main.ts and the editor each import one mount, and nothing that holds the answer.
+  // main.ts and the editor each import one mount and nothing that holds the answer. main.ts also hands Home the Room page's
+  // Turn on (0011), which asks before it records a yes and reads nothing from it.
   assert.deepEqual(importers.filter((file) => !allowed.has(file) && file !== 'src/ui/fp/first-run.ts' && !hostOnly.includes(file)
     && file !== 'src/ui/fp/settings-screen.ts'),
     ['src/main.ts', 'src/viewer/viewer.ts'])
@@ -526,7 +527,10 @@ test('source shape: no part of the app but the consent modules and the panel row
   assert.match(viewer, /import \{ mountKeptFrames \} from '\.\.\/ui\/keyframe-consent-ui'/)
   assert.doesNotMatch(viewer, /keyframe-consent['"]|KeyframeConsent\b|KEYFRAME_CONSENT/, 'the editor reads no consent state itself')
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
-  assert.match(main, /import \{ mountKeyframeFrames \} from '\.\/ui\/keyframe-consent-ui'/)
+  assert.match(main, /import \{ mountKeyframeFrames, roomPhotos \} from '\.\/ui\/keyframe-consent-ui'/)
+  assert.deepEqual([...main.matchAll(/^.*\broomPhotos\b.*$/gm)].map((m) => m[0].trim()).slice(1), ['photosFor3d: roomPhotos,'])
+  const consentUi = readFileSync(join(ROOT, 'src/ui/keyframe-consent-ui.ts'), 'utf8')
+  assert.match(consentUi, /turnOn: async \(\): Promise<void> => \{\n\s+if \(await askKeyframeConsent\(\)\) await settingsPhotos\(\)\.set\(true\)\n/, 'no yes without the question')
   assert.doesNotMatch(main, /keyframe-consent['"]|KeyframeConsent\b|KEYFRAME_CONSENT/, 'main.ts reads no consent state itself')
   // ...and what it calls on the mount is the four calls, none of which reads the answer back into the scan.
   const used = new Set([...main.matchAll(/\bcameraFrames\.([A-Za-z]+)/g)].map((m) => m[1]))

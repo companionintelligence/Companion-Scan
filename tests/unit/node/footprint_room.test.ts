@@ -55,6 +55,7 @@ function scan(scanId: string, areaId: string | null, capturedAt: string, extra: 
     localToWorld: IDENTITY,
     calibratedLocalToWorld: IDENTITY,
     detectionCount: 18,
+    sessionId: 'sess-1',
     ...extra,
   } as unknown as ScanManifest
 }
@@ -221,6 +222,25 @@ test('Make more: what the server reports, Building while its job runs, Ready onc
   assert.equal(roomModel({ place: HOME, world: world(scans), roomId: 'living' })!.make, null, 'no report, no rows')
   const report = readServerStages({ pipelines: [{ id: 'panoptic-scan', status: 'ready' }, { id: 'splat-detect', status: 'ready' }] })!
   assert.equal(report.deeperJob, 'panoptic-scan')
+})
+
+test('a walk that sent no photos for 3D: no Make it on what is made from them and the page says what to do', () => {
+  assert.equal(ROOM_COPY.noPhotos, 'This scan didn\'t send photos for 3D. Turn on Photos for 3D, then scan the room again.')
+  assert.equal(ROOM_COPY.turnOn, 'Turn on')
+  const states = (scans: ScanManifest[], extra: Partial<WorldProject> = {}) => {
+    const model = roomModel({ place: HOME, world: world(scans, extra), roomId: 'living', stages: ALL })!
+    return { noPhotos: model.noPhotos, make: Object.fromEntries(model.make!.map((row) => [row.kind, row.state])) }
+  }
+  const without = scan('s-new', 'living', '2026-12-14T20:20:00Z', { sessionId: null })
+  assert.deepEqual(states([without]), { noPhotos: true, make: { model: 'needs-photos', photoReal: 'needs-photos', floorPlan: 'needs-model', deeper: states([scan('s', 'living', '2026-12-14T20:20:00Z')]).make['deeper'] } })
+  assert.equal(states([scan('s-new', 'living', '2026-12-14T20:20:00Z')]).noPhotos, false)
+  // Photos counted on a scan whose session isn't linked yet, or one made from pictures: nothing to say.
+  assert.equal(states([{ ...without, qualitySummary: { keyframeCount: 40 } } as unknown as ScanManifest]).noPhotos, false)
+  assert.equal(states([{ ...without, source: 'video-ingest' }]).noPhotos, false)
+  // A job that failed says why on its own row.
+  const failed = states([without], { jobs: [job('lingbot-map-reconstruct', 's-new', 'failed'), job('splat-train', 's-new', 'failed')] })
+  assert.equal(failed.make['model'], 'failed')
+  assert.equal(failed.noPhotos, false)
 })
 
 test('notes: the place\'s comments on this room, newest first', () => {

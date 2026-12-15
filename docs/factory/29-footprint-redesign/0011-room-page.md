@@ -104,6 +104,18 @@ the tap opens the editor on the room's newest scan (`openEditorOn`, `src/main.ts
 - Q: The plan has no saved footprint. A: The empty plan until 0009's question is answered. OPEN for the owner.
 - Q: Move to another place. A: No route moves a room. Not in More until there is one. OPEN for the owner.
 - Q: Room description and Things report. A: Left out of Make more: the server reports no stage for either.
+- Q: "This scan didn't send photos for 3D. Turn on Photos for 3D, then scan the room again." with Turn on. A: Over the
+  Make more list when the walk the room stands on has no photo session on the server, which is the check the server makes
+  before it refuses the job. 3D model and Photo-real 3D then have no Make it. Turn on asks with A04's words
+  (Send photos for 3D or Not now), as More does, since nothing beside it says where the photos go. With them on already
+  the line reads "This scan didn't send photos for 3D. Scan the room again." (our words). A job that failed for
+  want of photos says so on its own row (0016), without this line. The question itself moved from the old dialog to the
+  kit's sheet, here and under More. Added after a check of the design's copy list,
+  2026-12-15.
+- Q: "Photo-real 3D runs on gpu-host.example, outside your server." before a job that leaves the server. A: Not built.
+  All four jobs on this page run on the Scan server. The two that leave it, a person's recording and a thing's
+  interactive asset, aren't started here and the server's report doesn't say where a stage runs. It is needed once one
+  of these can run elsewhere. OPEN for the owner.
 - Q: The photos from one scan (A18c1) and one photo with its things (A18c2). A: Built if the frames route answers the
   phone (`GET /worlds/:slug/frames/:scanId`); else Photos is left out of a scan's More. At build time no route lists a
   scan's photos for the phone (`GET /sessions/:id/keyframes/:file` serves one photo by name), so neither screen is

@@ -55,6 +55,8 @@ export interface RoomPageView {
   /** The inventory is being read. */
   thingsLoading: boolean
   canEdit: boolean
+  /** Photos for 3D are on, so a room whose walk sent none is told only to scan again. */
+  photosOn: boolean
   now: number
 }
 
@@ -77,6 +79,8 @@ export interface RoomPageHandlers {
   deleteRoom(): Promise<void>
   answer(thing: RoomThing, answer: ThingAnswer): Promise<string | null>
   make(row: MakeRow): Promise<string | null>
+  /** Asks to send photos for 3D and turns them on after a yes. */
+  turnOnPhotos(): Promise<string | null>
   openMade(row: MakeRow): void
   addNote(body: string): Promise<string | null>
   /** An object URL for a thing's photo, or null when it can't be loaded. */
@@ -397,6 +401,14 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     ])
   }
 
+  /** The walk sent no photos for 3D, so the 3D model and photo-real 3D wait for one that does. */
+  const noPhotosLine = (): HTMLElement => {
+    const words = h(doc, 'span', 'fp-room-news-lines', {}, [view.photosOn ? ROOM_COPY.noPhotosButOn : ROOM_COPY.noPhotos])
+    const turnOn = view.photosOn ? null : keyed(smallButton(doc, ROOM_COPY.turnOn, () => { void run('photos', () => handlers.turnOnPhotos()) }), 'photos')
+    if (turnOn) turnOn.id = 'room-page-turn-on-photos'
+    return h(doc, 'div', 'fp-room-news is-warn', { id: 'room-page-no-photos', role: 'status' }, [iconEl(doc, 'triangle-alert'), words, turnOn])
+  }
+
   const makeRows = (): HTMLElement[] => {
     const make = view.model.make
     if (!make || view.offline || !hasShape()) return []
@@ -416,7 +428,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
         trailing = smallButton(doc, ROOM_COPY.makeIt, () => { void run(key, () => handlers.make(row)) })
       } else if (row.state === 'needs-model') reason = { icon: 'clock', text: ROOM_COPY.needsModel }
       else if (row.state === 'not-here') reason = { icon: 'circle-slash', text: notOnServer(view.serverName) }
-      const element = h(doc, 'div', `fp-row no-lead fp-room-make${reason ? ' is-unavailable' : ''}`, { 'data-make': row.kind, id: `room-page-make-${row.kind}` }, [
+      const element = h(doc, 'div', `fp-row no-lead fp-room-make${reason || row.state === 'needs-photos' ? ' is-unavailable' : ''}`, { 'data-make': row.kind, id: `room-page-make-${row.kind}` }, [
         h(doc, 'span', 'fp-row-main', {}, [
           h(doc, 'span', 'fp-row-title', {}, [words.title]),
           h(doc, 'span', 'fp-row-meta', {}, [words.meta]),
@@ -428,7 +440,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     })
     const list = fpList(doc, rows, ROOM_COPY.makeMore)
     list.id = 'room-page-make'
-    return [section(doc, ROOM_COPY.makeMore), list]
+    return [section(doc, ROOM_COPY.makeMore), ...(view.model.noPhotos && view.canEdit ? [noPhotosLine()] : []), list]
   }
 
   const scanRows = (): HTMLElement[] => {

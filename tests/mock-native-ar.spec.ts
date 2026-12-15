@@ -273,7 +273,7 @@ test.describe('native AR runtime', () => {
     expect(uploads, 'Keep scanning sends nothing').toHaveLength(0)
     await saveWalk(page)
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
-    await expect(page.locator('#saved-scan-card')).toContainText('Scan saved to your server')
+    await expect(page.locator('.fp-toast').last()).toContainText(' saved')
 
     expect(uploads, 'one final upload').toHaveLength(1)
     expect(uploads[0]!.body).toContain('filename="room-scan-')
@@ -366,8 +366,7 @@ test.describe('native AR runtime', () => {
     await page.waitForTimeout(1_000)
     await expect(sheet.getByRole('button', { name: 'Save now' })).toBeVisible()
     release()
-    await expect(page.locator('#saved-scan-card')).toContainText('Scan saved to your server', { timeout: 60_000 })
-    await expect(page.locator('#saved-scan-card')).not.toContainText('not identified')
+    await expect(page.locator('.fp-toast').last()).toContainText(' saved', { timeout: 60_000 })
   })
 
   test('the drawer close buttons start below the status bar', async ({ page }) => {

@@ -8,7 +8,6 @@
  */
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { SCAN_SERVER_CHANGE_EVENT } from '../../../src/shared/api-base.ts'
 import {
   addUploadedScan,
@@ -17,7 +16,6 @@ import {
   formatDay,
   headsetBrowser,
   placeLine,
-  pointSavedScanLink,
   problemCopy,
   processingState,
   readPlaces,
@@ -317,32 +315,4 @@ test('a link a later upload took over keeps the later address', async () => {
   link.setAttribute('data-upload', 'the-next-one.glb')
   await first
   assert.equal(link.getAttribute('href'), '/viewer.html?project=p1')
-})
-
-test('the saved card opens the Place the scan went to, then the scan', async () => {
-  const { fetchFn } = fakeFetch(uploadRoutes)
-  const kept = fakeLink('/viewer.html')
-  pointSavedScanLink(kept, { where: 'kept', projectId: 'p1' }, fetchFn)
-  assert.equal(kept.getAttribute('href'), '/viewer.html')
-
-  const older = fakeLink('/viewer.html')
-  pointSavedScanLink(older, { where: 'uploaded' }, fetchFn)
-  assert.equal(older.getAttribute('href'), '/viewer.html', 'a summary kept before the Place was recorded')
-
-  const queued = fakeLink('/viewer.html')
-  pointSavedScanLink(queued, { where: 'queued', projectId: null }, fetchFn)
-  assert.equal(queued.getAttribute('href'), '/editor?project=proj-default&world=default')
-
-  const uploaded = fakeLink('/viewer.html')
-  pointSavedScanLink(uploaded, { where: 'uploaded', projectId: 'p1', filename: '17-room.glb' }, fetchFn)
-  assert.equal(uploaded.getAttribute('href'), '/editor?project=p1')
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  assert.equal(uploaded.getAttribute('href'), '/editor?project=p1&scan=scan-new')
-})
-
-// The saved card's link is set up by the scanner's boot code, which node cannot load.
-test('the scanner points the saved card\'s "View in 3D" at what was saved', () => {
-  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
-  assert.match(main, /const savedCard = showSavedScanCard\(/)
-  assert.match(main, /^ *if \(savedCard\?\.view\) pointSavedScanLink\(savedCard\.view, savedCard\.saved\)$/m)
 })

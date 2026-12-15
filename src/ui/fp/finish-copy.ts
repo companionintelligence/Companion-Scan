@@ -117,6 +117,16 @@ export function savedToast(name: string): string {
   return name.trim() ? `${name.trim()} saved` : 'Scan saved'
 }
 
+/**
+ * Photos for 3D this phone still holds as a walk ends: they are deleted unsent once the app is closed
+ * (src/capture/held-frames.ts). The design has no words for it (ticket 0009's open questions).
+ */
+export function heldPhotosLine(held: number): string {
+  return held === 1
+    ? '1 photo for 3D is waiting to send. It\'s deleted if you close the app first.'
+    : `${held.toLocaleString('en-US')} photos for 3D are waiting to send. They're deleted if you close the app first.`
+}
+
 /** A17d's button. */
 export function openRoom(name: string): string {
   return name.trim() ? `Open ${name.trim()}` : 'Open Home'

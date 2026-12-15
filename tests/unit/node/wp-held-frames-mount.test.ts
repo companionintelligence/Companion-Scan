@@ -412,16 +412,10 @@ test('source shape: the scanner says what is not sent, and what waits', () => {
   // More's Photos for 3D row says the rest: its line, redrawn on each status.
   assert.match(handler, /walkMore\?\.refresh\(\)/)
   assert.match(main, /const failed = startFailedNotice\(e\)\n +if \(failed\) overlay\.setStatus\(failed\)/)
-  assert.match(main, /function scanTally\(\)[\s\S]{0,300}waiting: keyframes\?\.waiting \?\? 0/)
-  // The card after a save is written again once the stream has stopped: the stop keeps frames the first writing missed. Only
-  // those change: photos and objects are counted as the scan is exported, so that one identified while the stream stops, and
-  // so not in the scan, is neither counted nor taken off the "not identified" line.
-  const saving = main.slice(main.indexOf('async function saveWalk('))
-  assert.match(saving, /const exported = scanTally\(\)\n +const ended: WalkEnd = \{ sheet, name, server, exported,[^\n]*\n +const outcome = await sendWalk\(/)
+  // What the page says after a save is written again once the stream has stopped: the stop keeps frames the first writing missed.
   const remember = main.slice(main.indexOf('function rememberSave('), main.indexOf('function closeWalk('))
-  assert.match(remember, /rememberSavedScan\(\{\n +\.\.\.end\.exported,\n +frames: latestKeyframeCount,\n +waiting: keyframes\?\.waiting \?\? 0,\n +where,/)
-  assert.doesNotMatch(remember, /scanTally\(\)/)
-  // Home only once the stream has stopped (closeWalk waits for it, bounded), and the card is written once more then.
+  assert.match(remember, /held: keyframes\?\.waiting \?\? 0,/)
+  // Home only once the stream has stopped (closeWalk waits for it, bounded). What the page says is written once more then.
   assert.match(main.slice(main.indexOf('function closeWalk('), main.indexOf('async function goHome(')), /await Promise\.race\(\[\s*kfStreamer\.stop\(/)
   assert.match(main.slice(main.indexOf('async function goHome('), main.indexOf('async function leaveSending(')), /await closeWalk\(end\)\n +remember\?\.\(\)\n/)
 })

@@ -94,7 +94,7 @@ export interface RoomScan {
 
 export type MakeKind = 'model' | 'photoReal' | 'floorPlan' | 'deeper'
 
-export type MakeState = 'make' | 'building' | 'ready' | 'failed' | 'needs-model' | 'not-here' | 'no-scan'
+export type MakeState = 'make' | 'building' | 'ready' | 'failed' | 'needs-model' | 'needs-photos' | 'not-here' | 'no-scan'
 
 export interface MakeRow {
   kind: MakeKind
@@ -129,6 +129,8 @@ export interface RoomModel {
   things: { sure: RoomThing[], unsure: RoomThing[], notFound: RoomThing[] } | null
   /** Null when the server's report isn't known. */
   make: MakeRow[] | null
+  /** The walk the room stands on sent no photos for 3D, which a job here needs: the page says so over Make more. */
+  noPhotos: boolean
   notes: RoomNote[]
 }
 
@@ -138,6 +140,9 @@ const MAKE_JOBS: Readonly<Record<MakeKind, readonly WorldJobType[]>> = {
   floorPlan: ['floor-plan'],
   deeper: ['panoptic-scan', 'splat-detect'],
 }
+
+/** What is made from the photos for 3D. Without them the server refuses the job (KEYFRAME_JOB_TYPES, server/main.ts). */
+const FROM_PHOTOS: readonly MakeKind[] = ['model', 'photoReal']
 
 const MAKE_ORDER: readonly MakeKind[] = ['model', 'photoReal', 'floorPlan', 'deeper']
 
@@ -149,6 +154,14 @@ function uploadOf(scan: ScanManifest): RoomScan['upload'] {
 /** Whether these scans give a room's shape and not its size: there is one and each was made from pictures with no distance measured. */
 export function shapeOnly(scans: readonly ScanManifest[]): boolean {
   return scans.length > 0 && !scans.some(sizeKnown)
+}
+
+/**
+ * Whether a walk sent no photos for 3D: it has no photo session on the server (the sidecar's `sessionId` is null when
+ * streaming never started, src/export/gltf.ts) and counts no photo sent.
+ */
+function walkWithoutPhotos(scan: ScanManifest): boolean {
+  return !fromPictures(scan) && !scan.sessionId && !(scan.qualitySummary?.keyframeCount)
 }
 
 function capturedMs(scan: ScanManifest): number | null {
@@ -233,7 +246,7 @@ const running = (job: WorldJob): boolean => job.status === 'queued' || job.statu
 const made = (job: WorldJob): boolean => job.status === 'completed' && job.outcome !== 'skipped'
 
 /** One Make more row: what the server can make, whether it is making it, has made it or needs the model first. */
-function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[], lead: RoomScan | null, modelReady: boolean): MakeRow {
+function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[], lead: RoomScan | null, modelReady: boolean, noPhotos: boolean): MakeRow {
   const available = kind === 'model' ? stages.models : kind === 'photoReal' ? stages.photoReal : kind === 'floorPlan' ? stages.floorPlans : stages.deeper
   const job = MAKE_JOBS[kind][0]!
   if (!available) return { kind, state: 'not-here', job }
@@ -245,6 +258,7 @@ function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[]
   // The newest of the scan's own jobs says how the last try went.
   const last = [...own].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0]
   if (last?.status === 'failed') return { kind, state: 'failed', job, problem: jobProblem(last.error) }
+  if (noPhotos && FROM_PHOTOS.includes(kind)) return { kind, state: 'needs-photos', job }
   return { kind, state: 'make', job }
 }
 
@@ -268,7 +282,7 @@ export function roomModel(input: {
     }))[0]
   if (!room) return null
   if (!world) {
-    return { room, lineUp: 'lined-up', lineUpNews: false, scans: [], lead: null, fromPictures: false, shapeOnly: false, buildingShape: false, things: null, make: null, notes: [] }
+    return { room, lineUp: 'lined-up', lineUpNews: false, scans: [], lead: null, fromPictures: false, shapeOnly: false, buildingShape: false, things: null, make: null, noPhotos: false, notes: [] }
   }
   const own = scansInRoom(place, world, roomId)
   const scans = own.map((scan): RoomScan => ({
@@ -304,7 +318,7 @@ export function roomModel(input: {
   if (input.stages) {
     const stages = input.stages
     const modelReady = lead !== null && jobsFor('model', world.jobs, lead.scanId).some(made)
-    make = MAKE_ORDER.map((kind) => makeRow(kind, stages, world.jobs, lead, modelReady))
+    make = MAKE_ORDER.map((kind) => makeRow(kind, stages, world.jobs, lead, modelReady, leading !== undefined && walkWithoutPhotos(leading)))
     // Deeper analysis is queued as whichever of its jobs the server has: panoptic-scan where it runs, else splat-detect.
     make = make.map((row) => (row.kind === 'deeper' && stages.deeperJob ? { ...row, job: stages.deeperJob } : row))
   }
@@ -320,7 +334,7 @@ export function roomModel(input: {
     fromPictures: own.length > 0 && own.every(fromPictures),
     shapeOnly: shapeOnly(own),
     buildingShape: underWay.length > 0 && underWay.every(fromPictures),
-    things, make, notes,
+    things, make, noPhotos: make?.some((row) => row.state === 'needs-photos') ?? false, notes,
   }
 }
 

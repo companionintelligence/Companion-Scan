@@ -152,7 +152,7 @@ test.describe('Finish, saving and sending', () => {
     await expect(page.locator('#stop-scan-btn')).toBeEnabled()
   })
 
-  test('Save room names a new room in the place, shows the save in bytes, and Home says the room was saved', async ({ page }) => {
+  test('Save room names a new room in the place, shows the save in bytes and the room\'s page says it was saved', async ({ page }) => {
     const server = await places(page, [placeOf('home', 'Home', [{ areaId: 'kitchen', name: 'Kitchen' }])])
     await remember(page, 'home')
     let upload: Buffer | null = null
@@ -192,11 +192,19 @@ test.describe('Finish, saving and sending', () => {
     expect(metadata['areaId']).toBe(added!.areaId)
 
     answer()
-    // A17c: Home on the place, with the toast and the room's row.
-    await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
-    await expect(page.locator('.fp-toast').last()).toContainText('Living room saved')
-    await expect(page.locator('#home-rooms .fp-row-title', { hasText: /^Living room$/ })).toBeVisible()
+    // A17c: the room's page, with the toast over it. Back goes to Home on the place, with the room's row.
+    const room = page.locator('#room-page')
+    await expect(page.locator('#room-page-title')).toHaveText('Living room', { timeout: 30_000 })
+    await expect(page.locator('.fp-toast').last()).toHaveText('Living room saved')
     await shot(page, 'A17c-saved')
+    await page.goBack()
+    await expect(room).toHaveCount(0)
+    await expect(page.locator('#start-ar-btn')).toBeVisible()
+    await expect(page.locator('#home-rooms .fp-row-title', { hasText: /^Living room$/ })).toBeVisible()
+    await page.reload()
+    await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('#home-rooms .fp-row-title', { hasText: /^Living room$/ })).toBeVisible()
+    await expect(page.locator('#room-page'), 'a reload shows Home').toHaveCount(0)
   })
 
   test('A17d: with no connection the scan is saved on this phone, with no room the place could not take', async ({ page }) => {
@@ -212,12 +220,35 @@ test.describe('Finish, saving and sending', () => {
     await saveFrom(sheet)
     await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this phone', { timeout: 30_000 })
     await expect(sheet.locator('.fp-finish-state-line')).toHaveText('It goes to localhost when you\'re back online.')
-    await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Open Office'])
+    await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Open Home'])
     expect(server.written, 'the place could not be written offline').toHaveLength(0)
     await shot(page, 'A17d-on-this-phone')
     await page.context().setOffline(false)
     await sheet.locator('.fp-sheet-actions button').click()
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('#room-page')).toHaveCount(0)
+  })
+
+  test('A17d: saved with no connection into a room the place has, Open Kitchen opens the room\'s page', async ({ page }) => {
+    await places(page, [placeOf('home', 'Home', [{ areaId: 'kitchen', name: 'Kitchen' }])])
+    await remember(page, 'home')
+    await startArScan(page)
+    await skipCalibration(page)
+    await place(page, [{ label: 'oven', x: 0, y: 0.8, z: -8 }])
+    const sheet = await openFinish(page)
+    await expect(sheet.getByLabel('Room name')).toHaveValue('Kitchen')
+    await page.context().setOffline(true)
+    await saveFrom(sheet)
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this phone', { timeout: 30_000 })
+    await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Open Kitchen'])
+    await shot(page, 'A17d-open-kitchen')
+    // The dev server's page can't load offline, so the connection is back for the reload and the upload stays refused.
+    await page.route('**/upload-scan', (route) => route.abort())
+    await page.context().setOffline(false)
+    await sheet.locator('.fp-sheet-actions button').click()
+    await expect(page.locator('#room-page-title')).toHaveText('Kitchen', { timeout: 30_000 })
+    await expect(page.locator('.fp-toast', { hasText: 'saved' }), 'the sheet has said it').toHaveCount(0)
+    await shot(page, 'A17d-room-page')
   })
 
   test('A17e: a server that refuses the scan keeps it on this phone, with Details, Scans on this phone and Delete', async ({ page }) => {

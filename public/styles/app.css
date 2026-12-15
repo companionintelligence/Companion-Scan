@@ -839,52 +839,6 @@ body.page-scan.is-recording-person #scan-more-btn::after {
         color: #ffb7b7;
       }
 
-/* ── The card after a Stop (src/ui/scan-summary.ts): what was saved, and the ways on from it. */
-
-.page-scan #saved-scan-card {
-        position: relative;
-        flex-shrink: 0;
-        width: 100%;
-        max-width: 420px;
-        padding: 12px 14px 14px;
-        border-radius: 5px;
-        border: 1px solid rgba(52, 211, 153, 0.5);
-        background: rgba(16, 64, 52, 0.55);
-        color: #eff0f0;
-        text-align: left;
-      }
-
-.page-scan #saved-scan-card strong { display: block; padding-right: 36px; font-size: 15px; }
-
-.page-scan #saved-scan-card p { margin: 4px 0 10px; font-size: 13px; line-height: 1.45; color: rgba(239, 240, 240, 0.85); }
-
-.page-scan #saved-scan-card .saved-scan-actions { display: flex; gap: 8px; }
-
-.page-scan #saved-scan-card .saved-scan-actions > * {
-        flex: 1;
-        min-height: 44px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 6px;
-        font-size: 14px;
-        font-weight: 700;
-        text-decoration: none;
-      }
-
-.page-scan #saved-scan-card .saved-scan-dismiss {
-        position: absolute;
-        top: 2px;
-        right: 2px;
-        width: 40px;
-        height: 40px;
-        border: 0;
-        background: transparent;
-        color: rgba(239, 240, 240, 0.75);
-        font-size: 16px;
-        cursor: pointer;
-      }
-
 .page-scan .ci-field {
         width: 100%;
         background: rgba(255, 255, 255, 0.05);
@@ -2242,6 +2196,7 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-sheet-actions > .fp-btn:is(.is-text, .is-danger-text) { align-self: flex-start; margin-left: -12px; }
 .page-scan .fp-sheet-note { margin: 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 /* The confirm sheet: the question, one sentence, the danger fill and Keep it. */
+.page-scan .fp-ask-photos .fp-sheet-note { margin-top: 10px; }
 .page-scan .fp-confirm-body { margin: 0; font: var(--scan-type-body); letter-spacing: 0.2pt; }
 .page-scan .fp-confirm .fp-sheet-actions { border-top: 0; padding-top: 8px; }
 

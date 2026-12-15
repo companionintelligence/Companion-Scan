@@ -41,7 +41,7 @@ import { PointCloud } from './scene/pointcloud'
 import { CaptureModule } from './capture/capture'
 import { AutoCapture } from './capture/auto-capture'
 import { KeyframeStreamer } from './capture/keyframes'
-import { mountKeyframeFrames } from './ui/keyframe-consent-ui'
+import { mountKeyframeFrames, roomPhotos } from './ui/keyframe-consent-ui'
 import { createScreenWakeLock } from './capture/wake-lock'
 import { armScanTeardown } from './capture/scan-teardown.ts'
 import { personClipBlocked } from './capture/clip-camera'
@@ -108,7 +108,6 @@ import { mountStartPrivacyLink } from './ui/legal-notices.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
 import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
 import { openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
-import { savedToast } from './ui/fp/finish-copy.ts'
 import { roomNamed, type WalkKind } from './ui/fp/room-name.ts'
 import { openScansOnPhone, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
 import { fpFootprint, type FootprintRoom } from './ui/fp/footprint.ts'
@@ -184,8 +183,8 @@ import { iconLabel, type LucideName } from './ui/icons'
 import { thingIsUnsure } from './ui/detection-facts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
-import { rememberSavedScan, showSavedScanCard, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
-import { addUploadedScan, pointSavedScanLink, problemCopy, readFirstFrame, readPlaceInventory, readPlaces } from './ui/server-library.ts'
+import { rememberSavedScan, savedNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
+import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces } from './ui/server-library.ts'
 import { helperPlace } from './shared/place-link.ts'
 import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
@@ -688,6 +687,8 @@ async function main() {
   let sessionCalibration: ScanCalibration | undefined
   // Home's places, and the switcher that changes the place Home shows and the walk scans into (decision 2).
   if (home) {
+    // After a Finish reloaded the page: the room it saved into opens and says so (A17c, A17d).
+    const saved = takeSavedScan()
     homeScreen = createHomeScreen({
       home,
       // A helper's phone is not shown the place it scans into (A29b1): Home stands empty behind the question.
@@ -747,7 +748,9 @@ async function main() {
       readInventory: (projectId) => readPlaceInventory(projectId),
       stages: () => (appHasNoServer() ? Promise.resolve(null) : serverStages()),
       openScan: (projectId, scanId, edit, view) => openEditorOn(projectId, scanId, edit === true, view),
-      roomFirst: takeRoomFirst(),
+      roomFirst: takeRoomFirst() ?? (saved?.projectId && saved.areaId ? { projectId: saved.projectId, roomId: saved.areaId } : null),
+      savedNews: saved ? savedNews(saved) : null,
+      photosFor3d: roomPhotos,
       placedFirst: takePlacedFirst(),
       scanAgain: (name) => {
         walkKind = 'room'
@@ -1042,8 +1045,6 @@ async function main() {
   // The room RoomPlan took as Stop ended this scan (captureRoomForScan), which the save sends with it. Null before that, and
   // whenever Room is off or not offered (src/ar/room-model.ts), so every other save is what it was.
   let roomForUpload: RoomPlanRoom | null = null
-  // The file a walk with no Scan server kept its model in (src/ui/kept-models.ts), for the card after the reload.
-  let keptModelName: string | undefined
   // Whether the last save waits for a sign-in rather than the network, for what Stop says about it.
   let savedScanNeedsSignIn = false
 
@@ -1109,7 +1110,6 @@ async function main() {
       savedScanNeedsSignIn = result.heldForSignIn === true
       if (!noServer || !canKeepModels()) return result
       await keepModel(result.glb, result.filename, roomForUpload)
-      keptModelName = result.filename
       return { upload: 'kept' }
     },
     recordUploaded: async (filename) => {
@@ -1224,17 +1224,6 @@ async function main() {
   const history = new SessionHistory(store, resetScanner)
   if (readOnlyScanner) history.setReadOnly()
   history.mount()
-  // After a Stop reloaded the page: what was saved, and the ways on from it.
-  const savedCard = showSavedScanCard(
-    () => {
-      void initDrawerGeoMap(geoTracker.snapshot())
-      void history.open()
-    },
-    (model) => void shareKeptModel(model).catch((error: unknown) => console.warn('[kept models] could not share', error)),
-  )
-  if (savedCard?.view) pointSavedScanLink(savedCard.view, savedCard.saved)
-  // A17c: Home says the room was saved, for a scan the server has (on the Room page once 0011 builds it).
-  if (savedCard?.saved.where === 'uploaded') showToast(document, { message: savedToast(savedCard.saved.room ?? ''), kind: 'ok' })
 
   // Deliberately no saveSnapshot() here. Persisting at boot wrote an empty
   // record on every page load, so the history drawer filled with "0 objects"
@@ -2433,10 +2422,10 @@ async function main() {
   // next scan starts empty (SCAN_ENDED_AT_KEY); this one stays in the history.
   const endScanBtn = document.getElementById('stop-scan-btn') as HTMLButtonElement
 
-  /** What this scan holds now, for the question Stop asks and the card after it. */
+  /** What this scan holds now, for the status line. */
   function scanTally(): ScanTally {
     const photos = [...store.captures.values()].filter((record) => record.arRunId !== undefined && record.arRunId === store.arRunId).length
-    return { photos, objects: store.currentRunDetections().size, frames: latestKeyframeCount, waiting: keyframes?.waiting ?? 0, unread }
+    return { photos, objects: store.currentRunDetections().size, unread }
   }
 
   /**
@@ -2584,19 +2573,18 @@ async function main() {
     await fileWalk(place, areaId, name)
     // With Room on, RoomPlan takes the room first, and the save carries it.
     await captureRoomForScan()
-    // What the saved scan holds is what there is as it is exported: photos identified after that are not in it.
-    const exported = scanTally()
-    const ended: WalkEnd = { sheet, name, server, exported, placeOf, setPlace, closing: null }
+    const ended: WalkEnd = { sheet, name, server, areaId, placeOf, setPlace, closing: null }
     const outcome = await sendWalk(sheet, () => { void leaveSending(ended) })
     await showOutcome(ended, outcome)
   }
 
-  /** What a save needs once it has ended: the sheet, the room's name, the server and the walk's end once it began. */
+  /** What a save needs once it has ended: the sheet, the name, the server and the walk's end once it began. */
   interface WalkEnd {
     sheet: FinishSheet
     name: string
     server: string | null
-    exported: ScanTally
+    /** The room it saved into, whose page opens after it; null for none (a thing, or a room that couldn't be made offline). */
+    areaId: string | null
     placeOf: () => Project | null
     setPlace: (place: Project) => void
     /** The walk's teardown, once started: the stream finalized, AR stopped. */
@@ -2700,19 +2688,17 @@ async function main() {
     }
   }
 
-  /** The card a save leaves on Home, and the toast for a scan the server has (A17c). */
-  function rememberSave(end: WalkEnd, where: SavedScan['where']): void {
-    const filed = where === 'kept'
-      ? { model: keptModelName }
-      : { projectId: sessionScanEntry?.projectId ?? null, ...(where === 'uploaded' ? { filename: lastUploadedFilename } : {}) }
+  /** The room the sheet's button names: empty for Home, when there is no room's page to open. */
+  const roomToOpen = (end: WalkEnd): string => (end.areaId ? end.name : '')
+
+  /** What the page does once it has reloaded (A17c): with `opens`, the room's page opens. */
+  function rememberSave(end: WalkEnd, where: SavedScan['where'], opens: boolean): void {
     rememberSavedScan({
-      ...end.exported,
-      frames: latestKeyframeCount,
-      waiting: keyframes?.waiting ?? 0,
       where,
-      ...filed,
-      ...(where === 'queued' && savedScanNeedsSignIn ? { signIn: true } : {}),
-      ...(end.name ? { room: end.name } : {}),
+      projectId: sessionScanEntry?.projectId ?? null,
+      areaId: opens ? end.areaId : null,
+      name: end.name,
+      held: keyframes?.waiting ?? 0,
     })
   }
 
@@ -2747,7 +2733,7 @@ async function main() {
 
   /** Go to Home while the scan is still sending (A17b): the outbox sends it after the reload. */
   async function leaveSending(end: WalkEnd): Promise<void> {
-    const remember = (): void => rememberSave(end, 'queued')
+    const remember = (): void => rememberSave(end, 'queued', false)
     remember()
     await goHome(end, remember)
   }
@@ -2773,7 +2759,7 @@ async function main() {
     const { sheet, name } = end
     const server = end.server ?? ''
     if (outcome === 'uploaded') {
-      const remember = (): void => rememberSave(end, 'uploaded')
+      const remember = (): void => rememberSave(end, 'uploaded', true)
       remember()
       await goHome(end, remember)
       return
@@ -2801,19 +2787,19 @@ async function main() {
     // The scan is kept on this phone from here on, so the walk ends under the sheet.
     void closeWalk(end)
     if (outcome === 'kept') {
-      const remember = (): void => rememberSave(end, 'kept')
+      const remember = (): void => rememberSave(end, 'queued', true)
       remember()
-      sheet.ended({ kind: 'kept-model', name, open: () => { void goHome(end, remember) } })
+      sheet.ended({ kind: 'kept-model', name: roomToOpen(end), open: () => { void goHome(end, remember) } })
       return
     }
     const row = await walkOutboxRow()
     if (outcome === 'queued' && !(row && rowRefused(row))) {
-      const remember = (): void => rememberSave(end, 'queued')
+      const remember = (): void => rememberSave(end, 'queued', true)
       remember()
-      sheet.ended({ kind: 'offline', name, server, signIn: savedScanNeedsSignIn, open: () => { void goHome(end, remember) } })
+      sheet.ended({ kind: 'offline', name: roomToOpen(end), server, signIn: savedScanNeedsSignIn, open: () => { void goHome(end, remember) } })
       return
     }
-    if (outcome === 'queued') rememberSave(end, 'queued')
+    if (outcome === 'queued') rememberSave(end, 'queued', false)
     showRefused(end, row)
   }
 
@@ -2847,7 +2833,7 @@ async function main() {
     await outbox.flush('retry')
     const after = (await outbox.list().catch(() => [] as ScanOutboxRecord[])).find((candidate) => candidate.localId === row.localId) ?? null
     if (!after || after.state === 'synced') {
-      const remember = (): void => rememberSave(end, 'uploaded')
+      const remember = (): void => rememberSave(end, 'uploaded', true)
       remember()
       await goHome(end, remember)
       return
@@ -2856,10 +2842,10 @@ async function main() {
       showRefused(end, after)
       return
     }
-    const remember = (): void => rememberSave(end, 'queued')
+    const remember = (): void => rememberSave(end, 'queued', true)
     remember()
     end.sheet.onLeave(() => { void goHome(end, remember) })
-    end.sheet.ended({ kind: 'offline', name: end.name, server: end.server ?? '', signIn: after.reason === SIGN_IN_WAIT, open: () => { void goHome(end, remember) } })
+    end.sheet.ended({ kind: 'offline', name: roomToOpen(end), server: end.server ?? '', signIn: after.reason === SIGN_IN_WAIT, open: () => { void goHome(end, remember) } })
   }
 
   /** Keep the scan open after a save that kept nothing: the walk goes on as it was. */

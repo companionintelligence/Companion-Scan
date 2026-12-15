@@ -12,7 +12,7 @@
  * The shaping of the server's answers is pure and tested (tests/unit/node/server_library.test.ts). Home draws what it
  * reads (src/ui/fp/home-screen.ts); the list this file used to draw on the start screen went with it.
  */
-import { apiCredentials, apiUrl, appHasNoServer, editorPath, isNativeShell } from '../shared/api-base.ts'
+import { apiCredentials, apiUrl, appHasNoServer, isNativeShell } from '../shared/api-base.ts'
 import { jobSkip } from '../shared/capture-review.ts'
 import { captureVerdict, type VerdictChip } from '../viewer/scan-health.ts'
 import { unassignedWorldWithNewestScan } from '../viewer/world-rules.ts'
@@ -397,20 +397,6 @@ export async function findUploadedScanId(
   if (!read.ok || !isRecord(read.value) || !Array.isArray(read.value['scans'])) return null
   const found = (read.value['scans'] as unknown[]).filter(isRecord).find((scan) => scan['filename'] === upload.filename)
   return typeof found?.['scanId'] === 'string' ? found['scanId'] : null
-}
-
-/**
- * Points the saved card's "View in 3D" (src/ui/scan-summary.ts) at the Place the scan went to, and then at the scan
- * itself. A queued scan has no file on the server yet, so its link opens the Place.
- */
-export function pointSavedScanLink(
-  link: { getAttribute(name: string): string | null; setAttribute(name: string, value: string): void },
-  saved: { where: string; projectId?: string | null; filename?: string },
-  fetchFn: typeof fetch = fetch,
-): void {
-  if (saved.where === 'kept' || saved.projectId === undefined) return
-  link.setAttribute('href', editorPath(editorSearch({ projectId: saved.projectId })))
-  if (saved.where === 'uploaded' && saved.filename) void addUploadedScan(link, { projectId: saved.projectId, filename: saved.filename }, fetchFn)
 }
 
 /**

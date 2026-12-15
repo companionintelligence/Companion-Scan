@@ -41,6 +41,8 @@ export const ROOM_COPY = {
   ready: 'Ready',
   open: 'Open',
   needsModel: 'Needs the 3D model first',
+  noPhotos: 'This scan didn\'t send photos for 3D. Turn on Photos for 3D, then scan the room again.',
+  turnOn: 'Turn on',
   scans: 'Scans',
   deleteScan: 'Delete scan',
   notes: 'Notes',
@@ -57,6 +59,8 @@ export const ROOM_COPY = {
   notSaved: 'Could not save this. Try again.',
   deleteScanTitle: 'Delete this scan?',
   scanDeleted: 'Scan deleted.',
+  // Photos for 3D are on by now, so only the scan is left to do.
+  noPhotosButOn: 'This scan didn\'t send photos for 3D. Scan the room again.',
   thingsLoading: 'Reading what this room holds…',
 } as const
 

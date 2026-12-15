@@ -356,8 +356,8 @@ export const ROOM_MODEL_KEY = 'companion-scan-room-model'
 export const LIDAR_LAYER_KEY = 'companion-scan-lidar-layer'
 
 /**
- * sessionStorage key: what the last Stop saved (counts of photos, objects and frames, and where it went), carried over
- * the reload so the start screen can say it once. Read and removed on the next start.
+ * sessionStorage key: what the last Finish saved (the place, the room and its name), carried over the reload so the room's
+ * page opens and says it once (src/ui/scan-summary.ts). Read and removed on the next start.
  */
 export const LAST_SAVED_SCAN_KEY = 'companion-scan-last-saved'
 

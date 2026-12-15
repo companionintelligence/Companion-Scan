@@ -19,8 +19,8 @@ Today's "Stop scanning?" question, its "Still saving" and "The server did not ta
 - Do not change how a walk is recorded, processed or built (the wave's rule). The save is today's export and upload
   through the scan outbox (#450): the same GLB, sidecar, crops and room, the same `/upload-scan` request.
 - Do not build the Room page (0011). Where the design opens the Room page (A17c's toast, A17d's Open Living room), the
-  page goes back to Home on the place the scan saved into, with the room's row on it. The card a save leaves on Home
-  (`#saved-scan-card`, `src/ui/scan-summary.ts`) stays until the Room page replaces it.
+  page goes back to Home on the place the scan saved into, with the room's row on it. Done after 0011: a save opens the
+  room's page with the toast on it and the card it left on Home (`#saved-scan-card`) is gone.
 - Do not build Scan again (0011 starts it from the Room page). The Finish sheet's Scan again state ("Saves to Living
   room") is built when 0011 gives a walk its room.
 - Do not offer marks on the Finish sheet (A15's build note: marks are left as a walk begins, 0010).
@@ -158,8 +158,18 @@ Today's "Stop scanning?" question, its "Still saving" and "The server did not ta
   and never has photos waiting, so neither state can be reached in the browser. The unit suite covers both pinned
   states. The Fold7 run checks them on a phone. Decided here, 2026-12-15.
 - Q: Saved (`uploaded`) goes to Home with the toast, but Home still shows the card a save leaves ("Scan saved to your
-  server" with Past scans and View in 3D). A: It stays until the Room page (0011), the only other way to the scan just
-  saved. OPEN for the owner.
+  server" with Past scans and View in 3D). A: The design cuts the card ("Saving lands on the Room page"), so it went once
+  the Room page was there. A saved room opens its page with "Living room saved" (A17c) and Open Living room on a scan
+  kept on the phone opens the page too (A17d). An Object walk's scan is in no room, so it lands on Home with the toast.
+  So does a room that couldn't be made offline, whose button reads Open Home. Decided here, 2026-12-15.
+- Q: The card also said how many photos for 3D were still on the phone and that closing the app deletes them. A: The toast
+  says it, as a warning: "Living room saved. 3 photos for 3D are waiting to send. They're deleted if you close the app
+  first." Our words: the design has none for it. OPEN for the owner.
+- Q: The card's Past scans was the last way to the sessions this phone keeps (`src/ui/history.ts`), where one could be
+  loaded or deleted. A: The design moves Past scans to the Room page's Scans, which lists the server's scans. Nothing on
+  the phone now clears a kept session except the app's own data reset and "Storage nearly full" still warns about them.
+  Whether a session goes once its scan is on the server is the owner's call, since it deletes data. The drawer's code
+  stays until then. OPEN for the owner.
 - Q: 0004 says the walk saves each room's footprint with the room here, for Home's 48 px thumbnails, the place's plan
   and the Room page's plan. A: Not done in this ticket. No type holds a footprint today, and the wave's rule keeps a
   walk's upload as it is, so where it lives is the owner's call: on this phone with the walk's session, or sent with

@@ -32,7 +32,7 @@ import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlaceCard, type Pl
 import { openRoomPage, type RoomPage, type RoomPageHandlers, type RoomPageView } from './room-page.ts'
 import { notChanged, ROOM_COPY, roomDeleted } from './room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText } from './settings-copy.ts'
-import { showToast } from './toast.ts'
+import { showToast, type ToastOptions } from './toast.ts'
 import { LINE_UP_COPY, linedUpWith, placedByHand } from './view-copy.ts'
 
 /** The place Home shows before a first save creates one. */
@@ -89,8 +89,15 @@ export interface HomeScreenOptions {
    * `name` and `from` for Place it, `add` for Add a thing (0012).
    */
   openScan?(projectId: string, scanId: string | null, edit?: boolean, view?: Readonly<Record<string, string>>): void
-  /** A room whose page opens once Home has read its place: the 3D view's Back, `/?project=<id>&room=<areaId>` (0012). */
+  /**
+   * A room whose page opens once Home has read its place: the 3D view's Back, `/?project=<id>&room=<areaId>` (0012), or
+   * the room a walk was just saved into (A17).
+   */
   roomFirst?: { projectId: string, roomId: string } | null
+  /** Photos for 3D: whether they are on and the Room page's Turn on, which asks first, for a walk that sent none (A18). */
+  photosFor3d?: { on(): boolean, turnOn(): Promise<void> }
+  /** What that save has to say, over the page it opens (A17c). Said once, when the place has been read. */
+  savedNews?: Pick<ToastOptions, 'message' | 'kind'> | null
   /**
    * A move Line up by hand saved (A26, 0013), from `&placed=<scanId>&patch=<patchId>&match=<scanId>` on the address: Home
    * says it once it has read the place, with Undo while the patch is known.
@@ -278,6 +285,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       offline: offline || world === null,
       thingsLoading,
       canEdit: canEditPlace(place),
+      photosOn: options.photosFor3d?.on() ?? false,
       now: Date.now(),
     }
   }
@@ -360,6 +368,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     rebuilds = builds
     render()
     openRoomFirst()
+    saySaved()
     sayPlacedFirst()
     // Things in Home (A23): the phone's copy at once, the server's once it answers.
     if (current && (state().model?.rooms.length ?? 0) > 0) void readThings(current)
@@ -375,6 +384,14 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     roomFirst = null
     const room = current.projectId === owed.projectId ? rooms.find((row) => row.id === owed.roomId) : undefined
     if (room) openRoom(room)
+  }
+
+  // The room a walk was saved into has opened by now, so its toast is over the room's page (A17c).
+  let savedNews = options.savedNews ?? null
+  const saySaved = (): void => {
+    if (!savedNews) return
+    showToast(doc, savedNews)
+    savedNews = null
   }
 
   // Line up by hand's Done (A26): Bedroom placed by hand, or lined up with Hall, with Undo. Only in that place.
@@ -746,6 +763,11 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         const response = await options.post(worldPath('/jobs'), { type: row.job, scanId })
         if (!response?.ok) return notChanged(server())
         await reread()
+        return null
+      },
+      turnOnPhotos: async () => {
+        await options.photosFor3d?.turnOn()
+        render()
         return null
       },
       openMade: () => options.openScan?.(place.projectId, lead()),

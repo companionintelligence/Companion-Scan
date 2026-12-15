@@ -61,7 +61,7 @@ test.describe('sending camera frames', () => {
     await startArScan(page)
 
     await pressPhotosFor3d(page)
-    const dialog = page.locator('dialog.cs-dialog')
+    const dialog = page.locator('dialog.fp-ask-photos')
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText(KEYFRAME_CONSENT_COPY.firstRun.title)
     await expect(dialog).toContainText(KEYFRAME_CONSENT_COPY.firstRun.body)

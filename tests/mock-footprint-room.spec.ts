@@ -42,7 +42,7 @@ const place = (): Place => ({
 
 const MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 const scan = (scanId: string, areaId: string, capturedAt: string, detectionCount: number | null, calibrationStatus = 'verified') =>
-  ({ scanId, filename: `${scanId}.glb`, areaId, capturedAt, calibrationStatus, localToWorld: MATRIX, calibratedLocalToWorld: MATRIX, detectionCount })
+  ({ scanId, sessionId: `sess-${scanId}`, filename: `${scanId}.glb`, areaId, capturedAt, calibrationStatus, localToWorld: MATRIX, calibratedLocalToWorld: MATRIX, detectionCount })
 
 const things = (areaId: string, n: number) => Array.from({ length: n }, (_, i) => ({ thingId: `${areaId}-${i}`, areaId }))
 
@@ -298,6 +298,39 @@ test.describe('The Room page', () => {
     await expect(page.locator('#room-page-not-lined-up')).toContainText('Not lined up with Home\'s other rooms.')
     await expect(page.locator('#room-page-line-up')).toHaveText(ROOM_COPY.lineUp)
   })
+
+  test('A18: a room whose walk sent no photos for 3D says so over Make more and Turn on turns them on', async ({ page }, testInfo) => {
+    const state = await scanServer(page)
+    state.world.jobs = []
+    for (const item of state.world.scans as { scanId: string, sessionId: string | null }[]) if (item.scanId === 's-living') item.sessionId = null
+    await openRoom(page)
+    const line = page.locator('#room-page-no-photos')
+    await expect(line).toContainText(ROOM_COPY.noPhotos)
+    for (const kind of ['model', 'photoReal']) await expect(page.locator(`#room-page-make-${kind}`).getByRole('button')).toHaveCount(0)
+    await line.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: testInfo.outputPath('a18-no-photos.png') })
+    // It asks as More does and Not now changes nothing.
+    const turnOn = line.getByRole('button', { name: ROOM_COPY.turnOn })
+    await turnOn.click()
+    const ask = page.locator('dialog[open]:not(.is-closing)')
+    await expect(ask).toContainText('Send photos for 3D?')
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: testInfo.outputPath('a18-turn-on.png') })
+    await ask.getByRole('button', { name: 'Not now' }).click()
+    await expect(ask).toHaveCount(0)
+    await expect(line).toContainText(ROOM_COPY.noPhotos)
+    await page.waitForTimeout(400)
+    await turnOn.click()
+    await ask.getByRole('button', { name: 'Send photos for 3D' }).click()
+    await expect(line).toHaveText(ROOM_COPY.noPhotosButOn)
+    await expect(line.getByRole('button')).toHaveCount(0)
+
+    // The switch in Settings says the same.
+    await page.goBack()
+    await page.getByRole('button', { name: 'Settings' }).first().click()
+    await expect(page.getByRole('switch', { name: 'Photos for 3D' })).toHaveAttribute('aria-checked', 'true')
+  })
+
 })
 
 for (const theme of ['dark', 'light'] as const) {

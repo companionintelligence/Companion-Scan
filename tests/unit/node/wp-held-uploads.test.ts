@@ -46,7 +46,6 @@ import { saveServerAddress } from '../../../src/shared/api-base.ts'
 import { SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../../../src/shared/storage-keys.ts'
 import type { DetectionStore } from '../../../src/scene/store.ts'
 import type { PointCloud } from '../../../src/scene/pointcloud.ts'
-import { rememberSavedScan, showSavedScanCard } from '../../../src/ui/scan-summary.ts'
 import { FakeDocument, FakeEvent, type FakeElement } from './support/fake-event-dom.ts'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -966,7 +965,7 @@ test('the question sits on Home as the held banner does, and is not put over a s
   }
 })
 
-// ── What the scanner itself says about a held scan (src/main.ts, src/ui/scan-summary.ts) ──────────────────
+// ── What the scanner itself says about a held scan (src/main.ts) ──────────────────
 
 test('the scanner says a held scan waits for a sign-in, not for the network', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
@@ -978,33 +977,6 @@ test('the scanner says a held scan waits for a sign-in, not for the network', ()
   assert.equal(autosaveOutcomeText({ upload: 'queued-offline' }, '12:00'), 'Saved offline - sync pending')
   // Stop is told 'queued' by the scan host, so the reason is kept from the save's own answer.
   assert.match(main, /savedScanNeedsSignIn = result\.heldForSignIn === true/)
-})
-
-test('the card after Stop says whether signing in or the network sends the scan', () => {
-  const kept = new Map<string, string>()
-  const g = globalThis as unknown as Record<string, unknown>
-  const before = Object.getOwnPropertyDescriptor(g, 'sessionStorage')
-  Object.defineProperty(g, 'sessionStorage', {
-    configurable: true,
-    value: { setItem: (key: string, value: string) => kept.set(key, value), getItem: (key: string) => kept.get(key) ?? null, removeItem: (key: string) => kept.delete(key) },
-  })
-  try {
-    for (const [signIn, words] of [[true, /Sign in to send it/], [false, /sends when your server is reachable/]] as const) {
-      const doc = new FakeDocument()
-      const page = doc.createElement('main')
-      const paths = doc.createElement('div')
-      page.append(paths)
-      Object.defineProperty(paths, 'parentElement', { value: page })
-      Object.assign(page, { insertBefore: (card: FakeElement) => page.append(card) })
-      Object.assign(doc, { getElementById: (id: string) => (id === 'home-plan' ? paths : null) })
-      rememberSavedScan({ photos: 3, objects: 2, frames: 0, where: 'queued', ...(signIn ? { signIn } : {}) })
-      showSavedScanCard(() => {}, () => {}, doc as unknown as Document)
-      assert.match(page.findAll((element) => element.tagName === 'P')[0]!.textContent, words)
-    }
-  } finally {
-    if (before) Object.defineProperty(g, 'sessionStorage', before)
-    else delete g['sessionStorage']
-  }
 })
 
 // ── The queue a phone app installs ───────────────────────────────────────────────────────────────

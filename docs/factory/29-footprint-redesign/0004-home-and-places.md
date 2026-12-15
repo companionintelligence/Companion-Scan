@@ -97,8 +97,8 @@ Move for older scans that have no place. Scan a room starts the walk in the plac
   the camera, the same wait it had (`openPlacePickerAndWait`).
 - The startup word budget counts Home: the rendered text of `#start-screen` at boot (`tests/support/startup-budget.ts`).
 - `?mock` boots open Home as every boot does. The first run is still skipped there.
-- What the start screen held for later reads lands on Home: the card after a Stop (`#saved-scan-card`) under the
-  place's name and above its plan, and the held and overdue upload banners at the head of Home's page.
+- What the start screen held for later reads lands on Home: the held and overdue upload banners at the head of Home's
+  page. The card after a Stop (`#saved-scan-card`) was there too until a save opened the Room page (0009, 0011).
 - A tap on the place's name before the phone's stores open is kept, and the switcher opens once Home can read its
   places, as a walk started early waits for location (`locationOwed`).
 

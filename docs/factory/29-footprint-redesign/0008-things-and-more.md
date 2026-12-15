@@ -147,7 +147,7 @@ panel's Objects tab go.
 - Q: Things with no server set (seen on the Fold7, 2026-12-15): it says "Things appear as you walk." and nothing will be
   named. A: Left as the design has it, which draws no such state. OPEN for the owner.
 - Q: History, the 3D viewer and the side panel's Export and Settings tabs have no way in during a walk on the phone.
-  A: History is the Room page's (0011) and opens from Home's saved-scan card; Export waits for 0009 and 0011. The dev
+  A: History is the Room page's Scans (0011; 0009 says what is left of the old drawer); Export waits for 0009 and 0011. The dev
   build's test hooks (`__playwright_hooks.openPanel`, `openHistory`) open them for the specs. OPEN for the owner, with
   the Export question above.
 - Q: Today's stream lines on the status line ("Streaming on", "Streaming off") and a refused start's "Sign in, then

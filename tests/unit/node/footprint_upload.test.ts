@@ -602,7 +602,7 @@ async function roomPage(view: Partial<RoomPageView> & { model: RoomModel }, phot
   const handlers = new Proxy({ roomPhoto: async (id: string) => { asked.push(id); return photo } } as Partial<RoomPageHandlers>, {
     get: (target, key) => (key in target ? target[key as keyof RoomPageHandlers] : () => {}),
   }) as RoomPageHandlers
-  const full: RoomPageView = { placeName: 'Home', serverName: 'beta-red', offline: false, thingsLoading: false, canEdit: true, now: Date.parse('2026-12-14T22:00:00Z'), ...view }
+  const full: RoomPageView = { placeName: 'Home', serverName: 'beta-red', offline: false, thingsLoading: false, canEdit: true, photosOn: false, now: Date.parse('2026-12-14T22:00:00Z'), ...view }
   const history = new FakeHistory()
   const page = openRoomPage(asDocument(fakeDoc), full, handlers, createBackStack(history, history))
   opened.push(page)
