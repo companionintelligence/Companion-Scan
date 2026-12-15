@@ -52,7 +52,8 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
   8. Long walk. Finish soon so it stays accurate.: after 8 minutes of walking.
   9. The floor to your left isn't covered yet. (left, right, ahead, behind) or Walk to the outlined tiles on the map.
      (see the gap rule below).
-  10. Mirrors and glass can fool the scan. Pass them slowly.: the last frame looked reflective.
+  10. Mirrors and glass can fool the scan. Pass them slowly.: the last frame looked reflective. Said for one 4 s hold
+      and then not again for a minute (the question below).
   11. It's a bit dark. More light helps.: the lighting tier is `dim`.
   12. Tracking slipped, so parts may be out of place.: once, after a recovery: tracking came back from a loss of item
       2, or the frame shifted under the walk (a frame shift counted by `src/ar/frame-epoch.ts`, less any a re-anchor
@@ -162,6 +163,11 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
 - Q: The scanner's startup budget held the camera to 25% of the screen painted over. The design's camera (top row,
   coach plate, footprint panel and well) measures 34% at 375 x 812 with a two-line coach line. A: The spec now holds
   the camera to its own parts (nothing else paints over the feed) and a 36% ceiling. OPEN for the owner.
+- Q: How long does the mirrors line stay? A: One hold, then not for a minute (`COACH_MIRRORS_EVERY_MS`). The sign for it
+  (`LUMI_REFL` in `src/capture/quality-monitor.ts`) is only how much light and dark a photo has in it. Two walks of an
+  office on 2026-12-15 set it off on 115 of 155 photos and the line covered the progress lines for 46% of the second
+  walk. The sign itself is as `main` has it: it also keeps a photo that couldn't be named from being tried again and
+  puts "Review reflective surfaces" in the summary. Making it mean mirrors is OPEN.
 - Q: Frame heading is known only during the walk that committed the origin, and Settings can't be opened during a
   walk: the design's More (A14) has no Settings row. Where is the row read? A: Nowhere yet, so DEVICE_TESTING's O13
   can't be run. Keeping the bearing with the place, or a Developer tools row in More, would let it. OPEN for the
