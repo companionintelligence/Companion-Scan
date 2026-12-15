@@ -53,7 +53,7 @@
     "test:origin": "node --experimental-strip-types --no-warnings --test tests/unit/node/origin_*.test.ts",
     "test:server-setting": "node --experimental-strip-types --no-warnings --test tests/unit/node/server_setting.test.ts",
     "test:native-build": "node --experimental-strip-types --no-warnings --test tests/unit/node/native_build.test.ts",
-    "test:xr-engine": "node --experimental-strip-types --no-warnings --test tests/unit/node/xr_engine.test.ts",
+    "test:xr-engine": "node --experimental-strip-types --no-warnings --test tests/unit/node/xr_engine.test.ts tests/unit/node/quest_entry.test.ts",
     "test:desktop-engine-state": "node --experimental-strip-types --no-warnings --test tests/unit/node/desktop_engine_state.test.ts",
     "test:page-load": "node --experimental-strip-types --no-warnings --test tests/unit/node/page_load.test.ts",
     "test:legal-notices": "node --experimental-strip-types --no-warnings --test tests/unit/node/legal_notices.test.ts",
