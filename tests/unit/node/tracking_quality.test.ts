@@ -193,9 +193,9 @@ test('placementDisturbed: when several things are wrong the epoch is named first
 })
 
 test('placementDisturbedText: says what the flow is about to do, in the budget the code uses', () => {
-  assert.equal(placementDisturbedText('pose-jump'), 'Tracking was disturbed, tap the landmark again')
-  assert.equal(placementDisturbedText('epoch-changed'), 'Tracking was disturbed, tap the landmark again')
-  assert.equal(placementDisturbedText('too-long'), 'That took over 90 seconds, tap the landmark again')
+  assert.equal(placementDisturbedText('pose-jump'), 'Your phone lost its place for a moment. Tap mark 1 again.')
+  assert.equal(placementDisturbedText('epoch-changed'), 'Your phone lost its place for a moment. Tap mark 1 again.')
+  assert.equal(placementDisturbedText('too-long'), 'That took over 90 seconds. Tap mark 1 again.')
 })
 
 // ─── The camera stepping between two frames of one burst ────────────────────
@@ -242,7 +242,7 @@ test('watchLandmark: a fake provider whose poseJumps changes between confirm and
   const { state, watch } = watched({ poseJumps: 2 })
   state.counters = { poseJumps: 3 }
   assert.deepEqual(watch.check(), { disturbed: true, reason: 'pose-jump' })
-  assert.equal(placementDisturbedText('pose-jump'), 'Tracking was disturbed, tap the landmark again')
+  assert.equal(placementDisturbedText('pose-jump'), 'Your phone lost its place for a moment. Tap mark 1 again.')
 })
 
 test('watchLandmark: a frame epoch that changes between confirm and commit refuses it too, and is named first', () => {

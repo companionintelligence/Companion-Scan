@@ -1,0 +1,878 @@
+/**
+ * Home and the place switcher (wave 29, docs/factory/29-footprint-redesign/0004): A06, A06b1, A07 and A08. The words of
+ * each, word for word; what Home says about a place (its rooms, their things, which are lined up, building or waiting to
+ * be sent, and the tray); the place list as the scanner sees it (the server's copy, mirrored on the phone, with a frame
+ * calibrated here standing in for it); New place's body; Move; and Home, the switcher, New place and Move drawn in a
+ * fake DOM (tests/support/fake-dom.ts). tests/mock-footprint-home.spec.ts walks the same in Chromium.
+ *
+ * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/footprint_home.test.ts
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { homeModel, leadScan, MODEL_BUILD_JOBS, NO_ROOM_ID, scanLinedUp, type HomeModel, type HomeRoom } from '../../../src/project/home-model.ts'
+import { createPlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../../src/project/place-list.ts'
+import type { PendingFrameRecord } from '../../../src/project/project-store.ts'
+import { mountHome, type HomeHandlers, type HomeState } from '../../../src/ui/fp/home.ts'
+import {
+  cantRebuildLine,
+  emptyPlanLabel,
+  HOME_COPY,
+  MOVE_COPY,
+  moveTitle,
+  NEW_PLACE_COPY,
+  NEW_PLACE_FIRST_TYPE,
+  olderScans,
+  placeMeta,
+  PLACES_COPY,
+  roomMeta,
+  scannedWhen,
+  scansWaiting,
+  SHARED_ROLE_WORDS,
+  WAYS,
+  type WayId,
+} from '../../../src/ui/fp/home-copy.ts'
+import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlacesView } from '../../../src/ui/fp/places.ts'
+import { QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
+import { PLACE_KINDS, type Project, type ScanManifest, type WorldJob, type WorldProject } from '../../../src/world/types.ts'
+import { asDocument, fake, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
+
+/** Lets promise callbacks run. */
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+// ── The words ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('Home says what A06 and A07 say', () => {
+  assert.deepEqual({ ...HOME_COPY }, {
+    settings: 'Settings',
+    noServer: 'No server yet. Scans stay on this phone and nothing gets named.',
+    connect: 'Connect',
+    noRooms: 'No rooms yet',
+    emptyPlan: 'Each room you scan joins this plan.',
+    lookAround: 'Look around in 3D',
+    trayHeading: 'Not lined up yet',
+    trayLine: 'Sits apart from the plan until you line it up.',
+    lineUp: 'Line up',
+    rooms: 'Rooms',
+    ways: 'Ways to scan',
+    scanRoom: 'Scan a room',
+    useTripod: 'Use a tripod',
+    noLiveScanning: 'This phone can\'t scan as you walk',
+    building: 'Building 3D model',
+    waiting: 'Waiting to send',
+    sending: 'Sending',
+    noRoom: 'No room set',
+  })
+  assert.equal(cantRebuildLine('beta-red'), 'beta-red can\'t build rooms from these yet.')
+  assert.equal(emptyPlanLabel('Home'), 'Home\'s plan, empty. Each room you scan joins this plan.')
+})
+
+test('the ways to scan are the design\'s, in its order, and only Whole home and Object need live scanning', () => {
+  assert.deepEqual(WAYS.map((way) => [way.title, way.line]), [
+    ['Whole home', 'One walk through every room, saved as one plan.'],
+    ['Object', 'One thing in 3D, scanned as you circle it.'],
+    ['Person', 'A 3D recording of someone moving.'],
+    ['Tripod', 'The room\'s shape from 3 to 5 spots. No walking needed.'],
+    ['Video', 'The room\'s shape from a video.'],
+    ['Photos', 'The room\'s shape from 20 or more photos.'],
+    ['Photo-real on this iPhone', 'Made on this iPhone. Nothing is sent.'],
+  ])
+  assert.deepEqual(WAYS.filter((way) => way.live).map((way) => way.id), ['whole-home', 'object'])
+  assert.deepEqual(WAYS.filter((way) => way.rebuilds).map((way) => way.id), ['tripod', 'video', 'photos'])
+})
+
+test('a place\'s line and a room\'s line are short sentences', () => {
+  assert.equal(placeMeta(0, 0), 'No rooms yet')
+  assert.equal(placeMeta(0, null), 'No rooms yet')
+  assert.equal(placeMeta(4, 44), '4 rooms. 44 things.')
+  assert.equal(placeMeta(1, 40), '1 room. 40 things.')
+  assert.equal(placeMeta(1, 1), '1 room. 1 thing.')
+  assert.equal(placeMeta(2, null), '2 rooms.', 'things not known leave the count out')
+
+  const now = new Date(2026, 11, 14, 21, 20).getTime()
+  assert.equal(scannedWhen(new Date(2026, 11, 14, 8, 0).getTime(), now), 'Scanned today.')
+  assert.equal(scannedWhen(new Date(2026, 11, 9, 8, 0).getTime(), now), 'Scanned 9 Dec.')
+  assert.equal(scannedWhen(new Date(2025, 10, 30, 8, 0).getTime(), now), 'Scanned 30 Nov 2025.')
+
+  assert.equal(roomMeta(18, 'Scanned today.', true), '18 things. Scanned today.')
+  assert.equal(roomMeta(9, 'Scanned today.', false), '9 things. Not lined up.')
+  assert.equal(roomMeta(13, null, true), '13 things.')
+  assert.equal(roomMeta(null, null, true), '')
+})
+
+test('the switcher, New place and Move say what A08 says', () => {
+  assert.deepEqual({ ...PLACES_COPY }, {
+    title: 'Your places',
+    open: 'Open',
+    notInPlace: 'Not in a place',
+    moveToPlace: 'Move to a place',
+    newPlace: 'New place',
+    shared: 'Shared with you',
+  })
+  assert.equal(scansWaiting(1), '1 scan waiting to send')
+  assert.equal(scansWaiting(2), '2 scans waiting to send')
+  assert.equal(olderScans(3), '3 older scans')
+  assert.equal(olderScans(1), '1 older scan')
+  assert.deepEqual({ ...NEW_PLACE_COPY, types: [...NEW_PLACE_COPY.types] }, {
+    title: 'New place',
+    name: 'Name',
+    placeholder: 'Workshop',
+    type: 'Type',
+    types: ['Home', 'Workshop', 'Shop', 'Rental', 'Office', 'Other'],
+    save: 'Save place',
+    nameMissing: 'Give the place a name.',
+  })
+  assert.equal(NEW_PLACE_FIRST_TYPE, 'Home')
+  assert.equal(moveTitle(3), 'Move 3 older scans')
+  assert.deepEqual({ ...MOVE_COPY }, { body: 'Choose the place they belong to.', move: 'Move' })
+})
+
+test('the pinned button in index.html says Scan a room and keeps its id and boot state', () => {
+  const index = read('index.html')
+  const button = /<button[^>]*id="start-ar-btn"[^>]*>[\s\S]*?<\/button>/.exec(index)?.[0] ?? ''
+  assert.ok(button, '#start-ar-btn is in index.html')
+  assert.match(button, /\bdisabled\b/)
+  assert.match(button, /aria-busy="true"/)
+  assert.match(button, new RegExp(`<span class="fp-btn-label">${HOME_COPY.scanRoom}</span>`))
+  assert.match(index, /<div id="start-screen" class="fp-page fp-home">/)
+})
+
+test('each word New place shows is a kind of place', () => {
+  for (const word of NEW_PLACE_COPY.types) assert.ok(PLACE_KIND_BY_WORD[word], word)
+  assert.deepEqual(NEW_PLACE_COPY.types.map((word) => PLACE_KIND_BY_WORD[word]), [...PLACE_KINDS])
+})
+
+// ── What Home says about a place ──────────────────────────────────────────────────────────────────────────────────
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+const MOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 1, 1]
+
+function place(id: string, name: string, areas: [string, string, string?][] = []): Project {
+  return {
+    projectId: id,
+    name,
+    floors: [],
+    areas: areas.map(([areaId, areaName, kind]) => ({ areaId, name: areaName, kind: kind ?? 'room' })),
+    createdAt: 1,
+    updatedAt: 1,
+  } as unknown as Project
+}
+
+function scan(scanId: string, areaId: string | null, capturedAt: string | null, calibrationStatus: string = 'verified'): ScanManifest {
+  return {
+    scanId,
+    filename: `${scanId}.glb`,
+    areaId,
+    capturedAt,
+    calibrationStatus,
+    localToWorld: IDENTITY,
+    calibratedLocalToWorld: IDENTITY,
+  } as unknown as ScanManifest
+}
+
+function world(scans: ScanManifest[], things: (string | null)[] = [], jobs: Partial<WorldJob>[] = [], editPatches: unknown[] = []): WorldProject {
+  return {
+    worldId: 'w',
+    projectId: 'home',
+    scans,
+    things: things.map((areaId, i) => ({ thingId: `t${i}`, areaId })),
+    jobs,
+    editPatches,
+  } as unknown as WorldProject
+}
+
+const HOME = place('home', 'Home', [
+  ['site', 'Whole place', 'site'],
+  ['living', 'Living room'],
+  ['kitchen', 'Kitchen'],
+  ['hall', 'Hall'],
+  ['bedroom', 'Bedroom'],
+])
+
+test('a room is an area other than the site that holds a scan, in the place\'s order, with its things and newest scan', () => {
+  const model = homeModel(HOME, world([
+    scan('s-living-old', 'living', '2026-12-01T10:00:00Z'),
+    scan('s-living', 'living', '2026-12-14T08:00:00Z'),
+    scan('s-kitchen', 'kitchen', '2026-12-13T08:00:00Z'),
+    scan('s-loose', null, '2026-12-12T08:00:00Z'),
+    scan('s-site', 'site', '2026-12-11T08:00:00Z'),
+  ], ['living', 'living', 'kitchen', null, 'site', 'gone']))
+  assert.deepEqual(model.rooms.map((room) => [room.id, room.name, room.things, room.latestScanId]), [
+    ['living', 'Living room', 2, 's-living'],
+    ['kitchen', 'Kitchen', 1, 's-kitchen'],
+    [NO_ROOM_ID, null, 3, 's-loose'],
+  ], 'Hall and Bedroom hold no scan; a scan or thing in the site, no area or a gone area is No room set')
+  assert.equal(model.rooms[0]!.scannedAt, Date.parse('2026-12-14T08:00:00Z'))
+  assert.equal(model.things, 6)
+  assert.equal(model.projectId, 'home')
+})
+
+test('things are counted from the inventory once it is read and a world no job has matched says no count', () => {
+  const scans = [scan('s-l', 'living', '2026-12-14T08:00:00Z'), scan('s-k', 'kitchen', '2026-12-13T08:00:00Z')]
+  const unread = homeModel(HOME, world(scans))
+  assert.deepEqual([unread.things, ...unread.rooms.map((room) => room.things)], [null, null, null], 'not 0: nobody has counted')
+  const filed = ['living', 'living', 'living', NO_ROOM_ID].map((roomId) => ({ roomId }))
+  const read = homeModel(HOME, world(scans, ['living']), [], filed)
+  assert.deepEqual([read.things, ...read.rooms.map((room) => room.things)], [4, 3, 0], 'the inventory, not the one thing a job matched')
+})
+
+test('a room is lined up when its newest scan is verified, provisional or placed by hand', () => {
+  const patch = { patchId: 'p1', scope: 'scan', scanId: 's-hand', transform: { matrix: MOVED } }
+  const hand = { ...scan('s-hand', 'hall', '2026-12-10T08:00:00Z', 'uncalibrated'), localToWorld: MOVED }
+  const w = world([], [], [], [patch])
+  assert.equal(scanLinedUp(scan('a', 'x', null, 'verified'), w), true)
+  assert.equal(scanLinedUp(scan('a', 'x', null, 'provisional'), w), true)
+  assert.equal(scanLinedUp(scan('a', 'x', null, 'uncalibrated'), w), false)
+  assert.equal(scanLinedUp(scan('a', 'x', null, 'previous-run'), w), false)
+  assert.equal(scanLinedUp({ ...scan('a', 'x', null), calibrationStatus: undefined } as unknown as ScanManifest, w), false)
+  assert.equal(scanLinedUp(hand, w), true, 'placed by hand')
+  assert.equal(scanLinedUp({ ...hand, localToWorld: IDENTITY }, w), false, 'moved back to its calibration: nobody placed it')
+  assert.equal(scanLinedUp(hand, null), false, 'no world, no patches')
+
+  // The newest scan decides.
+  const model = homeModel(HOME, world([
+    scan('old', 'kitchen', '2026-12-01T08:00:00Z', 'verified'),
+    scan('new', 'kitchen', '2026-12-14T08:00:00Z', 'uncalibrated'),
+  ]))
+  assert.equal(model.rooms[0]!.linedUp, false)
+})
+
+test('a room stands on its newest scan with a known size, so a video sent to it later does not undo its line-up (0014)', () => {
+  const job = (scanId: string, status: string) => ({ jobId: 'j', scanId, type: 'lingbot-map-reconstruct', status }) as unknown as WorldJob
+  const at = (scanId: string, hour: number, extra: Partial<ScanManifest>) => ({ scanId, capturedAt: `2026-12-14T${hour}:00:00Z`, status: 'processing', ...extra }) as unknown as ScanManifest
+  const walk = at('walk', 10, { status: 'ready', calibrationStatus: 'verified' })
+  const tripod = at('tripod', 11, { source: 'station-dome', measured: true })
+  const oldVideo = at('old-video', 12, { source: 'video-ingest' })
+  const photos = at('photos', 13, { source: 'photo-ingest' })
+  assert.equal(leadScan([photos, oldVideo, walk], [])!.scanId, 'walk')
+  assert.equal(leadScan([photos, tripod, walk], [])!.scanId, 'tripod', 'a distance gives it its size')
+  assert.equal(leadScan([photos, oldVideo], [job('old-video', 'completed')])!.scanId, 'old-video', 'the one there is something to look at in')
+  assert.equal(leadScan([photos, oldVideo], [])!.scanId, 'photos')
+  assert.equal(leadScan([], []), undefined)
+
+  const place = { projectId: 'home', name: 'Home', areas: [{ areaId: 'a', name: 'Kitchen', kind: 'room' }, { areaId: 'b', name: 'Hall', kind: 'room' }] } as unknown as Project
+  const inRoom = (scan: ScanManifest, areaId: string) => ({ ...scan, areaId })
+  const world = { scans: [inRoom(walk, 'a'), inRoom(photos, 'a'), inRoom(oldVideo, 'b')], things: [], jobs: [], editPatches: [] } as unknown as WorldProject
+  const model = homeModel(place, world, [])
+  assert.deepEqual(model.rooms.map((room) => [room.name, room.latestScanId, room.linedUp]), [['Kitchen', 'walk', true], ['Hall', 'old-video', true]])
+  assert.equal(model.rooms[0]!.scannedAt, Date.parse('2026-12-14T13:00:00Z'), 'when it was last scanned')
+  assert.deepEqual(model.tray, [], "a room whose size isn't known has nothing to line up yet")
+})
+
+test('a room is building while one of its scans has a 3D-model job queued or running', () => {
+  for (const type of ['splat-detect', 'semantic-pass', 'thing-correspondence', 'memory-push'] as const) {
+    assert.equal(MODEL_BUILD_JOBS.has(type as never), false, `${type} doesn't build the model`)
+  }
+  const scans = [scan('s-k', 'kitchen', '2026-12-13T08:00:00Z'), scan('s-h', 'hall', '2026-12-09T08:00:00Z'), scan('s-l', 'living', '2026-12-14T08:00:00Z')]
+  const model = homeModel(HOME, world(scans, [], [
+    { jobId: 'j1', type: 'splat-train', scanId: 's-k', status: 'processing' },
+    { jobId: 'j2', type: 'ingest', scanId: 's-h', status: 'completed' },
+    { jobId: 'j3', type: 'semantic-pass', scanId: 's-l', status: 'queued' },
+  ]))
+  const building = Object.fromEntries(model.rooms.map((room) => [room.id, room.building]))
+  assert.deepEqual(building, { living: false, kitchen: true, hall: false })
+})
+
+test('scans this phone hasn\'t sent count against their room, and a room known only from them has its row', () => {
+  const model = homeModel(HOME, world([scan('s-l', 'living', '2026-12-14T08:00:00Z')]), [
+    { projectId: 'home', areaId: 'living' },
+    { projectId: 'home', areaId: 'bedroom' },
+    { projectId: 'home', areaId: 'bedroom' },
+    { projectId: 'home', areaId: null },
+    { projectId: 'workshop', areaId: 'living' },
+  ])
+  assert.deepEqual(model.rooms.map((room) => [room.id, room.waiting, room.things]), [
+    ['living', 1, null],
+    ['bedroom', 2, null],
+    [NO_ROOM_ID, 1, null],
+  ])
+})
+
+test('a scan being sent now counts as sending in its room, and still as not sent (wave 29, 0009)', () => {
+  const model = homeModel(HOME, world([scan('s-l', 'living', '2026-12-14T08:00:00Z')]), [
+    { projectId: 'home', areaId: 'living', sending: true },
+    { projectId: 'home', areaId: 'bedroom' },
+    { projectId: 'home', areaId: 'bedroom', sending: true },
+  ])
+  assert.deepEqual(model.rooms.map((room) => [room.id, room.waiting, room.sending]), [
+    ['living', 1, 1],
+    ['bedroom', 2, 1],
+  ])
+})
+
+test('the tray holds the rooms not lined up, only with two rooms or more', () => {
+  const one = homeModel(HOME, world([scan('s-b', 'bedroom', '2026-12-14T08:00:00Z', 'uncalibrated')]))
+  assert.equal(one.rooms.length, 1)
+  assert.deepEqual(one.tray, [], 'one room has nothing to line up with')
+  const two = homeModel(HOME, world([
+    scan('s-b', 'bedroom', '2026-12-14T08:00:00Z', 'uncalibrated'),
+    scan('s-l', 'living', '2026-12-14T09:00:00Z'),
+  ]))
+  assert.deepEqual(two.tray.map((room) => room.id), ['bedroom'])
+})
+
+test('with no world, the rooms are the place\'s areas by name with nothing known about them', () => {
+  const model = homeModel(HOME, null, [{ projectId: 'home', areaId: 'hall' }])
+  assert.deepEqual(model.rooms.map((room) => [room.name, room.things, room.linedUp, room.waiting]), [
+    ['Living room', null, true, 0],
+    ['Kitchen', null, true, 0],
+    ['Hall', null, true, 1],
+    ['Bedroom', null, true, 0],
+  ])
+  assert.equal(model.things, null)
+  assert.deepEqual(model.tray, [])
+  const first = homeModel(null, null)
+  assert.deepEqual(first, { projectId: null, rooms: [], things: null, tray: [] })
+})
+
+// ── The place list ────────────────────────────────────────────────────────────────────────────────────────────────
+
+const FRAME_OLD = { createdAt: 'old', origin: [0, 0, 0] }
+const FRAME_HERE = { createdAt: 'here', origin: [1, 0, 0] }
+
+/** The phone's store of places, as `listPlaces` and `createPlace` use it. It stamps what it is given, as ProjectStore does. */
+function memoryStore(kept: Project[] = [], pending: PendingFrameRecord[] = []) {
+  const rows = new Map(kept.map((project) => [project.projectId, project]))
+  const written: Project[] = []
+  return {
+    written,
+    rows,
+    listProjects: async () => [...rows.values()],
+    getProject: async (id: string) => rows.get(id) ?? null,
+    listPendingFrames: async () => pending,
+    updateProject: async (project: Project) => {
+      project.updatedAt = 999
+      written.push(project)
+      rows.set(project.projectId, project)
+    },
+  }
+}
+
+test('the list leaves out where unplaced scans are filed, and keeps a copy on the phone without stamping the server\'s', async () => {
+  const fromServer = [place('home', 'Home'), place(UNASSIGNED_PLACE_ID, 'Default'), place('workshop', 'Workshop')]
+  const store = memoryStore()
+  const listing = await listPlaces(store as never, async () => ({ ok: true, places: fromServer }))
+  assert.equal(listing.offline, false)
+  assert.deepEqual(listing.places.map((p) => p.projectId), ['home', 'workshop'])
+  assert.deepEqual(store.written.map((p) => p.projectId), ['home', 'workshop'])
+  assert.equal(fromServer[0]!.updatedAt, 1, 'the server\'s updatedAt is what a later write names (TAM-7)')
+  assert.equal(listing.places[0]!.updatedAt, 1)
+  assert.notEqual(store.written[0], fromServer[0], 'the store gets a copy')
+})
+
+test('a place in the list carries the higher revision\'s frame, and a frame calibrated here stands for it', async () => {
+  const server = { ...place('home', 'Home'), spatialFrame: FRAME_OLD, spatialFrameRevision: 2 } as unknown as Project
+  const workshop = { ...place('workshop', 'Workshop'), spatialFrame: FRAME_OLD, spatialFrameRevision: 1 } as unknown as Project
+  const mirror = { ...place('workshop', 'Workshop'), spatialFrame: FRAME_HERE, spatialFrameRevision: 3 } as unknown as Project
+  const pending = [{ projectId: 'home', frame: FRAME_HERE, expectedRevision: 2, syncState: 'queued', recordedAt: 1, updatedAt: 1, attempts: 1 }] as unknown as PendingFrameRecord[]
+  const listing = await listPlaces(memoryStore([mirror], pending) as never, async () => ({ ok: true, places: [server, workshop] }))
+  assert.deepEqual(listing.places.map((p) => [p.projectId, (p.spatialFrame as unknown as typeof FRAME_HERE).createdAt]), [
+    ['home', 'here'],
+    ['workshop', 'here'],
+  ])
+  assert.equal(listing.places[1]!.spatialFrameRevision, 3)
+
+  const lost = [{ ...pending[0], syncState: 'conflict' }] as unknown as PendingFrameRecord[]
+  const again = await listPlaces(memoryStore([], lost) as never, async () => ({ ok: true, places: [server] }))
+  assert.equal((again.places[0]!.spatialFrame as unknown as typeof FRAME_OLD).createdAt, 'old', 'a frame that lost never stands')
+})
+
+test('offline, the list is the phone\'s copy, with the frame calibrated here', async () => {
+  const kept = [{ ...place('home', 'Home'), spatialFrame: FRAME_OLD, spatialFrameRevision: 2 } as unknown as Project, place(UNASSIGNED_PLACE_ID, 'Default')]
+  const pending = [{ projectId: 'home', frame: FRAME_HERE, expectedRevision: 2, syncState: 'pending', recordedAt: 1, updatedAt: 1, attempts: 0 }] as unknown as PendingFrameRecord[]
+  const listing = await listPlaces(memoryStore(kept, pending) as never, async () => ({ ok: false, places: [] }))
+  assert.equal(listing.offline, true)
+  assert.deepEqual(listing.places.map((p) => p.projectId), ['home'])
+  assert.equal((listing.places[0]!.spatialFrame as unknown as typeof FRAME_HERE).createdAt, 'here')
+  const none = await listPlaces(null, async () => ({ ok: false, places: [] }))
+  assert.deepEqual(none, { places: [], offline: true, failure: { status: null } }, 'nothing that reads as an answer came')
+  const refused = await listPlaces(null, async () => ({ ok: false, places: [], failure: { status: 401 } }))
+  assert.deepEqual(refused.failure, { status: 401 }, 'a status the server gave is kept, so Home can say it asks for a sign-in')
+})
+
+test('New place sends a name, what the place is used as and where the phone is, as a building, and is never queued', async () => {
+  const bodies: string[] = []
+  const store = memoryStore()
+  const made = { ...place('new', 'Workshop'), floors: [] }
+  const ok = await createPlace('  Workshop ', 'workshop', async (body) => {
+    bodies.push(body)
+    return new Response(JSON.stringify(made), { status: 201 })
+  }, store as never)
+  assert.deepEqual(JSON.parse(bodies[0]!), { name: 'Workshop', placeType: 'building', placeKind: 'workshop' }, 'no fix, no position')
+  assert.equal(ok.ok, true)
+  assert.deepEqual(store.written.map((p) => p.projectId), ['new'])
+
+  // With a fix, the place is made where the phone is, with the north of its bearing (G31), as the Place sheet made it.
+  const pose = { lat: 47.6062, lng: -122.3321, altitudeM: null, bearing: 211, bearingReference: 'magnetic', accuracyM: 6, fixedAt: '2026-12-06T10:00:00.000Z', address: null, displayAddress: null } as const
+  await createPlace('Shop', 'shop', async (body) => {
+    bodies.push(body)
+    return new Response(JSON.stringify(made), { status: 201 })
+  }, store as never, pose as never)
+  assert.deepEqual(JSON.parse(bodies[1]!), { name: 'Shop', placeType: 'building', placeKind: 'shop', geoPose: pose })
+
+  assert.deepEqual(await createPlace('Shop', 'shop', async () => null, store as never), { ok: false, reason: 'needs-connection' })
+  const queued = new Response('{}', { status: 202, headers: { [QUEUED_OFFLINE_HEADER]: '1' } })
+  assert.deepEqual(await createPlace('Shop', 'shop', async () => queued, store as never), { ok: false, reason: 'needs-connection' })
+  assert.deepEqual(await createPlace('Shop', 'shop', async () => new Response('no', { status: 400 }), store as never), { ok: false, reason: 'rejected' })
+})
+
+test('Move sends one PATCH a scan to the place, and counts the ones the server took', async () => {
+  const paths: string[] = []
+  const moved = await moveScans(['a', 'b c', 'd'], 'home/1', async (path) => {
+    paths.push(path)
+    if (path.endsWith('/d')) return new Response('', { status: 409 })
+    return new Response('{}', { status: 200 })
+  })
+  assert.equal(moved, 2)
+  assert.deepEqual(paths, ['/projects/home%2F1/scans/a', '/projects/home%2F1/scans/b%20c', '/projects/home%2F1/scans/d'])
+  assert.equal(await moveScans(['a'], 'home', async () => null), 0)
+})
+
+// ── Home drawn ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const ignore = () => {}
+
+/**
+ * Whether an element is hidden: the fake DOM keeps the `hidden` property apart from the attribute, so the property wins
+ * once code has set it.
+ */
+function isHidden(element: FakeElement): boolean {
+  const set = (element as unknown as { hidden?: unknown }).hidden
+  return typeof set === 'boolean' ? set : element.getAttribute('hidden') !== null
+}
+
+function drawHome(handlers: Partial<HomeHandlers> = {}) {
+  const doc = new FakeDocument()
+  const container = doc.createElement('div')
+  container.id = 'start-screen'
+  const start = doc.createElement('button')
+  start.id = 'start-ar-btn'
+  container.append(start)
+  doc.body.append(container)
+  const home = mountHome(asDocument(doc), container as unknown as HTMLElement, start as unknown as HTMLButtonElement, {
+    settings: ignore, connect: ignore, signIn: ignore, tryServer: () => Promise.resolve(), sendNow: () => Promise.resolve(), switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
+    share: () => {},
+    placeSettings: ignore, deletePlace: ignore, openThing: ignore, checkThese: ignore, thingPhoto: () => Promise.resolve(null),
+    ...handlers,
+  })
+  const byId = (id: string) => doc.getElementById(id)!
+  const shown = (element: FakeElement | null) => !!element && !isHidden(element)
+  const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
+  return { doc, container, start, home, byId, shown, text }
+}
+
+function state(overrides: Partial<HomeState> = {}): HomeState {
+  return {
+    placeName: 'Home',
+    model: { projectId: null, rooms: [], things: null, tray: [] },
+    offline: false,
+    noServer: false,
+    problem: null,
+    serverAddress: 'https://beta-red.example',
+    live: true,
+    rebuilds: 'unknown',
+    serverName: 'beta-red',
+    now: new Date(2026, 11, 14, 21, 20).getTime(),
+    ...overrides,
+  }
+}
+
+const wayIds = (list: FakeElement) => list.querySelectorAll('[data-way]').map((row) => row.dataset['way'])
+
+test('A06: an empty place shows its dots and the ways to scan, and the banner only with no server', () => {
+  const { home, byId, shown, text, container } = drawHome()
+  home.update(state({ noServer: true, problem: { kind: 'no-server' } }))
+  assert.ok(container.classList.contains('fp-page') && container.classList.contains('fp-home'))
+  assert.equal(text(byId('home-place-name')), 'Home')
+  assert.equal(text(byId('home-place-meta')), 'No rooms yet')
+  const banner = fake(byId('home-connect')).closest('.fp-home-banner')!
+  assert.ok(shown(banner))
+  assert.ok(text(banner).includes(HOME_COPY.noServer))
+  assert.equal(text(byId('home-connect')), 'Connect')
+  const plan = byId('home-plan')
+  assert.ok(shown(plan))
+  assert.equal(plan.getAttribute('aria-label'), 'Home\'s plan, empty. Each room you scan joins this plan.')
+  assert.equal(text(plan), HOME_COPY.emptyPlan)
+  assert.equal(shown(byId('home-look-around')), false, 'nothing to look around in')
+  assert.equal(shown(byId('home-rooms')), false)
+  assert.equal(text(byId('home-ways-heading')), 'Ways to scan')
+  assert.deepEqual(wayIds(byId('home-ways')), ['whole-home', 'object', 'person', 'tripod', 'video', 'photos', 'iphone'])
+  assert.equal(shown(byId('home-ways-off')), false)
+  assert.equal(shown(byId('start-ar-btn')), true)
+  assert.equal(shown(byId('home-use-tripod')), false)
+  assert.equal(text(byId('home-topbar').querySelector('button.fp-bar-btn')), 'Settings')
+
+  home.update(state())
+  assert.equal(shown(banner.closest('.fp-home-banner')), false, 'a server is set: no banner')
+  assert.equal(doc(byId('home-connect')), null)
+})
+
+test('A27f: a tripod capture kept on the phone shows one row with Carry on, which opens Tripod', () => {
+  const ways: string[] = []
+  const { home, byId, shown, text } = drawHome({ way: (id) => { ways.push(id) } })
+  home.update(state())
+  assert.equal(shown(byId('home-tripod-kept')), false, 'nothing kept, no row')
+  home.update(state({ tripodKept: 2 }))
+  assert.equal(shown(byId('home-tripod-kept')), true)
+  assert.equal(text(byId('home-tripod-kept').querySelector('.fp-row-title')), 'Tripod scan, 2 of 3 spots')
+  assert.equal(text(byId('home-carry-on')), 'Carry on')
+  fake(byId('home-carry-on')).click()
+  assert.deepEqual(ways, ['tripod'])
+  home.update(state({ tripodKept: 2, noServer: true, problem: { kind: 'no-server' } }))
+  assert.equal(shown(byId('home-tripod-kept')), false, 'with no server Tripod has nowhere to send')
+  home.update(state({ tripodKept: 0 }))
+  assert.equal(shown(byId('home-tripod-kept')), false)
+})
+
+/** An element that has left the page reads as gone. */
+function doc(element: FakeElement | null) {
+  return element?.isConnected ? element : null
+}
+
+test('A06b1: a phone that can\'t scan as you walk puts Tripod first and sets Whole home and Object apart', () => {
+  const ways: WayId[] = []
+  const { home, byId, shown, text } = drawHome({ way: (id) => ways.push(id) })
+  home.update(state({ live: false }))
+  assert.deepEqual(wayIds(byId('home-ways')), ['tripod', 'video', 'photos', 'person', 'iphone'])
+  const off = byId('home-ways-off')
+  assert.ok(shown(off))
+  assert.equal(off.getAttribute('role'), 'group')
+  assert.deepEqual(wayIds(off), ['whole-home', 'object'])
+  assert.equal(text(byId('home-ways-off-why')), 'This phone can\'t scan as you walk')
+  for (const id of ['home-way-whole-home', 'home-way-object']) {
+    assert.equal(byId(id).getAttribute('aria-disabled'), 'true', id)
+    byId(id).click()
+  }
+  assert.deepEqual(ways, [], 'a way that can\'t run here does nothing')
+  assert.equal(shown(byId('start-ar-btn')), false)
+  assert.equal(shown(byId('home-use-tripod')), true)
+  assert.equal(text(byId('home-use-tripod')), 'Use a tripod')
+  byId('home-use-tripod').click()
+  byId('home-way-video').click()
+  assert.deepEqual(ways, ['tripod', 'video'])
+
+  home.update(state({ live: true }))
+  assert.equal(byId('home-way-object').getAttribute('aria-disabled'), null)
+  assert.equal(shown(byId('home-ways-off')), false)
+  assert.equal(shown(byId('start-ar-btn')), true)
+})
+
+test('a server that can\'t build rooms from Tripod, Video and Photos says so under Photos', () => {
+  const { home, byId, text } = drawHome()
+  home.update(state({ rebuilds: 'no' }))
+  const line = byId('home-way-photos').querySelector('.fp-way-rebuild')
+  assert.equal(text(line), 'beta-red can\'t build rooms from these yet.')
+  home.update(state({ rebuilds: 'no' }))
+  assert.equal(byId('home-way-photos').querySelectorAll('.fp-way-rebuild').length, 1, 'drawn once')
+  home.update(state({ rebuilds: 'yes' }))
+  assert.equal(byId('home-way-photos').querySelector('.fp-way-rebuild'), null)
+})
+
+function room(overrides: Partial<HomeRoom> & Pick<HomeRoom, 'id'>): HomeRoom {
+  return { name: overrides.id, things: 0, scannedAt: null, linedUp: true, building: false, waiting: 0, sending: 0, latestScanId: null, ...overrides }
+}
+
+const A07: HomeModel = (() => {
+  const rooms = [
+    room({ id: 'living', name: 'Living room', things: 18, scannedAt: new Date(2026, 11, 14, 8).getTime() }),
+    room({ id: 'kitchen', name: 'Kitchen', things: 13, building: true, scannedAt: new Date(2026, 11, 13, 8).getTime() }),
+    room({ id: 'hall', name: 'Hall', things: 4, scannedAt: new Date(2026, 11, 9, 8).getTime() }),
+    room({ id: 'bedroom', name: 'Bedroom', things: 9, linedUp: false, waiting: 1 }),
+    room({ id: NO_ROOM_ID, name: null, things: 0, scannedAt: new Date(2026, 11, 14, 9).getTime() }),
+  ]
+  return { projectId: 'home', rooms, things: 44, tray: [rooms[3]!] }
+})()
+
+test('A07: a place with rooms lists them with their lines and pills, and the tray with Line up', () => {
+  const opened: string[] = []
+  const lined: string[] = []
+  let looked = 0
+  const { home, byId, shown, text } = drawHome({
+    openRoom: (r) => opened.push(r.id),
+    lineUp: (r) => lined.push(r.id),
+    lookAround: () => { looked += 1 },
+  })
+  home.update(state({ model: A07 }))
+  assert.equal(text(byId('home-place-meta')), '5 rooms. 44 things.')
+  assert.equal(shown(byId('home-plan')), false, 'no empty dots once there are rooms')
+  assert.ok(shown(byId('home-look-around')))
+  assert.equal(text(byId('home-look-around')), 'Look around in 3D')
+  byId('home-look-around').click()
+  assert.equal(looked, 1)
+
+  const tray = fake(byId('home-tray-heading')).closest('.fp-home-tray')!
+  assert.ok(shown(tray))
+  assert.equal(text(byId('home-tray-heading')), 'Not lined up yet')
+  const trayRow = tray.querySelector('.fp-row')!
+  assert.equal(text(trayRow.querySelector('.fp-row-title')), 'Bedroom')
+  assert.equal(text(trayRow.querySelector('.fp-row-meta')), 'Sits apart from the plan until you line it up.')
+  const lineUp = trayRow.querySelector('button.fp-btn')!
+  assert.equal(text(lineUp), 'Line up')
+  lineUp.click()
+  assert.deepEqual(lined, ['bedroom'])
+
+  const rows = byId('home-rooms').querySelectorAll('.fp-row')
+  assert.deepEqual(rows.map((row) => [
+    text(row.querySelector('.fp-row-title')),
+    text(row.querySelector('.fp-row-meta')),
+    row.querySelectorAll('.fp-pill').map((pill) => text(pill)),
+  ]), [
+    ['Living room', '18 things. Scanned today.', []],
+    ['Kitchen', '13 things.', ['Building 3D model']],
+    ['Hall', '4 things. Scanned 9 Dec.', []],
+    ['Bedroom', '9 things. Not lined up.', ['Waiting to send']],
+    ['No room set', '0 things. Scanned today.', []],
+  ])
+  assert.ok(rows[1]!.querySelector('.fp-pill.is-info'))
+  assert.ok(rows[3]!.querySelector('.fp-pill.is-warning'))
+  rows[2]!.click()
+  assert.deepEqual(opened, ['hall'])
+})
+
+test('a room whose scan is being sent shows Sending (info), and Waiting to send only for another still waiting (0009)', () => {
+  const { home, byId, text } = drawHome()
+  const pills = () => byId('home-rooms').querySelectorAll('.fp-row').map((row) => row.querySelectorAll('.fp-pill').map((pill) => [text(pill), pill.className.includes('is-info') ? 'info' : 'warning']))
+  home.update(state({ model: { projectId: 'home', things: 3, tray: [], rooms: [
+    room({ id: 'living', name: 'Living room', things: 1, waiting: 1, sending: 1 }),
+    room({ id: 'office', name: 'Office', things: 1, waiting: 2, sending: 1 }),
+    room({ id: 'hall', name: 'Hall', things: 1, waiting: 1 }),
+  ] } }))
+  assert.deepEqual(pills(), [
+    [['Sending', 'info']],
+    [['Sending', 'info'], ['Waiting to send', 'warning']],
+    [['Waiting to send', 'warning']],
+  ])
+})
+
+test('one room has no tray, and Look around in 3D stays hidden offline or with no server', () => {
+  const { home, byId, shown } = drawHome()
+  const one = { projectId: 'home', rooms: [room({ id: 'bedroom', linedUp: false })], things: 0, tray: [] }
+  home.update(state({ model: one }))
+  assert.equal(shown(fake(byId('home-rooms'))), true)
+  assert.equal(byId('home-tray-heading'), null)
+  assert.ok(shown(byId('home-look-around')))
+  home.update(state({ model: one, offline: true }))
+  assert.equal(shown(byId('home-look-around')), false)
+  home.update(state({ model: one, noServer: true, problem: { kind: 'no-server' } }))
+  assert.equal(shown(byId('home-look-around')), false)
+})
+
+test('while the place is read, Home says nothing about it', () => {
+  const { home, byId, shown } = drawHome()
+  home.update(state({ model: null, placeName: 'Workshop' }))
+  assert.equal(shown(byId('home-place-meta')), false)
+  assert.equal(shown(byId('home-plan')), false)
+  assert.equal(shown(byId('home-rooms')), false)
+})
+
+test('the place\'s name opens the switcher, and Settings opens Settings', () => {
+  let switched = 0
+  let settings = 0
+  const { home, byId } = drawHome({ switchPlace: () => { switched += 1 }, settings: () => { settings += 1 } })
+  home.update(state())
+  const name = fake(byId('home-place-name')).closest('button')!
+  assert.equal(name.getAttribute('aria-haspopup'), 'dialog')
+  name.click()
+  byId('home-topbar').querySelector('button.fp-bar-btn')!.click()
+  assert.deepEqual([switched, settings], [1, 1])
+})
+
+// ── The switcher, New place and Move drawn ────────────────────────────────────────────────────────────────────────
+
+/** The sheets open on the page's back stack, which is window.history's. */
+function pageWithHistory() {
+  const history = new FakeHistory()
+  Object.assign(globalThis, {
+    window: { history, addEventListener: history.addEventListener.bind(history), removeEventListener: () => {} },
+  })
+  return new FakeDocument()
+}
+
+const VIEW: PlacesView = {
+  cards: [
+    { projectId: 'home', name: 'Home', meta: '4 rooms. 44 things.', waiting: 0, empty: false },
+    { projectId: 'workshop', name: 'Workshop', meta: '1 room. 40 things.', waiting: 1, empty: false },
+    { projectId: 'shop', name: 'Shop', meta: 'No rooms yet', waiting: 0, empty: true },
+  ],
+  current: 'home',
+  older: 3,
+}
+
+test('A08: Your places lists each place, marks the open one, and offers the older scans and New place', () => {
+  const doc = pageWithHistory()
+  const chosen: string[] = []
+  let made = 0
+  let moved = 0
+  const switcher = openPlaceSwitcher({
+    doc: asDocument(doc),
+    view: VIEW,
+    onOpen: (id) => chosen.push(id),
+    onNewPlace: () => { made += 1 },
+    onMove: () => { moved += 1 },
+  })
+  const sheet = fake(switcher.sheet.element)
+  const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
+  assert.equal(text(sheet.querySelector('.fp-sheet-title')), 'Your places')
+  const cards = sheet.querySelectorAll('.fp-place')
+  assert.deepEqual(cards.map((card) => [
+    text(card.querySelector('.fp-place-name')),
+    text(card.querySelector('.fp-place-meta')),
+    text(card.querySelector('.fp-pill')),
+    card.getAttribute('aria-current'),
+  ]), [
+    ['Home', '4 rooms. 44 things.', '', 'true'],
+    ['Workshop', '1 room. 40 things.', '1 scan waiting to send', null],
+    ['Shop', 'No rooms yet', '', null],
+  ])
+  assert.equal(text(cards[0]!.querySelector('.fp-row-check')), 'Open')
+  assert.ok(cards[2]!.classList.contains('is-empty'))
+  assert.equal(text(sheet.querySelector('.fp-places-older .fp-row-title')), '3 older scans')
+  assert.ok(text(sheet).includes('Not in a place'))
+  assert.equal(text(doc.getElementById('places-move')), 'Move to a place')
+  assert.equal(text(doc.getElementById('places-new')), 'New place')
+  cards[1]!.click()
+  doc.getElementById('places-move')!.click()
+  doc.getElementById('places-new')!.click()
+  assert.deepEqual([chosen, moved, made], [['workshop'], 1, 1])
+
+  switcher.update({ ...VIEW, older: 0 })
+  assert.equal(doc.getElementById('places-move'), null, 'no older scans, no Move')
+  switcher.sheet.close()
+})
+
+test('A08: a place shared with this account is listed under Shared with you, with its role in words', () => {
+  const doc = pageWithHistory()
+  const chosen: string[] = []
+  const switcher = openPlaceSwitcher({
+    doc: asDocument(doc),
+    view: { ...VIEW, cards: [...VIEW.cards, { projectId: 'corner', name: 'Corner shop', meta: '2 rooms.', waiting: 0, empty: false, role: 'Can look' }] },
+    onOpen: (id) => chosen.push(id),
+    onNewPlace: () => {},
+    onMove: () => {},
+  })
+  const sheet = fake(switcher.sheet.element)
+  const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
+  const lists = sheet.querySelectorAll('.fp-place-list')
+  assert.deepEqual(lists.map((list) => list.getAttribute('aria-label')), ['Your places', 'Shared with you'])
+  assert.deepEqual(lists[0]!.querySelectorAll('.fp-place-name').map(text), ['Home', 'Workshop', 'Shop'])
+  const shared = lists[1]!.querySelectorAll('.fp-place')
+  assert.deepEqual(shared.map((card) => [text(card.querySelector('.fp-place-name')), text(card.querySelector('.fp-place-name .fp-pill')), text(card.querySelector('.fp-place-meta'))]),
+    [['Corner shop Can look', 'Can look', '2 rooms.']])
+  assert.ok(text(sheet).indexOf('Shared with you') < text(sheet).indexOf('Not in a place'), 'Shared with you sits above Not in a place')
+  shared[0]!.click()
+  assert.deepEqual(chosen, ['corner'])
+  switcher.update(VIEW)
+  assert.equal(sheet.querySelectorAll('.fp-place-list').length, 1, 'nothing shared, no section')
+  switcher.sheet.close()
+})
+
+test('the roles a shared place can be listed with use the share control\'s words', () => {
+  assert.equal(PLACES_COPY.shared, 'Shared with you')
+  assert.deepEqual(SHARED_ROLE_WORDS, { viewer: 'Can look', commenter: 'Can comment', editor: 'Can edit' })
+})
+
+test('A08 with no place yet lists the Home a first save makes, open, and a tap on it closes the sheet', () => {
+  // A new phone: Home's page says Home / No rooms yet, so Your places does too, and isn't an empty sheet.
+  const doc = pageWithHistory()
+  const chosen: string[] = []
+  const switcher = openPlaceSwitcher({
+    doc: asDocument(doc),
+    view: { cards: [], current: null, firstPlace: 'Home', older: 0 },
+    onOpen: (id) => chosen.push(id),
+    onNewPlace: () => {},
+    onMove: () => {},
+  })
+  const sheet = fake(switcher.sheet.element)
+  const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
+  const cards = sheet.querySelectorAll('.fp-place')
+  assert.deepEqual(cards.map((card) => [text(card.querySelector('.fp-place-name')), text(card.querySelector('.fp-place-meta')), card.getAttribute('aria-current')]),
+    [['Home', 'No rooms yet', 'true']])
+  assert.equal(text(cards[0]!.querySelector('.fp-row-check')), 'Open')
+  assert.ok(cards[0]!.classList.contains('is-empty'))
+  cards[0]!.click()
+  assert.deepEqual(chosen, [], 'it opens nothing new')
+  assert.equal(switcher.sheet.open, false, 'the sheet closes on the place already open')
+
+  const listed = openPlaceSwitcher({ doc: asDocument(pageWithHistory()), view: { ...VIEW, firstPlace: 'Home' }, onOpen: () => {}, onNewPlace: () => {}, onMove: () => {} })
+  assert.equal(fake(listed.sheet.element).querySelectorAll('.fp-place').length, 3, 'with a place open, no first place is added')
+  listed.sheet.close()
+})
+
+test('New place asks for a name and a type, and says when the name is missing or the place couldn\'t be made', async () => {
+  const doc = pageWithHistory()
+  const saved: [string, string][] = []
+  let answer: string | null = 'Creating a Place needs a connection'
+  const sheet = openNewPlace({
+    doc: asDocument(doc),
+    save: async (name, type) => {
+      saved.push([name, type])
+      return answer
+    },
+  })
+  const dialog = fake(sheet.element)
+  const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
+  assert.equal(text(dialog.querySelector('.fp-sheet-title')), 'New place')
+  const input = dialog.querySelector('input')!
+  assert.equal((input as unknown as HTMLInputElement).placeholder, 'Workshop')
+  assert.equal(input.getAttribute('autocapitalize'), 'words')
+  const chips = dialog.querySelectorAll('.fp-chip')
+  assert.deepEqual(chips.map((chip) => text(chip)), ['Home', 'Workshop', 'Shop', 'Rental', 'Office', 'Other'])
+  assert.equal(dialog.querySelectorAll('input').length, 1, 'no latitude, longitude or address')
+  const save = doc.getElementById('new-place-save')!
+  assert.equal(text(save), 'Save place')
+
+  save.click()
+  await settle()
+  assert.deepEqual(saved, [])
+  assert.equal(input.getAttribute('aria-invalid'), 'true')
+  assert.ok(text(dialog).includes('Give the place a name.'))
+
+  input.value = '  Workshop '
+  chips[1]!.click()
+  save.click()
+  await settle()
+  assert.deepEqual(saved, [['Workshop', 'Workshop']])
+  assert.ok(sheet.open, 'a place not made keeps the sheet open')
+  assert.ok(text(dialog).includes('Creating a Place needs a connection'))
+
+  answer = null
+  save.click()
+  await settle()
+  assert.equal(sheet.open, false)
+})
+
+test('Move N older scans picks the place Home shows first and moves them there', async () => {
+  const doc = pageWithHistory()
+  const into: string[] = []
+  const sheet = openMoveOlder({
+    doc: asDocument(doc),
+    count: 3,
+    cards: VIEW.cards,
+    current: 'home',
+    move: async (id) => { into.push(id) },
+  })
+  const dialog = fake(sheet.element)
+  const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
+  assert.equal(text(dialog.querySelector('.fp-sheet-title')), 'Move 3 older scans')
+  assert.ok(text(dialog).includes('Choose the place they belong to.'))
+  const choices = dialog.querySelectorAll('.fp-move-choice')
+  assert.deepEqual(choices.map((choice) => [text(choice), choice.getAttribute('aria-checked')]), [
+    ['Home', 'true'],
+    ['Workshop', 'false'],
+    ['Shop', 'false'],
+  ])
+  choices[1]!.click()
+  assert.equal(choices[1]!.getAttribute('aria-checked'), 'true')
+  assert.equal(choices[0]!.getAttribute('aria-checked'), 'false')
+  const move = doc.getElementById('move-older')!
+  assert.equal(text(move), 'Move')
+  move.click()
+  await settle()
+  assert.deepEqual(into, ['workshop'])
+  assert.equal(sheet.open, false)
+})

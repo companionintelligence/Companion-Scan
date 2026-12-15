@@ -23,6 +23,7 @@ import {
   type ScanOutbox,
   type ScanOutboxRecord,
   type ScanOutboxStore,
+  type UploadProgress,
 } from './scan-outbox.ts'
 
 const SCANS = 'scans'
@@ -130,6 +131,72 @@ export function sendScan(send: typeof fetch, body: ScanBody, filename: string, u
   })
 }
 
+/** The parts of XMLHttpRequest the progress send uses: the page's, or a test's. */
+export interface ProgressRequest {
+  open(method: string, url: string): void
+  setRequestHeader(name: string, value: string): void
+  send(body: FormData): void
+  getAllResponseHeaders(): string
+  timeout: number
+  responseType: XMLHttpRequestResponseType
+  readonly status: number
+  readonly statusText: string
+  readonly response: unknown
+  readonly upload: { addEventListener(type: 'progress', listener: (event: { loaded: number; total: number; lengthComputable: boolean }) => void): void }
+  addEventListener(type: 'load' | 'error' | 'timeout' | 'abort', listener: () => void): void
+}
+
+/** Statuses whose Response can have no body. */
+const NULL_BODY_STATUSES = [101, 103, 204, 205, 304]
+
+/** A Response from an answered XMLHttpRequest, as fetch would have given it: its status, its headers and its body. */
+function responseOf(xhr: ProgressRequest): Response {
+  const headers = new Headers()
+  for (const line of xhr.getAllResponseHeaders().trim().split(/[\r\n]+/)) {
+    const at = line.indexOf(':')
+    if (at > 0) headers.append(line.slice(0, at).trim(), line.slice(at + 1).trim())
+  }
+  const body = NULL_BODY_STATUSES.includes(xhr.status) ? null : (xhr.response as ArrayBuffer | null)
+  return new Response(body, { status: xhr.status, statusText: xhr.statusText, headers })
+}
+
+/**
+ * sendScan's request, made with XMLHttpRequest so its bytes can be reported as they go (fetch has no upload progress):
+ * the same method, address, headers, body and time limit, so the server and the worker see the same request. It
+ * resolves with the answer as a Response and rejects when none came, as fetch does. In a shell the session's Bearer is
+ * added as it opens (installShellSession, src/shared/shell-sign-in.ts), as fetch adds it.
+ */
+export function sendScanWithProgress(
+  body: ScanBody,
+  filename: string,
+  uploadKey: string,
+  onProgress: UploadProgress,
+  request: () => ProgressRequest = () => new XMLHttpRequest(),
+): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    const xhr = request()
+    xhr.open('POST', apiUrl(UPLOAD_PATH))
+    const headers: Record<string, string> = { [UPLOAD_KEY_HEADER]: uploadKey, ...noQueueHeaders() }
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value)
+    xhr.timeout = UPLOAD_TIMEOUT_MS
+    xhr.responseType = 'arraybuffer'
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) onProgress(event.loaded, event.total)
+    })
+    xhr.addEventListener('load', () => {
+      try {
+        resolve(responseOf(xhr))
+      } catch (error) {
+        reject(error instanceof Error ? error : new TypeError(String(error)))
+      }
+    })
+    xhr.addEventListener('error', () => reject(new TypeError('Failed to fetch')))
+    xhr.addEventListener('timeout', () => reject(new DOMException('The upload took too long', 'TimeoutError')))
+    xhr.addEventListener('abort', () => reject(new DOMException('The upload was stopped', 'AbortError')))
+    xhr.send(scanForm(body, filename))
+  })
+}
+
 export interface ScanOutboxPageOptions {
   /** The page's fetch, as it was before the page queue was put in front of it (src/main.ts). */
   fetch: typeof fetch
@@ -181,7 +248,8 @@ export async function openScanOutbox(options: ScanOutboxPageOptions): Promise<Sc
   }
   const outbox = createScanOutbox({
     store: askingForPersistence(store),
-    send: (body, filename, uploadKey) => sendScan(options.fetch, body, filename, uploadKey),
+    send: (body, filename, uploadKey, onProgress) =>
+      onProgress ? sendScanWithProgress(body, filename, uploadKey, onProgress) : sendScan(options.fetch, body, filename, uploadKey),
     online: () => typeof navigator === 'undefined' || navigator.onLine !== false,
     now: () => Date.now(),
     random: () => Math.random(),

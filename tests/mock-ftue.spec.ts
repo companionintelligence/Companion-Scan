@@ -1,36 +1,29 @@
 /**
- * FTUE (first-time user experience) test — the two-path start screen.
+ * FTUE (first-time user experience) test: Home's ways in.
  *
- * Verifies the redesigned #start-screen presents both capture paths as
- * equal, distinct choices, and that each path works:
- *   - the live path   → #start-ar-btn starts live AR (?mock=xr8 → points
- *                       accumulate in #scan-stats)
- *   - the upload path → #start-upload-card opens the hidden
- *                       #upload-video-input; a chosen file POSTs to the REAL
+ * Home (A06, A07; docs/factory/29-footprint-redesign/0004) pins Scan a room at its foot and lists the other ways to
+ * scan above it. This checks that each way in works:
+ *   - the live path   : #start-ar-btn (Scan a room) starts live AR (?mock=xr8, points
+ *                       accumulate in #camera-hud's data-points), with no sheet first
+ *   - the upload path : Video and Photos (#home-way-video, #home-way-photos) open their page; a
+ *                       video chosen there and sent POSTs to the REAL
  *                       /ingest-video route on the isolated mock server (a
- *                       tiny fake blob — never a real video). We assert the
+ *                       tiny fake blob, never a real video). We assert the
  *                       request reaches the route (a non-404 response) rather
  *                       than intercepting it.
- *   - onboarding overlay shows once, then not again (localStorage)
+ *   - onboarding overlay shows once, then not again (localStorage). Since
+ *     wave 29 a new phone opens on the first run instead and the overlay is
+ *     what Help opens; the first run's own once-only check is in
+ *     tests/mock-footprint-first-run.spec.ts
  *
- * The paths are named by role above and never by label, because since #223
- * they have no fixed label: renderCaptureChoice() writes each card from
- * resolveCapture()'s plan for the subject on screen, so #start-upload-card
- * reads "Film a walkthrough" for a room and "Photograph it" for an object.
- * The copy assertions below ask that same resolver rather than restating it.
+ * What Home says, and in which order, is tests/mock-footprint-home.spec.ts's.
  *
  * Mobile iPhone-15 viewport, chromium-mock project.
  *
  * Run: npx playwright test --project=chromium-mock mock-ftue
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
-import {
-  deviceFromProbe,
-  resolveCapture,
-  type CaptureControlId,
-  type DeviceCapture,
-} from '../src/capture/capture-intent'
 
 // iPhone-15-ish viewport on the chromium-mock browser (a webkit device
 // descriptor can't be used under the chromium project, so set the metrics
@@ -42,140 +35,38 @@ test.use({
   hasTouch: true,
 })
 
-/**
- * What this device has been found able to do — read off the page the way
- * main.ts reads it (section 3b), and turned into a `DeviceCapture` by the same
- * function the app calls, `deviceFromProbe()`.
- *
- * Asked rather than assumed. `?mock=xr8` pins one half of the answer — the
- * mock engine is on `window`, so the in-browser live rung is available — while
- * headless Chromium decides the other half by whether it advertises
- * `immersive-ar` at all. Which of the two live rungs then wins is the
- * resolver's business; a device literal typed in here would be this spec
- * guessing at it a second time.
- */
-async function captureDeviceOf(page: Page): Promise<DeviceCapture> {
-  return deviceFromProbe(await page.evaluate(async () => {
-    const xr = (navigator as unknown as {
-      xr?: { isSessionSupported(mode: string): Promise<boolean> }
-    }).xr
-    let immersiveArAdvertised = false
-    // A throw counts as "no", the same way isImmersiveARSupported() treats it.
-    try { immersiveArAdvertised = xr ? await xr.isSessionSupported('immersive-ar') : false } catch { /* no */ }
-    return {
-      secureContext: window.isSecureContext,
-      xr8Loaded: 'XR8' in window,
-      webxrApi: xr !== undefined,
-      immersiveArAdvertised,
-    }
-  }))
-}
-
-test.describe('FTUE two-path start screen', () => {
+test.describe('FTUE: Home\'s ways in', () => {
   test.setTimeout(90_000)
 
-  test('both capture paths are visible and distinct', async ({ page }) => {
+  test('Scan a room and the upload ways are on Home, each a button of its own', async ({ page }) => {
     await page.goto('/?mock=xr8')
 
     const scan = page.locator('#start-ar-btn')
-    const upload = page.locator('#start-upload-card')
+    const video = page.locator('#home-way-video')
+    const photos = page.locator('#home-way-photos')
 
     await expect(scan).toBeVisible({ timeout: 15_000 })
-    await expect(upload).toBeVisible()
+    await expect(video).toBeVisible()
+    await expect(photos).toBeVisible()
 
-    // Distinct copy: each card names its path and its one-line subtext — but
-    // not copy this spec knows the words of. It used to paste them in ("Scan a
-    // Place", "Upload Content"), and #223 replaced that screen: the cards are
-    // now written per subject by renderCaptureChoice() from resolveCapture()'s
-    // plans (src/capture/capture-intent.ts). So ask the same resolver the
-    // screen asks, for the subject that ships preselected, and compare against
-    // what it hands back. Sentences retyped here would only drift again.
-    //
-    // The mock engine arrives as a dynamically-created <script>, which is async
-    // — so wait for it the way main.ts's boot does (waitForXR8) before reading
-    // the device, or `browserAr` reads 'no' on a page about to say otherwise.
-    await page.waitForFunction(() => 'XR8' in window, null, { timeout: 15_000 })
-    const rec = resolveCapture('room', await captureDeviceOf(page))
-    const plans = [rec.best, ...rec.alternatives]
-    // A video and a photo set are the same tap, and renderCaptureChoice gives a
-    // control to the FIRST plan that claims it — so find(), not filter().
-    const planOn = (control: CaptureControlId) => plans.find((plan) => plan.control === control)
-    const scanPlan = planOn('start-ar-btn')
-    const uploadPlan = planOn('start-upload-card')
-    expect(scanPlan, '?mock=xr8 loads the engine, so a live method must be on offer').toBeTruthy()
-    expect(uploadPlan, 'an upload method runs on every device there is').toBeTruthy()
+    // Scan a room is pinned in Home's foot, and Video and Photos are among the ways to scan above it.
+    await expect(scan).toHaveText(/^Scan a room/)
+    await expect(page.locator('#start-screen .fp-pinned #start-ar-btn')).toHaveCount(1)
+    await expect(page.locator('#home-ways #home-way-video')).toHaveCount(1)
+    await expect(page.locator('#home-ways #home-way-photos')).toHaveCount(1)
+    await expect(video.locator('.fp-row-title')).toHaveText('Video')
+    await expect(photos.locator('.fp-row-title')).toHaveText('Photos')
 
-    for (const [name, card, plan] of [
-      ['scan', scan, scanPlan!],
-      ['upload', upload, uploadPlan!],
-    ] as const) {
-      // The exact strings renderCaptureChoice() writes, assembled the same way.
-      await expect(card.locator('.start-path-title'), `${name} card title`).toHaveText(plan.title)
-      await expect(card.locator('.start-path-sub'), `${name} card subtext`)
-        .toHaveText(`${plan.action} ${plan.result}`)
-      await expect(card, `${name} card aria-label`)
-        .toHaveAttribute('aria-label', `${plan.title} — ${plan.action} ${plan.result}`)
-      // Exactly one of the two is the recommendation, and the screen says which.
-      await expect(card, `${name} card data-recommended`)
-        .toHaveAttribute('data-recommended', String(plan === rec.best))
-    }
+    // The design's tap targets: a 52 px button, and rows of at least 56 px.
+    expect((await scan.boundingBox())!.height).toBeGreaterThanOrEqual(52)
+    expect((await video.boundingBox())!.height).toBeGreaterThanOrEqual(56)
+    expect((await photos.boundingBox())!.height).toBeGreaterThanOrEqual(56)
 
-    // Distinct on the screen, not merely in the table behind it.
-    expect(await scan.locator('.start-path-title').innerText())
-      .not.toBe(await upload.locator('.start-path-title').innerText())
-    expect(await scan.locator('.start-path-sub').innerText())
-      .not.toBe(await upload.locator('.start-path-sub').innerText())
+    expect(await video.evaluate((el) => el.tagName)).toBe('BUTTON')
+    expect(await photos.evaluate((el) => el.tagName)).toBe('BUTTON')
 
-    // Both cards clear a comfortable tap target (≥56px).
-    const scanBox = await scan.boundingBox()
-    const uploadBox = await upload.boundingBox()
-    expect(scanBox!.height).toBeGreaterThanOrEqual(56)
-    expect(uploadBox!.height).toBeGreaterThanOrEqual(56)
-
-    // The file input exists, is scoped to video, and the upload card is its label.
-    const input = page.locator('#upload-video-input')
-    await expect(input).toHaveAttribute('type', 'file')
-    // Photos as well as video since the photo-ingest path landed — assert the
-    // video capability rather than the exact list, so adding another still
-    // image type does not fail this test for no reason.
-    await expect(input).toHaveAttribute('accept', /video\/\*/)
-    // The upload card used to be a <label for="upload-video-input">; it is now
-    // a <button> that opens the picker from its click handler, because the
-    // Place modal has to run before the native picker appears. Assert the
-    // parts that still carry meaning — the input stays hidden and the card is
-    // a real button — rather than a `for` attribute that no longer exists.
-    // That the click actually reaches /ingest-video is covered end to end by
-    // the upload test below, which is the assertion worth having.
-    await expect(input).toBeHidden()
-    expect(await upload.evaluate((el) => el.tagName)).toBe('BUTTON')
-
-    // #start-ar-btn stays a <button> — required for the iOS motion-permission
-    // request to fire from a real user gesture.
+    // #start-ar-btn stays a <button>, which the iOS motion-permission request needs: a real user gesture.
     expect(await scan.evaluate((el) => el.tagName)).toBe('BUTTON')
-  })
-
-  // A phone app with no Scan server hides Person (.needs-server, src/ui/no-server.ts), and the chips that are left
-  // fill the row: a fixed four-column grid left Room, Building and Object short of it, beside an empty column.
-  test('the subject chips fill their row, four with a Scan server and three without one', async ({ page }) => {
-    await page.goto('/?mock=xr8')
-    // The boot sets the class from the server setting before it enables Scan, so change the class only after that.
-    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-
-    // The chips on screen, the lines they take, and the space left before the first and after the last.
-    const row = () => page.locator('#capture-subjects').evaluate((group) => {
-      const box = group.getBoundingClientRect()
-      const chips = Array.from(group.children, (chip) => chip.getBoundingClientRect()).filter((r) => r.width > 0)
-      return {
-        chips: chips.length,
-        lines: new Set(chips.map((r) => Math.round(r.top))).size,
-        before: Math.round(chips[0]!.left - box.left),
-        after: Math.round(box.right - chips[chips.length - 1]!.right),
-      }
-    })
-
-    expect(await row()).toEqual({ chips: 4, lines: 1, before: 0, after: 0 })
-    await page.evaluate(() => document.documentElement.classList.add('scan-no-server'))
-    expect(await row()).toEqual({ chips: 3, lines: 1, before: 0, after: 0 })
   })
 
   test('Scan button ships not-pressable and is enabled once its handler is live', async ({ page, request }) => {
@@ -188,7 +79,7 @@ test.describe('FTUE two-path start screen', () => {
     const startBtnTag = /<button id="start-ar-btn"[^>]*>/.exec(html)?.[0] ?? ''
     expect(startBtnTag, '#start-ar-btn tag in the served markup').toContain('disabled')
     expect(startBtnTag).toContain('aria-busy="true"')
-    expect(html).toContain('class="start-path-status"')
+    expect(html).toMatch(/class="start-path-status[ "]/)
 
     // Half two — it does not stay that way. Enablement is the signal that a
     // tap will now be honoured, and it lands during the boot, not after it.
@@ -196,9 +87,9 @@ test.describe('FTUE two-path start screen', () => {
     const scan = page.locator('#start-ar-btn')
     await expect(scan).toBeEnabled({ timeout: 30_000 })
     await expect(scan).not.toHaveAttribute('aria-busy', 'true')
-    // The "Preparing…" line stays in the DOM and is hidden by CSS once the
-    // button is enabled, so assert on visibility rather than text content.
-    await expect(scan.locator('.start-path-status')).toBeHidden()
+    // The "Preparing…" line is words for a screen reader while the button can't be pressed. Once it can, the button
+    // is named Scan a room and nothing else.
+    await expect(scan).toHaveAccessibleName('Scan a room')
   })
 
   test('Scan path starts live AR and points accumulate', async ({ page }) => {
@@ -208,26 +99,18 @@ test.describe('FTUE two-path start screen', () => {
     // handler as live. Clicking on visibility used to land on nothing and be
     // silently dropped (this test failed 3 runs out of 3 that way).
     //
-    // Enablement happens at the top of the boot, before project selection is
-    // ready, so this click can land first. main() remembers such a tap and opens
-    // the picker once selection is ready (it used to drop it). Whether the click
-    // lands early here is down to the boot's timing; that window is held open on
-    // purpose, and tested, in mock-start-tap-race.spec.ts.
+    // Enablement happens at the top of the boot, before the place list is
+    // back, so this click can land first. Scan a room starts the walk in the
+    // place Home shows either way, with no sheet first (decision 2). Whether
+    // the click lands early here is down to the boot's timing; that window is
+    // held open on purpose, and tested, in mock-start-tap-race.spec.ts.
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.click('#start-ar-btn')
 
-    // Tapping Scan opens the Place picker before AR — it does not start AR
-    // directly. "Continue without a place" is the proceed-without-a-Place path (the button
-    // formerly labelled "Cancel"); AR starts from there.
-    const placeSkip = page.locator('#place-skip-btn')
-    await expect(placeSkip).toBeVisible({ timeout: 15_000 })
-    await expect(placeSkip).toHaveText('Continue without a place')
-    await placeSkip.click()
-
-    // Start screen dismisses and the mock SLAM engine accumulates points.
+    // Home goes and the mock SLAM engine accumulates points.
     await expect(page.locator('#start-screen')).toHaveCount(0, { timeout: 10_000 })
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 20_000 })
-    const pts = await page.locator('#scan-stats').textContent()
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 20_000 })
+    const pts = await page.locator('#camera-hud').getAttribute('data-points')
     expect(parseInt(pts ?? '0', 10)).toBeGreaterThan(0)
   })
 
@@ -243,24 +126,36 @@ test.describe('FTUE two-path start screen', () => {
       }
     })
 
+    // The mock server builds nothing, so its report is stubbed: without a stage to build with, the page takes no video.
+    await page.route('**/capabilities?versions=0', (route) => route.fulfill({ json: { pipelines: [{ id: 'capture-inference', status: 'ready' }, { id: 'lingbot-map-reconstruct', status: 'ready' }] } }))
     await page.goto('/?mock=xr8')
-    await expect(page.locator('#upload-video-input')).toBeAttached({ timeout: 15_000 })
+    const video = page.locator('#home-way-video')
+    await expect(video).toBeVisible({ timeout: 15_000 })
 
-    // Feed a tiny fake blob through the hidden file input.
-    await page.setInputFiles('#upload-video-input', {
+    await video.click()
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: 20_000 }),
+      page.locator('#upload-choose').click(),
+    ])
+    expect(await chooser.element().getAttribute('accept')).toBe('video/*')
+
+    // Feed a tiny fake blob through it.
+    await chooser.setFiles({
       name: 'walkthrough.webm',
       mimeType: 'video/webm',
       buffer: Buffer.from('fake-video-bytes'),
     })
+    await page.locator('#upload-change-saves').click()
+    await page.locator('#upload-room-name').fill('Walkthrough')
+    await page.locator('#upload-saves-done').click()
+    await page.locator('#upload-send').click()
 
     // The real route answers (any non-404 status proves the POST landed there).
     await expect.poll(() => ingestStatus, { timeout: 20_000 }).not.toBeNull()
     expect(ingestStatus).not.toBe(404)
 
-    // wireVideoUpload reflects a terminal state in the progress line (either an
-    // "Uploaded…" success or an "Upload failed (…)" line for the fake blob).
-    await expect(page.locator('#upload-video-progress'))
-      .toHaveText(/Upload(ed|\s+failed)/i, { timeout: 20_000 })
+    // The page says how it ended: the room's page for a 202, or the card for an answer that isn't one.
+    await expect(page.locator('#room-page, #upload-refused, #upload-no-answer')).toBeVisible({ timeout: 20_000 })
   })
 
   test('onboarding shows once, then not again', async ({ page }) => {

@@ -8,7 +8,7 @@
  * person tapped and the stored heading point is the stored distance along the baseline they tapped, and the stored
  * decal was drawn that way, straight from the pair. For a visit that FITTED three points the matrix is the fit's:
  * aligned on the mean position and mean height of all three taps, not on the landmark. The rings followed it and the
- * stored decal did not, so on every verified return visit (the default one, since a check point is stored by default)
+ * stored decal did not, so on every verified return visit (every visit to a Place whose marks include a third, a check point)
  * the scene showed the stored landmark in two places and the "residual" between the two decals was not the residual
  * the rings and the status line reported.
  *
@@ -28,7 +28,7 @@
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/origin_decal_truth.test.ts
  */
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { GHOST_NAME } from '../../../src/ar/constellation-ghosts.ts'
@@ -39,6 +39,7 @@ import {
   revisit,
   startFlow,
   type Enu,
+  type FlowSetup,
   type Spots,
 } from './origin_rig.ts'
 
@@ -66,6 +67,10 @@ const ring = (scene: THREE.Scene, role: string): THREE.Object3D => {
   assert.ok(found, `a ring for the ${role}`)
   return found
 }
+
+/** Next after mark 2 or mark 3 is named: a first calibration's marks each wait for it (wave 29, docs/factory/29-footprint-redesign/0010). */
+const NAMED = 'project-calibration-named'
+
 
 const near = (actual: number, expected: number, tolerance: number, message: string) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${message}: ${actual} is not ${expected} (within ${tolerance})`)
@@ -155,7 +160,7 @@ test('with no fitted floor to back it the datum is the tap itself, and the grid,
   const flow = await startFlow(t, { ...FIRST, scene, sampledTaps: { aboveM: 0.04 } })
   await flow.placeLandmark(flow.physical(SPOTS.landmark))
   await flow.tap(flow.physical(SPOTS.marker))
-  flow.skipCheckPoint()
+  flow.press(NAMED)                                       // mark 2's Next: two marks and no third asked for
   flow.press('project-calibration-commit')
   const result = await flow.finish()
   assert.ok(result)

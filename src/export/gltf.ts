@@ -60,6 +60,7 @@ import { labelDisplayHex } from '../shared/cv-palette.ts'
 import { calibrationFrameIdOf } from '../world/frame-replacement.ts'
 import { CROP_FIELD_PREFIX, cropReference } from '../shared/scan-crops.ts'
 import { scanOutboxForCapture } from '../capture/scan-outbox-page.ts'
+import type { FinishedWalk, UploadProgress } from '../capture/scan-outbox.ts'
 import { OBJECT_FACT_KEYS, isFactsEmpty } from '../shared/object-facts.ts'
 import { isObjectId } from '../shared/object-id.ts'
 import { isMeasuredBox, reviewedByUser } from '../spatial/resolver.ts'
@@ -212,6 +213,13 @@ export interface ExportData {
    * null or empty: none of that is written, and the scan has exactly the nodes and keys it always had.
    */
   lidarCloud?: LidarCloud | null
+  /**
+   * The bytes of this export's own upload as they go, for Finish's progress bar (src/ui/fp/finish-sheet.ts). Only the
+   * outbox's first try reports them (src/capture/scan-outbox.ts). Absent: the upload is sent with fetch, as it always was.
+   */
+  onUploadProgress?: UploadProgress
+  /** The walk this export ends, so the phone's own record of it can go once the server has the scan (src/capture/walk-records.ts). */
+  walk?: FinishedWalk
 }
 
 export interface ExportOptions {
@@ -808,12 +816,14 @@ async function uploadToServer(
         scanKey: scanEntry?.scanId ?? null,
         autoSaved,
         objectIds,
+        ...(data.walk ? { walk: data.walk } : {}),
         body: {
           glb: new Uint8Array(buffer),
           metadata,
           roomPlan: data.roomPlan ? JSON.stringify(data.roomPlan) : null,
           crops: [...crops].map(([objectId, jpeg]) => ({ objectId, jpeg })),
         },
+        ...(data.onUploadProgress ? { onProgress: data.onUploadProgress } : {}),
       })
       if (kept.outcome === 'uploaded') return { filename: kept.filename, outcome: 'uploaded' }
       if (kept.outcome === 'queued' && kept.heldForSignIn) return { outcome: 'queued-offline', keptOnDevice: true, heldForSignIn: true }

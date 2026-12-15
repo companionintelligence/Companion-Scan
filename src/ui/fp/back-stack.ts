@@ -1,0 +1,224 @@
+/**
+ * One way back: the redesigned pages and sheets open as layers on one stack, and every Back closes the top one
+ * (wave 29, docs/factory/29-footprint-redesign/0002). The design: "Back always goes one level up."
+ *
+ * Each layer adds a history entry for the current address, unchanged, with its depth in `history.state`. So the
+ * browser's Back and the Back control (which calls {@link BackStack.back}) arrive here as `popstate`, and so does
+ * Android's, which the app hands over ({@link handleBackButton}). With no layer open nothing here runs and Back does
+ * what it did before.
+ *
+ * The page can load onto a layer's entry: a reload while a sheet was open lands on the sheet's entry, and the sheet is
+ * gone. Depths count from where the page loaded, so the next layer's Back still lands one level below it.
+ *
+ * A layer may ask first (the camera's Leave this scan? sheet): Back then puts its entry back and asks, and closes it
+ * only on a yes. A layer closed by its own control (Close, the scrim, an answer) closes at once, and its entry (with
+ * those of any layers above it) is taken off the history after it in one step, without asking.
+ */
+
+export interface BackLayer {
+  /** Takes the layer off the screen. Called once. */
+  close(): void
+  /** Asked before Back closes the layer: resolve true to let it close. A layer that never asks leaves this out. */
+  ask?(): boolean | Promise<boolean>
+}
+
+export interface LayerHandle {
+  /** Closes this layer (and any opened above it) from its own control, without asking. */
+  dismiss(): void
+  /** Whether the layer is still open. */
+  readonly open: boolean
+}
+
+export interface BackStack {
+  /** Opens a layer on top. */
+  push(layer: BackLayer): LayerHandle
+  /** Back: closes the top layer, asking first if it asks. With nothing open it does nothing. */
+  back(): void
+  /**
+   * Closes every open layer without asking and resolves once their entries are off the history, for a page about to leave
+   * by reloading. Left on, the reloaded page starts on one of them and its first Back is spent stepping off it.
+   */
+  clear(): Promise<void>
+  /** How many layers are open. */
+  readonly depth: number
+}
+
+/** The part of `window.history` the stack uses. */
+export interface HistoryLike {
+  readonly state: unknown
+  pushState(data: unknown, unused: string): void
+  back(): void
+  go(delta: number): void
+}
+
+/** Where `popstate` comes from. */
+export interface PopSource {
+  addEventListener(type: 'popstate', listener: (event: { state: unknown }) => void): void
+}
+
+const STATE_KEY = 'fpDepth'
+/** How long {@link BackStack.clear} waits for its step back to land. */
+const CLEAR_WAIT_MS = 500
+
+function depthOf(state: unknown): number {
+  const value = (state as Record<string, unknown> | null | undefined)?.[STATE_KEY]
+  return typeof value === 'number' && value >= 0 ? value : 0
+}
+
+interface Entry {
+  layer: BackLayer
+  closed: boolean
+  /** Back already asked and was told yes, so the next pop closes it without asking again. */
+  leaving: boolean
+}
+
+export function createBackStack(history: HistoryLike, events: PopSource): BackStack {
+  const entries: Entry[] = []
+  /** The depth of the entry the page loaded on: 0, unless it loaded onto a layer's entry. */
+  const base = depthOf(history.state)
+  /** Steps back this stack has taken itself, each one `go(-n)` and one popstate, which is not a Back. */
+  let ownPops = 0
+  /** Layers opened while one of those was still on its way, waiting to add their entries. */
+  let waiting = 0
+  let asking = false
+  /** Who waits for the steps back to land ({@link BackStack.clear}). */
+  let settled: Array<() => void> = []
+
+  const pushEntry = (): void => {
+    history.pushState({ ...(history.state as object | null), [STATE_KEY]: base + entries.length - waiting }, '')
+  }
+
+  const closeTop = (): void => {
+    const top = entries.pop()
+    if (!top || top.closed) return
+    top.closed = true
+    top.layer.close()
+  }
+
+  /** Takes `count` entries off the history in one step. */
+  const stepBack = (count: number): void => {
+    if (count <= 0) return
+    ownPops += 1
+    history.go(-count)
+  }
+
+  events.addEventListener('popstate', (event) => {
+    if (ownPops > 0) {
+      ownPops -= 1
+      // A layer opened while this step was on its way adds its own entry now.
+      while (ownPops === 0 && waiting > 0) {
+        waiting -= 1
+        pushEntry()
+      }
+      if (ownPops === 0) {
+        const landed = settled
+        settled = []
+        for (const resolve of landed) resolve()
+      }
+      return
+    }
+    // Below `base` is a Back past where the page loaded, which leaves no layer open.
+    const target = Math.max(0, depthOf(event.state) - base)
+    // Forward onto an entry whose layer has closed: step back over it, so the next Back is not spent on nothing.
+    if (target > entries.length) {
+      stepBack(target - entries.length)
+      return
+    }
+    while (entries.length > target) {
+      const top = entries[entries.length - 1]!
+      if (top.layer.ask && !top.leaving) {
+        // Back on a layer that asks: its entry is gone, so put it back, then ask.
+        history.pushState({ ...(event.state as object | null), [STATE_KEY]: base + entries.length }, '')
+        if (asking) return
+        asking = true
+        void Promise.resolve(top.layer.ask()).then((leave) => {
+          asking = false
+          if (!leave || top.closed) return
+          top.leaving = true
+          history.back()
+        }, () => {
+          asking = false
+        })
+        return
+      }
+      closeTop()
+    }
+  })
+
+  /** Closes the layer at `at` and everything opened above it, now; then takes their entries off the history. */
+  const closeFrom = (at: number): void => {
+    const above = entries.length - at
+    for (let i = 0; i < above; i += 1) closeTop()
+    const unpushed = Math.min(waiting, above)
+    waiting -= unpushed
+    stepBack(above - unpushed)
+  }
+
+  const stack: BackStack = {
+    push(layer) {
+      const entry: Entry = { layer, closed: false, leaving: false }
+      entries.push(entry)
+      if (ownPops > 0) waiting += 1
+      else pushEntry()
+      return {
+        get open() {
+          return !entry.closed
+        },
+        dismiss() {
+          if (entry.closed) return
+          const at = entries.indexOf(entry)
+          if (at >= 0) closeFrom(at)
+        },
+      }
+    },
+    back() {
+      if (entries.length === 0) return
+      history.back()
+    },
+    clear() {
+      if (entries.length > 0) closeFrom(0)
+      if (ownPops === 0) return Promise.resolve()
+      // Bounded: a history that never answers must not hold the page that is leaving.
+      return new Promise((resolve) => {
+        const timer = setTimeout(resolve, CLEAR_WAIT_MS)
+        settled.push(() => {
+          clearTimeout(timer)
+          resolve()
+        })
+      })
+    },
+    get depth() {
+      return entries.length
+    },
+  }
+  return stack
+}
+
+/** The part of Capacitor's App plugin (8.1.2) that hands over Android's Back. */
+export interface BackButtonSource {
+  addListener?(event: 'backButton', listener: (event: { canGoBack?: boolean }) => void): unknown
+}
+
+/**
+ * Android's Back in the app. Left to itself the App plugin asks the WebView to go back and Chromium passes over an entry
+ * that was added with no touch on the page since the one before it. So Back did nothing on a layer that opened by itself:
+ * a page opened when the server answered, the room's page after a save, a second sheet after a first Back (seen on a
+ * Fold7). Going back from the page passes over nothing. With no layer open Back goes where the WebView could, or nowhere.
+ */
+export function handleBackButton(stack: BackStack, history: Pick<HistoryLike, 'back'>, app: BackButtonSource | undefined): void {
+  app?.addListener?.('backButton', ({ canGoBack }) => {
+    if (stack.depth > 0) stack.back()
+    else if (canGoBack) history.back()
+  })
+}
+
+let shared: BackStack | null = null
+
+/** The page's one stack, made on first use. */
+export function backStack(): BackStack {
+  if (!shared) {
+    shared = createBackStack(window.history, window)
+    handleBackButton(shared, window.history, (globalThis as { Capacitor?: { Plugins?: { App?: BackButtonSource } } }).Capacitor?.Plugins?.App)
+  }
+  return shared
+}

@@ -3,9 +3,10 @@
  * scanner, asked for on the start screen inside the screen's word budget, and wired into the scan so that, with it off, nothing
  * about the scan changes.
  *
- * What runs here: the setting (src/ar/lidar-layer.ts), the words the Stop question carries, and the start screen's budget with
- * the switch showing. What is read as text: index.html's row and src/main.ts's wiring, because the page is for a device run
- * (the layer needs a LiDAR iPhone or iPad, which nothing here has). The provider's half is native_ar_provider.test.ts's, the
+ * What runs here: the setting (src/ar/lidar-layer.ts), the words the Stop question carries, and Home's budget with the switch
+ * showing (one of the start screen's controls Home keeps until More has it, 0008). What is read as text: index.html's row
+ * and src/main.ts's wiring, because the page is for a device run (the layer needs a LiDAR iPhone or iPad, which nothing
+ * here has). The provider's half is native_ar_provider.test.ts's, the
  * accumulator's is lidar_cloud.test.ts's, and the file's is lidar_layer_glb.test.ts's.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/lidar_layer_setting.test.ts
@@ -17,7 +18,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LIDAR_TRACKING_STATUS, lidarLayerOffered, lidarLayerWanted, lidarStopLine, rememberLidarLayer } from '../../../src/ar/lidar-layer.ts'
 import { LIDAR_LAYER_KEY } from '../../../src/shared/storage-keys.ts'
-import { WORDS_BEFORE_CAMERA_MAX, allCases, countWords, staticVisibleText } from '../../support/startup-budget.ts'
+import { WORDS_BEFORE_CAMERA_MAX, countWords, homeCases, homeExtrasCopy, staticVisibleText } from '../../support/startup-budget.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -122,17 +123,20 @@ test('the start screen\'s own count of words leaves the hidden switch out, as it
   assert.equal(staticVisibleText(html, 'start-screen').includes('LiDAR'), false)
 })
 
-test('a LiDAR phone\'s start screen, with the switch showing and on, stays within the words-before-camera ceiling', () => {
+test('a LiDAR phone\'s Home, with the switch showing and on, stays within the words-before-camera ceiling', () => {
   const label = rowMarkup.match(/class="start-lidar-label">([^<]*)</)![1]!
   const note = rowMarkup.match(/id="lidar-layer-note"[^>]*>([^<]*)</)![1]!
   const row = countWords(`${label} On ${note}`)
-  // A LiDAR phone is a native one: its start screen is the 'native proven' device on each subject, with the boot line counted.
-  const native = allCases().filter((c) => c.deviceName === 'native proven')
-  assert.ok(native.length > 0, 'the native device is among the cases')
-  for (const c of native) {
+  // The budget reads the same row out of the same markup, so the switch is counted as this file describes it.
+  const extras = homeExtrasCopy(html)
+  assert.equal(countWords(`${extras.lidarLabel} On ${extras.lidarNote}`), row)
+  // A LiDAR phone is the iOS app: every Home it can draw with the switch on, with the boot line counted.
+  const lidar = homeCases().filter((c) => c.shell && c.state.lidar === 'on')
+  assert.ok(lidar.length > 0, 'the switch is among the app\'s states')
+  for (const c of lidar) {
     assert.ok(
-      c.words.withBootHelp + row <= WORDS_BEFORE_CAMERA_MAX,
-      `${c.subject}: ${c.words.withBootHelp} words + ${row} for the switch is over ${WORDS_BEFORE_CAMERA_MAX}`,
+      c.words.withBootHelp <= WORDS_BEFORE_CAMERA_MAX,
+      `${c.deviceName}: ${c.words.withBootHelp} words with the switch on is over ${WORDS_BEFORE_CAMERA_MAX}`,
     )
   }
 })
@@ -170,7 +174,8 @@ test('the scanner keeps a batch only while tracking is usable and the scan\'s fr
   assert.match(main, /const inserted = trackingUsable && !held \? pointCloud\.add\(frame\.points, frame\.epoch\) : \[\]/)
 })
 
-test('the Stop question carries the layer\'s line only when there are points, and not on a tab that only shows the scan', () => {
-  assert.match(main, /const lidarLine = readOnlyScanner \? null : lidarStopLine\(lidarCloud\.count, noServer \? 'phone' : 'server'\)/)
-  assert.match(main, /keptLine, \.\.\.\(lidarLine \? \[lidarLine\] : \[\]\)\]/)
+test('the Finish sheet carries the layer\'s line only when there are points, and not on a tab that only shows the scan', () => {
+  assert.match(main, /lidarLine: readOnlyScanner \? null : lidarStopLine\(lidarCloud\.count, server === null \? 'phone' : 'server'\)/)
+  // The sheet says it under the 3D line, only when there is one to say (src/ui/fp/finish-sheet.ts).
+  assert.match(read('src/ui/fp/finish-sheet.ts'), /if \(facts\.lidarLine\) body\.push\(note\(doc, facts\.lidarLine, 'fp-finish-3d fp-finish-lidar'\)\)/)
 })

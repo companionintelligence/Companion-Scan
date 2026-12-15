@@ -110,22 +110,23 @@ test('the pages with text fields keep them at 16px on touch screens, so iOS does
   }
 })
 
-// index.html's fields exist only at run time, so the generic rule cannot see which of them its floor reaches. The two
-// tripod distance fields are 22px on purpose (a finger-sized number entry), and the floor is !important: it must not
-// shrink them. They are kept out of it by `input:not(..., .tripod-unit input)`, and this is what holds that.
-const keepsTripodFieldsOut = (html: string) => coarsePointerFloorSelectors(html).some((selector) => /^input:not\(.*\.tripod-unit input.*\)$/i.test(selector))
+// index.html's fields exist only at run time, so the generic rule cannot see which of them its floor reaches. The
+// redesign's fields (src/ui/fp/field.ts: Tripod's distance and room name among them) are 17px, and the floor is
+// !important: it must not shrink them. They are kept out of it by `input:not(..., .fp-input-el)`, and this is what holds
+// that.
+const keepsFpFieldsOut = (html: string) => coarsePointerFloorSelectors(html).some((selector) => /^input:not\(.*\.fp-input-el.*\)$/i.test(selector))
 
-test('index.html leaves its tripod distance fields, which are 22px on purpose, out of the 16px floor', () => {
+test('index.html leaves the redesign\'s fields, which are 17px, out of the 16px floor', () => {
   const html = withStyles(read('index.html'), scanStyles, 'page-scan')
-  assert.ok(keepsTripodFieldsOut(html), 'the floor selector names .tripod-unit input inside :not(...)')
+  assert.ok(keepsFpFieldsOut(html), 'the floor selector names .fp-input-el inside :not(...)')
   // The same page with the exclusion taken out would shrink them with every other check green; this one notices.
-  const without = html.replace(/,\s*\.tripod-unit input/, '')
+  const without = html.replace(/,\s*\.fp-input-el/, '')
   assert.notEqual(without, html, 'the exclusion was found to take out')
-  assert.equal(keepsTripodFieldsOut(without), false)
+  assert.equal(keepsFpFieldsOut(without), false)
   assert.ok(hasCoarsePointerFieldFloor(without), 'and the generic rule still calls it a floor')
-  // The class is the one the fields are built with, and the page still styles them at 22px.
-  assert.match(read('src/main.ts'), /class="tripod-unit"[^>]*>\s*<input id="tripod-metres"/)
-  assert.match(scanStyles, /\.page-scan \.tripod-unit input\s*\{[^}]*font-size:\s*22px/)
+  // The class is the one the fields are built with, and the page still styles them at 17px.
+  assert.match(read('src/ui/fp/field.ts'), /h\(doc, 'input', 'fp-input-el'/)
+  assert.match(scanStyles, /\.page-scan \.fp-input-el\s*\{[^}]*font:\s*400 17px/)
 })
 
 test('Scanner Control\'s floor already takes the kinds of field a later edit is likely to add', () => {

@@ -22,6 +22,7 @@ import { OFFLINE_QUEUE_DB_NAME, GEOCODE_CONSENT_KEY, ONBOARDING_KEY, OVERDUE_ASK
 import { GEOCODER_HOST } from '../src/geo/geocode-consent'
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../src/shared/offline-queue'
 import type { Project, ProjectSpatialFrame } from '../src/world/types'
+import { markDefaultName, markSet } from '../src/ui/fp/marks-copy'
 
 /** Mirrors MAX_QUEUE_ITEMS in public/sw.js. */
 const MAX_QUEUE_ITEMS = 24
@@ -333,10 +334,18 @@ test.describe('a calibration made offline', () => {
     return { id: body.project?.projectId ?? body.projectId, name }
   }
 
+  /** A tap on the camera. While marks are left, Cancel's well fills the foot of the screen. A tap there is not a mark. */
   async function tapCanvas(page: Page, nx: number, ny: number): Promise<void> {
     const box = await page.locator('canvas').first().boundingBox()
     if (!box) throw new Error('no AR canvas')
-    await page.mouse.click(box.x + box.width * nx, box.y + box.height * ny)
+    const x = box.x + box.width * nx
+    const y = box.y + box.height * ny
+    const under = await page.evaluate(([px, py]) => {
+      const el = document.elementFromPoint(px!, py!)
+      return el instanceof HTMLCanvasElement ? null : el ? `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${el.className}` : 'nothing'
+    }, [x, y])
+    if (under) throw new Error(`the tap at (${nx}, ${ny}) lands on ${under}, not the camera`)
+    await page.mouse.click(x, y)
     await page.waitForTimeout(800)
   }
 
@@ -438,42 +447,43 @@ test.describe('a calibration made offline', () => {
     await serviceWorkerReady(page)
     const place = await createPlace(request)
     try {
-      await page.goto('/?mock=xr8')
+      // The place is chosen by the link, as the editor's links choose it: Scan a room then starts the walk in it, no sheet first.
+      await page.goto(`/?mock=xr8&project=${encodeURIComponent(place.id)}`)
       await page.locator('#start-ar-btn').waitFor({ state: 'attached', timeout: 30_000 })
       await page.waitForFunction(() => !(document.getElementById('start-ar-btn') as HTMLButtonElement | null)?.disabled, null, { timeout: 30_000 })
+      await expect(page.locator('#home-place-name')).toHaveText(place.name, { timeout: 30_000 })
       await page.click('#start-ar-btn')
-      await page.locator('#place-nearby-btn').click()
-      await expect(async () => {
-        const picked = await page.evaluate((wanted) => {
-          const row = Array.from(document.querySelectorAll('button,li,[role=button]')).find((el) => (el.textContent ?? '').includes(wanted))
-          if (!row) return false
-          ;(row as HTMLElement).click()
-          return true
-        }, place.name)
-        expect(picked, `nearby list has no row for ${place.name}`).toBeTruthy()
-      }).toPass({ timeout: 20_000 })
-      await page.locator('#place-continue-btn').click()
-      await page.locator('#project-calibration').waitFor({ state: 'attached', timeout: 30_000 })
+      const card = page.locator('#project-calibration')
+      await card.waitFor({ state: 'attached', timeout: 30_000 })
+
+      // A Place with no frame opens on the offer to leave marks (A16, docs/factory/29-footprint-redesign/0010): Leave marks starts them.
+      await expect(card).toHaveAttribute('data-mode', 'offer')
+      await page.locator('#project-calibration-leave').click()
+      await expect(card).toHaveAttribute('data-mode', 'marks')
 
       // The ground stage, on a floor that locks. mock-two-point-calibration.spec.ts also takes the override the flow offers once the
       // floor wait expires, but a commit that bypassed the floor check never writes the Place's frame (`mayWritePlaceFrame`,
       // src/ar/ground-gate.ts), and then there is nothing for this test to keep offline: it must not press it.
-      await expect(page.locator('#project-calibration-status')).toContainText(/place the landmark/i, { timeout: 60_000 })
+      await expect(card).toHaveAttribute('data-stage', 'landmark', { timeout: 60_000 })
 
       // Offline from here: the two taps, the commit, and everything the commit sends. The camera is frozen where it is, with no step.
       await context.setOffline(true)
       await freezeInPlace(page)
-      // 0.28 and 0.72, not the screen's edges: the tap sampler reads no spot beyond 3 m, and the mock's edges are past it
-      // (see TAP_A in mock-two-point-calibration.spec.ts).
-      await tapCanvas(page, 0.28, 0.92)
+      // 0.30 and 0.70 on the row 0.88, 1.6 m apart: the tap sampler reads no spot beyond 3 m and the mock's edges are past it
+      // (see TAP_A in mock-two-point-calibration.spec.ts). The row is above Cancel's well, which fills the foot of the screen.
+      await tapCanvas(page, 0.30, 0.88)
+      await expect(page.locator('#project-calibration-status')).toHaveText(markSet(1))
       await page.locator('#project-calibration-confirm').click()
-      await tapCanvas(page, 0.72, 0.92)
-      // A first calibration is offered a check point after the heading marker (WP-04b); this test is about the pair's frame, so it skips the step.
-      await page.locator('#project-calibration-check').click()
+      await tapCanvas(page, 0.70, 0.88)
+      await expect(page.locator('#project-calibration-status')).toHaveText(markSet(2))
+      // Mark 2's Next. Leaving marks opens no check step by itself: the done card offers a third mark. This test is about the
+      // pair's frame, so it starts the walk without one.
+      await page.locator('#project-calibration-named').click()
       const commit = page.locator('#project-calibration-commit')
+      await expect(commit).toBeVisible()
       await expect(commit).toBeEnabled()
       await commit.click()
-      await expect(page.locator('#project-calibration')).toHaveCount(0)
+      await expect(card).toHaveCount(0)
 
       // Not delivered, and not said to be. The phone holds it, and so do its photos; the worker holds neither.
       await expect(page.locator('#status-text')).toContainText('Alignment not synced yet', { timeout: 10_000 })
@@ -497,6 +507,8 @@ test.describe('a calibration made offline', () => {
         expect(saved.spatialFrame?.method).toBe('two-point-ground')
         const stored = saved.spatialFrame as Extract<ProjectSpatialFrame, { method: 'two-point-ground' }>
         expect(stored.landmark).toEqual({ x: 0, y: 0, z: 0 })
+        // The marks were left unnamed, so they keep the names they are found by later.
+        expect(stored.pointLabels).toEqual([markDefaultName(1), markDefaultName(2)])
         expect(saved.spatialFrameRevision, 'counted once, however many times it was sent').toBe(1)
         // A frame with an id (WP-08) keeps its photos with it: the record carries the paths its photos are served from, which is
         // where they go once it is saved.

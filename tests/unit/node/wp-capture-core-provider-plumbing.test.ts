@@ -17,7 +17,10 @@ import {
   CAPTURE_PENDING_MESSAGE,
   CAPTURE_TIMEOUT_MESSAGE,
   HiddenSpell,
+  NATIVE_NOT_READY_MESSAGES,
   capturePoseTooOld,
+  captureRefusalPasses,
+  captureWhenFree,
   failCaptures,
   queueCapture,
   settleCaptures,
@@ -77,6 +80,50 @@ test('one capture at a time: a second is refused while the first waits, and the 
   settleCaptures(queue, FRAME)
   assert.equal(await first, FRAME)
   assert.equal(queue.length, 0)
+})
+
+// On Android the photo for naming and the photo for 3D are the same plugin call and the two met on a real walk: the
+// naming photo said "Capture failed" for a wait of a moment.
+test('a photo waits for the one before it and for a picture ARCore has not got yet, instead of failing', async () => {
+  const queue: PendingCapture[] = []
+  const photoFor3d = queueCapture(queue, 1000)
+  let tries = 0
+  const naming = captureWhenFree((left) => {
+    tries += 1
+    assert.ok(left > 0 && left <= 1000, 'each try gets what is left of the time')
+    return queueCapture(queue, left)
+  }, 1000, 1)
+  await new Promise((r) => setTimeout(r, 10))
+  assert.ok(tries > 1, 'it asked again while the first was on its way')
+  settleCaptures(queue, FRAME)
+  assert.equal(await photoFor3d, FRAME)
+  while (queue.length === 0) await new Promise((r) => setTimeout(r, 1))
+  settleCaptures(queue, FRAME)
+  assert.equal(await naming, FRAME)
+
+  const answers = [...NATIVE_NOT_READY_MESSAGES]
+  assert.equal(await captureWhenFree(() => {
+    const refusal = answers.shift()
+    return refusal === undefined ? Promise.resolve('taken') : Promise.reject(new Error(refusal))
+  }, 1000, 1), 'taken')
+})
+
+test('a photo that failed is thrown at once and a refusal that never passes is thrown when the time is up', async () => {
+  let tries = 0
+  assert.equal(await rejection(captureWhenFree(() => {
+    tries += 1
+    return Promise.reject(new Error(CAPTURE_TIMEOUT_MESSAGE))
+  }, 1000, 1)), CAPTURE_TIMEOUT_MESSAGE)
+  assert.equal(tries, 1)
+  assert.equal(await rejection(captureWhenFree(() => Promise.reject(new Error(CAPTURE_PENDING_MESSAGE)), 20, 5)), CAPTURE_PENDING_MESSAGE)
+  assert.equal(captureRefusalPasses(new Error('Native AR is not running')), false)
+})
+
+test("the refusals waited for are the Android plugin's own words and both callers of a photo wait", () => {
+  const renderer = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java')
+  for (const refusal of NATIVE_NOT_READY_MESSAGES) assert.ok(renderer.includes(`"${refusal}"`), refusal)
+  assert.match(read('src/capture/capture.ts'), /captureWhenFree\(\(left\) => this\.provider\.captureFrame\(left\), timeoutMs\)/)
+  assert.match(read('src/ar/native.ts'), /if \(this\.captureInFlight\) throw new Error\(CAPTURE_PENDING_MESSAGE\)/)
 })
 
 test('a capture nobody answers fails with the timeout message and leaves the queue', async (t: TestContext) => {

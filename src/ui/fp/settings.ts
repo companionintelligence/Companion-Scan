@@ -1,0 +1,511 @@
+/**
+ * Settings (A31; docs/factory/29-footprint-redesign/0005): one page opened from Home's Settings with its pages. DOM
+ * only: what each row says comes in a {@link SettingsView}. What a tap does goes out through
+ * {@link SettingsHandlers}. ./settings-screen.ts reads the state and does the work.
+ *
+ * The server comes first under its own heading, with what goes to it (Account, Companion Memory, Photos for 3D). A
+ * 24 px gap, then the app's own settings. Rows carry no icons except the server and the one destructive row, which gets
+ * a red icon and Text words: a page never carries red text.
+ */
+import { formatBytes } from '../../inference/model-provisioning.ts'
+import type { ThemeChoice } from '../theme.ts'
+import { fpButton } from './button.ts'
+import type { DeviceModel } from './device-model.ts'
+import { h, iconEl } from './dom.ts'
+import { openPage, type PageHandle } from './page.ts'
+import { fpPill } from './pill.ts'
+import { fpList, fpRow } from './row.ts'
+import { fpSegmented } from './segmented.ts'
+import { fpSwitch } from './switch.ts'
+import {
+  ABOUT_COPY,
+  ACCOUNT_COPY,
+  APPEARANCE_COPY,
+  foundOnAccount,
+  LOCATION_COPY,
+  memoryNotReachableText,
+  MODEL_FAILED_LINE,
+  NAMING_COPY,
+  modelAbsentLine,
+  modelDownloadingLine,
+  modelNoRoomLine,
+  modelPartLine,
+  modelReadyLine,
+  namingNotWorkingText,
+  namingOnServer,
+  notAnsweringText,
+  OTHER_DEVICES,
+  photosLine,
+  scansOnPhone,
+  SERVER_PAGE_COPY,
+  SETTINGS_COPY,
+  signedInAs,
+  versionText,
+  waitingToSend,
+} from './settings-copy.ts'
+
+export type ServerState = 'checking' | 'connected' | 'not-answering'
+
+export interface SettingsServer {
+  /** The short name (beta-red). */
+  name: string
+  /** The full host and port, to check against Companion Hub. */
+  host: string
+  state: ServerState
+  /** Whether the server names things: null while it loads or when it didn't say. */
+  naming: 'ready' | 'not-working' | null
+  /** What it makes (`makesText`), or null when its report couldn't be read. */
+  makes: string | null
+  /** Details: what /health and /authenticate/status said, null where they didn't. */
+  version: string | null
+  model: string | null
+  signIn: boolean | null
+  /** A phone app can point at another server. A browser's server is the page's own. */
+  canChange: boolean
+}
+
+export type SettingsAccount =
+  | { state: 'hidden' }
+  | { state: 'signed-out' }
+  | { state: 'signed-in', account: string | null, server: string | null, memory: boolean }
+
+export type SettingsMemory = 'connected' | 'not-reachable' | 'not-connected' | null
+
+export interface SettingsView {
+  /** Null with no server set (a phone app before its first server). */
+  server: SettingsServer | null
+  account: SettingsAccount
+  memory: SettingsMemory
+  /** Photos for 3D's switch. */
+  photos: boolean
+  /** Scans this phone keeps and hasn't sent. */
+  waiting: number
+  location: { suggestNearest: boolean, lookUp: boolean }
+  theme: ThemeChoice
+  /** The app's version, where the app knows one. */
+  version: string | null
+  /** The web app only: where things in the camera's view get named. Null hides the row. */
+  naming: { where: 'server' | 'device', device: boolean, model?: DeviceModel | null } | null
+  autoPhotos: boolean
+  /** The walk's frame heading with its north (123° magnetic), moved here from the camera (ticket 0007). Null hides the row. */
+  frameHeading?: string | null
+}
+
+export interface SettingsHandlers {
+  retry(): void
+  changeServer(): void
+  signIn(): void
+  signOut(): void
+  setPhotos(on: boolean): void
+  deletePhotos(): void
+  openWaiting(): void
+  setSuggestNearest(on: boolean): void
+  setLookUp(on: boolean): void
+  setTheme(choice: ThemeChoice): void
+  setNaming(where: 'server' | 'device'): void
+  /** The AI model that names things on this device: downloads what is missing, or removes it. */
+  downloadModel(): void
+  removeModel(): void
+  help(): void
+  privacy(): void
+  accountDeletion(): void
+  legal(): void
+  openTool(tool: DeveloperTool): void
+  setAutoPhotos(on: boolean): void
+  /** Settings closed, by Back or from code. */
+  closed?(): void
+}
+
+export type DeveloperTool = 'camera-check' | 'compass-bench' | 'smoke' | 'gimbal'
+
+export interface SettingsPage {
+  readonly open: boolean
+  /** Draws Settings and the pages open over it from `view`. */
+  update(view: SettingsView): void
+  close(): void
+}
+
+const THEMES: readonly ThemeChoice[] = ['system', 'light', 'dark']
+const THEME_WORDS: Record<ThemeChoice, string> = {
+  system: APPEARANCE_COPY.system,
+  light: APPEARANCE_COPY.light,
+  dark: APPEARANCE_COPY.dark,
+}
+
+/**
+ * Marks a control so a redraw can give focus back to its new copy. A switch that is tapped redraws the page and focus
+ * stays on the switch.
+ */
+export function keyed<T extends HTMLElement>(element: T, key: string): T {
+  element.setAttribute('data-set', key)
+  return element
+}
+
+/** Redraws `into` and puts focus back on the control it was on, when there is one with the same key. */
+export function redrawKeepingFocus(doc: Document, into: HTMLElement, parts: readonly HTMLElement[]): void {
+  const active = doc.activeElement as HTMLElement | null
+  const key = active && into.contains(active) ? active.getAttribute('data-set') : null
+  into.replaceChildren(...parts)
+  if (key) into.querySelector<HTMLElement>(`[data-set="${key}"]`)?.focus()
+}
+
+/** The heading of a page: the title in 26 / 32. */
+function title(doc: Document, text: string): HTMLElement {
+  return h(doc, 'h1', 'fp-t-title fp-set-title', {}, [text])
+}
+
+function statusPill(doc: Document, state: ServerState): HTMLElement | null {
+  if (state === 'connected') return fpPill(doc, { label: SETTINGS_COPY.connected, kind: 'success', icon: 'circle-check' })
+  if (state === 'not-answering') return fpPill(doc, { label: SETTINGS_COPY.notAnswering, kind: 'warning', icon: 'triangle-alert' })
+  return null
+}
+
+function namingWords(naming: SettingsServer['naming']): string | null {
+  if (naming === 'ready') return SETTINGS_COPY.namingReady
+  if (naming === 'not-working') return SETTINGS_COPY.namingNotWorking
+  return null
+}
+
+/** A row's note under its title, in Text: what a warning means. */
+function note(doc: Document, text: string): HTMLElement {
+  return h(doc, 'span', 'fp-row-note', {}, [text])
+}
+
+/** The server row: its icon, the name with its state in a pill and whether it names things under them. */
+function serverRow(doc: Document, server: SettingsServer, onClick: () => void): HTMLElement {
+  const pill = statusPill(doc, server.state)
+  const naming = server.state === 'connected' ? namingWords(server.naming) : null
+  const row = h(doc, 'button', 'fp-row fp-set-server', { type: 'button' }, [
+    h(doc, 'span', 'fp-row-lead', {}, [iconEl(doc, 'server')]),
+    h(doc, 'span', 'fp-row-main', {}, [
+      h(doc, 'span', 'fp-row-head', {}, [h(doc, 'span', 'fp-row-title', {}, [server.name]), pill]),
+      server.state === 'not-answering' ? note(doc, notAnsweringText(server.name)) : null,
+      naming ? h(doc, 'span', 'fp-row-meta', {}, [naming]) : null,
+    ]),
+    h(doc, 'span', 'fp-row-trail', {}, [iconEl(doc, 'chevron-right')]),
+  ])
+  row.addEventListener('click', onClick)
+  return row
+}
+
+function memoryRow(doc: Document, memory: Exclude<SettingsMemory, null>, server: string): HTMLElement {
+  if (memory !== 'not-reachable') {
+    const value = memory === 'connected' ? SETTINGS_COPY.memoryConnected : SETTINGS_COPY.memoryNotConnected
+    return fpRow(doc, { title: SETTINGS_COPY.memory, trailing: { kind: 'value', text: value } })
+  }
+  // Warning, not red: nothing is lost, sending to Memory waits until it can. The pill takes the value's place.
+  return h(doc, 'div', 'fp-row no-lead fp-set-memory', {}, [
+    h(doc, 'span', 'fp-row-main', {}, [
+      h(doc, 'span', 'fp-row-head', {}, [
+        h(doc, 'span', 'fp-row-title', {}, [SETTINGS_COPY.memory]),
+        fpPill(doc, { label: SETTINGS_COPY.memoryNotReachable, kind: 'warning', icon: 'triangle-alert' }),
+      ]),
+      note(doc, memoryNotReachableText(server)),
+    ]),
+  ])
+}
+
+function photosRow(doc: Document, view: SettingsView, server: string, handlers: SettingsHandlers): HTMLElement {
+  const label = h(doc, 'span', 'fp-row-title', {}, [SETTINGS_COPY.photos])
+  label.id = 'fp-set-photos-label'
+  const toggle = keyed(fpSwitch(doc, { label: SETTINGS_COPY.photos, on: view.photos, onChange: (on) => handlers.setPhotos(on) }), 'photos')
+  toggle.removeAttribute('aria-label')
+  toggle.setAttribute('aria-labelledby', label.id)
+  const line = h(doc, 'span', 'fp-row-meta', { id: 'fp-set-photos-line' }, [photosLine(server)])
+  toggle.setAttribute('aria-describedby', line.id)
+  return h(doc, 'div', 'fp-row no-lead fp-set-photos', {}, [h(doc, 'span', 'fp-row-main', {}, [label, line]), toggle])
+}
+
+function switchRow(doc: Document, text: string, line: string, on: boolean, onChange: (on: boolean) => void): HTMLElement {
+  const toggle = keyed(fpSwitch(doc, { label: text, on, onChange }), text)
+  return h(doc, 'div', 'fp-row no-lead is-top', {}, [
+    h(doc, 'span', 'fp-row-main', {}, [h(doc, 'span', 'fp-row-title', {}, [text]), h(doc, 'span', 'fp-row-meta', {}, [line])]),
+    toggle,
+  ])
+}
+
+/** What the AI model on this device is doing, under Where things get named. */
+function modelParts(doc: Document, model: DeviceModel, handlers: SettingsHandlers): HTMLElement[] {
+  const have = formatBytes(model.have)
+  const total = model.total === null ? null : formatBytes(model.total)
+  const line = (text: string): HTMLElement => h(doc, 'p', 'fp-t-body fp-set-model', { id: 'fp-set-model' }, [text])
+  const action = (label: string, onClick: () => void, icon?: 'download' | 'trash-2'): HTMLElement => (
+    keyed(fpButton(doc, { label, kind: 'secondary', ...(icon ? { icon } : {}), block: true, onClick }), 'model')
+  )
+  const download = (label: string): HTMLElement => action(label, () => handlers.downloadModel(), 'download')
+  const mayGo = model.mayGo && model.have > 0 ? [note(doc, NAMING_COPY.mayGo)] : []
+  if (model.state === 'downloading') {
+    const fill = h(doc, 'i')
+    const part = model.total ? Math.min(1, model.have / model.total) : 0
+    fill.style.width = `${(part * 100).toFixed(1)}%`
+    const bar = h(doc, 'div', 'fp-progress', { role: 'progressbar', 'aria-label': NAMING_COPY.downloading, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(part * 100)) }, [fill])
+    return [line(NAMING_COPY.downloading), bar, h(doc, 'p', 'fp-progress-meta', {}, [modelDownloadingLine(have, total)])]
+  }
+  if (model.state === 'ready') {
+    return [line(modelReadyLine(total)), ...mayGo, action(NAMING_COPY.remove, () => handlers.removeModel(), 'trash-2')]
+  }
+  if (model.state === 'no-room') return [line(modelNoRoomLine(total)), download(NAMING_COPY.tryAgain)]
+  if (model.state === 'failed') return [line(MODEL_FAILED_LINE), download(NAMING_COPY.tryAgain)]
+  if (model.state === 'partial') return [line(modelPartLine(have, total)), ...mayGo, download(NAMING_COPY.carryOn)]
+  return [line(modelAbsentLine(total)), download(NAMING_COPY.download)]
+}
+
+/** Opens Settings over Home. */
+export function openSettings(doc: Document, initial: SettingsView, handlers: SettingsHandlers): SettingsPage {
+  let view = initial
+  /** The pages open over Settings, redrawn with it. */
+  let children: Array<{ page: PageHandle, draw: (view: SettingsView) => void }> = []
+  const heading = title(doc, SETTINGS_COPY.title)
+  const content = h(doc, 'div', 'fp-set-rows')
+  const page = openPage(doc, {
+    heading,
+    back: { label: SETTINGS_COPY.back },
+    className: 'fp-settings',
+    body: [heading, content],
+    onClose: () => {
+      for (const open of [...children].reverse()) open.page.close()
+      handlers.closed?.()
+    },
+  })
+
+  /** Opens a page over Settings that redraws as the view changes. */
+  const openChild = (label: string, className: string, draw: (body: HTMLElement, view: SettingsView) => HTMLElement[]): void => {
+    const childHeading = title(doc, label)
+    const body = h(doc, 'div', 'fp-set-rows')
+    // The row that opened it. A redraw while the page was open replaces that row, so focus goes to its new copy.
+    const opener = doc.activeElement as HTMLElement | null
+    const openerKey = opener?.getAttribute('data-set') ?? null
+    const openerList = opener?.closest<HTMLElement>('.fp-set-rows') ?? null
+    const redraw = (next: SettingsView): void => {
+      redrawKeepingFocus(doc, body, draw(body, next))
+    }
+    const entry: { page: PageHandle, draw: (view: SettingsView) => void } = {
+      page: openPage(doc, {
+        heading: childHeading,
+        back: { label: SETTINGS_COPY.title },
+        className: `fp-settings ${className}`,
+        body: [childHeading, body],
+        onClose: () => {
+          children = children.filter((open) => open !== entry)
+          if (opener && !opener.isConnected && openerKey && openerList) {
+            openerList.querySelector<HTMLElement>(`[data-set="${openerKey}"]`)?.focus()
+          }
+        },
+      }),
+      draw: redraw,
+    }
+    children.push(entry)
+    redraw(view)
+  }
+
+  const openServer = (): void => {
+    const server = view.server
+    if (!server) return
+    let detailsOpen = false
+    openChild(server.name, 'fp-set-server-page', (_body, next) => {
+      const s = next.server
+      if (!s) return []
+      const parts: HTMLElement[] = [h(doc, 'p', 'fp-page-meta fp-set-host', {}, [s.host])]
+      const pill = statusPill(doc, s.state)
+      if (pill) parts.push(h(doc, 'p', 'fp-set-status', {}, [pill]))
+      if (s.state === 'not-answering') {
+        parts.push(h(doc, 'p', 'fp-t-body fp-set-problem', {}, [notAnsweringText(s.name)]))
+        parts.push(keyed(fpButton(doc, { label: SETTINGS_COPY.tryAgain, kind: 'secondary', onClick: () => handlers.retry() }), 'retry'))
+      }
+      const facts: HTMLElement[] = []
+      if (s.state === 'connected' && s.naming === 'ready') {
+        facts.push(h(doc, 'div', 'fp-row is-top', {}, [
+          h(doc, 'span', 'fp-row-lead is-ok', {}, [iconEl(doc, 'circle-check')]),
+          h(doc, 'span', 'fp-row-main', {}, [h(doc, 'span', 'fp-row-title', {}, [SETTINGS_COPY.namingReady])]),
+        ]))
+      } else if (s.state === 'connected' && s.naming === 'not-working') {
+        facts.push(h(doc, 'div', 'fp-row is-top', {}, [
+          h(doc, 'span', 'fp-row-lead is-warn', {}, [iconEl(doc, 'triangle-alert')]),
+          h(doc, 'span', 'fp-row-main', {}, [
+            h(doc, 'span', 'fp-row-title', {}, [SETTINGS_COPY.namingNotWorking]),
+            note(doc, namingNotWorkingText(s.name)),
+          ]),
+        ]))
+      }
+      if (s.makes) {
+        facts.push(h(doc, 'div', 'fp-row is-top', {}, [
+          h(doc, 'span', 'fp-row-lead', {}, [iconEl(doc, 'box')]),
+          h(doc, 'p', 'fp-row-main fp-t-body', {}, [s.makes]),
+        ]))
+      }
+      if (facts.length) parts.push(fpList(doc, facts))
+      if (s.canChange) {
+        const change = fpButton(doc, { label: SERVER_PAGE_COPY.changeServer, kind: 'secondary', block: true, onClick: () => handlers.changeServer() })
+        change.classList.add('fp-set-change')
+        parts.push(change)
+      }
+      // The version, model and sign-in wait under Details.
+      const details = h(doc, 'button', 'fp-set-details', { type: 'button', 'aria-expanded': String(detailsOpen) }, [
+        SERVER_PAGE_COPY.details,
+        iconEl(doc, 'chevron-down', 18),
+      ])
+      const rows: HTMLElement[] = []
+      if (s.version) rows.push(fpRow(doc, { title: SERVER_PAGE_COPY.version, trailing: { kind: 'value', text: s.version } }))
+      if (s.model) rows.push(fpRow(doc, { title: SERVER_PAGE_COPY.model, trailing: { kind: 'value', text: s.model } }))
+      if (s.signIn !== null) {
+        rows.push(fpRow(doc, { title: SERVER_PAGE_COPY.signIn, trailing: { kind: 'value', text: s.signIn ? SERVER_PAGE_COPY.on : SERVER_PAGE_COPY.off } }))
+      }
+      const list = fpList(doc, rows)
+      list.classList.add('fp-set-details-list')
+      list.hidden = !detailsOpen
+      details.addEventListener('click', () => {
+        detailsOpen = !detailsOpen
+        details.setAttribute('aria-expanded', String(detailsOpen))
+        list.hidden = !detailsOpen
+      })
+      parts.push(details, list)
+      return parts
+    })
+  }
+
+  const openAccount = (): void => {
+    openChild(ACCOUNT_COPY.title, 'fp-set-account', (_body, next) => {
+      const account = next.account
+      if (account.state === 'signed-in') {
+        const found = foundOnAccount(account.server, account.memory)
+        const facts = [
+          h(doc, 'div', 'fp-row no-lead is-top', {}, [h(doc, 'p', 'fp-row-main fp-t-body', {}, [signedInAs(account.account)])]),
+        ]
+        if (found) facts.push(h(doc, 'div', 'fp-row no-lead is-top', {}, [h(doc, 'p', 'fp-row-main fp-t-body', {}, [found])]))
+        const out = fpButton(doc, { label: ACCOUNT_COPY.signOut, kind: 'secondary', block: true, onClick: () => handlers.signOut() })
+        out.classList.add('fp-set-change')
+        return [fpList(doc, facts), out]
+      }
+      const sign = fpButton(doc, { label: ACCOUNT_COPY.signIn, kind: 'primary', icon: 'log-in', block: true, onClick: () => handlers.signIn() })
+      sign.classList.add('fp-set-change')
+      return [h(doc, 'p', 'fp-t-body', {}, [ACCOUNT_COPY.signInLine]), sign]
+    })
+  }
+
+  const openLocation = (): void => {
+    openChild(SETTINGS_COPY.location, 'fp-set-location', (_body, next) => [fpList(doc, [
+      switchRow(doc, LOCATION_COPY.suggest, LOCATION_COPY.suggestLine, next.location.suggestNearest, (on) => handlers.setSuggestNearest(on)),
+      switchRow(doc, LOCATION_COPY.lookUp, LOCATION_COPY.lookUpLine, next.location.lookUp, (on) => handlers.setLookUp(on)),
+    ])])
+  }
+
+  const openAppearance = (): void => {
+    openChild(SETTINGS_COPY.appearance, 'fp-set-appearance', (_body, next) => [keyed(fpSegmented(doc, {
+      label: APPEARANCE_COPY.label,
+      options: THEMES.map((theme) => ({ label: THEME_WORDS[theme] })),
+      selected: THEMES.indexOf(next.theme),
+      onChange: (index) => handlers.setTheme(THEMES[index] ?? 'system'),
+    }), 'theme')])
+  }
+
+  const openNaming = (): void => {
+    openChild(NAMING_COPY.title, 'fp-set-naming', (_body, next) => {
+      if (!next.naming) return []
+      const server = next.server?.name ?? ''
+      return [fpSegmented(doc, {
+        label: NAMING_COPY.title,
+        options: [{ label: namingOnServer(server) }, { label: NAMING_COPY.device, unavailable: !next.naming.device }],
+        selected: next.naming.where === 'device' ? 1 : 0,
+        onChange: (index) => handlers.setNaming(index === 1 ? 'device' : 'server'),
+      }), ...(next.naming.model ? modelParts(doc, next.naming.model, handlers) : [])]
+    })
+  }
+
+  const openOtherDevices = (): void => {
+    openChild(SETTINGS_COPY.otherDevices, 'fp-set-devices', () => [fpList(doc, OTHER_DEVICES.map((device) => (
+      fpRow(doc, { title: device.name, secondary: device.line })
+    )))])
+  }
+
+  const openDeveloperTools = (): void => {
+    openChild(ABOUT_COPY.developerTools, 'fp-set-tools', (_body, next) => {
+      const tool = (text: string, which: DeveloperTool): HTMLElement => (
+        fpRow(doc, { title: text, trailing: { kind: 'chevron' }, onClick: () => handlers.openTool(which) })
+      )
+      return [fpList(doc, [
+        tool(ABOUT_COPY.cameraCheck, 'camera-check'),
+        tool(ABOUT_COPY.compassBench, 'compass-bench'),
+        tool(ABOUT_COPY.smokePage, 'smoke'),
+        tool(ABOUT_COPY.gimbalLink, 'gimbal'),
+        fpRow(doc, {
+          title: ABOUT_COPY.autoPhotos,
+          trailing: { kind: 'control', element: keyed(fpSwitch(doc, { label: ABOUT_COPY.autoPhotos, on: next.autoPhotos, onChange: (on) => handlers.setAutoPhotos(on) }), 'auto-photos') },
+        }),
+        next.frameHeading ? fpRow(doc, { title: ABOUT_COPY.frameHeading, secondary: next.frameHeading }) : null,
+      ].filter((row): row is HTMLElement => row !== null))]
+    })
+  }
+
+  const openAbout = (): void => {
+    openChild(SETTINGS_COPY.about, 'fp-set-about', (_body, next) => [
+      next.version ? h(doc, 'p', 'fp-page-meta fp-set-version', {}, [versionText(next.version)]) : null,
+      fpList(doc, [fpRow(doc, { title: ABOUT_COPY.developerTools, trailing: { kind: 'chevron' }, onClick: openDeveloperTools })]),
+    ].filter((part): part is HTMLElement => part !== null))
+  }
+
+  const draw = (): void => {
+    const serverName = view.server?.name ?? ''
+    const first: HTMLElement[] = []
+    if (view.server) {
+      first.push(keyed(serverRow(doc, view.server, openServer), 'server'))
+      if (view.server.state === 'not-answering') {
+        first.push(keyed(fpButton(doc, { label: SETTINGS_COPY.tryAgain, kind: 'text', onClick: () => handlers.retry() }), 'retry'))
+      }
+    }
+    else first.push(fpRow(doc, { title: SETTINGS_COPY.noServer, icon: 'server', trailing: { kind: 'chevron' }, onClick: () => handlers.changeServer() }))
+    if (view.account.state !== 'hidden') first.push(fpRow(doc, { title: SETTINGS_COPY.account, trailing: { kind: 'chevron' }, onClick: openAccount }))
+    if (view.server && view.memory) first.push(memoryRow(doc, view.memory, serverName))
+    if (view.server) {
+      first.push(photosRow(doc, view, serverName, handlers))
+      const remove = fpRow(doc, { title: SETTINGS_COPY.deletePhotos, icon: 'trash-2', onClick: () => handlers.deletePhotos() })
+      remove.classList.add('is-danger')
+      first.push(remove)
+      if (view.waiting > 0) {
+        first.push(fpRow(doc, {
+          title: scansOnPhone(view.waiting),
+          secondary: waitingToSend(serverName),
+          trailing: { kind: 'chevron' },
+          onClick: () => handlers.openWaiting(),
+        }))
+      }
+    }
+    const app: HTMLElement[] = [
+      fpRow(doc, { title: SETTINGS_COPY.location, trailing: { kind: 'chevron' }, onClick: openLocation }),
+      fpRow(doc, { title: SETTINGS_COPY.appearance, trailing: { kind: 'value', text: THEME_WORDS[view.theme], opens: true }, onClick: openAppearance }),
+    ]
+    if (view.naming) {
+      const where = view.naming.where === 'device' ? NAMING_COPY.device : namingOnServer(serverName)
+      app.push(fpRow(doc, { title: NAMING_COPY.title, trailing: { kind: 'value', text: where, opens: true }, onClick: openNaming }))
+    }
+    app.push(
+      fpRow(doc, { title: SETTINGS_COPY.help, trailing: { kind: 'chevron' }, onClick: () => handlers.help() }),
+      fpRow(doc, { title: SETTINGS_COPY.privacy, trailing: { kind: 'chevron' }, onClick: () => handlers.privacy() }),
+      fpRow(doc, { title: SETTINGS_COPY.accountDeletion, trailing: { kind: 'chevron' }, onClick: () => handlers.accountDeletion() }),
+      fpRow(doc, { title: SETTINGS_COPY.legal, trailing: { kind: 'chevron' }, onClick: () => handlers.legal() }),
+      fpRow(doc, { title: SETTINGS_COPY.otherDevices, trailing: { kind: 'chevron' }, onClick: openOtherDevices }),
+      fpRow(doc, { title: SETTINGS_COPY.about, trailing: { kind: 'chevron' }, onClick: openAbout }),
+    )
+    const appList = fpList(doc, app)
+    appList.classList.add('fp-set-group')
+    redrawKeepingFocus(doc, content, [
+      h(doc, 'h2', 'fp-t-heading fp-h-section', {}, [SETTINGS_COPY.serverHeading]),
+      fpList(doc, first),
+      appList,
+    ])
+  }
+  draw()
+
+  return {
+    get open() {
+      return page.open
+    },
+    update(next) {
+      view = next
+      draw()
+      for (const open of children) open.draw(next)
+    },
+    close() {
+      page.close()
+    },
+  }
+}

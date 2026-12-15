@@ -195,8 +195,9 @@ test('the desktop editor reads every scan file through the rule, and nothing els
   const plain = editor.split('\n').filter((line) => /withAccessToken\(/.test(line) && /\/scans|splat\w*Url\(|floorPlan\w*Url\(|panoptic\w*Url\(|detect\w*Url\(|scanLayersPath|scanBundlePath/.test(line))
   assertEquals(plain.map((line) => line.trim()), [
     'const response = await fetch(withAccessToken(`/scans/${encodeURIComponent(scan.filename)}`), {',
+    'void fetch(withAccessToken(`/scans/${encodeURIComponent(roomIntent.from)}/tag-edits`), {',
     'readReview: (scan) => fetchJson<CaptureReview>(withAccessToken(`/scans/${encodeURIComponent(scan.filename)}/capture-review`))',
-  ], 'a delete and the capture review, which have no Place route; the first read of a scan is readScanSource\'s, which finds out')
+  ], 'a delete, the tag edit that hides a placed thing\'s photo-named row (the 3D view\'s Place it, wave 29 ticket 0012) and the capture review, which have no Place route; the first read of a scan is readScanSource\'s, which finds out')
 })
 
 test('the headset editor reads its layers through the rule too', async () => {

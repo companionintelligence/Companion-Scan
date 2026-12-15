@@ -102,7 +102,7 @@ test('a page without the start button writes nothing and does not throw', () => 
 
 test('the guard compares against the exact text the markup ships with', () => {
   // The markup's initial status line is the single source of truth for the copy the guard looks for.
-  const initial = html.match(/<span class="start-path-status" aria-live="polite">([^<]*)<\/span>/)
+  const initial = html.match(/<span class="start-path-status fp-sr-only" aria-live="polite">([^<]*)<\/span>/)
   assert.ok(initial, 'the start button ships a status line')
   assert.equal(initial[1], 'Preparing…')
   assert.ok(

@@ -102,7 +102,6 @@ test("the README's table of names says what each file of this repository sets, a
   const tauri = JSON.parse(read(tauriConf))
   const webManifest = 'public/manifest.json'
   const manifest = JSON.parse(read(webManifest))
-  const index = read('index.html')
   const storyboardFile = 'video/storyboard.json'
   const storyboard = JSON.parse(read(storyboardFile))
   // The film opens on a room and has no title card, so a caption is what puts the name on screen.
@@ -119,7 +118,7 @@ test("the README's table of names says what each file of this repository sets, a
     'Desktop app, app name and window title': { shows: [tauri.productName, tauri.app.windows[0].title], setIn: [tauriConf] },
     'Web app, browser tab': { shows: [html('index.html')], setIn: ['index.html'] },
     'Web app, installed from the browser': { shows: [manifest.name, manifest.short_name, ...webPages.map(appleTitle)], setIn: [webManifest, ...webPages] },
-    'Start screen, in the browser and the phone apps': { shows: [captured(index, /<div id="start-title">([^<]*)<\/div>/, 'the start screen\'s #start-title')], setIn: ['index.html'] },
+    'Home, in the browser and the phone apps': { shows: [captured(read('src/ui/fp/topbar.ts'), /h\(doc, 'div', 'fp-brand', \{\}, \[fpMark\(doc, 24\), '([^']*)'\]\)/, 'the top bar\'s brand')], setIn: ['src/ui/fp/topbar.ts'] },
     'Editor, browser tab': { shows: [html('viewer.html')], setIn: ['viewer.html', 'src/viewer/viewer.ts'] },
     'Product video': { shows: [storyboard.app.name], setIn: [storyboardFile] },
     'This repository': { shows: [REPO_NAME], setIn: [] },
@@ -132,9 +131,7 @@ test("the README's table of names says what each file of this repository sets, a
   }
   assert.match(rows.get('This repository')!.setIn, /^GitHub\b/, 'GitHub sets the repository\'s name')
 
-  // The two rows that say more than the name: the line above the start screen's title, and the editor's tab once a Place is open.
-  const eyebrow = captured(index, /<div id="start-eyebrow">([^<]*)<\/div>/, 'the start screen\'s #start-eyebrow')
-  assert.ok(rows.get('Start screen, in the browser and the phone apps')!.setIn.includes(`"${eyebrow}"`), `the start screen's row names the line above its title, "${eyebrow}"`)
+  // The row that says more than the name: the editor's tab once a Place is open.
   const editorTitle = html('viewer.html')
   const assignments = [...read('src/viewer/viewer.ts').matchAll(/\bdocument\.title\s*(\+?=)(?!=)\s*([^\n]*)/g)]
   assert.ok(assignments.length > 0, 'src/viewer/viewer.ts sets the tab\'s title once a Place is open')

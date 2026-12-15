@@ -49,12 +49,39 @@ export const REMOTE_LOG_KEY = 'remote-log'
 export const INFER_MODE_KEY = 'infer-mode'
 
 /**
+ * localStorage key: '1' once the 3D view's first-time hint ("Drag to look around. Pinch to zoom. Two fingers to move.")
+ * has gone, after the first drag or pinch (wave 29's 0012, src/viewer/room-view.ts). Renaming it shows the hint once
+ * more to everyone: harmless.
+ */
+export const ROOM_VIEW_HINT_KEY = 'companion-scan-3d-hint'
+
+/**
+ * localStorage key: '1' once a first tripod spot is done on this phone, so Tripod's How this works starts closed (wave
+ * 29's 0014, src/ui/fp/tripod.ts). Renaming it opens the disclosure once more for everyone: harmless.
+ */
+export const TRIPOD_SEEN_KEY = 'companion-scan-tripod-seen'
+
+/**
+ * localStorage key: `{ origin, at }`, when the Scan server in use last answered this phone (wave 29's 0016,
+ * src/project/server-problem.ts). Home's Not answering card says it under Details. Renaming it leaves that time out until
+ * the server answers again: harmless.
+ */
+export const SERVER_ANSWERED_KEY = 'companion-scan-server-answered'
+
+/**
  * localStorage key: marks the FTUE onboarding overlay as already shown.
  * Read/written by src/main.ts. Do not rename — every existing user would
  * see the onboarding flow again on next launch. (CLAUDE.md "Do not
  * rename".)
  */
 export const ONBOARDING_KEY = 'companion-scan-onboarded'
+
+/**
+ * localStorage key: the person's Appearance choice for the redesign's pages, `light`, `dark` or `system` (unset reads
+ * as `system`). Read by src/ui/theme.ts and by the boot line in index.html's head, which must agree with it
+ * (tests/unit/node/footprint_tokens.test.ts). The name is Companion Memory's, so the two apps share one word for it.
+ */
+export const THEME_KEY = 'vite-ui-theme'
 
 /**
  * localStorage key: the Scan server a native shell talks to, as an https origin
@@ -95,10 +122,9 @@ export const GEOCODE_CONSENT_KEY = 'companion-scan-geocode-consent'
 export const GEO_FIX_SESSION_KEY = 'ci-xr-geo-fix'
 
 /**
- * sessionStorage key: selected place for this scanner tab. A missing value
- * means "decide later" and exports use projectId:null. src/main.ts writes it to
- * sessionStorage only, and when this tab has none it also reads the same key
- * from localStorage (FN-044), so one value of this key can be in either store.
+ * The place Home shows and the walk scans into (wave 29, 0004), as `{ projectId }`. src/main.ts writes it to
+ * sessionStorage, for this tab, and to localStorage, so the app opens on the same place next time; it reads this tab's
+ * value first. A missing value means no place yet: the first save creates Home and exports use projectId:null.
  */
 export const PLACE_SELECTION_SESSION_KEY = 'ci-xr-place-selection'
 
@@ -298,6 +324,14 @@ export const SCAN_ENDED_AT_KEY = 'companion-scan-ended-at'
 export const AUTO_CAPTURE_KEY = 'companion-scan-auto-capture'
 
 /**
+ * localStorage key: Settings > Location > Suggest the nearest place (wave 29, 0005), '1' when on. Off at first, as the
+ * design has it: with it off, New place sends no pose, so a place has no pin until it is turned on. Read and written by
+ * src/ui/fp/settings-screen.ts. Brand new; treat it as frozen from here on, because renaming it turns the switch off
+ * on every device that turned it on.
+ */
+export const SUGGEST_NEAREST_KEY = 'companion-scan-suggest-nearest'
+
+/**
  * localStorage key: which tags each scan this device uploaded holds, as JSON `[{filename, objectIds, at}]`, newest last
  * (src/scene/uploaded-tags.ts). A tag edited or deleted after its scan went up is sent to those scans (TAM-5). Renaming it
  * forgets them: an edit made after that reaches only the phone and the next scan it uploads.
@@ -322,8 +356,8 @@ export const ROOM_MODEL_KEY = 'companion-scan-room-model'
 export const LIDAR_LAYER_KEY = 'companion-scan-lidar-layer'
 
 /**
- * sessionStorage key: what the last Stop saved (counts of photos, objects and frames, and where it went), carried over
- * the reload so the start screen can say it once. Read and removed on the next start.
+ * sessionStorage key: what the last Finish saved (the place, the room and its name), carried over the reload so the room's
+ * page opens and says it once (src/ui/scan-summary.ts). Read and removed on the next start.
  */
 export const LAST_SAVED_SCAN_KEY = 'companion-scan-last-saved'
 

@@ -19,9 +19,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { askToReplaceReference } from '../../../src/ar/replace-reference.ts'
+import { askToReplaceReference, replaceQuestionOpen } from '../../../src/ar/replace-reference.ts'
 import { readFrameStatus, type ReferenceStatus } from '../../../src/world/frame-replacement.ts'
-import { installDialogDom, type FakeEl } from './support/fake-dialog-dom.ts'
+import { FakeEl, installDialogDom } from './support/fake-dialog-dom.ts'
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 
@@ -69,7 +69,7 @@ test('it opens over the modal\'s card, says it is checking, and keeps the confir
   try {
     assert.equal(ui.card.hidden, true, 'the modal\'s own card is put away')
     assert.equal(ui.host.children[0], ui.dialog, 'and the question is in the modal')
-    assert.equal(ui.dialog.className, 'project-calibration-card', 'in the card\'s own style, so no page style was needed')
+    assert.equal(ui.dialog.className, 'project-calibration-card is-glass', 'in the card\'s own style and glass, so no page style was needed')
     assert.equal(ui.dialog.attrs.get('role'), 'alertdialog')
     assert.equal(ui.dialog.attrs.get('aria-modal'), 'true')
     assert.equal(ui.dialog.attrs.get('aria-describedby'), 'frame-replace-reason frame-replace-scans', 'what it asks is read out with it')
@@ -90,6 +90,30 @@ test('it opens over the modal\'s card, says it is checking, and keeps the confir
     assert.equal(await ui.answer, false)
   } finally {
     ui.restore()
+  }
+})
+
+test('the question takes the card\'s place: it goes where the card sits, and says it is open until it is answered', async () => {
+  const dom = installDialogDom()
+  const column = new FakeEl()
+  dom.card.parentElement = column
+  try {
+    assert.equal(replaceQuestionOpen(dom.host), false)
+    const answer = askToReplaceReference(dom.host as unknown as HTMLElement, { reason: 'upgrade' }, {
+      fetchStatus: () => Promise.resolve(statusWith(0)),
+      offline: () => false,
+    })
+    const dialog = dom.dialogs[0]!
+    assert.equal(column.children[0], dialog, 'beside the card it stands in for, under the plate, not at the top of the screen')
+    assert.equal(dom.host.children.length, 0)
+    assert.equal(replaceQuestionOpen(dom.host), true, 'the modal asks this before it shows its card again')
+    await settle()
+    dialog.parts.get('frame-replace-cancel')!.click()
+    assert.equal(await answer, false)
+    assert.equal(replaceQuestionOpen(dom.host), false)
+    assert.equal(dom.card.hidden, false, 'the card is back')
+  } finally {
+    dom.restore()
   }
 })
 

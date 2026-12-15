@@ -36,9 +36,8 @@ test('server output reaches the inference dialog as text, never as markup', () =
   assert.match(main, /body\.replaceChildren\(text\)/)
 })
 
-test('the area name and the popup address are escaped where they are drawn', () => {
+test('the popup address is text where it is drawn', () => {
   const main = read('src/main.ts')
-  assert.match(main, /<span>\$\{escapeHtml\(areaHint\)\}<\/span>/)
   assert.doesNotMatch(main, /bindPopup\(`/, 'a popup is never built from a template string')
   assert.match(main, /popupText\.textContent = loc\.address \?\? loc\.filename/)
 })

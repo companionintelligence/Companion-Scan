@@ -91,13 +91,19 @@ function browserOffline(): boolean {
  * Asks whether to replace the Place's reference, inside `host`. Resolves true only when the person confirmed, with the
  * typed word where one is needed. Never rejects.
  */
+/** Whether a replace question is open in this host: the modal keeps its own card put away until it is answered. */
+export function replaceQuestionOpen(host: object): boolean {
+  return open.has(host)
+}
+
 export function askToReplaceReference(host: HTMLElement, ask: ReplaceAsk, deps: ReplaceDeps): Promise<boolean> {
   const already = open.get(host)
   if (already) return already
 
   const answered = new Promise<boolean>((resolve) => {
     const dialog = document.createElement('div')
-    dialog.className = 'project-calibration-card'
+    // The card's own style and glass, so it reads as the card it stands in for.
+    dialog.className = 'project-calibration-card is-glass'
     dialog.setAttribute('role', 'alertdialog')
     dialog.setAttribute('aria-modal', 'true')
     dialog.setAttribute('aria-labelledby', 'frame-replace-title')
@@ -121,7 +127,8 @@ export function askToReplaceReference(host: HTMLElement, ask: ReplaceAsk, deps: 
     const card = host.querySelector<HTMLElement>('.project-calibration-card')
     const cardWasHidden = card ? card.hidden : false
     if (card) card.hidden = true
-    host.appendChild(dialog)
+    // The question takes the card's place, so it sits where the card sat (under the plate, or over the well) and not at the top.
+    ;(card?.parentElement ?? host).appendChild(dialog)
 
     let affected: AffectedScans | 'checking' = 'checking'
     let finished = false

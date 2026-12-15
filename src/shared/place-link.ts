@@ -12,6 +12,15 @@ export function placeName(value: string | null | undefined): string | null {
   return typeof value === 'string' && PLACE_NAME.test(value) ? value : null
 }
 
+/** The mark on a scanner address that asks this phone to scan into the Place it names and shows nothing of it (A29b1). */
+export const HELPER_PARAM = 'helper'
+
+/** The Place such an address names, or null for any other address. */
+export function helperPlace(search: string): string | null {
+  const query = new URLSearchParams(search)
+  return query.get(HELPER_PARAM) === '1' ? placeName(query.get('project')) : null
+}
+
 export interface PlaceNames {
   project: string | null
   world: string | null
@@ -32,7 +41,11 @@ export function placeSearchOf(names: PlaceNames): string {
   return text ? `?${text}` : ''
 }
 
-/** What a page's query string names of the Place, as a query string of its own (and nothing else the page was opened with). */
+/**
+ * What a page's query string names of the Place, and that it is a helper's, as a query string of its own (and nothing else
+ * the page was opened with).
+ */
 export function placeSearch(search: string): string {
-  return placeSearchOf(placeNamesIn(search))
+  const place = placeSearchOf(placeNamesIn(search))
+  return helperPlace(search) ? `${place}&${HELPER_PARAM}=1` : place
 }

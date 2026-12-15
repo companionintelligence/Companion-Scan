@@ -10,6 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
+import { drawThing } from '../../../src/viewer/detections.ts'
 import { SceneEditor } from '../../../src/viewer/editor.ts'
 
 /** A camera on +Z looking back at the origin, so the centre NDC ray travels -Z. */
@@ -59,6 +60,24 @@ test('a hidden solid in front does not block a visible object behind it', () => 
   assert.ok(picked instanceof THREE.LOD, 'the visible object behind the hidden wall is picked')
   assert.equal(picked.name, 'LOD_chair')
   assert.equal(editor.selectedObject, picked)
+})
+
+// The phone's 3D view of a room draws dots and names, with no box for a thing (wave 29's 0012).
+test('a thing that is not drawn is still picked, while a camera and the tools\' rays pass over it', () => {
+  const chair = labelledLod('LOD_chair', 'chair')
+  drawThing(chair, false)
+  const { editor } = sceneWith(chair)
+  const camera = cameraAtZ()
+  const tool = new THREE.Raycaster()
+  tool.setFromCamera(new THREE.Vector2(0, 0), camera)
+
+  assert.equal(editor.pick(0, 0, camera)?.name, 'LOD_chair')
+  chair.traverse((node) => assert.equal(node.layers.test(camera.layers), false, `${node.name} is not drawn`))
+  assert.equal(tool.intersectObject(chair, true).length, 0)
+
+  drawThing(chair, true)
+  chair.traverse((node) => assert.equal(node.layers.test(camera.layers), true, `${node.name} is drawn while it is moved`))
+  assert.ok(tool.intersectObject(chair, true).length > 0)
 })
 
 test('a hidden group hides the solids under it, so they do not block either', () => {

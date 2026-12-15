@@ -9,7 +9,7 @@ const config = await readFile(path.join(here, '../capacitor.config.ts'), 'utf8')
 
 test('Scan mobile bundles the app and uses the permanent-candidate identifier', () => {
   assert.match(config, /appId:\s*'com\.companionintelligence\.scan'/);
-  assert.match(config, /appName:\s*'Scan'/);
+  assert.match(config, /appName:\s*'Companion Scan'/);
   assert.match(config, /webDir:\s*'www'/);
   assert.doesNotMatch(config, /server:\s*\{[^}]*url:/s);
 });

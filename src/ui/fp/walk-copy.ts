@@ -1,0 +1,126 @@
+/**
+ * The words of Things and More during a walk (the design's A13 and A14, with A12's dot card and bubble), copied from
+ * the design. Counts follow its pattern in the singular too. `server` is the Scan server's name as the camera's
+ * coach says it (beta-red).
+ */
+
+export const WALK_COPY = {
+  // A13, Things
+  missing: 'Something missing?',
+  addThing: 'Add a thing',
+  rename: 'Rename',
+  remove: 'Remove',
+  checkThese: 'Check these',
+  notSure: 'Not sure',
+  yes: 'Yes',
+  spotNotFound: 'Spot not found',
+  namedFromPhoto: "Named from a photo. Its place in the room wasn't found.",
+  empty: 'Nothing found yet. Things appear as you walk.',
+  undo: 'Undo',
+  // A13, Add a thing and What is it?
+  plate: 'Point at the thing and tap it.',
+  cancel: 'Cancel',
+  miss: 'No surface there. Move closer and tap again.',
+  whatIsIt: 'What is it?',
+  nameIt: 'Name it',
+  add: 'Add',
+  save: 'Save',
+  // A14, More
+  more: 'More',
+  photos3d: 'Photos for 3D',
+  offForWalk: 'Off for this walk.',
+  pausePhotos: 'Pause photos',
+  pauseLine: 'Stops photos for naming and for 3D until you turn it off.',
+  photosPaused: 'Photos paused',
+  recordPerson: 'Record a person here',
+  personUnavailable: 'Not during a walk on this phone. Finish first, then use Ways to scan > Person.',
+  roomOutline: 'Room outline',
+  roomOutlineLine: "Outlines the walls with this iPhone's LiDAR.",
+  checkLinesUp: 'Check it lines up',
+  tips: 'Scanning tips',
+  discard: 'Discard scan',
+  // A04's question, asked when Photos for 3D is turned on and was never answered
+  sendPhotos: 'Send photos for 3D',
+  notNow: 'Not now',
+  // The Sending sheet
+  stopSending: 'Stop sending',
+  keepSending: 'Keep sending',
+  // A14c2
+  discardTitle: 'Discard this scan?',
+  keepScanning: 'Keep scanning',
+  // A14c1
+  leaveTitle: 'Leave this scan?',
+  leaveBody: 'Save it as a room, or keep scanning.',
+  saveRoom: 'Save room',
+} as const
+
+const things = (count: number): string => (count === 1 ? '1 thing' : `${count} things`)
+
+/** A13's title: "14 things so far". */
+export function thingsSoFar(count: number): string {
+  return `${things(count)} so far`
+}
+
+/** A12's bubble, tapped: "12 things here". */
+export function thingsHere(count: number): string {
+  return `${things(count)} here`
+}
+
+/** A13, while photos wait to be named: "3 photos are still being read." */
+export function photosWaiting(count: number): string {
+  return count === 1 ? '1 photo is still being read.' : `${count} photos are still being read.`
+}
+
+/** A13, while the server can't be reached. */
+export function thingsOffline(server: string): string {
+  return `Things get named when ${server} is back.`
+}
+
+/** A14's Photos for 3D while it sends. */
+export function sendingTo(server: string): string {
+  return `Sending to ${server}.`
+}
+
+/** The Sending sheet, from the camera's pill. */
+export function sendingBody(server: string, sent: number): string {
+  return `Sending photos to ${server} to build the room in 3D. ${sent} sent.`
+}
+
+/** Said once Stop sending has stopped it. */
+export function sendingStopped(server: string): string {
+  return `Stopped. Photos already sent stay on ${server} until you delete them.`
+}
+
+/** A14c2's body. With no server (''), no photo was sent anywhere, so it says nothing of them. */
+export function discardBody(count: number, server: string): string {
+  const here = `The walk and its ${things(count)} are deleted from this phone.`
+  return server ? `${here} Photos already sent for 3D stay on ${server} until you delete them in Settings.` : here
+}
+
+/** A name as a row or a card shows it: its first letter a capital. */
+export function thingTitle(label: string): string {
+  const name = label.trim()
+  return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
+/** A13's question on an unsure find: "Is it a toy?", "Is it an umbrella?". A name in capitals keeps them (TV). */
+export function isItA(label: string): string {
+  const name = label.trim()
+  const word = /^[A-Z]{2}/.test(name) ? name : name.charAt(0).toLowerCase() + name.slice(1)
+  const article = /^[aeiou]/i.test(word) ? 'an' : 'a'
+  return `Is it ${article} ${word}?`
+}
+
+/** A12's card line on an unsure find: "Not sure (54%)". */
+export function notSureLine(confidence: number): string {
+  return `${WALK_COPY.notSure} (${Math.round(Math.max(0, Math.min(1, confidence)) * 100)}%)`
+}
+
+/** A13's toasts: "Toy box added." and "Curtain removed." (Undo is the toast's action). */
+export function addedToast(label: string): string {
+  return `${thingTitle(label)} added.`
+}
+
+export function removedToast(label: string): string {
+  return `${thingTitle(label)} removed.`
+}

@@ -1,6 +1,6 @@
 /**
  * One scan, one frame (WP-09b, src/ar/reanchor-flow.ts): what the scanner does when the runtime's frame may have moved
- * under a scan that was calibrated against a Place, and the Check drift measurement.
+ * under a scan that was calibrated against a Place. It also covers the drift check (More's Check it lines up row since wave 29).
  *
  * The runtime is a fake provider that goes through frame epochs and says so; the epoch log over it is the real one, and
  * so is the flow. What the person sees is a recording view and what the page does is a recording host
@@ -9,9 +9,9 @@
  * sequence against the real store in wp-09b-reanchor-host.test.ts.
  *
  * The rules under test are the work package's, with owner decision D13: a discontinuity after the calibration, with a
- * stored two-point frame, stops recording and offers Re-anchor here and Keep going; Keep going leaves the scan marked for
- * review; with no frame to re-anchor against the person is only told; nothing splits a scan on its own unless the page
- * was opened with ?autosplit=1.
+ * stored two-point frame, stops recording and offers Keep going and Save this part, then line up again (Re-anchor here
+ * before wave 29's ticket 0010); Keep going leaves the scan marked for review; with no frame to re-anchor against the
+ * person is only told; nothing splits a scan on its own unless the page was opened with ?autosplit=1.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-09b-reanchor-flow.test.ts
  * Also run by npm run test:wave, which matches tests/unit/node/wp-*.test.ts.
@@ -50,7 +50,7 @@ async function runCleanCheck(r: Rig): Promise<void> {
 
 // ── The choice ──────────────────────────────────────────────────────────────────────────────────────
 
-test('a discontinuity after the calibration opens the choice, with Re-anchor here the default and Keep going beside it', () => {
+test('a discontinuity after the calibration opens the choice: Keep going, then Save this part, the same size and neither the default', () => {
   const r = rig()
   r.calibrateAndArm()
   assert.equal(r.flow.phase, 'watching')
@@ -60,32 +60,33 @@ test('a discontinuity after the calibration opens the choice, with Re-anchor her
   r.provider.discontinuity('jump')
   assert.equal(r.flow.phase, 'prompting')
   assert.equal(r.view.kind, 'interruption')
-  assert.deepEqual(r.view.labels, ['Re-anchor here', 'Keep going'])
-  assert.equal(r.view.current?.actions[0]?.primary, true, 'Re-anchor here is the default')
-  assert.notEqual(r.view.current?.actions[1]?.primary, true)
+  assert.deepEqual(r.view.labels, [copy.KEEP_GOING_LABEL, copy.REANCHOR_LABEL])
+  assert.deepEqual(r.view.labels, ['Keep going', 'Save this part, then line up again'])
+  assert.deepEqual(r.view.current?.actions.map((action) => action.id), ['keep', 'reanchor'])
+  for (const action of r.view.current?.actions ?? []) {
+    assert.notEqual(action.primary, true, `${action.label} is not the default: it is not known whether anything moved`)
+  }
   assert.equal(r.flow.recordingHeld, true, 'nothing is added to the scan while the choice is open')
 })
 
-test('the prompt says tracking was interrupted and parts MAY be shifted, and that re-anchoring inherits the Place frame\'s own error', () => {
+test('the sheet says the phone lost its place and that parts MAY be shifted, in the design\'s words', () => {
   const r = rig({ frame: twoPointFrame({ separationM: 1 }) })
   r.calibrateAndArm()
   r.provider.discontinuity()
-  const { text, detail } = r.view.current!
-  assert.equal(text, 'Tracking was interrupted. Parts of this scan may be shifted.')
-  // The work package's own example is a pair 1 m apart. The figure is the one the calibration card gives for the same pair.
-  assert.match(detail ?? '', /inherits their error\. Estimate: two scans would place a spot 5 m away up to about 59\.2 cm apart \(95 of 100 times\)/)
-  assert.match(detail ?? '', /Keep going leaves this scan marked for review/)
+  const { text, detail, photo } = r.view.current!
+  assert.equal(text, copy.SHIFT_TITLE)
+  assert.equal(text, 'Your phone lost its place for a moment')
+  assert.equal(detail, copy.SHIFT_BODY)
+  assert.match(detail ?? '', /may be shifted/, '"may": the interruption is not proof')
+  assert.equal(photo, undefined, 'the sheet is about the walk, not about a mark')
 })
 
-test('the prompt says that recording is paused until the person chooses, and what each choice leads to', () => {
+test('the sheet says that nothing is added until the person chooses', () => {
   const r = rig({ frame: twoPointFrame({ separationM: 1 }) })
   r.calibrateAndArm()
   r.provider.discontinuity()
-  const detail = r.view.current?.detail ?? ''
-  assert.ok(detail.startsWith(copy.RECORDING_PAUSED_TEXT), 'the first thing it says after what happened')
-  assert.match(detail, /Re-anchor saves this scan, then asks you to tap the saved points again/, 'what Re-anchor asks of the person next')
-  assert.match(detail, /Skip that and the new scan is not set against the Place's frame/, 'what skipping that leaves')
-  assert.equal(detail, copy.interruptionDetail(twoPointFrame({ separationM: 1 })), 'the words are the copy module\'s')
+  assert.match(r.view.current?.detail ?? '', /Nothing is added until you choose\.$/)
+  assert.equal(r.flow.recordingHeld, true, 'and nothing is')
 })
 
 test('the HUD is told that recording is held while the choice is open and while the scan is saved, and not otherwise', async () => {
@@ -266,15 +267,17 @@ test('the tracker amending an epoch it already reported is not a second disconti
   assert.equal(r.flow.heldShifts, 1)
 })
 
-test('a second interruption while the choice is open is counted, and said', () => {
+test('a second interruption while the choice is open is counted and the same sheet stays open', () => {
   const r = rig()
   r.calibrateAndArm()
   r.provider.discontinuity()
-  assert.match(r.view.current!.text, /^Tracking was interrupted\. Parts/)
+  assert.equal(r.view.current!.text, copy.SHIFT_TITLE)
   r.provider.discontinuity('recovered')
   assert.equal(r.flow.phase, 'prompting')
   assert.equal(r.flow.heldShifts, 2)
-  assert.match(r.view.current!.text, /^Tracking was interrupted 2 times\. Parts of this scan may be shifted\.$/)
+  assert.equal(r.view.kind, 'interruption')
+  assert.equal(r.view.current!.text, copy.SHIFT_TITLE, 'the design\'s sheet does not count the times')
+  assert.deepEqual(r.view.labels, [copy.KEEP_GOING_LABEL, copy.REANCHOR_LABEL])
 })
 
 // ── Nothing to re-anchor against: warn only ─────────────────────────────────────────────────────────
@@ -381,7 +384,8 @@ test('after Keep going the same epochs are not asked about again, and a new inte
   assert.equal(r.view.current, null, 'the epoch already kept through')
   r.provider.discontinuity('recovered')
   assert.equal(r.view.kind, 'interruption', 'a new one')
-  assert.match(r.view.current!.text, /^Tracking was interrupted 2 times\./, 'counted since the scan began, kept-through ones included')
+  assert.equal(r.view.current!.text, copy.SHIFT_TITLE)
+  assert.equal(r.log.frameShifts, 2, 'counted since the scan began, kept-through ones included')
   assert.equal(r.flow.heldShifts, 1, 'only the new one is held back')
 })
 
@@ -429,7 +433,7 @@ test('Re-anchor saves the scan, begins the next one in the epoch the runtime is 
   assert.equal(r.flow.heldShifts, 0)
   assert.equal(r.flow.recordingHeld, false)
   assert.equal(r.view.current, null)
-  assert.equal(r.view.checkVisible, true, 'Check drift is on offer for the new scan')
+  assert.equal(r.view.checkVisible, true, 'Check it lines up is on offer for the new scan')
 })
 
 test('the saving banner is down and the held interruptions are let go before the new scan is calibrated', async () => {
@@ -484,7 +488,7 @@ test('an epoch of 0 gives no suffix and a run that has not started gives no id',
   assert.deepEqual(noRun.state.runIds, [undefined], 'the host takes a fresh id')
 })
 
-test('when saving the scan fails nothing is ended: the choice stays open, recording stays held, and Re-anchor can be tried again', async () => {
+test('when saving the scan fails nothing is ended: the choice stays open, recording stays held and Save this part can be tried again', async () => {
   const r = rig({ state: { finishes: ['failed', 'uploaded'] } })
   r.calibrateAndArm()
   r.provider.discontinuity()
@@ -495,7 +499,7 @@ test('when saving the scan fails nothing is ended: the choice stays open, record
   assert.equal(r.flow.recordingHeld, true)
   assert.equal(r.view.kind, 'save-failed')
   assert.equal(r.view.current?.text, copy.SAVE_FAILED_TEXT)
-  assert.deepEqual(r.view.labels, ['Re-anchor here', 'Keep going'])
+  assert.deepEqual(r.view.labels, [copy.KEEP_GOING_LABEL, copy.REANCHOR_LABEL], 'the sheet\'s two choices again')
 
   r.view.press('reanchor')
   await settle()
@@ -551,7 +555,7 @@ test('a save that does not answer in time gives the choice back with its own wor
   assert.equal(r.flow.recordingHeld, true, 'the choice is open again, so the scan is still held')
   assert.equal(r.view.kind, 'save-failed')
   assert.equal(r.view.current?.text, copy.SAVE_SLOW_TEXT)
-  assert.deepEqual(r.view.labels, ['Re-anchor here', 'Keep going'], 'a way out')
+  assert.deepEqual(r.view.labels, [copy.KEEP_GOING_LABEL, copy.REANCHOR_LABEL], 'a way out')
   assert.equal(r.flow.heldHint, copy.RECORDING_HELD_HINT)
   assert.deepEqual(r.state.calls, [], 'nothing was begun: the point cloud exists nowhere else')
 })
@@ -894,9 +898,9 @@ test('a provider with no epoch signal never opens the choice, and a check still 
   assert.equal(r.view.current, null)
 })
 
-// ── Check drift ─────────────────────────────────────────────────────────────────────────────────────
+// ── Check it lines up ───────────────────────────────────────────────────────────────────────────────
 
-test('the Check drift control is on offer only while a calibrated scan is recording and nothing else is open', () => {
+test('the Check it lines up control is on offer only while a calibrated scan is recording and nothing else is open', () => {
   const r = rig()
   assert.equal(r.view.checkVisible, false, 'no calibration')
   r.calibrateAndArm()
@@ -909,13 +913,16 @@ test('the Check drift control is on offer only while a calibrated scan is record
   assert.equal(r.view.checkVisible, false, 'while a check is under way')
 })
 
-test('a check asks for the landmark, then the heading marker, with the labels the Place saved', () => {
+test('a check asks for mark 1 beside its stored photo, in the design\'s words and with no line under them', () => {
   const r = rig({ frame: twoPointFrame({ pointLabels: ['north door frame', 'radiator corner'], separationM: 3.2 }) })
   r.calibrateAndArm()
   r.view.handlers!.check()
   assert.equal(r.flow.phase, 'checking')
   assert.equal(r.view.kind, 'tap-landmark')
-  assert.equal(r.view.current?.text, 'Tap the landmark again “north door frame”')
+  assert.equal(r.view.current?.text, copy.TAP_MARK_1_TEXT)
+  assert.equal(r.view.current?.text, 'Tap the floor at mark 1 again.', 'the photo, not the saved name, says which spot')
+  assert.equal(r.view.current?.detail, undefined)
+  assert.equal(r.view.current?.photo, 'landmark')
   assert.deepEqual(r.view.labels, ['Cancel'])
   assert.equal(r.flow.recordingHeld, false, 'a check does not stop the scan')
 })
@@ -926,10 +933,18 @@ test('the landmark tap is read through the host at the canvas coordinates the pe
   r.view.handlers!.check()
   r.state.taps.push(tapAt({ x: 0.05, y: 0, z: 0.02 }))
   r.view.handlers!.tap(0.31, 0.77)
+  // While it is read, the ask stays with its photo and says so underneath.
+  assert.equal(r.view.kind, 'tap-landmark')
+  assert.equal(r.view.current?.busy, true)
+  assert.equal(r.view.current?.detail, copy.READING_TAP_TEXT)
+  assert.equal(r.view.current?.photo, 'landmark')
   await settle()
   assert.deepEqual(r.state.readTaps, [[0.31, 0.77]])
   assert.equal(r.view.kind, 'tap-heading')
-  assert.match(r.view.current?.detail ?? '', /Point B, about 3\.0 m from the landmark\./)
+  assert.equal(r.view.current?.text, copy.TAP_MARK_2_TEXT)
+  assert.equal(r.view.current?.detail, copy.tapHeadingDetail(3))
+  assert.match(r.view.current?.detail ?? '', /^It's about 3\.0 m from mark 1\./)
+  assert.equal(r.view.current?.photo, 'heading', 'mark 2\'s own photo')
   assert.deepEqual(r.view.labels, ['Skip heading', 'Cancel'])
 })
 
@@ -961,16 +976,15 @@ test('both taps give a closure: measured against the calibration, kept in the sc
   // And it is in what the sidecar carries.
   assert.deepEqual(r.log.snapshot().closures, [record])
   assert.equal(r.view.kind, 'closure')
-  assert.equal(r.view.current?.text, 'Re-tap landed 10 cm from the stored landmark, heading turned 0.0°, after about 10 m of walking.')
-  assert.equal(
-    r.view.current?.detail,
-    "Within the check's limit (17 cm and 4.7°). A turn that small can still move something 5 m from the landmark by about 41 cm.",
-    'a limit wider than the product\'s accuracy says what a turn as large as it would do',
-  )
-  assert.deepEqual(r.view.labels, ['OK'])
+  assert.equal(r.view.current?.text, copy.closureAnswerText(record))
+  assert.equal(r.view.current?.text, "Your tap landed 10 cm from mark 1. It's lined up.")
+  assert.equal(r.view.current?.detail, undefined, 'the turn, the walk and the limits stay on the record, not on the card')
+  assert.equal(r.view.current?.photo, 'landmark')
+  assert.deepEqual(r.view.labels, [copy.KEEP_GOING_LABEL])
+  assert.deepEqual(r.view.current?.actions.map((action) => action.id), ['done'])
 })
 
-test('a closure inside the limits is closed with OK, and the scan goes on being watched', async () => {
+test('a closure inside the limits is closed with Keep going and the scan goes on being watched', async () => {
   const r = rig()
   r.calibrateAndArm()
   r.view.handlers!.check()
@@ -987,7 +1001,7 @@ test('a closure inside the limits is closed with OK, and the scan goes on being 
   assert.equal(verdictWith(r.log.frameShifts, r.log.closureExceeded).status, 'ready')
 })
 
-test('a closure past a limit proposes the re-anchor, says what it measured and that it depends on the same spots being tapped, and marks the scan', async () => {
+test('a closure past a limit says where the tap landed and that parts have shifted, offers Save this part first and marks the scan', async () => {
   const r = rig({ frame: twoPointFrame({ separationM: 3 }) })
   r.calibrateAndArm()
   r.view.handlers!.check()
@@ -1002,9 +1016,12 @@ test('a closure past a limit proposes the re-anchor, says what it measured and t
   const record = r.log.closures[0]!
   assert.equal(record.exceeded, true)
   assert.ok(record.translationM > CLOSURE_TRANSLATION_LIMIT_M)
-  assert.equal(r.view.current?.text, 'Re-tap landed 40 cm from the stored landmark, 2 cm higher, heading turned 8.0°, after less than 1 m of walking.')
-  assert.match(r.view.current?.detail ?? '', /^Past the check's limit \(17 cm and 4\.7°\)\. If you tapped the same spots, the frame has moved since you set it\./)
-  assert.deepEqual(r.view.labels, ['Re-anchor here', 'Keep going'])
+  assert.equal(r.view.current?.text, copy.closureAnswerText(record))
+  assert.equal(r.view.current?.text, 'Your tap landed 40 cm from mark 1. Parts of this walk have shifted.')
+  assert.equal(r.view.current?.detail, undefined)
+  assert.equal(r.view.current?.photo, 'landmark')
+  assert.deepEqual(r.view.labels, [copy.REANCHOR_LABEL, copy.KEEP_GOING_LABEL])
+  assert.deepEqual(r.view.current?.actions.map((action) => [action.id, action.primary === true]), [['reanchor', true], ['keep', false]], 'the answer is the reason to save, so Save this part leads')
   assert.equal(r.log.closureExceeded, true)
   // The scan is marked for review: a gap that was measured does not leave it reading ready.
   const verdict = verdictWith(r.log.frameShifts, r.log.closureExceeded)
@@ -1012,7 +1029,7 @@ test('a closure past a limit proposes the re-anchor, says what it measured and t
   assert.deepEqual(verdict.recommendations, ['A drift check found a gap: parts may be shifted'])
 })
 
-test('Re-anchor here on a closure that proposed it runs the same sequence', async () => {
+test('Save this part on a closure that proposed it runs the same sequence', async () => {
   const r = rig()
   r.calibrateAndArm()
   r.view.handlers!.check()
@@ -1044,7 +1061,7 @@ test('Keep going on a closure that proposed a re-anchor closes it and leaves rec
   assert.equal(r.log.closureExceeded, true, 'the check is still on the record')
 })
 
-test('with no two-point frame to re-anchor against, a closure past its limit is shown and offers only OK', async () => {
+test('with no two-point frame to re-anchor against, a closure past its limit is shown and offers only Keep going, which closes it', async () => {
   const r = rig({ frame: null })
   r.calibrateAndArm()
   r.view.handlers!.check()
@@ -1054,8 +1071,13 @@ test('with no two-point frame to re-anchor against, a closure past its limit is 
   r.view.handlers!.tap(0.7, 0.8)
   await settle()
   assert.equal(r.log.closures[0]!.exceeded, true)
-  assert.deepEqual(r.view.labels, ['OK'])
-  assert.doesNotMatch(r.view.current?.detail ?? '', /Re-anchor/)
+  assert.equal(r.view.current?.text, copy.closureAnswerText(r.log.closures[0]!))
+  assert.deepEqual(r.view.labels, [copy.KEEP_GOING_LABEL])
+  assert.deepEqual(r.view.current?.actions.map((action) => action.id), ['done'])
+  assert.equal(r.view.current?.detail, undefined)
+  r.view.press('done')
+  assert.equal(r.flow.phase, 'watching')
+  assert.equal(r.view.current, null)
 })
 
 test('the one-point tier has only the landmark to tap: the check ends there, with no heading', async () => {
@@ -1185,7 +1207,7 @@ test('a shift that comes while a check is open ends the check and holds recordin
   r.provider.discontinuity()
   assert.equal(r.flow.phase, 'prompting', 'the person is asked what to do about the interruption, as at any other time')
   assert.equal(r.view.kind, 'interruption')
-  assert.deepEqual(r.view.labels, ['Re-anchor here', 'Keep going'])
+  assert.deepEqual(r.view.labels, [copy.KEEP_GOING_LABEL, copy.REANCHOR_LABEL])
   assert.equal(r.flow.recordingHeld, true, 'nothing more is added to the scan: it must not hold geometry from two epochs')
   assert.equal(r.flow.heldShifts, 1, 'recording was held as it arrived, so none of the scan came after it')
   assert.equal(r.view.checkVisible, false)
@@ -1370,7 +1392,8 @@ test('a check that cannot be worked out says so and does not record one', async 
   await settle()
   assert.equal(r.log.closures.length, 0)
   assert.equal(r.view.current?.text, copy.CHECK_FAILED_TEXT)
-  assert.deepEqual(r.view.labels, ['OK'])
+  assert.deepEqual(r.view.labels, [copy.KEEP_GOING_LABEL])
+  assert.deepEqual(r.view.current?.actions.map((action) => action.id), ['done'])
 })
 
 test('the path walked is counted from the calibration, and from the start of an emptied trail after a Clear', async () => {
@@ -1387,13 +1410,13 @@ test('the path walked is counted from the calibration, and from the start of an 
   assert.equal(r.log.closures[0]!.pathLengthM, 2)
 })
 
-test('a check pressed after the scan lost its calibration says the scan needs one, and OK closes it', () => {
+test('a check pressed after the scan lost its calibration says the scan needs one and Keep going closes it', () => {
   const r = rig()
   r.calibrateAndArm()
   r.state.calibration = undefined
   r.view.handlers!.check()
   assert.equal(r.view.current?.text, copy.CHECK_UNAVAILABLE_TEXT)
-  assert.deepEqual(r.view.labels, ['OK'])
+  assert.deepEqual(r.view.labels, [copy.KEEP_GOING_LABEL])
   assert.equal(r.flow.phase, 'checking')
   r.view.press('done')
   assert.equal(r.flow.phase, 'watching')
@@ -1425,7 +1448,8 @@ test('a caller with cause to think the frame moved can offer a check, and the of
   r.flow.suggestCheck('The anchor moved 12 cm.')
   assert.equal(r.view.kind, 'suggest')
   assert.equal(r.view.current?.text, 'The anchor moved 12 cm.')
-  assert.deepEqual(r.view.labels, ['Check drift', 'Cancel'])
+  assert.deepEqual(r.view.labels, [copy.CHECK_DRIFT_LABEL, copy.CANCEL_LABEL])
+  assert.deepEqual(r.view.labels, ['Check it lines up', 'Cancel'])
   r.view.press('check')
   assert.equal(r.view.kind, 'tap-landmark')
   assert.equal(r.flow.phase, 'checking')

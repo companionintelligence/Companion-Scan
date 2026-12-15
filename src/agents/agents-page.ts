@@ -18,7 +18,8 @@ import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
 import '../shared/shell-sign-in.ts'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
-import { addressReach, type AgentAccess, AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, EXAMPLE_QUESTIONS, maskKey, REACH_TEXT, readAgentAccess } from './agent-setup.ts'
+import { mcpCall, probeAgentAccess } from './agent-check.ts'
+import { addressReach, type AgentAccess, AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, EXAMPLE_QUESTIONS, maskKey, REACH_TEXT } from './agent-setup.ts'
 
 // A page of the app: it holds the run open, and deletes the camera frames an earlier run kept (../capture/held-frames.ts).
 void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)
@@ -213,15 +214,6 @@ function render(): void {
   testButton.disabled = !key
 }
 
-/** Asked without cookies, as an agent asks: a sign-in a browser would pass with its own session shows up here. */
-async function probeAccess(): Promise<AgentAccess> {
-  try {
-    return await readAgentAccess(await fetch(endpoint, { method: 'GET', headers: { Accept: 'text/event-stream' }, credentials: 'omit' }))
-  } catch {
-    return 'unreachable'
-  }
-}
-
 const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'problem'; title: string; detail: string }>> = {
   on: { tone: 'ok', title: 'Agent access is on', detail: 'This server answers agents that send a Place\'s key.' },
   off: { tone: 'problem', title: 'Agent access is off', detail: 'Set AGENT_MCP=1 in the server\'s settings and restart it. A service install reads ~/.config/cscan/env; a run from source (npm start) reads .env in the checkout. A Companion Hub store install has no switch for it in the app\'s settings yet. AGENT_MCP_URL_KEYS=1 is needed only for ChatGPT, and AGENT_MCP_PHOTOS=1 only to let agents see camera frames.' },
@@ -242,29 +234,6 @@ function renderAccess(access: AgentAccess): void {
   statusEl.replaceChildren(title, detail, reach)
 }
 
-async function mcpCall(key: string, id: number, method: string, body: Record<string, unknown>, protocol?: string): Promise<{ result?: Record<string, unknown>; error?: { message: string }; protocol?: string }> {
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    credentials: 'omit',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/event-stream',
-      Authorization: `Bearer ${key}`,
-      ...(protocol ? { 'MCP-Protocol-Version': protocol } : {}),
-    },
-    body: JSON.stringify({ jsonrpc: '2.0', id, method, params: body }),
-  })
-  const text = await response.text()
-  let parsed: { result?: Record<string, unknown>; error?: { message: string } }
-  try {
-    parsed = JSON.parse(text) as typeof parsed
-  } catch {
-    throw new Error(`HTTP ${response.status}: ${text.slice(0, 160)}`)
-  }
-  if (!response.ok && !parsed.error) throw new Error(`HTTP ${response.status}`)
-  return { ...parsed, ...(typeof parsed.result?.['protocolVersion'] === 'string' ? { protocol: parsed.result['protocolVersion'] as string } : {}) }
-}
-
 function line(text: string, tone?: 'ok' | 'bad'): HTMLElement {
   const p = document.createElement('p')
   if (tone) {
@@ -283,19 +252,19 @@ async function testConnection(): Promise<void> {
   testButton.disabled = true
   testResult.replaceChildren(line('Asking the server…'))
   try {
-    const access = await probeAccess()
+    const access = await probeAgentAccess(endpoint)
     renderAccess(access)
     if (access !== 'on') {
       testResult.replaceChildren(line(`${ACCESS_TEXT[access].title}.`, 'bad'), line(ACCESS_TEXT[access].detail))
       return
     }
-    const init = await mcpCall(key, 1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'companion-scan-setup-page', version: '1' } })
+    const init = await mcpCall(endpoint, key, 1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'companion-scan-setup-page', version: '1' } })
     if (init.error) throw new Error(init.error.message)
-    const tools = await mcpCall(key, 2, 'tools/list', {}, init.protocol)
+    const tools = await mcpCall(endpoint, key, 2, 'tools/list', {}, init.protocol)
     const toolNames = ((tools.result?.['tools'] as Array<{ name: string }> | undefined) ?? []).map((t) => t.name)
     const out: HTMLElement[] = [line(`Connected: ${toolNames.length} tools (${toolNames.join(', ')}).`, 'ok')]
     for (const place of places.filter((p) => chosen.has(p.slug))) {
-      const call = await mcpCall(key, 3, 'tools/call', { name: 'describe_place', arguments: { place: place.slug } }, init.protocol)
+      const call = await mcpCall(endpoint, key, 3, 'tools/call', { name: 'describe_place', arguments: { place: place.slug } }, init.protocol)
       const data = call.result?.['structuredContent'] as DescribePlaceAnswer | undefined
       if (!data) {
         out.push(line(`${place.name}: ${call.error?.message ?? 'no answer'}`, 'bad'))
@@ -341,7 +310,7 @@ document.getElementById('questions')!.replaceChildren(...EXAMPLE_QUESTIONS.map(q
 renderTabs()
 render()
 void loadPlaces()
-void probeAccess().then(renderAccess)
+void probeAgentAccess(endpoint).then(renderAccess)
 
 /** An example question with a button that copies it. */
 function questionItem(question: string): HTMLLIElement {

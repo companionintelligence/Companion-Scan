@@ -4,10 +4,10 @@
  * The scanner streams pose-tagged camera photos to its Scan server so reconstruction jobs can build a model of the
  * room. A photograph of the inside of a home is personal data, so the stream asks first, stops at once when it is
  * turned off, and starts by itself only on a device that has already said yes. The rules are
- * unit-tested without a browser (tests/unit/node/wp-15b-*.test.ts); what needs one is that the real page asks, that
- * a no sends nothing, that a yes starts the stream and is kept with the Scan server it was given for, that turning the
- * switch off in the side panel stops the requests, and that with a yes on record a scan streams on its own, a scan
- * outside a Place included.
+ * unit-tested without a browser (tests/unit/node/wp-15b-*.test.ts); what needs one is that the real page asks when
+ * Photos for 3D is turned on in More, in Your first room's words (A04), that a no sends nothing, that a yes starts the
+ * stream and is kept with the Scan server it was given for, that turning the switch off in the side panel stops the
+ * requests, and that with a yes on record a scan streams on its own, a scan outside a Place included.
  *
  * The browser tests count the requests the page makes to the server's session routes, rather than trusting the
  * button's colour.
@@ -16,8 +16,8 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { KEYFRAME_CONSENT_KEY } from '../src/shared/storage-keys'
-import { KEYFRAME_CONSENT_COPY, KEYFRAME_CONSENT_COPY_VERSION } from '../src/capture/keyframe-consent'
-import { openScanMore } from './support/scan-more'
+import { KEYFRAME_CONSENT_COPY, KEYFRAME_CONSENT_COPY_VERSION, firstRunWhere } from '../src/capture/keyframe-consent'
+import { pressPhotosFor3d } from './support/scan-more'
 import { startArScan } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
 
@@ -47,21 +47,28 @@ const storedConsent = (page: Page): Promise<{ state?: string; server?: string } 
     return raw ? JSON.parse(raw) as { state?: string; server?: string } : null
   }, KEYFRAME_CONSENT_KEY)
 
+/** Shuts More. It is modal, so the side panel behind it takes no tap while it is up. */
+async function closeScanMore(page: Page): Promise<void> {
+  await page.locator('dialog.fp-more-sheet .fp-sheet-close').click()
+  await expect(page.locator('dialog.fp-more-sheet')).toHaveCount(0)
+}
+
 test.describe('sending camera frames', () => {
   test.setTimeout(90_000)
 
-  test('a tap on Stream asks first, and Not now sends nothing and keeps nothing', async ({ page }) => {
+  test('turning on Photos for 3D asks first, and Not now sends nothing and keeps nothing', async ({ page }) => {
     const requests = watchSessionRequests(page)
     await startArScan(page)
 
-    await openScanMore(page)
-
-    await page.click('#stream-btn')
-    const dialog = page.locator('dialog.cs-dialog')
+    await pressPhotosFor3d(page)
+    const dialog = page.locator('dialog.fp-ask-photos')
     await expect(dialog).toBeVisible()
-    await expect(dialog).toContainText(KEYFRAME_CONSENT_COPY.title)
-    await expect(dialog).toContainText(KEYFRAME_CONSENT_COPY.line)
-    await expect(dialog).toContainText('Server:')
+    await expect(dialog).toContainText(KEYFRAME_CONSENT_COPY.firstRun.title)
+    await expect(dialog).toContainText(KEYFRAME_CONSENT_COPY.firstRun.body)
+    // It names the host the photos go to, which here is the page's own.
+    await expect(dialog).toContainText(firstRunWhere(new URL(page.url()).host))
+    await expect(page.locator('#keyframe-consent-allow')).toHaveText(KEYFRAME_CONSENT_COPY.firstRun.ask)
+    await expect(page.locator('#keyframe-consent-decline')).toHaveText(KEYFRAME_CONSENT_COPY.decline)
 
     await page.click('#keyframe-consent-decline')
     await expect(dialog).toHaveCount(0)
@@ -71,13 +78,11 @@ test.describe('sending camera frames', () => {
     expect(await storedConsent(page), 'declining records nothing: the person is not asked to decide twice by accident').toBeNull()
   })
 
-  test('Allow starts the stream and the answer is kept on this device', async ({ page }) => {
+  test('Send photos for 3D starts the stream and the answer is kept on this device', async ({ page }) => {
     const requests = watchSessionRequests(page)
     await startArScan(page)
 
-    await openScanMore(page)
-
-    await page.click('#stream-btn')
+    await pressPhotosFor3d(page)
     await page.click('#keyframe-consent-allow')
     await expect(page.locator('#stream-btn')).toHaveClass(/active/, { timeout: 15_000 })
     expect(requests.opened()).toBe(1)
@@ -85,6 +90,7 @@ test.describe('sending camera frames', () => {
     expect((await storedConsent(page))?.server, 'the yes names the Scan server it was given for').toBe(new URL(page.url()).origin)
 
     // The side panel's row says the same, and the switch is on.
+    await closeScanMore(page)
     await openScanSheet(page, 'settings')
     await expect(page.locator('#keyframe-consent-switch')).toHaveAttribute('aria-checked', 'true')
     await expect(page.locator('#keyframe-consent-line')).toHaveText(KEYFRAME_CONSENT_COPY.line)
@@ -93,11 +99,11 @@ test.describe('sending camera frames', () => {
   test('turning the switch off in the side panel stops sending at once and says what became of what was sent', async ({ page }) => {
     const requests = watchSessionRequests(page)
     await startArScan(page)
-    await openScanMore(page)
-    await page.click('#stream-btn')
+    await pressPhotosFor3d(page)
     await page.click('#keyframe-consent-allow')
     await expect(page.locator('#stream-btn')).toHaveClass(/active/, { timeout: 15_000 })
 
+    await closeScanMore(page)
     await openScanSheet(page, 'settings')
     const toggle = page.locator('#keyframe-consent-switch')
     await toggle.click()
@@ -112,7 +118,7 @@ test.describe('sending camera frames', () => {
   })
 
   test('with a yes on record, a scan outside a Place streams on its own', async ({ page }) => {
-    // A yes is for the Scan server the dialog named, which here is the page's own: the record names it, as an Allow does.
+    // A yes is for the Scan server the dialog named, which here is the page's own: the record names it, as a yes in the dialog does.
     await page.addInitScript(([key, copyVersion]) => {
       window.localStorage.setItem(key as string, JSON.stringify({
         state: 'granted',

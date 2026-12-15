@@ -12,6 +12,11 @@
  * frame, and the files made on request (the LAS point cloud, the layered GLB).
  */
 
+/** A scan's base name, which the files beside it start with: the one place the `.glb` suffix is taken off. */
+export function scanArtifactBaseOf(filename: string): string {
+  return filename.replace(/\.glb$/, '')
+}
+
 /** The suffixes, after a scan's base name, of the files beside it that a Place serves. */
 export const PLACE_SCAN_ARTIFACT_SUFFIXES = [
   // The trained splat in each form, and the runs that made and fitted it.

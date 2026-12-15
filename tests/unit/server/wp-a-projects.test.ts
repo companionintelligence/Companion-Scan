@@ -267,6 +267,19 @@ test('an unknown placeType is refused, and every known one is accepted', () => {
   }
 })
 
+test('what a Place is used as (placeKind) is one of the six New place offers, on create and on replace, and is kept by a replace', () => {
+  for (const mode of ['create', 'replace'] as const) {
+    assertEquals(placeBodyError({ ...CLIENT_PLACE, placeKind: 'castle' }, mode), 'placeKind must be one of home, workshop, shop, rental, office, other', mode)
+    assertEquals(placeBodyError({ ...CLIENT_PLACE, placeKind: 3 }, mode), 'placeKind must be one of home, workshop, shop, rental, office, other', mode)
+    for (const placeKind of ['home', 'workshop', 'shop', 'rental', 'office', 'other']) {
+      assertEquals(placeBodyError({ ...CLIENT_PLACE, placeKind }, mode), null, `${mode} ${placeKind}`)
+    }
+  }
+  assertEquals(placeFromBody({ ...CLIENT_PLACE, placeKind: 'workshop' }, 'proj-1', 5000, place('proj-1')).placeKind, 'workshop')
+  // A Place from before the field has none, and a replace that names none adds none.
+  assertEquals('placeKind' in placeFromBody({ ...CLIENT_PLACE }, 'proj-1', 5000, place('proj-1')), false)
+})
+
 test('a body that is not an object, and a non-text name or id, are refused', () => {
   assertEquals(placeBodyError(null, 'replace'), 'Place must be a JSON object')
   assertEquals(placeBodyError([CLIENT_PLACE], 'replace'), 'Place must be a JSON object')

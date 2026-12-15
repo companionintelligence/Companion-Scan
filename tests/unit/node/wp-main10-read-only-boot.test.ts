@@ -11,6 +11,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -34,80 +35,82 @@ function codeLines(block: string): string[] {
   })
 }
 
-const uploadSource = () => between(
-  read('src/main.ts'),
-  'function wireContentUpload(readOnly: boolean): void {',
-  '\n/** The three start-screen controls',
-)
+/** Tripod's page (A27, src/ui/fp/tripod.ts): what it writes goes through its host's store, behind `host.readOnly`. */
+const tripodSource = () => read('src/ui/fp/tripod.ts')
 
-const tripodSource = () => between(
-  read('src/main.ts'),
-  'function mountTripodCapture(readOnly: boolean): void {',
-  '\nfunction setCaptureBusy(',
-)
+/** main.ts's Tripod host: the role goes in as `readOnly`. */
+const openTripodSource = () => between(read('src/main.ts'), '  function openTripod(): void {', '\n  }\n')
 
 // ── MAIN10-1: the write paths are wired with the role the page was given ─────────
 
-test('source shape: MAIN10-1: main passes the role into both write paths, and calls neither without it', () => {
+test('source shape: MAIN10-1: Tripod, Video and Photos are wired once, through the check that knows the role', () => {
   const main = read('src/main.ts')
-  assert.match(main, /^  wireContentUpload\(readOnlyScanner\)$/m)
-  assert.match(main, /^  mountTripodCapture\(readOnlyScanner\)$/m)
-  assert.doesNotMatch(main, /^  wireContentUpload\(\)$/m, 'no call without the role')
-  assert.doesNotMatch(main, /^  mountTripodCapture\(\)$/m, 'no call without the role')
+  assert.match(main, /^  homeWays\.upload = \(kind\) => openWay\(\(\) => openUpload\(kind\)\)$/m)
+  assert.match(main, /^  homeWays\.tripod = \(\) => openWay\(openTripod\)$/m)
+  assert.equal(main.match(/homeWays\.(upload|tripod) = /g)?.length, 2, 'no other wiring')
+  assert.match(openTripodSource(), /^      readOnly: readOnlyScanner,$/m, 'Tripod\'s page is opened with the role')
 })
 
-test('source shape: MAIN10-1: a read-only upload card opens no picker, even before requestPlaceSelection is set', () => {
-  const wire = uploadSource()
-  const picker = wire.indexOf("requestPlaceSelection(() => input.click(), 'upload')")
-  const guard = wire.indexOf('if (readOnly) return')
-  const fallback = wire.indexOf('if (progress) progress.textContent = uploadExpectationLine(scanCapability)')
-  assert.ok(picker > 0, 'the picker path is still there for a writer')
-  assert.ok(guard > picker, 'the role is checked after the picker path')
-  assert.ok(fallback > guard, 'and before the fallback that would open the picker directly')
-})
-
-test('source shape: MAIN10-1: a read-only page attaches no change handler to the upload input, so a file handed to it is not sent', () => {
-  const wire = uploadSource()
-  assert.match(
-    wire,
-    /\/\/ A read-only page sends nothing, so the input gets no change handler \(MAIN10-1\)\.\n  if \(readOnly\) return\n  input\.addEventListener\('change', \(\) => \{/,
-    'the check is the last thing before the change handler is attached',
+/** `openWay` as main.ts has it, with what it reads passed in. */
+function openWayWith(state: { readOnly: boolean, coming: boolean, request: ((open: () => void) => void) | null }): { opened: number, owed: boolean } {
+  const source = between(read('src/main.ts'), '  const openWay = (open: () => void): void => {', '\n  }\n')
+  const body = stripTypeScriptTypes(source.slice(source.indexOf('{') + 1))
+  const seen = { opened: 0, owed: false }
+  new Function('open', 'readOnlyScanner', 'placeComing', 'requestPlaceSelection', 'owe', `let wayOwed = null\n${body}\nif (wayOwed) owe()`)(
+    () => { seen.opened += 1 }, state.readOnly, state.coming, state.request, () => { seen.owed = true },
   )
-  assert.equal(wire.split("addEventListener('change'").length - 1, 1, 'one change handler, behind the check')
+  return seen
+}
+
+test('MAIN10-1: a read-only Tripod, Video or Photos opens no page, not even where the boot gave up before the places were read', () => {
+  const refuse = (): void => {}
+  assert.deepEqual(openWayWith({ readOnly: true, coming: false, request: refuse }), { opened: 0, owed: false }, 'refused with the notice')
+  assert.deepEqual(openWayWith({ readOnly: true, coming: false, request: null }), { opened: 0, owed: false }, 'an insecure page')
+  assert.match(read('src/main.ts'), /requestPlaceSelection = readOnlyScanner \? showReadOnlyNotice : /, 'which refuses a read-only page with its notice')
 })
 
-test('source shape: MAIN10-1: a read-only tripod card opens no sweep, not even before the picker is wired', () => {
-  const tripod = tripodSource()
-  assert.match(tripod, /if \(requestPlaceSelection\) requestPlaceSelection\(open, 'tripod'\)\n    else if \(!readOnly\) open\(\)/)
+test('Tripod, Video and Photos open at once with the place read, wait for it while the page starts and open without one where it never will be', () => {
+  const run = (open: () => void): void => open()
+  assert.deepEqual(openWayWith({ readOnly: false, coming: true, request: run }), { opened: 1, owed: false })
+  assert.deepEqual(openWayWith({ readOnly: false, coming: true, request: null }), { opened: 0, owed: true }, 'kept until section 1 has read the place')
+  assert.deepEqual(openWayWith({ readOnly: false, coming: false, request: null }), { opened: 1, owed: false }, 'an insecure page, or a boot that failed')
+})
+
+test('source shape: what Tripod, Video and Photos are given reads nothing the boot sets late, so they open on an insecure page', () => {
+  // `selectedProject` is a `let` after the insecure-page return: read there it throws. The place is read through homePlace.
+  const main = read('src/main.ts')
+  const host = between(main, '  function sendingHost() {', '\n  }\n')
+  assert.match(host, /place: \(\) => homePlace\(\),/)
+  for (const source of [host, openTripodSource(), between(main, '  function openUpload(kind: UploadKind): void {', '\n  }\n')]) {
+    assert.doesNotMatch(source, /selectedProject/)
+  }
+  assert.match(between(main, '  async function saveTarget(', '\n  }\n'), /if \(!homeScreen\) return \{ place: null, areaId: null \}/)
 })
 
 // ── MAIN10-2: a read-only page reads the tripod capture and writes none of it ────
 
 test('source shape: MAIN10-2: every tripod clear and spot delete is gated on the role', () => {
-  const writes = codeLines(tripodSource()).filter((line) => /\b(clearTripodCapture|deleteTripodSpot)\(/.test(line))
-  assert.equal(writes.length, 5, 'the five places a capture is cleared or a spot is deleted')
-  for (const line of writes) assert.match(line, /readOnly/, 'gated: ' + line.trim())
+  const writes = codeLines(tripodSource()).filter((line) => /\bhost\.store\.(clear|deleteSpot)\(/.test(line))
+  assert.equal(writes.length, 2, 'forget() clears the capture and Discard deletes a spot: the two places either is written')
+  for (const line of writes) assert.match(line, /host\.readOnly/, 'gated: ' + line.trim())
 })
 
 test('source shape: MAIN10-2: the tripod save sits behind the role check in persist, and is the only save', () => {
   const tripod = tripodSource()
   const at = tripod.indexOf('const persist = (spot?')
-  const save = tripod.indexOf('saveTripodCapture(meta, spot)')
+  const save = tripod.indexOf('host.store.save(meta, spot)')
   assert.ok(at > 0 && save > at, 'persist saves the capture')
-  assert.match(tripod.slice(at, save), /if \(readOnly\) return\n/, 'a read-only page returns before it saves')
-  assert.equal(tripod.split('saveTripodCapture(').length - 1, 1, 'the only save is in persist')
+  assert.match(tripod.slice(at, save), /if \(host\.readOnly \|\| state\.spots\.length === 0\) return\n/, 'a read-only page returns before it saves')
+  assert.equal(tripod.split('host.store.save(').length - 1, 1, 'the only save is in persist')
 })
 
 test('source shape: MAIN10-2: restore reads and renders on a read-only page, and clears nothing for an unusable record', () => {
   const tripod = tripodSource()
-  const restore = tripod.slice(tripod.indexOf('const restore = async () => {'), tripod.indexOf('void restore()'))
-  assert.match(restore, /const stored = await loadTripodCapture\(\)/, 'restore reads the stored capture')
-  assert.match(
-    restore,
-    /if \(!back\) \{[\s\S]*?if \(!readOnly\) void clearTripodCapture\(\)\n\s+return\n\s+\}/,
-    'the clear for a record with no usable photos is gated',
-  )
-  assert.doesNotMatch(restore, /saveTripodCapture|deleteTripodSpot/, 'restore writes no record and no spot')
+  const restore = tripod.slice(tripod.indexOf('const restored = (async () => {'), tripod.indexOf('  })()\n'))
+  assert.match(restore, /const kept = await host\.store\.load\(\)/, 'restore reads the stored capture')
+  assert.match(restore, /if \(!back\) \{\n\s+forget\(\)\n\s+return\n\s+\}/, 'a record with no usable photos is forgotten')
+  assert.match(tripod, /const forget = \(\): void => \{\n    if \(!host\.readOnly\) void host\.store\.clear\(\)\n  \}/, 'and forget is gated')
+  assert.doesNotMatch(restore, /host\.store\.(save|deleteSpot)/, 'restore writes no record and no spot')
 })
 
 // ── MAIN10-5: the erase controls are disabled on a read-only page ────────────────

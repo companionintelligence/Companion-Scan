@@ -81,7 +81,26 @@ export const KEYFRAME_CONSENT_COPY = {
   stopped: 'Stopped. Frames already sent stay on your server until deleted.',
   /** The switch's own label. */
   switchLabel: 'Send camera frames',
+  /**
+   * The first run's question (Your first room, src/ui/fp/first-run.ts): the same claims as the words above, with the
+   * host the photos go to (firstRunWhere) and how to stop. Two Start buttons answer it, the same size and style, so no
+   * is as easy as yes. With a yes already given to this server, one line replaces the block.
+   */
+  firstRun: {
+    title: 'Send photos for 3D?',
+    body: 'While you walk, your phone sends camera photos and where it stood to your server, which builds the room in 3D from them. Photos can show people, screens and papers.',
+    allow: 'Start with photos for 3D',
+    decline: 'Start without them',
+    /** The same question asked during a walk, by More's Photos for 3D (A14): its yes, beside `decline` (Not now). */
+    ask: 'Send photos for 3D',
+    given: 'Photos for 3D are on. Change it in Settings.',
+  },
 } as const
+
+/** Where the first run's photos go and how to stop them, naming the server's host. */
+export function firstRunWhere(host: string): string {
+  return `They go only to ${host}. To stop at any time, tap Sending on the camera. Photos already sent stay on your server until you delete them.`
+}
 
 /**
  * What the confirm before deleting says. It says which frames: the sessions this phone remembers sending, because the list

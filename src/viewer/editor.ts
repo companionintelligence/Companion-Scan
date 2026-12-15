@@ -14,6 +14,7 @@
 
 import * as THREE from 'three'
 import type { FactSource, LabelSource, ObjectFacts, ObjectFactSources, ObjectOrigin } from '../world/types.ts'
+import { UNDRAWN_THING_LAYER } from './detections.ts'
 import { isSceneStructure, sceneNodeOf, sceneNodeTag } from './scene-nodes.ts'
 
 // ── Semantic tag catalogue ─────────────────────────────────────────────────────
@@ -136,8 +137,12 @@ export class SceneEditor {
   private _tags = new Map<string, TagInfo>()
   /** Cloned materials saved before wireframe/semantic mode changes them */
   private _origMaterials = new Map<string, THREE.Material | THREE.Material[]>()
-  /** Raycaster for click picking */
+  /** Raycaster for click picking. It finds a thing the view names but doesn't draw too. */
   private _raycaster = new THREE.Raycaster()
+
+  constructor() {
+    this._raycaster.layers.enable(UNDRAWN_THING_LAYER)
+  }
 
   get mode(): ViewMode { return this._mode }
   get selectedObject(): THREE.Object3D | null { return this._selected }

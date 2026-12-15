@@ -83,6 +83,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         CAPPluginMethod(name: "captureFrame", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hitTest", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveWorldMap", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openGeoView", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeGeoView", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openSplatSolve", returnType: CAPPluginReturnPromise),
@@ -272,6 +273,20 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     }
 
     // MARK: - Geo view
+
+    /// Opens this app's page in Settings, where its camera is turned on (src/ui/fp/cant-start.ts). iOS closes the app when
+    /// the camera's switch is changed there, so the app opens again on Home.
+    @objc func openSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let url = URL(string: UIApplication.openSettingsURLString) else {
+                call.reject("Settings has no page for the app.")
+                return
+            }
+            UIApplication.shared.open(url) { opened in
+                if opened { call.resolve() } else { call.reject("Settings did not open.") }
+            }
+        }
+    }
 
     /// Opens the geo view (GeoViewController.swift): one label per Place at its pin, placed by ARKit geo tracking where
     /// it covers the phone and by GPS and compass elsewhere. A viewer, not a capture path (ADR 0014). It runs its own

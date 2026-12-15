@@ -1,0 +1,422 @@
+/**
+ * Finish, saving and sending (wave 29's 0009, the design's A15 and A17, with A17f): the words, the room's name from
+ * the things found, the room a name saves into, the Finish sheet's states and how a save ended, and Scans on this
+ * phone. The DOM is the footprint tests' stand-in (tests/support/fake-dom.ts).
+ *
+ * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/footprint_finish.test.ts
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import type { ScanOutboxRecord } from '../../../src/capture/scan-outbox.ts'
+import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
+import {
+  FINISH_COPY,
+  goesLater,
+  noCopyTitle,
+  openRoom,
+  outboxIntro,
+  outboxRowTitle,
+  photosBeingRead,
+  placeChangedLine,
+  refusedState,
+  refusedTitle,
+  savedToast,
+  savedWhen,
+  savingTitle,
+  sendingLine,
+  threeDLine,
+  tooBigLine,
+  troubleLines,
+  verdictLine,
+  walkTime,
+} from '../../../src/ui/fp/finish-copy.ts'
+import { openFinishSheet, type FinishDeps, type FinishFacts } from '../../../src/ui/fp/finish-sheet.ts'
+import { roomChips, roomNamed, startingName, suggestRoomName } from '../../../src/ui/fp/room-name.ts'
+import { openScansOnPhone, outboxRowState, rowRefused, rowTooLarge, waitingRows } from '../../../src/ui/fp/scans-on-phone.ts'
+import { asDocument, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
+
+function page() {
+  const fakeDoc = new FakeDocument()
+  const history = new FakeHistory()
+  const stack = createBackStack(history, history)
+  return { fakeDoc, doc: asDocument(fakeDoc), history, stack }
+}
+
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+const texts = (elements: FakeElement[]) => elements.map((element) => element.textContent)
+/** The `hidden` property the sheet sets: the fake DOM keeps it apart from the attribute. */
+const hiddenOf = (element: FakeElement) => (element as unknown as { hidden?: boolean }).hidden === true
+
+// ── The words ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test("Finish's words are the design's, with its examples as rules", () => {
+  assert.equal(verdictLine(true, 18, 112_000), 'Looks complete. 18 things found in 1 min 52 s.')
+  assert.equal(verdictLine(true, 1, 52_000), 'Looks complete. 1 thing found in 52 s.')
+  assert.equal(verdictLine(false, 18, 112_000), "Some of the floor wasn't seen. Keep scanning to fill the outlined tiles or save it as it is.")
+  assert.equal(walkTime(120_000), '2 min')
+  assert.equal(walkTime(3_900_000), '1 h 5 min')
+  assert.deepEqual(troubleLines(0, 0), [])
+  assert.deepEqual(troubleLines(1, 4), ['The phone lost its place once, so parts may be out of place.', 'It was too dark in places.'])
+  assert.deepEqual(troubleLines(2, 0), ['The phone lost its place twice, so parts may be out of place.'])
+  assert.deepEqual(troubleLines(3, 0), ['The phone lost its place 3 times, so parts may be out of place.'])
+  assert.equal(threeDLine('beta-red', 214, true), 'beta-red builds the 3D model after you save.')
+  assert.equal(threeDLine('beta-red', 214, false), 'beta-red keeps the photos until it can build 3D.')
+  assert.equal(threeDLine('beta-red', 0, true), 'No photos for 3D were sent on this walk.')
+  assert.equal(photosBeingRead(4), '4 photos are still being read. Saving now leaves their things out.')
+  assert.equal(photosBeingRead(1), '1 photo is still being read. Saving now leaves its things out.')
+  assert.equal(placeChangedLine('Home', 'Workshop'), 'This walk was lined up with Home. In Workshop it saves as Not lined up.')
+  assert.equal(FINISH_COPY.nothingYet, 'Nothing to save yet. Walk a little further or discard the scan.')
+  assert.equal(FINISH_COPY.coachReady, "Looks complete. Finish when you're ready.")
+})
+
+test("saving's words are the design's: sizes in MB, never a bare percentage", () => {
+  assert.equal(savingTitle('Living room'), 'Saving Living room')
+  assert.equal(savingTitle(' '), 'Saving the scan')
+  assert.equal(sendingLine('beta-red', 3e6, 5e6), 'Sending to beta-red. 3 of 5 MB')
+  assert.equal(sendingLine('beta-red', 1.25e6, 4.5e6), 'Sending to beta-red. 1.3 of 4.5 MB')
+  assert.equal(sendingLine('beta-red', 12.4e6, 48e6), 'Sending to beta-red. 12 of 48 MB')
+  assert.equal(sendingLine('beta-red', null, null), 'Sending to beta-red.')
+  assert.equal(FINISH_COPY.stillSending, 'Still sending. You can leave this screen and it carries on.')
+  assert.equal(savedToast('Living room'), 'Living room saved')
+  assert.equal(openRoom('Living room'), 'Open Living room')
+  assert.equal(goesLater('beta-red', false), "It goes to beta-red when you're back online.")
+  assert.equal(refusedTitle('beta-red'), "beta-red didn't take the scan")
+  assert.equal(FINISH_COPY.keptLine, "It's kept on this phone with its 3D dots, photos and things, until it's sent or you delete it.")
+  assert.equal(tooBigLine('beta-red'), "beta-red can't take a scan this size. It's kept on this phone, where you can delete it.")
+  assert.equal(noCopyTitle(null), 'The model was not saved')
+  assert.equal(outboxIntro('beta-red'), "A scan stays on this phone until beta-red has it. It's sent again when it can be. Nothing here is deleted unless you delete it.")
+  assert.equal(refusedState('beta-red', 500), 'Waiting to send. beta-red refused it (500).')
+  assert.equal(FINISH_COPY.deleteBody, "This phone holds the only copy of it. This can't be undone.")
+})
+
+test('a saved scan says when, as A17f does: today, yesterday, a day this year and another year', () => {
+  const now = new Date(2026, 11, 15, 23, 0).getTime()
+  assert.equal(savedWhen(new Date(2026, 11, 15, 21, 20).getTime(), now), 'today at 21:20')
+  assert.equal(savedWhen(new Date(2026, 11, 14, 9, 5).getTime(), now), 'yesterday at 9:05')
+  assert.equal(savedWhen(new Date(2026, 11, 9, 21, 20).getTime(), now), '9 Dec at 21:20')
+  assert.equal(savedWhen(new Date(2025, 11, 9, 21, 20).getTime(), now), '9 Dec 2025 at 21:20')
+  assert.equal(outboxRowTitle('Living room', new Date(2026, 11, 15, 21, 20).getTime(), now), 'Living room, today at 21:20')
+  assert.equal(outboxRowTitle(null, new Date(2026, 11, 15, 21, 20).getTime(), now), 'Scan, today at 21:20')
+})
+
+// ── The room's name ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+test("the room's name follows the design's rule, in its order, by whole words and their synonyms", () => {
+  assert.equal(suggestRoomName(['double bed', 'lamp']), 'Bedroom')
+  assert.equal(suggestRoomName(['bedside table']), null, 'bedside is not a bed')
+  assert.equal(suggestRoomName(['couch', 'television']), 'Living room')
+  assert.equal(suggestRoomName(['sofa']), null, 'a sofa alone is not enough')
+  assert.equal(suggestRoomName(['refrigerator']), 'Kitchen')
+  assert.equal(suggestRoomName(['stove']), 'Kitchen')
+  assert.equal(suggestRoomName(['desk', 'computer monitor']), 'Office')
+  assert.equal(suggestRoomName(['desk']), null)
+  assert.equal(suggestRoomName(['bed', 'desk', 'monitor']), 'Bedroom', 'the first rule that fits')
+  assert.equal(suggestRoomName([]), null)
+})
+
+test("the chips are two room names other than the field's, then Other", () => {
+  assert.deepEqual(roomChips('Living room'), ['Office', 'Bedroom', 'Other'])
+  assert.deepEqual(roomChips('office'), ['Bedroom', 'Kitchen', 'Other'])
+  assert.deepEqual(roomChips(''), ['Office', 'Bedroom', 'Other'])
+})
+
+test('the field starts with the walk\'s way first: Whole home, a thing\'s name, or the suggestion', () => {
+  assert.deepEqual(startingName('room', ['bed']), { name: 'Bedroom', suggested: true })
+  assert.deepEqual(startingName('room', ['chair']), { name: '', suggested: false })
+  assert.deepEqual(startingName('whole-home', ['bed']), { name: 'Whole home', suggested: false })
+  assert.deepEqual(startingName('object', ['bed']), { name: '', suggested: false })
+})
+
+test('a name saves into the place\'s room of that name, trimmed and with case ignored, or into a new one', () => {
+  const rooms = [{ areaId: 'a-1', name: 'Kitchen' }, { areaId: 'a-2', name: 'Living room' }]
+  assert.deepEqual(roomNamed(rooms, '  living ROOM '), { areaId: 'a-2', name: 'Living room' })
+  assert.equal(roomNamed(rooms, 'Bedroom'), null)
+  assert.equal(roomNamed(rooms, '   '), null)
+})
+
+// ── The Finish sheet ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+const facts = (over: Partial<FinishFacts> = {}): FinishFacts => ({
+  ready: true,
+  things: 18,
+  walkMs: 112_000,
+  driftEvents: 0,
+  lowLightFrames: 0,
+  kind: 'room',
+  labels: ['sofa', 'tv', 'lamp'],
+  place: null,
+  linedUpWith: null,
+  server: 'beta-red',
+  photosSent: 214,
+  canBuild: true,
+  readOnly: false,
+  ...over,
+})
+
+function deps(over: Partial<FinishDeps> & { unreadNow?: number, emptyNow?: boolean } = {}) {
+  const saved: Array<{ name: string, wait: boolean }> = []
+  let listener = () => {}
+  const state = { unread: over.unreadNow ?? 0, empty: over.emptyNow ?? false, discarded: 0 }
+  const d: FinishDeps = {
+    drawHero: () => {},
+    unread: () => state.unread,
+    empty: () => state.empty,
+    subscribe: (l) => { listener = l; return () => { listener = () => {} } },
+    changePlace: async () => null,
+    save: (answer) => { saved.push(answer) },
+    discard: () => { state.discarded++ },
+    stop: () => {},
+    ...over,
+  }
+  return { d, saved, state, poke: () => listener() }
+}
+
+const sheetOf = (fakeDoc: FakeDocument) => fakeDoc.body.querySelector('dialog.fp-finish-sheet')!
+const buttonsOf = (el: FakeElement) => texts(el.querySelectorAll('.fp-sheet-actions button .fp-btn-label'))
+
+test('Finish opens on the verdict, the suggested name, the chips, Home (new) and the 3D line, with Save room pinned', () => {
+  const { fakeDoc, doc, stack } = page()
+  const { d, saved } = deps()
+  openFinishSheet(doc, facts(), d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.equal(sheet.querySelector('.fp-sheet-title')!.textContent, 'Looks complete. 18 things found in 1 min 52 s.')
+  assert.equal((sheet.querySelector('.fp-finish-name input') as unknown as { value: string }).value, 'Living room')
+  assert.deepEqual(texts(sheet.querySelectorAll('.fp-chip')), ['Office', 'Bedroom', 'Other'])
+  assert.equal(hiddenOf(sheet.querySelector('.fp-finish-hint')!), false)
+  assert.equal(sheet.querySelector('.fp-finish-place .fp-row-title')!.textContent, 'Home (new)')
+  assert.equal(sheet.querySelector('.fp-finish-3d')!.textContent, 'beta-red builds the 3D model after you save.')
+  assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])
+  sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
+  assert.deepEqual(saved, [{ name: 'Living room', wait: false }])
+})
+
+test('a chip fills the field, Other empties it, and typing hides the hint', () => {
+  const { fakeDoc, doc, stack } = page()
+  openFinishSheet(doc, facts(), deps().d, stack)
+  const sheet = sheetOf(fakeDoc)
+  const input = sheet.querySelector('.fp-finish-name input') as unknown as FakeElement & { value: string }
+  sheet.querySelectorAll('.fp-chip')[1]!.click()
+  assert.equal(input.value, 'Bedroom')
+  assert.deepEqual(texts(sheet.querySelectorAll('.fp-chip')), ['Office', 'Kitchen', 'Other'])
+  assert.equal(hiddenOf(sheet.querySelector('.fp-finish-hint')!), true)
+  sheet.querySelectorAll('.fp-chip')[2]!.click()
+  assert.equal(input.value, '')
+})
+
+test('photos still being read change the pinned area, and nothing scanned yet makes Save room unavailable with why', () => {
+  const { fakeDoc, doc, stack, history } = page()
+  const reading = deps({ unreadNow: 4 })
+  const finish = openFinishSheet(doc, facts(), reading.d, stack)
+  let sheet = sheetOf(fakeDoc)
+  assert.equal(sheet.querySelector('.fp-finish-reading')!.textContent, '4 photos are still being read. Saving now leaves their things out.')
+  assert.deepEqual(buttonsOf(sheet), ['Wait, then save', 'Save now', 'Keep scanning', 'Discard scan'])
+  // Read without a tap: Save room comes back.
+  reading.state.unread = 0
+  reading.poke()
+  assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])
+  reading.state.unread = 2
+  reading.poke()
+  assert.equal(sheet.querySelector('.fp-finish-reading')!.textContent, '2 photos are still being read. Saving now leaves their things out.')
+  // Wait, then save: the save has begun. The area holds until it starts, Back leaves the sheet up and Save now still saves.
+  sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
+  assert.deepEqual(reading.saved, [{ name: 'Living room', wait: true }])
+  sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
+  assert.equal(reading.saved.length, 1, 'a second Wait, then save asks nothing more')
+  sheet.querySelectorAll('.fp-sheet-actions button')[2]!.click()
+  sheet.querySelectorAll('.fp-sheet-actions button')[3]!.click()
+  assert.equal(finish.open, true, 'Keep scanning cannot dismiss a save already in progress')
+  assert.equal(reading.state.discarded, 0)
+  assert.equal(sheet.querySelector('.fp-finish-name input')!.hasAttribute('readonly'), true)
+  assert.equal(sheet.querySelector('.fp-finish-place button')!.getAttribute('aria-disabled'), 'true')
+  sheet.querySelector('.fp-chip')!.click()
+  reading.state.unread = 0
+  reading.poke()
+  assert.deepEqual(buttonsOf(sheet), ['Wait, then save', 'Save now', 'Keep scanning', 'Discard scan'])
+  stack.back()
+  history.flush()
+  assert.equal(finish.open, true, 'Back while it waits leaves the sheet up')
+  sheet.querySelectorAll('.fp-sheet-actions button')[1]!.click()
+  assert.deepEqual(reading.saved, [{ name: 'Living room', wait: true }, { name: 'Living room', wait: false }])
+
+  const second = page()
+  const empty = deps({ emptyNow: true })
+  openFinishSheet(second.doc, facts({ ready: false, things: 0, labels: [] }), empty.d, second.stack)
+  sheet = sheetOf(second.fakeDoc)
+  const save = sheet.querySelectorAll('.fp-sheet-actions button')[0]!
+  assert.equal(save.getAttribute('aria-disabled'), 'true')
+  assert.equal(sheet.querySelector('.fp-btn-reason')!.textContent, 'Nothing to save yet. Walk a little further or discard the scan.')
+  save.click()
+  assert.deepEqual(empty.saved, [], 'an unavailable Save room saves nothing')
+})
+
+test('the LiDAR line is said under the 3D line only when the walk kept LiDAR points (PRIVACY.md section 10)', () => {
+  const kept = page()
+  openFinishSheet(kept.doc, facts({ lidarLine: 'LiDAR depth: 1,250 points, saved in the 3D model on your server. Sharing the model shares them.' }), deps().d, kept.stack)
+  assert.deepEqual(texts(sheetOf(kept.fakeDoc).querySelectorAll('.fp-finish-3d')), [
+    'beta-red builds the 3D model after you save.',
+    'LiDAR depth: 1,250 points, saved in the 3D model on your server. Sharing the model shares them.',
+  ])
+  const none = page()
+  openFinishSheet(none.doc, facts({ lidarLine: null }), deps().d, none.stack)
+  assert.equal(sheetOf(none.fakeDoc).querySelector('.fp-finish-lidar'), null)
+})
+
+test('trouble lines show only for what happened, and a walk moved off the place it lined up with says so', async () => {
+  const { fakeDoc, doc, stack } = page()
+  openFinishSheet(doc, facts({ driftEvents: 1, lowLightFrames: 3, place: 'Home', linedUpWith: 'Home' }), deps({ changePlace: async () => 'Workshop' }).d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.deepEqual(texts(sheet.querySelectorAll('.fp-finish-trouble')), ['The phone lost its place once, so parts may be out of place.', 'It was too dark in places.'])
+  assert.equal(hiddenOf(sheet.querySelector('.fp-finish-moved')!), true)
+  sheet.querySelector('.fp-finish-place button')!.click()
+  await settle()
+  assert.equal(sheet.querySelector('.fp-finish-place .fp-row-title')!.textContent, 'Workshop')
+  assert.equal(sheet.querySelector('.fp-finish-moved')!.textContent, 'This walk was lined up with Home. In Workshop it saves as Not lined up.')
+})
+
+test('an Object walk names the thing with no chips; a whole-home walk saves as Whole home', () => {
+  const one = page()
+  openFinishSheet(one.doc, facts({ kind: 'object' }), deps().d, one.stack)
+  let sheet = sheetOf(one.fakeDoc)
+  assert.equal(sheet.querySelector('.fp-field-label')!.textContent, 'Name of the thing')
+  assert.equal(sheet.querySelectorAll('.fp-chip').length, 0)
+  const two = page()
+  openFinishSheet(two.doc, facts({ kind: 'whole-home' }), deps().d, two.stack)
+  sheet = sheetOf(two.fakeDoc)
+  assert.equal((sheet.querySelector('.fp-finish-name input') as unknown as { value: string }).value, 'Whole home')
+  assert.equal(hiddenOf(sheet.querySelector('.fp-finish-hint')!), true)
+})
+
+test('saving keeps the picture, shows the bytes and, after 20 s, the way out; Back does not drop the save', () => {
+  const { fakeDoc, doc, stack, history } = page()
+  const finish = openFinishSheet(doc, facts(), deps().d, stack)
+  finish.saving('Living room', 'beta-red')
+  const sheet = sheetOf(fakeDoc)
+  assert.equal(sheet.querySelector('.fp-sheet-title')!.textContent, 'Saving Living room')
+  assert.ok(sheet.querySelector('.fp-finish-hero'))
+  assert.equal(sheet.querySelector('.fp-progress-meta')!.textContent, 'Sending to beta-red.')
+  finish.progress(3e6, 5e6)
+  assert.equal(sheet.querySelector('.fp-progress-meta')!.textContent, 'Sending to beta-red. 3 of 5 MB')
+  assert.equal(sheet.querySelector('.fp-progress')!.getAttribute('aria-valuetext'), '3 of 5 MB')
+  assert.equal(sheet.querySelectorAll('.fp-sheet-actions button').length, 0)
+  stack.back()
+  history.flush()
+  assert.equal(finish.open, true, 'the save goes on')
+  let home = 0
+  finish.slow(() => { home++ })
+  assert.equal(sheet.querySelector('.fp-finish-slow')!.textContent, 'Still sending. You can leave this screen and it carries on.')
+  assert.deepEqual(buttonsOf(sheet), ['Go to Home'])
+  sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
+  assert.equal(home, 1)
+})
+
+test('each ending says what happened with its own buttons: on this phone, refused, too large and no copy kept', () => {
+  const ended = (ending: Parameters<ReturnType<typeof openFinishSheet>['ended']>[0]) => {
+    const { fakeDoc, doc, stack } = page()
+    const finish = openFinishSheet(doc, facts(), deps().d, stack)
+    finish.saving('Living room', 'beta-red')
+    finish.ended(ending)
+    return sheetOf(fakeDoc)
+  }
+  let opened = 0
+  let sheet = ended({ kind: 'offline', name: 'Living room', server: 'beta-red', signIn: false, open: () => { opened++ } })
+  assert.equal(sheet.querySelector('.fp-sheet-title')!.textContent, 'Saved on this phone')
+  assert.equal(sheet.querySelector('.fp-finish-state-line')!.textContent, "It goes to beta-red when you're back online.")
+  assert.deepEqual(buttonsOf(sheet), ['Open Living room'])
+
+  sheet = ended({ kind: 'refused', server: 'beta-red', tooBig: false, details: 'the server did not take it (500)', tryAgain: () => {}, scans: () => {} })
+  assert.equal(sheet.querySelector('.fp-sheet-title')!.textContent, "beta-red didn't take the scan")
+  assert.deepEqual(buttonsOf(sheet), ['Try again', 'Scans on this phone', 'Details'])
+  assert.equal(hiddenOf(sheet.querySelector('.fp-finish-details')!), true)
+  sheet.querySelectorAll('.fp-sheet-actions button')[2]!.click()
+  assert.equal(hiddenOf(sheet.querySelector('.fp-finish-details')!), false)
+  assert.equal(sheet.querySelector('.fp-finish-details')!.textContent, 'the server did not take it (500)')
+
+  sheet = ended({ kind: 'refused', server: 'beta-red', tooBig: true, details: null, tryAgain: () => {}, scans: () => {} })
+  assert.equal(sheet.querySelector('.fp-finish-state-line')!.textContent, "beta-red can't take a scan this size. It's kept on this phone, where you can delete it.")
+  assert.deepEqual(buttonsOf(sheet), ['Scans on this phone'])
+
+  sheet = ended({ kind: 'no-copy', server: 'beta-red', tryAgain: () => {}, keepOpen: () => {} })
+  assert.equal(sheet.querySelector('.fp-finish-state-line')!.textContent, 'The scan stays open, because ending it would lose its 3D dots.')
+  assert.deepEqual(buttonsOf(sheet), ['Try again', 'Keep the scan open'])
+  assert.equal(opened, 0)
+})
+
+// ── Scans on this phone ──────────────────────────────────────────────────────────────────────────────────────────────
+
+const row = (over: Partial<ScanOutboxRecord>): ScanOutboxRecord => ({
+  localId: 'scan-1',
+  filename: 'room-scan.glb',
+  createdAt: new Date(2026, 11, 15, 21, 20).getTime(),
+  updatedAt: 0,
+  sizeBytes: 5e6,
+  objectIds: [],
+  scanKey: 'entry-1',
+  autoSaved: false,
+  uploadKey: 'k',
+  state: 'queued',
+  attempts: 1,
+  nextAttemptAt: 0,
+  reason: null,
+  serverFilename: null,
+  syncedAt: null,
+  ...over,
+})
+
+test("a waiting scan's state is said in the design's words", () => {
+  assert.equal(outboxRowState(row({ reason: 'the server did not take it (500)' }), 'beta-red'), 'Waiting to send. beta-red refused it (500).')
+  assert.equal(outboxRowState(row({ state: 'failed', reason: 'the server refused it (422)' }), 'beta-red'), 'Waiting to send. beta-red refused it (422).')
+  assert.equal(outboxRowState(row({ reason: 'waiting for a connection' }), 'beta-red'), 'Waiting to send.')
+  assert.equal(outboxRowState(row({ state: 'failed', reason: 'too large to send: 300 MB' }), 'beta-red'), 'Too large to send.')
+  assert.equal(outboxRowState(row({ state: 'uploading' }), 'beta-red'), 'Sending.')
+  assert.deepEqual(waitingRows([row({ localId: 'a', createdAt: 1 }), row({ localId: 'b', createdAt: 2 }), row({ localId: 'c', state: 'synced' })]).map((r) => r.localId), ['b', 'a'])
+})
+
+test('a save the server answered and refused ends on A17e; one waiting for a connection, a sign-in or an answer on A17d', () => {
+  for (const reason of ['the server did not take it (500)', 'the server refused it (422)', 'too large for the server (it takes up to 512 MB)', 'too large to send: 600 MB']) {
+    assert.equal(rowRefused(row({ reason })), true, reason)
+  }
+  assert.equal(rowRefused(row({ state: 'failed', reason: 'gave up after 8 tries: could not reach the server' })), true, 'a scan the outbox gave up on')
+  for (const reason of [null, 'waiting for a connection', 'the server wants a sign-in', 'could not reach the server', 'the app stopped while sending it']) {
+    assert.equal(rowRefused(row({ reason })), false, String(reason))
+  }
+  assert.equal(rowRefused(row({ state: 'uploading', reason: 'the server did not take it (500)' })), false, 'being sent again')
+  assert.equal(rowTooLarge(row({ reason: 'too large for the server (it takes up to 512 MB)' })), true)
+  assert.equal(rowTooLarge(row({ reason: 'the server refused it (413)' })), false, 'the outbox names a 413 itself')
+})
+
+test('Scans on this phone lists each waiting scan with Try again and Delete, and Delete asks first', async () => {
+  const { fakeDoc, doc, stack } = page()
+  const rows = [row({ reason: 'the server did not take it (500)' })]
+  const retried: string[] = []
+  const removed: string[] = []
+  let listener = () => {}
+  openScansOnPhone(doc, {
+    list: async () => rows,
+    retry: async (id) => { retried.push(id); return true },
+    remove: async (id) => { removed.push(id); rows.splice(0); return 'removed' },
+    subscribe: (l) => { listener = l; return () => {} },
+    nameOf: async () => 'Living room',
+    server: () => 'beta-red',
+    now: () => new Date(2026, 11, 15, 23, 0).getTime(),
+    back: 'Back',
+  }, stack)
+  await settle()
+  const pageEl = fakeDoc.body.querySelector('.fp-outbox')!
+  assert.equal(pageEl.querySelector('.fp-page-title')!.textContent, 'Scans on this phone')
+  assert.equal(pageEl.querySelector('.fp-row-title')!.textContent, 'Living room, today at 21:20')
+  assert.equal(pageEl.querySelector('.fp-row-meta')!.textContent, 'Waiting to send. beta-red refused it (500).')
+  const [again, del] = pageEl.querySelectorAll('.fp-outbox-acts button')
+  again!.click()
+  await settle()
+  assert.deepEqual(retried, ['scan-1'])
+  del!.click()
+  const confirm = fakeDoc.body.querySelector('dialog.fp-confirm')!
+  assert.equal(confirm.querySelector('.fp-sheet-title')!.textContent, 'Delete this scan?')
+  assert.deepEqual(texts(confirm.querySelectorAll('.fp-btn-label')), ['Delete', 'Keep it'])
+  confirm.querySelectorAll('button')[0]!.click()
+  await settle()
+  assert.deepEqual(removed, ['scan-1'])
+  listener()
+  await settle()
+  assert.equal(pageEl.querySelector('.fp-outbox-none')!.textContent, 'No scan is kept on this phone.')
+})

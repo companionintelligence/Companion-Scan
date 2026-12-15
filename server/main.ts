@@ -70,7 +70,7 @@
  *                                          the RoomPlan room the iOS app sent with the scan)
  *   GET  /projects/:id/world             → a Place's world
  *   GET  /worlds, POST /worlds           → the world list, and making a world (the only way to make one)
- *   GET  /worlds/:slug, /share, /patches, /comments, /jobs, /frames/:scanId, /inventory, /export.glb; POST /patches,
+ *   GET  /worlds/:slug, /share, /patches, /comments, /jobs, /frames/:scanId, /inventory, /summary.md, /export.glb; POST /patches,
  *        /patches/revert, /comments, /jobs  → one world (404 for a world with no file, except default and a Place's)
  *   POST /worlds/:slug/members, /members/:memberId/revoke  → an agent key (editor), revoking a member (owner)
  *   GET  /memory/status                  → whether Companion Memory is connected (memory_push.ts)
@@ -378,6 +378,7 @@ import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
 import { CROPS_DIR_SUFFIX, cropsOfForm, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
 import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
+import { scanSourceChanged, scanSourceFromMeta } from './scan_source_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
 import { composeYUpTransform, geoToEnu, hasGeoPose } from '../src/world/geo.ts'
 import { defaultLayerIndex, LAYERS_HIDDEN_BY_DEFAULT } from '../src/world/layers.ts'
@@ -398,6 +399,7 @@ import { registerGeoreferenceRoutes } from './world/georef_routes.ts'
 import { projectLocation } from './world/project_locations.ts'
 import { registerScanGeoRoutes } from './world/scan_geo_routes.ts'
 import { registerPlaceScanFileRoutes } from './world/place_scan_files.ts'
+import { placeSummary } from './world/place_summary.ts'
 import { registerScanDetailsRoutes, settleScanDetails } from './world/scan_details.ts'
 import { registerScanLocationsRoute } from './world/scan_locations.ts'
 import { registerVpsMapRoutes } from './vps/vps_map_routes.ts'
@@ -414,7 +416,7 @@ import {
   type ScanDetectionInput,
 } from './thing_match.ts'
 import { readSidecarDetections } from './world/sidecar_detections.ts'
-import { buildInventory, INVENTORY_SCHEMA_VERSION, inventoryCsv } from './inventory.ts'
+import { buildInventory, INVENTORY_SCHEMA_VERSION, inventoryCsv, type InventoryRow } from './inventory.ts'
 import { tallyScansByFrame } from './place_frames.ts'
 import { createPlaceMoves } from './place_moves.ts'
 import { registerPlaceFrameRoutes } from './place_frame_routes.ts'
@@ -448,6 +450,7 @@ import type {
   ScanManifest,
   ScanManifestStatus,
   ScanQualitySummary,
+  ScanSource,
   Thing,
   ThingObservation,
   Vec3,
@@ -581,7 +584,8 @@ const AGENT_MCP = process.env.AGENT_MCP === '1'
 const AGENT_MCP_PHOTOS = process.env.AGENT_MCP_PHOTOS === '1'
 const AGENT_MCP_VALUES = process.env.AGENT_MCP_VALUES === '1'
 const AGENT_MCP_URL_KEYS = process.env.AGENT_MCP_URL_KEYS === '1'
-// The version the agent MCP server reports in its initialize answer.
+// The server's version: the agent MCP server reports it in its initialize answer and /health names it (Settings >
+// Your server > Details on the phone).
 const PACKAGE_VERSION = (() => {
   try {
     return String((JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: unknown }).version ?? '0.0.0')
@@ -1060,6 +1064,7 @@ function firstPathPart(path: string, prefix: string): string | null {
 
 app.get('/health', (c) => c.json({
   status: 'ok',
+  version: PACKAGE_VERSION,
   model: engine.modelId,
   modelReady: modelLoaded,
   mode: engine.mode,
@@ -2719,7 +2724,7 @@ app.post('/sessions/:id/finalize', async (c) => {
       if (projectId) await loadProjectWorld(projectId)
       let sidecar: Promise<void> | undefined
       const updated = await updateWorld(targetSlug, (world) => {
-        const scan = registerSessionScan(world, sessionId, scanName, keyframeCount, source, projectId, areaId, (write) => {
+        const scan = registerSessionScan(world, sessionId, scanName, keyframeCount, source, projectId, areaId, {}, (write) => {
           sidecar = write
         })
         const solve = queueWalkSolve(world, scan, { source, sessionId, frameCount: keyframeCount, projectId, areaId })
@@ -2810,6 +2815,8 @@ async function finalizeStationCapture(opts: {
   projectId: string | null
   areaId: string | null
   measurements: DistanceMeasurement[]
+  /** How many of the photos sent the blur filter left out, for an upload. */
+  droppedBlurry?: number
 }): Promise<{ scanId: string; jobId: string; slug: string; frameCount: number; stationCount: number; framesPerStation: number[] }> {
   const { assessment } = opts
   const frameCount = assessment.coverage.frameCount
@@ -2844,6 +2851,7 @@ async function finalizeStationCapture(opts: {
       'station-dome',
       opts.projectId,
       opts.areaId,
+      { ...(opts.measurements.length > 0 ? { measured: true } : {}), droppedBlurry: opts.droppedBlurry ?? 0 },
     )
     const job = createWorldJob(world, 'colmap-poses', scan.scanId, {
       source: STATION_DOME_SOURCE,
@@ -3584,6 +3592,7 @@ app.post('/ingest-photos', async (c) => {
         projectId,
         areaId,
         measurements: parsedMeasurements.measurements,
+        droppedBlurry: parsed.droppedBlurry ?? 0,
       })
       broadcast({
         type: EVENT.PHOTOS_INGESTED,
@@ -3610,7 +3619,7 @@ app.post('/ingest-photos', async (c) => {
     const targetSlug = projectId ? projectWorldSlug(projectId) : 'default'
     if (projectId) await loadProjectWorld(projectId)
     const { world, value: { scan, job } } = await updateWorld(targetSlug, (world) => {
-      const scan = registerSessionScan(world, sessionId, scanName ?? undefined, frameCount, 'photo-ingest', projectId, areaId)
+      const scan = registerSessionScan(world, sessionId, scanName ?? undefined, frameCount, 'photo-ingest', projectId, areaId, { droppedBlurry: parsed.droppedBlurry ?? 0 })
       const job = createWorldJob(world, 'lingbot-map-reconstruct', scan.scanId, {
         source: 'photo-ingest', projectId, areaId,
         sessionId,
@@ -4099,6 +4108,8 @@ function scanManifestFromStored(
     frameSetUrl: asString(scan.meta['sessionId'])
       ? `/worlds/${encodeURIComponent(safeSlug(slug))}/frames/${encodeURIComponent(scanId)}`
       : undefined,
+    // How it was made, for the phone's Room page (server/scan_source_fields.ts).
+    ...scanSourceFromMeta(scan.meta),
     qualitySummary,
     status: scanStatusFromQuality(scan.meta),
   }
@@ -4125,9 +4136,11 @@ function registerSessionScan(
   // fixed spots, with no AR pose at all. Same session-backed shape as the
   // ingest sources — it differs only in where the parallax came from, which
   // matters for diagnosing a failed solve, not for anything downstream.
-  source: 'video-ingest' | 'photo-ingest' | 'person-capture' | 'station-dome' | 'session-stream' | 'quest-passthrough' = 'video-ingest',
+  source: ScanSource = 'video-ingest',
   projectId: string | null = null,
   areaId: string | null = null,
+  /** What only the upload knows: that a distance was measured with it and how many blurry photos it left out. */
+  taken: { measured?: true; droppedBlurry?: number } = {},
   /** Given the write of the sidecar, which the call does not wait for, for a caller that must. */
   onSidecarWrite?: (write: Promise<void>) => void,
 ): ScanManifest {
@@ -4141,6 +4154,8 @@ function registerSessionScan(
     keyframeCount: frameCount,
     projectId,
     areaId,
+    ...(taken.measured ? { measured: true } : {}),
+    ...(taken.droppedBlurry ? { droppedBlurry: taken.droppedBlurry } : {}),
     ...(scanName ? { scanName } : {}),
   }
   const stored: StoredScanInfo = {
@@ -4770,6 +4785,7 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
       || scan.geoDistanceM !== next.geoDistanceM
       || !!scan.geoOutlier !== !!next.geoOutlier
       || scan.frameSetUrl !== next.frameSetUrl
+      || scanSourceChanged(scan, next)
       || JSON.stringify(scan.qualitySummary ?? null) !== JSON.stringify(next.qualitySummary ?? null)
       || JSON.stringify(scan.layerIndex) !== JSON.stringify(next.layerIndex)
     return worldOrigin.withStoredPlacementStamps({ ...scan, ...next, status: nextStatus, localToWorld: scan.localToWorld, name: scan.name || next.name }, scan)
@@ -8423,6 +8439,7 @@ app.get('/worlds/:slug/share', async (c) => {
     worldId: world.worldId,
     shareSlug: world.shareSlug,
     role: effectiveRole(caller, WORLD_STRICT_AUTH),
+    agentUrlKeys: AGENT_MCP && AGENT_MCP_URL_KEYS,
     links: shareLinks(c, world, shareableRoles(caller, WORLD_STRICT_AUTH)),
   })
 })
@@ -8805,6 +8822,16 @@ app.get('/worlds/:slug/frames/:scanId', async (c) => {
   })
 })
 
+/** The inventory's rows for a world: each scan's sidecar and keyframe log are read for it, and nothing is written. */
+async function inventoryRows(world: WorldProject): Promise<InventoryRow[]> {
+  const scans = await Promise.all(world.scans.map(async (scan) => ({
+    scan,
+    detections: readSidecarDetections((await readScanSidecar(scan.filename))?.['detections']),
+    frames: (await frameObservationsForScan(scan, MAX_KEYFRAMES_PER_SESSION)).frames,
+  })))
+  return buildInventory(world, scans)
+}
+
 // The Place's physical inventory (server/inventory.ts): one row per thing, with the name and Companion Memory category a
 // person set in the editor (else the scan's), where it is, and the keyframes that show it. `?format=csv` gives a
 // spreadsheet. It reads each scan's sidecar and keyframe log and writes nothing. A row names photos by the keyframe
@@ -8815,12 +8842,7 @@ app.get('/worlds/:slug/inventory', async (c) => {
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
-  const scans = await Promise.all(world.scans.map(async (scan) => ({
-    scan,
-    detections: readSidecarDetections((await readScanSidecar(scan.filename))?.['detections']),
-    frames: (await frameObservationsForScan(scan, MAX_KEYFRAMES_PER_SESSION)).frames,
-  })))
-  const rows = buildInventory(world, scans)
+  const rows = await inventoryRows(world)
   const headers = { 'Cache-Control': 'private, no-store' }
   if (c.req.query('format') === 'csv') {
     // A spreadsheet opens a photo by its whole address: the one a browser reaches this server at (clientBaseUrl).
@@ -8833,6 +8855,33 @@ app.get('/worlds/:slug/inventory', async (c) => {
     })
   }
   return c.json({ schemaVersion: INVENTORY_SCHEMA_VERSION, worldId: world.worldId, count: rows.length, rows }, 200, headers)
+})
+
+// The Place, or the room of the scan `?scan=` names, as Markdown to keep (server/world/place_summary.ts): its rooms, when
+// they were scanned and the things in them, read from what the inventory reads. Scan data, so the inventory's rule.
+app.get('/worlds/:slug/summary.md', async (c) => {
+  const slug = c.req.param('slug')
+  const world = await findWorld(slug)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, world, 'viewer')
+  if (denied) return denied
+  const place = world.projectId ? (await loadProjects()).find((project) => project.projectId === world.projectId) : undefined
+  const scanId = c.req.query('scan') || null
+  const summary = placeSummary({
+    placeName: place?.name ?? world.name,
+    areas: place?.areas ?? [],
+    scans: world.scans,
+    things: await inventoryRows(world),
+    scanId,
+  })
+  if (summary === null) return c.json({ error: 'Scan not found' }, 404)
+  return new Response(summary, {
+    headers: {
+      'Content-Type': 'text/markdown; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${safeSlug(slug)}${scanId ? `-${safeSlug(scanId)}` : ''}-summary.md"`,
+      'Cache-Control': 'private, no-store',
+    },
+  })
 })
 
 // The file the export-world job built: every scan's decoded geometry, each detection's photo crop and
@@ -9146,7 +9195,12 @@ async function mutateProjects<T>(
 app.get('/projects', async (c) => {
   const projects = await loadProjects()
   projects.sort((a, b) => b.updatedAt - a.updatedAt)
-  return c.json(projects)
+  // What the signed-in account holds on each Place (Project.access), for the phone's place switcher: the owner account
+  // owns every Place and the others edit them. With sign-in off no account asks, and nothing is added.
+  const account = await accountOf(c)
+  if (!account) return c.json(projects)
+  const access = { owned: account.role === 'owner', role: account.role }
+  return c.json(projects.map((project) => ({ ...project, access })))
 })
 
 app.post('/projects', async (c) => {
@@ -9163,6 +9217,7 @@ app.post('/projects', async (c) => {
   const body = parsed as {
     name?: string
     placeType?: ProjectRecord['placeType']
+    placeKind?: ProjectRecord['placeKind']
     parentProjectId?: string | null
     address?: string
     notes?: string
@@ -9178,6 +9233,7 @@ app.post('/projects', async (c) => {
       projectId: `proj-${now}`,
       name,
       placeType: body.placeType,
+      ...(body.placeKind !== undefined ? { placeKind: body.placeKind } : {}),
       parentProjectId: body.parentProjectId ?? null,
       address: body.address,
       notes: body.notes,

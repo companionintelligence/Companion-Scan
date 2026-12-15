@@ -31,8 +31,10 @@ interface Rule { selectors: string[], body: string }
 /** A selector list split at its top-level commas: the ones inside `:where(a, b)` or `:not(a, b)` stay in. */
 const splitSelectors = (list: string): string[] => list.split(/,(?![^()]*\))/).map((selector) => selector.trim().replace(/\s+/g, ' ')).filter(Boolean)
 
-/** Every flat rule of the stylesheet, the ones inside media blocks too. */
-const RULES: Rule[] = [...css.matchAll(/([^{}@][^{}]*)\{([^{}]*)\}/g)].map((match) => ({ selectors: splitSelectors(match[1]!), body: match[2]!.trim() }))
+/** Every flat rule of the stylesheet, the ones inside media blocks too. An at-rule that holds declarations (@font-face) is not one. */
+const RULES: Rule[] = [...css.matchAll(/([^{}@][^{}]*)\{([^{}]*)\}/g)]
+  .filter((match) => !match[1]!.trim().startsWith('@'))
+  .map((match) => ({ selectors: splitSelectors(match[1]!), body: match[2]!.trim() }))
 
 /** `selector` without its `:name(...)` groups, the arguments of each handed to `onArguments`. */
 function withoutFunction(selector: string, name: string, onArguments: (args: string) => void): string {
@@ -84,8 +86,8 @@ const declarationsOf = (selector: string): string => RULES.filter((rule) => rule
 
 test('the reader weighs a selector as a browser does, and finds every rule of the stylesheet', () => {
   // Every `{` opens a rule or an at-rule's block (@media and @keyframes hold rules). A rule nested in another, which this reader
-  // would take for part of the outer one's body, or an at-rule that holds declarations (@font-face), which it would take for a
-  // rule, makes the two counts differ: teach the reader that before trusting it.
+  // would take for part of the outer one's body, or an at-rule that holds declarations which it took for a rule, makes the two
+  // counts differ: teach the reader that before trusting it. It leaves out @font-face, the one such at-rule the stylesheet has.
   const opens = (css.match(/\{/g) ?? []).length
   const atBlocks = (css.match(/@[a-z-]+[^{}]*\{/g) ?? []).length
   assert.ok(RULES.length > 1000, `${RULES.length} rules read`)

@@ -34,6 +34,8 @@ import {
   type CalibrationStage,
   type OnePointOfferInput,
 } from '../../../src/ar/one-point-offer.ts'
+import { MARKS_COPY } from '../../../src/ui/fp/marks-copy.ts'
+import { RECOMMENDED_BASELINE_M } from '../../../src/world/baseline-guidance.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -113,10 +115,11 @@ test('source shape: the modal draws the shared label on its button and shows the
   assert.match(modal, /import \{ ONE_POINT_LABEL, onePointOffered \} from '\.\/one-point-offer'/)
   assert.match(
     modal,
-    /<button id="project-calibration-fallback" type="button" class="project-calibration-link" hidden>\$\{ONE_POINT_LABEL\}<\/button>/,
+    /<button id="project-calibration-fallback" type="button" class="fp-btn is-text" hidden>\$\{ONE_POINT_LABEL\}<\/button>/,
     'the label is the constant, not a second copy of the sentence',
   )
-  assert.match(modal, /show\(fallbackBtn, onePointOfferNow\(\)\)/, 'visibility is the decision')
+  // The offer (wave 29's A16) has only Leave marks and Not now: past it, visibility is the decision.
+  assert.match(modal, /show\(fallbackBtn, mode !== 'offer' && onePointOfferNow\(\)\)/, 'visibility is the decision')
   // WP-08: a modal that runs as an upgrade (a first calibration over a reference it is about to replace) never offers
   // the one-point tier, which would replace a two-point reference with a weaker one. That guard comes first; after it
   // the decision is fed exactly what it always was.
@@ -134,11 +137,16 @@ test('source shape: the modal draws the shared label on its button and shows the
   assert.equal(modal.split('commitSinglePoint()').length - 1, 2, 'the function is declared once and called once, behind the decision')
 })
 
-test('source shape: the hard minimum still gates the commit, and the heading step and separation line come from the guidance', () => {
+test('source shape: the hard minimum still gates the commit, the heading step is in the design\'s words and the separation line comes from the guidance', () => {
   const modal = read('src/ar/project-calibration.ts')
   assert.match(modal, /if \(separationM < MIN_POINT_SEPARATION_M\) \{\n\s+renderStage\(\)\n\s+return\n\s+\}/, 'a pair under 1.0 m still cannot be committed (owner decision D2)')
   assert.match(modal, /const farEnough = sep !== null && sep >= MIN_POINT_SEPARATION_M/)
-  assert.match(modal, /copy\.textContent = aids\.headingCopy\(\) \?\? headingStepCopy\(storedTwoPoint\?\.separationM, visitSteps\)/, 'the stored pair\'s length is what a return visit is told: by the return-visit aids, and by the guidance when they are off, counted to the taps the visit asks for')
+  // Since wave 29 (docs/factory/29-footprint-redesign/0010) the heading step's words are the design's: mark 2's line while
+  // marks are left, the name of the mark to find on a later room. The stored pair's length is told by the separation
+  // line below and the ring on the floor, not by the step's sentence.
+  assert.match(modal, /\} else if \(at === 'heading'\) \{\n\s+step = markStep\(2\)\n\s+line = MARKS_COPY\.mark2Line\n/, 'mark 2 is asked for in the design\'s words')
+  assert.match(modal, /else if \(stage === 'heading'\) body = markFound\(1, storedName\('heading'\)\)/, 'a later room names the mark to find next')
+  assert.ok(MARKS_COPY.mark2Line.startsWith(`Walk ${RECOMMENDED_BASELINE_M} m or more`), 'the step asks for the recommended baseline, not the hard minimum')
   // The pair's line is baselineGuidance, and once there is a check point its own line replaces it (WP-04b, checkPointGuidance). The
   // stored pair's length goes in, and on a return visit to a Place that stores a check point so do its points, for the shape the
   // visit has to reproduce.

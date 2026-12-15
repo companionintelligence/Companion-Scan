@@ -91,7 +91,7 @@ is [mobile/README.md](../../mobile/README.md).
   a picture, a download link or a socket carries a URL token of five minutes, for that path or
   that scan's files alone (`src/shared/url-token.ts`, `tests/unit/node/url_token.test.ts`).
 - **Splats on the phone** (`mobile/ios/SplatKit`, [mobile/README.md](../../mobile/README.md#splats-on-the-iphone)):
-  "Make a splat on this iPhone" on the start screen captures with ARKit and trains a 3D Gaussian
+  "Photo-real on this iPhone", under Home's Ways to scan, captures with ARKit and trains a 3D Gaussian
   splat on the phone's GPU (iPhone 12 or later), with nothing uploaded unless the person sends it.
   The editor shows it, the share sheet takes the PLY and SPZ out, and, signed in to a server that
   has sign-in on, **Send to server** sends the PLY to one of the server's scans as that scan's splat

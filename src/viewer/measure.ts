@@ -42,7 +42,12 @@ export class MeasureTool {
   private _group: THREE.Group | null = null
   private _label: HTMLElement | null = null
   private _lastDistance: number | null = null
+  private _missed = false
   private _raycaster = new THREE.Raycaster()
+  /** The words the label and {@link label} use: today's by default, the phone's 3D view's in it (src/viewer/room-view.ts). */
+  labelWords: (label: string) => string = (label) => label
+  /** The ends' and the line's colour: the editor's yellow, the design's sage in the phone's 3D view. */
+  colour = 0xffd600
 
   // Plain fields, not constructor parameter properties: Node's type stripping cannot load those. The unit tests in
   // tests/unit/node/measure_tool.test.ts load this file.
@@ -76,6 +81,37 @@ export class MeasureTool {
     return this._lastDistance
   }
 
+  /** The last tap hit nothing to measure on. */
+  get missed(): boolean {
+    return this._missed
+  }
+
+  /** How many points are down: 0, 1 or 2. */
+  get pointCount(): number {
+    return this._points.length
+  }
+
+  /** The finished distance in words, or null before the second point. */
+  get label(): string | null {
+    return this._lastDistance === null ? null : this.labelWords(distanceLabel(this._lastDistance, this._sources))
+  }
+
+  /** Takes the last point back. */
+  undo(): void {
+    if (this._points.length === 0) return
+    const points = this._points.slice(0, -1)
+    const sources = this._sources.slice(0, -1)
+    this.clear()
+    const scene = this.getScene()
+    if (!scene) return
+    points.forEach((point, index) => {
+      this._points.push(point)
+      this._sources.push(sources[index])
+      this._draw(scene)
+    })
+    if (this._points.length === 2) this._lastDistance = this._points[0].distanceTo(this._points[1])
+  }
+
   toggle(): boolean {
     this._active = !this._active
     if (!this._active) this.clear()
@@ -86,6 +122,7 @@ export class MeasureTool {
     this._points = []
     this._sources = []
     this._lastDistance = null
+    this._missed = false
     if (this._group) {
       this._group.removeFromParent()
       this._group.traverse((obj) => {
@@ -113,6 +150,7 @@ export class MeasureTool {
     // The area tool's rule for what a point may be put on. Among what it passes through is the move tool's invisible
     // plane, which stays in the scene once the gizmo has been used and sits in front of the floor.
     const hit = this._raycaster.intersectObjects(scene.children, true).find((h) => isPickable(h.object))
+    this._missed = !hit
     if (!hit) return true // consume the click anyway in measure mode
 
     const point = hit.point.clone()
@@ -161,7 +199,7 @@ export class MeasureTool {
 
     const marker = new THREE.Mesh(
       new THREE.SphereGeometry(MARKER_RADIUS, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0xffd600, depthTest: false }),
+      new THREE.MeshBasicMaterial({ color: this.colour, depthTest: false }),
     )
     marker.name = 'measure-marker'
     marker.renderOrder = 10
@@ -172,7 +210,7 @@ export class MeasureTool {
       const geometry = new THREE.BufferGeometry().setFromPoints(this._points)
       const line = new THREE.Line(
         geometry,
-        new THREE.LineBasicMaterial({ color: 0xffd600, depthTest: false }),
+        new THREE.LineBasicMaterial({ color: this.colour, depthTest: false }),
       )
       line.name = 'measure-line'
       line.renderOrder = 10
@@ -181,7 +219,7 @@ export class MeasureTool {
       const distance = this._points[0].distanceTo(this._points[1])
       this._label = document.createElement('div')
       this._label.id = 'measure-label'
-      this._label.textContent = distanceLabel(distance, this._sources)
+      this._label.textContent = this.labelWords(distanceLabel(distance, this._sources))
       this._label.className = 'viewer-measure-label'
       this.viewport.appendChild(this._label)
     }

@@ -186,8 +186,8 @@ const CONTROLS: Record<CaptureMethod, CaptureControlId> = {
  * `result` says what does NOT come out as well as what does, everywhere it is
  * not obvious: an upload rebuilds a room and catalogues nothing in it
  * (measured — 0 of 29 candidate objects placed), and repeating that here keeps
- * the promise on the card identical to the one `upload-expectation.ts` makes
- * one tap later.
+ * the promise on the card identical to the one the Video and Photos pages make
+ * one tap later (src/ui/fp/upload-copy.ts).
  *
  * 3D from a tripod, video or photos is said conditionally. A server with no
  * reconstruction runner builds none, and a Companion Hub's container has only

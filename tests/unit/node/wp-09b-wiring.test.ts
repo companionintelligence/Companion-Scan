@@ -63,7 +63,7 @@ test('the flow listens to the provider before the AR session starts, beside the 
 
 test('the flow is given the page\'s own run, log, Place frame, calibration, pose trail and status line, and the page\'s query for ?autosplit=1', () => {
   const body = main.slice(at('const reanchor = new ReanchorFlow('), at('Point the capture counter at the live session'))
-  assert.match(body, /view: createReanchorView\(\{ canvas \}\)/, 'on the camera canvas the calibration taps')
+  assert.match(body, /view: createReanchorView\(\{\n\s+canvas,\n\s+loadPhoto: async \(mark\) => \{/, 'on the camera canvas the calibration taps')
   assert.match(body, /epochs: scanFrameEpochs,/)
   assert.match(body, /arRunId: \(\) => store\.arRunId,/)
   assert.match(body, /autosplit: autosplitRequested\(location\.search\),/)
@@ -72,6 +72,19 @@ test('the flow is given the page\'s own run, log, Place frame, calibration, pose
   assert.match(body, /poses: \(\) => poseHistory,/)
   assert.match(body, /say: \(text\) => overlay\.setStatus\(text, 'sticky'\),/)
   assert.match(body, /\.\.\.scanHost,/, 'the scan half of the host')
+})
+
+test('a check shows the selected Place\'s stored photo of the mark it asks for, loaded as the calibration loads it', () => {
+  const body = main.slice(at('const reanchor = new ReanchorFlow('), at('Point the capture counter at the live session'))
+  const loader = body.slice(body.indexOf('loadPhoto: async (mark) => {'), body.indexOf('epochs: scanFrameEpochs,'))
+  assert.match(loader, /const frame = selectedProject\?\.spatialFrame\n/, 'the Place selected when the prompt asks, not the one the page began with')
+  assert.match(loader, /frame\?\.method === 'two-point-ground'\n\s+\? frame\.referencePhotos\?\.\[mark === 'landmark' \? 'landmark' : 'headingMarker'\]\n\s+: undefined/, 'mark 1 is the landmark\'s photo and mark 2 the heading marker\'s')
+  assert.match(loader, /return photo \? loadReferencePhoto\(photo\) : null/, 'no photo, no image')
+  // One loader for the check and the calibration card: the local blob first, the server copy second.
+  assert.equal(main.split('async function loadReferencePhoto(').length, 2)
+  assert.match(functionBody(main, '  async function calibrateScan('), /\n      loadReferencePhoto,\n/)
+  const load = functionBody(main, '  async function loadReferencePhoto(photo: CalibrationReferencePhoto): Promise<string | null> {')
+  assert.ok(load.indexOf('projectStore.getReferencePhoto(photo.localKey)') < load.indexOf('fetch(apiUrl(photo.url))'), 'the phone\'s own copy before the server\'s')
 })
 
 test('a drift check reads its taps through sampleTap, with the host\'s own hit test for WebXR, and the floor as it is when the tap is made', () => {
@@ -104,7 +117,7 @@ test('a scan is ended through the export the autosave uses, uploaded (kept on th
   assert.match(body, /const noServer = appHasNoServer\(\)/)
   assert.match(body, /\{ download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false \}/)
   // A phone app with no Scan server keeps the model, and the room RoomPlan took, instead of losing them.
-  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload\)\n\s+keptModelName = result\.filename\n\s+return \{ upload: 'kept' \}/)
+  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload\)\n\s+return \{ upload: 'kept' \}/)
   assert.match(body, /hasContent: \(\) => pointCloud\.count > 0 \|\| store\.currentRunDetections\(\)\.size > 0 \|\| poseHistory\.length > 0,/, 'the same emptiness the autosave tests')
 })
 
@@ -124,7 +137,7 @@ test('the next scan is begun with the page\'s own reset, and does not carry the 
   assert.match(cleared, /sessionCalibration = undefined/, 'a Clear keeps the calibration; a re-anchor must not')
   assert.match(cleared, /scanFrameEpochs\.forgetCalibration\(\)/, 'nor may the log keep counting shifts from the old one\'s epoch')
   assert.match(body, /get keyframes\(\) \{ return keyframes \},/, 'read when it is needed: the stream is made after this')
-  assert.match(body, /calibrate: calibrateScan,/)
+  assert.match(body, /calibrate: \(\) => calibrateScan\(\{ afterTrackingLoss: true \}\),/, 'a re-anchor\'s calibration comes after the phone lost its place and its card says so')
   assert.match(body, /ensureEntry: ensureSessionScanEntry,/)
 })
 
@@ -154,21 +167,25 @@ test('an autosave does not export a scan whose calibration is still running, and
 })
 
 test('the Place calibration is one function the first scan and a re-anchored one both run, and each run reads its own start', () => {
-  const calibrate = functionBody(main, '  async function calibrateScan(): Promise<boolean> {')
-  assert.match(calibrate, /^\s*async function calibrateScan\(\): Promise<boolean> \{\n    if \(!selectedProject\) return false\n/, 'no Place, no calibration')
+  const calibrate = functionBody(main, '  async function calibrateScan(options: { afterTrackingLoss?: boolean } = {}): Promise<boolean> {')
+  assert.match(calibrate, /^\s*async function calibrateScan\(options: \{ afterTrackingLoss\?: boolean \} = \{\}\): Promise<boolean> \{\n    if \(!selectedProject\) return false\n/, 'no Place, no calibration')
   assert.equal(main.split('const calibrationStartedAt = performance.now()').length, 2, 'the start is read in one place')
   assert.ok(calibrate.includes('const calibrationStartedAt = performance.now()'), 'and it is inside the flow, so a re-anchor reads its own, not the first scan\'s')
   assert.match(calibrate, /const calibration = await runProjectCalibration\(\{/)
   assert.match(calibrate, /scanFrameEpochs\.noteCalibrated\(calibrationEpoch\)/, 'the epoch the flow began in is noted for each calibration')
   assert.match(calibrate, /\n    return !!calibration$/, 'it says whether it made one')
+  // A walk asks before it leaves marks (A16). Only a re-anchor's run says the phone lost its place (A25c1's leg).
+  assert.match(calibrate, /\n      offerMarks: true,\n/)
+  assert.match(calibrate, /\n      afterTrackingLoss: options\.afterTrackingLoss === true,\n/)
 })
 
 test('the first calibration arms the flow, and so does each one a re-anchor makes', () => {
   const first = at('await calibrateScan()')
-  assert.match(main.slice(first, first + 80), /^await calibrateScan\(\)\n  reanchor\.arm\(\)\n/)
+  assert.match(main.slice(first, first + 80), /^await calibrateScan\(\)\n  reanchor\.arm\(\)\n/, 'with no options: the walk\'s own run did not follow a tracking loss')
   assert.ok(first < at('installProbeLog({'), 'before the probe is armed')
-  assert.ok(first > at('async function calibrateScan()'))
-  assert.equal(main.split('await calibrateScan()').length, 2, 'the page runs it once itself; the flow runs it for a re-anchor through the host')
+  assert.ok(first > at('async function calibrateScan('))
+  assert.equal(main.split('await calibrateScan(').length, 2, 'the page runs it once itself; the flow runs it for a re-anchor through the host')
+  assert.equal(main.split('calibrateScan(').length, 4, 'declared once, run once by the page and once by the re-anchor host')
 })
 
 test('an autosave and a re-anchor never export the same scan at once', () => {
@@ -189,20 +206,22 @@ test('points and poses are not added to the scan while recording is held, and th
   assert.match(tick, /if \(recordingPaused !== !trackingUsable\) \{/, 'the "Not recording" state still follows the runtime\'s tracking and nothing else: the hold has its own hint, below')
 })
 
-test('the HUD says that recording is paused while it is held, and a held scan is not shown as ready', () => {
-  const body = functionBody(main, '  function updateVerdictUI(): void {')
+test('the camera says that recording is paused while it is held, and a held scan is not shown as ready', () => {
+  const body = functionBody(main, '  function updateCamera(snap: QualitySnapshot): void {')
   assert.match(body, /const heldHint = reanchor\.heldHint\n/)
-  assert.match(body, /const summary = \{ \.\.\.base, status: displayedStatus\(base\.status, heldHint !== null\) \}/, 'the chip')
-  assert.match(body, /const hintText = heldHint \?\? \(recordingPaused\n/, 'the hold is said before anything else the HUD would say')
-  assert.ok(body.indexOf('heldHint ??') < body.indexOf("'⚠ Not recording"), 'ahead of the runtime\'s own line, which has gone by the time the choice is open')
+  // `cameraHeld` is the camera spec's hook (tests/mock-footprint-camera.spec.ts), null on every real page.
+  assert.match(body, /const verdict = cameraHeld\?\.verdict \?\? displayedStatus\(base\.status, heldHint !== null\)/, 'the verdict')
+  assert.match(body, /hint: heldHint,/, 'the hold is said under the coach\'s sentence')
   assert.match(main, /import \{ CAPTURE_HELD_TEXT, displayedStatus \} from '\.\/ar\/reanchor-copy'/)
-  const chip = body.slice(body.indexOf("chip.textContent = summary.status === 'ready'"))
-  assert.match(chip, /summary\.status/, 'drawn from the status that has been through displayedStatus, not the base one')
-  assert.doesNotMatch(chip, /base\.status/)
+  // Drawn from the status that has been through displayedStatus, not the base one: the coach's words and Finish both.
+  assert.match(body, /\n\s+verdict,\n\s+posed:/)
+  assert.match(body, /\n\s+verdict,\n\s+points:/)
+  assert.doesNotMatch(body.slice(body.indexOf('const now')), /base\.status/)
 })
 
 test('auto-capture does not ask for a capture while recording is held, so none is counted that was never taken', () => {
-  assert.match(main, /const autoCapture = new AutoCapture\(provider, doCapture, \{ hold: \(\) => reanchor\.recordingHeld \}\)/)
+  // More's Pause photos (wave 29's A14) holds it too.
+  assert.match(main, /const autoCapture = new AutoCapture\(provider, doCapture, \{ hold: \(\) => reanchor\.recordingHeld \|\| photosPaused \}\)/)
 })
 
 test('a capture asked for while the choice is open is refused in words, before it takes a frame', () => {
@@ -212,7 +231,12 @@ test('a capture asked for while the choice is open is refused in words, before i
 })
 
 test('keyframes are not taken while it is held, and each carries the run the store is in', () => {
-  assert.match(main, /keyframes = new KeyframeStreamer\(provider, \{ hold: \(\) => reanchor\.recordingHeld, runId: \(\) => store\.arRunId \}\)/)
+  const made = main.slice(main.indexOf('keyframes = new KeyframeStreamer(provider, {'))
+  const options = made.slice(0, made.indexOf('\n  })'))
+  // More's Pause photos (wave 29's A14) holds them too. So does the Finish sheet: on a real walk 14 of 92 photos were
+  // taken after the tap on Finish, with the phone already pointing at the floor.
+  assert.match(options, /hold: \(\) => reanchor\.recordingHeld \|\| photosPaused \|\| endingScan \|\| finishSheet !== null,/)
+  assert.match(options, /runId: \(\) => store\.arRunId,/)
 })
 
 // ── The verdict ─────────────────────────────────────────────────────────────────────────────────────

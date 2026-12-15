@@ -16,16 +16,18 @@ import assert from 'node:assert/strict'
 import {
   CONFIRM_DELETE_SCANS_TEXT,
   confirmDeleteText,
+  firstRunWhere,
   KEYFRAME_CONSENT_COPY,
   KeyframeConsent,
   KeyframeSessionLedger,
   ledgerNote,
-  serverLine,
   type ConsentStorage,
 } from '../../../src/capture/keyframe-consent.ts'
 import { KeyframeConsentController, type StreamerPort } from '../../../src/capture/keyframe-consent-controller.ts'
 import { askKeyframeConsent, consentDialogParagraphs, mountConsentRow, mountKeyframeFrames } from '../../../src/ui/keyframe-consent-ui.ts'
 import { SCAN_SERVER_CHANGE_EVENT } from '../../../src/shared/api-base.ts'
+import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
+import { asDocument, fake, FakeDocument as KitDocument, FakeHistory } from '../../support/fake-dom.ts'
 import { KEYFRAME_CONSENT_KEY } from '../../../src/shared/storage-keys.ts'
 
 const ORIGIN = 'https://scan.example.ts.net'
@@ -92,8 +94,6 @@ class FakeElement {
 interface Page {
   document: { createElement(tag: string): FakeElement; getElementById(id: string): FakeElement | null; head: FakeElement; body: FakeElement }
   body: FakeElement
-  /** The last dialog the page opened. */
-  dialog(): FakeElement
   confirms: string[]
   confirmAnswer: boolean
   storageListeners: Array<(event: { key: string | null }) => void>
@@ -126,7 +126,6 @@ async function onPage(body: (page: Page) => Promise<void> | void): Promise<void>
       body: documentBody,
     },
     body: documentBody,
-    dialog: () => documentBody.children.filter((el) => el.tag === 'dialog').at(-1)!,
     confirms: [],
     confirmAnswer: true,
     storageListeners: [],
@@ -161,56 +160,51 @@ const buttons = (el: FakeElement): FakeElement[] => el.all().filter((child) => c
 
 // ── The dialog ───────────────────────────────────────────────────────────────────────────────────
 
-test('the dialog says what is sent, where it goes and that it stops at once, and names the server it will send to', async () => {
-  await onPage(async ({ dialog }) => {
-    const asking = askKeyframeConsent('scan.example.ts.net')
-    const shown = dialog()
-    assert.equal(shown.all().find((el) => el.tag === 'h2')?.textContent, KEYFRAME_CONSENT_COPY.title)
-    assert.deepEqual(text(shown), [KEYFRAME_CONSENT_COPY.line, ...KEYFRAME_CONSENT_COPY.details, serverLine('scan.example.ts.net')])
-    const labels = buttons(shown).filter((b) => b.id.startsWith('keyframe-consent-')).map((b) => b.textContent)
-    assert.deepEqual(labels, ['Allow', 'Not now'])
-    shown.byId('keyframe-consent-decline').emit('click')
-    assert.equal(await asking, false)
-  })
-  assert.deepEqual(consentDialogParagraphs('h'), [KEYFRAME_CONSENT_COPY.line, ...KEYFRAME_CONSENT_COPY.details, 'Server: h'])
+/** The question on the kit's sheet, in a document with a history to go Back through. */
+function ask(host: string) {
+  const fakeDoc = new KitDocument()
+  const history = new FakeHistory()
+  const stack = createBackStack(history, history)
+  const asking = askKeyframeConsent(host, asDocument(fakeDoc), stack)
+  const sheet = fake(fakeDoc.querySelector('dialog.fp-sheet'))
+  const answers = sheet.querySelectorAll('.fp-sheet-actions > button')
+  return { asking, history, sheet, allow: answers[0]!, decline: answers[1]!, answers }
+}
+
+test('the question says what is sent, where it goes and that it stops at once and names the server it will send to', async () => {
+  const { asking, sheet, answers, decline } = ask('scan.example.ts.net')
+  // Your first room's question (A04), word for word, asked again by More's Photos for 3D (A14) and the Room page (A18).
+  assert.equal(sheet.querySelector('.fp-sheet-title')?.textContent, KEYFRAME_CONSENT_COPY.firstRun.title)
+  assert.deepEqual(sheet.querySelectorAll('.fp-sheet-body p').map((p) => p.textContent), [KEYFRAME_CONSENT_COPY.firstRun.body, firstRunWhere('scan.example.ts.net')])
+  assert.deepEqual(answers.map((b) => b.textContent), ['Send photos for 3D', 'Not now'])
+  assert.deepEqual(answers.map((b) => b.id), ['keyframe-consent-allow', 'keyframe-consent-decline'], 'the WebXR panel finds them by id')
+  assert.equal(answers[0]!.className, answers[1]!.className, 'the same size and style, so no is as easy as yes')
+  decline.click()
+  assert.equal(await asking, false)
+  assert.deepEqual(consentDialogParagraphs('h'), [KEYFRAME_CONSENT_COPY.firstRun.body, firstRunWhere('h')])
 })
 
-test('only Allow is a yes: Not now, the close button and Escape are each a no', async () => {
-  await onPage(async ({ dialog }) => {
-    const yes = askKeyframeConsent('h')
-    dialog().byId('keyframe-consent-allow').emit('click')
-    assert.equal(await yes, true)
-    assert.equal(dialog().closed, true, 'the dialog closes itself')
+test('only Send photos for 3D is a yes: Not now and Back are each a no', async () => {
+  const yes = ask('h')
+  yes.allow.click()
+  assert.equal(await yes.asking, true)
 
-    const no = askKeyframeConsent('h')
-    dialog().byId('keyframe-consent-decline').emit('click')
-    assert.equal(await no, false)
+  const no = ask('h')
+  no.decline.click()
+  assert.equal(await no.asking, false)
 
-    const escaped = askKeyframeConsent('h')
-    dialog().emit('close')
-    assert.equal(await escaped, false, 'Escape and the close button end a native dialog without a click on either button')
-  })
+  const back = ask('h')
+  back.history.back()
+  back.history.flush()
+  assert.equal(await back.asking, false, 'Escape, the scrim and a drag down all go through Back')
 })
 
-test('the first answer is the only one: an Allow followed by the dialog closing is still a yes', async () => {
-  await onPage(async ({ dialog }) => {
-    const asking = askKeyframeConsent('h')
-    dialog().byId('keyframe-consent-allow').emit('click')
-    dialog().emit('close')
-    assert.equal(await asking, true)
-  })
-})
-
-test('the dialog puts text in with textContent, so nothing it shows is read as markup', async () => {
-  await onPage(async ({ dialog }) => {
-    const asking = askKeyframeConsent('<img src=x onerror=alert(1)>')
-    const shown = dialog()
-    const server = text(shown).at(-1)!
-    assert.equal(server, 'Server: <img src=x onerror=alert(1)>')
-    assert.equal(shown.all().some((el) => el.tag === 'img'), false)
-    shown.byId('keyframe-consent-decline').emit('click')
-    await asking
-  })
+test('the question adds the host as text, so nothing it shows is read as markup', async () => {
+  const { asking, sheet, decline } = ask('<img src=x onerror=alert(1)>')
+  assert.equal(sheet.querySelectorAll('.fp-sheet-body p').at(-1)!.textContent, firstRunWhere('<img src=x onerror=alert(1)>'))
+  assert.equal(sheet.querySelector('img'), null)
+  decline.click()
+  await asking
 })
 
 // ── The row ──────────────────────────────────────────────────────────────────────────────────────
@@ -359,7 +353,7 @@ test('the delete button appears once this phone has sent frames, counts them, an
 
 // ── The mount ────────────────────────────────────────────────────────────────────────────────────
 
-function mountForScanner(page: Page, footer: FakeElement | null) {
+function mountForScanner(page: Page, footer: FakeElement | null, ask?: () => Promise<boolean>) {
   const streamer: StreamerPort & { starts: number; abandons: number; active: boolean } = {
     active: false,
     isTransitioning: false,
@@ -380,6 +374,7 @@ function mountForScanner(page: Page, footer: FakeElement | null) {
     readOnly: false,
     finalizePayload: () => ({ glbFilename: 'a.glb' }),
     canStreamNow: () => true,
+    ...(ask ? { ask } : {}),
   })
   void page
   return { frames, streamer }
@@ -445,11 +440,12 @@ test('an answer given in another tab is heard here through the storage event, an
 test('a tap on Stream through the mount asks when the device has not agreed, and starts only after a yes', async () => {
   await onPage(async (page) => {
     const footer = new FakeElement('div')
-    const { frames, streamer } = mountForScanner(page, footer)
+    let answer = (_yes: boolean): void => {}
+    const { frames, streamer } = mountForScanner(page, footer, () => new Promise<boolean>((resolve) => { answer = resolve }))
     const started = frames.requestStart(() => streamer.start())
-    // The dialog is open; the stream has not started.
+    // The question is open; the stream has not started.
     assert.equal(streamer.starts, 0)
-    page.dialog().byId('keyframe-consent-allow').emit('click')
+    answer(true)
     assert.equal(await started, true)
     assert.equal(streamer.starts, 1)
     assert.equal(JSON.parse(page.storage.getItem(KEYFRAME_CONSENT_KEY)!).state, 'granted', 'and the yes is on this device')

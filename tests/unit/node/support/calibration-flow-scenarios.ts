@@ -9,6 +9,11 @@
  * the step), as a person does; the scenarios of the constellation flow (a check point taken, re-tapped, off, swapped, skipped,
  * unusable) are at the end.
  *
+ * Wave 29 (docs/factory/29-footprint-redesign/0010) made a first calibration the design's marks: mark 2 is named before its
+ * Next (`NAME_MARK_2`), the done card follows, and the check point is asked for only from there, by Add a third mark
+ * (`ADD_THIRD`, the same one check-point button, whose "add" it is). So a first calibration's steps are tap, name, Next, and
+ * the step after the heading marker is no longer skipped. Return visits keep today's steps, `SKIP_CHECK` included.
+ *
  * Each is a list of what a person does (taps, a typed label, a button) and what the host does (a compass change, a
  * camera frame arriving), driven by ./calibration-flow-driver.ts. The outputs recorded for them are in
  * ./calibration-flow-goldens.ts.
@@ -25,8 +30,14 @@ import { twoPointToleranceM } from '../../../../src/world/frame-fit.ts'
 /** A floor point: `x` and `z` in session metres, on the floor. */
 const floor = (x: number, z: number) => ({ x, y: FLOOR_Y, z })
 
-/** The one check-point button, pressed in the step that follows the heading marker: it skips the step. */
+/** The one check-point button, pressed in the step that follows the heading marker on a return visit: it skips the step. */
 const SKIP_CHECK: Step = { press: 'check' }
+
+/** Next after mark 2 is named (A16b1): the done card (A16b4) follows. */
+const NAME_MARK_2: Step = { press: 'named' }
+
+/** Add a third mark, on the done card (A16b5): the one check-point button, whose "add" opens the step. */
+const ADD_THIRD: Step = { press: 'check' }
 
 /** A stored two-point frame, as a Place written by the previous build holds it. */
 const twoPointFrame = (separationM: number, extra: Record<string, unknown> = {}) => ({
@@ -83,8 +94,8 @@ export const SCENARIOS: Scenario[] = [
       { type: 'north door frame' },
       { press: 'confirm' },
       { tap: floor(3.3, 0.4) },
-      SKIP_CHECK,
       { type: 'radiator corner' },
+      NAME_MARK_2,
       { look: 'ready to commit' },
       { press: 'commit' },
     ],
@@ -93,12 +104,12 @@ export const SCENARIOS: Scenario[] = [
     name: 'first two-point calibration, no compass, no photo accessor',
     about: 'A null compass is metadata only on this tier: the frame is built, its bearings are null, and no photo is attempted.',
     compass: null,
-    steps: [{ tap: floor(1.5, -2) }, { press: 'confirm' }, { tap: floor(3.3, 0.4) }, SKIP_CHECK, { press: 'commit' }],
+    steps: [{ tap: floor(1.5, -2) }, { press: 'confirm' }, { tap: floor(3.3, 0.4) }, NAME_MARK_2, { press: 'commit' }],
   },
   {
     name: 'first calibration, pair exactly the minimum apart',
     about: 'The hard minimum is inclusive: 1.0 m apart commits.',
-    steps: [{ tap: floor(1, 2) }, { press: 'confirm' }, { tap: floor(2, 2) }, SKIP_CHECK, { press: 'commit' }],
+    steps: [{ tap: floor(1, 2) }, { press: 'confirm' }, { tap: floor(2, 2) }, NAME_MARK_2, { press: 'commit' }],
   },
   {
     name: 'first calibration, pair just under the minimum',
@@ -116,7 +127,7 @@ export const SCENARIOS: Scenario[] = [
     name: 'first calibration, Use anyway clicked with no mismatch',
     about: 'The override button is hidden outside the mismatch screen, but a script can click it: with nothing stored it is a first calibration, provisional, as ever.',
     capture: 'immediate',
-    steps: [{ tap: floor(1, 2) }, { press: 'confirm' }, { tap: floor(4, 2) }, SKIP_CHECK, { press: 'override' }],
+    steps: [{ tap: floor(1, 2) }, { press: 'confirm' }, { tap: floor(4, 2) }, NAME_MARK_2, { press: 'override' }],
   },
 
   // ── A return visit: the stored pair is the reference ─────────────────────────────────────────────────
@@ -219,7 +230,7 @@ export const SCENARIOS: Scenario[] = [
       { look: 'landmark placed' },
       { press: 'confirm' },
       { tap: floor(3.3, 0.4) },
-      SKIP_CHECK,
+      NAME_MARK_2,
       { press: 'commit' },
     ],
   },
@@ -235,7 +246,7 @@ export const SCENARIOS: Scenario[] = [
       { look: 'landmark placed' },
       { press: 'confirm' },
       { tap: floor(3.3, 0.4) },
-      SKIP_CHECK,
+      NAME_MARK_2,
       { press: 'commit' },
     ],
   },
@@ -245,17 +256,17 @@ export const SCENARIOS: Scenario[] = [
     name: 'commit pressed twice while the photos are pending',
     about: 'The commit waits for the camera frames, and a second press in that time is ignored: one result, one pair of markers.',
     capture: 'deferred',
-    steps: [{ tap: floor(1.5, -2) }, { press: 'confirm' }, { tap: floor(3.3, 0.4) }, SKIP_CHECK, { press: 'commit' }, { look: 'waiting' }, { press: 'commit' }, { release: true }],
+    steps: [{ tap: floor(1.5, -2) }, { press: 'confirm' }, { tap: floor(3.3, 0.4) }, NAME_MARK_2, { press: 'commit' }, { look: 'waiting' }, { press: 'commit' }, { release: true }],
   },
   {
     name: 'compass, clock and labels settle after the photo wait',
-    about: 'What a commit records is read when it completes, not when the button was pressed: a compass that changes, a clock that moves on and a label typed while the camera frames are pending are the ones recorded.',
+    about: 'What a commit records is read when it completes, not when the button was pressed: a compass that changes and a clock that moves on while the camera frames are pending are the ones recorded. Since wave 29 a mark is named before its Next, so text typed in the wait names nothing, and the marks save as Mark 1 and Mark 2.',
     capture: 'deferred',
     steps: [
       { tap: floor(1.5, -2) },
       { press: 'confirm' },
       { tap: floor(3.3, 0.4) },
-      SKIP_CHECK,
+      NAME_MARK_2,
       { press: 'commit' },
       { compass: 200 },
       { advance: 5000 },
@@ -267,29 +278,35 @@ export const SCENARIOS: Scenario[] = [
   // ── The check point (WP-04b) ─────────────────────────────────────────────────────────────────────────
   {
     name: 'first calibration with a check point, named and photographed',
-    about: 'The step after the heading marker: the card says what is asked, and has no label field until the check point is down; the field then names the check point, the frame stores it in the Place frame with its name, and a third photo is taken.',
+    about: 'Add a third mark, from the done card: the card says what is asked, and has no label field until the check point is down; the field then names the check point, the frame stores it in the Place frame with its name, and a third photo is taken.',
     capture: 'immediate',
     steps: [
       { tap: floor(1, 2) },
       { type: 'north door frame' },
       { press: 'confirm' },
       { tap: floor(4.5, 2) },
+      NAME_MARK_2,
+      ADD_THIRD,
       { look: 'check step' },
       { tap: floor(2, 4.6) },
       { type: 'by the radiator' },
       { look: 'review with the check point' },
+      { press: 'named' },
       { press: 'commit' },
     ],
   },
   {
     name: 'first calibration, check point taken and then removed',
-    about: 'The one check-point button takes a placed check point away: the frame is the pair, as ever, and nothing about the third point is kept.',
+    about: 'The one check-point button takes a placed check point away: the frame is the pair, as ever, and nothing about the third point is kept. The done card does not show it once mark 3 is down (A16b4 draws none), so this is the path a script reaches.',
     capture: 'immediate',
     steps: [
       { tap: floor(1, 2) },
       { press: 'confirm' },
       { tap: floor(4.5, 2) },
+      NAME_MARK_2,
+      ADD_THIRD,
       { tap: floor(2, 4.6) },
+      { press: 'named' },
       { press: 'check' },
       { look: 'after removing' },
       { press: 'commit' },
@@ -297,16 +314,17 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     name: 'first calibration, check point skipped and added back from review',
-    about: 'Skipping the step is not final: review offers the check point again, and placing it there is the same as placing it in the step.',
+    about: 'The done card offers the check point (Add a third mark), and placing it there is the same as placing it in the step.',
     steps: [
       { tap: floor(1, 2) },
       { press: 'confirm' },
       { tap: floor(4.5, 2) },
-      SKIP_CHECK,
+      NAME_MARK_2,
       { look: 'skipped' },
-      { press: 'check' },
+      ADD_THIRD,
       { look: 'asked again' },
       { tap: floor(2, 4.6) },
+      { press: 'named' },
       { press: 'commit' },
     ],
   },
@@ -317,7 +335,10 @@ export const SCENARIOS: Scenario[] = [
       { tap: floor(1, 2) },
       { press: 'confirm' },
       { tap: floor(4.5, 2) },
+      NAME_MARK_2,
+      ADD_THIRD,
       { tap: floor(2.75, 2.05) },
+      { press: 'named' },
       { look: 'on the line' },
       { press: 'commit' },
       { look: 'refused' },

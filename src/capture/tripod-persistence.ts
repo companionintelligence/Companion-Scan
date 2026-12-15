@@ -79,6 +79,9 @@ export interface TripodMetaRecord {
   measurement: SpotMeasurement | null
   /** The finished spots, in the order they were captured, by record key. */
   spotKeys: string[]
+  /** The room and the place it saves into, as the send step last had them (A27e1). Absent on older records. */
+  roomName?: string | null
+  projectId?: string | null
 }
 
 /** A fresh key for a spot's photo record. Unique within a database, and stable. */
@@ -91,8 +94,11 @@ export function tripodMetaOf(
   state: StationCaptureState,
   spotKeys: readonly string[],
   nowMs: number,
+  target: { roomName?: string | null, projectId?: string | null } = {},
 ): TripodMetaRecord {
   return {
+    ...(target.roomName ? { roomName: target.roomName } : {}),
+    ...(target.projectId ? { projectId: target.projectId } : {}),
     id: TRIPOD_META_KEY,
     savedAt: nowMs,
     target: state.target,
@@ -110,6 +116,9 @@ export interface RestoredCapture {
   /** `spotFiles[i]` is the photos behind `state.spots[i]`, as before. */
   spotFiles: File[][]
   savedAt: number
+  /** The room and the place the capture was last going to (A27e1), or null. */
+  roomName: string | null
+  projectId: string | null
 }
 
 function isMeasurement(value: unknown): value is SpotMeasurement {
@@ -172,6 +181,8 @@ export function restoreTripodCapture(
 
   return {
     savedAt: typeof raw.savedAt === 'number' && Number.isFinite(raw.savedAt) ? raw.savedAt : 0,
+    roomName: typeof raw.roomName === 'string' && raw.roomName.trim() ? raw.roomName.trim() : null,
+    projectId: typeof raw.projectId === 'string' && raw.projectId ? raw.projectId : null,
     spotKeys,
     spotFiles,
     state: {

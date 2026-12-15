@@ -1,8 +1,8 @@
 /**
  * Is the `/infer` engine behind this run able to look at a picture at all?
  *
- * Four specs drive a mock scan, tap capture, and then poll `#panel-toggle`'s
- * `data-count` for 45-60 s waiting for a detection to land. Every one of them
+ * Four specs drive a mock scan, tap capture, and then poll the Things count on
+ * `#things-btn` for 45-60 s waiting for a detection to land. Every one of them
  * assumes the server is running the deterministic colour-blob engine their
  * headers name (`INFERENCE_MODE=mock`), because the mock 8th Wall runtime
  * paints colour blobs for exactly that engine to find.

@@ -205,9 +205,13 @@ export async function startFlow(t: TestContext, setup: FlowSetup) {
       await tap(point)
       press('project-calibration-confirm')
     },
-    /** The check-point button, when the card is showing it: it skips the step, as a person who wants two points does. */
+    /**
+     * Ends a pair as a person who wants two points does. Leaving marks (wave 29, docs/factory/29-footprint-redesign/0010): mark 2's
+     * Next, which leaves Add a third mark alone. On a return visit that is asked for a stored check point: the button that skips it.
+     */
     skipCheckPoint() {
-      if (!part('project-calibration-check').hidden) press('project-calibration-check')
+      if (!part('project-calibration-named').hidden) press('project-calibration-named')
+      else if (!part('project-calibration-check').hidden) press('project-calibration-check')
     },
     /** What the flow resolved to. */
     async finish(): Promise<CalibrationResult | null> {
@@ -262,9 +266,14 @@ export interface Spots { landmark: Enu; marker: Enu; check: Enu }
 /** A first calibration of a Place, with a check point, committed. Returns the flow and what it came to. */
 export async function calibrateFirst(t: TestContext, setup: FlowSetup, spots: Spots) {
   const flow = await startFlow(t, setup)
+  // Three marks, as a first calibration leaves them since wave 29 (0010): mark 1 and its Next, mark 2 and its Next, Add a third
+  // mark, mark 3 and its Next, then Start the walk.
   await flow.placeLandmark(flow.physical(spots.landmark))
   await flow.tap(flow.physical(spots.marker))
+  flow.press('project-calibration-named')
+  flow.press('project-calibration-check')
   await flow.tap(flow.physical(spots.check))
+  flow.press('project-calibration-named')
   flow.press('project-calibration-commit')
   const result = await flow.finish()
   assert.ok(result, 'the first calibration committed')

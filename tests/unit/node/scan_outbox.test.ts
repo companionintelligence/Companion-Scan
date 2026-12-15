@@ -120,6 +120,8 @@ interface Sent {
   filename: string
   uploadKey: string
   body: ScanBody
+  /** Whether the try was asked to report its bytes. */
+  progress: boolean
 }
 
 /** A page with an outbox: its clock, its connection, its server, and what it tells the person. */
@@ -134,8 +136,9 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
   let ids = 0
   const env: ScanOutboxEnv = {
     store: memory.store,
-    send: async (scanBody, filename, uploadKey) => {
-      const attempt: Sent = { filename, uploadKey, body: scanBody }
+    send: async (scanBody, filename, uploadKey, onProgress) => {
+      onProgress?.(scanBody.glb.byteLength, scanBody.glb.byteLength)
+      const attempt: Sent = { filename, uploadKey, body: scanBody, progress: onProgress !== undefined }
       sent.push(attempt)
       return answer(attempt, sent.length)
     },
@@ -606,6 +609,21 @@ test('the list is newest first, and only the last SYNCED_KEPT synced scans stay,
   assert.equal(h.memory.bodies.size, 0)
 })
 
+test('the save that ends a walk marks its row with the walk and the mark outlives the send and a reload', async () => {
+  const page = harness({ online: false })
+  await page.outbox.capture(scan('a', { walk: { sessionId: 'sess-abc', arRunId: 'run-1' } }))
+  await page.outbox.capture(scan('b', { autoSaved: true }))
+  page.setOnline(true)
+  await page.outbox.flush('online')
+  await settle()
+  const reloaded = harness({ store: page.memory })
+  const rows = await reloaded.outbox.list()
+  assert.deepEqual(rows.map((one) => [one.filename, one.state, one.walk]), [
+    ['room-scan-a.glb', 'synced', { sessionId: 'sess-abc', arRunId: 'run-1' }],
+    ['room-scan-b.glb', 'synced', undefined],
+  ])
+})
+
 test('a newer autosave of a scan replaces an older one that is not yet sent; a manual export and another scan are kept', async () => {
   const h = harness({ online: false })
   await h.outbox.capture(scan('manual', { autoSaved: false }))
@@ -689,4 +707,102 @@ test('the state text says in plain words what each state means', () => {
   assert.equal(text('uploading'), 'Sending to the server.')
   assert.equal(text('synced'), 'On the server.')
   assert.equal(text('failed', 'the server refused it (400)'), 'Not sent: the server refused it (400). It is kept on this phone.')
+})
+
+test('a capture\'s bytes are reported for its own try only: a later try from flush sends as it always did (wave 29, 0009)', async () => {
+  const h = harness()
+  h.answerWith(async () => json(500, { error: 'disk full' }))
+  const bytes: Array<[number, number]> = []
+  const result = await h.outbox.capture({ ...scan('a'), onProgress: (sent, total) => bytes.push([sent, total]) })
+  assert.equal(result.outcome, 'queued')
+  assert.equal(h.sent.length, 1)
+  assert.equal(h.sent[0]!.progress, true, 'the capture\'s own try is asked for its bytes')
+  assert.equal(bytes.length, 1)
+  h.answerWith(async () => json(200, { filename: 'server-1.glb', size: 16, job: 'job-1' }))
+  h.advance(60 * 60_000)
+  await h.outbox.flush('timer')
+  await settle()
+  assert.equal(h.sent.length, 2)
+  assert.equal(h.sent[1]!.progress, false, 'a later try reports nothing')
+  assert.equal(bytes.length, 1)
+})
+
+test('Finish never gets the safe-to-leave progress signal for an upload with no copy on the phone', async () => {
+  for (const method of ['list', 'add'] as const) {
+    const h = harness()
+    h.memory.store[method] = async () => { throw new Error('QuotaExceededError') }
+    let progress = 0
+    const result = await h.outbox.capture(scan('a', { onProgress: () => { progress += 1 } }))
+    assert.deepEqual(result, { outcome: 'uploaded', filename: 'server-1.glb' })
+    assert.equal(progress, 0, method)
+    assert.equal(h.memory.bodies.size, 0)
+  }
+})
+
+test('Discard removes only this walk’s unsent autosaves before reload, including their bodies', async () => {
+  const h = harness()
+  await h.outbox.capture(scan('sent', { autoSaved: true }))
+  h.setOnline(false)
+  await h.outbox.capture(scan('local', { autoSaved: true }))
+  await h.outbox.capture(scan('manual'))
+  await h.outbox.capture(scan('other', { autoSaved: true, scanKey: 'entry-2' }))
+  await h.outbox.discardAutosaves('entry-1')
+  assert.equal(h.memory.bodies.size, 2)
+  assert.deepEqual((await h.outbox.list()).map((r) => r.filename).sort(), ['room-scan-manual.glb', 'room-scan-other.glb', 'room-scan-sent.glb'])
+  const reload = harness({ store: h.memory })
+  await reload.outbox.start()
+  assert.deepEqual(reload.sent.map((s) => s.filename).sort(), ['room-scan-manual.glb', 'room-scan-other.glb'])
+})
+
+test('Discard drains a write in progress and blocks a late export and a reconnect from sending it', async () => {
+  const h = harness()
+  const { add } = h.memory.store
+  let resume = (): void => {}
+  const wait = new Promise<void>((resolve) => { resume = resolve })
+  h.memory.store.add = async (...args) => {
+    await wait
+    await add(...args)
+  }
+  const saving = h.outbox.capture(scan('writing', { autoSaved: true }))
+  await settle()
+  const discard = h.outbox.discardAutosaves('entry-1')
+  const reconnect = h.outbox.flush('online')
+  resume()
+  await Promise.all([discard, reconnect, saving])
+  await h.outbox.capture(scan('late', { autoSaved: true }))
+  assert.equal(h.sent.length, 0)
+  assert.equal(h.memory.rows.size, 0)
+  assert.equal(h.memory.bodies.size, 0)
+  assert.deepEqual(await h.outbox.list(), [])
+})
+
+test('Discard does not wait for an upload and a late reply cannot queue a retry', async () => {
+  const h = harness()
+  let reply = (): void => {}
+  h.answerWith(() => new Promise<Response>((resolve) => { reply = () => resolve(json(500, {})) }))
+  const sending = h.outbox.capture(scan('uploading', { autoSaved: true }))
+  await settle()
+  assert.equal(h.sent.length, 1)
+  await h.outbox.discardAutosaves('entry-1')
+  reply()
+  await sending
+  await h.outbox.flush('online')
+  assert.equal(h.sent.length, 1)
+  assert.equal(h.memory.rows.size, 0)
+  assert.equal(h.memory.bodies.size, 0)
+})
+
+test('Discard reports a failed deletion and keeps the walk from uploading while the user retries', async () => {
+  const h = harness({ online: false })
+  await h.outbox.capture(scan('local', { autoSaved: true }))
+  const { remove } = h.memory.store
+  h.memory.store.remove = async () => { throw new Error('delete failed') }
+  await assert.rejects(h.outbox.discardAutosaves('entry-1'), /delete failed/)
+  h.setOnline(true)
+  await h.outbox.flush('online')
+  assert.equal(h.sent.length, 0)
+  h.memory.store.remove = remove
+  await h.outbox.discardAutosaves('entry-1')
+  assert.equal(h.memory.rows.size, 0)
+  assert.equal(h.memory.bodies.size, 0)
 })

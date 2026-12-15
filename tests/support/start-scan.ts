@@ -1,41 +1,13 @@
 /**
  * The one shared "get a live scan running" sequence for the browser specs.
  *
- * It exists because the sequence changed underneath every spec at once. Since
- * PR #205, tapping Scan opens the Place picker instead of starting AR directly
- * (src/main.ts calls requestPlaceSelection), so the old two-step goto → click
- * leaves the run parked on the sheet: #scan-stats stays empty, and the spec
- * times out on an assertion that never got the chance to be wrong. Sixteen
- * specs inlined that sequence and four learned the new step, which is exactly
- * the split a shared helper prevents happening again.
+ * It exists because the sequence changed underneath every spec at once: from PR #205 a Scan tap opened the Place
+ * picker before AR, and sixteen specs inlined a sequence that only four had learned. Since wave 29 (Home, docs/factory/
+ * 29-footprint-redesign/0004) Scan a room starts the walk in the place Home shows, with no sheet first, so the sequence
+ * is goto, tap and wait for points again. Keeping it here means the next change to it is made once.
  */
 import { expect, type Page } from '@playwright/test'
 import { AUTO_CAPTURE_KEY } from '../../src/shared/storage-keys'
-
-/**
- * Dismiss the Place picker that a Scan tap now opens.
- *
- * "Continue without a place" is the proceed-without-a-Place path (the button formerly
- * labelled "Cancel"); AR starts from there. Split out from startArScan for the
- * callers that cannot use the whole sequence — they navigate differently, or
- * assert something between the boot and the tap — so those still share this
- * step rather than re-deriving it.
- *
- * Waits for the sheet rather than clicking straight through it: it renders
- * asynchronously (it reads the project store and waits on a geo fix), and under
- * a loaded worker that is well past Playwright's default click timeout. 30s
- * rather than the 20s that reads as generous: the first test in a cold run pays
- * Vite's transform cost on top, and was observed missing a 20s deadline with
- * the sheet never appearing at all, then passing on retry. A longer wait only
- * covers a slow sheet. A sheet that never appears is also what a Scan tap
- * dropped by main() looked like, before main() remembered early taps (see
- * startArScan), and no deadline would have saved that one.
- */
-export async function dismissPlacePicker(page: Page): Promise<void> {
-  const skip = page.locator('#place-skip-btn')
-  await expect(skip).toBeVisible({ timeout: 30_000 })
-  await skip.click()
-}
 
 export interface StartArScanOptions {
   /** Where to boot. Defaults to the scripted 8th Wall mock engine. */
@@ -82,20 +54,15 @@ export async function startArScan(page: Page, options: StartArScanOptions = {}):
   // live. Clicking on visibility used to land on nothing and be silently
   // dropped (that failed 3 runs out of 3).
   //
-  // Enablement happens at the top of the boot, before project selection is
-  // ready (the IndexedDB stores open, the Place list back), so this click can
-  // land first. main() remembers such a tap and opens the Place picker as soon
-  // as selection is ready, which is what dismissPlacePicker() waits for. It used
-  // to answer that tap with a status line and drop it, and the wait below then
-  // timed out about one run in 25 on a loaded machine. Whether the click lands
-  // early here is down to the boot's timing; mock-start-tap-race.spec.ts holds
-  // that window open on purpose, and is where it is tested.
+  // Enablement happens at the top of the boot, before the place list is back,
+  // so this click can land first. Scan a room starts the walk at once either
+  // way, and location is started once the list is read (locationOwed in
+  // src/main.ts). mock-start-tap-race.spec.ts holds that window open on
+  // purpose, and is where it is tested.
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
   await page.click('#start-ar-btn')
 
-  await dismissPlacePicker(page)
-
   if (waitForPoints) {
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
   }
 }

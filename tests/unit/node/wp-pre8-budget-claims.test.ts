@@ -1,10 +1,11 @@
 /**
  * PRE8-5 and PRE8-6: the claims the budget and the copy checks make about the
- * start screen are pinned against the markup and the source they describe.
+ * screen before the camera are pinned against the markup and the source they describe.
  *
- *   - The `.start-path-status` line is not counted. renderCaptureChoice() never
- *     writes it; setStartButtonState() does; CSS shows it only while the start
- *     button is disabled. So it is absent from the static chrome the budget reads.
+ *   - Scan a room's `.start-path-status` line is not counted. Home never writes
+ *     it; setStartButtonState() does; it is for a screen reader only while the
+ *     button can't be pressed, and CSS takes it away once it can. So it is absent
+ *     from the static chrome the budget reads.
  *   - The insecure page returns before the boot probe, so the insecure line is
  *     never written at boot. It is still checked, because probeVerdict() can
  *     return it.
@@ -36,18 +37,19 @@ function functionBody(source: string, header: RegExp): string {
 }
 
 test('the status line is not in the static copy the budget counts', () => {
-  // The AR card is a skipped subtree (METHOD_CONTROLS), and "Preparing…" is its default.
+  // Scan a room ships "Preparing…" in a screen-reader-only line; the budget skips that class (HOME_SKIPPED_CLASSES).
   const copy = readStaticCopy(indexSource)
   assert.doesNotMatch(copy.chromeText, /Preparing/)
-  assert.match(indexSource, /<span class="start-path-status" aria-live="polite">Preparing…<\/span>/)
+  assert.match(indexSource, /<span class="start-path-status fp-sr-only" aria-live="polite">Preparing…<\/span>/)
 })
 
-test('renderCaptureChoice() never writes the start-path-status line', () => {
-  const body = functionBody(mainSource, /function renderCaptureChoice\(\): void \{/)
-  assert.doesNotMatch(body, /start-path-status/)
-  // What it does write is the title and the action-and-result sub-label of each card.
-  assert.match(body, /\.start-path-title/)
-  assert.match(body, /\.start-path-sub/)
+test('Home never writes the start-path-status line: it takes Scan a room from index.html as it is', () => {
+  for (const file of ['src/ui/fp/home.ts', 'src/ui/fp/home-screen.ts', 'src/ui/fp/home-copy.ts']) {
+    assert.doesNotMatch(readFileSync(REPO_ROOT + file, 'utf8'), /start-path-status/, file)
+  }
+  const mount = functionBody(mainSource, /function mountHomePage\(\): void \{/)
+  assert.match(mount, /const startButton = document\.getElementById\('start-ar-btn'\)/)
+  assert.match(mount, /mountHome\(document, container, startButton,/)
 })
 
 test('setStartButtonState() is the writer of the start-path-status line', () => {
@@ -55,10 +57,13 @@ test('setStartButtonState() is the writer of the start-path-status line', () => 
   assert.match(body, /start-path-status/)
 })
 
-test('the status line is shown only while the start button is disabled', () => {
+test('the status line is for a screen reader only, and only while the start button is disabled', () => {
+  // Visually hidden (.fp-sr-only), so a reader of the screen never reads it. Once the button can be pressed it is
+  // taken away altogether: otherwise "Preparing…" stays in the button's name after the boot, and a browser's
+  // innerText (what the Playwright spec counts) still has it.
   const styles = readFileSync(REPO_ROOT + 'public/styles/app.css', 'utf8')
-  assert.match(styles, /\.page-scan #start-ar-btn \.start-path-status \{\s*display: none;/)
-  assert.match(styles, /\.page-scan #start-ar-btn:disabled \.start-path-status \{\s*display: block;/)
+  assert.match(styles, /\.page-scan \.fp-sr-only \{[^}]*clip-path: inset\(50%\)/)
+  assert.match(styles, /\.page-scan #start-ar-btn:not\(:disabled\) \.start-path-status \{ display: none; \}/)
 })
 
 test('the insecure branch returns before the boot probe, so its line is never written at boot', () => {

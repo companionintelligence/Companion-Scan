@@ -30,6 +30,14 @@
  * going away — and is safe to call when nothing is open. This mirrors
  * `clip-recorder.ts`'s `_cleanup()`, which stops every track for the same
  * reason.
+ *
+ * ## Aiming between turns
+ *
+ * {@link SweepCamera.aim} shows the camera without taking a photo: the Tripod
+ * page's preview before a turn and while the tripod moves to its next spot
+ * (A27b, A27c2). A turn that starts from it takes over the stream that is
+ * already open and a turn that ends into it leaves that stream open, so one
+ * capture opens the camera once rather than once a spot.
  */
 import {
   type CadenceState,
@@ -131,6 +139,8 @@ export class SweepCamera {
    * after its own re-acquire.
    */
   private _stopRequested = false
+  /** The open under way, shared by an aim and the turn started while its permission prompt was still up. */
+  private _opening: Promise<string | null> | null = null
 
   constructor(hooks: SweepCameraHooks) {
     this._hooks = hooks
@@ -161,6 +171,47 @@ export class SweepCamera {
     this._stopRequested = false
     this._spot = spot
 
+    const refusal = await this._open(preview)
+    if (refusal !== null) return refusal
+    // Closed while the permission prompt was up, or started twice.
+    if (this._stopRequested || !this._stream || this.isRunning) return null
+
+    this._canvas = document.createElement('canvas')
+    this._sig = this._makeSignatureCanvas()
+    this._lastLook = null
+    this._bankedLook = null
+    this._cadence = startCadence(Date.now())
+    this._timer = setInterval(() => this._tick(), TICK_MS)
+    return null
+  }
+
+  /**
+   * Show what the camera sees and take nothing. A sweep under way is over and
+   * its stream stays open for the next one.
+   *
+   * Resolves as {@link SweepCamera.start} does: `null`, or why the camera
+   * would not open.
+   */
+  async aim(preview: HTMLVideoElement): Promise<string | null> {
+    this._stopRequested = false
+    this._endBanking()
+    return this._open(preview)
+  }
+
+  /** The stream on `preview`, opened now if none is. `null`, or why not. */
+  private _open(preview: HTMLVideoElement): Promise<string | null> {
+    if (this._stream) {
+      this._video = preview
+      if (preview.srcObject !== this._stream) preview.srcObject = this._stream
+      // An element taken out of the page and put back is paused.
+      if (preview.paused) void preview.play().catch(() => {})
+      return Promise.resolve(null)
+    }
+    this._opening ??= this._openStream(preview).finally(() => { this._opening = null })
+    return this._opening
+  }
+
+  private async _openStream(preview: HTMLVideoElement): Promise<string | null> {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       return cameraRefusal('unsupported')
     }
@@ -191,13 +242,6 @@ export class SweepCamera {
       // Autoplay refusals happen; the element still decodes into the canvas,
       // and the cadence's own readiness check is what actually gates capture.
     }
-
-    this._canvas = document.createElement('canvas')
-    this._sig = this._makeSignatureCanvas()
-    this._lastLook = null
-    this._bankedLook = null
-    this._cadence = startCadence(Date.now())
-    this._timer = setInterval(() => this._tick(), TICK_MS)
     return null
   }
 
@@ -209,10 +253,7 @@ export class SweepCamera {
    */
   stop(): void {
     this._stopRequested = true
-    if (this._timer !== null) {
-      clearInterval(this._timer)
-      this._timer = null
-    }
+    this._endBanking()
     // Every track, not just video — the same reason clip-recorder.ts does:
     // anything left running holds the device the NEXT open needs.
     this._stream?.getTracks().forEach(t => t.stop())
@@ -220,6 +261,14 @@ export class SweepCamera {
     if (this._video) {
       this._video.srcObject = null
       this._video = null
+    }
+  }
+
+  /** No more photos. The stream is left as it is. */
+  private _endBanking(): void {
+    if (this._timer !== null) {
+      clearInterval(this._timer)
+      this._timer = null
     }
     this._canvas = null
     this._sig = null

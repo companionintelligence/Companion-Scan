@@ -1,0 +1,574 @@
+/**
+ * Settings (wave 29, docs/factory/29-footprint-redesign/0005) in Chromium at 411 x 960: Settings from Home's Settings
+ * and Back to Home, Your server with Details, the server's warning states, Photos for 3D and Delete photos this phone
+ * sent, Location, Appearance (Light at once and after a reload), Other devices and About's Developer tools and the AI
+ * model a browser downloads to name things itself. Then Home's
+ * More and Place settings: each row's value, Name and Type saved, Delete place asked and done. Settings, Your server,
+ * More and Place settings are drawn in the dark and the light theme. The words and each row's state are unit-tested in
+ * tests/unit/node/footprint_settings.test.ts and tests/unit/node/footprint_place_settings.test.ts.
+ *
+ * The Scan server is answered here, so nothing leaves the machine. A dev server's origin is https://localhost:<port>,
+ * so the server is called localhost.
+ *
+ * Run: npx playwright test --project=chromium-mock mock-footprint-settings
+ */
+import { test, expect, type Page, type Route } from '@playwright/test'
+import { KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY, SUGGEST_NEAREST_KEY, THEME_KEY } from '../src/shared/storage-keys'
+
+test.use({
+  viewport: { width: 411, height: 960 },
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+})
+
+interface ServerOptions {
+  /** /health: answering with the model ready or failed, or not answering at all. */
+  health?: 'ready' | 'failed' | 'none'
+  memory?: { enabled: boolean, reachable?: boolean }
+  /** Each DELETE /sessions/:id it was sent. */
+  deleted?: string[]
+}
+
+/** The Scan server: an empty place, its health, Memory, sign-in off and a report with three stages ready. */
+async function scanServer(page: Page, options: ServerOptions = {}): Promise<ServerOptions> {
+  const state: ServerOptions = { health: 'ready', memory: { enabled: true, reachable: true }, deleted: [], ...options }
+  await page.route('**/projects', (route: Route) => route.fulfill({
+    json: [{ projectId: 'home', name: 'Home', floors: [], areas: [], createdAt: 1, updatedAt: 1 }],
+  }))
+  await page.route(/\/projects\/[^/]+\/world$/, (route: Route) => route.fulfill({ json: { scans: [], things: [], jobs: [], editPatches: [] } }))
+  await page.route('**/worlds/default', (route: Route) => route.fulfill({ status: 404, json: {} }))
+  await page.route('**/health', (route: Route) => {
+    if (state.health === 'none') return route.abort('connectionrefused')
+    return route.fulfill({ json: { status: 'ok', version: '0.1.0', model: 'Ollama/qwen3-vl:4b', engineLoadState: state.health } })
+  })
+  await page.route('**/memory/status', (route: Route) => route.fulfill({ json: state.memory }))
+  await page.route('**/authenticate/status', (route: Route) => route.fulfill({ json: { enabled: false } }))
+  await page.route('**/authenticate/whoami', (route: Route) => route.fulfill({ status: 404, json: {} }))
+  await page.route('**/capabilities?versions=0', (route: Route) => route.fulfill({
+    json: {
+      pipelines: [
+        { id: 'capture-inference', status: 'ready' },
+        { id: 'lingbot-map-reconstruct', status: 'ready' },
+        { id: 'floor-plan', status: 'ready' },
+        { id: 'splat-train', status: 'missing' },
+        { id: 'splat-detect', status: 'missing' },
+      ],
+    },
+  }))
+  await page.route(/\/sessions\/sess-[a-z0-9-]+/, (route: Route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    state.deleted!.push(new URL(route.request().url()).pathname.split('/')[2]! + new URL(route.request().url()).search)
+    return route.fulfill({ json: { deleted: true, scans: [] } })
+  })
+  return state
+}
+
+async function openHome(page: Page): Promise<void> {
+  await page.goto('/?mock=xr8')
+  await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
+}
+
+async function openSettings(page: Page): Promise<void> {
+  await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
+}
+
+const settings = (page: Page) => page.locator('.fp-page.fp-settings').last()
+const row = (page: Page, title: string) => settings(page).locator('.fp-row').filter({ has: page.locator('.fp-row-title', { hasText: new RegExp(`^${title}$`) }) })
+
+test.describe('Settings', () => {
+  test.setTimeout(90_000)
+
+  test('A31: Home\'s Settings opens Settings with every row. Back goes to Home', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    const page31 = settings(page)
+    await expect(page31.locator('.fp-topbar')).toContainText('Home')
+    await expect(page31.getByRole('heading', { level: 2 })).toHaveText('Your server')
+    const server = page31.locator('.fp-set-server')
+    await expect(server).toContainText('localhost')
+    await expect(server.locator('.fp-pill')).toHaveText('Connected')
+    await expect(server.locator('.fp-row-meta')).toHaveText('Naming things: Ready')
+    await expect(row(page, 'Companion Memory')).toContainText('Connected')
+    await expect(row(page, 'Photos for 3D')).toContainText('Sends photos to localhost while you walk, to build rooms in 3D.')
+    await expect(page31.getByRole('switch', { name: 'Photos for 3D' })).toHaveAttribute('aria-checked', 'false')
+    await expect(page31.getByRole('button', { name: 'Delete photos this phone sent' })).toBeVisible()
+    // Sign-in is off on this server, so there is no account to show.
+    await expect(row(page, 'Account')).toHaveCount(0)
+    const titles = await page31.locator('.fp-set-group .fp-row-title').allTextContents()
+    expect(titles).toEqual([
+      'Location', 'Appearance', 'Where things get named', 'Help and tips', 'Privacy policy', 'Account and deletion',
+      'Legal notices', 'Other devices', 'About',
+    ])
+    await expect(row(page, 'Appearance')).toContainText('Match phone')
+    await expect(row(page, 'Where things get named')).toContainText('On localhost')
+
+    await page31.locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+    await expect(page.locator('.fp-page.fp-settings')).toHaveCount(0)
+    await expect(page.locator('#home-place-meta')).toBeVisible()
+  })
+
+  test('Your server: its host, Connected, naming, what it makes and Details, then Back to Settings', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    await settings(page).locator('.fp-set-server').click()
+    const server = settings(page)
+    await expect(server.getByRole('heading', { level: 1 })).toHaveText('localhost')
+    await expect(server.locator('.fp-set-host')).toHaveText(/^localhost:\d+$/)
+    await expect(server.locator('.fp-set-status .fp-pill')).toHaveText('Connected')
+    await expect(server).toContainText('Naming things: Ready')
+    await expect(server).toContainText('Makes things with photos, rough plans, 3D models and floor plans. Not on localhost: photo-real 3D and deeper analysis.')
+    // A browser's server is the page's own.
+    await expect(server.getByRole('button', { name: 'Change server' })).toHaveCount(0)
+    const details = server.getByRole('button', { name: 'Details' })
+    await expect(details).toHaveAttribute('aria-expanded', 'false')
+    await expect(server.locator('.fp-set-details-list')).toBeHidden()
+    await details.click()
+    await expect(details).toHaveAttribute('aria-expanded', 'true')
+    const facts = server.locator('.fp-set-details-list .fp-row')
+    await expect(facts).toHaveText([/Version\s*0\.1\.0/, /Model\s*Ollama\/qwen3-vl:4b/, /Sign-in\s*Off/])
+    await page.keyboard.press('Escape')
+    await page.goBack()
+    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
+    await expect(page.locator('.fp-page.fp-settings')).toHaveCount(1)
+  })
+
+  test('Naming things: Not working and Companion Memory: Not reachable say what still works', async ({ page }) => {
+    await scanServer(page, { health: 'failed', memory: { enabled: true, reachable: false } })
+    await openHome(page)
+    await openSettings(page)
+    await expect(settings(page).locator('.fp-set-server .fp-row-meta')).toHaveText('Naming things: Not working')
+    const memory = settings(page).locator('.fp-set-memory')
+    await expect(memory.locator('.fp-pill')).toHaveText('Not reachable')
+    await expect(memory).toContainText('localhost can\'t reach your Memory right now. Sending to Memory waits until it can.')
+    await settings(page).locator('.fp-set-server').click()
+    await expect(settings(page)).toContainText('localhost can\'t name things right now. Scans still save. Things get named once it works again.')
+  })
+
+  test('A server that isn\'t answering says so. Try again reads it again', async ({ page }) => {
+    const state = await scanServer(page, { health: 'none' })
+    await openHome(page)
+    await openSettings(page)
+    const server = settings(page).locator('.fp-set-server')
+    await expect(server.locator('.fp-pill')).toHaveText('Not answering')
+    await expect(server).toContainText('localhost isn\'t answering.')
+    await expect(row(page, 'Companion Memory')).toHaveCount(0)
+    state.health = 'ready'
+    await settings(page).getByRole('button', { name: 'Try again' }).click()
+    await expect(server.locator('.fp-pill')).toHaveText('Connected')
+    await expect(settings(page).getByRole('button', { name: 'Try again' })).toHaveCount(0)
+  })
+
+  test('Photos for 3D records the yes and the no. Focus stays on the switch', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    const toggle = settings(page).getByRole('switch', { name: 'Photos for 3D' })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await expect(toggle).toBeFocused()
+    expect(JSON.parse(await page.evaluate((key) => localStorage.getItem(key) ?? 'null', KEYFRAME_CONSENT_KEY))).toMatchObject({ state: 'granted' })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(JSON.parse(await page.evaluate((key) => localStorage.getItem(key) ?? 'null', KEYFRAME_CONSENT_KEY))).toMatchObject({ state: 'withdrawn' })
+  })
+
+  test('Delete photos this phone sent counts the walks, says the scans go too and deletes each with its scans', async ({ page }) => {
+    const state = await scanServer(page)
+    await page.addInitScript((key) => {
+      if (localStorage.getItem(key)) return
+      const server = location.origin
+      localStorage.setItem(key, JSON.stringify({ v: 2, entries: [{ id: 'sess-one', server }, { id: 'sess-two', server }], forgotten: 0 }))
+    }, KEYFRAME_SESSIONS_KEY)
+    await openHome(page)
+    await openSettings(page)
+    await settings(page).getByRole('button', { name: 'Delete photos this phone sent' }).click()
+    const confirm = page.getByRole('alertdialog', { name: 'Delete the photos this phone sent?' })
+    await expect(confirm).toContainText('This deletes the photos for 3D from the 2 walks this phone remembers sending to localhost. The scans made from them are deleted too. Walks this phone doesn\'t remember and walks from other phones aren\'t touched.')
+    await expect(confirm.getByRole('button', { name: 'Keep them' })).toBeFocused()
+    await confirm.getByRole('button', { name: 'Delete photos and scans' }).click()
+    await expect.poll(() => state.deleted).toEqual(['sess-one?withScans=1', 'sess-two?withScans=1'])
+    await expect(page.locator('.fp-toast')).toBeVisible()
+    expect(await page.evaluate((key) => localStorage.getItem(key), KEYFRAME_SESSIONS_KEY)).toBeNull()
+  })
+
+  test('Location: both switches start off and write their answers', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    await row(page, 'Location').click()
+    const location = settings(page)
+    await expect(location.getByRole('heading', { level: 1 })).toHaveText('Location')
+    const suggest = location.getByRole('switch', { name: 'Suggest the nearest place' })
+    const lookUp = location.getByRole('switch', { name: 'Look up street addresses' })
+    await expect(location).toContainText('Uses this phone\'s location when you add or switch places.')
+    await expect(location).toContainText('Sends an address you type to OpenStreetMap to find it on the map.')
+    await expect(suggest).toHaveAttribute('aria-checked', 'false')
+    await expect(lookUp).toHaveAttribute('aria-checked', 'false')
+    await suggest.click()
+    await expect(suggest).toHaveAttribute('aria-checked', 'true')
+    expect(await page.evaluate((key) => localStorage.getItem(key), SUGGEST_NEAREST_KEY)).toBe('1')
+    await lookUp.click()
+    await expect(lookUp).toHaveAttribute('aria-checked', 'true')
+  })
+
+  test('Other devices and About\'s Developer tools', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    await row(page, 'Other devices').click()
+    await expect(settings(page).locator('.fp-row-title')).toHaveText(['Scan for Quest', 'Scan Mapper', 'Companion Scan Editor'])
+    await page.goBack()
+    await row(page, 'About').click()
+    await row(page, 'Developer tools').click()
+    await expect(settings(page).locator('.fp-row-title')).toHaveText(['Camera check', 'Compass bench', 'Smoke page', 'Gimbal link', 'Auto photos'])
+    await expect(settings(page).getByRole('switch', { name: 'Auto photos' })).toHaveAttribute('aria-checked', 'true')
+  })
+})
+
+test.describe('Appearance', () => {
+  test.use({ colorScheme: 'dark' })
+  test.setTimeout(90_000)
+
+  test('Light turns every page light at once and stays light after a restart', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    await row(page, 'Appearance').click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await settings(page).getByRole('radio', { name: 'Light' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    expect(await page.evaluate((key) => localStorage.getItem(key), THEME_KEY)).toBe('light')
+    const ground = await settings(page).evaluate((element) => getComputedStyle(element).backgroundColor)
+    expect(ground).toBe('rgb(243, 250, 247)')
+    await page.reload()
+    await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await openSettings(page)
+    await expect(row(page, 'Appearance')).toContainText('Light')
+  })
+})
+
+for (const theme of ['dark', 'light'] as const) {
+  test.describe(`Settings in the ${theme} theme`, () => {
+    test.use({ colorScheme: theme })
+    test.setTimeout(90_000)
+
+    test(`Settings and Your server are drawn (${theme})`, async ({ page }, testInfo) => {
+      await scanServer(page, { memory: { enabled: true, reachable: false } })
+      await openHome(page)
+      await openSettings(page)
+      await expect(settings(page).locator('.fp-set-server .fp-pill')).toHaveText('Connected')
+      await page.screenshot({ path: testInfo.outputPath(`a31-${theme}.png`) })
+      await settings(page).locator('.fp-set-server').click()
+      await expect(settings(page)).toContainText('Makes things with photos')
+      await page.screenshot({ path: testInfo.outputPath(`a31b1-${theme}.png`) })
+    })
+  })
+}
+
+// ── Place settings (A31) from Home's More (A07) ──────────────────────────────────────────────────────────────────
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+const ROOMS = [['living', 'Living room'], ['kitchen', 'Kitchen'], ['hall', 'Hall'], ['bedroom', 'Bedroom']] as const
+
+interface PlaceServer {
+  /** The places the server lists, as it holds them now. */
+  places: Array<Record<string, unknown>>
+  /** Each PUT /projects/:id body. */
+  puts: Array<Record<string, unknown>>
+  /** Each DELETE, in order. */
+  deletes: string[]
+  /** Whether Home still has any scans on the server. */
+  hasScans: boolean
+}
+
+/**
+ * The Scan server of the Settings tests with two places: Home, a home with four rooms, 44 things, two marks left in the
+ * Kitchen and one alignment check to look at, then Workshop. It takes a whole-place PUT and deletes scans and places.
+ */
+async function placeServer(page: Page): Promise<PlaceServer> {
+  await scanServer(page)
+  const state: PlaceServer = {
+    places: [
+      {
+        projectId: 'home',
+        name: 'Home',
+        placeType: 'building',
+        placeKind: 'home',
+        floors: [],
+        areas: ROOMS.map(([areaId, name]) => ({ areaId, name, kind: 'room' })),
+        spatialFrame: {
+          version: 1,
+          createdAt: '2026-12-01T10:00:00Z',
+          method: 'two-point-ground',
+          landmark: [0, 0, 0],
+          headingMarker: [0, 0, 1.2],
+          separationM: 1.2,
+          toleranceM: 0.05,
+          anchorBearingDeg: 0,
+          frameId: 'frame-1',
+        },
+        createdAt: 1,
+        updatedAt: 5,
+      },
+      { projectId: 'workshop', name: 'Workshop', placeKind: 'workshop', floors: [], areas: [], createdAt: 2, updatedAt: 2 },
+    ],
+    puts: [],
+    deletes: [],
+    hasScans: true,
+  }
+  const scans = ROOMS.map(([areaId], i) => ({
+    scanId: `scan-${areaId}`,
+    filename: `scan-${areaId}.glb`,
+    areaId,
+    // The Kitchen's walk is the first in the frame: the one that left the marks.
+    capturedAt: areaId === 'kitchen' ? '2026-12-01T10:05:00Z' : `2026-12-0${i + 2}T10:00:00Z`,
+    calibrationStatus: 'verified',
+    calibrationFrameId: 'frame-1',
+    localToWorld: IDENTITY,
+  }))
+  const things = Array.from({ length: 44 }, (_, i) => ({ thingId: `thing-${i}`, areaId: ROOMS[i % 4]![0] }))
+  const check = {
+    jobId: 'job-check',
+    type: 'place-register',
+    status: 'completed',
+    scanId: 'scan-kitchen',
+    artifacts: [{
+      type: 'place-register-proposal',
+      label: 'Alignment check',
+      metadata: {
+        proposal: { status: 'proposed', transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.2, 0, 0, 1], score: 0.8, overlapFraction: 0.9, inlierResidualM: 0.03 },
+        moving: { scanId: 'scan-kitchen', filename: 'scan-kitchen.glb', name: 'Kitchen', localToWorld: IDENTITY },
+        reference: { scanId: 'scan-living', filename: 'scan-living.glb', name: 'Living room', localToWorld: IDENTITY },
+      },
+    }],
+  }
+  await page.route('**/projects', (route: Route) => route.fulfill({ json: state.places }))
+  await page.route(/\/projects\/home\/world$/, (route: Route) => route.fulfill({
+    json: state.places.some((place) => place.projectId === 'home') ? { scans, things, jobs: [check], editPatches: [] } : { scans: [], things: [], jobs: [], editPatches: [] },
+  }))
+  await page.route(/\/projects\/[^/]+$/, (route: Route) => {
+    const request = route.request()
+    const id = new URL(request.url()).pathname.split('/').pop()!
+    if (request.method() === 'PUT') {
+      const body = request.postDataJSON() as Record<string, unknown>
+      state.puts.push(body)
+      const { expectedUpdatedAt: _version, ...stored } = body
+      const saved = { ...stored, updatedAt: 6 }
+      state.places = state.places.map((place) => (place.projectId === id ? saved : place))
+      return route.fulfill({ json: saved })
+    }
+    if (request.method() === 'DELETE') {
+      state.deletes.push(`/projects/${id}`)
+      if (id === 'home' && state.hasScans) return route.fulfill({ status: 409, json: { scanCount: 4 } })
+      state.places = state.places.filter((place) => place.projectId !== id)
+      return route.fulfill({ json: { ok: true } })
+    }
+    return route.fallback()
+  })
+  await page.route(/\/scans\/scan-[a-z]+\.glb$/, (route: Route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    state.deletes.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ json: { ok: true } })
+  })
+  return state
+}
+
+const placeSettings = (page: Page) => page.locator('.fp-page.fp-place-settings')
+const placeRow = (page: Page, title: string) => placeSettings(page).locator('.fp-row').filter({ has: page.locator('.fp-row-title', { hasText: new RegExp(`^${title}$`) }) })
+
+/** Home on the Home place: the app never picks a place itself, so the address names it. */
+async function openPlace(page: Page): Promise<void> {
+  await page.goto('/?mock=xr8&project=home')
+  await expect(page.locator('#home-place-meta')).toHaveText('4 rooms. 44 things.', { timeout: 30_000 })
+}
+
+async function openMore(page: Page): Promise<void> {
+  await page.locator('#home-more').click()
+  await expect(page.getByRole('menu', { name: 'More' })).toBeVisible()
+}
+
+async function openPlaceSettings(page: Page): Promise<void> {
+  await openMore(page)
+  await page.getByRole('menuitem', { name: 'Place settings' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Place settings' })).toBeVisible()
+}
+
+test.describe('Place settings', () => {
+  test.setTimeout(90_000)
+
+  test('A07: More beside the place holds Place settings and Delete place. Escape closes it, back on More', async ({ page }) => {
+    await placeServer(page)
+    await openPlace(page)
+    await openMore(page)
+    await expect(page.getByRole('menuitem')).toHaveText(['Place settings', 'Delete place'])
+    await expect(page.getByRole('menuitem', { name: 'Place settings' })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByRole('menuitem', { name: 'Delete place' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await expect(page.locator('#home-more')).toBeFocused()
+    await expect(page.locator('#home-more')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  test('A31: every row with its value, Lining up with the marks and one fix, then Back to Home', async ({ page }) => {
+    await placeServer(page)
+    await openPlace(page)
+    await openPlaceSettings(page)
+    const values = await placeSettings(page).locator('.fp-row').evaluateAll((rows) => rows.map((row) => [
+      row.querySelector('.fp-row-title')?.textContent ?? '',
+      row.querySelector('.fp-row-value')?.textContent ?? '',
+    ]))
+    expect(values).toEqual([
+      ['Name', 'Home'],
+      ['Type', 'Home'],
+      ['Address', 'Not set'],
+      ['On the map', 'Not on the map'],
+      ['Part of a bigger place', 'None'],
+      ['Rooms and floors', '4 rooms'],
+      ['Marks', '2, left in Kitchen'],
+      ['Suggested fixes', '1'],
+      ['Delete place', ''],
+    ])
+    await expect(placeSettings(page).getByRole('heading', { level: 2 })).toHaveText('Lining up')
+    // Marks' value sits where the others' do, with no chevron after it.
+    const right = (title: string) => placeRow(page, title).locator('.fp-row-value').evaluate((value) => Math.round(value.getBoundingClientRect().right))
+    expect(await right('Marks')).toBe(await right('Suggested fixes'))
+    await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+    await expect(placeSettings(page)).toHaveCount(0)
+    await expect(page.locator('#home-place-name')).toHaveText('Home')
+  })
+
+  test('Name saves the new name on the version it read. Home shows it', async ({ page }) => {
+    const state = await placeServer(page)
+    await openPlace(page)
+    await openPlaceSettings(page)
+    await placeRow(page, 'Name').click()
+    const sheet = page.getByRole('dialog', { name: 'Name' })
+    const field = sheet.getByLabel('Name')
+    await expect(field).toHaveValue('Home')
+    await field.fill('')
+    await sheet.getByRole('button', { name: 'Save' }).click()
+    await expect(sheet).toContainText('Give the place a name.')
+    await field.fill('Cottage')
+    await sheet.getByRole('button', { name: 'Save' }).click()
+    await expect(sheet).toHaveCount(0)
+    expect(state.puts).toHaveLength(1)
+    expect(state.puts[0]).toMatchObject({ projectId: 'home', name: 'Cottage', placeKind: 'home', expectedUpdatedAt: 5 })
+    expect(state.puts[0]).not.toHaveProperty('access')
+    await expect(placeRow(page, 'Name').locator('.fp-row-value')).toHaveText('Cottage')
+    await placeSettings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+    await expect(page.locator('#home-place-name')).toHaveText('Cottage')
+  })
+
+  test('Type saves the chosen type', async ({ page }) => {
+    const state = await placeServer(page)
+    await openPlace(page)
+    await openPlaceSettings(page)
+    await placeRow(page, 'Type').click()
+    const sheet = page.getByRole('dialog', { name: 'Type' })
+    await expect(sheet.getByRole('button', { name: 'Home', pressed: true })).toBeVisible()
+    await sheet.getByRole('button', { name: 'Rental' }).click()
+    await sheet.getByRole('button', { name: 'Save' }).click()
+    await expect(sheet).toHaveCount(0)
+    expect(state.puts[0]).toMatchObject({ projectId: 'home', name: 'Home', placeKind: 'rental', expectedUpdatedAt: 5 })
+    await expect(placeRow(page, 'Type').locator('.fp-row-value')).toHaveText('Rental')
+  })
+
+  test('Delete place keeps on cancel, preserves scans on conflict and only deletes the empty place', async ({ page }) => {
+    const state = await placeServer(page)
+    await openPlace(page)
+    await openPlaceSettings(page)
+    await placeRow(page, 'Delete place').click()
+    const confirm = page.getByRole('alertdialog', { name: 'Delete Home?' })
+    await expect(confirm).toContainText('Move or delete its scans and linked places first.')
+    await expect(confirm.getByRole('button', { name: 'Keep it' })).toBeFocused()
+    await confirm.getByRole('button', { name: 'Keep it' }).click()
+    await expect(confirm).toHaveCount(0)
+    expect(state.deletes).toEqual([])
+
+    await placeRow(page, 'Delete place').click()
+    await page.getByRole('alertdialog', { name: 'Delete Home?' }).getByRole('button', { name: 'Delete place' }).click()
+    await expect(page.locator('.fp-toast')).toContainText('Home still has scans.')
+    expect(state.deletes).toEqual(['/projects/home'])
+    await expect(placeSettings(page)).toBeVisible()
+
+    // Another device moves every scan away. Home still lists them from the previous read.
+    state.hasScans = false
+    await placeRow(page, 'Delete place').click()
+    await page.getByRole('alertdialog', { name: 'Delete Home?' }).getByRole('button', { name: 'Delete place' }).click()
+    await expect(page.locator('.fp-toast').filter({ hasText: 'Home deleted.' })).toBeVisible()
+    expect(state.deletes).toEqual(['/projects/home', '/projects/home'])
+    await expect(placeSettings(page)).toHaveCount(0)
+    await expect(page.locator('#home-place-name')).toHaveText('Workshop')
+  })
+})
+
+test.describe('Where things get named, in a browser that can name things itself', () => {
+  test.setTimeout(90_000)
+
+  test('the AI model is downloaded, kept over a reload and removed', async ({ page }, testInfo) => {
+    await scanServer(page)
+    // Headless Chromium has no WebGPU adapter. The page only asks whether there is one.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'gpu', { configurable: true, value: { requestAdapter: async () => ({}) } })
+    })
+    // The model in files of 300 KB. The decoder's weights, the last of them, wait for the test.
+    const body = Buffer.alloc(300 * 1024, 7)
+    let sendTheLast: () => void = () => undefined
+    const last = new Promise<void>((resolve) => { sendTheLast = resolve })
+    const fetched: string[] = []
+    await page.route('**/models/**', async (route: Route) => {
+      const url = route.request().url()
+      if (route.request().method() === 'HEAD') return route.fulfill({ headers: { 'content-length': String(body.length) } })
+      fetched.push(url.split('/').pop()!)
+      if (url.endsWith('decoder_q4.onnx_data')) await last
+      return route.fulfill({ body, contentType: 'application/octet-stream' })
+    })
+    await openHome(page)
+    await openSettings(page)
+    await row(page, 'Where things get named').click()
+    const naming = settings(page)
+    await expect(naming.locator('#fp-set-model')).toHaveText(/^This device needs the AI model before it can name things\. It's \d+ MB\.$/)
+    await page.screenshot({ path: testInfo.outputPath('naming-absent.png'), animations: 'disabled' })
+    expect(fetched, 'nothing downloads by itself').toEqual([])
+
+    await naming.getByRole('button', { name: 'Download it' }).click()
+    await expect.poll(() => fetched.at(-1)).toBe('decoder_q4.onnx_data')
+    await expect(naming.getByRole('progressbar', { name: 'Downloading the AI model' })).toBeVisible()
+    await expect(naming.locator('.fp-progress-meta')).toHaveText(/^\d MB of \d MB$/)
+    await page.screenshot({ path: testInfo.outputPath('naming-downloading.png'), animations: 'disabled' })
+    sendTheLast()
+    await expect(naming.locator('#fp-set-model')).toHaveText(/^The AI model is on this device, \d MB\.$/)
+    await page.screenshot({ path: testInfo.outputPath('naming-ready.png'), animations: 'disabled' })
+
+    await page.reload()
+    await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
+    await openSettings(page)
+    await row(page, 'Where things get named').click()
+    const remove = settings(page).getByRole('button', { name: 'Remove it from this device' })
+    await remove.click()
+    await expect(settings(page).getByRole('button', { name: 'Download it' })).toBeVisible()
+  })
+})
+
+for (const theme of ['dark', 'light'] as const) {
+  test.describe(`Place settings in the ${theme} theme`, () => {
+    test.use({ colorScheme: theme })
+    test.setTimeout(90_000)
+
+    test(`More and Place settings are drawn (${theme})`, async ({ page }, testInfo) => {
+      await placeServer(page)
+      await openPlace(page)
+      await openMore(page)
+      await page.screenshot({ path: testInfo.outputPath(`a07-more-${theme}.png`), animations: 'disabled' })
+      await page.getByRole('menuitem', { name: 'Place settings' }).click()
+      await expect(placeRow(page, 'Suggested fixes')).toContainText('1')
+      await page.screenshot({ path: testInfo.outputPath(`a31-place-${theme}.png`) })
+    })
+  })
+}

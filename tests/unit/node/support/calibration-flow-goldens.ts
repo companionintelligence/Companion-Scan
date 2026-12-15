@@ -70,6 +70,19 @@
  *    scenario writes `outsidePlaceFrame`, which needs a commit that wrote no frame and matched none (a bypassed first visit, a bypassed
  *    pair kept over a mismatch, or a bypassed improve run), and none of these is one. tests/unit/node/wp-bypass-modal.test.ts runs them.
  *
+ * Wave 29's marks (docs/factory/29-footprint-redesign/0010) moved these, on purpose, and nothing else (32 of 42 scenarios
+ * moved; no calibration, frame, bearing, photo pose or count of calls to the host did):
+ *
+ *  - The card's words are the design's. A first calibration's looks read the marks' plate and card ("Mark 1 of 2", "Mark 2 set.
+ *    Name it so you can find it again.", "Both marks are set. Later rooms in … line up with them."); a return visit's read "Find the
+ *    marks first." and "Find mark 1. Tap the floor at its foot.", and its mismatch "These marks don't match last time's. Check you
+ *    tapped the same spots." The looks list `named`, mark 2's and mark 3's Next.
+ *  - A mark left unnamed saves as its number: `pointLabels` is ['Mark 1', 'Mark 2'] where it was absent, and each photo's label
+ *    with it. A check point left unnamed is 'Mark 3'.
+ *  - The steps of a first calibration are the design's (./calibration-flow-scenarios.ts): mark 2 is named before its Next, and
+ *    the check point comes from Add a third mark on the done card. The scenarios that type a name after the check step now type it
+ *    before Next, so the same names are recorded; the one that typed during the photo wait names nothing, as the field is gone.
+ *
  * Each entry is the outcome ./calibration-flow-driver.ts reports: whether the modal resolved, the records it
  * returned (a photo's bytes reduced to their length), what its card said at the moments a scenario looked, what it
  * left in the scene, and how often it asked the host for a hit, the compass, the pose and a camera frame.
@@ -149,16 +162,16 @@ export const GOLDEN: Record<string, Outcome> = {
     },
     looks: {
       'ready to commit': {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when both sit on features you can find again.',
-        status: 'Ready to commit.',
+        title: '',
+        copy: '',
+        status: 'Both marks are set. Later rooms in Room line up with them.',
         separation: {
           hidden: false,
           state: 'ok',
           text: '3.00 m apart. Estimate: two scans would place a spot 5 m away up to about 20.7 cm apart (95 of 100 times).',
         },
-        label: { hidden: false, caption: 'Name point B (optional)', value: 'radiator corner' },
-        shown: ['commit', 'check', 'replace', 'fallback', 'skip'],
+        label: { hidden: true, caption: 'Name point B (optional)', value: 'radiator corner' },
+        shown: ['commit', 'check', 'fallback'],
         disabled: [],
       },
     },
@@ -204,6 +217,7 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: null,
         projectBearingDeg: null,
         bearingConvention: 2,
+        pointLabels: ['Mark 1', 'Mark 2'],
       },
       referencePhotos: [],
     },
@@ -250,6 +264,7 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 325,
         projectBearingDeg: 235,
         bearingConvention: 2,
+        pointLabels: ['Mark 1', 'Mark 2'],
       },
       referencePhotos: [],
       originBearingDeg: 235,
@@ -269,16 +284,16 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       'after the refusal': {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when both sit on features you can find again.',
-        status: 'The markers are too close together to fix a reliable heading.',
+        title: 'That\'s 0.9 m from mark 1. Walk a bit further.',
+        copy: '3 m or more works best.',
+        status: '',
         separation: {
           hidden: false,
           state: 'short',
           text: '1.00 m apart — need at least 1.0 m. Walk further and tap again.',
         },
-        label: { hidden: false, caption: 'Name point B (optional)', value: '' },
-        shown: ['commit', 'replace', 'fallback', 'skip'],
+        label: { hidden: true, caption: 'Name point A (optional)', value: '' },
+        shown: ['fallback'],
         disabled: ['commit'],
       },
     },
@@ -290,29 +305,29 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       'before the click': {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when both sit on features you can find again.',
-        status: 'The markers are too close together to fix a reliable heading.',
+        title: 'That\'s 0.6 m from mark 1. Walk a bit further.',
+        copy: '3 m or more works best.',
+        status: '',
         separation: {
           hidden: false,
           state: 'short',
           text: '0.60 m apart — need at least 1.0 m. Walk further and tap again.',
         },
-        label: { hidden: false, caption: 'Name point B (optional)', value: '' },
-        shown: ['commit', 'replace', 'fallback', 'skip'],
+        label: { hidden: true, caption: 'Name point A (optional)', value: '' },
+        shown: ['fallback'],
         disabled: ['commit'],
       },
       'after the click': {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when both sit on features you can find again.',
-        status: 'The markers are too close together to fix a reliable heading.',
+        title: 'That\'s 0.6 m from mark 1. Walk a bit further.',
+        copy: '3 m or more works best.',
+        status: '',
         separation: {
           hidden: false,
           state: 'short',
           text: '0.60 m apart — need at least 1.0 m. Walk further and tap again.',
         },
-        label: { hidden: false, caption: 'Name point B (optional)', value: '' },
-        shown: ['commit', 'replace', 'fallback', 'skip'],
+        label: { hidden: true, caption: 'Name point A (optional)', value: '' },
+        shown: ['fallback'],
         disabled: ['commit'],
       },
     },
@@ -352,6 +367,7 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 325,
         projectBearingDeg: 235,
         bearingConvention: 2,
+        pointLabels: ['Mark 1', 'Mark 2'],
       },
       referencePhotos: [
         {
@@ -364,7 +380,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 1',
         },
         {
           role: 'headingMarker',
@@ -376,7 +392,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 2',
         },
       ],
       originBearingDeg: 235,
@@ -543,9 +559,9 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       mismatch: {
-        title: 'These markers do not match the stored pair',
-        copy: 'Measured 25 cm further apart than the recorded pair. One marker may be on a different feature. Re-place them, or record this pair as unverified.',
-        status: 'Not committed yet.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
           hidden: false,
           state: 'ok',
@@ -564,9 +580,9 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       mismatch: {
-        title: 'These markers do not match the stored pair',
-        copy: 'Measured 25 cm further apart than the recorded pair. One marker may be on a different feature. Re-place them, or record this pair as unverified.',
-        status: 'Not committed yet.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
           hidden: false,
           state: 'ok',
@@ -634,9 +650,9 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       mismatch: {
-        title: 'These markers do not match the stored pair',
-        copy: 'Measured 17 cm further apart than the recorded pair. One marker may be on a different feature. Re-place them, or record this pair as unverified.',
-        status: 'Not committed yet.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
           hidden: false,
           state: 'ok',
@@ -655,9 +671,9 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       mismatch: {
-        title: 'These markers do not match the stored pair',
-        copy: 'Measured 40 cm further apart than the recorded pair. One marker may be on a different feature. Re-place them, or record this pair as unverified.',
-        status: 'Not committed yet.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
           hidden: false,
           state: 'ok',
@@ -676,9 +692,9 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       mismatch: {
-        title: 'These markers do not match the stored pair',
-        copy: 'Measured 30 cm closer together than the recorded pair. One marker may be on a different feature. Re-place them, or record this pair as unverified.',
-        status: 'Not committed yet.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
           hidden: false,
           state: 'ok',
@@ -726,6 +742,7 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 325,
         projectBearingDeg: 235,
         bearingConvention: 2,
+        pointLabels: ['Mark 1', 'Mark 2'],
       },
       referencePhotos: [
         {
@@ -738,7 +755,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 1',
         },
         {
           role: 'headingMarker',
@@ -750,7 +767,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 2',
         },
       ],
       originBearingDeg: 235,
@@ -770,9 +787,9 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       'after re-place': {
-        title: 'Align this scan to the project',
-        copy: "Step 1 of 2 — tap Point A again, the same spot as last time. Point A is the project's origin.",
-        status: 'Tap the ground to place the landmark.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'Find mark 1. Tap the floor at its foot.',
         separation: {
           hidden: true,
           state: 'ok',
@@ -840,9 +857,9 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       mismatch: {
-        title: 'These markers do not match the stored pair',
-        copy: 'Measured 30 cm further apart than the recorded pair. One marker may be on a different feature. Re-place them, or record this pair as unverified.',
-        status: 'Not committed yet.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
           hidden: false,
           state: 'ok',
@@ -1036,6 +1053,7 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 325,
         projectBearingDeg: 235,
         bearingConvention: 2,
+        pointLabels: ['Mark 1', 'Mark 2'],
       },
       referencePhotos: [
         {
@@ -1048,7 +1066,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 1',
         },
         {
           role: 'headingMarker',
@@ -1060,7 +1078,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 2',
         },
       ],
       originBearingDeg: 235,
@@ -1115,21 +1133,21 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       refused: {
-        title: "Set this project's world frame",
-        copy: "Step 1 of 3 — tap the ground at a permanent feature you will recognise next visit, such as a door frame or a wall corner. This becomes the project's origin.",
-        status: 'No usable compass bearing, so one point cannot set the heading. Point the camera ahead, not down, and try again, or use two points.',
+        title: 'No usable compass bearing, so one point cannot set the heading. Point the camera ahead, not down, and try again, or use two points.',
+        copy: '',
+        status: 'Mark 1 set. Name it so you can find it again.',
         separation: { hidden: true, state: undefined, text: '' },
         label: { hidden: false, caption: 'Name point A (optional)', value: '' },
-        shown: ['confirm', 'fallback', 'skip'],
+        shown: ['confirm', 'fallback'],
         disabled: ['commit'],
       },
       'heading step': {
-        title: 'Place the heading marker',
-        copy: 'Step 2 of 3 — walk 3 m or more from the landmark, then tap a second ground feature. Longer is more accurate; their direction sets the heading.',
-        status: 'Tap the ground to place the heading marker.',
+        title: 'Walk 3 m or more, about four steps, then tap a second spot.',
+        copy: '',
+        status: '',
         separation: { hidden: true, state: undefined, text: '' },
-        label: { hidden: false, caption: 'Name point B (optional)', value: '' },
-        shown: ['fallback', 'skip'],
+        label: { hidden: true, caption: 'Name point A (optional)', value: '' },
+        shown: ['fallback'],
         disabled: ['commit'],
       },
     },
@@ -1170,9 +1188,9 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       'landmark placed': {
-        title: 'Align this scan to the project',
-        copy: "Step 1 of 2 — tap Point A again, the same spot as last time. Point A is the project's origin.",
-        status: 'Landmark placed. Tap it to move it, or confirm to place the heading marker.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'Find mark 1. Tap the floor at its foot.',
         separation: { hidden: true, state: undefined, text: '' },
         label: { hidden: false, caption: 'Name point A (optional)', value: '' },
         shown: ['confirm', 'skip'],
@@ -1215,36 +1233,37 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 325,
         projectBearingDeg: 288.13010235415595,
         bearingConvention: 2,
+        pointLabels: ['Mark 1', 'Mark 2'],
       },
       referencePhotos: [],
       originBearingDeg: 288.13010235415595,
     },
     looks: {
       'no surface': {
-        title: "Set this project's world frame",
-        copy: "Step 1 of 3 — tap the ground at a permanent feature you will recognise next visit, such as a door frame or a wall corner. This becomes the project's origin.",
-        status: 'No stable surface there. Aim at a textured floor and tap again.',
+        title: 'No stable surface there. Aim at a textured floor and tap again.',
+        copy: '',
+        status: '',
         separation: { hidden: true, state: undefined, text: '' },
-        label: { hidden: false, caption: 'Name point A (optional)', value: '' },
-        shown: ['skip'],
+        label: { hidden: true, caption: '', value: '' },
+        shown: [],
         disabled: ['commit'],
       },
       'after the poll': {
-        title: "Set this project's world frame",
-        copy: "Step 1 of 3 — tap the ground at a permanent feature you will recognise next visit, such as a door frame or a wall corner. This becomes the project's origin.",
-        status: 'No stable surface there. Aim at a textured floor and tap again.',
+        title: 'No stable surface there. Aim at a textured floor and tap again.',
+        copy: '',
+        status: '',
         separation: { hidden: true, state: undefined, text: '' },
-        label: { hidden: false, caption: 'Name point A (optional)', value: '' },
-        shown: ['skip'],
+        label: { hidden: true, caption: '', value: '' },
+        shown: [],
         disabled: ['commit'],
       },
       'landmark placed': {
-        title: "Set this project's world frame",
-        copy: "Step 1 of 3 — tap the ground at a permanent feature you will recognise next visit, such as a door frame or a wall corner. This becomes the project's origin.",
-        status: 'Landmark placed. Tap it to move it, or confirm to place the heading marker.',
+        title: 'Tap the floor at the foot of something that won\'t move.',
+        copy: 'A door frame you pass from other rooms works well.',
+        status: 'Mark 1 set. Name it so you can find it again.',
         separation: { hidden: true, state: undefined, text: '' },
         label: { hidden: false, caption: 'Name point A (optional)', value: '' },
-        shown: ['confirm', 'fallback', 'skip'],
+        shown: ['confirm', 'fallback'],
         disabled: ['commit'],
       },
     },
@@ -1290,36 +1309,37 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 325,
         projectBearingDeg: 288.13010235415595,
         bearingConvention: 2,
+        pointLabels: ['Mark 1', 'Mark 2'],
       },
       referencePhotos: [],
       originBearingDeg: 288.13010235415595,
     },
     looks: {
       'no surface': {
-        title: "Set this project's world frame",
-        copy: "Step 1 of 3 — tap the ground at a permanent feature you will recognise next visit, such as a door frame or a wall corner. This becomes the project's origin.",
-        status: 'No stable surface there. Aim at a textured floor and tap again.',
+        title: 'No stable surface there. Aim at a textured floor and tap again.',
+        copy: '',
+        status: '',
         separation: { hidden: true, state: undefined, text: '' },
-        label: { hidden: false, caption: 'Name point A (optional)', value: '' },
-        shown: ['skip'],
+        label: { hidden: true, caption: '', value: '' },
+        shown: [],
         disabled: ['commit'],
       },
       'after the poll': {
-        title: "Set this project's world frame",
-        copy: "Step 1 of 3 — tap the ground at a permanent feature you will recognise next visit, such as a door frame or a wall corner. This becomes the project's origin.",
-        status: 'No stable surface there. Aim at a textured floor and tap again.',
+        title: 'No stable surface there. Aim at a textured floor and tap again.',
+        copy: '',
+        status: '',
         separation: { hidden: true, state: undefined, text: '' },
-        label: { hidden: false, caption: 'Name point A (optional)', value: '' },
-        shown: ['skip'],
+        label: { hidden: true, caption: '', value: '' },
+        shown: [],
         disabled: ['commit'],
       },
       'landmark placed': {
-        title: "Set this project's world frame",
-        copy: "Step 1 of 3 — tap the ground at a permanent feature you will recognise next visit, such as a door frame or a wall corner. This becomes the project's origin.",
-        status: 'Landmark placed. Tap it to move it, or confirm to place the heading marker.',
+        title: 'Tap the floor at the foot of something that won\'t move.',
+        copy: 'A door frame you pass from other rooms works well.',
+        status: 'Mark 1 set. Name it so you can find it again.',
         separation: { hidden: true, state: undefined, text: '' },
         label: { hidden: false, caption: 'Name point A (optional)', value: '' },
-        shown: ['confirm', 'fallback', 'skip'],
+        shown: ['confirm', 'fallback'],
         disabled: ['commit'],
       },
     },
@@ -1365,6 +1385,7 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 325,
         projectBearingDeg: 288.13010235415595,
         bearingConvention: 2,
+        pointLabels: ['Mark 1', 'Mark 2'],
       },
       referencePhotos: [
         {
@@ -1377,7 +1398,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 1',
         },
         {
           role: 'headingMarker',
@@ -1389,23 +1410,23 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 2',
         },
       ],
       originBearingDeg: 288.13010235415595,
     },
     looks: {
       waiting: {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when both sit on features you can find again.',
+        title: '',
+        copy: '',
         status: 'Saving reference photos…',
         separation: {
           hidden: false,
           state: 'ok',
           text: '3.00 m apart. Estimate: two scans would place a spot 5 m away up to about 20.7 cm apart (95 of 100 times).',
         },
-        label: { hidden: false, caption: 'Name point B (optional)', value: '' },
-        shown: ['commit', 'check', 'replace', 'fallback', 'skip'],
+        label: { hidden: true, caption: 'Name point B (optional)', value: '' },
+        shown: ['commit', 'check', 'fallback'],
         disabled: ['check'],
       },
     },
@@ -1451,7 +1472,7 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 65,
         projectBearingDeg: 28.13010235415595,
         bearingConvention: 2,
-        pointLabels: ['', 'typed during the wait'],
+        pointLabels: ['Mark 1', 'Mark 2'],
       },
       referencePhotos: [
         {
@@ -1464,7 +1485,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:05.000Z',
-          label: null,
+          label: 'Mark 1',
         },
         {
           role: 'headingMarker',
@@ -1476,7 +1497,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:05.000Z',
-          label: 'typed during the wait',
+          label: 'Mark 2',
         },
       ],
       originBearingDeg: 28.13010235415595,
@@ -1524,7 +1545,7 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 325,
         projectBearingDeg: 235,
         bearingConvention: 2,
-        pointLabels: ['north door frame', ''],
+        pointLabels: ['north door frame', 'Mark 2'],
         checkPoints: [
           { x: -2.5999999999999996, y: 0, z: 1.0000000000000002, label: 'by the radiator' },
         ],
@@ -1552,7 +1573,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 2',
         },
         {
           role: 'check1',
@@ -1571,29 +1592,29 @@ export const GOLDEN: Record<string, Outcome> = {
     },
     looks: {
       'check step': {
-        title: 'Add a check point (recommended)',
-        copy: 'Step 3 of 3 (optional) — tap a third ground feature at least 3 m from point A and 2 m off the line from A to B. Later visits can then compare the shape the three points make, not only the distance between two.',
-        status: 'Tap the ground to place the check point.',
+        title: 'It helps later rooms check they line up.',
+        copy: '',
+        status: '',
         separation: {
           hidden: false,
           state: 'ok',
           text: '3.50 m apart. Estimate: two scans would place a spot 5 m away up to about 18.1 cm apart (95 of 100 times).',
         },
         label: { hidden: true, caption: 'Name point B (optional)', value: '' },
-        shown: ['check', 'fallback', 'skip'],
+        shown: ['fallback'],
         disabled: [],
       },
       'review with the check point': {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when all three sit on features you can find again.',
-        status: 'Ready to commit.',
+        title: 'It helps later rooms check they line up.',
+        copy: '',
+        status: 'Mark 3 set. Name it so you can find it again.',
         separation: {
           hidden: false,
           state: 'ok',
           text: 'Point C: 2.8 m from A, 2.6 m off the A–B line. Estimate: two scans would place a spot 5 m away up to about 13.7 cm apart (95 of 100 times). At least 3 m from A and 2 m off the line is better.',
         },
         label: { hidden: false, caption: 'Name point C (optional)', value: 'by the radiator' },
-        shown: ['commit', 'check', 'replace', 'fallback', 'skip'],
+        shown: ['named', 'fallback'],
         disabled: [],
       },
     },
@@ -1643,6 +1664,7 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 325,
         projectBearingDeg: 235,
         bearingConvention: 2,
+        pointLabels: ['Mark 1', 'Mark 2'],
       },
       referencePhotos: [
         {
@@ -1655,7 +1677,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 1',
         },
         {
           role: 'headingMarker',
@@ -1667,23 +1689,23 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 2',
         },
       ],
       originBearingDeg: 235,
     },
     looks: {
       'after removing': {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when both sit on features you can find again.',
-        status: 'Ready to commit.',
+        title: '',
+        copy: '',
+        status: 'Both marks are set. Later rooms in Room line up with them.',
         separation: {
           hidden: false,
           state: 'ok',
           text: '3.50 m apart. Estimate: two scans would place a spot 5 m away up to about 18.1 cm apart (95 of 100 times).',
         },
-        label: { hidden: false, caption: 'Name point B (optional)', value: '' },
-        shown: ['commit', 'check', 'replace', 'fallback', 'skip'],
+        label: { hidden: true, caption: 'Name point C (optional)', value: '' },
+        shown: ['commit', 'check', 'fallback'],
         disabled: [],
       },
     },
@@ -1729,8 +1751,9 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 325,
         projectBearingDeg: 235,
         bearingConvention: 2,
+        pointLabels: ['Mark 1', 'Mark 2'],
         checkPoints: [
-          { x: -2.5999999999999996, y: 0, z: 1.0000000000000002 },
+          { x: -2.5999999999999996, y: 0, z: 1.0000000000000002, label: 'Mark 3' },
         ],
       },
       referencePhotos: [],
@@ -1738,29 +1761,29 @@ export const GOLDEN: Record<string, Outcome> = {
     },
     looks: {
       skipped: {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when both sit on features you can find again.',
-        status: 'Ready to commit.',
-        separation: {
-          hidden: false,
-          state: 'ok',
-          text: '3.50 m apart. Estimate: two scans would place a spot 5 m away up to about 18.1 cm apart (95 of 100 times).',
-        },
-        label: { hidden: false, caption: 'Name point B (optional)', value: '' },
-        shown: ['commit', 'check', 'replace', 'fallback', 'skip'],
-        disabled: [],
-      },
-      'asked again': {
-        title: 'Add a check point (recommended)',
-        copy: 'Step 3 of 3 (optional) — tap a third ground feature at least 3 m from point A and 2 m off the line from A to B. Later visits can then compare the shape the three points make, not only the distance between two.',
-        status: 'Tap the ground to place the check point.',
+        title: '',
+        copy: '',
+        status: 'Both marks are set. Later rooms in Room line up with them.',
         separation: {
           hidden: false,
           state: 'ok',
           text: '3.50 m apart. Estimate: two scans would place a spot 5 m away up to about 18.1 cm apart (95 of 100 times).',
         },
         label: { hidden: true, caption: 'Name point B (optional)', value: '' },
-        shown: ['check', 'fallback', 'skip'],
+        shown: ['commit', 'check', 'fallback'],
+        disabled: [],
+      },
+      'asked again': {
+        title: 'It helps later rooms check they line up.',
+        copy: '',
+        status: '',
+        separation: {
+          hidden: false,
+          state: 'ok',
+          text: '3.50 m apart. Estimate: two scans would place a spot 5 m away up to about 18.1 cm apart (95 of 100 times).',
+        },
+        label: { hidden: true, caption: 'Name point B (optional)', value: '' },
+        shown: ['fallback'],
         disabled: [],
       },
     },
@@ -1782,29 +1805,29 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       'on the line': {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when all three sit on features you can find again.',
+        title: '',
+        copy: '',
         status: 'The check point cannot be used where it is. Move it or remove it.',
         separation: {
           hidden: false,
           state: 'short',
           text: 'Point C: 1.8 m from A, 5 cm off the A–B line. The three points are almost on one line (3 cm off it): they need at least 20 cm. Move point C to the side.',
         },
-        label: { hidden: false, caption: 'Name point C (optional)', value: '' },
-        shown: ['commit', 'check', 'replace', 'fallback', 'skip'],
+        label: { hidden: true, caption: 'Name point C (optional)', value: '' },
+        shown: ['commit', 'fallback'],
         disabled: ['commit'],
       },
       refused: {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when all three sit on features you can find again.',
+        title: '',
+        copy: '',
         status: 'Point C: 1.8 m from A, 5 cm off the A–B line. The three points are almost on one line (3 cm off it): they need at least 20 cm. Move point C to the side.',
         separation: {
           hidden: false,
           state: 'short',
           text: 'Point C: 1.8 m from A, 5 cm off the A–B line. The three points are almost on one line (3 cm off it): they need at least 20 cm. Move point C to the side.',
         },
-        label: { hidden: false, caption: 'Name point C (optional)', value: '' },
-        shown: ['commit', 'check', 'replace', 'fallback', 'skip'],
+        label: { hidden: true, caption: 'Name point C (optional)', value: '' },
+        shown: ['commit', 'fallback'],
         disabled: ['commit'],
       },
     },
@@ -1852,9 +1875,9 @@ export const GOLDEN: Record<string, Outcome> = {
     },
     looks: {
       'check step': {
-        title: 'Tap the check point from last time',
-        copy: 'Step 3 of 3 — tap point C, the check point from last time, about 2.8 m from the landmark. It lets this visit compare the shape the three points make, not only the distance between two.',
-        status: 'Tap the ground to place the check point.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'Mark 2 found. Now find mark 3: by the radiator.',
         separation: {
           hidden: false,
           state: 'ok',
@@ -1865,9 +1888,9 @@ export const GOLDEN: Record<string, Outcome> = {
         disabled: [],
       },
       review: {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when all three sit on features you can find again.',
-        status: 'Ready to commit.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'Mark 3 found.',
         separation: {
           hidden: true,
           state: 'ok',
@@ -1953,8 +1976,8 @@ export const GOLDEN: Record<string, Outcome> = {
     },
     looks: {
       'review, off': {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when all three sit on features you can find again.',
+        title: 'Find the marks first.',
+        copy: '',
         status: 'These points do not match the stored ones yet.',
         separation: {
           hidden: true,
@@ -1970,9 +1993,9 @@ export const GOLDEN: Record<string, Outcome> = {
         disabled: [],
       },
       mismatch: {
-        title: 'These points do not match the stored ones',
-        copy: 'They do not line up with the stored points. Adjust a point, re-place them, or record these points as unverified.',
-        status: 'Not committed yet.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
           hidden: true,
           state: 'ok',
@@ -1987,8 +2010,8 @@ export const GOLDEN: Record<string, Outcome> = {
         disabled: [],
       },
       adjusting: {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when all three sit on features you can find again.',
+        title: 'Find the marks first.',
+        copy: '',
         status: 'These points do not match the stored ones yet.',
         separation: {
           hidden: true,
@@ -2004,9 +2027,9 @@ export const GOLDEN: Record<string, Outcome> = {
         disabled: [],
       },
       'after the re-tap': {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when all three sit on features you can find again.',
-        status: 'Ready to commit.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'Mark 3 found.',
         separation: {
           hidden: true,
           state: 'ok',
@@ -2056,9 +2079,9 @@ export const GOLDEN: Record<string, Outcome> = {
     result: undefined,
     looks: {
       mismatch: {
-        title: 'These points do not match the stored ones',
-        copy: 'They do not line up with the stored points. Adjust a point, re-place them, or record these points as unverified.',
-        status: 'Not committed yet.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
           hidden: true,
           state: 'ok',
@@ -2101,8 +2124,8 @@ export const GOLDEN: Record<string, Outcome> = {
     },
     looks: {
       skipped: {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when both sit on features you can find again.',
+        title: 'Find the marks first.',
+        copy: '',
         status: 'Skipped. Only the distance between the two points will be checked.',
         separation: {
           hidden: false,
@@ -2163,24 +2186,9 @@ export const GOLDEN: Record<string, Outcome> = {
           rmsResidualM: 0.3571322414668075,
           maxResidualM: 0.38232263704292563,
           perPoint: [
-            {
-              residualM: 0.33234037277146544,
-              dx: 0.2868612794109906,
-              dy: 0,
-              dz: -0.16781159003050483,
-            },
-            {
-              residualM: 0.3549782972464445,
-              dx: -0.2828491361024361,
-              dy: 0,
-              dz: -0.21448999445682926,
-            },
-            {
-              residualM: 0.38232263704292563,
-              dx: -0.004012143308554705,
-              dy: 0,
-              dz: 0.38230158448733675,
-            },
+            { residualM: 0.33234037277146544, dx: 0.2868612794109906, dy: 0, dz: -0.16781159003050483 },
+            { residualM: 0.3549782972464445, dx: -0.2828491361024361, dy: 0, dz: -0.21448999445682926 },
+            { residualM: 0.38232263704292563, dx: -0.004012143308554705, dy: 0, dz: 0.38230158448733675 },
           ],
           headingResidualDeg: -9.36796942462388,
           scaleRatio: 1.0023146980626279,
@@ -2198,6 +2206,7 @@ export const GOLDEN: Record<string, Outcome> = {
         anchorBearingDeg: 325,
         projectBearingDeg: 235,
         bearingConvention: 2,
+        pointLabels: ['Mark 1', 'Mark 2'],
         checkPoints: [
           { x: -2.5999999999999996, y: 0, z: 2, label: 'by the radiator' },
         ],
@@ -2213,7 +2222,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 1',
         },
         {
           role: 'headingMarker',
@@ -2225,7 +2234,7 @@ export const GOLDEN: Record<string, Outcome> = {
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
           },
           capturedAt: '2026-11-16T09:30:00.000Z',
-          label: null,
+          label: 'Mark 2',
         },
         {
           role: 'check1',
@@ -2283,24 +2292,9 @@ export const GOLDEN: Record<string, Outcome> = {
           rmsResidualM: 3.8459253727671276e-16,
           maxResidualM: 4.440892098500626e-16,
           perPoint: [
-            {
-              residualM: 4.440892098500626e-16,
-              dx: -4.440892098500626e-16,
-              dy: -0.10000000000000009,
-              dz: 0,
-            },
-            {
-              residualM: 2.220446049250313e-16,
-              dx: -2.220446049250313e-16,
-              dy: -0.10000000000000009,
-              dz: 0,
-            },
-            {
-              residualM: 4.440892098500626e-16,
-              dx: -4.440892098500626e-16,
-              dy: 0.19999999999999996,
-              dz: 0,
-            },
+            { residualM: 4.440892098500626e-16, dx: -4.440892098500626e-16, dy: -0.10000000000000009, dz: 0 },
+            { residualM: 2.220446049250313e-16, dx: -2.220446049250313e-16, dy: -0.10000000000000009, dz: 0 },
+            { residualM: 4.440892098500626e-16, dx: -4.440892098500626e-16, dy: 0.19999999999999996, dz: 0 },
           ],
           headingResidualDeg: 0,
           scaleRatio: 0.9999999999999998,
@@ -2312,9 +2306,9 @@ export const GOLDEN: Record<string, Outcome> = {
     },
     looks: {
       review: {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when all three sit on features you can find again.',
-        status: 'That point measured 30 cm above the landmark — one of the two is probably not on the floor.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'That mark measured 30 cm above mark 1. One of the two is probably not on the floor.',
         separation: {
           hidden: true,
           state: 'ok',
@@ -2387,9 +2381,9 @@ export const GOLDEN: Record<string, Outcome> = {
     },
     looks: {
       review: {
-        title: 'Check the alignment',
-        copy: 'Tap a marker, then tap where it should go. Commit when all three sit on features you can find again.',
-        status: 'Ready to commit.',
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'Mark 3 found.',
         separation: {
           hidden: true,
           state: 'ok',

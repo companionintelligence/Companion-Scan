@@ -50,7 +50,7 @@ export const NO_SIGN_IN_TEXT = 'There is no sign-in here now: the Scan server ha
 function signInSection(surface: HelpSurface, place: HelpPlace, offered: boolean): HelpSection {
   if (!offered) return { heading: 'Signing in', lines: [{ text: NO_SIGN_IN_TEXT }] }
   const where = surface === 'scanner'
-    ? 'Tap the round account button at the top left of the start screen, or Account under More.'
+    ? 'Tap Settings at the top of Home.'
     : 'Open the Navigate menu, and tap your account at the bottom of it.'
   const after = 'Signed in, it says who you are, with Sign out.'
   if (place === 'browser') {
@@ -84,31 +84,22 @@ interface ControlLine extends HelpLine {
   withoutServer?: string
 }
 
-/** The scanner's start screen, capture bar and More sheet (index.html). */
+/** Home's Scan a room, the camera's buttons (src/ui/fp/camera.ts) and More during a walk (src/ui/fp/walk-sheets.ts). */
 const SCANNER_CONTROLS: ControlLine[] = [
-  {
-    name: 'What are you capturing?',
-    text: 'Pick Room, Building, Object or Person. The ways to capture it follow, the best one here first.',
-    withoutServer: 'Pick Room, Building or Object. The ways to capture it follow, the best one here first.',
-  },
-  { name: 'Objects', text: 'shows the objects found so far.' },
-  { name: 'Tag', text: 'tags an object by hand: tap it on the camera view.' },
-  { name: 'Capture', text: '(the round button) takes a photo for the scan.' },
-  { name: 'Stop', text: 'ends the scan and saves it.' },
+  { name: 'Scan a room', text: 'starts a scan of a room in the place Home shows. The other ways to scan are listed under it.' },
+  { name: 'Things', text: 'shows the things found so far. Tap a dot on the camera for one of them.' },
+  { name: 'Capture', text: '(the round button, when Auto photos is off) takes a photo for the scan.' },
+  { name: 'Finish', text: 'ends the scan and saves it.' },
   { name: 'More', text: 'holds the rest:' },
-  { name: 'Auto', text: 'takes photos by itself as you move or turn.' },
-  { name: 'Stream', text: 'sends keyframes to the server as you scan.', needsServer: true },
-  { name: 'Person', text: 'records a person, as a 4D clip.', needsServer: true },
+  { name: 'Photos for 3D', text: 'sends photos to your Scan server as you walk, to build the room in 3D.', needsServer: true },
+  { name: 'Pause photos', text: 'stops taking photos for a moment. The scan goes on.' },
+  { name: 'Add a thing', text: 'names a thing the scan missed: aim at it, then tap.' },
+  { name: 'Record a person here', text: 'records a person, as a 4D clip.', needsServer: true },
   // Shown only where the iOS plugin says RoomPlan runs (roomModelOffered in src/main.ts).
-  { name: 'Room', text: '(an iPhone with LiDAR) also takes the room with RoomPlan when you tap Stop, while it is on.', places: ['phone'] },
-  { name: 'History', text: 'shows the scans kept on this device.' },
-  { name: '3D', text: 'opens the 3D viewer.', needsServer: true },
-  { name: 'Export', text: 'opens the Export tab, to save the scan as a 3D file.' },
-  // A browser's alone: src/main.ts hides it under the apps' native runtime, and under 8th Wall wherever WebXR is
-  // missing, as it is in the apps' web views (updateXrModeLink).
-  { name: 'Switch', text: 'switches between the 8th Wall and WebXR scanners, where this browser runs both.', places: ['browser'] },
-  { name: 'Account', text: 'signs you in, or says who is signed in.' },
-  { name: 'Help', text: 'opens this page.' },
+  { name: 'Room outline', text: '(an iPhone with LiDAR) also takes the room with RoomPlan when you tap Finish, while it is on.', places: ['phone'] },
+  { name: 'Check it lines up', text: 'checks a lined-up scan still sits where the place is.' },
+  { name: 'Scanning tips', text: 'opens this page.' },
+  { name: 'Discard scan', text: 'deletes the walk from this phone, once you say so.' },
 ]
 
 /** The Navigate line's last words, left out where the editor has no account chip. */
@@ -167,21 +158,23 @@ export function helpPlace(): HelpPlace {
 }
 
 /**
- * The scanner's Account item in More (ACCOUNT_ITEM_ID in ./account-chip.ts, named here so the editor's bundle does not
- * take in the scanner's account code), and the editor's account chip (viewer.html).
+ * The scanner keeps its account's state on `<body data-account>` (ACCOUNT_STATE_DATA in ./account-chip.ts, named here so
+ * the editor's bundle does not take in the scanner's account code). The editor has its account chip (viewer.html).
  */
-export const SCANNER_ACCOUNT_ID = 'account-rail-btn'
+export const SCANNER_ACCOUNT_DATA = 'account'
 export const EDITOR_ACCOUNT_ID = 'account-chip'
 
 /**
- * Whether the page Help opens over offers sign-in. The scanner draws its Account item hidden where there is nothing to
- * sign in to (./account-chip.ts), and the editor removes its chip when the server has sign-in off (src/viewer/viewer.ts).
- * An item whose state is not read yet counts as offered.
+ * Whether the page Help opens over offers sign-in. The scanner's state is `hidden` where there is nothing to sign in to
+ * (./account-chip.ts), and the editor removes its chip when the server has sign-in off (src/viewer/viewer.ts). A state
+ * not read yet counts as offered.
  */
-export function signInOffered(surface: HelpSurface, doc: Pick<Document, 'getElementById'>): boolean {
+export function signInOffered(
+  surface: HelpSurface,
+  doc: Pick<Document, 'getElementById'> & { body?: { dataset?: DOMStringMap } | null },
+): boolean {
   if (surface === 'editor') return doc.getElementById(EDITOR_ACCOUNT_ID) !== null
-  const item = doc.getElementById(SCANNER_ACCOUNT_ID) as { dataset?: DOMStringMap } | null
-  return item?.dataset?.['state'] !== 'hidden'
+  return doc.body?.dataset?.[SCANNER_ACCOUNT_DATA] !== 'hidden'
 }
 
 /** Opens the help page over `surface`. */

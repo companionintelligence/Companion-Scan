@@ -23,9 +23,9 @@ test.describe('XR8 mock scan flow', () => {
     // Mock dispatches xrloaded → provider starts → points accumulate, which is
     // where startArScan leaves off.
     await startArScan(page)
-    const first = await page.locator('#scan-stats').textContent()
+    const first = await page.locator('#camera-hud').getAttribute('data-points')
     await page.waitForTimeout(2500)
-    const later = await page.locator('#scan-stats').textContent()
+    const later = await page.locator('#camera-hud').getAttribute('data-points')
     expect(parseInt(later ?? '0', 10)).toBeGreaterThan(parseInt(first ?? '0', 10))
   })
 
@@ -45,8 +45,9 @@ test.describe('XR8 mock scan flow', () => {
     await expect
       .poll(async () => {
         const status = await page.locator('#status-text').textContent() ?? ''
-        const panelCount = await page.locator('#panel-toggle').getAttribute('data-count') ?? ''
-        return /object/.test(status) || /[1-9]/.test(panelCount)
+        // The camera's Things button names this walk's count in its label, "Things, N".
+        const things = Number(/(\d+)$/.exec(await page.locator('#things-btn').getAttribute('aria-label') ?? '')?.[1] ?? '0')
+        return /object/.test(status) || things > 0
       }, { timeout: 45_000, message: 'expected detections after capture' })
       .toBeTruthy()
   })

@@ -11,7 +11,7 @@
  *
  * `xhr.upload.onprogress` is the only way to report upload progress, and a
  * 1080p clip is large enough that a silent multi-second wait reads as a hang.
- * `wireContentUpload()` in `src/main.ts` uses XHR for the same reason.
+ * `sendIngest()` (./ingest-send.ts) uses XHR for the same reason.
  *
  * ## Why not the offline queue
  *

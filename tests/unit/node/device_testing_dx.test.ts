@@ -482,10 +482,11 @@ test('Procedure 6 judges a loss by the change in Δ across it: the reference of 
   const degraded = main.indexOf('[scan] tracking degraded (')
   const calibrationCall = main.indexOf('await runProjectCalibration({')
   assert.ok(scannerStart > 0 && scannerStart < readoutCall && readoutCall < calibrationCall && scannerStart < degraded && degraded < calibrationCall, 'the scanner loop, and with it the readout and the tracking lines, runs before the calibration card opens')
-  const page = read('index.html')
+  // The readout is the camera's (src/ui/fp/camera.ts builds it, since wave 29).
+  const camera = read('src/ui/fp/camera.ts')
   const styles = read('public/styles/app.css')
   assert.match(styles, /\.page-scan \.project-calibration-card \{[^}]*\bbottom:/, 'the card is a bottom sheet')
-  assert.ok(page.includes('<div id="pose-readout" aria-hidden="true"></div>') && !/\.page-scan #project-calibration \{[^}]*display:\s*none/.test(styles))
+  assert.ok(camera.includes("h(doc, 'div', '', { id: 'pose-readout', 'aria-hidden': 'true' })") && !/\.page-scan #project-calibration \{[^}]*display:\s*none/.test(styles))
   const upright = { x: 0, y: 0, z: 0, w: 1 }
   const turned = (deg: number) => ({ x: 0, y: Math.sin((deg * Math.PI) / 360), z: 0, w: Math.cos((deg * Math.PI) / 360) })
   const first = { position: { x: 0, y: 1.3, z: 0 }, rotation: upright }

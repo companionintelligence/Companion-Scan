@@ -25,6 +25,9 @@ import {
   apiUrl,
   isDesktopShell,
   isNativeShell,
+  parseServerAddress,
+  resolveApiUrl,
+  saveServerAddress,
   SHELL_SIGN_IN_CODES_KEY,
   SHELL_SIGN_IN_PENDING_KEY,
   shellSessionReady,
@@ -160,18 +163,28 @@ export function shellSignInPath(
 interface PendingSignIn {
   verifier: string
   state: string | null
+  /** A typed HTTPS server still waiting to become this device's server. */
+  target?: string
   /** The stored record, so a sign-in finished late clears only itself, never a newer one. */
   raw: string
+}
+
+function isTypedOrigin(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const parsed = parseServerAddress(value)
+  return parsed.ok && parsed.origin === value
 }
 
 function pendingSignIn(): PendingSignIn | null {
   const raw = readStorage(PENDING_KEY)
   if (!raw) return null
   try {
-    const pending = JSON.parse(raw) as { verifier?: unknown; state?: unknown; startedAt?: unknown }
+    const pending = JSON.parse(raw) as { verifier?: unknown; state?: unknown; startedAt?: unknown; target?: unknown }
     const fresh = typeof pending.startedAt === 'number' && Date.now() - pending.startedAt < PENDING_TTL_MS
     if (!fresh || typeof pending.verifier !== 'string') return null
-    return { verifier: pending.verifier, state: typeof pending.state === 'string' ? pending.state : null, raw }
+    const target = pending.target
+    if (target !== undefined && !isTypedOrigin(target)) return null
+    return { verifier: pending.verifier, state: typeof pending.state === 'string' ? pending.state : null, target, raw }
   } catch {
     return null
   }
@@ -190,21 +203,41 @@ export function systemBrowser(): ((url: string) => Promise<void>) | null {
   return browser ? (url) => browser.open({ url }) : null
 }
 
+/** The typed-address sheet can go away before the browser returns. A cancelled choice must never switch servers. */
+interface ServerChoice {
+  origin: string
+  signal: AbortSignal
+  onFinished(signedIn: boolean): void
+}
+let waiting: { raw: string; choice: ServerChoice } | null = null
+
 /**
  * Opens the server's sign-in in the system browser. The verifier and the state wait in storage
  * until the app comes back. Throws if this build cannot open the system browser, or if
  * the verifier cannot be saved: the return could not finish, so the browser stays shut.
  */
-export async function beginShellSignIn(): Promise<void> {
+export async function beginShellSignIn(choice?: ServerChoice): Promise<void> {
+  if (choice && !isTypedOrigin(choice.origin)) throw new Error('Invalid server address')
   const open = systemBrowser()
   if (!open) throw new Error('This build cannot open the system browser')
   const { verifier, challenge } = await createShellPkce()
   const state = base64url(crypto.getRandomValues(new Uint8Array(32)))
-  if (!writeStorage(PENDING_KEY, JSON.stringify({ verifier, state, startedAt: Date.now() }))) {
-    throw new Error('The sign-in could not be saved on this device')
+  if (choice?.signal.aborted) return
+  const raw = JSON.stringify({ verifier, state, startedAt: Date.now(), target: choice?.origin })
+  if (!writeStorage(PENDING_KEY, raw)) throw new Error('The sign-in could not be saved on this device')
+  waiting = choice ? { raw, choice } : null
+  const cancel = () => {
+    if (waiting?.raw === raw) waiting = null
+    if (readStorage(PENDING_KEY) === raw) writeStorage(PENDING_KEY, null)
   }
+  choice?.signal.addEventListener('abort', cancel, { once: true })
   const app = isDesktopShell() ? 'desktop' : (forcedPhoneRuntime() ?? 'phone')
-  await open(apiUrl(shellSignInPath(challenge, app, state)))
+  try {
+    await open(resolveApiUrl(choice?.origin ?? apiBase(), shellSignInPath(challenge, app, state)))
+  } catch (error) {
+    cancel()
+    throw error
+  }
 }
 
 /** The one-time code in a return to the app, or null when it has none of the shape the server makes. */
@@ -239,10 +272,10 @@ function returnState(url: string): string | null {
 type CodeExchange = { kind: 'token'; token: string } | { kind: 'refused' } | { kind: 'failed' }
 
 /** Trades `code`, with this app's verifier, for a session token. */
-async function exchangeCode(code: string, verifier: string): Promise<CodeExchange> {
+async function exchangeCode(server: string, code: string, verifier: string): Promise<CodeExchange> {
   let res: Response
   try {
-    res = await fetch(apiUrl('/authenticate/shell/exchange'), {
+    res = await fetch(resolveApiUrl(server, '/authenticate/shell/exchange'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code, verifier }),
@@ -310,20 +343,29 @@ export async function finishShellSignIn(url: string): Promise<boolean | null> {
   if (state !== null && state !== pending.state) return null
   // Read before the exchange: the person could change the server while it is on the wire, and a
   // session is kept with the server that issued it.
-  const server = apiBase()
+  const previous = apiBase()
+  const server = pending.target ?? previous
+  const choice = waiting?.raw === pending.raw ? waiting.choice : null
   if (state !== null) {
     writeStorage(PENDING_KEY, null)
     closeBrowserSheet()
-    const exchange = await exchangeCode(code, pending.verifier)
-    // Signed in only once the token is kept: without it the shell has no session to use.
-    return exchange.kind === 'token' && await keepShellSession(server, exchange.token)
   }
-  const exchange = await exchangeCode(code, pending.verifier)
-  if (exchange.kind === 'refused') return null
-  closeBrowserSheet()
-  if (exchange.kind === 'failed') return false
-  if (readStorage(PENDING_KEY) === pending.raw) writeStorage(PENDING_KEY, null)
-  return await keepShellSession(server, exchange.token)
+  const exchange = await exchangeCode(server, code, pending.verifier)
+  if (state === null) {
+    if (exchange.kind === 'refused') return null
+    closeBrowserSheet()
+    if (exchange.kind === 'token' && readStorage(PENDING_KEY) === pending.raw) writeStorage(PENDING_KEY, null)
+  }
+  // A late exchange may neither override a later selection nor leave a token for the wrong server in web storage.
+  if (choice?.signal.aborted || apiBase() !== previous || (choice && waiting?.choice !== choice)) return null
+  const signedIn = exchange.kind === 'token'
+    && (server === previous || saveServerAddress(server))
+    && apiBase() === server && await keepShellSession(server, exchange.token)
+  if (choice && !choice.signal.aborted) {
+    waiting = null
+    choice.onFinished(signedIn)
+  }
+  return signedIn
 }
 
 /**

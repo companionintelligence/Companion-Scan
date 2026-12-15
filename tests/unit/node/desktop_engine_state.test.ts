@@ -8,7 +8,7 @@
  * `timeout`) and wrote its reasons around it. The merge kept the skip and left the state it
  * started in, `failed`, so a desktop user who opened Scan a Place was told "The AR engine did not
  * load. Reload the page. If it keeps failing, the server may be down." That text reaches the
- * Start button, the #ar-help line and, through arRuntimeError, the permission banner. Reloading
+ * Start button, the #ar-help line and the overlay. Reloading
  * cannot add a file that is not in the bundle, and no server is involved.
  *
  * A phone in the native shell, whose ScanAR plugin reports that ARKit or ARCore can run, does not wait for
@@ -134,21 +134,19 @@ interface StartScreen {
   /** What #ar-help holds afterwards, and whether it is shown. */
   helpText: string
   helpShown: boolean
-  /** What went to the permission banner, which showArHelp falls back to when #ar-help is gone. */
-  banners: string[]
 }
 
 /**
  * main.ts's own showArHelp(), run for `reason` on a device with `userAgent` and page `origin`, on a
- * start screen that has #ar-help. The Start button's state, the banner and the DOM are stand-ins.
+ * start screen that has #ar-help. The Start button's state and the DOM are stand-ins.
  */
 function showArHelp(reason: string, userAgent: string, origin: string, desktopShell = false): StartScreen {
   const help = { textContent: '', innerHTML: '', hidden: true }
-  const screen: StartScreen = { startLabels: [], helpText: '', helpShown: false, banners: [] }
+  const screen: StartScreen = { startLabels: [], helpText: '', helpShown: false }
   // showArHelp() asks src/ui/platform-advice.ts's appShell() which app it runs in (FN-009). These pages are
   // the desktop app or a browser, never a phone app.
   const run = new Function(
-    'reason', 'setStartButtonState', 'navigator', 'location', 'document', 'showPermissionBanner', 'isDesktopShell', 'appShell',
+    'reason', 'setStartButtonState', 'navigator', 'location', 'document', 'isDesktopShell', 'appShell',
     stripTypeScriptTypes(`${topLevelFunction(main, 'showArHelp')}\nshowArHelp(reason)`),
   )
   run(
@@ -157,7 +155,6 @@ function showArHelp(reason: string, userAgent: string, origin: string, desktopSh
     { userAgent },
     { origin },
     { getElementById: (id: string) => (id === 'ar-help' ? help : null) },
-    (message: string) => { screen.banners.push(message) },
     () => desktopShell,
     () => (desktopShell ? 'desktop' : null),
   )
@@ -267,7 +264,6 @@ test('the desktop app: the start screen is given the device line, with no reload
     // line must not offer it as one; the app never captures, and the line says so.
     assert.equal(screen.helpText, 'The desktop app cannot capture. Scan on a phone.', `${origin}: the line says what the app is for`)
     assert.doesNotMatch(screen.helpText, /tauri|localhost|open this on a phone/i, `${origin}: the webview's origin is not offered to a phone`)
-    assert.deepEqual(screen.banners, [], `${origin}: #ar-help is there, so the permission banner is not the fallback`)
   }
 })
 
@@ -316,7 +312,7 @@ test('source shape: one reason feeds the overlay, the start screen and the Start
   assert.match(
     written,
     /overlay\.setStatus\(reason\)[\s\S]*showArHelp\(reason(?:, buildRuntime)?\)[\s\S]*arRuntimeError = reason/,
-    'the Start button and #ar-help (showArHelp), the overlay, and the permission banner (arRuntimeError) all read the one ladder',
+    'the Start button and #ar-help (showArHelp), the overlay and a Start tap (arRuntimeError) all read the one ladder',
   )
 })
 
@@ -420,15 +416,17 @@ function buildWebRuntime(stands: {
   /** The browser has an immersive AR session. An app's WebView, where native sessions run, does not. */
   immersive?: boolean
   eighthWallLoaded?: () => boolean
+  /** What Details says was tried when no runtime starts (0016). */
+  startTried?: { browser: boolean }
 }): () => Promise<unknown> {
   const build = new Function(
     'waitForXR8', 'XR8_LOAD_TIMEOUT_MS', 'createEighthWallProvider', 'createWebXRProvider',
-    'isImmersiveARSupported', 'webRuntimeOrder', 'FallbackARProvider', 'eighthWallLoaded',
+    'isImmersiveARSupported', 'webRuntimeOrder', 'FallbackARProvider', 'eighthWallLoaded', 'startTried',
     `${webRuntimeSource()}\nreturn createWebRuntimeProvider`,
   )
   return build(
     stands.waitForXR8, 90_000, stands.createEighthWallProvider, stands.createWebXRProvider,
-    async () => stands.immersive ?? false, webRuntimeOrder, FallbackARProvider, stands.eighthWallLoaded ?? (() => false),
+    async () => stands.immersive ?? false, webRuntimeOrder, FallbackARProvider, stands.eighthWallLoaded ?? (() => false), stands.startTried ?? { browser: false },
   ) as () => Promise<unknown>
 }
 
@@ -438,6 +436,8 @@ interface WebRuntimeRun {
   /** Which factories it called, in order. */
   made: string[]
   waits: number[]
+  /** Whether it noted that the browser was tried. */
+  browserTried: boolean
 }
 
 const EIGHTH_WALL = { runtime: '8th Wall provider' }
@@ -446,7 +446,9 @@ const WEBXR = { runtime: 'WebXR provider' }
 async function webRuntime(waited: Waited, factories: { eighthWall?: () => Promise<unknown>, immersive?: boolean } = {}): Promise<WebRuntimeRun> {
   const made: string[] = []
   const waits: number[] = []
+  const startTried = { browser: false }
   const createWebRuntimeProvider = buildWebRuntime({
+    startTried,
     immersive: factories.immersive,
     waitForXR8: async (timeoutMs: number) => { waits.push(timeoutMs); return waited },
     createEighthWallProvider: async () => {
@@ -461,7 +463,8 @@ async function webRuntime(waited: Waited, factories: { eighthWall?: () => Promis
   const quiet = console.warn
   console.warn = () => undefined
   try {
-    return { outcome: await createWebRuntimeProvider(), made, waits }
+    const outcome = await createWebRuntimeProvider()
+    return { outcome, made, waits, browserTried: startTried.browser }
   } finally {
     console.warn = quiet
   }
@@ -472,6 +475,7 @@ test('the web runtime a native session falls back to: 8th Wall when its engine l
   assert.equal(run.outcome, EIGHTH_WALL)
   assert.deepEqual(run.made, ['8thwall'])
   assert.deepEqual(run.waits, [90_000], 'the wait is the one the boot uses, with the same bound')
+  assert.equal(run.browserTried, true, 'Details can say the browser was tried')
 })
 
 test('the web runtime a native session falls back to: WebXR when the engine failed or timed out, and 8th Wall is not even tried', async () => {

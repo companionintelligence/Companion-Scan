@@ -1,39 +1,48 @@
 /**
- * The words for what a scan holds (src/ui/scan-summary.ts): the status line while walking, the Stop question, and the
- * card after it.
+ * The words for what a walk holds and what its save leaves for the page that loads after it (src/ui/scan-summary.ts):
+ * the status line while walking, the room to open and the toast over it.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-scan-summary.test.ts
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { framesLine, rememberSavedScan, showSavedScanCard, tallyLine, unreadLine } from '../../../src/ui/scan-summary.ts'
-import { FakeWindow } from './support/fake-event-dom.ts'
+import { readFileSync } from 'node:fs'
+import { rememberSavedScan, savedNews, takeSavedScan, tallyLine, type SavedScan } from '../../../src/ui/scan-summary.ts'
+import { LAST_SAVED_SCAN_KEY } from '../../../src/shared/storage-keys.ts'
+
+const saved = (over: Partial<SavedScan> = {}): SavedScan => ({
+  where: 'uploaded', projectId: 'home', areaId: 'living', name: 'Living room', held: 0, ...over,
+})
 
 test('the line counts photos and objects, or photos still being read while any wait', () => {
-  assert.equal(tallyLine({ photos: 1, objects: 4, frames: 0 }), '1 photo · 4 objects')
-  assert.equal(tallyLine({ photos: 12, objects: 8, frames: 0, unread: 3 }), '12 photos · 3 being read')
-  assert.equal(tallyLine({ photos: 12, objects: 8, frames: 0, unread: 0 }), '12 photos · 8 objects')
+  assert.equal(tallyLine({ photos: 1, objects: 4 }), '1 photo · 4 objects')
+  assert.equal(tallyLine({ photos: 12, objects: 8, unread: 3 }), '12 photos · 3 being read')
+  assert.equal(tallyLine({ photos: 12, objects: 8, unread: 0 }), '12 photos · 8 objects')
 })
 
 test('the walking line fits the status row on one line', () => {
   // mock-scanner-startup-budget holds the steady status to 28 characters.
-  assert.ok(tallyLine({ photos: 999, objects: 999, frames: 0, unread: 6 }).length <= 28)
-  assert.ok(tallyLine({ photos: 999, objects: 999, frames: 0 }).length <= 28)
+  assert.ok(tallyLine({ photos: 999, objects: 999, unread: 6 }).length <= 28)
+  assert.ok(tallyLine({ photos: 999, objects: 999 }).length <= 28)
 })
 
-test('the Stop question says what is unread and whether camera frames went', () => {
-  assert.equal(unreadLine(1), '1 photo still being identified.')
-  assert.equal(unreadLine(3), '3 photos still being identified.')
-  assert.match(framesLine({ photos: 2, objects: 0, frames: 19 }), /^19 camera frames sent/)
-  assert.match(framesLine({ photos: 2, objects: 0, frames: 0 }), /turn on Stream under More/)
+test('A17c: a scan the server has says its room was saved; one kept on this phone says nothing the sheet has said', () => {
+  assert.deepEqual(savedNews(saved()), { message: 'Living room saved', kind: 'ok' })
+  assert.equal(savedNews(saved({ where: 'queued' })), null)
 })
 
-test('camera frames still waiting are said to be deleted if the app is closed first, on the question and on the card', (t) => {
-  const one = '1 camera frame still waiting to be sent. It is deleted, unsent, if you close the app first.'
-  const three = '3 camera frames still waiting to be sent. They are deleted, unsent, if you close the app first.'
-  assert.equal(framesLine({ photos: 2, objects: 0, frames: 0, waiting: 1 }), one)
-  assert.equal(framesLine({ photos: 2, objects: 0, frames: 19, waiting: 3 }), `19 camera frames sent to your server. ${three}`)
+test('photos for 3D still on this phone are said to be deleted if the app is closed first, saved or not', () => {
+  assert.deepEqual(savedNews(saved({ held: 3 })), {
+    message: 'Living room saved. 3 photos for 3D are waiting to send. They\'re deleted if you close the app first.',
+    kind: 'warn',
+  })
+  assert.deepEqual(savedNews(saved({ where: 'queued', held: 1 })), {
+    message: '1 photo for 3D is waiting to send. It\'s deleted if you close the app first.',
+    kind: 'warn',
+  })
+})
 
+test('what a save leaves is read once and what an older app left is not read at all', (t) => {
   const kept = new Map<string, string>()
   const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) }
   const before = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
@@ -42,12 +51,21 @@ test('camera frames still waiting are said to be deleted if the app is closed fi
     if (before) Object.defineProperty(globalThis, 'sessionStorage', before)
     else delete (globalThis as { sessionStorage?: unknown }).sessionStorage
   })
-  const { document } = new FakeWindow()
-  const paths = document.createElement('div')
-  paths.id = 'start-paths'
-  document.body.append(paths)
-  rememberSavedScan({ photos: 2, objects: 1, frames: 0, waiting: 3, where: 'queued', signIn: true })
-  assert.ok(showSavedScanCard(() => {}, () => {}, document as unknown as Document))
-  const card = document.getElementById('saved-scan-card')!
-  assert.equal(card.findAll((element) => element.tagName === 'P')[0]!.textContent, `2 photos · 1 object. Sign in to send it to your server. ${three}`)
+  assert.equal(takeSavedScan(), null)
+  rememberSavedScan(saved({ areaId: null }))
+  assert.deepEqual(takeSavedScan(), saved({ areaId: null }))
+  assert.equal(takeSavedScan(), null, 'a reload says nothing')
+
+  kept.set(LAST_SAVED_SCAN_KEY, JSON.stringify({ photos: 2, objects: 1, frames: 0, where: 'kept', model: 'a.glb' }))
+  assert.equal(takeSavedScan(), null)
+  assert.equal(kept.size, 0)
+})
+
+// Node cannot load the scanner's boot code, so its source is read here; mock-footprint-finish.spec.ts runs it.
+test('the scanner hands the saved room and its toast to Home and the sheet names a room only when one opens', () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /const saved = takeSavedScan\(\)/)
+  assert.match(main, /savedNews: saved \? savedNews\(saved\) : null/)
+  assert.match(main, /const roomToOpen = \(end: WalkEnd\): string => \(end\.areaId \? end\.name : ''\)/)
+  assert.equal(main.match(/kind: '(?:kept-model|offline)', name: roomToOpen\(end\)/g)?.length, 3)
 })

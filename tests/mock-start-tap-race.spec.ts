@@ -1,15 +1,19 @@
 /**
- * A Scan tap that lands before project selection is ready must not be lost.
+ * A Scan a room tap that lands before the place list is ready must not be lost.
  *
  * Regression: main() enables #start-ar-btn at the top of the boot, before it has
  * opened its IndexedDB stores and asked the server for the Place list (src/main.ts,
- * "Start-AR gesture gate"). The click handler answered a tap in that window with a
- * status line and nothing else, so the Place picker never opened and the person had
- * to tap again. On a quick machine the window is a few milliseconds and nobody sees
- * it; on a loaded one, or a slow phone, it is seconds, and about one start-AR spec in
- * 25 timed out waiting for #place-skip-btn.
+ * "Start-AR gesture gate"). The click handler once answered a tap in that window
+ * with a status line and nothing else, so the person had to tap again. On a quick
+ * machine the window is a few milliseconds and nobody sees it; on a loaded one, or
+ * a slow phone, it is seconds, and about one start-AR spec in 25 timed out.
  *
- * Timing cannot reproduce that reliably, so this holds the window open instead: an
+ * Since Home (docs/factory/29-footprint-redesign/0004) the tap starts the walk in
+ * the place Home shows, with no sheet first: the motion permission is asked inside
+ * the tap, and AR starts as soon as the boot reaches it. Location, which needs the
+ * stores, is started once they are open.
+ *
+ * Timing cannot reproduce that window reliably, so this holds it open instead: an
  * init script keeps every IndexedDB open() from completing until the test releases
  * it. By then the button is enabled and its handler is live, which is the state a
  * real early tap meets.
@@ -28,30 +32,26 @@ test.use({
 
 interface BootProbe {
   __releaseStoreOpens: () => void
-  __pickerOpens: number
 }
 
+/** The line main() logs once AR has started, which a second start would log again. */
+const STARTED = '[main] Room scanner started'
+
 /**
- * Hold the stores closed until `releaseStores()`, and count Place picker opens.
+ * Hold the stores closed until `releaseStores()`.
  *
- * The two stores main() awaits before project selection is ready (the scan
- * database and the project database) wrap `indexedDB.open()` in a promise that
- * resolves from `request.onsuccess`. The request is the real one, so
- * `onupgradeneeded` still runs when it should (a schema that never gets created
- * would be a different bug) and only the success callback waits for the gate.
- *
- * Every open of the sheet asks the server for the Place list once, while the sheet
- * is showing; that is the one thing it does that cannot be done twice by accident,
- * so counting those requests counts the opens. `resolveInitialProject()` asks for
- * the same list too, but before the sheet exists, and is not counted.
+ * The two stores main() awaits before the place list is read (the scan database
+ * and the project database) wrap `indexedDB.open()` in a promise that resolves
+ * from `request.onsuccess`. The request is the real one, so `onupgradeneeded`
+ * still runs when it should (a schema that never gets created would be a
+ * different bug) and only the success callback waits for the gate.
  */
-async function holdStoresAndCountPickerOpens(page: Page): Promise<void> {
+async function holdStores(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const probe = window as unknown as BootProbe
     let release: () => void = () => {}
     const gate = new Promise<void>((resolve) => { release = resolve })
     probe.__releaseStoreOpens = release
-    probe.__pickerOpens = 0
 
     const realOpen = IDBFactory.prototype.open
     IDBFactory.prototype.open = function (this: IDBFactory, ...args: Parameters<IDBFactory['open']>) {
@@ -67,73 +67,60 @@ async function holdStoresAndCountPickerOpens(page: Page): Promise<void> {
       })
       return request
     }
-
-    const realFetch = window.fetch
-    window.fetch = function (this: typeof globalThis, ...args: Parameters<typeof fetch>) {
-      const target = args[0]
-      const url = typeof target === 'string' ? target : target instanceof URL ? target.href : target.url
-      if (/\/projects$/.test(url) && document.getElementById('place-sheet')?.hidden === false) {
-        probe.__pickerOpens += 1
-      }
-      return realFetch.apply(this, args)
-    }
   })
 }
 
 const releaseStores = (page: Page) =>
   page.evaluate(() => (window as unknown as BootProbe).__releaseStoreOpens())
 
-const pickerOpens = (page: Page) =>
-  page.evaluate(() => (window as unknown as BootProbe).__pickerOpens)
+/** Counts the times AR started on `page`. */
+function countStarts(page: Page): () => number {
+  let starts = 0
+  page.on('console', (message) => { if (message.text().includes(STARTED)) starts += 1 })
+  return () => starts
+}
 
-test.describe('a Scan tap before project selection is ready', () => {
+test.describe('a Scan a room tap before the place list is ready', () => {
   test.setTimeout(90_000)
 
-  test('is answered with the Place picker once selection is ready', async ({ page }) => {
-    await holdStoresAndCountPickerOpens(page)
+  test('starts the walk once the boot reaches it, with no second tap', async ({ page }) => {
+    await holdStores(page)
+    const starts = countStarts(page)
     await page.goto('/?mock=xr8')
 
     // Enablement is what marks the handler live (mock-ftue.spec.ts holds the button to
-    // that). With the stores held it comes while project selection is not ready.
+    // that). With the stores held it comes while the place list is not read.
     const scan = page.locator('#start-ar-btn')
     await expect(scan).toBeEnabled({ timeout: 30_000 })
     await scan.click()
 
-    // The tap landed in the window: the handler said so, and there is no sheet yet.
-    // This much the old code did too, which is why it is asserted — a click that
-    // reached the sheet-less handler is what makes the rest of the test mean something.
-    await expect(page.locator('#status-text')).toContainText(/Preparing project/, { timeout: 5_000 })
-    await expect(page.locator('#place-skip-btn')).toBeHidden()
+    // The tap landed in the window: it is taken, and AR waits for the boot. Home stays up meanwhile.
+    await expect(page.locator('#status-text')).toContainText(/Starting AR/, { timeout: 5_000 })
+    await expect(page.locator('#start-screen')).toHaveCount(1)
+    expect(starts()).toBe(0)
 
-    // The stores finish opening. The tap is still owed its answer.
+    // The stores finish opening, and the walk the tap asked for starts.
     await releaseStores(page)
-    await expect(page.locator('#place-skip-btn')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('#start-screen')).toHaveCount(0, { timeout: 20_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
+    expect(starts()).toBe(1)
   })
 
-  test('twice opens one picker, and the next tap opens it again', async ({ page }) => {
-    await holdStoresAndCountPickerOpens(page)
+  test('twice starts one walk', async ({ page }) => {
+    await holdStores(page)
+    const starts = countStarts(page)
     await page.goto('/?mock=xr8')
 
     const scan = page.locator('#start-ar-btn')
-    const skip = page.locator('#place-skip-btn')
     await expect(scan).toBeEnabled({ timeout: 30_000 })
     await scan.click()
     await scan.click()
-    await expect(page.locator('#status-text')).toContainText(/Preparing project/, { timeout: 5_000 })
-    await expect(skip).toBeHidden()
+    await expect(page.locator('#status-text')).toContainText(/Starting AR/, { timeout: 5_000 })
 
     await releaseStores(page)
-    await expect(skip).toBeVisible({ timeout: 15_000 })
-    // Both asks were issued in one go, so by the time the sheet shows, a second open
-    // would already have counted itself.
-    expect(await pickerOpens(page), 'the two early taps share one open').toBe(1)
-
-    // The early taps are spent, not wedged in: Back closes the sheet, and a tap made
-    // now, with project selection ready, opens it the way it always did.
-    await page.locator('#place-back-btn').click()
-    await expect(skip).toBeHidden()
-    await scan.click()
-    await expect(skip).toBeVisible({ timeout: 15_000 })
-    expect(await pickerOpens(page), 'a live tap opens it once more').toBe(2)
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
+    // Give a second start, had one been queued, the time to log itself.
+    await page.waitForTimeout(1_000)
+    expect(starts(), 'the two early taps start one walk').toBe(1)
   })
 })

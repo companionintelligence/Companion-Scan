@@ -15,8 +15,8 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
-import { openScanMore } from './support/scan-more'
-import { dismissPlacePicker } from './support/start-scan'
+import { WALK_COPY } from '../src/ui/fp/walk-copy'
+import { openScanHistory, openScanMore } from './support/scan-more'
 import { openScanSheet } from './support/scan-sheet'
 
 // A neutral last-resort default: localhost on VITE_PORT's own default (vite.config.ts). Set VITE_URL to the
@@ -45,36 +45,34 @@ async function clickStartAR(page: Page) {
   // The button ships disabled and is enabled once main.ts has attached its
   // click handler at the top of boot; wait for that rather than for paint.
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-  await page.locator('#start-ar-btn').click()
   // Not startArScan: callers here navigate themselves, to BASE_URL rather than
-  // the mock runtime, so only the picker step is shared.
-  await dismissPlacePicker(page)
+  // the mock runtime. Scan a room starts the walk with no sheet first.
+  await page.locator('#start-ar-btn').click()
 }
 
 // ── App load ──────────────────────────────────────────────────────────────────
 
 test.describe('App loads', () => {
-  test('page renders start screen', async ({ page }) => {
+  test('page renders Home', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#start-title')).toHaveText('Companion Scan')
+    await expect(page.locator('#home-topbar .fp-brand')).toHaveText('Companion Scan')
     await expect(page.locator('#start-ar-btn')).toBeVisible()
-    // The method's title, as renderCaptureChoice() writes it for the default subject (a room).
-    await expect(page.locator('#start-ar-btn')).toContainText('Walk the room')
+    // Scan a room, pinned at the foot of Home (A06, A07).
+    await expect(page.locator('#start-ar-btn')).toContainText('Scan a room')
   })
 
-  test('status bar is visible and initialising', async ({ page }) => {
+  test('the status line is kept in the camera, out of sight: its lines are shown as toasts', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#status-text')).toBeVisible()
+    // Wave 29's 0007 moved it from the page's top bar into the camera (src/ui/fp/camera.ts).
+    await expect(page.locator('#camera-hud #status-text')).toHaveCount(1)
+    await expect(page.locator('#status-text')).toBeHidden()
   })
 
-  test('panel toggle button is present', async ({ page }) => {
+  test('the camera has its Things button, which names the count', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#panel-toggle')).toBeVisible()
-  })
-
-  test('history button is present, in the More sheet', async ({ page }) => {
-    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#scanner-action-rail > #history-btn')).toHaveCount(1)
+    // The camera is hidden on Home until a walk starts, so this is in the page rather than on screen.
+    await expect(page.locator('#camera-hud #things-btn')).toHaveCount(1)
+    await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', /^Things, \d+$/)
   })
 
   test('PWA manifest is linked', async ({ page }) => {
@@ -321,9 +319,15 @@ test.describe('Side panel', () => {
     await expect(panel).not.toHaveClass(/open/)
   })
 
-  test('clicking panel toggle opens the panel', async ({ page }) => {
-    await page.locator('#panel-toggle').click()
-    await expect(page.locator('#side-panel')).toHaveClass(/open/)
+  test('Things opens the Things sheet, not the side panel', async ({ page }) => {
+    // The camera shows over a walk; with no walk here it is shown by hand, as src/main.ts shows it.
+    await page.evaluate(() => {
+      const hud = document.getElementById('camera-hud')
+      if (hud) { hud.hidden = false; hud.classList.remove('is-loading') }
+    })
+    await page.locator('#things-btn').click()
+    await expect(page.locator('dialog.fp-things-sheet[open]')).toBeVisible()
+    await expect(page.locator('#side-panel')).not.toHaveClass(/open/)
   })
 })
 
@@ -340,32 +344,27 @@ test.describe('History drawer', () => {
     await expect(page.locator('#history-drawer')).not.toHaveClass(/open/)
   })
 
-  test('clicking history button opens the drawer', async ({ page }) => {
-    await openScanMore(page)
-    await page.locator('#history-btn').click()
+  // The drawer has no button during a walk since the rail went (wave 29's 0008), until the Room page (0011): the dev
+  // build's hook opens it, as a tap there will.
+  test('the drawer opens', async ({ page }) => {
+    await openScanHistory(page)
     await expect(page.locator('#history-drawer')).toHaveClass(/open/)
   })
 
   test('clicking close button closes the drawer', async ({ page }) => {
-    await openScanMore(page)
-    await page.locator('#history-btn').click()
-    await expect(page.locator('#history-drawer')).toHaveClass(/open/)
+    await openScanHistory(page)
     await page.locator('#history-close').click()
     await expect(page.locator('#history-drawer')).not.toHaveClass(/open/)
   })
 
   test('pressing Escape closes the drawer', async ({ page }) => {
-    await openScanMore(page)
-    await page.locator('#history-btn').click()
-    await expect(page.locator('#history-drawer')).toHaveClass(/open/)
+    await openScanHistory(page)
     await page.keyboard.press('Escape')
     await expect(page.locator('#history-drawer')).not.toHaveClass(/open/)
   })
 
   test('clicking backdrop closes the drawer', async ({ page }) => {
-    await openScanMore(page)
-    await page.locator('#history-btn').click()
-    await expect(page.locator('#history-drawer')).toHaveClass(/open/)
+    await openScanHistory(page)
 
     // The backdrop is what the sheet leaves showing above it, so the point comes from the sheet's real box,
     // once it has slid up.
@@ -400,144 +399,114 @@ test.describe('AR flow (simulated)', () => {
 // ── UI layout positions ────────────────────────────────────────────────────────
 
 test.describe('UI element positions', () => {
-  test('status bar is in the top-left quadrant', async ({ page }) => {
+  /** Shows the camera (src/ui/fp/camera.ts) over a page with no start screen, as a walk does, and returns its parts' boxes. */
+  async function cameraBoxes(page: import('@playwright/test').Page, selectors: string[]) {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    const box = await page.locator('#status-bar').boundingBox()
-    expect(box).toBeTruthy()
-    if (box) {
-      const vw = page.viewportSize()?.width ?? 400
-      const vh = page.viewportSize()?.height ?? 800
-      // left half, top half
-      expect(box.x).toBeLessThan(vw / 2)
-      expect(box.y).toBeLessThan(vh / 2)
-    }
+    await page.locator('#camera-hud').waitFor({ state: 'attached' })
+    return page.evaluate((list) => {
+      document.getElementById('start-screen')?.remove()
+      const hud = document.getElementById('camera-hud')!
+      hud.hidden = false
+      hud.classList.remove('is-loading')
+      return list.map((selector) => {
+        const el = hud.querySelector<HTMLElement>(selector)!
+        const rect = el.getBoundingClientRect()
+        return { selector, display: getComputedStyle(el).display, x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right, bottom: rect.bottom }
+      })
+    }, selectors)
+  }
+
+  test('the camera: the timer and More along the top, the coach under them, the map at the bottom left over the well', async ({ page }) => {
+    const [timer, more, coach, panel, well] = await cameraBoxes(page, ['.fp-cam-timer', '#scan-more-btn', '.fp-coach', '.fp-cam-panel', '.fp-cam-well'])
+    const vw = page.viewportSize()?.width ?? 400
+    const vh = page.viewportSize()?.height ?? 800
+    expect(timer!.x).toBeLessThan(vw / 2)
+    expect(timer!.bottom).toBeLessThan(80)
+    expect(more!.right).toBeGreaterThan(vw / 2)
+    expect(more!.bottom).toBeLessThan(80)
+    expect(coach!.y).toBeGreaterThanOrEqual(Math.max(timer!.bottom, more!.bottom))
+    expect(Math.abs(coach!.x + coach!.width / 2 - vw / 2), 'the coach is centred').toBeLessThan(2)
+    expect(panel!.width).toBe(136)
+    expect(panel!.x).toBeLessThan(vw / 2)
+    expect(panel!.bottom, 'the map sits 12 px above the well').toBeCloseTo(well!.y - 12, 0)
+    expect(well!.bottom).toBeCloseTo(vh, 0)
+    expect(well!.width).toBeCloseTo(vw, 0)
   })
 
-  test('status, compass, and autosave share one top-left HUD widget', async ({ page }) => {
-    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    const result = await page.evaluate(() => {
-      const hud = document.getElementById('hud-panel')
-      return {
-        statusInside: hud?.contains(document.getElementById('status-bar')) ?? false,
-        compassInside: hud?.contains(document.getElementById('compass-ring')) ?? false,
-        geoInside: hud?.contains(document.getElementById('geo-chip')) ?? false,
-        autosaveInside: hud?.contains(document.getElementById('autosave-status')) ?? false,
-        oldFloatingGeo: Boolean(document.getElementById('geo-indicator')),
-      }
-    })
-    expect(result.statusInside).toBeTruthy()
-    expect(result.compassInside).toBeTruthy()
-    expect(result.geoInside).toBeTruthy()
-    expect(result.autosaveInside).toBeTruthy()
-    expect(result.oldFloatingGeo).toBeFalsy()
-  })
-
-  test('quality overlay is in the top-left HUD panel', async ({ page }) => {
-    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await page.evaluate(() => {
-      const el = document.getElementById('quality-overlay')
-      if (el) el.style.display = 'flex'
-    })
-    const box = await page.locator('#quality-overlay').boundingBox()
-    expect(box).toBeTruthy()
-    if (box) {
-      const vw = page.viewportSize()?.width ?? 400
-      const vh = page.viewportSize()?.height ?? 800
-      // left half, top half — inside the HUD panel
-      expect(box.x).toBeLessThan(vw / 2)
-      expect(box.y).toBeLessThan(vh / 2)
-    }
-  })
-
-  test('infer-dialog is in the top-left quadrant when visible', async ({ page }) => {
-    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
+  test('the latest scan card sits above the map, across the camera', async ({ page }) => {
+    const [panel] = await cameraBoxes(page, ['.fp-cam-panel'])
     await page.evaluate(() => {
       const el = document.getElementById('infer-dialog')
       if (el) { el.classList.add('visible'); el.style.pointerEvents = 'all' }
     })
     const box = await page.locator('#infer-dialog').boundingBox()
     expect(box).toBeTruthy()
-    if (box) {
-      const vw = page.viewportSize()?.width ?? 400
-      // left half
-      expect(box.x).toBeLessThan(vw / 2)
-    }
+    if (box) expect(box.y + box.height).toBeLessThanOrEqual(panel!.y)
   })
 
-  test('RTC stream badge is hidden by default', async ({ page }) => {
+  test('the LIVE badge is hidden until the feed streams', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
     const display = await page.locator('#rtc-stream-btn').evaluate((el) => window.getComputedStyle(el).display)
     expect(display).toBe('none')
   })
 
-  test('RTC stream badge is in the top-left HUD panel when shown', async ({ page }) => {
-    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await page.evaluate(() => {
-      const el = document.getElementById('rtc-stream-btn') as HTMLElement | null
-      if (el) el.style.display = 'flex'
-    })
+  test('the LIVE badge sits in the camera\'s top row when shown', async ({ page }) => {
+    const [top] = await cameraBoxes(page, ['.fp-cam-top'])
+    await page.evaluate(() => document.getElementById('rtc-stream-btn')?.classList.add('is-visible'))
     const box = await page.locator('#rtc-stream-btn').boundingBox()
     expect(box).toBeTruthy()
     if (box) {
-      const vw = page.viewportSize()?.width ?? 400
-      const vh = page.viewportSize()?.height ?? 800
-      // left half, top half (since it is unified inside the HUD panel)
-      expect(box.x).toBeLessThan(vw / 2)
-      expect(box.y).toBeLessThan(vh / 2)
+      expect(box.y).toBeGreaterThanOrEqual(top!.y)
+      expect(box.y + box.height).toBeLessThanOrEqual(top!.bottom)
     }
   })
 
-  test('capture bar runs along the bottom, and the More sheet holds the rest above it', async ({ page }) => {
-    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await page.evaluate(() => document.getElementById('start-screen')?.remove())
-    const boxesOf = (ids: string[]) => page.evaluate((list) => list.map((id) => {
-      const el = document.getElementById(id)!
+  test('Things and Finish fill the well, and More holds the walk\'s other rows in its sheet', async ({ page }) => {
+    const [things, finish, well] = await cameraBoxes(page, ['#things-btn', '#stop-scan-btn', '.fp-cam-well'])
+    const viewport = page.viewportSize() ?? { width: 390, height: 844 }
+    for (const box of [things!, finish!]) {
+      expect(box.height, box.selector).toBeGreaterThanOrEqual(47)
+      expect(box.y, box.selector).toBeGreaterThanOrEqual(well!.y)
+      expect(box.bottom, box.selector).toBeLessThanOrEqual(well!.bottom)
+    }
+    expect(things!.right).toBeLessThanOrEqual(finish!.x)
+    expect(finish!.width, 'Finish is 160 wide').toBe(160)
+
+    // More is a sheet over the camera (A14) whose rows are built again on each opening, so they are read inside it.
+    await openScanMore(page)
+    const sheet = page.locator('dialog.fp-more-sheet[open]')
+    const sheetBox = await sheet.boundingBox()
+    if (!sheetBox) throw new Error('More has no box')
+    const rows = await sheet.locator('.fp-list .fp-row').evaluateAll((els) => els.map((el) => {
       const rect = el.getBoundingClientRect()
       return {
-        id, parent: el.parentElement?.id, display: getComputedStyle(el).display,
+        title: el.querySelector('.fp-row-title')?.textContent ?? '',
         x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right, bottom: rect.bottom,
       }
-    }), ids)
-    const viewport = page.viewportSize() ?? { width: 390, height: 844 }
-
-    const bar = await boxesOf(['panel-toggle', 'add-tag-btn', 'capture-btn', 'scan-more-btn', 'stop-scan-btn'])
-    for (const box of bar) {
-      expect(box.parent, box.id).toBe('scan-bar')
-      expect(box.width, box.id).toBeGreaterThanOrEqual(47)
-      expect(box.height, box.id).toBeGreaterThanOrEqual(47)
-      expect(box.x, box.id).toBeGreaterThanOrEqual(0)
-      expect(box.right, box.id).toBeLessThanOrEqual(viewport.width)
-      expect(box.bottom, box.id).toBeGreaterThan(viewport.height - 120)
+    }))
+    // Room outline and Check it lines up are offered only where they work (an iPhone with LiDAR, a lined-up walk), so
+    // they may be missing; the rest are on every walk.
+    expect(rows.map((row) => row.title)).toEqual(expect.arrayContaining([
+      WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.recordPerson, WALK_COPY.tips,
+    ]))
+    await expect(sheet.locator('#stream-btn'), 'Photos for 3D\'s switch is in the sheet while it is open').toBeVisible()
+    await expect(sheet.locator('#discard-scan-btn')).toBeVisible()
+    for (const row of rows) {
+      expect(row.height, row.title).toBeGreaterThanOrEqual(47)
+      expect(row.x, row.title).toBeGreaterThanOrEqual(sheetBox.x - 0.5)
+      expect(row.right, row.title).toBeLessThanOrEqual(Math.min(viewport.width, sheetBox.x + sheetBox.width) + 0.5)
     }
-    for (let i = 0; i < bar.length - 1; i++) expect(bar[i]!.right, bar[i]!.id).toBeLessThanOrEqual(bar[i + 1]!.x)
-
-    await openScanMore(page)
-    const sheet = await boxesOf(['xr-mode-link', 'viewer-link', 'stream-btn', 'auto-capture-btn', 'person-capture-btn', 'history-btn', 'finish-scan-btn'])
-    // #xr-mode-link is hidden by design on engines without WebXR (updateXrModeLink),
-    // so the user is not sent to a dead-end page — Safari/WebKit is exactly that
-    // case. Only the WebXR link may be hidden; anything else missing is a bug.
-    const hidden = sheet.filter((b) => b.display === 'none')
-    expect(hidden.map((b) => b.id)).toEqual(hidden.length ? ['xr-mode-link'] : [])
-
-    const visible = sheet.filter((b) => b.display !== 'none')
-    const barTop = Math.min(...bar.map((b) => b.y))
-    for (const box of visible) {
-      expect(box.parent, box.id).toBe('scanner-action-rail')
-      expect(box.width, box.id).toBeGreaterThanOrEqual(47)
-      expect(box.height, box.id).toBeGreaterThanOrEqual(47)
-      expect(box.bottom, box.id).toBeLessThanOrEqual(barTop)
-      expect(box.right, box.id).toBeLessThanOrEqual(viewport.width)
-    }
-    for (const [i, a] of visible.entries()) {
-      for (const b of visible.slice(i + 1)) {
+    for (const [i, a] of rows.entries()) {
+      for (const b of rows.slice(i + 1)) {
         const apart = a.right <= b.x || b.right <= a.x || a.bottom <= b.y || b.bottom <= a.y
-        expect(apart, a.id + ' and ' + b.id + ' do not overlap').toBeTruthy()
+        expect(apart, a.title + ' and ' + b.title + ' do not overlap').toBeTruthy()
       }
     }
   })
 
   test('capture button starts enabled and managed by busy state only', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
+    await page.locator('#capture-btn').waitFor({ state: 'attached' })
     const state = await page.locator('#capture-btn').evaluate((el) => ({
       disabled: (el as HTMLButtonElement).disabled,
       ariaBusy: el.getAttribute('aria-busy'),
@@ -550,8 +519,14 @@ test.describe('UI element positions', () => {
 
   test('capture button remains the tap target for repeated presses', async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
+    await page.locator('#capture-btn').waitFor({ state: 'attached' })
     await page.evaluate(() => {
       document.getElementById('start-screen')?.remove()
+      // The shutter is the camera's, shown while Auto photos is off (decision 6).
+      const hud = document.getElementById('camera-hud')!
+      hud.hidden = false
+      hud.classList.remove('is-loading')
+      document.getElementById('capture-btn')!.hidden = false
       ;(window as unknown as { __captureTapCount: number }).__captureTapCount = 0
       document.getElementById('capture-btn')?.addEventListener('click', () => {
         ;(window as unknown as { __captureTapCount: number }).__captureTapCount += 1
@@ -598,28 +573,6 @@ test.describe('UI element positions', () => {
       return parseInt(window.getComputedStyle(panel).zIndex) || 0
     })
     expect(panelZ).toBeGreaterThan(0)
-  })
-})
-
-// ── Analyzing progress bar ─────────────────────────────────────────────────────
-
-test.describe('Progress bar (analyzing)', () => {
-  test('progress bar wrap exists in DOM', async ({ page }) => {
-    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#progress-bar-wrap')).toBeAttached()
-    await expect(page.locator('#progress-bar-fill')).toBeAttached()
-  })
-
-  test('progress bar fill has analyzing CSS class when manually set', async ({ page }) => {
-    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
-    await page.evaluate(() => {
-      const fill = document.getElementById('progress-bar-fill')
-      const wrap = document.getElementById('progress-bar-wrap')
-      fill?.classList.add('analyzing')
-      wrap?.classList.add('visible')
-    })
-    await expect(page.locator('#progress-bar-fill')).toHaveClass(/analyzing/)
-    await expect(page.locator('#progress-bar-wrap')).toHaveClass(/visible/)
   })
 })
 
@@ -701,11 +654,16 @@ test.describe('Scan review edit export flow', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
     await waitForStatus(page, 'begin')
-    await page.evaluate(() => document.getElementById('start-screen')?.remove())
+    // The camera shows over a walk; with no walk here it is shown by hand, as src/main.ts shows it.
+    await page.evaluate(() => {
+      document.getElementById('start-screen')?.remove()
+      const hud = document.getElementById('camera-hud')
+      if (hud) { hud.hidden = false; hud.classList.remove('is-loading') }
+    })
   })
 
   test('review panel exposes edit, export, processing, and clear controls', async ({ page }) => {
-    await page.locator('#panel-toggle').click()
+    await openScanSheet(page, 'objects')
     await expect(page.locator('#side-panel')).toHaveClass(/open/)
     for (const tab of ['objects', 'save', 'settings']) await expect(page.locator(`#panel-tab-${tab}`)).toBeVisible()
     await expect(page.locator('#panel-tab-objects')).toHaveAttribute('aria-selected', 'true')
@@ -717,41 +675,20 @@ test.describe('Scan review edit export flow', () => {
     if (await page.locator('#panel-stream-btn').count() > 0) await expect(page.locator('#panel-stream-btn')).toBeVisible()
   })
 
-  test('autosave status is visible before scanning', async ({ page }) => {
+  test('autosave status is in the scan sheet\'s Export tab before scanning', async ({ page }) => {
+    await openScanSheet(page, 'save')
     await expect(page.locator('#autosave-status')).toBeVisible()
     await expect(page.locator('#autosave-status')).toContainText('Autosave')
   })
 
-  test('Stop is on the capture screen, without opening anything', async ({ page }) => {
+  test('Finish is on the camera, without opening anything', async ({ page }) => {
     await expect(page.locator('#stop-scan-btn')).toBeVisible()
-    await expect(page.locator('#stop-scan-btn')).toContainText('Stop')
+    await expect(page.locator('#stop-scan-btn')).toContainText('Finish')
   })
 
-  test('Export in the More sheet opens the side panel', async ({ page }) => {
-    await openScanMore(page)
-    await expect(page.locator('#finish-scan-btn')).toBeVisible()
-    await page.locator('#finish-scan-btn').click()
-    await expect(page.locator('#side-panel')).toHaveClass(/open/)
-    await expect(page.locator('#panel-tab-save')).toHaveAttribute('aria-selected', 'true')
-  })
-
-  test('verdict status chip displays correctly', async ({ page }) => {
-    await expect(page.locator('#verdict-chip')).toBeVisible()
-    await expect(page.locator('#verdict-chip')).toContainText('Scanning')
-  })
-
-  test('navigation guards confirm dialog on leaving active scan', async ({ page }) => {
-    await page.evaluate(() => {
-      (window as any).__playwright_hooks?.simulateScanData()
-    })
-    let dialogMessage = ''
-    page.on('dialog', async (dialog) => {
-      dialogMessage = dialog.message()
-      await dialog.dismiss()
-    })
-    await openScanMore(page)
-    await page.click('#viewer-link')
-    expect(dialogMessage).toContain('Leave scan? Unsaved progress will be lost.')
+  test('a scan that has not started is not ready: Finish is an outline', async ({ page }) => {
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-verdict', 'needs-rescan')
+    await expect(page.locator('#stop-scan-btn')).not.toHaveClass(/is-ready/)
   })
 })
 

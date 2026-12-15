@@ -23,8 +23,7 @@
  * STATION_MIN spots outright, and `endSweep()` refuses a sweep that produced
  * no photos: both are the shapes an empty-but-successful capture would take.
  *
- * Split out of main.ts, and pure, for the same reason `upload-expectation.ts`
- * and `preflight.ts` are: the interesting cases here are copy and refusals,
+ * Split out of main.ts and pure, for the same reason `preflight.ts` is: the interesting cases here are copy and refusals,
  * both of which are worth testing without a browser, a camera, or a gimbal.
  *
  * Register: no job names, no reconstruction vocabulary. Someone standing in

@@ -654,7 +654,12 @@ test('a tap on a label chip finds its object: the chip under the point, else for
 })
 
 test('a click on the view tries the chips first, with a finger\'s slack, and picks what it finds', () => {
-  assert.match(VIEWER, /^ *const chipped = chipAt\(event\.clientX, event\.clientY, \(press\?\.tolerancePx \?\? 0\) > dragToleranceFor\('mouse'\) \? 8 : 0\)\n *if \(chipped\) \{\n *pickFromView\(chipped\)\n *return\n *\}$/m)
+  const click = VIEWER.slice(VIEWER.indexOf("canvas.addEventListener('click'"))
+  assert.match(click, /^ *const finger = \(press\?\.tolerancePx \?\? 0\) > dragToleranceFor\('mouse'\)$/m)
+  assert.match(click, /^ *const chipped = ROOM_VIEW_ON \? null : chipAt\(event\.clientX, event\.clientY, finger \? 8 : 0\)\n *if \(chipped\) \{\n *pickFromView\(chipped\)\n *return\n *\}$/m)
+  // The phone's 3D view tries its own names, dots and bubbles there, after placing and measuring took their taps.
+  const mark = click.indexOf('if (ROOM_VIEW_ON && openRoomMarkAt(event.clientX, event.clientY, finger ? ROOM_MARK_SLACK_PX : 0)) return')
+  assert.ok(mark > click.indexOf('measure.handleClick(') && mark < click.indexOf('editor.pick('))
 })
 
 test('the banner is told why a save failed: the server\'s refusal, else that Save will try again', () => {

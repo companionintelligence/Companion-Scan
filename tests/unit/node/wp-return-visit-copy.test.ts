@@ -1,6 +1,8 @@
 /**
- * What the calibration card says on a return visit (WP-07): the two steps' copy, the distance chip, the status line that
- * must not contradict it, and the sentence the commit holds on when a photo is missing. src/ar/return-visit-copy.ts.
+ * What the calibration card says on a return visit (WP-07): the distance chip, the status line that must not contradict it
+ * and the sentence the commit holds on when a photo is missing. src/ar/return-visit-copy.ts. Its two step sentences ("tap
+ * Point A again") are pinned here too. Since wave 29 (docs/factory/29-footprint-redesign/0010) the card no longer draws
+ * them: it asks for each mark in the design's words (src/ui/fp/marks-copy.ts).
  *
  * The chip is the one claim here that must not drift from something else. Its "pass" and "fail" are the commit's own
  * verdict shown early (`assessTwoPoint`, src/ar/calibration-commit.ts), and a chip that said pass for a pair the commit
@@ -31,6 +33,7 @@ import {
   returnVisitOf,
 } from '../../../src/ar/return-visit-copy.ts'
 import { twoPointToleranceM } from '../../../src/world/frame-fit.ts'
+import { MARKS_COPY } from '../../../src/ui/fp/marks-copy.ts'
 import { MIN_POINT_SEPARATION_M } from '../../../src/world/geo.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -332,11 +335,15 @@ test('a camera that gave no frame is said, separately, and is told to try once m
 })
 
 test('the hold tells the person to press the button they pressed, by the name the card gives it, and never writes a name of its own', () => {
-  // Review's commit is "Use this alignment"; the mismatch screen's is "Use anyway", and "Use this alignment" is not on that card.
-  for (const label of ['Use this alignment', 'Use anyway', "Replace this Place's reference"]) {
+  // The done card's commit is "Start the walk" (wave 29). The mismatch screen's is "Replace this Place's reference", where the first
+  // is not on the card. Older builds called them "Use this alignment" and "Use anyway".
+  const labels = [MARKS_COPY.startWalk, "Replace this Place's reference", 'Use this alignment', 'Use anyway']
+  for (const label of labels) {
     const out = photoHoldText([{ role: 'headingMarker', kind: 'out-of-view' }], label)
     assert.ok(out.includes(`then press ${label} again.`), `${label}: ${out}`)
-    assert.equal(out.includes('Use this alignment'), label === 'Use this alignment', `${label}: no other button's name in the sentence`)
+    for (const other of labels) {
+      if (other !== label) assert.ok(!out.includes(other), `${label}: no other button's name in the sentence`)
+    }
     const failed = photoHoldText([{ role: 'headingMarker', kind: 'failed' }], label)
     assert.ok(failed.includes(`Press ${label} again to try once more.`), `${label}: ${failed}`)
   }
@@ -366,5 +373,5 @@ test('the way out of the mismatch screen and the photo panel say what they are',
 
 test('the card carries the wrong-place button under the label this file names', () => {
   const source = readFileSync(join(root, 'src/ar/project-calibration.ts'), 'utf8')
-  assert.match(source, /<button id="project-calibration-wrong-place" type="button" class="project-calibration-link" hidden>\$\{WRONG_PLACE_LABEL\}<\/button>/)
+  assert.match(source, /<button id="project-calibration-wrong-place" type="button" class="fp-btn is-text" hidden>\$\{WRONG_PLACE_LABEL\}<\/button>/)
 })

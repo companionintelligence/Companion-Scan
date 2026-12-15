@@ -73,8 +73,14 @@ test('an old Android WebView gets a page that says to update it, not a blank scr
 
   assert.equal(config.server?.errorPath, WEBVIEW_UPDATE_PAGE, 'the page the build puts in www/')
   const page = read(`mobile/${WEBVIEW_UPDATE_PAGE}`)
-  assert.match(page.replace(/\s+/g, ' '), new RegExp(`version ${config.android?.minWebViewVersion} or later`))
   assert.doesNotMatch(page, /<script/i, 'it renders in the old engine it is about')
+  // The same page shows when a new enough engine failed to load the app, so the engine picks the words by color-mix().
+  assert.match(page, /@supports \(color: color-mix\(/)
+  assert.equal(config.android?.minWebViewVersion, 111, 'color-mix() came with Chrome 111: a later minimum needs a later feature in the page')
+  const [update, again] = ['update', 'again'].map((kind) => page.match(new RegExp(`<div class="${kind}">([\\s\\S]*?)</div>`))?.[1] ?? '')
+  assert.match(update!, /Companion Scan can't run on this phone yet[\s\S]*It needs a newer Android System WebView\. Update it from Google Play, then open the app again\./)
+  assert.match(again!, /Companion Scan didn't open[\s\S]*Close it, then open it again\./)
+  assert.match(page, /<div class="foot update">\s*<a href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.google\.android\.webview">Open Google Play<\/a>/)
 
   // Asking for the camera implies a required autofocus, which would hide the app from fixed-focus phones.
   assert.match(read('mobile/android/app/src/main/AndroidManifest.xml'), /<uses-feature android:name="android\.hardware\.camera\.autofocus" android:required="false" \/>/)
@@ -394,8 +400,8 @@ test("the iOS privacy manifest's required-reason APIs are the splat solve's, as 
 // ── No motion prompt on iOS ──────────────────────────────────────────────────
 
 const CAPACITOR_IOS = 'mobile/node_modules/@capacitor/ios'
-/** The native sources of Capacitor and of the two plugins the app links from mobile/node_modules (CapApp-SPM's Package.swift). */
-const CAPACITOR_NATIVE = [`${CAPACITOR_IOS}/Capacitor`, `${CAPACITOR_IOS}/CapacitorCordova`, 'mobile/node_modules/@capacitor/app/ios', 'mobile/node_modules/@capacitor/browser/ios']
+/** The native sources of Capacitor and of the three plugins the app links from mobile/node_modules (CapApp-SPM's Package.swift). */
+const CAPACITOR_NATIVE = [`${CAPACITOR_IOS}/Capacitor`, `${CAPACITOR_IOS}/CapacitorCordova`, 'mobile/node_modules/@capacitor/app/ios', 'mobile/node_modules/@capacitor/browser/ios', 'mobile/node_modules/@capacitor/share/ios']
 
 /** The Swift and Objective-C files under `dir`, from the repo root. A hidden folder, such as SwiftPM's .build, is not the app's. */
 function nativeSources(dir: string): string[] {
@@ -457,7 +463,7 @@ test("Capacitor's web view grants WebKit's request for device orientation and mo
     "and the handler is the web view's UI delegate, which WebKit asks",
   )
   const linked = CAPACITOR_NATIVE.flatMap(nativeSources)
-  for (const file of [`${CAPACITOR_IOS}/Capacitor/Capacitor/WebViewDelegationHandler.swift`, 'mobile/node_modules/@capacitor/app/ios/Sources/AppPlugin/AppPlugin.swift', 'mobile/node_modules/@capacitor/browser/ios/Sources/BrowserPlugin/BrowserPlugin.swift']) {
+  for (const file of [`${CAPACITOR_IOS}/Capacitor/Capacitor/WebViewDelegationHandler.swift`, 'mobile/node_modules/@capacitor/app/ios/Sources/AppPlugin/AppPlugin.swift', 'mobile/node_modules/@capacitor/browser/ios/Sources/BrowserPlugin/BrowserPlugin.swift', 'mobile/node_modules/@capacitor/share/ios/Sources/SharePlugin/SharePlugin.swift']) {
     assert.ok(linked.includes(file), `Capacitor's sources were read: ${file}`)
   }
   assert.deepEqual(linked.filter((path) => CORE_MOTION.test(read(path))), [])
@@ -518,10 +524,10 @@ test('Info.plist keeps the purpose strings device:preflight checks, the motion o
   }
 })
 
-// The upload card's file input takes video/* (index.html), and iOS offers "Take Photo or Video" there. A recorded video has
+// The Video page's picker takes video/* (src/ui/fp/upload-page.ts) and iOS offers "Take Photo or Video" there. A recorded video has
 // sound, so iOS needs this string, and ends an app that has none (not run on a device).
-test('the file input can record a video, so Info.plist says why the microphone is used', () => {
-  assert.match(read('index.html'), /<input id="upload-video-input" type="file" accept="video\/\*/)
+test('the Video page\'s picker can record a video, so Info.plist says why the microphone is used', () => {
+  assert.match(read('src/ui/fp/upload-page.ts'), /UPLOAD_ACCEPT[^=]*= \{ video: 'video\/\*'/)
   const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
   const purpose = info['NSMicrophoneUsageDescription']
   assert.ok(typeof purpose === 'string' && /microphone|sound/i.test(purpose), 'NSMicrophoneUsageDescription is in Info.plist, saying why')
@@ -538,7 +544,8 @@ test("device:preflight's reason for the motion string names no prompt that shows
 
 // docs/targets/android-arcore.md (Run, step 3) and docs/testing/DEVICE_TEST_KIT.md (the Android phone's step 4) say no motion
 // prompt comes in the Android app: it asks for no permission but these, and the page asks for motion only where the browser
-// offers requestPermission, which only WebKit does (src/ui/platform-advice.ts).
+// offers requestPermission. Android's WebView offers it too since Chromium added it (seen in 158) and answers "granted"
+// with no prompt, so the first run doesn't speak of one there (motionAsked, src/ui/fp/first-run.ts).
 test('the Android app asks for no motion permission, and the page asks for motion only where requestPermission exists', () => {
   // Every permission the manifest asks for, in any form (uses-permission-sdk-23, attributes in any order), comments aside.
   const manifest = read('mobile/android/app/src/main/AndroidManifest.xml').replace(/<!--[\s\S]*?-->/g, '')

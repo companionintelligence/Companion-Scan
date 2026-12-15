@@ -5,7 +5,8 @@
  * whole-record PUT, and refuses a north it does not know, as it refuses other malformed fields (server/wp-a-projects.ts,
  * `placeBodyError`).
  *
- * The real server is spawned (./georef_server_support.ts) and sent the body the phone's Place sheet sends. src/main.ts cannot be
+ * The real server is spawned (./georef_server_support.ts) and sent the body New place sends (src/project/place-list.ts,
+ * `createPlace`, given the pose by src/main.ts). src/main.ts cannot be
  * imported (it starts the app), and src/geo/compass-heading.ts is browser code, so `fixToGeoPose` and the `bearingReferenceOf`
  * it calls are read from their sources and run with the types erased.
  */
@@ -70,20 +71,22 @@ function olderFix(): Fix {
   return fix
 }
 
-/** The body the Place sheet POSTs (src/main.ts, `createPlace`): the fix's pose, at the typed position. */
-function createBody(fix: Fix | null, name: string): { name: string; placeType: string; address: string; geoPose: GeoPose } {
-  const geoPose = { ...phoneFixToGeoPose()(fix), lat: 47.6062, lng: -122.3321, address: null, displayAddress: null }
-  return { name, placeType: 'room', address: '', geoPose }
+/** The body New place POSTs (src/project/place-list.ts, `createPlace`): the fix's pose when the phone has a fix, none without. */
+function createBody(fix: Fix | null, name: string): { name: string; placeType: string; placeKind: string; geoPose?: GeoPose } {
+  return { name, placeType: 'building', placeKind: 'home', ...(fix ? { geoPose: phoneFixToGeoPose()(fix) } : {}) }
 }
+
+const PLACE_LIST = read('src/project/place-list.ts')
 
 const REFUSED = 'geoPose.bearingReference must be "true", "magnetic", or null'
 
-test('the Place sheet sends the fix\'s pose with its north: true from the shell, magnetic from the page or a fix that names none, none with no bearing', () => {
-  // Only the typed position and address are laid over the fix's pose, so its north goes as the fix gave it. The fix is the one the
-  // sheet was drawn with, or one that came while the form was open (`at`).
-  assert(MAIN.includes('const at = fix ?? geoTracker.snapshot()'))
-  assert(MAIN.includes('const geoPose = { ...fixToGeoPose(at), lat: latitude, lng: longitude, address: address || at?.address || null, displayAddress: address || at?.displayAddress || null }'))
-  assert(MAIN.includes('body: JSON.stringify({ name, placeType, address, geoPose }),'))
+test('New place sends the fix\'s pose with its north: true from the shell, magnetic from the page or a fix that names none, none with no bearing', () => {
+  // The pose is the fix's own, with nothing laid over it, so its north goes as the fix gave it. With no fix there is no pose: A08
+  // asks for no position. Nor is there one while Settings > Location > Suggest the nearest place is off, as it is at first.
+  assert(MAIN.includes('newPlaceFix = () => geoTracker.snapshot()'))
+  assert(MAIN.includes('if (!readSuggestNearest()) return null'))
+  assert(MAIN.includes('return fix ? fixToGeoPose(fix) : null'))
+  assert(PLACE_LIST.includes('...(geoPose ? { geoPose } : {})'))
   const fixToGeoPose = phoneFixToGeoPose()
   assertEquals([fixToGeoPose(SHELL_FIX).bearing, fixToGeoPose(SHELL_FIX).bearingReference], [224.5, 'true'])
   assertEquals([fixToGeoPose(PAGE_FIX).bearing, fixToGeoPose(PAGE_FIX).bearingReference], [211, 'magnetic'])
@@ -95,12 +98,12 @@ test('the Place sheet sends the fix\'s pose with its north: true from the shell,
 test('the real server: a Place made from the phone\'s fix is stored with the north of its bearing, and a whole-record PUT keeps it', async () => {
   const server = await startServer()
   try {
-    const cases: Array<[string, Fix | null, GeoPose['bearingReference']]> = [
+    const cases: Array<[string, Fix | null, GeoPose['bearingReference'] | undefined]> = [
       ['Shell', SHELL_FIX, 'true'],
       ['Page', PAGE_FIX, 'magnetic'],
       ['Older page', olderFix(), 'magnetic'],
       ['No bearing', { ...PAGE_FIX, bearing: null, bearingReference: null }, null],
-      ['No fix', null, null],
+      ['No fix', null, undefined],
     ]
     for (const [name, fix, north] of cases) {
       const created = await server.send('POST', '/projects', createBody(fix, name))
@@ -108,7 +111,7 @@ test('the real server: a Place made from the phone\'s fix is stored with the nor
       const place = created.json as Project
       assertEquals(place.geoPose?.bearingReference, north, `${name}: the reply`)
       const stored = (await server.registry()).find((candidate) => candidate.projectId === place.projectId)
-      assertEquals([stored?.name, stored?.geoPose?.bearing, stored?.geoPose?.bearingReference], [name, fix?.bearing ?? null, north], `${name}: the registry on disk`)
+      assertEquals([stored?.name, stored?.geoPose?.bearing, stored?.geoPose?.bearingReference], [name, fix ? fix.bearing ?? null : undefined, north], `${name}: the registry on disk`)
       assertEquals(((await server.send('GET', `/projects/${place.projectId}`)).json as Project).geoPose?.bearingReference, north, `${name}: GET /projects/:id`)
       // A Place's id is the time it was made, in milliseconds.
       await new Promise((resolve) => setTimeout(resolve, 2))

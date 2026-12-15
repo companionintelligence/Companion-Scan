@@ -1,16 +1,13 @@
 /**
  * What the scanner says about a frame that may have moved, and about a drift check (WP-09b, src/ar/reanchor-copy.ts),
- * held to what the code knows (ADR 0005 rule 3) and to the style of src/ar/alignment-status.ts.
+ * held to what the code knows (ADR 0005 rule 3) and, since wave 29's ticket 0010, to the design's words
+ * (src/ui/fp/marks-copy.ts: A25c1 to A25c3).
  *
- *  - A discontinuity is the runtime saying tracking was lost or its origin moved, not proof that a frame did: the words
- *    say tracking was interrupted and that parts MAY be shifted, and never that the scan is wrong or aligned or verified.
- *  - Re-anchoring inherits the Place frame's own error, and the figure that says how much is an estimate, worked from
- *    the saved points' shape and the adopted tap noise, so it is labelled one. It is the figure the calibration card
- *    quotes for the same points a moment later, not another one, and says how many taps made them.
- *  - The choice says what the person will be asked next and what skipping it leaves, and that recording is paused.
- *  - A limit that lets a turn through which the product's own accuracy would not is said, with what it lets through.
- *  - A closure result states what was measured, names the limit with its figures, and says that "the frame has moved"
- *    holds only if the same spots were tapped.
+ *  - A discontinuity is the runtime saying tracking was lost or its origin moved, not proof that a frame did: the sheet
+ *    says the phone lost its place and that parts MAY be shifted. It never says the walk is wrong or verified.
+ *  - The sheet says that nothing is added until the person chooses. The HUD says recording is paused.
+ *  - A check's answer says where the re-tap of mark 1 landed and gives the check's own verdict (its limits, not the
+ *    design's example figure). It reads out nothing else the record holds.
  *  - A number that does not exist is never printed.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-09b-copy.test.ts
@@ -18,9 +15,10 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { closureRecord, type ClosureMeasurement, type FrameClosureRecord } from '../../../src/ar/closure.ts'
+import { CLOSURE_TRANSLATION_LIMIT_M, closureRecord, type ClosureMeasurement, type FrameClosureRecord } from '../../../src/ar/closure.ts'
 import * as copy from '../../../src/ar/reanchor-copy.ts'
-import { baselineGuidance } from '../../../src/world/baseline-guidance.ts'
+import { MARKS_COPY, checkAnswer } from '../../../src/ui/fp/marks-copy.ts'
+import { WALK_COPY } from '../../../src/ui/fp/walk-copy.ts'
 import { twoPointFrame, onePointFrame } from './support/reanchor-rig.ts'
 
 const record = (over: Partial<ClosureMeasurement> = {}, context: { path?: number } = {}): FrameClosureRecord =>
@@ -40,22 +38,20 @@ function everySentence(): string[] {
     record({ translationM: 0.02, yawDeg: 0.4, baselineM: 5 }),
   ]
   return [
-    copy.REANCHOR_LABEL, copy.KEEP_GOING_LABEL, copy.CHECK_DRIFT_LABEL, copy.CANCEL_LABEL, copy.SKIP_HEADING_LABEL, copy.DONE_LABEL,
-    copy.CHECK_DRIFT_TITLE, copy.NO_FRAME_WARNING, copy.ONE_POINT_FRAME_WARNING, copy.FRAME_SET_ACROSS_SHIFT_WARNING, copy.AUTOSPLIT_NOTICE,
+    copy.REANCHOR_LABEL, copy.KEEP_GOING_LABEL, copy.CHECK_DRIFT_LABEL, copy.CANCEL_LABEL, copy.SKIP_HEADING_LABEL,
+    copy.SHIFT_TITLE, copy.SHIFT_BODY,
+    copy.NO_FRAME_WARNING, copy.ONE_POINT_FRAME_WARNING, copy.FRAME_SET_ACROSS_SHIFT_WARNING, copy.AUTOSPLIT_NOTICE,
     copy.SAVING_TEXT, copy.SAVE_FAILED_TEXT, copy.SAVE_SLOW_TEXT, copy.CAPTURE_HELD_TEXT,
-    copy.RECORDING_PAUSED_TEXT, copy.RECORDING_HELD_HINT, copy.RECORDING_SAVING_HINT,
-    copy.TAP_LANDMARK_DETAIL, copy.READING_TAP_TEXT, copy.CHECK_UNAVAILABLE_TEXT, copy.CHECK_FAILED_TEXT,
-    copy.interruptionText(1), copy.interruptionText(3),
-    copy.reanchorDetail(twoPointFrame()), copy.reanchorDetail(twoPointFrame({ separationM: 1 })), copy.reanchorDetail(null), copy.reanchorDetail(onePointFrame()),
-    copy.interruptionDetail(twoPointFrame({ separationM: 1 })), copy.interruptionDetail(null),
+    copy.RECORDING_HELD_HINT, copy.RECORDING_SAVING_HINT,
+    copy.TAP_MARK_1_TEXT, copy.TAP_MARK_2_TEXT, copy.READING_TAP_TEXT, copy.CHECK_UNAVAILABLE_TEXT, copy.CHECK_FAILED_TEXT,
     copy.cannotReanchorWarning(null), copy.cannotReanchorWarning(onePointFrame()), copy.cannotReanchorWarning(twoPointFrame()),
-    copy.tapLandmarkText(), copy.tapLandmarkText('north door frame'), copy.tapHeadingText(), copy.tapHeadingText('radiator corner'),
     copy.tapHeadingDetail(3.2), copy.tapHeadingDetail(null),
-    ...records.flatMap((each) => [copy.closureMeasurementText(each), copy.closureVerdictText(each)]),
+    ...records.map((each) => copy.closureAnswerText(each)),
   ]
 }
 
-test('nothing it says claims the frame, the scan or the alignment is verified, aligned, exact or proven', () => {
+test('nothing it says calls the frame, the walk or its lining up verified, aligned, exact or proven', () => {
+  // A check inside its limits says "It's lined up." (A25c3), which is the design's answer and no stronger word than that.
   for (const sentence of everySentence()) {
     assert.doesNotMatch(sentence, /\bverified\b|\baligned\b|\balignment\b|\bexact(ly)?\b|\bproof\b|\bproven\b|\bperfect/i, sentence)
   }
@@ -65,88 +61,36 @@ test('nothing it says prints a number that does not exist', () => {
   for (const sentence of everySentence()) assert.doesNotMatch(sentence, /NaN|undefined|null|Infinity/, sentence)
 })
 
-test('the interruption line says tracking was interrupted and that parts MAY be shifted, counting the times', () => {
-  assert.equal(copy.interruptionText(1), 'Tracking was interrupted. Parts of this scan may be shifted.')
-  assert.equal(copy.interruptionText(2), 'Tracking was interrupted 2 times. Parts of this scan may be shifted.')
-  assert.equal(copy.interruptionText(11), 'Tracking was interrupted 11 times. Parts of this scan may be shifted.')
-  for (const odd of [0, -3, Number.NaN, 2.9]) {
-    assert.match(copy.interruptionText(odd), /^Tracking was interrupted( 2 times)?\. Parts of this scan may be shifted\.$/, String(odd))
-  }
-  assert.equal(copy.interruptionText(Number.NaN), copy.interruptionText(1), 'a count that is not a number is read as one')
-  assert.equal(copy.interruptionText(0), copy.interruptionText(1), 'the prompt exists because it happened at least once')
-})
-
-test('the figure is the one the calibration card quotes for the same pair: how far two scans set against it may differ', () => {
-  // The card the person is sent to next (src/world/baseline-guidance.ts) and this prompt are about the same pair seconds
-  // apart, so two figures for it would be read as a disagreement. The card's is the 95th percentile of the difference
-  // between two scans, from `frameUncertaintyAt` (src/world/frame-fit.ts).
-  const centimetres = (text: string): number => Number(/about ([\d.]+) cm/.exec(text)![1])
-  for (const separationM of [1, 1.5, 2, 3, 4.5]) {
-    const figure = copy.scanDisagreementM(twoPointFrame({ separationM }))!
-    assert.ok(figure > 0 && Number.isFinite(figure), String(separationM))
-    assert.equal(centimetres(copy.reanchorDetail(twoPointFrame({ separationM }))), centimetres(baselineGuidance(separationM, separationM).text), `${separationM} m`)
-  }
-  assert.ok(Math.abs(copy.scanDisagreementM(twoPointFrame({ separationM: 1 }))! - 0.592) < 0.001, 'about 59.2 cm for the work package\'s 1 m pair')
-  const at = (metres: number) => copy.scanDisagreementM(twoPointFrame({ separationM: metres }))!
-  assert.ok(at(1) > at(2) && at(2) > at(3) && at(3) > at(5), 'a longer pair is a better frame')
-})
-
-test('a frame that is not a two-point one, or has no usable pair, has no figure', () => {
-  assert.equal(copy.scanDisagreementM(null), null)
-  assert.equal(copy.scanDisagreementM(undefined), null)
-  assert.equal(copy.scanDisagreementM(onePointFrame()), null)
-  for (const separationM of [0, -1, Number.NaN, Infinity]) {
-    assert.equal(copy.scanDisagreementM(twoPointFrame({ separationM })), null, String(separationM))
+test('the sheet says the phone lost its place and that parts MAY be shifted, in the design\'s words', () => {
+  assert.equal(copy.SHIFT_TITLE, MARKS_COPY.shiftTitle)
+  assert.equal(copy.SHIFT_TITLE, 'Your phone lost its place for a moment')
+  assert.equal(copy.SHIFT_BODY, MARKS_COPY.shiftBody)
+  assert.match(copy.SHIFT_BODY, /^Parts after this may be shifted\. /, '"may": the interruption is not proof')
+  for (const text of [copy.SHIFT_TITLE, copy.SHIFT_BODY]) {
+    assert.doesNotMatch(text, /\bare shifted|\bhas shifted|\bwrong\b|\bbroken\b|misaligned/i, text)
   }
 })
 
-test('the re-anchor line says what it does, what it asks next, what skipping that leaves, the inherited error as an estimate, and what Keep going leaves', () => {
-  const detail = copy.reanchorDetail(twoPointFrame({ separationM: 1 }))
-  assert.match(detail, /^Re-anchor saves this scan, then asks you to tap the saved points again to start a new one\. /)
-  assert.match(detail, /Skip that and the new scan is not set against the Place's frame\. /, 'what skipping the taps costs: the old scan is already saved')
-  assert.match(detail, /The saved points came from two taps, so the new scan inherits their error\. Estimate: two scans would place a spot 5 m away up to about 59\.2 cm apart \(95 of 100 times\)\. /)
-  assert.match(detail, / Keep going leaves this scan marked for review\.$/)
-  assert.match(copy.reanchorDetail(twoPointFrame({ separationM: 3 })), /about 20\.7 cm/)
+test('the sheet\'s two choices are the design\'s: Keep going and Save this part, then line up again', () => {
+  assert.equal(copy.KEEP_GOING_LABEL, MARKS_COPY.keepGoing)
+  assert.equal(copy.KEEP_GOING_LABEL, 'Keep going')
+  assert.equal(copy.REANCHOR_LABEL, MARKS_COPY.saveAndLineUp)
+  assert.equal(copy.REANCHOR_LABEL, 'Save this part, then line up again')
+  assert.equal(copy.CHECK_DRIFT_LABEL, WALK_COPY.checkLinesUp, 'More\'s row during a walk, which starts the check')
 })
 
-test('a Place saved with a check point says three taps and quotes the shape of the three, which is the card\'s figure for them', () => {
-  const pair = twoPointFrame({ separationM: 3 })
-  const three = { ...pair, checkPoints: [{ x: 2, y: 0, z: 1.5 }] }
-  assert.equal(copy.savedPoints(three)?.length, 3)
-  const detail = copy.reanchorDetail(three)
-  assert.match(detail, /The saved points came from three taps, so the new scan inherits their error\. Estimate: /)
-  assert.doesNotMatch(detail, /two taps/)
-  // The card quotes this same figure for the same stored shape on a return visit.
-  const centimetres = (text: string): number => Number(/about ([\d.]+) cm/.exec(text)![1])
-  assert.equal(centimetres(detail), centimetres(baselineGuidance(3, 3, undefined, copy.savedPoints(three)).text))
-  assert.ok(copy.scanDisagreementM(three)! < copy.scanDisagreementM(pair)!, 'a third point makes a better frame, and the figure shows it')
-  // A damaged check point ends the run: the pair is what is left, and it is said to be two taps.
-  const damaged = { ...pair, checkPoints: [{ x: Number.NaN, y: 0, z: 1 }] }
-  assert.equal(copy.savedPoints(damaged)?.length, 2)
-  assert.match(copy.reanchorDetail(damaged), /came from two taps/)
-})
-
-test('with no figure to give it still says the error is inherited, and prints no placeholder', () => {
-  for (const frame of [null, onePointFrame(), twoPointFrame({ separationM: Number.NaN })]) {
-    const detail = copy.reanchorDetail(frame)
-    assert.match(detail, /the new scan inherits their error\. Keep going/)
-    assert.doesNotMatch(detail, /about \d|estimate|\d cm/)
-  }
-})
-
-test('the choice says that recording is paused until it is made, ahead of what each button does', () => {
-  const detail = copy.interruptionDetail(twoPointFrame({ separationM: 1 }))
-  assert.ok(detail.startsWith(`${copy.RECORDING_PAUSED_TEXT} Re-anchor saves this scan`), detail)
-  assert.equal(copy.RECORDING_PAUSED_TEXT, 'Recording is paused until you choose.')
-  assert.ok(detail.endsWith(copy.reanchorDetail(twoPointFrame({ separationM: 1 }))), 'the re-anchor words are the same ones the closure proposal uses')
+test('the sheet says that nothing is added until the choice is made', () => {
+  assert.match(copy.SHIFT_BODY, / Nothing is added until you choose\.$/)
 })
 
 test('the HUD says recording is paused, in the shape of its own "Not recording" line, and what the person can do', () => {
   for (const hint of [copy.RECORDING_HELD_HINT, copy.RECORDING_SAVING_HINT]) {
     assert.match(hint, /^⚠ Recording paused\n• [^\n]+$/, 'a headline and one bullet, as ⚠ Not recording is')
   }
-  assert.match(copy.RECORDING_HELD_HINT, /Re-anchor or Keep going/)
-  assert.match(copy.RECORDING_SAVING_HINT, /Saving this scan/)
+  assert.match(copy.RECORDING_HELD_HINT, /Keep going or Save this part/)
+  assert.ok(copy.RECORDING_HELD_HINT.includes(copy.KEEP_GOING_LABEL), 'it names the button by the label the sheet shows')
+  assert.match(copy.RECORDING_SAVING_HINT, /Saving this part/)
+  assert.match(copy.CAPTURE_HELD_TEXT, /^Choose Keep going or Save this part first$/)
 })
 
 test('a scan whose recording is held is never shown as ready, and its other verdicts are left as they are', () => {
@@ -178,37 +122,42 @@ test('each warning says why there is nothing to re-anchor to: no frame at all an
 test('a frame set while tracking was interrupted is said to be possibly shifted, and no re-anchor is offered against it', () => {
   assert.match(copy.FRAME_SET_ACROSS_SHIFT_WARNING, /while the points were set/)
   assert.match(copy.FRAME_SET_ACROSS_SHIFT_WARNING, /may be shifted/, '"may": the interruption is not proof')
-  assert.doesNotMatch(copy.FRAME_SET_ACROSS_SHIFT_WARNING, /Re-anchor|about \d+ cm/)
+  assert.doesNotMatch(copy.FRAME_SET_ACROSS_SHIFT_WARNING, /Re-anchor|Save this part|about \d+ cm/)
 })
 
 test('a save that did not answer is not called a failure, because it may still arrive, and says that nothing was ended', () => {
   assert.match(copy.SAVE_SLOW_TEXT, /taking too long/)
-  assert.match(copy.SAVE_SLOW_TEXT, /not ended/)
-  assert.doesNotMatch(copy.SAVE_SLOW_TEXT, /fail|could not/i)
-  assert.match(copy.SAVE_FAILED_TEXT, /Could not save/)
+  assert.match(copy.SAVE_SLOW_TEXT, /nothing was ended/)
+  assert.doesNotMatch(copy.SAVE_SLOW_TEXT, /fail|could not|couldn't/i)
+  assert.match(copy.SAVE_FAILED_TEXT, /couldn't be saved/)
+  assert.match(copy.SAVE_FAILED_TEXT, /nothing was ended/)
+  assert.match(copy.SAVING_TEXT, /^Saving this part/)
 })
 
-test('distances are whole centimetres below a metre and a metre to one place above, and one that rounds to a metre is a metre', () => {
-  assert.equal(copy.describeDistance(0.04), '4 cm')
-  assert.equal(copy.describeDistance(-0.04), '4 cm', 'unsigned')
-  assert.equal(copy.describeDistance(0.994), '99 cm')
-  assert.equal(copy.describeDistance(0.996), '1.0 m', 'never 100 cm beside 1.0 m')
-  assert.equal(copy.describeDistance(1), '1.0 m')
-  assert.equal(copy.describeDistance(2.345), '2.3 m')
+test('a check\'s distance is whole centimetres below a metre and a metre to one place above; one that rounds to a metre is a metre', () => {
+  const landed = (translationM: number): string => /^Your tap landed (.+) from mark 1\./.exec(copy.closureAnswerText(record({ translationM })))![1]!
+  assert.equal(landed(0.04), '4 cm')
+  assert.equal(landed(0.994), '99 cm')
+  assert.equal(landed(0.996), '1.0 m', 'never 100 cm beside 1.0 m')
+  assert.equal(landed(1), '1.0 m')
+  assert.equal(landed(2.345), '2.3 m')
+  assert.equal(checkAnswer(-0.04, false), checkAnswer(0.04, false), 'unsigned')
 })
 
-test('the tap prompts name the stored point when it has a label, and ignore a label with nothing in it', () => {
-  assert.equal(copy.tapLandmarkText(), 'Tap the landmark again')
-  assert.equal(copy.tapLandmarkText('  north door frame '), 'Tap the landmark again “north door frame”')
-  for (const blank of ['', '   ', null, undefined]) assert.equal(copy.tapLandmarkText(blank), 'Tap the landmark again')
-  assert.equal(copy.tapHeadingText('radiator corner'), 'Tap the heading marker “radiator corner”')
-  assert.equal(copy.tapHeadingText(), 'Tap the heading marker')
+test('the tap asks are for mark 1 in the design\'s words and for mark 2 in the same shape', () => {
+  assert.equal(copy.TAP_MARK_1_TEXT, MARKS_COPY.checkAsk)
+  assert.equal(copy.TAP_MARK_1_TEXT, 'Tap the floor at mark 1 again.')
+  assert.equal(copy.TAP_MARK_2_TEXT, 'Tap the floor at mark 2 again.')
 })
 
-test('the heading prompt says how far it is when the pair is known, and that skipping it means the turn is not measured', () => {
-  assert.equal(copy.tapHeadingDetail(3.2), 'Point B, about 3.2 m from the landmark. Skip it to check the landmark alone: the turn is then not measured.')
+test('the mark 2 ask says how far it is when the pair is known and that skipping it means the turn is not measured', () => {
+  assert.equal(copy.tapHeadingDetail(3.2), "It's about 3.2 m from mark 1. Skip it to check mark 1 alone: the turn is then not measured.")
   for (const unknown of [null, undefined, 0, -1, Number.NaN]) {
-    assert.match(copy.tapHeadingDetail(unknown), /^Point B, the second spot you chose\./, String(unknown))
+    assert.equal(
+      copy.tapHeadingDetail(unknown),
+      "It's the second mark you left. Skip it to check mark 1 alone: the turn is then not measured.",
+      String(unknown),
+    )
   }
 })
 
@@ -217,70 +166,42 @@ test('a refused tap is given in the words sampleTap gave', () => {
   assert.equal(copy.refusedTapDetail({ ok: false, reason: 'no-hit', n: 0 }), 'No stable surface there. Aim at a textured floor and tap again.')
 })
 
-test('what the check measured is stated as a measurement, with every figure the record holds and no sign on a distance', () => {
-  assert.equal(copy.closureMeasurementText(record()), 'Re-tap landed 12 cm from the stored landmark, heading turned 3.2°, after about 14 m of walking.')
-  assert.equal(
-    copy.closureMeasurementText(record({ translationM: 0.5, dyM: 0.08, yawDeg: -9 }, { path: 41.6 })),
-    'Re-tap landed 50 cm from the stored landmark, 8 cm higher, heading turned 9.0°, after about 42 m of walking.',
-    'the heading is a size, not a sign: which way is for the sidecar',
-  )
-  assert.equal(
-    copy.closureMeasurementText(record({ dyM: -0.034 })),
-    'Re-tap landed 12 cm from the stored landmark, 3 cm lower, heading turned 3.2°, after about 14 m of walking.',
-  )
-})
-
-test('with the landmark alone there is no heading to report, and a height that rounds to nothing is left out', () => {
-  const text = copy.closureMeasurementText(record({ dyM: 0.004, yawDeg: null, baselineM: null, points: 1 }))
-  assert.equal(text, 'Re-tap landed 12 cm from the stored landmark, after about 14 m of walking.')
-  assert.doesNotMatch(text, /heading|higher|lower/)
-})
-
-test('a short walk is "less than 1 m", and a path that is not a number is too', () => {
-  for (const path of [0, 0.4, Number.NaN, -3]) {
-    assert.match(copy.closureMeasurementText(record({}, { path })), /after less than 1 m of walking\.$/, String(path))
-  }
-  assert.match(copy.closureMeasurementText(record({}, { path: 1 })), /after about 1 m of walking\.$/)
-})
-
-test('past the limit it names the limit with its figures and says the frame has moved only if the same spots were tapped', () => {
-  const past = record({ translationM: 0.5 })
-  assert.equal(past.exceeded, true)
-  assert.equal(
-    copy.closureVerdictText(past),
-    'Past the check\'s limit (17 cm and 4.7°). If you tapped the same spots, the frame has moved since you set it.',
-  )
-})
-
-test('within the limit it says so and claims nothing about the frame', () => {
-  // A pair 5 m apart: the limit on the turn is the product's own floor, so there is nothing more to say.
-  const within = record({ translationM: 0.03, yawDeg: 0.5, baselineM: 5 })
+test('the answer within the check\'s limits says where the tap landed and that it\'s lined up', () => {
+  const within = record({ translationM: 0.06, yawDeg: 0.5, baselineM: 5 })
   assert.equal(within.exceeded, false)
-  const text = copy.closureVerdictText(within)
-  assert.equal(text, 'Within the check\'s limit (17 cm and 3.5°).')
-  assert.doesNotMatch(text, /moved|no drift|did not|stable|fine|good|accurate/i, 'a limit that is the noise of a re-tap is not a clean bill of health')
+  assert.equal(copy.closureAnswerText(within), "Your tap landed 6 cm from mark 1. It's lined up.")
+  assert.equal(copy.closureAnswerText(within), checkAnswer(within.translationM, false))
 })
 
-test('with a limit on the turn wider than the product\'s own accuracy it says what a turn as large as the limit would do', () => {
-  // 3 m: the limit is 4.7 degrees, which moves something 5 m from the landmark by 41 cm, past the 30 cm the product aims at.
-  const three = copy.closureVerdictText(record({ translationM: 0.03, yawDeg: 0.5 }))
-  assert.equal(three, 'Within the check\'s limit (17 cm and 4.7°). A turn that small can still move something 5 m from the landmark by about 41 cm.')
-  // 1 m: the limit is 14.2 degrees, which is 1.2 m.
-  const one = copy.closureVerdictText(record({ translationM: 0.03, yawDeg: 0.5, baselineM: 1 }))
-  assert.equal(one, 'Within the check\'s limit (17 cm and 14.2°). A turn that small can still move something 5 m from the landmark by about 1.2 m.')
-  assert.ok(copy.turnMovesAtRadiusM(14.17) > 1.2 && copy.turnMovesAtRadiusM(14.17) < 1.3)
-  assert.equal(copy.turnMovesAtRadiusM(-14.17), copy.turnMovesAtRadiusM(14.17), 'a size, not a sign')
-  assert.equal(copy.turnMovesAtRadiusM(0), 0)
+test('the answer past the check\'s limits says where the tap landed and that parts of the walk have shifted', () => {
+  const past = record({ translationM: 0.42 })
+  assert.equal(past.exceeded, true)
+  assert.equal(copy.closureAnswerText(past), 'Your tap landed 42 cm from mark 1. Parts of this walk have shifted.')
 })
 
-test('the note about a wide limit is not said past the limit, with the landmark alone, or when the limit is the floor', () => {
-  assert.doesNotMatch(copy.closureVerdictText(record({ translationM: 0.5, baselineM: 1 })), /can still move/, 'past the limit the verdict is the other one')
-  assert.doesNotMatch(copy.closureVerdictText(record({ translationM: 0.03, yawDeg: null, baselineM: null, points: 1 })), /can still move/, 'no heading was judged')
-  assert.doesNotMatch(copy.closureVerdictText(record({ translationM: 0.03, yawDeg: 0.5, baselineM: 5 })), /can still move/, '5 m: the limit is the floor')
-  assert.doesNotMatch(copy.closureVerdictText(record({ translationM: 0.03, yawDeg: 0.5, baselineM: 4.5 })), /can still move/, '4.5 m: the limit is still the floor')
+test('the verdict is the check\'s own limits (the turn and the height included), not the design\'s 15 cm example', () => {
+  // Past the design's example figure, inside the check's own limit on distance: lined up.
+  const overExample = record({ translationM: 0.16, yawDeg: 0.5, baselineM: 5 })
+  assert.ok(overExample.translationM < CLOSURE_TRANSLATION_LIMIT_M)
+  assert.equal(overExample.exceeded, false)
+  assert.match(copy.closureAnswerText(overExample), /^Your tap landed 16 cm from mark 1\. It's lined up\.$/)
+  // A near tap with a turn past its limit, or a height past its limit, is the record's shifted verdict.
+  const turned = record({ translationM: 0.03, yawDeg: 9 })
+  assert.equal(turned.exceeded, true)
+  assert.equal(copy.closureAnswerText(turned), 'Your tap landed 3 cm from mark 1. Parts of this walk have shifted.')
+  const raised = record({ translationM: 0.03, dyM: 0.4, yawDeg: 0.5 })
+  assert.equal(raised.exceeded, true)
+  assert.match(copy.closureAnswerText(raised), /Parts of this walk have shifted\.$/)
 })
 
-test('with no heading the limit is the distance alone', () => {
-  const landmarkOnly = record({ translationM: 0.03, yawDeg: null, baselineM: null, points: 1 })
-  assert.equal(copy.closureVerdictText(landmarkOnly), 'Within the check\'s limit (17 cm).')
+test('the answer reads out nothing else the record holds: no height, turn, walk or limit', () => {
+  for (const each of [
+    record({ translationM: 0.5, dyM: 0.08, yawDeg: -9 }, { path: 41.6 }),
+    record({ translationM: 0.03, yawDeg: 0.5, baselineM: 1 }),
+    record({ translationM: 0.12, dyM: 0.004, yawDeg: null, baselineM: null, points: 1 }),
+  ]) {
+    const text = copy.closureAnswerText(each)
+    assert.doesNotMatch(text, /°|higher|lower|heading|walking|limit|\d+ m of/, text)
+    assert.equal((text.match(/\d+(\.\d+)?/g) ?? []).length, 2, `one distance and the mark's number: ${text}`)
+  }
 })

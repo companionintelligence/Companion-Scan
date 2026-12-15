@@ -1,0 +1,617 @@
+/**
+ * The first run (docs/factory/29-footprint-redesign/0003): from opening the app to walking the first room on three
+ * pages. Welcome and connect (A01) with the No server yet? sheet; Sign in with Companion Account (A02, ./sign-in-page.ts)
+ * or Type the address (A03, a sheet over A01); then Your first room (A04), whose two Start buttons answer the
+ * photos-for-3D question and start the walk inside the same tap (A05), so the camera prompt and on iOS the motion
+ * request, come from that tap.
+ *
+ * A phone with no server opens on A01; one with a server opens on A04. A01 and A04 are root pages: the screen itself,
+ * with no layer on the back stack. Opened from Home (Connect, or a way that needs a server) they name Home and Back goes
+ * there: without it a phone's Back did nothing and No server yet? was the only way out. A02 is a layer page and A03, A02b, the found server and No server yet? are sheets.
+ *
+ * The server address is api-base.ts's, checked by server-setting.ts's checkServer; the answer to the photos question
+ * is the consent record (src/capture/keyframe-consent.ts) against this server, written through the scanner's own consent
+ * (recordFirstRunAnswer in src/ui/keyframe-consent-ui.ts) so the walk reads it; what A04 says the person will get comes
+ * from the server's capability report (src/shared/server-capabilities.ts). `companion-scan-onboarded` is written when
+ * the walk starts and on Try it without a server.
+ *
+ * The words are the design's, in the *_COPY tables and firstRoomView(), which tests/unit/node/footprint_first_run.test.ts
+ * and the startup word budget (tests/support/startup-budget.ts) read.
+ */
+import { apiBase, appHasNoServer, isNativeShell, parseServerAddress, saveServerAddress, type ServerAddress } from '../../shared/api-base.ts'
+import { pendingCode, portalAddress } from '../../shared/portal-device-sign-in.ts'
+import { serverBuilds3d, type Builds3d } from '../../shared/server-capabilities.ts'
+import { beginShellSignIn, systemBrowser } from '../../shared/shell-sign-in.ts'
+import { ONBOARDING_KEY } from '../../shared/storage-keys.ts'
+import { cameraAllowed } from '../../ar/camera-access.ts'
+import { firstRunWhere, KEYFRAME_CONSENT_COPY, KeyframeConsent, serverHost } from '../../capture/keyframe-consent.ts'
+import { recordFirstRunAnswer } from '../keyframe-consent-ui.ts'
+import { appShell, type AppShell } from '../platform-advice.ts'
+import { SIGN_IN_FAILED } from '../ftue-status.ts'
+import { checkServer, PROBLEM_TEXT, STORAGE_BLOCKED } from '../server-setting.ts'
+import type { LucideName } from '../icons.ts'
+import { fpButton, setButtonBusy } from './button.ts'
+import { h, iconEl, uid } from './dom.ts'
+import { fpField, setFieldError, type Field } from './field.ts'
+import { fpMark } from './mark.ts'
+import { fpPrimer } from './notices.ts'
+import { openPage, type PageHandle, type PageOptions } from './page.ts'
+import { fpPill } from './pill.ts'
+import { fpRoomArt } from './room-art.ts'
+import { fpSheetNote, openSheet, setSheetBusy, type SheetHandle } from './sheet.ts'
+import { openServerSignInSheet, openSignInPage, serverName, type FoundServer } from './sign-in-page.ts'
+import { showToast } from './toast.ts'
+
+// ── The words ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A01, Welcome and connect. The drawing's names are its own (./room-art.ts). */
+export const WELCOME_COPY = {
+  title: 'Scan a room in 3D',
+  body: 'Walk around a room with your phone. Your own server names what\'s in it and keeps the scan.',
+  heading: 'Connect your server',
+  signIn: 'Sign in with Companion Account',
+  signInNote: 'Finds your server and Companion Memory on your account.',
+  typeAddress: 'Type the address',
+  noServer: 'No server yet?',
+} as const
+
+/** A03, Type the address. The http error is today's, from server-setting.ts. */
+export const ADDRESS_COPY = {
+  title: 'Your server\'s address',
+  label: 'Address',
+  prefix: 'https://',
+  placeholder: 'scan.example.ts.net',
+  help: 'It\'s in Companion Hub under Apps > Companion Scan.',
+  connect: 'Connect',
+  busy: 'Connecting',
+  notHttps: PROBLEM_TEXT['not-https'],
+  notAddress: 'That isn\'t a web address. Check for a typo.',
+  noAnswer: 'No answer from that address. Check it, then check that this phone is on the same network as the server.',
+  wrongServer: 'Something answered, but it isn\'t a Companion Scan server. Check the address in Companion Hub.',
+} as const
+
+/** The No server yet? sheet. */
+export const NO_SERVER_COPY = {
+  title: 'You need a server first',
+  body: 'Companion Scan keeps your scans on a server you own. The quickest way to get one is Companion Hub. Install Companion Scan from its store, then come back here.',
+  setUp: 'How to set one up',
+  without: 'Try it without a server',
+  note: 'Without a server, nothing gets named and nothing is built in 3D. Your scans wait on this phone until you connect.',
+} as const
+
+/** The toast once a server is connected and the status at the top of A04. */
+export function connectedText(name: string): string {
+  return `Connected to ${name}`
+}
+
+/** A04, Your first room, but for the photos question, whose words are the consent record's (KEYFRAME_CONSENT_COPY). */
+export const FIRST_ROOM_COPY = {
+  title: 'Your first room',
+  tips: [
+    { icon: 'smartphone', text: 'Hold the phone up, like taking a photo' },
+    { icon: 'footprints', text: 'Walk slowly along the walls' },
+    { icon: 'grid-2x2-check', text: 'Finish when the floor fills in' },
+  ] as ReadonlyArray<{ icon: LucideName, text: string }>,
+  getHeading: 'You\'ll get',
+  get: {
+    yes: () => 'The room as a 3D model, the things in it with a photo of each and a plan of the floor.',
+    no: () => 'The things in the room with a photo of each, a rough plan of the floor and 3D dots.',
+    unknown: () => 'The things in the room with a photo of each and a rough plan of the floor.',
+  },
+  server: {
+    yes: (name: string) => `${name} can build 3D now.`,
+    no: (name: string) => `${name} can't build 3D yet. It keeps the photos for later.`,
+    unknown: (name: string) => `${name} didn't say if it builds 3D. It keeps the photos for later.`,
+  },
+  primer: 'Your phone asks to use the camera next.',
+  primerIos: 'Your phone asks to use the camera and motion next.',
+  otherWays: 'Other ways to scan',
+} as const
+
+// ── A04's words for one state ────────────────────────────────────────────────────────────────────────────────────────
+
+export interface FirstRoomInput {
+  /** The server's name (beta-red) and host (beta-red.capybara-ulmer.ts.net:18443). */
+  name: string
+  host: string
+  builds: Builds3d
+  /** This device already said yes to photos for 3D, for this server. */
+  consentGiven: boolean
+  /** iOS asks for motion as well as the camera (in Safari: the iOS app's web view grants motion without asking). */
+  ios: boolean
+  /** The camera is allowed already, so no prompt follows and the primer goes. */
+  cameraAllowed: boolean
+}
+
+export interface FirstRoomView {
+  status: string
+  title: string
+  tips: readonly string[]
+  getHeading: string
+  get: string
+  /** The photos question, or null once it has been answered yes for this server. */
+  ask: { title: string, body: string, server: string, where: string, host: string } | null
+  /** The line that replaces the question once it has been answered yes. */
+  given: string | null
+  /** The Start buttons, the yes first. */
+  starts: readonly string[]
+  primer: string | null
+  otherWays: string
+}
+
+export function firstRoomView(input: FirstRoomInput): FirstRoomView {
+  const consent = KEYFRAME_CONSENT_COPY.firstRun
+  return {
+    status: connectedText(input.name),
+    title: FIRST_ROOM_COPY.title,
+    tips: FIRST_ROOM_COPY.tips.map((tip) => tip.text),
+    getHeading: FIRST_ROOM_COPY.getHeading,
+    get: FIRST_ROOM_COPY.get[input.builds](),
+    ask: input.consentGiven ? null : {
+      title: consent.title,
+      body: consent.body,
+      server: FIRST_ROOM_COPY.server[input.builds](input.name),
+      where: firstRunWhere(input.host),
+      host: input.host,
+    },
+    given: input.consentGiven ? consent.given : null,
+    starts: input.consentGiven ? [consent.allow] : [consent.allow, consent.decline],
+    primer: input.cameraAllowed ? null : input.ios ? FIRST_ROOM_COPY.primerIos : FIRST_ROOM_COPY.primer,
+    otherWays: FIRST_ROOM_COPY.otherWays,
+  }
+}
+
+// ── The address field ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * What the address field holds and whether its fixed `https://` shows. A pasted https:// is folded into the prefix;
+ * any other scheme (http://) hides the prefix, so the field reads as typed and Connect says why it is refused.
+ */
+export function foldAddress(value: string): { value: string, prefix: boolean } {
+  const text = value.replace(/^\s+/, '')
+  if (/^https:\/\//i.test(text)) return { value: text.replace(/^https:\/\//i, ''), prefix: true }
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(text)) return { value: text, prefix: false }
+  return { value: text, prefix: true }
+}
+
+/** The address the field holds, as an origin, or why it is refused. */
+export function typedAddress(value: string): ServerAddress {
+  const folded = foldAddress(value)
+  return parseServerAddress(folded.prefix ? `https://${folded.value.trim()}` : folded.value)
+}
+
+/** The field's error for a refused address: today's words for http, the design's for every other problem. */
+export function addressProblemText(address: Exclude<ServerAddress, { ok: true }>): string {
+  return address.problem === 'not-https' ? ADDRESS_COPY.notHttps : ADDRESS_COPY.notAddress
+}
+
+/** What a server said to a typed address's sign-in check: sign-in is off, it is on and asks first, or no answer. */
+export type SignInNeed = 'open' | 'asks' | 'unknown'
+
+/** Asks the server at `origin` whether it wants a sign-in, before it is saved: /authenticate/whoami without a session. */
+export async function serverSignInNeed(origin: string, fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<SignInNeed> {
+  try {
+    const res = await fetchFn(`${origin}/authenticate/whoami`, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(8_000) })
+    // A server registers its sign-in routes only with sign-in on (server/portal_auth.ts).
+    if (res.status === 401 || res.status === 403) return 'asks'
+    if (res.status === 404) return 'open'
+    if (!res.ok || res.redirected) return 'unknown'
+    const who = await res.json()
+    return typeof who?.sub === 'string' || typeof who?.email === 'string' ? 'open' : 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/** Hub SSO can protect both /health and /authenticate/whoami. Only the explicit, public sign-in status is enough
+ * to offer the browser sign-in in that case. No address is saved until the server accepts the exchange. */
+async function protectedServer(origin: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${origin}/authenticate/status`, {
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8_000),
+    })
+    return response.ok && (await response.json())?.enabled === true
+  } catch {
+    return false
+  }
+}
+
+// ── The flow ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** How the first run ended: the walk started, it could not, the person went on without a server, or chose another way. */
+export type FirstRunEnd = 'walk' | 'no-walk' | 'without-server' | 'other-ways' | 'back'
+
+export interface FirstRunOptions {
+  doc?: Document
+  /**
+   * Starts the walk, called inside the Start tap so the camera and motion requests are in its gesture. Resolves true
+   * once the camera runs and false when it did not start. Null when no walk can start on this page.
+   */
+  startWalk: () => Promise<boolean> | null
+  /** Called once, as the first run closes. */
+  onEnd: (how: FirstRunEnd) => void
+  /** Opens at Welcome and connect whatever the server (`?firstrun=welcome`, for tests). */
+  welcome?: boolean
+  /** Opened over a page that Back goes to, by its name (Home). Left out, its pages are the screen itself. */
+  back?: { label: string }
+}
+
+export interface FirstRun {
+  readonly open: boolean
+  close(): void
+}
+
+function markOnboarded(): void {
+  try {
+    globalThis.localStorage?.setItem(ONBOARDING_KEY, '1')
+  } catch {
+    // Storage blocked: the first run shows again next time.
+  }
+}
+
+/**
+ * A motion prompt follows the camera's. Only Safari's engine on an iPhone or iPad asks for motion
+ * (src/ui/platform-advice.ts). The iOS app doesn't: its web view grants it without a prompt
+ * (tests/unit/node/mobile_shell_config.test.ts). Having `requestPermission` is not enough to tell: Chromium has it too
+ * now (seen in Android's WebView 158) and answers "granted" without asking. An iPad says it is a Mac, with a touch screen.
+ */
+export function motionAsked(scope: MotionScope = globalThis as MotionScope, shell: AppShell = appShell()): boolean {
+  if (shell === 'ios' || typeof scope.DeviceMotionEvent?.requestPermission !== 'function') return false
+  const { userAgent = '', maxTouchPoints = 0 } = scope.navigator ?? {}
+  return /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)
+}
+
+/** The parts of the window {@link motionAsked} reads. */
+export interface MotionScope {
+  DeviceMotionEvent?: { requestPermission?: unknown }
+  navigator?: { userAgent?: string; maxTouchPoints?: number }
+}
+
+/** `text` with `host` in it kept on one line. */
+function hostKeptWhole(doc: Document, text: string, host: string): Array<Node | string> {
+  const at = text.indexOf(host)
+  if (at < 0 || !host) return [text]
+  return [text.slice(0, at), h(doc, 'span', 'fp-nowrap', {}, [host]), text.slice(at + host.length)]
+}
+
+function openExternal(doc: Document, url: string): void {
+  const opener = systemBrowser()
+  if (opener) void opener(url).catch(() => undefined)
+  else doc.defaultView?.open(url, '_blank', 'noopener')
+}
+
+export interface AddressSheetOptions {
+  doc?: Document
+  /** The server answered and is this device's now. `above` is the sheet, which the next page closes once it is up. */
+  onConnected: (server: FoundServer, above?: SheetHandle) => Promise<void>
+  /** The server asks for a sign-in and the person chose the Companion Account (A02). */
+  onCompanion: () => void
+}
+
+/**
+ * Type the address (A03): the address, checked, then the server saved as this device's. A server that asks for a
+ * sign-in turns the sheet into A02b. The first run opens it from Welcome and connect. Settings opens it from Change server
+ * (docs/factory/29-footprint-redesign/0005).
+ */
+export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
+  const doc = options.doc ?? document
+
+  // ── A02b ──
+  const openServerSignIn = (server: FoundServer): void => {
+    openServerSignInSheet({
+      doc,
+      server,
+      onCompanion: () => options.onCompanion(),
+      onServer: () => {
+        const controller = new AbortController()
+        const cancel = fpButton(doc, { label: 'Cancel', kind: 'secondary', block: true })
+        const waiting = openSheet(doc, {
+          title: 'Waiting for sign-in',
+          body: [h(doc, 'p', 'fp-t-secondary fp-found-host', {}, [serverHost(server.origin)])],
+          actions: [cancel],
+          onClose: () => controller.abort(),
+        })
+        cancel.addEventListener('click', () => waiting.close())
+        const onFinished = (signedIn: boolean): void => {
+          if (!waiting.open) return
+          if (signedIn) {
+            setSheetBusy(waiting, true)
+            void options.onConnected(server, waiting)
+          } else {
+            waiting.close()
+            showToast(doc, { message: SIGN_IN_FAILED, kind: 'err' })
+          }
+        }
+        void beginShellSignIn({ origin: server.origin, signal: controller.signal, onFinished }).catch(() => onFinished(false))
+      },
+    })
+  }
+
+  const field: Field = fpField(doc, {
+    label: ADDRESS_COPY.label,
+    prefix: ADDRESS_COPY.prefix,
+    placeholder: ADDRESS_COPY.placeholder,
+    help: ADDRESS_COPY.help,
+    type: 'url',
+    inputMode: 'url',
+    autocomplete: 'url',
+  })
+  const prefix = field.element.querySelector<HTMLElement>('.fp-input-prefix')
+  const box = field.element.querySelector<HTMLElement>('.fp-input')
+  const help = field.element.querySelector<HTMLElement>('.fp-field-help')
+  const connect = fpButton(doc, { label: ADDRESS_COPY.connect, kind: 'primary', block: true })
+  let busy = false
+  const sheet = openSheet(doc, {
+    title: ADDRESS_COPY.title,
+    body: [field.element],
+    actions: [connect],
+    className: 'fp-address',
+    initialFocus: field.input,
+  })
+  const fold = (): void => {
+    const folded = foldAddress(field.input.value)
+    if (folded.value !== field.input.value) field.input.value = folded.value
+    if (prefix) prefix.hidden = !folded.prefix
+  }
+  const showError = (message: string | null): void => {
+    setFieldError(doc, field, message)
+    // The error takes the help line's place, as the design draws it.
+    if (help) help.hidden = message !== null
+  }
+  field.input.addEventListener('input', () => {
+    fold()
+    if (field.input.getAttribute('aria-invalid') === 'true') showError(null)
+  })
+  const lock = (locked: boolean): void => {
+    busy = locked
+    field.input.readOnly = locked
+    box?.classList.toggle('is-locked', locked)
+    setButtonBusy(doc, connect, locked ? ADDRESS_COPY.busy : null)
+    setSheetBusy(sheet, locked)
+  }
+  const submit = async (): Promise<void> => {
+    if (busy) return
+    fold()
+    const address = typedAddress(field.input.value)
+    if (!address.ok) {
+      showError(addressProblemText(address))
+      field.input.focus()
+      return
+    }
+    showError(null)
+    lock(true)
+    const answered = await checkServer(address.origin)
+    if (!sheet.open) return
+    let need = answered === 'ok' ? await serverSignInNeed(address.origin) : 'unknown'
+    if (need === 'unknown' && sheet.open && await protectedServer(address.origin)) need = 'asks'
+    if (!sheet.open) return
+    if (need === 'unknown') {
+      lock(false)
+      showError(answered === 'not-scan' ? ADDRESS_COPY.wrongServer : ADDRESS_COPY.noAnswer)
+      return
+    }
+    const server: FoundServer = { origin: address.origin, name: serverName(address.origin) }
+    if (need === 'asks') {
+      // The address sheet turns into A02b.
+      lock(false)
+      sheet.close()
+      openServerSignIn(server)
+      return
+    }
+    if (!saveServerAddress(server.origin)) {
+      lock(false)
+      showError(STORAGE_BLOCKED)
+      return
+    }
+    // The busy Connect stays up while what the server builds is read; the sheet goes as Your first room comes up.
+    await options.onConnected(server, sheet)
+  }
+  connect.addEventListener('click', () => { void submit() })
+  field.input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      void submit()
+    }
+  })
+  return sheet
+}
+
+/** Opens the first run: Welcome and connect on a phone with no server, else Your first room with the server in use. */
+export function openFirstRun(options: FirstRunOptions): FirstRun {
+  const doc = options.doc ?? document
+  let root: PageHandle | null = null
+  let ended = false
+
+  const end = (how: FirstRunEnd): void => {
+    if (ended) return
+    ended = true
+    const page = root
+    root = null
+    page?.close()
+    options.onEnd(how)
+  }
+
+  const replaceRoot = (next: () => PageHandle): void => {
+    // The old page goes first: each page puts back only what it made inert.
+    const old = root
+    root = null
+    old?.close()
+    root = next()
+  }
+  /** A01 and A04: the screen itself, or with `back` a page its Back leaves to where it was opened from. */
+  const openRoot = (page: PageOptions): PageHandle => {
+    if (!options.back) return openPage(doc, page)
+    const opened: PageHandle = openPage(doc, { ...page, back: options.back, onClose: () => { if (root === opened) end('back') } })
+    return opened
+  }
+
+  // ── A01 ──
+  const showWelcome = (): void => {
+    const heading = h(doc, 'h1', 'fp-t-display fp-welcome-title', {}, [WELCOME_COPY.title])
+    const signIn = fpButton(doc, { label: WELCOME_COPY.signIn, kind: 'primary', icon: 'log-in', block: true })
+    const type = fpButton(doc, { label: WELCOME_COPY.typeAddress, kind: 'secondary', icon: 'keyboard', block: true })
+    const noServer = fpButton(doc, { label: WELCOME_COPY.noServer, kind: 'text' })
+    noServer.classList.add('is-flush')
+    signIn.addEventListener('click', () => { openSignIn() })
+    type.addEventListener('click', () => { openAddress() })
+    noServer.addEventListener('click', () => { openNoServer() })
+    replaceRoot(() => openRoot({
+      heading,
+      className: 'fp-welcome',
+      body: [
+        fpMark(doc, 32),
+        heading,
+        h(doc, 'p', 'fp-t-body fp-welcome-lede', {}, [WELCOME_COPY.body]),
+        fpRoomArt(doc),
+        h(doc, 'section', 'fp-welcome-connect', {}, [
+          h(doc, 'h2', 'fp-t-heading', {}, [WELCOME_COPY.heading]),
+          signIn,
+          h(doc, 'p', 'fp-t-secondary', {}, [WELCOME_COPY.signInNote]),
+          type,
+          noServer,
+        ]),
+      ],
+    }))
+  }
+
+  // ── A02 ──
+  const openSignIn = (): void => {
+    const page: PageHandle = openSignInPage({
+      doc,
+      onConnected: (server) => connected(server, page),
+      onTypeAddress: () => openAddress(),
+      onNoServer: () => openNoServer(),
+    })
+  }
+
+  // ── No server yet? ──
+  const openNoServer = (): SheetHandle => {
+    const setUp = fpButton(doc, { label: NO_SERVER_COPY.setUp, kind: 'primary', block: true })
+    const without = fpButton(doc, { label: NO_SERVER_COPY.without, kind: 'secondary', block: true })
+    const body = h(doc, 'p', 'fp-t-body fp-sheet-text', {}, [NO_SERVER_COPY.body])
+    const sheet = openSheet(doc, {
+      title: NO_SERVER_COPY.title,
+      body: [body],
+      actions: [setUp, without, fpSheetNote(doc, NO_SERVER_COPY.note)],
+      className: 'fp-no-server',
+      describedBy: body,
+    })
+    setUp.addEventListener('click', () => openExternal(doc, portalAddress()))
+    without.addEventListener('click', () => {
+      markOnboarded()
+      sheet.close()
+      end('without-server')
+    })
+    return sheet
+  }
+
+  // ── A03 and A02b ──
+  const openAddress = (): SheetHandle => openAddressSheet({
+    doc,
+    onConnected: (server, above) => connected(server, above),
+    onCompanion: () => openSignIn(),
+  })
+
+  // ── A04 ──
+  /**
+   * A server is this device's now. Once what it can build is known (the busy Connect covers the wait), the page or
+   * sheet over the welcome page goes, Your first room takes the welcome page's place and the toast says so.
+   */
+  const connected = async (server: FoundServer, above?: PageHandle | SheetHandle): Promise<void> => {
+    if (!(await showFirstRoom(server, above))) return
+    showToast(doc, { message: connectedText(server.name), kind: 'ok' })
+  }
+
+  const showFirstRoom = async (server: FoundServer, above?: PageHandle | SheetHandle): Promise<boolean> => {
+    const [builds, allowed] = await Promise.all([serverBuilds3d(server.origin), cameraAllowed()])
+    if (ended) return false
+    const view = firstRoomView({
+      name: server.name,
+      host: serverHost(server.origin),
+      builds,
+      // A yes to this server already: the question is not asked again.
+      consentGiven: new KeyframeConsent().granted,
+      ios: motionAsked(),
+      cameraAllowed: allowed,
+    })
+    above?.close()
+    replaceRoot(() => drawFirstRoom(view, builds))
+    return true
+  }
+
+  const drawFirstRoom = (view: FirstRoomView, builds: Builds3d): PageHandle => {
+    const heading = h(doc, 'h1', 'fp-t-display fp-first-room-title', {}, [view.title])
+    const status = fpPill(doc, { label: view.status, kind: 'success', icon: 'circle-check' })
+    status.setAttribute('role', 'status')
+    const tips = h(doc, 'ul', 'fp-tips', {}, FIRST_ROOM_COPY.tips.map((tip) => h(doc, 'li', '', {}, [iconEl(doc, tip.icon), tip.text])))
+    const getHeading = h(doc, 'h2', 'fp-t-heading', {}, [view.getHeading])
+    const get = h(doc, 'section', 'fp-get', {}, [getHeading, h(doc, 'p', 'fp-t-body', {}, [view.get])])
+    const parts: Array<Node | null> = [status, heading, tips, get]
+    let askHeading: HTMLElement | null = null
+    if (view.ask) {
+      askHeading = h(doc, 'h2', 'fp-t-heading', {}, [view.ask.title])
+      parts.push(h(doc, 'section', 'fp-ask', {}, [
+        askHeading,
+        h(doc, 'p', '', {}, [view.ask.body]),
+        h(doc, 'p', `fp-ask-server is-${builds}`, {}, [h(doc, 'span', 'fp-ask-dot', { 'aria-hidden': 'true' }), view.ask.server]),
+        h(doc, 'p', 'fp-ask-where', {}, hostKeptWhole(doc, view.ask.where, view.ask.host)),
+      ]))
+    } else if (view.given) {
+      parts.push(h(doc, 'p', 'fp-t-secondary fp-ask-given', {}, [view.given]))
+    }
+    const startButtons = view.starts.map((label) => fpButton(doc, { label, kind: 'secondary', block: true }))
+    const starts = h(doc, 'div', 'fp-starts', askHeading ? { role: 'group' } : {}, startButtons)
+    if (askHeading) {
+      askHeading.id = uid('fp-ask')
+      starts.setAttribute('aria-labelledby', askHeading.id)
+    }
+    parts.push(starts)
+    if (view.primer) parts.push(fpPrimer(doc, { text: view.primer }))
+    const otherWays = fpButton(doc, { label: view.otherWays, kind: 'text' })
+    otherWays.classList.add('is-flush')
+    parts.push(otherWays)
+
+    let starting = false
+    const start = (button: HTMLButtonElement, photos: boolean | null): void => {
+      if (starting) return
+      starting = true
+      // The answer goes into the consent record against this server, through the scanner's own consent so the walk
+      // reads it. Already yes: it stands as it is.
+      if (photos !== null) recordFirstRunAnswer(photos)
+      markOnboarded()
+      setButtonBusy(doc, button, button.dataset['label'] ?? '')
+      // Called in the tap, before anything awaits: iOS grants motion only inside a gesture.
+      const started = options.startWalk()
+      if (!started) {
+        end('no-walk')
+        return
+      }
+      void started.then((ok) => end(ok ? 'walk' : 'no-walk'), () => end('no-walk'))
+    }
+    startButtons.forEach((button, index) => {
+      const photos = view.ask ? index === 0 : null
+      button.addEventListener('click', () => start(button, photos))
+    })
+    otherWays.addEventListener('click', () => end('other-ways'))
+
+    return openRoot({ heading, className: 'fp-first-room', body: parts })
+  }
+
+  if (options.welcome || appHasNoServer()) {
+    showWelcome()
+    // The app was reloaded while its code was on screen (the person approving it in the browser): A02 takes it up.
+    if (isNativeShell() && pendingCode()) openSignIn()
+  } else {
+    const origin = apiBase() || doc.defaultView?.location.origin || ''
+    void showFirstRoom({ origin, name: serverName(origin) })
+  }
+
+  return {
+    get open() {
+      return !ended
+    },
+    close() {
+      end('other-ways')
+    },
+  }
+}

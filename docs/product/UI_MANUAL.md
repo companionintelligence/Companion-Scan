@@ -12,6 +12,11 @@ the mobile AR scanner (`index.html` + `src/main.ts` + `src/ui/*`), the WebXR lan
 page (`webxr.html`), the phone smoke-test page (`public/smoke.html`), and the desktop
 Companion Scan Spatial Editor (`/editor`, implemented by `viewer.html` + `src/viewer/*`).
 
+> **Sections 1 to 7 describe the phone before wave 29** and their pictures show it. Home, the new camera
+> screen, Things, the Finish sheet, the Room page and Settings have since replaced those surfaces.
+> [docs/ui-flow/](../ui-flow/README.md) has today's phone screens and
+> [the wave's plan](../factory/29-footprint-redesign/README.md) says what each one does.
+
 All screenshots in `ui-manual/` were captured from a live instance (the API server in
 `INFERENCE_MODE=mock`, Vite dev server, seeded with the generated test-home corpus and
 the LingBot-Map fixture session) driven by Playwright — iPhone 15 viewport (393×852)
@@ -222,9 +227,9 @@ keeps taking them; it holds only once 6 are waiting (same test), and the status 
 offers to wait for them (`tests/mock-native-ar.spec.ts`). While auto-capture is on, photos stay on the phone and the scan
 is uploaded once, by Stop.
 
-**Stop** asks first, in a bottom sheet that says how many photos and objects the scan holds and whether camera frames
-were sent. After the scan is saved the page returns to the start screen with a card: where it went, **Past scans** and
-**View in 3D** (`tests/mock-native-ar.spec.ts`).
+**Finish** opens a sheet that says what the walk found, names the room and the place it saves into and saves it. A saved
+room then opens its page with "Living room saved" on it (`tests/mock-footprint-finish.spec.ts`). With no connection the
+scan is kept on the phone and the sheet's button opens the room's page.
 
 ---
 
@@ -287,8 +292,8 @@ The Export actions are off until there is an object, and say why (`tests/mock-ux
 
 ![Past scans](ui-manual/history-drawer.png)
 
-A bottom sheet like the scan sheet (`#history-drawer`, `src/ui/history.ts`), opened by More → History or the saved
-card's **Past scans**. The sessions come first, each with **Load** and **Delete** (Delete asks first); a header tap
+A bottom sheet like the scan sheet (`#history-drawer`, `src/ui/history.ts`). Nothing opens it on the phone since the
+Room page's **Scans** took its place (wave 29's 0011); the code is still there. The sessions come first, each with **Load** and **Delete** (Delete asks first); a header tap
 expands the session's objects. The map of scan locations sits under the list: a basemap only when the Scan server names
 one (`MAP_TILE_SOURCE`), otherwise pins on a blank canvas.
 

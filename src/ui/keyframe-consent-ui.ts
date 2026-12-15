@@ -3,11 +3,11 @@
  *
  * The row is always there: a switch, the one line that says what is sent and where, what is happening now, and, once
  * this phone has sent frames to this server, a button to delete them, with what that list does not hold. The dialog is
- * what a tap on Stream shows to a device that has not agreed. Both say the same words, which live in keyframe-consent.ts
- * so the privacy note can quote them.
+ * what turning on Photos for 3D (More during a walk) shows to a device that has not agreed: Your first room's question
+ * (A04), word for word. The words live in keyframe-consent.ts so the privacy note can quote them.
  *
- * Text goes in with textContent, so nothing a server answers is ever read as markup. The dialog is the shell dialog
- * (./shell-dialog.ts), a native `<dialog>`: modal, closes on Escape, and Escape or the close button is "Not now".
+ * Text goes in as text, so nothing a server answers is ever read as markup. The dialog is the kit's bottom sheet
+ * (./fp/sheet.ts), a native `<dialog>`: modal, closes on Escape and Back and any way out but Send photos for 3D is a no.
  */
 import { apiUrl, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
 import { appLaunch, appLaunchNow } from '../shared/app-launch.ts'
@@ -18,6 +18,9 @@ import { noQueueHeaders } from '../project/frame-sync.ts'
 import {
   CONFIRM_DELETE_SCANS_TEXT,
   confirmDeleteText,
+  deleteResultText,
+  firstRunWhere,
+  deleteSentFrames,
   waitingDeletedText,
   KEYFRAME_CONSENT_COPY,
   KeyframeConsent,
@@ -26,7 +29,6 @@ import {
   ledgerNote,
   scanServerOrigin,
   serverHost,
-  serverLine,
   type StreamCounts,
 } from '../capture/keyframe-consent.ts'
 import {
@@ -36,54 +38,44 @@ import {
 } from '../capture/keyframe-consent-controller.ts'
 import type { StreamerStatus } from '../capture/keyframes.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './queue-notice.ts'
-import { openShellDialog } from './shell-dialog.ts'
+import type { BackStack } from './fp/back-stack.ts'
+import { fpButton } from './fp/button.ts'
+import { h } from './fp/dom.ts'
+import { openSheet } from './fp/sheet.ts'
 
 /** The host the frames go to, as the person would recognise it: the Scan server's, or the page's own. */
 export { serverHost }
 
-/** The dialog's paragraphs, in order. Pure, so the words are tested without a document. */
+/** The dialog's paragraphs, in order: A04's block, naming the host. Pure, so the words are tested without a document. */
 export function consentDialogParagraphs(host: string): string[] {
-  return [KEYFRAME_CONSENT_COPY.line, ...KEYFRAME_CONSENT_COPY.details, serverLine(host)]
+  return [KEYFRAME_CONSENT_COPY.firstRun.body, firstRunWhere(host)]
 }
 
-/** Shows the consent words. Resolves true for Allow, and false for Not now, Escape or the close button. */
-export function askKeyframeConsent(host: string = serverHost(), doc: Document = document): Promise<boolean> {
+/**
+ * Asks A04's question (Send photos for 3D?) where photos for 3D are turned on and this server was never answered: More
+ * during a walk and the Room page. Its two answers are the same size and style, so no is as easy as yes. Resolves true for
+ * Send photos for 3D and false for Not now, Back, Escape or dragging the sheet down.
+ */
+export function askKeyframeConsent(host: string = serverHost(), doc: Document = document, stack?: BackStack): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
-    let answered = false
-    const answer = (value: boolean): void => {
-      if (answered) return
-      answered = true
-      resolve(value)
-    }
-    const paragraphs = consentDialogParagraphs(host).map((text) => {
-      const p = doc.createElement('p')
-      p.textContent = text
-      return p
-    })
-    const allow = doc.createElement('button')
-    allow.type = 'button'
-    allow.className = 'cs-btn cs-btn-primary'
+    let yes = false
+    const allow = fpButton(doc, { label: KEYFRAME_CONSENT_COPY.firstRun.ask, kind: 'secondary', block: true })
     allow.id = 'keyframe-consent-allow'
-    allow.textContent = KEYFRAME_CONSENT_COPY.allow
-    const decline = doc.createElement('button')
-    decline.type = 'button'
-    decline.className = 'cs-btn cs-btn-quiet'
+    const decline = fpButton(doc, { label: KEYFRAME_CONSENT_COPY.decline, kind: 'secondary', block: true })
     decline.id = 'keyframe-consent-decline'
-    decline.textContent = KEYFRAME_CONSENT_COPY.decline
-    const actions = doc.createElement('div')
-    actions.className = 'cs-actions'
-    actions.append(allow, decline)
-    const dialog = openShellDialog(KEYFRAME_CONSENT_COPY.title, [...paragraphs, actions], doc)
+    const sheet = openSheet(doc, {
+      title: KEYFRAME_CONSENT_COPY.firstRun.title,
+      // Where they go is in Muted under what is sent, as Your first room draws it.
+      body: consentDialogParagraphs(host).map((text, i) => h(doc, 'p', i === 0 ? 'fp-confirm-body' : 'fp-sheet-note', {}, [text])),
+      actions: [allow, decline],
+      className: 'fp-ask-photos',
+      onClose: () => resolve(yes),
+    }, stack)
     allow.addEventListener('click', () => {
-      answer(true)
-      dialog.close()
+      yes = true
+      sheet.close()
     })
-    decline.addEventListener('click', () => {
-      answer(false)
-      dialog.close()
-    })
-    // Escape and the close button end the dialog without an answer: that is a no.
-    dialog.addEventListener('close', () => answer(false))
+    decline.addEventListener('click', () => sheet.close())
   })
 }
 
@@ -310,6 +302,8 @@ export interface KeyframeFramesOptions {
   finalizePayload: () => FinalizePayload
   /** Whether the scanner is running. */
   canStreamNow: () => boolean
+  /** Asks before photos are sent the first time: `askKeyframeConsent`, unless a test answers. */
+  ask?: () => Promise<boolean>
 }
 
 /** What main.ts holds on to: the answer, and the four calls it makes into the rules. */
@@ -323,6 +317,32 @@ export interface KeyframeFrames {
   noteSession(sessionId: string): void
   /** A scan has begun: streams by default, but only on a device that has agreed (D15). */
   autoStart(): boolean
+  /** The walks this phone remembers sending, for Settings' Delete photos this phone sent. */
+  ledger: KeyframeSessionLedger
+  /**
+   * Settings' Photos for 3D switch, which carries A04's words. On records the yes as the first run does. Off is the
+   * panel switch's Off (the yes withdrawn, a stream stopped and the frames waiting dropped).
+   */
+  setPhotos(on: boolean): Promise<void>
+  /** Settings' Delete photos this phone sent, after its confirm: the frames and the scans made from them. */
+  deletePhotos(): Promise<string>
+}
+
+/**
+ * The scanner's consent, once mountKeyframeFrames has built it. The first run records its answer through it, so the scan
+ * its Start begins reads that answer: another KeyframeConsent on the page would hold it alone until its next read.
+ */
+let scannerConsent: KeyframeConsent | null = null
+let scannerFrames: KeyframeFrames | null = null
+
+/**
+ * Records the first run's answer to photos for 3D (Your first room, src/ui/fp/first-run.ts) against the server in use:
+ * through the scanner's consent once it is built and straight into storage before then, where the scanner reads it.
+ */
+export function recordFirstRunAnswer(photos: boolean): void {
+  const consent = scannerConsent ?? new KeyframeConsent()
+  if (photos) consent.grant()
+  else consent.withdraw()
 }
 
 /**
@@ -331,6 +351,7 @@ export interface KeyframeFrames {
  */
 export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames {
   const consent = new KeyframeConsent()
+  scannerConsent = consent
   const ledger = new KeyframeSessionLedger()
   let row: ConsentRow | null = null
   // Frames that cannot be sent are kept on this device, and sent once the server takes them.
@@ -341,7 +362,7 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
     streamer: opts.streamer,
     dropHeld: () => held?.clear() ?? Promise.resolve(0),
     finalizePayload: opts.finalizePayload,
-    ask: () => askKeyframeConsent(),
+    ask: opts.ask ?? (() => askKeyframeConsent()),
     confirmDelete: (streaming, sessions, waiting) => confirm(confirmDeleteText({ sessions, streaming, waiting })),
     waitingFrames: async () => await held?.waitingCount() ?? 0,
     confirmDeleteScans: () => confirm(CONFIRM_DELETE_SCANS_TEXT),
@@ -367,7 +388,7 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
     globalThis.addEventListener?.(SCAN_SERVER_CHANGE_EVENT, () => opts.streamer.retryNow?.(true))
     sendKeptFrames(held)
   }
-  return {
+  const frames: KeyframeFrames = {
     consent,
     requestStart: (start) => controller.requestStart(start),
     onStatus: (status) => row?.update(status),
@@ -376,5 +397,65 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
       row?.refresh()
     },
     autoStart: () => controller.autoStart(),
+    ledger,
+    setPhotos: async (on) => {
+      if (on) consent.grant()
+      else await controller.setSwitch(false)
+      row?.refresh()
+    },
+    deletePhotos: async () => {
+      const text = await controller.deleteConfirmed()
+      row?.refresh()
+      return text
+    },
   }
+  scannerFrames = frames
+  return frames
+}
+
+/** Settings' Photos for 3D (docs/factory/29-footprint-redesign/0005), read when Settings draws. */
+export interface SettingsPhotos {
+  /** A yes for the server in use, as the switch shows it. */
+  granted: boolean
+  /** The walks this phone remembers sending to it, for the delete confirm's count. */
+  walks: number
+  /** The switch, which carries A04's words. */
+  set(on: boolean): Promise<void>
+  /** Delete photos this phone sent, after Settings' confirm: the frames and the scans made from them. */
+  deleteSent(): Promise<string>
+}
+
+/**
+ * Settings reaches photos for 3D through here and nowhere else. Once the scanner has mounted, through its mount, so a
+ * change stops a stream and redraws the panel's row. Before then, through the same consent and ledger in storage,
+ * with no stream to stop.
+ */
+export function settingsPhotos(): SettingsPhotos {
+  const frames = scannerFrames
+  const consent = frames?.consent ?? new KeyframeConsent()
+  const ledger = frames?.ledger ?? new KeyframeSessionLedger()
+  return {
+    granted: consent.granted,
+    walks: ledger.count,
+    set: async (on) => {
+      if (frames) await frames.setPhotos(on)
+      else recordFirstRunAnswer(on)
+    },
+    deleteSent: async () => {
+      if (frames) return frames.deletePhotos()
+      const hadAny = ledger.count > 0
+      return deleteResultText(await deleteSentFrames(ledger, undefined, { withScans: true }), hadAny, true)
+    },
+  }
+}
+
+/**
+ * The Room page's Turn on, for a walk that sent no photos for 3D (docs/factory/29-footprint-redesign/0011). Settings'
+ * switch says beside it where the photos go. This button doesn't, so it asks first, as More does during a walk (A14).
+ */
+export const roomPhotos = {
+  on: (): boolean => settingsPhotos().granted,
+  turnOn: async (): Promise<void> => {
+    if (await askKeyframeConsent()) await settingsPhotos().set(true)
+  },
 }

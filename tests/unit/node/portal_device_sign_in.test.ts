@@ -22,6 +22,7 @@ import {
   requestDeviceCode,
   savePendingCode,
   savePortalAddress,
+  takeFoundServers,
   type DeviceCode,
   type GrantClock,
   type ListedApp,
@@ -610,6 +611,50 @@ test("an approved sign-in keeps its tokens, takes the Scan server listed for the
   }
 })
 
+test('a deferred server belongs to the sign-in that discovered it, even after another approval', async () => {
+  const phone = installPhone({ web: { [SCAN_SERVER_KEY]: TYPED, [SHELL_SESSION_KEY]: 'typed-server-session' } })
+  try {
+    const found = await completeSignIn(PORTAL, TOKENS, {
+      transport: appList(LISTED_SCAN).transport, check: async () => 'accepted', defer: true,
+    })
+    assert.equal(found.scan?.origin, SCAN)
+    assert.equal(apiBase(), TYPED)
+    const next = session({ accessToken: 'access-two', refreshToken: 'refresh-two', scan: null })
+    assert.ok(await keepPortalSession(next))
+    assert.equal((await takeFoundServers(found)).scanProblem, 'not-kept')
+    assert.equal(portalSession()?.scan, null)
+    assert.equal(apiBase(), TYPED)
+    assert.equal(shellSessionToken(), 'typed-server-session')
+  } finally {
+    phone.restore()
+  }
+})
+
+test('a deferred server whose address could not be saved leaves the original server and its session in place', async () => {
+  const web = webStorage({ [SCAN_SERVER_KEY]: TYPED, [SHELL_SESSION_KEY]: 'typed-server-session' })
+  const restores = [
+    stubGlobal('localStorage', {
+      ...web.storage,
+      setItem: (key: string, value: string) => {
+        if (key === SCAN_SERVER_KEY) throw new Error('QuotaExceededError')
+        web.storage.setItem(key, value)
+      },
+    }),
+    stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: {} }),
+  ]
+  try {
+    const found = await completeSignIn(PORTAL, TOKENS, {
+      transport: appList(LISTED_SCAN).transport, check: async () => 'accepted', defer: true,
+    })
+    assert.equal((await takeFoundServers(found)).scanProblem, 'not-kept')
+    assert.equal(apiBase(), TYPED)
+    assert.equal(portalSession()?.scan, null)
+    assert.equal(shellSessionToken(), 'typed-server-session')
+  } finally {
+    restores.forEach((put) => put())
+  }
+})
+
 test("the latest sign-in is the one sent: the server's own session, kept after the Portal's, wins until it is dropped", async () => {
   const phone = installPhone({ web: { [SCAN_SERVER_KEY]: SCAN } })
   try {
@@ -750,17 +795,30 @@ test('a server found that this device cannot keep with its sign-in is not switch
   }
 })
 
-test('a token addressed to no appliance looks for no server', async () => {
+test('a token addressed to no appliance asks no server, and an account that lists none is told so', async () => {
+  // The approval page offers no Hub when the account lists no Scan server: that reads as None on the account, not
+  // No Hub picked (the design's decision 25). A list that names one, or that can't be read, keeps No Hub picked.
   const phone = installPhone({ web: { [SCAN_SERVER_KEY]: TYPED } })
   try {
-    const list = appList(LISTED_SCAN)
-    const result = await completeSignIn(PORTAL, { ...TOKENS, accessToken: jwt({ aud: 'companion-unity-scan', email: 'ada@example.org' }) }, {
-      transport: list.transport,
-      check: async () => 'accepted',
-    })
-    assert.equal(result.scanProblem, 'no-device')
-    assert.equal(result.account, 'ada@example.org')
-    assert.deepEqual(list.sent, [])
+    for (const [reply, problem] of [
+      [json(200, { apps: LISTED_SCAN }), 'no-device'],
+      [json(200, { apps: [] }), 'none-listed'],
+      [json(401, { error: 'unauthorized' }), 'no-device'],
+      ['no-answer', 'no-device'],
+    ] as const) {
+      const list = portal(() => reply)
+      const asked: string[] = []
+      const result = await completeSignIn(PORTAL, { ...TOKENS, accessToken: jwt({ aud: 'companion-unity-scan', email: 'ada@example.org' }) }, {
+        transport: list.transport,
+        check: async (origin) => { asked.push(origin); return 'accepted' },
+      })
+      assert.equal(result.scanProblem, problem, JSON.stringify(reply))
+      assert.equal(result.account, 'ada@example.org')
+      assert.equal(result.scan, null)
+      assert.deepEqual(asked, [], 'no server is asked about the token')
+      assert.deepEqual(list.sent.map((request) => new URL(request.url).searchParams.get('slug')), ['ci-web-xr-scan'], 'one look at the Scan servers')
+      assert.equal(phone.web.get(SCAN_SERVER_KEY), TYPED, 'the device stays with its server')
+    }
   } finally {
     phone.restore()
   }

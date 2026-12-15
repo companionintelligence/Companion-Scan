@@ -8,8 +8,8 @@
  *   3. Detect objects POSTs a `splat-detect` job carrying the typed prompt.
  *   4. The interactions overlay builds N labeled wireframe boxes from the
  *      synthetic fixture, and the Show-boxes toggle drives their visibility.
- *   5. The web scanner start screen (mobile viewport) shows the upload-video
- *      control and it POSTs a video to /ingest-video.
+ *   5. Home's Video page (mobile viewport) POSTs a chosen video to
+ *      /ingest-video and says what is being built.
  *
  * Fixture provenance: scripts/make-splat-fixture.mjs synthesises the scan, its
  * trained-splat sidecars, AND (appended for this spec) a valid
@@ -238,7 +238,7 @@ test.describe('Web scanner walkthrough-video upload', () => {
   test.use({ viewport: { width: 390, height: 844 } })
   test.setTimeout(60_000)
 
-  test('start screen shows the upload control and POSTs to /ingest-video', async ({ page }) => {
+  test('Video on Home opens its page, which POSTs to /ingest-video', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
 
     // Intercept /ingest-video with a canned 202 so no real trainer runs.
@@ -250,30 +250,33 @@ test.describe('Web scanner walkthrough-video upload', () => {
       })
     })
 
+    // The mock server builds nothing, so its report is stubbed: without a stage to build with, the page takes no video.
+    await page.route('**/capabilities?versions=0', (route) => route.fulfill({ json: { pipelines: [{ id: 'capture-inference', status: 'ready' }, { id: 'lingbot-map-reconstruct', status: 'ready' }] } }))
     await page.goto('/?mock=xr8')
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('#upload-video-btn')).toBeVisible()
+    // Video, among Home's ways to scan, opens its page (docs/factory/29-footprint-redesign/0014) and the page the picker.
+    const video = page.locator('#home-way-video')
+    await expect(video).toBeVisible()
+    await video.click()
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 20_000 }), page.locator('#upload-choose').click()])
 
-    // Feed a tiny fake video blob to the hidden file input (never a real 4K clip).
+    // Feed a tiny fake video blob to it (never a real 4K clip).
+    await chooser.setFiles({ name: 'walkthrough.mp4', mimeType: 'video/mp4', buffer: Buffer.from('FAKE-VIDEO-BYTES') })
+    await page.locator('#upload-change-saves').click()
+    await page.locator('#upload-room-name').fill('Walkthrough')
+    await page.locator('#upload-saves-done').click()
     const [request] = await Promise.all([
       page.waitForRequest((r) => r.url().includes('/ingest-video') && r.method() === 'POST'),
-      page.setInputFiles('#upload-video-input', {
-        name: 'walkthrough.mp4',
-        mimeType: 'video/mp4',
-        buffer: Buffer.from('FAKE-VIDEO-BYTES'),
-      }),
+      page.locator('#upload-send').click(),
     ])
     expect(request.method()).toBe('POST')
     const contentType = request.headers()['content-type'] ?? ''
     expect(contentType).toContain('multipart/form-data')
 
-    await expect(page.locator('#upload-video-open')).toBeVisible({ timeout: 10_000 })
-    // The web scanner links the editor as /editor, which a Scan server and the public site rewrite to viewer.html. Only
-    // a native shell, which has no rewrite, links /viewer.html itself (editorPath in src/shared/api-base.ts). The link
-    // names the uploaded scan, which the editor picks as soon as it is in the world.
-    await expect(page.locator('#upload-video-open')).toHaveAttribute('href', '/editor?world=default&scan=scan-sess-upload-test')
-
-    // The AR start button must remain intact — upload never removes the start screen.
+    // Sent: the page closes. The canned answer filed no scan, so there is no room to open and Home says what is being
+    // built instead (tests/mock-footprint-upload.spec.ts opens the room's page).
+    await expect(page.locator('#upload')).toHaveCount(0, { timeout: 10_000 })
+    await expect(page.getByText(/^Building the room's shape on /)).toBeVisible()
     await expect(page.locator('#start-ar-btn')).toBeVisible()
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'scanner-upload-video.png'), fullPage: false })
   })

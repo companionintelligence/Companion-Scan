@@ -42,11 +42,20 @@ test('before the capture the status is neutral, and "saved, not placed" appears 
   assert.doesNotMatch(main, /Unstable tracking/)
   const docStart = main.indexOf('async function doCapture()')
   const taken = main.indexOf('await capture.capture(CAPTURE_FRAME_TIMEOUT_MS)', docStart)
-  const neutral = main.indexOf("overlay.setStatus('Capturing…', 'sticky')", docStart)
+  const neutral = main.indexOf("overlay.setStatus('Capturing…', 'sticky', { toast: !autoCapture.enabled })", docStart)
   assert.ok(docStart > 0 && taken > docStart, 'the capture call sits in doCapture')
   assert.ok(neutral > docStart && neutral < taken, 'a neutral line is shown before the capture runs')
   assert.doesNotMatch(main.slice(docStart, taken), /UNPLACED_STATUS/, 'the saved-not-placed line is not shown before the capture')
   assert.ok(main.indexOf("overlay.setStatus(UNPLACED_STATUS, 'sticky')", taken) > taken, 'the saved-not-placed line comes after the capture succeeds')
+})
+
+// On a walk that takes its own photos these came up again with every photo, over the coach line that says the same.
+test('a photo auto-capture took puts no toast over the camera, for being taken or for its light', () => {
+  const main = read('src/main.ts')
+  for (const line of ['⚠ Low light\\n• Add lighting', '⚠ Reflective surface\\n• Shift the angle']) {
+    assert.ok(main.includes(`overlay.setStatus('${line}', 'sticky', { toast: false })`), line)
+  }
+  assert.match(main, /if \(priority === 'sticky' && wanted && cameraHud\) \{/)
 })
 
 test('the AR-runtime failure reason reaches the start screen, not only the overlay beneath it', () => {
@@ -55,21 +64,24 @@ test('the AR-runtime failure reason reaches the start screen, not only the overl
   assert.match(main, /function showArHelp\(reason: string(?:, buildRuntime: string \| null = null)?\): void \{\n[\s\S]*?setStartButtonState\('unavailable', headline\)/, 'its headline becomes the Start button label')
 })
 
-test('a pending verdict leaves the permission banner as it is, and only a ready one takes back a banner it put up', () => {
+test('a pending verdict leaves the page that says a walk didn\'t start as it is and only a ready one takes it back', () => {
   const main = read('src/main.ts')
   const start = main.indexOf('function applyPreflightVerdict(')
   const body = main.slice(start, main.indexOf('function shortName(', start))
   const pending = body.indexOf("if (verdict.outcome === 'warming-up') return")
-  const hide = body.indexOf("banner.classList.add('is-hidden')")
-  assert.ok(start > 0 && pending > 0, 'the pending outcome returns before the banner is touched')
-  assert.ok(hide > pending, 'the banner is hidden only after the pending return')
-  assert.match(body.slice(pending, hide), /if \(verdict\.outcome === 'ready'\)/, 'only a ready verdict reaches the hide')
+  const close = body.indexOf('page?.close()')
+  assert.ok(start > 0 && pending > 0, 'the pending outcome returns before the page is touched')
+  assert.ok(close > pending, 'the page is closed only after the pending return')
+  assert.match(body.slice(pending, close), /if \(verdict\.outcome === 'ready'\)/, 'only a ready verdict reaches the close')
+  assert.match(body.slice(pending, close), /const page = cantStart\n\s+cantStart = null\n/, 'and it is let go of first, so closing it does not leave the walk for Home')
+  assert.match(body.slice(close), /if \(verdict\.problem\) showCantStart\(verdict\.problem\)/, 'a verdict with a problem opens it')
 })
 
 test('source shape: a stream tap is ignored while the streamer is transitioning, and a throw on the way in still clears the busy flag', () => {
   const main = read('src/main.ts')
-  const start = main.indexOf("document.getElementById('stream-btn')?.addEventListener('click'")
-  const handler = main.slice(start, main.indexOf('\n  })\n', start))
+  // More's Photos for 3D switch (#stream-btn) and the Sending sheet both go through toggleStream.
+  const start = main.indexOf('function toggleStream(): void {')
+  const handler = main.slice(start, main.indexOf('\n  }\n', start))
   assert.match(handler, /if \(streamToggleBusy \|\| kfStreamer\.isTransitioning\) return/, 'a transition started from anywhere else also ignores the tap')
   assert.match(read('src/capture/keyframes.ts'), /get isTransitioning\(\): boolean/, 'the streamer exposes the getter the handler reads')
   assert.match(handler, /let transitionStarted = false\n\s+try \{/)
@@ -131,7 +143,8 @@ test('Clear, deleting the active session and loading another session each reset 
 
 test('a second tap while the person recorder is opening asks for a stop, never a second recorder', () => {
   const main = read('src/main.ts')
-  const handler = main.slice(main.indexOf("getElementById('person-capture-btn')?.addEventListener('click'"))
+  // More's Record a person here row runs togglePersonCapture.
+  const handler = main.slice(main.indexOf('function togglePersonCapture(): void {'))
   assert.ok(handler.indexOf('if (clipStarting)') >= 0, 'the in-flight guard exists')
   assert.ok(
     handler.indexOf('if (clipStarting)') < handler.indexOf('if (clipRecorder)'),
@@ -146,26 +159,19 @@ test('a second tap while the person recorder is opening asks for a stop, never a
 test('the shell editor links open the viewer with the same project suffix the scanner builds', () => {
   const index = read('index.html')
   const main = read('src/main.ts')
-  assert.match(index, /id="start-editor-card" class="start-path needs-server" href="\/viewer\.html"/)
-  assert.match(index, /id="upload-video-open" href="\/viewer\.html" hidden/)
   assert.doesNotMatch(index, /href="\/editor"/)
-  // The start card's base is editorPath(): /editor on a server and the public site, which rewrite it,
-  // and /viewer.html in a native shell, which has no rewrite (src/shared/api-base.ts). The other link
-  // is always the viewer file. main.ts never spells '/editor' itself.
-  assert.match(main, /\[\['start-editor-card', editorPath\(\)\], \['viewer-link', '\/viewer\.html'\]\]/)
+  // Home's ways into the editor (Look around in 3D, a room, Line up) go through editorPath(): /editor on a server and the
+  // public site, which rewrite it, and /viewer.html in a native shell, which has no rewrite (src/shared/api-base.ts).
+  // main.ts never spells '/editor' itself. The More sheet's 3D link went with the rail (wave 29's 0008).
+  assert.match(main, /location\.assign\(editorPath\(`\?\$\{query\.toString\(\)\}`\)\)/)
+  assert.doesNotMatch(main, /getElementById\('viewer-link'\)/)
   assert.match(main, /import \{[^}]*\beditorPath\b[^}]*\} from '\.\/shared\/api-base\.ts'/)
-  assert.match(
-    main,
-    /editorPath\(uploadPlaceTarget\.projectId\n\s*\? `\?project=\$\{encodeURIComponent\(uploadPlaceTarget\.projectId\)\}`\n\s*: '\?world=default'\)/,
-    'a free upload (no Place) links to the default world, and a Place upload links to that Place, both through editorPath()',
-  )
   assert.doesNotMatch(main, /'\/editor'/)
 })
 
-test('a phone app with no server never offers the editor, even before or without the app module', () => {
+test('a phone app with no server hides what needs one, even before or without the app module', () => {
   const index = read('index.html')
   // .needs-server is hidden while <html> has scan-no-server (public/styles/app.css, src/ui/no-server.ts).
-  assert.match(index, /<a id="start-editor-card" class="start-path needs-server" /)
   assert.match(read('public/styles/app.css'), /\.scan-no-server \.page-scan \.needs-server \{ display: none !important; \}/)
   // The inline script that runs as the page is parsed sets that class, in the iOS app with no saved server only.
   const early = [...index.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!)
@@ -173,17 +179,16 @@ test('a phone app with no server never offers the editor, even before or without
   assert.equal(early.length, 1)
   const run = (protocol: string, saved: string | null) => {
     const classes: string[] = []
-    const subtitle = { textContent: 'Kept on your server' }
     new Function('location', 'localStorage', 'document', early[0]!)(
       { protocol },
       { getItem: (key: string) => (key === 'companion-scan-server' ? saved : null) },
-      { documentElement: { classList: { add: (name: string) => classes.push(name) } }, getElementById: () => subtitle },
+      { documentElement: { classList: { add: (name: string) => classes.push(name) } }, getElementById: () => null },
     )
-    return { classes, subtitle: subtitle.textContent }
+    return classes
   }
-  assert.deepEqual(run('capacitor:', null), { classes: ['scan-no-server'], subtitle: 'Kept on this phone' })
-  assert.deepEqual(run('capacitor:', 'https://scan.example.test'), { classes: [], subtitle: 'Kept on your server' })
-  assert.deepEqual(run('https:', null), { classes: [], subtitle: 'Kept on your server' })
+  assert.deepEqual(run('capacitor:', null), ['scan-no-server'])
+  assert.deepEqual(run('capacitor:', 'https://scan.example.test'), [])
+  assert.deepEqual(run('https:', null), [])
 })
 
 test('View in 3D after an export opens the Place the scan went into, and is revealed after its link is set', () => {
@@ -197,23 +202,14 @@ test('View in 3D after an export opens the Place the scan went into, and is reve
   assert.ok(set > 0 && reveal > set, 'the link is revealed only once its href is set')
 })
 
-test('the HUD links opt back in to taps, after the HUD rule that switches them off', () => {
-  const index = read('public/styles/app.css')
-  const hud = index.indexOf('.page-scan #hud-panel {')
-  const optIn = index.indexOf('.page-scan #export-view-link, .page-scan #export-download-link { pointer-events: auto; }')
-  assert.ok(hud > 0, 'the HUD rule exists')
-  assert.ok(optIn > hud, 'the opt-in comes after the HUD rule')
-  assert.match(index.slice(hud, optIn), /pointer-events: none;/)
-})
-
-test('the tripod sheet buttons meet the 44 px target, and the sheet takes and returns focus', () => {
-  const index = read('public/styles/app.css')
-  assert.match(index, /\.page-scan \.tripod-wide-btn \{[^}]*min-height: 44px;/)
-  assert.match(index, /\.page-scan \.tripod-plain-btn \{[^}]*min-height: 44px;/)
-  const main = read('src/main.ts')
-  assert.match(main, /<div class="place-sheet-title" tabindex="-1">Tripod Scan/)
-  assert.match(main, /sheet\.querySelector<HTMLElement>\('\.place-sheet-title'\)\?\.focus\(\)/)
-  assert.match(main, /sheet\.hidden = true\n\s+\/\/ Focus goes back[^\n]*\n\s+card\.focus\(\)/)
+test('the export links sit in the drawer\'s footer, where taps reach them, and no longer on the camera', () => {
+  // The camera's HUD takes no taps outside its buttons (src/ui/fp/camera.ts); the result of an export is the drawer's
+  // since wave 29 (docs/factory/29-footprint-redesign/0007).
+  const page = read('index.html')
+  const footer = page.slice(page.indexOf('<div id="panel-footer">'))
+  assert.match(footer, /^<div id="panel-footer"><div id="export-result" data-tab="save"><div id="autosave-status">[^<]*<\/div><a id="export-view-link"[^>]*>[^<]*<\/a><a id="export-download-link"/)
+  const styles = read('public/styles/app.css')
+  assert.doesNotMatch(styles, /#export-result[^{]*\{[^}]*pointer-events: none/)
 })
 
 test('an edit in progress survives a re-render of the side panel, and only within its own session', () => {

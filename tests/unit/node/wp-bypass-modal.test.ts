@@ -12,7 +12,10 @@
  *     landmark by itself because the map shifted or the walk took too long) does not make the commit bypassed. A point that is
  *     still there and was accepted off the floor does, a check point included, as it did. The skip button stands for the whole
  *     flow, whatever is done after it, because no tap after it was judged against a locked floor. Re-place points also forgets
- *     which height was last turned away, so the same tap is turned away again and is not accepted outright.
+ *     which height was last turned away, so the same tap is turned away again and is not accepted outright. While marks are
+ *     left (a first calibration since wave 29, docs/factory/29-footprint-redesign/0010) the card shows no Re-place points:
+ *     Cancel runs it there. A later room's mismatch calls it Try again. The presses of it below are a script's, as the
+ *     driver's are. They reach the same handler.
  *  2. The flag is judged by how high the tap measured, which is what the gate judges: a tap the floor ray placed on the fitted
  *     floor but whose hits sat 40 cm up (`?tap=floor`) is as off the floor as the same tap read the default way.
  *  3. A bypassed commit that wrote no frame says so on the record (`outsidePlaceFrame`) and does not name the frame the Place
@@ -37,6 +40,7 @@ import { planFrameGeneration, calibrationFrameIdOf } from '../../../src/world/fr
 import { generationActions, type GenerationHooks, type ReplaceAsk } from '../../../src/ar/replace-reference.ts'
 import type { CalibrationTapSampler } from '../../../src/ar/calibration-taps.ts'
 import type { ProjectSpatialFrame, ScanCalibration } from '../../../src/world/types.ts'
+import { MARKS_COPY, markSet } from '../../../src/ui/fp/marks-copy.ts'
 
 const runModal = await loadModal()
 
@@ -44,8 +48,11 @@ const floor = (x: number, z: number) => ({ x, y: FLOOR_Y, z })
 /** A tap that lands `lift` metres above the floor: a table, a chair seat. The gate turns it away, and a second tap at that height accepts it. */
 const raised = (x: number, z: number, lift: number) => ({ x, y: FLOOR_Y + lift, z })
 
-/** The one check-point button, pressed in the step that follows the heading marker: it skips the step. */
-const SKIP_CHECK: Step = { press: 'check' }
+/** Next after mark 2 or 3 is named, while marks are left (a first calibration): mark 2's brings the done card. */
+const NAMED: Step = { press: 'named' }
+
+/** Add a third mark, on the done card: the one check-point button, whose "add" asks for mark 3. */
+const ADD_THIRD: Step = { press: 'check' }
 
 const TABLE_WARNING = 'That looked about 40 cm above the floor. Aim at the floor, or tap the same height again to use it anyway.'
 
@@ -75,10 +82,10 @@ test('Re-place points forgets a landmark that was accepted off the floor: the pa
     { tap: floor(1, 2) },
     { press: 'confirm' },
     { tap: floor(4.5, 2) },
-    SKIP_CHECK,
+    NAMED,
     { press: 'commit' },
   ]))
-  assert.equal(outcome.looks['turned away']!.status, TABLE_WARNING, 'the first tap at 40 cm was turned away by the gate')
+  assert.equal(outcome.looks['turned away']!.title, TABLE_WARNING, 'the first tap at 40 cm was turned away by the gate, on the plate while marks are left')
   assert.ok(outcome.looks['accepted']!.shown.includes('confirm'), 'and the same height again was accepted: this is a retry that bypassed the gate, until Re-place')
   const { calibration, spatialFrame } = committed(outcome)
   assert.equal(calibration['floorCheckBypassed'], false, 'every point that is in the commit is on the floor: nothing it holds was bypassed')
@@ -93,34 +100,40 @@ test('the flow that goes back to the landmark by itself (the walk took too long)
     { tap: raised(1, 2, 0.4) },
     { press: 'confirm' },
     { tap: floor(4.5, 2) },
-    SKIP_CHECK,
+    NAMED,
     { advance: 91_000 },
     { press: 'commit' },
     { look: 'sent back' },
     { tap: floor(1, 2) },
     { press: 'confirm' },
     { tap: floor(4.5, 2) },
-    SKIP_CHECK,
+    NAMED,
     { press: 'commit' },
   ]))
-  assert.equal(outcome.looks['sent back']!.status, 'That took over 90 seconds, tap the landmark again', 'the commit was turned away and the person is back at the landmark')
+  assert.equal(outcome.looks['sent back']!.title, 'That took over 90 seconds. Tap mark 1 again.', 'the commit was turned away and the person is back at the landmark')
   const { calibration, spatialFrame } = committed(outcome)
   assert.equal(calibration['floorCheckBypassed'], false)
   assert.ok(spatialFrame)
 })
 
 test('a check point that was accepted off the floor and then taken away no longer vetoes the frame', async () => {
+  // The done card shows no way to take mark 3 away once it is down (A16b4 draws none), so the remove is a script's press.
   const outcome = await runScenario(runModal, scenario('remove the table check point', [
     { tap: floor(1, 2) },
     { press: 'confirm' },
     { tap: floor(4.5, 2) },
+    NAMED,
+    ADD_THIRD,
     { tap: raised(2, 4.6, 0.3) },
     { tap: raised(2, 4.6, 0.3) },
     { look: 'with the check point' },
+    NAMED,
     { press: 'check' },
     { press: 'commit' },
   ], { capture: 'immediate' }))
-  assert.match(outcome.looks['with the check point']!.status, /^That point measured 30 cm above the landmark/, 'the second tap at that height was accepted: the check point is placed')
+  const placed = outcome.looks['with the check point']!
+  assert.match(placed.title, /^That mark measured 30 cm above mark 1\./, 'the second tap at that height was accepted')
+  assert.equal(placed.status, markSet(3), 'the check point is placed: mark 3 waits for its name')
   const { calibration, spatialFrame, referencePhotos } = committed(outcome)
   assert.equal(calibration['floorCheckBypassed'], false, 'the only point that was off the floor is gone')
   assert.ok(spatialFrame, 'so the pair writes the frame')
@@ -133,11 +146,15 @@ test('a check point that is still there, accepted off the floor, still makes the
     { tap: floor(1, 2) },
     { press: 'confirm' },
     { tap: floor(4.5, 2) },
+    NAMED,
+    ADD_THIRD,
     { tap: raised(2, 4.6, 0.3) },
     { tap: raised(2, 4.6, 0.3) },
+    NAMED,
     { press: 'commit' },
   ]))
   const { calibration, spatialFrame } = committed(outcome)
+  assert.equal(calibration['separationM'], 3.5, 'the pair is the one tapped on the floor: the table taps placed mark 3, not mark 2 again')
   assert.equal(calibration['floorCheckBypassed'], true)
   assert.equal(calibration['status'], 'provisional')
   assert.equal(spatialFrame, undefined, 'and no Place frame is written')
@@ -152,7 +169,7 @@ test('a heading marker accepted off the floor and then moved onto it is floor-ch
     { tap: raised(4.5, 2, 0.4) },
     { tap: floor(4.5, 2) },
     { tap: floor(4.2, 2.1) },
-    SKIP_CHECK,
+    NAMED,
     { press: 'commit' },
   ]))
   const { calibration, spatialFrame } = committed(outcome)
@@ -168,7 +185,7 @@ test('"Place anchor without floor check" stands for the whole flow: Re-place poi
     { tap: floor(1, 2) },
     { press: 'confirm' },
     { tap: floor(4.5, 2) },
-    SKIP_CHECK,
+    NAMED,
     { press: 'commit' },
   ]))
   const { calibration, spatialFrame } = committed(outcome)
@@ -183,7 +200,7 @@ test('Re-place points starts the floor gate afresh: the height that was turned a
     { tap: raised(1, 2, 0.4) },
     { look: 'after Re-place' },
   ]))
-  assert.equal(outcome.looks['after Re-place']!.status, TABLE_WARNING, 'the gate says what it said the first time')
+  assert.equal(outcome.looks['after Re-place']!.title, TABLE_WARNING, 'the gate says what it said the first time')
   assert.equal(outcome.looks['after Re-place']!.shown.includes('confirm'), false, 'and places nothing: a retry confirms a tap that was just turned away, and Re-place ended that')
 })
 
@@ -255,7 +272,7 @@ test('a tabletop landmark accepted by a retry under the floor ray is bypassed, a
     { tap: floor(1, 2), at: { x: 0.1, y: 0.5 } },
     { press: 'confirm' },
     { tap: floor(4.5, 2), at: { x: 0.2, y: 0.5 } },
-    SKIP_CHECK,
+    NAMED,
     { press: 'commit' },
   ], {
     options: {
@@ -270,10 +287,10 @@ test('a tabletop landmark accepted by a retry under the floor ray is bypassed, a
     { tap: raised(1, 2, 0.4) },
     { press: 'confirm' },
     { tap: floor(4.5, 2) },
-    SKIP_CHECK,
+    NAMED,
     { press: 'commit' },
   ]))
-  assert.equal(withRay.looks['turned away']!.status, TABLE_WARNING, 'the gate judged what the hits measured')
+  assert.equal(withRay.looks['turned away']!.title, TABLE_WARNING, 'the gate judged what the hits measured')
   const ray = committed(withRay)
   const plain = committed(byDefault)
   assert.equal(plain.calibration['floorCheckBypassed'], true, 'the default reader: the retry was a bypass')
@@ -326,7 +343,7 @@ test('"Improve this Place\'s reference" with the floor check bypassed improves n
     { tap: floor(1, 2) },
     { press: 'confirm' },
     { tap: floor(4.4, 2) },
-    SKIP_CHECK,
+    NAMED,
     { press: 'commit' },
   ], { options: { generation: { mode: 'upgrade' } } }))
   const { calibration, spatialFrame } = committed(outcome)
@@ -529,7 +546,10 @@ test('the check-point button is off while a commit waits for its photos, and Rem
     { tap: floor(1, 2) },
     { press: 'confirm' },
     { tap: floor(4.5, 2) },
+    NAMED,
+    ADD_THIRD,
     { tap: floor(2, 4.6) },
+    NAMED,
     { press: 'commit' },
     { look: 'waiting' },
     { press: 'check' },
@@ -545,19 +565,19 @@ test('the check-point button is off while a commit waits for its photos, and Rem
   assert.deepEqual(referencePhotos!.map((photo) => photo.role), ['landmark', 'headingMarker', 'check1'], 'with a photo of each of the three points')
 })
 
-test('Add a check point pressed while a commit waits does not abandon it: the card stays in review, saving, and the commit finishes', async () => {
+test('Add a third mark pressed while a commit waits does not abandon it: the card stays in review and saving until the commit finishes', async () => {
   const outcome = await runScenario(runModal, scenario('add while saving', [
     { tap: floor(1, 2) },
     { press: 'confirm' },
     { tap: floor(4.5, 2) },
-    SKIP_CHECK,
+    NAMED,
     { press: 'commit' },
     { press: 'check' },
     { look: 'after the press' },
     { release: true },
   ], { capture: 'deferred' }))
   assert.equal(outcome.looks['after the press']!.status, 'Saving reference photos…', 'the card is not sent to the check-point step, and does not stop saying what is happening')
-  assert.equal(outcome.looks['after the press']!.title, 'Check the alignment')
+  assert.equal(outcome.looks['after the press']!.title, '', 'the done card, which has no plate: mark 3 is not asked for')
   assert.equal(outcome.closed, true, 'the commit that was waiting is the one that finishes')
   const { spatialFrame, referencePhotos } = committed(outcome)
   assert.equal(spatialFrame!.checkPoints, undefined, 'the pair the person committed')
@@ -565,11 +585,16 @@ test('Add a check point pressed while a commit waits does not abandon it: the ca
 })
 
 test('once the commit is over the check-point button is what it was: pressed in review it removes a point and adds one back', async () => {
+  // While marks are left the done card hides the button once mark 3 is down (A16b4 draws none), so the remove is a script's
+  // press. With mark 3 gone the card offers Add a third mark again. The mark 3 step has no skip (Cancel is its way back).
   const outcome = await runScenario(runModal, scenario('the button outside a commit', [
     { tap: floor(1, 2) },
     { press: 'confirm' },
     { tap: floor(4.5, 2) },
+    NAMED,
+    ADD_THIRD,
     { tap: floor(2, 4.6) },
+    NAMED,
     { look: 'with the point' },
     { press: 'check' },
     { look: 'removed' },
@@ -578,6 +603,7 @@ test('once the commit is over the check-point button is what it was: pressed in 
   ]))
   assert.equal(outcome.looks['with the point']!.disabled.includes('check'), false)
   assert.equal(outcome.looks['removed']!.disabled.includes('check'), false)
+  assert.ok(outcome.looks['removed']!.shown.includes('check'), 'Add a third mark is back on the done card')
   assert.equal(outcome.looks['asked again']!.disabled.includes('check'), false)
-  assert.ok(outcome.looks['asked again']!.shown.includes('check'))
+  assert.equal(outcome.looks['asked again']!.title, MARKS_COPY.mark3Line, 'and pressing it asks for mark 3 again')
 })

@@ -15,17 +15,24 @@ import {
   NO_SIGN_IN_TEXT,
   ONBOARDING_STEPS,
   openHelp,
-  SCANNER_ACCOUNT_ID,
+  SCANNER_ACCOUNT_DATA,
   signInOffered,
   type HelpPlace,
   type HelpSection,
 } from '../../../src/ui/help-page.ts'
-import { ACCOUNT_ITEM_ID } from '../../../src/ui/account-chip.ts'
+import { ACCOUNT_STATE_DATA } from '../../../src/ui/account-chip.ts'
 import { actionText } from '../../../src/ui/portal-sign-in-dialog.ts'
+import { WALK_COPY } from '../../../src/ui/fp/walk-copy.ts'
 import { mountShellMenu } from '../../../src/viewer/shell-menu.ts'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 const scanner = readFileSync(join(ROOT, 'index.html'), 'utf8')
+/** The camera's buttons are built by src/ui/fp/camera.ts, from its words in camera-copy.ts, not written in index.html. */
+const camera = readFileSync(join(ROOT, 'src/ui/fp/camera.ts'), 'utf8')
+const cameraCopy = readFileSync(join(ROOT, 'src/ui/fp/camera-copy.ts'), 'utf8')
+/** More during a walk is built by src/ui/fp/walk-sheets.ts, from the words in walk-copy.ts. */
+const walkCopy = readFileSync(join(ROOT, 'src/ui/fp/walk-copy.ts'), 'utf8')
+const walkSheets = readFileSync(join(ROOT, 'src/ui/fp/walk-sheets.ts'), 'utf8')
 const editor = readFileSync(join(ROOT, 'viewer.html'), 'utf8')
 const PLACES: HelpPlace[] = ['phone', 'desktop', 'browser']
 
@@ -66,8 +73,8 @@ test("signing in is told as each place does it, in the sign-in screen's own word
     assert.ok(!signIn(surface, 'browser').includes('code'))
     assert.ok(signIn(surface, 'browser').includes('Sign out'))
   }
-  // Where the way in is: the scanner's chip and More item, the editor's account at the bottom of its menu.
-  assert.ok(signIn('scanner', 'phone').startsWith('Tap the round account button at the top left of the start screen, or Account under More.'))
+  // Where the way in is: the scanner's Settings (Account is there, ticket 0005), the editor's account at the bottom of its menu.
+  assert.ok(signIn('scanner', 'phone').startsWith('Tap Settings at the top of Home.'))
   assert.ok(signIn('editor', 'phone').startsWith('Open the Navigate menu, and tap your account at the bottom of it.'))
 })
 
@@ -80,22 +87,23 @@ test('where the page offers no sign-in, Help says so, and points at no control t
       assert.deepEqual(helpSections(surface, place), helpSections(surface, place, true), 'offered unless told otherwise')
     }
   }
-  // The controls leave the account out too: the scanner's Account item is hidden, the editor's chip gone.
+  // The controls leave the account out too: the scanner names none (Account is in Settings), the editor's chip is gone.
   const names = (signIn: boolean) => helpSections('scanner', 'phone', signIn)[2]!.lines.map((line) => line.name)
-  assert.ok(names(true).includes('Account'))
-  assert.deepEqual(names(false), names(true).filter((name) => name !== 'Account'))
+  assert.ok(!names(true).includes('Account'))
+  assert.deepEqual(names(false), names(true))
   const navigate = (signIn: boolean) => helpSections('editor', 'browser', signIn)[2]!.lines.find((line) => line.name === 'Navigate')!.text
   assert.equal(navigate(true), 'goes to the scanner and the other pages. Your account is at the bottom of it.')
   assert.equal(navigate(false), 'goes to the scanner and the other pages.')
 
-  // The scanner reads its Account item: hidden where there is nothing to sign in to (src/ui/account-chip.ts).
-  assert.equal(SCANNER_ACCOUNT_ID, ACCOUNT_ITEM_ID)
+  // The scanner reads the state its page keeps: hidden where there is nothing to sign in to (src/ui/account-chip.ts).
+  assert.equal(SCANNER_ACCOUNT_DATA, ACCOUNT_STATE_DATA)
   const page = (state: string | null) => ({
-    getElementById: (id: string) => (id === SCANNER_ACCOUNT_ID ? { dataset: state === null ? {} : { state } } as unknown as HTMLElement : null),
+    getElementById: () => null,
+    body: { dataset: (state === null ? {} : { [SCANNER_ACCOUNT_DATA]: state }) as DOMStringMap },
   })
   assert.equal(signInOffered('scanner', page('hidden')), false)
   for (const state of ['signed-out', 'signed-in', 'no-server']) assert.equal(signInOffered('scanner', page(state)), true, state)
-  assert.equal(signInOffered('scanner', page(null)), true, 'not read yet: the item is on its way')
+  assert.equal(signInOffered('scanner', page(null)), true, 'not read yet: the state is on its way')
   // The editor reads its account chip, which viewer.ts removes when whoami is a 404.
   assert.match(editor, new RegExp(`<a id="${EDITOR_ACCOUNT_ID}" `))
   assert.equal(signInOffered('editor', { getElementById: () => null }), false)
@@ -105,11 +113,11 @@ test('where the page offers no sign-in, Help says so, and points at no control t
 test('in a phone app with no Scan server, Help leaves out what main hides there', () => {
   const controls = (server: boolean) => helpSections('scanner', 'phone', true, server)[2]!.lines
   const without = controls(false).map((line) => line.name)
-  assert.deepEqual(controls(true).map((line) => line.name).filter((name) => !without.includes(name)), ['Stream', 'Person', '3D'])
-  assert.equal(controls(false)[0]!.text, 'Pick Room, Building or Object. The ways to capture it follow, the best one here first.')
-  // The same four are what the page hides without a server (.needs-server).
-  for (const id of ['stream-btn', 'person-capture-btn', 'viewer-link']) assert.match(scanner, new RegExp(`id="${id}" class="needs-server"`))
-  assert.match(scanner, /class="capture-subject needs-server" data-subject="person"/)
+  assert.deepEqual(controls(true).map((line) => line.name).filter((name) => !without.includes(name)), [WALK_COPY.photos3d, WALK_COPY.recordPerson])
+  assert.equal(controls(false)[0]!.text, controls(true)[0]!.text, 'Scan a room is the same with or without a server')
+  // The same two are what More hides without a server (.needs-server).
+  assert.match(walkSheets, /photos\.classList\.add\('is-top', 'needs-server'\)/)
+  assert.match(walkSheets, /person\.classList\.add\('needs-server'\)/)
 
   // As the dialog draws it, in the app on its own bundle with no server saved.
   const { doc, body } = editorPage()
@@ -128,7 +136,7 @@ test('in a phone app with no Scan server, Help leaves out what main hides there'
   try {
     openHelp('scanner', doc as unknown as Document)
     const bold = body.querySelector('dialog')!.all().filter((element) => element.tagName === 'STRONG').map((element) => element.textContent)
-    for (const name of ['Stream', 'Person', '3D']) assert.ok(!bold.includes(name), `${name} is not named`)
+    for (const name of [WALK_COPY.photos3d, WALK_COPY.recordPerson]) assert.ok(!bold.includes(name), `${name} is not named`)
     assert.ok(bold.includes('Capture'))
     body.querySelector('dialog')!.close()
   } finally {
@@ -136,12 +144,14 @@ test('in a phone app with no Scan server, Help leaves out what main hides there'
   }
 })
 
-test("Auto's line says what starts a photo: moving or turning (src/capture/auto-capture.ts)", () => {
-  const auto = helpSections('scanner', 'phone')[2]!.lines.find((line) => line.name === 'Auto')!
-  assert.equal(auto.text, 'takes photos by itself as you move or turn.')
-  const source = readFileSync(join(ROOT, 'src/capture/auto-capture.ts'), 'utf8')
-  assert.match(source, /minDistanceM/)
-  assert.match(source, /minTurnDeg/)
+test("Help names More's rows in the walk's own words, and none of the rail's", () => {
+  const names = helpSections('scanner', 'phone')[2]!.lines.map((line) => line.name)
+  for (const word of [WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.recordPerson, WALK_COPY.roomOutline, WALK_COPY.checkLinesUp, WALK_COPY.tips, WALK_COPY.discard]) {
+    assert.ok(names.includes(word), word)
+  }
+  for (const gone of ['Tag', 'Auto', 'Stream', 'Person', 'Room', 'History', '3D', 'Export', 'Switch', 'Account', 'Help']) {
+    assert.ok(!names.includes(gone), `${gone} went with the rail`)
+  }
 })
 
 /** The controls Help names that are one word (or one label) on the page, and how the page shows each. */
@@ -158,12 +168,9 @@ test('every control the scanner Help names is in the scanner, as its caption or 
     assert.equal(controls.heading, 'The controls')
     for (const line of controls.lines) {
       const name = line.name!
-      assert.ok(namedOn(scanner, name), `index.html has ${name} (${place})`)
+      const onCamera = cameraCopy.includes(`: '${name}',`) || camera.includes(`'aria-label': '${name}'`) || walkCopy.includes(`: '${name}',`)
+      assert.ok(namedOn(scanner, name) || onCamera, `index.html, the camera or More has ${name} (${place})`)
     }
-  }
-  // Each subject the start screen offers is the one Help names.
-  for (const subject of ['Room', 'Building', 'Object', 'Person']) {
-    assert.match(scanner, new RegExp(`class="capture-subject[^"]*"[^>]*>${subject}</button>`))
   }
 })
 
@@ -173,25 +180,12 @@ test('every control the scanner Help names is in the scanner, as its caption or 
  */
 const SHOWN_ONLY_IN: Array<{ name: string; places: HelpPlace[]; hiddenBy: Array<[file: string, code: RegExp]> }> = [
   {
-    // The apps run their native AR runtime, which has no switch. Where it is missing they run 8th Wall in a web view,
-    // which has no WebXR, so there is nothing to switch to either.
-    name: 'Switch',
-    places: ['browser'],
-    hiddenBy: [
-      ['src/main.ts', /if \(nativeActive \|\| buildRuntime === 'webxr'\) \{[^}]*'xr-mode-link'[^}]*classList\.add\('is-hidden'\)/],
-      ['src/main.ts', /updateXrModeLink\(use8thWall, use8thWall \? immersiveArAdvertised : engineInBundle\(desktopApp, buildRuntime\)\)/],
-      ['src/main.ts', /if \(!otherAvailable\) \{\s*link\.classList\.add\('is-hidden'\)/],
-      ['src/ar/webxr.ts', /if \(!navigator\.xr\) return false/],
-      ['src/viewer/shell-menu.ts', /The shells' WebViews have no WebXR/],
-    ],
-  },
-  {
-    // Hidden until the iOS plugin says RoomPlan runs: an iPhone with LiDAR, in the phone app.
-    name: 'Room',
+    // More has the row only where the iOS plugin says RoomPlan runs: an iPhone with LiDAR, in the phone app.
+    name: 'Room outline',
     places: ['phone'],
     hiddenBy: [
-      ['index.html', /<button id="room-model-btn" hidden /],
-      ['src/main.ts', /if \(roomModelBtn && roomModelOffered\(nativeProbe, nativeActive\)\) \{\s*roomModelBtn\.hidden = false/],
+      ['src/ui/fp/walk-sheets.ts', /if \(deps\.roomOffered\(\)\) \{/],
+      ['src/main.ts', /const roomOffered = roomModelOffered\(nativeProbe, nativeActive\)/],
     ],
   },
 ]
@@ -204,10 +198,6 @@ test("each place's Help names the controls that place shows, and leaves out the 
       assert.equal(named, places.includes(place), `${place} Help ${places.includes(place) ? 'names' : 'leaves out'} ${name}`)
     }
   }
-  // Switch says what it does where it shows: it moves between the two web scanners.
-  const browserSwitch = helpSections('scanner', 'browser')[2]!.lines.find((line) => line.name === 'Switch')!
-  assert.match(browserSwitch.text, /8th Wall and WebXR/)
-  assert.match(scanner, /id="xr-mode-link"[^>]*>.*<span class="rail-caption" aria-hidden="true">Switch<\/span>/)
 })
 
 test('every control the editor Help names is in the editor', () => {
@@ -364,5 +354,5 @@ test('Help draws its words as text, with the control names in bold', () => {
 
 test('the scanner opens Help from More', () => {
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
-  assert.match(main, /getElementById\('help-rail-btn'\)\?\.addEventListener\('click', \(\) => \{ openHelp\('scanner'\) \}\)/)
+  assert.match(main, /tips: \(\) => openHelp\('scanner'\),/)
 })

@@ -1,0 +1,933 @@
+/**
+ * Home's state and what its place switcher does (docs/factory/29-footprint-redesign/0004): which places there are, the
+ * one Home shows, what each holds, the scans this phone hasn't sent and the ones with no place. It draws Home
+ * (./home.ts) and opens the switcher, New place and Move (./places.ts). From Home's More it opens Place settings
+ * (./place-settings.ts) and Delete place (0005).
+ *
+ * The place Home shows is the scanner's selected place: src/main.ts owns it and hands over `selected` and `select`.
+ * Everything that reads the network goes through src/project/place-list.ts and src/ui/server-library.ts.
+ */
+import type { GeoPose, PlaceArea, Project, WorldProject } from '../../world/types.ts'
+import { homeModel, NO_ROOM_ID, placeMarks, suggestedFixes, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
+import { roomModel, type InventoryThing, type RoomThing } from '../../project/room-model.ts'
+import type { RoomTiles } from '../../project/room-plan.ts'
+import { homeThings, thingToCheck, type HomeThing } from '../../project/home-things.ts'
+import type { ServerStages } from '../../shared/server-capabilities.ts'
+import type { PlaceListFailure } from '../../project/frame-sync.ts'
+import { noteServerAnswered, serverAnsweredAt, serverProblem } from '../../project/server-problem.ts'
+import type { ServerCheck } from '../server-setting.ts'
+import { createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
+import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
+import type { ProjectStore } from '../../project/project-store.ts'
+import { putPlaceChange, type PlaceSend } from '../../project/place-write.ts'
+import { readPlaceScans, readPlaceWorld } from '../server-library.ts'
+import { confirmSheet } from './confirm.ts'
+import type { Home, HomeState, HomeThingsState } from './home.ts'
+import { HOME_COPY, placeMeta, SHARED_ROLE_WORDS, THINGS_COPY } from './home-copy.ts'
+import { h } from './dom.ts'
+import { fpList } from './row.ts'
+import { openSheet, type SheetHandle } from './sheet.ts'
+import { thingRows, type ThingAnswer } from './thing-rows.ts'
+import { openPlaceSettings, type PlaceSettingsPage, type PlaceSettingsView } from './place-settings.ts'
+import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlaceCard, type PlaceSwitcher, type PlacesView } from './places.ts'
+import { openRoomPage, type RoomPage, type RoomPageHandlers, type RoomPageView } from './room-page.ts'
+import { notChanged, ROOM_COPY, roomRemoved } from './room-copy.ts'
+import { deletePlaceBody, deletePlaceTitle, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText } from './settings-copy.ts'
+import { showToast, type ToastOptions } from './toast.ts'
+import { LINE_UP_COPY, linedUpWith, placedByHand } from './view-copy.ts'
+
+/** The place Home shows before a first save creates one. */
+export const FIRST_PLACE_NAME = 'Home'
+
+/** Words for a place that couldn't be made, as today's form says them. */
+export const PLACE_NOT_SAVED = 'Could not save this place. Try again.'
+
+export interface HomeScreenOptions {
+  doc?: Document
+  home: Home
+  /** The place Home shows: the scanner's selected place. */
+  selected(): Project | null
+  /** Makes `project` the place Home shows and the walk scans into. */
+  select(project: Project | null): void
+  /** Whether a server is set at all. */
+  noServer(): boolean
+  /**
+   * The server as Home's card says it (A33): the phone's connection, what `GET /health` finds when the places couldn't be
+   * read, whether Settings can change the address and the address itself.
+   */
+  server(): { online: boolean, addressCanChange: boolean, address: string }
+  checkServer(): Promise<ServerCheck>
+  /** Whether this phone can scan as you walk. */
+  live(): boolean
+  /** Whether the server builds rooms from Tripod, Video and Photos. */
+  rebuilds(): Promise<'yes' | 'no' | 'unknown'>
+  /** The server's short name (beta-red). */
+  serverName(): string
+  /** The scans this phone keeps and hasn't sent, by place and room. */
+  waiting(): Promise<WaitingScan[]>
+  /** `POST /projects` with this body, never queued; null when it couldn't be sent. */
+  sendNewPlace(body: string): Promise<Response | null>
+  /** A PATCH to this path with an empty body; null when it couldn't be sent. */
+  patch(path: string): Promise<Response | null>
+  /** Runs each time the switcher opens. */
+  opened?: () => void
+  /** Where a new place is: the phone's fix as a pose, or null with no fix. */
+  newPlacePose?: () => GeoPose | null
+  /** `PUT /projects/:id` with this Place, never queued; null when it couldn't be sent. */
+  putPlace: PlaceSend
+  /** A DELETE to this path, never queued; null when it couldn't be sent. */
+  remove(method: 'DELETE', path: string): Promise<Response | null>
+  /** The editor on a place, for what Place settings doesn't edit on the phone. */
+  openEditor(projectId: string): void
+  /** The Room page (0011): a JSON POST to the server, as the editor sends its jobs and comments. */
+  post?(path: string, body: unknown): Promise<Response | null>
+  /** The place's inventory (`GET /worlds/:slug/inventory`), or null when it can't be read. */
+  readInventory?(projectId: string): Promise<InventoryThing[] | null>
+  /** What the server makes (`serverStages`), or null when it didn't say. */
+  stages?(): Promise<ServerStages | null>
+  /**
+   * The editor on one scan of the place, on its Edit tab with `edit`. `view` adds the 3D view's own query: `place`,
+   * `name` and `from` for Place it, `add` for Add a thing (0012).
+   */
+  openScan?(projectId: string, scanId: string | null, edit?: boolean, view?: Readonly<Record<string, string>>): void
+  /**
+   * A room whose page opens once Home has read its place: the 3D view's Back, `/?project=<id>&room=<areaId>` (0012), or
+   * the room a walk was just saved into (A17).
+   */
+  roomFirst?: { projectId: string, roomId: string } | null
+  /** Photos for 3D: whether they are on and the Room page's Turn on, which asks first, for a walk that sent none (A18). */
+  photosFor3d?: { on(): boolean, turnOn(): Promise<void> }
+  /** What that save has to say, over the page it opens (A17c). Said once, when the place has been read. */
+  savedNews?: Pick<ToastOptions, 'message' | 'kind'> | null
+  /**
+   * A move Line up by hand saved (A26, 0013), from `&placed=<scanId>&patch=<patchId>&match=<scanId>` on the address: Home
+   * says it once it has read the place, with Undo while the patch is known.
+   */
+  placedFirst?: PlacedFirst | null
+  /** Share (A29, 0015) for a place: from its page, or on the lead scan of the room it was opened from. */
+  share?(place: Project, scanId: string | null, canEdit: boolean): void
+  /** A walk in the place whose Finish names the room `name`. */
+  scanAgain?(name: string | null): void
+  download?(filename: string): void
+  /** An object URL for a keyframe the inventory names, or null. */
+  loadPhoto?(url: string): Promise<string | null>
+  /** The address of a scan's first picture (`GET /worlds/:slug/frames/:scanId`), or null when it has none (0014). */
+  firstFrame?(projectId: string, scanId: string): Promise<string | null>
+  /** The floor a scan saw, from its model, for the Room page's rough plan, or null when there is none to draw. */
+  roomTiles?(filename: string): Promise<RoomTiles | null>
+  /** The spots of a tripod capture kept on this phone (A27f, 0014): 0 for none. */
+  tripodKept?(): Promise<number>
+}
+
+/** What Line up by hand's Done or Accept left on the address (A26, 0013). */
+export interface PlacedFirst {
+  projectId: string
+  /** The scan that was moved. */
+  scanId: string
+  /** The patch that moved it, which Undo reverts; null when the save was queued offline and has none yet. */
+  patchId: string | null
+  /** The lined-up scan it was matched to, or null when it was placed by hand. */
+  matchedScanId: string | null
+}
+
+export interface HomeScreen {
+  /** The phone's store of places, once it is open. */
+  setStore(store: ProjectStore): void
+  /** Draws Home from what is known. */
+  render(): void
+  /** Reads the places, the shown place's world, the unsent scans and the ones with no place again, then draws. */
+  refresh(): Promise<void>
+  /** Opens the place switcher. `onChosen` runs once a place was opened, `onDismiss` when it was left without one. */
+  openSwitcher(options?: { onChosen?: () => void, onDismiss?: () => void }): void
+  /** The rooms Home shows now. */
+  rooms(): HomeRoom[]
+  /** Share for the place Home shows. */
+  share(): void
+  /** Place settings for the place Home shows (More > Place settings). */
+  openPlaceSettings(): void
+  /** Asks, then deletes the empty place Home shows (More > Delete place, or Place settings'). */
+  deletePlace(): Promise<void>
+  /**
+   * Finish's Change (0009): the switcher over the Finish sheet, on the walk's place. Resolves with the place picked for
+   * this walk, or null when none was. Home's place stays as it is.
+   */
+  pickPlace(current: Project | null): Promise<Project | null>
+  /** The place a first save makes (0009): Home, of the type Home. Null when it couldn't be made. */
+  createHome(): Promise<Project | null>
+  /**
+   * A new room in a place (0009): the place with one more area, a room under its site, written whole. Resolves with the
+   * place as saved and the room's area, or null when it couldn't be written.
+   */
+  addRoom(place: Project, name: string): Promise<{ place: Project, areaId: string } | null>
+  /** The Room page (A18, 0011) for one of Home's rooms. */
+  openRoom(room: HomeRoom): void
+  /**
+   * The room a tripod capture, a video or photos were sent into (0014): Home shows its place, reads it again and opens
+   * the room's page. False when there is no such room to open: the place couldn't be read back.
+   */
+  showRoom(place: Project, roomId: string | null): Promise<boolean>
+  /** A thing on Things or in the search (A23): its sheet in its room's 3D view, or its room's page when its spot wasn't found. */
+  openThing(thing: HomeThing): void
+  /** Things > Check these (A23): a sheet with the Room page's rows to check, for every room. */
+  openCheckThese(): void
+}
+
+/** Whether this account can change a place's name and type: its own, or one shared with it to edit. */
+function canEditPlace(place: Project): boolean {
+  return !place.access || place.access.owned || place.access.role === 'editor' || place.access.role === 'owner'
+}
+
+/** Whether this account can delete a place: its own. */
+function canDeletePlace(place: Project): boolean {
+  return !place.access || place.access.owned || place.access.role === 'owner'
+}
+
+/** The word a place's type is shown with, or null for a place made before places had one. */
+function typeWord(place: Project): string | null {
+  if (!place.placeKind) return null
+  return Object.keys(PLACE_KIND_BY_WORD).find((word) => PLACE_KIND_BY_WORD[word] === place.placeKind) ?? null
+}
+
+/** A Place as a whole-record PUT sends it: what this account may do with it is the server's answer, not the Place's. */
+function withoutAccess(place: Project): Project {
+  const { access: _access, ...rest } = place
+  return rest
+}
+
+export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
+  const doc = options.doc ?? document
+  let store: ProjectStore | null = null
+  let places: Project[] = []
+  let offline = false
+  /** Why the places couldn't be read and what the server's health says when it was asked. */
+  let failure: PlaceListFailure | null = null
+  let check: ServerCheck | null = null
+  /** Each place's world, once read; null when it couldn't be read. Absent while unread. */
+  const worlds = new Map<string, WorldProject | null>()
+  let waiting: WaitingScan[] = []
+  let olderIds: string[] = []
+  let rebuilds: 'yes' | 'no' | 'unknown' = 'unknown'
+  let switcher: PlaceSwitcher | null = null
+  let settings: PlaceSettingsPage | null = null
+  let deleting = false
+  let reading = 0
+  let roomPage: RoomPage | null = null
+  let roomId: string | null = null
+  let inventory: { projectId: string, rows: InventoryThing[] | null } | null = null
+  /** Each place's things (A23): the server's once read, else the phone's copy. */
+  const things = new Map<string, HomeThingsState>()
+  /** The place's things with their rooms, which Home, the Room page and Your places count. Null until they are read. */
+  const filed = (place: Project | null): readonly { roomId: string }[] | null => (place ? things.get(place.projectId)?.things ?? null : null)
+  let checkSheet: { sheet: SheetHandle, draw(): void } | null = null
+  let thingsLoading = false
+  let stages: ServerStages | null = null
+  let tripodSpots = 0
+
+  const state = (): HomeState => {
+    const place = options.selected()
+    const server = options.server()
+    const world = place ? worlds.get(place.projectId) : null
+    // A place whose world is still being read shows no model yet; offline or unreadable, it shows its rooms by name.
+    const model = place && world === undefined && !offline ? null : homeModel(place, world ?? null, waiting, filed(place))
+    return {
+      placeName: place?.name ?? FIRST_PLACE_NAME,
+      model,
+      offline,
+      noServer: options.noServer(),
+      problem: serverProblem({
+        noServer: options.noServer(),
+        failure,
+        check,
+        online: server.online,
+        addressCanChange: server.addressCanChange,
+        lastAnswerAt: serverAnsweredAt(server.address),
+        waiting: waiting.some((scan) => scan.sending) ? 0 : waiting.filter((scan) => scan.waits).length,
+      }),
+      serverAddress: server.address,
+      live: options.live(),
+      rebuilds,
+      serverName: options.serverName(),
+      placeActions: place !== null && !options.noServer(),
+      canShare: place !== null && options.share !== undefined && (canEditPlace(place) || (model?.rooms.length ?? 0) > 0),
+      canDelete: place !== null && canDeletePlace(place),
+      things: place ? things.get(place.projectId) ?? null : null,
+      tripodKept: tripodSpots,
+    }
+  }
+
+  const settingsView = (place: Project): PlaceSettingsView => {
+    const world = worlds.get(place.projectId) ?? null
+    const model = homeModel(place, world, waiting, filed(place))
+    const parent = place.parentProjectId
+      ? places.find((candidate) => candidate.projectId === place.parentProjectId)?.name ?? place.buildingName ?? null
+      : null
+    return {
+      name: place.name,
+      type: typeWord(place),
+      address: place.address?.trim() || null,
+      onMap: Boolean(place.georeference || place.geoPose),
+      parent,
+      rooms: model.rooms.filter((room) => room.id !== NO_ROOM_ID).length,
+      marks: placeMarks(place, world),
+      fixes: world ? suggestedFixes(world) : null,
+      canEdit: canEditPlace(place),
+      canDelete: canDeletePlace(place),
+      deleting,
+    }
+  }
+
+  const roomView = (): RoomPageView | null => {
+    const place = options.selected()
+    if (!place || roomId === null) return null
+    const world = worlds.get(place.projectId)
+    const rows = inventory?.projectId === place.projectId ? inventory.rows : null
+    const model = roomModel({ place, world: world ?? null, roomId, waiting, inventory: rows, filed: filed(place), stages })
+    if (!model) return null
+    return {
+      model,
+      placeName: place.name,
+      serverName: options.serverName(),
+      offline: offline || world === null,
+      thingsLoading,
+      canEdit: canEditPlace(place),
+      photosOn: options.photosFor3d?.on() ?? false,
+      now: Date.now(),
+    }
+  }
+
+  const render = (): void => {
+    options.home.update(state())
+    switcher?.update(view())
+    const place = options.selected()
+    if (settings?.open && place) settings.update(settingsView(place))
+    if (checkSheet?.sheet.open) checkSheet.draw()
+    if (roomPage?.open) {
+      const next = roomView()
+      // A room that is gone (deleted elsewhere, or its place changed) closes its page.
+      if (next) roomPage.update(next)
+      else roomPage.close()
+    }
+  }
+
+  const card = (place: Project): PlaceCard => {
+    const model = homeModel(place, worlds.get(place.projectId) ?? null, waiting, filed(place))
+    const rooms = model.rooms.length
+    const unsent = waiting.filter((scan) => scan.projectId === place.projectId).length
+    // A place the signed-in account doesn't own is shared with it: its role's words, and its rooms alone (A08).
+    const role = place.access && !place.access.owned ? SHARED_ROLE_WORDS[place.access.role] : undefined
+    const meta = placeMeta(rooms, role ? null : model.things)
+    return { projectId: place.projectId, name: place.name, meta, waiting: unsent, empty: rooms === 0, ...(role ? { role } : {}) }
+  }
+
+  const view = (): PlacesView => {
+    const current = options.selected()
+    // The place Home shows is listed even when the list couldn't be read.
+    const listed = current && !places.some((place) => place.projectId === current.projectId) ? [current, ...places] : places
+    return { cards: listed.map(card), current: current?.projectId ?? null, ...(current ? {} : { firstPlace: FIRST_PLACE_NAME }), older: olderIds.length }
+  }
+
+  const readWorld = async (projectId: string): Promise<void> => {
+    const read = await readPlaceWorld(projectId)
+    worlds.set(projectId, read.ok ? read.value : null)
+  }
+
+  const refresh = async (): Promise<void> => {
+    const run = ++reading
+    if (options.noServer()) {
+      places = []
+      offline = false
+      failure = null
+      check = null
+      olderIds = []
+      render()
+      return
+    }
+    const listing = await listPlaces(store)
+    if (run !== reading) return
+    places = listing.places
+    offline = listing.offline
+    failure = listing.failure
+    // Any answer counts, a refused sign-in's too: the card says when the server last gave one.
+    const server = options.server()
+    if (!failure || failure.status !== null) noteServerAnswered(server.address, Date.now())
+    if (!failure || failure.status === 401 || !server.online) check = null
+    else if (check === null) render()
+    const checked = failure && failure.status !== 401 && server.online ? options.checkServer() : Promise.resolve(null)
+    // The place Home shows, as the list has it now: a rename elsewhere is read here.
+    const current = options.selected()
+    const fresh = current ? places.find((place) => place.projectId === current.projectId) : undefined
+    if (fresh && fresh !== current) options.select(fresh)
+    const [found, , unsent, older, builds, kept] = await Promise.all([
+      checked,
+      current && !offline ? readWorld(current.projectId) : Promise.resolve(),
+      options.waiting().catch(() => [] as WaitingScan[]),
+      offline ? Promise.resolve(null) : readPlaceScans(UNASSIGNED_PLACE_ID),
+      options.rebuilds().catch(() => 'unknown' as const),
+      options.tripodKept ? options.tripodKept().catch(() => 0) : Promise.resolve(0),
+    ])
+    if (run !== reading) return
+    check = found
+    waiting = unsent
+    tripodSpots = kept
+    if (older) olderIds = older.ok ? older.value.scans.map((scan) => scan.scanId) : olderIds
+    rebuilds = builds
+    render()
+    openRoomFirst()
+    saySaved()
+    sayPlacedFirst()
+    // Things in Home (A23): the phone's copy at once, the server's once it answers.
+    if (current && (state().model?.rooms.length ?? 0) > 0) void readThings(current)
+  }
+
+  // The 3D view's Back names a room: its page opens once the place it is in has been read. Only in that place.
+  let roomFirst = options.roomFirst ?? null
+  const openRoomFirst = (): void => {
+    const owed = roomFirst
+    const current = options.selected()
+    const rooms = state().model?.rooms
+    if (!owed || !current || !rooms) return
+    roomFirst = null
+    const room = current.projectId === owed.projectId ? rooms.find((row) => row.id === owed.roomId) : undefined
+    if (room) openRoom(room)
+  }
+
+  // The room a walk was saved into has opened by now, so its toast is over the room's page (A17c).
+  let savedNews = options.savedNews ?? null
+  const saySaved = (): void => {
+    if (!savedNews) return
+    showToast(doc, savedNews)
+    savedNews = null
+  }
+
+  // Line up by hand's Done (A26): Bedroom placed by hand, or lined up with Hall, with Undo. Only in that place.
+  let placedFirst = options.placedFirst ?? null
+  const sayPlacedFirst = (): void => {
+    const owed = placedFirst
+    const current = options.selected()
+    const world = current ? worlds.get(current.projectId) : undefined
+    const rooms = state().model?.rooms
+    if (!owed || !current || !world || !rooms) return
+    placedFirst = null
+    if (current.projectId !== owed.projectId) return
+    const ids = new Set(rooms.map((room) => room.id))
+    const roomName = (scanId: string): string => {
+      const scan = world.scans.find((row) => row.scanId === scanId)
+      const id = scan?.areaId && ids.has(scan.areaId) ? scan.areaId : NO_ROOM_ID
+      return rooms.find((room) => room.id === id)?.name ?? HOME_COPY.noRoom
+    }
+    const room = roomName(owed.scanId)
+    const message = owed.matchedScanId ? linedUpWith(room, roomName(owed.matchedScanId)) : placedByHand(room)
+    const patchId = owed.patchId
+    const post = options.post
+    showToast(doc, {
+      message,
+      kind: 'ok',
+      ...(patchId && post
+        ? {
+            action: {
+              label: LINE_UP_COPY.undo,
+              run: () => {
+                void (async () => {
+                  const path = `/worlds/${encodeURIComponent(`project-${current.projectId}`)}/patches/revert`
+                  const response = await post(path, { scanId: owed.scanId, patchId })
+                  if (!response?.ok) showToast(doc, { message: notChanged(options.serverName()), kind: 'err' })
+                  await readWorld(current.projectId)
+                  render()
+                })()
+              },
+            },
+          }
+        : {}),
+    })
+  }
+
+  const open = (place: Project): void => {
+    options.select(place)
+    render()
+    const things = (): void => {
+      if ((state().model?.rooms.length ?? 0) > 0) void readThings(place)
+    }
+    if (!worlds.has(place.projectId) && !offline) {
+      void readWorld(place.projectId).then(() => {
+        render()
+        things()
+      })
+    } else things()
+  }
+
+  const openSwitcher = (opened: { onChosen?: () => void, onDismiss?: () => void } = {}): void => {
+    if (switcher?.sheet.open) return
+    options.opened?.()
+    let chosen = false
+    switcher = openPlaceSwitcher({
+      doc,
+      view: view(),
+      onOpen: (projectId) => {
+        const current = options.selected()
+        const place = places.find((item) => item.projectId === projectId) ?? (current?.projectId === projectId ? current : null)
+        if (!place) return
+        chosen = true
+        open(place)
+        switcher?.sheet.close()
+      },
+      onNewPlace: () => {
+        openNewPlace({
+          doc,
+          save: async (name, word) => {
+            const made = await createPlace(name, PLACE_KIND_BY_WORD[word] ?? 'other', options.sendNewPlace, store, options.newPlacePose?.() ?? null)
+            if (!made.ok) return made.reason === 'needs-connection' ? PLACE_NEEDS_CONNECTION : PLACE_NOT_SAVED
+            places = [made.place, ...places.filter((place) => place.projectId !== made.place.projectId)]
+            worlds.set(made.place.projectId, null)
+            chosen = true
+            open(made.place)
+            switcher?.sheet.close()
+            return null
+          },
+        })
+      },
+      onMove: () => {
+        const ids = [...olderIds]
+        openMoveOlder({
+          doc,
+          count: ids.length,
+          cards: view().cards,
+          current: options.selected()?.projectId ?? null,
+          move: async (projectId) => {
+            const moved = await moveScans(ids, projectId, options.patch)
+            if (moved > 0) worlds.delete(projectId)
+            await refresh()
+          },
+        })
+      },
+      onClose: () => {
+        switcher = null
+        if (chosen) opened.onChosen?.()
+        else opened.onDismiss?.()
+      },
+    })
+    // What each place holds, read for the ones not read yet, so their cards fill in.
+    if (!offline) {
+      const unread = places.filter((place) => !worlds.has(place.projectId)).slice(0, 12)
+      void Promise.all(unread.map((place) => readWorld(place.projectId))).then(render)
+    }
+  }
+
+  /** Writes a change to the place Home shows. Resolves with the words for the sheet, or null once it is saved. */
+  const writePlace = async (change: (place: Project) => Project, retryOnConflict = true): Promise<string | null> => {
+    const place = options.selected()
+    if (!place) return PLACE_SETTINGS_COPY.notSaved
+    // Never replay a room removal over a newer version that wasn't in the confirmation.
+    const response = retryOnConflict
+      ? await putPlaceChange(options.putPlace, place, (base) => withoutAccess(change(base)))
+      : await options.putPlace({ ...withoutAccess(change(place)), expectedUpdatedAt: place.updatedAt })
+    const saved = response ? await readCreatedPlace(response) : null
+    if (!saved?.ok) return PLACE_SETTINGS_COPY.notSaved
+    // The server's record, with what this account may do with it as the list said.
+    const next: Project = { ...saved.place, ...(place.access ? { access: place.access } : {}) }
+    places = places.map((candidate) => (candidate.projectId === next.projectId ? next : candidate))
+    await store?.updateProject({ ...next }).catch(() => undefined)
+    if (options.selected()?.projectId === next.projectId) options.select(next)
+    render()
+    return null
+  }
+
+  const openSettings = (): void => {
+    const place = options.selected()
+    if (!place || settings?.open) return
+    settings = openPlaceSettings(doc, settingsView(place), {
+      rename: (name) => writePlace((base) => ({ ...base, name })),
+      setType: (word) => writePlace((base) => ({ ...base, placeKind: PLACE_KIND_BY_WORD[word] ?? 'other' })),
+      openEditor: () => options.openEditor(place.projectId),
+      deletePlace: () => { void removePlace() },
+      closed: () => { settings = null },
+    })
+    // What the place holds, when it wasn't read yet, so its rows fill in.
+    if (!worlds.has(place.projectId) && !offline) void readWorld(place.projectId).then(render)
+  }
+
+  const removePlace = async (): Promise<void> => {
+    const place = options.selected()
+    if (!place || deleting || !canDeletePlace(place)) return
+    const openedOn = options.server().address
+    const yes = await confirmSheet(doc, {
+      title: deletePlaceTitle(place.name),
+      body: deletePlaceBody(options.serverName()),
+      action: PLACE_SETTINGS_COPY.deletePlace,
+    })
+    if (!yes || deleting) return
+    deleting = true
+    render()
+    const result = await deletePlace(place.projectId, (method, path) => {
+      const selected = options.selected()
+      if (selected?.projectId !== place.projectId || !canDeletePlace(selected) || options.server().address !== openedOn) {
+        return Promise.resolve(null)
+      }
+      return options.remove(method, path)
+    }, async () => {
+      const [unsent, frame] = await Promise.all([options.waiting(), store?.getPendingFrame(place.projectId)])
+      return !!frame || unsent.some((scan) => scan.projectId === place.projectId)
+    })
+    deleting = false
+    if (!result.ok) {
+      // The server may have newer membership than the last read.
+      worlds.delete(place.projectId)
+      showToast(doc, { message: placeNotDeletedText(place.name, result.reason), kind: 'err' })
+      void refresh()
+      return
+    }
+    await store?.forgetProjectMirror(place.projectId).catch(() => undefined)
+    places = places.filter((candidate) => candidate.projectId !== place.projectId)
+    worlds.delete(place.projectId)
+    if (options.selected()?.projectId === place.projectId) {
+      settings?.close()
+      options.select(places[0] ?? null)
+    }
+    render()
+    showToast(doc, { message: placeDeletedText(place.name), kind: 'ok' })
+    void refresh()
+  }
+
+  /** A place the server just made, listed first. */
+  const listNew = (place: Project): void => {
+    places = [place, ...places.filter((candidate) => candidate.projectId !== place.projectId)]
+    worlds.set(place.projectId, null)
+  }
+
+  const pickPlace = (current: Project | null): Promise<Project | null> => new Promise((resolve) => {
+    let picked: Project | null = null
+    const listed = current && !places.some((place) => place.projectId === current.projectId) ? [current, ...places] : places
+    const pickView: PlacesView = {
+      cards: listed.map(card),
+      current: current?.projectId ?? null,
+      ...(current ? {} : { firstPlace: FIRST_PLACE_NAME }),
+      // Moving older scans is Home's, not a save's.
+      older: 0,
+    }
+    const picker = openPlaceSwitcher({
+      doc,
+      view: pickView,
+      onOpen: (projectId) => {
+        picked = listed.find((place) => place.projectId === projectId) ?? null
+        picker.sheet.close()
+      },
+      onNewPlace: () => {
+        openNewPlace({
+          doc,
+          save: async (name, word) => {
+            const made = await createPlace(name, PLACE_KIND_BY_WORD[word] ?? 'other', options.sendNewPlace, store, options.newPlacePose?.() ?? null)
+            if (!made.ok) return made.reason === 'needs-connection' ? PLACE_NEEDS_CONNECTION : PLACE_NOT_SAVED
+            listNew(made.place)
+            picked = made.place
+            picker.sheet.close()
+            return null
+          },
+        })
+      },
+      onMove: () => {},
+      onClose: () => resolve(picked),
+    })
+  })
+
+  const createHome = async (): Promise<Project | null> => {
+    const made = await createPlace(FIRST_PLACE_NAME, 'home', options.sendNewPlace, store, options.newPlacePose?.() ?? null).catch(() => null)
+    if (!made?.ok) return null
+    listNew(made.place)
+    return made.place
+  }
+
+  const addRoom = async (place: Project, name: string): Promise<{ place: Project, areaId: string } | null> => {
+    const areaId = `area-${crypto.randomUUID()}`
+    const response = await putPlaceChange(options.putPlace, place, (base) => {
+      const site = (base.areas ?? []).find((area) => area.kind === 'site')
+      const room: PlaceArea = { areaId, name, kind: 'room', parentAreaId: site?.areaId ?? null }
+      return withoutAccess({ ...base, areas: [...(base.areas ?? []), room] })
+    }).catch(() => null)
+    const saved = response ? await readCreatedPlace(response) : null
+    if (!saved?.ok || !(saved.place.areas ?? []).some((area) => area.areaId === areaId)) return null
+    const next: Project = { ...saved.place, ...(place.access ? { access: place.access } : {}) }
+    places = places.map((candidate) => (candidate.projectId === next.projectId ? next : candidate))
+    await store?.updateProject({ ...next }).catch(() => undefined)
+    return { place: next, areaId }
+  }
+
+  /** The phone's copy of a place's things, when Home has nothing better (offline, or before the inventory answers). */
+  const loadThingsCopy = async (projectId: string): Promise<void> => {
+    if (things.has(projectId) || !store) return
+    const copy = await store.getThingsCopy(projectId).catch(() => null)
+    if (!copy || things.has(projectId)) return
+    things.set(projectId, { things: copy.things, fromPhone: true })
+    render()
+  }
+
+  /**
+   * The place's inventory: the Room page's things and Home's (A23). Home's are kept on the phone each time they are
+   * read, so the search answers offline. Null when it couldn't be read.
+   */
+  const readPlaceInventory = async (place: Project): Promise<InventoryThing[] | null> => {
+    if (offline || !options.readInventory) return null
+    const rows = await options.readInventory(place.projectId).catch(() => null)
+    inventory = { projectId: place.projectId, rows }
+    const world = worlds.get(place.projectId)
+    if (rows && world) {
+      const list = homeThings(place, world, rows)
+      things.set(place.projectId, { things: list, fromPhone: false })
+      void store?.putThingsCopy({ projectId: place.projectId, savedAt: Date.now(), things: list }).catch(() => undefined)
+    }
+    return rows
+  }
+
+  /** Home's things for the place it shows: the server's when it answers, the phone's copy until then. */
+  const readThings = async (place: Project): Promise<void> => {
+    await loadThingsCopy(place.projectId)
+    if (offline) return
+    const before = things.get(place.projectId)
+    await readPlaceInventory(place)
+    if (things.get(place.projectId) !== before) render()
+  }
+
+  /** What the Room page reads beyond the world: the inventory and the server's report. */
+  const readRoomData = async (place: Project): Promise<void> => {
+    if (offline || !options.readInventory) return
+    thingsLoading = true
+    render()
+    const [, report] = await Promise.all([
+      readPlaceInventory(place),
+      (options.stages?.() ?? Promise.resolve(null)).catch(() => null),
+    ])
+    stages = report
+    thingsLoading = false
+    render()
+  }
+
+  /** A Check these answer (the Room page's and Home's sheet's): the scan's tag edit, then the things read again. */
+  const answerThing = async (place: Project, thing: RoomThing, answer: ThingAnswer): Promise<string | null> => {
+    if (!thing.objectId || !thing.filename || !options.post) return notChanged(options.serverName())
+    const body = answer.kind === 'remove'
+      ? { objectId: thing.objectId, visible: false }
+      : { objectId: thing.objectId, label: answer.kind === 'rename' ? answer.label : thing.label }
+    const response = await options.post(`/scans/${encodeURIComponent(thing.filename)}/tag-edits`, body)
+    if (!response?.ok) return notChanged(options.serverName())
+    await readRoomData(place)
+    return null
+  }
+
+  const roomHandlers = (place: Project): RoomPageHandlers => {
+    const server = (): string => options.serverName()
+    const openedOn = options.server().address
+    const lead = (): string | null => roomView()?.model.lead?.scanId ?? null
+    const worldPath = (rest: string): string => `/worlds/${encodeURIComponent(`project-${place.projectId}`)}${rest}`
+    const reread = async (): Promise<void> => {
+      await readWorld(place.projectId)
+      render()
+    }
+    return {
+      lookAround: () => options.openScan?.(place.projectId, lead()),
+      share: () => options.share?.(place, lead(), canEditPlace(place)),
+      scanAgain: () => {
+        const name = roomView()?.model.room.name ?? null
+        roomPage?.close()
+        options.scanAgain?.(name)
+      },
+      // Line up by hand (A26) comes back to this page: its Cancel and Done name it.
+      lineUp: () => options.openScan?.(place.projectId, lead(), true, { back: 'room' }),
+      openScan: (scanId) => options.openScan?.(place.projectId, scanId),
+      placeIt: (thing) => {
+        if (!thing.objectId || !thing.filename) return
+        options.openScan?.(place.projectId, lead(), false, { place: thing.objectId, name: thing.label, from: thing.filename })
+      },
+      addThing: () => options.openScan?.(place.projectId, lead(), false, { add: '1' }),
+      download: (scan) => options.download?.(scan.filename),
+      deleteScan: async (scan) => {
+        // The person asked to delete this specific scan on the server. Catch a stale selection before
+        // issuing the global request. This read cannot prevent a subsequent concurrent move.
+        const read = await readPlaceWorld(place.projectId)
+        const selected = options.selected()
+        if (!read.ok || selected?.projectId !== place.projectId || !canEditPlace(selected) ||
+          options.server().address !== openedOn || roomId === null) return notChanged(server())
+        const model = roomModel({ place: selected, world: read.value, roomId })
+        const item = read.value.scans.find((candidate) => candidate.scanId === scan.scanId)
+        if ((item?.projectId && item.projectId !== place.projectId) || !model?.scans.some((candidate) =>
+          candidate.scanId === scan.scanId && candidate.filename === scan.filename && candidate.capturedAt === scan.capturedAt)) {
+          worlds.set(place.projectId, read.value)
+          render()
+          return ROOM_COPY.scanChanged
+        }
+        const response = await options.remove('DELETE', `/scans/${encodeURIComponent(scan.filename)}`)
+        const result = await response?.json().catch(() => null) as { ok?: boolean, filename?: string, pending?: boolean } | null
+        await reread()
+        if (!response || result?.ok !== true || result.filename !== scan.filename) return notChanged(server())
+        const pending = response.status === 202 && result.pending === true
+        if (!pending && response.status !== 200) return notChanged(server())
+        showToast(doc, { message: pending ? ROOM_COPY.scanPending : ROOM_COPY.scanDeleted, kind: pending ? 'info' : 'ok' })
+        return null
+      },
+      rename: (name) => writePlace((base) => ({
+        ...base,
+        areas: (base.areas ?? []).map((area) => (area.areaId === roomId ? { ...area, name } : area)),
+      })),
+      removeRoom: async (gone, name) => {
+        const selected = options.selected()
+        const area = selected?.areas?.find((candidate) => candidate.areaId === gone)
+        if (gone === NO_ROOM_ID || gone !== roomId || selected?.projectId !== place.projectId ||
+          !canEditPlace(selected) || options.server().address !== openedOn || area?.name !== name || area.kind === 'site') {
+          showToast(doc, { message: notChanged(server()), kind: 'err' })
+          return
+        }
+        if (selected.areas?.some((candidate) => candidate.parentAreaId === gone)) {
+          showToast(doc, { message: ROOM_COPY.linkedRoom, kind: 'err' })
+          return
+        }
+        // Home groups scans whose area is gone under No room set. Removing a room must never issue
+        // file deletes, including when its scans have moved elsewhere since the page opened.
+        const words = await writePlace((base) => ({
+          ...base,
+          areas: (base.areas ?? []).filter((candidate) => candidate.areaId !== gone),
+        }), false)
+        if (!words && roomId === gone) roomPage?.close()
+        showToast(doc, { message: words ?? roomRemoved(name), kind: words ? 'err' : 'ok' })
+        worlds.delete(place.projectId)
+        void refresh()
+      },
+      answer: (thing, answer) => answerThing(place, thing, answer),
+      make: async (row) => {
+        const scanId = lead()
+        if (!scanId || !options.post) return notChanged(server())
+        const response = await options.post(worldPath('/jobs'), { type: row.job, scanId })
+        if (!response?.ok) return notChanged(server())
+        await reread()
+        return null
+      },
+      turnOnPhotos: async () => {
+        await options.photosFor3d?.turnOn()
+        render()
+        return null
+      },
+      openMade: () => options.openScan?.(place.projectId, lead()),
+      addNote: async (text) => {
+        if (!options.post || roomId === null) return notChanged(server())
+        const response = await options.post(worldPath('/comments'), { body: text, ...(roomId === NO_ROOM_ID ? {} : { areaId: roomId }) })
+        if (!response?.ok) return notChanged(server())
+        await reread()
+        return null
+      },
+      loadPhoto: (photo) => options.loadPhoto?.(photo.url) ?? Promise.resolve(null),
+      roomTiles: (filename) => options.roomTiles?.(filename) ?? Promise.resolve(null),
+      roomPhoto: async (scanId) => {
+        const url = (await options.firstFrame?.(place.projectId, scanId).catch(() => null)) ?? null
+        return url === null ? null : (await options.loadPhoto?.(url)) ?? null
+      },
+      problem: (words) => { showToast(doc, { message: words, kind: 'err' }) },
+      closed: () => {
+        roomPage = null
+        roomId = null
+      },
+    }
+  }
+
+  const openRoom = (room: HomeRoom): void => {
+    const place = options.selected()
+    if (!place || roomPage?.open) return
+    roomId = room.id
+    const first = roomView()
+    if (!first) {
+      roomId = null
+      return
+    }
+    roomPage = openRoomPage(doc, first, roomHandlers(place))
+    if (!worlds.has(place.projectId) && !offline) void readWorld(place.projectId).then(render)
+    void readRoomData(place)
+  }
+
+  const openThing = (thing: HomeThing): void => {
+    const place = options.selected()
+    if (!place) return
+    if (thing.position && thing.objectId) {
+      options.openScan?.(place.projectId, thing.scanId, false, { thing: thing.objectId })
+      return
+    }
+    // A thing whose spot wasn't found has no place in 3D yet: its room's page, where Place it is.
+    const room = state().model?.rooms.find((candidate) => candidate.id === thing.roomId)
+    if (room) openRoom(room)
+  }
+
+  const openCheckThese = (): void => {
+    const place = options.selected()
+    if (!place || checkSheet?.sheet.open) return
+    const busy = new Set<string>()
+    const body = h(doc, 'div', 'fp-check-these', { id: 'home-check-these' })
+    const newestIn = (roomId: string): string | null => state().model?.rooms.find((room) => room.id === roomId)?.latestScanId ?? null
+    const draw = (): void => {
+      const list = (things.get(place.projectId)?.things ?? []).filter(thingToCheck)
+      const rooms = state().model?.rooms ?? []
+      const parts: HTMLElement[] = []
+      for (const room of rooms) {
+        const mine = list.filter((thing) => thing.roomId === room.id)
+        if (!mine.length) continue
+        const name = room.name ?? HOME_COPY.noRoom
+        parts.push(
+          h(doc, 'h3', 'fp-things-room fp-check-room', {}, [name]),
+          fpList(doc, mine.map((thing) => (thing.position ? rows.unsureRow(thing) : rows.notFoundRow(thing))), name),
+        )
+      }
+      body.replaceChildren(...parts)
+    }
+    const run = async (key: string, work: () => Promise<string | null>): Promise<void> => {
+      if (busy.has(key)) return
+      busy.add(key)
+      draw()
+      const words = await work()
+      busy.delete(key)
+      if (words) showToast(doc, { message: words, kind: 'err' })
+      if (sheet.open) draw()
+    }
+    const rows = thingRows(doc, {
+      loadPhoto: (photo) => options.loadPhoto?.(photo.url) ?? Promise.resolve(null),
+      answer: (thing, answer) => answerThing(place, thing, answer),
+      placeIt: (thing) => {
+        const home = thing as HomeThing
+        const scanId = newestIn(home.roomId)
+        if (!thing.objectId || !thing.filename || !scanId) return
+        sheet.close()
+        options.openScan?.(place.projectId, scanId, false, { place: thing.objectId, name: thing.label, from: thing.filename })
+      },
+      canEdit: () => canEditPlace(place),
+      canPlace: (thing) => newestIn((thing as HomeThing).roomId) !== null,
+      run,
+      busy,
+      redraw: draw,
+      isOpen: () => sheet.open,
+    })
+    const sheet = openSheet(doc, { title: THINGS_COPY.checkThese, body: [body], onClose: () => rows.dispose() })
+    sheet.element.id = 'home-check-sheet'
+    checkSheet = { sheet, draw }
+    draw()
+  }
+
+  return {
+    setStore: (next) => { store = next },
+    render,
+    refresh,
+    openSwitcher,
+    rooms: () => state().model?.rooms ?? [],
+    share: () => {
+      const place = options.selected()
+      if (place) options.share?.(place, null, canEditPlace(place))
+    },
+    openPlaceSettings: openSettings,
+    deletePlace: removePlace,
+    pickPlace,
+    createHome,
+    addRoom,
+    openRoom,
+    showRoom: async (place, roomId) => {
+      options.select(place)
+      await refresh()
+      const room = state().model?.rooms.find((row) => row.id === roomId)
+      if (!room || options.selected()?.projectId !== place.projectId) return false
+      openRoom(room)
+      return roomPage?.open === true
+    },
+    openThing,
+    openCheckThese,
+  }
+}

@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  APP_WRITER_WAIT_MS,
   SCANNER_WRITER_LOCK,
   acquireScannerRole,
   decideScannerRole,
@@ -126,6 +127,66 @@ test('MAIN9-1: a request that settles without calling the callback resolves writ
   assert.equal(await acquireScannerRole({ locks: silent }), 'writer')
 })
 
+// ── The phone app: two pages for a moment, when Android makes the app's screen again ─────────────────────────────
+
+/** A lock manager that queues as the browser does: `ifAvailable` answers at once and a waiting request can be aborted. */
+function queueingLocks() {
+  let held = false
+  const queue: Array<() => void> = []
+  const run = (callback: (lock: unknown) => unknown): Promise<unknown> => {
+    held = true
+    return Promise.resolve(callback({})).finally(() => release())
+  }
+  const release = (): void => {
+    held = false
+    queue.shift()?.()
+  }
+  const locks: LockManagerLike = {
+    request(_name, options, callback) {
+      if (!held) return run(callback)
+      if (options.ifAvailable) return Promise.resolve(callback(null))
+      return new Promise((resolve, reject) => {
+        const take = () => { resolve(run(callback)) }
+        queue.push(take)
+        options.signal?.addEventListener('abort', () => {
+          const at = queue.indexOf(take)
+          if (at < 0) return
+          queue.splice(at, 1)
+          reject(options.signal!.reason)
+        })
+      })
+    },
+  }
+  return { locks, release, get held() { return held } }
+}
+
+test("an app's page waits for the page it replaces and becomes the writer when that one goes", async () => {
+  const manager = queueingLocks()
+  assert.equal(await acquireScannerRole({ locks: manager.locks }, 3000, 500), 'writer', 'the page being replaced')
+  let role: string | null = null
+  const second = acquireScannerRole({ locks: manager.locks }, 3000, 500).then((answer) => { role = answer })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(role, null, 'still waiting, not refused')
+  manager.release()
+  await second
+  assert.equal(role, 'writer')
+  assert.equal(manager.held, true, 'and it holds the lock')
+})
+
+test('an app page that waits in vain is read-only, as a second page has to be', async () => {
+  const manager = queueingLocks()
+  await acquireScannerRole({ locks: manager.locks }, 3000, 10)
+  assert.equal(await acquireScannerRole({ locks: manager.locks }, 3000, 10), 'readOnly')
+})
+
+test('a browser tab does not wait: another tab may hold the lock for hours', async () => {
+  const manager = queueingLocks()
+  await acquireScannerRole({ locks: manager.locks })
+  const began = performance.now()
+  assert.equal(await acquireScannerRole({ locks: manager.locks }), 'readOnly')
+  assert.ok(performance.now() - began < APP_WRITER_WAIT_MS / 4)
+})
+
 // ── MAIN9-2: the wiring in main.ts ───────────────────────────────────────────────
 
 test('source shape: MAIN9-2: main.ts awaits the lock decision before the store is constructed or opened', () => {
@@ -164,9 +225,10 @@ test('source shape: MAIN9-2: the read-only branch shows the notice, disables the
   )
 })
 
-test('source shape: MAIN9-2: a read-only page opens no place picker, so no scan, upload or tripod sweep starts there', () => {
+test('source shape: MAIN9-2: a read-only page says so in place of a capture, so no scan, upload or tripod sweep starts there', () => {
   const main = read('src/main.ts')
-  assert.match(main, /requestPlaceSelection = readOnlyScanner \? showReadOnlyNotice : placePicker\.open/)
+  // Since Home (docs/factory/29-footprint-redesign/0004) a capture runs at once into the place Home shows.
+  assert.match(main, /requestPlaceSelection = readOnlyScanner \? showReadOnlyNotice : \(afterSelection\) => afterSelection\(\)/)
 })
 
 test('source shape: MAIN10-6: main awaits the role decision before the write paths are wired, so a read-only page wires them with the role known', () => {
@@ -176,12 +238,12 @@ test('source shape: MAIN10-6: main awaits the role decision before the write pat
   const decided = main.indexOf('await acquireScannerRole(navigator)', start)
   assert.ok(decided > start, 'the decision is awaited inside main')
   for (const [name, call] of [
-    ['wireContentUpload', /^  wireContentUpload\(readOnlyScanner\)$/m],
-    ['mountTripodCapture', /^  mountTripodCapture\(readOnlyScanner\)$/m],
+    ['homeWays.upload', /^  homeWays\.upload = \(kind\) => openWay\(\(\) => openUpload\(kind\)\)$/m],
+    ['homeWays.tripod', /^  homeWays\.tripod = \(\) => openWay\(openTripod\)$/m],
   ] as const) {
     const at = main.slice(start).search(call)
-    assert.ok(at >= 0, name + '() is called in main with the role')
-    assert.ok(decided < start + at, 'the role decision is awaited before ' + name + '() is called')
+    assert.ok(at >= 0, name + ' is wired in main, through openWay, which knows the role')
+    assert.ok(decided < start + at, 'the role decision is awaited before ' + name + ' is wired')
   }
 })
 

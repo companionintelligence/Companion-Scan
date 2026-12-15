@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
@@ -30,17 +29,18 @@ test('the desktop app opens the editor, from a bundle of its own built without t
   assert.equal(path.resolve(here, '../src-tauri', config.build.frontendDist), path.resolve(here, '../dist'), 'desktop/dist, not the web build in dist/');
 });
 
-test('the editor\'s style attributes and its font loader run under the policy', async () => {
+test('the editor\'s style attributes run under the policy, and its font comes from the app', async () => {
   const csp = config.app.security.csp;
   // A nonce in style-src switches 'unsafe-inline' off, and with it every style attribute the pages use.
   assert.deepEqual(config.app.security.dangerousDisableAssetCspModification, ['style-src']);
-  assert.match(csp, /style-src 'self' 'unsafe-inline' https:\/\/fonts\.googleapis\.com/);
-  // viewer.html and index.html load the font stylesheet with an onload handler, allowed by its hash alone.
+  assert.match(csp, /style-src 'self' 'unsafe-inline';/);
+  // Manrope is served from /fonts/ by public/styles/app.css, so no page loads a font stylesheet from a CDN, and no
+  // inline handler needs allowing by its hash.
+  assert.doesNotMatch(csp, /fonts\.googleapis\.com|unsafe-hashes/);
   for (const page of ['viewer.html', 'index.html']) {
-    const handler = (await readFile(path.join(here, '../..', page), 'utf8')).match(/onload="([^"]+)"/)?.[1];
-    assert.ok(handler, page);
-    const hash = createHash('sha256').update(handler).digest('base64');
-    assert.ok(csp.includes(`'unsafe-hashes' 'sha256-${hash}'`), `${page}: the handler ${handler} is allowed by its hash`);
+    const html = await readFile(path.join(here, '../..', page), 'utf8');
+    assert.doesNotMatch(html, /fonts\.googleapis\.com|fonts\.gstatic\.com/, `${page} asks no font CDN`);
+    assert.doesNotMatch(html, /\son[a-z]+="/, `${page} has no inline handler the policy would block`);
   }
 });
 

@@ -219,20 +219,39 @@ export class KeyframeConsentController {
   async deleteSent(): Promise<string> {
     const { ledger, streamer } = this.deps
     const sessions = ledger.count
-    if (sessions === 0) {
-      return deleteResultText({ deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: ledger.elsewhere, forgotten: ledger.forgotten }, false)
-    }
+    if (sessions === 0) return this.nothingSent()
     const running = () => streamer.active || streamer.isTransitioning
     const waiting = await this.deps.waitingFrames?.() ?? 0
     if (!this.deps.confirmDelete(running(), sessions, waiting)) return ''
+    return this.deleteAll(() => this.deps.confirmDeleteScans?.() === true)
+  }
+
+  /**
+   * Settings' Delete photos this phone sent (docs/factory/29-footprint-redesign/0005): the same delete, with the scans
+   * made from the frames, once Settings' own confirm has said yes to both. Resolves what to tell the person.
+   */
+  async deleteConfirmed(): Promise<string> {
+    if (this.deps.ledger.count === 0) return this.nothingSent()
+    return this.deleteAll(() => true)
+  }
+
+  private nothingSent(): string {
+    const { ledger } = this.deps
+    return deleteResultText({ deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: ledger.elsewhere, forgotten: ledger.forgotten }, false)
+  }
+
+  /** Stops a stream, drops what waits and deletes what the ledger names. `withScans` is asked once the stream has stopped. */
+  private async deleteAll(withScans: () => boolean): Promise<string> {
+    const { ledger, streamer } = this.deps
+    const running = () => streamer.active || streamer.isTransitioning
     // Frames not yet sent are this phone's frames too: they are not sent after it was asked to delete them. So they go
     // before the stop is waited for, which also cancels a send that is under way, and again after it, for what it kept.
     const halting = running() ? this.halt() : Promise.resolve(0)
     let kept = await this.forgetHeld()
     kept += await halting
     kept += await this.forgetHeld()
-    const withScans = this.deps.confirmDeleteScans?.() === true
-    const result = await (this.deps.deleteSent ?? ((scans: boolean) => deleteSentFrames(ledger, undefined, { withScans: scans })))(withScans)
-    return [deleteResultText(result, true, withScans), waitingDeletedText(kept)].filter(Boolean).join(' ')
+    const scans = withScans()
+    const result = await (this.deps.deleteSent ?? ((also: boolean) => deleteSentFrames(ledger, undefined, { withScans: also })))(scans)
+    return [deleteResultText(result, true, scans), waitingDeletedText(kept)].filter(Boolean).join(' ')
   }
 }

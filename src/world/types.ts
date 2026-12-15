@@ -165,6 +165,15 @@ export type AreaKind = 'site' | 'building' | 'floor' | 'room' | 'zone' | 'outdoo
 /** The semantic level represented by a Place/Project in the broader Place graph. */
 export type PlaceType = 'building' | 'floor' | 'room' | 'other'
 
+/**
+ * What a Place is used as: the Type New place asks for (wave 29, A08). Not its level in the Place graph, which is
+ * `PlaceType` and lives under Place settings > Part of a bigger place. Optional: a Place from before the field has none.
+ */
+export type PlaceKind = 'home' | 'workshop' | 'shop' | 'rental' | 'office' | 'other'
+
+/** Every PlaceKind, in the order New place offers them. */
+export const PLACE_KINDS: readonly PlaceKind[] = ['home', 'workshop', 'shop', 'rental', 'office', 'other']
+
 export interface PlaceArea {
   areaId: string
   name: string
@@ -184,11 +193,23 @@ export interface Floor {
   rooms: Room[]
 }
 
+/**
+ * What the account that read a Place holds on it, as `GET /projects` answers that account: whether it owns the Place and
+ * its role there. On this server the first account on the allowlist owns every Place and every other account edits it
+ * (`accountRole`, server/world/world_access.ts).
+ */
+export interface PlaceAccess {
+  owned: boolean
+  role: MemberRole
+}
+
 export interface Project {
   projectId: string
   name: string
   /** Optional level for this Place in the cross-project building hierarchy. */
   placeType?: PlaceType
+  /** What the Place is used as (Home, Workshop, Shop, Rental, Office, Other). Absent on a Place from before the field. */
+  placeKind?: PlaceKind
   /** Optional parent Place, such as a Building for a Floor or a Floor for a Room. */
   parentProjectId?: string | null
   /** Human-readable hierarchy context, retained even before a matching parent Place exists. */
@@ -247,6 +268,13 @@ export interface Project {
    * was never replaced since the field existed: absence is not proof that it never was.
    */
   georeferenceHistory?: GeoreferenceHistoryEntry[]
+  /**
+   * What the signed-in account that listed this Place holds on it ({@link PlaceAccess}). Never stored: `GET /projects` adds
+   * it for the account that asks, and a whole-record PUT drops it (`placeFromBody` keeps only the stored fields). Absent
+   * with sign-in off, where no account is asked about. The phone's place switcher lists a Place the account doesn't own
+   * under Shared with you, with its role (wave 29, 0004; the design's decision 29).
+   */
+  access?: PlaceAccess
   /**
    * The Place's visual maps (ADR 0018 decision 3): every {@link VpsMapRevision} it holds, oldest first. Only the server
    * writes it, through the writers in server/vps/vps_map_write.ts: the map jobs, the owner's routes
@@ -1466,6 +1494,12 @@ export interface ScanEarthAnchor {
  */
 export type ScanPlacementSource = 'place-frame' | 'georeference' | 'gps-compass' | 'grid'
 
+/**
+ * How a scan was made, as its sidecar's `source` says (`registerSessionScan`, server/main.ts): from an uploaded video or
+ * photos, a tripod's spots, a clip of a person, or a walk whose frames were streamed.
+ */
+export type ScanSource = 'video-ingest' | 'photo-ingest' | 'station-dome' | 'person-capture' | 'session-stream' | 'quest-passthrough'
+
 export interface ScanManifest {
   scanId: string
   projectId: string | null
@@ -1620,6 +1654,17 @@ export interface ScanManifest {
   detectionCount: number | null
   layerIndex: LayerManifest[]
   frameSetUrl?: string
+  /**
+   * How the scan was made (server/scan_source_fields.ts). Absent on a walk saved with its 3D file and on a row stored
+   * before the field existed, which read as walked.
+   */
+  source?: ScanSource
+  /** True when a distance was measured with the pictures, so the scan's size is its true one. Absent otherwise. */
+  measured?: true
+  /** How many pictures a video, a set of photos or a tripod gave the scan. Absent for a walk. */
+  keyframeCount?: number
+  /** How many of the photos sent the server left out as blurry. Absent when none were. */
+  droppedBlurry?: number
   qualitySummary?: ScanQualitySummary | null
   status: ScanManifestStatus
 }

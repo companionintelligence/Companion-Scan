@@ -1,62 +1,23 @@
 {
-  "ftueSteps": 2,
-  "startScreen": {
-    "viewportHeight": 852,
-    "pathsBottom": 818,
-    "overflowsViewport": false
-  },
-  "placeSheetPanel": {
-    "viewportHeight": 852,
-    "panelHeight": 504,
-    "panelScrollHeight": 502,
-    "panelTop": 174,
-    "panelBottom": 678,
-    "lastActionBottom": 611,
-    "lastActionBelowFold": false,
-    "panelOverflowsViewport": false
-  },
-  "placeNewForm@393x852": {
+  "newPlace@393x852": {
     "viewport": "393x852",
-    "panelHeight": 468,
-    "panelScrollHeight": 466,
-    "panelTop": 192,
-    "panelBottom": 660,
-    "saveButtonBottom": 623,
-    "saveButtonBelowFold": false,
-    "panelOverflowsViewport": false,
-    "panelScrollsInternally": false
+    "sheetHeight": 375,
+    "sheetTop": 477,
+    "saveButtonBottom": 840,
+    "saveButtonBelowFold": false
   },
-  "placeNewForm@375x667": {
+  "newPlace@375x667": {
     "viewport": "375x667",
-    "panelHeight": 468,
-    "panelScrollHeight": 466,
-    "panelTop": 100,
-    "panelBottom": 568,
-    "saveButtonBottom": 531,
-    "saveButtonBelowFold": false,
-    "panelOverflowsViewport": false,
-    "panelScrollsInternally": false
+    "sheetHeight": 375,
+    "sheetTop": 292,
+    "saveButtonBottom": 655,
+    "saveButtonBelowFold": false
   },
-  "placeNewForm@375x667+focus": {
-    "viewport": "375x667",
-    "panelHeight": 468,
-    "panelScrollHeight": 466,
-    "panelTop": 100,
-    "panelBottom": 568,
-    "saveButtonBottom": 531,
-    "saveButtonBelowFold": false,
-    "panelOverflowsViewport": false,
-    "panelScrollsInternally": false
-  },
-  "placeNewForm@375x340 (keyboard simulated)": {
+  "newPlace@375x340 (keyboard simulated)": {
     "viewport": "375x340",
-    "panelHeight": 316,
-    "panelScrollHeight": 314,
-    "panelTop": 12,
-    "panelBottom": 328,
-    "saveButtonBottom": 291,
-    "saveButtonBelowFold": false,
-    "panelOverflowsViewport": false,
-    "panelScrollsInternally": false
+    "sheetHeight": 204,
+    "sheetTop": 136,
+    "saveButtonBottom": 328,
+    "saveButtonBelowFold": false
   }
 }

@@ -4,7 +4,8 @@
  * The first scanner page on an origin takes the writer lock (src/shared/scanner-lock.ts), and a later one opens
  * the store read-only and refuses every capture. Its notice used to go only to #status-text, which is painted
  * under #start-screen, so a tap on Walk the room, Film a walkthrough or Sweep from a tripod showed nothing. The
- * start screen now carries the notice from the start, and every refused tap says it again.
+ * start screen (Home since docs/factory/29-footprint-redesign/0004) carries the notice from the start, and every
+ * refused tap says it again.
  *
  * No other browser spec opens a second tab.
  *
@@ -34,7 +35,9 @@ test.describe('a second scanner tab', () => {
     await reader.evaluate(() => { document.getElementById('upload-video-progress')!.textContent = '' })
     await reader.locator('#start-ar-btn').click()
     await expect(line).toHaveText(READ_ONLY)
-    await expect(reader.locator('#place-sheet')).toBeHidden()
+    // Nothing started: Home is still up.
+    await expect(reader.locator('#start-screen')).toBeVisible()
+    await expect(reader.locator('#status-text')).not.toContainText(/Starting AR/)
 
     await expect(writer.locator('#upload-video-progress')).not.toHaveText(READ_ONLY)
   })

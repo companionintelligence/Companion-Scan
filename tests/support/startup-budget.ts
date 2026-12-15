@@ -1,69 +1,48 @@
 /**
- * Words before the camera — the start screen's budget, computed without a
- * browser.
+ * Words before the camera, computed without a browser.
  *
- * `tests/mock-scanner-startup-budget.spec.ts` measures this by rendering the
- * page and reading `innerText`. That is the ground truth and it stays, but it
- * only runs where a browser and a Vite server do: GitHub CI never runs
- * Playwright at all (.github/workflows/server-ci.yml installs with `npm ci`
- * and runs no browser), so the assertion was dark everywhere except a local
- * `npm run loop`. It went 20 words over in #223 and nothing said so.
+ * `tests/mock-scanner-startup-budget.spec.ts` measures what a browser paints by reading `innerText`. That is the
+ * ground truth and it stays, but it only runs where a browser and a Vite server do: GitHub CI never runs Playwright at
+ * all (.github/workflows/server-ci.yml installs with `npm ci` and runs no browser), so the assertion was dark everywhere
+ * except a local `npm run loop`. It went 20 words over in #223 and nothing said so.
  *
- * Everything the start screen says is knowable statically, so this module
- * computes the same number from source:
+ * Everything the screens before the camera say is knowable statically, so this module computes the same numbers from
+ * source:
  *
- *   - the static chrome (brand, the subject question, the subject chips, the
- *     editor card) is parsed out of index.html, so new prose added there is
- *     counted rather than missed;
- *   - the method cards are written at runtime by `renderCaptureChoice()` from
- *     `resolveCapture()` (src/capture/capture-intent.ts), which is pure, so
- *     their words come from the same table the screen draws from;
- *   - the onboarding steps are static in index.html.
+ *   - Home (wave 29, docs/factory/29-footprint-redesign/0004), the screen an installed app opens on and the camera is
+ *     one tap from. Its words are src/ui/fp/home-copy.ts's (HOME_COPY, WAYS), read the way the first run's are read
+ *     below; the few it draws from elsewhere (the brand and the Offline pill in the top bar, the extras the start screen
+ *     kept until their pages) are mirrored with an anchor each, and a test holds every anchor to its source.
+ *     index.html's `#start-screen` ships only Scan a room and the kept extras: its static text is parsed, so prose
+ *     added there is counted rather than missed.
+ *   - The first run (0003): Welcome and connect (A01) and Your first room (A04), from src/ui/fp/first-run.ts.
+ *   - The boot-written `#ar-help` line, per device class (bootHelpWords()).
  *
- * That buys the thing a single browser sample cannot: the count for EVERY
- * subject x device, not just the one combination the mock happens to render.
- * It matters here. The mock renders 167 words. The worst screen before the boot
- * line is 178: a room or a building on a phone that advertises WebXR without
- * having proven it, which is the XREAL Beam Pro this capture ladder was built
- * for, and which adds a twelve-word hedge on top of its recommendation. With
- * that phone's boot line (bootHelpWords()) it is 190, the ceiling itself.
+ * That buys the thing a single browser sample cannot: the count for EVERY state Home can be drawn in on every device
+ * class, not just the one the mock happens to render.
+ *
+ * The onboarding overlay is not on the way to the camera any more. A phone that has not finished onboarding reads the
+ * first run; an installed app opens on Home. The overlay opens only from Home's Settings (until the Settings page,
+ * 0005) and `?onboarding=1`, so its words are held to their own ceiling (ONBOARDING_WORDS_MAX) and its status rows'
+ * cost is still pinned, but neither is added to Home's.
  *
  * ## The boot-written help line
  *
- * `#ar-help` is written at boot, and it is counted here rather than left out.
- * The screen's own words are `total`, the boot line is `bootHelp`, and the
- * ceiling is held to `withBootHelp`, their sum. `total` keeps measuring the
- * screen as drawn, so the pinned counts keep their meaning.
+ * `#ar-help` is written at boot into Home's extras, and it is counted here rather than left out. Home's own words are
+ * `total`, the boot line is `bootHelp`, and the ceiling is held to `withBootHelp`, their sum.
  *
- * `bootHelpWords()` takes the longest text probeVerdict() can write for a device
- * class, and the longest line of main.ts's `showArHelp()` for the classes that
- * reach it. The insecure line is charged though the boot never writes it: main.ts
- * returns before the probe on an insecure page. `showArHelp()` is inline in main.ts
- * and imports nothing pure, so its lines are mirrored, and
- * `showArHelpLinesMissingFrom()` holds each one to
- * main.ts's source: an edit there fails a test instead of drifting past this.
+ * `bootHelpWords()` takes the longest text probeVerdict() can write for a device class, and the longest line of
+ * main.ts's `showArHelp()` for the classes that reach it. The insecure line is charged though the boot never writes
+ * it: main.ts returns before the probe on an insecure page. `showArHelp()` is inline in main.ts and imports nothing
+ * pure, so its lines are mirrored, and `showArHelpLinesMissingFrom()` holds each one to main.ts's source: an edit there
+ * fails a test instead of drifting past this.
  *
- * The Playwright spec is what proves this model matches the DOM: it renders the
- * page and asserts the browser's own count equals `wordsBeforeCamera()` for the
- * combination it renders. Model and reality cannot drift apart silently in
- * either direction — verified both ways on 2026-08-30 by perturbing index.html:
- * five words added to the static chrome moved browser and model together
- * (100 -> 105 each), and five words added INSIDE a method card — the one place
- * this model is deliberately blind, because those subtrees are runtime-owned —
- * moved only the browser, and the spec failed naming both numbers. That blind
- * spot is the reason the spec keeps measuring rather than being deleted.
+ * The Playwright spec is what proves this model matches the DOM: it renders Home and asserts the browser's own count
+ * equals `homeWords()` for the state it renders. The model and the page cannot drift apart silently.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import {
-  SUBJECT_CHOICES,
-  deviceFromProbe,
-  resolveCapture,
-  type CaptureControlId,
-  type CaptureSubject,
-  type DeviceCapture,
-  type MethodPlan,
-} from '../../src/capture/capture-intent.ts'
+import { deviceFromProbe, resolveCapture, type DeviceCapture } from '../../src/capture/capture-intent.ts'
 import { probeVerdict, type ProbeEnv } from '../../src/ar/preflight.ts'
 import {
   SIGN_IN_FAILED,
@@ -76,6 +55,12 @@ import {
   type ShellServer,
   type SignInStatus,
 } from '../../src/ui/ftue-status.ts'
+import { WELCOME_COPY, firstRoomView, type FirstRoomInput, type FirstRoomView } from '../../src/ui/fp/first-run.ts'
+import { HOME_COPY, WAYS, cantRebuildLine, placeMeta } from '../../src/ui/fp/home-copy.ts'
+import { SERVER_PROBLEM_COPY, serverProblemText } from '../../src/ui/fp/problem-copy.ts'
+import type { ServerProblem } from '../../src/project/server-problem.ts'
+import { FIRST_PLACE_NAME } from '../../src/ui/fp/home-screen.ts'
+import { ROOM_ART_THINGS } from '../../src/ui/fp/room-art.ts'
 
 // ── The budget ──────────────────────────────────────────────────────────────
 
@@ -136,28 +121,35 @@ import {
  * worst screen is 185 without the boot-help line. With it, 197: a shell was
  * already over this ceiling there, and that is still an open copy decision
  * (tests/unit/node/startup_word_budget.test.ts).
+ *
+ * Since wave 29's first run (src/ui/fp/first-run.ts), a phone that has not
+ * finished onboarding no longer opens on the overlay and the start screen. It
+ * reads Welcome and connect (A01) when it has no server, then Your first room
+ * (A04), whose Start opens the camera. Both are held to this ceiling too
+ * (firstRunWords()): A04 alone in every state and A01 with A04.
+ *
+ * On 2026-12-14 Home (wave 29, 0004) replaced the start screen: no subject
+ * question, no method cards, no brand block, no help button. The camera is one
+ * tap from it, so Home is held to this ceiling in every state it can be drawn
+ * in, with the boot line, in a browser and in the apps (homeCases()). The
+ * onboarding overlay left the way to the camera with it: it opens only from
+ * Settings and `?onboarding=1`, so its words and its status rows are no longer
+ * added to this count, and the apps' overrun that the status rows caused (197,
+ * pinned in tests/unit/node/startup_word_budget.test.ts until then) is gone. The
+ * ceiling stays 190. The first run came to 203 with the design's first words
+ * (A01 with A04); the owner kept the ceiling and A04's can't-build and
+ * can't-tell lines were cut, so it is 189 at worst.
+ *
+ * The server's cards (0016, the design's A33) took Home's worst from 101 to 116
+ * with the boot line in a browser and from 131 to 143 in the apps.
  */
 export const WORDS_BEFORE_CAMERA_MAX = 190
 
 /**
- * One method card — title, what you do, what you get. Measured worst: 26.
- *
- * The total above can be met by a screen that balloons one card and starves
- * another, so the per-card ceiling is what actually keeps a card readable.
+ * Onboarding bodies. Measured: 40. Same ceiling the Playwright spec holds. The overlay is Settings' stand-in now
+ * (until the Settings page, 0005) and is not on the way to the camera, but it is still the screen `?onboarding=1` and
+ * Settings open, so it keeps its own ceiling.
  */
-export const METHOD_CARD_WORDS_MAX = 30
-
-/**
- * The static start-screen furniture: brand, question, subject chips, editor
- * card. Measured: 25.
- *
- * Separate from the total because it is the channel a browser sample is worst
- * at noticing — prose added straight to index.html arrives with no code change
- * anywhere near the resolver.
- */
-export const START_SCREEN_CHROME_MAX = 28
-
-/** Onboarding bodies. Measured: 40. Same ceiling the Playwright spec holds. */
 export const ONBOARDING_WORDS_MAX = 60
 
 // ── Counting ────────────────────────────────────────────────────────────────
@@ -211,24 +203,23 @@ function attr(attrs: string, name: string): string | null {
 /**
  * The text a browser would render inside `#<rootId>`, from source alone.
  *
- * Skips three things, and each omission is a claim the parity assertion in the
+ * Skips four things, and each omission is a claim the parity assertion in the
  * Playwright spec has to survive: subtrees carrying the `hidden` attribute
- * (the runtime slots — `#capture-note`, `#ar-help`, `#upload-video-open` — and
- * the two method cards that ship hidden), subtrees named in `skipIds` (the
- * method cards, whose title, action and result renderCaptureChoice() writes, and
- * which wordsBeforeCamera() counts from the same table), and `<svg>`/`<style>`/`<script>`.
+ * (Home's kept extras that ship hidden: `#ar-help`, the LiDAR row, the
+ * privacy link), subtrees named in `skipIds`, subtrees whose
+ * class is in `skipClasses`, and `<svg>`/`<style>`/`<script>`.
  *
- * Not counted: the `.start-path-status` line in the AR card. renderCaptureChoice()
- * never writes it. setStartButtonState() does, and CSS shows it only while the
- * start button is disabled. Its text is the label setStartButtonState() was given
- * (or "Not available on this device"), the "Preparing…" default from index.html,
- * or the "Still loading" line the inline script writes at 10 s.
+ * Not counted: Scan a room's `.start-path-status` line (HOME_SKIPPED_CLASSES). It
+ * is for a screen reader only (`.fp-sr-only`) while the button can't be pressed,
+ * and CSS takes it away once it can. Its text is the label setStartButtonState()
+ * was given (or "Not available on this device"), the "Preparing…" default from
+ * index.html, or the "Still loading" line the inline script writes at 10 s.
  *
  * A tag-stack walk rather than a regex per element: `hidden` has to hide a
  * subtree, not a tag, and getting that wrong under-counts, which is the one
  * failure mode a budget must not have.
  */
-export function staticVisibleText(html: string, rootId: string, skipIds: string[] = []): string {
+export function staticVisibleText(html: string, rootId: string, skipIds: string[] = [], skipClasses: string[] = []): string {
   const token = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][\w:-]*)((?:"[^"]*"|'[^']*'|[^>])*?)(\/?)>/g
   const stack: string[] = []
   let rootDepth = -1
@@ -274,42 +265,47 @@ export function staticVisibleText(html: string, rootId: string, skipIds: string[
     // whole subtrees and under-counted, which is the one way a budget fails
     // silently.
     const hidden = /(?:^|\s)hidden(?=\s|=|$)/i.test(attrs ?? '')
-    if (hidden || MUTE_TAGS.has(name) || (id !== null && skipIds.includes(id))) skipDepth = depth
+    const classes = (attr(attrs ?? '', 'class') ?? '').split(/\s+/)
+    const skippedClass = skipClasses.some((name) => classes.includes(name))
+    if (hidden || skippedClass || MUTE_TAGS.has(name) || (id !== null && skipIds.includes(id))) skipDepth = depth
   }
 
   if (!found) throw new Error(`startup-budget: no #${rootId} in index.html — the scanner is reading the wrong markup`)
   return out
 }
 
-// ── The screen ──────────────────────────────────────────────────────────────
+// ── The static copy ─────────────────────────────────────────────────────────
 
-/** The controls `renderCaptureChoice()` owns. Same ids, no new ones (ADR 0001). */
-const METHOD_CONTROLS: CaptureControlId[] = ['start-ar-btn', 'start-tripod-card', 'start-upload-card']
+/** Classes whose subtree a browser does not paint for a reader, so the static scan skips them (staticVisibleText). */
+export const HOME_SKIPPED_CLASSES = ['start-path-status']
 
 export interface StaticCopy {
-  /** Brand, subject question, subject chips, editor card. */
+  /**
+   * What index.html's `#start-screen` paints before Home is drawn into it: Scan a room's label, and nothing else while
+   * the kept extras ship hidden. Every other word on Home is drawn from src/ui/fp/home-copy.ts.
+   */
   chrome: number
-  /** The onboarding step bodies — `.onboard-desc`, what the spec counts. */
+  /** The onboarding overlay's step bodies, `.onboard-desc`, what the spec counts. Settings' stand-in until 0005. */
   onboarding: number
   /**
-   * The first-run status rows, worst case over every answer the three endpoints
-   * can give. Runtime-owned: computed from src/ui/ftue-status.ts, because the
-   * markup ships `#ftue-status` empty (readStaticCopy checks that).
+   * The first-run status rows on the overlay's second step, worst case over every answer the three endpoints can give.
+   * Runtime-owned: computed from src/ui/ftue-status.ts, because the markup ships `#ftue-status` empty (readStaticCopy
+   * checks that).
    */
   status: number
-  /** For failure messages: the chrome, as it reads. */
+  /** For failure messages: the static chrome, as it reads. */
   chromeText: string
 }
 
 /**
- * Read the parts of the screen that are literals in index.html.
+ * Read the parts of the screens that are literals in index.html.
  *
  * Throws rather than returning zero when the markup it expects is gone — a
  * scraper that silently finds nothing turns a budget into a test that always
  * passes.
  */
 export function readStaticCopy(html: string = indexHtml()): StaticCopy {
-  const chromeText = staticVisibleText(html, 'start-screen', [...METHOD_CONTROLS])
+  const chromeText = staticVisibleText(html, 'start-screen', [], HOME_SKIPPED_CLASSES)
   const chrome = countWords(chromeText)
   if (chrome === 0) throw new Error('startup-budget: #start-screen scanned to no words at all')
 
@@ -385,83 +381,155 @@ export function ftueStatusWordsMax(shell = false): number {
   return worst
 }
 
-export interface ScreenWords {
-  /**
-   * Onboarding bodies + everything on the start screen as it first paints: the chrome, every method card and the note.
-   * The boot-written #ar-help line is not in here; it is `bootHelp`.
-   */
+// ── Home (wave 29, docs/factory/29-footprint-redesign/0004) ─────────────────────────────────────────────────────
+
+/**
+ * Words Home draws from outside src/ui/fp/home-copy.ts, mirrored with an anchor each: a literal that must still be in
+ * the file named, which homeMirrorsMissing() checks. A count in a label is one whitespace-free token whatever it is.
+ */
+export const HOME_MIRRORS = {
+  /** The top bar's brand (src/ui/fp/topbar.ts). */
+  brand: { words: 'Companion Scan', file: 'src/ui/fp/topbar.ts', anchor: "fpMark(doc, 24), 'Companion Scan']" },
+  /** The top bar's Offline pill, when the server didn't answer. */
+  offline: { words: 'Offline', file: 'src/ui/fp/topbar.ts', anchor: "label: 'Offline'" },
+  /** The 3D models walks kept on the phone with no Scan server (iOS), shown once there is one. */
+  kept: { words: '3D models on this phone (1)', file: 'src/ui/kept-models.ts', anchor: '`3D models on this phone (${models.length})`' },
+  /** The scans this phone keeps until the server has them, shown while one waits. */
+  outbox: { words: 'Scans on this phone (1)', file: 'src/ui/scan-outbox-ui.ts', anchor: '`Scans on this phone (${waiting})`' },
+  /** The LiDAR switch's state word, Off in the markup and On once turned on (src/main.ts). */
+  lidarOn: { words: 'On', file: 'src/main.ts', anchor: "state.textContent = on ? 'On' : 'Off'" },
+} as const
+
+/** The mirrors whose anchor is no longer in their file. Empty while every mirror is current. */
+export function homeMirrorsMissing(): string[] {
+  return Object.entries(HOME_MIRRORS)
+    .filter(([, mirror]) => !readFileSync(REPO_ROOT + mirror.file, 'utf8').includes(mirror.anchor))
+    .map(([name, mirror]) => `${name} (${mirror.file})`)
+}
+
+/** The words of Home's kept extras that ship in index.html, read from the markup. */
+export interface HomeExtrasCopy {
+  lidarLabel: string
+  lidarNote: string
+  privacy: string
+}
+
+export function homeExtrasCopy(html: string = indexHtml()): HomeExtrasCopy {
+  const pick = (pattern: RegExp, what: string): string => {
+    const found = html.match(pattern)?.[1]?.trim()
+    if (!found) throw new Error(`startup-budget: no ${what} in index.html — the scanner is reading the wrong markup`)
+    return decode(found)
+  }
+  return {
+    lidarLabel: pick(/class="start-lidar-label">([^<]*)</, 'LiDAR switch label'),
+    lidarNote: pick(/id="lidar-layer-note"[^>]*>([^<]*)</, 'LiDAR note'),
+    privacy: pick(/<a id="start-privacy-link"[^>]*>([^<]*)</, 'privacy link'),
+  }
+}
+
+/** Home's cards about a server that is set (no server is `noServer`). */
+export type ServerCard = Exclude<ServerProblem['kind'], 'no-server'>
+
+/** Each card as it is counted: what it says, then its buttons. Details is closed, so the address it holds is not read. */
+const SERVER_CARDS: Record<ServerCard, { problem: Exclude<ServerProblem, { kind: 'no-server' }>, buttons: string[] }> = {
+  'sign-in': { problem: { kind: 'sign-in' }, buttons: [SERVER_PROBLEM_COPY.signIn] },
+  'wrong-server': { problem: { kind: 'wrong-server' }, buttons: [SERVER_PROBLEM_COPY.openSettings] },
+  'not-answering': { problem: { kind: 'not-answering', status: null, lastAnswerAt: null }, buttons: [SERVER_PROBLEM_COPY.tryAgain, SERVER_PROBLEM_COPY.details] },
+  offline: { problem: { kind: 'offline' }, buttons: [] },
+  waiting: { problem: { kind: 'waiting', scans: 2 }, buttons: [SERVER_PROBLEM_COPY.sendNow] },
+}
+
+/** One state Home can be drawn in, before the camera. A place with rooms has been scanned before: it is not counted. */
+export interface HomeState {
+  /** A phone app with no Scan server: the No server yet banner. */
+  noServer: boolean
+  /** The server's other cards (A33, src/project/server-problem.ts), one at a time; null with none. */
+  problem: ServerCard | null
+  /** This phone scans as you walk (liveOn()). Without, A06b1: Whole home and Object set apart, Use a tripod pinned. */
+  live: boolean
+  /** The server's answer on building rooms from Tripod, Video and Photos: 'no' adds a line under Photos. */
+  rebuilds: 'yes' | 'no' | 'unknown'
+  /** The top bar's Offline pill: the phone is offline, or the place list went unanswered and the server is being asked why. */
+  offline: boolean
+  /** The place has been read and holds no rooms: No rooms yet and the empty plan. Before it is read, neither shows. */
+  read: boolean
+  /** Photo-real on this iPhone (src/ar/splat-solve.ts): the iOS app on an iPhone that can solve splats. */
+  iphone: boolean
+  /** The LiDAR switch (src/ar/lidar-layer.ts): hidden, or shown off or on, its note only when on. */
+  lidar: 'hidden' | 'off' | 'on'
+  /** The privacy link, in the phone apps (mountStartPrivacyLink, src/ui/legal-notices.ts). */
+  privacy: boolean
+  /** 3D models on this phone (N): the iOS app with no Scan server, once a walk kept one. */
+  kept: boolean
+  /** Scans on this phone (N): a page with a Scan server, while a scan waits to be sent. */
+  outbox: boolean
+}
+
+/**
+ * Whether a phone scans as you walk: main.ts's liveHere(), whose body a test holds to this one. A live plan for a room
+ * on the device is what Scan a room runs.
+ */
+export function liveOn(device: DeviceCapture): boolean {
+  const rec = resolveCapture('room', device)
+  return [rec.best, ...rec.alternatives].some((plan) => plan.control === 'start-ar-btn')
+}
+
+/** The server a counted line names: one word, whatever it is. */
+const HOME_SERVER_NAME = 'beta-red'
+
+/**
+ * Everything Home says in one state, in reading order: the top bar, the banner, the place and its line, the empty plan,
+ * Ways to scan (the ones that can't run here as titles under one reason), the kept extras and the pinned button.
+ * The rows' second lines in the set-apart group are not shown (app.css `.fp-ways-off`), so only their titles count.
+ */
+export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCopy()): string[] {
+  const shown = WAYS.filter((way) => way.id !== 'iphone' || state.iphone)
+  const on = shown.filter((way) => state.live || !way.live)
+  const off = state.live ? [] : shown.filter((way) => way.live)
+  return [
+    HOME_MIRRORS.brand.words,
+    ...(state.offline ? [HOME_MIRRORS.offline.words] : []),
+    HOME_COPY.settings,
+    ...(state.noServer ? [HOME_COPY.noServer, HOME_COPY.connect] : []),
+    ...(state.problem ? [serverProblemText(SERVER_CARDS[state.problem].problem, HOME_SERVER_NAME), ...SERVER_CARDS[state.problem].buttons] : []),
+    FIRST_PLACE_NAME,
+    ...(state.read ? [placeMeta(0, 0), HOME_COPY.emptyPlan] : []),
+    HOME_COPY.ways,
+    ...on.flatMap((way) => [
+      way.title, way.line,
+      ...(way.id === 'photos' && state.rebuilds === 'no' ? [cantRebuildLine(HOME_SERVER_NAME)] : []),
+    ]),
+    ...(off.length ? [...off.map((way) => way.title), HOME_COPY.noLiveScanning] : []),
+    ...(state.lidar === 'hidden' ? [] : [
+      extras.lidarLabel,
+      state.lidar === 'on' ? HOME_MIRRORS.lidarOn.words : 'Off',
+      ...(state.lidar === 'on' ? [extras.lidarNote] : []),
+    ]),
+    ...(state.kept ? [HOME_MIRRORS.kept.words] : []),
+    ...(state.outbox ? [HOME_MIRRORS.outbox.words] : []),
+    ...(state.privacy ? [extras.privacy] : []),
+    state.live ? HOME_COPY.scanRoom : HOME_COPY.useTripod,
+  ]
+}
+
+export interface HomeWords {
+  /** Home's own words in this state. The boot-written #ar-help line is not in here; it is `bootHelp`. */
   total: number
-  onboarding: number
-  /** Static start-screen furniture. */
-  chrome: number
-  /** One entry per method card on screen, the recommendation first. */
-  cards: Array<{ control: CaptureControlId, method: string, words: number, text: string }>
-  /** How many cards besides the recommendation. */
-  alternatives: number
-  /** `#capture-note`, when the resolver has something to say. */
-  note: number
-  /**
-   * The first-run status rows, worst case, on the second onboarding step. Counted
-   * in `total`. The browser spec measures what they actually say and holds that
-   * to this ceiling, not to equality, because the answers depend on the server.
-   */
-  status: number
-  /**
-   * The boot-written `#ar-help` line for this device class, worst case (see
-   * bootHelpWords()). Not in `total`: the pinned counts measure the screen as it
-   * is drawn, and this is added on top of that.
-   */
+  /** The boot-written `#ar-help` line for the device class, worst case (bootHelpWords()). */
   bootHelp: number
   /** `total` plus `bootHelp`: the number WORDS_BEFORE_CAMERA_MAX is held to. */
   withBootHelp: number
 }
 
-/**
- * What the screen says for one subject on one device.
- *
- * The card selection mirrors `renderCaptureChoice()` exactly, including the rule that the first plan to claim a control
- * keeps it — a video and a photo set are the same tap, and counting both would invent words the screen never shows.
- * Every card is on screen.
- */
-export function wordsBeforeCamera(
-  subject: CaptureSubject,
-  device: DeviceCapture,
-  copy: StaticCopy = readStaticCopy(),
-): ScreenWords {
-  const rec = resolveCapture(subject, device)
-  const byControl = new Map<CaptureControlId, MethodPlan>()
-  for (const plan of [rec.best, ...rec.alternatives]) {
-    if (!byControl.has(plan.control)) byControl.set(plan.control, plan)
-  }
-
-  const cards = [...byControl.entries()].map(([control, plan]) => {
-    const text = `${plan.title} ${plan.action} ${plan.result}`
-    return { control, method: plan.method, words: countWords(text), text }
-  })
-  const note = rec.note ? countWords(rec.note) : 0
-  const alternatives = cards.length - 1
-  const total = copy.onboarding + copy.chrome + note + copy.status + cards.reduce((a, c) => a + c.words, 0)
-
+export function homeWords(state: HomeState, device: DeviceCapture, extras: HomeExtrasCopy = homeExtrasCopy()): HomeWords {
+  const total = homeText(state, extras).reduce((a, t) => a + countWords(t), 0)
   const bootHelp = bootHelpWords(device)
-
-  return {
-    total, onboarding: copy.onboarding, chrome: copy.chrome,
-    cards, alternatives, note, status: copy.status,
-    bootHelp, withBootHelp: total + bootHelp,
-  }
+  return { total, bootHelp, withBootHelp: total + bootHelp }
 }
 
-/** Every subject the screen offers. */
-export const SUBJECTS: CaptureSubject[] = SUBJECT_CHOICES.map((c) => c.subject)
-
 /**
- * The device shapes the start screen is actually drawn for, named.
- *
- * Not the 18-way combinatorial sweep capture_intent.test.ts runs — that one is
- * asking whether any device dead-ends. This is asking how many words each real
- * screen shows, so it lists the states a phone is genuinely in, including the
- * one that costs the most: WebXR advertised but never proven, which is what a
- * Beam Pro reports and what earns the hedge line.
+ * The device shapes Home is drawn for, named: the states a phone is in, including native AR proven, which the boot
+ * probe never produces and a phone app's plugin does. Swept with every class the probe can produce (homeCases()).
  */
 export const DEVICE_SHAPES: ReadonlyArray<{ name: string, device: DeviceCapture }> = [
   { name: 'native proven', device: { secureContext: true, nativeAr: 'yes', browserAr: 'no' } },
@@ -472,27 +540,64 @@ export const DEVICE_SHAPES: ReadonlyArray<{ name: string, device: DeviceCapture 
   { name: 'insecure page', device: { secureContext: false, nativeAr: 'unknown', browserAr: 'yes' } },
 ]
 
-export interface Case { subject: CaptureSubject, deviceName: string, device: DeviceCapture, words: ScreenWords }
-
-/** Every screen this can draw, worst (most words) first. */
-export function allCases(copy: StaticCopy = readStaticCopy()): Case[] {
-  const out: Case[] = []
-  for (const subject of SUBJECTS) {
-    for (const { name, device } of DEVICE_SHAPES) {
-      out.push({ subject, deviceName: name, device, words: wordsBeforeCamera(subject, device, copy) })
-    }
-  }
-  return out.sort((a, b) => b.words.total - a.words.total)
+/** Every combination of the listed choices, as one object each. */
+function combos<T extends Record<string, readonly unknown[]>>(choices: T): Array<{ [K in keyof T]: T[K][number] }> {
+  let out: Array<Record<string, unknown>> = [{}]
+  for (const [key, values] of Object.entries(choices)) out = out.flatMap((partial) => values.map((value) => ({ ...partial, [key]: value })))
+  return out as Array<{ [K in keyof T]: T[K][number] }>
 }
 
 /**
- * What the mock renders: subject `room` (preselected) on a device where only
- * the in-browser engine loaded (`?mock=xr8`). The combination the Playwright
- * spec measures, and the anchor the two counts are compared at.
+ * The states Home can be in on one device. A browser always has its page's server, so it shows no banner, can't have the
+ * wrong one and keeps no models and the apps' extras are theirs. With no server the server can't be asked (rebuilds
+ * unknown, never offline) and nothing waits to be sent to it. Where a card says what is wrong, the Offline pill is the
+ * phone's own.
  */
-export const MOCK_CASE = {
-  subject: 'room' as CaptureSubject,
-  device: { secureContext: true, nativeAr: 'no', browserAr: 'yes' } as DeviceCapture,
+export function homeStates(device: DeviceCapture, shell: boolean): HomeState[] {
+  const live = liveOn(device)
+  const cards = [null, 'sign-in', ...(shell ? ['wrong-server'] as const : []), 'not-answering', 'offline', 'waiting'] as const
+  const withServer = combos({
+    noServer: [false], problem: cards, rebuilds: ['yes', 'no', 'unknown'], offline: [false, true], outbox: [false, true], kept: [false],
+  } as const).filter((state) => (state.problem === null || state.offline === (state.problem === 'offline')) && (state.problem !== 'waiting' || state.outbox))
+  const noServer = combos({ noServer: [true], problem: [null], rebuilds: ['unknown'], offline: [false], outbox: [false], kept: [false, true] } as const)
+  const extras = shell
+    ? combos({ iphone: [false, true], lidar: ['hidden', 'off', 'on'], privacy: [true] } as const)
+    : [{ iphone: false, lidar: 'hidden' as const, privacy: false }]
+  const out: HomeState[] = []
+  for (const server of shell ? [...withServer, ...noServer] : withServer) {
+    for (const extra of extras) for (const read of [false, true]) out.push({ ...server, ...extra, live, read })
+  }
+  return out
+}
+
+export interface HomeCase { deviceName: string, device: DeviceCapture, shell: boolean, state: HomeState, words: HomeWords }
+
+/** Every Home screen on every device class, in a browser and in the apps. Worst first, by `withBootHelp`. */
+export function homeCases(extras: HomeExtrasCopy = homeExtrasCopy()): HomeCase[] {
+  const devices = new Map<string, { name: string, device: DeviceCapture }>()
+  for (const shape of DEVICE_SHAPES) devices.set(deviceKey(shape.device), shape)
+  for (const device of probeDevices()) if (!devices.has(deviceKey(device))) devices.set(deviceKey(device), { name: describeDevice(device), device })
+  const out: HomeCase[] = []
+  for (const { name, device } of devices.values()) {
+    for (const shell of [false, true]) {
+      for (const state of homeStates(device, shell)) out.push({ deviceName: name, device, shell, state, words: homeWords(state, device, extras) })
+    }
+  }
+  return out.sort((a, b) => b.words.withBootHelp - a.words.withBootHelp)
+}
+
+/**
+ * What the mock renders: `?mock=xr8` loads the in-browser engine and nothing else, so Home has Scan a room; the
+ * Playwright spec answers the place list with none and the capability report with a server that builds 3D, so it
+ * reads No rooms yet with the empty plan and no Offline pill. The state the spec measures, and the anchor the two
+ * counts are compared at.
+ */
+export const HOME_MOCK: { device: DeviceCapture, state: HomeState } = {
+  device: { secureContext: true, nativeAr: 'no', browserAr: 'yes' },
+  state: {
+    noServer: false, problem: null, live: true, rebuilds: 'yes', offline: false, read: true,
+    iphone: false, lidar: 'hidden', privacy: false, kept: false, outbox: false,
+  },
 }
 
 // ── The boot-written help line ──────────────────────────────────────────────
@@ -605,20 +710,54 @@ export function bootHelpWords(device: DeviceCapture): number {
   return worst
 }
 
+// ── The first run (wave 29, docs/factory/29-footprint-redesign/0003) ─────────────────────────────────────────────
+
+/** The server the first run's counts name. A name and a host are one word each, whatever they are. */
+export const FIRST_RUN_SERVER = { name: 'beta-red', host: 'beta-red.capybara-ulmer.ts.net:18443' } as const
+
+/** Everything Your first room says in one state, in reading order. */
+export function firstRoomText(view: FirstRoomView): string[] {
+  return [
+    view.status, view.title, ...view.tips, view.getHeading, view.get,
+    ...(view.ask ? [view.ask.title, view.ask.body, view.ask.server, view.ask.where] : []),
+    ...(view.given ? [view.given] : []),
+    ...view.starts,
+    ...(view.primer ? [view.primer] : []),
+    view.otherWays,
+  ]
+}
+
+/** Everything Welcome and connect says, the drawing's names with it. */
+export function welcomeText(): string[] {
+  return [
+    WELCOME_COPY.title, WELCOME_COPY.body,
+    ...ROOM_ART_THINGS.map((thing) => thing.name),
+    WELCOME_COPY.heading, WELCOME_COPY.signIn, WELCOME_COPY.signInNote, WELCOME_COPY.typeAddress, WELCOME_COPY.noServer,
+  ]
+}
+
+export interface FirstRunWords {
+  /** Welcome and connect (A01). */
+  welcome: number
+  /** Your first room (A04) in every state it can be drawn in, the most words first. */
+  firstRoom: Array<{ state: FirstRoomInput, words: number }>
+}
+
 /**
- * Every screen the boot can draw: each subject on each device class the probe
- * can produce, with the boot-written help line counted. Worst first, by the
- * number WORDS_BEFORE_CAMERA_MAX is held to.
+ * The first run's pages before the camera. The sign-in page and the sheets on the way are steps, each read for its
+ * one action, as the design counts them; A04 is the screen the camera opens from. A04's states are every capability
+ * answer, with and without the photos question already answered, on iOS and elsewhere, with the camera primer shown.
  */
-export function bootCases(copy: StaticCopy = readStaticCopy()): Case[] {
-  const out: Case[] = []
-  for (const subject of SUBJECTS) {
-    for (const device of probeDevices()) {
-      out.push({
-        subject, deviceName: describeDevice(device), device,
-        words: wordsBeforeCamera(subject, device, copy),
-      })
+export function firstRunWords(): FirstRunWords {
+  const firstRoom: FirstRunWords['firstRoom'] = []
+  for (const builds of ['yes', 'no', 'unknown'] as const) {
+    for (const consentGiven of [false, true]) {
+      for (const ios of [false, true]) {
+        const state: FirstRoomInput = { ...FIRST_RUN_SERVER, builds, consentGiven, ios, cameraAllowed: false }
+        firstRoom.push({ state, words: firstRoomText(firstRoomView(state)).reduce((a, t) => a + countWords(t), 0) })
+      }
     }
   }
-  return out.sort((a, b) => b.words.withBootHelp - a.words.withBootHelp)
+  firstRoom.sort((a, b) => b.words - a.words)
+  return { welcome: welcomeText().reduce((a, t) => a + countWords(t), 0), firstRoom }
 }

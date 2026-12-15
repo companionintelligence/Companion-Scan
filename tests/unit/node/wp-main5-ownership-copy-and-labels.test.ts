@@ -1,6 +1,7 @@
 /**
- * Upsert ownership, the iOS help copy, the runtime-switch names and the finish-button
- * wording (publish-readiness fix wave 5, package MAIN5, items MAIN5-3 to MAIN5-6).
+ * Upsert ownership, the iOS help copy and the finish-button wording (publish-readiness fix
+ * wave 5, package MAIN5, items MAIN5-3 to MAIN5-6). MAIN5-5's runtime-switch names went with
+ * the switch in wave 29's 0008.
  *
  * main.ts is one large DOM module, so these tests read its source the way the other
  * scanner wiring tests do. Each name starts "source shape:" because it claims no behaviour.
@@ -37,29 +38,11 @@ test('source shape: MAIN5-4: the iOS help line tells the reader to use the main 
   )
 })
 
-test('source shape: MAIN5-5: both accessible names for the runtime switch contain the word Switch', () => {
-  const main = read('src/main.ts')
-  const start = main.indexOf('function updateXrModeLink(')
-  const body = main.slice(start, main.indexOf('let _inferDialogTimer', start))
-  const eightWall = body.indexOf('if (use8thWall) {')
-  const otherMode = body.indexOf('} else {', eightWall)
-  assert.ok(start > 0 && eightWall > 0 && otherMode > eightWall, 'both modes are in the function')
-  assert.match(
-    body.slice(eightWall, otherMode),
-    /link\.setAttribute\('aria-label', 'Switch to WebXR scanner'\)/,
-    'in 8th Wall mode the name is Switch to WebXR scanner',
-  )
-  assert.match(
-    body.slice(otherMode),
-    /link\.setAttribute\('aria-label', 'Switch to 8th Wall scanner'\)/,
-    'in WebXR mode the name is Switch to 8th Wall scanner',
-  )
-})
-
-test('source shape: MAIN5-6: the finish-scan comments say Export, not Menu or Details', () => {
+test('source shape: MAIN5-6: no comment calls Export Menu or Details, and the rail\'s Export is gone', () => {
   const main = read('src/main.ts')
   assert.doesNotMatch(main, /(Menu|Details) button opens side panel/)
   assert.doesNotMatch(main, /finish-scan-btn\/"(Menu|Details)"/)
-  assert.match(main, /More → Export opens the side panel/)
-  assert.match(main, /finish-scan-btn\/"Export"/)
+  // Export waits for the Finish sheet and the Room page (wave 29's 0009 and 0011): the walk's More has none.
+  assert.doesNotMatch(main, /finish-scan-btn/)
+  assert.doesNotMatch(read('index.html'), /id="finish-scan-btn"/)
 })

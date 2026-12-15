@@ -8,7 +8,7 @@ import { mergeDetections, type WorldDetection } from '../src/spatial/resolver'
 import { normalizeDetections, parseDetections } from '../server/prompt.ts'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 import { LIVE_PREVIEW_OFF, livePreviewOpen } from './support/live-preview'
-import { openScanMore } from './support/scan-more'
+import { openScanHistory } from './support/scan-more'
 import { openScanSheet } from './support/scan-sheet'
 
 /**
@@ -1214,11 +1214,12 @@ test.describe('Tier 4: Real-World Application Scenarios', () => {
 
   test('Test 37: Offline Scanning and Delayed Server Sync (F2 + F1)', async ({ page }) => {
     await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    // The page asks for Scan a room once boot is done, and the test hooks are in by then.
+    await expect(page.locator('#status-text')).toContainText('begin', { ignoreCase: true, timeout: 20_000 })
     await page.evaluate(() => document.getElementById('start-screen')?.remove())
 
-    await openScanMore(page)
-    await page.locator('#history-btn').click()
-    await expect(page.locator('#history-drawer')).toHaveClass(/open/)
+    // The History drawer has no button during a walk since the rail went; the dev build's hook opens it.
+    await openScanHistory(page)
 
     const dbStatus = await page.evaluate(async () => {
       return new Promise<boolean>((resolve) => {

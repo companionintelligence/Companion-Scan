@@ -105,7 +105,7 @@ export function approvalAddress(code: DeviceCode): string {
   }
 }
 
-const CODE_PROBLEM_TEXT: Record<CodeProblem, (portal: string) => string> = {
+export const CODE_PROBLEM_TEXT: Record<CodeProblem, (portal: string) => string> = {
   'unreachable': (portal) => `Can't reach the Portal at ${portal}. Check the network and try again.`,
   'unknown-client': (portal) => `The Portal at ${portal} does not know this app.`,
   'too-many': () => 'Too many codes were asked for from this network. Try again in a few minutes.',
@@ -113,7 +113,7 @@ const CODE_PROBLEM_TEXT: Record<CodeProblem, (portal: string) => string> = {
   'bad-reply': (portal) => `The Portal at ${portal} sent a code this app cannot use.`,
 }
 
-const ENDED_TEXT: Record<'denied' | 'expired' | 'invalid-grant' | 'spent' | 'refused', string> = {
+export const ENDED_TEXT: Record<'denied' | 'expired' | 'invalid-grant' | 'spent' | 'refused', string> = {
   'denied': 'The sign-in was declined. Get a new code to try again.',
   'expired': 'This code has run out. Get a new code to try again.',
   'invalid-grant': 'The Portal no longer takes this code. Get a new code to try again.',
@@ -121,7 +121,7 @@ const ENDED_TEXT: Record<'denied' | 'expired' | 'invalid-grant' | 'spent' | 'ref
   'refused': 'The Portal refused this code. Get a new code to try again.',
 }
 
-const SCAN_PROBLEM_TEXT: Record<NonNullable<FoundServers['scanProblem']>, string> = {
+export const SCAN_PROBLEM_TEXT: Record<NonNullable<FoundServers['scanProblem']>, string> = {
   'no-device': 'No Hub was picked when the sign-in was approved, so no Scan server was looked for.',
   'lookup-failed': 'The Portal could not be asked for your servers.',
   'none-listed': 'No Scan server on your account yet.',
@@ -131,7 +131,7 @@ const SCAN_PROBLEM_TEXT: Record<NonNullable<FoundServers['scanProblem']>, string
   'not-kept': 'Your Scan server was found, but this device could not keep it.',
 }
 
-const SCAN_CHECK_TEXT: Record<NonNullable<FoundServers['scan']>['check'], string> = {
+export const SCAN_CHECK_TEXT: Record<NonNullable<FoundServers['scan']>['check'], string> = {
   'accepted': '',
   'open': ' It has sign-in off.',
   'refused': ' It does not take this sign-in yet, and may need an update. You can sign in there directly.',

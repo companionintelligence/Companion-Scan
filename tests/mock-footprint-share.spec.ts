@@ -1,0 +1,478 @@
+/**
+ * Share Home (A29) and Ask an AI about Home (A30), wave 29's 0015, at 411 x 960: the links by role with their codes, the
+ * links the owner can turn off, another phone that scans into the place, Companion Memory, the files, and an assistant's
+ * key made, set up, sent and tested.
+ *
+ * The Scan server is routed in the page, as tests/mock-footprint-room.spec.ts routes it. What the routes answer is what
+ * server/main.ts answers; tests/unit/server covers that side.
+ */
+import { test, expect, type Page, type Route } from '@playwright/test'
+import {
+  accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keyWorks, letAnotherPhone, linkReach, memoryLine,
+  noAnswer, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
+} from '../src/ui/fp/share-copy'
+
+test.use({
+  viewport: { width: 411, height: 960 },
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+  permissions: ['clipboard-read', 'clipboard-write'],
+})
+
+const DAY = 86_400_000
+const BASE = 'https://beta-red.example.ts.net:18443'
+const MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+const scan = (scanId: string, areaId: string, daysAgo: number) => ({
+  scanId, filename: `${scanId}.glb`, areaId, capturedAt: new Date(Date.now() - daysAgo * DAY).toISOString(), calibrationStatus: 'verified',
+  localToWorld: MATRIX, calibratedLocalToWorld: MATRIX, detectionCount: 4,
+})
+const member = (role: string, extra: Record<string, unknown> = {}) => ({ memberId: `m-${role}`, role, createdAt: '', ...extra })
+
+interface ServerState {
+  role: 'owner' | 'editor' | 'viewer'
+  links: Record<string, string>
+  world: { scans: unknown[], things: unknown[], jobs: Record<string, unknown>[], editPatches: unknown[], comments: unknown[], members: Record<string, unknown>[] }
+  memory: Record<string, unknown>
+  agentUrlKeys?: boolean
+  agents: 'on' | 'off'
+  mcp: 'works' | 'refused' | 'gone'
+  keysFull: boolean
+  queued: { type: string, scanId?: string, token: string | null }[]
+  made: { label: string, days: number }[]
+  revoked: string[]
+}
+
+async function scanServer(page: Page): Promise<ServerState> {
+  const state: ServerState = {
+    role: 'editor',
+    links: Object.fromEntries(['viewer', 'commenter', 'editor'].map((role) => [role, `${BASE}/editor?world=project-home&token=tok-${role}`])),
+    world: {
+      scans: [scan('s-living', 'living', 1), scan('s-living-old', 'living', 5), scan('s-kitchen', 'kitchen', 5)],
+      things: [], editPatches: [], comments: [],
+      jobs: [{ jobId: 'fp', worldId: 'w', type: 'floor-plan', scanId: 's-living', status: 'completed', capabilities: [], createdAt: '', updatedAt: '' }],
+      members: [member('owner'), member('editor'), member('commenter'), member('viewer')],
+    },
+    memory: { enabled: true, baseUrl: 'https://memory.example.ts.net' },
+    agents: 'on',
+    mcp: 'works',
+    keysFull: false,
+    queued: [], made: [], revoked: [],
+  }
+  const home = {
+    projectId: 'home', name: 'Home', floors: [], createdAt: 1, updatedAt: 1, revision: 1,
+    areas: [{ areaId: 'living', name: 'Living room', kind: 'room' }, { areaId: 'kitchen', name: 'Kitchen', kind: 'room' }],
+  }
+  const access = (): Record<string, unknown> => (state.role === 'viewer' ? { access: { owned: false, role: 'viewer' } } : {})
+  await page.route('**/projects', (route: Route) => (route.request().method() === 'GET' ? route.fulfill({ json: [{ ...home, ...access() }] }) : route.fallback()))
+  await page.route(/\/projects\/home$/, (route: Route) => route.fulfill({ json: { ...home, ...access() } }))
+  await page.route(/\/projects\/[^/]+\/world$/, (route: Route) => route.fulfill({ json: state.world }))
+  await page.route('**/worlds/default', (route: Route) => route.fulfill({ status: 404, json: {} }))
+  await page.route('**/worlds/project-home/inventory', (route: Route) => route.fulfill({ json: [] }))
+  await page.route(/\/worlds\/project-home$/, (route: Route) => route.fulfill({ json: state.world }))
+  await page.route('**/worlds/project-home/share', (route: Route) => (state.role === 'viewer'
+    ? route.fulfill({ status: 403, json: { error: 'no' } })
+    : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys } })))
+  await page.route('**/memory/status', (route: Route) => route.fulfill({ json: state.memory }))
+  await page.route(/\/worlds\/project-home\/jobs(\?.*)?$/, (route: Route) => {
+    if (route.request().method() === 'GET') {
+      // Asked after once: the job has finished.
+      state.world.jobs = state.world.jobs.map((job) => ({ ...job, status: 'completed' }))
+      return route.fulfill({ json: state.world.jobs })
+    }
+    const body = route.request().postDataJSON() as { type: string, scanId?: string }
+    state.queued.push({ ...body, token: new URL(route.request().url()).searchParams.get('token') })
+    const job = { jobId: `j${state.queued.length}`, worldId: 'w', type: body.type, scanId: body.scanId ?? null, status: 'queued', capabilities: [], createdAt: '', updatedAt: '' }
+    state.world.jobs = [...state.world.jobs, job]
+    return route.fulfill({ status: 202, json: job })
+  })
+  await page.route('**/worlds/project-home/members', (route: Route) => {
+    if (state.keysFull) return route.fulfill({ status: 409, json: { error: 'full' } })
+    const body = route.request().postDataJSON() as { label: string, days: number }
+    state.made.push(body)
+    const key = member('viewer', { memberId: `k${state.made.length}`, label: body.label, expiresAt: new Date(Date.now() + body.days * DAY).toISOString() })
+    state.world.members.push(key)
+    return route.fulfill({ status: 201, json: { member: key, token: `viewer-secret-${state.made.length}` } })
+  })
+  await page.route(/\/worlds\/project-home\/members\/[^/]+\/revoke$/, (route: Route) => {
+    const memberId = new URL(route.request().url()).pathname.split('/')[4]!
+    state.revoked.push(memberId)
+    const gone = state.world.members.find((item) => item['memberId'] === memberId)
+    state.world.members = state.world.members.filter((item) => item !== gone)
+    // A share link's member is replaced at once by a new one of its role.
+    if (gone && !gone['expiresAt']) {
+      const role = String(gone['role'])
+      state.world.members.push(member(role, { memberId: `m-${role}-2` }))
+      state.links[role] = `${BASE}/editor?world=project-home&token=tok-${role}-2`
+    }
+    return route.fulfill({ json: { status: 'revoked' } })
+  })
+  await page.route('**/api/mcp', (route: Route) => {
+    const request = route.request()
+    if (state.agents === 'off') return route.fulfill({ status: 404, json: { error: 'Not found' } })
+    if (request.method() === 'GET') return route.fulfill({ status: 401, json: { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'A key is required' } } })
+    if (state.mcp === 'gone') return route.abort()
+    const { id, method } = request.postDataJSON() as { id: number, method: string }
+    if (state.mcp === 'refused' || !(request.headers()['authorization'] ?? '').startsWith('Bearer viewer-secret-')) {
+      return route.fulfill({ status: 401, json: { jsonrpc: '2.0', id, error: { code: -32001, message: 'This key opens nothing' } } })
+    }
+    const result = method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: {} } : { structuredContent: { name: 'Home', place: 'project-home' }, content: [] }
+    return route.fulfill({ json: { jsonrpc: '2.0', id, result } })
+  })
+  await page.route('**/capabilities?versions=0', (route: Route) => route.fulfill({ json: { pipelines: [{ id: 'lingbot-map-reconstruct', status: 'ready' }] } }))
+  return state
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  if (process.env['SHOTS']) await page.screenshot({ path: `${process.env['SHOTS']}/${name}.png` })
+}
+
+async function openHome(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const followed: string[] = []
+    Object.assign(window, { followed })
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      if (!this.hasAttribute('download')) return click.call(this)
+      const url = new URL(this.href)
+      followed.push(`${url.pathname}${url.search}`)
+    }
+  })
+  await page.goto('/?mock=xr8&project=home')
+  await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
+}
+
+async function openShare(page: Page): Promise<void> {
+  await openHome(page)
+  await page.locator('#home-share').click()
+  await expect(page.locator('#share-sheet')).toBeVisible()
+  await expect(page.locator('#share-memory')).toBeVisible({ timeout: 15_000 })
+}
+
+async function openAsk(page: Page): Promise<void> {
+  await openShare(page)
+  await page.locator('#share-ask').click()
+  await expect(page.locator('#ask-page')).toBeVisible()
+  // Nothing under a sheet takes a tap until it has left. The page's heading has the focus then.
+  await expect(page.locator('#share-sheet')).toHaveCount(0)
+  await expect(page.locator('#ask-page h1')).toBeFocused()
+}
+
+/** The downloads asked for: a browser fetches a download outside the page's routes, so the links are read as they are followed. */
+const fetched = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { followed?: string[] }).followed ?? [])
+
+const clipboard = (page: Page): Promise<string> => page.evaluate(() => navigator.clipboard.readText())
+const toastText = (page: Page) => page.locator('.fp-toast-msg').last()
+
+test.describe('Share Home', () => {
+  test.setTimeout(90_000)
+
+  test('A29: each role has its line, its link and its code', async ({ page }) => {
+    await scanServer(page)
+    await openShare(page)
+    const sheet = page.locator('#share-sheet')
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText(shareTitle('Home'))
+    await expect(sheet.locator('.fp-share-role')).toHaveText(roleLine('viewer', 'Home'))
+    await expect(sheet.locator('.fp-share-reach')).toHaveText(linkReach('Home'))
+    await expect(sheet.locator('.fp-caution')).toHaveText(SHARE_COPY.cantSwitchOff)
+    await expect(sheet.locator('.fp-share-in-use')).toBeEmpty()
+    await expect(sheet.locator('.fp-share-rows .fp-row-title')).toHaveText([letAnotherPhone('Home'), askTitle('Home'), SHARE_COPY.memory, SHARE_COPY.download])
+    await expect(page.locator('#share-memory .fp-row-meta')).toHaveText(memoryLine('Home'))
+    // Everything on the sheet is on screen at once, as it is drawn.
+    const body = await sheet.locator('.fp-sheet-body').evaluate((el) => [el.scrollHeight, el.clientHeight])
+    expect(body[0]).toBeLessThanOrEqual(body[1]! + 1)
+    await page.waitForTimeout(400)
+    await shot(page, 'share')
+
+    await sheet.getByRole('radio', { name: SHARE_COPY.roles.commenter }).click()
+    await expect(sheet.locator('.fp-share-role')).toHaveText(roleLine('commenter', 'Home'))
+    await sheet.getByRole('button', { name: SHARE_COPY.copyLink }).click()
+    await expect(toastText(page)).toHaveText(SHARE_COPY.linkCopied)
+    expect(await clipboard(page)).toBe(`${BASE}/editor?world=project-home&token=tok-commenter`)
+
+    await sheet.getByRole('button', { name: SHARE_COPY.showCode }).click()
+    const code = page.locator('#share-code-sheet')
+    await expect(code.locator('.fp-sheet-title')).toHaveText(SHARE_COPY.roles.commenter)
+    await expect(code.locator('.fp-code-symbol svg')).toBeVisible()
+    await expect(sheet).toHaveCount(0)
+    // The link is in the code and nowhere else on the page.
+    expect(await page.content()).not.toContain('tok-commenter')
+    await page.waitForTimeout(400)
+    await shot(page, 'code')
+  })
+
+  test('A29: opened from a room, the link opens on that room and Download has its files', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await page.locator('#home-rooms .fp-row', { hasText: 'Living room' }).first().click()
+    await page.locator('#room-page-share').click()
+    await expect(page.locator('#share-memory')).toBeVisible({ timeout: 15_000 })
+    await page.locator('#share-sheet').getByRole('button', { name: SHARE_COPY.copyLink }).click()
+    await expect(toastText(page)).toHaveText(SHARE_COPY.linkCopied)
+    expect(await clipboard(page)).toBe(`${BASE}/editor?world=project-home&token=tok-viewer&scan=s-living`)
+
+    await page.locator('#share-download').click()
+    const sheet = page.locator('#share-download-sheet')
+    await expect(sheet.locator('.fp-row-title')).toHaveText([
+      `${SHARE_COPY.roomFile} ${SHARE_COPY.glb}`, `${SHARE_COPY.placeFile} ${SHARE_COPY.glb}`, SHARE_COPY.summary, SHARE_COPY.floorPlan,
+    ])
+    await page.waitForTimeout(400)
+    await shot(page, 'download')
+    for (const kind of ['summary', 'floorPlan', 'room']) await page.locator(`#share-file-${kind}`).click()
+    await expect.poll(() => fetched(page)).toEqual(['/worlds/project-home/summary.md?scan=s-living&token=tok-editor', '/scans/s-living.floor-plan.svg', '/scans/s-living.glb'])
+  })
+
+  test('A29b2: the whole place is made when it is asked for', async ({ page }) => {
+    const state = await scanServer(page)
+    await openShare(page)
+    await page.locator('#share-download').click()
+    const row = page.locator('#share-file-place')
+    await expect(page.locator('#share-download-sheet .fp-row-title')).toHaveText([`${SHARE_COPY.placeFile} ${SHARE_COPY.glb}`, SHARE_COPY.summary])
+    await row.click()
+    await expect(row.locator('.fp-row-busy')).toHaveText(SHARE_COPY.building)
+    await expect(row.locator('.fp-row-busy')).toHaveCount(0)
+    await expect.poll(() => fetched(page)).toEqual(['/worlds/project-home/export.glb?token=tok-editor'])
+    expect(state.queued).toEqual([{ type: 'export-world', token: 'tok-editor' }])
+  })
+
+  test('A29: the owner sees the links in use and turns one off', async ({ page }) => {
+    const state = await scanServer(page)
+    state.role = 'owner'
+    await openShare(page)
+    const sheet = page.locator('#share-sheet')
+    await expect(sheet.locator('.fp-caution')).toHaveText(SHARE_COPY.trust)
+    const rows = sheet.locator('.fp-share-in-use .fp-row')
+    await expect(rows.locator('.fp-row-title')).toHaveText([SHARE_COPY.roles.viewer, SHARE_COPY.roles.commenter, SHARE_COPY.roles.editor])
+    await page.waitForTimeout(400)
+    await shot(page, 'owner')
+    await rows.first().getByRole('button').click()
+    const confirm = page.locator('.fp-confirm')
+    await expect(confirm.locator('.fp-sheet-title')).toHaveText(turnOffLinkTitle('viewer'))
+    await confirm.getByRole('button', { name: SHARE_COPY.turnOff }).click()
+    await expect(toastText(page)).toHaveText(turnedOff(SHARE_COPY.roles.viewer))
+    expect(state.revoked).toEqual(['m-viewer'])
+    await expect(sheet).toBeVisible()
+    await sheet.getByRole('button', { name: SHARE_COPY.copyLink }).click()
+    await expect.poll(() => clipboard(page)).toBe(`${BASE}/editor?world=project-home&token=tok-viewer-2`)
+  })
+
+  test('A29b1: the other phone\'s code holds no key', async ({ page }) => {
+    await scanServer(page)
+    await openShare(page)
+    await page.locator('#share-helper').click()
+    const sheet = page.locator('#share-helper-sheet')
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText(helperTitle('Home'))
+    await expect(sheet.locator('.fp-sheet-text')).toHaveText([SHARE_COPY.helperHow, SHARE_COPY.helperScope])
+    await page.waitForTimeout(400)
+    await shot(page, 'helper')
+    await sheet.getByRole('button', { name: SHARE_COPY.copyInstead }).click()
+    await expect(toastText(page)).toHaveText(SHARE_COPY.linkCopied)
+    expect(await clipboard(page)).toBe(`${BASE}/scanner.html?world=project-home&project=home&helper=1`)
+  })
+
+  test('A29: Memory gets each scan with the editor link\'s key, and says when it has them', async ({ page }) => {
+    const state = await scanServer(page)
+    await openShare(page)
+    await page.locator('#share-memory').click()
+    await expect(page.locator('#share-memory .fp-row-busy')).toHaveText(SHARE_COPY.memorySending)
+    await expect(toastText(page)).toHaveText(SHARE_COPY.memorySent, { timeout: 10_000 })
+    await expect(page.locator('.fp-toast').getByRole('button', { name: SHARE_COPY.openInMemory })).toBeVisible()
+    await shot(page, 'memory')
+    expect(state.queued).toEqual(['s-living', 's-living-old', 's-kitchen'].map((scanId) => ({ type: 'memory-push', scanId, token: 'tok-editor' })))
+  })
+
+  test('A29: Memory not set up says where to set it up', async ({ page }) => {
+    const state = await scanServer(page)
+    state.memory = { enabled: false, reason: 'x' }
+    await openShare(page)
+    await expect(page.locator('#share-memory .fp-row-meta')).toHaveText(SHARE_COPY.memoryNotSetUp)
+    await page.waitForTimeout(400)
+    await shot(page, 'memory-off')
+    await page.locator('#share-memory').getByRole('button', { name: SHARE_COPY.openSettings }).click()
+    await expect(page.locator('.fp-settings')).toBeVisible()
+  })
+
+  test('A29: someone who can look gets Download alone', async ({ page }) => {
+    const state = await scanServer(page)
+    state.role = 'viewer'
+    await openHome(page)
+    await page.locator('#home-share').click()
+    await expect(page.locator('#share-sheet .fp-share-rows .fp-row-title')).toHaveText([SHARE_COPY.download], { timeout: 15_000 })
+    await expect(page.locator('#share-sheet .fp-seg')).toBeHidden()
+    await page.locator('#share-download').click()
+    await expect(page.locator('#share-download-sheet .fp-row-title')).toHaveText([SHARE_COPY.summary])
+  })
+})
+
+test.describe('A helper\'s phone', () => {
+  test.setTimeout(90_000)
+  const LINK = '/?mock=xr8&world=project-home&project=home&helper=1'
+
+  test('A09: asks before the camera, shows nothing of the place and walks as Scanning into Home', async ({ page }) => {
+    await scanServer(page)
+    await page.goto(LINK)
+    const sheet = page.locator('#helper-sheet')
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText(scanInto('Home'), { timeout: 30_000 })
+    await expect(sheet.locator('.fp-sheet-text')).toHaveText(scanIntoBody('Home', new URL(page.url()).hostname.split('.')[0]!))
+    await expect(page.locator('#home-rooms .fp-row')).toHaveCount(0)
+    expect(await page.content()).not.toContain('Living room')
+    await page.waitForTimeout(400)
+    await shot(page, 'helper-ask')
+    await page.locator('#helper-start').click()
+    await expect(page.locator('.fp-coach-ctx').filter({ visible: true })).toHaveText('Scanning into Home', { timeout: 30_000 })
+    await shot(page, 'helper-walk')
+  })
+
+  test('A09: Cancel goes to this phone\'s own Home and the place isn\'t kept', async ({ page }) => {
+    await scanServer(page)
+    await page.goto(LINK)
+    await expect(page.locator('#helper-sheet')).toBeVisible({ timeout: 30_000 })
+    await page.locator('#helper-cancel').click()
+    await page.waitForURL((url) => url.pathname === '/' && url.search === '')
+    expect(await page.evaluate(() => [localStorage, sessionStorage].map((storage) => storage.getItem('ci-xr-place-selection')))).toEqual([null, null])
+  })
+})
+
+test.describe('Ask an AI about Home', () => {
+  test.setTimeout(90_000)
+
+  test('A30: a key is made, the setup is chosen, shown without the key, copied and tested', async ({ page }) => {
+    const state = await scanServer(page)
+    await openAsk(page)
+    const ask = page.locator('#ask-page')
+    await expect(ask.locator('h1')).toHaveText(askTitle('Home'))
+    await expect(ask.locator('.fp-ask-intro')).toHaveText(askIntro('Home', new URL(page.url()).hostname.split('.')[0]!))
+    await expect(ask.locator('.fp-ask-steps')).toBeVisible()
+    await expect(page.locator('#ask-keys')).toBeHidden()
+    await page.waitForTimeout(200)
+    await shot(page, 'ask')
+
+    // Nothing to send, copy or test yet.
+    await page.locator('#ask-copy').click()
+    await expect(toastText(page)).toHaveText(ASK_COPY.keyFirst)
+    await page.locator('#ask-make-key').click()
+    await expect(ask.locator('.fp-field-error-text')).toHaveText(ASK_COPY.nameMissing)
+
+    await page.locator('#ask-key-name').fill('Laptop')
+    await page.locator('#ask-make-key').click()
+    await expect(page.locator('#ask-key-made')).toHaveText(keyMade('Laptop', Date.now() + 30 * DAY, Date.now()))
+    expect(state.made).toEqual([{ label: 'Laptop', days: 30 }])
+    await expect(page.locator('#ask-keys .fp-row-title')).toHaveText(['Laptop'])
+    await expect(page.locator('#ask-keys .fp-row-value')).toHaveText(endsWhen(Date.now() + 30 * DAY, Date.now()))
+    await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(ownerOnly('Home'))
+
+    await ask.getByRole('button', { name: 'ChatGPT' }).click()
+    await expect(ask.locator('.fp-ask-step-body .fp-caution')).toHaveText(chatGptReach(new URL(page.url()).hostname.split('.')[0]!))
+    await expect(page.locator('#ask-test')).toBeHidden()
+    await expect(page.locator('#ask-copy')).toBeDisabled()
+    await expect(page.locator('#ask-send')).toBeDisabled()
+    await page.locator('#ask-show').click()
+    await expect(page.locator('#ask-setup')).toHaveText(/\/api\/mcp\?token=••••••••$/)
+    expect(await page.content()).not.toContain('viewer-secret')
+    await page.waitForTimeout(300)
+    await shot(page, 'ask-made')
+
+    await ask.getByRole('button', { name: 'Claude Code' }).click()
+    await expect(page.locator('#ask-setup')).toContainText('claude mcp add')
+    await page.locator('#ask-copy').click()
+    await expect(toastText(page)).toHaveText(ASK_COPY.copied)
+    expect(await clipboard(page)).toContain('--header "Authorization: Bearer viewer-secret-1"')
+    // This page came from localhost, which no other computer reaches: the setup names the server as its links do.
+    expect(await clipboard(page)).toContain(`"${BASE}/api/mcp"`)
+
+    await page.locator('#ask-test').click()
+    await expect(page.locator('#ask-result')).toHaveText(keyWorks('Home', new URL(page.url()).hostname.split('.')[0]!))
+    await page.locator('#ask-result').scrollIntoViewIfNeeded()
+    await shot(page, 'ask-works')
+    await ask.getByRole('button', { name: 'ChatGPT' }).click()
+    await expect(page.locator('#ask-result')).toBeHidden()
+    await ask.getByRole('button', { name: 'Claude Code' }).click()
+    state.mcp = 'gone'
+    await page.locator('#ask-test').click()
+    await expect(page.locator('#ask-result')).toHaveText(noAnswer(new URL(page.url()).hostname.split('.')[0]!))
+    state.mcp = 'refused'
+    await page.locator('#ask-test').click()
+    await expect(page.locator('#ask-result')).toHaveText(ASK_COPY.refused)
+    // The way to a new one comes back under the one that didn't work.
+    await expect(page.locator('#ask-key-name')).toBeVisible()
+    await shot(page, 'ask-refused')
+
+    // Back is Share, where this was opened.
+    await page.goBack()
+    await expect(page.locator('#share-sheet')).toBeVisible()
+    await expect(ask).toHaveCount(0)
+  })
+
+  test('A30: URL setup requires server opt-in and never claims a bearer test verified ChatGPT', async ({ page }) => {
+    const state = await scanServer(page)
+    state.agentUrlKeys = true
+    await openAsk(page)
+    await page.locator('#ask-key-name').fill('Laptop')
+    await page.locator('#ask-make-key').click()
+    await expect(page.locator('#ask-key-made')).toBeVisible()
+    await page.locator('#ask-page').getByRole('button', { name: 'ChatGPT' }).click()
+    await expect(page.locator('#ask-test')).toBeHidden()
+    await page.locator('#ask-copy').click()
+    await expect.poll(() => clipboard(page)).toBe(`${BASE}/api/mcp?token=viewer-secret-1`)
+  })
+
+  test('A30c2: the setup is sent through the phone\'s share sheet, after saying that it holds the key', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'share', { configurable: true, value: (data: unknown) => { (window as unknown as { shared: unknown }).shared = data; return Promise.resolve() } })
+    })
+    await scanServer(page)
+    await openAsk(page)
+    await page.locator('#ask-key-name').fill('Laptop')
+    await page.locator('#ask-make-key').click()
+    await expect(page.locator('#ask-key-made')).toBeVisible()
+    await page.locator('#ask-page').getByRole('button', { name: 'OpenClaw' }).click()
+    await page.locator('#ask-send').click()
+    const sheet = page.locator('#ask-send-sheet')
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText(ASK_COPY.holdsKey)
+    await expect(sheet.locator('.fp-sheet-text')).toHaveText(ASK_COPY.onlyYourself)
+    await page.waitForTimeout(400)
+    await shot(page, 'ask-send')
+    await sheet.getByRole('button', { name: ASK_COPY.sendNow }).click()
+    await expect(sheet).toHaveCount(0)
+    const shared = await page.evaluate(() => (window as unknown as { shared: { title: string, text: string } }).shared)
+    expect(shared.title).toBe('Companion Scan, OpenClaw')
+    expect(shared.text).toContain('COMPANION_SCAN_KEY=viewer-secret-1')
+    expect(shared.text).toContain(`"url": "${BASE}/api/mcp"`)
+  })
+
+  test('A30b: AI access off says so, with the setting under Details and no steps', async ({ page }) => {
+    const state = await scanServer(page)
+    state.agents = 'off'
+    await openAsk(page)
+    const card = page.locator('#ask-off')
+    await expect(card.locator('.fp-error-msg')).toHaveText(accessOff(new URL(page.url()).hostname.split('.')[0]!))
+    await expect(page.locator('.fp-ask-steps')).toBeHidden()
+    await card.getByRole('button', { name: ASK_COPY.details }).click()
+    await expect(card.locator('.fp-error-note')).toHaveText('The setting is AGENT_MCP=1.')
+    await shot(page, 'ask-off')
+  })
+
+  test('A30: twenty keys is the most, and the owner turns one off', async ({ page }) => {
+    const state = await scanServer(page)
+    state.role = 'owner'
+    state.keysFull = true
+    state.world.members.push(
+      member('viewer', { memberId: 'k-desktop', label: 'Claude Desktop', expiresAt: new Date(Date.now() + 49 * DAY).toISOString() }),
+      member('viewer', { memberId: 'k-laptop', label: 'Laptop', expiresAt: new Date(Date.now() + 27 * DAY).toISOString() }),
+      member('viewer', { memberId: 'k-old', label: 'Old', expiresAt: new Date(Date.now() - DAY).toISOString() }),
+    )
+    await openAsk(page)
+    await page.locator('#ask-key-name').fill('Tablet')
+    await page.locator('#ask-make-key').click()
+    await expect(page.locator('.fp-ask-form .fp-field-error')).toHaveText(keysFull('Home'))
+    const rows = page.locator('#ask-keys .fp-row')
+    await expect(rows.locator('.fp-row-title')).toHaveText(['Laptop', 'Claude Desktop'])
+    await page.locator('#ask-keys').scrollIntoViewIfNeeded()
+    await shot(page, 'ask-owner')
+    await rows.first().getByRole('button').click()
+    await page.locator('.fp-confirm').getByRole('button', { name: ASK_COPY.turnOff }).click()
+    await expect(toastText(page)).toHaveText(turnedOff('Laptop'))
+    await expect(rows.locator('.fp-row-title')).toHaveText(['Claude Desktop'])
+    expect(state.revoked).toEqual(['k-laptop'])
+  })
+})

@@ -1,14 +1,15 @@
 /**
  * Motion/orientation permission denial must be visible.
  *
- * Regression: the banner fired only from a `catch`. But iOS's
+ * Regression: what says so fired only from a `catch`. But iOS's
  * `DeviceOrientationEvent.requestPermission()` **resolves** with the string
  * `'denied'` — it rejects only when called outside a user gesture. The
  * resolved values were awaited and discarded, so a user who tapped
- * "Don't Allow" got no banner and landed in a session that never tracks,
+ * "Don't Allow" was told nothing and landed in a session that never tracks,
  * staring at "Move camera to initialise tracking…" with nothing to explain it.
- * `../docs/product/UX_FLOW.md` §3.2 item 3 was written to kill exactly this path; the
- * banner and its copy were already correct, only the trigger was wrong.
+ * `../docs/product/UX_FLOW.md` §3.2 item 3 was written to kill exactly this path.
+ * Since wave 29's 0016 the walk does not start without motion access: Motion
+ * access is off (A32c) opens over Home instead of a banner over the camera.
  *
  * Each test installs the API it wants via `addInitScript` before the app's
  * module runs. Do not rely on the browser lacking `requestPermission`: newer
@@ -42,7 +43,7 @@ async function stubPermissionApi(page: Page, outcome: 'granted' | 'denied' | 're
 
 async function startAR(page: Page): Promise<void> {
   // waitForPoints: false — the whole point of these cases is that AR may never
-  // reach a scan, so #scan-stats is not the signal to wait on. The banner is.
+  // reach a scan, so the camera's point count is not the signal to wait on. The page that says why is.
   await startArScan(page, { waitForPoints: false })
 }
 
@@ -53,9 +54,10 @@ test.describe('motion permission', () => {
     await stubPermissionApi(page, 'denied')
     await startAR(page)
 
-    const banner = page.locator('#permission-error-banner')
-    await expect(banner).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('#permission-error-msg')).toContainText('Motion & Orientation')
+    const why = page.locator('#cant-start')
+    await expect(why).toHaveAttribute('data-problem', 'motion', { timeout: 15_000 })
+    await expect(why).toContainText('Motion & Orientation')
+    await expect(page.locator('#camera-hud'), 'the camera does not open').toBeHidden()
   })
 
   test('a rejected request is surfaced too', async ({ page }) => {
@@ -65,20 +67,20 @@ test.describe('motion permission', () => {
     await stubPermissionApi(page, 'reject')
     await startAR(page)
 
-    await expect(page.locator('#permission-error-banner')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('#cant-start')).toHaveAttribute('data-problem', 'motion', { timeout: 15_000 })
   })
 
-  test('granting shows no banner', async ({ page }) => {
+  test('granting starts the walk', async ({ page }) => {
     await stubPermissionApi(page, 'granted')
     await startAR(page)
 
-    // Give the scan a moment to get going — a banner that appears late would
+    // Give the scan a moment to get going: a page that appears late would
     // be just as wrong as one that never appears.
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
-    await expect(page.locator('#permission-error-banner')).toBeHidden()
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
+    await expect(page.locator('#cant-start')).toHaveCount(0)
   })
 
-  test('a platform without the API shows no banner', async ({ page }) => {
+  test('a platform without the API starts the walk', async ({ page }) => {
     // Android and desktop have no requestPermission at all. There is nothing
     // to grant, so nothing to warn about — the filter that drops the absent
     // calls is what keeps this quiet. Remove the method explicitly, because
@@ -91,7 +93,7 @@ test.describe('motion permission', () => {
     })
     await startAR(page)
 
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
-    await expect(page.locator('#permission-error-banner')).toBeHidden()
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
+    await expect(page.locator('#cant-start')).toHaveCount(0)
   })
 })

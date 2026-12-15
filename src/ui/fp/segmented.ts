@@ -1,0 +1,68 @@
+/**
+ * The segmented control (the design's section 5): words only (Rooms | Things, Distance | Area), 44 px in a 48 px
+ * target. The selected segment is raised with an outline and Text at 600; the others are Muted. A segment that isn't
+ * there yet (a layer not built) is dashed and not pressable.
+ *
+ * It is one choice among a few, so screen readers get a radio group (`role="radiogroup"`, `aria-checked`), with the
+ * arrow keys moving the choice.
+ */
+import { h, setFlag } from './dom.ts'
+
+export interface SegmentOption {
+  label: string
+  unavailable?: boolean
+}
+
+export interface SegmentedOptions {
+  /** What the segments choose between, for screen readers. */
+  label: string
+  options: readonly SegmentOption[]
+  selected: number
+  onChange?: (index: number) => void
+}
+
+export function fpSegmented(doc: Document, options: SegmentedOptions): HTMLElement {
+  const group = h(doc, 'div', 'fp-seg', { role: 'radiogroup', 'aria-label': options.label })
+  let selected = options.selected
+  const items = options.options.map((option, index) => {
+    const item = h(doc, 'button', 'fp-seg-item', { type: 'button', role: 'radio' }, [option.label])
+    if (option.unavailable) {
+      item.classList.add('is-unavailable')
+      item.setAttribute('aria-disabled', 'true')
+    }
+    item.addEventListener('click', () => choose(index))
+    return item
+  })
+  const choose = (index: number): void => {
+    if (options.options[index]?.unavailable || index === selected) return
+    select(index)
+    options.onChange?.(index)
+  }
+  const select = (index: number): void => {
+    selected = index
+    items.forEach((item, at) => {
+      setFlag(item, 'is-on', at === index, 'aria-checked')
+      item.tabIndex = at === index ? 0 : -1
+    })
+  }
+  // A radio group is one stop on Tab; the arrow keys (and Home and End) move to the next segment that is there and
+  // choose it, wrapping at the ends.
+  group.addEventListener('keydown', (event) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]
+    const open = items.map((_, at) => at).filter((at) => !options.options[at]?.unavailable)
+    if (open.length === 0) return
+    let next: number | undefined
+    if (step !== undefined) {
+      const from = open.indexOf(selected)
+      next = open[((from < 0 ? 0 : from) + step + open.length) % open.length]
+    } else if (event.key === 'Home') next = open[0]
+    else if (event.key === 'End') next = open[open.length - 1]
+    if (next === undefined) return
+    event.preventDefault()
+    choose(next)
+    items[next]?.focus()
+  })
+  select(selected)
+  group.append(...items)
+  return group
+}

@@ -25,9 +25,10 @@ The current product contract is [Place-First Product Design](docs/product/PLACE_
 
 ## Builds
 
-Each build is named **Companion Scan** plus what sets it apart from the other builds on the same device. The
-device in your hand already says which platform you are on, so the name leaves that out and this
-table adds it. A store listing, when there is one, says **Companion Scan**. The iPhone app and the
+The iPhone app and the Android ARCore app are named **Companion Scan**, as the app's own help says. Every other
+build is named **Scan** plus what sets it apart from the other builds on the same device, and the desktop app is
+**Companion Scan Editor**. The device in your hand already says which platform you are on, so the name leaves that
+out and this table adds it. A store listing, when there is one, says **Companion Scan**. The iPhone app and the
 Android ARCore app wear the room alone, and every other app adds a badge to it
 (`scripts/icon-source/badges.mjs`). `npm run gen-icons` draws this repository's icons, and
 `node scripts/generate-icons.mjs others <dir>` the copies kept in companion-unity and
@@ -35,8 +36,8 @@ Companion-Scan-Meta.
 
 | Icon | Name | Runs on | How it captures | Build | Docs |
 |---|---|---|---|---|---|
-| <img src="docs/images/builds/scan.png" width="44" alt="Scan icon"> | **Scan** for iPhone | iPhone | ARKit | `npm run build` in `mobile/`, then Xcode | [ios.md](docs/targets/ios.md) |
-| <img src="docs/images/builds/scan.png" width="44" alt="Scan icon"> | **Scan** for Android | Android phones and tablets | ARCore first | `npm run build` in `mobile/`, then `./gradlew assembleDebug` in `mobile/android/` | [android-arcore.md](docs/targets/android-arcore.md) |
+| <img src="docs/images/builds/scan.png" width="44" alt="Companion Scan icon"> | **Companion Scan** for iPhone | iPhone | ARKit | `npm run build` in `mobile/`, then Xcode | [ios.md](docs/targets/ios.md) |
+| <img src="docs/images/builds/scan.png" width="44" alt="Companion Scan icon"> | **Companion Scan** for Android | Android phones and tablets | ARCore first | `npm run build` in `mobile/`, then `./gradlew assembleDebug` in `mobile/android/` | [android-arcore.md](docs/targets/android-arcore.md) |
 | <img src="docs/images/builds/8thwall.png" width="44" alt="Scan 8W icon"> | **Scan 8W** | Android 7 or later, old phones without ARCore included | 8th Wall, never ARCore | `npm run build:8thwall` in `mobile/`, then Gradle | [android-8thwall.md](docs/targets/android-8thwall.md) |
 | <img src="docs/images/builds/webxr.png" width="44" alt="Scan WebXR icon"> | **Scan WebXR** | XREAL Aura, PICO | WebXR only | `npm run build:webxr` in `mobile/`, then Gradle | [android-webxr.md](docs/targets/android-webxr.md) |
 | <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for iPhone and iPad | iPhone, iPad | ARKit | `tools/build.sh scan ios <out>`, then `tools/xcode-build.sh` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
@@ -52,12 +53,13 @@ Companion-Scan-Meta.
 | <img src="docs/images/builds/probe.png" width="44" alt="Scan Probe icon"> | **Scan Probe** | XREAL Aura | A diagnostic recording, uploads nothing | `./gradlew :probe:assembleDebug` in `android-xr/` | [android-xr/README.md](android-xr/README.md) |
 |  | **Scan Server** | Linux, Apple silicon Macs | Receives the scans; the container serves Scan Web over HTTPS | `Dockerfile`, or `npm run server` | [server.md](docs/targets/server.md) |
 
-The Android app builds have separate package IDs: Scan is `com.companionintelligence.scan`, Scan 8W is
-`com.companionintelligence.scan.eighthwall`, and Scan WebXR is `com.companionintelligence.scan.webxr`.
-Their separate IDs allow side-by-side installation (`mobile/tests/native-config.test.mjs`), though that has
-not been checked on hardware. PICO Space Pro has no build of its own yet: reading its camera needs
-PICO's new Unity SDK, which companion-unity does not install. The PICO build has not run on a headset. What each
-target has run on hardware is [below](#device-targets).
+The Android app builds have separate package IDs: Companion Scan is `com.companionintelligence.scan`,
+Scan 8W is `com.companionintelligence.scan.eighthwall` and Scan WebXR is
+`com.companionintelligence.scan.webxr`. Their separate IDs allow side-by-side installation
+(`mobile/tests/native-config.test.mjs`), though that has not been checked on hardware. PICO Space Pro
+has no build of its own yet: reading its camera needs PICO's new Unity SDK, which companion-unity does
+not install. The PICO build has not run on a headset. What each target has run on hardware is
+[below](#device-targets).
 
 ---
 
@@ -92,8 +94,8 @@ holds each row this repository sets to its file.
 
 | Surface | Shows | Set in |
 |---|---|---|
-| iOS app, home screen | Scan | `CFBundleDisplayName` in `mobile/ios/App/App/Info.plist` |
-| Android app, launcher | Scan | `app_name` and `title_activity_main` in `mobile/android/app/src/main/res/values/strings.xml` |
+| iOS app, home screen | Companion Scan | `CFBundleDisplayName` in `mobile/ios/App/App/Info.plist` |
+| Android app, launcher | Companion Scan | `app_name` and `title_activity_main` in `mobile/android/app/src/main/res/values/strings.xml` |
 | Android app, 8th Wall build, launcher | Scan 8W | `app_name` and `title_activity_main` in `mobile/android/app/src/runtime-8thwall/res/values/strings.xml` |
 | Android app, WebXR-only build, launcher | Scan WebXR | `app_name` and `title_activity_main` in `mobile/android/app/src/runtime-webxr/res/values/strings.xml` |
 | Meta Quest app, launcher | Scan for Quest | `android:label` in `meta/app/src/main/AndroidManifest.xml` |
@@ -101,7 +103,7 @@ holds each row this repository sets to its file.
 | Desktop app, app name and window title | Companion Scan Editor | `productName` and the window's `title` in `desktop/src-tauri/tauri.conf.json` |
 | Web app, browser tab | Companion Scan: capture a 3D map of a room | `<title>` in `index.html` |
 | Web app, installed from the browser | Scan Web | `name` and `short_name` in `public/manifest.json`; `apple-mobile-web-app-title` in `index.html`, `scanner.html`, `viewer.html` and `webxr.html` |
-| Start screen, in the browser and the phone apps | Companion Scan | `#start-title` in `index.html`, under the line "Companion Intelligence" |
+| Home, in the browser and the phone apps | Companion Scan | the top bar's brand in `src/ui/fp/topbar.ts`, beside the reticle mark |
 | Editor, browser tab | Spatial Editor | `<title>` in `viewer.html`; `src/viewer/viewer.ts` puts the Place's name in front |
 | Product video | Companion Scan | `app.name` in `video/storyboard.json`; the film has no title card, so a caption says it |
 | Unity Scan app, home screen | Scan Unity; Scan Sessions on a Mac | companion-unity's build (`Assets/Build/Editor/BuildProfile.cs`); its `ProjectSettings.asset` says `Companion` between builds |
@@ -299,20 +301,21 @@ both ran on 8th Wall. The native ARKit and ARCore camera views, and the iPhone's
   </tr>
 </table>
 
-**Other states**, from [docs/ui-flow/](docs/ui-flow/README.md): headless Chromium with a scripted 8th Wall mock
+**The new screens and other states**, from [docs/ui-flow/](docs/ui-flow/README.md): headless Chromium with a scripted 8th Wall mock. The
+photos above are from phones and show the app before Home, the Finish sheet and the Room page (wave 29).
 
 <table>
   <tr>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/04-place-picker-nearby-empty.png" width="190" alt="No location fix"><br><sub>No location fix</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/07-place-picker-areas.png" width="190" alt="Areas inside a Place"><br><sub>Areas inside a Place</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/13-capture-dialog.png" width="190" alt="Latest scan"><br><sub>Latest scan</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/18-export-server-rejected.png" width="190" alt="The server refused: kept on the phone"><br><sub>The server refused: kept on the phone</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/04-home.png" width="190" alt="Home"><br><sub>Home</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/08-camera-walking.png" width="190" alt="Walking, with things found"><br><sub>Walking, with things found</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/12-finish.png" width="190" alt="Finish"><br><sub>Finish</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/13-saved.png" width="190" alt="The room it was saved into"><br><sub>The room it was saved into</sub></td>
   </tr>
   <tr>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/19-export-queued-offline.png" width="190" alt="Offline: queued to sync"><br><sub>Offline: queued to sync</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/20-export-cancelled.png" width="190" alt="Export cancelled"><br><sub>Export cancelled</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/21-permission-denied-banner.png" width="190" alt="Motion access denied"><br><sub>Motion access denied</sub></td>
-    <td valign="top" align="center"><img src="docs/ui-flow/mobile/22-video-upload.png" width="190" alt="A walkthrough video uploaded"><br><sub>A walkthrough video uploaded</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/14-saved-on-this-phone.png" width="190" alt="No connection: kept on the phone"><br><sub>No connection: kept on the phone</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/15-server-refused.png" width="190" alt="The server refused the scan"><br><sub>The server refused the scan</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/19-motion-off.png" width="190" alt="Motion access refused"><br><sub>Motion access refused</sub></td>
+    <td valign="top" align="center"><img src="docs/ui-flow/mobile/17-video.png" width="190" alt="Scan from a video"><br><sub>Scan from a video</sub></td>
   </tr>
 </table>
 
@@ -698,19 +701,19 @@ graph TD
 
 - **AR scanning** — the 8th Wall XR Engine's SLAM tracks the environment, and the scanner accumulates a point cloud in real time. Each live point is a position (x, y, z) with no camera colour (`tests/unit/node/frame_epoch_eighthwall.test.ts`); the colour in an exported GLB comes from each point's height, blue at the lowest to red at the highest (`tests/unit/node/glb_provenance.test.ts`). The engine is Niantic Spatial's proprietary binary (`public/xr.js`), free to use but not open source; see [NOTICE.md](NOTICE.md). WebXR (`/webxr.html`) and, in the phone apps, the native ARKit or ARCore session (`ScanAR`) are the other runtimes; see [Device targets](#device-targets).
 - **Engine-agnostic inference** — object detection runs through the local API server, whose engine is chosen by `INFERENCE_MODE`: `ollama` (default, runs whatever `OLLAMA_MODEL` names — `qwen3-vl:4b` by default, with the context window pinned by `OLLAMA_NUM_CTX`), `onnx` (bundled `LiquidAI/LFM2.5-VL-1.6B-ONNX` via `onnxruntime-node`), or `mock` (deterministic colour-blob CV engine for CI/tests). An on-device WebGPU path also exists in the web app — opt-in, offered wherever the browser exposes `navigator.gpu`; the Android, iOS and desktop apps leave it out (see [Inference](#inference) below). `npm run eval:cv` / `npm run bench:models` score `/infer` output against ground truth from a corpus selected by `CV_CORPUS`: `real` (default, `test-data/real/`) is human-verified photographs — the only fixture that can tell a working vision model from a fabricating one, so it's what `bench:models` uses to rank candidates; `synthetic` (`test-data/cv/`) is the generated colour-rectangle corpus, a regression fixture for the *mock* engine only — scoring a real model against it warns loudly instead of reporting a silent 0%. As of this writing the real corpus is scaffolded but has **0 photographs** (a manual/physical step, not yet done — see `docs/factory/06-detection-ground-truth/`), so `bench:models` cannot rank models until it is populated.
-- **3D object pins** — detected objects are placed at their SLAM-resolved world positions as live 3D labels tracking the scene.
+- **Names and dots** — each thing the walk placed has a dot at its spot on the camera. Three at most carry a name with the live distance, each shrinking to its dot after 3 s, and dots that crowd merge into a count (`tests/unit/node/footprint_camera.test.ts`).
 - **Onboarding Overlay** — 2-step interactive overlay guiding users through permission prompts and walking speed. Its second step lists this install's setup status (see [First-run setup status and settings](#first-run-setup-status-and-settings)). Bypasses automatically on CI/mocks and replays on help button click.
-- **HUD Quality Verdict** — Real-time rendering of `qualityMonitor.summary()` status directly on the phone HUD as a colorized verdict chip (`✓ Ready`, `⚠ Review`, `❌ Sparse`) next to the status row.
-- **Capture bar** — Objects, Tag, the shutter, More and Stop in one row along the bottom of the camera view (`tests/unit/node/wp-ui-rail-and-footer.test.ts`). Stop asks first, saves the scan, sends it to the server and ends it; the start screen then says what was saved (`tests/mock-native-ar.spec.ts`). Auto-capture is on when a scan starts, until you turn it off.
-- **Accidental Leave Guards** — Intercepts navigation buttons and window unload requests if active point cloud data or poses are in memory to prevent accidental scan losses.
-- **Quality-gated export** — Gating manual exports behind a confirmation prompt when scan quality is poor (`needs-rescan`). Displays a "View in 3D →" quick redirect link in the HUD status line on successful export.
-- **More, and the scan sheet** — More holds the toggles used while scanning (Auto, Stream, Person, Gimbal) and the ways to the scan (History, 3D, Export, Switch). Objects and Export open one bottom sheet with Objects, Export and Settings tabs; History is a sheet like it.
+- **The coach** — one sentence under the camera's top row says what to do now. One function picks it, in one order, and it changes at most every 4 s unless something blocks, such as a room too dark to scan. The scan's verdict reads as Keep going, Nearly there or Looks complete, and at Ready Finish fills (`tests/unit/node/footprint_camera.test.ts`).
+- **The camera** — the Recording timer, the Sending pill and More along the top, the live floor map at the bottom left and Things and Finish at the bottom (`tests/unit/node/footprint_camera.test.ts`). Finish opens a sheet over the running camera with the walk's floor map, its verdict, a room name suggested from the things found and the place it saves into. Save room sends the scan with a bar that counts its bytes. A saved room goes back to Home with a toast. A scan the server or the connection didn't take stays on this phone, listed under Scans on this phone with Try again and Delete (`tests/unit/node/footprint_finish.test.ts`, `tests/mock-footprint-finish.spec.ts`). Auto-capture is on when a scan starts, until you turn it off, and the shutter shows only while it is off.
+- **Accidental leave guards**: Back during a walk asks Leave this scan? (Save room, Keep scanning or Discard scan). Closing or reloading the tab asks the browser's question while the walk holds data.
+- **Quality-gated export** — Gating manual exports behind a confirmation prompt when scan quality is poor (`needs-rescan`). Displays a "View in 3D →" quick redirect link in the scan sheet's footer on successful export.
+- **Things and More**: Things lists what the walk found, the unsure ones first under Check these: Yes keeps the name, Rename changes it and Remove takes it off with Undo. A tap on a dot opens its card. A tap on a count bubble lists the things it stands for. Add a thing tags one the AI missed with a tap on it. More holds Photos for 3D, Pause photos, Add a thing, Record a person here, Room outline on a LiDAR iPhone, Check it lines up on a lined-up walk, Scanning tips and Discard scan, which asks first (`tests/unit/node/footprint_walk.test.ts`, `tests/mock-footprint-walk.spec.ts`).
 - **Session persistence** — every scan is saved to IndexedDB; browse, reload, edit, or delete past sessions from the History sheet.
 - **GLTF export** — exports the full scan (point cloud + camera path + labelled boxes) as a `.glb` file, saved locally and uploaded to the server.
 - **Role-scoped Place links** — view, comment, edit, scanner, and owner links carry capability tokens; regular project manifests redact stored tokens, and sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` turns on [strict world authorisation](#strict-world-authorisation) on the `/worlds/<slug>` routes.
 - **Processing queue** — one world-job queue ([the job types](docs/architecture.md#world-job-types--processing-worldsslugjobs)). Most types have a worker, among them LingBot-Map reconstruction, splat training, finishing and detection, floor plans, the push to Companion Memory and the Place's `.world.glb` export. Four have none and complete as `No-op:`: `ingest`, `extract-layers`, `merge-points` and `semantic-pass` (`src/shared/placeholder-jobs.ts`, `tests/unit/node/honest_placeholders.test.ts`). `depth-reconstruct` fuses a capture's depth maps into the scan's LiDAR layer, and `align-scan` queues an alignment check for each scan nothing has placed yet.
 - **Automatic scan optimization** — every upload is queued as an `optimize-scan` WorldJob (single-flight, crash-recovering): quantization + Draco + point-cloud LODs (`.opt.glb`, `.lodN.glb`, `.manifest.json`), roughly halving file size.
-- **Keyframe streaming** — once you have allowed camera frames, each scan streams pose+intrinsics-tagged keyframes to the server while you walk (☁ Stream under More turns it off): reconstruction-ready `FrameObservation` sidecars under `scans/sessions/`. The native iOS app also locks exposure, sends its measured lens, holds back blurred frames and takes them more densely ([mobile/README.md](mobile/README.md#keyframes-on-ios)).
+- **Keyframe streaming** — once you have allowed camera frames, each scan streams pose+intrinsics-tagged keyframes to the server while you walk (Photos for 3D under More turns it off for the walk; Pause photos holds it): reconstruction-ready `FrameObservation` sidecars under `scans/sessions/`. The native iOS app also locks exposure, sends its measured lens, holds back blurred frames and takes them more densely ([mobile/README.md](mobile/README.md#keyframes-on-ios)).
 - **Live geometry to desktop** — the WebRTC live stream also carries point-cloud deltas, detections, and camera pose; the desktop editor shows the scan growing in real time.
 - **Companion Scan Spatial Editor** — `/editor` places scans in a shared ENU Place frame with transform gizmos, semantic tagging, layer toggles, guided processing, and progressive LOD-first loading (Draco-aware).
 - **PWA** — installable on iOS/Android with app-shell caching and an offline write queue for uploads, patches, jobs, summaries, and project writes: it deletes nothing for its age or its tries, and asks the person what to do with an upload that waited too long (camera frames and reference photos are not queued, see [docs/operations/PRIVACY.md](docs/operations/PRIVACY.md)).
@@ -945,7 +948,7 @@ A world token is the token in one of a world's share links (owner, editor, comme
 | Request on one world (`/worlds/<slug>…`) | What it needs |
 |---|---|
 | `GET` of the record, `/patches`, `/comments`, `/jobs` | Nothing, even with sign-in on. The record holds the world's name, location, scans, Things and comments. Its share tokens are blanked for a caller with no token. |
-| `GET /frames/:scanId`, `GET /inventory`, `GET /export.glb` | A viewer token or higher, or a signed-in account |
+| `GET /frames/:scanId`, `GET /inventory`, `GET /summary.md`, `GET /export.glb` | A viewer token or higher, or a signed-in account |
 | `GET /scans/:file`, `GET /scans/:file/manifest`, `GET /scans/:file/layers`, `GET /scans/:folder/:frame` (the files of a scan the Place lists: see below) | A viewer token or higher, or a signed-in account |
 | `POST /comments` | A commenter token or higher, or a signed-in account |
 | `GET /share`, `POST /patches`, `POST /patches/revert`, `POST /neighbour-match`, `POST /jobs` | An editor token or higher, or a signed-in account |
@@ -1250,9 +1253,9 @@ What's new is getting those bytes onto the phone durably. `src/inference/model-p
 - verifies every file's received size against the server's before trusting it, so a truncated download is never handed to the inference runtime as a working session;
 - caches the result in a dedicated IndexedDB database (survives reloads — a re-download only happens if the cache is explicitly cleared or the server's file size changes);
 - requests persistent storage (`navigator.storage.persist()`) so the ~2.2 GB isn't the first thing evicted under storage pressure, and reports honestly when the browser declines;
-- reports progress through the same `{stage, pct}` protocol `webgpu.worker.ts` and the AR overlay's progress bar already use — no second progress UI.
+- reports progress through the same `{stage, pct}` protocol `webgpu.worker.ts` already uses, which Settings draws as a bar with its sizes.
 
-None of this starts implicitly. It's an explicit "Download" action in the side panel's AI Engine section (shown under the same `hasWebGPU` capability check as the toggle itself), and it never touches scan data to make room — `checkStorageQuota` (`src/main.ts`) accounts for the model cache alongside scan data and, when storage is tight, suggests removing the model first, since weights are re-downloadable and scans are not.
+None of this starts implicitly. It's an explicit "Download it" in Settings > Where things get named (shown under the same `hasWebGPU` capability check as On this device itself) and it never touches scan data to make room — `checkStorageQuota` (`src/main.ts`) accounts for the model cache alongside scan data and, when storage is tight, suggests removing the model first, since weights are re-downloadable and scans are not.
 
 Measured on a Lume Pad 2 over a warm Tailscale link (2026-08-18): 21.6 MB/s, ~104 s for the full 2.2 GB, against a 10.04 GB origin quota. See `docs/factory/05-on-device-inference/0002-browser-model-provisioning.md` for the full measurement and design rationale.
 

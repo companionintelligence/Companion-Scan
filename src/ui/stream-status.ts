@@ -10,16 +10,10 @@ import { SignInRequiredError, type StreamerStatus } from '../capture/keyframes.t
  * was said with the first).
  */
 export function startRefusedNotice(status: Pick<StreamerStatus, 'startRefused'>): string | null {
-  return status.startRefused ? '⚠ Camera frames are not being sent\n• Sign in, then tap Stream' : null
+  return status.startRefused ? '⚠ Camera frames are not being sent\n• Sign in, then turn on Photos for 3D under More' : null
 }
 
-/** The Stream button's title. */
-export function streamButtonTitle(status: Pick<StreamerStatus, 'active' | 'sent' | 'offline' | 'signInNeeded'>): string {
-  if (!status.active) return 'Stream keyframes to server'
-  return `Streaming keyframes · ${status.sent} sent${status.offline ? ' · OFFLINE' : ''}${status.signInNeeded ? ' · SIGN IN' : ''}`
-}
-
-/** What a tap on Stream that failed says. Null for a refused sign-in: the status has said what to do. */
+/** What turning on Photos for 3D says when the start failed. Null for a refused sign-in: the status has said what to do. */
 export function startFailedNotice(error: unknown): string | null {
   return error instanceof SignInRequiredError ? null : '✕ Streaming failed\n• Is the server up?'
 }

@@ -8,10 +8,12 @@
  *  - a tap is a burst: the median within a centimetre of where the burst scattered about, one stray rejected, and the
  *    calibration that comes out carries the tap's evidence (`ScanCalibration.tap`) and is built on the floor height
  *    the landmark's tap gave (`landmarkDatum`);
- *  - a refused tap says why on the card, in the sampler's own words, places nothing, and the spot that was refused can
- *    be insisted on by tapping it again (judged by where the hits land, not by the finger, and said on the card when it
- *    is used anyway); a tap in a map that is not stable is turned away at once; a tap on a marker already placed only
- *    selects it, at any range;
+ *  - a refused tap says why in the sampler's own words and places nothing. The spot that was refused can be insisted
+ *    on by tapping it again (judged by where the hits land, not by the finger). The card says so when it is used
+ *    anyway. A tap in a map that is not stable is turned away at once; a tap on a marker already placed only selects
+ *    it, at any range. While marks are left (a first calibration since wave 29, docs/factory/29-footprint-redesign/0010)
+ *    a step's refusals and "reading" words take the plate's line (the title) and the card's status says what the
+ *    mark is. On the done card (it has no plate) and on a later room they are the status;
  *  - the hold-still ring is shown while a burst runs and gone when it is done;
  *  - the floor gate is judged by how high the hits measured, not by where a floor-ray tap was put;
  *  - a frame shift or a new epoch between tapping the landmark and the commit, or 90 seconds between confirming it and
@@ -44,6 +46,7 @@ import type { GroundReading } from '../../../src/ar/ground-gate.ts'
 import type { HitBurstFrame } from '../../../src/ar/provider.ts'
 import { twoPointSeparationM, twoPointToProjectTransform } from '../../../src/world/geo.ts'
 import type { Project, ProjectSpatialFrame, Vec3 } from '../../../src/world/types.ts'
+import { MARKS_COPY, markSelected, markSet } from '../../../src/ui/fp/marks-copy.ts'
 
 // The modal's imports are written for the bundler (`'../world/geo'`). Node needs the extension.
 registerHooks({
@@ -216,9 +219,11 @@ interface Flow {
   advance(ms: number): Promise<void>
   isOpen(): boolean
   result: Promise<unknown>
-  /** What a person sees: the status line, and which step is active. */
+  /** What a person sees: the status line, the plate's line (the title), which step is active and the flow's stage. */
   status(): string
+  plate(): string
   step(): string
+  stage(): string
   /** The frame counters the provider publishes, which a test moves to simulate a shift. */
   counters: { poseJumps: number; epoch: number }
   provider: { status: string; reason: string | undefined }
@@ -339,7 +344,9 @@ async function openFlow(o: FlowOptions = {}): Promise<Flow> {
       return found
     },
     status: () => flow.el('project-calibration-status').textContent,
+    plate: () => flow.el('project-calibration-title').textContent,
     step: () => section.steps.find((li) => li.dataset['state'] === 'active')?.dataset['step'] ?? '',
+    stage: () => section.dataset['stage'] ?? '',
     release: () => { released = true; waiting.splice(0).forEach((arrive) => arrive()) },
     advance: async (ms) => { mock.timers.tick(ms); await settle() },
     tapStart(across, ahead) {
@@ -383,21 +390,26 @@ const SKIP = 'project-calibration-skip'
 const HOLD = 'project-calibration-hold'
 const NOTE = 'project-calibration-tapnote'
 const CHECK = 'project-calibration-check'
+/** Next after mark 2 or 3, while marks are left. Mark 1's Next is CONFIRM. */
+const NAMED = 'project-calibration-named'
 
 /**
- * A first calibration is offered a check point once the heading marker is placed (WP-04b). These tests are about how the
- * pair is read and committed, so they leave the step by its own button, which skips it, as a person who wants the pair does.
+ * Ends the pair as the card asks. While marks are left (a first calibration), mark 2 waits for its Next and the done card
+ * follows, with Start the walk; these tests leave the name empty. A return visit to a Place that stores a check point is
+ * asked for it after the heading marker. These tests are about how the pair is read and committed, so they leave that
+ * step by its own button, which skips it, as a person who wants the pair does.
  */
-async function skipCheckPoint(flow: Flow): Promise<void> {
-  if (!flow.el(CHECK).hidden) await flow.press(CHECK)
+async function finishPair(flow: Flow): Promise<void> {
+  if (!flow.el(NAMED).hidden) await flow.press(NAMED)
+  else if (!flow.el(CHECK).hidden) await flow.press(CHECK)
 }
 
-/** Places the landmark 1.2 m left and 1 m ahead, confirms it, and places the heading marker 1.2 m right of it. */
+/** Places the landmark 1.2 m left and 1 m ahead, confirms it, places the heading marker 1.2 m right of it and ends the pair. */
 async function placePair(flow: Flow): Promise<void> {
   await flow.tapAt(-1.2, 1)
   await flow.press(CONFIRM)
   await flow.tapAt(1.2, 1)
-  await skipCheckPoint(flow)
+  await finishPair(flow)
 }
 
 async function committed(flow: Flow): Promise<{ calibration: Record<string, unknown> & { tap?: Record<string, unknown>; sessionToProject: number[] }; spatialFrame?: unknown }> {
@@ -481,9 +493,10 @@ test('with no sampler the calibration is what it always was: one hit per tap, an
 test('a landmark that was moved in the review has the evidence of the tap that moved it', async () => {
   const flow = await openFlow({ sigma: 0.002 })
   await placePair(flow)
-  // Select the landmark by tapping it, then tap where it should go, with a burst that scatters more.
+  // Select the landmark by tapping it, then tap where it should go, with a burst that scatters more. The done card has no
+  // plate, so the card's status says it.
   await flow.tapAt(-1.2, 1)
-  assert.match(flow.status(), /Landmark selected/)
+  assert.equal(flow.status(), markSelected(1))
   flow.world.sigma = 0.02
   await flow.tapAt(-1.4, 1)
   await flow.press(COMMIT)
@@ -494,11 +507,12 @@ test('a landmark that was moved in the review has the evidence of the tap that m
 
 // ── A refused tap, and insisting on a spot ─────────────────────────────────────────────────────────
 
-test('a tap that scatters past the limit says so on the card and places nothing', async () => {
+test('a tap that scatters past the limit says so on the plate and places nothing', async () => {
   const flow = await openFlow({ sigma: 0.05 })
   await flow.tapAt(-1.2, 1)
-  assert.equal(flow.status(), 'That spot did not read steadily. Hold still, or aim at a more textured spot. Or tap the same spot again to use it anyway.')
+  assert.equal(flow.plate(), 'That spot did not read steadily. Hold still, or aim at a more textured spot. Or tap the same spot again to use it anyway.')
   assert.equal(flow.el(CONFIRM).hidden, true, 'no landmark was placed')
+  assert.equal(flow.status(), '', 'and the card does not say mark 1 is set')
 })
 
 test('tapping the same spot again takes it where the scatter refusal repeats, the calibration says how much it scattered, and so does the card', async () => {
@@ -517,6 +531,7 @@ test('tapping the same spot again takes it where the scatter refusal repeats, th
   assert.equal(flow.el(NOTE).hidden, true, 'the note is about the tap, and goes when the landmark is confirmed')
   await flow.tapAt(1.2, 1)
   await flow.tapAt(1.2, 1)
+  await flow.press(NAMED)
   await flow.press(COMMIT)
   const { calibration } = await committed(flow)
   assert.ok((calibration.tap!['tapSpreadM'] as number) > TAP_SPREAD_MAX_M, 'recorded as it was: over the limit')
@@ -531,6 +546,7 @@ test('a second tap at the same spot that reads steadily is an ordinary one: no n
   assert.equal(flow.el(NOTE).hidden, true, 'nothing was used anyway')
   await flow.press(CONFIRM)
   await flow.tapAt(1.2, 1)
+  await flow.press(NAMED)
   await flow.press(COMMIT)
   const { calibration } = await committed(flow)
   assert.ok((calibration.tap!['tapSpreadM'] as number) < TAP_SPREAD_MAX_M)
@@ -540,14 +556,16 @@ test('a tap on a spot that is too far is told how far, and tapping it again take
   const flow = await openFlow({ sigma: 0 })
   flow.world.rangeM = TAP_RANGE_MAX_M + 1.1
   await flow.tapAt(-1.2, 1)
-  assert.equal(flow.status(), 'That spot is 4.1 m away. Move closer and tap again. Or tap the same spot again to use it anyway.')
+  assert.equal(flow.plate(), 'That spot is 4.1 m away. Move closer and tap again. Or tap the same spot again to use it anyway.')
   assert.equal(flow.el(CONFIRM).hidden, true)
   await flow.tapAt(-1.2, 1)
   assert.equal(flow.el(CONFIRM).hidden, false)
+  assert.equal(flow.status(), markSet(1))
   assert.equal(flow.el(NOTE).textContent, 'Used anyway: that spot is 4.10 m away, over the 3 m limit.')
   await flow.press(CONFIRM)
   await flow.tapAt(1.2, 1)
   await flow.tapAt(1.2, 1)
+  await flow.press(NAMED)
   await flow.press(COMMIT)
   const { calibration } = await committed(flow)
   assert.ok(Math.abs((calibration.tap!['tapRangeM'] as number) - 4.1) < 1e-9)
@@ -557,7 +575,7 @@ test('a person who steps closer but not close enough, and taps the spot again, h
   const flow = await openFlow({ sigma: 0 })
   flow.world.rangeM = 3.7
   await flow.tapAt(-1.2, 1)
-  assert.match(flow.status(), /That spot is 3\.7 m away\./)
+  assert.match(flow.plate(), /That spot is 3\.7 m away\./)
   flow.world.rangeM = 3.4 // closer, the same spot, still past the limit
   await flow.tapAt(-1.2, 1)
   assert.equal(flow.el(CONFIRM).hidden, false)
@@ -568,11 +586,11 @@ test('a second tap at the pixel of the refused one is refused when it is another
   const flow = await openFlow({ sigma: 0 })
   flow.world.rangeM = 3.4
   await flow.tapAt(-1.2, 1)
-  assert.match(flow.status(), /That spot is 3\.4 m away\./)
+  assert.match(flow.plate(), /That spot is 3\.4 m away\./)
   flow.world.shift = { x: -6, y: 0, z: -6 } // the same pixel, a different place on the floor, much farther
   flow.world.rangeM = 8.5
   await flow.tapAt(-1.2, 1)
-  assert.match(flow.status(), /^That spot is 8\.5 m away\. Move closer and tap again\./)
+  assert.match(flow.plate(), /^That spot is 8\.5 m away\. Move closer and tap again\./)
   assert.equal(flow.el(CONFIRM).hidden, true, 'nothing was placed')
   assert.equal(flow.el(NOTE).hidden, true)
   assert.equal(flow.asked.at(-1)!.extra?.rangeMaxM, undefined)
@@ -595,21 +613,21 @@ test('every other refusal is said in the sampler\'s words, with no way to insist
   const noHit = await openFlow({ sigma: 0 })
   noHit.world.gap = 1 // every frame of every burst has no hit
   await noHit.tapAt(-1.2, 1)
-  assert.equal(noHit.status(), 'No stable surface there. Aim at a textured floor and tap again.')
+  assert.equal(noHit.plate(), 'No stable surface there. Aim at a textured floor and tap again.')
   await noHit.tapAt(-1.2, 1)
-  assert.equal(noHit.status(), 'No stable surface there. Aim at a textured floor and tap again.', 'tapping it again changes nothing')
+  assert.equal(noHit.plate(), 'No stable surface there. Aim at a textured floor and tap again.', 'tapping it again changes nothing')
   assert.equal(noHit.el(CONFIRM).hidden, true)
 
   const few = await openFlow({ sampler: async () => ({ ok: false, reason: 'too-few-hits', n: 2 }) satisfies TapResult })
   await few.tapAt(-1.2, 1)
-  assert.equal(few.status(), 'Too few readings of that spot. Hold still and tap again.')
+  assert.equal(few.plate(), 'Too few readings of that spot. Hold still and tap again.')
 })
 
 test('a tap in a map that is not stable is turned away at once, in words, and no burst is started', async () => {
   const flow = await openFlow()
   flow.provider.status = 'LIMITED'
   await flow.tapAt(-1.2, 1)
-  assert.equal(flow.status(), TRACKING_RECOVERING_TEXT)
+  assert.equal(flow.plate(), TRACKING_RECOVERING_TEXT)
   assert.equal(flow.asked.length, 0, 'the sampler was not asked')
   assert.equal(flow.el(CONFIRM).hidden, true)
   flow.provider.status = 'NORMAL'
@@ -621,13 +639,13 @@ test('a map the engine says is relocalizing is not stable, whatever its status r
   const flow = await openFlow()
   flow.provider.reason = 'RELOCALIZING'
   await flow.tapAt(-1.2, 1)
-  assert.equal(flow.status(), TRACKING_RECOVERING_TEXT)
+  assert.equal(flow.plate(), TRACKING_RECOVERING_TEXT)
 })
 
 test('a sampler that fails is a tap that found nothing, said as it always was', async () => {
   const flow = await openFlow({ sampler: () => Promise.reject(new Error('the burst failed')) })
   await flow.tapAt(-1.2, 1)
-  assert.equal(flow.status(), 'No stable surface there. Aim at a textured floor and tap again.')
+  assert.equal(flow.plate(), 'No stable surface there. Aim at a textured floor and tap again.')
   assert.equal(flow.el(CONFIRM).hidden, true)
 })
 
@@ -645,7 +663,7 @@ test('the ring is shown while a burst runs, warns when its hits scatter, and is 
   assert.equal(flow.el(HOLD).hidden, true, 'not shown before a tap')
   const tapping = flow.tapAt(-1.2, 1)
   await settle()
-  assert.equal(flow.status(), 'Hold still, reading the surface…')
+  assert.equal(flow.plate(), 'Hold still, reading the surface…')
   assert.equal(flow.el(HOLD).hidden, true, 'nothing to show until the first frame')
 
   report({ elapsedMs: 0, windowMs: 450, frames: 1, hits: 1, spreadM: null })
@@ -678,7 +696,7 @@ test('a tap the floor ray placed on the floor is still judged by the hits: 40 cm
   })
   const flow = await openFlow({ sampler })
   await flow.tapAt(-1.2, 1)
-  assert.equal(flow.status(), 'That looked about 40 cm above the floor. Aim at the floor, or tap the same height again to use it anyway.')
+  assert.equal(flow.plate(), 'That looked about 40 cm above the floor. Aim at the floor, or tap the same height again to use it anyway.')
   assert.equal(flow.el(CONFIRM).hidden, true)
   await flow.tapAt(-1.2, 1)
   assert.equal(flow.el(CONFIRM).hidden, false, 'the same height again is the confirmation the gate asks for')
@@ -686,7 +704,7 @@ test('a tap the floor ray placed on the floor is still judged by the hits: 40 cm
 
 // ── The map moved, or the landmark waited too long ────────────────────────────────────────────────
 
-const SHIFT_TEXT = 'Tracking was disturbed, tap the landmark again'
+const SHIFT_TEXT = 'Your phone lost its place for a moment. Tap mark 1 again.'
 
 test('a frame shift between the landmark and the commit sends the flow back to the landmark, and nothing is committed', async () => {
   const flow = await openFlow()
@@ -694,7 +712,8 @@ test('a frame shift between the landmark and the commit sends the flow back to t
   flow.counters.poseJumps += 1
   await flow.press(COMMIT)
   assert.equal(flow.isOpen(), true, 'not committed')
-  assert.equal(flow.status(), SHIFT_TEXT)
+  assert.equal(flow.plate(), SHIFT_TEXT, 'on the plate, in place of mark 1\'s line')
+  assert.equal(flow.status(), '', 'and the done card\'s words are gone with the marks')
   assert.equal(flow.step(), 'landmark')
   assert.equal(flow.el(CONFIRM).hidden, true, 'the landmark is gone: it was placed in a frame that no longer exists')
   assert.equal(flow.el(COMMIT).hidden, true)
@@ -719,7 +738,7 @@ test('a new frame epoch is the same disturbance', async () => {
   flow.counters.epoch += 1
   await flow.press(COMMIT)
   assert.equal(flow.isOpen(), true)
-  assert.equal(flow.status(), placementDisturbedText('epoch-changed'))
+  assert.equal(flow.plate(), placementDisturbedText('epoch-changed'))
 })
 
 test('a shift that happened before the landmark was confirmed is not a disturbance', async () => {
@@ -737,8 +756,9 @@ test('a shift between confirming the landmark and tapping the heading marker is 
   flow.counters.poseJumps += 1
   await flow.tapAt(1.2, 1)
   assert.equal(flow.isOpen(), true)
-  assert.equal(flow.status(), SHIFT_TEXT)
+  assert.equal(flow.plate(), SHIFT_TEXT)
   assert.equal(flow.step(), 'landmark', 'back at the landmark without the person having pressed Commit')
+  assert.equal(flow.el(NAMED).hidden, true, 'mark 2 is not waiting for its name')
   assert.equal(flow.el(COMMIT).hidden, true)
 })
 
@@ -748,7 +768,7 @@ async function placePairAndWait(flow: Flow, afterMs: number): Promise<void> {
   const confirmedAt = Date.now() // the clock the watch reads at the click that follows
   await flow.press(CONFIRM)
   await flow.tapAt(1.2, 1)
-  await skipCheckPoint(flow)
+  await finishPair(flow)
   await flow.advance(confirmedAt + afterMs - Date.now())
 }
 
@@ -764,7 +784,7 @@ test('and a millisecond past them it is turned away, back to the landmark, with 
   await placePairAndWait(flow, LANDMARK_TO_COMMIT_BUDGET_MS + 1)
   await flow.press(COMMIT)
   assert.equal(flow.isOpen(), true)
-  assert.equal(flow.status(), 'That took over 90 seconds, tap the landmark again')
+  assert.equal(flow.plate(), 'That took over 90 seconds. Tap mark 1 again.')
   assert.equal(flow.step(), 'landmark')
   // And a fresh pass is a fresh 90 seconds.
   await placePair(flow)
@@ -791,12 +811,12 @@ test('a shift during the wait for the reference photo is seen when the wait is o
   await placePair(flow)
   void flow.press(COMMIT)
   await settle()
-  assert.equal(flow.status(), 'Saving reference photos…', 'the commit is waiting for the camera')
+  assert.equal(flow.status(), 'Saving reference photos…', 'the commit is waiting for the camera: the done card says so')
   flow.counters.poseJumps += 1
   flow.release()
   await settle()
   assert.equal(flow.isOpen(), true, 'not committed')
-  assert.equal(flow.status(), SHIFT_TEXT)
+  assert.equal(flow.plate(), SHIFT_TEXT)
   assert.equal(flow.step(), 'landmark')
 })
 
@@ -806,7 +826,8 @@ test('a return visit that shifted after its mismatch screen does not let "Use an
   await flow.press(CONFIRM)
   await flow.tapAt(1.8, 1) // 3.6 m against a stored 2.4 m
   await flow.press(COMMIT)
-  assert.equal(flow.el('project-calibration-title').textContent, 'These markers do not match the stored pair')
+  assert.equal(flow.stage(), 'mismatch')
+  assert.equal(flow.status(), MARKS_COPY.mismatch)
   flow.counters.poseJumps += 1
   await flow.press(OVERRIDE)
   assert.equal(flow.isOpen(), true)
@@ -821,7 +842,7 @@ test('the one-point button, pressed after a shift since the landmark was confirm
   flow.counters.poseJumps += 1
   await flow.press(FALLBACK)
   assert.equal(flow.isOpen(), true)
-  assert.equal(flow.status(), SHIFT_TEXT)
+  assert.equal(flow.plate(), SHIFT_TEXT)
   assert.equal(flow.step(), 'landmark')
 })
 
@@ -877,7 +898,7 @@ test('a marker is selected by tapping it from beyond the range limit: one hit, n
   const bursts = flow.asked.length
   flow.world.rangeM = TAP_RANGE_MAX_M + 1.1 // the person stands at the heading marker, and the landmark is far
   await flow.tapAt(-1.2, 1)
-  assert.match(flow.status(), /Landmark selected/)
+  assert.equal(flow.status(), markSelected(1), 'on the done card, which has no plate, the card says it')
   assert.equal(flow.asked.length, bursts, 'no burst was read to select it')
   assert.equal(flow.el(NOTE).hidden, true)
   // Moving it is a placement: that tap is a burst, judged by the limits as any other.
@@ -899,7 +920,7 @@ test('a tap near no marker still reads a burst, and a tap with a marker selected
   assert.equal(flow.asked.length, bursts + 1, 'read as a burst')
   assert.equal(flow.status(), 'Tap a marker to select it, then tap where it should go.')
   await flow.tapAt(-1.2, 1) // on the landmark: selects it, without a burst
-  assert.match(flow.status(), /Landmark selected/)
+  assert.equal(flow.status(), markSelected(1))
   assert.equal(flow.asked.length, bursts + 1)
   await flow.tapAt(1.2, 1) // with it selected, even the heading marker's own spot is where it should go: a burst
   assert.equal(flow.asked.length, bursts + 2)
@@ -909,13 +930,16 @@ test('with no sampler a tap is one hit as it always was, selecting or placing', 
   const flow = await openFlow({ sampler: 'none', sigma: 0 })
   await placePair(flow)
   await flow.tapAt(-1.2, 1)
-  assert.match(flow.status(), /Landmark selected/)
+  assert.equal(flow.status(), markSelected(1))
   assert.equal(flow.asked.length, 0)
 })
 
 // ── A read that is still running when the flow moves on ─────────────────────────────────────────────
+// While marks are left the card shows neither the skip button (Not now on the offer, Skip lining up on a later room) nor
+// Re-place points (Try again on a later room); Cancel runs Re-place points there. A press of either below is a script's,
+// and reaches the handler a person reaches on the other cards.
 
-test('"Continue uncalibrated" pressed while a tap is being read closes the modal, and the read, when it ends, puts nothing back in the scene', async () => {
+test('Skip pressed while a tap is being read closes the modal: the read, when it ends, puts nothing back in the scene', async () => {
   const flow = await openFlow({ sigma: 0, withScene: true })
   await placePair(flow)
   flow.holdBursts()
@@ -928,7 +952,7 @@ test('"Continue uncalibrated" pressed while a tap is being read closes the modal
   assert.equal(flow.scene.children.length, 0, 'and the read that ended afterwards did not put it back')
 })
 
-test('"Continue uncalibrated" pressed while the first tap is being read: the read, when it ends, places no marker in a scene nobody is looking at', async () => {
+test('Skip pressed while the first tap is being read: the read, when it ends, places no marker in a scene nobody is looking at', async () => {
   const flow = await openFlow({ sigma: 0, withScene: true })
   flow.holdBursts()
   flow.tapStart(-1.2, 1)
@@ -939,7 +963,7 @@ test('"Continue uncalibrated" pressed while the first tap is being read: the rea
   assert.equal(flow.scene.children.length, 0, 'the landmark that was being read was not placed after the modal closed')
 })
 
-test('"Use this alignment" pressed while a tap is being read commits the pair, and the read, when it ends, draws nothing more', async () => {
+test('"Start the walk" pressed while a tap is being read commits the pair: the read, when it ends, draws nothing more', async () => {
   const flow = await openFlow({ sigma: 0, withScene: true })
   await placePair(flow)
   flow.holdBursts()
@@ -971,7 +995,7 @@ test('"Re-place points" pressed while a tap is being read: the read, when it end
   await committed(flow)
 })
 
-test('"Confirm landmark" pressed while a tap is being read: that read does not become the heading marker', async () => {
+test('Next on mark 1 pressed while a tap is being read: that read does not become the heading marker', async () => {
   const flow = await openFlow({ sigma: 0 })
   await flow.tapAt(-1.2, 1)
   flow.holdBursts()
@@ -981,8 +1005,12 @@ test('"Confirm landmark" pressed while a tap is being read: that read does not b
   assert.equal(flow.step(), 'heading')
   await flow.releaseBursts()
   assert.equal(flow.step(), 'heading', 'still waiting for the heading marker')
-  assert.equal(flow.el(COMMIT).hidden, true, 'a tap begun for the landmark is not the heading marker')
+  assert.equal(flow.plate(), MARKS_COPY.mark2Line)
+  assert.equal(flow.el(NAMED).hidden, true, 'a tap begun for the landmark is not mark 2, which would wait for its name')
+  assert.equal(flow.status(), '')
+  assert.equal(flow.el(COMMIT).hidden, true)
   await flow.tapAt(1.2, 1)
+  await flow.press(NAMED)
   await flow.press(COMMIT)
   await committed(flow)
 })
@@ -1019,7 +1047,7 @@ test('"Re-place points" pressed while a commit waits for its photos: nothing is 
   assert.equal(flow.step(), 'landmark')
 })
 
-test('"Continue uncalibrated" pressed while a commit waits for its photos: closed with nothing, and the commit that wakes up draws nothing', async () => {
+test('Skip pressed while a commit waits for its photos: closed with nothing, then the commit that wakes up draws nothing', async () => {
   const flow = await openFlow({ capture: 'deferred', withScene: true })
   await placePair(flow)
   void flow.press(COMMIT)
@@ -1038,6 +1066,7 @@ test('a commit pressed inside the 90 seconds is not turned away because the came
   const confirmedAt = Date.now()
   await flow.press(CONFIRM)
   await flow.tapAt(1.2, 1)
+  await flow.press(NAMED)
   await flow.advance(confirmedAt + LANDMARK_TO_COMMIT_BUDGET_MS - 100 - Date.now())
   void flow.press(COMMIT) // in time
   await settle()
@@ -1055,7 +1084,8 @@ test('a frame shift between tapping the landmark and confirming it is seen at th
   flow.counters.poseJumps += 1 // while a label is typed
   await flow.press(CONFIRM)
   assert.equal(flow.step(), 'landmark')
-  assert.equal(flow.status(), SHIFT_TEXT)
+  assert.equal(flow.plate(), SHIFT_TEXT)
+  assert.equal(flow.status(), '', 'mark 1 is not set')
   assert.equal(flow.el(CONFIRM).hidden, true, 'the landmark is gone: it was tapped in a frame that no longer exists')
   await placePair(flow)
   await flow.press(COMMIT)
@@ -1067,7 +1097,7 @@ test('a new epoch between the tap and the confirmation is the same', async () =>
   await flow.tapAt(-1.2, 1)
   flow.counters.epoch += 1
   await flow.press(CONFIRM)
-  assert.equal(flow.status(), placementDisturbedText('epoch-changed'))
+  assert.equal(flow.plate(), placementDisturbedText('epoch-changed'))
   assert.equal(flow.step(), 'landmark')
 })
 
@@ -1076,7 +1106,7 @@ test('a shift after the landmark was tapped is seen at the next tap too, even on
   await flow.tapAt(-1.2, 1)
   flow.counters.poseJumps += 1
   await flow.tapAt(-1.2, 1)
-  assert.equal(flow.status(), SHIFT_TEXT)
+  assert.equal(flow.plate(), SHIFT_TEXT)
   assert.equal(flow.el(CONFIRM).hidden, true)
 })
 
@@ -1084,10 +1114,11 @@ test('a landmark moved after a shift is the new frame\'s: the watch starts over 
   const flow = await openFlow()
   await flow.tapAt(-1.2, 1)
   await flow.tapAt(-1.2, 1) // selects it
-  assert.match(flow.status(), /Landmark selected/)
+  assert.equal(flow.plate(), markSelected(1))
   flow.counters.poseJumps += 1 // the map shifts while the person decides where it should go
   await flow.tapAt(-1.5, 1) // placed again, in the frame the map is in now
-  assert.equal(flow.status(), 'Landmark placed. Tap it to move it, or confirm to place the heading marker.')
+  assert.equal(flow.plate(), MARKS_COPY.mark1Line, 'not sent back: the plate asks for mark 1 as it did')
+  assert.equal(flow.status(), markSet(1))
   await flow.press(CONFIRM)
   assert.equal(flow.step(), 'heading')
 })
@@ -1100,6 +1131,7 @@ test('the time between tapping the landmark and confirming it is not the walk: t
   await flow.press(CONFIRM)
   assert.equal(flow.step(), 'heading', 'the confirmation is not turned away for the time the person took')
   await flow.tapAt(1.2, 1)
+  await flow.press(NAMED)
   await flow.advance(confirmedAt + LANDMARK_TO_COMMIT_BUDGET_MS - Date.now())
   await flow.press(COMMIT)
   await committed(flow)
@@ -1123,19 +1155,20 @@ test('and the two-point commit at the same moment still is: the clock is for the
   await flow.advance(LANDMARK_TO_COMMIT_BUDGET_MS + 5_000)
   await flow.press(COMMIT)
   assert.equal(flow.isOpen(), true)
-  assert.equal(flow.status(), placementDisturbedText('too-long'))
+  assert.equal(flow.plate(), placementDisturbedText('too-long'))
 })
 
 // ── A map that is not steady cannot take a point ────────────────────────────────────────────────────
 
-test('"Confirm landmark" pressed while the map is not steady is turned away with the sentence, and goes through when it is', async () => {
+test('Next on mark 1 pressed while the map is not steady is turned away with the sentence and goes through when it is', async () => {
   const flow = await openFlow({ sigma: 0 })
   await flow.tapAt(-1.2, 1)
   flow.provider.status = 'LIMITED'
   flow.provider.reason = 'RELOCALIZING'
   await flow.press(CONFIRM)
   assert.equal(flow.step(), 'landmark', 'not confirmed')
-  assert.equal(flow.status(), TRACKING_RECOVERING_TEXT)
+  assert.equal(flow.plate(), TRACKING_RECOVERING_TEXT)
+  assert.equal(flow.status(), markSet(1), 'mark 1 is still set')
   assert.equal(flow.el(CONFIRM).hidden, false, 'the landmark is still there to confirm')
   flow.provider.status = 'NORMAL'
   flow.provider.reason = undefined
@@ -1143,13 +1176,13 @@ test('"Confirm landmark" pressed while the map is not steady is turned away with
   assert.equal(flow.step(), 'heading')
 })
 
-test('"Use this alignment" pressed while the map is not steady is turned away with the sentence, and commits when it is', async () => {
+test('"Start the walk" pressed while the map is not steady is turned away with the sentence and commits when it is', async () => {
   const flow = await openFlow({ sigma: 0, capture: 'deferred' })
   await placePair(flow)
   flow.provider.status = 'LIMITED'
   await flow.press(COMMIT)
   assert.equal(flow.isOpen(), true)
-  assert.equal(flow.status(), TRACKING_RECOVERING_TEXT, 'not "Saving reference photos"')
+  assert.equal(flow.status(), TRACKING_RECOVERING_TEXT, 'on the done card, not "Saving reference photos"')
   flow.provider.status = 'NORMAL'
   void flow.press(COMMIT)
   await settle()
@@ -1164,11 +1197,12 @@ test('"Use anyway" on the mismatch screen is turned away the same way', async ()
   await flow.press(CONFIRM)
   await flow.tapAt(1.8, 1)
   await flow.press(COMMIT)
-  assert.equal(flow.el('project-calibration-title').textContent, 'These markers do not match the stored pair')
+  assert.equal(flow.stage(), 'mismatch')
+  assert.equal(flow.status(), MARKS_COPY.mismatch)
   flow.provider.status = 'LIMITED'
   await flow.press(OVERRIDE)
   assert.equal(flow.isOpen(), true)
-  assert.equal(flow.el('project-calibration-title').textContent, 'These markers do not match the stored pair')
+  assert.equal(flow.stage(), 'mismatch', 'still on the mismatch screen')
   assert.equal(flow.status(), TRACKING_RECOVERING_TEXT)
   flow.provider.status = 'NORMAL'
   await flow.press(OVERRIDE)
@@ -1182,7 +1216,7 @@ test('the one-point button is turned away the same way', async () => {
   flow.provider.status = 'LIMITED'
   await flow.press(FALLBACK)
   assert.equal(flow.isOpen(), true)
-  assert.equal(flow.status(), TRACKING_RECOVERING_TEXT)
+  assert.equal(flow.plate(), TRACKING_RECOVERING_TEXT)
   flow.provider.status = 'NORMAL'
   await flow.press(FALLBACK)
   await committed(flow)
@@ -1218,7 +1252,8 @@ test('under the floor ray the warning that one marker is probably not on the flo
   await flow.tapAt(-1.2, 1)
   await flow.press(CONFIRM)
   await flow.tapAt(1.2, 1)
-  assert.equal(flow.status(), 'That point measured 22 cm above the landmark — one of the two is probably not on the floor.')
+  assert.equal(flow.plate(), 'That mark measured 22 cm above mark 1. One of the two is probably not on the floor.')
+  assert.equal(flow.status(), markSet(2), 'mark 2 is placed and waits for its name')
 })
 
 // ── What the card says while a tap is read ──────────────────────────────────────────────────────────
@@ -1231,7 +1266,7 @@ test('a sampler that reads one hit does not ask the person to hold still for it'
   ) as CalibrationTapSampler
   const flow = await openFlow({ sampler })
   await flow.tapAt(-1.2, 1)
-  assert.equal(flow.status(), 'Reading the surface…')
+  assert.equal(flow.plate(), 'Reading the surface…')
   finish({ ok: false, reason: 'no-hit', n: 0 })
   await settle()
 })
@@ -1241,7 +1276,7 @@ test('under ?tap=single a tap is one hit through the same gates: placed, with no
   await flow.tapAt(-1.2, 1)
   assert.equal(flow.el(CONFIRM).hidden, false)
   assert.equal(flow.world.taps, 0, 'no burst was run')
-  assert.equal(flow.status(), 'Landmark placed. Tap it to move it, or confirm to place the heading marker.')
+  assert.equal(flow.status(), markSet(1))
 })
 
 test('a read that is discarded because the flow moved on leaves no "reading" words on the screen it did not belong to', async () => {
@@ -1254,9 +1289,9 @@ test('a read that is discarded because the flow moved on leaves no "reading" wor
   await settle()
   assert.equal(flow.status(), 'Hold still, reading the surface…')
   await flow.press(COMMIT) // the pair does not match: the mismatch screen
-  assert.equal(flow.el('project-calibration-title').textContent, 'These markers do not match the stored pair')
+  assert.equal(flow.stage(), 'mismatch')
   await flow.releaseBursts()
-  assert.equal(flow.status(), 'Not committed yet.')
+  assert.equal(flow.status(), MARKS_COPY.mismatch)
 })
 
 test('the note about a tap used anyway goes when the points are cleared: it was about a landmark that is gone', async () => {
@@ -1267,6 +1302,6 @@ test('the note about a tap used anyway goes when the points are cleared: it was 
   assert.equal(flow.el(NOTE).hidden, false)
   flow.counters.poseJumps += 1
   await flow.tapAt(-1.2, 1) // seen at the next tap: back to the landmark, the points cleared
-  assert.equal(flow.status(), SHIFT_TEXT)
+  assert.equal(flow.plate(), SHIFT_TEXT)
   assert.equal(flow.el(NOTE).hidden, true)
 })

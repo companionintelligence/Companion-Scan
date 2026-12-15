@@ -766,18 +766,21 @@ export async function persistProjectSpatialFrame(
 
 const inFlight = new WeakMap<object, Promise<{ changed: boolean }>>()
 
-/** What brought a retry about. A frame the service worker may still hold is not sent again just because the picker opened. */
+/**
+ * What brought a retry about. A frame the service worker may still hold is not sent again just because the place
+ * switcher opened ('picker').
+ */
 export type RetryTrigger = 'load' | 'online' | 'picker'
 
 /**
  * Sends every frame still waiting, and uploads the photos of every frame the server holds. Called when the page loads,
- * when the browser says it is online again and when the Place picker opens. Single-flight per store, so those can fire
+ * when the browser says it is online again and when the place switcher opens. Single-flight per store, so those can fire
  * together.
  *
  * A row in conflict is not sent again, and neither is one the server found malformed. While the browser knows it is
  * offline nothing is sent. A row a service worker queued (one that does not know the opt-out header) is sent again on
- * load and on reconnecting only: every send into a worker's queue is one more copy there, and the picker opens as often as
- * the person likes. Resolves with whether any frame reached the server or lost to another, which is when a picker redraws.
+ * load and on reconnecting only: every send into a worker's queue is one more copy there, and the switcher opens as often as
+ * the person likes. Resolves with whether any frame reached the server or lost to another.
  */
 export function retryPendingFrames(
   store: FrameStore | null,
@@ -837,22 +840,30 @@ export interface PlaceList {
   /** False when the request failed (no network, or a status that is not a success). An empty list that succeeded is `ok`. */
   ok: boolean
   places: Project[]
+  /** Why there is no list, when there is none. */
+  failure?: PlaceListFailure
+}
+
+/** What came back instead of the places: the server's status, or null when nothing that reads as an answer came. */
+export interface PlaceListFailure {
+  status: number | null
 }
 
 /** The Places the server lists. Never throws, and says whether the answer was one. */
 export async function fetchPlaceList(env: FrameSyncEnv = browserFrameSyncEnv()): Promise<PlaceList> {
   try {
     const response = await fetchWithin(env, env.url('/projects'), {})
-    if (!response.ok || isQueuedOffline(response)) return { ok: false, places: [] }
+    if (isQueuedOffline(response)) return { ok: false, places: [], failure: { status: null } }
+    if (!response.ok) return { ok: false, places: [], failure: { status: response.status } }
     const body: unknown = await response.json()
-    return Array.isArray(body) ? { ok: true, places: body as Project[] } : { ok: false, places: [] }
+    return Array.isArray(body) ? { ok: true, places: body as Project[] } : { ok: false, places: [], failure: { status: null } }
   } catch {
-    return { ok: false, places: [] }
+    return { ok: false, places: [], failure: { status: null } }
   }
 }
 
 /** A Place carrying the frame of the higher revision of the two copies. A tie goes to the first, the server's. */
-function preferHigherRevision(server: Project, mirror: Project | null): Project {
+export function preferHigherRevision(server: Project, mirror: Project | null): Project {
   if (!mirror?.spatialFrame || placeFrameRevision(mirror) <= placeFrameRevision(server)) return server
   return { ...server, spatialFrame: mirror.spatialFrame, spatialFrameRevision: mirror.spatialFrameRevision }
 }

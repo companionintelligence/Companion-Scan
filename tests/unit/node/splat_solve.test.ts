@@ -12,6 +12,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { NativeSplat, ScanARPlugin } from '../../../src/ar/native-bridge.ts'
 import { mountSplatSolveCard, SPLAT_CARD_ID, SPLAT_NOTE_ID } from '../../../src/ar/splat-solve.ts'
+import { mountHome } from '../../../src/ui/fp/home.ts'
+import { asDocument, FakeDocument } from '../../support/fake-dom.ts'
 import {
   findSolvedSplat,
   readSolvedSplat,
@@ -321,10 +323,27 @@ test('a splat larger than the server takes, or a file that is not a PLY, is not 
   assert.equal(plyHeaderBytes(new TextEncoder().encode('ply\r\nend_header\r\nrows'))!.length, 'ply\r\nend_header\r\n'.length)
 })
 
-test('the card ships hidden, and the start screen mounts it', () => {
-  assert.match(read('index.html'), new RegExp(`<button id="${SPLAT_CARD_ID}" class="start-path" type="button" hidden`))
-  assert.match(read('index.html'), new RegExp(`id="${SPLAT_NOTE_ID}"[^>]*hidden`))
-  assert.match(read('src/main.ts'), /void mountSplatSolveCard\(\)/)
+test('Home builds the card hidden, as Photo-real on this iPhone, and the scanner mounts it once Home is drawn', () => {
+  const doc = new FakeDocument()
+  const container = doc.createElement('div')
+  const start = doc.createElement('button')
+  container.appendChild(start)
+  doc.body.appendChild(container)
+  const ignore = () => {}
+  const home = mountHome(asDocument(doc), container as unknown as HTMLElement, start as unknown as HTMLButtonElement, {
+    settings: ignore, connect: ignore, switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
+  })
+  home.update({ placeName: 'Home', model: null, offline: false, noServer: true, problem: { kind: 'no-server' }, serverAddress: '', live: true, rebuilds: 'unknown', serverName: '' })
+  const card = doc.getElementById(SPLAT_CARD_ID)!
+  assert.equal(card.tagName, 'BUTTON')
+  assert.equal(card.hidden, true, 'shown by mountSplatSolveCard on an iPhone that can solve splats')
+  assert.ok(card.textContent.includes('Photo-real on this iPhone'))
+  const note = doc.getElementById(SPLAT_NOTE_ID)!
+  assert.equal(note.getAttribute('hidden'), '', 'its error line is hidden until there is one')
+  assert.ok(card.contains(note), 'its error is the line under it')
+  const main = read('src/main.ts')
+  const mounted = main.indexOf('void mountSplatSolveCard()')
+  assert.ok(mounted > main.indexOf('\n  mountHomePage()\n'), 'after Home builds the card')
   const viewer = read('viewer.html')
   for (const id of ['solved-splat-bar', 'solved-splat-back', 'solved-splat-status', 'solved-splat-share', 'solved-splat-scan', 'solved-splat-send']) {
     assert.ok(viewer.includes(`id="${id}"`), id)

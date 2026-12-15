@@ -108,7 +108,7 @@ revokes the sign-in at the Portal and forgets the tokens on the device, whether 
 (`tests/unit/node/portal_device_sign_in.test.ts`, `tests/unit/node/portal_keystore.test.ts`). Neither the iOS Keychain
 store nor the Android Keystore store has run on a phone (`mobile/README.md`, Not done).
 
-**The iOS app's "Make a splat on this iPhone" sends nothing unless the person sends a finished splat to their Scan server**
+**The iOS app's "Photo-real on this iPhone" sends nothing unless the person sends a finished splat to their Scan server**
 (`mobile/ios/SplatKit`, ARKit capture and 3D Gaussian splat training on the phone). No code in the package makes a network
 request or reads the location. What it keeps on the phone:
 
@@ -177,7 +177,7 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
 - **The LiDAR depth layer has a switch and words of its own.** It is not a camera frame and not part of the stream above:
   `KEYFRAME_CONSENT_COPY` does not mention it and its version is not raised. On an iPhone or iPad with a LiDAR scanner the start
   screen shows a "LiDAR depth points" switch, **off** until the person turns it on, with the line "Saved in the 3D model, in
-  colour." beside it once it is on. When the scan is saved, the Stop question says what was kept: "LiDAR depth: 840,000 points,
+  colour." beside it once it is on. When the scan is saved, the Finish sheet says what was kept: "LiDAR depth: 840,000 points,
   saved in the 3D model on your server. Sharing the model shares them." ("on this phone" with no server saved) (`lidarStopLine`,
   `src/ar/lidar-layer.ts`). **These words are a proposal**: the decision is open in section 10. Off, the native plugin is not asked
   for the scanner's depth, no listener is added, nothing is collected, and the GLB has the nodes it has always had
@@ -315,10 +315,11 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
 - **Other clients of the same routes.** The gimbal grid capture and the ingest scripts (`scripts/ingest-*.mjs`) post to the same
   session routes from the owner's own hardware. They are not the phone app and are not asked: the consent here is the phone
   app's, for what a phone sends from a pocket or a hand.
-- **What the person sees while it runs.** The Stream button turns green with a count of frames sent, and the row says
+- **What the person sees while it runs.** The camera shows the Sending pill, whose sheet says "Sending photos to
+  <server> to build the room in 3D. 12 sent." with Stop sending (`src/ui/fp/walk-copy.ts`). The row says
   "Sending frames. 12 sent", adding how many were skipped because uploads lagged and how many failed. When frames are
-  waiting the row says how many, and that they are deleted, unsent, the next time the app is opened; the Stop question and
-  the card after it say the same of closing the app. When the server asks
+  waiting the row says how many, and that they are deleted, unsent, the next time the app is opened; the card a save leaves
+  on Home says the same of closing the app. When the server asks
   for a sign-in the row, the status line and a banner on the start screen and in the editor say so. When the device holds
   300 the status line says that no more are kept until some are sent.
 
@@ -501,12 +502,14 @@ contact other services, and the brief for this note said there are none. That is
 | Service | What it receives | When | Code |
 |---|---|---|---|
 | **OpenStreetMap Nominatim** (`nominatim.openstreetmap.org`) | The phone's latitude and longitude, to six decimal places (about 0.1 m), the page's origin as Referer, and a fixed User-Agent | Each address lookup, once a GPS fix exists and this device has answered yes to the one-time card that asks whether to look up the street address (the answer is kept under `companion-scan-geocode-consent`; a no sends nothing, and a different geocoder host is asked again). The iOS location prompt says the app "looks up its street address" | `src/geo/geo-tracker.ts` (documented there as F117) |
-| **Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`) | The device's IP address and user agent, to serve the Manrope typeface | When a page loads, unless offline | `index.html`, `viewer.html` |
 | **A map tile host**, only one the Scan server names (`MAP_TILE_SOURCE`; none by default, and no provider is built in since #270 took CARTO out on 2026-11-17) | Which map tiles are requested, so roughly where the map is looking, the IP address, the User-Agent and the page's origin as Referer | When the history drawer's map or the editor's map is shown, and, for a host other than the Scan server, only after this device has said yes to the one-time question about it | `src/geo/tile-source.ts`, `src/geo/basemap-layer.ts` (`tests/unit/node/tile_source.test.ts`) |
 | **A map tile host the Scan server fetches from**, when `MAP_TILE_SOURCE` has `"proxy": true` | From the Scan server, not the device: which map tiles are requested, so roughly where a map is looking, the server's own IP address and its User-Agent (`Companion-Scan-tile-proxy/1.0`). No cookie, token, Referer or visitor address is forwarded. The server keeps the tiles it fetched in `TILE_CACHE_DIR` (64 MiB at most, for as long as the provider's Cache-Control allows, seven days when it says nothing), which records which tiles were looked at | When a map is shown and its tile is not in the server's cache. The device is not asked about the host, because none of its requests leaves the Scan server's origin. OpenStreetMap's own tile servers are refused for this | `server/gis/tile_proxy.ts`, `server/gis/tile_cache_store.ts` (`tests/unit/server/tile_proxy.test.ts`, `tests/unit/node/wp-geo-map-tiles.test.ts`) |
 | **Google Play Services for AR (ARCore)**, Android app only | Whatever Google's service collects, under Google's privacy policy | While AR runs | Disclosed in the app's Legal notices (`src/ui/legal-notices.ts`) |
 | **Apple's ARKit geo tracking**, iOS app only | Whatever ARKit sends Apple, under Apple's privacy policy, to check its coverage at the phone's position and download its localization imagery there: both need a network connection (`ARConfiguration.h` in the iOS SDK). **Not verified** what the request carries | When the person opens the geo view (Places around you) on a phone that supports geo tracking, once location is allowed | `mobile/ios/App/App/GeoViewController.swift` (ADR 0017) |
 | **A STUN or TURN host**, only one the build names (`VITE_WEBRTC_ICE_SERVERS`; none by default, and none is built in) | A STUN host: the public address and port a device connects from, and when. A TURN host also relays the stream's packets, so it sees both devices' addresses and when and how much each sends; the packets are encrypted between the two devices, so it can read no picture, scan data or room name | Only in a build with `VITE_ENABLE_WEBRTC_LIVE=true` (off by default) that also names the host, while the live view connects and runs | `src/rtc/ice-servers.ts`, used by `src/rtc/broadcaster.ts` and `src/viewer/livefeed.ts` (`tests/unit/node/wp-ice-servers.test.ts`) |
+
+The app serves its own typeface, Manrope, from `public/fonts/`. No page asks Google Fonts for it any more
+(`tests/unit/node/footprint_tokens.test.ts`).
 
 **Not verified:** whether the vendored 8th Wall XR Engine (`public/xr.js`) makes any network request of its own. It cannot be
 read for this (the licence bars it and counsel has not answered), so it needs a network capture on a device (below).
@@ -630,10 +633,10 @@ tracking: there is no code that does either.
 - The operating system's own camera indicator (the iOS dot, Android's privacy indicator) is the platform's. **Not verified:**
   it has not been seen on a device with this build (see below).
 - The iOS splat capture shows the live camera full screen while it captures, with the number of frames it has.
-- The iOS camera prompt (`NSCameraUsageDescription`, `mobile/ios/App/App/Info.plist`) reads "Scan uses the camera to follow the
-  phone's movement, take photos as you walk through a room, and build a 3D map or splat on this device. The optional Room scan
-  also uses LiDAR. If you add your own Scan server, Scan can send photos and walkthrough videos there to build 3D models and
-  name objects." The same words show when the on-device splat capture and the file picker's Take Photo or Video ask for the
+- The iOS camera prompt (`NSCameraUsageDescription`, `mobile/ios/App/App/Info.plist`) reads "Companion Scan uses the camera to
+  follow the phone's movement, take photos as you walk through a room, and build a 3D map or splat on this device. The
+  optional Room scan also uses LiDAR. If you add your own Scan server, Companion Scan can send photos and walkthrough videos
+  there to build 3D models and name objects." The same words show when the on-device splat capture and the file picker's Take Photo or Video ask for the
   camera, so they cover all three, and they make the upload depend on a server the person adds. They claim no LiDAR depth:
   keyframe depth is off unless a build sets `VITE_ENABLE_KEYFRAME_DEPTH=true` (`src/capture/keyframe-depth-feature.ts`), and the
   splat capture turns it off. A build that turns it on must change these words and `KEYFRAME_CONSENT_COPY_VERSION` with it. The LiDAR depth
@@ -712,7 +715,7 @@ for what the Scan server holds; the Companion Account is deleted on its settings
 |---|---|---|
 | Who runs the server, which sets the store labels (section 1) | Owner | Decision |
 | The App Privacy and Data safety answers for a Place's address (Physical address or other data) and a tile host's map area (sections 7 and 9, the comment in `PrivacyInfo.xcprivacy`), and a check of the Companion Account rows section 9 drafts as collected (email address, name, user ID) | Owner and Counsel | Decision, before App Store Connect's App Privacy answers or Google Play's Data safety answers are filled in |
-| What `PrivacyInfo.xcprivacy` declares as collected (`NSPrivacyCollectedDataTypes`). The draft at the end of this section sets out what the iOS app sends off the phone and to whom, with Apple's data type for each and what the manifest declares today. Besides the row above, it leaves open whether Nominatim's lookup, Apple's geo tracking, Google Fonts and the Companion Portal's sign-in pages are the developer's to declare | Owner and Counsel | Decision; then the manifest, section 9's Apple table and App Store Connect's answers change together (`tests/unit/node/mobile_shell_config.test.ts`) |
+| What `PrivacyInfo.xcprivacy` declares as collected (`NSPrivacyCollectedDataTypes`). The draft at the end of this section sets out what the iOS app sends off the phone and to whom, with Apple's data type for each and what the manifest declares today. Besides the row above, it leaves open whether Nominatim's lookup, Apple's geo tracking and the Companion Portal's sign-in pages are the developer's to declare | Owner and Counsel | Decision; then the manifest, section 9's Apple table and App Store Connect's answers change together (`tests/unit/node/mobile_shell_config.test.ts`) |
 | The retention period (section 4), default today: keep | Owner | Decision |
 | A scan-delete control in the editor (section 5) | Owner | Decision |
 | One keyframe session per scan, so that a walk's frames are one thing to delete (audit W4-4, section 5) | Engineering | Before default-on ships widely |
@@ -722,7 +725,7 @@ for what the Scan server holds; the Companion Account is deleted on its settings
 | Whether an app that other people use is built with depth in keyframes (`VITE_ENABLE_KEYFRAME_DEPTH`, section 3), and what the consent words then say, with `KEYFRAME_CONSENT_COPY_VERSION` raised | Owner | Decision, before such a build is given to anyone else |
 | Whether the consent words ("they go only to your Scan server") must name PhysAg3D, which sends a picked frame to the owner's agent service and GPU host when it is set up (sections 3 and 7), and so raise `KEYFRAME_CONSENT_COPY_VERSION` | Owner | Decision, before an owner whose phones stream frames turns PhysAg3D on |
 | Whether assistant tools may send scan text to a hosted model or only a local one, and what words say so (every holder of a Place's viewer link can use the assist reads and the agent MCP server; an agent can instead be given an agent key, which expires and which the owner can revoke, as can the viewer link's token) | Owner | Decision, before an owner is advised to turn `SCAN_ASSIST` or `AGENT_MCP` on |
-| The LiDAR depth layer (sections 2 and 3): its consent words (the switch's label and note, and the Stop line), that it is off by default and asked on the start screen, whether the yes should be tied to a Scan server as the frame consent is, whether a build other people use offers it at all, and App Store Connect's answer for it (Environment scanning, as the room model; section 9's row names the points now). `NSCameraUsageDescription` (`mobile/ios/App/App/Info.plist`) says that the optional Room scan uses LiDAR and does not name the layer; whether it should also say that, with the switch on, the scanner's depth points can be kept in the 3D model that goes to the Scan server is the owner's (section 8) | Owner | Decision, before a build with the switch is given to anyone else |
+| The LiDAR depth layer (sections 2 and 3): its consent words (the switch's label and note, and the Finish sheet's LiDAR line), that it is off by default and asked on the start screen, whether the yes should be tied to a Scan server as the frame consent is, whether a build other people use offers it at all, and App Store Connect's answer for it (Environment scanning, as the room model; section 9's row names the points now). `NSCameraUsageDescription` (`mobile/ios/App/App/Info.plist`) says that the optional Room scan uses LiDAR and does not name the layer; whether it should also say that, with the switch on, the scanner's depth points can be kept in the 3D model that goes to the Scan server is the owner's (section 8) | Owner | Decision, before a build with the switch is given to anyone else |
 | Should the iOS app delete a Place's ARKit world map, and when: with the Place, from a control in the app, or not at all? Today the maps stay on the phone and the app never deletes one; only removing the app does (section 2, `docs/adr/0010-ios-world-maps-stay-on-the-phone.md`, `tests/unit/node/mobile_shell_config.test.ts`) | Owner | Decision |
 
 **Draft: what the iOS app sends off the phone, and to whom** (for the decision on `PrivacyInfo.xcprivacy` above). Read
@@ -747,7 +750,6 @@ User-Agent, with `CompanionScan` added (`mobile/capacitor.config.ts`).
 | OpenStreetMap Nominatim | The phone's latitude and longitude to six decimal places, the page's origin as Referer and a fixed User-Agent (section 7) | Each address lookup, after this device's one-time yes | Precise Location | No: no token, account or device identifier goes with it | No | The type is declared, for the Scan server's copy; the manifest's comment names Nominatim |
 | Apple, ARKit geo tracking | What ARKit sends to check its coverage and fetch localization imagery at the phone's position (section 7) | In the geo view, on a phone that supports geo tracking | Precise or Coarse Location, if Apple's own service is the developer's to declare at all | Not by the app | No | No |
 | A map tile host the Scan server names | The addresses of the tiles a map shows, so roughly where it is looking (section 7) | When a map is shown, after this device's yes for that host | Coarse Location (`NSPrivacyCollectedDataTypeCoarseLocation`), if a map's area counts as the person's location | No | No | No |
-| Google Fonts | The IP address and User-Agent, to serve the Manrope typeface (section 7) | When a page loads with a network | None of Apple's types, on this reading | No | No | No |
 | The editor that watches, and a STUN or TURN host only if the build names one | The live camera picture, with the scan's points, detections and pose, to the editor over WebRTC, signalled through the Scan server (`src/rtc/broadcaster.ts`). To a STUN or TURN host, when the build names one (`VITE_WEBRTC_ICE_SERVERS`; none by default, section 7): the phone's public address and port, and through a TURN host the stream's packets, encrypted between the two devices | Only in a build with `VITE_ENABLE_WEBRTC_LIVE=true` (off by default), while the live view runs; to a STUN or TURN host only when the build names one (`src/rtc/ice-servers.ts`) | Photos or Videos, for the picture, if a stream nothing keeps counts as collected | Yes, for the picture | No | The type is declared |
 | The 8th Wall engine (`public/xr.js`) | **Not verified** (section 7) | `index.html` loads and runs `xr.js` at every launch of the scanner page; the engine tracks only when the native session cannot start. The network capture must cover both | Not known until a network capture (the Device row above) | | | |
 

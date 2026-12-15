@@ -385,6 +385,20 @@ test('deleting asks first, names the phone\'s sessions, and says what happened',
   assert.equal(h.deleted(), 1)
 })
 
+test('Settings\' delete has asked already: it asks nothing more, stops a stream and deletes the scans too', async () => {
+  // docs/factory/29-footprint-redesign/0005: Settings' confirm names the walks and says the scans go with them.
+  const h = harness({ seed: 'granted' })
+  h.ledger.add(S1)
+  h.ledger.add(S2)
+  h.streamer.active = true
+  assert.equal(await h.controller.deleteConfirmed(), 'Deleted the frames and saved scans from 2 scan sessions on your server.')
+  assert.equal(h.confirms(), 0, 'neither of the panel\'s questions')
+  assert.deepEqual(h.events.filter((event) => event !== 'drop'), ['abandon', 'delete+scans'], 'the stream stops before the delete')
+  const none = harness()
+  assert.match(await none.controller.deleteConfirmed(), /^This phone does not remember sending frames to this server\./)
+  assert.equal(none.deleted(), 0)
+})
+
 test('agreeing to the second question deletes the scans too, and says so; saying no keeps them', async () => {
   const keep = harness({ seed: 'withdrawn' })
   keep.ledger.add(S1)
@@ -482,13 +496,41 @@ test('source shape: no part of the app but the consent modules and the panel row
     .filter((file) => /from '[^']*keyframe-consent(-controller|-ui)?(\.ts)?'/.test(readFileSync(join(ROOT, file), 'utf8')))
     .map((file) => relative(ROOT, join(ROOT, file)))
     .sort()
-  // main.ts and the editor each import one mount, and nothing that holds the answer.
-  assert.deepEqual(importers.filter((file) => !allowed.has(file)), ['src/main.ts', 'src/viewer/viewer.ts'])
+  // The first run asks the question on Your first room (docs/factory/29-footprint-redesign/0003). It reads whether this
+  // server has a yes only to leave the question out, records the answer through the scanner's consent and starts the
+  // walk whichever Start was tapped: nothing it offers waits on the answer.
+  const firstRun = readFileSync(join(ROOT, 'src/ui/fp/first-run.ts'), 'utf8')
+  assert.deepEqual([...firstRun.matchAll(/new KeyframeConsent\(\)\.(\w+)/g)].map((m) => m[1]), ['granted'], 'one read, to ask or not')
+  assert.doesNotMatch(firstRun, /\.(grant|withdraw|subscribe|refresh)\(/, 'the answer is written only through recordFirstRunAnswer')
+  assert.equal(firstRun.match(/\bKeyframeConsent\b/g)?.length, 2, 'imported and read once')
+  const start = firstRun.slice(firstRun.indexOf('const start = (button'), firstRun.indexOf('startButtons.forEach'))
+  assert.match(start, /if \(photos !== null\) recordFirstRunAnswer\(photos\)\n(?:.*\n)*?\s+const started = options\.startWalk\(\)/, 'the walk starts after either answer')
+  // A page that names where frames go imports the host from the consent module and nothing that holds the answer.
+  const hostOnly = importers.filter((file) => !allowed.has(file) && file !== 'src/ui/fp/first-run.ts'
+    && /^import \{ serverHost \} from '[^']*keyframe-consent(\.ts)?'$/m.test(readFileSync(join(ROOT, file), 'utf8'))
+    && [...readFileSync(join(ROOT, file), 'utf8').matchAll(/from '[^']*keyframe-consent(-controller|-ui)?(\.ts)?'/g)].length === 1)
+  assert.deepEqual(hostOnly, ['src/ui/fp/sign-in-page.ts'])
+  // Settings (docs/factory/29-footprint-redesign/0005) shows Photos for 3D and changes it through settingsPhotos() alone:
+  // the scanner's mount once it is built, the stored answer before. It names the server's host with serverHost.
+  const settings = readFileSync(join(ROOT, 'src/ui/fp/settings-screen.ts'), 'utf8')
+  assert.deepEqual([...settings.matchAll(/^import .* from '[^']*keyframe-consent(-controller|-ui)?(\.ts)?'$/gm)].map((m) => m[0]), [
+    "import { serverHost } from '../../capture/keyframe-consent.ts'",
+    "import { settingsPhotos } from '../keyframe-consent-ui.ts'",
+  ])
+  assert.doesNotMatch(settings, /KeyframeConsent\b|KEYFRAME_CONSENT|\.(grant|withdraw)\(/, 'Settings holds no consent of its own')
+  // main.ts and the editor each import one mount and nothing that holds the answer. main.ts also hands Home the Room page's
+  // Turn on (0011), which asks before it records a yes and reads nothing from it.
+  assert.deepEqual(importers.filter((file) => !allowed.has(file) && file !== 'src/ui/fp/first-run.ts' && !hostOnly.includes(file)
+    && file !== 'src/ui/fp/settings-screen.ts'),
+    ['src/main.ts', 'src/viewer/viewer.ts'])
   const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
   assert.match(viewer, /import \{ mountKeptFrames \} from '\.\.\/ui\/keyframe-consent-ui'/)
   assert.doesNotMatch(viewer, /keyframe-consent['"]|KeyframeConsent\b|KEYFRAME_CONSENT/, 'the editor reads no consent state itself')
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
-  assert.match(main, /import \{ mountKeyframeFrames \} from '\.\/ui\/keyframe-consent-ui'/)
+  assert.match(main, /import \{ mountKeyframeFrames, roomPhotos \} from '\.\/ui\/keyframe-consent-ui'/)
+  assert.deepEqual([...main.matchAll(/^.*\broomPhotos\b.*$/gm)].map((m) => m[0].trim()).slice(1), ['photosFor3d: roomPhotos,'])
+  const consentUi = readFileSync(join(ROOT, 'src/ui/keyframe-consent-ui.ts'), 'utf8')
+  assert.match(consentUi, /turnOn: async \(\): Promise<void> => \{\n\s+if \(await askKeyframeConsent\(\)\) await settingsPhotos\(\)\.set\(true\)\n/, 'no yes without the question')
   assert.doesNotMatch(main, /keyframe-consent['"]|KeyframeConsent\b|KEYFRAME_CONSENT/, 'main.ts reads no consent state itself')
   // ...and what it calls on the mount is the four calls, none of which reads the answer back into the scan.
   const used = new Set([...main.matchAll(/\bcameraFrames\.([A-Za-z]+)/g)].map((m) => m[1]))
@@ -501,8 +543,9 @@ test('source shape: no part of the app but the consent modules and the panel row
 
 test('source shape: the stream tap asks before it starts, and a tap that stops needs no consent', () => {
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
-  const start = main.indexOf("document.getElementById('stream-btn')?.addEventListener('click'")
-  const handler = main.slice(start, main.indexOf('\n  })\n', start))
+  // More's Photos for 3D switch (#stream-btn) and the Sending sheet's Stop sending both go through toggleStream.
+  const start = main.indexOf('function toggleStream(): void {')
+  const handler = main.slice(start, main.indexOf('\n  }\n', start))
   const stop = handler.indexOf('void kfStreamer.stop({')
   const begin = handler.indexOf('cameraFrames.requestStart(() => kfStreamer.start())')
   assert.ok(stop > 0 && begin > stop, 'stopping is the first branch and starts nothing')

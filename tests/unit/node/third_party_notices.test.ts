@@ -276,7 +276,7 @@ test("the iOS app's copy of the notices is headed iOS, lists Capacitor's iOS run
   assert.deepEqual(ios.components.filter((c) => c.group === 'android'), [])
   assert.deepEqual(
     ios.components.filter((c) => c.group === 'iosruntime').map((c) => c.name),
-    ['@capacitor/ios', '@capacitor/app', '@capacitor/browser', '@capacitor/core', 'Apache Cordova (CapacitorCordova, in @capacitor/ios)'],
+    ['@capacitor/ios', '@capacitor/app', '@capacitor/browser', '@capacitor/share', '@capacitor/core', 'Apache Cordova (CapacitorCordova, in @capacitor/ios)'],
   )
   const printed = renderNotices(ios, '0.0.0')
   assert.match(printed, /^Companion Scan 0\.0\.0 - third-party notices\nFor: iOS app\n/)

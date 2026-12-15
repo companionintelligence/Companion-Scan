@@ -271,7 +271,7 @@ test('source shape: the tracker is built with the rule the page\'s query selects
 
 test('source shape: ?debug=pose prints the compass spin line next to the pose', () => {
   const main = read('src/main.ts')
-  assert.ok(main.includes("import { bearingConventionFromSearch, compassSpinTerms, distanceM, formatCompassSpin } from './world/geo'"))
+  assert.ok(main.includes("import { bearingConventionFromSearch, compassSpinTerms, formatCompassSpin } from './world/geo'"))
   // Appended to the readout's own text, not computed and dropped, from the bearing the calibration is given (paired
   // with this pose), with how it was paired.
   assert.ok(main.includes('const paired = geoTracker.pairedCompass(pose.rotation)'))

@@ -37,9 +37,15 @@ records why a large body does not go through that queue: it is held on the devic
   A native shell sends through the fetch from before the page queue, so the page queue keeps none either.
 - A newer autosave of a walk replaces every older autosave of that walk the server does not hold, waiting or refused, but
   never one being sent. A manual export is never replaced.
+- Once the server holds a finished walk, the phone also deletes its own record of that walk, its things and photos in
+  `ci-xr-scan` (`src/capture/walk-records.ts`, added 2026-12-15). The save that ends a walk marks its row with the record
+  and the AR run. The record goes when every such row of it is on the server and no thing or photo in it is from another
+  run. Delete in "Scans on this phone" takes the record too. A walk that was only autosaved, never saved or saved by a
+  build that marked no rows stays.
 - The server admits the `Idempotency-Key` header across origins, because a native shell's upload is cross-origin.
 - A phone app with no Scan server (the store reviewer's build) opens no outbox, and keeps its model on the phone as it
-  did. The page asks the browser to keep its storage when it keeps its first scan, not when it opens.
+  did. Connecting the first server opens it without loading the page again, so the first walk after that is kept too.
+  The page asks the browser to keep its storage when it keeps its first scan, not when it opens.
 
 ## Consequences
 

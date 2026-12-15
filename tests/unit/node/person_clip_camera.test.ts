@@ -130,18 +130,20 @@ test('the recorder refuses before it asks for the camera while the native runtim
   assert.match(webStatuses[1]!.message, /^Could not open the camera: Could not start video source/)
 })
 
-test('the scanner marks the person button off, with the reason, while the native runtime has the scan, and a tap says why', () => {
+test('More\'s Record a person here is unavailable, with A14b1\'s line, while the native runtime has the scan, and a tap says why', () => {
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n')
   assert.match(main, /import \{ personClipBlocked \} from '\.\/capture\/clip-camera'/)
   assert.match(main, /const clipEngine = nativeProbe\?\.engine \?\? null\n {2}const personClipReason = \(\) => personClipBlocked\(provider, clipEngine\)/)
-  // The button's look follows the rule whenever it is drawn: dimmed (aria-disabled), the reason as its title, "Off" under it.
+  // More's row reads the rule each time it opens: unavailable (aria-disabled) with A14b1's line, unless a recording runs.
+  assert.match(main, /personBlocked: personClipReason,\n\s*personRecording: \(\) => personRecordingLabel,\n\s*person: togglePersonCapture,/)
+  const sheets = readFileSync(join(ROOT, 'src/ui/fp/walk-sheets.ts'), 'utf8')
+  assert.match(sheets, /const blocked = off \?\? deps\.personBlocked\(\)\n\s+const recording = deps\.personRecording\(\)\n\s+const person = blocked && recording === null\n\s+\? fpRow\(doc, \{ title: WALK_COPY\.recordPerson, icon: 'person-standing', unavailable: off \?\? WALK_COPY\.personUnavailable \}\)/)
+  assert.match(readFileSync(join(ROOT, 'src/ui/fp/row.ts'), 'utf8'), /if \(options\.unavailable\) row\.setAttribute\('aria-disabled', 'true'\)/)
   const ui = main.slice(main.indexOf('const setPersonCaptureUI = '), main.indexOf('const stopPersonCapture = '))
-  assert.match(ui, /const blocked = recording \? null : personClipReason\(\)/)
-  assert.match(ui, /if \(blocked\) btn\.setAttribute\('aria-disabled', 'true'\)\n\s+else btn\.removeAttribute\('aria-disabled'\)/)
-  assert.match(ui, /btn\.title = recording \? `Recording a person · \$\{label\}` : blocked \?\? 'Record a person \(4D capture\)'/)
-  assert.match(ui, /\}\n {2}setPersonCaptureUI\(false, ''\)\n\s*$/, 'drawn once when the scanner is wired, before AR starts')
+  assert.match(ui, /personRecordingLabel = recording \? label : null/)
+  assert.match(ui, /\}\n {2}setPersonCaptureUI\(false, ''\)\n/, 'drawn once when the scanner is wired, before AR starts')
   // A tap while blocked says why, and neither loads the recorder nor asks for the camera.
-  const click = main.slice(main.indexOf("document.getElementById('person-capture-btn')?.addEventListener('click'"))
+  const click = main.slice(main.indexOf('function togglePersonCapture(): void {'))
   const check = click.indexOf('const blocked = personClipReason()')
   assert.ok(check > 0)
   assert.match(click.slice(check), /^const blocked = personClipReason\(\)\n\s+if \(blocked\) \{\n\s+setPersonCaptureUI\(false, ''\)\n\s+overlay\.setStatus\(`✕ \$\{blocked\}`\)\n\s+return\n\s+\}/)
@@ -151,10 +153,7 @@ test('the scanner marks the person button off, with the reason, while the native
   const started = main.indexOf('    await provider.start(canvas)\n')
   const redraw = main.indexOf("\n  if (!clipRecorder) setPersonCaptureUI(false, '')\n")
   assert.ok(started > 0 && redraw > started && redraw < main.indexOf('  store.startArRun()\n'))
-  // And again once AR has stopped under the scan, so its title says that, not that AR runs the scan.
+  // And again once AR has stopped under the scan.
   const failed = main.slice(main.indexOf('    provider.onSessionFailed((failure) => {'), started)
   assert.match(failed, /arStopped = true\n\s+autoCapture\.paused = true\n(\s+\/\/.*\n)*\s+if \(!clipRecorder\) setPersonCaptureUI\(false, ''\)\n/)
-  // And it looks off: the More sheet dims a control marked aria-disabled.
-  const html = readFileSync(join(ROOT, 'public/styles/app.css'), 'utf8')
-  assert.match(html, /.page-scan #scanner-action-rail > \[aria-disabled='true'\] \{ opacity: 0\.45; cursor: not-allowed; \}/)
 })

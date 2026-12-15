@@ -126,37 +126,6 @@ export function lightingLevel(meanLuminance: number): LightingLevel {
   return 'ok'
 }
 
-/**
- * The single guidance line shown under the quality overlay (`#quality-motion-hint`).
- *
- * One function decides the whole line, rather than each signal writing its own,
- * because these compete for one element and the wrong one used to win: a dark
- * room produced "Tracking lost — move slowly", which is not merely unhelpful,
- * it is wrong advice that keeps someone walking a room that cannot be scanned.
- *
- * Priority is by what the person can act on, most-blocking first:
- *   1. too dark          — nothing else matters until there is light
- *   2. tracking lost     — and if it is also dim, say light first, motion second
- *   3. moving too fast   — only worth saying while tracking still works
- *
- * Returns '' when there is nothing to say, so the caller hides the line rather
- * than leaving stale advice on screen.
- */
-export function motionHintText(input: {
-  lighting: LightingLevel
-  trackingLost: boolean
-  driftRisk: DriftRisk
-}): string {
-  if (input.lighting === 'too-dark') return 'Too dark to scan — turn on a light'
-  if (input.trackingLost) {
-    return input.lighting === 'dim'
-      ? 'Tracking lost — add light, or move slowly'
-      : 'Tracking lost — move slowly'
-  }
-  if (input.driftRisk === 'high') return '⚠ Moving too fast — slow down'
-  return ''
-}
-
 export interface QualityCounts {
   lowLightFrames: number
   /**

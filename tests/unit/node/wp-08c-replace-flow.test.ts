@@ -144,7 +144,8 @@ test('a scripted click on the hidden button on a Place with no reference replace
     name: 'replace with nothing to replace',
     about: 'a first calibration: there is no reference, and the click is the old scripted one',
     options: { generation: h.generation },
-    steps: [{ tap: floor(1, 2) }, { press: 'confirm' }, { tap: floor(4, 2) }, { run: (card) => card.el('project-calibration-override').click() }],
+    // Mark 2's Next first (wave 29, 0010): before both marks are named a script's commit is turned away whatever the button.
+    steps: [{ tap: floor(1, 2) }, { press: 'confirm' }, { tap: floor(4, 2) }, { press: 'named' }, { run: (card) => card.el('project-calibration-override').click() }],
   })
   assert.equal(outcome.closed, true)
   assert.equal(h.asked.length, 0)
@@ -346,7 +347,7 @@ test('a run that ends in a calibration, or without one, is the last', async () =
   assert.equal(runs.length, 1)
 
   const skipped = await runWithExits({ run: () => Promise.resolve(null), selected: () => place('a'), choosePlace: () => Promise.reject(new Error('no')) })
-  assert.deepEqual(skipped, { result: null, mode: undefined }, '"Continue uncalibrated" ends it')
+  assert.deepEqual(skipped, { result: null, mode: undefined }, 'a skip ("Not now" or "Skip lining up") ends it')
 })
 
 test('"Wrong Place?": the picker opens and the modal runs again for the Place the person chose', async () => {
@@ -723,22 +724,17 @@ test('a real return visit that matched stamps the held frame\'s id and writes no
 test('source shape: the page runs the calibration through the Place-reference run, persists with `replaces`, and the modal draws its labels from the copy module', () => {
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
   assert.match(main, /import \{ runProjectCalibration \} from '\.\/ar\/calibration-run'/)
-  assert.match(main, /exits: \{\n\s+selected: \(\) => selectedProject,\n\s+choosePlace: \(\) => openPlacePickerAndWait\(requestPlaceSelection\),\n\s+settle: \(\) => whenFramesSettled\(projectStore\),\n\s+\},/)
+  // "Wrong Place? Choose another" opens the place switcher over the camera (docs/factory/29-footprint-redesign/0004).
+  assert.match(main, /exits: \{\n\s+selected: \(\) => selectedProject,\n(?:\s*\/\/[^\n]*\n)*\s+choosePlace: \(\) => openPlacePickerAndWait\(homeScreen\n\s+\? \(afterSelection, _purpose, onDismiss\) => homeScreen\?\.openSwitcher\(\{ onChosen: afterSelection, onDismiss \}\)\n\s+: null\),\n\s+settle: \(\) => whenFramesSettled\(projectStore\),\n\s+\},/)
   assert.match(main, /replaces: calibration\.replaces,/)
-  assert.doesNotMatch(main, /project: selectedProject,\n\s+canvas,/, 'the Place comes from `exits.selected()`, which the picker changes, and not from a value fixed when the page started')
-  assert.match(main, /pendingDismissAction = onDismiss \?\? null/, 'the picker tells whoever opened it that it was left without a choice')
-  // Every way the sheet closes without a Place reaches the waiting flow, and a Place that is chosen does not leave a stale dismissal behind.
-  assert.match(main, /const dismissSheet = \(\): void => \{\n\s+pendingSelectionAction = null\n\s+sheet\.hidden = true\n\s+const dismissed = pendingDismissAction\n\s+pendingDismissAction = null\n\s+dismissed\?\.\(\)\n\s+\}/)
-  assert.match(main, /\.querySelector<HTMLButtonElement>\('#place-back-btn'\)\?\.addEventListener\('click', dismissSheet\)/, 'Back')
-  assert.match(main, /if \(event\.target === sheet\) dismissSheet\(\)/, 'a tap outside the sheet')
-  assert.equal(
-    main.match(/pendingSelectionAction = null\n\s+pendingDismissAction = null\n\s+action\?\.\(\)/g)?.length,
-    2,
-    'Continue, and the Place that is made: a choice is not a dismissal',
-  )
+  assert.doesNotMatch(main, /project: selectedProject,\n\s+canvas,/, 'the Place comes from `exits.selected()`, which the switcher changes, and not from a value fixed when the page started')
+  // However the switcher closes, the waiting flow hears of it: a place opened or made is a choice, anything else a dismissal.
+  const switcher = readFileSync(join(ROOT, 'src/ui/fp/home-screen.ts'), 'utf8')
+  assert.match(switcher, /onClose: \(\) => \{\n\s+switcher = null\n\s+if \(chosen\) opened\.onChosen\?\.\(\)\n\s+else opened\.onDismiss\?\.\(\)\n\s+\},/)
+  assert.equal(switcher.match(/chosen = true\n\s+open\((?:place|made\.place)\)/g)?.length, 2, 'a place opened, and the place that is made')
   const shell = readFileSync(join(ROOT, 'src/ar/project-calibration.ts'), 'utf8')
-  assert.match(shell, /id="project-calibration-override" type="button" class="project-calibration-link" hidden>\$\{REPLACE_REFERENCE_LABEL\}<\/button>/)
-  assert.match(shell, /id="project-calibration-improve" type="button" class="project-calibration-link" hidden>\$\{IMPROVE_REFERENCE_LABEL\}<\/button>/)
+  assert.match(shell, /id="project-calibration-override" type="button" class="fp-btn is-text" hidden>\$\{REPLACE_REFERENCE_LABEL\}<\/button>/)
+  assert.match(shell, /id="project-calibration-improve" type="button" class="fp-btn is-text" hidden>\$\{IMPROVE_REFERENCE_LABEL\}<\/button>/)
   assert.doesNotMatch(shell, />Use anyway</, 'the old label is gone from the card')
   const run = readFileSync(join(ROOT, 'src/ar/calibration-run.ts'), 'utf8')
   assert.match(run, /onWrongPlace: \(\) => onExit\('choose-place'\),/, 'the hook of the return-visit flow\'s "Wrong Place?" button opens the picker; the button is that package\'s')

@@ -378,6 +378,11 @@ export interface ScanARPlugin {
   checkPermissions?(): Promise<NativePermissions>
   requestPermissions?(options: { permissions: Array<'camera'> }): Promise<NativePermissions>
   /**
+   * Opens this app's own page in the phone's settings, where its camera is turned on (A32, src/ui/fp/cant-start.ts). Optional:
+   * an app built before wave 29 has no such method.
+   */
+  openSettings?(): Promise<void>
+  /**
    * `lidar: true` starts the session with ARKit's scene depth and sends `lidar` events (NativeLidarEvent). Only on a phone whose
    * capabilities say `lidar`, and only ever sent as true: a start that does not want it leaves the key out, so the session is the
    * one it was before the layer existed.

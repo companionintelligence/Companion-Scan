@@ -1,36 +1,27 @@
 /**
- * What a scan holds, in words: for the question Stop asks, and for the card the start screen shows once the page has
- * reloaded. The card's numbers are kept in sessionStorage (counts only, no place and no photo) until it is shown.
+ * What a walk holds, in words and what its save has to say once the page has reloaded: the room to open and the toast
+ * over it (A17c and A17d). It crosses the reload in sessionStorage, with no photo in it and is read once.
  */
 import { LAST_SAVED_SCAN_KEY } from '../shared/storage-keys.ts'
-import { iconLabel } from './icons.ts'
-import { MODEL_LOCATION_NOTE } from './kept-models.ts'
+import { heldPhotosLine, savedToast } from './fp/finish-copy.ts'
 
 export interface ScanTally {
   photos: number
   objects: number
-  /** Camera frames sent to the Scan server for 3D, or 0. */
-  frames: number
-  /** Camera frames kept on this phone that have not been sent yet (../capture/held-frames.ts). */
-  waiting?: number
   /** Photos taken and not yet identified: their objects are not counted yet. */
   unread?: number
 }
 
-export interface SavedScan extends ScanTally {
-  /**
-   * 'uploaded': on the server. 'queued': on this phone, sends when the server is reachable. 'kept': on this phone with no
-   * Scan server, its 3D model in the app's files.
-   */
-  where: 'uploaded' | 'queued' | 'kept'
-  /** With 'queued': the server asked for a sign-in, so signing in sends it, not the network coming back. */
-  signIn?: boolean
-  /** The kept model's file name, when `where` is 'kept'. */
-  model?: string
-  /** The Place it was filed under on the server, null with none. */
-  projectId?: string | null
-  /** The file it was stored as, when `where` is 'uploaded': the server names the scan from it. */
-  filename?: string
+export interface SavedScan {
+  /** 'uploaded': on the server. 'queued': on this phone, which sends it when it can. */
+  where: 'uploaded' | 'queued'
+  /** The place and the room it was saved into. The room's page opens; with none, Home alone. */
+  projectId: string | null
+  areaId: string | null
+  /** The room (or thing) Finish named it. */
+  name: string
+  /** Photos for 3D this phone still holds (../capture/held-frames.ts). */
+  held: number
 }
 
 const count = (n: number, word: string): string => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
@@ -42,19 +33,11 @@ export function tallyLine(tally: ScanTally): string {
     : `${count(tally.photos, 'photo')} · ${count(tally.objects, 'object')}`
 }
 
-export function unreadLine(unread: number): string {
-  return `${count(unread, 'photo')} still being identified.`
-}
-
-/** Frames kept to send later, and what happens to them if the app is closed first. */
-function waitingLine(waiting: number): string {
-  return `${count(waiting, 'camera frame')} still waiting to be sent. ${waiting === 1 ? 'It is' : 'They are'} deleted, unsent, if you close the app first.`
-}
-
-export function framesLine(tally: ScanTally): string {
-  const waiting = tally.waiting ? waitingLine(tally.waiting) : ''
-  if (tally.frames > 0) return `${count(tally.frames, 'camera frame')} sent to your server.${waiting ? ` ${waiting}` : ''}`
-  return waiting || 'No camera frames sent. If your server can build 3D, turn on Stream under More before you walk.'
+/** The toast over the page a save goes back to; null when the Finish sheet has said it all. */
+export function savedNews(saved: SavedScan): { message: string, kind: 'ok' | 'warn' } | null {
+  const said = saved.where === 'uploaded' ? savedToast(saved.name) : ''
+  if (saved.held > 0) return { message: `${said ? `${said}. ` : ''}${heldPhotosLine(saved.held)}`, kind: 'warn' }
+  return said ? { message: said, kind: 'ok' } : null
 }
 
 export function rememberSavedScan(saved: SavedScan): void {
@@ -65,77 +48,15 @@ export function rememberSavedScan(saved: SavedScan): void {
   }
 }
 
-/** The kept summary, once: reading it removes it. */
-function takeSavedScan(): SavedScan | null {
+/** What was kept, once: reading it removes it. */
+export function takeSavedScan(): SavedScan | null {
   try {
     const raw = sessionStorage.getItem(LAST_SAVED_SCAN_KEY)
     if (!raw) return null
     sessionStorage.removeItem(LAST_SAVED_SCAN_KEY)
     const saved = JSON.parse(raw) as SavedScan
-    return typeof saved.photos === 'number' && typeof saved.objects === 'number' ? saved : null
+    return typeof saved.name === 'string' && typeof saved.held === 'number' ? saved : null
   } catch {
     return null
   }
-}
-
-/**
- * After a Stop, put the saved card at the head of the start screen's cards. A model kept on the phone is offered to
- * `onShare`; an uploaded or queued scan to the 3D view. Returns what it showed, so the caller can point the view link
- * at the scan itself (src/ui/server-library.ts).
- */
-export function showSavedScanCard(
-  onHistory: () => void,
-  onShare: (model: string) => void,
-  doc: Document = document,
-): { saved: SavedScan; view: HTMLAnchorElement | null } | null {
-  const saved = takeSavedScan()
-  const paths = doc.getElementById('start-paths')
-  if (!saved || !paths?.parentElement) return null
-
-  const card = doc.createElement('section')
-  card.id = 'saved-scan-card'
-  card.setAttribute('aria-label', 'Last scan')
-  const title = doc.createElement('strong')
-  title.textContent = saved.where === 'uploaded' ? '✓ Scan saved to your server' : '✓ Scan saved on this phone'
-  const detail = doc.createElement('p')
-  const found = tallyLine({ ...saved, unread: 0 })
-  const left = saved.unread ? ` ${count(saved.unread, 'photo')} not identified.` : ''
-  detail.textContent = saved.where === 'uploaded'
-    ? `${found}.${left} ${framesLine(saved)}`
-    : saved.where === 'queued'
-      ? `${found}.${left} ${saved.signIn ? 'Sign in to send it to your server.' : 'It sends when your server is reachable.'}${saved.waiting ? ` ${waitingLine(saved.waiting)}` : ''}`
-      : `${found}.${left} The 3D model is on this phone. ${MODEL_LOCATION_NOTE}`
-  const actions = doc.createElement('div')
-  actions.className = 'saved-scan-actions'
-  const history = doc.createElement('button')
-  history.type = 'button'
-  history.className = 'ci-inline-btn'
-  history.innerHTML = iconLabel('clock', 'Past scans', { size: '16px' })
-  history.addEventListener('click', onHistory)
-  let next: HTMLElement
-  let viewLink: HTMLAnchorElement | null = null
-  const { model } = saved
-  if (saved.where === 'kept' && model) {
-    const share = doc.createElement('button')
-    share.type = 'button'
-    share.innerHTML = iconLabel('box', 'Share 3D model', { size: '16px' })
-    share.addEventListener('click', () => onShare(model))
-    next = share
-  } else {
-    const view = doc.createElement('a')
-    view.href = '/viewer.html'
-    view.innerHTML = iconLabel('monitor', 'View in 3D', { size: '16px' })
-    next = viewLink = view
-  }
-  next.className = 'ci-inline-btn ci-inline-btn--primary'
-  const dismiss = doc.createElement('button')
-  dismiss.type = 'button'
-  dismiss.className = 'saved-scan-dismiss'
-  dismiss.setAttribute('aria-label', 'Dismiss')
-  dismiss.textContent = '✕'
-  dismiss.addEventListener('click', () => card.remove())
-  actions.append(history, next)
-  card.append(dismiss, title, detail, actions)
-  paths.parentElement.insertBefore(card, paths)
-  return { saved, view: viewLink }
 }

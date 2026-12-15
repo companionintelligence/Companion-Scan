@@ -77,6 +77,8 @@ export interface ScanOutboxRecord {
   /** The scan's identity on this device (the Place's scan entry), and whether it was an autosave: see supersedeOlder. */
   scanKey: string | null
   autoSaved: boolean
+  /** The walk this scan is the whole of (CapturedScan.walk). Absent on any other scan and on a row an older build wrote. */
+  walk?: FinishedWalk
   /** The Idempotency-Key every try of this scan sends (uploadKeyOf). Fixed at capture. */
   uploadKey: string
   state: ScanOutboxState
@@ -89,6 +91,15 @@ export interface ScanOutboxRecord {
   /** The file name the server gave the scan, once it holds it. */
   serverFilename: string | null
   syncedAt: number | null
+}
+
+/**
+ * A finished walk, as the scanner's store names it (src/scene/store.ts): its record and the AR run the save carries. Once
+ * the server holds the scan, the record can go (./walk-records.ts).
+ */
+export interface FinishedWalk {
+  sessionId: string
+  arRunId: string
 }
 
 /** A scan's bytes, as the upload sends them. The sidecar text and the RoomPlan JSON are frozen at capture. */
@@ -254,8 +265,19 @@ export interface CapturedScan {
   scanKey: string | null
   autoSaved: boolean
   objectIds: readonly string[]
+  /** Set by the save that ends a walk, never by an autosave or an export the walk goes on after. */
+  walk?: FinishedWalk
   body: ScanBody
+  /**
+   * The bytes of this capture's own upload as they go (Finish's progress bar, src/ui/fp/finish-sheet.ts): only the try
+   * the capture makes after the phone has kept a copy. Finish uses this as permission to leave a slow upload.
+   * A try with no copy on the phone, or a later try from `flush`, reports nothing.
+   */
+  onProgress?: UploadProgress
 }
+
+/** The bytes of one upload so far, and its total. */
+export type UploadProgress = (sent: number, total: number) => void
 
 /** What became of a captured scan, as the export reports it. `heldForSignIn`: a queued scan the server wants a sign-in for. */
 export type CaptureResult =
@@ -278,8 +300,11 @@ export interface ScanOutboxStore {
 
 export interface ScanOutboxEnv {
   store: ScanOutboxStore
-  /** One try: the upload of `body`, named with `uploadKey`. Resolves with the answer, or rejects when none came. */
-  send(body: ScanBody, filename: string, uploadKey: string): Promise<Response>
+  /**
+   * One try: the upload of `body`, named with `uploadKey`. Resolves with the answer, or rejects when none came. With
+   * `onProgress`, the same request reports its bytes as they go.
+   */
+  send(body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress): Promise<Response>
   online(): boolean
   now(): number
   /** A number in [0, 1): for the jitter of a wait, and for the row ids unless `newId` gives them. */
@@ -296,6 +321,8 @@ export interface ScanOutboxEnv {
 export interface ScanOutbox {
   /** Keeps a captured scan, then tries to send it now. Resolves with what became of that try. */
   capture(scan: CapturedScan): Promise<CaptureResult>
+  /** Cancels this walk's pending autosaves and resolves once their records and bodies have been deleted. */
+  discardAutosaves(scanKey: string): Promise<void>
   /** Sends what is due. Overlapping calls share one pass. */
   flush(trigger: FlushTrigger): Promise<void>
   /** At the page's start: reads the rows, makes an interrupted send due again, and sends what is due. */
@@ -331,6 +358,11 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
   const listeners = new Set<() => void>()
   /** Rows whose upload is being sent right now, from the moment a send starts until its answer is applied. */
   const inFlight = new Set<string>()
+  // Discard ends the walk. An export still building its GLB can reach capture even after the deletion finishes.
+  const discardedWalks = new Set<string>()
+  const discarded = (scan: Pick<CapturedScan, 'scanKey' | 'autoSaved'>): boolean =>
+    scan.autoSaved && scan.scanKey !== null && discardedWalks.has(scan.scanKey)
+  const cancelled: CaptureResult = { outcome: 'failed', reason: 'the walk was discarded', localId: null }
   let writes: Promise<unknown> = Promise.resolve()
   /** One send at a time: a scan's upload never overlaps another's. */
   let lane: Promise<unknown> = Promise.resolve()
@@ -391,7 +423,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
   }
 
   const sendable = (row: ScanOutboxRecord, at: number, force: boolean): boolean =>
-    (row.state === 'local' || row.state === 'queued') && (force || row.nextAttemptAt <= at)
+    !discarded(row) && (row.state === 'local' || row.state === 'queued') && (force || row.nextAttemptAt <= at)
 
   const inLane = <T>(work: () => Promise<T>): Promise<T> => {
     const run = lane.then(work)
@@ -412,7 +444,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
   /** Applies a change to a row, and what the person is told of it when the change came from the background. */
   const apply = (localId: string, event: ScanOutboxEvent, background: boolean, status = 0): ScanOutboxRecord | null => {
     const row = rows.get(localId)
-    if (!row) return null
+    if (!row || discarded(row)) return null
     const next = nextRecord(row, event)
     persist(next)
     if (event.type === 'synced') {
@@ -441,16 +473,16 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     return next
   }
 
-  const attempt = async (body: ScanBody, filename: string, uploadKey: string): Promise<SendVerdict> => {
+  const attempt = async (body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress): Promise<SendVerdict> => {
     try {
-      return await verdictOf(await env.send(body, filename, uploadKey))
+      return await verdictOf(await (onProgress ? env.send(body, filename, uploadKey, onProgress) : env.send(body, filename, uploadKey)))
     } catch {
       return env.online() ? { kind: 'tried-again', reason: 'could not reach the server', status: 0 } : { kind: 'waiting' }
     }
   }
 
   /** One try for a row. Runs in the lane. Returns the row as the try left it, or null when the row is gone. */
-  const sendOne = async (localId: string, background: boolean, force: boolean): Promise<ScanOutboxRecord | null> => {
+  const sendOne = async (localId: string, background: boolean, force: boolean, onProgress?: UploadProgress): Promise<ScanOutboxRecord | null> => {
     inFlight.add(localId)
     try {
       const row = rows.get(localId)
@@ -464,9 +496,10 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       }
       apply(localId, { type: 'sending', at: env.now() }, background)
       const body = await env.store.body(localId).catch(() => null)
+      if (discarded(row)) return null
       const verdict: SendVerdict = body === null
         ? { kind: 'tried-again', reason: 'its copy on this phone could not be read', status: 0 }
-        : await attempt(body, row.filename, row.uploadKey)
+        : await attempt(body, row.filename, row.uploadKey, onProgress)
       if (verdict.kind === 'synced') return apply(localId, { type: 'synced', filename: verdict.filename, at: env.now() }, background)
       if (verdict.kind === 'waiting') return apply(localId, { type: 'waiting', at: env.now() }, background)
       if (verdict.kind === 'tried-again') {
@@ -498,6 +531,8 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
 
   const sendUnkept = async (scan: CapturedScan, uploadKey: string): Promise<CaptureResult> => {
     if (!env.online()) return { outcome: 'failed', reason: 'it could not be kept on this phone, and the phone is offline', localId: null }
+    if (discarded(scan)) return cancelled
+    // This is the only copy. Finish must wait for the result, even if the upload takes more than 20 seconds.
     const verdict = await attempt(scan.body, scan.filename, uploadKey)
     if (verdict.kind === 'synced') return { outcome: 'uploaded', filename: verdict.filename }
     return { outcome: 'failed', reason: verdict.kind === 'waiting' ? 'the phone lost its connection' : verdict.reason, localId: null }
@@ -512,6 +547,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       console.warn('[scan-outbox] the outbox could not be read:', error)
       return false
     })
+    if (discarded(scan)) return cancelled
     const record: ScanOutboxRecord = {
       localId,
       filename: scan.filename,
@@ -521,6 +557,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       objectIds: [...scan.objectIds],
       scanKey: scan.scanKey,
       autoSaved: scan.autoSaved,
+      ...(scan.walk ? { walk: { ...scan.walk } } : {}),
       uploadKey,
       state: online ? 'queued' : 'local',
       attempts: 0,
@@ -538,6 +575,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       notify({ type: 'offline-queue-failed', url: UPLOAD_PATH, message: NOT_KEPT })
       return inLane(() => sendUnkept(scan, uploadKey))
     }
+    if (discarded(scan)) return cancelled
     rows.set(localId, record)
     supersedeOlder(record)
     announce()
@@ -545,7 +583,8 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       notify({ type: 'offline-queued', queueId: localId, url: UPLOAD_PATH, method: 'POST', kind: 'scan' })
       return { outcome: 'queued', localId }
     }
-    const after = await inLane(() => sendOne(localId, false, true))
+    const after = await inLane(() => sendOne(localId, false, true, scan.onProgress))
+    if (discarded(scan)) return cancelled
     if (after?.state === 'synced' && after.serverFilename !== null) return { outcome: 'uploaded', filename: after.serverFilename }
     if (after?.state === 'failed') return { outcome: 'failed', reason: after.reason ?? 'the server refused it', localId }
     if (after?.reason === SIGN_IN_WAIT) return { outcome: 'queued', localId, heldForSignIn: true }
@@ -601,10 +640,26 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
   const retry = async (localId: string): Promise<boolean> => {
     await load()
     const row = rows.get(localId)
-    if (!row || (row.state !== 'failed' && row.state !== 'queued' && row.state !== 'local')) return false
+    if (!row || discarded(row) || (row.state !== 'failed' && row.state !== 'queued' && row.state !== 'local')) return false
     persist(nextRecord(row, { type: 'retry', at: env.now() }))
     void flush('retry')
     return true
+  }
+
+  const discardAutosaves = async (scanKey: string): Promise<void> => {
+    // Stop new sends immediately. An upload already sent cannot be recalled, but its reply must not schedule a retry.
+    discardedWalks.add(scanKey)
+    await load()
+    // Read behind any add already under way, including one whose capture never made it into the in-memory map.
+    // Await the actual deletion before Home can reload and start another pass.
+    await write(async () => {
+      for (const row of await env.store.list()) {
+        if (row.scanKey !== scanKey || !row.autoSaved || row.state === 'synced') continue
+        await env.store.remove(row.localId)
+        rows.delete(row.localId)
+      }
+    })
+    announce()
   }
 
   const remove = async (localId: string): Promise<'removed' | 'busy' | 'missing'> => {
@@ -626,5 +681,5 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     }
   }
 
-  return { capture, flush, start, list, retry, remove, subscribe }
+  return { capture, discardAutosaves, flush, start, list, retry, remove, subscribe }
 }

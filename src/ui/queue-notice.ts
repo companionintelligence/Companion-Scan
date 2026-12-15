@@ -358,14 +358,14 @@ function showHeldBanner(message: QueueMessage): void {
   placeBanner(banner, start)
 }
 
-/** On the scanner's start screen, above its question; elsewhere, at the page's end, where its style floats it. */
+/** On the scanner's Home, at the head of its page under the top bar; elsewhere, at the page's end, where its style floats it. */
 function placeBanner(banner: HTMLElement, start: HTMLElement | null): void {
   if (!start) {
     document.body.appendChild(banner)
     return
   }
-  const question = document.getElementById('capture-intent')
-  start.insertBefore(banner, question?.parentElement === start ? question : null)
+  const host = document.getElementById('home-body') ?? start
+  host.insertBefore(banner, host.firstElementChild)
 }
 
 const OVERDUE_BANNER_ID = 'queue-overdue-banner'

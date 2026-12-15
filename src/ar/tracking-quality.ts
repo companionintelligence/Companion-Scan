@@ -211,11 +211,14 @@ export function placementDisturbed(watch: PlacementWatch): PlacementVerdict {
   return { disturbed: false }
 }
 
-/** What the person is told when a placement was disturbed and the flow goes back to the landmark. */
+/**
+ * What the person is told when a placement was disturbed and the flow goes back to mark 1. Wave 29's words (0010): the
+ * frame-shift sheet's "Your phone lost its place for a moment" (A25c1), and the marks by number.
+ */
 export function placementDisturbedText(reason: PlacementDisturbance): string {
   return reason === 'too-long'
-    ? `That took over ${LANDMARK_TO_COMMIT_BUDGET_MS / 1000} seconds, tap the landmark again`
-    : 'Tracking was disturbed, tap the landmark again'
+    ? `That took over ${LANDMARK_TO_COMMIT_BUDGET_MS / 1000} seconds. Tap mark 1 again.`
+    : 'Your phone lost its place for a moment. Tap mark 1 again.'
 }
 
 /**

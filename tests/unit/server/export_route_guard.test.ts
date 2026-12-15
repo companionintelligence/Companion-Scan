@@ -283,6 +283,18 @@ for (const mode of MODES) {
       assertEquals(bearer.body, EXPORT_BYTES, why('viewer token in an Authorization header: the file'))
       assertEquals(bearer.headers.get('cache-control'), 'private, no-store', why('bearer: no shared cache may keep it'))
 
+      // The summary (server/world/place_summary.ts) is made from the same scan data, so it answers the same callers.
+      const summary = '/worlds/default/summary.md'
+      assertEquals((await server.get(summary)).status, mode.strict ? 401 : 200, why('anonymous GET of the summary'))
+      assertEquals((await server.get(summary, { token: tokens.scanner })).status, 403, why('scanner token, the summary'))
+      const written = await server.get(summary, { token: tokens.viewer })
+      assertEquals(written.status, 200, why('viewer token, the summary'))
+      assertEquals(written.headers.get('content-type'), 'text/markdown; charset=utf-8', why('the summary is Markdown'))
+      assertEquals(written.headers.get('content-disposition'), 'attachment; filename="default-summary.md"', why('the summary is a download'))
+      assertEquals(written.headers.get('cache-control'), 'private, no-store', why('no shared cache may keep the summary'))
+      assert(/^# /.test(written.text), why('the summary starts with the place'))
+      assertEquals((await server.get(`${summary}?scan=none`, { token: tokens.viewer })).status, 404, why('a scan the place does not have'))
+
       // The token of one world opens nothing of another's.
       const other = await worldTokens(server, 'other-place')
       await leaveExport(server, 'other-place')

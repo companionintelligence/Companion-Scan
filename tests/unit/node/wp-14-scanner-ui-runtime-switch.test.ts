@@ -1,8 +1,10 @@
 /**
  * Wave 14, ticket 0003 (scanner-ui):
- *  - F-18 and FN-013: the scanner's runtime switch keeps the page's other query parameters
- *    (runtimeSwitchHref in src/ar/runtime-select.ts). Native still wins over both web runtimes.
- *  - FN-007: `?debug=geo` is a debug-flags token (src/shared/debug-flags.ts), so it combines with others.
+ *  - F-18 and FN-013: a switch to the other runtime keeps the page's other query parameters
+ *    (runtimeSwitchHref in src/ar/runtime-select.ts). Native still wins over both web runtimes. The scanner's own
+ *    switch went with the rail in wave 29's 0008.
+ *  - FN-007: every debug flag is a token (src/shared/debug-flags.ts), so they combine. `?debug=geo` armed the camera's
+ *    geo chip, which went with the compass in wave 29 (docs/factory/29-footprint-redesign/0007).
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-14-scanner-ui-runtime-switch.test.ts
  * Also run by npm run test:wave.
@@ -46,29 +48,18 @@ test('F-18: native stays the default — only a URL or a build picks WebXR or 8t
   assert.equal(buildForcedRuntime(undefined), null, 'a web build forces nothing, so the browser decides (webRuntimeOrder)')
 })
 
-test('source shape: the scanner points the switch through runtimeSwitchHref in both directions', () => {
+test('the scanner has no runtime switch since the rail went (wave 29, 0008): webxr.html is the way to WebXR', () => {
   const main = read('src/main.ts')
-  const start = main.indexOf('function updateXrModeLink(')
-  const body = main.slice(start, main.indexOf('\n}\n', start))
-  assert.match(body, /link\.href = runtimeSwitchHref\(location\.search, 'webxr'\)/)
-  assert.match(body, /link\.href = runtimeSwitchHref\(location\.search, '8thwall'\)/)
-  assert.doesNotMatch(body, /link\.href = '\//, 'no fixed href is left')
+  assert.doesNotMatch(main, /xr-mode-link/)
+  assert.doesNotMatch(main, /function updateXrModeLink\(/)
+  assert.doesNotMatch(read('index.html'), /id="xr-mode-link"/)
 })
 
-test('a build that forces WebXR (the WebXR-only APK) hides the switch: its bundle has no 8th Wall to switch to', () => {
+test('FN-007: each debug flag is a token, so ?debug=probe,pose arms both', () => {
+  assert.equal(hasDebugFlag('probe', '?debug=probe,pose'), true)
+  assert.equal(hasDebugFlag('pose', '?debug=probe,pose'), true)
+  assert.equal(hasDebugFlag('probe', '?debug=PROBE'), true)
+  assert.equal(hasDebugFlag('probe', '?debug=pose'), false)
   const main = read('src/main.ts')
-  assert.match(main, /const buildRuntime = buildForcedRuntime\(import\.meta\.env\.VITE_AR_RUNTIME\)\n\s+const forcedMode = pageForcedRuntime\(searchParams\.get\('ar'\), import\.meta\.env\.VITE_AR_RUNTIME\)\n\s+if \(buildRuntime === 'webxr'\) \{\n\s+const modeLink = document\.getElementById\('xr-mode-link'\)\n\s+if \(modeLink\) modeLink\.classList\.add\('is-hidden'\)\n\s+\}/,
-    'hidden before the runtime is chosen, so a device with no WebXR, which returns early, never shows it either')
-  assert.match(main, /if \(nativeActive \|\| buildRuntime === 'webxr'\) \{\n(?:\s+\/\/[^\n]*\n)*\s+const modeLink = document\.getElementById\('xr-mode-link'\)\n\s+if \(modeLink\) modeLink\.classList\.add\('is-hidden'\)\n\s+\} else \{\n\s+updateXrModeLink\(use8thWall, use8thWall \? immersiveArAdvertised : engineInBundle\(desktopApp, buildRuntime\)\)/,
-    'and kept hidden once WebXR has started, where updateXrModeLink would offer the way back to 8th Wall')
-})
-
-test('FN-007: geo is a debug token like the others, so ?debug=geo,pose arms both', () => {
-  assert.equal(hasDebugFlag('geo', '?debug=geo,pose'), true)
-  assert.equal(hasDebugFlag('pose', '?debug=geo,pose'), true)
-  assert.equal(hasDebugFlag('geo', '?debug=GEO'), true)
-  assert.equal(hasDebugFlag('geo', '?debug=pose'), false)
-  const main = read('src/main.ts')
-  assert.match(main, /coords\.classList\.toggle\('debug-armed', hasDebugFlag\('geo'\)\)/)
   assert.doesNotMatch(main, /get\('debug'\) === /, 'no exact match on the whole value is left')
 })

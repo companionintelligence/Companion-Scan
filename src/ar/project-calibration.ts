@@ -30,21 +30,18 @@ import { twoPointToleranceM, type FrameFit } from '../world/frame-fit'
 import {
   baselineGuidance,
   checkPointGuidance,
-  headingStepCopy,
-  landmarkStepCopy,
   type BaselineGuidance,
 } from '../world/baseline-guidance'
 import {
   assessTwoPoint,
   buildOnePointCommit,
   buildTwoPointCommit,
-  mismatchCopy,
   readTap,
   resolveCommitOptions,
 } from './calibration-commit'
 import { isSameHeightRetry, isTapOnGround, mayWritePlaceFrame, tapHeightAboveGroundCm } from './ground-gate'
 import { IMPROVE_REFERENCE_LABEL, KEEP_REFERENCE_LABEL, RECORD_UNVERIFIED_LABEL, REPLACE_REFERENCE_LABEL } from './replace-copy'
-import { generationActions, improveShown, isUpgrade, keepShown, type GenerationHooks } from './replace-reference'
+import { generationActions, improveShown, isUpgrade, keepShown, replaceQuestionOpen, type GenerationHooks } from './replace-reference'
 import { ONE_POINT_LABEL, onePointOffered } from './one-point-offer'
 import { describeTracking } from './frame-epoch'
 import { createCalibrationTaps, type CalibrationTapSampler } from './calibration-taps'
@@ -66,16 +63,11 @@ import {
   CHECK_BLOCKED_STATUS,
   CHECK_SKIPPED_RETURN,
   CHECK_STEP_LABEL,
-  MISMATCH_COPY_POINTS,
-  MISMATCH_TITLE_POINTS,
   REVIEW_MISMATCH_STATUS,
   WRONG_PLACE_LABEL,
-  checkStageCard,
   fitReadout,
   labelCaption as labelCaptionFor,
-  markerName,
   noPhotoNote,
-  reviewCopy,
   uncomparedReadout,
 } from './constellation-copy'
 import { createGhostLayer, drawStoredConstellation, GHOST_GAP_NAME, GHOST_NAME } from './constellation-ghosts'
@@ -84,8 +76,12 @@ import { createReturnVisitAids, returnAidsEnabled, returnVisitMarkup } from './r
 import { fractionOfBox, listenForCanvasTaps } from './canvas-taps.ts'
 import { loadReferencePhotoInto, placeReferenceCrosshair } from './reference-photo-view.ts'
 import { disposeObject3D } from '../scene/dispose.ts'
+import { lucideIcon } from '../ui/icons.ts'
+import { MARKS_COPY, bothSet, findMark, lastFound, markDefaultName, markFound, markSelected, markSet, markStep, offerTitle, tooClose } from '../ui/fp/marks-copy.ts'
 
 const TRACKING_TIMEOUT_MS = 10_000
+/** Tracking that never started, as today's card said it (the design has no line for it). */
+const TRACKING_STALLED_TEXT = "Still not tracking. Check the camera isn't covered, or skip."
 /**
  * How long to wait for the ground plane to stabilise before offering to
  * proceed without it. A feature-poor room must stay scannable — the gate
@@ -157,6 +153,17 @@ export interface CalibrationResult {
 interface CalibrationOptions {
   provider: ARProvider
   project: Project
+  /** The place's name as the marks' words say it ("Line up the rooms in Home?"). Defaults to the project's name. */
+  placeName?: string
+  /** The coach's context line ("New room in Home"), read on each draw: the offer's and a later room's first line. */
+  context?: () => string
+  /**
+   * Ask first (A16): a place with no marks opens on the offer, and taps wait for Leave marks. A walk asks (src/main.ts);
+   * left out, a first calibration opens on mark 1, as a flow started by code does.
+   */
+  offerMarks?: boolean
+  /** The flow a re-anchor starts after the phone lost its place: mark 1's line is "Find mark 1 again so the rest of the walk lines up." */
+  afterTrackingLoss?: boolean
   /** The live AR canvas — tap position is read from real touch events on it. */
   canvas: HTMLCanvasElement
   /** Hit-tests a real screen tap (normalised 0-1 coords), not a fixed reticle. */
@@ -351,7 +358,6 @@ export function withdrawCalibrationDrawings(scene: THREE.Object3D | null | undef
  */
 export function runProjectCalibration(options: CalibrationOptions): Promise<CalibrationResult | null> {
   const existingFrame = options.project.spatialFrame
-  const isFirstCalibration = !existingFrame
   /** The sign rule for every bearing this flow writes: the current one, or the old one under `?bearing=1`. */
   const bearingConvention = bearingConventionFromSearch(typeof location === 'undefined' ? '' : location.search)
   /** The stored reference this session can actually be measured against. */
@@ -400,6 +406,15 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
   let offGroundTapY: number | null = null
 
   let stage: Stage = 'ground'
+  /** Leave marks was pressed on the offer (A16). A place with marks has no offer: its walk finds them (A25). */
+  /**
+   * Whether the place has marks to find (A25): a stored pair. A one-point frame has no second mark, so its walk is offered the
+   * marks like a place with none, as its card was told to walk 3 m or more like a first visit before wave 29.
+   */
+  const placeHasMarks = storedTwoPoint !== null
+  let marksChosen = placeHasMarks || !options.offerMarks
+  /** Leaving marks, the marks whose name was given with Next after their tap (A16a): mark 1's Next is today's confirm. */
+  const named: Partial<Record<MarkerId, true>> = {}
   const points: Record<MarkerId, Vec3 | null> = { landmark: null, heading: null, check: null }
   /**
    * Each marker as it was tapped, with the height it was tapped at. `points` holds the heading marker and the check point at
@@ -502,57 +517,83 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
 
   const overlay = document.createElement('section')
   overlay.id = 'project-calibration'
+  // The design's marks (wave 29, A16 and A25; docs/factory/29-footprint-redesign/0010): the plate takes the coach's place
+  // under the top row, the card sits under it or, while marks are left, at the foot over the well, and Cancel fills the
+  // well. Every id below is today's, which the flow and its tests read.
+  overlay.className = 'fp-marks'
   overlay.innerHTML = `
     <div class="project-calibration-backdrop"></div>
-      <div id="project-calibration-reference" class="project-calibration-reference" hidden>
-        <div class="project-calibration-reference-head">
-          <span id="project-calibration-reference-title">Last time</span>
-          <span id="project-calibration-reference-label" class="project-calibration-reference-label" hidden></span>
+    <div class="fp-marks-top">
+      <div id="project-calibration-plate" class="fp-coach fp-marks-plate is-glass" aria-live="polite">
+        <div id="project-calibration-eyebrow" class="fp-coach-ctx"></div>
+        <h2 id="project-calibration-title" class="fp-coach-line"></h2>
+        <p id="project-calibration-copy" class="fp-coach-hint"></p>
+      </div>
+      <div id="project-calibration-card" class="project-calibration-card is-glass" role="dialog" aria-modal="true" aria-labelledby="project-calibration-title" aria-describedby="project-calibration-status">
+        <div id="project-calibration-offer" class="fp-marks-offer" hidden>
+          <div id="project-calibration-context" class="fp-coach-ctx"></div>
+          <h3 id="project-calibration-offer-title" class="fp-marks-offer-title"></h3>
+          <p class="fp-marks-offer-body">${MARKS_COPY.offerBody}</p>
+          <button id="project-calibration-leave" type="button" class="fp-btn is-primary is-block is-camera">${lucideIcon('map-pin', { size: '20px', className: 'fp-icon' })}<span class="fp-btn-label">${MARKS_COPY.leaveMarks}</span></button>
         </div>
-        <figure id="project-calibration-reference-figure" class="project-calibration-reference-figure" hidden>
-          <img id="project-calibration-reference-img" alt="The camera view when this marker was placed, with a crosshair on the exact spot that was tapped" />
-          <span id="project-calibration-reference-crosshair" class="project-calibration-crosshair" aria-hidden="true"></span>
-        </figure>
-        <p id="project-calibration-reference-note" class="project-calibration-reference-note" hidden></p>
+        <ol id="project-calibration-steps" class="project-calibration-steps" hidden>
+          <li data-step="ground">Ground</li>
+          <li data-step="landmark">Landmark</li>
+          <li data-step="heading">Heading</li>
+          <li data-step="check">${CHECK_STEP_LABEL}</li>
+        </ol>
+        <div class="fp-marks-ask">
+          <div id="project-calibration-reference" class="project-calibration-reference" hidden>
+            <div class="project-calibration-reference-head">
+              <span id="project-calibration-reference-title">Last time</span>
+              <span id="project-calibration-reference-label" class="project-calibration-reference-label" hidden></span>
+            </div>
+            <figure id="project-calibration-reference-figure" class="project-calibration-reference-figure" hidden>
+              <img id="project-calibration-reference-img" alt="The camera view when this mark was left, with a crosshair on the spot that was tapped" />
+              <span id="project-calibration-reference-crosshair" class="project-calibration-crosshair" aria-hidden="true"></span>
+            </figure>
+            <p id="project-calibration-reference-note" class="project-calibration-reference-note" hidden></p>
+          </div>
+          <div id="project-calibration-status" class="project-calibration-status" role="status">Waiting for AR tracking...</div>
+        </div>
+        <div id="project-calibration-mark-photos" class="fp-mark-photos" hidden>
+          <figure><img id="project-calibration-mark-photo-landmark" alt="Mark 1, when it was left" hidden /><figcaption id="project-calibration-mark-name-landmark"></figcaption></figure>
+          <figure><img id="project-calibration-mark-photo-heading" alt="Mark 2, when it was left" hidden /><figcaption id="project-calibration-mark-name-heading"></figcaption></figure>
+        </div>
+        ${returnVisitMarkup()}
+        <div id="project-calibration-hold" class="project-calibration-hold" aria-hidden="true" hidden></div>
+        <div id="project-calibration-tapnote" class="project-calibration-ground" data-state="warn" hidden></div>
+        <div id="project-calibration-ground" class="project-calibration-ground" hidden></div>
+        <div id="project-calibration-tracking" class="project-calibration-ground" hidden></div>
+        <div id="project-calibration-separation" class="project-calibration-separation" hidden></div>
+        <div id="project-calibration-fit" class="project-calibration-fit" role="status" hidden></div>
+        <div id="project-calibration-chip" class="project-calibration-separation" hidden></div>
+        <label id="project-calibration-label-field" class="project-calibration-label-field fp-field" hidden>
+          <span id="project-calibration-label-caption" class="fp-sr-only">Name this mark</span>
+          <span class="fp-input"><input id="project-calibration-label-input" class="fp-input-el" type="text" maxlength="60" autocomplete="off"
+                 placeholder="${MARKS_COPY.namePlaceholder}" /></span>
+        </label>
+        <div class="project-calibration-actions">
+          <button id="project-calibration-confirm" type="button" class="fp-btn is-primary is-block is-camera" hidden>${MARKS_COPY.next}</button>
+          <button id="project-calibration-named" type="button" class="fp-btn is-primary is-block is-camera" hidden>${MARKS_COPY.next}</button>
+          <button id="project-calibration-commit" type="button" class="fp-btn is-primary is-block is-camera" hidden>${MARKS_COPY.startWalk}</button>
+          <button id="project-calibration-skip-ground" type="button" class="fp-btn is-primary is-block is-camera" hidden>${MARKS_COPY.setAnyway}</button>
+          <button id="project-calibration-replace" type="button" class="fp-btn is-primary is-block is-camera" hidden>${MARKS_COPY.tryAgain}</button>
+          <button id="project-calibration-check" type="button" class="fp-btn is-secondary is-block is-camera" hidden></button>
+          <button id="project-calibration-skip" type="button" class="fp-btn is-secondary is-block is-camera">${MARKS_COPY.notNow}</button>
+          <button id="project-calibration-adjust" type="button" class="fp-btn is-text" hidden>${ADJUST_POINT_LABEL}</button>
+          <button id="project-calibration-override" type="button" class="fp-btn is-text" hidden>${REPLACE_REFERENCE_LABEL}</button>
+          <button id="project-calibration-improve" type="button" class="fp-btn is-text" hidden>${IMPROVE_REFERENCE_LABEL}</button>
+          <button id="project-calibration-keep" type="button" class="fp-btn is-text" hidden>${KEEP_REFERENCE_LABEL}</button>
+          <button id="project-calibration-wrong-place" type="button" class="fp-btn is-text" hidden>${WRONG_PLACE_LABEL}</button>
+          <button id="project-calibration-fallback" type="button" class="fp-btn is-text" hidden>${ONE_POINT_LABEL}</button>
+        </div>
+        <p id="project-calibration-cost" class="fp-marks-cost" hidden>${MARKS_COPY.skipCost}</p>
       </div>
-      ${returnVisitMarkup()}
-    <div class="project-calibration-card" role="dialog" aria-modal="true" aria-labelledby="project-calibration-title">
-      <div class="project-calibration-eyebrow">Project alignment</div>
-      <ol id="project-calibration-steps" class="project-calibration-steps">
-        <li data-step="ground">Ground</li>
-        <li data-step="landmark">Landmark</li>
-        <li data-step="heading">Heading</li>
-        <li data-step="check">${CHECK_STEP_LABEL}</li>
-      </ol>
-      <h2 id="project-calibration-title">${isFirstCalibration ? 'Set this project&apos;s world frame' : 'Align this scan to the project'}</h2>
-      <p id="project-calibration-copy">Tap a spot on the ground to mark this project&apos;s origin.</p>
-      <div id="project-calibration-status" class="project-calibration-status" role="status">Waiting for AR tracking...</div>
-      <div id="project-calibration-hold" class="project-calibration-hold" aria-hidden="true" hidden></div>
-      <div id="project-calibration-tapnote" class="project-calibration-ground" data-state="warn" hidden></div>
-      <div id="project-calibration-ground" class="project-calibration-ground" hidden></div>
-      <div id="project-calibration-tracking" class="project-calibration-ground" hidden></div>
-      <div id="project-calibration-separation" class="project-calibration-separation" hidden></div>
-      <div id="project-calibration-fit" class="project-calibration-fit" role="status" hidden></div>
-      <div id="project-calibration-chip" class="project-calibration-separation" hidden></div>
-      <label id="project-calibration-label-field" class="project-calibration-label-field" hidden>
-        <span id="project-calibration-label-caption">Name this feature</span>
-        <input id="project-calibration-label-input" type="text" maxlength="60" autocomplete="off"
-               placeholder="e.g. north door frame" />
-      </label>
-      <div class="project-calibration-actions">
-        <button id="project-calibration-confirm" type="button" class="project-calibration-link project-calibration-link-promoted" hidden>Confirm landmark</button>
-        <button id="project-calibration-commit" type="button" class="project-calibration-link project-calibration-link-promoted" hidden>Use this alignment</button>
-        <button id="project-calibration-check" type="button" class="project-calibration-link" hidden></button>
-        <button id="project-calibration-replace" type="button" class="project-calibration-link" hidden>Re-place points</button>
-        <button id="project-calibration-adjust" type="button" class="project-calibration-link" hidden>${ADJUST_POINT_LABEL}</button>
-        <button id="project-calibration-override" type="button" class="project-calibration-link" hidden>${REPLACE_REFERENCE_LABEL}</button>
-        <button id="project-calibration-improve" type="button" class="project-calibration-link" hidden>${IMPROVE_REFERENCE_LABEL}</button>
-        <button id="project-calibration-keep" type="button" class="project-calibration-link" hidden>${KEEP_REFERENCE_LABEL}</button>
-        <button id="project-calibration-wrong-place" type="button" class="project-calibration-link" hidden>${WRONG_PLACE_LABEL}</button>
-        <button id="project-calibration-skip-ground" type="button" class="project-calibration-link project-calibration-link-promoted" hidden>Place anchor without floor check</button>
-        <button id="project-calibration-fallback" type="button" class="project-calibration-link" hidden>${ONE_POINT_LABEL}</button>
-        <button id="project-calibration-skip" type="button" class="project-calibration-link">Continue uncalibrated</button>
-      </div>
+    </div>
+    <div id="project-calibration-ring" class="fp-marks-ring" aria-hidden="true" hidden></div>
+    <div id="project-calibration-well" class="fp-marks-well is-glass" hidden>
+      <button id="project-calibration-cancel" type="button" class="fp-btn is-secondary is-block is-camera">${MARKS_COPY.cancel}</button>
     </div>`
   document.body.appendChild(overlay)
 
@@ -580,6 +621,13 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
   const improveBtn = pick<HTMLButtonElement>('project-calibration-improve')
   const keepBtn = pick<HTMLButtonElement>('project-calibration-keep')
   const referenceEl = pick<HTMLElement>('project-calibration-reference')
+  const markPhotos = pick<HTMLElement>('project-calibration-mark-photos')
+  const markPhotoParts = (['landmark', 'heading'] as const).map((id) => ({
+    id,
+    img: pick<HTMLImageElement>(`project-calibration-mark-photo-${id}`),
+    name: pick<HTMLElement>(`project-calibration-mark-name-${id}`),
+  }))
+  let markPhotosLoaded = false
   const referenceTitle = pick<HTMLElement>('project-calibration-reference-title')
   const referenceLabel = pick<HTMLElement>('project-calibration-reference-label')
   const referenceFigure = pick<HTMLElement>('project-calibration-reference-figure')
@@ -589,6 +637,18 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
   const labelField = pick<HTMLElement>('project-calibration-label-field')
   const labelCaption = pick<HTMLElement>('project-calibration-label-caption')
   const labelInput = pick<HTMLInputElement>('project-calibration-label-input')
+  const eyebrow = pick<HTMLElement>('project-calibration-eyebrow')
+  const plate = pick<HTMLElement>('project-calibration-plate')
+  const card = pick<HTMLElement>('project-calibration-card')
+  const offerEl = pick<HTMLElement>('project-calibration-offer')
+  const contextEl = pick<HTMLElement>('project-calibration-context')
+  const offerTitleEl = pick<HTMLElement>('project-calibration-offer-title')
+  const leaveBtn = pick<HTMLButtonElement>('project-calibration-leave')
+  const namedBtn = pick<HTMLButtonElement>('project-calibration-named')
+  const costEl = pick<HTMLElement>('project-calibration-cost')
+  const ringEl = pick<HTMLElement>('project-calibration-ring')
+  const wellEl = pick<HTMLElement>('project-calibration-well')
+  const cancelBtn = pick<HTMLButtonElement>('project-calibration-cancel')
 
   // ── Scene decals ────────────────────────────────────────────────────────
   // Everything placed while the flow is running lives under `placement`, which
@@ -674,6 +734,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     ensureScene,
     loadReferencePhoto: options.loadReferencePhoto,
     shownPhoto: () => (referenceFigure.hidden ? null : shownReferenceRole),
+    // A25 shows the mark being found in the card, and both marks there on a mismatch (A25b3): no panel above it.
+    comparePanel: false,
   })
 
   function refreshSelectionVisuals(): void {
@@ -1065,6 +1127,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
    * typed for a marker is kept, so a name typed at the heading step is still there.
    */
   function labelTarget(): MarkerId | null {
+    // Leaving marks, the field shows with "Mark 1 set. Name it so you can find it again." and goes with its Next.
+    if (marksMode() === 'marks') return namingMarker()
     if (stage === 'check') return null
     const active = activeMarker()
     if (active) return active
@@ -1080,10 +1144,13 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
   }
 
   function storedLabelFor(id: MarkerId): string {
-    if (id === 'check') return storedTwoPoint?.checkPoints?.[0]?.label ?? ''
-    const pair = storedTwoPoint?.pointLabels
-    if (!pair) return ''
-    return (id === 'landmark' ? pair[0] : pair[1]) ?? ''
+    // A record from disk or another device is read defensively, as ./return-visit-aids.ts reads it: a label that is not
+    // text, or labels that are not a list, name nothing (a string's letters are not names).
+    const text = (value: unknown): string => typeof value === 'string' ? value : ''
+    if (id === 'check') return text(storedTwoPoint?.checkPoints?.[0]?.label)
+    const pair: unknown = storedTwoPoint?.pointLabels
+    if (!Array.isArray(pair)) return ''
+    return text(id === 'landmark' ? pair[0] : pair[1])
   }
 
   function positionCrosshair(tapPoint: { x: number; y: number }): void {
@@ -1160,6 +1227,33 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         ? 'This point’s photo never finished uploading, so it is not on this device. Place it from memory.'
         : 'The saved photo could not be loaded. Place this marker from memory.'
     })
+  }
+
+  /**
+   * A25b3: a later room whose marks don't match shows both stored marks with their names, so the person can check the spots
+   * they tapped. Loaded once, the first time the mismatch shows; a mark with no photo shows its name alone.
+   */
+  function renderMarkPhotos(): void {
+    const shown = marksMode() === 'find' && stage === 'mismatch' && storedTwoPoint !== null
+    show(markPhotos, shown)
+    if (!shown || markPhotosLoaded) return
+    markPhotosLoaded = true
+    const load = options.loadReferencePhoto
+    for (const part of markPhotoParts) {
+      setText(part.name, storedName(part.id) ?? markDefaultName(markNumber(part.id)))
+      const photo = storedPhotoFor(part.id)
+      if (!photo || !load) continue
+      void loadReferencePhotoInto({
+        photo,
+        load,
+        img: part.img,
+        isCurrent: () => !closed,
+        keepObjectUrl: (url) => objectUrls.push(url),
+        reveal: () => show(part.img, true),
+        // The design draws the photos without the tap's crosshair: they are for recognising the feature.
+        placeCrosshair: () => {},
+      })
+    }
   }
 
   /**
@@ -1318,6 +1412,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     renderTrackingReadout()
     renderSeparation()
     renderReference()
+    renderMarkPhotos()
     renderLabelField()
     renderConstellation()
     refreshFloorGrid()
@@ -1325,71 +1420,178 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     const farEnough = sep !== null && sep >= MIN_POINT_SEPARATION_M
     aids.render({ stage, landmark: points.landmark, separationM: sep, comparedByFit: livePreview?.comparison.checkedBy === 'constellation' })
 
-    show(confirmBtn, stage === 'landmark' && !!points.landmark)
-    show(commitBtn, stage === 'review')
-    show(replaceBtn, stage === 'review' || stage === 'mismatch')
+    // Which of the design's three cards this is (A16, A25): the offer, leaving marks, or finding them on a later walk.
+    const mode = marksMode()
+    overlay.dataset['mode'] = mode
+    // The flow's stage, for a test to wait on: the words no longer name it.
+    overlay.dataset['stage'] = stage
+    const place = options.placeName ?? options.project.name
+    const naming = namingMarker()
+    const noFloor = stage === 'ground'
+      && !groundWaitOverridden
+      && !options.ground()?.locked
+      && trackingEverEstablished
+      && Date.now() - groundWaitStartedAt > GROUND_WAIT_TIMEOUT_MS
+    const trackingStalled = stage === 'ground' && !trackingEverEstablished && Date.now() - trackingWaitStartedAt > TRACKING_TIMEOUT_MS
+    const tooCloseNow = stage === 'review' && !farEnough && points.heading !== null
+
+    show(offerEl, mode === 'offer')
+    setText(contextEl, options.context?.() ?? '')
+    setText(offerTitleEl, offerTitle(place))
+    show(confirmBtn, mode !== 'offer' && stage === 'landmark' && !!points.landmark)
+    // Next for mark 2 or 3, in review or in the check stage a first calibration opens after mark 2. Mark 1's Next is today's Confirm.
+    show(namedBtn, mode === 'marks' && naming !== null && naming !== 'landmark')
+    show(commitBtn, mode === 'find' ? stage === 'review' : marksDone())
+    show(replaceBtn, stage === 'mismatch' || (mode === 'find' && stage === 'review'))
     show(overrideBtn, stage === 'mismatch')
     // One button for the whole flow, so its words follow the floor check on every draw, in both directions: a tap that was off the floor
-    // and is moved onto it, or Re-place points, gives the replacement back.
+    // and is moved onto it, or Try again, gives the replacement back.
     const keepLabel = keepingPairReplacesReference() ? REPLACE_REFERENCE_LABEL : RECORD_UNVERIFIED_LABEL
     if (overrideBtn.textContent !== keepLabel) overrideBtn.textContent = keepLabel
     show(wrongPlaceBtn, stage === 'mismatch' && !!options.onWrongPlace)
-    show(
-      skipGround,
-      stage === 'ground'
-        && !groundWaitOverridden
-        && !options.ground()?.locked
-        && trackingEverEstablished
-        && Date.now() - groundWaitStartedAt > GROUND_WAIT_TIMEOUT_MS,
-    )
-    show(improveBtn, improveShown(options.generation, { stage, hasLandmark: !!points.landmark, stored: existingFrame }))
-    show(keepBtn, keepShown(options.generation))
+    show(skipGround, mode !== 'offer' && noFloor)
+    show(improveBtn, mode !== 'offer' && improveShown(options.generation, { stage, hasLandmark: !!points.landmark, stored: existingFrame }))
+    show(keepBtn, mode !== 'offer' && keepShown(options.generation))
     // Not offered on a Place that has a two-point frame: a one-point scan would sit in another frame (one-point-offer.ts).
-    show(fallbackBtn, onePointOfferNow())
+    show(fallbackBtn, mode !== 'offer' && onePointOfferNow())
     commitBtn.disabled = !farEnough || checkBlocked()
+    // Leaving marks, the check point is the third mark, after the second is named; a later room keeps today's words for it.
+    if (mode === 'marks') {
+      show(checkBtn, marksDone() && checkPlan.offered && !points.check)
+      if (checkBtn.textContent !== MARKS_COPY.addThird) checkBtn.textContent = MARKS_COPY.addThird
+    } else if (mode === 'offer') show(checkBtn, false)
+    // Not now on the offer, Skip lining up on a later room. Leaving marks, Cancel in the well goes back to the offer.
+    show(skip, mode !== 'marks')
+    const skipLabel = mode === 'offer' ? MARKS_COPY.notNow : MARKS_COPY.skip
+    if (skip.textContent !== skipLabel) skip.textContent = skipLabel
+    show(costEl, mode === 'find')
+    // Both marks set (A16b4): the card sits at the foot with no plate and no Cancel; Add a third mark brings Cancel back.
+    const doneCard = marksDone()
+    overlay.classList.toggle('is-done', doneCard)
+    show(wellEl, mode === 'marks' && !doneCard)
+    // The ring sits on the floor under the centre of the view on every marks step (A16a to A16b5).
+    show(ringEl, mode === 'marks')
 
-    let defaultStatus = ''
-    if (stage === 'ground') {
-      // Without this the ground stage inherited the landmark stage's copy and
-      // told the user to tap the ground before tapping was possible.
-      title.textContent = isFirstCalibration ? "Set this project's world frame" : 'Align this scan to the project'
-      copy.textContent = 'Sweep the floor slowly. The grid settles onto the real floor, then placement unlocks.'
-    } else if (stage === 'landmark') {
-      title.textContent = isFirstCalibration ? "Set this project's world frame" : 'Align this scan to the project'
-      copy.textContent = aids.landmarkCopy() ?? landmarkStepCopy(visitSteps)
-      defaultStatus = points.landmark
-        ? 'Landmark placed. Tap it to move it, or confirm to place the heading marker.'
-        : 'Tap the ground to place the landmark.'
-    } else if (stage === 'heading') {
-      title.textContent = 'Place the heading marker'
-      copy.textContent = aids.headingCopy() ?? headingStepCopy(storedTwoPoint?.separationM, visitSteps)
-      defaultStatus = 'Tap the ground to place the heading marker.'
-    } else if (stage === 'check') {
-      const card = checkStageCard(checkPlan.stored, visitSteps)
-      title.textContent = card.title
-      copy.textContent = card.copy
-      defaultStatus = card.status
-    } else if (stage === 'review') {
-      title.textContent = 'Check the alignment'
-      copy.textContent = reviewCopy(points.check !== null)
-      defaultStatus = !farEnough
-        ? 'The markers are too close together to fix a reliable heading.'
-        : checkBlocked()
-          ? CHECK_BLOCKED_STATUS
-          : livePreview?.comparison.verdict.status === 'mismatch'
-            ? REVIEW_MISMATCH_STATUS
-            : 'Ready to commit.'
-    } else if (stage === 'mismatch') {
-      // Three points compared by a fit say what they found in the readout under the card; a pair has one sentence, as it always did.
-      const ofPoints = mismatchComparison?.checkedBy === 'constellation'
-      title.textContent = ofPoints ? MISMATCH_TITLE_POINTS : 'These markers do not match the stored pair'
-      copy.textContent = ofPoints ? MISMATCH_COPY_POINTS : mismatchCopy(mismatchResidualM)
-      defaultStatus = 'Not committed yet.'
+    // The plate: the step, its sentence and a hint while marks are left; the coach's context and "Find the marks first."
+    // on a later room; nothing on the offer, or once both marks are set.
+    let step = ''
+    let line = ''
+    let hint = ''
+    if (mode === 'find') {
+      step = options.context?.() ?? ''
+      line = MARKS_COPY.findFirst
+    } else if (mode === 'marks') {
+      // The plate keeps the step while its mark is named (A16a), and says nothing once both are set.
+      const at: MarkerId | null = naming
+        ?? (stage === 'ground' || stage === 'landmark' ? 'landmark' : stage === 'heading' ? 'heading' : stage === 'check' ? 'check' : null)
+      if (naming === null && tooCloseNow) {
+        step = markStep(2)
+        line = tooClose(sep ?? 0)
+        hint = MARKS_COPY.tooCloseHint
+      } else if (at === 'landmark') {
+        step = markStep(1)
+        line = MARKS_COPY.mark1Line
+        hint = MARKS_COPY.mark1Hint
+      } else if (at === 'heading') {
+        step = markStep(2)
+        line = MARKS_COPY.mark2Line
+      } else if (at === 'check') {
+        step = MARKS_COPY.mark3Step
+        line = MARKS_COPY.mark3Line
+      }
+      // A tap turned away, or one being read, says so where the person is looking: on the plate.
+      if (line && transientStatus) {
+        line = transientStatus
+        hint = ''
+      }
     }
-    // The ground stage's copy is owned by update(), which computes it from the
-    // tracking/floor timers and writes it before calling here — so this must
-    // not clobber it with an empty default. Placement stages are owned here.
-    if (stage !== 'ground') setText(status, transientStatus ?? aids.statusLine(defaultStatus))
+    setText(eyebrow, step)
+    setText(title, line)
+    setText(copy, hint)
+    show(copy, hint !== '')
+    show(plate, line !== '')
+
+    // The card's line.
+    let body = ''
+    if (mode === 'marks') {
+      if (trackingStalled) body = TRACKING_STALLED_TEXT
+      else if (noFloor) body = MARKS_COPY.noFloor
+      else if (naming !== null) body = markSet(markNumber(naming))
+      else if (marksDone()) body = checkBlocked() ? CHECK_BLOCKED_STATUS : bothSet(place)
+      if (transientStatus && !line) body = transientStatus
+    } else if (mode === 'find') {
+      if (trackingStalled) body = TRACKING_STALLED_TEXT
+      else if (noFloor) body = MARKS_COPY.noFloor
+      else if (transientStatus) body = transientStatus
+      else if (stage === 'mismatch') body = MARKS_COPY.mismatch
+      else if (stage === 'ground' || stage === 'landmark') body = options.afterTrackingLoss ? MARKS_COPY.findAgain : findMark(1, storedName('landmark'))
+      else if (stage === 'heading') body = markFound(1, storedName('heading'))
+      else if (stage === 'check') body = markFound(2, storedName('check'))
+      else if (stage === 'review') {
+        body = aids.statusLine(!farEnough
+          ? 'The markers are too close together to fix a reliable heading.'
+          : checkBlocked()
+            ? CHECK_BLOCKED_STATUS
+            : livePreview?.comparison.verdict.status === 'mismatch'
+              ? REVIEW_MISMATCH_STATUS
+              : lastFound(points.check ? 3 : 2))
+      }
+    }
+    setText(status, body)
+    show(status, body !== '')
+    // Leaving marks, the card shows only when it asks something; the offer and a later room always show theirs. A replace question
+    // open in its place keeps it put away: the question gives it back when it is answered.
+    if (!replaceQuestionOpen(overlay)) show(card, mode !== 'marks' || body !== '' || !skipGround.hidden)
+  }
+
+  /** The offer until Leave marks on a place with no marks, then leaving them; a place with marks finds them. */
+  function marksMode(): 'offer' | 'marks' | 'find' {
+    return placeHasMarks ? 'find' : marksChosen ? 'marks' : 'offer'
+  }
+
+  /**
+   * Leaving marks, the mark just tapped that waits for its name and Next (A16a), or null. Mark 1 waits in the landmark stage
+   * (its Next is today's Confirm); marks 2 and 3 wait in review, where a tap after mark 2 lands (marks mode opens no check
+   * step by itself: mark 3 is asked for from the done card).
+   */
+  function namingMarker(): MarkerId | null {
+    return selected ? null : unnamedMarker()
+  }
+
+  /**
+   * Leaving marks, the mark placed and not yet named, whether or not another is picked up to be moved. A mark picked up
+   * while mark 2 waits for its name leaves mark 2 waiting: the done card, and the commit, wait for its Next.
+   */
+  function unnamedMarker(): MarkerId | null {
+    if (marksMode() !== 'marks') return null
+    if (stage === 'landmark') return points.landmark ? 'landmark' : null
+    if (stage !== 'review') return null
+    // Mark 2 too close to mark 1 is tapped again before it is named (A16b2).
+    if ((separation() ?? 0) < MIN_POINT_SEPARATION_M) return null
+    if (points.heading && !named.heading) return 'heading'
+    if (points.check && !named.check) return 'check'
+    return null
+  }
+
+  /** Leaving marks, the done card (A16b4): in review with a usable pair, and every mark placed named. */
+  function marksDone(): boolean {
+    if (marksMode() !== 'marks' || stage !== 'review' || unnamedMarker() !== null) return false
+    return !!points.heading && (separation() ?? 0) >= MIN_POINT_SEPARATION_M
+  }
+
+  /** What a mark is saved as: its name, or its number when the field was left empty. */
+  function nameFor(id: MarkerId): string {
+    return labels[id].trim() || markDefaultName(markNumber(id))
+  }
+
+  function markNumber(id: MarkerId): 1 | 2 | 3 {
+    return id === 'landmark' ? 1 : id === 'heading' ? 2 : 3
+  }
+
+  /** A stored mark's name for "Find mark 1: Door frame by the hall.", or null when it has none or only its number. */
+  function storedName(id: MarkerId): string | null {
+    const label = storedLabelFor(id).trim()
+    return label && label !== markDefaultName(markNumber(id)) ? label : null
   }
 
   const update = () => {
@@ -1399,11 +1601,6 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     }
 
     if (!options.provider.isTracking()) {
-      const stalled = !trackingEverEstablished && Date.now() - trackingWaitStartedAt > TRACKING_TIMEOUT_MS
-      setText(status, stalled
-        ? "Still not tracking — check the camera isn't covered, or Continue uncalibrated."
-        : 'Waiting for stable AR tracking. Slowly look around the floor.')
-      skip.classList.toggle('project-calibration-link-promoted', stalled)
       renderStage()
       return
     }
@@ -1417,17 +1614,12 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     // Environment-scan step (ticket 0003): tracking being alive is not the same
     // as the floor being mapped, and the ground plane is the reference both
     // markers get projected onto — so it must exist before either is placed.
+    // Until then the card says nothing, and after 20 s it says the floor isn't found yet (renderStage).
     if (!groundWaitOverridden && !options.ground()?.locked) {
-      const waited = Date.now() - groundWaitStartedAt > GROUND_WAIT_TIMEOUT_MS
-      setText(status, waited
-        ? 'Still mapping the floor. Keep sweeping, or place the anchor without the floor check.'
-        : 'Scanning the environment. Point the device at the floor and move slowly.')
-      skip.classList.remove('project-calibration-link-promoted')
       renderStage()
       return
     }
 
-    skip.classList.remove('project-calibration-link-promoted')
     stage = 'landmark'
     transientStatus = null
     renderStage()
@@ -1482,16 +1674,15 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       const collected: PendingReferencePhoto[] = []
       for (const id of MARKER_IDS) {
         const photo = await photoFlow.settle({ role: ROLE_OF[id], task: photoTasks[id], marker: points[id], tap: tapPoints[id] })
-        if (photo) collected.push({ ...photo, label: labels[id].trim() || null })
+        if (photo) collected.push({ ...photo, label: nameFor(id) })
       }
       return collected
     }
 
     /** `pointLabels` for the stored frame, or undefined when neither was named. */
-    function committedLabels(): [string, string] | undefined {
-      const a = labels.landmark.trim()
-      const b = labels.heading.trim()
-      return a || b ? [a, b] : undefined
+    /** The pair's names for the stored frame. A mark left unnamed saves as its number, "Mark 1" (A16's build note). */
+    function committedLabels(): [string, string] {
+      return [nameFor('landmark'), nameFor('heading')]
     }
 
     /**
@@ -1527,6 +1718,9 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
      */
     async function commitTwoPoint(override: boolean): Promise<void> {
       if (commitInFlight || !mapIsSteady()) return
+      // Leaving marks, Start the walk is on the card only once both marks are named (A16b4): a script's press before then is
+      // the button a person cannot reach.
+      if (marksMode() === 'marks' && !marksDone()) return
       // The landmark marker as it is when the button is pressed: what the photo wait is checked against afterwards.
       const pressedLandmark = points.landmark
       // The check marker too: a tap that was being read when the button was pressed can land on it during the photo wait.
@@ -1562,6 +1756,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         mismatchResidualM = verdict.residualM
         mismatchComparison = verdict.comparison
         stage = 'mismatch'
+        // What the step said last (a check point skipped, a tap read) is not the news now: the mismatch is.
+        transientStatus = ''
         renderStage()
         return
       }
@@ -1618,7 +1814,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         frameBearingDeg: frameBearing(),
         bearingConvention,
         pointLabels: committedLabels(),
-        checkPointLabel: labels.check,
+        checkPointLabel: nameFor('check'),
         calibratedAt: new Date().toISOString(),
         tap,
         floorCheckBypassed: bypassed,
@@ -1719,12 +1915,16 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         if (near) {
           selected = near
           refreshSelectionVisuals()
-          transientStatus = `${markerName(near)} selected — tap where it should go.`
+          transientStatus = markSelected(markNumber(near))
           return
         }
         if (stage === 'landmark') target = 'landmark'
         else if (stage === 'heading') target = 'heading'
         else if (stage === 'check') target = 'check'
+        // Mark 2 too close to mark 1 (A16b2), or waiting for its name: the next tap is mark 2 again. Mark 3 waiting for its name
+        // is moved by a tap the same way.
+        else if (stage === 'review' && marksMode() === 'marks' && ((separation() ?? 0) < MIN_POINT_SEPARATION_M || namingMarker() === 'heading')) target = 'heading'
+        else if (stage === 'review' && marksMode() === 'marks' && namingMarker() === 'check') target = 'check'
         else {
           transientStatus = 'Tap a marker to select it, then tap where it should go.'
           return
@@ -1738,6 +1938,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       // that was already confirmed is photographed again below.
       tapPoints[target] = tapPoint
       photoTasks[target] = null
+      // A mark moved keeps its name: the name says which feature it is, and it was given at the mark's Next. (Asking again would
+      // turn the next tap, meant for mark 3, into a move of mark 2.)
       // The height it was tapped at, before it is drawn at the landmark's: a fit compares heights (./constellation-flow.ts).
       tappedAt[target] = position
       // And whether that tap was accepted off the floor, which is a bypass of the floor check for as long as this tap is the marker's.
@@ -1768,12 +1970,13 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         // A usable heading marker opens the check-point step when this visit takes one by default; otherwise, and once the
         // check point is placed, the person is in review. A pair under the minimum stays in review to be fixed (./constellation-flow.ts).
         // A heading marker moved during the check step is still the step's business: the person has not placed the check point yet.
-        if (stage === 'heading') stage = checkPlan.automatic && (separation() ?? 0) >= MIN_POINT_SEPARATION_M ? 'check' : 'review'
+        // Leaving marks, mark 2 goes to its name and then the done card, where Add a third mark opens the step (A16b4, A16b5).
+        if (stage === 'heading') stage = checkPlan.automatic && marksMode() !== 'marks' && (separation() ?? 0) >= MIN_POINT_SEPARATION_M ? 'check' : 'review'
         else if (stage === 'check' && (target === 'check' || (separation() ?? 0) < MIN_POINT_SEPARATION_M)) stage = 'review'
         if (Math.abs(disagreement) > MARKER_HEIGHT_DISAGREEMENT_M) {
           const cm = Math.abs(Math.round(disagreement * 100))
           transientStatus =
-            `That point measured ${cm} cm ${disagreement > 0 ? 'above' : 'below'} the landmark — one of the two is probably not on the floor.`
+            `That mark measured ${cm} cm ${disagreement > 0 ? 'above' : 'below'} mark 1. One of the two is probably not on the floor.`
         }
       }
       // The landmark was photographed where it was at Confirm, so a move after that needs a new photo, taken now, while
@@ -1795,7 +1998,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       // unestablished ground plane, and a mismatch must be resolved by an
       // explicit choice rather than by another stray tap. Nor is anything moved
       // while a commit waits for its photos: they are of the markers as they are.
-      if (stage === 'ground' || stage === 'mismatch' || commitInFlight) return
+      if (stage === 'ground' || stage === 'mismatch' || commitInFlight || !marksChosen) return
 
       const begunIn = stage
       // Read before the hit test answers: where the camera is now is where this touch was made from.
@@ -1868,6 +2071,28 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     })
 
     skip.addEventListener('click', () => close(null))
+    leaveBtn.addEventListener('click', () => {
+      marksChosen = true
+      renderStage()
+    })
+    namedBtn.addEventListener('click', () => {
+      const id = namingMarker()
+      if (id) named[id] = true
+      renderStage()
+    })
+    // Cancel, on every step of leaving marks: back to the offer, with nothing kept. The floor gate is not passed by it.
+    cancelBtn.addEventListener('click', () => {
+      const wasGround = stage === 'ground'
+      replaceBtn.click()
+      if (wasGround) stage = 'ground'
+      for (const id of MARKER_IDS) {
+        labels[id] = ''
+        delete named[id]
+      }
+      labelFieldFor = null
+      marksChosen = !options.offerMarks
+      renderStage()
+    })
     skipGround.addEventListener('click', () => {
       // The floor check is bypassed for the whole flow from here (`floorCheckBypassed()`).
       groundWaitOverridden = true
@@ -1902,6 +2127,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         delete tappedAt[id]
         // And so does a tap that was accepted off the floor, and the height the gate last turned away: the gate begins again.
         delete offFloorMarkers[id]
+        // A mark taken away is asked for again, with its Next: a name outlives a move, not the mark.
+        delete named[id]
       })
       offGroundTapY = null
       refreshBaseline()
@@ -1920,6 +2147,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       photoTasks.check = null
       delete tappedAt.check
       delete offFloorMarkers.check
+      delete named.check
       if (selected === 'check') selected = null
     }
     checkBtn.addEventListener('click', () => {
@@ -1946,7 +2174,9 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       stage = 'review'
       renderStage()
     })
-    commitBtn.addEventListener('click', () => void commitTwoPoint(false))
+    commitBtn.addEventListener('click', () => {
+      void commitTwoPoint(false)
+    })
     // Replacing the Place's reference asks first, and improving it leaves for another run of the flow as an upgrade (WP-08).
     const generation = generationActions(options.generation, {
       overlay,

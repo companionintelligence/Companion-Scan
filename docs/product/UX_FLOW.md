@@ -13,6 +13,10 @@ This doc sits between ../architecture.md (the engineer's system sequence) and UI
 > legacy `WorldProject` language in implementation details refers to the
 > compatible ENU scene record, not a separate user concept.
 
+> **Phases 0 and 1 describe the phone before wave 29.** Home, the Finish sheet and the Room page have since replaced
+> the start screen, the onboarding steps, the scan sheet and the history drawer. [docs/ui-flow/](../ui-flow/README.md)
+> has today's phone screens and [the wave's plan](../factory/29-footprint-redesign/README.md) says what each one does.
+
 **📸 Screenshot gallery:** [ui-flow/](./ui-flow/) shows mobile + desktop screenshots of every flow below, generated automatically from the running app by [`tests/mock-ui-mobile.spec.ts`](../../tests/mock-ui-mobile.spec.ts) and [`tests/mock-ui-desktop.spec.ts`](../../tests/mock-ui-desktop.spec.ts). Representative shots are embedded per phase in §4.
 
 ---
@@ -133,13 +137,13 @@ The two steps, quoted verbatim from `index.html`:
 
 **Place step:** after the onboarding overlay resolves and before the scanner can open, `#place-sheet` identifies the current place from geolocation. It lists saved places within 100 m, one row per named place even when several share coordinates. `New place` lets the user accept the current fix or edit latitude/longitude and save a new project; selecting an existing row reuses that project. `Decide later` keeps the scan unassigned.
 
-**With no Scan server (phone apps):** there is no Place step. `Start` opens the scanner at once and asks for location there. The cards and controls that need a server are hidden, the start screen says `Kept on this phone` and offers `Add server`, and `Stop` keeps the 3D model on the phone instead of uploading it: in the iOS app the saved card offers `Share 3D model` and the start screen lists `3D models on this phone` (`src/ui/no-server.ts`, `src/ui/kept-models.ts`).
+**With no Scan server (phone apps):** there is no Place step. `Start` opens the scanner at once and asks for location there. The cards and controls that need a server are hidden, the start screen says `Kept on this phone` and offers `Add server`, and `Stop` keeps the 3D model on the phone instead of uploading it: in the iOS app Home lists them under `3D models on this phone`, each with Share and Delete (`src/ui/no-server.ts`, `src/ui/kept-models.ts`).
 
 **Permission timing:** after onboarding and place selection resolve, the flow blocks on a `Start AR` click. Inside that click handler, *before any await*, it synchronously calls `DeviceOrientationEvent.requestPermission()` / `DeviceMotionEvent.requestPermission()` (the iOS 13+ motion prompt). The **camera** prompt fires slightly later, inside `provider.start(canvas)`.
 
 **Readiness:** that permission call cannot be buffered and replayed later — it must sit in a real, await-free gesture handler — so the handler *is* the tap, and the only question is how early it can exist. It is attached at the top of `main()` (section 0), before the IndexedDB stores and the inference router's model load, none of which the button needs. A tap during boot is therefore honoured: it dismisses the start screen, requests motion permission inside the genuine gesture, and AR starts when section 5 is reached. `#start-ar-btn` still ships `disabled aria-busy="true"` with a `Preparing…` line in the static markup, and `setStartButtonState('ready')` clears it — that now covers only the ~50 ms until section 0 runs, plus the case where the bundle never loads at all, where staying disabled is the honest state. The same helper puts the card into a terminal `unavailable` state on the boot paths that give up (insecure context, no AR runtime, a crash in `main()`).
 
-Because an early tap removes the start screen, `showArHelp()` — whose `#ar-help` element lives inside it — falls back to `#permission-error-banner` (a sibling that survives) when the screen is already gone, so "no AR runtime" cannot end as a blank screen.
+When a walk can't start, a page over Home says why, with the fix and a way round (`src/ui/fp/cant-start.ts`): the camera refused, motion access off, a phone that can't scan as you walk, or live scanning that didn't start. A tap that came before the runtime was known is answered the same way, so "no AR runtime" cannot end as a blank screen. Home stays until AR has started.
 
 ### 3.2 Prioritized FTUE improvements
 

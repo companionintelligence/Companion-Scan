@@ -1,11 +1,9 @@
 /**
- * PRE7-1, PRE7-3 and PRE7-4: the start screen's worst case, with the boot-written
- * `#ar-help` line counted.
+ * PRE7-1, PRE7-3 and PRE7-4: the screen before the camera, with the boot-written `#ar-help` line counted.
  *
- * startup_word_budget.test.ts pins the screen as drawn (its worst is 178), and
- * its ceiling check is on that number. This file adds the line the boot writes
- * into `#ar-help`, from the same probe and the same no-runtime path main.ts
- * runs, and holds the sum to the same 190.
+ * startup_word_budget.test.ts pins Home as drawn and holds every state of it to the ceiling with the line. This file
+ * pins the line itself: what the boot writes into `#ar-help` (Home's kept extras) for each device class, from the same
+ * probe and the same no-runtime path main.ts runs, and which class pays the most for it.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-pre7-boot-help-budget.test.ts
  */
@@ -14,17 +12,16 @@ import assert from 'node:assert/strict'
 import type { DeviceCapture } from '../../../src/capture/capture-intent.ts'
 import { probeVerdict } from '../../../src/ar/preflight.ts'
 import {
-  MOCK_CASE,
+  HOME_MOCK,
   SHOW_AR_HELP_LINES,
-  SUBJECTS,
   WORDS_BEFORE_CAMERA_MAX,
-  bootCases,
   bootHelpWords,
   countWords,
+  homeCases,
+  homeWords,
   probeDevices,
   showArHelpLinesMissingFrom,
   showArHelpWordsMax,
-  wordsBeforeCamera,
 } from '../../support/startup-budget.ts'
 
 /** The device classes the boot text is pinned for, named as the start screen names them. */
@@ -34,29 +31,24 @@ const INSECURE: DeviceCapture = { secureContext: false, nativeAr: 'unknown', bro
 const ENGINE: DeviceCapture = { secureContext: true, nativeAr: 'no', browserAr: 'yes' }
 const ENGINE_AND_NATIVE: DeviceCapture = { secureContext: true, nativeAr: 'unknown', browserAr: 'yes' }
 
-function where(c: { subject: string, deviceName: string }): string {
-  return c.subject + ' / ' + c.deviceName
-}
-
-test('the worst screen, with its boot line counted, is at the ceiling and not over it', () => {
-  const cases = bootCases()
+test('Home with its boot line is under the ceiling on every device class, and the no-AR class pays the most', () => {
+  const cases = homeCases()
   for (const c of cases) {
     assert.ok(
       c.words.withBootHelp <= WORDS_BEFORE_CAMERA_MAX,
-      where(c) + ': ' + c.words.withBootHelp + ' words before the camera, budget ' + WORDS_BEFORE_CAMERA_MAX
-      + ' (screen ' + c.words.total + ' + boot line ' + c.words.bootHelp + ')',
+      c.deviceName + ': ' + c.words.withBootHelp + ' words before the camera, budget ' + WORDS_BEFORE_CAMERA_MAX
+      + ' (Home ' + c.words.total + ' + boot line ' + c.words.bootHelp + ')',
     )
   }
-  // Pinned to the measured worst, so a copy change moves this on purpose. The
-  // worst screen is the native-advertised page, whose caveat is twelve words.
-  const worst = cases[0]!
-  assert.equal(
-    worst.words.withBootHelp, 190,
-    'the worst screen is ' + where(worst) + ' at ' + worst.words.withBootHelp + ' words, not 190',
-  )
-  assert.equal(worst.deviceName, 'secure page, native advertised, no in-browser engine')
-  assert.equal(worst.words.total, 178, 'the screen before the boot line is the one startup_word_budget.test.ts pins')
-  assert.equal(worst.words.bootHelp, 12)
+  // The longest boot line is the no-AR class's fourteen words, on A06b1: Whole home and Object set apart.
+  const longest = Math.max(...cases.map((c) => c.words.bootHelp))
+  assert.equal(longest, 14)
+  const noLive = cases.filter((c) => c.words.bootHelp === longest)
+  assert.ok(noLive.every((c) => !c.state.live), 'the fourteen-word line is only written where nothing walks')
+  // Pinned to the measured worst of those, so a copy change moves this on purpose: a browser on A06b1 with the
+  // Not answering card, the can't-build line under Photos and a scan waiting.
+  const worst = noLive.filter((c) => !c.shell)[0]!
+  assert.equal(worst.words.withBootHelp, 107, worst.deviceName + ' reads ' + worst.words.withBootHelp + ' words, not 107')
 })
 
 test('the boot line each device class can draw, worst case', () => {
@@ -131,11 +123,11 @@ test('the longest no-runtime line is twelve words', () => {
   assert.equal(showArHelpWordsMax(), 12)
 })
 
-test('the mock screen is charged nothing, and stays at 167 words', () => {
-  const mock = wordsBeforeCamera(MOCK_CASE.subject, MOCK_CASE.device)
+test('the mock\'s Home is charged nothing, and stays at 76 words', () => {
+  const mock = homeWords(HOME_MOCK.state, HOME_MOCK.device)
   assert.equal(mock.bootHelp, 0)
   assert.equal(mock.withBootHelp, mock.total)
-  assert.equal(mock.total, 167, 'the mock screen before the camera: 135 and the 32 status words, as startup_word_budget.test.ts pins them')
+  assert.equal(mock.total, 76, 'the mock\'s Home before the camera, as startup_word_budget.test.ts pins it')
 })
 
 test('the boot writer covers every device class the probe can produce', () => {
@@ -143,5 +135,6 @@ test('the boot writer covers every device class the probe can produce', () => {
   // with native proven unreachable from a probe. A change to deviceFromProbe()
   // that adds a class is what this count is for.
   assert.equal(probeDevices().length, 8)
-  assert.equal(bootCases().length, SUBJECTS.length * probeDevices().length)
+  const swept = new Set(homeCases().map((c) => JSON.stringify(c.device)))
+  for (const device of probeDevices()) assert.ok(swept.has(JSON.stringify(device)), JSON.stringify(device) + ' is not in Home\'s sweep')
 })

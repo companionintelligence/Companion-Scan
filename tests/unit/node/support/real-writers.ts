@@ -239,10 +239,12 @@ export async function runRealCalibration(scenario: FlowScenario = {}): Promise<C
       name(scenario.labels?.landmark)
       press('project-calibration-confirm')
       await tap(marker, 0.7)
-      // A first calibration is offered a check point after the heading marker (WP-04b); these scenarios are two-point ones, so a
-      // person skips the step, with the one check-point button, when it is showing. A Place with a stored pair is not offered it.
+      // A return visit to a Place whose frame has a check point is asked for it after mark 2 (WP-04b); these scenarios are
+      // two-point ones, so a person skips the step, with the one check-point button, when it is showing. Leaving marks (wave 29,
+      // 0010), no step opens by itself: mark 2 is named and its Next pressed, and Add a third mark is left alone.
       if (!card.parts.get('project-calibration-check')!.hidden) press('project-calibration-check')
       name(scenario.labels?.heading)
+      if (!card.parts.get('project-calibration-named')!.hidden) press('project-calibration-named')
       press('project-calibration-commit')
       if (scenario.override) {
         await settle()

@@ -92,7 +92,7 @@ Before this ticket the committed origin was two separate rings, one per point, w
 - [x] Review item 1: the sibling builder is kept, and the reason is recorded above.
 - [x] Review item 2: the canonical shape is the nested record, and the flat field is a projection.
 - [x] Review item 3: `tests/mock-xr8-scan.spec.ts` is triaged (see Tests).
-- [x] Review decisions applied: the one-point button is labelled, the floor bypass is recorded and blocks `verified` and the Place-frame write, "Continue uncalibrated" says the scan does not set the Place frame (the merged copy is `NO_ALIGNMENT_TEXT`; the wording decided in review is recorded under Pinned conventions, and the amendment below says what changed), and the tick is labelled session-local.
+- [x] Review decisions applied: the one-point button is labelled, the floor bypass is recorded and blocks `verified` and the Place-frame write, "Not now" (Continue uncalibrated before wave 29) says the scan does not set the Place frame (the merged copy is `NO_ALIGNMENT_TEXT`; the wording decided in review is recorded under Pinned conventions, and the amendment below says what changed), and the tick is labelled session-local.
 - [ ] DEVICE_TESTING § A-origin O1 to O13 run on an iPhone (Safari, 8th Wall).
 - [ ] The same checks run on Android WebXR (Checklist B2).
 - [x] Open questions for the user are answered: absolute north (the tick stays, session-local), the HUD readout (both), and the first-visit bypass (confirmed). The on-device question stays with DEVICE_TESTING § A-origin.
@@ -119,7 +119,7 @@ Before this ticket the committed origin was two separate rings, one per point, w
 - Given a return visit whose separation check passes, then a `calibration stored origin` is drawn at half opacity beside the committed one.
 - Given a skip, then no `calibration origin` and no `calibration floor plane` remain, and the status reads "No project alignment" over "Scanning without it. This scan does not set the Place frame".
 - Given a scan committed on a floor at session height `h`, then its record carries `groundY = h`, and `ScanManifest.calibrationGroundY` is `h` for that scan.
-- Given a commit that used "Place anchor without floor check" or an off-floor same-height retry, then its record carries `floorCheckBypassed: true`, its status is `'provisional'`, and `Project.spatialFrame` is not written.
+- Given a commit that used "Set the mark anyway" (Place anchor without floor check before wave 29) or an off-floor same-height retry, then its record carries `floorCheckBypassed: true`, its status is `'provisional'`, and `Project.spatialFrame` is not written.
 - Given a record written before this ticket, then `groundY` and `floorCheckBypassed` read as absent, and the rest of the record is unchanged.
 - On a phone, the decal sits on the floor and stays fixed as the user walks, and the north tick agrees with a compass. (Device; DEVICE_TESTING § A-origin O1 to O4.)
 

@@ -194,6 +194,11 @@ export interface ReturnVisitAidsOptions {
   loadReferencePhoto?: (photo: CalibrationReferencePhoto) => Promise<string | null>
   /** Which stored photo the modal's own reference panel is showing now, with its picture on screen, if any. */
   shownPhoto: () => ReferencePhotoRole | null
+  /**
+   * Whether the panel of both stored photos is drawn in review. Absent: it is. The footprint design's later room (A25)
+   * replaces it with the card's own photo of the mark being found and, on a mismatch, both marks' photos in the card.
+   */
+  comparePanel?: boolean
 }
 
 /** What the modal tells the aids about itself each time it draws. */
@@ -403,7 +408,7 @@ export function createReturnVisitAids(options: ReturnVisitAidsOptions): ReturnVi
 
   function renderCompare(view: ReturnVisitView): void {
     if (!compare) return
-    const wanted = visit !== null && hasPhoto && (view.stage === 'review' || view.stage === 'mismatch')
+    const wanted = options.comparePanel !== false && visit !== null && hasPhoto && (view.stage === 'review' || view.stage === 'mismatch')
     compare.hidden = !wanted
     if (!wanted) return
     // Measured with the panel showing, on every draw: the card grows and shrinks with its copy and the screen with its

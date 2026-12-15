@@ -19,7 +19,7 @@ import { KeyframeConsentController, type StreamerPort } from '../../../src/captu
 import { SignInRequiredError } from '../../../src/capture/keyframes.ts'
 import { mountConsentRow, mountKeptFrames, mountKeyframeFrames } from '../../../src/ui/keyframe-consent-ui.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from '../../../src/ui/queue-notice.ts'
-import { startFailedNotice, startRefusedNotice, streamButtonTitle } from '../../../src/ui/stream-status.ts'
+import { startFailedNotice, startRefusedNotice } from '../../../src/ui/stream-status.ts'
 import { MAX_HELD_AGE_MS, RETRY_HELD_EVENT, indexedDbQueueStore } from '../../../src/page-upload-queue.ts'
 import { SCAN_SERVER_CHANGE_EVENT } from '../../../src/shared/api-base.ts'
 import { APP_RUN_ID_KEY, APP_RUN_SESSION_KEY, HELD_FRAMES_DB_NAME, KEYFRAME_CONSENT_KEY, OFFLINE_QUEUE_DB_NAME, UNSAID_DELETED_FRAMES_KEY } from '../../../src/shared/storage-keys.ts'
@@ -383,12 +383,9 @@ test('the sign-in link over the editor opens a tab that starts with this run', (
   showQueueNotice({ type: 'offline-held', count: 0 })
 })
 
-test('the words for the stream: a refused start, the button, and a tap that failed', () => {
-  assert.equal(startRefusedNotice({ startRefused: true }), '⚠ Camera frames are not being sent\n• Sign in, then tap Stream')
+test('the words for the stream: a refused start and a start that failed', () => {
+  assert.equal(startRefusedNotice({ startRefused: true }), '⚠ Camera frames are not being sent\n• Sign in, then turn on Photos for 3D under More')
   assert.equal(startRefusedNotice({}), null, 'a stop after refused frames')
-  assert.equal(streamButtonTitle({ active: true, sent: 2, offline: false, signInNeeded: true }), 'Streaming keyframes · 2 sent · SIGN IN')
-  assert.equal(streamButtonTitle({ active: true, sent: 0, offline: true, signInNeeded: false }), 'Streaming keyframes · 0 sent · OFFLINE')
-  assert.equal(streamButtonTitle({ active: false, sent: 2, offline: false, signInNeeded: true }), 'Stream keyframes to server')
   assert.equal(startFailedNotice(new SignInRequiredError(401)), null, 'not a server that is down')
   assert.equal(startFailedNotice(new Error('POST /sessions → 500')), '✕ Streaming failed\n• Is the server up?')
 })
@@ -412,18 +409,15 @@ test('source shape: the scanner says what is not sent, and what waits', () => {
   const main = read('src/main.ts')
   const handler = main.slice(main.indexOf('kfStreamer.onStatus = (s) => {'), main.indexOf('kfStreamer.onSessionId = '))
   assert.match(handler, /const refused = startRefusedNotice\(s\)\n +if \(refused\) overlay\.setStatus\(refused, 'sticky'\)/)
-  assert.match(handler, /btn\.title = streamButtonTitle\(s\)/)
+  // More's Photos for 3D row says the rest: its line, redrawn on each status.
+  assert.match(handler, /walkMore\?\.refresh\(\)/)
   assert.match(main, /const failed = startFailedNotice\(e\)\n +if \(failed\) overlay\.setStatus\(failed\)/)
-  assert.match(main, /function scanTally\(\)[\s\S]{0,300}waiting: keyframes\?\.waiting \?\? 0/)
-  // The card after Stop is written again once the stream has stopped: the stop keeps frames the first writing missed. Only
-  // those change: photos and objects are counted as the scan is exported, so that one identified while the stream stops, and
-  // so not in the scan, is neither counted nor taken off the "not identified" line.
-  const stopping = main.slice(main.indexOf('async function stopScan()'))
-  assert.match(stopping, /const exported = scanTally\(\)\n +const outcome = readOnlyScanner \? 'empty' : await saveBeforeEnding\(\)/)
-  const ending = stopping.slice(stopping.indexOf('rememberScan = () => rememberSavedScan('), stopping.indexOf('window.location.reload()'))
-  assert.match(ending, /^rememberScan = \(\) => rememberSavedScan\(\{ \.\.\.exported, frames: latestKeyframeCount, waiting: keyframes\?\.waiting \?\? 0, where: outcome,/)
-  assert.doesNotMatch(ending, /scanTally\(\)/)
-  assert.match(ending, /rememberScan\(\)[\s\S]*await Promise\.race\(\[\s*kfStreamer\.stop\([\s\S]*\n +rememberScan\?\.\(\)\n/)
+  // What the page says after a save is written again once the stream has stopped: the stop keeps frames the first writing missed.
+  const remember = main.slice(main.indexOf('function rememberSave('), main.indexOf('function closeWalk('))
+  assert.match(remember, /held: keyframes\?\.waiting \?\? 0,/)
+  // Home only once the stream has stopped (closeWalk waits for it, bounded). What the page says is written once more then.
+  assert.match(main.slice(main.indexOf('function closeWalk('), main.indexOf('async function goHome(')), /await Promise\.race\(\[\s*kfStreamer\.stop\(/)
+  assert.match(main.slice(main.indexOf('async function goHome('), main.indexOf('async function leaveSending(')), /await closeWalk\(end\)\n +remember\?\.\(\)\n/)
 })
 
 test('the row says kept frames are sending once the server takes them, and not over a standing sign-in before that', (t) => {

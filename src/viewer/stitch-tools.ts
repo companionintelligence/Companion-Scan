@@ -188,6 +188,11 @@ export interface StitchTools {
   restore(object: THREE.Object3D): void
   /** WP-15a's hook: register the source of "Match to neighbour" proposals, or null to take the button away. */
   setNeighbourMatch(provider: NeighbourMatchProvider | null): void
+  /**
+   * Put the attached scan at `matrix`, an unsaved move as a drag of the gizmo makes: the line-up page's drags, turns,
+   * nudges and match (A26, ./line-up-view.ts). False when no scan is attached.
+   */
+  moveAttached(matrix: number[]): boolean
 }
 
 /** The nudge buttons of each row, in the units its field shows: centimetres, or degrees for the turn. */
@@ -855,6 +860,14 @@ export function createStitchTools(host: StitchHost): StitchTools {
     setNeighbourMatch(provider) {
       neighbour = provider
       renderPanel()
+    },
+    moveAttached(matrix) {
+      if (!session.target) return false
+      setNote('')
+      session.setMatrix(matrix)
+      renderPanel()
+      renderMarkers(true)
+      return true
     },
   }
 }

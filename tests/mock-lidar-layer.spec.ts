@@ -21,6 +21,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { LIDAR_LAYER_KEY } from '../src/shared/storage-keys'
 import { startArScan } from './support/start-scan'
+import { openFinish, saveFrom } from './support/finish.ts'
 
 /** The wall the stand-in plugin sends: GRID x GRID points, 5 cm apart, so each is a cell of its own on the cloud's 2 cm grid. */
 const GRID = 20
@@ -116,7 +117,7 @@ async function installFakeIosScanAR(page: Page, lidar: LidarAnswer): Promise<voi
             lastPoseAt = performance.now() / 1000
             emit('pose', { timestamp: lastPoseAt, transform: identity, projection: perspective(60, aspect), tracking: 'normal' })
           }, 33)
-          // ARKit's feature points, which the scanner's own count (`#scan-stats`) is of, and which are not the LiDAR layer.
+          // ARKit's feature points, which the scanner's own count (`#camera-hud`'s `data-points`) is of, and which are not the LiDAR layer.
           pointsTimer = setInterval(() => {
             const points: number[] = []
             for (let i = 0; i < 30; i++) points.push((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, -1 - Math.random() * 2)
@@ -259,6 +260,27 @@ async function captureUploads(page: Page): Promise<Upload[]> {
       await record(btoa(text), String(form?.get('metadata') ?? '{}'))
       return new Response(JSON.stringify({ filename: 'room-scan-test.glb' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }
+    // Finish's own upload goes by XMLHttpRequest, for its progress (wave 29, 0009): recorded as it is sent, and sent on.
+    const opened = new WeakMap<XMLHttpRequest, string>()
+    const open = XMLHttpRequest.prototype.open
+    XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) {
+      opened.set(this, String(url))
+      Reflect.apply(open, this, [method, url, ...rest])
+    } as typeof XMLHttpRequest.prototype.open
+    const send = XMLHttpRequest.prototype.send
+    XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
+      if (!(opened.get(this) ?? '').includes('/upload-scan') || !(body instanceof FormData)) {
+        Reflect.apply(send, this, [body])
+        return
+      }
+      const file = body.get('file')
+      void (file instanceof Blob ? file.arrayBuffer() : Promise.resolve(new ArrayBuffer(0))).then(async (buffer) => {
+        let text = ''
+        for (const byte of new Uint8Array(buffer)) text += String.fromCharCode(byte)
+        await record(btoa(text), String(body.get('metadata') ?? '{}'))
+        Reflect.apply(send, this, [body])
+      })
+    }
   })
   return uploads
 }
@@ -327,7 +349,7 @@ test.describe('the LiDAR layer in a page', () => {
     await installFakeIosScanAR(page, true)
     const uploads = await captureUploads(page)
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
 
     const counters = await scanAR(page)
     expect(counters.startOptions, 'one session').toHaveLength(1)
@@ -338,11 +360,9 @@ test.describe('the LiDAR layer in a page', () => {
     await page.waitForTimeout(1_500)
     expect((await scanAR(page)).lidarSent).toBe(0)
 
-    await page.locator('#stop-scan-btn').click()
-    const question = page.getByRole('dialog', { name: 'Stop scanning?' })
-    await expect(question).toBeVisible()
-    await expect(question).not.toContainText('LiDAR')
-    await page.locator('#sheet-confirm').click()
+    const finish = await openFinish(page)
+    await expect(finish).not.toContainText('LiDAR')
+    await saveFrom(finish)
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
 
     expect(uploads, 'one upload for the walk').toHaveLength(1)
@@ -359,7 +379,7 @@ test.describe('the LiDAR layer in a page', () => {
     await page.addInitScript((key) => localStorage.setItem(key, 'on'), LIDAR_LAYER_KEY)
     const uploads = await captureUploads(page)
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
-    await expect(page.locator('#scan-stats')).toHaveText(/\d+ pts/, { timeout: 30_000 })
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
 
     // Asked for, and listened for, and sent: every batch is the same wall, so the cloud holds the wall once.
     await expect.poll(async () => (await scanAR(page)).lidarSent, { timeout: 30_000 }).toBeGreaterThanOrEqual(4)
@@ -368,12 +388,11 @@ test.describe('the LiDAR layer in a page', () => {
     expect(counters.startOptions[0]).toMatchObject({ lidar: true })
     expect(counters.listening).toContain('lidar')
 
-    await page.locator('#stop-scan-btn').click()
-    const question = page.getByRole('dialog', { name: 'Stop scanning?' })
-    await expect(question).toBeVisible()
-    // What was kept, and where it goes, said where the person decides to save: a fixed count, since the wall is thinned to itself.
-    await expect(question).toContainText(`LiDAR depth: ${WALL_POINTS} points, saved in the 3D model on your server. Sharing the model shares them.`)
-    await page.locator('#sheet-confirm').click()
+    const finish = await openFinish(page)
+    // What was kept, and where it goes, said where the person decides to save (the Finish sheet, 0009): a fixed count, since the
+    // wall is thinned to itself.
+    await expect(finish.locator('.fp-finish-lidar')).toHaveText(`LiDAR depth: ${WALL_POINTS} points, saved in the 3D model on your server. Sharing the model shares them.`)
+    await saveFrom(finish)
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
 
     expect(uploads, 'one upload for the walk').toHaveLength(1)
@@ -462,23 +481,27 @@ test.describe('the LiDAR layer in a page', () => {
         })
         expect(clipped, 'nothing is clipped').toEqual([])
 
-        // No other visible control sits on top of the row.
-        const covered = await page.evaluate(() => {
-          const rowRect = document.getElementById('lidar-layer-row')!.getBoundingClientRect()
-          const out: string[] = []
-          for (const el of Array.from(document.querySelectorAll<HTMLElement>('button, a[href], [role="button"], [role="switch"]'))) {
-            if (el.closest('#lidar-layer-row')) continue
-            const style = getComputedStyle(el)
-            if (style.visibility === 'hidden' || style.display === 'none') continue
-            const r = el.getBoundingClientRect()
-            if (r.width === 0 || r.height === 0) continue
-            const overlapX = Math.min(rowRect.right, r.right) - Math.max(rowRect.left, r.left)
-            const overlapY = Math.min(rowRect.bottom, r.bottom) - Math.max(rowRect.top, r.top)
-            if (overlapX > 1 && overlapY > 1) out.push(el.id || el.className || el.tagName)
-          }
-          return out
-        })
-        expect(covered, 'no other control overlaps the switch').toEqual([])
+        // No other visible control sits on top of the row. Home's lists fill in above it once the place is read, so the row
+        // is brought into view again on each try.
+        const covered = async (): Promise<string[]> => {
+          await row.scrollIntoViewIfNeeded()
+          return await page.evaluate(() => {
+            const rowRect = document.getElementById('lidar-layer-row')!.getBoundingClientRect()
+            const out: string[] = []
+            for (const el of Array.from(document.querySelectorAll<HTMLElement>('button, a[href], [role="button"], [role="switch"]'))) {
+              if (el.closest('#lidar-layer-row')) continue
+              const style = getComputedStyle(el)
+              if (style.visibility === 'hidden' || style.display === 'none') continue
+              const r = el.getBoundingClientRect()
+              if (r.width === 0 || r.height === 0) continue
+              const overlapX = Math.min(rowRect.right, r.right) - Math.max(rowRect.left, r.left)
+              const overlapY = Math.min(rowRect.bottom, r.bottom) - Math.max(rowRect.top, r.top)
+              if (overlapX > 1 && overlapY > 1) out.push(el.id || el.className || el.tagName)
+            }
+            return out
+          })
+        }
+        await expect.poll(covered, { message: 'no other control overlaps the switch', timeout: 15_000 }).toEqual([])
       })
     })
   }

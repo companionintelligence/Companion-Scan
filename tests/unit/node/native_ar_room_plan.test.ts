@@ -115,29 +115,28 @@ test('Room is off until the person turns it on, and reads off when storage canno
   assert.doesNotThrow(() => rememberRoomModel(true, storage({}, true)), 'storage that refuses keeps nothing, quietly')
 })
 
-test('the Room button is in More, hidden and off, and the page shows it only where Room is offered', () => {
-  const html = read('index.html')
-  const rail = html.slice(html.indexOf('<div id="scanner-action-rail"'), html.indexOf('<div id="side-panel">'))
-  const button = rail.match(/<button id="room-model-btn"([^>]*)>([\s\S]*?)<\/button>/)
-  assert.ok(button, 'the Room button is in the More sheet')
-  assert.match(button[1] ?? '', /\shidden\s/, 'hidden until the page finds RoomPlan runs here')
-  assert.match(button[1] ?? '', /aria-pressed="false"/)
-  assert.match(button[2] ?? '', /<span class="rail-state" aria-hidden="true">Off<\/span>/)
+test('Room outline is a row of More only where Room is offered, and a tap turns Room on or off', () => {
+  const sheets = read('src/ui/fp/walk-sheets.ts')
+  const row = sheets.slice(sheets.indexOf('if (deps.roomOffered()) {'), sheets.indexOf('if (deps.checkOffered()) {'))
+  assert.ok(row.length > 0, 'More asks whether Room is offered each time it opens')
+  assert.match(row, /title: WALK_COPY\.roomOutline, secondary: WALK_COPY\.roomOutlineLine, icon: 'square-dashed'/)
+  assert.match(row, /room\.id = 'room-model-btn'/)
   const main = read('src/main.ts')
-  const offered = main.indexOf('if (roomModelBtn && roomModelOffered(nativeProbe, nativeActive)) {')
-  assert.ok(offered > 0, 'the page asks whether Room is offered')
-  const unhidden = main.indexOf('roomModelBtn.hidden = false')
-  assert.ok(unhidden > offered && unhidden < main.indexOf('}', main.indexOf('addEventListener', unhidden)), 'and unhides the button only then')
-  assert.equal(main.split('roomModelBtn.hidden = false').length - 1, 1, 'nowhere else')
+  assert.match(main, /const roomOffered = roomModelOffered\(nativeProbe, nativeActive\)/)
+  assert.match(main, /roomOffered: \(\) => roomOffered,\n\s*room: toggleRoomModel,/)
+  const toggle = main.slice(main.indexOf('function toggleRoomModel(): void {'), main.indexOf('// ── Person capture'))
+  assert.match(toggle, /rememberRoomModel\(!roomModelWanted\(\)\)/)
+  assert.ok(!read('index.html').includes('room-model-btn'), 'the rail\'s button went with it')
 })
 
-test('Stop takes the room before the save, only with Room on and a provider that can, and only that save carries it', () => {
+test('Save room takes the room before the save, only with Room on and a provider that can, and only that save carries it', () => {
   const main = read('src/main.ts')
-  const stop = main.slice(main.indexOf('async function stopScan(): Promise<void> {'), main.indexOf("endScanBtn.addEventListener('click', () => void stopScan())"))
-  const room = stop.indexOf('if (!readOnlyScanner) await captureRoomForScan()')
-  assert.ok(room > 0, 'Stop asks for the room')
-  assert.ok(room < stop.indexOf('await saveBeforeEnding()'), 'before the save, so the save carries it')
-  const capture = main.slice(main.indexOf('async function captureRoomForScan(): Promise<void> {'), main.indexOf('// True while the question is up'))
+  // Finish's Save room (wave 29, 0009): a read-only tab has no Save room, so it never gets here.
+  const save = main.slice(main.indexOf('async function saveWalk('), main.indexOf('/** What a save needs once it has ended'))
+  const room = save.indexOf('await captureRoomForScan()')
+  assert.ok(room > 0, 'Save room asks for the room')
+  assert.ok(room < save.indexOf('await sendWalk('), 'before the save, so the save carries it')
+  const capture = main.slice(main.indexOf('async function captureRoomForScan(): Promise<void> {'), main.indexOf('// Set once AR has stopped under the scan'))
   assert.match(capture, /^async function captureRoomForScan\(\): Promise<void> \{\n\s*if \(!roomModelWanted\(\) \|\| !\(provider instanceof NativeARProvider\) \|\| !provider\.canCaptureRoom\(\)\) return\n/,
     'nothing runs unless Room is on and the native provider can')
   assert.match(capture, /roomForUpload = room\.room/)
@@ -145,12 +144,12 @@ test('Stop takes the room before the save, only with Room on and a provider that
   assert.match(capture, /if \(room\.outcome !== 'unavailable'\) \{\n\s*arStopped = true\n\s*autoCapture\.paused = true\n(\s*\/\/.*\n)*\s*if \(!clipRecorder\) setPersonCaptureUI\(false, ''\)\n\s*\}/,
     'the Person button is told')
   // The room rides on the End-scan save only: every other export of the page is what it was.
-  const exports = [...main.matchAll(/exportToGLB\(\s*\{([^}]*)\}/g)].map((m) => m[1] ?? '')
+  const exports = [...main.matchAll(/exportToGLB\(\s*\{([^}]*)/g)].map((m) => m[1] ?? '')
   assert.ok(exports.length >= 3, `the page's exports were read (${exports.length})`)
   const carrying = exports.filter((fields) => /\broomPlan\b/.test(fields))
   assert.equal(carrying.length, 1, 'one export carries the room')
-  assert.match(carrying[0] ?? '', /, roomPlan: roomForUpload\s*$/)
-  assert.match(main, /exportScan: async \(\) => \{[\s\S]{0,400}?exportToGLB\(\s*\{[^}]*roomPlan: roomForUpload \}/, 'and it is the save Stop makes (scanHost.exportScan)')
+  assert.match(carrying[0] ?? '', /, roomPlan: roomForUpload,/)
+  assert.match(main, /exportScan: async \(\) => \{[\s\S]{0,400}?exportToGLB\(\s*\{[^}]*roomPlan: roomForUpload, /, 'and it is the save Stop makes (scanHost.exportScan)')
 })
 
 // ── The provider: captureRoom() over the fake plugin ─────────────────────────────────────────────────────

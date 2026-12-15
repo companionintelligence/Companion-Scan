@@ -97,6 +97,8 @@ export interface DetectionEdit {
   description?: string
   /** Each value sets that fact, `null` clears it; keys left out are untouched (EditPatch.facts' shape). */
   facts?: ObjectFactsPatch
+  /** The person said the label is right (the walk's Things sheet, Yes): it is theirs now, as a label they typed is. */
+  confirmed?: boolean
 }
 
 /**
@@ -106,6 +108,7 @@ export interface DetectionEdit {
  *
  *  - a new label sets `labelSource: 'user'`. The vision model's label is kept as `aiLabel` (the first relabel of a
  *    detection the model made records it), which is what later captures are matched by. An empty label is no change;
+ *  - `confirmed` sets `labelSource: 'user'` on the label it has, with no `aiLabel`: the model's label is the person's too;
  *  - a new description sets `descriptionSource: 'user'`;
  *  - a label is kept to MAX_LABEL_CHARS and a description to MAX_DESCRIPTION_CHARS, the limits every client and the
  *    server keep (src/shared/tag-limits.ts, TAM-11), so an edit the phone stored is one the editor and Memory take;
@@ -123,6 +126,7 @@ export function editedDetection<T extends WorldDetection>(det: T, edit: Detectio
       next.labelSource = 'user'
     }
   }
+  if (edit.confirmed && next.labelSource !== 'user') next.labelSource = 'user'
   const description = typeof edit.description === 'string' ? capText(edit.description, MAX_DESCRIPTION_CHARS) : undefined
   if (description !== undefined && description !== det.description) {
     next.description = description

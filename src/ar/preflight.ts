@@ -62,8 +62,16 @@ export type PreflightOutcome =
   /** Never — this device cannot produce an AR session. The no-AR paths are what is left. */
   | 'unavailable'
 
+/**
+ * Which of A32's screens a walk that could not start gets (src/ui/fp/cant-start.ts): the camera was refused, motion access
+ * was refused (iOS), the phone has no way to scan as you walk, or it has one that did not start this time.
+ */
+export type StartProblem = 'camera' | 'motion' | 'no-live' | 'didnt-start'
+
 export interface PreflightVerdict {
   outcome: PreflightOutcome
+  /** The screen that says why the walk did not start. Absent where AR is working, or may still. */
+  problem?: StartProblem
   /**
    * One short line for `#status-text` or the Start button's `.start-path-status`
    * sub-label. Both are narrow (`#status-row` is ~211 px on a 375 px viewport,
@@ -71,8 +79,9 @@ export interface PreflightVerdict {
    */
   headline: string
   /**
-   * Consequence + next step, for `#ar-help` on the start screen or the
-   * permission banner. Never the runtime's own sentence: "The specified session
+   * Consequence + next step, for `#ar-help` on the start screen. The page that
+   * says why a walk did not start has its own words (src/ui/fp/problem-copy.ts).
+   * Never the runtime's own sentence: "The specified session
    * configuration is not supported" names no consequence and no next step.
    */
   detail: string
@@ -132,11 +141,9 @@ export interface PreflightVerdict {
 // walkthrough" for a room and "Photograph it" for an object, and no single
 // name typed here could be right for both. Nothing in this file knows the
 // subject, so nothing in this file may name a control. Two other things
-// already do that job properly — the cards themselves, and `noteFor()`'s
-// "This phone cannot capture live; “…” works here." — and on the one path where
-// they are absent (the permission banner, shown when the start screen has
-// already been torn down) there is no control on screen to name either. What
-// is left here is the part that survives both: what these paths ARE.
+// already do that job properly: the cards themselves and `noteFor()`'s
+// "This phone cannot capture live; “…” works here.". What is left here is the
+// part that survives both: what these paths ARE.
 /** The same next steps, as a mid-sentence continuation. */
 const NO_AR_NEXT_STEP_LOWER =
   'the other ways to capture need no AR and still work: a phone on a tripod swept from three to five spots, or a video or photos you already have of this Place.'
@@ -265,6 +272,19 @@ export function probeVerdict(env: ProbeEnv): PreflightVerdict {
 const CAMERA_BLOCKED_IN_APP = 'Camera access is blocked, so the scanner cannot see the room. Turn on Camera in this app\'s permissions in Settings, then close the app and open it again, or hand over a video or photos you already have of this Place instead.'
 
 /**
+ * Why a runtime's start failed. A refused camera needs a permission error behind it and only an answer of "not supported"
+ * means the phone: anything else is this one start, which a second try may get past.
+ */
+export function startProblem(err: unknown): Exclude<StartProblem, 'motion'> {
+  const name = err instanceof Error ? err.name : ''
+  const message = err instanceof Error ? err.message : String(err)
+  if (name === 'NotAllowedError' || name === 'SecurityError'
+    || /permission|denied|NotAllowedError|(?:not |un)authori[sz]ed/i.test(message)) return 'camera'
+  if (name === 'NotSupportedError' || /not supported|unsupported/i.test(message)) return 'no-live'
+  return 'didnt-start'
+}
+
+/**
  * Classify a `provider.start()` rejection into something a person can act on. `appShell`: the page runs in an app
  * (isNativeShell()), whose refused camera has another next step than a browser's.
  *
@@ -275,15 +295,11 @@ const CAMERA_BLOCKED_IN_APP = 'Camera access is blocked, so the scanner cannot s
  * `window.THREE does not exist` regression was reported as for weeks.
  */
 export function startFailureVerdict(err: unknown, { appShell = false }: { appShell?: boolean } = {}): PreflightVerdict {
-  const name = err instanceof Error ? err.name : ''
-  const message = err instanceof Error ? err.message : String(err)
-
-  const isPermission = name === 'NotAllowedError'
-    || name === 'SecurityError'
-    || /permission|denied|NotAllowedError|(?:not |un)authori[sz]ed/i.test(message)
-  if (isPermission) {
+  const problem = startProblem(err)
+  if (problem === 'camera') {
     return {
       outcome: 'unavailable',
+      problem,
       headline: 'Camera access is blocked',
       detail: appShell ? CAMERA_BLOCKED_IN_APP : 'Camera access is blocked, so the scanner cannot see the room. Allow camera access for this site in your browser or phone settings and reload, or hand over a video or photos you already have of this Place instead.',
       canScan: false,
@@ -295,11 +311,10 @@ export function startFailureVerdict(err: unknown, { appShell = false }: { appShe
   // The Beam Pro signature. `requestSession()` rejects with exactly this when
   // the AR API exists but no service backs it — reloading, waiting, or checking
   // permissions will never change the answer, so say the device, not the app.
-  const isUnsupportedConfig = name === 'NotSupportedError'
-    || /not supported|unsupported/i.test(message)
-  if (isUnsupportedConfig) {
+  if (problem === 'no-live') {
     return {
       outcome: 'unavailable',
+      problem,
       headline: 'This device has no AR service',
       // Leads with the same consequence clause as the generic case on purpose:
       // it is what the failure regression test asserts reaches the screen, and
@@ -315,6 +330,7 @@ export function startFailureVerdict(err: unknown, { appShell = false }: { appShe
 
   return {
     outcome: 'unavailable',
+    problem,
     headline: 'AR could not start on this device',
     detail: 'AR could not start on this device, so there is nothing for the scanner to track. ' + NO_AR_NEXT_STEP,
     canScan: false,
@@ -343,12 +359,9 @@ export interface FirstFrameObservation {
 }
 
 
-/** What `startFailureVerdict()` says of a refused camera, which is the one failure here that a person can do something about. */
-const CAMERA_REFUSED = new Error('camera permission denied')
-
 /** Whether the page would tell the person their camera is refused for this failure. */
 function refusedCamera(failure: unknown): boolean {
-  return startFailureVerdict(failure).headline === startFailureVerdict(CAMERA_REFUSED).headline
+  return startProblem(failure) === 'camera'
 }
 
 /**
@@ -422,6 +435,7 @@ export function firstFrameVerdict(obs: FirstFrameObservation): PreflightVerdict 
       // capture rail must not be dead on a device that succeeds one attempt in
       // four — the failure here is the start, not the hardware.
       outcome: 'degraded',
+      problem: 'didnt-start',
       headline: 'AR did not start this time',
       detail: 'The camera opened but the AR engine sent no frame in ' + seconds + ' seconds, so there is nothing to track yet. This often clears on a second try. If it keeps happening, ' + NO_AR_NEXT_STEP_LOWER,
       canScan: true,

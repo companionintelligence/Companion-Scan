@@ -211,9 +211,9 @@ test('only the live paths claim real-world size', () => {
 })
 
 test('an upload path still says it catalogues nothing', () => {
-  // The same claim uploadExpectation() makes one tap later (measured: 48 of 48
+  // The same claim the Video and Photos pages make one tap later (src/ui/fp/upload-copy.ts; measured: 48 of 48
   // frames registered, 0 of 29 objects placed). If the card promised more than
-  // the dialog, the dialog would read as a retraction.
+  // the page, the page would read as a retraction.
   const dead: DeviceCapture = { secureContext: true, nativeAr: 'no', browserAr: 'no' }
   for (const subject of ['room', 'place'] as CaptureSubject[]) {
     const rec = resolveCapture(subject, dead)

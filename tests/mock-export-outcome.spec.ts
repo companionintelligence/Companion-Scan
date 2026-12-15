@@ -11,12 +11,12 @@
  * not a failure, but it was being reported as "server sync failed" — which
  * teaches people to distrust a message that is usually wrong.
  *
- * Each test drives one outcome by routing `/upload-scan`, then reads the
- * button label. Routing (rather than real offline) keeps the outcome exact.
+ * Route `/upload-scan` to distinguish a retryable response from a permanent
+ * rejection. Check the visible outcome and exercise the outbox on reconnect.
  *
  * Run: npx playwright test --project=chromium-mock mock-export-outcome
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type Route } from '@playwright/test'
 import { QUEUED_OFFLINE_HEADER } from '../src/shared/offline-queue'
 import { startArScan } from './support/start-scan'
 import { requireUsableInferenceEngine } from './support/inference-engine'
@@ -54,8 +54,9 @@ async function scanThenOpenPanel(page: Page, confirmLowQuality = true): Promise<
   await startArScan(page, { confirmLowQuality })
   await page.waitForTimeout(1_200)
   await page.click('#capture-btn')
+  // The camera's Things button names this walk's count in its label, "Things, N".
   await expect
-    .poll(async () => Number(await page.locator('#panel-toggle').getAttribute('data-count') ?? '0'),
+    .poll(async () => Number(/(\d+)$/.exec(await page.locator('#things-btn').getAttribute('aria-label') ?? '')?.[1] ?? '0'),
       { timeout: 45_000 })
     .toBeGreaterThan(0)
   await openScanSheet(page, 'save')
@@ -72,20 +73,68 @@ async function exportAndReadLabel(page: Page): Promise<string> {
   return (await btn.textContent()) ?? ''
 }
 
+/** Run the same pass as an online event and read this export's outcome, excluding any automatic snapshots. */
+async function reconnect(page: Page) {
+  return page.evaluate(async (path) => {
+    // Use the module the page actually loaded. Vite can append a timestamp and a second instance has no outbox.
+    const module = performance.getEntriesByType('resource').find((entry) => new URL(entry.name).pathname === path)?.name ?? path
+    const { scanOutboxForCapture } = await import(/* @vite-ignore */ module) as typeof import('../src/capture/scan-outbox-page.ts')
+    const outbox = scanOutboxForCapture()
+    if (!outbox) throw new Error('The scanner did not open its outbox')
+    await outbox.flush('online')
+    return (await outbox.list()).filter((row) => !row.autoSaved).map(({ state, serverFilename }) => ({ state, serverFilename }))
+  }, '/src/capture/scan-outbox-page.ts')
+}
+
+// On a slow device the automatic snapshot may arrive before the button is pressed.
+// Give it its own response and count only the manual export and its retries.
+async function routeManualExport(page: Page, respond: (route: Route) => Promise<void>): Promise<void> {
+  await page.route('**/upload-scan', (route) => {
+    const body = route.request().postDataBuffer()
+    if (body?.includes('"autoSaved":true')) return route.fulfill({ json: { filename: 'autosave-room-scan.glb' } })
+    return respond(route)
+  })
+}
+
 test.describe('export outcome reporting', () => {
   test.setTimeout(150_000)
 
-  test('a server rejection does not read as success', async ({ page }) => {
-    await page.route('**/upload-scan', (route) => route.fulfill({ status: 500, body: 'nope' }))
+  test('HTTP 500 keeps the scan and retries the same upload on reconnect', async ({ page }) => {
+    const keys: string[] = []
+    await routeManualExport(page, (route) => {
+      keys.push(route.request().headers()['idempotency-key'] ?? '')
+      return keys.length === 1
+        ? route.fulfill({ status: 500, body: 'server error' })
+        : route.fulfill({ json: { filename: 'recovered.glb' } })
+    })
     await scanThenOpenPanel(page)
 
-    const label = await exportAndReadLabel(page)
-    expect(label, 'a rejected upload must not report "Exported"').not.toBe('Exported')
-    expect(label).toContain('Saved on device')
-    await expect(page.locator('#status-text')).toContainText('server sync failed')
-
-    // The scan never reached the server, so the "View in 3D" link must stay down.
+    expect(await exportAndReadLabel(page)).toBe('Saved — will sync')
     await expect(page.locator('#export-view-link')).toBeHidden()
+    const message = "Saved on this phone. The server didn't take the scan. We'll try again automatically."
+    await expect(page.locator('#status-text')).toContainText(message)
+    await expect(page.locator('#autosave-status')).toHaveText(message)
+    expect(keys).toHaveLength(1)
+    expect(keys[0]).toBeTruthy()
+    expect(await reconnect(page)).toEqual([{ state: 'synced', serverFilename: 'recovered.glb' }])
+    expect(keys).toEqual([keys[0], keys[0]])
+  })
+
+  test('HTTP 400 keeps a local copy without retrying on reconnect', async ({ page }) => {
+    let uploads = 0
+    await routeManualExport(page, (route) => {
+      uploads++
+      return route.fulfill({ status: 400, body: 'invalid scan' })
+    })
+    await scanThenOpenPanel(page)
+
+    expect(await exportAndReadLabel(page)).toBe('Saved on device')
+    const message = 'Server did not take the scan — it is kept on this phone'
+    await expect(page.locator('#status-text')).toContainText(message)
+    await expect(page.locator('#autosave-status')).toHaveText(message)
+    await expect(page.locator('#export-view-link')).toBeHidden()
+    expect(await reconnect(page)).toEqual([{ state: 'failed', serverFilename: null }])
+    expect(uploads).toBe(1)
   })
 
   test('a queued-offline upload reads as queued, not failed', async ({ page }) => {

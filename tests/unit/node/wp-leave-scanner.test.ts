@@ -29,6 +29,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { armScanTeardown, runTeardown, type PageLifecycleTarget, type TeardownStep } from '../../../src/capture/scan-teardown.ts'
 import { NativeARProvider, worldMapNameFor } from '../../../src/ar/native.ts'
+import { WAYS } from '../../../src/ui/fp/home-copy.ts'
 import { fakeCanvas, fakePlugin, providerOptions } from './support/fake-scan-ar.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -114,9 +115,13 @@ test('the scanner arms the teardown once, stops the AR provider last, and reload
   assert.deepEqual(steps, ['rtc', 'autoCapture', 'keyframes', 'AR'], 'the AR session is the last step, as End scan stops it last')
   assert.match(call, /\['AR', \(\) => provider\.stop\(\)\]/)
   assert.match(call, /\], \(\) => \{[\s\S]*endingScan = true\n\s*window\.location\.reload\(\)/, 'the leave guard is told the scan has ended before the reload')
-  // End scan keeps its own stop, before its reload.
-  const endScan = main.slice(main.indexOf('async function stopScan(): Promise<void> {'), from)
-  assert.match(endScan, /try \{ provider\.stop\(\) \} catch[\s\S]*window\.location\.reload\(\)\n {2}\}\n {2}endScanBtn\.addEventListener\('click', \(\) => void stopScan\(\)\)/)
+  // Finish keeps its own stop, before its reload: closeWalk stops AR after the stream, and goHome waits for it (wave 29, 0009).
+  const close = main.slice(main.indexOf('function closeWalk('), main.indexOf('async function goHome('))
+  assert.match(close, /kfStreamer\.stop\([\s\S]*try \{ provider\.stop\(\) \} catch/)
+  assert.match(main.slice(main.indexOf('async function goHome('), main.indexOf('async function leaveSending(')), /await closeWalk\(end\)[\s\S]*reopenHome\(\)/)
+  // Home is a fresh page. A helper's goes to this phone's own Home, not back to the question (0015).
+  const home = main.slice(main.indexOf('function reopenHome('), main.indexOf('\n}\n', main.indexOf('function reopenHome(')))
+  assert.match(home, /if \(helperProjectId === null\) window\.location\.reload\(\)\n\s*else window\.location\.replace\('\/'\)/)
 })
 
 test('when ARKit stops the session under a scan, the scanner says why, and its answer ends the scan as Stop does, asked once', () => {
@@ -129,20 +134,20 @@ test('when ARKit stops the session under a scan, the scanner says why, and its a
   assert.match(handler, /\{\n\s*if \(failure\.beforeFirstPose\) return\n\s*arStopped = true\n\s*autoCapture\.paused = true\n/)
   assert.match(handler, /title: 'AR stopped',\s*lines: \[`The phone stopped tracking the room: \$\{failure\.message\}`/, 'the person is told why')
   assert.match(handler, /\}\)\.then\(\(end\) => \{\s*if \(end\) void stopScan\(\)\s*\}\)/, '"Save and end" ends the scan as Stop does')
-  // A scan already ending keeps its own status line and opens no sheet. With the Stop question up, the status says AR stopped,
-  // and no sheet opens over the question: stopScan() returns at once while the question is up, so that sheet's "Save and end"
-  // would end nothing, and the question's own answer ends the scan already.
+  // A scan already ending keeps its sheet and opens no other. With the Finish sheet up, the status says AR stopped, and no
+  // sheet opens over Finish: stopScan() returns at once while it is up, so that sheet's "Save and end" would end nothing,
+  // and Finish's own Save room ends the scan already.
   const at = (step: string) => {
     const index = handler.indexOf(step)
     assert.ok(index > 0, `the handler has ${step}`)
     return index
   }
-  const steps = ['arStopped = true', 'if (endingScan) return', "overlay.setStatus(AR_STOPPED_TEXT, 'sticky')", 'if (askingToStop) return', 'void askSheet({']
+  const steps = ['arStopped = true', 'if (endingScan) return', "overlay.setStatus(AR_STOPPED_TEXT, 'sticky')", 'if (finishSheet?.open) return', 'void askSheet({']
   const order = steps.map(at)
   assert.deepEqual([...order].sort((a, b) => a - b), order, `in that order: ${steps.join(', ')}`)
   assert.equal([...handler.matchAll(/\breturn\b/g)].length, 3, 'and returns at those three checks only')
-  // Stop asks nothing more once AR has stopped: there is no scanning to go back to.
-  assert.match(main, /const stop = arStopped \|\| await askSheet\(\{\s*title: 'Stop scanning\?'/)
+  // Finish opens its sheet after AR stopped too: the room is named and saved there. "Stop scanning?" is gone (0009).
+  assert.doesNotMatch(main, /Stop scanning\?/)
   // Set by the failure, and by Room's capture (captureRoomForScan, R-18), which ends the session on purpose before the save,
   // and by nothing else.
   const setters = [...main.matchAll(/\barStopped = true\b/g)].map((match) => match.index)
@@ -152,12 +157,13 @@ test('when ARKit stops the session under a scan, the scanner says why, and its a
   assert.equal(setters.length, 2, 'set only by the failure and by the room capture')
   assert.equal(setters.filter((index) => index > roomCapture && index < roomCaptureEnd).length, 1, "one of them is the room capture's")
   assert.match(main, /endScanBtn\.addEventListener\('click', \(\) => void stopScan\(\)\)/, 'Stop and the sheet run the same ending')
-  // "Keep scanning" after AR stopped under the question goes back paused, and "Keep the scan open" after AR stopped while the scan
-  // was ending says so then, since the handler said nothing.
+  // Keep scanning after AR stopped under Finish goes back paused, and Keep the scan open after AR stopped while the scan was
+  // saving says so then, since the handler said nothing.
   const stopScan = code(main.slice(main.indexOf('async function stopScan(): Promise<void> {'), main.indexOf("endScanBtn.addEventListener('click', () => void stopScan())")))
-  assert.match(stopScan, /askingToStop = false\n\s*autoCapture\.paused = arStopped\n\s*if \(!stop \|\| endingScan\) return/)
-  assert.doesNotMatch(stopScan, /autoCapture\.paused = false/, 'nothing in the ending unpauses auto-capture under a stopped AR')
-  assert.match(stopScan, /if \(!endAnyway\) \{[^}]*if \(arStopped\) overlay\.setStatus\(AR_STOPPED_TEXT, 'sticky'\)[^}]*return\n\s*\}/)
+  assert.match(stopScan, /closed: \(\) => \{\n\s*if \(finishSheet === sheet\) finishSheet = null\n\s*if \(!endingScan\) autoCapture\.paused = arStopped\n/)
+  const reopen = code(main.slice(main.indexOf('function reopenWalk(): void {'), main.indexOf('\n  }\n', main.indexOf('function reopenWalk(): void {'))))
+  for (const part of [stopScan, reopen]) assert.doesNotMatch(part, /autoCapture\.paused = false/, 'nothing in the ending unpauses auto-capture under a stopped AR')
+  assert.match(reopen, /autoCapture\.paused = arStopped\n\s*if \(arStopped\) overlay\.setStatus\(AR_STOPPED_TEXT, 'sticky'\)/)
   assert.match(main, /\n {2}const AR_STOPPED_TEXT = 'AR stopped\. Tap Stop to save the scan\.'\n/)
 })
 
@@ -437,17 +443,17 @@ test('Checklist D row 14 is the device check of leaving a scan, and what it name
   assert.ok(row.includes("`location.assign('/?world=leave-1')`") && row.includes('with `leave-2`'))
   assert.equal(worldMapNameFor('leave-1'), 'leave-1')
   assert.equal(worldMapNameFor('leave-2'), 'leave-2')
-  // The way out: the rail's 3D link, behind the leave guard's question.
+  // The way out: a page load from the console. The walk has no link off the page (the rail's 3D went with it), and its
+  // own ways out, Finish and Discard scan, end the scan first.
   const index = read('index.html')
-  const main = read('src/main.ts')
-  assert.match(index, /<a href="\/viewer\.html" id="viewer-link"[^>]*>[\s\S]*?<span class="rail-caption" aria-hidden="true">3D<\/span><\/a>/)
-  assert.ok(row.includes('Tap **3D** in the rail and confirm "Leave scan?"'))
-  assert.ok(main.includes("const navLinks = ['xr-mode-link', 'viewer-link']") && main.includes("confirm('Leave scan? Unsaved progress will be lost.')"))
+  assert.ok(row.includes("Leave the page from the console with `location.assign('/viewer.html')`"))
+  assert.ok(!index.includes('id="viewer-link"'))
   // The geo view's page is in the app's bundle and hands the Places to the plugin in the iOS app.
   assert.ok(row.includes("`location.assign('/locar-viewer.html')`"))
   assert.ok(read('vite.config.ts').includes("locarViewer: path.resolve(process.cwd(), 'locar-viewer.html')"))
   assert.match(read('src/ar/locar-viewer.ts'), /if \(isCapacitorShell\(\) && !isAndroidShell\(\) && plugin && typeof plugin\.openGeoView === 'function'\) \{\s*startNative\(plugin\)/)
-  assert.ok(row.includes('"Make a splat on this iPhone"') && index.includes('<span class="start-path-title">Make a splat on this iPhone</span>'))
+  assert.ok(row.includes('"Photo-real on this iPhone" under Ways to scan') && WAYS.some((way) => way.id === 'iphone' && way.title === 'Photo-real on this iPhone'))
+  assert.ok(row.includes('Tap Scan a room and walk the room') && index.includes('<span class="fp-btn-label">Scan a room</span>'))
   // What it must not see is what the plugin says when it refuses, and what it must see is what a start from a saved map says.
   assert.ok(row.includes('neither is refused with "Stop the scan before…"'))
   assert.ok(swift.includes('call.reject("Stop the scan before opening the geo view: ARKit runs one session at a time.")'))

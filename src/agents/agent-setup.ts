@@ -35,6 +35,8 @@ export interface AgentSetup {
   where: string
   steps: string[]
   snippet: string
+  /** A line for the client's environment that the snippet reads its key from (OpenClaw). */
+  env?: string
   language: 'shell' | 'json' | 'yaml' | 'text'
   notes: string[]
   /** Whether a client on another network can use it as it is: false when the server has to be on the public internet. */
@@ -76,6 +78,19 @@ export const REACH_TEXT: Readonly<Record<AddressReach, string>> = {
 /** `text` with the key hidden, for steps that carry it outside the masked snippet. */
 export function maskKey(text: string, key: string): string {
   return key ? text.split(key).join('••••••••') : text
+}
+
+/** What stands for the key in a setup drawn before there is one. Never given to anyone: {@link maskKey} hides it. */
+export const AGENT_KEY_PLACEHOLDER = 'no-key-yet'
+
+/** The setup as it is pasted: the environment line first, where the snippet reads its key from one. */
+export function setupToCopy(setup: AgentSetup): string {
+  return setup.env ? `${setup.env}\n\n${setup.snippet}` : setup.snippet
+}
+
+/** The setup as it is sent to a computer: where it goes, what to do and the text to paste. */
+export function setupToSend(setup: AgentSetup): string {
+  return [`${setup.title}: ${setup.where}`, ...setup.steps.map((step, at) => `${at + 1}. ${step}`), '', setup.snippet].join('\n')
 }
 
 /** The URL with the key as `?token=`, for a client that cannot send a header (ChatGPT's no-authentication mode). */
@@ -227,6 +242,7 @@ export function agentSetup(client: AgentClient, input: AgentSetupInput): AgentSe
       }
     }
     case 'openclaw': {
+      const env = `COMPANION_SCAN_KEY=${key}`
       const config = {
         mcp: {
           servers: {
@@ -245,11 +261,12 @@ export function agentSetup(client: AgentClient, input: AgentSetupInput): AgentSe
         title: 'OpenClaw',
         where: '~/.openclaw/openclaw.json (or /data/.openclaw/openclaw.json in the CI-OpenClaw container), and its environment',
         steps: [
-          `Set COMPANION_SCAN_KEY=${key} in OpenClaw's environment (its .env file or the container's environment).`,
+          `Set ${env} in OpenClaw's environment (its .env file or the container's environment).`,
           `Merge this into openclaw.json: add the "${name}" entry under mcp.servers.`,
           'Restart OpenClaw.',
         ],
         snippet: JSON.stringify(config, null, 2),
+        env,
         language: 'json',
         notes: ['OpenClaw fills in ${COMPANION_SCAN_KEY} when it connects, so the key is never written into openclaw.json, the way CI-OpenClaw keeps its Hub key.'],
         worksOnTailnet: true,

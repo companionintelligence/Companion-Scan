@@ -139,6 +139,7 @@ function cameraFailureVerdict(reason: string | undefined, appShell = isNativeShe
   if (reason === 'NO_CAMERA') {
     return {
       outcome: 'unavailable',
+      problem: 'didnt-start',
       headline: 'No camera found',
       detail: 'No camera was found on this device, so a live scan cannot run. If a camera should be here, try again.',
       canScan: false,
@@ -148,6 +149,7 @@ function cameraFailureVerdict(reason: string | undefined, appShell = isNativeShe
   }
   return {
     outcome: 'unavailable',
+    problem: 'didnt-start',
     headline: 'Camera did not start',
     detail: 'The camera did not start. Close any other app that uses the camera, then try again.',
     canScan: false,

@@ -11,13 +11,14 @@
  * inference-error ladder, "Camera access denied", "Export failed", "Scan
  * exported & synced ✓".
  *
- * The recommendation now lives in `#verdict-hint`, its own line. These tests
- * pin both halves: the guidance still reaches the user, and it no longer
- * competes for the line that reports events.
+ * The guidance lives in the camera's coach plate (wave 29,
+ * docs/factory/29-footprint-redesign/0007), one sentence picked by
+ * src/capture/coach.ts, and the status line's events are shown as toasts.
+ * These tests pin both halves: the guidance still reaches the user, and it no
+ * longer competes for the line that reports events.
  *
  * The same tick had two more writers left behind, fixed later: the
- * tracking-lost / moving-too-fast sentences, which now render in
- * `#quality-motion-hint` beside the drift badge that abbreviates them. And
+ * tracking-lost / moving-too-fast sentences, which the coach now says. And
  * because "no per-tick writer touches this node" is a property every future
  * edit can quietly break, `setStatus(text, 'sticky')` now holds the line for
  * ~4s so a 750 ms writer cannot stomp a capture result even if one reappears.
@@ -29,16 +30,18 @@
  */
 import { test, expect } from '@playwright/test'
 import { startArScan } from './support/start-scan'
+import { COACH_COPY } from '../src/capture/coach'
 
 // Two scanner ticks plus headroom — long enough that a per-tick writer would
 // certainly have clobbered anything we put in the status line.
 const TWO_TICKS_MS = 2_000
 
-/** The motion sentences that used to be written straight to #status-text. */
-const MOTION_SENTENCE = /Tracking lost — move slowly|Moving too fast — slow down/
+/** The motion sentences that used to be written straight to #status-text, and the coach's for the same states. */
+const MOTION_SENTENCE = /Tracking lost — move slowly|Moving too fast — slow down|Slow down a little\.|The phone lost its place\./
 
-/** The recommendations quality-monitor.ts can produce for a short mock scan. */
-const RECOMMENDATION = /Collect more tracking points|Sweep the room more slowly|Stream RGB keyframes|Rescan sparse|Add light|Move slower|reflective/i
+/** Every sentence the coach has (src/capture/coach.ts), and line 7 with a server's name. */
+const COACH_LINES = new Set<string>(Object.values(COACH_COPY))
+const isCoachLine = (text: string) => COACH_LINES.has(text) || /^Photos for 3D aren't reaching .+\. Check the connection\.$/.test(text)
 
 test.use({
   viewport: { width: 393, height: 852 },
@@ -56,18 +59,19 @@ test.describe('HUD status line during a scan', () => {
     await startArScan(page)
   }
 
-  test('quality guidance goes to its own line, not the status line', async ({ page }) => {
+  test('quality guidance goes to the coach, not the status line', async ({ page }) => {
     await startScanning(page)
 
-    // Let several ticks run, so the verdict has settled into needs-review.
+    // Let several ticks run, so the verdict has settled.
     await page.waitForTimeout(TWO_TICKS_MS)
 
-    const hint = page.locator('#verdict-hint')
-    await expect(hint).toBeVisible()
-    await expect(hint).toHaveText(RECOMMENDATION)
+    const coach = page.locator('#camera-hud .fp-coach-line')
+    await expect(coach).toBeVisible()
+    const said = (await coach.textContent()) ?? ''
+    expect(isCoachLine(said), `"${said}" is one of the coach's sentences`).toBe(true)
 
     // The status line must not be carrying the same guidance.
-    await expect(page.locator('#status-text')).not.toHaveText(RECOMMENDATION)
+    await expect(page.locator('#status-text')).not.toHaveText(said)
   })
 
   test('a transient status message survives the scanner tick', async ({ page }) => {
@@ -89,13 +93,12 @@ test.describe('HUD status line during a scan', () => {
   test('motion warnings never reach the status line', async ({ page }) => {
     await startScanning(page)
 
-    // The sentence has a home, and it is inside the quality HUD next to the
-    // drift badge that abbreviates it. Asserted structurally because the mock
+    // The sentence has a home, the coach plate. Asserted structurally because the mock
     // provider's scripted walk peaks at ~0.48 m/s (`Math.sin(t * 0.4) * 1.2`
     // in public/test-fixtures/xr8-mock.js) and quality-monitor.ts only calls
     // drift 'high' above 0.8 m/s — so the warning cannot be provoked here,
     // only kept off the line it used to erase.
-    await expect(page.locator('#quality-overlay #quality-motion-hint')).toHaveCount(1)
+    await expect(page.locator('#camera-hud .fp-coach .fp-coach-line')).toHaveCount(1)
 
     // Sample across many ticks rather than checking once: a per-tick writer
     // would land in at least one of these.
@@ -107,7 +110,7 @@ test.describe('HUD status line during a scan', () => {
 
     expect(
       seen.filter((t) => MOTION_SENTENCE.test(t)),
-      'motion state belongs in #quality-motion-hint, not the status line',
+      'motion state belongs in the coach, not the status line',
     ).toEqual([])
   })
 
@@ -115,13 +118,13 @@ test.describe('HUD status line during a scan', () => {
     await startScanning(page)
     await page.waitForTimeout(TWO_TICKS_MS)
 
-    // #verdict-hint is aria-live, so an unconditional per-tick write would
+    // The coach plate is aria-live, so an unconditional per-tick write would
     // re-announce the same sentence twice a second to a screen reader. Count
     // mutations rather than trusting the implementation.
-    await expect(page.locator('#verdict-hint')).toBeVisible()
+    await expect(page.locator('#camera-hud .fp-coach')).toBeVisible()
 
     const mutations = await page.evaluate(async () => {
-      const target = document.getElementById('verdict-hint')
+      const target = document.querySelector('#camera-hud .fp-coach')
       if (!target) return Number.MAX_SAFE_INTEGER   // missing element must fail, not pass
       let count = 0
       const observer = new MutationObserver((records) => { count += records.length })
@@ -131,6 +134,8 @@ test.describe('HUD status line during a scan', () => {
       return count
     })
 
-    expect(mutations, 'a settled verdict should not touch the DOM on every tick').toBeLessThanOrEqual(1)
+    // Four ticks run in 3 s. A line holds 4 s, so at most one change lands in the window: its sentence, its context
+    // label and its aria-live, three records.
+    expect(mutations, 'a settled line should not touch the DOM on every tick').toBeLessThanOrEqual(3)
   })
 })
