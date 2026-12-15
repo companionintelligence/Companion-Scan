@@ -710,13 +710,16 @@ function quadCentre(c: readonly Point2[]): Point2 {
   return { x: (c[0]!.x + c[1]!.x + c[2]!.x + c[3]!.x) / 4, y: (c[0]!.y + c[1]!.y + c[2]!.y + c[3]!.y) / 4 }
 }
 
+interface GroupHead {
+  index: number
+  centre: Point2
+  side: number
+}
+
 /** Two candidates are at the same place when their centres are close for their size and the sizes are similar. */
-function sameQuad(a: Candidate, b: Candidate): boolean {
-  const ca = quadCentre(a.corners)
-  const cb = quadCentre(b.corners)
-  const sa = meanSide(a.corners)
-  const sb = meanSide(b.corners)
-  return Math.hypot(ca.x - cb.x, ca.y - cb.y) < 0.3 * Math.min(sa, sb) && sa / sb > 0.7 && sa / sb < 1.43
+function sameQuad(head: GroupHead, centre: Point2, side: number): boolean {
+  const ratio = head.side / side
+  return ratio > 0.7 && ratio < 1.43 && Math.hypot(head.centre.x - centre.x, head.centre.y - centre.y) < 0.3 * Math.min(head.side, side)
 }
 
 /** Edge of the grid cells groups are filed in, pixels. Any size gives the same groups; this one keeps a cell to a few groups on a frame of tiles. Adopted, not measured. */
@@ -732,36 +735,45 @@ const GROUP_CELL_PX = 16
 export function groupCandidates(candidates: Candidate[]): Candidate[][] {
   const sorted = candidates.slice().sort((a, b) => b.area - a.area)
   const groups: Candidate[][] = []
-  const grid = new Map<number, number[]>()
+  const grid = new Map<number, GroupHead[]>()
   const cellKey = (cx: number, cy: number) => cx * 1_048_576 + cy
   for (const cand of sorted) {
     const c = quadCentre(cand.corners)
-    // The centres of two candidates of one group are closer than 0.3 of the smaller side, which is no more than this one's own side.
-    const reach = Math.ceil((0.3 * meanSide(cand.corners)) / GROUP_CELL_PX)
-    const cx = Math.floor(c.x / GROUP_CELL_PX)
-    const cy = Math.floor(c.y / GROUP_CELL_PX)
+    // A match is closer than 0.3 of the smaller side. Only visit cells intersecting this candidate's reach.
+    const side = meanSide(cand.corners)
+    const reach = 0.3 * side
+    const left = Math.floor((c.x - reach) / GROUP_CELL_PX)
+    const right = Math.floor((c.x + reach) / GROUP_CELL_PX)
+    const top = Math.floor((c.y - reach) / GROUP_CELL_PX)
+    const bottom = Math.floor((c.y + reach) / GROUP_CELL_PX)
     // The earliest group it matches, the largest first, as an all-pairs comparison would find.
     let home = -1
-    for (let ix = cx - reach; ix <= cx + reach; ix++) {
-      for (let iy = cy - reach; iy <= cy + reach; iy++) {
+    for (let ix = left; ix <= right; ix++) {
+      for (let iy = top; iy <= bottom; iy++) {
         const here = grid.get(cellKey(ix, iy))
         if (!here) continue
-        for (const gi of here) {
-          if ((home < 0 || gi < home) && sameQuad(groups[gi]![0]!, cand)) home = gi
+        for (const head of here) {
+          // Each cell's heads are in creation order.
+          if (home >= 0 && head.index >= home) break
+          if (sameQuad(head, c, side)) {
+            home = head.index
+            break
+          }
         }
       }
     }
     if (home >= 0) {
       groups[home]!.push(cand)
     } else {
+      const head = { index: groups.length, centre: c, side }
       groups.push([cand])
-      const key = cellKey(cx, cy)
+      const key = cellKey(Math.floor(c.x / GROUP_CELL_PX), Math.floor(c.y / GROUP_CELL_PX))
       const here = grid.get(key)
-      if (here) here.push(groups.length - 1)
-      else grid.set(key, [groups.length - 1])
+      if (here) here.push(head)
+      else grid.set(key, [head])
     }
   }
-  for (const g of groups) g.sort((a, b) => a.level - b.level || b.area - a.area)
+  for (const g of groups) if (g.length > 1) g.sort((a, b) => a.level - b.level || b.area - a.area)
   return groups
 }
 
