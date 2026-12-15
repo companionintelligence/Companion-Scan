@@ -115,7 +115,7 @@ export function markerName(id: MarkerName): string {
 
 /** The caption of the label field, naming the marker it is for. */
 export function labelCaption(id: MarkerName): string {
-  return id === 'landmark' ? 'Name point A (optional)' : id === 'heading' ? 'Name point B (optional)' : 'Name point C (optional)'
+  return id === 'landmark' ? 'Name mark 1 (optional)' : id === 'heading' ? 'Name mark 2 (optional)' : 'Name mark 3 (optional)'
 }
 
 /**

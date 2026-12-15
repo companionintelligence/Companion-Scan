@@ -123,7 +123,7 @@ test('the markers are named the same way everywhere: a selection message and a l
   assert.deepEqual((['landmark', 'heading', 'check'] as const).map(markerName), ['Landmark', 'Heading marker', 'Check point'])
   assert.deepEqual(
     (['landmark', 'heading', 'check'] as const).map(labelCaption),
-    ['Name point A (optional)', 'Name point B (optional)', 'Name point C (optional)'],
+    ['Name mark 1 (optional)', 'Name mark 2 (optional)', 'Name mark 3 (optional)'],
   )
 })
 

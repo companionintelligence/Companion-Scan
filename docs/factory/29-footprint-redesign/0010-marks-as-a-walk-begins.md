@@ -45,7 +45,8 @@ was interrupted" and "Re-anchor here" words: a frame shift asks in a sheet. Chec
   - Mark 1 of 2: "Tap the floor at the foot of something that won't move." Hint: "A door frame you pass from other
     rooms works well."
   - After the tap (today's landmark placed): "Mark 1 set. Name it so you can find it again.", a text field
-    (placeholder "Door frame by the hall", today's label input, 60 characters) and Next (today's Confirm landmark). An
+    (placeholder "Door frame by the hall", today's label input, 60 characters) and Next (today's Confirm landmark). The
+    photo is taken at the tap, before the name is typed. An
     empty name saves as "Mark 1".
   - Mark 2 of 2: "Walk 3 m or more, about four steps, then tap a second spot." After the tap, as mark 1, with Next
     (`#project-calibration-named`). A name is read at its Next.
@@ -65,7 +66,7 @@ was interrupted" and "Re-anchor here" words: a frame shift asks in a sheet. Chec
   the hall. Tap the floor at its foot." (the stored label; "Find mark 1. Tap the floor at its foot." with none), then
   Skip lining up and "Skipped rooms save as Not lined up. You can line them up by hand later." The footprint panel and
   the well stay.
-  - After mark 1: "Mark 1 found. Now find mark 2: Corner of the hall cupboard."
+  - After mark 1: "Mark 1 found. Now find mark 2: Corner of the hall cupboard." The tap is enough; there is no Next.
   - Both found and matching: a success pill "Lined up with Home" with circle-check for 4 s, then the coach "Now walk
     slowly along the walls." Matching is `linedUpWithStoredMarks` (`src/ar/alignment-status.ts`): verified, or two marks
     inside the spacing tolerance, since two marks are never verified. A floor-check bypass, a mismatch kept or a fit
@@ -124,8 +125,15 @@ was interrupted" and "Re-anchor here" words: a frame shift asks in a sheet. Chec
   ("Saving this part…"), a disturbed placement ("Your phone lost its place for a moment. Tap mark 1 again.", "That
   took over 90 seconds. Tap mark 1 again.") and two marks at different heights ("That mark measured 30 cm above mark
   1. One of the two is probably not on the floor."). OPEN for the owner.
-- Q: A later room's mark 1: the design goes from the tap straight to "Mark 1 found." A: Next stays after mark 1, as
-  today's Confirm landmark, which fixes the mark and takes its photo. OPEN for the owner.
+- Q: A later room's mark 1: the design goes from the tap straight to "Mark 1 found." A: So does the card. Next stood
+  there until a Fold7 run on 2026-12-15: after the tap the card still read "Find mark 1" and a second tap only picked the
+  mark up, ten taps went by and the walk was saved as not lined up. Next shows there only while the map is not steady.
+- Q: After mark 2 the design goes straight to "Lined up with Home"; ours says "Mark 2 found." and waits for Start the
+  walk. A: Kept, so a wrong tap can be corrected before it counts. OPEN for the owner.
+- Q: When is mark 1 photographed? A: At its tap, as mark 2 is. It was at Next, after the name: on the Fold7 the phone had
+  been lowered to type for 18 s, the photo did not show the mark and Start the walk asked for it again in old words ("Point
+  A is not in the camera view."). Those lines now say "Mark 1 isn't in view. Point the phone at it, then tap Start the
+  walk again." and "The camera gave no photo of mark 1." (ours). Decided here, 2026-12-15.
 - Q: Cancel on mark 3 loses marks 1 and 2 as well. A: As the design says, every Cancel goes back to the offer with
   nothing kept. OPEN: whether Cancel on mark 3 should drop mark 3 only.
 - Q: A mark picked up and moved: is it named again? A: No. It keeps the name its Next gave it, and the card stays where
@@ -133,6 +141,13 @@ was interrupted" and "Re-anchor here" words: a frame shift asks in a sheet. Chec
   asked for again with its Next. Decided here, 2026-12-15.
 - Q: A place whose frame is one point has no second mark to find. A: Its walk is offered the marks like a place with
   none (before wave 29 its card asked it to walk 3 m or more, as a first visit). Decided here, 2026-12-15.
+- Q: The first run on the Fold7 (2026-12-15) stopped at mark 1: "When i tap nothing happens". A: Two faults. The page
+  listed a touch that had already ended, on the bare page, so each tap counted as two fingers and was dropped. The
+  canvas now counts its own fingers alone (`oneFinger` in `src/ar/canvas-taps.ts`), for the marks, Add tag, the
+  re-anchor and the probe log. What left that touch behind is not known. And a tap before the floor is found got no
+  answer until the 20 s card. It now says "The floor isn't found yet. Move the phone slowly from side to side."; before
+  tracking starts, its second sentence alone; while tracking is lost, the words the camera already has for that. The
+  sentences are the design's, their pairing is ours. OPEN for the owner.
 - Q: A25b3's note says the footprint waits for the marks. A: Not built: the footprint panel draws as today while the
   card is open. OPEN for the owner.
 
@@ -160,7 +175,10 @@ None.
 - [x] A later walk finds the marks with their photos. It says Lined up with Home or the mismatch, with Skip lining up.
 - [x] The frame-shift sheet and Check it lines up's card replace the banner's words.
 - [x] Today's card and banner words are gone; the tests that pinned them change with them.
-- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010).
+- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Tried on 2026-12-15. The first try stopped at mark 1 on
+  the two faults above. The second left two marks 1.83 m apart, named "Cupboard" and "Door frame", with both photos and
+  saved the walk in the place's frame. The later walk was not lined up (mark 1's Next, above). Still to see: a later walk
+  lined up.
 
 ## Tests
 
@@ -168,6 +186,9 @@ None.
   says what; the offer's rule.
 - [x] Browser (`tests/mock-footprint-marks.spec.ts`) at 411 x 960: the offer, Not now, mark 1 and its name, too
   close, done, a later walk lined up, a mismatch, the frame-shift sheet; screenshots of each state.
+- [x] Unit: a tap with a touch left over elsewhere on the page (`wp-capture-core-ui-plumbing.test.ts`); a tap before the
+  floor is found and while tracking is lost (`wp-calibration-modal.test.ts`); mark 1's photo at its tap with the phone
+  lowered afterwards and a later room going from the tap on mark 1 to mark 2 (`wp-return-visit-aids.test.ts`).
 - [x] The specs that drive the card (`mock-two-point-calibration`, `mock-reanchor`, `mock-frame-generation`,
   `mock-offline-queue`) and the unit tests that read its words, changed.
 - [x] `npm run verify`.

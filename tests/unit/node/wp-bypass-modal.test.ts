@@ -557,9 +557,9 @@ test('the check-point button is off while a commit waits for its photos, and Rem
     { release: true },
   ], { capture: 'deferred' }))
   const waiting = outcome.looks['waiting']!
-  assert.equal(waiting.status, 'Saving reference photos…')
+  assert.equal(waiting.status, 'Saving the photos of the marks…')
   assert.ok(waiting.disabled.includes('check'), 'the button that changes the points is off while the points are being saved')
-  assert.equal(outcome.looks['after the press']!.status, 'Saving reference photos…', 'and the press changed nothing')
+  assert.equal(outcome.looks['after the press']!.status, 'Saving the photos of the marks…', 'and the press changed nothing')
   const { spatialFrame, referencePhotos } = committed(outcome)
   assert.equal(spatialFrame!.checkPoints!.length, 1, 'the frame holds the check point the person saw when they pressed Commit')
   assert.deepEqual(referencePhotos!.map((photo) => photo.role), ['landmark', 'headingMarker', 'check1'], 'with a photo of each of the three points')
@@ -576,7 +576,7 @@ test('Add a third mark pressed while a commit waits does not abandon it: the car
     { look: 'after the press' },
     { release: true },
   ], { capture: 'deferred' }))
-  assert.equal(outcome.looks['after the press']!.status, 'Saving reference photos…', 'the card is not sent to the check-point step, and does not stop saying what is happening')
+  assert.equal(outcome.looks['after the press']!.status, 'Saving the photos of the marks…', 'the card is not sent to the check-point step and does not stop saying what is happening')
   assert.equal(outcome.looks['after the press']!.title, '', 'the done card, which has no plate: mark 3 is not asked for')
   assert.equal(outcome.closed, true, 'the commit that was waiting is the one that finishes')
   const { spatialFrame, referencePhotos } = committed(outcome)

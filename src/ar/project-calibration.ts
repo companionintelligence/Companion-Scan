@@ -45,6 +45,7 @@ import { generationActions, improveShown, isUpgrade, keepShown, replaceQuestionO
 import { ONE_POINT_LABEL, onePointOffered } from './one-point-offer'
 import { describeTracking } from './frame-epoch'
 import { createCalibrationTaps, type CalibrationTapSampler } from './calibration-taps'
+import { TRACKING_RECOVERING_TEXT } from './tracking-quality'
 import { calibrationEpochField } from './calibration-epoch'
 import {
   checkAction,
@@ -1434,6 +1435,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       && Date.now() - groundWaitStartedAt > GROUND_WAIT_TIMEOUT_MS
     const trackingStalled = stage === 'ground' && !trackingEverEstablished && Date.now() - trackingWaitStartedAt > TRACKING_TIMEOUT_MS
     const tooCloseNow = stage === 'review' && !farEnough && points.heading !== null
+    // The 20 s card says the same and offers a way on, so an early tap's answer gives way to it.
+    if (noFloor && transientStatus === MARKS_COPY.findingFloor) transientStatus = null
 
     show(offerEl, mode === 'offer')
     setText(contextEl, options.context?.() ?? '')
@@ -1639,10 +1642,11 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
 
     /**
      * Grabs the camera frame for one marker, at the moment the person is
-     * looking at it: Confirm for the landmark, and the tap itself for the
-     * heading marker and the check point.
+     * looking at it: the tap itself. A visit to a stored pair takes the
+     * landmark's when it is confirmed, which its tap does there. Confirm
+     * asks again on any visit, which keeps a photo that is good.
      *
-     * **Not at Commit for those two**, as it was before the check point
+     * **Not at Commit for the other two**, as it was before the check point
      * existed. Between the heading marker's tap and Commit the person now walks
      * to the check point and turns to it, so a frame taken at Commit shows
      * another view, and the crosshair (where the marker was tapped on the screen)
@@ -1783,7 +1787,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         const pressedIn = stage
         commitInFlight = true
         for (const id of ['heading', 'check'] as const) if (!photoTasks[id]) beginPhotoCapture(id)
-        transientStatus = 'Saving reference photos…'
+        transientStatus = MARKS_COPY.savingPhotos
         renderStage()
         try {
           referencePhotos = await collectPhotos()
@@ -1926,7 +1930,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         else if (stage === 'review' && marksMode() === 'marks' && ((separation() ?? 0) < MIN_POINT_SEPARATION_M || namingMarker() === 'heading')) target = 'heading'
         else if (stage === 'review' && marksMode() === 'marks' && namingMarker() === 'check') target = 'check'
         else {
-          transientStatus = 'Tap a marker to select it, then tap where it should go.'
+          transientStatus = MARKS_COPY.pickUp
           return
         }
       }
@@ -1979,9 +1983,10 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
             `That mark measured ${cm} cm ${disagreement > 0 ? 'above' : 'below'} mark 1. One of the two is probably not on the floor.`
         }
       }
-      // The landmark was photographed where it was at Confirm, so a move after that needs a new photo, taken now, while
-      // the person has just tapped it on the screen. Nothing took one, and the frame was saved with none (./reference-photo-flow.ts).
-      if (target === 'landmark' && stage !== 'landmark') beginPhotoCapture('landmark')
+      // Mark 1 is photographed at its tap as well when the visit writes the frame. Its Next comes after the name is typed, with
+      // the phone lowered by then: on a Fold7 (2026-12-15) that photo did not show it and the commit asked for another. A
+      // landmark moved after its confirmation needs a new photo too, taken now, while the person has just tapped it.
+      if (target === 'landmark' && (!storedTwoPoint || stage !== 'landmark')) beginPhotoCapture('landmark')
 
       if (selected) {
         selected = null
@@ -1998,7 +2003,15 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       // unestablished ground plane, and a mismatch must be resolved by an
       // explicit choice rather than by another stray tap. Nor is anything moved
       // while a commit waits for its photos: they are of the markers as they are.
-      if (stage === 'ground' || stage === 'mismatch' || commitInFlight || !marksChosen) return
+      if (stage === 'mismatch' || commitInFlight || !marksChosen) return
+      // The plate already asks for the tap, so one that comes before the floor is found, or while tracking is lost, is
+      // answered: ignored without a word it reads as a broken screen (a Fold7, 2026-12-15).
+      const tracking = options.provider.isTracking()
+      if (!tracking || stage === 'ground') {
+        transientStatus = tracking ? MARKS_COPY.findingFloor : trackingEverEstablished ? TRACKING_RECOVERING_TEXT : MARKS_COPY.findingPlace
+        renderStage()
+        return
+      }
 
       const begunIn = stage
       // Read before the hit test answers: where the camera is now is where this touch was made from.
@@ -2059,6 +2072,9 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
           applyTap({ x: hit.position.x, y: hit.position.y, z: hit.position.z }, tapPoint, acceptedOffFloor)
           // A tap after the landmark was confirmed is where a shift since then shows: say so now, not at the commit.
           if (taps.isDisturbed()) restartAfterDisturbance()
+          // A later room goes from the tap on mark 1 to "Mark 1 found." (A25): there is no name to give and a card that asked
+          // for the same tap again read as a tap not heard (a Fold7, 2026-12-15). Next shows only if the map is not steady yet.
+          else if (marksMode() === 'find' && !selected) confirmLandmark()
         } finally {
           tapInFlight = false
           if (!closed) renderStage()
@@ -2098,14 +2114,14 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       groundWaitOverridden = true
       update()
     })
-    confirmBtn.addEventListener('click', () => {
-      if (!points.landmark) return
+    /** Mark 1 stands: its Next while marks are left, its tap on a later room (A25). */
+    function confirmLandmark(): void {
+      if (!points.landmark || stage !== 'landmark') return
       // The landmark is fixed in the map as it is now: not if the map has shifted since it was tapped, nor while it is not steady.
       if (taps.isDisturbed()) return restartAfterDisturbance()
       if (!mapIsSteady()) return
-      // The landmark is committed at this click and the user is still standing
-      // where they tapped it, so this is the only moment the photo can show
-      // the view they had. Not awaited — the stage advances immediately.
+      // The landmark is committed at this click. Its photo was taken at the tap when the visit writes the frame and a good one
+      // is kept; otherwise it is taken now. Not awaited: the stage advances immediately.
       beginPhotoCapture('landmark')
       taps.landmarkConfirmed()
       selected = null
@@ -2113,7 +2129,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       refreshSelectionVisuals()
       stage = 'heading'
       renderStage()
-    })
+    }
+    confirmBtn.addEventListener('click', confirmLandmark)
     replaceBtn.addEventListener('click', () => {
       taps.clearNote()
       MARKER_IDS.forEach((id) => {
@@ -2208,7 +2225,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     // controller ray and select on a Quest. A two-finger touch is a recenter/pinch gesture elsewhere in this app, as the
     // placeground reference's own guard has it, not a placement tap. Whether a tap may place is this card's to say.
     const stopCanvasTaps = listenForCanvasTaps(options.canvas, (clientX, clientY) => {
-      if (tapInFlight || !options.provider.isTracking()) return
+      if (tapInFlight) return
       const at = fractionOfBox(options.canvas, clientX, clientY)
       placeAt(at.x, at.y)
     })

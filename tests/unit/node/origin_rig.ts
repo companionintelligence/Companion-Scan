@@ -185,7 +185,7 @@ export async function startFlow(t: TestContext, setup: FlowSetup) {
   const tap = async (session: Vec3) => {
     hit = session
     const x = 0.25 + 0.07 * (taps++ % 8)
-    canvas.fire('touchstart', { touches: [{ clientX: x * 100, clientY: 50 }] })
+    canvas.fire('touchstart', { targetTouches: [{ clientX: x * 100, clientY: 50 }] })
     await settle()
   }
   return {
@@ -200,10 +200,10 @@ export async function startFlow(t: TestContext, setup: FlowSetup) {
     rotation,
     /** The session point a physical ENU point is at, for the session this flow runs in. */
     physical: (enu: { east: number; north: number; up: number }): Vec3 => enuToSession(setup.psi, enu),
-    /** Places the landmark and confirms it. */
+    /** Places the landmark and confirms it with its Next. A later room has none: the tap is enough (A25). */
     async placeLandmark(point: Vec3) {
       await tap(point)
-      press('project-calibration-confirm')
+      if (!part('project-calibration-confirm').hidden) press('project-calibration-confirm')
     },
     /**
      * Ends a pair as a person who wants two points does. Leaving marks (wave 29, docs/factory/29-footprint-redesign/0010): mark 2's

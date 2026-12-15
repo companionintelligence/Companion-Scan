@@ -202,7 +202,7 @@ async function startFlow(t: TestContext, setup: Setup) {
   }
   const tap = async (session: Vec3, x = 0.5, y = 0.5) => {
     hit = session
-    canvas.fire('touchstart', { touches: [{ clientX: x * 100, clientY: y * 100 }] })
+    canvas.fire('touchstart', { targetTouches: [{ clientX: x * 100, clientY: y * 100 }] })
     await settle()
   }
   const physical = (enu: { east: number; north: number; up: number }) => enuToSession(setup.psi, enu)
@@ -234,7 +234,8 @@ async function startFlow(t: TestContext, setup: Setup) {
      */
     async placeBoth() {
       await tap(this.landmark, 0.3, 0.5)
-      press('project-calibration-confirm')
+      // A later room goes on to mark 2 by itself (A25).
+      if (!part('project-calibration-confirm').hidden) press('project-calibration-confirm')
       await tap(this.marker, 0.7, 0.5)
       if (!part('project-calibration-named').hidden) press('project-calibration-named')
       else if (!part('project-calibration-check').hidden) press('project-calibration-check')

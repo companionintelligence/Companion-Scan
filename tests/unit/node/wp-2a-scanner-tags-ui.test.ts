@@ -523,7 +523,7 @@ test('a thing the store refuses is said as a toast, and the mode has ended', asy
 test('a touch tap is read once, not twice', async () => {
   const rig = tagRig()
   rig.tag.arm()
-  rig.canvas.fire('touchstart', { touches: [{ clientX: 40, clientY: 80 }] })
+  rig.canvas.fire('touchstart', { targetTouches: [{ clientX: 40, clientY: 80 }] })
   rig.canvas.fire('pointerdown', { pointerType: 'touch', clientX: 40, clientY: 80 })
   await rig.settle()
   assert.deepEqual(rig.reads, [[0.1, 0.1]])

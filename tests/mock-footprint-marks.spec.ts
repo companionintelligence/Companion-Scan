@@ -263,9 +263,10 @@ test.describe('Marks as a walk begins', () => {
       await expect(page.locator('#project-calibration-reference-figure img')).toBeVisible({ timeout: 15_000 })
       await shot(page, 'A25-finding-the-marks')
 
+      // One tap and the card moves on: nothing else to press (A25).
       await tap(page, MARK_1)
-      await page.locator('#project-calibration-confirm').click()
       await expect(page.locator('#project-calibration-status')).toHaveText('Mark 1 found. Now find mark 2: Corner of the hall cupboard.')
+      await expect(page.locator('#project-calibration-confirm')).toBeHidden()
       await expect(page.locator('#project-calibration-reference-figure img')).toBeVisible({ timeout: 15_000 })
       await shot(page, 'A25b1-mark-1-found')
       await tap(page, MARK_2)
@@ -356,7 +357,7 @@ test.describe('Marks as a walk begins', () => {
       await expect(card).toHaveAttribute('data-mode', 'find')
       await reachMark1(page)
       await tap(page, MARK_1)
-      await page.locator('#project-calibration-confirm').click()
+      await expect(page.locator('#project-calibration-status')).toHaveText('Mark 1 found. Now find mark 2: Corner of the hall cupboard.')
       await tap(page, FOUND_2)
       await page.locator('#project-calibration-commit').click()
       await expect(card).toHaveAttribute('data-stage', 'mismatch')

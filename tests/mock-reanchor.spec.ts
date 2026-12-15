@@ -316,9 +316,7 @@ async function leaveBothMarks(page: Page, placeName: string): Promise<void> {
 async function findBothMarks(page: Page): Promise<void> {
   await expect(page.locator(CALIB)).toHaveAttribute('data-mode', 'find')
   await tapCanvas(page, MARK_1_AT.x, MARK_1_AT.y)
-  await expect(page.locator('#project-calibration-confirm')).toBeVisible({ timeout: 15_000 })
-  await page.locator('#project-calibration-confirm').click()
-  await expect(status(page)).toHaveText(markFound(1, null))
+  await expect(status(page)).toHaveText(markFound(1, null), { timeout: 15_000 })
   await tapCanvas(page, MARK_2_AT.x, MARK_2_AT.y)
   await expect(status(page)).toHaveText(lastFound(2), { timeout: 15_000 })
   await expect(commit(page)).toBeVisible()

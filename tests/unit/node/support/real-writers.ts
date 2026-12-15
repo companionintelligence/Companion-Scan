@@ -221,7 +221,7 @@ export async function runRealCalibration(scenario: FlowScenario = {}): Promise<C
       }
       const tap = async (at: Vec3, x: number): Promise<void> => {
         hit = at
-        canvas.fire('touchstart', { touches: [{ clientX: x * 100, clientY: 50 }] })
+        canvas.fire('touchstart', { targetTouches: [{ clientX: x * 100, clientY: 50 }] })
         await settle()
       }
       const name = (text: string | undefined): void => {
@@ -237,7 +237,8 @@ export async function runRealCalibration(scenario: FlowScenario = {}): Promise<C
         return await finished()
       }
       name(scenario.labels?.landmark)
-      press('project-calibration-confirm')
+      // A later room has no Next after mark 1: its tap is enough (wave 29, A25).
+      if (!card.parts.get('project-calibration-confirm')!.hidden) press('project-calibration-confirm')
       await tap(marker, 0.7)
       // A return visit to a Place whose frame has a check point is asked for it after mark 2 (WP-04b); these scenarios are
       // two-point ones, so a person skips the step, with the one check-point button, when it is showing. Leaving marks (wave 29,

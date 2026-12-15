@@ -803,13 +803,13 @@ class FakeCanvas extends EventTarget {
 /** A one-finger touch tap whose exceptions, if the listener throws one, reach the caller. */
 function tapTouchDirect(canvas: FakeCanvas, clientX: number, clientY: number): void {
   const event = new Event('touchstart')
-  Object.assign(event, { touches: [{ clientX, clientY }] })
+  Object.assign(event, { targetTouches: [{ clientX, clientY }] })
   canvas.fire(event)
 }
 
 function tapTouch(canvas: FakeCanvas, clientX: number, clientY: number, fingers = 1): void {
   const event = new Event('touchstart')
-  Object.assign(event, { touches: Array.from({ length: fingers }, () => ({ clientX, clientY })) })
+  Object.assign(event, { targetTouches: Array.from({ length: fingers }, () => ({ clientX, clientY })) })
   canvas.dispatchEvent(event)
 }
 

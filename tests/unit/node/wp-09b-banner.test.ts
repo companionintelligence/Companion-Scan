@@ -344,7 +344,7 @@ test('a photo that answers after another prompt asked for another mark is droppe
 // ── Taps ────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A canvas event with no preventDefault: calling it would throw, and the tap belongs to whoever else listens. */
-const touch = (clientX: number, clientY: number, count = 1) => ({ touches: Array.from({ length: count }, () => ({ clientX, clientY })) })
+const touch = (clientX: number, clientY: number, count = 1) => ({ targetTouches: Array.from({ length: count }, () => ({ clientX, clientY })) })
 
 test('a single-finger touch is reported as normalised canvas coordinates', () => {
   const s = setup()
@@ -359,7 +359,7 @@ test('a pinch is not a tap, and a touch with no point is not one either', () => 
   const s = setup()
   s.view.showPrompt(prompt())
   s.canvas.fire('touchstart', touch(210, 420, 2))
-  s.canvas.fire('touchstart', { touches: [] })
+  s.canvas.fire('touchstart', { targetTouches: [] })
   assert.deepEqual(s.taps, [])
 })
 

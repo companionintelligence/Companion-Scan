@@ -99,7 +99,7 @@ export class PlanZoom {
     }
     // A second finger makes it a pinch: held here, the page neither scrolls nor zooms with it.
     frame.addEventListener('touchstart', (event) => {
-      if (mine() && event.touches.length > 1 && event.cancelable) event.preventDefault()
+      if (mine() && event.targetTouches.length > 1 && event.cancelable) event.preventDefault()
     }, { passive: false })
     frame.addEventListener('pointerdown', (event) => {
       if (!mine() || event.button !== 0) return

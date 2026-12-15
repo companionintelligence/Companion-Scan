@@ -41,7 +41,8 @@ class FakeCanvas extends EventTarget {
   }
 }
 
-const touch = (touches: Array<{ clientX: number; clientY: number }>): Event => Object.assign(new Event('touchstart'), { touches })
+const touch = (targetTouches: Array<{ clientX: number; clientY: number }>, elsewhere = 0): Event =>
+  Object.assign(new Event('touchstart'), { targetTouches, touches: [...targetTouches, ...Array.from({ length: elsewhere }, () => ({ clientX: 219, clientY: 648 }))] })
 const pointer = (pointerType: string, clientX: number, clientY: number): Event =>
   Object.assign(new Event('pointerdown'), { pointerType, clientX, clientY })
 
@@ -64,6 +65,14 @@ test('two fingers are a gesture, not a tap; a mouse or a controller ray is a tap
   canvas.dispatchEvent(pointer('mouse', 120, 60))
   canvas.dispatchEvent(pointer('pen', 130, 70))
   assert.deepEqual(taps, [[120, 60], [130, 70]])
+})
+
+test('a finger that is not on the canvas, or one the browser still lists after it went, does not make a tap two fingers', () => {
+  const canvas = new FakeCanvas()
+  const taps: Array<[number, number]> = []
+  listenForCanvasTaps(canvas, (x, y) => taps.push([x, y]))
+  canvas.dispatchEvent(touch([{ clientX: 300, clientY: 150 }], 1))
+  assert.deepEqual(taps, [[300, 150]])
 })
 
 test('the remover takes both listeners off', () => {
@@ -89,7 +98,9 @@ test('the card and the banner read a tap through it, and the card keeps its own 
     assert.doesNotMatch(src, /addEventListener\('pointerdown'/, path)
     assert.match(src, /listenForCanvasTaps\(/, path)
   }
-  assert.match(card, /if \(tapInFlight \|\| !options\.provider\.isTracking\(\)\) return/)
+  assert.match(card, /if \(tapInFlight\) return/)
+  // A tap while tracking is lost is answered, not dropped where it was heard.
+  assert.match(card, /if \(!tracking \|\| stage === 'ground'\) \{\n\s+transientStatus = /)
   assert.match(card, /stopCanvasTaps\(\)/)
 })
 

@@ -185,7 +185,7 @@ test('a camera that moved far enough that the marker left the view: no photo, an
   assert.equal(outcome, null)
   const hold = flow.holdText()
   assert.ok(hold)
-  assert.match(hold, /^Point B is not in the camera view\./)
+  assert.match(hold, /^Mark 2 isn't in view\./)
 })
 
 test('still means 2 cm and 2 degrees, the resolver\'s own rule: a hair inside is the tap, a hair outside is the projection', async () => {
@@ -408,7 +408,7 @@ test('a point that is out of view holds the commit once, and the press after it 
   const first = await commit(r, landmark, heading, { landmark: tapA, heading: tapB }, { landmark: taskA, heading: r.flow.begin('headingMarker', heading, tapB) })
   assert.equal(first.photos[0] !== null, true, 'A\'s good photo is kept')
   assert.equal(first.photos[1], null)
-  assert.match(first.hold!, /^Point B is not in the camera view\. Aim at it, then press Use this alignment again\. If a photo is still missing/)
+  assert.match(first.hold!, /^Mark 2 isn't in view\. Point the phone at it, then tap Use this alignment again\. If a photo is still missing/)
 
   // Nothing changed; the press after it goes on, without a second sentence.
   const second = await commit(r, landmark, heading, { landmark: tapA, heading: tapB }, { landmark: taskA, heading: r.flow.begin('headingMarker', heading, tapB) })
@@ -427,7 +427,7 @@ test('the hold tells the person to press the button they pressed, whatever the c
     await taskA
     r.camera.pose = poseFrom(EYE, -35, -80)
     const out = await commit(r, landmark, heading, { landmark: tapA, heading: tapB }, { landmark: taskA, heading: r.flow.begin('headingMarker', heading, tapB) }, button)
-    assert.equal(out.hold, `Point B is not in the camera view. Aim at it, then press ${expected} again. If a photo is still missing, the alignment is saved without reference photos.`)
+    assert.equal(out.hold, `Mark 2 isn't in view. Point the phone at it, then tap ${expected} again. If a photo is still missing, the marks are saved without photos.`)
   }
 })
 
@@ -465,7 +465,7 @@ test('a camera that gave no frame holds the commit with its own sentence, once',
   const heading: Vec3 = { x: 0.9, y: 0, z: -2.4 }
   const run = () => commit(r, landmark, heading, { landmark: tapA, heading: tapB }, { landmark: r.flow.begin('landmark', landmark, tapA), heading: r.flow.begin('headingMarker', heading, tapB) })
   const first = await run()
-  assert.match(first.hold!, /^The camera gave no photo of Points A and B\./)
+  assert.match(first.hold!, /^The camera gave no photo of marks 1 and 2\./)
   const second = await run()
   assert.equal(second.hold, null, 'told once')
 })
