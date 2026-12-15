@@ -377,7 +377,9 @@ test('the page keeps the fetch from before the page queue, and only the writer p
   const pageQueue = main.indexOf('installPageUploadQueue({ flush: !readOnlyScanner')
   assert.ok(scanFetch > 0, 'the outbox takes the fetch the page had')
   assert.ok(scanFetch < pageQueue, 'before the page queue is put in front of it, so a native shell\'s queue never holds a scan')
-  assert.match(main, /if \(!readOnlyScanner && !appHasNoServer\(\)\) \{\n\s*void openScanOutbox\(\{\n\s*fetch: scanFetch,\n\s*notify: showQueueNotice,\n\s*synced: \(filename, objectIds\) => \{\n\s*announceScanUploaded\(filename, objectIds\)\n\s*void clearWalks\(\)\n\s*\},\n\s*\}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
+  assert.match(main, /const openOutbox = \(\): void => \{\n\s*if \(outboxOpening \|\| readOnlyScanner \|\| appHasNoServer\(\)\) return\n\s*outboxOpening = true\n\s*void openScanOutbox\(\{\n\s*fetch: scanFetch,\n\s*notify: showQueueNotice,\n\s*synced: \(filename, objectIds\) => \{\n\s*announceScanUploaded\(filename, objectIds\)\n\s*void clearWalks\(\)\n\s*\},\n\s*\}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
+  // At boot and when a phone app connects its first server: that does not load the page again.
+  assert.match(main, /\n  openOutbox\(\)\n(?:\s*\/\/.*\n)*\s*globalThis\.addEventListener\(SCAN_SERVER_CHANGE_EVENT, openOutbox\)/)
   // Home's Waiting to send is the outbox's: read again whenever a row changes (src/ui/fp/home-screen.ts).
   assert.match(main, /scanOutbox = outbox\n\s*outbox\.subscribe\(\(\) => \{ void homeScreen\?\.refresh\(\) \}\)/)
 })

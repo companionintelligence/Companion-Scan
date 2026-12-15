@@ -438,7 +438,10 @@ async function main() {
   if (isNativeShell() || import.meta.env.VITE_DISABLE_PWA) runQueueHere()
   // Only the writer page keeps and sends scans (src/shared/scanner-lock.ts), and only where there is a Scan server to send
   // them to: a phone app with no server keeps the model instead (src/ui/kept-models.ts). Elsewhere nothing here runs.
-  if (!readOnlyScanner && !appHasNoServer()) {
+  let outboxOpening = false
+  const openOutbox = (): void => {
+    if (outboxOpening || readOnlyScanner || appHasNoServer()) return
+    outboxOpening = true
     void openScanOutbox({
       fetch: scanFetch,
       notify: showQueueNotice,
@@ -455,6 +458,10 @@ async function main() {
       void clearWalks()
     })
   }
+  openOutbox()
+  // A phone app connects its first server without loading the page again (the first run, Home's Connect, Settings). The
+  // outbox opens then, so the first walk is kept on the phone until that server has it, like every later one.
+  globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, openOutbox)
 
   const canvas = document.getElementById('camerafeed') as HTMLCanvasElement
   const overlay = setupStatusOverlay()

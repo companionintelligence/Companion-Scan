@@ -44,7 +44,8 @@ records why a large body does not go through that queue: it is held on the devic
   build that marked no rows stays.
 - The server admits the `Idempotency-Key` header across origins, because a native shell's upload is cross-origin.
 - A phone app with no Scan server (the store reviewer's build) opens no outbox, and keeps its model on the phone as it
-  did. The page asks the browser to keep its storage when it keeps its first scan, not when it opens.
+  did. Connecting the first server opens it without loading the page again, so the first walk after that is kept too.
+  The page asks the browser to keep its storage when it keeps its first scan, not when it opens.
 
 ## Consequences
 
