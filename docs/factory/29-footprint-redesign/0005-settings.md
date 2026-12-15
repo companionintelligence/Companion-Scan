@@ -99,7 +99,7 @@ None.
 - [x] Home's Settings opens Settings. Back returns to Home.
 - [x] Every row of A31 is there and drives today's logic, or says where its feature is.
 - [x] Place settings opens from Home and saves a name and a type.
-- [ ] `npm run verify`
+- [x] `npm run verify`
 
 ## Tests
 
@@ -115,7 +115,7 @@ None.
 
 - [ ] Given a phone on beta-red, when the owner opens Settings, then Your server reads beta-red, Connected and
   Naming things: Ready. The Photos for 3D switch is as A04 left it.
-- [ ] Given Appearance set to Light, then every page and sheet is light at once and stays light after a restart.
+- [x] Given Appearance set to Light, then every page and sheet is light at once and stays light after a restart.
 
 ## Risks / potential issues
 

@@ -194,5 +194,5 @@ None.
 3. [x] The offer and marks mode (A16).
 4. [x] A later room (A25) and the lined-up pill.
 5. [x] The frame-shift sheet and Check it lines up's card.
-6. [ ] The old tests changed; the browser spec; `verify`.
+6. [x] The old tests changed; the browser spec; `verify`.
 7. [ ] The Fold7 run.

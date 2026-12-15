@@ -86,10 +86,10 @@ None.
 ## Definition of Done
 
 - [x] A phone without `companion-scan-onboarded` opens on A01 and both paths reach the camera.
-- [ ] Every state the design lists for A01 to A05 and A02b is reachable and matches its copy. All but three: A01
+- [ ] Every state the design lists for A01 to A05 and A02b is reachable and matches its copy. All but two: A01
   opened from a link that carries the address (no link reaches the app with one today and the ticket adds no
-  connection), A02's later banner on Home (Home is 0004) and A05's iOS camera and motion reasons, which are
-  Info.plist's and stay as they are.
+  connection) and A05's iOS camera and motion reasons, which are Info.plist's and stay as they are. A02's later banner
+  is Home's server card (0016).
 - [x] The startup word budget counts A01 and A04 and stays inside 190 words. It counts both (`firstRunWords()`).
   With the design's first words A01 then A04 was 203 at worst. The owner kept the ceiling on 2026-12-14 and A04's
   can't-build and can't-tell lines were cut (the design's decision 24): A04 alone is 120 to 139 words in every
@@ -102,7 +102,7 @@ None.
   variants; the consent record written against the host.
 - [x] Browser (`?mock=`): sign-in path and typed path from A01 to the camera, each error state of A03, the three A04
   variants, consent already given, dark and light, at 411 x 960.
-- [ ] `npm run verify`
+- [x] `npm run verify`
 
 ## Acceptance Criteria
 
@@ -132,7 +132,7 @@ None.
 3. [x] A02 and A02b over today's sign-in.
 4. [x] The capability probe and A04; the consent words.
 5. [x] A05: camera and motion inside the Start tap.
-6. [ ] Startup budget, tests and `verify`. The budget and tests are done; `verify` has not run.
+6. [x] Startup budget, tests and `verify`.
 
 ## Notes
 

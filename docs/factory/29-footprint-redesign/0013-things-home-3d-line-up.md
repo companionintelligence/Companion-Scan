@@ -199,7 +199,8 @@ inventory rows as Home last read them. Nothing on the server changes.
   turn's matrix; the match's sentences.
 - [x] Browser at 411 x 960: Home's search (answers, none, offline) and Things; Home in 3D (opening, a room tapped, not
   lined up, Show's Rooms, Back); Line up (drag, Turn, Nudge, Done and Undo, Match with Accept, no match, Cancel).
-- [ ] The editor's specs at desktop size pass as they were.
+- [x] The editor's specs at desktop size pass as they were. `mock-measure-area`'s "picks points on a scan" fails on
+  `main` too.
 - [x] `npm run verify`.
 
 ## Acceptance Criteria

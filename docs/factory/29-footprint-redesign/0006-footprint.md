@@ -147,7 +147,7 @@ None.
   screen-reader sentence and its 10 s refresh; the legend words; no caller text parsed as markup.
 - [x] Browser (`tests/mock-footprint-drawing.spec.ts`): each preset and state, the place plan and the empty plan,
   dark and light, at 411 x 960, with a screenshot of the page and of each part.
-- [ ] `npm run verify` (not run for this ticket).
+- [x] `npm run verify`.
 
 ```
 npx tsc --noEmit

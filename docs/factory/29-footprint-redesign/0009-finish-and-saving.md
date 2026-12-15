@@ -245,5 +245,5 @@ None.
 4. [x] Naming the room and the place; Home created on a first save.
 5. [x] Saving (A17): the progress callback and XHR send, the endings.
 6. [x] Scans on this phone (A17f) and Home's pills.
-7. [ ] Wiring in `src/main.ts`; Stop's question and End anyway out; the old tests changed; the browser spec; `verify`.
+7. [x] Wiring in `src/main.ts`; Stop's question and End anyway out; the old tests changed; the browser spec; `verify`.
 8. [ ] The Fold7 run.

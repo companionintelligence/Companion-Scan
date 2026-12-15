@@ -87,19 +87,19 @@ None.
 
 ## Definition of Done
 
-- [ ] The scan page's token block holds every role in the design's colour table, dark and light, and the type,
+- [x] The scan page's token block holds every role in the design's colour table, dark and light, and the type,
   spacing, radius and motion tokens.
-- [ ] Manrope is served from `/fonts/`, and no page requests `fonts.googleapis.com` or `fonts.gstatic.com`.
-- [ ] `src/ui/theme.ts` sets `data-theme` before first paint and follows the phone's setting while the app runs.
-- [ ] The design's icon table is in `src/ui/icons.ts`.
-- [ ] Privacy, third-party and notices docs name the font and the icons, and drop Google Fonts.
+- [x] Manrope is served from `/fonts/`, and no page requests `fonts.googleapis.com` or `fonts.gstatic.com`.
+- [x] `src/ui/theme.ts` sets `data-theme` before first paint and follows the phone's setting while the app runs.
+- [x] The design's icon table is in `src/ui/icons.ts`.
+- [x] Privacy, third-party and notices docs name the font and the icons, and drop Google Fonts.
 
 ## Tests
 
-- [ ] `tests/unit/node/footprint_tokens.test.ts`: each dark and light role value equals the design's table; the
+- [x] `tests/unit/node/footprint_tokens.test.ts`: each dark and light role value equals the design's table; the
   `@font-face` points at a file that exists and whose SHA-256 equals the fonts package's; no HTML page links Google
   Fonts; the theme resolver maps `light`, `dark`, `system` and junk; every icon in the design's table exists.
-- [ ] `npm run verify`
+- [x] `npm run verify`
 
 ```
 npm run test:footprint
@@ -108,9 +108,9 @@ npm run verify
 
 ## Acceptance Criteria
 
-- [ ] Given a phone in light mode, when the scanner opens, then today's screens look as they did, and an element
+- [x] Given a phone in light mode, when the scanner opens, then today's screens look as they did, and an element
   inside `.fp-page` reads the light values.
-- [ ] Given no network, when the app opens, then text is set in Manrope.
+- [x] Given no network, when the app opens, then text is set in Manrope.
 
 ## Risks / potential issues
 
@@ -122,8 +122,8 @@ npm run verify
 
 ## Subtasks
 
-1. [ ] Tokens and type roles in `app.css`; `@font-face`; the font file and its licence.
-2. [ ] `theme.ts`, the boot line in `index.html`, the storage key.
-3. [ ] Icons.
-4. [ ] Drop Google Fonts from the three pages; privacy, third-party and notices docs.
-5. [ ] Tests and `verify`.
+1. [x] Tokens and type roles in `app.css`; `@font-face`; the font file and its licence.
+2. [x] `theme.ts`, the boot line in `index.html`, the storage key.
+3. [x] Icons.
+4. [x] Drop Google Fonts from the three pages; privacy, third-party and notices docs.
+5. [x] Tests and `verify`.

@@ -118,7 +118,7 @@ None.
   rules; the back stack's push, pop and ask-first; a page loaded onto a layer's entry.
 - [x] Browser (`?mock=`): every component rendered on one page at 411 x 960, dark and light, with a screenshot;
   Back closes a sheet and keeps the page.
-- [ ] `npm run verify`
+- [x] `npm run verify`
 
 ## Acceptance Criteria
 
@@ -142,4 +142,4 @@ None.
 1. [x] Buttons, rows, chips, pills, switch, field, segmented control.
 2. [x] Sheet, confirm sheet, toast, primer, empty state, error card, top bar.
 3. [x] The back stack.
-4. [ ] Tests and `verify`.
+4. [x] Tests and `verify`.
