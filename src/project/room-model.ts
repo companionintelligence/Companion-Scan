@@ -272,10 +272,12 @@ export function roomModel(input: {
   roomId: string
   waiting?: readonly WaitingScan[]
   inventory?: readonly InventoryThing[] | null
+  /** The place's things with the room each is filed in, which Home counts too (`homeModel`'s `known`). */
+  filed?: readonly { roomId: string }[] | null
   stages?: ServerStages | null
 }): RoomModel | null {
   const { place, world, roomId } = input
-  const home = homeModel(place, world, input.waiting ?? [])
+  const home = homeModel(place, world, input.waiting ?? [], input.filed ?? null)
   const room = home.rooms.find((candidate) => candidate.id === roomId)
     ?? (place.areas ?? []).filter((area) => area.areaId === roomId && area.kind !== 'site').map((area): HomeRoom => ({
       id: area.areaId, name: area.name, things: null, scannedAt: null, linedUp: true, building: false, waiting: 0, sending: 0, latestScanId: null,

@@ -44,8 +44,6 @@ const MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 const scan = (scanId: string, areaId: string, capturedAt: string, detectionCount: number | null, calibrationStatus = 'verified') =>
   ({ scanId, sessionId: `sess-${scanId}`, filename: `${scanId}.glb`, areaId, capturedAt, calibrationStatus, localToWorld: MATRIX, calibratedLocalToWorld: MATRIX, detectionCount })
 
-const things = (areaId: string, n: number) => Array.from({ length: n }, (_, i) => ({ thingId: `${areaId}-${i}`, areaId }))
-
 /** A row of the place's inventory, seen by the living room's newest scan. */
 const row = (id: string, label: string, extra: Record<string, unknown> = {}) => ({
   id: `s-living:${id}:lod`,
@@ -89,7 +87,8 @@ async function scanServer(page: Page): Promise<ServerState> {
     place: place(),
     world: {
       scans: [scan('s-living', 'living', SCANNED, 18), scan('s-living-old', 'living', EARLIER, null), scan('s-kitchen', 'kitchen', EARLIER, 13, 'uncalibrated')],
-      things: [...things('living', 18), ...things('kitchen', 13)],
+      // A server's world has things only once its matching job has run, which most places' never has. The inventory counts.
+      things: [],
       jobs: [{ jobId: 'j1', worldId: 'w', type: 'lingbot-map-reconstruct', scanId: 's-living', status: 'processing', capabilities: [], createdAt: '', updatedAt: '' }],
       editPatches: [],
       comments: [],
@@ -175,7 +174,7 @@ test.describe('The Room page', () => {
     await scanServer(page)
     await openRoom(page)
     await expect(page.locator('#room-page-title')).toHaveText('Living room')
-    await expect(page.locator('#room-page-meta')).toHaveText(roomMeta(Date.parse(SCANNED), 18, Date.now()))
+    await expect(page.locator('#room-page-meta')).toHaveText(roomMeta(Date.parse(SCANNED), INVENTORY.length, Date.now()))
     await expect(page.locator('#room-page-pill')).toHaveText(ROOM_COPY.linedUp)
     await expect(page.locator('#room-page-news')).toHaveText(/Building the 3D model on .+\./)
     await expect(page.locator('#room-page-not-lined-up')).toHaveCount(0)
@@ -269,7 +268,7 @@ test.describe('The Room page', () => {
     await page.getByRole('menuitem', { name: ROOM_COPY.deleteRoom }).click()
     const confirm = page.getByRole('alertdialog')
     await expect(confirm).toContainText('Delete Lounge?')
-    await expect(confirm).toContainText(/Its 2 scans with their photos and its 18 things are deleted from .+\. This can't be undone\./)
+    await expect(confirm).toContainText(/Its 2 scans with their photos and its 6 things are deleted from .+\. This can't be undone\./)
     await confirm.getByRole('button', { name: ROOM_COPY.deleteRoom }).click()
     await expect(page.locator('#room-page')).toHaveCount(0)
     await expect(page.locator('.fp-toast')).toContainText('Lounge deleted.')

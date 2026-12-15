@@ -121,7 +121,12 @@ the tap opens the editor on the room's newest scan (`openEditorOn`, `src/main.ts
   scan's photos for the phone (`GET /sessions/:id/keyframes/:file` serves one photo by name), so neither screen is
   built and a scan's More has Download and Delete scan. OPEN for the owner.
 - Q: "Show all 18 things" counts what? A: The list it opens: the things placed in the room and sure. The meta counts
-  every find of the newest scan, so the two can differ ("18 things." over "Show all 4 things"). OPEN for the owner.
+  every thing the inventory files in the room, so the two differ by what is under Check these ("8 things." over "Show
+  all 4 things"). OPEN for the owner.
+- Q: The meta, Home's lines and the delete confirm counted `world.things`, as 0004 first said. A walk saved on the mock
+  server said "0 things." over a list of four: the server fills `world.things` only when its matching job has run. A:
+  They count the place's inventory, which the lists are drawn from and say nothing about things until it is read
+  (`homeModel`'s `known`). Offline the phone's copy of it counts. Decided here, 2026-12-15.
 - Q: Place it on a row Spot not found. A: Placing a thing is the 3D view's (0012), so the row has no button yet.
 - Q: Share in the top bar. A: Sharing is 0015's; the bar has More alone until then.
 - Q: Can look and Can comment. A: `GET /projects` never says either today (0004's open question), so every page is an

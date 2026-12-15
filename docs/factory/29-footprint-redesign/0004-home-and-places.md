@@ -58,7 +58,7 @@ Move for older scans that have no place. Scan a room starts the walk in the plac
 - What Home says about a place comes from `GET /projects/:id/world` (the `WorldProject` the server library already
   reads):
   - Rooms are the place's areas that are not its `'site'` area and hold a scan, in the order the place lists them.
-  - Things are `world.things` by `areaId`.
+  - Things are the rows of the place's inventory, filed by room (0011 says why they are not `world.things`).
   - A room is Building 3D model while a `WorldJob` for one of its scans is queued or processing. Its row then gives
     the pill in place of when it was scanned, as A07 draws Kitchen (13 things. / Building 3D model).
   - A room is Not lined up when its latest scan's `calibrationStatus` is `'uncalibrated'` or missing and no person

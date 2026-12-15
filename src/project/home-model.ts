@@ -139,8 +139,14 @@ export function leadScan(own: readonly ScanManifest[], jobs: readonly WorldJob[]
 /**
  * Home's model of a place, from the place, its world when the server answered, and the scans this phone hasn't sent.
  * With no world (offline, or not read yet) the rooms are the place's areas by name, with nothing known about them.
+ *
+ * `known` is the place's things as its inventory lists them, each with the room it is filed in (`homeThings`), or null
+ * until they are read. They are what is counted. The world's own `things` are made by a matching job that most places have
+ * never run, so a world with none says nothing about how many there are. One that has some is counted until `known` comes.
  */
-export function homeModel(place: Project | null, world: WorldProject | null, waiting: readonly WaitingScan[] = []): HomeModel {
+export function homeModel(
+  place: Project | null, world: WorldProject | null, waiting: readonly WaitingScan[] = [], known: readonly { roomId: string }[] | null = null,
+): HomeModel {
   const projectId = place?.projectId ?? null
   const areas = roomAreas(place)
   const areaIds = new Set(areas.map((area) => area.areaId))
@@ -167,8 +173,12 @@ export function homeModel(place: Project | null, world: WorldProject | null, wai
 
   const scans = [...world.scans].sort(newestFirst)
   const roomOf = (scan: ScanManifest): string => (scan.areaId && areaIds.has(scan.areaId) ? scan.areaId : NO_ROOM_ID)
-  const thingsIn = (id: string): number =>
-    world.things.filter((thing) => (id === NO_ROOM_ID ? !thing.areaId || !areaIds.has(thing.areaId) : thing.areaId === id)).length
+  const matched = world.things.length > 0
+  const thingsIn = (id: string): number | null => {
+    if (known) return known.filter((thing) => thing.roomId === id).length
+    if (!matched) return null
+    return world.things.filter((thing) => (id === NO_ROOM_ID ? !thing.areaId || !areaIds.has(thing.areaId) : thing.areaId === id)).length
+  }
   const row = (id: string, name: string | null): HomeRoom | null => {
     const own = scans.filter((scan) => roomOf(scan) === id)
     const newest = own[0]
@@ -197,7 +207,7 @@ export function homeModel(place: Project | null, world: WorldProject | null, wai
     row(NO_ROOM_ID, null),
   ].filter((room): room is HomeRoom => room !== null)
   const tray = rooms.length >= 2 ? rooms.filter((room) => !room.linedUp) : []
-  return { projectId, rooms, things: world.things.length, tray }
+  return { projectId, rooms, things: known ? known.length : matched ? world.things.length : null, tray }
 }
 
 /** A room's scans as Home files them, newest first: the place's scans in its area, or those in none for NO_ROOM_ID. */

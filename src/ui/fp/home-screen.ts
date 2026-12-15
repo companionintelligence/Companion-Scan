@@ -213,6 +213,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   let inventory: { projectId: string, rows: InventoryThing[] | null } | null = null
   /** Each place's things (A23): the server's once read, else the phone's copy. */
   const things = new Map<string, HomeThingsState>()
+  /** The place's things with their rooms, which Home, the Room page and Your places count. Null until they are read. */
+  const filed = (place: Project | null): readonly { roomId: string }[] | null => (place ? things.get(place.projectId)?.things ?? null : null)
   let checkSheet: { sheet: SheetHandle, draw(): void } | null = null
   let thingsLoading = false
   let stages: ServerStages | null = null
@@ -223,7 +225,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const server = options.server()
     const world = place ? worlds.get(place.projectId) : null
     // A place whose world is still being read shows no model yet; offline or unreadable, it shows its rooms by name.
-    const model = place && world === undefined && !offline ? null : homeModel(place, world ?? null, waiting)
+    const model = place && world === undefined && !offline ? null : homeModel(place, world ?? null, waiting, filed(place))
     return {
       placeName: place?.name ?? FIRST_PLACE_NAME,
       model,
@@ -252,7 +254,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
 
   const settingsView = (place: Project): PlaceSettingsView => {
     const world = worlds.get(place.projectId) ?? null
-    const model = homeModel(place, world, waiting)
+    const model = homeModel(place, world, waiting, filed(place))
     const parent = place.parentProjectId
       ? places.find((candidate) => candidate.projectId === place.parentProjectId)?.name ?? place.buildingName ?? null
       : null
@@ -276,7 +278,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     if (!place || roomId === null) return null
     const world = worlds.get(place.projectId)
     const rows = inventory?.projectId === place.projectId ? inventory.rows : null
-    const model = roomModel({ place, world: world ?? null, roomId, waiting, inventory: rows, stages })
+    const model = roomModel({ place, world: world ?? null, roomId, waiting, inventory: rows, filed: filed(place), stages })
     if (!model) return null
     return {
       model,
@@ -305,7 +307,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   }
 
   const card = (place: Project): PlaceCard => {
-    const model = homeModel(place, worlds.get(place.projectId) ?? null, waiting)
+    const model = homeModel(place, worlds.get(place.projectId) ?? null, waiting, filed(place))
     const rooms = model.rooms.length
     const unsent = waiting.filter((scan) => scan.projectId === place.projectId).length
     // A place the signed-in account doesn't own is shared with it: its role's words, and its rooms alone (A08).
@@ -541,7 +543,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const place = options.selected()
     if (!place || deleting || !canDeletePlace(place)) return
     const known = worlds.get(place.projectId) ?? null
-    const model = homeModel(place, known, waiting)
+    const model = homeModel(place, known, waiting, filed(place))
     const rooms = model.rooms.filter((room) => room.id !== NO_ROOM_ID).length
     const yes = await confirmSheet(doc, {
       title: deletePlaceTitle(place.name),

@@ -212,6 +212,15 @@ test('a room is an area other than the site that holds a scan, in the place\'s o
   assert.equal(model.projectId, 'home')
 })
 
+test('things are counted from the inventory once it is read and a world no job has matched says no count', () => {
+  const scans = [scan('s-l', 'living', '2026-12-14T08:00:00Z'), scan('s-k', 'kitchen', '2026-12-13T08:00:00Z')]
+  const unread = homeModel(HOME, world(scans))
+  assert.deepEqual([unread.things, ...unread.rooms.map((room) => room.things)], [null, null, null], 'not 0: nobody has counted')
+  const filed = ['living', 'living', 'living', NO_ROOM_ID].map((roomId) => ({ roomId }))
+  const read = homeModel(HOME, world(scans, ['living']), [], filed)
+  assert.deepEqual([read.things, ...read.rooms.map((room) => room.things)], [4, 3, 0], 'the inventory, not the one thing a job matched')
+})
+
 test('a room is lined up when its newest scan is verified, provisional or placed by hand', () => {
   const patch = { patchId: 'p1', scope: 'scan', scanId: 's-hand', transform: { matrix: MOVED } }
   const hand = { ...scan('s-hand', 'hall', '2026-12-10T08:00:00Z', 'uncalibrated'), localToWorld: MOVED }
@@ -278,7 +287,7 @@ test('scans this phone hasn\'t sent count against their room, and a room known o
     { projectId: 'workshop', areaId: 'living' },
   ])
   assert.deepEqual(model.rooms.map((room) => [room.id, room.waiting, room.things]), [
-    ['living', 1, 0],
+    ['living', 1, null],
     ['bedroom', 2, null],
     [NO_ROOM_ID, 1, null],
   ])
