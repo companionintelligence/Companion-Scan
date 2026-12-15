@@ -30,6 +30,7 @@ import {
   connectedText,
   firstRoomView,
   foldAddress,
+  openFirstRun,
   serverSignInNeed,
   typedAddress,
   type FirstRoomInput,
@@ -403,4 +404,42 @@ test('a root page makes what is behind it inert and gives it back; a page with a
   assert.equal(element.isConnected, false)
   assert.equal(behind.hasAttribute('inert'), false, 'given back')
   assert.equal(already.hasAttribute('inert'), true, 'what was inert before stays inert')
+})
+
+test('opened from Home, Welcome and connect names Home and Back goes there; as the first screen it has no Back', () => {
+  const history = new FakeHistory()
+  const globals = globalThis as unknown as { window?: unknown }
+  const before = globals.window
+  // The shared back stack reads the page's own history the first time a layer opens.
+  globals.window = { history, addEventListener: history.addEventListener.bind(history) }
+  try {
+    const fakeDoc = new FakeDocument()
+    const home = fakeDoc.createElement('main')
+    fakeDoc.body.append(home)
+    const ends: string[] = []
+    const open = (back?: { label: string }) => openFirstRun({ doc: asDocument(fakeDoc), welcome: true, startWalk: () => null, onEnd: (how) => ends.push(how), ...(back ? { back } : {}) })
+
+    const first = open()
+    assert.equal(fakeDoc.body.querySelector('.fp-welcome .fp-topbar'), null)
+    assert.equal(history.depth, 0)
+    first.close()
+
+    for (const leave of ['bar', 'phone']) {
+      ends.length = 0
+      const run = open({ label: 'Home' })
+      assert.equal(history.depth, 1, 'a layer, so the phone has something to go back from')
+      const button = fakeDoc.body.querySelector('.fp-welcome .fp-topbar button')!
+      assert.equal(button.textContent, 'Home')
+      if (leave === 'bar') button.click()
+      else history.back()
+      history.flush()
+      assert.equal(run.open, false, leave)
+      assert.deepEqual(ends, ['back'], leave)
+      assert.equal(fakeDoc.body.querySelector('.fp-welcome'), null)
+      assert.equal(home.hasAttribute('inert'), false, 'Home is back')
+      assert.equal(history.depth, 0)
+    }
+  } finally {
+    globals.window = before
+  }
 })

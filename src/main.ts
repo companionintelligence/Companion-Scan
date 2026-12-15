@@ -4492,6 +4492,7 @@ function mountHomePage(): void {
   const connect = (): void => {
     openFirstRun({
       welcome: true,
+      back: { label: 'Home' },
       startWalk: () => startFirstWalk?.() ?? null,
       onEnd: () => {
         void refreshAccountState()

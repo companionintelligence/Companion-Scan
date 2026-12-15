@@ -6,7 +6,8 @@
  * request, come from that tap.
  *
  * A phone with no server opens on A01; one with a server opens on A04. A01 and A04 are root pages: the screen itself,
- * with no layer on the back stack. A02 is a layer page and A03, A02b, the found server and No server yet? are sheets.
+ * with no layer on the back stack. Opened from Home (Connect, or a way that needs a server) they name Home and Back goes
+ * there: without it a phone's Back did nothing and No server yet? was the only way out. A02 is a layer page and A03, A02b, the found server and No server yet? are sheets.
  *
  * The server address is api-base.ts's, checked by server-setting.ts's checkServer; the answer to the photos question
  * is the consent record (src/capture/keyframe-consent.ts) against this server, written through the scanner's own consent
@@ -32,7 +33,7 @@ import { h, iconEl, uid } from './dom.ts'
 import { fpField, setFieldError, type Field } from './field.ts'
 import { fpMark } from './mark.ts'
 import { fpPrimer } from './notices.ts'
-import { openPage, type PageHandle } from './page.ts'
+import { openPage, type PageHandle, type PageOptions } from './page.ts'
 import { fpPill } from './pill.ts'
 import { fpRoomArt } from './room-art.ts'
 import { fpSheetNote, openSheet, setSheetBusy, type SheetHandle } from './sheet.ts'
@@ -200,7 +201,7 @@ export async function serverSignInNeed(origin: string, fetchFn: typeof fetch = (
 // ── The flow ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** How the first run ended: the walk started, it could not, the person went on without a server, or chose another way. */
-export type FirstRunEnd = 'walk' | 'no-walk' | 'without-server' | 'other-ways'
+export type FirstRunEnd = 'walk' | 'no-walk' | 'without-server' | 'other-ways' | 'back'
 
 export interface FirstRunOptions {
   doc?: Document
@@ -213,6 +214,8 @@ export interface FirstRunOptions {
   onEnd: (how: FirstRunEnd) => void
   /** Opens at Welcome and connect whatever the server (`?firstrun=welcome`, for tests). */
   welcome?: boolean
+  /** Opened over a page that Back goes to, by its name (Home). Left out, its pages are the screen itself. */
+  back?: { label: string }
 }
 
 export interface FirstRun {
@@ -397,8 +400,16 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
 
   const replaceRoot = (next: () => PageHandle): void => {
     // The old page goes first: each page puts back only what it made inert.
-    root?.close()
+    const old = root
+    root = null
+    old?.close()
     root = next()
+  }
+  /** A01 and A04: the screen itself, or with `back` a page its Back leaves to where it was opened from. */
+  const openRoot = (page: PageOptions): PageHandle => {
+    if (!options.back) return openPage(doc, page)
+    const opened: PageHandle = openPage(doc, { ...page, back: options.back, onClose: () => { if (root === opened) end('back') } })
+    return opened
   }
 
   // ── A01 ──
@@ -411,7 +422,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     signIn.addEventListener('click', () => { openSignIn() })
     type.addEventListener('click', () => { openAddress() })
     noServer.addEventListener('click', () => { openNoServer() })
-    replaceRoot(() => openPage(doc, {
+    replaceRoot(() => openRoot({
       heading,
       className: 'fp-welcome',
       body: [
@@ -550,7 +561,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     })
     otherWays.addEventListener('click', () => end('other-ways'))
 
-    return openPage(doc, { heading, className: 'fp-first-room', body: parts })
+    return openRoot({ heading, className: 'fp-first-room', body: parts })
   }
 
   if (options.welcome || appHasNoServer()) {
