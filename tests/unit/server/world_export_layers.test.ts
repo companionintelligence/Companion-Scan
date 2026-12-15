@@ -90,8 +90,8 @@ async function lidarLayer(scanFile: string, count: number): Promise<{ record: Sc
   const bytes = await writeLidarLayerGlb({
     positions,
     colors: new Float32Array(count * 3).fill(0.5),
-    confidence: new Uint8Array(count).fill(255),
-    keyframes: new Uint16Array(count),
+    confidence: new Uint8Array(count).fill(85),
+    keyframes: new Uint16Array(count).fill(513),
     coloured: count,
     truncated: false,
   }, record)
@@ -197,6 +197,15 @@ test('a two-scan Place: each scan\'s layers under its node, placed by its localT
 
   // The scan's node carries its frame into the Place; the layer's own node keeps the transform its file gave it.
   const lidarNode = childNamed(living, 'lidar-points')!
+  // Blender 5 interprets normalized integer SCALARs as integers and drops
+  // unsigned-short custom attributes. World exports keep both values as floats.
+  const primitive = lidarNode.getMesh()!.listPrimitives()[0]!
+  const confidence = primitive.getAttribute('_CONFIDENCE')!
+  const keyframe = primitive.getAttribute('_KEYFRAME')!
+  assertEquals([confidence.getComponentType(), confidence.getNormalized()], [5126, false])
+  assertEquals([keyframe.getComponentType(), keyframe.getNormalized()], [5126, false])
+  assert(Math.abs(confidence.getScalar(0) - 85 / 255) < 1e-6)
+  assertEquals(keyframe.getScalar(0), 513)
   assertMatrixClose(lidarNode.getWorldMatrix(), LOCAL_TO_WORLD_A, 'a LiDAR layer sits where its scan sits')
   const splatNode = childNamed(living, 'gaussian-splat')!
   const ownFile = (await readScanGlb(splatA.bytes)).getRoot().listNodes().find((node) => node.getName() === 'gaussian-splat')!

@@ -43,3 +43,10 @@ export function ownTailscaleName(status) {
   const name = status?.Self?.DNSName
   return typeof name === 'string' && name ? name.replace(/\.$/, '') : null
 }
+
+/** An anonymous check can confirm Scan's sign-in challenge, but cannot verify a signed-in read. */
+export function projectsVerdict(status, body, signInEnabled) {
+  if (status === 200 && Array.isArray(body)) return 'PASS'
+  if (status === 401 && body?.code === 'needs-session' && signInEnabled === true) return 'WARN'
+  return 'FAIL'
+}

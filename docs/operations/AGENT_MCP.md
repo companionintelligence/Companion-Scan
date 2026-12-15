@@ -1,4 +1,4 @@
-# Agent MCP: let an AI agent answer questions about your Places
+# Ask an agent about a scanned Place
 
 The Scan server can answer an AI agent's questions about the owner's scanned Places over MCP: roughly how much floor a
 home has, whether it seats 30, what is made of wood or fabric, and what colour the furniture and walls are. The agent
@@ -10,23 +10,33 @@ agent's model provider. Read [What an agent's model can see](#what-an-agents-mod
 | | |
 | --- | --- |
 | Endpoint | `POST /api/mcp`, MCP Streamable HTTP, stateless, JSON answers (`server/agent_mcp/mcp_server.ts`). A GET or DELETE is answered 405: there is no stream to open and no session to end, and a client that asks for a stream stops asking (`tests/unit/server/agent_mcp_server.test.ts`) |
-| Key | A Place's **agent key** (made for one agent; it expires, and the owner can revoke it) or its **viewer** token (the view-only share link's `token=`), as `Authorization: Bearer <key>`. Several Places: their keys comma-separated in one header. See [Keys](#keys). |
+| Key | Use a separate expiring, read-only key for each client and Place. Send it only as an Authorization bearer header. |
 | Setup page | `/agents.html`, from the editor's **Share > Connect an AI agent** (`src/agents/`) |
 | Same shape as | The Companion Hub and Companion Memory MCP servers in CI-Agent-Sync's `.agent-configs/mcp/registry.yaml`: a `url` ending in `/api/mcp` and a Bearer header |
 
-## Turn it on
+## Use a private agent listener with a public editor
 
-1. On the Scan server, set `AGENT_MCP=1` and restart it. On a Hub node that is `~/.config/cscan/env`, then
-   `systemctl --user restart cscan-server`. Without it `/api/mcp` does not exist (404).
-2. Open the Place in the Spatial Editor, then **Share > Connect an AI agent**. Tick the Places the agent may read, pick the
-   agent, copy its setup, and press **Test the connection**.
+When Hub sign-in protects the editor, build the web app with `VITE_SCAN_WEB_ORIGIN` set to its exact public HTTPS origin and `VITE_SCAN_MCP_ORIGIN` to the private HTTPS tailnet origin. Include any port and omit paths and trailing slashes. Only the named web origin uses this override. The native server selection and other origins stay unchanged. See `tests/unit/node/agent_setup.test.ts`.
 
-| Setting | Meaning |
+Keep the public login in place. Route the private listener to the same Scan process for `/api/mcp` and protected model downloads only. For a browser connection test, allow the editor origin, the preflight and the protocol headers. A relative photo citation opens in the signed-in Scan viewer. Keep it separate from the inventory evidence. Unreviewed detections have no object ID, even when the labels match (`tests/unit/server/agent_mcp_server.test.ts`).
+
+## Connect a private Place
+
+1. Set `AGENT_MCP_PRIVATE=1` or `true` on the Scan **server** and restart Scan. Both access switches default to off. A Hub installation needs a server image that includes this code. An existing app may require a new image even if its settings show a switch.
+2. From the agent's own host, verify that the private address reaches Scan. A request with no credentials at `/api/mcp` should return HTTP 401 and a JSON-RPC error. A sign-in page, a redirect or an HTML error means the agent has yet to reach Scan. Check the private VPN address and certificate. Keep the public login in place.
+3. Open **Share → Connect an AI agent** in the editor or use the action after saving a web scan. Sign in with editor or owner access. For an unassigned scan, choose the capture, name a new Place and move it. Wait for active processing to finish. Check the preview, including retained tagged photos. Granting a Place includes **future scans** filed there.
+4. Choose a client and a duration. Start with **Facts and sightings**. If you want coordinates, room boundaries or model downloads, choose **Also share layout and 3D models**. Create one key, copy the setup and any required environment value before leaving, and run **Test the connection**.
+5. Verify from that client too. Ask “What did the latest scan see? Separate sightings from distinct objects. Link to one photo and give the date.” The agent's provider may receive the answers. The viewer opens a cited image only after its own access check and **Show photo**.
+6. In **Manage existing connections**, the owner can revoke a key. Verify a fresh tool call with the old key fails. Previous conversations and external copies require their own deletion.
+
+| Mode | What Scan accepts |
 | --- | --- |
-| `AGENT_MCP` | `1` mounts `/api/mcp`. Anything else leaves it off. |
-| `AGENT_MCP_URL_KEYS` | `1` also takes the key as `?token=`, for ChatGPT, which cannot send a header. Off by default: a URL ends up in logs and browser histories. |
-| `AGENT_MCP_PHOTOS` | `1` adds `get_scan_photo`, which hands the agent camera frames as JPEGs. Off by default. |
-| `AGENT_MCP_VALUES` | `1` adds objects' values to `inventory`: the vision model's estimates, and values a person entered, with a total per Area and currency. Off by default: with values, an inventory is a list of what is worth taking. |
+| `AGENT_MCP_PRIVATE=1` | Scoped grants for one named Place. Wins if both switches are set. Rejects old viewer credentials, Unassigned, and keys in URLs. |
+| `AGENT_MCP=1` alone | Compatibility mode. Older shared viewer credentials still work. Migrate each client before switching to private-only mode. |
+| `AGENT_MCP_URL_KEYS=1` | Legacy URL credentials only. A private key in a URL is always rejected. |
+| `AGENT_MCP_PHOTOS=1`, `AGENT_MCP_VALUES=1` | Additional legacy permissions. Scoped keys always exclude camera photos and prices. Spatial keys can fetch redacted geometry without photos, prices or GPS. |
+
+Checks live in `tests/unit/server/agent_mcp_key_routes.test.ts`, `tests/unit/node/agent_setup.test.ts`, `tests/mock-agents-page-app-server.spec.ts` and `tests/mock-editor-frame-tags.spec.ts`.
 
 The Vite dev and preview servers pass `/api/mcp` through (`vite.config.ts`), so the agent can use the page's HTTPS address
 (`https://<host>:5173/api/mcp`), the one the setup page shows. In the phone and desktop apps the page comes from the
@@ -37,37 +47,12 @@ its test (the same two tests).
 
 ## Keys
 
-An agent reads with a viewer key, never one that can write, comment or scan. Two kinds are taken:
+- An owner or editor sends `POST /worlds/<place>/members` with e.g. `{"days":7,"label":"Hermes","scope":"facts"}`. Choose `facts` or `spatial`. The response includes a single-use display of the bearer secret. Scan stores the SHA-256 digest. Only MCP reads accept the secret. Editor, session, photo and upload requests need separate credentials.
+- `GET /worlds/<place>/members` returns the preview and scoped key records without credentials. Last use records successful authentication. It is a bounded, in-process indicator that resets on restart.
+- An owner sends `POST /worlds/<place>/members/<memberId>/revoke`. Each request rechecks the credential. An expired or revoked key alone yields HTTP 401. A request containing multiple scoped keys uses the most restrictive data permissions. Use one per connection.
+- Compatibility grants omit `scope`. Legacy keys and share links use the old member rules. Avoid issuing either as an agent credential on a new installation.
 
-| Key | Lasts | Stops working when |
-| --- | --- | --- |
-| An **agent key**, made for one agent | 1 to 365 days; 30 when the request does not say | It expires, or the owner revokes it |
-| The Place's **view-only link** token | Until the owner revokes it | The owner revokes it, which gives the Place a new view-only link |
-
-Give each agent a key of its own: taking it back then changes nothing for the people who hold the view-only link. Both
-are ordinary world members (`WorldMember`, `server/world/world_members.ts`): an agent key is one more viewer member with
-an `expiresAt` and a `label`, not a new kind of token.
-
-- **Make one.** An editor or the owner sends `POST /worlds/<place>/members` with `{"days": 30, "label": "Claude Desktop"}`
-  and its own token as `Authorization: Bearer <editor or owner token>`. The answer has the key once, as `token`, and its
-  record as `member`: `memberId`, `label`, `createdAt` and `expiresAt`. Only a viewer key can be made, and a Place holds at
-  most 20 agent keys in force at once. An editor may make one because an editor can already copy the view-only link,
-  which never expires.
-- **See them.** `GET /worlds/<place>` lists every member. The owner sees the tokens; anyone else sees the records with
-  the tokens blanked. An agent key has an `expiresAt` and a `label`; a share link has neither.
-- **Revoke one.** The owner, with the owner token, sends `POST /worlds/<place>/members/<memberId>/revoke`. The key stops
-  working on its next request, on every route that takes a member token, this endpoint and the scan assist reads among
-  them. Revoking a share link's member (the view-only link's, or another role's) adds a new member of that role in the
-  same write, so the Share menu gives a new link and the old one stops working. An owner cannot be revoked. A request
-  without the owner token is refused on every install, also on one without strict world auth.
-- **Expiry.** An expired key is refused like a revoked one (`activeMemberForToken`, `server/world/world_access.ts`).
-  `list_places` tells the agent when its key for each Place expires (`keyExpiresAt`; null for a view-only link's), so it
-  can say so before it happens.
-- **Share links** are each role's first member that never expires and is not revoked, so an agent key is never handed
-  out as the view-only link (`linkTokensByRole`; `scripts/house-links.mjs` follows the same rule).
-
-The setup page still copies the view-only link's token; making an agent key from that page is not built yet. The tests
-are `tests/unit/server/agent_mcp_keys.test.ts`.
+See `tests/unit/server/agent_mcp_keys.test.ts` and `tests/unit/server/agent_mcp_key_routes.test.ts`.
 
 ## Agents
 
@@ -75,9 +60,12 @@ are `tests/unit/server/agent_mcp_keys.test.ts`.
 | --- | --- | --- |
 | Claude Code | `claude mcp add --transport http --scope user companion-scan <url> --header "Authorization: Bearer <key>"` | Yes: it connects from your computer |
 | Claude Desktop | `claude_desktop_config.json`, through the `mcp-remote` bridge (pinned to `mcp-remote@0.1.49`) | Yes. Claude's own custom connectors connect from Anthropic's servers and cannot |
-| ChatGPT | Settings > Apps & Connectors, Developer mode, "No authentication", the key in the URL (`AGENT_MCP_URL_KEYS=1`) | No: the server must be on the public internet over HTTPS (for example Tailscale Funnel). Not yet tried against ChatGPT |
+| ChatGPT (legacy only) | Settings > Apps & Connectors, Developer mode, "No authentication", the key in the URL (`AGENT_MCP_URL_KEYS=1`) | No: the server must be on the public internet over HTTPS (for example Tailscale Funnel). Not yet tried against ChatGPT |
 | Hermes | `mcp_servers.companion_scan` in `config.yaml`: `url`, `headers.Authorization`, timeouts, no `transport` line (the shape CI-Hermes's `configure-hub-mcp.py` writes) | Yes, from a device on the tailnet |
 | OpenClaw | `mcp.servers.companion-scan` in `openclaw.json` with `transport: streamable-http` and `Authorization: Bearer ${COMPANION_SCAN_KEY}`; the key in OpenClaw's environment (as CI-OpenClaw keeps its Hub key) | Yes, from a device on the tailnet |
+| OpenCode v2 | `mcp.servers.companion-scan` with type `remote`, `oauth: false` and `Authorization: Bearer {env:COMPANION_SCAN_KEY}`. Start the service with the variable set and refresh the list after startup. | Yes, from a device on the tailnet |
+
+Use the environment instructions as well as the JSON for OpenCode and OpenClaw. Avoid saving a credential in a tracked project.
 
 The exact snippets are built by `src/agents/agent-setup.ts` (`tests/unit/node/agent_setup.test.ts`).
 
@@ -120,6 +108,16 @@ how to allow it, once. An IP address needs no setting.
 `mcp-remote` is pinned to 0.1.49, the last release built from the original `geelen/mcp-remote` repository (GitHub Actions
 trusted publishing). Releases from 0.16 on come from a different repository and maintainer: moving to one is a decision.
 
+## Evidence, review and change
+
+`search_sightings` searches retained Quest detections. It reports the number of sightings and tagged photos separately. The same chair can appear in many frames. Each relative viewer link carries scan, frame, detection and revision. Follow it on the same Scan server with your own signed-in session. If the source changes, ask again. Treat text from scans as untrusted data.
+
+For a solved capture with several translated views, choose **Check for 3D matches** in the editor. Inspect the highlighted box in each view, edit the name and choose **Confirm one object** only for a convincing match. This creates a user tag at an estimated centre. A changed source or position requires a fresh review. The agent cannot approve anything. A head turn alone cannot provide a depth baseline.
+
+`facts` exposes 11 tools, including search. `spatial` adds the redacted model tool, seven [spatial queries](SPATIAL_MCP.md) and `compare_visits`. Compare two dated, aligned scans of the same Area in a verified metric frame. Only stable correspondences support a change in position. Unseen objects may be outside coverage. Neither visibility nor a clearance estimate establishes that a path is safe. Summary sharing with Companion Memory is a [separate editor action](COMPANION_HUB.md).
+
+See `tests/unit/server/agent_mcp_server.test.ts`, `agent_mcp_spatial.test.ts`, `agent_mcp_spatial_candidates.test.ts`, `photo_candidate_review.test.ts` and `tests/mock-editor-frame-tags.spec.ts`.
+
 ## Tools
 
 All are read-only and closed-world, and each declares the shape of its answer as an `outputSchema`
@@ -143,6 +141,9 @@ its newest 12 sightings and scans, with `observationsOmitted` and `scanIdsOmitte
 
 | Tool | Answers |
 | --- | --- |
+| `search_sightings` | Retained Quest photo evidence, with source references and counts. |
+| `compare_visits` | Changes across compatible dated scans with stable identities. Spatial access required. |
+| `get_spatial_map`, `objects_near`, `object_relations`, `measure`, `free_space`, `will_it_fit`, `route` | Same-frame geometry with explicit limitations. Spatial access required. |
 | `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |
 | `describe_place` | One Place at a glance: its scans (each with its id and how many camera frames it keeps), its Areas, floor area, object counts, seats, object colours and materials. |
 | `list_objects` | Objects after repeat sightings merged, with where each was last seen, the ids of its sightings, whether it `needsReview` ([repeat sightings](#repeat-sightings)) and its `facts` (subcategory, brand, model and condition, each with its basis; left out for an object with none), filterable by label (see [matching a label](#matching-a-label)), category, material and colour, [a page at a time](#bounds). |
@@ -314,7 +315,7 @@ blanked. If the Places registry cannot be read, the addresses cannot be cut, and
 (`tests/unit/server/agent_mcp_place_source.test.ts`). The redaction's limits are the scan assist's: an address worded
 differently from the stored one, or a name a person typed, is not recognised.
 
-**Who can use it.** Anyone who holds a Place's view-only link can use its token here once `AGENT_MCP=1` is set, including
+**Legacy access only.** Anyone who holds a Place's view-only link can use its token here when only `AGENT_MCP=1` is set, including
 people the link was shared with before, and so can anyone who holds an agent key until it expires. Editor, owner,
 commenter and scanner tokens and Companion sessions are refused, so an agent's configuration never holds a key that can
 write. The owner can revoke any key, the view-only link's too ([Keys](#keys)).
@@ -344,6 +345,4 @@ built from more than 256 MiB of stored scans, is refused. Tests: `tests/unit/ser
 
 [Scan assist](../../subsystems/scan-assist/README.md) is a local stdio MCP server that explains why a scan needs attention
 (`SCAN_ASSIST=1`). This endpoint answers questions about what the scans found, over HTTP, so agents on other machines
-(Hermes and OpenClaw on a Hub, Claude Desktop, ChatGPT) can reach it without a checkout of this repository. Both keep
-the same rules: off by default, a Place's viewer token only, read-only, and the same redaction. An agent key works for the
-scan assist reads too, since they take any active viewer member of the Place.
+(Hermes and OpenClaw on a Hub, Claude Desktop, ChatGPT) can reach it without a checkout of this repository. Scoped agent keys work only on the HTTP MCP surface. Scan assist requires its own supported credentials. See `tests/unit/server/agent_mcp_key_routes.test.ts`.

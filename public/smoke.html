@@ -11,12 +11,15 @@
     <main>
       <div class="eyebrow">Companion Intelligence</div>
       <h1>Smoke Test</h1>
-      <p class="subtitle">60-second phone triage before AR testing. Results are also relayed to the box via /client-logs (npm run logs:watch).</p>
-      <div id="summary">Running checks…</div>
+      <p class="subtitle">Check this device and the Scan server before you start. This test sends a sample photo and diagnostics to the server.</p>
+      <div id="summary" role="status">Running checks…</div>
+      <div id="sign-in" hidden>
+        <a href="/authenticate/oidc?redirect=%2Fsmoke.html">Sign in and run the checks again</a>
+      </div>
       <div id="rows"></div>
       <footer>
         <div id="page-url"></div>
-        <div><a href="/">Scanner (8th Wall)</a> · <a href="/webxr.html">WebXR scanner</a></div>
+        <div><a href="/scanner.html?world=default">Scanner</a> · <a href="/webxr.html">WebXR scanner</a></div>
       </footer>
     </main>
 
@@ -108,6 +111,10 @@
 
         if (!resp.ok) {
           const body = await resp.json().catch(() => ({}))
+          if (resp.status === 401 && body.code === 'needs-session') {
+            document.getElementById('sign-in').hidden = false
+            return { status: 'FAIL', detail: 'HTTP 401 · Sign in to test image detection and live updates.' }
+          }
           if (resp.status === 503 && body.code === 'model-loading') {
             return { status: 'WARN', detail: 'HTTP 503 model-loading — model warming up, retry shortly · ' + secs }
           }

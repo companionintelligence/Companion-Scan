@@ -90,6 +90,7 @@ test('with no live capture, the note names the card it recommends', () => {
   const dead: DeviceCapture = { secureContext: true, nativeAr: 'no', browserAr: 'no' }
   for (const subject of SUBJECTS) {
     const rec = resolveCapture(subject, dead)
+    assert.doesNotMatch(rec.note ?? '', /this phone/i)
     assert.ok(rec.note?.includes(`“${rec.best.title}”`), `${subject}: "${rec.note}" does not name "${rec.best.title}"`)
   }
 })

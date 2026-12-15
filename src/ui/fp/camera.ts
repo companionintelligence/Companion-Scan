@@ -12,6 +12,7 @@
  * thing, a crosshair marks the middle of the view and the well holds one Cancel. The tap itself goes to the camera.
  */
 import type { CoachLine, CoachVerdict, SendingState } from '../../capture/coach.ts'
+import type { MissingSweep } from '../../capture/room-sweep.ts'
 import type { WorldDetection } from '../../spatial/resolver.ts'
 import { thingIsUnsure } from '../detection-facts.ts'
 import type { LucideName } from '../icons.ts'
@@ -44,6 +45,7 @@ export interface CameraState {
   context: string
   things: number
   verdict: CoachVerdict
+  sweep?: MissingSweep | null
   /** Points in the walk's cloud, for tests: `data-points`, set from the first update after the camera is ready. */
   points: number
   /** Auto photos is off in Developer tools, so the shutter shows (decision 6). */
@@ -245,6 +247,9 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       const icon = line.icon === 'spinner'
         ? h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' })
         : line.icon && COACH_ICONS[line.icon] ? iconEl(doc, COACH_ICONS[line.icon]!, 20) : null
+      // The immersive panel reads this same instruction from the live coach.
+      if (line.id.startsWith('sweep-')) sentence.id = 'room-sweep-hint'
+      else sentence.removeAttribute('id')
       sentence.replaceChildren(...(icon ? [icon] : []), line.text)
     }
     if (state.hint !== shownHint) {
@@ -324,7 +329,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
         count.textContent = n
         things.setAttribute('aria-label', thingsLabel(state.things))
       }
-      setReady(state.verdict === 'ready' && !state.loading)
+      setReady(state.verdict === 'ready' && !state.sweep && !state.loading)
     },
     drawFootprint(room, options, nowMs) {
       lastRoom = { room, options }

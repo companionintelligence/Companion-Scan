@@ -10,6 +10,8 @@
 # which tests/unit/node/quest_notices.test.ts checks against the copy on disk. A checkout that converts line endings
 # changes the files and fails that check. Never convert them.
 /meta/app/src/main/cpp/third_party/openxr/** -text
+/meta/app/src/main/assets/nanodet.onnx binary
+/meta/app/src/main/assets/NANODET-LICENSE.txt text eol=lf
 
 # LemmaScript writes its proofs with LF and compares them with the committed ones byte for byte,
 # and spec:sign plants its bug by removing one LF-terminated line, so a checkout that converts

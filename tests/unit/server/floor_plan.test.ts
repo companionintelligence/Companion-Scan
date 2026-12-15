@@ -369,6 +369,38 @@ test('runFloorPlan starts the worker in a process group of its own, with a stdin
 
 // ── Through the seam: ok, skip and error ────────────────────────────────────
 
+test('partial coverage survives JSON serialization without reporting zero area or height', async () => {
+  const { tmp, session } = await makeSession(TINY_PLY)
+  const partial = {
+    ...PLAN, walls: PLAN.walls.slice(0, 3), rooms: [], floorZ: null, ceilingZ: 2.5, ceilingHeightM: null,
+    areaM2: null, perimeterM: null, missingCoverage: ['floor', 'walls'],
+  }
+  try {
+    const result = await runFloorPlan({
+      sessionDir: session,
+      ...outputs(tmp),
+      python: RUNNABLE,
+      scaleKind: 'metric',
+      _spawn: async (_bin, args) => {
+        await fs.writeFile(args[args.indexOf('--out-json') + 1]!, JSON.stringify(partial))
+        await fs.writeFile(args[args.indexOf('--out-svg') + 1]!, '<svg/>')
+        return { code: 0, stderr: '' }
+      },
+    })
+    assertEquals(result.status, 'ok')
+    assertFalse('areaM2' in result)
+    const manifest = await readManifest(tmp)
+    assertEquals(manifest.missingCoverage, ['floor', 'walls'])
+    assertEquals([manifest.wallCount, manifest.roomCount], [3, 0])
+    assertFalse('areaM2' in manifest)
+    assertFalse('ceilingHeightM' in manifest)
+    assertStringIncludes(String(manifest.openingsSkippedReason), 'floor and ceiling')
+    assertEquals(JSON.parse(await fs.readFile(outputs(tmp).outputJsonPath, 'utf8')), partial)
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
+})
+
 test('runFloorPlan lands the plan JSON, SVG and DXF and writes an ok manifest with the disclaimer', async () => {
   const { tmp, session } = await makeSession(TINY_PLY)
   try {

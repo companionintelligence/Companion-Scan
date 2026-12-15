@@ -524,6 +524,20 @@ test('one scan, call by call, as the fixtures have it: each answer has the field
       assertEquals([kept['file'], kept['bytes']], ['kf-00000.jpg', ROOM_JPEG.byteLength])
     })
 
+    await t.test('an empty camera image cannot create a frame or replace a valid frame on retry', async () => {
+      const before = await fs.readFile(`${sessionDir}/keyframes.jsonl`, 'utf8')
+      for (const index of [1, 0]) {
+        const body = keyframeForm({ ...(keyframeMeta.example as Record<string, Json>), index }, index)
+        body.set('image', new Blob([], { type: 'image/jpeg' }), 'empty.jpg')
+        const reply = await server.request('POST', `/sessions/${sessionId}/keyframes`, { body })
+        assertEquals(reply.status, 400)
+        assertEquals(reply.json(), { error: 'Empty image field' })
+      }
+      assertEquals(await fs.readFile(`${sessionDir}/keyframes.jsonl`, 'utf8'), before)
+      assertEquals((await fs.readdir(sessionDir)).filter(name => name.endsWith('.jpg')), ['kf-00000.jpg'])
+      assertEquals(new Uint8Array(await fs.readFile(`${sessionDir}/kf-00000.jpg`)), new Uint8Array(ROOM_JPEG))
+    })
+
     // Index 2, so that index 1 stays a gap for the reads below.
     const depthIndex = 2
     await t.test('a keyframe with a measured depth map: the depth part and meta.depth as the contract has them', async () => {

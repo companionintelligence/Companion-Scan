@@ -208,7 +208,7 @@ internal object PanelFixtures {
     fun finishingSignIn() = inputs(
         capture = capture(framesSeen = 1930, keyframesTaken = 44),
         upload = upload(KeyframeUploader.State.FINISHED, SESSION_ID, sent = 44),
-        message = "Stopped; sending the last keyframes and finalizing",
+        message = "Capture stopped.",
         signInKeeping = true,
     )
 
@@ -304,6 +304,6 @@ internal object PanelFixtures {
     fun saving() = inputs(
         capture = capture(framesSeen = 1930, keyframesTaken = 44),
         upload = upload(KeyframeUploader.State.FINALIZING, sessionId = SESSION_ID, sent = 43, queued = 1),
-        message = "Stopped; sending the last keyframes and finalizing",
+        message = "Capture stopped.",
     )
 }

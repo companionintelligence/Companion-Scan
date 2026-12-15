@@ -17,11 +17,12 @@ from `/quest.html`: Checklist F.
   `"engineLoadState":"ready"` (or `systemctl --user status cscan-server cscan-web` on a Linux box; on a Mac,
   `launchctl print gui/$(id -u)/com.companionintelligence.cscan-server | grep -E 'state|last exit'`, and the same
   for `cscan-web`).
+- Run `npm run device:preflight`. When Scan asks for a session and reports that sign-in is enabled, the projects check warns. Sign in on the device and open Places to verify access (`tests/unit/node/wp-docs-device-preflight.test.ts`).
 - Get URLs onto the phone with a terminal QR code:
 
   ```bash
   npm run qr -- "/smoke.html?debug=remote"        # diagnostics page
-  npm run qr -- "/?project=default"               # scanner / uploader entry
+  npm run qr -- "/scanner.html?world=default"               # scanner / uploader entry
   npm run qr -- "/webxr.html"                     # WebXR entry (Android)
   ```
 
@@ -53,7 +54,7 @@ Suggested devices: an iPhone and an iPad Pro.
 | 6 | Toggle 📷 auto-capture and keep walking | Capture ring pulses on movement; count badge increments; HUD shows per-capture status |
 | 7 | Toggle ☁ keyframe streaming | Stream count badge increments as you move; box side: `journalctl --user -u cscan-server -f` shows `POST /sessions/<id>/keyframes` |
 | 8 | Open the side panel → export GLB | Upload toast; file lands in `scans/` on the box; optimization job logs run (Draco + LODs) |
-| 10 | On a desktop browser open `/editor?project=default` | The new scan appears in the selected Place; LODs load progressively |
+| 10 | On a desktop browser open `/editor?world=default` | The new scan appears in the selected Place; LODs load progressively |
 | 10 | Share-sheet → Add to Home Screen, launch the PWA | Standalone app opens to the scanner with the same session history |
 | 11 | Airplane-mode ON (keep Wi-Fi off), capture | HUD shows offline/queue messaging rather than a spinner hang |
 | 12 | Airplane-mode OFF | Queued uploads flush (watch server logs); no data lost |

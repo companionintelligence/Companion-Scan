@@ -50,8 +50,36 @@ class ScanServerClientTest {
     }
 
     @Test
+    fun aKeyframeNeedsAnAcknowledgementForItsOwnIndex() {
+        val client = https.scanClient()
+        for (reply in listOf(
+            "<html>Sign in</html>", "{}", """{"ok":false,"index":3}""", """{"ok":true,"index":4}""",
+            """{"ok":true,"index":"3"}""", """{"ok":"true","index":3}""",
+        )) {
+            https.server.enqueue(json(200, reply))
+            val result = client.postKeyframe("sess-abc", 3, byteArrayOf(1), """{"index":3}""")
+            assertEquals(reply, FailKind.BAD_RESPONSE, (result as? CallResult.Fail)?.kind)
+        }
+    }
+
+    @Test
+    fun aLoginPageOrAnotherSessionsRecordDoesNotConfirmTheSave() {
+        val client = https.scanClient()
+        for (reply in listOf(
+            "<html>Sign in</html>", "{}", """{"sessionId":"sess-abc","keyframeCount":2}""",
+            """{"sessionId":"other","keyframeCount":2,"finalizedAt":"2026-12-02T10:15:31.000Z"}""",
+            """{"sessionId":"sess-abc","keyframeCount":-1,"finalizedAt":"2026-12-02T10:15:31.000Z"}""",
+            """{"sessionId":"sess-abc","keyframeCount":"2","finalizedAt":"2026-12-02T10:15:31.000Z"}""",
+        )) {
+            https.server.enqueue(json(200, reply))
+            val result = client.finalizeSession("sess-abc")
+            assertEquals(reply, FailKind.BAD_RESPONSE, (result as? CallResult.Fail)?.kind)
+        }
+    }
+
+    @Test
     fun finalizePostsRegisterScanAndQuestSource() {
-        https.server.enqueue(json(200, """{"sessionId":"sess-abc","keyframeCount":2}"""))
+        https.server.enqueue(https.finalized("sess-abc", 2))
         assertEquals(CallResult.Ok(Unit), https.scanClient().finalizeSession("sess-abc"))
         val request = https.server.takeRequest()
         assertEquals("/sessions/sess-abc/finalize", request.path)

@@ -10,12 +10,15 @@ import com.companionintelligence.scan.quest.dataset.Mq3dreconDatasetWriter
 import com.companionintelligence.scan.quest.pose.CameraClock
 import com.companionintelligence.scan.quest.pose.CoordinateConversions
 import com.companionintelligence.scan.quest.pose.EpochTracker
+import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.PoseRingBuffer
-import com.companionintelligence.scan.quest.pose.PoseSample
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.UnixMsMapper
+import com.companionintelligence.scan.quest.scene.SceneGraph
+import com.companionintelligence.scan.quest.scene.SceneSnapshot
 import com.companionintelligence.scan.quest.upload.KeyframeMeta
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
+import com.companionintelligence.scan.quest.vision.FrameTag
 import com.companionintelligence.scan.quest.vision.VisionModel
 import com.companionintelligence.scan.quest.vision.VisionStatus
 import java.io.ByteArrayOutputStream
@@ -23,6 +26,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -41,14 +45,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * bounded, is handed at most [DATASET_QUEUE] frames at a time. Its pose drain and its open and close are not frames,
  * and are never dropped.
  *
- * The vision hook's output stays on the headset: a line on the panel and in the log (VisionModel). Nothing it finds is
- * added to the keyframe meta or mapped onto a WorldDetection.
+ * The bundled detector labels a frame locally. Only that same frame can carry its tags to the server.
  */
 class CaptureController(
     private val poses: PoseRingBuffer,
     private val epochs: EpochTracker,
     private val uploader: KeyframeUploader,
     private val vision: VisionModel,
+    private val signInFrame: (Image) -> Unit = {},
 ) : PassthroughCamera.Listener {
 
     data class Status(
@@ -67,6 +71,10 @@ class CaptureController(
         val dataset: String?,
         val vision: String,
         val warnings: List<String>,
+        val angles: CaptureAngles = CaptureAngles(),
+        val sweep: CaptureSweep = CaptureSweep(),
+        val liveTags: List<String> = emptyList(),
+        val tagState: String? = null,
     )
 
     @Volatile var calibration: CameraCalibration? = null
@@ -76,9 +84,25 @@ class CaptureController(
     @Volatile private var cameraError = false
     @Volatile private var capturing = false
     @Volatile private var uploading = false
-    @Volatile private var dataset: Mq3dreconDatasetWriter? = null
+    private class Recording(val generation: Int, val writer: Mq3dreconDatasetWriter)
+    @Volatile private var dataset: Recording? = null
     @Volatile private var lastVision: String? = null
+    private data class Preview(
+        val generation: Int, val epoch: Int, val timestamp: Long, val labels: List<String>,
+        val quality: CaptureQuality?, val warning: String?,
+    )
+    @Volatile private var preview: Preview? = null
+    private val taggedFrames = AtomicInteger()
+    @Volatile private var tagError = false
 
+    val sceneGraph = SceneGraph()
+
+    /** Only observations in the current tracking space may be drawn into the live room. */
+    fun sceneSnapshot(nowNs: Long): SceneSnapshot? =
+        sceneGraph.snapshot(nowNs)?.takeIf { capturing && !cameraError && it.epoch == epochs.current() }
+
+    @Volatile private var angles = CaptureAngles()
+    @Volatile private var sweep = CaptureSweep()
     private val selector = KeyframeSelector()
     private val datasetGate = RateGate(DATASET_PERIOD_NS)
     private val visionGate = RateGate(VISION_PERIOD_NS)
@@ -88,6 +112,7 @@ class CaptureController(
     private val keyframesTaken = AtomicInteger()
     private val framesWithoutPose = AtomicInteger()
     private val framesDropped = AtomicInteger()
+    @Volatile private var jpegFailed = false
     private val datasetFramesDropped = AtomicInteger()
 
     /** Frames handed to the dataset thread and not yet written. */
@@ -96,7 +121,6 @@ class CaptureController(
     private val processing = singleThread("keyframe-processing", 2)
     private val visionThread = singleThread("vision", 1)
     private val datasetThread = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "dataset-writer") }
-    private var poseSequence = 0L
 
     init {
         // Opening a model can take seconds, so it happens here rather than on the main thread.
@@ -120,9 +144,14 @@ class CaptureController(
     }
 
     override fun onCameraFrame(image: Image, clock: CameraClock) {
+        if (!capturing) signInFrame(image)
+        // The clock and calibration belong to one Camera2 open. Never use a new lens or
+        // stream size to project a queued frame from a camera that has just closed.
+        val cal = calibration?.takeIf { this.clock === clock } ?: return
         val realtime = clock.toRealtimeNs(image.timestamp)
         framesSeen.incrementAndGet()
-        val writer = dataset
+        val generation = captureGeneration
+        val writer = dataset?.takeIf { it.generation == generation }?.writer
         val plan = FramePlan.of(
             capturing = capturing,
             uploading = uploading,
@@ -138,10 +167,12 @@ class CaptureController(
 
         val frame = image.toYuvFrame(realtime)
         if (plan.dataset && writer != null) handToDataset(writer, frame)
-        if (plan.keyframe && !submit(processing) { processKeyframe(frame) }) framesDropped.incrementAndGet()
-        if (plan.vision && visionIdle.compareAndSet(true, false)) {
-            if (!submit(visionThread) { runVision(frame) }) visionIdle.set(true)
-        }
+        val previewTask = if (plan.vision && visionIdle.compareAndSet(true, false)) {
+            val task = FutureTask { runVision(frame, generation, cal) }
+            if (submit(visionThread) { try { task.run() } finally { visionIdle.set(true) } }) task
+            else { visionIdle.set(true); null }
+        } else null
+        if (plan.keyframe && !submit(processing) { processKeyframe(frame, generation, previewTask, cal) }) framesDropped.incrementAndGet()
     }
 
     /** Hands one frame to the dataset thread, counted until it is written, so the backlog bound holds. */
@@ -175,28 +206,37 @@ class CaptureController(
         keyframesTaken.set(0)
         framesWithoutPose.set(0)
         framesDropped.set(0)
+        jpegFailed = false
         datasetFramesDropped.set(0)
         val generation = ++captureGeneration
+        sceneGraph.begin(generation)
+        angles = CaptureAngles()
+        sweep = CaptureSweep()
+        visionGate.reset()
+        preview = null
+        taggedFrames.set(0)
+        tagError = false
+        lastVision = null
+        uploading = upload
+        capturing = true
         if (datasetDir != null) {
             val baseRealtime = SystemClock.elapsedRealtimeNanos()
             val mapper = UnixMsMapper(baseRealtime, System.currentTimeMillis())
             val baseCamera = camClock.fromRealtimeNs(baseRealtime)
             // Start a little before now so the first frame has a pose row before it (mq3drecon wants one
             // within 30 ms on each side).
-            poseSequence = maxOf(0L, (poses.latest()?.sequence ?: 0L) - POSE_ROWS_BEFORE_START)
+            val firstPose = maxOf(0L, (poses.latest()?.sequence ?: 0L) - POSE_ROWS_BEFORE_START)
             datasetError = null
             // The folder and the first files are written on the dataset thread, like every later write.
-            datasetThread.execute { openDataset(generation, datasetDir, cal, mapper, baseCamera) }
+            datasetThread.execute { openDataset(generation, datasetDir, cal, mapper, baseCamera, firstPose) }
         }
-        uploading = upload
-        capturing = true
         return null
     }
 
     /** On the dataset thread. */
-    private fun openDataset(generation: Int, dir: File, cal: CameraCalibration, mapper: UnixMsMapper, baseCamera: Long) {
+    private fun openDataset(generation: Int, dir: File, cal: CameraCalibration, mapper: UnixMsMapper, baseCamera: Long, firstPose: Long) {
         val writer = try {
-            Mq3dreconDatasetWriter(dir, cal, mapper, baseCamera)
+            Mq3dreconDatasetWriter(dir, cal, mapper, baseCamera, firstPose)
         } catch (e: IllegalStateException) {
             datasetError = "Could not create the local dataset: ${e.message}"
             return
@@ -208,7 +248,7 @@ class CaptureController(
             writer.close() // stopped (or restarted) before the folder was ready
             return
         }
-        dataset = writer
+        dataset = Recording(generation, writer)
         poseDrain = datasetThread.scheduleWithFixedDelay({ drainPoses(writer) }, 250, 250, TimeUnit.MILLISECONDS)
     }
 
@@ -227,12 +267,13 @@ class CaptureController(
         if (!capturing) return
         capturing = false
         uploading = false
+        sceneGraph.stop()
         datasetThread.execute(::closeDataset)
     }
 
     /** On the dataset thread, where the writer was opened. */
     private fun closeDataset() {
-        val writer = dataset ?: return
+        val writer = dataset?.writer ?: return
         dataset = null
         lastDataset = writer
         poseDrain?.cancel(false)
@@ -264,13 +305,19 @@ class CaptureController(
 
     fun status(): Status {
         val cal = calibration
-        val writer = dataset ?: lastDataset
+        val writer = dataset?.writer ?: lastDataset
+        val current = preview?.takeIf {
+            capturing && !cameraError && it.generation == captureGeneration && it.epoch == epochs.current() &&
+                SystemClock.elapsedRealtimeNanos() - it.timestamp in 0L..2_500_000_000L
+        }
         val warnings = buildList {
+            if (jpegFailed) add("Could not encode a JPEG. The keyframe was skipped.")
             if (cal != null && !cal.hasLensPose) add("The camera reported no lens pose; the camera is assumed to sit at the head origin, looking forward")
             if (cal != null && cal.streamIntrinsics() == null) add("The camera reported no intrinsic calibration")
             if (cal != null && (cal.streamWidth < PassthroughCamera.WANTED_WIDTH || cal.streamHeight < PassthroughCamera.WANTED_HEIGHT)) {
                 add("Resolution below 1280×960; using ${cal.streamWidth}×${cal.streamHeight}")
             }
+            current?.warning?.let { add(it) }
         }
         val visionText = when (val s = vision.status) {
             is VisionStatus.NotInstalled -> "No model installed (put a .onnx file at ${s.expectedPath})"
@@ -291,15 +338,26 @@ class CaptureController(
             epoch = epochs.current(),
             dataset = datasetError ?: writer?.let {
                 "${it.directory.name}: ${it.framesWritten} frames, ${it.bytesWritten / 1_000_000} MB, ${it.poseRowsWritten} pose rows" +
-                    if (it === dataset) "" else " (closed)"
+                    if (it === dataset?.writer) "" else " (closed)"
             },
             vision = visionText,
             warnings = warnings,
+            liveTags = current?.labels.orEmpty(),
+            tagState = when {
+                captureGeneration == 0 -> null
+                !capturing -> taggedFrames.get().takeIf { it > 0 }?.let { if (it == 1) "1 tagged frame" else "$it tagged frames" }
+                tagError || vision.status is VisionStatus.Failed -> "Tags unavailable"
+                vision.tagsFrames -> "Looking for objects…"
+                else -> null
+            },
+            sweep = sweep.takeIf { it.epoch == epochs.current() } ?: CaptureSweep(),
+            angles = angles.takeIf { it.epoch == epochs.current() } ?: CaptureAngles(),
         )
     }
 
     fun shutdown() {
         stop()
+        sceneGraph.clear()
         processing.shutdownNow()
         visionThread.shutdownNow()
         datasetThread.shutdown()
@@ -307,8 +365,17 @@ class CaptureController(
 
     // ── Workers ─────────────────────────────────────────────────────────────────────────────────────────────
 
-    private fun processKeyframe(frame: YuvFrame) {
-        val cal = calibration ?: return
+    private fun CameraCalibration.intrinsicsAt(frame: YuvFrame): PinholeIntrinsics? = streamIntrinsics()?.let {
+        if (it.width == frame.width && it.height == frame.height) it else it.scaledTo(frame.width, frame.height)
+    }
+
+    private fun processKeyframe(
+        frame: YuvFrame,
+        generation: Int,
+        previewTask: FutureTask<List<FrameTag>>?,
+        cal: CameraCalibration,
+    ) {
+        if (calibration !== cal) return
         val head = awaitHeadPose(frame.realtimeNs)
         if (head == null) {
             framesWithoutPose.incrementAndGet()
@@ -317,19 +384,34 @@ class CaptureController(
         val cameraInScene = CoordinateConversions.cameraPoseInScene(head, cal.headFromCamera)
         // Checked before the selector remembers this frame, so a frame the uploader cannot take does not count
         // as the last keyframe.
-        if (!uploader.hasRoom()) return
+        if (generation != captureGeneration || !uploader.hasRoom()) return
         if (!selector.take(frame.realtimeNs, cameraInScene)) return
-        val intrinsics = cal.streamIntrinsics()?.let {
-            if (it.width == frame.width && it.height == frame.height) it else it.scaledTo(frame.width, frame.height)
-        } ?: return
+        val intrinsics = cal.intrinsicsAt(frame) ?: return
+        // Reuse a preview only if it is the exact camera frame. Never wait on the camera or UI thread.
+        val task = if (vision.tagsFrames) previewTask ?: FutureTask { runVision(frame, generation, cal) }.takeIf {
+            submit(visionThread) { it.run() }
+        } else null
         val jpeg = encodeJpeg(frame)
-        if (jpeg.size > MAX_JPEG_BYTES) {
+        jpegFailed = jpeg == null
+        if (jpeg == null || jpeg.size > MAX_JPEG_BYTES) {
+            selector.retryAfterEncodingFailure(frame.realtimeNs)
             framesDropped.incrementAndGet()
             return
         }
         val pose = CoordinateConversions.spatialToCompanionScan(cameraInScene)
         val capturedAt = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - frame.realtimeNs) / 1_000_000
         val epoch = epochs.epochAt(frame.realtimeNs)
+        val tags = try {
+            task?.get(500, TimeUnit.MILLISECONDS).orEmpty()
+        } catch (_: java.util.concurrent.TimeoutException) {
+            emptyList() // Keep the photo and pose even if the detector falls behind.
+        } catch (_: java.util.concurrent.ExecutionException) {
+            emptyList()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return
+        }
+        if (!capturing || generation != captureGeneration) return
         val queued = uploader.offer(jpeg) { index ->
             KeyframeMeta(
                 index = index,
@@ -341,9 +423,14 @@ class CaptureController(
                 sourceWidth = cal.streamWidth,
                 sourceHeight = cal.streamHeight,
                 distortion = cal.distortion,
-            ).toJson()
+            ).toJson(tags)
         }
-        if (queued) keyframesTaken.incrementAndGet()
+        if (queued && generation == captureGeneration) {
+            if (tags.isNotEmpty()) taggedFrames.incrementAndGet()
+            keyframesTaken.incrementAndGet()
+            angles = angles.including(cameraInScene, epoch)
+            sweep = sweep.including(cameraInScene, epoch)
+        }
     }
 
     /** Waits (on a worker thread) until the ring buffer has a sample after [realtimeNs], then interpolates. */
@@ -363,7 +450,18 @@ class CaptureController(
 
     private fun writeDatasetFrame(writer: Mq3dreconDatasetWriter, frame: YuvFrame) {
         try {
-            writer.writeFrame(frame)
+            // During an upload, only accepted keyframes advance the hint. For a local recording, use
+            // a written frame with a matching head pose. Never delay a write while waiting for tracking.
+            if (writer.writeFrame(frame) == null) return
+            val current = dataset ?: return
+            if (capturing && !uploading && current.writer === writer && current.generation == captureGeneration) {
+                val head = poses.interpolate(frame.realtimeNs) ?: return
+                val lens = calibration?.headFromCamera ?: return
+                val camera = CoordinateConversions.cameraPoseInScene(head, lens)
+                val epoch = epochs.epochAt(frame.realtimeNs)
+                angles = angles.including(camera, epoch)
+                sweep = sweep.including(camera, epoch)
+            }
         } catch (e: IOException) {
             Log.w(TAG, "dataset frame not written", e)
         } catch (e: IllegalStateException) {
@@ -372,10 +470,8 @@ class CaptureController(
     }
 
     private fun drainPoses(writer: Mq3dreconDatasetWriter) {
-        val batch = ArrayList<PoseSample>(64)
-        poseSequence = poses.drainSince(poseSequence, batch)
         try {
-            writer.appendHeadPoses(batch)
+            writer.drainHeadPoses(poses)
             writer.flush()
         } catch (e: IOException) {
             Log.w(TAG, "pose rows not written", e)
@@ -384,24 +480,57 @@ class CaptureController(
         }
     }
 
-    private fun runVision(frame: YuvFrame) {
+    /** Attach only the pose sampled for this exact frame. A dropout still allows ordinary photo tags. */
+    private fun projectFrame(frame: YuvFrame, generation: Int, cal: CameraCalibration, tags: List<FrameTag>) {
+        if (!cal.hasLensPose || calibration !== cal) return
+        val timestamp = frame.realtimeNs
+        val head = awaitHeadPose(timestamp) ?: return
+        val epoch = epochs.epochAt(timestamp)
+        // PoseRingBuffer interpolates over at most 50 ms. Avoid even one sample across a recenter.
+        if (epoch != epochs.current() || epoch != epochs.epochAt(timestamp - 50_000_000L)) return
+        val intrinsics = cal.intrinsicsAt(frame) ?: return
+        sceneGraph.observe(generation, timestamp, epoch, head, cal.headFromCamera, intrinsics, tags)
+    }
+
+    private fun runVision(frame: YuvFrame, generation: Int, cal: CameraCalibration): List<FrameTag> {
+        if (!capturing || generation != captureGeneration) return emptyList()
         try {
-            val result = vision.analyze(frame) ?: return
+            val result = vision.analyze(frame) ?: return emptyList()
+            if (!capturing || generation != captureGeneration) return emptyList()
             lastVision = "${result.summary} (${result.elapsedMs} ms)"
-            Log.i(TAG, "vision: ${result.summary} in ${result.elapsedMs} ms")
-        } catch (e: Exception) {
-            lastVision = "error: ${e.message}"
-            Log.w(TAG, "vision model failed", e)
-        } finally {
-            visionIdle.set(true)
+            val tags = result.tags
+            if (vision.tagsFrames) {
+                tagError = false
+                val previous = preview
+                if (previous == null || frame.realtimeNs >= previous.timestamp) {
+                    val epoch = epochs.epochAt(frame.realtimeNs)
+                    val quality = CaptureQuality.check(frame)
+                    val repeated = previous != null && previous.quality == quality && previous.generation == generation &&
+                        previous.epoch == epoch && frame.realtimeNs - previous.timestamp in 1L..1_500_000_000L
+                    preview = Preview(generation, epoch, frame.realtimeNs, tags.map { it.label }, quality,
+                        if (repeated) quality?.tip else null)
+                    try {
+                        projectFrame(frame, generation, cal, tags)
+                    } catch (_: IllegalArgumentException) {
+                        // Missing or invalid lens data must not drop a valid detector result.
+                    }
+                }
+            }
+            Log.i(TAG, "vision: ${tags.size} suggestions in ${result.elapsedMs} ms")
+            return tags
+        } catch (_: Exception) {
+            if (generation == captureGeneration) {
+                lastVision = "Could not label this frame"
+                tagError = true
+            }
+            Log.w(TAG, "vision model failed")
+            return emptyList()
         }
     }
 
-    private fun encodeJpeg(frame: YuvFrame): ByteArray {
-        val out = ByteArrayOutputStream(256 * 1024)
+    private fun encodeJpeg(frame: YuvFrame): ByteArray? = encodeJpegBytes { out ->
         YuvImage(frame.toNv21(), ImageFormat.NV21, frame.width, frame.height, null)
             .compressToJpeg(Rect(0, 0, frame.width, frame.height), JPEG_QUALITY, out)
-        return out.toByteArray()
     }
 
     /**
@@ -443,7 +572,8 @@ class CaptureController(
 
         /** 3 frames a second, OpenQuestCapture's default capture rate. */
         private const val DATASET_PERIOD_NS = 333_333_333L
-        private const val VISION_PERIOD_NS = 1_000_000_000L
+        /** A busy detector drops previews. Keyframe selection and recording keep their independent rates. */
+        private const val VISION_PERIOD_NS = 333_333_333L
         private const val POSE_WAIT_NS = 120_000_000L
         private const val POSE_ROWS_BEFORE_START = 30L
 
@@ -466,4 +596,15 @@ class CaptureController(
             false
         }
     }
+}
+
+/** A failed compression can leave partial bytes. Neither those nor an empty JPEG should consume an upload index. */
+internal fun encodeJpegBytes(compress: (ByteArrayOutputStream) -> Boolean): ByteArray? {
+    val out = ByteArrayOutputStream(256 * 1024)
+    val encoded = try {
+        compress(out)
+    } catch (_: RuntimeException) {
+        return null
+    }
+    return if (encoded && out.size() > 0) out.toByteArray() else null
 }

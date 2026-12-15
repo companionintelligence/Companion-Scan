@@ -9,6 +9,7 @@
  *
  * The Sending pill's state is here too (`SendingWatch`), because the coach's line 7 and the pill say the same thing.
  */
+import { SWEEP_HINT, type MissingSweep } from './room-sweep.ts'
 import type { DriftRisk, LightingLevel } from './quality-monitor.ts'
 import type { GapDirection } from './footprint-tiles.ts'
 import type { StreamerStatus } from './keyframes.ts'
@@ -107,6 +108,8 @@ export interface CoachInput {
   slipped: boolean
   /** Today's verdict, as the old chip showed it (`displayedStatus`). */
   verdict: CoachVerdict
+  /** Directions still to try on a tracked room walk. A sweep never establishes measured floor coverage. */
+  sweep?: MissingSweep | null
 }
 
 const line = (id: string, text: string, kind: CoachKind, icon: CoachIcon | null = null): CoachLine => ({ id, text, kind, icon })
@@ -148,6 +151,10 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.catchingUp) return line('catching-up', COACH_COPY.catchingUp, 'guide')
   if (input.notReaching) return line('not-reaching', notReachingText(input.serverName), 'guide')
   if (input.walkMs >= COACH_LONG_WALK_MS) return line('long-walk', COACH_COPY.longWalk, 'guide')
+  if (input.sweep && input.trackingUsable && input.sinceFirstPoseMs >= COACH_WALLS_MS) {
+    const direction = input.sweep === 'ceiling' ? 'ceiling' : 'floor'
+    return line(`sweep-${direction}`, SWEEP_HINT[direction], 'guide')
+  }
   if (input.verdict === 'needs-review' && input.trackingUsable && input.gap) {
     return input.directionTrusted
       ? line(`gap-${input.gap}`, gapText(input.gap), 'gap')
@@ -157,7 +164,7 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.lighting === 'dim') return line('bit-dark', COACH_COPY.bitDark, 'guide')
   if (input.slipped) return line('slipped', COACH_COPY.slipped, 'guide')
   if (input.sinceFirstPoseMs < COACH_WALLS_MS) return line('walls', COACH_COPY.walls, 'start')
-  return verdictLine(input.verdict)
+  return verdictLine(input.sweep && input.verdict === 'ready' ? 'needs-review' : input.verdict)
 }
 
 /** What the walk says each tick, before the coach adds time to it. */
@@ -215,8 +222,13 @@ export class Coach {
       catchingUp: this.unreadSince !== null && now - this.unreadSince >= COACH_CATCHING_UP_MS,
       slipped: this.slippedOwed,
     }
-    const next = coachLine(input)
+    let next = coachLine(input)
     const current = this.shown
+    // Once the two sweeps are done, show corners for one hold, then return to the live floor verdict.
+    if (input.trackingUsable && input.sweep === null && (current?.id === 'sweep-floor' || current?.id === 'sweep-ceiling')
+      && ['keep-going', 'nearly', 'complete'].includes(next.id)) {
+      next = line('sweep-corners', SWEEP_HINT.corners, 'guide')
+    }
     if (current && current.id === next.id) {
       // The same state: its words may have changed (the server's name), its time on screen hasn't.
       this.shown = next

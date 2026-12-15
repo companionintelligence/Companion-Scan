@@ -88,6 +88,8 @@ export interface PanelState {
   captureBusy: boolean
   /** The scanner's own status line, as its HUD shows it. */
   status: string
+  /** The same direction prompt shown on the page while tracking the room. */
+  sweepHint?: string
   /** What a keyframe's pose is (./xr-camera-model.ts describeCameraModel). */
   pose: string
   /** The consent question's paragraphs, in `consent` mode. */
@@ -207,6 +209,7 @@ export function panelLines(state: PanelState): string[] {
   return [
     state.streaming ? `Scanning: ${state.sent} frame${state.sent === 1 ? '' : 's'} sent` : 'Not scanning',
     ...(state.status ? [state.status] : []),
+    ...(state.sweepHint ? [state.sweepHint] : []),
     state.pose,
     ...(state.camera ? [cameraLine(state.camera)] : []),
     ...(state.scene ? [sceneLine(state.scene)] : []),

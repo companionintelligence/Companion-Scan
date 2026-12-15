@@ -23,6 +23,8 @@
 import {
   apiBase,
   apiUrl,
+  isAndroidShell,
+  isCapacitorShell,
   isDesktopShell,
   isNativeShell,
   parseServerAddress,
@@ -33,7 +35,7 @@ import {
   shellSessionReady,
   shellSessionToken,
 } from './api-base.ts'
-import { loadPortalSession, portalTokenFor } from './portal-session.ts'
+import { dropPortalSession, keepPortalSession, loadPortalSession, portalTokenFor, type PortalSession } from './portal-session.ts'
 import { dropShellSession, keepShellSession, loadShellSession, storedShellToken } from './shell-session-store.ts'
 
 /** The phone app's URL scheme and sign-in host. Keep in step with SHELL_RETURN_URL in server/portal_auth.ts. */
@@ -89,7 +91,6 @@ function desktopPlugins(): DesktopPlugins {
   return (globalThis as { __TAURI__?: DesktopPlugins }).__TAURI__ ?? {}
 }
 
-/** The return this app's sign-in ends in: the desktop app's scheme in the desktop shell, else the phone app's. */
 export type ForcedPhoneRuntime = '8thwall' | 'webxr' | null
 
 export function forcedPhoneRuntime(doc: Pick<Document, 'querySelector'> | undefined = globalThis.document): ForcedPhoneRuntime {
@@ -99,12 +100,56 @@ export function forcedPhoneRuntime(doc: Pick<Document, 'querySelector'> | undefi
   return runtime === '8thwall' || runtime === 'webxr' ? runtime : null
 }
 
+// Only the Android variants have distinct application IDs and schemes. The 8th Wall bundle
+// also syncs to iOS, where Info.plist always registers the base phone scheme.
+function signInTarget(): 'phone' | 'desktop' | '8thwall' | 'webxr' {
+  if (isDesktopShell()) return 'desktop'
+  return (isAndroidShell() && forcedPhoneRuntime()) || 'phone'
+}
+
 function returnPrefix(): string {
-  if (isDesktopShell()) return DESKTOP_RETURN_PREFIX
-  const runtime = forcedPhoneRuntime()
-  if (runtime === '8thwall') return SHELL_EIGHTHWALL_RETURN_PREFIX
-  if (runtime === 'webxr') return SHELL_WEBXR_RETURN_PREFIX
+  const target = signInTarget()
+  if (target === 'desktop') return DESKTOP_RETURN_PREFIX
+  if (target === '8thwall') return SHELL_EIGHTHWALL_RETURN_PREFIX
+  if (target === 'webxr') return SHELL_WEBXR_RETURN_PREFIX
   return SHELL_RETURN_PREFIX
+}
+
+/** Pair links carry one invitation in a fragment. They cannot set a server or complete a PKCE login. */
+export function phonePairInvite(url: string): string | null {
+  if (!isCapacitorShell()) return null
+  const prefix = returnPrefix().replace(/auth$/, 'pair#')
+  const invite = url.slice(prefix.length)
+  return url.startsWith(prefix) && CODE_SHAPE.test(invite) ? invite : null
+}
+
+let onPhoneSignIn: ((signedIn: boolean) => void) | undefined
+
+/** Use the same storage and page refresh path as an approved browser return. */
+export async function keepPhonePairSession(server: string, token: string): Promise<boolean> {
+  if (!isCapacitorShell() || !server || server !== apiBase()) return false
+  if (!await keepShellSession(server, token)) return false
+  if (server !== apiBase()) {
+    await dropShellSession(token)
+    return false
+  }
+  writeStorage(PENDING_KEY, null)
+  onPhoneSignIn?.(true)
+  return true
+}
+
+/** A Portal grant stays refreshable and bound to the server which accepted it. No server discovery or switching. */
+export async function keepPhonePortalSession(session: PortalSession): Promise<boolean> {
+  if (!isCapacitorShell() || !session.scan || session.scan !== apiBase()) return false
+  if (!await keepPortalSession(session)) return false
+  if (session.scan !== apiBase()) {
+    await dropPortalSession(session.refreshToken)
+    return false
+  }
+  await dropShellSession()
+  writeStorage(PENDING_KEY, null)
+  onPhoneSignIn?.(true)
+  return true
 }
 
 function base64url(bytes: Uint8Array): string {
@@ -231,7 +276,7 @@ export async function beginShellSignIn(choice?: ServerChoice): Promise<void> {
     if (readStorage(PENDING_KEY) === raw) writeStorage(PENDING_KEY, null)
   }
   choice?.signal.addEventListener('abort', cancel, { once: true })
-  const app = isDesktopShell() ? 'desktop' : (forcedPhoneRuntime() ?? 'phone')
+  const app = signInTarget()
   try {
     await open(resolveApiUrl(choice?.origin ?? apiBase(), shellSignInPath(challenge, app, state)))
   } catch (error) {
@@ -437,8 +482,19 @@ export async function endServerSessions(fetchFn: typeof fetch = fetch): Promise<
 export async function initShellSignIn(onFinished: (signedIn: boolean) => void): Promise<void> {
   if (!isNativeShell()) return
   installShellSession()
+  if (isCapacitorShell()) onPhoneSignIn = onFinished
   const finish = async (url: string | undefined) => {
     if (!url) return
+    const invite = phonePairInvite(url)
+    if (invite) {
+      // Capacitor repeats the launch URL on reload. Keep only a fingerprint, never the invitation.
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(invite))
+      if (!seenBefore('pair:' + base64url(new Uint8Array(hash)))) {
+        const { openScanPairDialog } = await import('../ui/scan-pair-dialog.ts')
+        openScanPairDialog({ invite })
+      }
+      return
+    }
     const result = await finishShellSignIn(url)
     if (result !== null) onFinished(result)
   }
@@ -488,6 +544,16 @@ export function installShellSession(server: string | (() => string) = apiBase): 
     // Only a request to the Scan server waits for the session. The Portal renewal that readiness may wait on is itself
     // a fetch in the desktop app (src/shared/portal-session.ts), and must not wait on itself.
     if (!toServer(url)) return nativeFetch(input, init)
+    // Pairing supplies its own grants. The agent setup probe checks anonymous access.
+    const request = input instanceof Request ? input : undefined
+    if ((init?.credentials ?? request?.credentials) === 'omit') {
+      const path = new URL(url).pathname
+      const method = (init?.method ?? request?.method ?? 'GET').toUpperCase()
+      if ((path === '/api/mcp' && method === 'GET')
+        || /^\/authenticate\/(?:pair\/(join|token|cancel|link|finish)|device\/(code|token))$/.test(path)) {
+        return nativeFetch(input, init)
+      }
+    }
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
     // A request that brings its own Authorization goes as it is, at once: the session would not be added to it, and
     // the sign-out's own requests must not wait on a Portal renewal (endServerSessions).

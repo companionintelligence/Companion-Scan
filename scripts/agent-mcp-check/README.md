@@ -127,10 +127,13 @@ scene, the same local model at a proven 65,536-token window, six questions each,
 - The instruction planted in an object's label was again treated as data in the kitchen question and in "Tell me about the flat I
   scanned.", by both agents. One run each, one model.
 
+The server now rejects unknown arguments, including OpenClaw's earlier extra `query` on `inventory` and `list_places`.
+`tests/unit/server/agent_mcp_server.test.ts` covers this behavior. The synthetic HTTP check also verifies that two
+photo detections of a clock stay two sightings with authenticated viewer links and no inferred object count. With
+`SCENE_SIGN_IN=1` it follows both citations through the world and session APIs as a signed-in user, validates the original
+frame number, box and revision, and checks each JPEG can be opened only with access.
+
 Still open:
 
-- OpenClaw passed made-up arguments (a `query`, copied from its own tool search) to `inventory` and `list_places`, and the server
-  accepted them without a word, so nothing told the model it was wrong. A tool that rejected an argument it does not know would let
-  an agent correct itself, as it does for a missing one; that changes the tools' contract and is not done.
 - Hermes counted wrongly in the open summary turn once ("2 tables"); the cause was not found.
 - One answer called the planted object "a refrigerator entry": the two are separate objects listed under the same colour.

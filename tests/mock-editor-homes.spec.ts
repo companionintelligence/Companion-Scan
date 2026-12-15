@@ -297,7 +297,7 @@ test.describe('editor with test-home data', () => {
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
       const { SceneEditor } = await import('/src/viewer/editor.ts')
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-      const THREE = await import('/node_modules/.vite/deps/three.js')
+      const THREE = await import('/tests/support/browser-three.ts')
       const editor = new SceneEditor()
       const scene = new THREE.Scene()
       const box = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial())

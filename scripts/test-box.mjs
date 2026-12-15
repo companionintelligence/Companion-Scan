@@ -19,7 +19,7 @@
  * Extra command-line arguments are forwarded to Playwright, so a single spec can be run
  * on its own ports: npm run test:box -- tests/mock-offline-queue.spec.ts --repeat-each=3
  */
-import { spawn, execSync } from 'node:child_process'
+import { spawn, execSync, execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -113,27 +113,27 @@ let finished = false
 rmSync(RUN_DIR, { recursive: true, force: true })
 for (const d of ['scans', 'worlds', 'summaries']) mkdirSync(join(RUN_DIR, d), { recursive: true })
 
-// The lingbot-map spec expects its fixture session to be visible through the
-// API; mirror it from the repo's scans/ into the isolated store when present.
-const lingbotFixture = join(root, 'scans', 'sessions', 'sess-fixture-lingbot')
-if (existsSync(join(lingbotFixture, 'lingbot-map.manifest.json'))) {
-  cpSync(lingbotFixture, join(RUN_DIR, 'scans', 'sessions', 'sess-fixture-lingbot'), { recursive: true })
-  console.log('[test-box] mirrored lingbot-map fixture session')
-}
-
-// The splat-train spec needs its .ply + manifest served from SCANS_DIR. Unlike
-// the lingbot fixture (which requires ffmpeg + a downloaded video), the splat
-// fixture is fully synthetic, so we can generate it straight into the isolated
-// store on every run.
+// Both fixtures are served from the box, even with a developer's SESSIONS_DIR set.
+const sessionDir = join(RUN_DIR, 'scans', 'sessions')
+const fixtureEnv = { ...process.env, SCANS_DIR: join(RUN_DIR, 'scans'), SESSIONS_DIR: sessionDir }
 try {
-  execSync('node scripts/make-splat-fixture.mjs', {
-    cwd: root,
-    stdio: 'inherit',
-    env: { ...process.env, SCANS_DIR: join(RUN_DIR, 'scans') },
-  })
+  execFileSync(process.execPath, ['scripts/make-splat-fixture.mjs'], { cwd: root, stdio: 'inherit', env: fixtureEnv })
   console.log('[test-box] generated splat-train fixture')
 } catch (e) {
   console.warn('[test-box] splat fixture generation failed (spec will skip):', e.message)
+}
+
+// Prefer an existing LingBot-Map video session. Otherwise use the synthetic fixture's
+// frames so the seven server and viewer checks run on a fresh checkout without a download.
+const lingbotFixture = join(root, 'scans', 'sessions', 'sess-fixture-lingbot')
+const splatFrames = join(sessionDir, 'sess-fixture-splat')
+if (existsSync(join(lingbotFixture, 'lingbot-map.manifest.json'))) {
+  cpSync(lingbotFixture, join(sessionDir, 'sess-fixture-lingbot'), { recursive: true })
+  console.log('[test-box] mirrored lingbot-map fixture session')
+} else if (existsSync(splatFrames)) {
+  execFileSync(process.execPath, ['scripts/make-lingbot-fixture.mjs', '--frames-from', splatFrames],
+    { cwd: root, stdio: 'inherit', env: fixtureEnv })
+  console.log('[test-box] generated lingbot-map fixture')
 }
 
 // 1. Corpus (idempotent, ~seconds)
@@ -146,8 +146,10 @@ if (!existsSync(join(root, 'test-data', 'cv', 'expected.json'))) {
 // The same Node that runs this script: the repo's engines field already holds it to Node 26.
 launch('server', process.execPath, ['server/main.ts'], {
   INFERENCE_MODE: 'mock',
+  LISTEN_HOST: '127.0.0.1',
   PORT: String(API_PORT),
   SCANS_DIR: join(RUN_DIR, 'scans'),
+  SESSIONS_DIR: sessionDir,
   WORLDS_DIR: join(RUN_DIR, 'worlds'),
   SUMMARIES_DIR: join(RUN_DIR, 'summaries'),
   // Without this, the isolated server's viteBaseUrlFromEnv() defaults to 5173 even
@@ -166,6 +168,9 @@ launch('server', process.execPath, ['server/main.ts'], {
 // system inotify watch limit and crashes vite with ENOSPC mid-seed. This is a
 // headless test run, so HMR/watch buys us nothing; disable it via a throwaway
 // no-watch config that extends the real vite.config.ts. Cleaned up on exit.
+// A second Vite process replacing a running dev server's optimized dependencies can
+// load two copies of Three.js into LocAR. Keep this cache separate. Vite serves its
+// modules to the browser, so the private .test-run directory cannot hold the cache.
 const NOWATCH_CONFIG = join(RUN_DIR, '.vite.nowatch.mjs')
 writeFileSync(
   NOWATCH_CONFIG,
@@ -173,9 +178,9 @@ writeFileSync(
   // C:\devel\...\vite.config.ts, whose backslashes are escape sequences inside
   // this string literal and which isn't a valid module specifier anyway.
   `import base from '${pathToFileURL(join(root, 'vite.config.ts')).href}'\n` +
-    `export default { ...base, server: { ...(base.server || {}), watch: null } }\n`,
+    `export default { ...base, cacheDir: 'node_modules/.vite-test-box', server: { ...(base.server || {}), watch: null } }\n`,
 )
-launch('vite', 'npx', ['vite', '--config', NOWATCH_CONFIG, '--host', '--port', String(VITE_PORT), '--strictPort'], {
+launch('vite', 'npx', ['vite', '--config', NOWATCH_CONFIG, '--host', '127.0.0.1', '--port', String(VITE_PORT), '--strictPort'], {
   API_TARGET: API_URL,
   // The box is reached at https://localhost only, so Vite is named localhost, as scripts/video-stage.mjs names its own.
   // Named for this machine's Tailscale host instead, it would serve that host's certificate, and refuse to start

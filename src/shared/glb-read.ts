@@ -36,15 +36,19 @@ export function parseGlb(bytes: Uint8Array): ParsedGlb {
 
 /** Every value of an accessor, denormalized as glTF says, in element order. */
 export function readAccessor(glb: ParsedGlb, index: number): number[][] {
+  return Array.from(accessorValues(glb, index))
+}
+
+/** Visit one element at a time when checking a room with millions of points. */
+export function* accessorValues(glb: ParsedGlb, index: number): Generator<number[]> {
   const accessor = glb.json.accessors[index]
   const view = glb.json.bufferViews?.[accessor.bufferView]
   const components = COMPONENTS[accessor.type]
   const size = BYTES[accessor.componentType]
-  if (!view || !glb.bin || !components || !size) return []
+  if (!view || !glb.bin || !components || !size) return
   const stride = view.byteStride ?? components * size
   const start = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0)
   const data = new DataView(glb.bin.buffer, glb.bin.byteOffset, glb.bin.byteLength)
-  const out: number[][] = []
   for (let i = 0; i < accessor.count; i++) {
     const element: number[] = []
     for (let c = 0; c < components; c++) {
@@ -66,7 +70,6 @@ export function readAccessor(glb: ParsedGlb, index: number): number[][] {
       }
       element.push(value)
     }
-    out.push(element)
+    yield element
   }
-  return out
 }

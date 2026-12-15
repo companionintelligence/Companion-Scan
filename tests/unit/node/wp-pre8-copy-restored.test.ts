@@ -65,13 +65,12 @@ test('the warming-up and tracking lines are the pre-copy-pass wording', () => {
   )
 })
 
-test('the failure lines that name the device and the permission are the pre-copy-pass wording', () => {
+test('the unsupported-session line offers both alternatives and the permission lines keep their wording', () => {
   const beamPro = new Error('The specified session configuration is not supported')
   beamPro.name = 'NotSupportedError'
   assert.equal(
     startFailureVerdict(beamPro).detail,
-    'AR could not start: this device advertises AR support but has no AR service installed to back it '
-      + '(on Android that is Google Play Services for AR), so retrying will not help. ' + NO_AR_NEXT_STEP,
+    'AR could not start in this app or browser. Try a tripod sweep, or import video or photos.',
   )
 
   const denied = new Error('Permission denied')

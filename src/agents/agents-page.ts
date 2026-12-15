@@ -1,10 +1,7 @@
 /**
  * The "Connect an AI agent" page (`/agents.html`): pick Places, pick an agent, copy its setup, test it.
  *
- * The key is each chosen Place's view token, read from GET /worlds/:slug/share as the Share menu reads it. The page is
- * opened from the editor's Share menu with that world and the editor's token (`?world=…&token=…`); a page opened with
- * a view-only link's token cannot read the share links, and uses its own token for that one Place instead.
- *
+ * A user explicitly creates one expiring MCP-only grant per agent and Place.
  * The test asks `/api/mcp` itself (initialize, then describe_place for each Place), over the same Streamable HTTP
  * transport an agent uses, so a green result means an agent with this key gets these answers.
  *
@@ -13,12 +10,13 @@
  * the editor's requests do: importing src/shared/shell-sign-in.ts puts it on them. The endpoint (agentEndpoint) names
  * that same server.
  */
+import { noQueueHeaders } from '../project/frame-sync.ts'
 import { apiBase, apiCredentials, apiUrl, editorPath } from '../shared/api-base.ts'
 import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
 import '../shared/shell-sign-in.ts'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
-import { mcpCall, probeAgentAccess } from './agent-check.ts'
+import { mcpCall, probeAgentAccess, readsPlace } from './agent-check.ts'
 import { addressReach, type AgentAccess, AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, EXAMPLE_QUESTIONS, maskKey, REACH_TEXT } from './agent-setup.ts'
 
 // A page of the app: it holds the run open, and deletes the camera frames an earlier run kept (../capture/held-frames.ts).
@@ -44,9 +42,6 @@ interface PlaceRow {
   slug: string
   name: string
   scans: number
-  key: string | null
-  /** Why no key could be read, when none could. */
-  problem?: string
 }
 
 const params = new URLSearchParams(location.search)
@@ -61,6 +56,7 @@ const stepsEl = document.getElementById('client-steps')!
 const snippetEl = document.getElementById('client-snippet')!
 const notesEl = document.getElementById('client-notes')!
 const copyButton = document.getElementById('copy-snippet') as HTMLButtonElement
+const copyKeyButton = document.getElementById('copy-private-key') as HTMLButtonElement
 const revealButton = document.getElementById('reveal-snippet') as HTMLButtonElement
 const testButton = document.getElementById('test-connection') as HTMLButtonElement
 const testResult = document.getElementById('test-result')!
@@ -83,99 +79,258 @@ async function getJson<T>(path: string): Promise<T> {
   return await response.json() as T
 }
 
-/** The view token inside a Place's view-only link. */
-function tokenOfLink(link: string | undefined): string | null {
-  if (!link) return null
-  try {
-    return new URL(link, location.origin).searchParams.get('token') || null
-  } catch {
-    return null
+interface GrantRecord {
+  memberId: string
+  label: string
+  agentScope: 'facts' | 'spatial'
+  expiresAt: string
+  lastUsedAt?: string
+}
+interface ScanPreview { scanId: string; name: string; capturedAt: string | null; taggedPhotos: number }
+interface GrantList {
+  inventory?: ScanPreview[]
+  canFile?: boolean
+  enabled: boolean
+  canRevoke: boolean
+  assigned: boolean
+  scans: number
+  members: GrantRecord[]
+}
+
+const createButton = document.getElementById('grant-create') as HTMLButtonElement
+const scopeField = document.getElementById('grant-scope') as HTMLSelectElement
+const daysField = document.getElementById('grant-days') as HTMLSelectElement
+const grantMessage = document.getElementById('grant-result')!
+const grantList = document.getElementById('grant-list')!
+const preview = document.getElementById('place-preview')!
+let grantState: GrantList | undefined
+let issued: { token: string; member: GrantRecord } | null = null
+let busy = false
+let generation = 0
+
+function selectedPlace() { return places.find(p => chosen.has(p.slug)) }
+function memberPath(place: PlaceRow) { return '/worlds/' + encodeURIComponent(place.slug) + '/members' }
+function resetGrant() {
+  generation++
+  issued = null
+  revealed = false
+  snippetEl.classList.add('masked')
+  revealButton.setAttribute('aria-pressed', 'false')
+  revealButton.textContent = 'Show key'
+  grantMessage.textContent = ''
+  testResult.replaceChildren()
+}
+
+async function postGrant<T>(path: string, data: unknown): Promise<T> {
+  const response = await fetch(apiUrl(withToken(path)), {
+    credentials: apiCredentials(), method: 'POST', redirect: 'error', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() }, body: JSON.stringify(data),
+  })
+  if (!response.ok) throw new Error('HTTP ' + response.status)
+  return await response.json() as T
+}
+
+function describeScan(scan: ScanPreview) {
+  const date = scan.capturedAt && new Date(scan.capturedAt)
+  const when = date && Number.isFinite(date.valueOf()) ? ' · ' + date.toLocaleString() : ''
+  return scan.name + when + (scan.taggedPhotos ? ' · ' + scan.taggedPhotos + ' tagged photos' : '')
+}
+
+const previewBody = document.getElementById('scan-preview')!
+
+function renderInventory(state: GrantList) {
+  const inventory = state.inventory ?? []
+  if (!inventory.length) return
+  if (state.assigned || !state.canFile) {
+    const list = document.createElement('ul')
+    for (const scan of inventory) list.append(Object.assign(document.createElement('li'), { textContent: describeScan(scan) }))
+    previewBody.append(list)
+    if (!state.assigned) previewBody.append('Sign in with a Companion editor account to move a scan.')
+    return
+  }
+  const form = document.createElement('form')
+  form.className = 'row'
+  const scanPicker = document.createElement('select')
+  scanPicker.setAttribute('aria-label', 'Unassigned scan')
+  for (const scan of inventory) scanPicker.add(new Option(describeScan(scan), scan.scanId))
+  const name = document.createElement('input')
+  name.type = 'text'
+  name.placeholder = 'New Place name'
+  name.setAttribute('aria-label', 'New Place name')
+  name.maxLength = 80
+  name.required = true
+  const submit = document.createElement('button')
+  submit.className = 'btn secondary'
+  submit.textContent = 'Create Place and move scan'
+  const note = document.createElement('p')
+  note.setAttribute('role', 'status')
+  note.textContent = 'Move one scan to a new Place. You choose whether to create a key afterwards.'
+  form.append(scanPicker, name, submit)
+  previewBody.append(form, note)
+  // Never queue a move or pass a world link to another Place. Keep the
+  // new project on a failed move so a retry cannot make a second copy.
+  let target = ''
+  form.onsubmit = async event => {
+    event.preventDefault()
+    const label = name.value.trim()
+    if (submit.disabled || !label || !scanPicker.value || !form.isConnected) return
+    const scanId = scanPicker.value
+    submit.disabled = name.disabled = scanPicker.disabled = true
+    note.textContent = 'Filing scan…'
+    const send = (path: string, method: string, data: unknown) => fetch(apiUrl(path), {
+      method, credentials: apiCredentials(), redirect: 'error', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', ...noQueueHeaders() }, body: JSON.stringify(data),
+    })
+    try {
+      if (!target) {
+        const made = await send('/projects', 'POST', { name: label })
+        if (made.status !== 201) throw new Error()
+        const place = await made.json() as { projectId: string }
+        if (!/^proj-[0-9]+$/.test(place.projectId)) throw new Error()
+        target = place.projectId
+      }
+      const moved = await send('/projects/' + target + '/scans/' + encodeURIComponent(scanId), 'PATCH', {})
+      if (!moved.ok || !(await moved.json() as { ok?: boolean }).ok) throw new Error()
+      if (form.isConnected) location.assign('agents.html?world=' + encodeURIComponent('project-' + target))
+    } catch {
+      note.textContent = target ? 'Place created. Check scan processing and access before retrying the move.' : 'Could not confirm creation. Check your Places and connection.'
+      submit.textContent = target ? 'Retry move' : 'Try again'
+      submit.disabled = false
+      name.disabled = scanPicker.disabled = !!target
+    }
   }
 }
 
-async function loadPlaces(): Promise<void> {
-  let listed: Array<{ shareSlug: string; name: string; scanCount: number }> = []
+async function refreshGrants() {
+  const place = selectedPlace()
+  grantState = undefined
+  grantList.replaceChildren()
+  preview.textContent = ''
+  previewBody.replaceChildren()
+  render()
+  if (!place) return
   try {
-    listed = await getJson('/worlds')
-  } catch {
-    // A signed-in install guards the list; the page still serves the Place it was opened for.
-  }
-  if (pageWorld && !listed.some((w) => w.shareSlug === pageWorld)) {
-    try {
-      const world = await getJson<{ shareSlug: string; name: string; scans: unknown[] }>(`/worlds/${encodeURIComponent(pageWorld)}`)
-      listed.unshift({ shareSlug: world.shareSlug, name: world.name, scanCount: world.scans.length })
-    } catch { /* not readable */ }
-  }
-  places = await Promise.all(listed.map(async (w): Promise<PlaceRow> => {
-    const row: PlaceRow = { slug: w.shareSlug, name: w.name, scans: w.scanCount, key: null }
-    try {
-      const share = await getJson<{ links: Record<string, string> }>(`/worlds/${encodeURIComponent(w.shareSlug)}/share`)
-      row.key = tokenOfLink(share.links['viewer'])
-      if (!row.key) row.problem = 'This Place has no view-only link.'
-    } catch {
-      if (w.shareSlug === pageWorld && pageToken) row.key = pageToken
-      else row.problem = 'Open this page from that Place\'s editor (Share > Connect an AI agent) to include it.'
+    const state = await getJson<GrantList>(memberPath(place))
+    if (selectedPlace() !== place) return
+    if (!Array.isArray(state.members)) throw new Error('Unsupported')
+    grantState = state
+    renderInventory(state)
+    preview.textContent = !state.enabled ? 'Enable agent access on the Scan server first.'
+      : !state.assigned ? 'Choose one scan to file in a named Place first.'
+      : place.name + ' · ' + state.scans + ' scans · ' + (state.canRevoke ? 'You can revoke connections below.' : 'The Place owner can revoke connections.')
+    for (const member of state.members) {
+      const row = document.createElement('div')
+      row.className = 'row'
+      const expired = Date.parse(member.expiresAt) <= Date.now()
+      const used = member.lastUsedAt ? ' · Used ' + new Date(member.lastUsedAt).toLocaleString() : ''
+      row.textContent = member.label + ' · ' + member.agentScope + ' · ' + (expired ? 'Expired' : 'Expires ' + new Date(member.expiresAt).toLocaleDateString()) + used
+      if (state.canRevoke && !expired) {
+        const revoke = document.createElement('button')
+        revoke.className = 'btn secondary'
+        revoke.textContent = 'Revoke'
+        revoke.onclick = async () => {
+          if (!confirm('Disconnect ' + member.label + ' from ' + place.name + '?')) return
+          revoke.disabled = true
+          try {
+            await postGrant(memberPath(place) + '/' + encodeURIComponent(member.memberId) + '/revoke', {})
+            if (selectedPlace() !== place) return
+            if (issued?.member.memberId === member.memberId) resetGrant()
+            grantMessage.textContent = 'Connection revoked.'
+            await refreshGrants()
+          } catch { revoke.disabled = false; grantMessage.textContent = 'Revocation failed. Check your owner access.' }
+        }
+        row.append(revoke)
+      }
+      grantList.append(row)
     }
-    return row
-  }))
-  for (const place of places) if (place.key && (!pageWorld || place.slug === pageWorld)) chosen.add(place.slug)
-  if (chosen.size === 0) for (const place of places) if (place.key) chosen.add(place.slug)
-  renderPlaces()
+    if (!state.members.length) grantList.textContent = 'No connections yet.'
+  } catch {
+    if (selectedPlace() !== place) return
+    preview.textContent = 'Open this Place as its owner or editor and check that the server supports private agent keys.'
+  }
   render()
 }
 
-function renderPlaces(): void {
-  placesEl.replaceChildren()
-  if (places.length === 0) {
-    const empty = document.createElement('p')
-    empty.className = 'warn'
-    empty.textContent = 'No Place could be read. Open this page from the Spatial Editor: Share > Connect an AI agent.'
-    placesEl.append(empty)
-    return
+createButton.addEventListener('click', async () => {
+  const place = selectedPlace()
+  if (!place || busy || !grantState?.assigned || !grantState.enabled) return
+  const version = generation
+  const setup = agentSetup(client, { url: endpoint, key: 'x' })
+  busy = true
+  render()
+  try {
+    const grant = await postGrant<{ token: string; member: GrantRecord }>(memberPath(place), {
+      label: setup.title, days: Number(daysField.value), scope: scopeField.value,
+    })
+    if (version === generation) {
+      if (grant.member?.agentScope !== scopeField.value || !grant.token.startsWith('viewer-' + scopeField.value + '-')) throw new Error('Unexpected scope')
+      issued = grant
+      grantMessage.textContent = setup.title + ' key ready. Copy it now. Expires ' + new Date(grant.member.expiresAt).toLocaleDateString() + '.'
+    }
+  } catch {
+    if (version === generation) grantMessage.textContent = 'Could not create a private key. Check the connection list before retrying.'
+  } finally {
+    busy = false
+    await refreshGrants()
   }
+})
+
+for (const field of [scopeField, daysField]) field.addEventListener('change', () => { resetGrant(); render() })
+
+async function loadPlaces(): Promise<void> {
+  let listed: Array<{ shareSlug: string; name: string; scanCount: number }> = []
+  try { listed = await getJson('/worlds') } catch { /* An editor link can still name its own Place. */ }
+  if (pageWorld && !listed.some(w => w.shareSlug === pageWorld)) {
+    try {
+      const w = await getJson<{ shareSlug: string; name: string; scans: unknown[] }>('/worlds/' + encodeURIComponent(pageWorld))
+      listed.unshift({ shareSlug: w.shareSlug, name: w.name, scanCount: w.scans.length })
+    } catch { /* an inaccessible Place grants nothing */ }
+  }
+  places = listed.map(w => ({ slug: w.shareSlug, name: w.name, scans: w.scanCount }))
+  if (pageWorld) {
+    const unassigned = pageWorld === 'default' && !places.some(p => p.slug === 'default' && p.scans) &&
+      places.some(p => p.slug === 'project-proj-default' && p.scans)
+    chosen.add(unassigned ? 'project-proj-default' : pageWorld)
+  }
+  renderPlaces()
+  await refreshGrants()
+}
+
+function renderPlaces() {
+  placesEl.replaceChildren()
+  if (!places.length) placesEl.textContent = 'Open a Place in the editor and choose Share → Connect an AI agent.'
   for (const place of places) {
     const label = document.createElement('label')
     label.className = 'place'
     const box = document.createElement('input')
-    box.type = 'checkbox'
+    box.type = 'radio'
+    box.name = 'place'
     box.checked = chosen.has(place.slug)
-    box.disabled = !place.key
     box.addEventListener('change', () => {
-      if (box.checked) chosen.add(place.slug)
-      else chosen.delete(place.slug)
-      render()
+      if (!box.checked) return
+      chosen.clear()
+      chosen.add(place.slug)
+      resetGrant()
+      void refreshGrants()
     })
     const name = document.createElement('span')
     name.textContent = place.name
     const meta = document.createElement('span')
     meta.className = 'meta'
-    meta.textContent = place.problem ?? `${place.scans} scan${place.scans === 1 ? '' : 's'}`
+    meta.textContent = place.scans + (place.scans === 1 ? ' scan' : ' scans')
     label.append(box, name, meta)
     placesEl.append(label)
-  }
-  // Opened from one Place, only that one is ticked: one press takes the others too.
-  const includable = places.filter((p) => p.key)
-  if (includable.some((p) => !chosen.has(p.slug)) && includable.length > 1) {
-    const all = document.createElement('button')
-    all.type = 'button'
-    all.className = 'btn secondary'
-    all.textContent = `Tick all ${includable.length} Places`
-    all.addEventListener('click', () => {
-      for (const p of includable) chosen.add(p.slug)
-      renderPlaces()
-      render()
-    })
-    placesEl.append(all)
   }
 }
 
 function currentKey(): string {
-  return places.filter((p) => chosen.has(p.slug) && p.key).map((p) => p.key!).join(',')
+  return issued && Date.parse(issued.member.expiresAt) > Date.now() ? issued.token : ''
 }
 
 function renderTabs(): void {
   tabsEl.replaceChildren()
   for (const id of AGENT_CLIENTS) {
+    if (id === 'chatgpt') continue // Scoped tokens may never go in a URL.
     const setup = agentSetup(id, { url: endpoint, key: 'x' })
     const button = document.createElement('button')
     button.type = 'button'
@@ -190,6 +345,7 @@ function renderTabs(): void {
       button.append(net)
     }
     button.addEventListener('click', () => {
+      if (id !== client) resetGrant()
       client = id
       renderTabs()
       render()
@@ -208,16 +364,22 @@ function render(): void {
   strong.textContent = 'Where: '
   whereEl.append(strong, document.createTextNode(setup.where))
   stepsEl.replaceChildren(...setup.steps.map((text) => Object.assign(document.createElement('li'), { textContent: revealed ? text : maskKey(text, key) })))
-  snippetEl.textContent = setup.snippet
+  snippetEl.textContent = revealed ? setup.snippet : maskKey(setup.snippet, key)
   notesEl.replaceChildren(...setup.notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })))
+  createButton.disabled = busy || !grantState?.enabled || !grantState.assigned || !!issued
+  revealButton.disabled = !key
+  const envKey = client === 'openclaw' || client === 'opencode'
+  copyKeyButton.hidden = !envKey
+  copyKeyButton.disabled = !key || !envKey
+  copyButton.textContent = envKey ? 'Copy configuration' : 'Copy'
   copyButton.disabled = !key
   testButton.disabled = !key
 }
 
 const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'problem'; title: string; detail: string }>> = {
   on: { tone: 'ok', title: 'Agent access is on', detail: 'This server answers agents that send a Place\'s key.' },
-  off: { tone: 'problem', title: 'Agent access is off', detail: 'Set AGENT_MCP=1 in the server\'s settings and restart it. A service install reads ~/.config/cscan/env; a run from source (npm start) reads .env in the checkout. A Companion Hub store install has no switch for it in the app\'s settings yet. AGENT_MCP_URL_KEYS=1 is needed only for ChatGPT, and AGENT_MCP_PHOTOS=1 only to let agents see camera frames.' },
-  'sign-in': { tone: 'check', title: 'A sign-in stands in front of this address', detail: 'An agent has no browser sign-in, so it is turned away before its key is read. On a Companion Hub, let /api/mcp through without the Hub login, or use the app\'s Private VPN address that ends in a port number, which has no Hub login.' },
+  off: { tone: 'problem', title: 'Agent access is off', detail: 'Enable private agent access in the Scan server settings and restart Scan. For a manual install, set AGENT_MCP_PRIVATE=1.' },
+  'sign-in': { tone: 'check', title: 'A sign-in stands in front of this address', detail: 'An agent has no browser sign-in, so it is turned away before its key is read. Use the Scan server’s private VPN address from a device that can reach it. A working endpoint returns an MCP authentication challenge before you send a key.' },
   unreachable: { tone: 'problem', title: 'This address does not answer', detail: 'Check that the Scan server is running and that this device can reach it.' },
 }
 
@@ -253,42 +415,63 @@ async function testConnection(): Promise<void> {
   testResult.replaceChildren(line('Asking the server…'))
   try {
     const access = await probeAgentAccess(endpoint)
+    if (key !== currentKey()) return
     renderAccess(access)
     if (access !== 'on') {
       testResult.replaceChildren(line(`${ACCESS_TEXT[access].title}.`, 'bad'), line(ACCESS_TEXT[access].detail))
       return
     }
     const init = await mcpCall(endpoint, key, 1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'companion-scan-setup-page', version: '1' } })
-    if (init.error) throw new Error(init.error.message)
+    if (init.error || !init.protocol) throw new Error('Could not initialize MCP.')
+    if (key !== currentKey()) return
     const tools = await mcpCall(endpoint, key, 2, 'tools/list', {}, init.protocol)
+    if (tools.error) throw new Error('Could not list MCP tools.')
     const toolNames = ((tools.result?.['tools'] as Array<{ name: string }> | undefined) ?? []).map((t) => t.name)
     const out: HTMLElement[] = [line(`Connected: ${toolNames.length} tools (${toolNames.join(', ')}).`, 'ok')]
+    if (key !== currentKey()) return
     for (const place of places.filter((p) => chosen.has(p.slug))) {
       const call = await mcpCall(endpoint, key, 3, 'tools/call', { name: 'describe_place', arguments: { place: place.slug } }, init.protocol)
       const data = call.result?.['structuredContent'] as DescribePlaceAnswer | undefined
-      if (!data) {
-        out.push(line(`${place.name}: ${call.error?.message ?? 'no answer'}`, 'bad'))
-        continue
-      }
+      if (!data || !readsPlace(call, place.slug)) throw new Error(`Could not verify access to ${place.name}.`)
       const area = data.floorArea?.area
       const areaText = area?.converted
         ? `about ${area.converted.value.toLocaleString()} ft² (${area.value} m², ${area.basis}, ${area.method}, ${area.confidence} confidence)`
         : 'no floor area yet'
-      out.push(line(`${place.name}: ${areaText}; ${data.objectCount?.value ?? 0} objects; seats ${data.seating?.seats.value ?? 0}.`, 'ok'))
+      const count = data.objectCount?.value
+      const seating = count && data.seating?.seats.value != null ? 'seats ' + data.seating.seats.value : 'seating unknown'
+      out.push(line(place.name + ' · ' + areaText + ' · ' + (count ?? 'Unknown') + ' positioned objects · ' + seating, 'ok'))
     }
-    testResult.replaceChildren(...out)
+    if (key !== currentKey()) return
+    if (toolNames.includes('search_sightings') && selectedPlace()) {
+      const evidence = await mcpCall(endpoint, key, 4, 'tools/call', { name: 'search_sightings', arguments: { place: selectedPlace()!.slug, limit: 1 } }, init.protocol)
+      if (key !== currentKey()) return
+      const data = evidence.result?.['structuredContent'] as { sightings: number; taggedPhotos: number } | undefined
+      out.push(data && readsPlace(evidence, selectedPlace()!.slug) ? line(data.sightings + ' sightings on ' + data.taggedPhotos + ' photos. Repeated sightings may show the same object.', 'ok')
+        : line('Saved sightings could not be read.', 'bad'))
+    }
+    if (key === currentKey()) testResult.replaceChildren(...out)
   } catch (error) {
-    testResult.replaceChildren(line(`The server did not answer as an agent would see it: ${error instanceof Error ? error.message : String(error)}`, 'bad'))
+    if (key === currentKey()) testResult.replaceChildren(line(`The server did not answer as an agent would see it: ${error instanceof Error ? error.message : String(error)}`, 'bad'))
   } finally {
     testButton.disabled = !currentKey()
   }
 }
 
+copyKeyButton.addEventListener('click', () => {
+  const key = currentKey()
+  if (!key || copyKeyButton.hidden) return
+  void copyText(key, { after: copyKeyButton.parentElement ?? copyKeyButton, secret: true }).then(result => {
+    if (key !== currentKey()) return
+    copyKeyButton.textContent = result === 'copied' ? 'Key copied' : 'Copy it below'
+    setTimeout(() => { copyKeyButton.textContent = 'Copy private key' }, 1500)
+  })
+})
+
 copyButton.addEventListener('click', () => {
   // The snippet holds the key: while it is hidden here, a field for a copy by hand is drawn blurred too.
-  void copyText(snippetEl.textContent ?? '', { after: copyButton.parentElement ?? copyButton, secret: !revealed }).then((outcome) => {
+  void copyText(agentSetup(client, { url: endpoint, key: currentKey() }).snippet, { after: copyButton.parentElement ?? copyButton, secret: !revealed }).then((outcome) => {
     copyButton.textContent = outcome === 'copied' ? 'Copied' : 'Copy it below'
-    setTimeout(() => { copyButton.textContent = 'Copy' }, 1500)
+    setTimeout(() => { copyButton.textContent = client === 'openclaw' || client === 'opencode' ? 'Copy configuration' : 'Copy' }, 1500)
   })
 })
 
@@ -331,3 +514,5 @@ function questionItem(question: string): HTMLLIElement {
   item.append(text, copy)
   return item
 }
+
+globalThis.addEventListener?.('pagehide', () => { resetGrant(); render() })

@@ -5,8 +5,8 @@
  *
  * Seeds one scan through the real upload route with a calibrated `projectTransform` (a test home's own
  * geometry and metadata, with a two-point calibration added), so the scan has a landmark to turn about and a
- * first placement to reset to. The scan is found by the filename the server answered the upload with, not
- * by its position in a world other specs share.
+ * first placement to reset to. A Place just for this run keeps the reload and every patch on the real server
+ * without loading every home other specs have uploaded to the shared default world.
  *
  * The gizmo itself (a pointer drag on the proxy) is not driven here: a canvas drag on a three.js
  * gizmo is the part of this that depends on pixels. That the proxy turns the scan about the landmark, that a drag
@@ -47,11 +47,16 @@ test.describe('editor stitching tools', () => {
   test.describe.configure({ mode: 'serial' })
 
   // The editor reloads the Place, with a loading overlay over the canvas and the tool closed, whenever any scan is deleted.
-  // The specs share one server and others delete scans while these run, so no page here takes events from it.
+  // Ignore the shared server's deletion events and the dev server's live reloads, either of which can interrupt a move.
   test.beforeEach(async ({ page }) => {
-    await page.routeWebSocket('**/events', () => {})
+    await page.routeWebSocket('**/*', () => {})
   })
   test.setTimeout(120_000)
+
+  let projectId = ''
+  const uploaded: string[] = []
+  const editorUrl = () => `/viewer.html?project=${encodeURIComponent(projectId)}&mock=editor`
+  const patchesUrl = () => `/worlds/project-${encodeURIComponent(projectId)}/patches`
 
   /** The filename the server gave the seeded scan. */
   let filename = ''
@@ -74,7 +79,7 @@ test.describe('editor stitching tools', () => {
           ...meta,
           sessionId: `session-${label}-${stamp}`,
           scanName: `${label} ${stamp}`,
-          projectId: null,
+          projectId,
           projectTransform: transform,
           calibrationMethod: 'two-point-ground',
           calibrationStatus: 'provisional',
@@ -92,17 +97,32 @@ test.describe('editor stitching tools', () => {
       },
     })
     expect(upload.ok(), 'seed upload: the server stores it whatever its transform is').toBeTruthy()
-    return await upload.json() as { filename: string; projectTransformRejected?: string }
+    const body = await upload.json() as { filename: string; projectTransformRejected?: string }
+    uploaded.push(body.filename)
+    return body
   }
 
   test.beforeAll(async ({ request }) => {
+    const place = await request.post('/projects', { data: { name: `Stitch test ${Date.now()}`, placeType: 'room' } })
+    expect(place.ok(), 'create a Place for the calibrated test scans').toBeTruthy()
+    projectId = (await place.json() as { projectId: string }).projectId
+    expect(projectId).toBeTruthy()
     const body = await uploadHome(request, 'stitch', CALIBRATED)
     expect(body.projectTransformRejected, 'the seeded transform is a valid one').toBeUndefined()
     filename = body.filename
   })
 
+  test.afterAll(async ({ request }) => {
+    // A Place is removable once its scans are gone. Only delete files returned by this run's uploads.
+    for (const file of uploaded) await request.delete(`/scans/${encodeURIComponent(file)}`)
+    if (projectId) {
+      await expect.poll(async () => (await request.delete(`/projects/${encodeURIComponent(projectId)}`)).status(),
+        { timeout: 15_000, message: 'remove the stitching test Place after scan deletion finishes' }).toBe(200)
+    }
+  })
+
   const scanRow = async (request: APIRequestContext): Promise<ScanManifest> => {
-    const world = await (await request.get('/worlds/default')).json() as WorldProject
+    const world = await (await request.get(`/projects/${encodeURIComponent(projectId)}/world`)).json() as WorldProject
     const row = world.scans.find((scan) => scan.filename === filename)
     expect(row, `the world has ${filename}`).toBeTruthy()
     return row!
@@ -113,7 +133,7 @@ test.describe('editor stitching tools', () => {
 
   /** Open the editor on the seeded scan, wait for it to load, select it and open the Edit tab. */
   async function openOnScan(page: Page): Promise<void> {
-    await page.goto('/viewer.html?world=default&mock=editor')
+    await page.goto(editorUrl())
     const item = page.locator(`.scan-item[data-filename="${filename}"]`)
     await expect(item.locator('.scan-status', { hasText: /Ready/ })).toBeVisible({ timeout: 60_000 })
     await item.click()
@@ -182,7 +202,7 @@ test.describe('editor stitching tools', () => {
     const saved = await scanRow(request)
     expect(saved.localToWorld).toEqual(moved!.matrix.map((entry) => entry + 0))
     expect(saved.calibratedLocalToWorld, 'a move never touches the first placement').toEqual(calibrated)
-    const patches = await (await request.get('/worlds/default/patches')).json() as EditPatch[]
+    const patches = await (await request.get(patchesUrl())).json() as EditPatch[]
     const lastMove = patches.filter((patch) => patch.scope === 'scan' && patch.targetId === filename).at(-1)
     expect(lastMove?.transform?.matrix).toEqual(saved.localToWorld)
 
@@ -200,7 +220,7 @@ test.describe('editor stitching tools', () => {
     for (let i = 0; i < 16; i++) expect(afterReset!.matrix[i]).toBeCloseTo(calibrated![i]!, 6)
     expect(afterReset!.unsaved).toBe(false)
     await expect(page.locator('#stitch-reset')).toBeDisabled()
-    const afterPatches = await (await request.get('/worlds/default/patches')).json() as EditPatch[]
+    const afterPatches = await (await request.get(patchesUrl())).json() as EditPatch[]
     const resetPatch = afterPatches.filter((patch) => patch.scope === 'scan' && patch.targetId === filename).at(-1)
     expect(resetPatch?.transform?.matrix, 'the patch holds the stored matrix, bit for bit').toEqual(calibrated)
     expect(resetPatch?.revertsPatchId).toBeUndefined()
@@ -213,8 +233,8 @@ test.describe('editor stitching tools', () => {
     await expect.poll(async () => (await scanRow(request)).localToWorld, { timeout: 15_000 }).toEqual(saved.localToWorld)
     const undone = await stitchState(page)
     for (let i = 0; i < 16; i++) expect(undone!.matrix[i]).toBeCloseTo(saved.localToWorld[i]!, 6)
-    const finalPatches = await (await request.get('/worlds/default/patches')).json() as EditPatch[]
-    // This scan's last patch, not the log's: other specs save into the same world while this one runs.
+    const finalPatches = await (await request.get(patchesUrl())).json() as EditPatch[]
+    // The undo must refer to this scan's last move.
     const undoRecord = finalPatches.filter((patch) => patch.scope === 'scan' && patch.targetId === filename).at(-1)
     expect(undoRecord?.revertsPatchId).toBe(resetPatch?.patchId)
 
@@ -322,7 +342,7 @@ test.describe('editor stitching tools', () => {
     const flaggedUpload = await uploadHome(request, 'stitch-skewed', skewed)
     expect(flaggedUpload.projectTransformRejected, 'the answer to the upload says why').toMatch(/skewed/)
 
-    await page.goto('/viewer.html?world=default&mock=editor')
+    await page.goto(editorUrl())
     const flagged = page.locator(`.scan-item[data-filename="${flaggedUpload.filename}"]`)
     await expect(flagged).toBeVisible({ timeout: 60_000 })
     await expect(flagged).toHaveClass(/scan-flagged/)

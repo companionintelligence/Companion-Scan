@@ -436,16 +436,16 @@ class KeyframeUploader(
     }
 
     private fun handleFinalize(job: Finalize) {
-        val (id, target) = synchronized(lock) {
+        val (id, target, confirmed) = synchronized(lock) {
             if (job.generation != generation || state != State.FINALIZING) return
             val id = sessionId
             if (id == null) {
                 state = State.FAILED
                 return
             }
-            id to client!!
+            Triple(id, client!!, sent)
         }
-        val result = withRetries(job.generation) { watcher -> target.finalizeSession(id, watcher) }
+        val result = withRetries(job.generation) { watcher -> target.finalizeSession(id, watcher, minimumKeyframes = confirmed) }
         synchronized(lock) {
             if (job.generation != generation) return
             when (result) {

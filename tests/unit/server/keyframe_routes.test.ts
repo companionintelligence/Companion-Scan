@@ -25,7 +25,7 @@
  */
 import { assert, assertEquals, assertFalse, assertStringIncludes } from './assert.ts'
 import { REPO_ROOT } from '../../../server/repo-root.ts'
-import type { WorldJob } from '../../../src/world/types.ts'
+import type { WorldJob, WorldProject } from '../../../src/world/types.ts'
 import { safeSlug } from '../../../server/scan_id.ts'
 import { writeCaseSource } from '../../../server/physag3d/asset_files.ts'
 import { cannotRemoveFromReadOnlyFolder } from './read_only_folders.ts'
@@ -440,6 +440,70 @@ async function keyframeLines(server: RunningServer, sessionId: string): Promise<
   const text = await fs.readFile(`${server.dirs.sessions}/${sessionId}/keyframes.jsonl`, 'utf8')
   return text.split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)
 }
+
+test('Quest frame tags survive registration, a backfill and retry, and disappear on withdrawal', async () => {
+  const server = await startServer()
+  try {
+    const id = await openSession(server)
+    const base = `/sessions/${id}`
+    const dir = `${server.dirs.sessions}/${id}`
+    const sidecar = `${server.dirs.scans}/${id}.json`
+    const detection = { label: 'chair', confidence: 0.84, bbox: [0.1, 0, 0.6, 1] }
+    const expected = [{ index: 4, detections: [detection] }]
+    const form = new FormData()
+    form.append('image', new Blob([new Uint8Array(600)]), 'frame.jpg')
+    form.append('meta', JSON.stringify({ index: 4, frameTags: [
+      { ...detection, file: '/private/frame.jpg', email: 'private@example.org' },
+      { ...detection, label: 'person' },
+      { ...detection, label: 'private@example.org' },
+    ] }))
+    assertEquals((await server.form(`${base}/keyframes`, form)).status, 200)
+    assertEquals((await sendFrame(server, id, 1)).status, 200)
+    const finalize = () => server.request('POST', `${base}/finalize`, { registerScan: true, source: 'quest-passthrough' })
+    const first = (await finalize()).json()
+    assertEquals(first.frameTags, expected)
+    assertEquals((await keyframeLines(server, id))[0].frameTags, [detection])
+    const saved = async () => JSON.parse(await fs.readFile(sidecar, 'utf8'))
+    assertEquals((await saved()).frameTags, expected)
+    assertEquals((await server.request('GET', base)).json().frameTags, expected)
+    // No GLB exists until a reconstruction job writes it. An image tag never becomes a 3D detection.
+    assertFalse(await exists(`${server.dirs.scans}/${id}.glb`))
+    assertFalse('detections' in await saved())
+    const lines = await keyframeLines(server, id)
+    const added = { ...detection, label: 'dining table' }
+    lines[1].frameTags = [added]
+    await fs.writeFile(`${dir}/keyframes.jsonl`, lines.map(line => JSON.stringify(line)).join('\n') + '\n')
+    await fs.writeFile(sidecar, JSON.stringify({ ...await saved(), preserve: 'unrelated' }))
+    const backfilled = [{ index: 1, detections: [added] }, ...expected]
+    // Before summaries existed a registered session still had its per-frame JSONL.
+    const oldSession = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8'))
+    delete oldSession.frameTags
+    await fs.writeFile(`${dir}/session.json`, JSON.stringify(oldSession))
+    assertEquals((await server.request('GET', base)).json().frameTags, backfilled)
+    assertFalse('frameTags' in JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')))
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const again = (await finalize()).json()
+      assertEquals(again.registeredScanId, first.registeredScanId)
+      assertEquals(again.frameTags, backfilled)
+      assertEquals((await saved()).frameTags, backfilled)
+      assertEquals((await saved()).preserve, 'unrelated')
+    }
+    const session = (await server.request('GET', base)).json()
+    assertEquals(session.keyframeIndices, [1, 4])
+    assertEquals(session.frameTags, backfilled)
+    assertEquals(JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')).frameTags, backfilled)
+    await fs.writeFile(`${server.dirs.scans}/${id}.glb`, glb())
+    const rows = (await server.request('GET', '/scans')).json<Array<{ filename: string; frameTags?: unknown }>>()
+    assertEquals(rows.find(row => row.filename === `${id}.glb`)?.frameTags, backfilled)
+    assertFalse(server.log().includes('private@example.org'))
+    assertEquals((await server.request('DELETE', `${base}?withScans=1`)).status, 200)
+    assertFalse(await exists(sidecar))
+    assertFalse(await exists(dir))
+    assertEquals((await finalize()).status, 404)
+  } finally {
+    await server.stop()
+  }
+})
 
 test('a keyframe may bring a depth map: kept beside the frame, recorded in its line, served as a PNG and deleted with the session', async () => {
   const server = await startServer()
@@ -1587,6 +1651,74 @@ test('a keyframe\'s depth part is stored beside it by the real route, a bad one 
     assertEquals((await server.request('GET', `/sessions/${sessionId}/keyframes/kf-00000.depth`)).status, 400)
     assertEquals((await server.request('DELETE', `/sessions/${sessionId}`)).status, 200)
     assertFalse(await exists(dir))
+  } finally {
+    await server.stop()
+  }
+})
+
+test('filing unassigned Quest walks preserves frames, tags and finished jobs without a GLB or a duplicate on retry', async () => {
+  const server = await startServer()
+  try {
+    const place = async (name: string) => (await server.request('POST', '/projects', { name })).json<{ projectId: string }>().projectId
+    const target = await place('Living room')
+    const other = await place('Another room')
+    const world = async (slug: string) => (await server.request('GET', `/worlds/${slug}`)).json<WorldProject>()
+    for (const projectId of [null, 'proj-default']) {
+      const source = projectId ? 'project-proj-default' : 'default'
+      const sessionId = await streamSession(server, null, 1)
+      const base = `/sessions/${sessionId}`
+      const form = new FormData()
+      const tag = { label: 'chair', confidence: 0.84, bbox: [0.1, 0, 0.6, 1] }
+      form.append('image', new Blob([new Uint8Array(600)]), 'frame.jpg')
+      form.append('meta', JSON.stringify({ index: 1, frameTags: [tag] }))
+      assertEquals((await server.form(`${base}/keyframes`, form)).status, 200)
+      const finalize = () => server.request('POST', `${base}/finalize`, { registerScan: true, projectId, source: 'quest-passthrough' })
+      const scanId = (await finalize()).json<{ registeredScanId: string }>().registeredScanId
+      const path = `${server.dirs.scans}/${sessionId}.json`
+      const sidecar = async () => JSON.parse(await fs.readFile(path, 'utf8'))
+      const move = (id: string) => server.request('PATCH', `/projects/${id}/scans/${scanId}`, {})
+      const before = await world(source)
+      const job = before.jobs.find(j => j.scanId === scanId)!
+      assertEquals(job.status, 'completed')
+      // A queued job still belongs to its original world pump. Refuse the move without deleting it.
+      const sourcePath = `${server.dirs.root}/worlds/${source}.json`
+      const raw = await fs.readFile(sourcePath, 'utf8')
+      const queued = JSON.parse(raw) as WorldProject
+      queued.jobs.find(j => j.scanId === scanId)!.status = 'processing'
+      await fs.writeFile(sourcePath, JSON.stringify(queued))
+      assertEquals((await move(target)).status, 409)
+      assertEquals((await sidecar()).projectId, projectId)
+      assertEquals((JSON.parse(await fs.readFile(sourcePath, 'utf8')) as WorldProject).jobs.find(j => j.jobId === job.jobId)?.status, 'processing')
+      await fs.writeFile(sourcePath, raw)
+
+      const filed = await move(target)
+      assertEquals(filed.status, 200, filed.text)
+      assertEquals((await sidecar()).projectId, target)
+      assertEquals((await sidecar()).frameTags, [{ index: 1, detections: [tag] }])
+      assertEquals((await server.request('GET', base)).json().projectId, target)
+      assertEquals((await finalize()).json().registeredScanId, scanId)
+      assertFalse((await world(source)).scans.some(s => s.scanId === scanId))
+      assertFalse((await world(source)).jobs.some(j => j.jobId === job.jobId))
+      const after = await world(`project-${target}`)
+      const rows = after.scans.filter(s => s.scanId === scanId)
+      assertEquals(rows.length, 1)
+      assertEquals(rows[0].projectId, target)
+      assertEquals(rows[0].frameSetUrl, `/worlds/project-${target}/frames/${scanId}`)
+      assertEquals(rows[0].status, 'needs-rescan')
+      const frames = async (slug: string) => {
+        const raw = JSON.parse(await fs.readFile(`${server.dirs.root}/worlds/${slug}.json`, 'utf8')) as WorldProject
+        const token = raw.members.find(member => member.role === 'viewer')!.token
+        return server.request('GET', `/worlds/${slug}/frames/${scanId}?token=${encodeURIComponent(token)}`)
+      }
+      assertEquals((await frames(source)).status, 404)
+      assertEquals((await frames(`project-${target}`)).json().total, 2)
+      assertEquals(after.jobs.filter(j => j.scanId === scanId).map(j => [j.jobId, j.worldId]), [[job.jobId, after.worldId]])
+      assertEquals((await move(other)).status, 404)
+      assertFalse(await exists(`${server.dirs.scans}/${sessionId}.glb`))
+      assertFalse((await server.request('GET', '/scans')).json<Array<{ filename: string }>>().some(s => s.filename === `${sessionId}.glb`))
+      assertEquals((await server.request('DELETE', `${base}?withScans=1`)).status, 200)
+      assertFalse((await world(`project-${target}`)).scans.some(s => s.scanId === scanId))
+    }
   } finally {
     await server.stop()
   }

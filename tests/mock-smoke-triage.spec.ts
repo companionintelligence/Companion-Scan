@@ -39,6 +39,22 @@ test.describe('smoke page POST /infer row', () => {
     expect(detail).toMatch(/^\d+ detection\(s\) · \d+\.\d s$/)
   })
 
+  for (const code of ['needs-session', 'unauthorized']) {
+    test(`a 401 ${code} stays a failure and only a session challenge offers sign-in`, async ({ page }) => {
+      await page.route('**/infer', route => route.fulfill({ status: 401, json: { code } }))
+      await page.goto('/smoke.html?debug=remote')
+      const { badge, detail } = await settledInferRow(page)
+      expect(badge).toBe('FAIL')
+      expect(detail).toContain('HTTP 401')
+      const login = page.getByRole('link', { name: 'Sign in and run the checks again' })
+      if (code === 'needs-session') {
+        await expect(login).toHaveAttribute('href', '/authenticate/oidc?redirect=%2Fsmoke.html')
+      } else {
+        await expect(login).toHaveCount(0)
+      }
+    })
+  }
+
   test('a 500 reads FAIL with the status, the error text and the seconds', async ({ page }) => {
     await page.route('**/infer', (route) => route.fulfill({
       status: 500,

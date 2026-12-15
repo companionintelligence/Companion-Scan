@@ -2,6 +2,7 @@ package com.companionintelligence.scan.quest.capture
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class YuvFrameTest {
@@ -28,6 +29,16 @@ class YuvFrameTest {
         val expected = byteArrayOf(10, 11, 12, 13, 20, 21, 22, 23, 200.toByte(), 100, 201.toByte(), 101)
         assertArrayEquals(expected, frame(semiPlanar = false).toNv21())
         assertArrayEquals(expected, frame(semiPlanar = true).toNv21())
+    }
+
+    @Test
+    fun anEncoderFailureCannotBecomeAnEmptyOrPartialKeyframe() {
+        assertNull(encodeJpegBytes { false })
+        assertNull(encodeJpegBytes { true })
+        assertNull(encodeJpegBytes { it.write(0xff); false })
+        assertNull(encodeJpegBytes { throw IllegalArgumentException("unsupported YUV format") })
+        val bytes = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xd9.toByte())
+        assertArrayEquals(bytes, encodeJpegBytes { it.write(bytes); true })
     }
 
     @Test

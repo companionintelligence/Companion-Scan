@@ -186,20 +186,26 @@ test('SSO-01: a signed-out person still gets the server\'s own refusal for a 400
 
 /** What `accountState` holds after refreshAccountChip has heard `status` from the server's whoami. */
 async function accountStateAfter(status: number): Promise<AccountState> {
-  const chip = { href: '', textContent: '', title: '', removed: false, remove() { this.removed = true } }
+  const chip = { href: '', textContent: '', title: '', dataset: { account: '' }, addEventListener() {}, removed: false, remove() { this.removed = true } }
   const code = stripTypeScriptTypes([
     sourceLine('let accountState'),
     // The async function, from its line to the closing brace at column 0.
     source.slice(source.indexOf('\nasync function refreshAccountChip(') + 1, source.indexOf('\n}\n', source.indexOf('\nasync function refreshAccountChip(')) + 3),
   ].join('\n')) + '\nreturn { refresh: refreshAccountChip, state: () => accountState }'
-  const ran = new Function('document', 'apiUrl', 'apiCredentials', 'fetch', 'location', code)(
+  // The account chip probes the optional pairing route on a 200 or 401.
+  // Stub it explicitly. A missing binding would land in the offline catch.
+  const ran = new Function('document', 'apiUrl', 'apiCredentials', 'fetch', 'location', 'pairingEnabled', 'isNativeShell', code)(
     { getElementById: () => chip },
     (path: string) => path,
     () => 'same-origin',
     async () => ({ status, ok: status >= 200 && status < 300, json: async () => ({ name: 'Ada' }) }),
     { search: '' },
+    async () => false,
+    () => false,
   ) as { refresh(): Promise<void>, state(): AccountState }
   await ran.refresh()
+  if (status === 200) assert.equal(chip.dataset.account, 'Ada')
+  if (status === 404) assert.equal(chip.removed, true)
   return ran.state()
 }
 

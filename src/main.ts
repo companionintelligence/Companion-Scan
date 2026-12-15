@@ -21,6 +21,7 @@ import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, settleNativ
 import { FallbackARProvider } from './ar/fallback-provider'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
 import { pressedByXrPanel } from './ar/xr-session-panel'
+import { RoomSweep } from './capture/room-sweep'
 import { ScanFrameEpochLog } from './ar/frame-epoch'
 import { ReanchorFlow, autosplitRequested } from './ar/reanchor-flow'
 import type { FinishOutcome } from './ar/reanchor-flow'
@@ -832,6 +833,7 @@ async function main() {
     })
   }
   const qualityMonitor = new ScanQualityMonitor()
+  const roomSweep = new RoomSweep()
   /**
    * What this scan has seen of the provider's frame epochs (src/ar/frame-epoch.ts): how many
    * times tracking was interrupted or the runtime's origin moved since the scan began, and the
@@ -921,9 +923,10 @@ async function main() {
    * Sent: the room's page, which says the server is building its shape. With no place, or when the place can't be read
    * back, there is no page to open, so it is said here.
    */
-  async function showSent(place: Project | null, areaId: string | null): Promise<void> {
-    if (place && homeScreen && await homeScreen.showRoom(place, areaId)) return
-    showToast(document, { message: buildingShape(serverName(new URL(apiUrl('/'), location.href).href)), kind: 'ok' })
+  async function showSent(place: Project | null, areaId: string | null, warning?: string): Promise<void> {
+    const opened = place && homeScreen && await homeScreen.showRoom(place, areaId)
+    if (warning) showToast(document, { message: warning, kind: 'warn' })
+    else if (!opened) showToast(document, { message: buildingShape(serverName(new URL(apiUrl('/'), location.href).href)), kind: 'ok' })
   }
 
   /**
@@ -949,7 +952,7 @@ async function main() {
         showToast(document, { message: TRIPOD_COPY.saved, kind: 'ok' })
         void homeScreen?.refresh()
       },
-      sent: ({ place, areaId }) => { void showSent(place, areaId) },
+      sent: ({ place, areaId, answer }) => { void showSent(place, areaId, answer.warning) },
       seen: { get: () => localStorage.getItem(TRIPOD_SEEN_KEY) === '1', set: () => localStorage.setItem(TRIPOD_SEEN_KEY, '1') },
     })
     // The capability report is read once per server and kept: Home has usually read it already.
@@ -975,7 +978,7 @@ async function main() {
       kind,
       canBuild: () => serverBuildsRooms,
       canWalk: liveHere,
-      sent: ({ place, areaId }) => { void showSent(place, areaId) },
+      sent: ({ place, areaId, answer }) => { void showSent(place, areaId, answer.warning) },
       ...(canFilm() ? { film: filmCamera } : {}),
       videoLength: (file) => readVideoLength(document, file),
     })
@@ -1248,6 +1251,7 @@ async function main() {
     latestKeyframeCount = 0
     keyframeCountClosed = true
     currentSessionGlbFilename = undefined
+    roomSweep.reset()
     qualityMonitor.reset()
     scanFrameEpochs.reset()
     reanchor.noteScanReset()
@@ -1581,7 +1585,7 @@ async function main() {
     // Neutral until the capture has run. "Saved, not placed" is only true once the frame
     // is stored, so it is set below, after the capture succeeds. Said on the camera only to the person who pressed the
     // shutter: on auto it would come up again with every photo.
-    overlay.setStatus('Capturing…', 'sticky', { toast: !autoCapture.enabled })
+    overlay.setStatus('Capturing…', autoCapture.enabled ? 'normal' : 'sticky', { toast: !autoCapture.enabled })
     // Named before the try so the catch can reach them: the frame is stored by
     // then, and the failure path's job is to mark that record and decide whether
     // its image is worth holding — not to mourn it.
@@ -2556,6 +2560,7 @@ async function main() {
     if (endingScan || finishSheet?.open) return
     let place = selectedProject
     const sheet = openFinishSheet(document, {
+      sweep: cameraHeld?.verdict ? null : roomSweep.missing,
       ready: verdictShown === 'ready',
       things: detections.size,
       walkMs: walkStartedAt === null ? 0 : performance.now() - walkStartedAt,
@@ -3316,11 +3321,7 @@ async function main() {
     // consequence and no next step. The raw string stays in the console.error
     // above, where it is still the thing worth reporting a bug with.
     //
-    // The classification lives in startFailureVerdict() (src/ar/preflight.ts)
-    // so it is testable, and so the NotSupportedError case — a device whose AR
-    // API is present with no service behind it, which no amount of retrying or
-    // permission-checking will fix — gets its own sentence instead of the
-    // generic one it used to share.
+    // A rejected session can mean unsupported features even when AR was advertised.
     const verdict = startFailureVerdict(e, { appShell: isNativeShell() })
     // Home is still standing on this path and the page that says why opens over it (A32), with a way round that needs no
     // AR. A phone that can't scan as you walk is remembered as one, so Home offers Tripod first from here on. Any other
@@ -3357,6 +3358,7 @@ async function main() {
   document.getElementById('start-screen')?.remove()
   settleFirstWalk(true)
   // The camera's walk begins: the Recording timer starts now and the coach takes over from the loading line (A09).
+  roomSweep.reset()
   walkStartedAt = performance.now()
   cameraHud?.show()
   guardWalkBack()
@@ -3465,6 +3467,11 @@ async function main() {
     // state, not events, so the coach says them (src/capture/coach.ts).
     const snap = qualityMonitor.tick(provider, pointCloud)
     if (provider.sceneGraph) footprintTiles.setWalls(wallsOf(provider.sceneGraph.snapshot().planes))
+    // Count only usable poses during a walk. A tilt guides coverage and never counts as a measured plane.
+    const recordingPose = trackingUsable && !recordingPaused && provider.isTracking() && !held && poseIsFinite(frame.pose)
+      && !finishSheet?.open && snap.lighting !== 'too-dark' && snap.driftRisk !== 'high'
+    roomSweep.observe(walkKind === 'object' ? 'object' : 'room',
+      recordingPose ? frame.pose.rotation : null, frame.epoch, frame.timestampMs)
     updateCamera(snap)
 
     // Sample how much light the camera is getting, on a live frame rather than
@@ -3842,7 +3849,9 @@ async function main() {
     const now = performance.now()
     const walkMs = walkStartedAt === null ? 0 : now - walkStartedAt
     const sending = sendingWatch.state(now, navigator.onLine)
+    const sweep = cameraHeld?.verdict ? null : roomSweep.missing
     const line = coach.update({
+      sweep,
       loading: walkStartedAt === null,
       walkMs,
       lighting: cameraHeld?.lighting ?? snap.lighting,
@@ -3865,6 +3874,7 @@ async function main() {
     // With the phone's place unknown nothing can be pinned to the room, so no mark shows (A11c1).
     arOverlay.setSuspended(line.id === 'lost-place')
     cameraHud.update({
+      sweep,
       loading: walkStartedAt === null,
       walkMs,
       sending,

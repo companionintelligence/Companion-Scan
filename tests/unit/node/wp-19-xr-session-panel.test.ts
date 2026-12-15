@@ -106,6 +106,19 @@ function laidOut(buttons: ReturnType<typeof panelButtons>): boolean {
   return inside && apart
 }
 
+test('room guidance fits alongside the recording status and never interrupts consent or tagging', () => {
+  const sweepHint = 'Tilt up and follow the ceiling along the walls.'
+  const state = { ...ROOM, sweepHint, note: 'Placed: chair' }
+  const lines = panelLines(state)
+  assert.equal(lines[2], sweepHint)
+  assert.ok(lines.includes('Camera: on (REC)'))
+  assert.equal(lines.at(-1), state.note)
+  const area = panelTextArea(state)
+  assert.ok(area.top + (lines.length - 1) * area.lineHeight + area.fontPx <= area.bottom)
+  assert.ok(!panelLines({ ...state, mode: 'consent' }).includes(sweepHint))
+  assert.ok(!panelLines({ ...state, mode: 'tag' }).includes(sweepHint))
+})
+
 test('with a room and an Export button, a second row offers Set up room, Export and Add tag above the scan\'s two', () => {
   const buttons = panelButtons(ROOM)
   assert.deepEqual(buttons.map((b) => [b.action, b.label]), [

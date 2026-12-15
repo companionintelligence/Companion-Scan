@@ -7,6 +7,8 @@
  * 24 px gap, then the app's own settings. Rows carry no icons except the server and the one destructive row, which gets
  * a red icon and Text words: a page never carries red text.
  */
+import { isNativeShell } from '../../shared/api-base.ts'
+import { enterCodeLink, isGuestLink, pairLink, phonePairButton } from '../pair-entry.ts'
 import { formatBytes } from '../../inference/model-provisioning.ts'
 import type { ThemeChoice } from '../theme.ts'
 import { fpButton } from './button.ts'
@@ -366,6 +368,16 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
   const openAccount = (): void => {
     openChild(ACCOUNT_COPY.title, 'fp-set-account', (_body, next) => {
       const account = next.account
+      const links: HTMLElement[] = []
+      if (!isGuestLink(doc) && account.state !== 'hidden') {
+        const pair = next.server?.signIn ? pairLink(doc) : null
+        if (pair) links.push(pair)
+        if (account.state === 'signed-out') {
+          const scan = phonePairButton(doc)
+          if (scan) links.push(scan)
+          if (pair && !isNativeShell()) links.push(enterCodeLink(doc))
+        }
+      }
       if (account.state === 'signed-in') {
         const found = foundOnAccount(account.server, account.memory)
         const facts = [
@@ -374,11 +386,11 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
         if (found) facts.push(h(doc, 'div', 'fp-row no-lead is-top', {}, [h(doc, 'p', 'fp-row-main fp-t-body', {}, [found])]))
         const out = fpButton(doc, { label: ACCOUNT_COPY.signOut, kind: 'secondary', block: true, onClick: () => handlers.signOut() })
         out.classList.add('fp-set-change')
-        return [fpList(doc, facts), out]
+        return [fpList(doc, facts), ...links, out]
       }
       const sign = fpButton(doc, { label: ACCOUNT_COPY.signIn, kind: 'primary', icon: 'log-in', block: true, onClick: () => handlers.signIn() })
       sign.classList.add('fp-set-change')
-      return [h(doc, 'p', 'fp-t-body', {}, [ACCOUNT_COPY.signInLine]), sign]
+      return [h(doc, 'p', 'fp-t-body', {}, [ACCOUNT_COPY.signInLine]), sign, ...links]
     })
   }
 

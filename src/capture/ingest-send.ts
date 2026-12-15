@@ -32,7 +32,7 @@ export interface IngestRequest {
 /** What the answer means. */
 export type IngestAnswer =
   /** 2xx: the server holds it and its job is queued. */
-  | { kind: 'sent', scanId: string | null, sessionId: string | null, frameCount: number | null, droppedBlurry: number }
+  | { kind: 'sent', scanId: string | null, sessionId: string | null, frameCount: number | null, droppedBlurry: number, warning?: string }
   /** 413: more than the server takes. `maxBytes` when it said. */
   | { kind: 'too-big', maxBytes: number | null }
   /** 503 with Retry-After: its one ingest at a time is busy. */
@@ -81,7 +81,16 @@ export function readIngestAnswer(status: number, text: string, reached = true): 
   const said = (key: string): string | null => (typeof body[key] === 'string' ? body[key] as string : null)
   const count = (key: string): number | null => (typeof body[key] === 'number' && Number.isFinite(body[key]) ? body[key] as number : null)
   if (status >= 200 && status < 300) {
-    return { kind: 'sent', scanId: said('scanId'), sessionId: said('sessionId'), frameCount: count('frameCount'), droppedBlurry: count('droppedBlurry') ?? 0 }
+    const droppedBlurry = count('droppedBlurry') ?? 0
+    const reason = Array.isArray(body['warnings'])
+      ? body['warnings'].find((item): item is string => typeof item === 'string' && item.trim().length > 0)?.trim()
+      : undefined
+    const skipped = droppedBlurry > 0 ? `${droppedBlurry} blurry ${droppedBlurry === 1 ? 'photo' : 'photos'} skipped.` : ''
+    const warning = [skipped, reason].filter(Boolean).join(' ')
+    return {
+      kind: 'sent', scanId: said('scanId'), sessionId: said('sessionId'), frameCount: count('frameCount'),
+      droppedBlurry, ...(warning ? { warning } : {}),
+    }
   }
   if (status === 413) return { kind: 'too-big', maxBytes: count('maxBytes') }
   if (status === 503) return { kind: 'busy' }

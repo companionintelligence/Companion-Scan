@@ -61,6 +61,7 @@ function stubPage() {
     'capture-btn': element('capture-btn'),
     'panel-export-glb-btn': element('panel-export-glb-btn', { textContent: 'Export GLB' }),
     'status-text': element('status-text', { textContent: 'Tracking' }),
+    'room-sweep-hint': element('room-sweep-hint'),
     'stream-count': element('stream-count', { textContent: '0' }),
   }
   const doc = {
@@ -335,6 +336,16 @@ test('a thumbstick flick steps the group, or the open group\'s label, once per p
   rig.tick()
   assert.equal(rig.state.tag?.label, TAG_MENU[0]!.labels[1], 'in an open group, the stick steps its labels')
   assert.equal(rig.state.tag?.group, TAG_MENU[0]!.name)
+})
+
+test('without DOM overlay the panel mirrors each room sweep direction and clears it when tracking stops', () => {
+  const rig = new Rig(null)
+  for (const text of ['Tilt down and follow the floor along the walls.', 'Tilt up and follow the ceiling along the walls.', '']) {
+    rig.page.elements['room-sweep-hint']!.textContent = text
+    rig.tick()
+    assert.equal(rig.state.sweepHint, text || undefined)
+    assert.equal(rig.state.status, 'Tracking')
+  }
 })
 
 test('without a room the card is the scan card it was: no room line, no Set up room, no Add tag', () => {

@@ -196,6 +196,23 @@ export async function composeWorldExport(
   options: ComposeWorldExportOptions = {},
 ): Promise<WorldExportResult> {
   const { doc, ...counts } = await composeWorldDocument(world, scanGlbs, options)
+  // Blender 5.0 treats a normalized byte as an integer custom field, then
+  // refuses its decoded float values. It also skips unsigned-short fields.
+  // Expand just these scalar attributes on the export copy. The capture files
+  // stay compact, and even a shared accessor retains its original other uses.
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const primitive of mesh.listPrimitives()) {
+      for (const semantic of ['_CONFIDENCE', '_KEYFRAME']) {
+        const field = primitive.getAttribute(semantic)
+        if (!field || field.getType() !== 'SCALAR') continue
+        const array = field.getArray()
+        if (!(array instanceof Uint8Array || array instanceof Uint16Array)) continue
+        const values = new Float32Array(field.getCount())
+        for (let i = 0; i < values.length; i++) values[i] = field.getScalar(i)
+        primitive.setAttribute(semantic, field.clone().setArray(values).setNormalized(false))
+      }
+    }
+  }
 
   // mergeDocuments copies every node of a source, including any that no scene
   // draws, and dropped scenes leave their nodes behind too. Only nodes that

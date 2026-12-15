@@ -34,6 +34,7 @@ import {
 import { loadPortalSession, portalSession, portalSessionLost, type PortalSession, type TokenPair } from '../shared/portal-session.ts'
 import { beginShellSignIn, closeBrowserSheet, systemBrowser } from '../shared/shell-sign-in.ts'
 import { signOut, type SignOutResult } from '../shared/sign-out.ts'
+import { isGuestLink, pairingEnabled, pairLink, scanPairButton } from './pair-entry.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 /** Where the screen is. */
@@ -481,6 +482,20 @@ class SignInScreen {
     const context = this.context()
     const view = signInView(state, context)
     const nodes: Node[] = view.parts.map((part) => drawPart(this.doc, part))
+    if (context.phone && !isGuestLink(this.doc) && (state.step === 'asking' || state.step === 'code' || state.step === 'problem')) {
+      nodes.push(scanPairButton(this.doc, () => {
+        // Cancel polling synchronously so an approval cannot race the QR sign-in.
+        this.stop()
+        this.dialog.close()
+      }))
+    }
+    if (state.step === 'account' && !context.phone) {
+      void pairingEnabled(this.doc).then((enabled) => {
+        if (!enabled || this.stopped || this.state !== state) return
+        const pair = pairLink(this.doc)
+        if (pair) this.body.querySelector('.cs-actions')?.before(pair)
+      })
+    }
     if (view.actions.length) {
       const actions = this.doc.createElement('div')
       actions.className = 'cs-actions'

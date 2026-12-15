@@ -15,6 +15,20 @@ class HandPanelTest {
     private val hand = Vec3(-0.2, 1.1, 0.4)
 
     @Test
+    fun pairingStaysInViewWithRestingControllersAndReturnsToHandAfterwards() {
+        val follower = HandPanelFollower(0.26)
+        val resting = Vec3(-0.8, 0.4, -0.2)
+        follower.update(0, 0.0, head, resting, null)
+        val front = follower.update(10, 0.01, head, resting, null, pairing = true)!!
+        assertEquals(HandPanelPlacement.inFront(head.position, Vec3.Z), front)
+        assertNull(follower.update(20, 0.01, head, hand, null, pairing = true))
+        val moved = head.copy(position = Vec3(0.6, 1.4, 0.0))
+        val next = follower.update(30, 0.01, moved, hand, null, pairing = true)!!
+        assertEquals(HandPanelPlacement.inFront(moved.position, Vec3.Z), next)
+        assertNotNull(follower.update(40, 0.01, moved, hand, null))
+    }
+
+    @Test
     fun thePanelSitsAboveTheHandAndBeyondIt() {
         val pose = HandPanelPlacement.aboveHand(hand, head.position, panelHeight = 0.26)
         // Lower edge LIFT over the hand: the centre is LIFT plus half the height up.

@@ -480,3 +480,40 @@ test('FN-148: the retention timer queues its real pass even when a dry run is al
     await server.stop()
   }
 })
+
+test('Memory summary needs editor access and sends counts for retained frames without any file upload', async () => {
+  const requests: string[] = []
+  const bodies: string[] = []
+  const memory = await serveFetch(async req => {
+    requests.push(new URL(req.url).pathname)
+    bodies.push(await req.text())
+    return Response.json({ ingested: 1, duplicate: 0 })
+  })
+  const server = await startServer({ CI_SERVER_URL: memory.url, CI_SERVER_TOKEN: 'memory-test-token' }, async dirs => {
+    await seedFrames(dirs)
+    const tag = { label: 'chair', confidence: 0.7, bbox: [0, 0, 1, 1] }
+    await fs.writeFile(`${dirs.scansDir}/${FRAMES_SCAN.replace(/\.glb$/, '.json')}`, JSON.stringify({
+      name: 'Private bedroom', sessionId: FRAMES_SESSION, source: 'quest-passthrough',
+      frameTags: [{ index: 1, detections: [tag] }, { index: 3, detections: [tag, tag] }],
+    }))
+    await fs.writeFile(`${dirs.sessionsDir}/${FRAMES_SESSION}/kf-00003.jpg`, 'private photo')
+  })
+  try {
+    const tokens = await defaultWorldTokens(server)
+    const scan = (await server.get('/worlds/default')).json<{ scans: Row[] }>().scans.find(row => row.filename === FRAMES_SCAN)!
+    const request = { type: 'memory-summary', scanId: scan.scanId, payload: { source: 'viewer' } }
+    assertEquals((await server.post('/worlds/default/jobs', request)).status, 401)
+    assertEquals(requests, [])
+    const queued = await queue(server, 'default', request, tokens.editor)
+    const job = await waitForJob(server, 'default', queued.jobId)
+    assertEquals(job.status, 'completed', server.log())
+    assertEquals(job.artifacts?.map(artifact => artifact.type), ['memory-summary'])
+    assertEquals(requests, ['/v1/events'])
+    const event = JSON.parse(bodies[0]!).events[0]
+    assertEquals(event.payload.labels, [{ label: 'chair', capture_tags: 0, user_tags: 0, photo_sightings: 2 }])
+    assertFalse(/private|sess-frames|bbox|file_ids|geo_pose|world_pos/i.test(bodies[0]!))
+  } finally {
+    await server.stop()
+    await memory.close()
+  }
+})

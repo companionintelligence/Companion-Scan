@@ -66,7 +66,8 @@ Not everything here is under a permissive licence. These are the exceptions:
   and the desktop app has no AR capture.
 
 - **Meta Spatial SDK (Quest app)**: the `com.meta.spatial` libraries, version 0.15.0
-  (`meta/app/build.gradle.kts`), on which the Quest app (`meta/`) is built. Meta provides them
+  ([release lockfile](meta/app/gradle.lockfile)). The seven modules include the Mixed Reality
+  Utility Kit (MRUK) and its transitive physics dependency. Meta provides them
   under the [Meta Platform Technologies SDK License Agreement](https://developer.oculus.com/licenses/oculussdk/),
   which is proprietary, not a permissive licence. Its section 1.3 asks that a redistribution of
   the SDK's materials carry Meta's copyright notice, and a copy of the License or Notice file
@@ -80,7 +81,7 @@ Not everything here is under a permissive licence. These are the exceptions:
 Everything else in the apps and in this repository's manifests is under a permissive licence
 (MIT, Apache-2.0, ISC, BSD, Zlib, Unicode-3.0 or similar), except the public-domain data below.
 
-Each app carries `THIRD-PARTY-NOTICES.txt` and `LICENSE.txt` in its bundle, and shows them
+The mobile and desktop apps carry `THIRD-PARTY-NOTICES.txt` and `LICENSE.txt` and show them
 under Legal notices. The notices are generated from the lockfiles for exactly what that bundle
 contains (`scripts/native/third-party-notices.mjs`): the npm packages in the web bundle, the
 desktop app's linked Rust crates, the Android runtime and every library in the release APK,
@@ -88,8 +89,8 @@ transitive ones included (pinned in `mobile/android/app/gradle.lockfile`, which 
 build enforces), the components above, and the World Magnetic Model data below when the bundle
 includes it. Each comes with its licence text. For a package that
 ships none, its project's text is kept in `scripts/native/licence-texts/`, and the generator
-stops while any component is left without one. Each native release attaches the merged notices
-of all its builds.
+stops while any component is left without one. The Native Release workflow attaches the merged
+notices of its builds.
 
 The iOS app also compiles in the on-device splat solve (`mobile/ios/SplatKit`): the trainer and
 capture of [Splatelier](https://github.com/shuta-ochiai/Splatelier) (Apache-2.0, vendored, with the
@@ -101,11 +102,15 @@ The macOS desktop app carries the same code as its splat solver (`scan-splat-sol
 this Mac"), and lists it in its `THIRD-PARTY-NOTICES.txt`. No model weights are included, and
 nothing under the DINOv3 License (`mobile/ios/SplatKit/NOTICE`).
 
-The Quest app (`meta/`) has no web bundle, and its APK carries no notices. After its build,
-`node scripts/native/third-party-notices.mjs --shell quest` writes them from
-`meta/app/gradle.lockfile`, which its release build enforces in the same way, with the Meta
-Spatial SDK's `notices.html` beside them, for a release to attach beside the APK
-([docs/targets/meta-quest.md](docs/targets/meta-quest.md#third-party-notices)).
+The Quest release APK (`meta/`) carries the project licence as `assets/LICENSE.txt`, the generated
+`assets/THIRD-PARTY-NOTICES.txt` and the SDK's original `assets/META-SPATIAL-SDK-NOTICES.html`.
+The text covers dependencies locked in `meta/app/gradle.lockfile`, the vendored OpenXR headers,
+the Kotlin port of Project Nayuki's QR Code generator and the [NanoDet-Plus model](https://github.com/opencv/opencv_zoo/tree/25f423d0e04c31a17254620e58febd7386da523b/models/object_detection_nanodet)
+from OpenCV Zoo. The Quest app also ships the model's [Apache License 2.0](meta/app/src/main/assets/NANODET-LICENSE.txt)
+alongside the unmodified `assets/nanodet.onnx`. Open **Settings → Privacy & notices →
+Read licences** in the release app to read the three documents offline. The release workflow
+also attaches them alongside the APK. See [Quest notices](docs/targets/meta-quest.md#third-party-notices)
+and [the APK checks](tests/unit/node/store_builds.test.ts).
 
 ## U.S. Government data (public domain)
 

@@ -115,7 +115,13 @@ test('WebXR: depth-sensing is asked for only with xrscene=on and xrdepth=on, and
 })
 
 test('Quest: the app sends no depth, and its consent screen says so', () => {
-  const mentioning = filesUnder('meta/app/src/main', ['.kt', '.kts', '.java', '.xml']).filter((path) => /depth/i.test(read(path)))
+  const mentioning = filesUnder('meta/app/src/main', ['.kt', '.kts', '.java', '.xml']).filter((path) => {
+    // Exclude only the two exact display/comment strings about the absence of depth.
+    const source = read(path)
+      .replace('"2D outlines · no depth"', '""')
+      .replace('/** Image coordinates only. A box is not a depth measurement or a persistent 3D landmark. */', '')
+    return /depth/i.test(source)
+  })
   assert.deepEqual(
     mentioning,
     ['meta/app/src/main/java/com/companionintelligence/scan/quest/ScanConsent.kt'],

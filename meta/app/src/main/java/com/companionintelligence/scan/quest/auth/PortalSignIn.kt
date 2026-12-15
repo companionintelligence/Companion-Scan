@@ -116,7 +116,7 @@ interface PortalStore {
  */
 class PortalSignIn(
     private val store: PortalStore,
-    private val http: OkHttpClient,
+    http: OkHttpClient,
     portal: HttpUrl,
     deviceName: String,
     devicePlatform: String,
@@ -134,6 +134,9 @@ class PortalSignIn(
      */
     private val scanBusy: () -> Boolean = { false },
 ) : SessionBearer.PortalBearer {
+    // A redirect must never receive a device code, bearer or rotating refresh token.
+    private val http = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
+
     enum class State {
         /** Not signed in, and nothing under way. */
         IDLE,
@@ -1009,15 +1012,64 @@ class PortalSignIn(
         )
     }
 
+    /** The paired server can confirm the Portal built into the app. It cannot select a new one. */
+    internal fun pairIssuer(expected: String?): HttpUrl? = base.takeIf { it.isHttps && origin == expected }
+
+    /** A new web-initiated grant is separate from the kept account until the browser bridge finishes. */
+    internal class PairedAccount(val account: PortalAccount, val scan: FoundApp)
+
+    /** On the pairing worker. No token can go to the QR host before the Portal itself lists that exact app. */
+    internal fun checkPair(tokens: JsonObject?, audience: String, target: HttpUrl): PairedAccount? {
+        val account = readTokens(tokens, null) ?: return null
+        if (account.audience != audience || account.email.isNullOrBlank() || account.email.any { it.isISOControl() }) return null
+        val reply = requestApps(SCAN_SLUG, true, account.accessToken)
+        if (reply.status != 200) return null
+        val apps = reply.json?.get("apps") as? JsonArray ?: return null
+        // ListMyApps filters by the requested canonical app name. A Hub's returned slug can be a custom exposure name.
+        val scan = candidates(parseApps(apps), audience).firstOrNull {
+            it.resource == audience && it.url == target.toString()
+        } ?: return null
+        return if (probe(scan.url)) PairedAccount(account, scan) else null
+    }
+
+    /** Called on the panel thread only after whoami and bridge confirmation, with no network work left. */
+    internal fun acceptPair(pair: PairedAccount): Boolean {
+        if (scanBusy() || kept() != null || pair.account.portal != origin || pair.account.audience != pair.scan.resource) return false
+        synchronized(lock) {
+            if (state != State.IDLE) return false
+            abandon()
+        }
+        store.portalAccount = pair.account
+        if (kept() != pair.account) {
+            store.portalAccount = null
+            return false
+        }
+        keptChecked = true
+        accountGeneration++
+        lastRenewalFor = null
+        renewalProblem = null
+        store.foundServers = FoundServers(pair.scan, null, wallMs())
+        synchronized(lock) {
+            refusing.clear()
+            discoveryProblem = null
+            forgetScanServerLocked()
+            confirmed = pair.scan.url
+            discoveries++
+            state = State.SIGNED_IN
+            message = ""
+        }
+        return true
+    }
+
     // ── Sign-out ──────────────────────────────────────────────────────────────────────────────────────────
 
     /** What the revocation came to, for the log and the tests. */
     internal enum class Revoked { REVOKED, NO_ROUTE, FAILED }
 
-    internal fun revoke(refreshToken: String): Revoked {
+    internal fun revoke(refreshToken: String, accessToken: Boolean = false): Revoked {
         val form = FormBody.Builder()
             .add("token", refreshToken)
-            .add("token_type_hint", "refresh_token")
+            .add("token_type_hint", if (accessToken) "access_token" else "refresh_token")
             .add("client_id", CLIENT_ID)
             .build()
         val reply = send { Request.Builder().url(route(REVOKE_PATH)).post(form).build() }
@@ -1028,8 +1080,8 @@ class PortalSignIn(
         }
         log(
             when (result) {
-                Revoked.REVOKED -> "the Portal revoked the refresh token"
-                Revoked.NO_ROUTE -> "the Portal has no revocation route (404): the refresh token lapses on its own"
+                Revoked.REVOKED -> "the Portal revoked the device grant"
+                Revoked.NO_ROUTE -> "the Portal has no revocation route (404): the token lapses on its own"
                 Revoked.FAILED -> "revoking the refresh token failed (${reply.describe()}): it lapses on its own"
             },
         )
@@ -1038,16 +1090,20 @@ class PortalSignIn(
 
     // ── Discovery ─────────────────────────────────────────────────────────────────────────────────────────
 
-    /** The apps the Portal lists for [slug], or null when it could not say: retried once with a renewed token after a 401. */
-    private fun listApps(slug: String, selfHosted: Boolean): List<FoundApp>? {
+    private fun requestApps(slug: String, selfHosted: Boolean, token: String): Reply {
         val url = route(APPS_PATH).newBuilder().addQueryParameter("slug", slug).apply {
             if (selfHosted) addQueryParameter("include", "self-hosted")
         }.build()
+        return send { Request.Builder().url(url).header("Authorization", "Bearer $token").get().build() }
+    }
+
+    /** The apps the Portal lists for [slug], or null when it could not say: retried once with a renewed token after a 401. */
+    private fun listApps(slug: String, selfHosted: Boolean): List<FoundApp>? {
         var token = accessToken() ?: return null
-        var reply = send { Request.Builder().url(url).header("Authorization", "Bearer $token").get().build() }
+        var reply = requestApps(slug, selfHosted, token)
         if (reply.status == 401 && renewAfterUnauthorized(token)) {
             token = accessToken() ?: return null
-            reply = send { Request.Builder().url(url).header("Authorization", "Bearer $token").get().build() }
+            reply = requestApps(slug, selfHosted, token)
         }
         if (reply.status != 200) {
             synchronized(lock) { discoveryProblem = "Couldn't ask the $LABEL for your servers (${reply.describe()})." }
@@ -1057,7 +1113,11 @@ class PortalSignIn(
             synchronized(lock) { discoveryProblem = "The $LABEL's list of your servers was not usable." }
             return null
         }
-        return apps.mapNotNull { entry ->
+        return parseApps(apps)
+    }
+
+    private fun parseApps(apps: JsonArray): List<FoundApp> =
+        apps.mapNotNull { entry ->
             val app = entry as? JsonObject ?: return@mapNotNull null
             val raw = text(app, "url") ?: return@mapNotNull null
             // Only an https address the app can use (an address with no scheme would be taken as https): ServerAddress
@@ -1066,7 +1126,6 @@ class PortalSignIn(
             val parsed = ServerAddress.parse(raw) as? ServerAddress.Parsed.Ok ?: return@mapNotNull null
             FoundApp(parsed.baseUrl.toString(), text(app, "deviceName") ?: parsed.baseUrl.host, text(app, "resource"), text(app, "reach"))
         }
-    }
 
     // ── HTTP ──────────────────────────────────────────────────────────────────────────────────────────────
 

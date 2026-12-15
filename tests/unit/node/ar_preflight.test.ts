@@ -102,17 +102,16 @@ test('the boot no-AR line keeps the upload caveat, and says what to do instead',
 
 // ── startFailureVerdict — classifying a provider.start() rejection ───────────
 
-test('the Beam Pro rejection gets its own sentence, not the generic one', () => {
-  // The literal message requestSession() rejects with when the AR API exists
-  // and no AR service backs it.
+test('the same rejection on PICO and Beam Pro offers capture options without guessing the OS service', () => {
   const err = new Error('The specified session configuration is not supported')
   err.name = 'NotSupportedError'
   const v = startFailureVerdict(err)
   assert.equal(v.outcome, 'unavailable')
   assert.equal(v.routeToUpload, true)
-  // The point of the separate sentence: retrying is not a next step here.
-  assert.match(v.detail, /retrying will not help/i)
-  assert.match(v.detail, /Play Services for AR/)
+  assert.equal(v.canScan, false)
+  assert.match(v.detail, TRIPOD_PATH)
+  assert.match(v.detail, UPLOAD_PATH)
+  assert.doesNotMatch(v.detail, /Play Services|ARCore|no AR service|phone|permission/i)
   // …while still leading with the consequence clause every start failure
   // shares. tests/mock-webxr-session-failure.spec.ts asserts that phrase
   // reaches the banner, and it is the half that is true regardless of cause.
@@ -125,8 +124,8 @@ test('the Beam Pro rejection gets its own sentence, not the generic one', () => 
 test('NotSupportedError is caught by name even when the message is unhelpful', () => {
   const err = new Error('')
   err.name = 'NotSupportedError'
-  assert.match(startFailureVerdict(err).detail, /no AR service installed/i)
-  assert.equal(startFailureVerdict(err).headline, 'This device has no AR service')
+  assert.match(startFailureVerdict(err).detail, /app or browser/i)
+  assert.equal(startFailureVerdict(err).headline, 'Live tracking unavailable')
 })
 
 test('a permission claim is only made when a permission error backs it', () => {

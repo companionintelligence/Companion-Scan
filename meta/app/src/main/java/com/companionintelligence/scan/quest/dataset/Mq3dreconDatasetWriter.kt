@@ -5,6 +5,7 @@ import com.companionintelligence.scan.quest.capture.YuvFrame
 import com.companionintelligence.scan.quest.pose.CoordinateConversions
 import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.PixelRect
+import com.companionintelligence.scan.quest.pose.PoseRingBuffer
 import com.companionintelligence.scan.quest.pose.PoseSample
 import com.companionintelligence.scan.quest.pose.UnixMsMapper
 import kotlinx.serialization.json.Json
@@ -68,6 +69,8 @@ class Mq3dreconDatasetWriter(
     private val unixMs: UnixMsMapper,
     /** The camera-clock timestamp that corresponds to [UnixMsMapper.baseUnixMs] (written as baseMonoTimeNs). */
     private val baseCameraTimestampNs: Long,
+    // Each recording drains independently. Its last drain can run after the next recording has started.
+    private var nextPoseSequence: Long = 0L,
 ) : Closeable {
     private val rawDir = File(directory, Mq3dreconLayout.RAW_DIR)
     private val poses: BufferedWriter
@@ -83,7 +86,8 @@ class Mq3dreconDatasetWriter(
         private set
 
     init {
-        check(rawDir.isDirectory || rawDir.mkdirs()) { "could not create $rawDir" }
+        // Reserve the raw folder before opening any files to avoid truncating a previous session.
+        check(rawDir.mkdirs()) { "could not create a new recording in $directory" }
         File(directory, Mq3dreconLayout.CHARACTERISTICS_JSON).writeText(characteristicsJson(calibration))
         poses = File(directory, Mq3dreconLayout.HMD_POSES_CSV).bufferedWriter()
         poses.write(Mq3dreconLayout.HMD_POSE_COLUMNS.joinToString(","))
@@ -106,6 +110,13 @@ class Mq3dreconDatasetWriter(
         framesWritten++
         bytesWritten += frame.planes.sumOf { it.bufferSize.toLong() }
         return file
+    }
+
+    @Synchronized
+    fun drainHeadPoses(buffer: PoseRingBuffer) {
+        val batch = ArrayList<PoseSample>(64)
+        nextPoseSequence = buffer.drainSince(nextPoseSequence, batch)
+        appendHeadPoses(batch)
     }
 
     /**

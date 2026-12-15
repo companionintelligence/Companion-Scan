@@ -1,0 +1,208 @@
+package com.companionintelligence.scan.quest.scene
+
+import com.companionintelligence.scan.quest.pose.CoordinateConversions
+import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
+import com.companionintelligence.scan.quest.pose.RigidPose
+import com.companionintelligence.scan.quest.pose.Vec3
+import com.companionintelligence.scan.quest.vision.FrameTag
+import java.util.Collections
+import kotlin.math.abs
+
+private fun <T> frozen(items: Collection<T>): List<T> = Collections.unmodifiableList(ArrayList(items))
+
+private fun Vec3.unit(): Vec3? {
+    val n = length()
+    return if (n.isFinite() && n > 1e-12) this * (1.0 / n) else null
+}
+
+private fun RigidPose.valid() = isFinite() && rotation.norm() in 0.5..1.5
+
+/**
+ * One bearing observation. Rays are unit directions in Spatial scene axes, all originating at
+ * SceneSnapshot.cameraPose.position. Corners go clockwise from image top left. The tracker ID
+ * is a local selection handle only. There is no implied distance, volume or persistent object.
+ */
+data class SceneNode(
+    val id: Long,
+    val label: String,
+    val confidence: Float,
+    val bbox: List<Float>,
+    val centerRay: Vec3,
+    val cornerRays: List<Vec3>,
+) {
+    /** Intersect all four rays with a display plane parallel to the sensor, never with a guessed surface. */
+    fun projectToPlane(cameraPose: RigidPose, displayDistance: Double): List<Vec3> {
+        if (!cameraPose.valid() || !displayDistance.isFinite() || displayDistance <= 0 || cornerRays.size != 4) {
+            return emptyList()
+        }
+        val forward = cameraPose.rotation.normalized().rotate(Vec3.Z)
+        return cornerRays.map { ray ->
+            val cosine = ray.dot(forward)
+            if (!cosine.isFinite() || cosine <= 1e-8) return emptyList()
+            val point = cameraPose.position + ray * (displayDistance / cosine)
+            if (!point.isFinite()) return emptyList()
+            point
+        }
+    }
+}
+
+/** Calibrated at the camera frame's boot-clock timestamp, never at detector completion or render time. */
+data class SceneSnapshot(
+    val timestampNs: Long,
+    val epoch: Int,
+    val headPose: RigidPose,
+    val cameraPose: RigidPose,
+    val intrinsics: PinholeIntrinsics,
+    val nodes: List<SceneNode>,
+) {
+    /**
+     * A direction from the optical centre in Spatial scene axes. Reproject into the same photo
+     * to test the four sides of each viewing frustum. For overlap take the closest bearing.
+     */
+    fun hitTest(direction: Vec3): SceneNode? {
+        val ray = direction.unit() ?: return null
+        if (!cameraPose.valid()) return null
+        val local = cameraPose.rotation.inverse().rotate(ray)
+        if (local.z <= 1e-8) return null
+        val u = (intrinsics.cx + intrinsics.fx * local.x / local.z) / intrinsics.width
+        val v = (intrinsics.cy - intrinsics.fy * local.y / local.z) / intrinsics.height
+        return nodes.asSequence().filter {
+            val (l, t, r, b) = it.bbox
+            u >= l - 1e-7 && u <= r + 1e-7 && v >= t - 1e-7 && v <= b + 1e-7
+        }.maxByOrNull { it.centerRay.dot(ray) }
+    }
+}
+
+/**
+ * One bounded, image-free scene per capture. The vision worker publishes whole frames so
+ * the renderer can never combine one photo's boxes with another photo's calibration.
+ */
+class SceneGraph {
+    private var generation: Int? = null
+    private var nextId = 1L
+    private var live: SceneSnapshot? = null
+    private var saved: List<SceneSnapshot> = emptyList()
+    private data class Track(val node: SceneNode, val time: Long, val origin: Vec3)
+    private val tracks = mutableMapOf<Long, Track>()
+
+    @Synchronized
+    internal fun begin(generation: Int) {
+        clear()
+        this.generation = generation
+    }
+
+    @Synchronized
+    internal fun stop() {
+        generation = null
+        tracks.clear()
+        live = null
+    }
+
+    /** Call on withdrawal or account change. Results still in flight cannot repopulate the history. */
+    @Synchronized
+    fun clear() {
+        stop()
+        saved = emptyList()
+    }
+
+    /** Newest first. Only tagged frames are retained and only in this process. */
+    @Synchronized
+    fun history(): List<SceneSnapshot> = saved
+
+    @Synchronized
+    fun snapshot(nowNs: Long): SceneSnapshot? =
+        live?.takeIf { nowNs >= it.timestampNs && nowNs - it.timestampNs <= LIVE_NS }
+
+    @Synchronized
+    internal fun observe(
+        generation: Int,
+        timestampNs: Long,
+        epoch: Int,
+        headPose: RigidPose,
+        headFromCamera: RigidPose,
+        intrinsics: PinholeIntrinsics,
+        tags: List<FrameTag>,
+    ) {
+        val previous = live
+        if (this.generation != generation || timestampNs < 0 || epoch < 0 ||
+            (previous != null && (previous.timestampNs >= timestampNs || previous.epoch > epoch))) return
+        if (!headPose.valid() || !headFromCamera.valid() ||
+            intrinsics.width <= 0 || intrinsics.height <= 0 ||
+            !intrinsics.fx.isFinite() || !intrinsics.fy.isFinite() || intrinsics.fx <= 0 || intrinsics.fy <= 0 ||
+            !intrinsics.cx.isFinite() || !intrinsics.cy.isFinite()) return
+
+        val head = headPose.copy(rotation = headPose.rotation.normalized())
+        val camera = CoordinateConversions.cameraPoseInScene(head, headFromCamera)
+        if (!camera.valid()) return
+        // Camera2 pixels increase down the sensor. Spatial scene Y increases upwards.
+        fun ray(x: Double, y: Double) = camera.rotation.rotate(
+            Vec3((x * intrinsics.width - intrinsics.cx) / intrinsics.fx,
+                (intrinsics.cy - y * intrinsics.height) / intrinsics.fy, 1.0),
+        ).unit()
+
+        val observed = tags.take(8).mapNotNull { tag ->
+            val box = frozen(tag.bbox)
+            if (box.size != 4 || !box.all { it in 0f..1f }) return@mapNotNull null
+            val (l, t, r, b) = box.map { it.toDouble() }
+            if (l >= r || t >= b) return@mapNotNull null
+            val center = ray((l + r) / 2, (t + b) / 2) ?: return@mapNotNull null
+            val corners = listOfNotNull(ray(l, t), ray(r, t), ray(r, b), ray(l, b))
+            if (corners.size != 4) return@mapNotNull null
+            SceneNode(0L, tag.label, tag.confidence, box, center, frozen(corners))
+        }
+        if (previous?.epoch != epoch) tracks.clear()
+        val nodes = associate(observed, timestampNs, camera.position)
+        val frame = SceneSnapshot(timestampNs, epoch, head, camera, intrinsics, frozen(nodes))
+        live = frame
+        val last = saved.firstOrNull()
+        if (nodes.isNotEmpty() && (last == null || timestampNs - last.timestampNs >= HISTORY_STEP_NS)) {
+            saved = frozen(listOf(frame) + saved.take(19))
+        }
+    }
+
+    /**
+     * Compare unit bearings, so head rotation alone leaves the match unchanged. Chord length
+     * approximates the angle for small differences. Use the apparent box radius for the gate,
+     * reject large translation and size changes, then match each track and detection at most once.
+     * Missing observations remain eligible briefly, but never render as current boxes.
+     */
+    private fun associate(observed: List<SceneNode>, now: Long, origin: Vec3): List<SceneNode> {
+        tracks.values.removeAll { now - it.time > TRACK_NS || (origin - it.origin).length() > 0.8 }
+        fun radius(node: SceneNode) = node.cornerRays.maxOf { (it - node.centerRay).length() }
+        data class Match(val index: Int, val id: Long, val cost: Double)
+        val matches = mutableListOf<Match>()
+        for ((index, node) in observed.withIndex()) {
+            val size = radius(node)
+            for ((id, track) in tracks) {
+                val old = track.node
+                if (old.label != node.label) continue
+                val before = radius(old)
+                if (minOf(size, before) < 0.4 * maxOf(size, before)) continue
+                val offset = (old.centerRay - node.centerRay).length()
+                val gate = (0.6 * (size + before)).coerceIn(0.035, 0.24)
+                if (offset <= gate) matches += Match(index, id, offset + 0.25 * abs(size - before))
+            }
+        }
+        val matched = LongArray(observed.size)
+        val used = mutableSetOf<Long>()
+        for (match in matches.sortedBy { it.cost }) {
+            if (matched[match.index] == 0L && used.add(match.id)) matched[match.index] = match.id
+        }
+        val nodes = observed.mapIndexed { i, node ->
+            val id = if (matched[i] == 0L) nextId++ else matched[i]
+            node.copy(id = id)
+        }
+        for (node in nodes) tracks[node.id] = Track(node, now, origin)
+        // Even pathological input cadence cannot grow the table without bound.
+        if (tracks.size > 32) {
+            for (track in tracks.values.sortedBy { it.time }.take(tracks.size - 32)) tracks.remove(track.node.id)
+        }
+        return nodes
+    }
+
+    private companion object {
+        const val LIVE_NS = 1_200_000_000L
+        const val TRACK_NS = 2_500_000_000L
+        const val HISTORY_STEP_NS = 1_000_000_000L
+    }
+}

@@ -42,7 +42,7 @@ test('before the capture the status is neutral, and "saved, not placed" appears 
   assert.doesNotMatch(main, /Unstable tracking/)
   const docStart = main.indexOf('async function doCapture()')
   const taken = main.indexOf('await capture.capture(CAPTURE_FRAME_TIMEOUT_MS)', docStart)
-  const neutral = main.indexOf("overlay.setStatus('Capturing…', 'sticky', { toast: !autoCapture.enabled })", docStart)
+  const neutral = main.indexOf("overlay.setStatus('Capturing…', autoCapture.enabled ? 'normal' : 'sticky', { toast: !autoCapture.enabled })", docStart)
   assert.ok(docStart > 0 && taken > docStart, 'the capture call sits in doCapture')
   assert.ok(neutral > docStart && neutral < taken, 'a neutral line is shown before the capture runs')
   assert.doesNotMatch(main.slice(docStart, taken), /UNPLACED_STATUS/, 'the saved-not-placed line is not shown before the capture')

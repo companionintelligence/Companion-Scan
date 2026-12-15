@@ -84,7 +84,7 @@ export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
     proposable: true,
     sendsDataOffServer: 'yes',
     // What pushScanToMemory (server/memory_push.ts) sends; capture_suggestions.test.ts holds this text to it.
-    dataDestination: 'Companion Memory is sent the scan\'s GLB and splat, its detected objects and their positions, the scan name and ids, the capture time, the GPS position, accuracy and compass heading, the street address and display address, and the Place\'s georeference.',
+    dataDestination: 'Companion Memory is sent the scan\'s GLB and splat, its detected objects and their positions, the scan name and ids, notes, edited labels, custom fields and values, the capture time, the GPS position, accuracy and compass heading, the street address and display address, and the Place\'s georeference. The original GLB can still include hidden labels. Choose Send summary in the editor for label counts without files or location.',
     needs: [],
   },
   'export-world': local(),
@@ -176,6 +176,7 @@ const STAGE_UNUSABLE: Record<string, StageId> = {
   'colmap-low-registration': 'colmap',
   'colmap-too-few-points': 'colmap',
   'colmap-no-station-baseline': 'colmap',
+  'colmap-tracking-path-mismatch': 'colmap',
   'colmap-degenerate': 'colmap',
   'lingbot-too-few-points': 'lingbot',
   'lingbot-collapsed-extent': 'lingbot',

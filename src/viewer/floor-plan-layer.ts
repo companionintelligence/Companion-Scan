@@ -126,10 +126,14 @@ export function floorPlanReadyText(units: FloorPlanUnits | undefined, tool: stri
 }
 
 /** What a plan that is there has not got, as a sentence to follow its status line. Empty for one with walls and a room. */
-export function floorPlanMissingText(manifest: Pick<FloorPlanManifest, 'wallCount' | 'roomCount'>): string {
-  if (manifest.wallCount === 0) return ' No wall was found, so its outline and area are only of the part that was seen.'
-  if (manifest.roomCount === 0) return ' Its walls do not close a room, so it has no outline and no area.'
-  return ''
+export function floorPlanMissingText(manifest: Pick<FloorPlanManifest, 'wallCount' | 'roomCount' | 'missingCoverage'>): string {
+  const missing = Array.isArray(manifest.missingCoverage) ? manifest.missingCoverage : []
+  const surfaces = (['floor', 'ceiling'] as const).filter(name => missing.includes(name)).join(' and ')
+  let note = ''
+  if (missing.includes('walls')) note = ' Area unavailable. Scan the remaining walls and corners.'
+  else if (manifest.wallCount === 0) note = ' No wall was found, so its outline and area are only of the part that was seen.'
+  else if (manifest.roomCount === 0) note = ' Its walls do not close a room, so it has no outline and no area.'
+  return surfaces ? `${note} Height unavailable. Scan more of the ${surfaces}.` : note
 }
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`
@@ -146,11 +150,14 @@ function measure(value: number, digits: number): string {
 export function floorPlanStatsText(manifest: FloorPlanManifest): string {
   const metric = manifest.units === 'm' || manifest.units === 'm-estimated'
   const bits = [plural(manifest.wallCount ?? 0, 'wall', 'walls')]
-  if (manifest.roomCount) bits.push(plural(manifest.roomCount, 'room', 'rooms'))
-  if (typeof manifest.areaM2 === 'number' && manifest.roomCount) {
+  const missing = Array.isArray(manifest.missingCoverage) ? manifest.missingCoverage : []
+  const hasHeight = !missing.includes('floor') && !missing.includes('ceiling')
+  const rooms = missing.includes('walls') ? 0 : manifest.roomCount
+  if (rooms) bits.push(plural(rooms, 'room', 'rooms'))
+  if (typeof manifest.areaM2 === 'number' && rooms) {
     bits.push(`area ${measure(manifest.areaM2, 1)}${metric ? ' m²' : ''}`)
   }
-  if (typeof manifest.ceilingHeightM === 'number' && manifest.ceilingHeightM > 0) {
+  if (hasHeight && typeof manifest.ceilingHeightM === 'number' && manifest.ceilingHeightM > 0) {
     bits.push(`ceiling ${measure(manifest.ceilingHeightM, 2)}${metric ? ' m' : ''}`)
   }
   const note = manifest.units === 'm'

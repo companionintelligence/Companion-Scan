@@ -308,20 +308,14 @@ export function startFailureVerdict(err: unknown, { appShell = false }: { appShe
     }
   }
 
-  // The Beam Pro signature. `requestSession()` rejects with exactly this when
-  // the AR API exists but no service backs it — reloading, waiting, or checking
-  // permissions will never change the answer, so say the device, not the app.
+  // Both PICO WebView and XREAL can advertise AR and reject the configuration.
+  // That alone does not tell us which service or capability is missing.
   if (problem === 'no-live') {
     return {
       outcome: 'unavailable',
       problem,
-      headline: 'This device has no AR service',
-      // Leads with the same consequence clause as the generic case on purpose:
-      // it is what the failure regression test asserts reaches the screen, and
-      // it is the part that is true regardless of cause. The device-specific
-      // reason follows, because "retrying will not help" is the thing that
-      // changes what the person does next.
-      detail: 'AR could not start: this device advertises AR support but has no AR service installed to back it (on Android that is Google Play Services for AR), so retrying will not help. ' + NO_AR_NEXT_STEP,
+      headline: 'Live tracking unavailable',
+      detail: 'AR could not start in this app or browser. Try a tripod sweep, or import video or photos.',
       canScan: false,
       routeToUpload: true,
       caveat: true,

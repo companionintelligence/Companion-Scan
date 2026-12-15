@@ -60,6 +60,7 @@ export function memberRecord(member: WorldMember): Omit<WorldMember, 'token'> & 
     expiresAt: member.expiresAt ?? null,
     revokedAt: member.revokedAt ?? null,
     ...(member.label ? { label: member.label } : {}),
+    ...(member.agentScope ? { agentScope: member.agentScope } : {}),
     kind: isLinkMember(member) ? 'link' : 'agent-key',
   }
 }

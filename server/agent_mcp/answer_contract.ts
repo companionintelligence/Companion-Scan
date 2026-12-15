@@ -37,7 +37,7 @@ export type Confidence = typeof CONFIDENCES[number]
  * Units of the figures a tool may give, besides a currency code for a value. `session` is the capture's own unit of
  * length (square units for an area), given when nothing says it is a metre.
  */
-export const UNITS = ['m', 'm2', 'ft2', 'session', 'kg', 'l', 'objects', 'seats', 'fraction'] as const
+export const UNITS = ['m', 'm2', 'ft', 'ft2', 'session', 'kg', 'l', 'objects', 'seats', 'fraction'] as const
 export type Unit = typeof UNITS[number]
 
 /**
@@ -45,6 +45,11 @@ export type Unit = typeof UNITS[number]
  * vision model's fact pipeline (src/shared/object-facts.ts).
  */
 export const METHODS = {
+  'photo-triangulation': 'estimated from overlapping registered photo observations. Review before use',
+  'spatial-distance': 'distance between two recorded locations or oriented boxes in one coordinate frame',
+  'clear-floor': 'room grid after removing measured furniture and walls',
+  'fit-margin': 'residual opening or height after subtracting the requested size and clearance',
+  'route-length': 'path through contiguous cells in the room model',
   'floor-plan': 'the floor-plan job\'s room outlines',
   'room-planes': 'the AR runtime\'s floor planes, summed',
   'scan-footprint': 'the floor the walk saw around its path and the objects it placed',
@@ -116,7 +121,7 @@ export function oneLine(value: string): string {
 const cut = (value: string) => (value.length > LABEL_MAX ? `${value.slice(0, LABEL_MAX - 1)}\u2026` : value)
 
 /** Strings an answer carries whole: the ids and paths a caller sends back, and the server's own sentences. */
-const WHOLE = new Set(['place', 'scan', 'area', 'parent', 'id', 'observations', 'scanIds', 'evidence', 'path', 'query', 'notice', 'rule', 'assumptions'])
+const WHOLE = new Set(['place', 'scan', 'frameId', 'room', 'area', 'parent', 'id', 'observations', 'scanIds', 'evidence', 'path', 'query', 'notice', 'rule', 'assumptions'])
 /** Sentences that quote names: only what they quote is cut. */
 const PROSE = new Set(['notes', 'caption'])
 
@@ -243,7 +248,7 @@ const methodSchema = z.enum(Object.keys(METHODS) as [Method, ...Method[]]).descr
 const evidenceSchema = z.array(z.string()).describe('Ids it rests on: thing observation ids (list_objects) for a figure about objects, scan ids (describe_place) for one measured from a whole scan.')
 
 const figureFields = {
-  unit: z.string().describe('m, m2, ft2, session, kg, l, objects, seats or fraction; an ISO 4217 currency code for a value. session is the capture\'s own unit of length (square units for an area), not known to be a metre.'),
+  unit: z.string().describe('m, m2, ft, ft2, session, kg, l, objects, seats or fraction; an ISO 4217 currency code for a value. session is the capture\'s own unit of length (square units for an area), not known to be a metre.'),
   basis: basisSchema,
   method: methodSchema,
   confidence: confidenceSchema,

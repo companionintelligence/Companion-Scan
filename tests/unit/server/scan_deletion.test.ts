@@ -156,6 +156,24 @@ test('a deletion takes the scan, everything the pipelines wrote beside it, its 4
   })
 })
 
+test('the Memory revision receipts go with a deleted scan and its sibling keeps its own', async () => {
+  await withTree(async (tree) => {
+    await makeScanWithEverything(tree.scans, MINE)
+    const receipts = ['.memory-push.json', '.memory-summary.json']
+    for (const suffix of receipts) {
+      await fs.writeFile(`${tree.scans}/100_room${suffix}`, '{}')
+      await fs.writeFile(`${tree.scans}/100_room-two${suffix}`, '{}')
+    }
+    const calls: Calls = { order: [], worldsSawGlb: null, worldsHeld: 1 }
+    const reply = await deleteScan(MINE, fakeDeps(tree, calls))
+    assertEquals(reply.status, 200)
+    for (const suffix of receipts) {
+      assertFalse(await exists(`${tree.scans}/100_room${suffix}`))
+      assert(await exists(`${tree.scans}/100_room-two${suffix}`))
+    }
+  })
+})
+
 test('a finished SenseNova job\'s folder goes with its scan, and nothing outside .sensenova is reachable through a job id', async () => {
   await withTree(async (tree) => {
     await makeScanWithEverything(tree.scans, MINE)

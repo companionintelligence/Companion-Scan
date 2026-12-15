@@ -69,6 +69,7 @@ export type IconName =
   | 'share'
   | 'list'
   | 'link'
+  | 'qr'
 
 /** Path/shape bodies, drawn in a 24x24 box. */
 const PATHS: Record<IconName, string> = {
@@ -153,6 +154,7 @@ const PATHS: Record<IconName, string> = {
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   share: '<path d="M12 15V4M8 7.6 12 3.6l4 4"/><path d="M6.4 11h-.8A1.6 1.6 0 0 0 4 12.6v6a1.6 1.6 0 0 0 1.6 1.6h12.8a1.6 1.6 0 0 0 1.6-1.6v-6a1.6 1.6 0 0 0-1.6-1.6h-.8"/>',
   list: '<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.6" cy="6.5" r="1"/><circle cx="4.6" cy="12" r="1"/><circle cx="4.6" cy="17.5" r="1"/>',
+  qr: '<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4M14 18v3h3M21 21h.01M21 14h.01M6.5 6.5h.01M17.5 6.5h.01M6.5 17.5h.01"/>',
   link: '<path d="M10.2 13.8a4 4 0 0 0 5.7 0l2.7-2.7a4 4 0 0 0-5.7-5.7l-1.2 1.2"/><path d="M13.8 10.2a4 4 0 0 0-5.7 0l-2.7 2.7a4 4 0 0 0 5.7 5.7l1.2-1.2"/>'
 }
 

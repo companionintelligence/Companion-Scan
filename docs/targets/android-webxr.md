@@ -39,8 +39,8 @@ Plan: [wave 17](../factory/17-xr-device-targets/README.md).
   - The app is then the editor, the viewer, the Places map, the Scan server setting and sign-in.
   - Before [0006](../factory/17-xr-device-targets/0006-webxr-build-help-line.md), that line asked for
     Google Play Services for AR. The first install on an Aura showed it.
-- **Everything else follows the default shell:** the sign-in return, the permissions, the Scan server
-  setting, and the portrait lock. The package ID has the `.webxr` suffix (`mobile/tests/native-config.test.mjs`).
+- Scan WebXR uses `com.companionintelligence.scan.webxr` for its package and sign-in scheme.
+  `ExampleInstrumentedTest.onlyThisVariantsSignInReturnOpensTheApp` checks the return on Android.
 - **No device's own libraries, permissions or manifest entries.** Native runtimes for Android XR
   and for PICO are tickets of their own (wave 17, 0003 and 0005).
 

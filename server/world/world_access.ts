@@ -65,7 +65,7 @@ export function worldRequestTokens(queryToken: string | undefined | null, author
 export function activeMemberForToken(world: WorldProject, token: string | null | undefined, now = Date.now()): WorldMember | null {
   if (!token) return null
   return world.members.find((member) => {
-    if (member.token !== token || member.revokedAt) return false
+    if (member.agentScope || member.token !== token || member.revokedAt) return false
     if (member.expiresAt && Date.parse(member.expiresAt) <= now) return false
     return true
   }) ?? null
@@ -182,7 +182,7 @@ export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): 
     ...world,
     members: world.members.map((item) => ({
       ...item,
-      token: canSeeTokens || item.memberId === member?.memberId ? item.token : '',
+      token: !item.agentScope && (canSeeTokens || item.memberId === member?.memberId) ? item.token : '',
     })),
   }
 }

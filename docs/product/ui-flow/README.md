@@ -8,15 +8,12 @@ These illustrate the narrative in [../UX_FLOW.md](../UX_FLOW.md); the exact
 control catalog lives in [../UI_MANUAL.md](../UI_MANUAL.md); the system design is
 in [../../architecture.md](../../architecture.md).
 
-> **How these are generated.** [`tests/mock-ui-mobile.spec.ts`](../../../tests/mock-ui-mobile.spec.ts)
-> and [`tests/mock-ui-desktop.spec.ts`](../../../tests/mock-ui-desktop.spec.ts) drive
-> the app through each state and write the PNGs here. Regenerate with:
+> **Refreshing the gallery.** The [mobile](../../../tests/mock-ui-mobile.spec.ts) and [desktop](../../../tests/mock-ui-desktop.spec.ts) specs save to Playwright output by default. The [current gallery](../../ui-flow/README.md) lists the current filenames and setup instructions. Some of the mobile images on this page use earlier filenames. Review the generated files before replacing them.
+>
+> To refresh matching files here against seeded test servers, run this from the repository root.
 > ```bash
-> PORT=8100 INFERENCE_MODE=mock ALLOW_DEV_ORIGINS=1 node server/main.ts &
-> TAILSCALE_HOSTNAME=localhost API_TARGET=http://localhost:8100 npx vite --host &
-> VITE_URL=https://localhost:5173 API_URL=http://localhost:8100 \
->   CHROMIUM_EXECUTABLE_PATH=<chrome> \
->   npx playwright test --project=chromium-mock mock-ui-mobile mock-ui-desktop
+> SCAN_SCREENSHOT_DIR=docs/product/ui-flow \
+>   npx playwright test --project=chromium-mock mock-ui-mobile mock-ui-desktop --workers=1
 > ```
 
 ---

@@ -201,7 +201,10 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
         style(cancelButton, title: "Cancel", action: #selector(cancelTapped))
         style(doneButton, title: "Done", action: #selector(doneTapped))
         let buttons = UIStackView(arrangedSubviews: [cancelButton, doneButton])
-        buttons.axis = .horizontal
+        buttons.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: RoomCaptureController, _: UITraitCollection) in
+            buttons.axis = controller.traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
+        }
         buttons.distribution = .fillEqually
         buttons.spacing = 16
         buttons.translatesAutoresizingMaskIntoConstraints = false
@@ -210,7 +213,8 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
             buttons.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
             buttons.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
             buttons.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
-            buttons.heightAnchor.constraint(equalToConstant: 52),
+            cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+            doneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
         ])
     }
 
@@ -236,7 +240,7 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
         guard isRunning, !isStopped else { return }
         stopRoomPlan()
         doneButton.isEnabled = false
-        doneButton.setTitle("Building the room…", for: .normal)
+        doneButton.setTitle("Building…", for: .normal)
         DispatchQueue.main.asyncAfter(deadline: .now() + RoomCaptureController.buildTimeout) { [weak self] in
             guard let self = self, self.built == nil else { return }
             self.end(.failed("RoomPlan did not finish the room in time."))
@@ -293,6 +297,9 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
     private func style(_ button: UIButton, title: String, action: Selector) {
         button.setTitle(title, for: .normal)
         button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.titleLabel?.numberOfLines = 0
+        button.titleLabel?.textAlignment = .center
         button.setTitleColor(.white, for: .normal)
         button.setTitleColor(UIColor.white.withAlphaComponent(0.5), for: .disabled)
         button.backgroundColor = UIColor.black.withAlphaComponent(0.55)

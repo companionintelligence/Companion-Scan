@@ -67,10 +67,10 @@ export function mountShareMenu(): ShareMenu {
 }
 
 /**
- * Points "Connect an AI agent" (agents.html) at this Place, with the best token the caller has: the edit link's, which
- * lets the page read the Place's view token for the agent, else the view link's, which the page then uses itself.
+ * Keep the Place name without copying a generated share credential into the link.
+ * An editor already working via a link can keep their explicit credential.
  */
-export function agentsPageHref(links: Partial<Record<ShareRole, string>> | null): string {
+export function agentsPageHref(links: Partial<Record<ShareRole, string>> | null, search = ''): string {
   for (const role of ['editor', 'viewer'] as const) {
     const link = links?.[role]
     if (!link) continue
@@ -79,8 +79,9 @@ export function agentsPageHref(links: Partial<Record<ShareRole, string>> | null)
       const world = url.searchParams.get('world')
       if (!world) continue
       const query = new URLSearchParams({ world })
-      const token = url.searchParams.get('token')
-      if (token) query.set('token', token)
+      const page = new URLSearchParams(search)
+      const token = page.get('token')
+      if (token && page.get('world') === world && token === url.searchParams.get('token') && role === 'editor') query.set('token', token)
       return `/agents.html?${query.toString()}`
     } catch { /* not a link */ }
   }
@@ -89,7 +90,7 @@ export function agentsPageHref(links: Partial<Record<ShareRole, string>> | null)
 
 function setAgentsLink(links: Partial<Record<ShareRole, string>> | null): void {
   const anchor = document.getElementById('share-agents') as HTMLAnchorElement | null
-  if (anchor) anchor.href = agentsPageHref(links)
+  if (anchor) anchor.href = agentsPageHref(links, globalThis.location?.search)
 }
 
 function setEntry(id: string, url: string | undefined, status: string, note: string): void {

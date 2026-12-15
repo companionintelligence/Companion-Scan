@@ -24,6 +24,20 @@ allprojects {
     }
 }
 
+// cap sync regenerates the Cordova library. Its test APK resolves Kotlin 1.8.22
+// together with the old 1.6.21 JDK extensions, duplicating their classes.
+// Align only that test classpath, leaving the app and release lockfile alone.
+project(':capacitor-cordova-android-plugins') {
+    pluginManager.withPlugin('com.android.library') {
+        dependencies {
+            constraints {
+                androidTestImplementation 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
+                androidTestImplementation 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
+            }
+        }
+    }
+}
+
 task clean(type: Delete) {
     delete rootProject.buildDir
 }

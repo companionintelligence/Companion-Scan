@@ -111,3 +111,17 @@ test('deleting the picked scan moves the selection to the newest one left', asyn
   await expect(page.locator('.scan-item')).toHaveCount(2)
   await expect(selected(page)).toHaveText('Hallway')
 })
+
+test('Send summary explicitly queues counts for the selected scan and never asks for a full export', async ({ page }) => {
+  const place = await mockTinyPlace(page, [KITCHEN, HALLWAY])
+  await openTinyPlace(page, 2)
+  await tinyPlaceLoaded(page)
+  await row(page, 'Kitchen').click()
+  await page.click('.sidebar-tab[data-tab="world"]')
+  await expect(page.locator('#summary-scope')).toContainText('Media, locations and notes stay here')
+  expect(place.jobs).toHaveLength(0)
+  await page.click('#btn-memory-summary')
+  await expect(page.locator('#processing-flow-status')).toContainText('Summary queued')
+  expect(place.jobs).toHaveLength(1)
+  expect(place.jobs[0]).toMatchObject({ type: 'memory-summary', scanId: 'kitchen' })
+})

@@ -1,0 +1,188 @@
+package com.companionintelligence.scan.quest.scene
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.util.Log
+import com.companionintelligence.scan.quest.pose.Vec3
+import com.meta.spatial.core.Quaternion
+import com.meta.spatial.core.Vector3
+import com.meta.spatial.runtime.MaterialSidedness
+import com.meta.spatial.runtime.Scene
+import com.meta.spatial.runtime.SceneMaterial
+import com.meta.spatial.runtime.SceneMesh
+import com.meta.spatial.runtime.SceneObject
+import com.meta.spatial.runtime.SceneTexture
+import com.meta.spatial.toolkit.LineMesh
+import java.nio.ByteBuffer
+
+// The camera provides bearings. This is a display distance only, never a range
+// estimate, scene hit, room measurement or point to transmit with the scan.
+private const val DISPLAY_DISTANCE = 1.5
+private const val MAX_BOXES = 8
+private const val MAX_PLANES = 16
+
+internal data class OverlayMark(
+    val id: Long,
+    val text: String,
+    val path: List<Vec3>,
+    val caption: Vec3,
+    val selected: Boolean,
+)
+
+/** Build paths in Spatial STAGE coordinates. The original camera pose is part of each observation. */
+internal fun overlayMarks(snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>): List<OverlayMark> {
+    val marks = ArrayList<OverlayMark>(MAX_BOXES + MAX_PLANES)
+    fun valid(vertices: List<Vec3>) = vertices.size in 3..128 &&
+        vertices.all { it.isFinite() && it.length() < 1_000.0 } &&
+        vertices.indices.all { (vertices[it] - vertices[(it + 1) % vertices.size]).length() > 0.0001 }
+
+    if (snapshot != null) {
+        for (node in snapshot.nodes.take(MAX_BOXES)) {
+            val corners = node.projectToPlane(snapshot.cameraPose, DISPLAY_DISTANCE)
+            if (!valid(corners)) continue
+            val top = (corners[0] + corners[1]) * 0.5
+            val above = snapshot.cameraPose.rotation.normalized().rotate(Vec3.Y) * 0.047
+            marks += OverlayMark(node.id, "2D · ${node.label}", corners + corners.first(), top + above, node.id == selectedId)
+        }
+    }
+    // Always include the selected plane in a busy room. Its boundary belongs to
+    // the SDK, independently of whether this frame has any camera detections.
+    val selected = planes.firstOrNull { it.id == selectedId }
+    var remaining = MAX_PLANES
+    for (plane in listOfNotNull(selected).asSequence() + planes.asSequence().filterNot { it.id == selectedId }) {
+        if (plane.id >= 0 || plane.corners.size !in 3..129) continue
+        val p = plane.corners.let { if (it.first() == it.last()) it.dropLast(1) else it }
+        if (!valid(p)) continue
+        val center = p.fold(Vec3.ZERO) { sum, v -> sum + v } * (1.0 / p.size)
+        marks += OverlayMark(plane.id, plane.label, p + p.first(), center, plane.id == selectedId)
+        if (--remaining == 0) break
+    }
+    return marks
+}
+
+private fun Vec3.vector() = Vector3(x.toFloat(), y.toFloat(), z.toFloat())
+
+/**
+ * Draw on the same scene thread as the hand panel. No entities, collision shapes,
+ * persistent anchors or Android panels are added to the user's interaction space.
+ * Update at the panel cadence, passing null when no live snapshot remains.
+ */
+internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
+    // Separate pools keep the native paths and their materials stable when the
+    // detection count changes, including one dedicated slot for the selection.
+    private val slots = arrayOfNulls<Slot>(MAX_BOXES + MAX_PLANES + 1)
+    private var closed = false
+
+    fun update(snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>) {
+        if (closed) return
+        try {
+            val marks = overlayMarks(snapshot, selectedId, planes)
+            var boxes = 0
+            var surfaces = MAX_BOXES
+            var selected = false
+            if (marks.isNotEmpty()) {
+                val viewer = scene.getViewerPose()
+                val eye = Vec3(viewer.t.x.toDouble(), viewer.t.y.toDouble(), viewer.t.z.toDouble())
+                for (mark in marks) {
+                    val index = when {
+                        mark.selected -> { selected = true; slots.lastIndex }
+                        mark.id < 0 -> surfaces++
+                        else -> boxes++
+                    }
+                    val slot = slots[index] ?: Slot(scene, index).also { slots[index] = it }
+                    slot.show(mark, viewer.q, eye)
+                }
+            }
+            for (i in boxes until MAX_BOXES) slots[i]?.hide()
+            for (i in surfaces until slots.lastIndex) slots[i]?.hide()
+            if (!selected) slots.last()?.hide()
+        } catch (failure: RuntimeException) {
+            // An optional visual aid failing must not stop capture or the controls.
+            Log.w("SceneOverlay", "Overlay unavailable (${failure.javaClass.simpleName})")
+            close()
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        for (slot in slots) slot?.close()
+        slots.fill(null)
+    }
+
+    /** Reuse the native paths, texture and mesh even when tracker IDs continually change. */
+    private class Slot(scene: Scene, index: Int) : AutoCloseable {
+        private val highlight = index == MAX_BOXES + MAX_PLANES
+        private val tint = when {
+            highlight -> Color.rgb(255, 204, 75)
+            index >= MAX_BOXES -> Color.rgb(106, 193, 255)
+            else -> Color.rgb(99, 241, 198)
+        }
+        private val strokeTexture = SceneTexture(Color.valueOf(tint))
+        private val stroke = SceneMaterial(strokeTexture).apply { setUnlit(true) }
+        private val path = LineMesh(stroke, if (highlight) 0.011f else 0.005f, "scan_outline_$index").apply { create(scene) }
+        private var shown = false
+        private var caption: String? = null
+        private val bitmap = Bitmap.createBitmap(320, 64, Bitmap.Config.ARGB_8888)
+        private val canvas = Canvas(bitmap)
+        private val pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            color = Color.rgb(4, 22, 32)
+        }
+        private val texture = SceneTexture(bitmap)
+        private val material = SceneMaterial(texture).apply {
+            setUnlit(true)
+            setSidedness(MaterialSidedness.DOUBLE_SIDED)
+        }
+        // singleSidedQuad takes half-extents. Its UV origin is at the upper left.
+        private val quad = SceneMesh.singleSidedQuad(0.18f, 0.036f, material)
+        private val sign = SceneObject(scene, quad, "scan_caption_$index", null)
+
+        fun show(mark: OverlayMark, orientation: Quaternion, eye: Vec3) {
+            path.setPath(mark.path.map { it.vector() })
+            path.setVisible(true)
+            path.update()
+            if (caption != mark.text) {
+                val text = mark.text
+                caption = text
+                canvas.drawColor(tint)
+                paint.textSize = 40f
+                paint.textSize *= minOf(1f, (bitmap.width - 24f) / paint.measureText(text).coerceAtLeast(1f))
+                canvas.drawText(text, bitmap.width / 2f, (bitmap.height - paint.ascent() - paint.descent()) / 2f, paint)
+                pixels.clear()
+                bitmap.copyPixelsToBuffer(pixels)
+                pixels.rewind()
+                texture.update(pixels, bitmap.width, bitmap.height, bitmap.rowBytes)
+            }
+            sign.setPosition(mark.caption.vector())
+            sign.setRotationQuat(orientation)
+            val scale = if (mark.id < 0) ((mark.caption - eye).length() / DISPLAY_DISTANCE).coerceIn(0.5, 3.0).toFloat() else 1f
+            sign.setScale(Vector3(scale, scale, scale))
+            sign.setIsVisible(true)
+            shown = true
+        }
+
+        fun hide() {
+            if (!shown) return
+            path.setVisible(false)
+            sign.setIsVisible(false)
+            shown = false
+        }
+
+        override fun close() {
+            runCatching { path.destroy() }
+            runCatching { stroke.destroy() }
+            runCatching { strokeTexture.destroy() }
+            runCatching { sign.destroy() }
+            runCatching { quad.destroy() }
+            runCatching { material.destroy() }
+            runCatching { texture.destroy() }
+            bitmap.recycle()
+        }
+    }
+}

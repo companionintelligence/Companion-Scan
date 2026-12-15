@@ -9,6 +9,7 @@ import com.companionintelligence.scan.quest.PanelFixtures.upload
 import com.companionintelligence.scan.quest.auth.FoundServers
 import com.companionintelligence.scan.quest.auth.PortalSignIn
 import com.companionintelligence.scan.quest.auth.ShellSession
+import com.companionintelligence.scan.quest.capture.CaptureAngles
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
 import com.companionintelligence.scan.quest.upload.PendingDelete
 import com.companionintelligence.scan.quest.upload.ServerAddress
@@ -20,6 +21,44 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PanelStatusTest {
+    @Test
+    fun tagsOnlyShowDistinctCurrentLabelsWhileScanning() {
+        val scan = PanelFixtures.recording()
+        val recording = scan.capture.copy(
+            liveTags = listOf("chair", " chair ", "CHAIR", "", "dining table", "cup", "bottle", "clock"),
+            tagState = "Looking for objects…",
+        )
+        val live = PanelStatus.snapshot(scan.copy(capture = recording))
+        assertEquals(Status("chair · dining table · cup  +2", Tone.OK), live.tags)
+        assertEquals(PanelStatus.snapshot(scan).scanGuide, live.scanGuide)
+        assertNull(PanelStatus.snapshot(scan.copy(capture = recording.copy(tagState = null))).tags)
+        val empty = recording.copy(liveTags = emptyList())
+        assertEquals(Status("Looking for objects…", Tone.IDLE), PanelStatus.snapshot(scan.copy(capture = empty)).tags)
+        val stopped = PanelFixtures.saving()
+        val saved = stopped.capture.copy(liveTags = recording.liveTags, tagState = "5 tags saved")
+        assertEquals(Status("5 tags saved", Tone.IDLE), PanelStatus.snapshot(stopped.copy(capture = saved)).tags)
+    }
+
+    @Test
+    fun capturePromptsForEachMissingAngleAndLeavesStopAndWarningsAvailable() {
+        val i = PanelFixtures.recording()
+        fun recording(down: Boolean = false, up: Boolean = false) = PanelStatus.snapshot(
+            i.copy(capture = i.capture.copy(angles = CaptureAngles(down, up), warnings = listOf("Tracking interrupted"))),
+        )
+        val both = recording()
+        assertTrue(both.scanGuide!!.contains("floor") && both.scanGuide.contains("ceiling"))
+        assertTrue(recording(down = true).scanGuide!!.startsWith("Look up"))
+        assertTrue(recording(up = true).scanGuide!!.startsWith("Look down"))
+        val walls = recording(down = true, up = true)
+        assertTrue(walls.scanGuide!!.contains("every wall"))
+        assertEquals(i.message, walls.message)
+        assertEquals("Tracking interrupted", walls.warning)
+        assertTrue(walls.scanning && walls.canStart)
+        assertNull(PanelStatus.snapshot(PanelFixtures.ready()).scanGuide)
+        assertNull(PanelStatus.snapshot(PanelFixtures.saving()).scanGuide)
+        assertNull(PanelStatus.snapshot(i.copy(capture = i.capture.copy(cameraError = true))).scanGuide)
+    }
+
     @Test
     fun aReadyHeadsetCanStartAndSignIn() {
         val s = PanelStatus.snapshot(PanelFixtures.ready())
@@ -68,13 +107,46 @@ class PanelStatusTest {
     fun aServerThatAsksForSignInSaysSoOnTwoRows() {
         val s = PanelStatus.snapshot(PanelFixtures.signInNeeded())
         assertEquals(Status("scan.example.org:5173 · asks for sign-in", Tone.BAD), s.server)
-        assertEquals(Status("the server asks for it: sign in in Settings", Tone.BAD), s.signIn)
+        assertEquals(Status("Open Settings to sign in", Tone.BAD), s.signIn)
         assertEquals(Tone.BAD, s.upload.tone)
-        assertEquals("the server answered", Status("READY", Tone.IDLE), s.badge)
+        assertEquals(Status("SIGN IN", Tone.BAD), s.badge)
         assertTrue(s.canSignIn)
         // Signed in already, and refused: the session expired, or the account is not on the server's list.
         val refused = PanelStatus.snapshot(PanelFixtures.signInNeeded().copy(session = PanelFixtures.ready().session))
-        assertEquals(Status("not accepted: sign in again in Settings", Tone.BAD), refused.signIn)
+        assertEquals(Status("Last upload refused. Check Settings or retry.", Tone.BAD), refused.signIn)
+    }
+
+    @Test
+    fun anActiveSignInCodeIsNotAnOfflineNotice() {
+        val code = PanelStatus.snapshot(PanelFixtures.signInCode())
+        assertEquals(Status("SIGN IN", Tone.BUSY), code.badge)
+        assertFalse(code.canStart)
+    }
+
+    @Test
+    fun theBadgeReportsCameraProblemsEvenWithALocalDataset() {
+        val local = PanelFixtures.cameraError().copy(serverAddress = "", recordLocalDataset = true)
+        assertEquals(Status("NO CAMERA", Tone.BAD), PanelStatus.snapshot(local).badge)
+        assertFalse(PanelStatus.snapshot(local).canStart)
+        val waiting = PanelFixtures.ready().copy(startRefusal = "The camera is not open yet", cameraSize = null)
+        assertEquals(Status("WAITING", Tone.BUSY), PanelStatus.snapshot(waiting).badge)
+        assertFalse(PanelStatus.snapshot(waiting).canStart)
+    }
+
+    @Test
+    fun anEarlierServersUploadDoesNotSetTheChosenServersSignInOrReadiness() {
+        val chosen = PanelFixtures.signedInFound()
+        val previous = PanelFixtures.TYPED
+        for (result in listOf(
+            upload(KeyframeUploader.State.FAILED, server = previous, signInRequired = true),
+            upload(KeyframeUploader.State.FAILED, server = previous, lastError = "timeout"),
+            upload(KeyframeUploader.State.FINISHED, PanelFixtures.SESSION_ID, server = previous),
+        )) {
+            val s = PanelStatus.snapshot(chosen.copy(upload = result))
+            assertEquals(Status("signed in as ${PanelFixtures.EMAIL}", Tone.OK), s.signIn)
+            assertEquals("the chosen server has not opened a session", Status("READY", Tone.IDLE), s.badge)
+            assertTrue(s.upload.value, s.upload.value.contains("lab.example.org:5173"))
+        }
     }
 
     @Test
@@ -105,6 +177,16 @@ class PanelStatusTest {
         assertEquals(Status("0 sent · no camera frames yet", Tone.BAD), noFrames.keyframes)
         val opening = PanelStatus.snapshot(inputs(capture = capture(capturing = true), upload = upload(KeyframeUploader.State.OPENING)))
         assertEquals(Status("CONNECTING", Tone.BUSY), opening.badge)
+    }
+
+    @Test
+    fun aSessionWithNoAcknowledgedFramesDoesNotClaimASavedScan() {
+        val empty = inputs(upload = upload(KeyframeUploader.State.FINISHED, PanelFixtures.SESSION_ID, sent = 0))
+        val s = PanelStatus.snapshot(empty)
+        assertEquals(Status("NO FRAMES", Tone.BAD), s.badge)
+        assertEquals(Status("No frames confirmed. Try another scan.", Tone.BAD), s.upload)
+        assertTrue(s.canStart)
+        assertTrue(s.canWithdraw)
     }
 
     @Test
@@ -256,7 +338,7 @@ class PanelStatusTest {
         assertFalse("no scan goes to it", status.contains("scans go to the address typed in Settings"))
         assertTrue(status, status.contains("Your account lists no Scan server, and the address typed in Settings cannot be used: fix it there."))
         assertFalse(refused.canStart)
-        assertTrue(refused.serverInUse, refused.serverInUse.startsWith("The typed address is not usable: http:// is refused."))
+        assertTrue(refused.serverInUse, refused.serverInUse.startsWith("The typed address is not usable: Change http:// to https://"))
     }
 
     @Test
@@ -360,7 +442,8 @@ class PanelStatusTest {
             inputs(serverAddress = PanelFixtures.TYPED, upload = upload(KeyframeUploader.State.FAILED, signInRequired = true)),
         )
         assertEquals(Status("lab.example.org:5173 · typed in Settings", Tone.IDLE), failedElsewhere.server)
-        assertEquals("no session, so nothing to withdraw there", Status("refused: sign in, then scan again", Tone.BAD), failedElsewhere.upload)
+        assertEquals(Status("scan.example.org:5173 · sign-in required", Tone.BAD), failedElsewhere.upload)
+        assertFalse("no session, so nothing to withdraw there", failedElsewhere.canWithdraw)
     }
 
     @Test
@@ -431,7 +514,7 @@ class PanelStatusTest {
 
         val out = PanelStatus.snapshot(inputs(session = null, portal = portal(PortalSignIn.State.IDLE, PortalSignIn.SIGNED_OUT))).account
         assertEquals("Signed out", out.headline)
-        assertTrue(out.status, out.status.contains("Press New code to sign in with a code from your phone."))
+        assertTrue(out.status, out.status.contains("Use Scan QR for a code on your computer. Choose New code to approve with your phone."))
         val ended = PanelStatus.snapshot(inputs(session = null, portal = portal(PortalSignIn.State.IDLE, PortalSignIn.SESSION_ENDED))).account
         assertEquals("Your sign-in has ended", ended.headline)
         assertEquals("Checking…", PanelStatus.snapshot(inputs(portal = portal(PortalSignIn.State.CHECKING, "Getting a code…"))).account.headline)

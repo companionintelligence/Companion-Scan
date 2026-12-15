@@ -174,6 +174,17 @@ function deps(over: Partial<FinishDeps> & { unreadNow?: number, emptyNow?: boole
 const sheetOf = (fakeDoc: FakeDocument) => fakeDoc.body.querySelector('dialog.fp-finish-sheet')!
 const buttonsOf = (el: FakeElement) => texts(el.querySelectorAll('.fp-sheet-actions button .fp-btn-label'))
 
+test('Finish names the remaining room sweep without forcing another pass or claiming a measured floor', () => {
+  for (const sweep of ['both', 'floor', 'ceiling'] as const) {
+    const { fakeDoc, doc, stack } = page()
+    openFinishSheet(doc, facts({ sweep }), deps().d, stack)
+    const sheet = sheetOf(fakeDoc)
+    const target = sweep === 'both' ? 'floor and ceiling' : sweep
+    assert.equal(sheet.querySelector('.fp-sheet-title')!.textContent, `Keep scanning to include the ${target}, or save as it is.`)
+    assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])
+  }
+})
+
 test('Finish opens on the verdict, the suggested name, the chips, Home (new) and the 3D line, with Save room pinned', () => {
   const { fakeDoc, doc, stack } = page()
   const { d, saved } = deps()

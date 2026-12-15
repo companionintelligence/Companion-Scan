@@ -115,6 +115,19 @@ test('a plan with no wall, or with walls that close no room, says so after its s
   assertEquals(open.status, `${floorPlanReadyText('m')} Its walls do not close a room, so it has no outline and no area.`)
 })
 
+test('the panel distinguishes a missing footprint from missing horizontal surfaces', () => {
+  const noFloor = floorPlanPanelView({ state: 'found', value: manifest({
+    missingCoverage: ['floor'], // A stale numeric value must not override a coverage warning.
+  }) })
+  assertStringIncludes(noFloor.status, 'Height unavailable. Scan more of the floor.')
+  assertEquals(noFloor.stats, '4 walls · 1 room · area 12.0 m²')
+  const partial = floorPlanPanelView({ state: 'found', value: manifest({
+    missingCoverage: ['walls'], wallCount: 3,
+  }) })
+  assertStringIncludes(partial.status, 'Area unavailable. Scan the remaining walls and corners.')
+  assertEquals(partial.stats, '3 walls · ceiling 2.50 m')
+})
+
 test('the status line and the numbers name the unit the manifest names, and metres only when it is metres', () => {
   assertStringIncludes(floorPlanReadyText('m-estimated'), 'approximate metres')
   assertEquals(floorPlanStatsText(manifest({ units: 'm-estimated' })), '4 walls · 1 room · area 12.0 m² · ceiling 2.50 m (approximate metres)')

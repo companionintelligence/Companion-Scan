@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { WebXRProvider } from '../../../src/ar/webxr.ts'
+import { createWebXRProvider, WebXRProvider } from '../../../src/ar/webxr.ts'
 import { ChromeSpace, ChromeWorld, IDENTITY, canvasWithGl, installBrowserGlobals, installNavigator, video, xr } from './support/chrome-xr-session.ts'
 
 installBrowserGlobals()
@@ -72,6 +72,71 @@ async function started(t: Context, world: ChromeWorld, search: string, session: 
 }
 
 const SCENE_FEATURES = ['local-floor', 'plane-detection', 'mesh-detection', 'anchors']
+
+function browserWithModes(session: unknown, supports: (mode: string) => boolean): string[] {
+  installNavigator(session)
+  const probes: string[] = []
+  Object.assign(navigator.xr!, {
+    isSessionSupported: async (mode: string) => {
+      probes.push(mode)
+      return supports(mode)
+    },
+  })
+  return probes
+}
+
+test('a headset opening Scan directly asks for optional hit-test in one AR request on the tap', async (t) => {
+  const world = new ChromeWorld({ features: ['viewer', 'local', 'local-floor', 'anchors'] })
+  world.syncClockToPage()
+  address('?ar=webxr&xrdepth=on&xrcam=on')
+  const logs: string[] = []
+  t.mock.method(console, 'log', (...args: unknown[]) => { logs.push(args.join(' ')) })
+  const probes = browserWithModes({ ...world.session(), environmentBlendMode: 'alpha-blend' }, () => true)
+  const provider = await createWebXRProvider()
+  assert.deepEqual(probes, ['immersive-ar', 'immersive-vr'])
+  assert.equal(xr.requests.length, 0, 'the support probe opens no session')
+  const starting = provider.start(canvasWithGl())
+  assert.equal(xr.requests.length, 1, 'the session request runs before yielding user activation')
+  await starting
+  assert.deepEqual(xr.requests.map(r => r.mode), ['immersive-ar'])
+  assert.deepEqual(xr.requests[0]!.options.requiredFeatures, [])
+  assert.deepEqual(xr.requests[0]!.options.optionalFeatures, ['local-floor', 'hit-test', 'anchors', 'plane-detection', 'mesh-detection', 'dom-overlay'])
+  assert.ok(logs.some(l => l.includes('mode scene;') && l.includes('blend alpha-blend')))
+  provider.stop()
+})
+
+test('AR only, a refused headset probe and an explicit opt-out keep the phone requirements', async () => {
+  for (const choice of ['AR only', 'VR probe failed', 'explicit off']) {
+    address(choice === 'explicit off' ? '?xrscene=off' : '')
+    const probes = browserWithModes(new ChromeWorld().session(), mode => {
+      if (mode === 'immersive-ar') return true
+      if (choice === 'VR probe failed') throw new Error('No answer')
+      return choice === 'explicit off'
+    })
+    const provider = await createWebXRProvider()
+    await provider.start(canvasWithGl())
+    assert.deepEqual(xr.requests[0]!.options.requiredFeatures, ['hit-test'], choice)
+    if (choice === 'explicit off') assert.deepEqual(probes, ['immersive-ar'])
+    provider.stop()
+  }
+})
+
+test('VR alone never opens a capture session, and an opaque AR session ends before the camera opens', async () => {
+  address('')
+  browserWithModes(null, mode => mode === 'immersive-vr')
+  await assert.rejects(createWebXRProvider(), /immersive-ar session not supported/)
+  assert.deepEqual(xr.requests, [])
+  let ends = 0
+  let cameras = 0
+  browserWithModes({ environmentBlendMode: 'opaque', end: async () => { ends++ } }, () => true)
+  Object.assign(navigator.mediaDevices, { getUserMedia: async () => { cameras++ } })
+  const provider = await createWebXRProvider()
+  await assert.rejects(provider.start(canvasWithGl()), { name: 'NotSupportedError' })
+  assert.deepEqual(xr.requests.map(r => r.mode), ['immersive-ar'])
+  assert.equal(ends, 1)
+  assert.equal(cameras, 0)
+  assert.equal(provider.isTracking(), false)
+})
 
 test('phone mode asks for its features, logs what was granted, and has no scene', async (t) => {
   const world = new ChromeWorld({ features: ['local-floor', 'anchors', 'plane-detection'] })

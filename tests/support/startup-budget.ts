@@ -371,7 +371,10 @@ export function ftueStatusWordsMax(shell = false): number {
     { enabled: true, problem: SIGN_IN_FAILED },
   ]
   const servers: Array<ShellServer | undefined> = shell
-    ? [{ origin: null }, { origin: 'https://scan.example.ts.net:8443' }]
+    ? [
+        { origin: null }, { origin: 'https://scan.example.ts.net:8443' },
+        { origin: null, phone: true }, { origin: 'https://scan.example.ts.net:8443', phone: true },
+      ]
     : [undefined]
   let worst = 0
   for (const server of servers) for (const m of memory) for (const e of engine) for (const s of signIn) {

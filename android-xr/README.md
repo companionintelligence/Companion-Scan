@@ -41,12 +41,12 @@ open still leaves the pose statistics.
 
 ## What it shares with the Quest app
 
-`quest-shared/` compiles eight of the Quest app's pure-Kotlin files from where they live in `meta/`, so there is one copy
+`quest-shared/` compiles the Quest app's shared pure-Kotlin files from where they live in `meta/`, so there is one copy
 of each:
 
 - `pose/`: clocks, pose maths, the pose ring buffer, coordinate conversions and epochs;
 - `capture/KeyframeSelector.kt` and `capture/YuvFrame.kt`;
-- `upload/KeyframeMeta.kt`, the keyframe's meta shape.
+- `upload/KeyframeMeta.kt` and `vision/FrameTag.kt` define the keyframe metadata. This probe omits optional image tags.
 
 The files are named one by one in `quest-shared/build.gradle.kts`, so nothing that needs the Meta Spatial SDK comes
 with them. A file that moves in `meta/` fails this build. The Quest app's own tests (`meta/app/src/test`) test those

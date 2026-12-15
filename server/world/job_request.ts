@@ -176,6 +176,8 @@ const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field
   'panoptic-lift': [['minSegmentPixels', numeric]],
   'sensenova-vision': [['task', nonEmptyText], ['query', nonEmptyText]],
   'floor-plan': [['minWallM', fromZero]],
+  // A label summary and a full media export have different consent and must never reuse one another.
+  'memory-push': [['memoryMode', nonEmptyText]],
   'place-register': [['method', photoMethod]],
   // One keyframe goes to the service, and the Thing it shows is named in the report: another of either is another asset.
   'thing-interactive-asset': [['keyframe', nonEmptyText], ['thingId', nonEmptyText]],
@@ -335,7 +337,10 @@ function refuse(error: string): ParsedJobRequest {
 export function parseJobRequest(body: unknown): ParsedJobRequest {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('The request must be a JSON object.')
   const record = body as Record<string, unknown>
-  const type = record['type']
+  // Use a distinct request name from the editor. A server predating summaries would silently ignore an
+  // unfamiliar payload field on memory-push and send the full scan. It refuses this name instead.
+  const summary = record['type'] === 'memory-summary'
+  const type = summary ? 'memory-push' : record['type']
   if (typeof type !== 'string' || !REQUESTABLE_JOB_TYPES.has(type as WorldJobType)) {
     return refuse(`type must be one of ${[...REQUESTABLE_JOB_TYPES].join(', ')}`)
   }
@@ -347,10 +352,12 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
     }
     scanId = scanIdRaw
   }
-  const payloadRaw = record['payload']
+  if (type === 'memory-push' && 'memoryMode' in record) return refuse('Use payload.memoryMode for a Memory summary.')
+  const payloadRaw = summary ? record['payload'] ?? {} : record['payload']
   if (payloadRaw === undefined || payloadRaw === null) return { ok: true, type: type as WorldJobType, scanId, payload: undefined }
   if (typeof payloadRaw !== 'object' || Array.isArray(payloadRaw)) return refuse('payload must be a JSON object.')
   const entries = Object.entries(payloadRaw as Record<string, unknown>)
+  if (summary && !entries.some(([key]) => key === 'memoryMode')) entries.push(['memoryMode', 'summary'])
   if (entries.length > JOB_PAYLOAD_MAX_KEYS) return refuse(`payload may carry at most ${JOB_PAYLOAD_MAX_KEYS} keys.`)
   const payload: Record<string, JobPayloadValue> = {}
   for (const [key, value] of entries) {
@@ -366,6 +373,9 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
   }
   if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > JOB_PAYLOAD_MAX_BYTES) {
     return refuse(`payload is over ${JOB_PAYLOAD_MAX_BYTES} bytes.`)
+  }
+  if (type === 'memory-push' && payload['memoryMode'] !== undefined && payload['memoryMode'] !== 'summary') {
+    return refuse('Use payload.memoryMode = "summary" for label counts or omit it for a full push.')
   }
   return { ok: true, type: type as WorldJobType, scanId, payload }
 }

@@ -113,7 +113,7 @@ interface Block {
 }
 
 /** Two boxes standing on the floor, so the room is not six planes and nothing is homography-degenerate. */
-const BLOCKS: Block[] = [
+export const BLOCKS: Block[] = [
   { min: [3.3, 0, 0.6], max: [4.1, 0.9, 1.4] },
   { min: [0.6, 0, 2.8], max: [1.2, 1.4, 3.4] },
 ]
@@ -172,6 +172,13 @@ function colourAt(surface: number, p: V3, axis: number): V3 {
 
 /** The colour seen along a ray from `origin` (inside the room) in direction `dir`. */
 export function castRay(origin: V3, dir: V3): V3 {
+  const { t, surface, axis } = rayHit(origin, dir)
+  const hit: V3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t]
+  return colourAt(surface, hit, axis)
+}
+
+/** For a camera ray (x, y, -1) rotated to world axes, t is axial depth in metres. */
+export function rayHit(origin: V3, dir: V3): { t: number; surface: number; axis: number } {
   let bestT = Infinity
   let bestAxis = -1
   let bestSurface = -1
@@ -226,8 +233,7 @@ export function castRay(origin: V3, dir: V3): V3 {
       bestSurface = 6 + bi * 6 + nearAxis * 2 + nearSide
     }
   }
-  const hit: V3 = [origin[0] + dir[0] * bestT, origin[1] + dir[1] * bestT, origin[2] + dir[2] * bestT]
-  return colourAt(bestSurface, hit, bestAxis)
+  return { t: bestT, surface: bestSurface, axis: bestAxis }
 }
 
 // ─── Cameras and sessions ────────────────────────────────────────────────────

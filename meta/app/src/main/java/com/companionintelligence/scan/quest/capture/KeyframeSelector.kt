@@ -45,6 +45,12 @@ class KeyframeSelector(
         return true
     }
 
+    /** Retry a failed encoding even if the wearer holds still. Keep the interval to avoid retrying on every frame. */
+    @Synchronized
+    fun retryAfterEncodingFailure(realtimeNs: Long) {
+        if (lastTimeNs == realtimeNs) lastPose = null
+    }
+
     @Synchronized
     fun reset() {
         lastTimeNs = null

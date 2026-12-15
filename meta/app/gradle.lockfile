@@ -1,7 +1,10 @@
 # This is a Gradle generated file for dependency locking.
 # Manual edits can break the build and are not advised.
 # This file is expected to be part of source control.
+com.google.zxing:core:3.5.3=releaseRuntimeClasspath
 com.meta.spatial:meta-spatial-sdk-isdk:0.15.0=releaseRuntimeClasspath
+com.meta.spatial:meta-spatial-sdk-mruk:0.15.0=releaseRuntimeClasspath
+com.meta.spatial:meta-spatial-sdk-physics:0.15.0=releaseRuntimeClasspath
 com.meta.spatial:meta-spatial-sdk-splat:0.15.0=releaseRuntimeClasspath
 com.meta.spatial:meta-spatial-sdk-toolkit:0.15.0=releaseRuntimeClasspath
 com.meta.spatial:meta-spatial-sdk-vr:0.15.0=releaseRuntimeClasspath

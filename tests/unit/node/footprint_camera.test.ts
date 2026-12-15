@@ -69,6 +69,16 @@ test('the coach\'s sentences are the design\'s, each ending with a period', () =
   for (const text of Object.values(COACH_COPY)) assert.match(text, /\.$/, text)
 })
 
+test('room sweeps take precedence over a ready verdict but never over a tracking or lighting warning', () => {
+  const room = { verdict: 'ready' as const, sweep: 'both' as const }
+  assert.match(said(room), /Tilt down/)
+  assert.match(said({ ...room, sweep: 'ceiling' }), /Tilt up/)
+  assert.equal(said({ ...room, lostSustained: true }), COACH_COPY.lostPlace)
+  assert.equal(said({ ...room, lighting: 'too-dark' }), COACH_COPY.tooDark)
+  assert.equal(said({ ...room, trackingUsable: false }), COACH_COPY.nearly)
+  assert.equal(said({ ...room, sweep: null }), COACH_COPY.complete)
+})
+
 test('the verdict in words, one for one: Sparse is Keep going, Review is Nearly there, Ready is Looks complete', () => {
   assert.equal(verdictLine('needs-rescan').text, COACH_COPY.keepGoing)
   assert.equal(verdictLine('needs-review').text, COACH_COPY.nearly)
@@ -502,6 +512,17 @@ test('a blocking line is announced at once, without the context label, and pause
   assert.equal(coach.getAttribute('aria-live'), 'polite')
   assert.ok(shown(q('.fp-coach-ctx')))
   assert.equal(q('.fp-cam-panel').getAttribute('aria-label'), CAMERA_COPY.mapButton)
+})
+
+test('a pending room sweep keeps Finish available without a ready check, and gives the headset the same instruction', () => {
+  const { hud, q } = mounted()
+  const coach = coachLine(walk({ verdict: 'ready', sweep: 'ceiling' }))
+  hud.update(state({ verdict: 'ready', coach, sweep: 'ceiling' }))
+  assert.ok(!q('#stop-scan-btn').classList.contains('is-ready'))
+  assert.equal(q('#room-sweep-hint').textContent, coach.text)
+  hud.update(state({ verdict: 'ready', coach: verdictLine('ready'), sweep: null }))
+  assert.ok(q('#stop-scan-btn').classList.contains('is-ready'))
+  assert.ok(q('.fp-coach-line').id !== 'room-sweep-hint')
 })
 
 test('at Ready Finish fills and shows its check', () => {

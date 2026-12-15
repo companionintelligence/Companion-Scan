@@ -184,6 +184,7 @@ import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
 import { leavingToSignIn } from '../shared/app-launch.ts'
 import { icon, iconLabel, type IconName } from '../ui/icons'
+import { enterCodeLink, pairingEnabled, pairLink } from '../ui/pair-entry.ts'
 import { qrCodeSvg } from '../ui/qr-code'
 import { EVENT, type EventPayload, type LegacyJobUpdateJob } from '../shared/events'
 import { WEBRTC_LIVE_ENABLED } from '../rtc/feature'
@@ -252,6 +253,7 @@ import { createMacSplatPanel } from './mac-splat-panel.ts'
 import { isMacDesktopShell, tauriCore } from './mac-splat-solve.ts'
 import { createPhoneServerPanel } from './phone-server.ts'
 import { buildFrameLayers, frameViewpoint, type FrameLayers } from './frame-photos.ts'
+import { createFrameTagPanel } from './frame-tags.ts'
 import { createPhotoInventory, type PhotoObject } from './photo-inventory.ts'
 import { framePinhole, frameRay } from '../shared/frame-projection.ts'
 import { cropPathOf } from '../shared/scan-crops.ts'
@@ -408,6 +410,17 @@ async function refreshAccountChip(): Promise<void> {
       accountState = 'off'
       chip.remove()
       return
+    }
+    // Keep both account actions separate from Place links, which can also show QR codes.
+    if (response.ok || response.status === 401) {
+      void pairingEnabled(document).then((enabled) => {
+        if (!enabled || !chip.isConnected || document.getElementById('editor-pair')) return
+        const entry = pairLink(document)
+        if (!entry) return
+        entry.id = 'editor-pair'
+        chip.before(entry)
+        if (response.status === 401 && !isNativeShell()) chip.after(enterCodeLink(document))
+      })
     }
     if (response.status === 401) accountState = 'signed-out'
     if (!response.ok) return
@@ -962,6 +975,7 @@ function initWorldScene(): void {
   scanFrames.clear()
   for (const layers of scanFrameLayers.values()) layers.dispose()
   scanFrameLayers.clear()
+  void showFrameTags(null)
   photoInventory.close()
   // selectActiveProject() asks before a switch that would drop edits. Another device deleting a scan reloads the
   // Place without asking. Either way the Edit panel says what was dropped, moves not yet saved included.
@@ -1385,7 +1399,10 @@ async function loadWorldProject(): Promise<void> {
     const pick = selectedScanId ?? scanToPickAgain
     if (pick) selectScan(pick, false, false, moveMode?.picked ?? true)
     // ?scan=…&edit=1 (the scanner's "Edit", src/ui/server-library.ts): open the Edit tab on that scan, once.
-    if (asked && query.get('edit') === '1') switchSidebarTab('edit')
+    if (asked && query.has('frame')) {
+      switchSidebarTab('scans')
+      revealDetails('evidence')
+    } else if (asked && query.get('edit') === '1') switchSidebarTab('edit')
     scanToPickAgain = null
 
     if (scopedWorld.scans.length === 0) {
@@ -5029,6 +5046,7 @@ function renderSplatList(): void {
 function selectEditableObject(obj: THREE.Object3D, openEdit = true, byPerson = true): void {
   const scan = scanForObject(obj)
   selectedScanId = scan?.manifest.scanId ?? null
+  void showFrameTags(scan?.manifest.sessionId ?? null, scan?.manifest.scanId)
   // With the Photos tab open, a thing picked in 3D narrows it to the photos that show that thing.
   if (scan && photosTabOpen()) {
     const label = typeof obj.userData['label'] === 'string' ? obj.userData['label'] : obj.name
@@ -6273,6 +6291,23 @@ function formatItemPosition(position: InventoryItem['position']): string {
   return `ENU ${position.x.toFixed(1)}, ${position.y.toFixed(1)}, ${position.z.toFixed(1)} m`
 }
 
+const showFrameTags = createFrameTagPanel(
+  document.getElementById('frame-tags')!,
+  (path, signal) => fetch(withAccessToken(path), { signal, cache: 'no-store', redirect: 'error' }),
+  path => signedMediaUrl(path, accessToken),
+  {
+    path: scanId => world ? '/worlds/' + encodeURIComponent(world.shareSlug) + '/photo-candidates/' + encodeURIComponent(scanId) : null,
+    async approve(item, label) {
+      if (!world || selectedScanId !== item.scanId || !world.scans.some(s => s.scanId === item.scanId)) throw new Error('Scan changed')
+      await postEditPatch({
+        scope: 'object', targetId: item.scanId + ':user-' + item.id, scanId: item.scanId, label,
+        create: { kind: 'object', origin: 'user', placedFrom: 'editor-photo' },
+        transform: { position: item.position },
+      })
+    },
+  },
+)
+
 function renderItemsPanel(): void {
   const list = document.getElementById('items-list')
   if (!list || !world) return
@@ -6285,6 +6320,7 @@ function renderItemsPanel(): void {
   const filter = catalogueFilterForItems()
   const filtered = catalogueIsFiltered(filter)
   const visibleScans = world.scans.filter(scanInTimeline).filter(scan => !filter.scanId || scan.scanId === filter.scanId)
+  void showFrameTags(selectedScan && visibleScans.includes(selectedScan) ? selectedScan.sessionId : null, selectedScan?.scanId)
   const itemsByScan = new Map(visibleScans.map(scan => [scan.scanId, catalogueItemsForScan(scan.scanId, filter)]))
   list.innerHTML = ''
   renderReviewComments()
@@ -6699,7 +6735,7 @@ function renderScannerShare(scan: PhoneScan | undefined): void {
   })
 }
 
-async function queueJob(type: WorldJobType): Promise<void> {
+async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
   if (!world) return
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
@@ -7942,6 +7978,27 @@ document.getElementById('btn-move')?.addEventListener('click', () => {
 })
 
 document.getElementById('job-type')?.addEventListener('change', renderJobTypeHint)
+
+document.getElementById('btn-memory-summary')?.addEventListener('click', async (event) => {
+  const button = event.currentTarget as HTMLButtonElement
+  if (!world || !selectedScanId) {
+    setGuidedStatus('Select a scan before sharing a summary.')
+    return
+  }
+  button.disabled = true
+  setGuidedStatus('Queuing label summary…')
+  try {
+    await queueJob('memory-summary')
+    renderWorldPanel()
+    setGuidedStatus('Summary queued. Check the job list for delivery status.')
+    setTimeout(() => { void refreshJobs() }, 1000)
+  } catch (error) {
+    const refused = error instanceof JobRequestRefused && (error.status === 401 || error.status === 403)
+    setGuidedStatus(refused ? 'Sign in or open an editor link to share a summary.' : 'Summary could not be queued. Check that your Scan server supports summaries.')
+  } finally {
+    button.disabled = false
+  }
+})
 
 document.getElementById('btn-queue-job')?.addEventListener('click', () => {
   void queueSelectedJob().catch(error => {

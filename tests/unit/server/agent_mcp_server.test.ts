@@ -144,6 +144,7 @@ async function connect(options: Partial<AgentMcpOptions> & { worlds?: WorldProje
   const opts: AgentMcpOptions = {
     source: options.source ?? fakeSource(options.worlds ?? [HOME, OFFICE]),
     photos: options.photos ?? false,
+    factsOnly: options.factsOnly ?? false,
     values: options.values ?? false,
     version: '9.9.9',
   }
@@ -175,8 +176,9 @@ test('initialize names the server, and every tool is read-only and closed-world'
   const { tools } = await client.listTools()
   assertEquals(tools.map((t) => t.name).sort(), [
     'count_objects', 'describe_place', 'estimate_floor_area', 'estimate_seating', 'find_object', 'get_3d_model', 'inventory',
-    'list_objects', 'list_places', 'room_colors', 'what_changed',
-  ])
+    'list_objects', 'list_places', 'room_colors', 'search_sightings', 'what_changed',
+    'compare_visits', 'get_spatial_map', 'objects_near', 'object_relations', 'measure', 'free_space', 'will_it_fit', 'route',
+  ].sort())
   for (const tool of tools) {
     assertEquals([tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint, tool.annotations?.openWorldHint], [true, false, false], tool.name)
   }
@@ -631,26 +633,36 @@ test('an object figure cites sightings list_objects returns, and an area cites s
  */
 const ID_INPUTS: Record<string, { from: string; values: (answer: Structured) => unknown[] }> = {
   place: { from: 'list_places', values: (a) => (a['places'] as Structured[]).map((p) => p['place']) },
+  earlierScan: { from: 'describe_place', values: (a) => (a['scans'] as Structured[]).map((s) => s['scan']) },
+  laterScan: { from: 'describe_place', values: (a) => (a['scans'] as Structured[]).map((s) => s['scan']) },
   scan: { from: 'describe_place', values: (a) => (a['scans'] as Structured[]).map((s) => s['scan']) },
+  frameId: { from: 'get_spatial_map', values: (a) => (a['frames'] as Structured[]).map(f => f['id']) },
   frame: { from: 'describe_place', values: (a) => (a['scans'] as Structured[]).flatMap((s) => Array.from({ length: s['frames'] as number }, (_, i) => i)) },
   area: { from: 'describe_place', values: (a) => (a['areas'] as Structured[]).map((area) => area['area']) },
 }
 /** Inputs the agent writes itself; a tool that needs one is given a value of the kind it takes. */
-const FREE_INPUTS: Record<string, unknown> = { label: 'chair', category: 'furniture', material: 'wood', color: 'red', limit: 5, offset: 0, guests: 4, query: 'chair', since: '2026-11-01' }
+const FREE_INPUTS: Record<string, unknown> = {
+  label: 'chair', category: 'furniture', material: 'wood', color: 'red', limit: 5, offset: 0, guests: 4,
+  query: 'chair', since: '2026-11-01', until: '2026-12-01', object: 'lamp', other: 'table', room: 'living room',
+  includeCandidates: true, kind: 'between', radiusM: 2, lengthM: 1, widthM: 0.5, heightM: 1.2, clearanceM: 0.1, from: 'desk', to: 'door',
+}
 
 test('every id a tool takes is one another tool returns', async () => {
-  const client = await connect({ photos: true, worlds: [HOME] })
-  const { tools } = await client.listTools()
+  const standard = await connect({ photos: true, worlds: [HOME] })
+  const comparison = await connect({ worlds: [FLAT] })
+  const { tools } = await standard.listTools()
   for (const tool of tools) {
+    const client = tool.name === 'compare_visits' ? comparison : standard
     const schema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] }
     // The tool's free inputs go with every call, so that a refusal can only be about the id.
     const free = Object.fromEntries(Object.keys(schema.properties ?? {}).filter((name) => name in FREE_INPUTS).map((name) => [name, FREE_INPUTS[name]]))
     for (const input of Object.keys(schema.properties ?? {})) {
       if (input in FREE_INPUTS) continue
-      const source = ID_INPUTS[input]
+      // Revision IDs are issued by the tool whose pages they guard.
+      const source = input === 'revision' ? { from: tool.name, values: (a: Structured) => [a['revision']] } : ID_INPUTS[input]
       assert(source !== undefined, `${tool.name} takes "${input}", which no tool is known to return`)
       assert(tools.some((t) => t.name === source.from), `${source.from} returns "${input}"`)
-      const values = source.values(structured(await client.callTool({ name: source.from, arguments: {} })))
+      const values = source.values(structured(await client.callTool({ name: source.from, arguments: input === 'revision' ? free : {} })))
       assert(values.length > 0, `${source.from} returned no ${input}`)
       // Every value returned is taken by the tool that asks for it.
       for (const value of values) {
@@ -659,7 +671,8 @@ test('every id a tool takes is one another tool returns', async () => {
       }
     }
   }
-  await client.close()
+  await standard.close()
+  await comparison.close()
 })
 
 test('without a usable key the answer is a 401 with the challenge MCP clients expect', async () => {
@@ -678,7 +691,7 @@ test('find_object: where it was last seen, with its Area, the scan and date, and
   assertEquals(((lamp!['position'] as Structured)['value'] as Structured)['x'], 3.5)
   const none = structured(await client.callTool({ name: 'find_object', arguments: { query: 'piano' } }))
   assertEquals(none['matched'], 0)
-  assert((none['notes'] as string[])[0]!.startsWith('Nothing the scans found matches'))
+  assert((none['notes'] as string[])[0]!.startsWith('No positioned object matches. Try search_sightings'))
   await client.close()
 })
 
@@ -905,4 +918,133 @@ test('room_colors with a scan id that is none of the Place\'s says so, and does 
   assert(!notes.some((n) => n.includes('No camera frames are kept')), notes.join(' | '))
   assert(((answer['objectColors'] as Structured)['overall'] as unknown[]).length > 0, 'the object colours do not depend on the scan')
   await client.close()
+})
+
+test('photo-only Quest observations are searchable and linked but never counted as positioned objects', async () => {
+  const { savedFrameTags, frameTagRevision } = await import('../../../src/shared/quest-frame-tags.ts')
+  const labels = ['chair', 'clock', 'cup', 'book', 'backpack']
+  const tags = savedFrameTags(Array.from({ length: 15 }, (_, index) => ({
+    index,
+    detections: Array.from({ length: index < 13 ? 2 : 1 }, (_, i) => ({
+      label: labels[(index + i) % 5]!, bbox: [0.1 + i * 0.5, 0.1, 0.3 + i * 0.5, 0.3], confidence: 0.86,
+    })),
+  })), 2000)
+  const input: ScanInput = { scan: HOME.scans[0]!, meta: {}, photoTags: tags, frameCount: 19 }
+  const client = await connect({ source: { ...fakeSource([HOME]), scans: async () => [input] } })
+  const ask = async (name: string, args: Structured = {}) => structured(await client.callTool({ name, arguments: args }))
+  const desc = await ask('describe_place')
+  const status = desc['readiness'] as Structured
+  assertEquals([status['frames'], status['taggedPhotos'], status['sightings'], status['categories'], status['positionedObjects']], [19, 15, 28, 5, 0])
+  assertEquals(((await ask('count_objects'))['total'] as Structured)['value'], 0)
+  assertEquals((await ask('estimate_seating', { guests: 2 }))['enough'], 'unsure')
+  const found = await ask('find_object', { query: 'chair' })
+  assertEquals(found['matched'], 0)
+  assert(JSON.stringify(found['notes']).includes('search_sightings'))
+  const all = await ask('search_sightings')
+  assert(JSON.stringify(all['notes']).includes('no inventory identity link'))
+  assertEquals([all['sightings'], all['taggedPhotos'], all['categories'], all['uniqueObjects']], [28, 15, 5, null])
+  const page = await ask('search_sightings', { scan: 'scan-home', label: 'chairs', limit: 2 })
+  assertEquals([page['sightings'], page['nextOffset']], [5, 2])
+  const row = (page['rows'] as Structured[])[1]!
+  assertEquals([row['frameIndex'], row['detectionIndex'], row['detectorScore']], [4, 1, 0.86])
+  assertEquals(row['bbox'], tags[4]!.detections[1]!.bbox)
+  const digest = await frameTagRevision('sess-scan-home', tags[4]!)
+  assertEquals(row['path'], `/viewer.html?world=home&scan=scan-home&frame=4&detection=1&revision=${digest}`)
+  assert(!JSON.stringify(page).includes('sess-scan-home'))
+  assertEquals(row['inventoryObjectId'], null)
+  const args = { scan: 'scan-home', label: 'chairs', revision: page['revision'], offset: 2 }
+  const next = await ask('search_sightings', args)
+  assertEquals([(next['rows'] as unknown[]).length, next['nextOffset']], [3, null])
+  assertEquals((await ask('search_sightings', { since: '2026-12-01' }))['sightings'], 0)
+  assertEquals((await ask('search_sightings', { until: '2026-11-30' }))['sightings'], 0)
+  for (const bad of [{ scan: 'scan-office' }, { label: '' }, { since: '2026-12-02', until: '2026-12-01' }, { offset: 2 }, { limit: 26 }, { unknown: 'arg' }]) {
+    const result = await client.callTool({ name: 'search_sightings', arguments: bad })
+    assert(result.isError, JSON.stringify(bad))
+  }
+  tags[4]!.detections.reverse()
+  assert(digest !== await frameTagRevision('sess-scan-home', tags[4]!))
+  assert((await client.callTool({ name: 'search_sightings', arguments: args })).isError)
+  await client.close()
+})
+
+test('a restricted connection omits images, spatial coordinates, boxes, model links and values', async () => {
+  const photoTags = [{ index: 3, detections: [{ label: 'chair', confidence: 0.71, bbox: [0, 0, 0.3, 0.35] as [number, number, number, number] }] }]
+  const client = await connect({
+    photos: true, values: true, factsOnly: true,
+    source: { ...fakeSource([FLAT]), scans: async () => INPUTS['flat']!.map(input => ({ ...input, photoTags })) },
+  })
+  const names = (await client.listTools()).tools.map(tool => tool.name)
+  for (const name of ['get_scan_photo', 'get_3d_model', 'compare_visits', 'get_spatial_map', 'measure', 'objects_near']) assert(!names.includes(name))
+  for (const [name, args] of [
+    ['search_sightings', {}], ['list_objects', {}], ['find_object', { query: 'lamp' }],
+    ['inventory', {}], ['what_changed', { since: '2026-11-10' }], ['describe_place', {}],
+  ] as const) {
+    const result = await client.callTool({ name, arguments: args })
+    assert(!result.isError, name)
+    const data = structured(result)
+    assert(!/"(?:position|bbox|currency|x|y|z|estimatedValue)"|"USD"/.test(JSON.stringify(data)), name)
+    if (name === 'search_sightings') assert(JSON.stringify(data).includes('/viewer.html?world=flat&scan='))
+    if (name === 'inventory') assertEquals(data['values'], false)
+  }
+  await client.close()
+})
+
+test('a request loses evidence when the final access check fails', async () => {
+  const client = await connect({ source: { ...fakeSource([HOME]), observationsCurrent: async () => false } })
+  for (const name of ['describe_place', 'search_sightings', 'compare_visits']) {
+    const result = await client.callTool({ name, arguments: {} })
+    assert(result.isError)
+    assert(!result.structuredContent)
+  }
+  await client.close()
+})
+
+test('compare_visits pages current matched IDs and cites both observations without turning a missed object into a removal', async () => {
+  const client = await connect({ worlds: [FLAT] })
+  const call = async (args: Structured = {}) => structured(await client.callTool({ name: 'compare_visits', arguments: args }))
+  const result = await call({ earlierScan: 'flat-1', laterScan: 'flat-2', area: 'area-living' })
+  assertEquals(result['status'], 'available')
+  const rows = result['rows'] as Structured[]
+  const lamp = rows.find(row => row['label'] === 'lamp')!
+  const drill = rows.find(row => row['label'] === 'drill')!
+  assertEquals(lamp['comparison'], 'position-differs')
+  const distance = lamp['distance'] as Structured
+  assertEquals([distance['unit'], distance['value']], ['m', 0.5])
+  assertEquals(distance['evidence'], [(lamp['earlier'] as Structured)['observation'], (lamp['later'] as Structured)['observation']])
+  assertEquals([drill['comparison'], drill['later'], (drill['lastObserved'] as Structured)['scan']], ['unobserved-later', null, 'flat-1'])
+  const page = await call({ limit: 1 })
+  const more = { offset: page['nextOffset'] }
+  assertEquals((await call({ ...more, revision: page['revision'] }))['rows'], rows.slice(1))
+  assertEquals((await call(more))['status'], 'unknown')
+  assertEquals((await call({ ...more, revision: '0'.repeat(32) }))['status'], 'unknown')
+  for (const args of [{ earlierScan: 'another-place' }, { laterScan: 'flat-1' }, { earlierScan: 'flat-2' }, { area: 'area-study' }]) {
+    assertEquals((await call(args))['rows'], [])
+  }
+  await client.close()
+})
+
+test('compare_visits refuses unaligned, duplicate, provisional, nonmetric or unmatched walks and leaves ambiguous matches for review', async () => {
+  const input = INPUTS['flat']!
+  let scans = [...input]
+  const client = await connect({ source: { ...fakeSource([FLAT]), scans: async () => scans } })
+  for (const patch of [
+    { calibrationOutsidePlaceFrame: true as const }, { calibrationStatus: 'provisional' as const },
+    { calibrationFrameId: 'other' }, { scaleKind: 'arbitrary' as const }, { areaId: 'other' },
+    { sessionId: input[0]!.scan.sessionId }, { capturedAt: 'invalid' },
+  ]) {
+    scans = [
+      { ...input[0]!, scan: { ...input[0]!.scan, calibrationFrameId: 'here' } },
+      { ...input[1]!, scan: { ...input[1]!.scan, ...patch } },
+    ]
+    const result = structured(await client.callTool({ name: 'compare_visits', arguments: {} }))
+    assertEquals([result['status'], result['rows']], ['unknown', []])
+  }
+  await client.close()
+  const stored = await connect({ worlds: [HOUSE, DRIFT] })
+  const house = structured(await stored.callTool({ name: 'compare_visits', arguments: { place: 'house' } }))
+  assertEquals(house['status'], 'unknown')
+  const drift = structured(await stored.callTool({ name: 'compare_visits', arguments: { place: 'drift' } }))
+  const [ambiguous] = drift['rows'] as Structured[]
+  assertEquals([ambiguous!['comparison'], ambiguous!['distance']], ['needs-review', null])
+  await stored.close()
 })

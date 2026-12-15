@@ -119,12 +119,13 @@ test('every client has a title, where it goes and steps, and a value that cannot
   assert.throws(() => agentSetup('claude-code', { url: URL_, key: 'a"b' }))
 })
 
-test("the Share menu opens the page for this Place with the edit link's token, else the view link's", () => {
+test("the Share menu retains an explicit editor link without copying generated credentials", () => {
   assert.equal(
     agentsPageHref({ editor: 'https://h.ts.net:5173/editor?world=home&token=editor-1', viewer: 'https://h.ts.net:5173/editor?world=home&token=viewer-1' }),
-    '/agents.html?world=home&token=editor-1',
+    '/agents.html?world=home',
   )
-  assert.equal(agentsPageHref({ viewer: 'https://h.ts.net:5173/editor?world=home&token=viewer-1' }), '/agents.html?world=home&token=viewer-1')
+  assert.equal(agentsPageHref({ viewer: 'https://h.ts.net:5173/editor?world=home&token=viewer-1' }), '/agents.html?world=home')
+  assert.equal(agentsPageHref({ editor: '/editor?world=home&token=editor-1' }, '?world=home&token=editor-1'), '/agents.html?world=home&token=editor-1')
   assert.equal(agentsPageHref(null), '/agents.html')
   assert.equal(agentsPageHref({ editor: 'not a link' }), '/agents.html')
 })
@@ -148,9 +149,9 @@ test('source shape: the page reads the Scan server through apiUrl() signed in as
   assert.match(page, /^import '\.\.\/shared\/shell-sign-in\.ts'$/m, 'the app\'s Bearer token rides on the reads')
   assert.match(page, /withToken\(editorPath\(/, 'Back opens viewer.html in the app, where /editor is not rewritten')
   assert.match(page, /^back\.href = pageWorld \? .+ : editorPath\(\)$/m, 'with no Place too, not left at agents.html\'s /editor')
-  // Every other request the page makes is to that endpoint, through agent-check.ts, which asks the address it is given.
+  // Reading and issuing grants use a Place token. Filing sends only the app session. MCP uses the selected endpoint.
   const fetches = [...page.matchAll(/\bfetch\(([^,)]+)/g)].map((m) => m[1])
-  assert.deepEqual(fetches, ['apiUrl(withToken(path'])
+  assert.deepEqual(fetches, ['apiUrl(withToken(path', 'apiUrl(withToken(path', 'apiUrl(path'])
   for (const call of page.matchAll(/\b(?:probeAgentAccess|mcpCall)\(([^,)]*)/g)) assert.equal(call[1], 'endpoint')
   const check = readFileSync(join(ROOT, 'src/agents/agent-check.ts'), 'utf8')
   assert.deepEqual([...check.matchAll(/\bfetchFn\(([^,)]+)/g)].map((m) => m[1]), ['endpoint', 'endpoint'])
@@ -175,7 +176,7 @@ test('source shape: the page is built, served beside the editor, and linked from
 
 const ORIGIN = 'https://scan.example'
 /** A made-up view token. */
-const PLACE_KEY = 'viewer-key-0001'
+const PLACE_KEY = 'viewer-facts-0001'
 
 async function until(done: () => boolean): Promise<void> {
   for (let turn = 0; turn < 500 && !done(); turn++) await new Promise((resolve) => setImmediate(resolve))
@@ -195,10 +196,15 @@ async function agentsPage(t: TestContext, copy: string) {
     return element
   }
   for (const id of ['places', 'client-tabs', 'client-where', 'client-steps', 'client-notes', 'test-result', 'server-status', 'endpoint', 'questions']) add(id)
+  for (const name of ['grant-result','grant-list','place-preview','scan-preview']) add(name)
+  add('grant-days','select').value = '7'
+  add('grant-scope','select').value = 'facts'
+  add('grant-create','button').disabled = true
   add('client-snippet', 'pre').className = 'masked' // as agents.html ships it
   add('back-to-editor', 'a')
   const row = add('snippet-row')
   add('copy-snippet', 'button', row).disabled = true
+  add('copy-private-key', 'button', row).disabled = true
   add('reveal-snippet', 'button', row)
   add('test-connection', 'button').disabled = true
 
@@ -207,7 +213,10 @@ async function agentsPage(t: TestContext, copy: string) {
     asked.push({ url: String(input), init })
     const path = new URL(String(input), ORIGIN).pathname
     if (path === '/worlds') return Response.json([{ shareSlug: 'home', name: 'Home', scanCount: 1 }])
-    if (path === '/worlds/home/share') return Response.json({ links: { viewer: `${ORIGIN}/editor?world=home&token=${PLACE_KEY}` } })
+    if (path === '/worlds/home/members') {
+      if (init?.method === 'POST') return Response.json({ token: PLACE_KEY, member: { agentScope: 'facts', expiresAt: '2099-01-01' } })
+      return Response.json({ enabled: true, assigned: true, scans: 1, members: [] })
+    }
     // What /api/mcp says to a request with no key.
     return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Companion Scan needs a key.' } }, { status: 401 })
   })
@@ -219,7 +228,9 @@ async function agentsPage(t: TestContext, copy: string) {
 
   await import(`../../../src/agents/agents-page.ts?${copy}`)
   const byId = (id: string): FakeElement => doc.getElementById(id)!
-  await until(() => !byId('copy-snippet').disabled && byId('server-status').children.length > 0)
+  await until(() => !byId('grant-create').disabled && byId('server-status').children.length > 0)
+  assert.equal(byId('copy-snippet').disabled, true)
+  assert.equal(asked.some(r => r.url.includes('/share')), false)
   return { doc, byId, asked }
 }
 
@@ -227,9 +238,15 @@ test('the page keeps the key off the screen until it is shown, in the steps and 
   const { doc, byId } = await agentsPage(t, 'key')
   // OpenClaw's first step is the one that carries the key.
   byId('client-tabs').children.find((tab) => tab.textContent === 'OpenClaw')!.click()
+  byId('grant-create').click()
+  await until(() => !byId('copy-snippet').disabled)
   const steps = byId('client-steps')
   const fields = () => doc.body.byClass('copy-fallback')
 
+  assert.equal(byId('copy-private-key').disabled, false)
+  byId('copy-private-key').click()
+  await until(() => fields().length > 0)
+  assert.deepEqual(fields().map(box => box.className), ['copy-fallback is-secret'])
   assert.match(steps.textContent, /COMPANION_SCAN_KEY=••••••••/)
   assert.equal(steps.textContent.includes(PLACE_KEY), false)
   byId('copy-snippet').click()
@@ -253,4 +270,25 @@ test('the access check sends no cookies, so a sign-in in front of the server is 
   assert.equal(probes[0]!.init?.credentials, 'omit')
   assert.equal(new Headers(probes[0]!.init?.headers).has('Authorization'), false, 'and no key')
   assert.equal(byId('server-status').children[0]!.textContent, 'Agent access is on')
+})
+
+test('OpenCode v2 uses mcp.servers and reads the secret from the agent environment', () => {
+  const setup = agentSetup('opencode', input)
+  const entry = JSON.parse(setup.snippet).mcp.servers['companion-scan']
+  assert.deepEqual(entry, { type: 'remote', url: URL_, oauth: false, headers: { Authorization: 'Bearer {env:COMPANION_SCAN_KEY}' } })
+  assert.ok(!setup.snippet.includes(KEY))
+  assert.ok(setup.steps[0]!.includes(KEY))
+})
+
+test('a Hub setup can pin its own browser origin to a separate HTTPS tailnet MCP listener', () => {
+  const web = 'https://scan.example.org'
+  const page = web + '/agents.html?endpoint=https://wrong.example.org&token=test'
+  const vpn = 'https://scan.example.ts.net:18444'
+  assert.equal(agentEndpoint('', page, web, vpn), vpn + '/api/mcp')
+  assert.equal(agentEndpoint('', page, 'https://other.example.org', vpn), web + '/api/mcp')
+  assert.equal(agentEndpoint('https://another.example.org', page, web, vpn), 'https://another.example.org/api/mcp')
+  for (const invalid of ['http://scan.example.ts.net', 'https://public.example.org', 'bad', vpn + '?token=X',
+    vpn + '/another', 'https://user@scan.example.ts.net', 'https://scan.example.ts.net.invalid']) {
+    assert.equal(agentEndpoint('', page, web, invalid), web + '/api/mcp')
+  }
 })

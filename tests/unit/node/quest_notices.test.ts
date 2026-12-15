@@ -26,9 +26,12 @@ import {
   META_SPATIAL_SDK_NOTICE,
   QUEST_LICENCES,
   QUEST_LOCKFILE,
+  QUEST_NANODET_NAME,
   QUEST_OPENXR_HEADERS,
   QUEST_OPENXR_HEADERS_DIR,
   QUEST_PRODUCT,
+  QUEST_QR_NAME,
+  QUEST_QR_SOURCE,
   TEXTS_DIR,
   androidLicenceTexts,
   cachedAars,
@@ -185,7 +188,7 @@ test('every library the Quest lockfile pins has exactly one licence entry, so th
     .filter((name) => entriesFor(name).length !== 1)
   assert.deepEqual(problems, [], 'a pinned library with no licence entry stops the notices: check its licence, then add it to QUEST_LICENCES')
   const licenceOf = (name: string) => entriesFor(name)[0]?.licence
-  for (const module of ['', '-isdk', '-splat', '-toolkit', '-vr']) {
+  for (const module of ['', '-isdk', '-mruk', '-physics', '-splat', '-toolkit', '-vr']) {
     assert.equal(licenceOf(`com.meta.spatial:meta-spatial-sdk${module}`), 'Meta Platform Technologies SDK License Agreement (proprietary)', `meta-spatial-sdk${module}`)
   }
   assert.equal(licenceOf('com.microsoft.onnxruntime:onnxruntime-android'), 'MIT')
@@ -196,12 +199,12 @@ test('a library no entry spells out stops the Quest notices, even one from a fam
   const { readMetaSdk } = standIn()
   const lockfile = [
     lockLine('org.jetbrains.kotlinx:kotlinx-coroutines-play-services', '1.10.1'),
-    lockLine('com.meta.spatial:meta-spatial-sdk-physics', '0.15.0'),
+    lockLine('com.meta.spatial:meta-spatial-sdk-unreviewed', '0.15.0'),
     lockLine('com.squareup.okhttp3:okhttp', '4.9.1'),
     '',
   ].join('\n')
   assert.throws(() => build({ lockfile, readMetaSdk }),
-    /no known licence: com\.meta\.spatial:meta-spatial-sdk-physics:0\.15\.0, org\.jetbrains\.kotlinx:kotlinx-coroutines-play-services:1\.10\.1\. .*QUEST_LICENCES/)
+    /no known licence: com\.meta\.spatial:meta-spatial-sdk-unreviewed:0\.15\.0, org\.jetbrains\.kotlinx:kotlinx-coroutines-play-services:1\.10\.1\. .*QUEST_LICENCES/)
   assert.throws(() => build({ lockfile: 'empty=\n', readMetaSdk }), /pins no library for releaseRuntimeClasspath/)
 })
 
@@ -214,8 +217,8 @@ test("a BOM the lockfile pins is left out of the Quest notices, as it is of the 
     '',
   ].join('\n')
   const { notices, metaSdkNotices } = build({ lockfile, readMetaSdk })
-  assert.deepEqual(notices.components.map((c) => c.name), ['com.microsoft.onnxruntime:onnxruntime-android', QUEST_OPENXR_HEADERS.name],
-    'a BOM, even one no entry names, is not listed and does not stop the notices; the vendored OpenXR headers follow the libraries')
+  assert.deepEqual(notices.components.map((c) => c.name), ['com.microsoft.onnxruntime:onnxruntime-android', QUEST_OPENXR_HEADERS.name, QUEST_QR_NAME, QUEST_NANODET_NAME],
+    'the vendored components follow the libraries and the BOM is omitted')
   assert.deepEqual(entriesFor('org.jetbrains.kotlinx:kotlinx-serialization-bom'), [], 'the table names no BOM')
   assert.deepEqual(asked, [], 'with no SDK module pinned, no AAR is read')
   assert.equal(metaSdkNotices, null)
@@ -317,7 +320,7 @@ test('the Quest notices list each pinned library once, by name, at its pinned ve
   // Every pin but the BOMs, once, in order of name.
   assert.ok(pins.some((l) => l.artifact.endsWith('-bom')), 'control: the lockfile pins BOMs')
   const names = pins.filter((l) => !l.artifact.endsWith('-bom')).map((l) => `${l.group}:${l.artifact}`).sort()
-  assert.deepEqual(notices.components.map((c) => c.name), [...names, QUEST_OPENXR_HEADERS.name], 'the libraries, then the vendored OpenXR headers')
+  assert.deepEqual(notices.components.map((c) => c.name), [...names, QUEST_OPENXR_HEADERS.name, QUEST_QR_NAME, QUEST_NANODET_NAME], 'the libraries, then the OpenXR headers, Kotlin QR port and NanoDet')
   assert.ok(!notices.components.some((c) => c.name.endsWith('-bom')), 'no BOM is listed: it puts nothing in the APK')
   for (const component of notices.components.slice(0, names.length)) {
     const pin = pins.find((l) => `${l.group}:${l.artifact}` === component.name)!
@@ -343,10 +346,43 @@ test('the Quest notices list each pinned library once, by name, at its pinned ve
   assert.ok(printed.includes(`\n== Components no package manager lists ==\n\n* ${QUEST_OPENXR_HEADERS.name} 1.1.65: Apache-2.0 OR MIT\n`),
     'the OpenXR headers, as vendored code')
   const sdkModules = notices.components.filter((c) => c.name.startsWith('com.meta.spatial:')).map((c) => `${c.name} ${c.version}`)
-  assert.equal(sdkModules.length, 5)
+  assert.equal(sdkModules.length, 7)
   assert.ok(printed.includes(`\n---- Applies to: ${sdkModules.join(', ')}\n\n${META_SPATIAL_SDK_NOTICE}\n\n---- Applies to: ${sdkModules.join(', ')}\n\n${META_AGREEMENT}\n`),
     "the SDK's notice under its modules' names, then its agreement")
   assert.match(renderNotices(notices, '0.1.0'), /^Companion Scan 0\.1\.0 - third-party notices\n/, 'the first line names Companion Scan unless told otherwise')
+})
+
+test('the Quest model matches the pinned OpenCV Zoo weights and carries their Apache licence in the reader', () => {
+  const assets = 'meta/app/src/main/assets/'
+  const model = readFileSync(join(ROOT, assets, 'nanodet.onnx'))
+  const sha = createHash('sha256').update(model).digest('hex')
+  assert.equal(sha, '4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186')
+  const notice = read(assets + 'NANODET-LICENSE.txt').replace(/\r\n/g, '\n')
+  assert.ok(notice.includes(sha))
+  // The upstream LICENSE starts with a newline.
+  const text = notice.slice(notice.indexOf('\n\n') + 1)
+  assert.equal(createHash('sha256').update(text).digest('hex'), 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30')
+  const { notices } = build({ lockfile: lockLine('com.microsoft.onnxruntime:onnxruntime-android', '1.32.0') })
+  const entry = notices.components.find((c) => c.name === QUEST_NANODET_NAME)!
+  assert.equal(entry.licence, 'Apache-2.0')
+  assert.equal(entry.version, '2022nov')
+  assert.ok(entry.source && notice.includes(entry.source))
+  assert.deepEqual(entry.texts.map((id) => notices.texts[id]), [notice.trim()])
+  assert.ok(renderNotices(notices, '0.1.0', { product: QUEST_PRODUCT }).includes(notice.trim()))
+})
+
+test('the Quest APK notices reproduce the full MIT permission notice of the Kotlin QR generator', () => {
+  const { notices } = build({ lockfile: lockLine('com.microsoft.onnxruntime:onnxruntime-android', '1.32.0') })
+  const source = read(QUEST_QR_SOURCE)
+  const header = source.slice(2, source.indexOf('*/')).split('\n').map((line) => line.replace(/^ *\* ?/, '')).join('\n').trim()
+  assert.match(header, /Copyright \(c\) Project Nayuki\. \(MIT License\)/)
+  assert.ok(header.includes('this permission notice shall be included'))
+  const entry = notices.components.find((c) => c.name === QUEST_QR_NAME)!
+  assert.equal(entry.group, 'vendored')
+  assert.equal(entry.licence, 'MIT')
+  assert.deepEqual(entry.texts.map((id) => notices.texts[id]), [header])
+  const printed = renderNotices(notices, '0.1.0', { product: QUEST_PRODUCT })
+  assert.equal(printed.split(header).length, 2, 'the printed APK notices include the entire header once')
 })
 
 /** A file's git blob SHA, as `git hash-object` gives it: the SHA-1 of "blob <size>\0" and the bytes. */
@@ -412,10 +448,10 @@ test("the Quest notices are written with the SDK's own agreement, and its notice
     assert.ok(agreement.startsWith(`${META_AGREEMENT}\n`))
     assert.ok(agreement.includes(META_COPYRIGHT), 'the agreement carries the same copyright notice')
     assert.ok(text.includes(`\n\n${agreement}\n`), 'the agreement as the AAR carries it')
-    assert.equal(text.split(META_AGREEMENT + '\n').length - 1, 1, 'printed once for the five modules')
+    assert.equal(text.split(META_AGREEMENT + '\n').length - 1, 1, 'printed once for the seven modules')
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'third-party-notices.json'), 'utf8')), JSON.parse(JSON.stringify(notices)), 'and the JSON a merge reads')
-    assert.equal(notices.components.length, locked().filter((l) => !l.artifact.endsWith('-bom')).length + 1, 'every pin but the BOMs, and the OpenXR headers')
-    assert.deepEqual(notices.components.filter((c) => c.group !== 'quest').map((c) => c.name), [QUEST_OPENXR_HEADERS.name])
+    assert.equal(notices.components.length, locked().filter((l) => !l.artifact.endsWith('-bom')).length + 3, 'the pinned libraries, OpenXR headers, Kotlin QR port and NanoDet model')
+    assert.deepEqual(notices.components.filter((c) => c.group !== 'quest').map((c) => c.name), [QUEST_OPENXR_HEADERS.name, QUEST_QR_NAME, QUEST_NANODET_NAME])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

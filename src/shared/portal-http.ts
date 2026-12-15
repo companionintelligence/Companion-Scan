@@ -51,7 +51,7 @@ function readJson(text: string): unknown {
  * src/shared/shell-sign-in.ts) is in the path. It passes requests to any origin but the Scan server through untouched.
  * No cookie goes: the Portal is told who this is by the tokens alone.
  */
-export function fetchTransport(fetchFn?: typeof fetch, timeoutMs = PORTAL_TIMEOUT_MS): PortalTransport {
+export function fetchTransport(fetchFn?: typeof fetch, timeoutMs = PORTAL_TIMEOUT_MS, pinned = false): PortalTransport {
   return async ({ url, method, headers, body }) => {
     const send = fetchFn ?? globalThis.fetch
     const res = await send(url, {
@@ -59,6 +59,7 @@ export function fetchTransport(fetchFn?: typeof fetch, timeoutMs = PORTAL_TIMEOU
       headers,
       body,
       credentials: 'omit',
+      ...(pinned ? { redirect: 'error' as const } : {}),
       cache: 'no-store',
       signal: AbortSignal.timeout(timeoutMs),
     })
@@ -73,6 +74,7 @@ export interface NativeHttpPlugin {
     method: string
     headers: Record<string, string>
     data?: string
+    disableRedirects?: boolean
     connectTimeout?: number
     readTimeout?: number
   }): Promise<{ status: number; data?: unknown }>
@@ -84,7 +86,7 @@ export interface NativeHttpPlugin {
  * status, as fetch does, and rejects when no answer came. Its body is JSON already parsed when the answer said it was
  * JSON, and text otherwise.
  */
-export function nativeTransport(http: NativeHttpPlugin, timeoutMs = PORTAL_TIMEOUT_MS): PortalTransport {
+export function nativeTransport(http: NativeHttpPlugin, timeoutMs = PORTAL_TIMEOUT_MS, pinned = false): PortalTransport {
   return async ({ url, method, headers, body }) => {
     let timer: ReturnType<typeof setTimeout> | undefined
     // The plugin's own timeouts end a slow connection; this ends a call that never comes back at all, so a renewal
@@ -97,6 +99,7 @@ export function nativeTransport(http: NativeHttpPlugin, timeoutMs = PORTAL_TIMEO
       method,
       headers: headers ?? {},
       ...(body === undefined ? {} : { data: body }),
+      ...(pinned ? { disableRedirects: true } : {}),
       connectTimeout: timeoutMs,
       readTimeout: timeoutMs,
     })
@@ -117,9 +120,9 @@ function nativeHttp(): NativeHttpPlugin | null {
 }
 
 /** How this build reaches the Portal: native HTTP in the phone apps, fetch everywhere else. */
-export function portalTransport(): PortalTransport {
+export function portalTransport({ pinned = false }: { pinned?: boolean } = {}): PortalTransport {
   const http = nativeHttp()
-  return http ? nativeTransport(http) : fetchTransport()
+  return http ? nativeTransport(http, PORTAL_TIMEOUT_MS, pinned) : fetchTransport(undefined, PORTAL_TIMEOUT_MS, pinned)
 }
 
 /** `fields` as a form body (application/x-www-form-urlencoded): how OAuth token and revocation requests are sent. */

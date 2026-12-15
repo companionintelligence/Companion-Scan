@@ -13,7 +13,7 @@
  * VEC3, no negative SCALE value, OPACITY in 0..1.
  */
 
-import { FLOAT, BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT, UNSIGNED_INT, parseGlb, readAccessor, type ParsedGlb } from '../../src/shared/glb-read.ts'
+import { FLOAT, BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT, UNSIGNED_INT, parseGlb, readAccessor, accessorValues, type ParsedGlb } from '../../src/shared/glb-read.ts'
 
 export { parseGlb, readAccessor, type ParsedGlb }
 
@@ -22,6 +22,15 @@ const SPLAT = 'KHR_gaussian_splatting'
 // A GLB's JSON, read field by field below.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
+
+function firstInvalid(glb: ParsedGlb, index: number, invalid: (element: number[]) => boolean): number {
+  let offset = 0
+  for (const element of accessorValues(glb, index)) {
+    if (invalid(element)) return offset
+    offset++
+  }
+  return -1
+}
 
 /** The contract's problems with a layer file or a bundle; empty when there are none. */
 export function checkLayerContract(bytes: Uint8Array): string[] {
@@ -98,7 +107,7 @@ export function checkLayerContract(bytes: Uint8Array): string[] {
     /** Notes the first element of an accessor with a component outside lo..hi, or one that is not a number. */
     const expectRange = (index: number | null, lo: number, hi: number, semantic: string, problem: string) => {
       if (index === null) return
-      const off = readAccessor(glb, index).findIndex((v) => !v.every((c) => c >= lo && c <= hi))
+      const off = firstInvalid(glb, index, (v) => !v.every((c) => Number.isFinite(c) && c >= lo && c <= hi))
       if (off !== -1) problems.push(`${semantic}[${off}] ${problem}`)
     }
 
@@ -107,11 +116,19 @@ export function checkLayerContract(bytes: Uint8Array): string[] {
       const accessor = json.accessors[position]
       if (!Array.isArray(accessor.min) || !Array.isArray(accessor.max)) problems.push('POSITION has no min/max')
       else {
-        const values = readAccessor(glb, position)
+        const lower = [Infinity, Infinity, Infinity]
+        const upper = [-Infinity, -Infinity, -Infinity]
+        for (const p of accessorValues(glb, position)) {
+          for (let c = 0; c < 3; c++) {
+            lower[c] = Math.min(lower[c], p[c])
+            upper[c] = Math.max(upper[c], p[c])
+          }
+        }
         for (let c = 0; c < 3; c++) {
-          const lo = Math.min(...values.map((v) => v[c]))
-          const hi = Math.max(...values.map((v) => v[c]))
-          if (Math.abs(lo - accessor.min[c]) > 1e-6 * Math.max(1, Math.abs(lo)) || Math.abs(hi - accessor.max[c]) > 1e-6 * Math.max(1, Math.abs(hi))) {
+          const lo = lower[c]
+          const hi = upper[c]
+          if (![lo, hi, accessor.min[c], accessor.max[c]].every(Number.isFinite)
+              || Math.abs(lo - accessor.min[c]) > 1e-6 * Math.max(1, Math.abs(lo)) || Math.abs(hi - accessor.max[c]) > 1e-6 * Math.max(1, Math.abs(hi))) {
             problems.push(`POSITION min/max do not bound the data on axis ${c}`)
           }
         }
@@ -121,7 +138,7 @@ export function checkLayerContract(bytes: Uint8Array): string[] {
     if (layer.type === 'lidar-points') {
       expectRange(expect('COLOR_0', ['VEC3'], [FLOAT, UNSIGNED_BYTE], true), 0, 1, 'COLOR_0', 'is outside 0..1')
       const confidence = expect('_CONFIDENCE', ['SCALAR'], [FLOAT, UNSIGNED_BYTE], true)
-      if (confidence !== null && readAccessor(glb, confidence).some(([v]) => !(v >= 0 && v <= 1))) problems.push('_CONFIDENCE is outside 0..1')
+      if (confidence !== null && firstInvalid(glb, confidence, ([v]) => !(v >= 0 && v <= 1)) !== -1) problems.push('_CONFIDENCE is outside 0..1')
       if (attributes['_KEYFRAME'] !== undefined) expect('_KEYFRAME', ['SCALAR'], [UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT], false)
       if (layer.encoding !== 'gltf-points') problems.push(`a lidar layer's encoding is ${layer.encoding}`)
     } else if (layer.type === 'gaussian-splat') {
@@ -151,7 +168,7 @@ export function checkLayerContract(bytes: Uint8Array): string[] {
         complete = complete && present.every(Boolean)
       }
       if (rotation !== null && json.accessors[rotation].componentType === FLOAT) {
-        const off = readAccessor(glb, rotation).findIndex((q) => Math.abs(Math.hypot(...q) - 1) > 1e-4)
+        const off = firstInvalid(glb, rotation, (q) => !(Math.abs(Math.hypot(...q) - 1) <= 1e-4))
         if (off !== -1) problems.push(`${SPLAT}:ROTATION[${off}] is not a unit quaternion`)
       }
       if (layer.encoding !== SPLAT) problems.push(`a splat layer's encoding is ${layer.encoding}`)

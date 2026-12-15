@@ -206,6 +206,19 @@ class EstimatesDrawn(unittest.TestCase):
             self.assertEqual(len(Dxf((out / "plan.dxf").read_text()).entities("LINE", "OPENINGS")), 2)
             self.assertEqual(json.loads((out / "plan.json").read_text()), plan, "the JSON is read, not written")
 
+    def test_partial_plan_redraw_states_coverage_and_omits_north(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            plan = {"units": "m", "walls": WALLS[:2], "rooms": [], "missingCoverage": ["floor", "walls"]}
+            (out / "plan.json").write_text(json.dumps(plan))
+            worker.draw_from_plan(out / "plan.json", out / "plan.svg", out / "plan.dxf")
+            svg = (out / "plan.svg").read_text()
+            notes = " ".join(Dxf((out / "plan.dxf").read_text()).texts("NOTES"))
+            self.assertNotIn(">N</text>", svg)
+            for drawing in (svg, notes):
+                self.assertIn("Height unavailable", drawing)
+                self.assertIn("Area unavailable", drawing)
+
     def test_from_plan_refuses_a_file_that_is_not_a_plan_and_a_run_still_needs_its_cloud(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -477,6 +490,55 @@ class WallsOfAWalkedRoom(unittest.TestCase):
                             "--out-svg", str(out / "plan.svg"), "--up-axis", "y", "--units", "m"], check=True, capture_output=True)
             return json.loads((out / "plan.json").read_text())
 
+    def test_walls_and_dense_furniture_do_not_set_the_height(self):
+        np = worker.np
+        cloud = walked_cloud((0, 0, 0, 4, 2.5, 3), self.ROUND, rays=6000)
+        walls = cloud[(cloud[:, 1] > 0.15) & (cloud[:, 1] < 2.35)]
+        rng = np.random.default_rng(12)
+        # More returns from two shelves than from any individual wall.
+        shelves = rng.uniform([1.2, 0, 1.0], [2.4, 1, 1.8], size=(60000, 3))
+        shelves[:, 1] = np.where(shelves[:, 1] < .5, .8, 1.8)
+        plan = self.plan(np.vstack([walls, shelves]))
+        self.assertEqual(plan["missingCoverage"], ["floor", "ceiling"])
+        self.assertIsNone(plan["floorZ"])
+        self.assertIsNone(plan["ceilingZ"])
+        self.assertIsNone(plan["ceilingHeightM"])
+        self.assertAlmostEqual(plan["areaM2"], 12, delta=.4)
+
+    def test_wall_free_patches_cannot_establish_a_room_height(self):
+        # A close-up of two horizontal shelves supports two planes, neither one a room boundary.
+        points = worker.np.random.default_rng(2).uniform([0, 0, 0], [2, 1, 1.5], size=(10000, 3))
+        points[:, 1] = worker.np.where(points[:, 1] < .5, .9, 1.7)
+        plan = self.plan(points)
+        self.assertEqual(plan["wallCount"], 0)
+        self.assertEqual(plan["missingCoverage"], ["floor", "ceiling", "walls"])
+        self.assertIsNone(plan["floorZ"])
+        self.assertIsNone(plan["ceilingZ"])
+        self.assertIsNone(plan["ceilingHeightM"])
+
+    def test_one_horizontal_surface_does_not_imply_the_other(self):
+        cloud = walked_cloud((0, 0, 0, 4, 2.5, 3), self.ROUND, rays=6000)
+        for missing, select in [("floor", cloud[:, 1] > .1), ("ceiling", cloud[:, 1] < 2.4)]:
+            with self.subTest(missing=missing):
+                plan = self.plan(cloud[select])
+                self.assertEqual(plan["missingCoverage"], [missing])
+                self.assertIsNone(plan["ceilingHeightM"])
+                self.assertEqual(plan["floorZ"], None if missing == "floor" else 0)
+                self.assertEqual(plan["ceilingZ"], None if missing == "ceiling" else 2.5)
+
+    def test_furnished_room_with_an_unseen_wall_has_no_invented_outline(self):
+        # Side tables, shelving and a tall cabinet. Removing the back wall leaves plenty of false closing lines.
+        furniture = [(.3, 0, .4, 1, .7, 1), (2.9, 0, 1.8, 3.7, .9, 2.5),
+                     (1.1, 0, 2.3, 2.8, 1.9, 2.6), (3.3, 0, .2, 3.9, 2.1, .8)]
+        cloud = walked_cloud((0, 0, 0, 4, 2.5, 3), [(2, 1.5, 1.4), (2.7, 1.4, 1.2)], furniture, rays=70000)
+        plan = self.plan(cloud[cloud[:, 2] < 2.99])
+        self.assertGreaterEqual(plan["wallCount"], 3)
+        self.assertEqual(plan["missingCoverage"], ["walls"])
+        self.assertEqual(plan["rooms"], [])
+        self.assertIsNone(plan["areaM2"])
+        self.assertIsNone(plan["perimeterM"])
+        self.assertAlmostEqual(plan["ceilingHeightM"], 2.5, delta=.02)
+
     def test_a_room_walked_at_one_end_has_its_far_wall(self):
         cameras = [(0.8 + 3.7 * k / 15, 1.45, 1.5 + 0.4 * math.sin(k)) for k in range(16)]
         plan = self.plan(walked_cloud((0, 0, 0, 9, 2.6, 3), cameras, noise=0.005))
@@ -484,6 +546,17 @@ class WallsOfAWalkedRoom(unittest.TestCase):
         self.assertEqual(plan["wallCount"], 4)
         for wall, length in zip(plan["walls"], (9, 9, 3, 3)):
             self.assertAlmostEqual(wall["lengthM"], length, delta=0.2)
+
+    def test_snapping_does_not_draw_a_second_dimension_on_the_same_segment(self):
+        np = worker.np
+        walls = [
+            {"a": np.array([0., 0.]), "b": np.array([1.8, 0.]), "length": 1.8},
+            {"a": np.array([.6, .10]), "b": np.array([1.2, .16]), "length": math.hypot(.6, .06)},
+        ]
+        self.assertEqual(len(worker.without_repeats(walls)), 2)
+        snapped, _ = worker.snap_rectilinear(walls)
+        self.assertEqual(len(snapped), 1)
+        self.assertEqual(snapped[0]["length"], 1.8)
 
     def test_the_blur_of_a_noisy_cloud_is_not_a_second_wall(self):
         plan = self.plan(walked_cloud((0, 0, 0, 4, 2.5, 3), self.ROUND, noise=0.03))

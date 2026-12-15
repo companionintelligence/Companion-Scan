@@ -378,3 +378,71 @@ test('the keys come from the JWKS the Portal publishes, found through its metada
     await portal.close()
   }
 })
+
+test('Portal browser device approval is audience-bound, single use, and cannot approve a second session', async () => {
+  const cfg = config()
+  let time = Date.now()
+  let polls = 0
+  let revoked = false
+  const grant = await portalToken()
+  const app = new Hono()
+  registerPortalAuth(app, cfg, {
+    now: () => time,
+    fetch: async (input, init) => {
+      const path = String(input)
+      if (path === ISSUER + '/api/auth/device/code') {
+        assertEquals(init?.redirect, 'error')
+        assertEquals(JSON.parse(String(init?.body)).client_id, CLIENT)
+        return Response.json({ user_code: 'ABCDEFGH', device_code: 'A'.repeat(43), expires_in: 300, interval: 5,
+          verification_uri_complete: 'https://untrusted.invalid/' })
+      }
+      if (path === ISSUER + '/api/auth/device/token') {
+        polls++
+        if (polls === 1) return Response.json({ error: 'slow_down' }, { status: 400 })
+        return Response.json({ access_token: grant, refresh_token: 'should-never-reach-the-browser' })
+      }
+      if (path === ISSUER + '/api/auth/oauth2/revoke') {
+        revoked = new URLSearchParams(String(init?.body)).get('token') === grant
+        return Response.json({})
+      }
+      return new Response(null, { status: 404 })
+    },
+  })
+  app.use('/private', requireScanSession(cfg))
+  app.get('/private', c => c.text('ok'))
+  const post = (path: string, body: object, cookie = '') => app.request(BASE + '/authenticate/pair/' + path, {
+    method: 'POST', headers: { Origin: BASE, 'X-Scan-Pair': '1', 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify(body),
+  })
+  const owner = SESSION_COOKIE + '=' + await signSession({ sid: 'qr-owner', sub: 'person', email: EMAIL, exp: Math.floor(time / 1000) + 3600 }, SECRET)
+  const { invite } = await (await post('start', { mode: 'portal' }, owner)).json()
+  const native = await (await post('join', { invite, client: 'quest', routes: true })).json()
+  assertEquals(native.portal, ISSUER)
+  assertEquals(native.audience, APPLIANCE)
+  assertEquals((await post('cancel', { deviceCode: native.deviceCode })).status, 204)
+  const { deviceCode, verificationUriComplete } = await (await post('browser', { mode: 'portal' })).json()
+  assertEquals(verificationUriComplete, ISSUER + '/device?user_code=ABCDEFGH')
+  assert(deviceCode !== 'A'.repeat(43), 'Portal polling secret stays at the server')
+  time += 5000
+  assertEquals((await post('token', { deviceCode })).status, 202)
+  time += 5000
+  assertEquals((await post('token', { deviceCode })).status, 202)
+  assertEquals(polls, 1)
+  time += 5000
+  const res = await post('token', { deviceCode })
+  assertEquals(res.status, 200)
+  assertEquals(await res.json(), { ok: true })
+  const cookie = res.headers.get('set-cookie')!.split(';')[0]
+  assert(!cookie.includes('should-never-reach-the-browser'), 'no refresh secret in the cookie')
+  assertEquals((await post('token', { deviceCode })).status, 410)
+  const auth = (path: string, method = 'GET') => app.request(BASE + path, { method, headers: { Cookie: cookie } })
+  assertEquals((await auth('/private')).status, 200)
+  assertEquals((await (await auth('/authenticate/whoami')).json()).via, 'portal-device')
+  assertEquals((await post('start', {}, cookie)).status, 401)
+  cfg.applianceAudience = 'urn:ci:device:other'
+  assertEquals((await auth('/private')).status, 401)
+  cfg.applianceAudience = APPLIANCE
+  assertEquals((await auth('/authenticate/logout', 'POST')).status, 200)
+  assert(revoked, 'revoked at Portal')
+  assertEquals((await auth('/private')).status, 401)
+})

@@ -2,6 +2,7 @@ package com.companionintelligence.scan.quest
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -15,11 +16,14 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
+import android.text.Editable
+import android.text.Html
 import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
@@ -33,7 +37,11 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.companionintelligence.scan.quest.auth.WebPairing
 import com.companionintelligence.scan.quest.qr.QrView
+import com.companionintelligence.scan.quest.scene.SceneFocus
+import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.upload.ServerAddress
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -81,6 +89,21 @@ class ControlPanel(
 
         /** Use browser: the Scan server's own sign-in in the system browser, for a server the Portal's sign-in does not reach. */
         fun onBrowserSignIn()
+        fun onOpenPairing()
+        fun onScanPairQr()
+        fun onEnterPairCode(address: String, code: String)
+        fun onConfirmPair()
+        fun onCancelPair()
+        /** Permission and camera preview only. A separate Start scan press is required. */
+        fun onEnableCamera()
+        /** Current object in a camera frame, or a plane when frameIndex is null. Null item clears the highlight. */
+        fun onSceneSelection(frameIndex: Int?, itemId: String?) {}
+        fun onLoadRoom() {}
+        fun onReviewBox() {}
+        fun onPrepareVoice() {}
+        fun onAskVoice(done: (SceneQuestion?) -> Unit) = done(null)
+        fun onCancelVoice() {}
+        fun onExportRoom(confirmedPlanes: List<String>) {}
 
         /** The consent page's answer: Allow (true) starts the scan, Not now (false) does not. */
         fun onConsent(allowed: Boolean)
@@ -105,6 +128,25 @@ class ControlPanel(
 
     /** One row of the main page: what follows its label, and its state. */
     data class Status(val value: String, val tone: Tone)
+
+    /** A box is normalized image XYXY. An unprojected room plane has no image box. */
+    data class SceneItem(val id: String, val label: String, val detail: String, val bbox: List<Float>? = null)
+    data class SceneFrame(
+        val index: Int,
+        val objects: List<SceneItem>,
+        val aspect: Float = 4f / 3f,
+        val preview: Bitmap? = null,
+    )
+    /** Oldest to newest. The caller changes sessionId when the displayed capture is replaced. */
+    data class Scene(
+        val frames: List<SceneFrame> = emptyList(),
+        val planes: List<SceneItem> = emptyList(),
+        val status: String = "",
+        val sessionId: String = "",
+        val roomAction: String? = null,
+        val voiceAvailable: Boolean = false,
+        val voicePermitted: Boolean = false,
+    )
 
     /** The Details page: every status line in full. */
     data class Details(
@@ -133,12 +175,16 @@ class ControlPanel(
         val message: String?,
         /** The first thing that needs attention (CaptureController's warnings), shown in the caution colour. */
         val warning: String?,
+        /** During capture the next angle to try replaces the usual panel instructions. */
+        val scanGuide: String? = null,
         /** A scan runs: Start is Stop. */
         val scanning: Boolean,
         /** Stopped, and the last keyframes and the finalize are still being sent: Start waits. */
         val saving: Boolean,
         /** Start would start: there is a server or a local dataset to record to, and the camera is open without an error. */
         val canStart: Boolean,
+        /** An opted-out or not-yet-opened camera needs a separate action before Start. */
+        val canEnableCamera: Boolean = false,
         /** A sign-in held for the scan just saved is being kept: Start waits for it (StartWait). */
         val finishingSignIn: Boolean = false,
         /** A Start waits for the account's Scan server to be found (StartWait). */
@@ -165,6 +211,9 @@ class ControlPanel(
         val stylusHand: Hand? = stylus.hand,
         /** The hand the MX Ink layer found the stylus in, out of its dock (MxInkFinding.found), or null: Settings says so. */
         val mxInkFound: Hand? = null,
+        /** Current object names during capture, or a neutral status. Absent when the tagger is disabled. */
+        val tags: Status? = null,
+        val scene: Scene = Scene(),
     )
 
     /** The Companion Account page, as Unity's AccountPage shows it: a code to approve, or a headline and the details. */
@@ -201,7 +250,7 @@ class ControlPanel(
     data class Consent(val title: String, val body: String)
 
     /** The panel's pages; internal so that the screenshot test can open each. */
-    internal enum class Page { MAIN, SETTINGS, DETAILS, ACCOUNT, CONSENT }
+    internal enum class Page { MAIN, SETTINGS, DETAILS, SCENE, ACCOUNT, PAIR, CONSENT, LICENCES }
 
     /**
      * The account page's views that change with the sign-in. Each button keeps its own column, so no column changes what
@@ -215,9 +264,10 @@ class ControlPanel(
         val newCode: PanelButton,
         val browser: PanelButton,
         val signOut: PanelButton,
+        val pair: PanelButton,
     )
 
-    private class Row(val light: IconDrawable, val value: TextView)
+    private class Row(val view: View, val light: IconDrawable, val label: TextView, val value: TextView)
 
     private var page = Page.MAIN
     private var pages: Map<Page, View> = emptyMap()
@@ -227,15 +277,24 @@ class ControlPanel(
     private var badgeFill: GradientDrawable? = null
     private var shownBadge: Status? = null
     private var rows: List<Row> = emptyList()
+    private var tagRow: Row? = null
+    private var scenePage: ScenePage? = null
+    private var sceneSelection: String? = null
+    private var planeSelected = false
     private var notice: TextView? = null
     private var shownNotice: String? = null
     private var startStop: PanelButton? = null
     private var withdrawButton: PanelButton? = null
     /** When Withdraw was first pressed ([clockMs]), or [NOT_ARMED]. */
     private var armedAtMs = NOT_ARMED
-    /** Where Cancel or Back on the account page goes: Settings, or the main page when the app opened it at launch. */
+    /** Page to restore when leaving the account screen. */
     private var accountReturn = Page.SETTINGS
     private var accountViews: AccountViews? = null
+    private var mainPair: PanelButton? = null
+    // A cold launch can choose a manual server before the spatial panel exists.
+    private var pairServer: String? = null
+    private var pairViews: PairViews? = null
+    private var pairState: WebPairing.View? = null
     private var consentBody: TextView? = null
     private val browserButtons = mutableListOf<PanelButton>()
     private var signInLine: TextView? = null
@@ -286,8 +345,11 @@ class ControlPanel(
         pages = mapOf(
             Page.MAIN to mainPage(ui),
             Page.SETTINGS to settingsPage(ui, settings),
+            Page.LICENCES to licencesPage(ui),
             Page.DETAILS to detailsPage(ui),
+            Page.SCENE to ScenePage(ui).also { scenePage = it }.root,
             Page.ACCOUNT to accountPage(ui),
+            Page.PAIR to pairingPage(ui, settings),
             Page.CONSENT to consentPage(ui),
         )
         pages.values.forEach { stack.addView(it, FrameLayout.LayoutParams(MATCH, MATCH)) }
@@ -298,12 +360,34 @@ class ControlPanel(
     }
 
     fun render(s: Snapshot) {
+        val previous = last?.scene
+        if (s.scene.sessionId != previous?.sessionId ||
+            (s.scene.frames.isEmpty() && s.scene.planes.isEmpty() &&
+                (previous.frames.isNotEmpty() || previous.planes.isNotEmpty()))
+        ) {
+            scenePage?.reset()
+            clearSceneSelection()
+        }
         last = s
+        if (page == Page.SCENE) scenePage?.update()
         rows.zip(listOf(s.server, s.signIn, s.camera, s.keyframes, s.upload)).forEach { (row, status) ->
             set(row.value, status.value)
             row.light.color = Theme.tone(status.tone)
         }
-        renderBadge(s.badge)
+        tagRow?.let { row ->
+            val tags = s.tags
+            val highlight = nextLiveObject()
+            row.view.isClickable = highlight != null
+            row.view.isFocusable = highlight != null
+            row.view.contentDescription = highlight?.let { "Highlight ${it.label}" }
+            set(row.label, if (highlight == null) "Tags" else "Highlight")
+            row.view.visibility = if (tags == null) View.GONE else View.VISIBLE
+            set(row.value, tags?.value.orEmpty())
+            row.light.color = Theme.tone(tags?.tone ?: Tone.IDLE)
+            val ink = if (tags?.tone == Tone.OK) Theme.ACCENT else Theme.BODY
+            if (row.value.currentTextColor != ink) row.value.setTextColor(ink)
+        }
+        renderBadge(if (page == Page.PAIR) Status("SIGN IN", Tone.BUSY) else s.badge)
         renderNotice(s)
         startStop?.let { button ->
             when {
@@ -313,12 +397,18 @@ class ControlPanel(
                 s.saving -> button.set("Saving…", PanelIcon.RECORD, ButtonFill.PRIMARY)
                 s.finishingSignIn -> button.set(FINISHING_SIGN_IN, PanelIcon.RECORD, ButtonFill.PRIMARY)
                 s.findingServer -> button.set(FINDING_SERVER, PanelIcon.RECORD, ButtonFill.PRIMARY)
+                s.canEnableCamera -> button.set("Enable camera", PanelIcon.CAMERA, ButtonFill.PRIMARY)
                 else -> button.set("Start scan", PanelIcon.RECORD, ButtonFill.PRIMARY)
             }
-            button.isEnabled = s.scanning || (!s.saving && !s.withdrawing && s.canStart)
+            button.isEnabled = s.scanning || (!s.saving && !s.withdrawing && (s.canStart || s.canEnableCamera))
         }
         if (armedAtMs != NOT_ARMED && (!s.canWithdraw || clockMs() - armedAtMs > ARM_MS)) armedAtMs = NOT_ARMED
         renderWithdraw()
+        // Use the inactive slot only while signed out. Withdrawal always takes precedence.
+        val offerPair = !s.canWithdraw && !s.withdrawing && !s.account.offerSignOut &&
+            s.account.canChange && !s.finishingSignIn && !s.findingServer
+        mainPair?.visibility = if (offerPair) View.VISIBLE else View.GONE
+        withdrawButton?.visibility = if (offerPair) View.GONE else View.VISIBLE
         browserButtons.forEach { it.isEnabled = s.canSignIn }
         set(signInLine, s.details.signIn)
         set(serverInUseLine, s.serverInUse)
@@ -338,8 +428,10 @@ class ControlPanel(
     /** Shows page [p]. Another page puts an armed Withdraw back. */
     internal fun show(p: Page) {
         disarm()
+        if (page == Page.SCENE && p != page) scenePage?.reset()
         page = p
         pages.forEach { (key, view) -> view.visibility = if (key == p) View.VISIBLE else View.GONE }
+        if (p == Page.SCENE) scenePage?.followSelection()
         renderTitle()
     }
 
@@ -357,18 +449,433 @@ class ControlPanel(
         val text = when (page) {
             Page.MAIN -> "Scan for Quest"
             Page.SETTINGS -> "Settings"
+            Page.LICENCES -> "Licences"
             Page.DETAILS -> "Details"
+            Page.SCENE -> "Scene"
             Page.ACCOUNT -> s?.account?.title ?: PanelStatus.SIGN_IN_TITLE
+            Page.PAIR -> "Sign in from web"
             Page.CONSENT -> s?.consent?.title ?: ScanConsent.WORDS.title
         }
         set(title, text)
         titleIcon?.icon = when (page) {
-            Page.MAIN -> PanelIcon.APP
+            Page.MAIN, Page.SCENE -> PanelIcon.APP
             Page.SETTINGS -> PanelIcon.SETTINGS
-            Page.DETAILS -> PanelIcon.DETAILS
-            Page.ACCOUNT -> PanelIcon.ACCOUNT
+            Page.DETAILS, Page.LICENCES -> PanelIcon.DETAILS
+            Page.ACCOUNT, Page.PAIR -> PanelIcon.ACCOUNT
             // Unity's consent page has the keyframes icon: it asks about the frames.
             Page.CONSENT -> PanelIcon.KEYFRAMES
+        }
+    }
+
+    // ── Scene inspection ──────────────────────────────────────────────────────────────────────────────────
+
+    /** External selection is already highlighted. Reflect it without generating another callback. */
+    fun setSceneSelectionFromGaze(id: String?) {
+        val plane = id != null && last?.scene?.planes?.any { it.id == id } == true
+        if (sceneSelection == id && planeSelected == plane) return
+        sceneSelection = id
+        planeSelected = plane
+        if (page == Page.SCENE) scenePage?.followSelection()
+    }
+
+    fun voicePermissionChanged(granted: Boolean) {
+        if (page == Page.SCENE) scenePage?.voicePermissionChanged(granted)
+    }
+
+    private fun nextLiveObject(): SceneItem? {
+        val current = last?.takeIf { it.scanning }?.scene?.frames?.lastOrNull()?.objects ?: return null
+        if (current.isEmpty()) return null
+        val selected = if (planeSelected) -1 else current.indexOfFirst { it.id == sceneSelection }
+        return current[(selected + 1) % current.size]
+    }
+
+    private fun selectSceneItem(frame: Int?, item: SceneItem) {
+        sceneSelection = item.id
+        planeSelected = frame == null
+        // A previous frame is for inspection only. Never project a saved image box into the wearer's current view.
+        if (frame == null || (last?.scanning == true && frame == last?.scene?.frames?.lastOrNull()?.index)) {
+            actions.onSceneSelection(frame, item.id)
+        } else {
+            actions.onReviewBox()
+            actions.onSceneSelection(null, null)
+        }
+    }
+
+    private fun clearSceneSelection() {
+        if (sceneSelection == null) return
+        sceneSelection = null
+        planeSelected = false
+        actions.onSceneSelection(null, null)
+    }
+
+    /** Freeze holds only the inspected frame. Capture, upload and the clock continue normally. */
+    private inner class ScenePage(private val ui: Ui) {
+        private val scene get() = last?.scene ?: Scene()
+        private var held: SceneFrame? = null
+        private val frame get() = held ?: scene.frames.lastOrNull()
+        private var planes = planeSelected
+        private var listed: List<Pair<String, String>> = emptyList()
+        private var listedPlanes = false
+        private val entries = LinearLayout(ui.context).apply { orientation = LinearLayout.VERTICAL }
+        private val list = ScrollView(ui.context).apply {
+            isScrollbarFadingEnabled = false
+            addView(entries)
+        }
+        private val image = SceneImage(ui.context) { choose(it, false) }
+        private val status = ui.text("", Type.SMALL, Theme.BODY).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+            ui.autoSize(this, Type.STATUS_MIN, Type.SMALL)
+        }
+        private val detail = ui.text("", Type.BODY, Theme.TITLE).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+            ui.autoSize(this, Type.STATUS_MIN, Type.BODY)
+        }
+        private val previous = ui.button("Previous", PanelIcon.BACK) { move(-1) }
+        private val next = ui.button("Next", PanelIcon.KEYFRAMES) { move(1) }
+        private val freeze = ui.button("Freeze", PanelIcon.KEYFRAMES) {
+            if (held == null) held = frame else {
+                held = null
+                if (!planeSelected) clearSceneSelection()
+            }
+            update()
+        }
+        private val clear = ui.button("Clear", PanelIcon.CLOSE) {
+            clearSceneSelection()
+            update()
+        }
+        private val load = ui.button("Load room", PanelIcon.APP) {
+            val s = last ?: return@button
+            if (!s.scanning && !s.saving && !s.withdrawing && s.scene.roomAction != null) actions.onLoadRoom()
+        }
+        private val stop = ui.button("Stop scan", PanelIcon.STOP, ButtonFill.DANGER) {
+            if (last?.scanning == true) {
+                actions.onStopCapture()
+                show(Page.MAIN)
+            }
+        }
+        private val objectsTab = ui.button("Objects", PanelIcon.KEYFRAMES) { tab(false) }
+        private val planesTab = ui.button("Planes", PanelIcon.APP) { tab(true) }
+        private var asking = false
+        private var listening = false
+        private var confirming = false
+        private var confirmedPlanes = emptyList<String>()
+        private var showingGuide = false
+        private var voiceRevision = 0L
+        private val target get() = if (planes) scene.planes else frame?.objects.orEmpty()
+        private val chosen get() = target.firstOrNull { planes == planeSelected && it.id == sceneSelection }
+        private val idle get() = last?.let { !it.scanning && !it.saving && !it.withdrawing } == true
+        private val canExport get() = idle && scene.planes.isNotEmpty() && scene.roomAction != null
+        private val history = ui.grid(previous to GridRow.Cell(0), freeze to GridRow.Cell(1), next to GridRow.Cell(2))
+        private val content = LinearLayout(ui.context)
+        private val question = ui.text("", Type.BODY, Theme.ACCENT, bold = true)
+        private val reply = ui.text("", Type.BODY, Theme.BODY).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            ui.autoSize(this, Type.STATUS_MIN, Type.BODY)
+            maxLines = 6
+        }
+        private val tip = ui.text("", Type.SMALL, Theme.NOTICE).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            ui.autoSize(this, Type.STATUS_MIN, Type.SMALL)
+            maxLines = 3
+        }
+        private val ask = ui.button("Ask", PanelIcon.DETAILS, ButtonFill.PRIMARY) {
+            if (!planes) held = frame
+            asking = true
+            respond(if (chosen == null) SceneQuestion.GUIDE else SceneQuestion.WHAT)
+            update()
+        }
+        private val guide = ui.button("Next view", PanelIcon.SHOW) { respond(SceneQuestion.GUIDE) }
+        private val voice = ui.button("Voice", PanelIcon.RECORD) { speak() }
+        private val export = ui.button("Save map", PanelIcon.DOWNLOAD) {
+            if (canExport) {
+                cancelVoice()
+                showingGuide = false
+                if (confirming && confirmedPlanes == scene.planes.map { it.id }) {
+                    actions.onExportRoom(confirmedPlanes)
+                    show(Page.MAIN)
+                } else {
+                    confirming = true
+                    confirmedPlanes = scene.planes.map { it.id }
+                    set(question, "Save room geometry?")
+                    set(reply, "The JSON file includes every mapped plane, its label and its corners in metres. Choose a private location. Deleting your scan leaves this copy intact.")
+                    update()
+                }
+            }
+        }
+        private fun questionButton(kind: SceneQuestion, icon: PanelIcon) =
+            ui.button(kind.prompt, icon) { respond(kind) }
+
+        private val askView = LinearLayout(ui.context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(ui.grid(
+                questionButton(SceneQuestion.WHAT, PanelIcon.DETAILS) to GridRow.Cell(0),
+                questionButton(SceneQuestion.WHERE, PanelIcon.SHOW) to GridRow.Cell(1),
+                questionButton(SceneQuestion.COUNT, PanelIcon.KEYFRAMES) to GridRow.Cell(2),
+            ), ui.rowParams(Dimen.SMALL))
+            addView(question, ui.rowParams(32f, top = 17f))
+            addView(reply, LinearLayout.LayoutParams(MATCH, 0, 1f))
+            addView(tip, ui.rowParams(58f))
+        }
+
+        private fun cancelVoice() {
+            voiceRevision++
+            if (listening) {
+                listening = false
+                actions.onCancelVoice()
+            }
+        }
+
+        private fun respond(kind: SceneQuestion) {
+            cancelVoice()
+            confirming = false
+            val item = chosen
+            showingGuide = kind == SceneQuestion.GUIDE
+            set(question, kind.prompt)
+            set(reply, when {
+                kind == SceneQuestion.GUIDE -> last?.scanGuide ?: if (last?.scanning == true) {
+                    last?.warning ?: "Check camera and tracking in Details."
+                } else "Start a scan, then pause at the floor and ceiling seams. Keep part of each view in the next."
+                item == null -> "Go back and choose an object or a mapped plane first."
+                else -> SceneFocus(
+                    item.label, item.detail, target.count { it.label == item.label },
+                    if (planes) null else frame?.index, item.bbox,
+                ).answer(kind)
+            })
+            updateVoice()
+        }
+
+        private fun speak() {
+            confirming = false
+            showingGuide = false
+            if (listening) {
+                cancelVoice()
+                set(question, "Voice stopped")
+                set(reply, "Tap a question above.")
+            } else if (!scene.voicePermitted) {
+                if (idle) actions.onPrepareVoice()
+            } else if (scene.voiceAvailable) {
+                val revision = ++voiceRevision
+                listening = true
+                set(question, "Listening on this device…")
+                set(reply, "Say one of the questions above, or “Next view”.")
+                actions.onAskVoice { kind ->
+                    if (revision != voiceRevision || !asking) return@onAskVoice
+                    listening = false
+                    if (kind != null) respond(kind) else {
+                        set(question, "No matching question")
+                        set(reply, "Tap a question or say its exact words in English.")
+                    }
+                    updateVoice()
+                }
+            }
+            updateVoice()
+        }
+
+        fun voicePermissionChanged(granted: Boolean) {
+            if (!asking) return
+            set(question, if (granted) "Microphone enabled" else "Microphone unavailable")
+            set(reply, if (granted) "Tap Voice to ask once." else "Tap a question. To use voice later, allow the microphone in Quest settings.")
+        }
+
+        private fun updateVoice() {
+            if (!asking) return
+            voice.visibility = if (scene.voiceAvailable) View.VISIBLE else View.GONE
+            voice.isEnabled = idle || scene.voicePermitted
+            voice.set(when {
+                listening -> "Cancel"
+                scene.voicePermitted -> "Voice"
+                else -> "Enable mic"
+            }, if (listening) PanelIcon.CLOSE else PanelIcon.RECORD, if (listening) ButtonFill.CAUTION else ButtonFill.NORMAL)
+            if (showingGuide) last?.scanGuide?.let { set(reply, it) }
+            if (confirming && (!canExport || confirmedPlanes != scene.planes.map { it.id })) {
+                confirming = false
+                set(question, "Room changed")
+                set(reply, "Check the current map and choose Save map again.")
+            }
+            export.visibility = if (canExport) View.VISIBLE else View.GONE
+            export.set(if (confirming) "Confirm" else "Save map", PanelIcon.DOWNLOAD,
+                if (confirming) ButtonFill.CAUTION else ButtonFill.NORMAL)
+            set(tip, when {
+                confirming -> "Confirm opens the file picker. Back cancels."
+                listening -> "Tap Cancel to stop the microphone."
+                !scene.voiceAvailable -> "On-device speech unavailable. Tap a question instead."
+                !scene.voicePermitted && !idle -> "Enable microphone access after saving. Tap a question now."
+                !scene.voicePermitted -> "Optional microphone for local questions. Enable access, then tap Voice to speak."
+                else -> "Voice uses the microphone once on this device. Audio stays off the Scan server."
+            })
+        }
+
+        private fun leaveQuestions() {
+            cancelVoice()
+            asking = false
+            confirming = false
+            showingGuide = false
+            confirmedPlanes = emptyList()
+            set(question, "")
+            set(reply, "")
+        }
+
+        val root = LinearLayout(ui.context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(status, ui.rowParams(32f))
+            addView(history, ui.rowParams(Dimen.SMALL))
+            val leftColumn = LinearLayout(ui.context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(image, LinearLayout.LayoutParams(MATCH, 0, 1f))
+                addView(detail, ui.rowParams(66f))
+            }
+            val rightColumn = LinearLayout(ui.context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(ui.grid(objectsTab to GridRow.Cell(0), planesTab to GridRow.Cell(1), columns = 2),
+                    ui.rowParams(Dimen.SMALL))
+                addView(list, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = ui.px(12f) })
+            }
+            content.apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(leftColumn, LinearLayout.LayoutParams(0, MATCH, 1.2f))
+                addView(rightColumn, LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = ui.px(Dimen.GAP) })
+            }
+            addView(content, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = ui.px(Dimen.GAP) })
+            addView(askView, LinearLayout.LayoutParams(MATCH, 0, 1f))
+            addView(GridRow(ui.context, 4, ui.px(9f)).apply {
+                addView(ui.button("Back", PanelIcon.BACK) {
+                    if (asking) {
+                        leaveQuestions()
+                        update()
+                    } else show(Page.MAIN)
+                }, GridRow.Cell(0))
+                addView(ask, GridRow.Cell(1))
+                addView(guide, GridRow.Cell(1))
+                addView(clear, GridRow.Cell(2))
+                addView(voice, GridRow.Cell(2))
+                addView(stop, GridRow.Cell(3))
+                addView(load, GridRow.Cell(3))
+                addView(export, GridRow.Cell(3))
+            }, ui.rowParams(Dimen.BUTTON, top = Dimen.GAP))
+        }
+
+        fun followSelection() {
+            leaveQuestions()
+            held = null
+            tab(planeSelected)
+        }
+
+        fun reset() {
+            leaveQuestions()
+            held = null
+            planes = false
+            image.show(null, null)
+            listed = emptyList()
+            entries.removeAllViews()
+            list.scrollTo(0, 0)
+            detail.text = ""
+        }
+
+        private fun move(by: Int) {
+            val current = scene.frames.indexOfFirst { it.index == frame?.index }
+            val target = scene.frames.getOrNull(current + by) ?: return
+            held = target
+            if (!planeSelected) clearSceneSelection()
+            tab(false)
+        }
+
+        private fun tab(showPlanes: Boolean) {
+            planes = showPlanes
+            list.scrollTo(0, 0)
+            update()
+        }
+
+        private fun choose(id: String, plane: Boolean) {
+            val current = frame
+            val items = if (plane) scene.planes else current?.objects ?: return
+            val item = items.firstOrNull { it.id == id } ?: return
+            if (!plane) held = current
+            planes = plane
+            selectSceneItem(if (plane) null else (current?.index ?: return), item)
+            update()
+        }
+
+        fun update() {
+            if (asking && planes && chosen == null && planeSelected) leaveQuestions()
+            history.visibility = if (asking) View.GONE else View.VISIBLE
+            content.visibility = history.visibility
+            clear.visibility = history.visibility
+            ask.visibility = history.visibility
+            askView.visibility = if (asking) View.VISIBLE else View.GONE
+            guide.visibility = askView.visibility
+            val selected = frame
+            val current = scene.frames.indexOfFirst { it.index == selected?.index }
+            val scanning = last?.scanning == true
+            previous.isEnabled = current > 0
+            next.isEnabled = current in 0 until scene.frames.lastIndex
+            freeze.isEnabled = selected != null && (scanning || held != null)
+            freeze.set(when {
+                held == null -> "Freeze"
+                scanning -> "Go live"
+                else -> "Latest"
+            }, if (held == null) PanelIcon.KEYFRAMES else PanelIcon.RESET, ButtonFill.NORMAL)
+            val label = when {
+                selected == null -> "Scene"
+                held != null -> "Frozen · Frame ${selected.index}"
+                scanning -> "Live · Frame ${selected.index}"
+                else -> "Frame ${selected.index}"
+            }
+            set(status, if (asking) listOf("On this device", chosen?.label, if (planes) "Room map" else label)
+                .filterNotNull().joinToString("  ·  ")
+            else listOf(label, scene.status).filter { it.isNotBlank() }.joinToString("  ·  "))
+            val objects = selected?.objects.orEmpty()
+            val items = if (planes) scene.planes else objects
+            val item = items.firstOrNull { planes == planeSelected && it.id == sceneSelection }
+            val regular = ButtonFill.NORMAL
+            val active = ButtonFill.PRIMARY
+            objectsTab.set("Objects ${objects.size}", PanelIcon.KEYFRAMES, if (planes) regular else active)
+            planesTab.set("Planes ${scene.planes.size}", PanelIcon.APP, if (planes) active else regular)
+            // Room planes have no image projection. Keep the numbered preview paired with its own list.
+            image.visibility = if (!planes && selected != null) View.VISIBLE else View.GONE
+            image.show(if (planes) null else selected, if (planeSelected) null else sceneSelection)
+            val detailHeight = if (image.visibility == View.GONE) MATCH else ui.px(66f)
+            if (detail.layoutParams.height != detailHeight) detail.layoutParams = ui.rowParams(66f).apply {
+                height = detailHeight
+            }
+            detail.maxLines = if (image.visibility == View.GONE) 8 else 3
+            set(detail, when {
+                item != null -> listOf(item.label, item.detail).filter { it.isNotBlank() }.joinToString("\n")
+                planes -> if (items.isEmpty()) "No room planes available." else "Look at a box or plane and press A. Or choose a plane here."
+                selected == null -> if (scanning) "Waiting for a camera frame…" else "Start a scan to see image outlines."
+                objects.isEmpty() -> "No objects in this frame."
+                scanning -> "Look at a box or plane and press A. Or tap a box here."
+                else -> "Tap a box or choose an object from the list."
+            })
+            val ids = items.map { it.id to it.label }
+            if (listed != ids || listedPlanes != planes) {
+                listed = ids
+                listedPlanes = planes
+                entries.removeAllViews()
+                val plane = planes
+                ids.forEachIndexed { index, (id, name) ->
+                    entries.addView(ui.button("${index + 1} · $name", PanelIcon.SHOW) { choose(id, plane) },
+                        ui.rowParams(Dimen.SMALL, top = if (index == 0) 0f else 14f))
+                }
+            }
+            items.forEachIndexed { index, row ->
+                val chosen = row == item
+                (entries.getChildAt(index) as PanelButton).set("${index + 1} · ${row.label}",
+                    if (chosen) PanelIcon.CHECK else PanelIcon.SHOW, if (chosen) active else regular)
+            }
+            clear.isEnabled = sceneSelection != null
+            stop.visibility = if (scanning) View.VISIBLE else View.GONE
+            load.visibility = if (!asking && !scanning && scene.roomAction != null) View.VISIBLE else View.GONE
+            if (asking) updateVoice() else {
+                voice.visibility = View.GONE
+                export.visibility = View.GONE
+            }
+            load.isEnabled = last?.saving != true && last?.withdrawing != true
+            scene.roomAction?.let { load.set(it, PanelIcon.APP, ButtonFill.NORMAL) }
         }
     }
 
@@ -466,6 +973,9 @@ class ControlPanel(
         v.row.place(v.signOut, if (a.offerBrowser) 3 else 2)
         v.signOut.visibility = if (a.offerSignOut) View.VISIBLE else View.GONE
         v.signOut.isEnabled = a.canChange
+        v.row.place(v.pair, if (a.offerBrowser) 3 else 2)
+        v.pair.visibility = if (!a.offerSignOut) View.VISIBLE else View.GONE
+        v.pair.isEnabled = a.canChange
     }
 
     // ── Pages ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -516,21 +1026,22 @@ class ControlPanel(
     private fun mainPage(ui: Ui): View {
         val context = ui.context
         val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        rows = ROWS.map { (label, icon) ->
+        fun statusRow(label: String, icon: PanelIcon, bold: Boolean = false): Row {
             val light = IconDrawable(icon, Theme.IDLE)
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             row.addView(View(context).apply { background = light }, LinearLayout.LayoutParams(ui.px(Dimen.ROW_ICON), ui.px(Dimen.ROW_ICON)))
+            val heading = ui.text(label, Type.BODY, Theme.TITLE, bold = true).apply {
+                maxLines = 1
+                includeFontPadding = false
+            }
             row.addView(
-                ui.text(label, Type.BODY, Theme.TITLE, bold = true).apply {
-                    maxLines = 1
-                    includeFontPadding = false
-                },
+                heading,
                 LinearLayout.LayoutParams(ui.px(Dimen.LABEL_WIDTH), WRAP).apply { marginStart = ui.px(Dimen.LABEL_LEFT - Dimen.ROW_ICON) },
             )
-            val value = ui.text("", Type.BODY, Theme.BODY).apply {
+            val value = ui.text("", Type.BODY, Theme.BODY, bold = bold).apply {
                 maxLines = 1
                 includeFontPadding = false
                 ellipsize = TextUtils.TruncateAt.END
@@ -540,7 +1051,17 @@ class ControlPanel(
             }
             row.addView(value, LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = ui.px(Dimen.VALUE_GAP) })
             page.addView(row, LinearLayout.LayoutParams(MATCH, ui.px(Dimen.ROW)))
-            Row(light, value)
+            return Row(row, light, heading, value)
+        }
+        rows = ROWS.map { (label, icon) -> statusRow(label, icon) }
+        tagRow = statusRow("Tags", PanelIcon.SHOW, bold = true).also { row ->
+            row.view.visibility = View.GONE
+            row.view.setOnClickListener {
+                disarm()
+                val item = nextLiveObject() ?: return@setOnClickListener
+                val frame = last?.scene?.frames?.lastOrNull() ?: return@setOnClickListener
+                selectSceneItem(frame.index, item)
+            }
         }
         val lines = ui.text("", Type.NOTICE, Theme.BODY).apply {
             maxLines = NOTICE_LINES
@@ -553,12 +1074,22 @@ class ControlPanel(
             ui.grid(
                 ui.button("Details", PanelIcon.DETAILS) { show(Page.DETAILS) } to GridRow.Cell(0),
                 ui.button("Settings", PanelIcon.SETTINGS) { show(Page.SETTINGS) } to GridRow.Cell(1),
-                withdraw to GridRow.Cell(2),
+                ui.button("Scene", PanelIcon.APP) { show(Page.SCENE) } to GridRow.Cell(2),
+                withdraw to GridRow.Cell(3),
+                ui.button("Scan QR", PanelIcon.CAMERA, ButtonFill.PRIMARY) { actions.onOpenPairing() }.also {
+                    it.visibility = View.GONE
+                    mainPair = it
+                } to GridRow.Cell(3),
+                columns = 4,
             ),
             ui.rowParams(Dimen.BUTTON, top = Dimen.GAP),
         )
         val start = ui.button("Start scan", PanelIcon.RECORD, ButtonFill.PRIMARY) {
-            if (last?.scanning == true) actions.onStopCapture() else actions.onStartCapture()
+            when {
+                last?.scanning == true -> actions.onStopCapture()
+                last?.canEnableCamera == true -> actions.onEnableCamera()
+                last?.canStart == true -> actions.onStartCapture()
+            }
         }.also { startStop = it }
         page.addView(
             ui.grid(
@@ -584,13 +1115,34 @@ class ControlPanel(
         val column = LinearLayout(ui.context).apply { orientation = LinearLayout.VERTICAL }
         column.addView(ui.section("Server", first = true))
         val address = ui.field(settings.serverAddress, "https:// address of your Companion Scan server")
+        // A rejected edit leaves the saved destination in use. Keep that line visible alongside the reason.
+        val error = ui.text("", Type.SMALL, Theme.CAUTION_TEXT).apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        address.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) { error.visibility = View.GONE }
+        })
+        val save = ui.button("Save", PanelIcon.CHECK) {
+            val text = address.text.toString()
+            val parsed = ServerAddress.parse(text)
+            if (text.isNotBlank() && parsed is ServerAddress.Parsed.Refused) {
+                error.text = "Not saved. ${parsed.reason}"
+                error.visibility = View.VISIBLE
+            } else {
+                actions.onSaveAddress(text)
+            }
+        }
         column.addView(
             ui.grid(
                 address to GridRow.Cell(0, span = 2),
-                ui.button("Save", PanelIcon.CHECK) { actions.onSaveAddress(address.text.toString()) } to GridRow.Cell(2),
+                save to GridRow.Cell(2),
             ),
             ui.rowParams(Dimen.SMALL),
         )
+        column.addView(error, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.NOTICE_GAP) })
         val inUse = ui.text("", Type.SMALL, Theme.BODY).apply {
             gravity = Gravity.CENTER_VERTICAL
             maxLines = 2
@@ -655,15 +1207,59 @@ class ControlPanel(
         column.addView(ui.section("Privacy & notices"))
         column.addView(
             ui.text(
-                "Privacy: https://ci.computer/privacy/companion-scan\n" +
-                    "Account & deletion: https://hub.ci.computer\n" +
-                    "Licences: Companion Scan (PolyForm Noncommercial 1.0.0) · Meta Spatial SDK · Project Nayuki QR (MIT)",
+                "Privacy policy\nhttps://ci.computer/privacy/companion-scan\n" +
+                    "Manage or delete your account\nhttps://hub.ci.computer/user-settings\n" +
+                    "Request data deletion\nsupport@companionintelligence.com",
                 Type.SMALL,
                 Theme.BODY,
             ),
             LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.GAP) },
         )
+        column.addView(
+            ui.button("Read licences", PanelIcon.DETAILS) { show(Page.LICENCES) },
+            ui.rowParams(Dimen.SMALL, top = Dimen.GAP),
+        )
         return ui.subPage(column) { show(Page.MAIN) }
+    }
+
+    /** Read only the packaged notices, including Meta's original HTML. Never open a browser or an external link. */
+    private fun licencesPage(ui: Ui): View {
+        val column = LinearLayout(ui.context).apply { orientation = LinearLayout.VERTICAL }
+        val heading = ui.section("Select a document")
+        val body = ui.text(
+            "Scan for Quest uses the Meta Spatial SDK, Project Nayuki’s QR generator and ZXing’s QR reader.",
+            Type.SMALL,
+            Theme.BODY,
+        )
+        fun document(label: String, title: String, file: String) = ui.button(label, PanelIcon.DETAILS) {
+            heading.text = title
+            body.text = "Opening…"
+            // Parsing the SDK's long HTML notice should not stall hand tracking or replace a newer selection.
+            val request = Any()
+            body.tag = request
+            java.util.concurrent.ForkJoinPool.commonPool().execute {
+                val text = try {
+                    val raw = ui.context.assets.open(file).bufferedReader().use { it.readText() }
+                    if (file.endsWith(".html")) {
+                        Html.fromHtml(raw.substringAfter("<body>"), Html.FROM_HTML_MODE_COMPACT).toString()
+                    } else raw
+                } catch (_: java.io.IOException) {
+                    "This build lacks the document. Request a copy from support@companionintelligence.com."
+                }
+                body.post { if (body.tag === request) body.text = text }
+            }
+        }
+        column.addView(
+            ui.grid(
+                document("App", "Companion Scan", "LICENSE.txt") to GridRow.Cell(0),
+                document("Libraries", "Third-party notices", "THIRD-PARTY-NOTICES.txt") to GridRow.Cell(1),
+                document("Meta SDK", "Meta Spatial SDK notices", "META-SPATIAL-SDK-NOTICES.html") to GridRow.Cell(2),
+            ),
+            ui.rowParams(Dimen.SMALL),
+        )
+        column.addView(heading)
+        column.addView(body)
+        return ui.subPage(column) { show(Page.SETTINGS) }
     }
 
     /** Details: every status line, label and value, for when the main page's short values are not enough. */
@@ -716,15 +1312,17 @@ class ControlPanel(
         }
         val newCode = ui.button("New code", PanelIcon.RESET) { actions.onNewCode() }
         val browser = ui.button(USE_BROWSER, PanelIcon.ACCOUNT) { actions.onBrowserSignIn() }.also { browserButtons += it }
+        val webPair = ui.button("Scan QR", PanelIcon.CAMERA, ButtonFill.PRIMARY) { actions.onOpenPairing() }
         val signOut = ui.button("Sign out", PanelIcon.SIGN_OUT, ButtonFill.CAUTION) { actions.onSignOut() }
         val row = ui.grid(
             cancel to GridRow.Cell(0),
             newCode to GridRow.Cell(1),
             browser to GridRow.Cell(2),
             signOut to GridRow.Cell(2),
+            webPair to GridRow.Cell(2),
         )
         layout.setButtons(row)
-        accountViews = AccountViews(layout, row, cancel, newCode, browser, signOut)
+        accountViews = AccountViews(layout, row, cancel, newCode, browser, signOut, webPair)
         return layout
     }
 
@@ -748,6 +1346,100 @@ class ControlPanel(
         return ui.scrollPage(body, row)
     }
 
+    private class PairViews(
+        val message: TextView,
+        val match: TextView,
+        val approval: QrView,
+        val fields: LinearLayout,
+        val server: EditText,
+        val code: EditText,
+        val scan: PanelButton,
+        val next: PanelButton,
+    )
+
+    private fun pairingPage(ui: Ui, settings: AppSettings): View {
+        val column = LinearLayout(ui.context).apply { orientation = LinearLayout.VERTICAL }
+        val message = ui.text("", Type.BODY, Theme.BODY).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val match = ui.text("", Type.CODE, Theme.ACCENT, bold = true).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        column.addView(message)
+        column.addView(match)
+        val approval = QrView(ui.context).apply { contentDescription = "Scan this code with your phone to approve" }
+        val size = ui.px(166f)
+        column.addView(approval, LinearLayout.LayoutParams(size, size).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        val fields = LinearLayout(ui.context).apply { orientation = LinearLayout.VERTICAL }
+        val server = ui.field(pairServer ?: settings.serverAddress, "https:// address of your Scan server")
+        val code = ui.field("", "XXXX-XXXX").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            isSaveEnabled = false
+            isSingleLine = true
+            filters = arrayOf(android.text.InputFilter.LengthFilter(9), android.text.InputFilter.AllCaps())
+        }
+        fields.addView(ui.section("Scan server"))
+        fields.addView(server, ui.rowParams(Dimen.SMALL))
+        fields.addView(ui.section("Eight letters below the QR"))
+        fields.addView(code, ui.rowParams(Dimen.SMALL))
+        column.addView(fields)
+        val back = ui.button("Cancel", PanelIcon.CLOSE) {
+            actions.onCancelPair()
+            closePairing()
+        }
+        val scan = ui.button("Scan QR", PanelIcon.CAMERA, ButtonFill.PRIMARY) { actions.onScanPairQr() }
+        val next = ui.button("Use code", PanelIcon.CHECK) {
+            when (pairState?.step) {
+                WebPairing.Step.ENTRY -> actions.onEnterPairCode(server.text.toString(), code.text.toString())
+                WebPairing.Step.CONFIRM -> actions.onConfirmPair()
+                else -> Unit
+            }
+        }
+        pairViews = PairViews(message, match, approval, fields, server, code, scan, next)
+        pairState?.let { renderPairing(it) }
+        return ui.scrollPage(column, ui.grid(back to GridRow.Cell(0), scan to GridRow.Cell(1), next to GridRow.Cell(2)))
+    }
+
+    internal fun openPairing(server: String) {
+        pairServer = server
+        pairViews?.server?.setText(server)
+        pairViews?.code?.setText("")
+        show(Page.PAIR)
+    }
+
+    internal fun closePairing() {
+        if (page != Page.PAIR) return
+        pairState = null
+        pairServer = null
+        pairViews?.apply {
+            code.setText("")
+            match.text = ""
+            approval.payload = null
+        }
+        show(Page.MAIN)
+    }
+
+    internal fun renderPairing(state: WebPairing.View) {
+        // DONE is emitted only after the account has been verified and saved. Do not route
+        // through Cancel, which would enable the camera even after a manual sign-in.
+        if (state.step == WebPairing.Step.DONE) return closePairing()
+        pairState = state
+        val v = pairViews ?: return
+        set(v.message, state.message)
+        set(v.match, state.match ?: "")
+        v.match.visibility = if (state.match != null) View.VISIBLE else View.GONE
+        v.approval.payload = state.approvalUrl
+        v.approval.visibility = if (v.approval.code != null) View.VISIBLE else View.GONE
+        val entry = state.step == WebPairing.Step.ENTRY
+        val confirm = state.step == WebPairing.Step.CONFIRM
+        if (!entry) v.code.setText("")
+        v.fields.visibility = if (entry) View.VISIBLE else View.GONE
+        v.scan.visibility = if (entry) View.VISIBLE else View.GONE
+        v.next.visibility = if (entry || confirm) View.VISIBLE else View.GONE
+        if (confirm) v.next.set("Connect", PanelIcon.CHECK, ButtonFill.PRIMARY)
+        else v.next.set("Use code", PanelIcon.CHECK, ButtonFill.NORMAL)
+        renderBadge(Status("SIGN IN", Tone.BUSY))
+    }
+
     private fun renderBadge(status: Status) {
         if (status == shownBadge) return
         shownBadge = status
@@ -761,7 +1453,9 @@ class ControlPanel(
     }
 
     private fun renderNotice(s: Snapshot) {
-        val key = "${s.message}\u0000${s.warning}\u0000${s.stylus}\u0000${s.stylusHand}"
+        val hint = s.scanGuide ?: help(s.stylus, s.stylusHand)
+        val guideFirst = s.tags != null && s.scanGuide != null
+        val key = "$guideFirst\u0000${s.message}\u0000${s.warning}\u0000$hint"
         if (key == shownNotice) return
         shownNotice = key
         val text = SpannableStringBuilder()
@@ -771,9 +1465,16 @@ class ControlPanel(
             text.append(value)
             text.setSpan(ForegroundColorSpan(color), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        s.message?.let { line(it, Theme.BODY) }
-        s.warning?.let { line(it, Theme.CAUTION_TEXT) }
-        line(help(s.stylus, s.stylusHand), Theme.NOTICE)
+        // The extra row takes one line from this area. Keep the angle cue and warning above long upload messages.
+        if (guideFirst) {
+            line(hint, Theme.BODY)
+            s.warning?.let { line(it, Theme.CAUTION_TEXT) }
+            s.message?.let { line(it, Theme.BODY) }
+        } else {
+            s.message?.let { line(it, Theme.BODY) }
+            s.warning?.let { line(it, Theme.CAUTION_TEXT) }
+            line(hint, if (s.scanGuide != null) Theme.BODY else Theme.NOTICE)
+        }
         notice?.text = text
     }
 

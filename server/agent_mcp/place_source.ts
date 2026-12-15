@@ -9,6 +9,9 @@
  */
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
+import { sessionFrameTags } from '../quest_frame_tags.ts'
+import { KEYFRAME_FILE_RE } from '../wp-a-keyframes.ts'
+import { retainedFrameTags } from '../../src/shared/quest-frame-tags.ts'
 import sharp from 'sharp'
 import type { ScaleKind } from '../../src/world/scale-mode.ts'
 import type { FloorPlanFile, FloorPlanUnits, PlaceArea, Project, ScanManifest, WorldProject } from '../../src/world/types.ts'
@@ -19,6 +22,8 @@ import { readKeyframes } from '../splat/splat_train_dataset.ts'
 import { withDerivedAreas } from '../wp-a-projects.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
+import { photoSessionMatches } from '../photo_session.ts'
+import { readPhotoCandidates } from './spatial_candidates.ts'
 import { oneLine } from './answer_contract.ts'
 import { brightenFrame, type ColorSwatch, dominantColors, type FloorOutlines, type ScanInput } from './place_facts.ts'
 import type { ModelLink, PlacePhoto, PlaceSource, StoredModel } from './mcp_server.ts'
@@ -60,7 +65,6 @@ const PALETTE_SIDE_PX = 48
 /** Longest side of a photo handed to an agent. */
 const PHOTO_MAX_PX = 1024
 
-const KEYFRAME_RE = /^kf-(\d+)\.jpe?g$/i
 const UNITS: ReadonlySet<string> = new Set<FloorPlanUnits>(['m', 'm-estimated', 'session', 'cloud'])
 
 /**
@@ -93,34 +97,53 @@ function baseOf(filename: string): string {
 /** Keyframe files of a session, in frame order. */
 async function keyframeFiles(dir: string): Promise<string[]> {
   try {
-    return (await fs.readdir(dir)).filter((name) => KEYFRAME_RE.test(name)).sort()
+    return (await fs.readdir(dir, { withFileTypes: true }))
+      .filter((entry) => entry.isFile() && KEYFRAME_FILE_RE.test(entry.name)).map(entry => entry.name).sort()
   } catch {
     return []
   }
 }
 
+// Match the capture session limit and the original kf-00000.jpg index. A gap after
+// frame retention must never attach an older box to the next photo's ordinal.
+async function retainedTags(dir: string | null, meta: Record<string, unknown>, scan: ScanManifest, files: string[]) {
+  const fromScan = retainedFrameTags(meta, scan.sessionId, files)
+  if (!dir || !fromScan.length) return []
+  // GET /sessions/:id powers the viewer. A stale sidecar must not cite a different box there.
+  const record = await readJson(path.join(dir, 'session.json')) as Record<string, unknown> | null
+  if (!record || record['sessionId'] !== scan.sessionId) return []
+  const visible = new Map((await sessionFrameTags(dir, record, 2000)).map(frame => [frame.index, JSON.stringify(frame)]))
+  return fromScan.filter(frame => visible.get(frame.index) === JSON.stringify(frame))
+}
+
 /** Where the camera stood, frame by frame, from the session's keyframe log (`keyframes.jsonl`, each a pose). */
-async function cameraPathOf(dir: string | null): Promise<Array<{ x: number; z: number }>> {
-  if (!dir) return []
+async function cameraPathOf(dir: string | null): Promise<Pick<ScanInput, 'cameraPath' | 'minimumCameraY'>> {
+  if (!dir) return { cameraPath: [] }
   let text: string
   try {
     text = await fs.readFile(path.join(dir, 'keyframes.jsonl'), 'utf8')
   } catch {
-    return []
+    return { cameraPath: [] }
   }
+  let minimumCameraY = Infinity
   const out: Array<{ x: number; z: number }> = []
   for (const line of text.split('\n')) {
     if (!line.trim()) continue
     try {
-      const p = (JSON.parse(line) as { pose?: { position?: { x?: unknown; z?: unknown } } }).pose?.position
-      if (p && typeof p.x === 'number' && typeof p.z === 'number' && Number.isFinite(p.x) && Number.isFinite(p.z)) out.push({ x: p.x, z: p.z })
+      const p = (JSON.parse(line) as { pose?: { position?: { x?: unknown; y?: unknown; z?: unknown } } }).pose?.position
+      if (p && typeof p.x === 'number' && typeof p.z === 'number' && Number.isFinite(p.x) && Number.isFinite(p.z)) {
+        out.push({ x: p.x, z: p.z })
+        if (typeof p.y === 'number' && Number.isFinite(p.y)) minimumCameraY = Math.min(minimumCameraY, p.y)
+      }
     } catch { /* one bad line */ }
   }
-  return out
+  return { cameraPath: out, ...(Number.isFinite(minimumCameraY) ? { minimumCameraY } : {}) }
 }
 
 export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   let placesCache: Promise<WorldProject[]> | null = null
+  const worldFiles = new WeakMap<WorldProject, string>()
+  const retainedFiles = new WeakMap<ScanInput, string[]>()
   const scansCache = new Map<string, Promise<ScanInput[]>>()
 
   /**
@@ -143,7 +166,10 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       for (const entry of await fs.readdir(deps.worldsDir, { withFileTypes: true })) {
         if (!entry.isFile() || !entry.name.endsWith('.json')) continue
         const world = await readJson(path.join(deps.worldsDir, entry.name)) as WorldProject | null
-        if (world && typeof world.shareSlug === 'string' && Array.isArray(world.scans)) worlds.push(world)
+        if (world && typeof world.shareSlug === 'string' && Array.isArray(world.scans)) {
+          worldFiles.set(world, path.join(deps.worldsDir, entry.name))
+          worlds.push(world)
+        }
       }
     } catch { /* no worlds directory yet */ }
     if (worlds.length === 0) {
@@ -153,6 +179,13 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     const readable: WorldProject[] = []
     for (const world of worlds) if (await deps.canRead(world)) readable.push(world)
     return readable.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+  }
+
+  async function evidenceDir(scan: ScanManifest, fields: Record<string, unknown>): Promise<string | null> {
+    if (fields['sessionId'] && fields['sessionId'] !== scan.sessionId) return null
+    const dir = await deps.sessionDir(scan.sessionId)
+    if (dir && fields['source'] === 'quest-passthrough' && !await photoSessionMatches(dir, scan, fields)) return null
+    return dir
   }
 
   async function scanInputs(world: WorldProject): Promise<ScanInput[]> {
@@ -176,28 +209,34 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
         const summary = summarizePlan(text)
         // What the plan's numbers are in (FloorPlanFile.units): the area is square metres only when they are metres.
         const plan = JSON.parse(text) as Partial<FloorPlanFile>
-        if (summary) {
+        if (summary?.areaM2 !== undefined) {
           const outlines = roomOutlines(plan)
           floorPlan = {
             areaM2: summary.areaM2,
             roomCount: summary.roomCount,
             ...(summary.disclaimer ? { disclaimer: summary.disclaimer } : {}),
             ...(typeof plan.units === 'string' && UNITS.has(plan.units) ? { units: plan.units } : {}),
-            ...(outlines ? { outlines } : {}),
+            ...(outlines ? { outlines, plan } : {}),
           }
         }
       } catch { /* no floor plan */ }
-      const session = deleting === 'frames' ? null : await deps.sessionDir(scan.sessionId)
+      const session = deleting === 'frames' ? null : await evidenceDir(scan, fields)
       const sidecar = meta && typeof meta === 'object' && !Array.isArray(meta) ? fields : null
       const scaleKind = await scaleKindFor(scan, sidecar, session)
-      inputs.push({
+      const files = session ? await keyframeFiles(session) : []
+      const photoTags = await retainedTags(session, fields, scan, files)
+      const input: ScanInput = {
         scan,
         meta: fields,
         floorPlan,
-        cameraPath: await cameraPathOf(session),
-        frameCount: session ? (await keyframeFiles(session)).length : 0,
+        ...await cameraPathOf(session),
+        frameCount: files.length,
+        ...(photoTags.length ? { photoTags } : {}),
+        ...(session && photoTags.length >= 3 ? { loadPhotoCandidates: () => readPhotoCandidates(session, scan, fields) } : {}),
         ...(scaleKind ? { scaleKind } : {}),
-      })
+      }
+      retainedFiles.set(input, files)
+      inputs.push(input)
     }
     return inputs
   }
@@ -236,19 +275,49 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     return models
   }
 
-  /** The scan a frame question is about: the named one, else the newest that still has keyframes; only this Place's. */
-  async function framesFor(world: WorldProject, scanId?: string): Promise<{ scanId: string; name: string; dir: string; files: string[] } | null> {
-    const own = (await scanInputsCached(world)).map((input) => input.scan)
+  // Re-read the original world file without refreshing or rewriting the world.
+  // Do this last to catch grant revocation and edits during image or geometry work.
+  async function observationsCurrent(world: WorldProject, inputs: readonly ScanInput[]) {
+    for (const input of inputs) {
+      const { scan } = input
+      const originalFiles = retainedFiles.get(input)
+      if (!originalFiles) return false
+      const meta = await readJson(path.join(deps.scansDir, `${baseOf(scan.filename)}.json`)) as Record<string,unknown> | null
+      if (JSON.stringify(meta ?? {}) !== JSON.stringify(input.meta)) return false
+      if (!belongsToWorldProject(world.projectId ?? null, scanProjectId(meta ?? {}))) return false
+      if (originalFiles.length || input.cameraPath?.length) {
+        const dir = await evidenceDir(scan, meta ?? {})
+        if (!dir || JSON.stringify(await keyframeFiles(dir)) !== JSON.stringify(originalFiles)) return false
+        if (JSON.stringify(await retainedTags(dir, meta ?? {}, scan, originalFiles)) !== JSON.stringify(input.photoTags ?? [])) return false
+      }
+    }
+    const file = worldFiles.get(world)
+    const fresh = file ? await readJson(file) as WorldProject | null : await deps.findWorld(world.shareSlug)
+    if (!fresh || fresh.worldId !== world.worldId || fresh.shareSlug !== world.shareSlug || fresh.projectId !== world.projectId ||
+      !Array.isArray(fresh.scans) || JSON.stringify(fresh.editPatches) !== JSON.stringify(world.editPatches) ||
+      JSON.stringify(fresh.things) !== JSON.stringify(world.things) ||
+      JSON.stringify(fresh.thingObservations) !== JSON.stringify(world.thingObservations) || !await deps.canRead(fresh)) return false
+    const byId = new Map(fresh.scans.map(scan => [scan.scanId, scan]))
+    return inputs.every(({ scan, frameCount, cameraPath }) => {
+      const deleting = deps.beingDeleted?.(scan)
+      if (deleting === 'scan' || (deleting === 'frames' && (frameCount || cameraPath?.length))) return false
+      return JSON.stringify(byId.get(scan.scanId)) === JSON.stringify(scan)
+    })
+  }
+
+  /** The named scan, else the newest with readable keyframes. */
+  async function framesFor(world: WorldProject, scanId?: string) {
+    const own = await scanInputsCached(world)
     const candidates = scanId
-      ? own.filter((s) => s.scanId === scanId || s.filename === scanId || s.name === scanId)
-      : [...own].sort((a, b) => (b.capturedAt ?? '').localeCompare(a.capturedAt ?? ''))
-    for (const scan of candidates) {
-      // Asked again: a deletion asked for after this request read the Place's scans hides their frames from then on.
+      ? own.filter(({ scan }) => scan.scanId === scanId || scan.filename === scanId || scan.name === scanId)
+      : [...own].sort((a, b) => (b.scan.capturedAt ?? '').localeCompare(a.scan.capturedAt ?? ''))
+    for (const input of candidates) {
+      const {scan, meta} = input
       if (deps.beingDeleted?.(scan)) continue
-      const dir = await deps.sessionDir(scan.sessionId)
-      if (!dir) continue
-      const files = await keyframeFiles(dir)
-      if (files.length > 0) return { scanId: scan.scanId, name: oneLine(scan.name || scan.filename), dir, files }
+      const files = retainedFiles.get(input)
+      if (!files?.length) continue
+      const dir = await evidenceDir(scan, meta)
+      if (dir) return { input, scanId: scan.scanId, name: oneLine(scan.name || scan.filename), dir, files }
     }
     return null
   }
@@ -280,6 +349,8 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       return scanInputsCached(world)
     },
 
+    observationsCurrent,
+
     async palette(world, scanId) {
       const frames = await framesFor(world, scanId)
       if (!frames) return null
@@ -307,7 +378,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
           }
         }
       }
-      if (sampled === 0) return null
+      if (sampled === 0 || !await observationsCurrent(world, [frames.input])) return null
       const swatches: ColorSwatch[] = dominantColors(new Uint8Array(all), 6)
       return {
         swatches,
@@ -329,6 +400,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
         .resize(PHOTO_MAX_PX, PHOTO_MAX_PX, { fit: 'inside', withoutEnlargement: true })
         .jpeg({ quality: 80 })
         .toBuffer()
+      if (!await observationsCurrent(world, [frames.input])) return null
       return {
         mimeType: 'image/jpeg',
         base64: jpeg.toString('base64'),

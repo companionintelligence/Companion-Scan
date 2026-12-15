@@ -136,7 +136,7 @@ with the date, the device and its PICO OS version, back into [Status](#status) a
    - Do the controller's ray and a pinch act as taps?
    - The headset has no Back button: can every screen of Scan be left from Scan's own controls?
 3. **Sign-in.** The shell signs in through a browser sheet and comes back on
-   `com.companionintelligence.scan://auth`. Does the sheet open, in which browser, and does the
+   `com.companionintelligence.scan.webxr://auth` for Scan WebXR (see `ExampleInstrumentedTest.onlyThisVariantsSignInReturnOpensTheApp`). Does the sheet open, in which browser, and does the
    return reach the app?
 4. **WebXR in the WebView.** Open `chrome://inspect` on the computer: the debug build's WebView is
    inspectable. In its console, record:

@@ -17,6 +17,7 @@
 
     <section class="panel" aria-label="Headset session">
       <p id="xr-status" role="status" aria-live="polite">Loading the world…</p>
+      <div id="xr-account" hidden></div>
       <button id="enter-vr" class="btn" type="button" disabled>Enter VR</button>
       <!-- The map at true scale under the scans: a switch, its opacity and its words (src/viewer/map-plane-panel.ts). -->
       <div id="xr-map" hidden></div>
@@ -40,5 +41,6 @@
     </section>
 
     <script type="module" src="/src/viewer/xr-world.ts"></script>
+    <script type="module" src="/src/ui/xr-account.ts"></script>
   </body>
 </html>

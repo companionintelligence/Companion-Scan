@@ -69,13 +69,13 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Companion Scan uses the camera to follow the phone's movement, take photos as you walk through a room, and build a 3D map or splat on this device. The optional Room scan also uses LiDAR. If you add your own Scan server, Companion Scan can send photos and walkthrough videos there to build 3D models and name objects.</string>
+	<string>Scan reads sign-in QR codes on this device and uses the camera to map rooms and make 3D models. Optional LiDAR capture adds room geometry and colored depth points. When you scan with a server, photos, room data and walkthrough videos can be sent there.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Companion Scan connects to your Scan server on the local network when you enter a local server address.</string>
+	<string>Scan connects to the Scan server you select on your local network to save and open scans.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Companion Scan records where each walkthrough was taken and looks up its street address.</string>
+	<string>Scan can save your location with a walkthrough or Place on your Scan server. If you agree to look up an address, Scan sends coordinates to OpenStreetMap Nominatim.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Companion Scan records sound with walkthrough videos you film in the app.</string>
+	<string>Walkthrough videos you record can include sound. Uploading a video sends its sound to your Scan server.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Companion Scan reads the phone's orientation to record which way the camera faced during the walkthrough.</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>

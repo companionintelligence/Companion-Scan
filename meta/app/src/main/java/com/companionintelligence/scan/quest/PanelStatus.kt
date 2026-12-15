@@ -57,6 +57,8 @@ internal data class PanelInputs(
     val stylus: Stylus = Stylus.OFF,
     /** What the MX Ink layer says of the stylus (MxInkFinding.of): where it is held, ahead of [stylus]'s hand. */
     val mxInk: MxInkFinding = MxInkFinding.NONE,
+    /** Manual sign-in can finish without asking the wearer for camera access. */
+    val cameraNeedsAction: Boolean = false,
 )
 
 /**
@@ -66,6 +68,10 @@ internal data class PanelInputs(
  * Plain Kotlin, so the wording is tested on the JVM and the screenshot test draws the app's own sentences.
  */
 internal object PanelStatus {
+    fun signedInPrompt(cameraNeedsAction: Boolean) = if (cameraNeedsAction)
+        "Signed in. Enable the camera, then select Start scan."
+    else "Signed in. Select Start scan when you're ready."
+
     fun snapshot(i: PanelInputs): ControlPanel.Snapshot {
         val c = i.capture
         val u = i.upload
@@ -83,6 +89,7 @@ internal object PanelStatus {
         val somewhere = server != null || lookingUp || (parsed == null && i.recordLocalDataset)
         // A sign-in held for a scan is being kept: the account is about to change, so Start waits for it (StartWait).
         val finishing = !c.capturing && (i.signInHeld || i.signInKeeping || i.portal.finishing)
+        val idle = !c.capturing && !sending && !withdrawing && !finishing && !i.startWaiting && somewhere
         val sign = SignIns(i, choice)
         return ControlPanel.Snapshot(
             badge = badge(i, parsed, server, saving, withdrawing),
@@ -91,12 +98,20 @@ internal object PanelStatus {
             camera = cameraRow(i),
             keyframes = keyframesRow(c, u, saving),
             upload = uploadRow(i, server, withdrawing),
+            tags = tagsRow(c),
             message = i.message,
             warning = c.warnings.firstOrNull(),
+            scanGuide = when {
+                !c.capturing || c.cameraError || withdrawing -> null
+                !c.angles.down && !c.angles.up -> "Look down at the floor, then up at the ceiling. Pause at each angle."
+                !c.angles.down -> "Look down and pause where the floor meets the wall."
+                !c.angles.up -> "Look up and pause where the ceiling meets the wall."
+                else -> c.sweep.guide()
+            },
             scanning = c.capturing,
             saving = saving,
-            canStart = c.capturing ||
-                (!sending && !withdrawing && !finishing && !i.startWaiting && somewhere && i.startRefusal == null && !c.cameraError),
+            canStart = c.capturing || (idle && !i.cameraNeedsAction && i.startRefusal == null && !c.cameraError),
+            canEnableCamera = idle && i.cameraNeedsAction,
             finishingSignIn = finishing,
             findingServer = !c.capturing && i.startWaiting && !finishing,
             // Opening the browser pauses the app, and a pause ends a scan, so the browser sign-in waits for the scan and
@@ -162,10 +177,8 @@ internal object PanelStatus {
 
     /**
      * The badge, in the words and order of Unity's `ScanApp.RefreshBadge`: while a scan runs (or is withdrawn) what it is
-     * doing, otherwise whether one can start. This app checks the server only when a scan opens its session, so OFFLINE
-     * is no usable address or a session that could not be opened, and READY is green once the server has opened one. NO
-     * CAMERA is this app's own: Unity's camera cannot fail as the passthrough camera here can, and then Start cannot be
-     * pressed.
+     * doing, otherwise whether one can start. Only a session on the chosen server can turn READY green. The Upload row
+     * keeps the previous scan's result even when the next scan is going elsewhere.
      */
     private fun badge(i: PanelInputs, parsed: ServerAddress.Parsed?, server: HttpUrl?, saving: Boolean, withdrawing: Boolean): Status {
         val c = i.capture
@@ -176,14 +189,17 @@ internal object PanelStatus {
             // Unity's recording tone is its red.
             c.capturing -> Status("${ControlPanel.DOT} REC ${clock(i.scanSeconds)}", Tone.BAD)
             saving -> Status("SAVING", Tone.BUSY)
-            // A local dataset with no server: Unity's poses-only READY.
-            parsed == null && i.recordLocalDataset -> Status("READY", Tone.IDLE)
-            server == null -> Status("OFFLINE", Tone.BAD)
+            i.portal.state == PortalSignIn.State.SHOWING_CODE -> Status("SIGN IN", Tone.BUSY)
+            server == null && !(parsed == null && i.recordLocalDataset) -> Status("OFFLINE", Tone.BAD)
+            i.cameraNeedsAction -> Status("CAMERA OFF", Tone.IDLE)
             c.cameraError -> Status("NO CAMERA", Tone.BAD)
+            i.startRefusal != null -> Status("WAITING", Tone.BUSY)
+            server == null || u.server != server -> Status("READY", Tone.IDLE)
             u.state == State.FAILED && u.sessionId != null -> Status("NOT FINALIZED", Tone.BAD)
-            // The server asking for sign-in answered; the Sign-in row says what to do.
-            u.state == State.FAILED && !u.signInRequired -> Status("OFFLINE", Tone.BAD)
-            else -> Status("READY", if (u.sessionId != null && u.state != State.FAILED) Tone.OK else Tone.IDLE)
+            u.signInRequired -> Status("SIGN IN", Tone.BAD)
+            u.state == State.FAILED -> Status("OFFLINE", Tone.BAD)
+            u.state == State.FINISHED && u.sent == 0 -> Status("NO FRAMES", Tone.BAD)
+            else -> Status("READY", if (u.sessionId != null) Tone.OK else Tone.IDLE)
         }
     }
 
@@ -321,10 +337,11 @@ internal object PanelStatus {
 
     private fun signInRow(i: PanelInputs, sign: SignIns): Status {
         val portal = i.portal
+        val refusedHere = i.upload.signInRequired && i.upload.server != null && i.upload.server == sign.choice.baseUrl
         return when {
             // 401 with a sign-in (it expired, or the server does not take it) or 403 (not on the server's list).
-            i.upload.signInRequired && (sign.browserHere || sign.portalHere) -> Status("not accepted: sign in again in Settings", Tone.BAD)
-            i.upload.signInRequired -> Status("the server asks for it: sign in in Settings", Tone.BAD)
+            refusedHere && (sign.browserHere || sign.portalHere) -> Status("Last upload refused. Check Settings or retry.", Tone.BAD)
+            refusedHere -> Status("Open Settings to sign in", Tone.BAD)
             sign.browserHere -> Status(i.session?.email?.let { "signed in as $it" } ?: "signed in", Tone.OK)
             sign.portalHere -> Status("signed in as ${sign.who}", Tone.OK)
             sign.portalRefused -> Status("this server refuses it: use the browser", Tone.BAD)
@@ -399,7 +416,7 @@ internal object PanelStatus {
                 }
                 PortalSignIn.State.IDLE -> {
                     lines += v.message
-                    lines += "Press New code to sign in with a code from your phone."
+                    if (!offerSignOut) lines += "Use Scan QR for a code on your computer. Choose New code to approve with your phone."
                     lines += PURPOSE
                 }
                 else -> {
@@ -501,12 +518,24 @@ internal object PanelStatus {
     private fun cameraRow(i: PanelInputs): Status {
         val c = i.capture
         return when {
+            i.cameraNeedsAction -> Status("off", Tone.IDLE)
             // The camera's messages read "Camera <what went wrong>: <the system's words>". The row's label says "Camera",
             // the row keeps what went wrong, and Details has the system's words, as the Upload row leaves the server's.
             c.cameraError -> Status(c.camera.removePrefix("Camera ").substringBefore(": ").replaceFirstChar { it.lowercaseChar() }, Tone.BAD)
             i.cameraSize != null -> Status("left passthrough, ${i.cameraSize}", Tone.OK)
             else -> Status("not open yet", Tone.IDLE)
         }
+    }
+
+    /** Keep the first detections in model order. Never carry object names into the stopped summary. */
+    private fun tagsRow(c: CaptureController.Status): Status? {
+        val state = c.tagState ?: return null
+        if (!c.capturing || c.cameraError || c.liveTags.isEmpty()) return Status(state, Tone.IDLE)
+        val labels = c.liveTags.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase(Locale.ROOT) }
+        if (labels.isEmpty()) return Status(state, Tone.IDLE)
+        val shown = labels.take(3)
+        val more = labels.size - shown.size
+        return Status(shown.joinToString(" · ") + if (more > 0) "  +$more" else "", Tone.OK)
     }
 
     private fun keyframesRow(c: CaptureController.Status, u: KeyframeUploader.Status, saving: Boolean): Status {
@@ -536,13 +565,21 @@ internal object PanelStatus {
             State.OPENING -> Status("opening a session", Tone.BUSY)
             State.ACTIVE -> Status("session $id · saved when you stop", Tone.OK)
             State.FINALIZING -> Status("saving session $id", Tone.BUSY)
-            State.FINISHED ->
-                if (u.failed > 0) Status("session $id saved$elsewhere · ${u.failed} keyframes not sent", Tone.BUSY)
-                else Status("session $id saved " + (if (elsewhere.isEmpty()) "on the server" else elsewhere.trim()), Tone.OK)
+            State.FINISHED -> when {
+                u.sent == 0 -> Status("No frames confirmed$elsewhere. Try another scan.", Tone.BAD)
+                u.failed > 0 -> Status("session $id saved$elsewhere · ${u.failed} keyframes not sent", Tone.BUSY)
+                else -> Status("session $id saved " + (if (elsewhere.isEmpty()) "on the server" else elsewhere.trim()), Tone.OK)
+            }
             // The Sign-in row says what to do; the server's own words are on Details.
             State.FAILED -> {
                 val why = if (u.signInRequired) "refused: sign in, then scan again" else u.lastError ?: "the upload failed"
-                Status(if (u.sessionId != null && elsewhere.isNotEmpty()) "session $id${elsewhere}: $why" else why, Tone.BAD)
+                val failure = when {
+                    u.server == null || u.server == server -> why
+                    id != null -> "session $id$elsewhere: $why"
+                    u.signInRequired -> "${hostName(u.server)} · sign-in required"
+                    else -> "${hostName(u.server)} · $why"
+                }
+                Status(failure, Tone.BAD)
             }
             // The message under the rows says what the delete came to, in the server's words.
             State.WITHDRAWN -> when {

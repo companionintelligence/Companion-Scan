@@ -21,6 +21,13 @@ Two open projects informed the capture format, as references only, with no code 
 - OpenQuestCapture (MIT) records Camera2 frames plus head poses on Quest 3.
 - mq3drecon (MIT) reconstructs such recordings offline and exports COLMAP.
 
+## Update on 2026-12-14
+
+The original decision below describes the first prototype. The [current Quest app](../targets/meta-quest.md)
+supports QR sign-in and bundles NanoDet for [photo tags](../targets/meta-quest.md#review-photo-tags).
+With sharing consent, selected photos can include `meta.frameTags` containing labels, scores and image boxes.
+The [Quest release workflow](../targets/meta-quest.md#third-party-notices) now packages third-party notices.
+
 ## Decision
 
 1. The Quest scanner is a native Android app in `meta/`, application id `com.companionintelligence.scan.quest`, built on the Meta Spatial SDK.

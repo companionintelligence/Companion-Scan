@@ -7,6 +7,7 @@
  * server/main.ts answers; tests/unit/server covers that side.
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { isIPv4 } from 'node:net'
 import {
   accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keyWorks, letAnotherPhone, linkReach, memoryLine,
   noAnswer, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
@@ -19,6 +20,11 @@ test.use({
   hasTouch: true,
   permissions: ['clipboard-read', 'clipboard-write'],
 })
+
+function hostLabel(page: Page): string {
+  const host = new URL(page.url()).hostname
+  return isIPv4(host) ? host : host.split('.')[0]!
+}
 
 const DAY = 86_400_000
 const BASE = 'https://beta-red.example.ts.net:18443'
@@ -35,11 +41,12 @@ interface ServerState {
   world: { scans: unknown[], things: unknown[], jobs: Record<string, unknown>[], editPatches: unknown[], comments: unknown[], members: Record<string, unknown>[] }
   memory: Record<string, unknown>
   agentUrlKeys?: boolean
+  agentPrivate?: boolean
   agents: 'on' | 'off'
   mcp: 'works' | 'refused' | 'gone'
   keysFull: boolean
   queued: { type: string, scanId?: string, token: string | null }[]
-  made: { label: string, days: number }[]
+  made: { label: string, days: number, scope?: 'facts' | 'spatial' }[]
   revoked: string[]
 }
 
@@ -72,7 +79,7 @@ async function scanServer(page: Page): Promise<ServerState> {
   await page.route(/\/worlds\/project-home$/, (route: Route) => route.fulfill({ json: state.world }))
   await page.route('**/worlds/project-home/share', (route: Route) => (state.role === 'viewer'
     ? route.fulfill({ status: 403, json: { error: 'no' } })
-    : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys } })))
+    : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys, agentPrivate: state.agentPrivate } })))
   await page.route('**/memory/status', (route: Route) => route.fulfill({ json: state.memory }))
   await page.route(/\/worlds\/project-home\/jobs(\?.*)?$/, (route: Route) => {
     if (route.request().method() === 'GET') {
@@ -88,11 +95,11 @@ async function scanServer(page: Page): Promise<ServerState> {
   })
   await page.route('**/worlds/project-home/members', (route: Route) => {
     if (state.keysFull) return route.fulfill({ status: 409, json: { error: 'full' } })
-    const body = route.request().postDataJSON() as { label: string, days: number }
+    const body = route.request().postDataJSON() as { label: string, days: number, scope?: 'facts' | 'spatial' }
     state.made.push(body)
-    const key = member('viewer', { memberId: `k${state.made.length}`, label: body.label, expiresAt: new Date(Date.now() + body.days * DAY).toISOString() })
+    const key = member('viewer', { memberId: `k${state.made.length}`, label: body.label, agentScope: body.scope, expiresAt: new Date(Date.now() + body.days * DAY).toISOString() })
     state.world.members.push(key)
-    return route.fulfill({ status: 201, json: { member: key, token: `viewer-secret-${state.made.length}` } })
+    return route.fulfill({ status: 201, json: { member: key, token: `viewer-${body.scope ?? 'secret'}-${state.made.length}` } })
   })
   await page.route(/\/worlds\/project-home\/members\/[^/]+\/revoke$/, (route: Route) => {
     const memberId = new URL(route.request().url()).pathname.split('/')[4]!
@@ -113,7 +120,7 @@ async function scanServer(page: Page): Promise<ServerState> {
     if (request.method() === 'GET') return route.fulfill({ status: 401, json: { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'A key is required' } } })
     if (state.mcp === 'gone') return route.abort()
     const { id, method } = request.postDataJSON() as { id: number, method: string }
-    if (state.mcp === 'refused' || !(request.headers()['authorization'] ?? '').startsWith('Bearer viewer-secret-')) {
+    if (state.mcp === 'refused' || !/^Bearer viewer-(secret|facts|spatial)-/.test(request.headers()['authorization'] ?? '')) {
       return route.fulfill({ status: 401, json: { jsonrpc: '2.0', id, error: { code: -32001, message: 'This key opens nothing' } } })
     }
     const result = method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: {} } : { structuredContent: { name: 'Home', place: 'project-home' }, content: [] }
@@ -313,7 +320,7 @@ test.describe('A helper\'s phone', () => {
     await page.goto(LINK)
     const sheet = page.locator('#helper-sheet')
     await expect(sheet.locator('.fp-sheet-title')).toHaveText(scanInto('Home'), { timeout: 30_000 })
-    await expect(sheet.locator('.fp-sheet-text')).toHaveText(scanIntoBody('Home', new URL(page.url()).hostname.split('.')[0]!))
+    await expect(sheet.locator('.fp-sheet-text')).toHaveText(scanIntoBody('Home', hostLabel(page)))
     await expect(page.locator('#home-rooms .fp-row')).toHaveCount(0)
     expect(await page.content()).not.toContain('Living room')
     await page.waitForTimeout(400)
@@ -341,7 +348,7 @@ test.describe('Ask an AI about Home', () => {
     await openAsk(page)
     const ask = page.locator('#ask-page')
     await expect(ask.locator('h1')).toHaveText(askTitle('Home'))
-    await expect(ask.locator('.fp-ask-intro')).toHaveText(askIntro('Home', new URL(page.url()).hostname.split('.')[0]!))
+    await expect(ask.locator('.fp-ask-intro')).toHaveText(askIntro('Home', hostLabel(page)))
     await expect(ask.locator('.fp-ask-steps')).toBeVisible()
     await expect(page.locator('#ask-keys')).toBeHidden()
     await page.waitForTimeout(200)
@@ -362,7 +369,7 @@ test.describe('Ask an AI about Home', () => {
     await expect(page.locator('#ask-keys .fp-ask-owner')).toHaveText(ownerOnly('Home'))
 
     await ask.getByRole('button', { name: 'ChatGPT' }).click()
-    await expect(ask.locator('.fp-ask-step-body .fp-caution')).toHaveText(chatGptReach(new URL(page.url()).hostname.split('.')[0]!))
+    await expect(ask.locator('.fp-ask-step-body .fp-caution')).toHaveText(chatGptReach(hostLabel(page)))
     await expect(page.locator('#ask-test')).toBeHidden()
     await expect(page.locator('#ask-copy')).toBeDisabled()
     await expect(page.locator('#ask-send')).toBeDisabled()
@@ -381,7 +388,7 @@ test.describe('Ask an AI about Home', () => {
     expect(await clipboard(page)).toContain(`"${BASE}/api/mcp"`)
 
     await page.locator('#ask-test').click()
-    await expect(page.locator('#ask-result')).toHaveText(keyWorks('Home', new URL(page.url()).hostname.split('.')[0]!))
+    await expect(page.locator('#ask-result')).toHaveText(keyWorks('Home', hostLabel(page)))
     await page.locator('#ask-result').scrollIntoViewIfNeeded()
     await shot(page, 'ask-works')
     await ask.getByRole('button', { name: 'ChatGPT' }).click()
@@ -389,7 +396,7 @@ test.describe('Ask an AI about Home', () => {
     await ask.getByRole('button', { name: 'Claude Code' }).click()
     state.mcp = 'gone'
     await page.locator('#ask-test').click()
-    await expect(page.locator('#ask-result')).toHaveText(noAnswer(new URL(page.url()).hostname.split('.')[0]!))
+    await expect(page.locator('#ask-result')).toHaveText(noAnswer(hostLabel(page)))
     state.mcp = 'refused'
     await page.locator('#ask-test').click()
     await expect(page.locator('#ask-result')).toHaveText(ASK_COPY.refused)
@@ -414,6 +421,47 @@ test.describe('Ask an AI about Home', () => {
     await expect(page.locator('#ask-test')).toBeHidden()
     await page.locator('#ask-copy').click()
     await expect.poll(() => clipboard(page)).toBe(`${BASE}/api/mcp?token=viewer-secret-1`)
+  })
+
+  test('A30: private access defaults to facts, supports spatial OpenCode setup and refuses URL keys', async ({ page }) => {
+    const state = await scanServer(page)
+    state.role = 'owner'
+    state.agentPrivate = true
+    state.agentUrlKeys = true // A stale URL-key setting must never override private access.
+    await openAsk(page)
+    const scope = page.locator('#ask-key-scope')
+    await expect(scope).toHaveValue('facts')
+    await expect(page.locator('#ask-page [data-client=chatgpt]')).toBeHidden()
+    await scope.selectOption('spatial')
+    await page.locator('#ask-key-name').fill('Office')
+    await page.locator('#ask-make-key').click()
+    await expect(page.locator('#ask-key-made')).toBeVisible()
+    expect(state.made).toEqual([{ label: 'Office', days: 30, scope: 'spatial' }])
+    await page.locator('#ask-page').getByRole('button', { name: 'OpenCode' }).click()
+    await page.locator('#ask-show').click()
+    await expect(page.locator('#ask-setup')).toContainText('COMPANION_SCAN_KEY=••••••••')
+    expect(await page.content()).not.toContain('viewer-spatial-1')
+    await page.locator('#ask-copy').click()
+    await expect.poll(() => clipboard(page)).toContain('COMPANION_SCAN_KEY=viewer-spatial-1')
+    expect(await clipboard(page)).toContain('Bearer {env:COMPANION_SCAN_KEY}')
+    expect(await clipboard(page)).not.toContain('?token=')
+    await page.locator('#ask-test').click()
+    await expect(page.locator('#ask-result')).toHaveText(keyWorks('Home', hostLabel(page)))
+  })
+
+  test('A30: a private key request cannot silently downgrade to a viewer token', async ({ page }) => {
+    const state = await scanServer(page)
+    state.agentPrivate = true
+    await page.route('**/worlds/project-home/members', route => route.fulfill({ status: 201, json: {
+      token: 'viewer-secret-downgraded', member: { expiresAt: '2099-01-01', memberId: 'wrong-scope' },
+    } }))
+    await openAsk(page)
+    await page.locator('#ask-key-name').fill('Laptop')
+    await page.locator('#ask-make-key').click()
+    await expect(page.locator('.fp-ask-form .fp-field-error')).toContainText('did not confirm this access level')
+    await expect(page.locator('#ask-key-made')).toBeHidden()
+    await page.locator('#ask-copy').click()
+    await expect(toastText(page)).toHaveText(ASK_COPY.keyFirst)
   })
 
   test('A30c2: the setup is sent through the phone\'s share sheet, after saying that it holds the key', async ({ page }) => {
@@ -445,7 +493,7 @@ test.describe('Ask an AI about Home', () => {
     state.agents = 'off'
     await openAsk(page)
     const card = page.locator('#ask-off')
-    await expect(card.locator('.fp-error-msg')).toHaveText(accessOff(new URL(page.url()).hostname.split('.')[0]!))
+    await expect(card.locator('.fp-error-msg')).toHaveText(accessOff(hostLabel(page)))
     await expect(page.locator('.fp-ask-steps')).toBeHidden()
     await card.getByRole('button', { name: ASK_COPY.details }).click()
     await expect(card.locator('.fp-error-note')).toHaveText('The setting is AGENT_MCP=1.')

@@ -139,9 +139,16 @@ restart Scan with the new list; that change is CI-Marketplace's to make.
 
 ## Companion Memory
 
-Scans push to Companion Memory once the Hub connects it (the `memory-push` job). The
-push sends the Hub's minted key as `x-api-key`. It does not yet call CI-Memory's
-`ingest/finish` step, so a pushed scan may not be searchable until that is decided.
+Connecting Companion Memory makes sharing available. An editor chooses what to send from the **World** panel after selecting a scan. There is no automatic delivery. A sign-in or editor credential is required even on an otherwise open Scan server.
+
+- **Send summary** sends common label counts, split into user labels, capture labels and unreviewed photo sightings. A repeated sighting may show the same item. Labels outside a fixed vocabulary count as `other`. The event contains an opaque scan reference, a revision and the time of sharing. Photos, models, coordinates, addresses, object values, custom fields and notes stay on Scan.
+- **Publish** sends the full scan and queues a world export. The full event can include the GLB, a splat, object positions, values, custom fields, notes, capture identifiers and time, GPS, street address and the Place reference frame. Saved edits apply to the event's object list. The original model can still contain hidden information.
+
+The editor posts `{"type":"memory-summary","scanId":"…"}` or `{"type":"memory-push","scanId":"…"}` to `/worlds/:slug/jobs`. Use the distinct summary request name so a legacy server rejects it safely. Both run as `memory-push` jobs, with `payload.memoryMode` set to `summary` only for counts. The two modes never reuse one another's jobs or revision records.
+
+Check the job list for delivery status. Each mode records the revision only after Memory reports one ingested or duplicate event. Full pushes request `promote_observation` via `/v1/ingest/finish` after acknowledgement. Promotion is best effort. Summaries contain no positioned objects to promote. A retry can re-upload attachments even if the full event already exists.
+
+Review the destination before sharing. Corrected counts and tags can be sent again as a new revision. Deleting a local scan clears its receipts on Scan. It cannot recall events or uploads already delivered to Memory.
 
 ## Checking a server
 

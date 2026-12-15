@@ -473,9 +473,13 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     if (answer.kind === 'sent') {
       sentOff = true
       unlisten?.()
+      // The page closes when the job is queued. Carry any warning into the room page with the accepted count.
+      const receipt = answer.warning
+        ? { ...answer, warning: `Processing ${answer.frameCount ?? files.length} photos from ${spotFiles.length} spots. ${answer.warning}` }
+        : answer
       forget()
       page.close()
-      host.sent({ place: target.place, areaId: target.areaId, answer })
+      host.sent({ place: target.place, areaId: target.areaId, answer: receipt })
       return
     }
     if (answer.kind === 'cancelled') {

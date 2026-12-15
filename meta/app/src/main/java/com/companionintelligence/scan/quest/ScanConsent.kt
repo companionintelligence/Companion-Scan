@@ -60,7 +60,9 @@ class ScanConsent(private val store: Store, private val clockMs: () -> Long = { 
          * KeyframeMeta builds it), and no room layout, depth or device details, which Unity's Quest words name because
          * Unity's capture sends them.
          */
-        const val VERSION = 1
+        // Version 2 adds on-device object labels and frame-relative boxes to shared keyframes.
+        // Version 3 clarifies which room data stays on the headset.
+        const val VERSION = 3
 
         /** Unity's ScanConsent.Allow and Decline: the two apps' buttons read alike. */
         const val ALLOW = "Allow"
@@ -72,7 +74,8 @@ class ScanConsent(private val store: Store, private val clockMs: () -> Long = { 
                 "each, to your Scan server, to build a 3D model of the room. Stop any time.",
             details = listOf(
                 "Photos can show people, screens and papers in the room.",
-                "Each photo carries its time and the camera's calibration. No room layout, depth images or device details are sent.",
+                "No room layout, depth images or device details are sent.",
+                "The headset suggests object labels. Saved photos include these labels, image boxes, capture time and camera calibration.",
                 "It all goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model there.",
                 "Earlier scans stay on your server until deleted.",
             ),

@@ -20,6 +20,12 @@ test('Scan mobile denies cleartext networking and enables readable text zoom', (
   assert.match(config, /CapacitorHttp:\s*\{\s*enabled:\s*false\s*\}/);
 });
 
+test('the Android system bars keep light icons on the dark Scan window in either system theme', async () => {
+  const styles = await readFile(path.join(here, '../android/app/src/main/res/values/styles.xml'), 'utf8');
+  assert.match(styles, /<style name="AppTheme\.NoActionBar"[^>]*>\s*<item name="android:windowBackground">@color\/colorPrimaryDark<\/item>/);
+  assert.match(config, /SystemBars:\s*\{\s*style:\s*'DARK'/);
+});
+
 test('a shell build may leave VITE_API_BASE unset; a value it is given must be an https origin', async () => {
   const { apiBaseProblem } = await import('../scripts/check-api-base.mjs');
   assert.equal(apiBaseProblem(undefined), null, 'unset: the app asks for its server on first run');

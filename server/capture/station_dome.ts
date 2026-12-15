@@ -391,13 +391,10 @@ export function assessStationCoverage(coverage: StationCoverage): StationAssessm
     ? movement.pairs.filter((p) => p.verdict === 'same-spot-suspected')
     : []
   for (const pair of sameSpot) {
-    const times = pair.ratio > 0 ? (1 / pair.ratio).toFixed(1) : 'many'
+    // Stations are zero-based on the wire. Match the numbered markers on the capture sheet.
     warnings.push(
-      `Spots ${pair.a} and ${pair.b} photographed almost the same view: their photos differ ${times}x ` +
-      `less than two neighbouring photos of one sweep do (${pair.differenceLevels} against ` +
-      `${pair.sceneContrastLevels} of 255 brightness levels). If the tripod did not really move between ` +
-      'those two spots, this scan cannot work out depth and any size it reports will be wrong — check ' +
-      'that it moved, and if it did not, sweep again from a spot a couple of metres away.',
+      `Spots ${pair.a + 1} and ${pair.b + 1} photographed almost the same view. ` +
+      'Depth and size may be unreliable. If the tripod stayed in place, move it a couple of metres and repeat the sweep.',
     )
   }
 
@@ -419,7 +416,7 @@ export function assessStationCoverage(coverage: StationCoverage): StationAssessm
   const thin = coverage.stations.filter(s => s.frameCount < MIN_FRAMES_PER_STATION)
   if (thin.length > 0) {
     warnings.push(
-      `Spot(s) ${thin.map(s => s.station).join(', ')} have fewer than ${MIN_FRAMES_PER_STATION} photos, ` +
+      `Spot(s) ${thin.map(s => s.station + 1).join(', ')} have fewer than ${MIN_FRAMES_PER_STATION} photos, ` +
       'which is too few to cover a dome — those spots will contribute almost nothing.',
     )
   }
@@ -427,7 +424,7 @@ export function assessStationCoverage(coverage: StationCoverage): StationAssessm
   const noSweep = coverage.stations.filter(s => s.panSpreadDeg !== null && s.panSpreadDeg < 1 && s.frameCount > 1)
   if (noSweep.length > 0) {
     warnings.push(
-      `Spot(s) ${noSweep.map(s => s.station).join(', ')} took every photo pointing the same way — ` +
+      `Spot(s) ${noSweep.map(s => s.station + 1).join(', ')} took every photo pointing the same way — ` +
       'the gimbal may not have moved between shots.',
     )
   }

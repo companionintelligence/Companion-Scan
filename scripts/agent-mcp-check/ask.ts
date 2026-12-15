@@ -11,6 +11,8 @@ import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { frameTagRevision, savedFrameTags } from '../../src/shared/quest-frame-tags.ts'
+import { keyframePath, SESSION_MAX_FRAMES } from '../../src/viewer/mac-splat-plan.ts'
 import { FIXTURE_SECRETS, glbJson } from '../../tests/unit/server/agent_mcp_glb_fixture.ts'
 import { ADDRESS, GEO, STORE_BOXES, STORE_WALKS, TRUTH } from './scene.ts'
 
@@ -122,6 +124,16 @@ const QUESTIONS: Question[] = [
     check: (a) => (((a['objects'] as Answer[])[0]?.['area'] as Answer | undefined)?.['name'] === 'Living room' ? null : `got ${JSON.stringify((a['objects'] as Answer[])[0]?.['area'])}`),
   },
   {
+    ask: 'Did the living room lamp appear in both visits, and how far apart were its observed positions?',
+    tool: 'compare_visits', args: { area: 'area-living' },
+    expect: 'Both observations cited, about 0.6 m apart. Unseen items remain unconfirmed.',
+    check: (a) => {
+      const lamp = (a['rows'] as Answer[]).find(row => row['label'] === TRUTH.moved)
+      return lamp?.['comparison'] === 'position-differs' && lamp['earlier'] && lamp['later'] &&
+        near((lamp['distance'] as Answer)?.['value'], TRUTH.movedByM, 0.05) ? null : 'the matched lamp needs both observations and its displacement'
+    },
+  },
+  {
     ask: 'What has changed since 10 November?',
     tool: 'what_changed', args: { since: '2026-11-10' },
     expect: 'The lamp moved about 0.6 m; a guitar and a backpack are new; the drill and the potted plant look gone (a guess: the camera did not see them where they were).',
@@ -209,8 +221,9 @@ try {
   const tools = (await client.listTools()).tools
   const names = tools.map((t) => t.name).sort()
   note(
-    conn.variant.photos ? 'the 12 tools, the photo tool among them (AGENT_MCP_PHOTOS=1)' : 'the 11 tools, and no photo tool while AGENT_MCP_PHOTOS is off',
-    conn.variant.photos ? names.length === 12 && names.includes('get_scan_photo') : names.length === 11 && !names.includes('get_scan_photo'),
+    conn.variant.photos ? 'photo search plus the photo tool when enabled' : 'photo search without image access when photos are off',
+    names.length === (conn.variant.photos ? 21 : 20) && names.includes('search_sightings') &&
+      names.includes('get_spatial_map') && names.includes('compare_visits') && names.includes('get_scan_photo') === conn.variant.photos,
     `got ${names.join(', ')}`,
   )
   note('every tool is read-only and closed-world', tools.every((t) => t.annotations?.readOnlyHint === true && t.annotations?.openWorldHint === false), 'a tool is not annotated read-only')
@@ -298,6 +311,64 @@ const other = await callWith(key, 'describe_place', { place: conn.otherPlace })
 note('a key opens its own Place only: the flat\'s key cannot read the office', other.error !== null && other.data === null, 'the flat\'s key read the office')
 const office = await callWith(conn.keys['office']!, 'describe_place')
 note('the office key reads the office, and none of the flat', JSON.stringify(office.data?.['scans'] ?? null).includes('Office walk') && !JSON.stringify(office.data ?? {}).includes('Living room'), `got ${JSON.stringify(office.data ?? office.error)?.slice(0, 160)}`)
+
+const clock = await callWith(conn.keys['office']!, 'search_sightings', { label: 'clocks', limit: 1 })
+const first = clock.data?.['rows']?.[0]
+note('the two retained clock sightings cite their original photos and claim no unique count',
+  clock.data?.['sightings'] === 2 && clock.data?.['uniqueObjects'] === null && first?.frameIndex === 2
+    && first?.path?.startsWith('/viewer.html?') && first.path.includes('&frame=2&detection=0&revision=')
+    && !first.path.includes('token=') && !first.path.includes('sess-office-walk'),
+  'a missing or unsafe citation')
+const second = await callWith(conn.keys['office']!, 'search_sightings', { label: 'clocks', offset: 1, revision: clock.data?.['revision'] })
+note('the second page cites frame 5', second.data?.['rows']?.[0]?.frameIndex === 5 && second.data?.['nextOffset'] === null, 'wrong page')
+// Follow the same path as a signed-in editor. The agent credential is never used for an image.
+if (conn.variant.signIn) {
+  const viewerGet = (path: string) => fetch(origin + path, {
+    headers: { Authorization: `Bearer ${conn.writers['session']}` }, redirect: 'error',
+  })
+  async function verifyCitation(row: Answer) {
+    const link = new URL(String(row['path']), origin)
+    const params = link.searchParams
+    if (link.origin !== origin || link.pathname !== '/viewer.html' || params.get('world') !== conn.otherPlace ||
+      params.get('scan') !== row['scan'] || params.has('token')) throw new Error('invalid editor path')
+    const world = await viewerGet('/worlds/' + encodeURIComponent(conn.otherPlace))
+    if (!world.ok) throw new Error('world unavailable')
+    const sessionId = (await world.json() as { scans: Array<{ scanId: string; sessionId: string }> })
+      .scans.find(scan => scan.scanId === params.get('scan'))?.sessionId
+    if (!sessionId) throw new Error('missing scan')
+    const response = await viewerGet('/sessions/' + encodeURIComponent(sessionId))
+    if (!response.ok) throw new Error('session unavailable')
+    const session = await response.json() as { sessionId: string; keyframeIndices: number[]; frameTags: unknown }
+    const frame = savedFrameTags(session.frameTags, SESSION_MAX_FRAMES).find(item => String(item.index) === params.get('frame'))
+    const detection = params.get('detection')
+    if (session.sessionId !== sessionId || !frame || !session.keyframeIndices.includes(frame.index) || frame.index !== row['frameIndex'] ||
+      detection === null || String(row['detectionIndex']) !== detection || frame.detections[Number(detection)]?.label !== row['label'] ||
+      params.get('revision') !== await frameTagRevision(sessionId, frame)) throw new Error('session and cited observation disagree')
+    const path = keyframePath(sessionId, frame.index)
+    const anonymous = await fetch(origin + path, { redirect: 'error' })
+    await anonymous.body?.cancel()
+    if (anonymous.status !== 401) throw new Error('missing anonymous denial')
+    const image = await viewerGet(path)
+    if (!image.ok || !image.headers.get('content-type')?.startsWith('image/jpeg')) throw new Error('photo unavailable')
+    const bytes = new Uint8Array(await image.arrayBuffer())
+    if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9) throw new Error('invalid JPEG')
+  }
+  for (const [index, row] of [[2, first], [5, second.data?.['rows']?.[0]]] as const) {
+    const name = `the signed-in viewer resolves the exact clock revision and JPEG at frame ${index}, anonymous access denied`
+    try {
+      if (!row || row.frameIndex !== index) throw new Error('missing citation')
+      await verifyCitation(row)
+      note(name, true)
+    } catch (error) {
+      note(name, false, error instanceof Error ? error.message : 'could not verify the cited frame')
+    }
+  }
+}
+const inventoryClock = await callWith(conn.keys['office']!, 'count_objects', { label: 'clock' })
+note('photo tags do not inflate the positioned inventory', inventoryClock.data?.['total']?.value === 0,
+  inventoryClock.error ? 'count_objects was refused or unavailable' : `expected 0 positioned clocks, got ${String(inventoryClock.data?.['total']?.value)}`)
+const foreign = await callWith(key, 'search_sightings', { place: conn.otherPlace, label: 'clock' })
+note('the flat key cannot search the office photos', foreign.error !== null && foreign.data === null, 'a cross-Place search succeeded')
 
 // Tokens that can write or comment (and with sign-in on, a Companion session) are refused: an agent's configuration never holds one.
 for (const [role, token] of Object.entries(conn.writers)) {

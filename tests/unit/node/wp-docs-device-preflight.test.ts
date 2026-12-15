@@ -148,3 +148,21 @@ test('off the box with the proxy failing too, nothing on localhost is still a fa
   const out = await preflightLive({ TAILSCALE_HOSTNAME: '127.0.0.1' })
   assert.equal(directLine(out)?.[1], 'FAIL', out)
 })
+
+test('the editor link opens the default world, never a Place with a made-up id', () => {
+  const source = readFileSync(join(ROOT, 'scripts/device-preflight.mjs'), 'utf8')
+  assert.match(source, /editor\?world=default/)
+  assert.doesNotMatch(source, /project=default/)
+})
+
+test('the projects probe distinguishes a list, Scan sign-in and a broken upstream', async () => {
+  const { projectsVerdict } = await import('../../../scripts/lib/preflight-api.mjs')
+  const challenge = { code: 'needs-session' }
+  assert.equal(projectsVerdict(200, [], false), 'PASS')
+  assert.equal(projectsVerdict(200, '<html>Sign in</html>', false), 'FAIL')
+  assert.equal(projectsVerdict(401, challenge, true), 'WARN')
+  assert.equal(projectsVerdict(401, challenge, false), 'FAIL')
+  assert.equal(projectsVerdict(401, {}, true), 'FAIL')
+  assert.equal(projectsVerdict(403, challenge, true), 'FAIL')
+  assert.equal(projectsVerdict(502, challenge, true), 'FAIL')
+})

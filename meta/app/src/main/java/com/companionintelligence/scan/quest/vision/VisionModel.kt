@@ -4,11 +4,11 @@ import com.companionintelligence.scan.quest.capture.YuvFrame
 import java.io.Closeable
 
 /**
- * A hook for an on-device vision model over passthrough frames. In this pass its output stays on the headset:
- * a line on the panel and in the log. Nothing it produces is added to the uploaded keyframe meta.
+ * Only the bundled detector produces frame tags. Custom model summaries stay on the headset.
  */
 interface VisionModel : Closeable {
     val status: VisionStatus
+    val tagsFrames: Boolean get() = false
 
     /** Looks for a model and opens it. Blocking (opening a model can take seconds); call off the render thread. */
     fun load()
@@ -26,7 +26,7 @@ sealed interface VisionStatus {
     data class Failed(val reason: String) : VisionStatus
 }
 
-data class VisionResult(val summary: String, val elapsedMs: Long)
+data class VisionResult(val summary: String, val elapsedMs: Long, val tags: List<FrameTag> = emptyList())
 
 /**
  * Converts a YUV_420_888 frame to a planar float RGB tensor (channel-first, values 0…1) of [outWidth] ×

@@ -8,13 +8,15 @@
  * requirements for release builds and its packaging requirements: the app's package and a whole versionCode,
  * targetSdkVersion 34 (what an immersive app must target) with minSdkVersion 29 to 34, not debuggable,
  * android:installLocation="auto", a required headtracking feature, the supported devices, the launch activity left out
- * of Recents, a launcher icon, and a size under 1 GB (VRC.Quest.Packaging.5). It does not check the signature:
- * scripts/native/sign-apk.sh does, when it signs.
+ * of Recents, a launcher icon, and a size under 1 GB (VRC.Quest.Packaging.5). The Scan release gate also compares the
+ * licence and notices inside the APK to the files in this checkout after :app:assembleRelease. scripts/native/sign-apk.sh
+ * checks the signature when it signs.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { zipNames } from './check-page-size.mjs'
+import { META_SDK_NOTICES_FILE, QUEST_NOTICES_DIR, ROOT, zipEntry } from './third-party-notices.mjs'
 
 export const QUEST_PACKAGE = 'com.companionintelligence.scan.quest'
 export const MAX_APK_BYTES = 1024 * 1024 * 1024
@@ -93,6 +95,34 @@ export function questApkProblems({ badging, xmltree, size }) {
   return problems
 }
 
+/**
+ * Require exactly one copy of each release asset. Compare bytes, including the SDK's original HTML.
+ * @param {Buffer} apk
+ * @param {string} [noticesDir] Output of third-party-notices.mjs --shell quest
+ * @returns {string[]}
+ */
+export function questNoticeProblems(apk, noticesDir = QUEST_NOTICES_DIR) {
+  const names = zipNames(apk)
+  const problems = []
+  for (const file of ['LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', META_SDK_NOTICES_FILE]) {
+    const asset = `assets/${file}`
+    const copies = names.filter((name) => name === asset).length
+    if (copies !== 1) {
+      problems.push(`expected one ${asset} in the APK, found ${copies}`)
+      continue
+    }
+    const source = file === 'LICENSE.txt' ? join(ROOT, 'LICENSE') : join(noticesDir, file)
+    if (!existsSync(source)) {
+      problems.push(`cannot verify ${asset}: missing ${source}. Run :app:assembleRelease in meta/ first.`)
+      continue
+    }
+    const expected = readFileSync(source)
+    if (!expected.toString('utf8').trim()) problems.push(`cannot verify ${asset}: ${source} is empty`)
+    else if (!zipEntry(apk, asset)?.equals(expected)) problems.push(`${asset} does not match ${source}`)
+  }
+  return problems
+}
+
 /** aapt2: $AAPT2, or the one in the newest build-tools of $ANDROID_HOME. */
 export function findAapt2(env = process.env) {
   if (env.AAPT2) return env.AAPT2
@@ -111,17 +141,19 @@ function aapt2(tool, args) {
   return run.stdout
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   const apk = process.argv[2]
   if (!apk) throw new Error('usage: check-quest-apk.mjs <app.apk>')
   const tool = findAapt2()
   const badging = aapt2(tool, ['dump', 'badging', '--include-meta-data', apk])
   const xmltree = aapt2(tool, ['dump', 'xmltree', '--file', 'AndroidManifest.xml', apk])
-  const problems = questApkProblems({ badging, xmltree, size: statSync(apk).size })
+  const size = statSync(apk).size
+  const problems = questApkProblems({ badging, xmltree, size })
+  if (size < MAX_APK_BYTES) problems.push(...questNoticeProblems(readFileSync(apk)))
   if (problems.length) {
     for (const problem of problems) console.error(`::error::${apk}: ${problem}`)
     process.exit(1)
   }
   console.log(`${apk}: ${badging.split('\n')[0]}`)
-  console.log(`${apk}: meets Meta's release manifest requirements checked here`)
+  console.log(`${apk}: passed the release manifest checks and contains the expected licence and notices`)
 }

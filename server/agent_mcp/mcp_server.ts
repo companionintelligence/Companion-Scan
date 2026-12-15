@@ -22,6 +22,9 @@
  * What a caller sees is decided by its `PlaceSource`, which main.ts builds from the caller's viewer tokens. This
  * module reads no file and writes nothing: every tool is annotated read-only, and none can queue a job.
  */
+import { registerCompareVisits } from './compare_visits.ts'
+import { registerSpatialTools } from './spatial_tools.ts'
+import { photoSummary, readiness, searchSightings, searchSightingsInput } from './sightings.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { z } from 'zod'
@@ -71,6 +74,7 @@ import {
   listObjectsOutput,
   listPlacesOutput,
   roomColorsOutput,
+  searchSightingsOutput,
   whatChangedOutput,
 } from './tool_schemas.ts'
 
@@ -119,6 +123,8 @@ export interface PlaceSource {
    * world that is no Place's, only those filed under none, whatever its file lists.
    */
   scans(world: WorldProject): Promise<ScanInput[]>
+  /** Revalidate file-backed sightings before a tool releases them. */
+  observationsCurrent?(world: WorldProject, inputs: readonly ScanInput[]): Promise<boolean>
   /** The Place's Areas, as people set them up (none for a world that is no Place's). */
   areas(world: WorldProject): Promise<PlaceArea[]>
   /**
@@ -141,6 +147,8 @@ export interface PlaceSource {
 
 export interface AgentMcpOptions {
   source: PlaceSource
+  /** No image, model, exact position or monetary value, even if enabled server-wide. */
+  factsOnly?: boolean
   /** Whether get_scan_photo is offered: camera frames then leave this server for the agent's model provider. */
   photos: boolean
   /** Whether inventory gives objects' values (AGENT_MCP_VALUES=1): a list of what is worth taking. */
@@ -199,7 +207,7 @@ async function resolvePlace(source: PlaceSource, place: string | undefined): Pro
 }
 
 function scanSummaries(inputs: readonly ScanInput[]) {
-  return inputs.map(({ scan, meta, frameCount }) => ({
+  return inputs.map(({ scan, meta, frameCount, photoTags }) => ({
     scan: scan.scanId,
     name: scanLabel(scan),
     capturedAt: scan.capturedAt ?? null,
@@ -207,6 +215,8 @@ function scanSummaries(inputs: readonly ScanInput[]) {
     // The same test thing matching uses: only a scan measured in the Place frame can be compared with the others.
     placedInPlace: scanTakesPartInThingMatching(scan),
     frames: frameCount ?? 0,
+    taggedPhotos: photoTags?.length ?? 0,
+    sightings: photoTags?.reduce((n, frame) => n + frame.detections.length, 0) ?? 0,
   }))
 }
 
@@ -255,7 +265,7 @@ function areaFilter(areas: readonly PlaceArea[], area: string | undefined): Set<
   return areaAndBelow(areas, found)
 }
 
-const AREA_NOTE = 'An object\'s Area is the one the scan that saw it last is filed under, as people filed it: the floor plan does not place objects in rooms yet.'
+const AREA_NOTE = 'An object\'s Area is the one the scan that saw it last is filed under, as people filed it. Geometric room membership is separate.'
 
 /** Said when nothing is all a label asks for ("red chair"), though objects of its noun are there. */
 function nounOnlyNote(label: string, ofNoun: readonly PlaceObject[]): string[] {
@@ -264,12 +274,38 @@ function nounOnlyNote(label: string, ofNoun: readonly PlaceObject[]): string[] {
   return [`Nothing here is recorded as "${label.trim()}"; ${ofNoun.length === 1 ? '1 object is' : `${ofNoun.length} objects are`} filed as ${kinds}.`]
 }
 
+export interface SpatialToolHelpers {
+  answer: typeof answer
+  refusal: typeof refusal
+  resolvePlace: typeof resolvePlace
+  READ_ONLY: typeof READ_ONLY
+}
+
 /** Builds the MCP server one caller talks to. */
 export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
-  const { source } = options
-  const server = new McpServer({ name: 'companion-scan', title: 'Companion Scan', version: options.version }, { instructions: INSTRUCTIONS })
+  const { source, factsOnly = false } = options
+  const instructions = INSTRUCTIONS
+    + ' For 2D photo evidence call search_sightings. Its counts are observations, never distinct objects or proof of absence.'
+    + ' Keep unlinked photo detections separate from inventory IDs. Never infer a photo-to-object link from the label, box, matching order or time. Copy the supplied viewer path exactly. Describe left and right only relative to a stated viewpoint.'
+    + (factsOnly ? ' This key cannot read exact positions, images, monetary values or models.'
+      : ' Call get_spatial_map first for geometry. Positions compare only within one frame. Route and fit estimates are for planning only.')
+  const server = new McpServer({ name: 'companion-scan', title: 'Companion Scan', version: options.version }, { instructions })
+
+  const sharePosition = <T extends { position: unknown }>(entry: T) => {
+    if (!factsOnly) return entry
+    const { position: _, ...fields } = entry
+    return fields
+  }
+  const observedAnswer = async (world: WorldProject, inputs: ScanInput[], value: Record<string, unknown>) => {
+    const result = await answer(source, [world], value)
+    if (source.observationsCurrent && !await source.observationsCurrent(world, inputs)) {
+      return refusal('The available photo evidence changed. Start a new query.')
+    }
+    return result
+  }
 
   server.registerTool('list_places', {
+    inputSchema: z.strictObject({}),
     title: 'List scanned Places',
     description: 'The Places (a home, an office, ...) whose scans this connection may read, with how many scans each has, when it was last scanned, and when this connection\'s key for it expires.',
     outputSchema: listPlacesOutput,
@@ -293,7 +329,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   server.registerTool('describe_place', {
     title: 'Describe a Place',
     description: 'One Place at a glance: its scans (with their ids and how many camera frames each keeps), roughly how much floor it has, what objects are in it, how many people it seats, and its main object colours and materials. Start here for a general question about a home or office.',
-    inputSchema: { place: placeArg },
+    inputSchema: z.strictObject({ place: placeArg }),
     outputSchema: describePlaceOutput,
     annotations: { title: 'Describe a Place', ...READ_ONLY },
   }, async ({ place }) => {
@@ -306,7 +342,8 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     const floorArea = estimateFloorArea(scans)
     const kinds = labelCounts(objects)
     const listedKinds = pageOf(kinds, 0, kinds.length, 16_000)
-    return answer(source, [world], {
+    return observedAnswer(world, scans, {
+      readiness: readiness(scans, objects.length, objects.filter(o => o.needsReview).length),
       place: world.shareSlug,
       name: oneLine(world.name),
       scans: scanSummaries(scans).filter((scan) => newest.listed(scan.scan)),
@@ -326,10 +363,24 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     })
   })
 
+  server.registerTool('search_sightings', {
+    title: 'Search photo sightings',
+    description: 'What did the camera see? Search retained, unreviewed 2D object labels across photos, with same-server paths for the owner to check. Use describe_place for the scan id of a specific walk. Never assign these unlinked photos to a particular inventory object. List examples separately and copy the supplied viewer path verbatim. Do not infer positions or count distinct objects from these sightings.',
+    inputSchema: searchSightingsInput,
+    outputSchema: searchSightingsOutput,
+    annotations: { title: 'Search photo sightings', ...READ_ONLY },
+  }, async (query) => {
+    const world = await resolvePlace(source, query.place)
+    if (typeof world === 'string') return refusal(world)
+    const scans = await source.scans(world)
+    const result = await searchSightings(world.shareSlug, scans, query, factsOnly)
+    return typeof result === 'string' ? refusal(result) : observedAnswer(world, scans, result)
+  })
+
   server.registerTool('list_objects', {
     title: 'List objects',
     description: 'The objects found in a Place, one entry per object after repeat sightings were merged: label (a person\'s name for it when they gave one; `kind` is what it is), its Companion Memory category, the vision model\'s short name, its brand, model, subcategory and condition when known (`facts`, each with its basis), colours, materials, estimated size in metres, where it was last seen, and the ids of its sightings. `inventory` has the full set of facts (weight and capacity too), by Area. Filter by label, category, material or colour, e.g. material "wood" or label "chair". A label matches whole words or the same kind of thing, singular or plural ("chairs" finds chairs, a couch counts as a sofa, "bin" finds no cabinets); category, material and colour match any part of their words.',
-    inputSchema: {
+    inputSchema: z.strictObject({
       place: placeArg,
       label: z.string().optional().describe('Object label or name, e.g. "chair", "sofa", "lamp".'),
       category: z.string().optional().describe('Category: a Companion Memory one such as "Furniture", "Electronics", "Appliances", or a room word such as "lighting", "decor", "plant".'),
@@ -337,7 +388,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       color: z.string().optional().describe('Colour, e.g. "red", "white", "brown".'),
       limit: z.number().int().min(1).max(500).optional().describe('Most objects to return (default 50). A long answer holds fewer, and says how to go on.'),
       offset: offsetArg,
-    },
+    }),
     outputSchema: listObjectsOutput,
     annotations: { title: 'List objects', ...READ_ONLY },
   }, async ({ place, label, category, material, color, limit, offset }) => {
@@ -352,7 +403,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     return answer(source, [world], {
       place: world.shareSlug,
       matched: matched.length,
-      objects: shown,
+      objects: shown.map(sharePosition),
       ...(more > 0 ? { truncated: more } : {}),
       unplacedSightings,
       notes: [
@@ -368,7 +419,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   server.registerTool('estimate_floor_area', {
     title: 'Estimate floor area',
     description: 'Roughly how much floor a Place has, in square metres and square feet (in square session units when the capture recorded no metre), with the method used (floor plan, the headset\'s room planes, or the footprint of the walked scan), its basis and how sure it is.',
-    inputSchema: { place: placeArg },
+    inputSchema: z.strictObject({ place: placeArg }),
     outputSchema: estimateFloorAreaOutput,
     annotations: { title: 'Estimate floor area', ...READ_ONLY },
   }, async ({ place }) => {
@@ -383,28 +434,37 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   server.registerTool('estimate_seating', {
     title: 'Estimate seating',
     description: 'How many people the chairs, sofas, benches and ottomans in a Place seat, by type, with the assumptions used. To answer "could I seat N guests?" you must pass `guests` (N): only then does the answer say whether there is enough, as `enough` (yes, no, or unsure when it rests on seats that scans outside the Place frame may have counted twice) and `shortBy`. Without `guests` only the seat count comes back, with no verdict. The tool takes no other question: it has no free-text argument.',
-    inputSchema: {
+    inputSchema: z.strictObject({
       place: placeArg,
       guests: z.number().int().min(1).max(10000).optional().describe('How many guests to seat. Pass it to get the verdict (`enough` and `shortBy`); without it only the seat count comes back.'),
-    },
+    }),
     outputSchema: estimateSeatingOutput,
     annotations: { title: 'Estimate seating', ...READ_ONLY },
   }, async ({ place, guests }) => {
     const world = await resolvePlace(source, place)
     if (typeof world === 'string') return refusal(world)
-    const { objects, unplacedSightings } = placeObjects(world, await source.scans(world))
+    const scans = await source.scans(world)
+    const { objects, unplacedSightings } = placeObjects(world, scans)
     const seatingLabels = ['chair', 'sofa', 'bench', 'ottoman']
     const unplacedSeating = Object.fromEntries(Object.entries(unplacedSightings).filter(([label]) => seatingLabels.includes(label)))
-    return answer(source, [world], { place: world.shareSlug, ...estimateSeating(objects, guests), unplacedSeatingSightings: unplacedSeating })
+    const seating = estimateSeating(objects, guests)
+    if (photoSummary(scans).sightings > 0) {
+      seating.assumptions.push('Only positioned seats are counted. The photo tags may include additional seats or repeat the same ones.')
+      if (seating.enough === 'no') {
+        seating.enough = 'unsure'
+        delete seating.shortBy
+      }
+    }
+    return answer(source, [world], { place: world.shareSlug, ...seating, unplacedSeatingSightings: unplacedSeating })
   })
 
   server.registerTool('room_colors', {
     title: 'Room colours',
     description: 'The main colours of a Place: object colours as the vision model named them (overall and per category, e.g. furniture), and the palette of the scan\'s camera frames, split into the upper part of the frames (mostly walls and ceiling) and the lower part (mostly floor and furniture). No image leaves the server.',
-    inputSchema: {
+    inputSchema: z.strictObject({
       place: placeArg,
       scan: z.string().optional().describe('A scan id from describe_place, to take the palette from that scan\'s frames.'),
-    },
+    }),
     outputSchema: roomColorsOutput,
     annotations: { title: 'Room colours', ...READ_ONLY },
   }, async ({ place, scan }) => {
@@ -440,10 +500,10 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     })
   })
 
-  server.registerTool('get_3d_model', {
+  if (!factsOnly) server.registerTool('get_3d_model', {
     title: 'Get the 3D model',
     description: 'Where to download a Place\'s 3D model: the whole Place and each scan as glTF, holding shapes, object labels and kinds, as paths on the server this connection uses, which take this Place\'s key.',
-    inputSchema: { place: placeArg },
+    inputSchema: z.strictObject({ place: placeArg }),
     outputSchema: get3dModelOutput,
     annotations: { title: 'Get the 3D model', ...READ_ONLY },
   }, async ({ place }) => {
@@ -469,11 +529,11 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   server.registerTool('find_object', {
     title: 'Find an object',
     description: 'Where something is: the objects whose label, kind, name, category, brand, model, colour or material match `query` by whole words, singular or plural (a couch is found as a sofa), best match first, each with the Area its last scan is filed under, that scan and its date, the position it was seen at, its sightings\' ids, and its brand, model, subcategory and condition when known (`facts`, each with its basis), so "What brand is the drill?" is answered from this call; `matchedOn` says which fields the query matched. `inventory` has the full set of facts. For "Where is my drill?", pass query "drill".',
-    inputSchema: {
+    inputSchema: z.strictObject({
       place: placeArg,
       query: z.string().min(1).max(200).describe('What to find: a label, a name, a brand or a few words, e.g. "drill", "laptop", "red mug".'),
       limit: z.number().int().min(1).max(50).optional().describe('Most objects to return (default 10).'),
-    },
+    }),
     outputSchema: findObjectOutput,
     annotations: { title: 'Find an object', ...READ_ONLY },
   }, async ({ place, query, limit }) => {
@@ -487,10 +547,10 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       place: world.shareSlug,
       query,
       matched: found.length,
-      objects: shown,
+      objects: shown.map(sharePosition),
       ...(found.length > shown.length ? { truncated: found.length - shown.length } : {}),
       notes: [
-        ...(found.length === 0 ? ['Nothing the scans found matches. The vision model names what it sees in a few words, so try another word for it; it may also never have been in view.'] : []),
+        ...(found.length === 0 ? ['No positioned object matches. Try search_sightings for 2D labels. The vision model names what it sees in a few words, so try another word for it; it may also never have been in view.'] : []),
         ...(found.some((o) => o.matchedOn.some((field) => field.endsWith(PART_OF_A_WORD))) ? [`Nothing is recorded as "${query}". These only hold it as the end of a longer word, so they may be something else.`] : []),
         'Last seen means the newest scan that saw it, on its date: it may have moved since. Positions are in the Place frame, or in one scan\'s own frame when that scan is not placed in the Place; each says its unit.',
         ...unitNotes,
@@ -503,11 +563,11 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   server.registerTool('what_changed', {
     title: 'What changed',
     description: 'What moved, went missing or appeared in a Place since a date, from the scans placed in the Place: each change with the scan that showed it, how far a moved object went, and the sightings behind it. An object that is gone now is listed as removed, even if it moved or appeared since that date before it went. A placed scan added since the Spatial Editor\'s Understand step last ran is left out until the step runs again, and the notes name it. Omit `since` for what the newest placed scan changed.',
-    inputSchema: {
+    inputSchema: z.strictObject({
       place: placeArg,
       since: z.string().max(40).optional().describe('A date or a time, e.g. "2026-11-22" or "2026-11-22T18:00:00Z". Omit for what the newest placed scan changed.'),
       offset: offsetArg,
-    },
+    }),
     outputSchema: whatChangedOutput,
     annotations: { title: 'What changed', ...READ_ONLY },
   }, async ({ place, since, offset }) => {
@@ -534,7 +594,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       place: world.shareSlug,
       ...changes,
       scansSince: changes.scansSince.filter((scan) => newest.listed(scan.scan)),
-      changes: shown,
+      changes: shown.map(sharePosition),
       ...(more > 0 ? { truncated: more } : {}),
       scansNotPlaced: notPlaced.filter((input) => newest.listed(input.scan.scanId)).map((input) => ({ scan: input.scan.scanId, name: scanLabel(input.scan) })),
       notes: [
@@ -553,13 +613,13 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   server.registerTool('inventory', {
     title: 'Inventory',
     description: 'The objects of a Place by Area, with their full set of facts: category, subcategory, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area (list_objects and find_object show only subcategory, brand, model and condition). Values only when this server shares them. Filter by Area and category, e.g. category "electronics" in the office.',
-    inputSchema: {
+    inputSchema: z.strictObject({
       place: placeArg,
       area: areaArg,
       category: z.string().optional().describe('Category, e.g. "furniture", "electronics", "appliance".'),
       limit: z.number().int().min(1).max(500).optional().describe('Most objects to list (default 50); the counts hold them all. A long answer holds fewer, and says how to go on.'),
       offset: offsetArg,
-    },
+    }),
     outputSchema: inventoryOutput,
     annotations: { title: 'Inventory', ...READ_ONLY },
   }, async ({ place, area, category, limit, offset }) => {
@@ -575,7 +635,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     const chosen = things.filter((thing) =>
       (!within || within.has(index.area(thing)?.areaId ?? ''))
       && (!needle || thing.object.category.toLowerCase().includes(needle) || (thing.facts?.subcategory ?? '').toLowerCase().includes(needle)))
-    const values = options.values === true
+    const values = options.values === true && !factsOnly
     const byArea = inventoryByArea(chosen, index, values)
     const from = offset ?? 0
     // The page runs over the Areas in the order they are listed.
@@ -590,8 +650,9 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
         ...moreNote(more, from + shown.length, 'objects'),
         values
           ? 'Values are the vision model\'s estimates unless their basis says a person entered them: not an appraisal.'
+          : factsOnly ? 'Monetary values are outside this connection’s scope.'
           : 'Values are not shared by this server (AGENT_MCP_VALUES is off): an inventory with values is a list of what is worth taking.',
-        'Facts are the vision model\'s unless their basis says otherwise. No positions: find_object gives where each object is.',
+        'Facts are the vision model\'s unless their basis says otherwise. Use find_object to check the Area where each object was last seen.',
         AREA_NOTE,
         ...notes,
       ],
@@ -601,11 +662,11 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   server.registerTool('count_objects', {
     title: 'Count objects',
     description: 'How many objects a Place holds, by Area and by label, e.g. how many chairs are in the living room. Filter by Area and by label: whole words or the same kind of thing, singular or plural (a couch counts as a sofa, "bin" counts no cabinets).',
-    inputSchema: {
+    inputSchema: z.strictObject({
       place: placeArg,
       label: z.string().optional().describe('Object label or name, e.g. "chair", "lamp".'),
       area: areaArg,
-    },
+    }),
     outputSchema: countObjectsOutput,
     annotations: { title: 'Count objects', ...READ_ONLY },
   }, async ({ place, label, area }) => {
@@ -639,15 +700,21 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     })
   })
 
-  if (options.photos) {
+  if (!factsOnly) {
+    const helpers = { answer, refusal, resolvePlace, READ_ONLY }
+    registerSpatialTools(server, source, helpers)
+    registerCompareVisits(server, source, helpers)
+  }
+
+  if (options.photos && !factsOnly) {
     server.registerTool('get_scan_photo', {
       title: 'Get a scan photo',
       description: 'One camera frame from a scan, as a JPEG, so you can look at the room yourself (for example to read wall colours). describe_place says how many frames each scan keeps; frames are numbered from 0. Omit `frame` for one from the middle of the walk.',
-      inputSchema: {
+      inputSchema: z.strictObject({
         place: placeArg,
         scan: z.string().optional().describe('A scan id from describe_place; the newest scan with frames when omitted.'),
         frame: z.number().int().min(0).optional().describe('Which of the scan\'s frames, from 0 to one less than describe_place\'s `frames`.'),
-      },
+      }),
       outputSchema: getScanPhotoOutput,
       annotations: { title: 'Get a scan photo', ...READ_ONLY },
     }, async ({ place, scan, frame }) => {
