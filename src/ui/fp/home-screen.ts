@@ -12,6 +12,9 @@ import { homeModel, NO_ROOM_ID, placeMarks, suggestedFixes, type HomeRoom, type 
 import { roomModel, type InventoryThing, type RoomThing } from '../../project/room-model.ts'
 import { homeThings, thingToCheck, type HomeThing } from '../../project/home-things.ts'
 import type { ServerStages } from '../../shared/server-capabilities.ts'
+import type { PlaceListFailure } from '../../project/frame-sync.ts'
+import { noteServerAnswered, serverAnsweredAt, serverProblem } from '../../project/server-problem.ts'
+import type { ServerCheck } from '../server-setting.ts'
 import { createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
 import type { ProjectStore } from '../../project/project-store.ts'
@@ -47,6 +50,12 @@ export interface HomeScreenOptions {
   select(project: Project | null): void
   /** Whether a server is set at all. */
   noServer(): boolean
+  /**
+   * The server as Home's card says it (A33): the phone's connection, what `GET /health` finds when the places couldn't be
+   * read, whether Settings can change the address and the address itself.
+   */
+  server(): { online: boolean, addressCanChange: boolean, address: string }
+  checkServer(): Promise<ServerCheck>
   /** Whether this phone can scan as you walk. */
   live(): boolean
   /** Whether the server builds rooms from Tripod, Video and Photos. */
@@ -180,6 +189,9 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   let store: ProjectStore | null = null
   let places: Project[] = []
   let offline = false
+  /** Why the places couldn't be read and what the server's health says when it was asked. */
+  let failure: PlaceListFailure | null = null
+  let check: ServerCheck | null = null
   /** Each place's world, once read; null when it couldn't be read. Absent while unread. */
   const worlds = new Map<string, WorldProject | null>()
   let waiting: WaitingScan[] = []
@@ -201,6 +213,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
 
   const state = (): HomeState => {
     const place = options.selected()
+    const server = options.server()
     const world = place ? worlds.get(place.projectId) : null
     // A place whose world is still being read shows no model yet; offline or unreadable, it shows its rooms by name.
     const model = place && world === undefined && !offline ? null : homeModel(place, world ?? null, waiting)
@@ -209,6 +222,16 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       model,
       offline,
       noServer: options.noServer(),
+      problem: serverProblem({
+        noServer: options.noServer(),
+        failure,
+        check,
+        online: server.online,
+        addressCanChange: server.addressCanChange,
+        lastAnswerAt: serverAnsweredAt(server.address),
+        waiting: waiting.some((scan) => scan.sending) ? 0 : waiting.filter((scan) => scan.waits).length,
+      }),
+      serverAddress: server.address,
       live: options.live(),
       rebuilds,
       serverName: options.serverName(),
@@ -300,6 +323,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     if (options.noServer()) {
       places = []
       offline = false
+      failure = null
+      check = null
       olderIds = []
       render()
       return
@@ -308,11 +333,19 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     if (run !== reading) return
     places = listing.places
     offline = listing.offline
+    failure = listing.failure
+    // Any answer counts, a refused sign-in's too: the card says when the server last gave one.
+    const server = options.server()
+    if (!failure || failure.status !== null) noteServerAnswered(server.address, Date.now())
+    if (!failure || failure.status === 401 || !server.online) check = null
+    else if (check === null) render()
+    const checked = failure && failure.status !== 401 && server.online ? options.checkServer() : Promise.resolve(null)
     // The place Home shows, as the list has it now: a rename elsewhere is read here.
     const current = options.selected()
     const fresh = current ? places.find((place) => place.projectId === current.projectId) : undefined
     if (fresh && fresh !== current) options.select(fresh)
-    const [, unsent, older, builds, kept] = await Promise.all([
+    const [found, , unsent, older, builds, kept] = await Promise.all([
+      checked,
       current && !offline ? readWorld(current.projectId) : Promise.resolve(),
       options.waiting().catch(() => [] as WaitingScan[]),
       offline ? Promise.resolve(null) : readPlaceScans(UNASSIGNED_PLACE_ID),
@@ -320,6 +353,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       options.tripodKept ? options.tripodKept().catch(() => 0) : Promise.resolve(0),
     ])
     if (run !== reading) return
+    check = found
     waiting = unsent
     tripodSpots = kept
     if (older) olderIds = older.ok ? older.value.scans.map((scan) => scan.scanId) : olderIds

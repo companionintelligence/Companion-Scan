@@ -17,6 +17,7 @@ import { fpEmptyPlan } from './footprint.ts'
 import { openMenu } from './menu.ts'
 import { openPage } from './page.ts'
 import { fpPill } from './pill.ts'
+import { JOB_PROBLEM_COPY, jobProblemText } from './problem-copy.ts'
 import {
   buildingNews,
   buildingShape,
@@ -351,6 +352,51 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
 
 
 
+  /** Rows whose Details is open: kept, because the page is drawn again while a job runs. */
+  const detailsOpen = new Set<MakeKind>()
+
+  /** A job that didn't build (A33c): the state beside the name, why and what to do, then the tool's message in Details. */
+  const failedRow = (row: MakeRow, title: string): HTMLElement => {
+    // Scan again is for a walk: what came from a video or photos has none to do over.
+    const reason = row.problem?.reason === 'few-photos' && view.model.fromPictures ? 'failed' : row.problem?.reason ?? 'failed'
+    const message = row.problem?.message ?? null
+    const acts: HTMLElement[] = []
+    if (view.canEdit) {
+      if (reason === 'few-photos') {
+        const again = fpButton(doc, { label: JOB_PROBLEM_COPY.scanAgain, kind: 'secondary', icon: 'footprints', onClick: () => handlers.scanAgain() })
+        again.classList.add('is-small')
+        acts.push(keyed(again, `make:${row.kind}:again`))
+      } else acts.push(keyed(smallButton(doc, JOB_PROBLEM_COPY.tryAgain, () => { void run(`make:${row.kind}`, () => handlers.make(row)) }), `make:${row.kind}:again`))
+    }
+    const said = message === null ? null : h(doc, 'p', 'fp-room-tool', { id: `room-page-tool-${row.kind}` }, [message])
+    if (said) {
+      said.hidden = !detailsOpen.has(row.kind)
+      const details = fpButton(doc, { label: JOB_PROBLEM_COPY.details, kind: 'text' })
+      details.classList.add('fp-error-details')
+      details.append(iconEl(doc, 'chevron-down', 18))
+      details.setAttribute('aria-controls', said.id)
+      details.setAttribute('aria-expanded', String(!said.hidden))
+      details.addEventListener('click', () => {
+        said.hidden = !said.hidden
+        details.setAttribute('aria-expanded', String(!said.hidden))
+        if (said.hidden) detailsOpen.delete(row.kind)
+        else detailsOpen.add(row.kind)
+      })
+      acts.push(keyed(details, `make:${row.kind}:details`))
+    }
+    return h(doc, 'div', 'fp-row no-lead fp-room-make is-top is-failed', { 'data-make': row.kind, id: `room-page-make-${row.kind}` }, [
+      h(doc, 'div', 'fp-row-main', {}, [
+        h(doc, 'div', 'fp-room-failed-head', {}, [
+          h(doc, 'span', 'fp-row-title', {}, [title]),
+          fpPill(doc, { label: JOB_PROBLEM_COPY.didntBuild, kind: 'danger', icon: 'circle-x' }),
+        ]),
+        h(doc, 'p', 'fp-room-why', {}, [jobProblemText(row.kind, reason, view.serverName)]),
+        acts.length ? h(doc, 'div', 'fp-error-actions', {}, acts) : null,
+        said,
+      ]),
+    ])
+  }
+
   const makeRows = (): HTMLElement[] => {
     const make = view.model.make
     if (!make || view.offline || !hasShape()) return []
@@ -359,6 +405,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       const key = `make:${row.kind}`
       let trailing: HTMLElement | null = null
       let reason: { icon: LucideName, text: string } | null = null
+      if (row.state === 'failed' && !busy.has(key)) return failedRow(row, words.title)
       if (row.state === 'building' || busy.has(key)) trailing = fpPill(doc, { label: ROOM_COPY.building, kind: 'info' })
       else if (row.state === 'ready') {
         trailing = h(doc, 'span', 'fp-room-made', {}, [

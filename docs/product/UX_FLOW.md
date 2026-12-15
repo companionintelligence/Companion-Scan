@@ -139,7 +139,7 @@ The two steps, quoted verbatim from `index.html`:
 
 **Readiness:** that permission call cannot be buffered and replayed later — it must sit in a real, await-free gesture handler — so the handler *is* the tap, and the only question is how early it can exist. It is attached at the top of `main()` (section 0), before the IndexedDB stores and the inference router's model load, none of which the button needs. A tap during boot is therefore honoured: it dismisses the start screen, requests motion permission inside the genuine gesture, and AR starts when section 5 is reached. `#start-ar-btn` still ships `disabled aria-busy="true"` with a `Preparing…` line in the static markup, and `setStartButtonState('ready')` clears it — that now covers only the ~50 ms until section 0 runs, plus the case where the bundle never loads at all, where staying disabled is the honest state. The same helper puts the card into a terminal `unavailable` state on the boot paths that give up (insecure context, no AR runtime, a crash in `main()`).
 
-Because an early tap removes the start screen, `showArHelp()` — whose `#ar-help` element lives inside it — falls back to `#permission-error-banner` (a sibling that survives) when the screen is already gone, so "no AR runtime" cannot end as a blank screen.
+When a walk can't start, a page over Home says why, with the fix and a way round (`src/ui/fp/cant-start.ts`): the camera refused, motion access off, a phone that can't scan as you walk, or live scanning that didn't start. A tap that came before the runtime was known is answered the same way, so "no AR runtime" cannot end as a blank screen. Home stays until AR has started.
 
 ### 3.2 Prioritized FTUE improvements
 

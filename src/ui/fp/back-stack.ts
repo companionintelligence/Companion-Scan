@@ -35,6 +35,11 @@ export interface BackStack {
   push(layer: BackLayer): LayerHandle
   /** Back: closes the top layer, asking first if it asks. With nothing open it does nothing. */
   back(): void
+  /**
+   * Closes every open layer without asking and resolves once their entries are off the history, for a page about to leave
+   * by reloading. Left on, the reloaded page starts on one of them and its first Back is spent stepping off it.
+   */
+  clear(): Promise<void>
   /** How many layers are open. */
   readonly depth: number
 }
@@ -53,6 +58,8 @@ export interface PopSource {
 }
 
 const STATE_KEY = 'fpDepth'
+/** How long {@link BackStack.clear} waits for its step back to land. */
+const CLEAR_WAIT_MS = 500
 
 function depthOf(state: unknown): number {
   const value = (state as Record<string, unknown> | null | undefined)?.[STATE_KEY]
@@ -75,6 +82,8 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
   /** Layers opened while one of those was still on its way, waiting to add their entries. */
   let waiting = 0
   let asking = false
+  /** Who waits for the steps back to land ({@link BackStack.clear}). */
+  let settled: Array<() => void> = []
 
   const pushEntry = (): void => {
     history.pushState({ ...(history.state as object | null), [STATE_KEY]: base + entries.length - waiting }, '')
@@ -101,6 +110,11 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
       while (ownPops === 0 && waiting > 0) {
         waiting -= 1
         pushEntry()
+      }
+      if (ownPops === 0) {
+        const landed = settled
+        settled = []
+        for (const resolve of landed) resolve()
       }
       return
     }
@@ -132,6 +146,15 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
     }
   })
 
+  /** Closes the layer at `at` and everything opened above it, now; then takes their entries off the history. */
+  const closeFrom = (at: number): void => {
+    const above = entries.length - at
+    for (let i = 0; i < above; i += 1) closeTop()
+    const unpushed = Math.min(waiting, above)
+    waiting -= unpushed
+    stepBack(above - unpushed)
+  }
+
   const stack: BackStack = {
     push(layer) {
       const entry: Entry = { layer, closed: false, leaving: false }
@@ -145,19 +168,25 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
         dismiss() {
           if (entry.closed) return
           const at = entries.indexOf(entry)
-          if (at < 0) return
-          // Close it, and everything opened above it, now; then take their entries off the history.
-          const above = entries.length - at
-          for (let i = 0; i < above; i += 1) closeTop()
-          const unpushed = Math.min(waiting, above)
-          waiting -= unpushed
-          stepBack(above - unpushed)
+          if (at >= 0) closeFrom(at)
         },
       }
     },
     back() {
       if (entries.length === 0) return
       history.back()
+    },
+    clear() {
+      if (entries.length > 0) closeFrom(0)
+      if (ownPops === 0) return Promise.resolve()
+      // Bounded: a history that never answers must not hold the page that is leaving.
+      return new Promise((resolve) => {
+        const timer = setTimeout(resolve, CLEAR_WAIT_MS)
+        settled.push(() => {
+          clearTimeout(timer)
+          resolve()
+        })
+      })
     },
     get depth() {
       return entries.length

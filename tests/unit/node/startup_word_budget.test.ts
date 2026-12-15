@@ -52,7 +52,7 @@ const where = (c: HomeCase): string =>
 test('every Home screen stays under the word budget, with the boot line counted', () => {
   // The point of computing rather than sampling. A browser run measures one
   // state; this is every state Home can be drawn in on every device class, in a
-  // browser and in the apps: the banner, the server's answers, the Offline pill,
+  // browser and in the apps: the server's cards and answers, the Offline pill,
   // the place read or not, A06b1's set-apart ways, and the apps' kept extras.
   const cases = homeCases()
   for (const c of cases) {
@@ -66,16 +66,16 @@ test('every Home screen stays under the word budget, with the boot line counted'
   // copy changed on purpose, re-measure and update these literals, and say in
   // WORDS_BEFORE_CAMERA_MAX why the ceiling is still right.
   const browser = cases.find((c) => !c.shell)!
-  assert.equal(browser.words.total, 89, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 89`)
-  assert.equal(browser.words.withBootHelp, 101, 'with the twelve-word no-runtime line')
+  assert.equal(browser.words.total, 104, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 104`)
+  assert.equal(browser.words.withBootHelp, 116, 'with the twelve-word no-runtime line')
   const app = cases.find((c) => c.shell)!
-  assert.equal(app.words.total, 119, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 119`)
-  assert.equal(app.words.withBootHelp, 131, 'with the twelve-word no-runtime line')
-  // The worst app screen is the iOS app with no server: the banner, a kept model, Photo-real on this iPhone, the
-  // LiDAR switch on, and the privacy link.
+  assert.equal(app.words.total, 131, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 131`)
+  assert.equal(app.words.withBootHelp, 143, 'with the twelve-word no-runtime line')
+  // The worst app screen is the iOS app whose address leads to something else: the Wrong server card, a scan waiting to
+  // be sent, Photo-real on this iPhone, the LiDAR switch on and the privacy link.
   assert.deepEqual(
-    [app.state.noServer, app.state.kept, app.state.iphone, app.state.lidar, app.state.privacy, app.state.live],
-    [true, true, true, 'on', true, true],
+    [app.state.problem, app.state.outbox, app.state.iphone, app.state.lidar, app.state.privacy, app.state.live],
+    ['wrong-server', true, true, 'on', true, true],
   )
 })
 
@@ -89,8 +89,22 @@ test('no server yet: the banner and its Connect are thirteen words, and nothing 
     assert.equal(c.state.rebuilds, 'unknown', 'no server to ask')
     assert.equal(c.state.offline, false, 'no server to be offline from')
     assert.equal(c.state.outbox, false, 'no server to send to')
+    assert.equal(c.state.problem, null, 'one card at a time')
   }
   for (const c of homeCases().filter((c) => c.state.kept)) assert.equal(c.state.noServer, true, 'models are kept only with no server')
+})
+
+test('A33: a server that has something wrong puts one card at the top of Home and only an app can have the wrong server', () => {
+  const base = homeWords(HOME_MOCK.state, HOME_MOCK.device).total
+  const added = (problem: NonNullable<HomeState['problem']>) => homeWords({ ...HOME_MOCK.state, problem }, HOME_MOCK.device).total - base
+  assert.deepEqual(
+    [added('sign-in'), added('wrong-server'), added('not-answering'), added('offline'), added('waiting')],
+    [9, 19, 16, 13, 13],
+  )
+  for (const c of homeCases()) {
+    if (c.state.problem === 'wrong-server') assert.equal(c.shell, true, 'a browser\'s server is the page\'s own')
+    if (c.state.problem !== null && c.state.problem !== 'offline') assert.equal(c.state.offline, false, 'the top bar\'s Offline is the phone\'s own')
+  }
 })
 
 test('A06b1: a phone that can\'t scan as you walk sets Whole home and Object apart under one reason, with Use a tripod', () => {

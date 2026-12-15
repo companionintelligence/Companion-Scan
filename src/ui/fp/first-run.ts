@@ -23,6 +23,7 @@ import { pendingCode, portalAddress } from '../../shared/portal-device-sign-in.t
 import { serverBuilds3d, type Builds3d } from '../../shared/server-capabilities.ts'
 import { beginShellSignIn, systemBrowser } from '../../shared/shell-sign-in.ts'
 import { ONBOARDING_KEY } from '../../shared/storage-keys.ts'
+import { cameraAllowed } from '../../ar/camera-access.ts'
 import { firstRunWhere, KEYFRAME_CONSENT_COPY, KeyframeConsent, serverHost } from '../../capture/keyframe-consent.ts'
 import { recordFirstRunAnswer } from '../keyframe-consent-ui.ts'
 import { appShell } from '../platform-advice.ts'
@@ -239,15 +240,6 @@ function motionAsked(): boolean {
   if (appShell() === 'ios') return false
   const motion = (globalThis as { DeviceMotionEvent?: { requestPermission?: unknown } }).DeviceMotionEvent
   return typeof motion?.requestPermission === 'function'
-}
-
-async function cameraAllowed(): Promise<boolean> {
-  try {
-    const state = await globalThis.navigator?.permissions?.query({ name: 'camera' as PermissionName })
-    return state?.state === 'granted'
-  } catch {
-    return false
-  }
 }
 
 /** `text` with `host` in it kept on one line. */

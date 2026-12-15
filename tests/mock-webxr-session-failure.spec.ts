@@ -9,7 +9,7 @@
  * isSessionSupported() only promises the API exists, never that a backing AR
  * service does.
  *
- * The permission banner already reported this correctly. The bug was that
+ * The page said what happened correctly even then. The bug was that
  * capture-btn / stream-btn / auto-capture-btn / person-capture-btn are wired
  * up in section 4 of main(), before provider.start() ever runs, and stayed
  * fully interactive after it failed. Tapping "Stream keyframes" opened a real
@@ -56,7 +56,7 @@ test.describe('WebXR session-start failure', () => {
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.locator('#start-ar-btn').click()
 
-    // The banner must explain the failure and offer the way out, and must not
+    // The page over Home (A32d) must explain the failure and offer the way out and must not
     // claim a camera-permission problem this device never had.
     //
     // It used to assert the raw exception text ("session configuration is not
@@ -66,16 +66,11 @@ test.describe('WebXR session-start failure', () => {
     // goes to console.error for whoever is debugging; what reaches the screen
     // is now a consequence plus a next step. Asserting the exception text here
     // would re-require the defect.
-    //
-    // The way out is matched by what it IS, not by a label. It used to be
-    // /Upload Content/, the label on a start-screen card until #223, and Home
-    // names Video and Photos now; preflight.ts deliberately names no control.
-    const banner = page.locator('#permission-error-msg')
-    await expect(banner).toContainText('AR could not start', { timeout: 15_000 })
-    await expect(banner, 'the banner must point at the path this device can still use')
-      .toContainText(/video or photos/i)
-    await expect(banner, 'this device never hit a permission prompt — do not claim one')
-      .not.toContainText(/permission|denied|blocked/i)
+    const why = page.locator('#cant-start')
+    await expect(why).toHaveAttribute('data-problem', 'no-live', { timeout: 15_000 })
+    await expect(why, 'the page must point at the paths this device can still use').toContainText('from a tripod, a video or photos')
+    await expect(why, 'this device never hit a permission prompt — do not claim one')
+      .not.toContainText(/permission|denied|blocked|session configuration/i)
 
     // The shutter and Photos for 3D's switch must be disabled, not merely
     // present in the DOM, which the old bug's buttons always were. The switch
@@ -90,7 +85,7 @@ test.describe('WebXR session-start failure', () => {
     // including scripted ones — so this proves the handler cannot fire, not
     // just that the button looks disabled. A live switch would ask to send
     // photos (this browser never agreed) and then open a server session.
-    // The start screen covers the camera after a failed start, so the tap is scripted, as the app's own panel does.
+    // Home and that page cover the camera after a failed start, so the tap is scripted, as the app's own panel does.
     let opened = 0
     page.on('request', (request) => {
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/sessions') opened += 1

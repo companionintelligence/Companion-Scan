@@ -333,7 +333,7 @@ test('Home builds the card hidden, as Photo-real on this iPhone, and the scanner
   const home = mountHome(asDocument(doc), container as unknown as HTMLElement, start as unknown as HTMLButtonElement, {
     settings: ignore, connect: ignore, switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
   })
-  home.update({ placeName: 'Home', model: null, offline: false, noServer: true, live: true, rebuilds: 'unknown', serverName: '' })
+  home.update({ placeName: 'Home', model: null, offline: false, noServer: true, problem: { kind: 'no-server' }, serverAddress: '', live: true, rebuilds: 'unknown', serverName: '' })
   const card = doc.getElementById(SPLAT_CARD_ID)!
   assert.equal(card.tagName, 'BUTTON')
   assert.equal(card.hidden, true, 'shown by mountSplatSolveCard on an iPhone that can solve splats')

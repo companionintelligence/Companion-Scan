@@ -10,7 +10,7 @@
  * Node-API-free (ADR 0002): the network and the store come in as arguments.
  */
 import type { GeoPose, PlaceKind, Project } from '../world/types.ts'
-import { fetchPlaceList, preferHigherRevision, readCreatedPlace, withPendingFrame } from './frame-sync.ts'
+import { fetchPlaceList, type PlaceListFailure, preferHigherRevision, readCreatedPlace, withPendingFrame } from './frame-sync.ts'
 import { NEW_PLACE_DEFAULT_TYPE } from './new-place-type.ts'
 import type { ProjectStore } from './project-store.ts'
 
@@ -21,6 +21,8 @@ export interface PlaceListing {
   places: Project[]
   /** Read from the phone's copy, because the server couldn't be asked. */
   offline: boolean
+  /** Why the server's list couldn't be read, when it couldn't. */
+  failure: PlaceListFailure | null
 }
 
 type PlaceStore = Pick<ProjectStore, 'listProjects' | 'updateProject' | 'getProject' | 'listPendingFrames'>
@@ -47,12 +49,13 @@ export async function listPlaces(
       await store?.updateProject({ ...place }).catch(() => undefined)
       return withPendingFrame(preferHigherRevision(place, mirror), waiting)
     }))
-    return { places, offline: false }
+    return { places, offline: false, failure: null }
   }
   const kept = store ? await store.listProjects().catch(() => [] as Project[]) : []
   return {
     places: kept.filter((place) => place.projectId !== UNASSIGNED_PLACE_ID).map((place) => withPendingFrame(place, waiting)),
     offline: true,
+    failure: read.failure ?? { status: null },
   }
 }
 

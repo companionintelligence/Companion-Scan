@@ -69,6 +69,8 @@ export interface WaitingScan {
   areaId: string | null
   /** Being sent now (the outbox row is uploading). */
   sending?: boolean
+  /** A try has been made and it waits for the server, a connection or a sign-in. Not for one about to be sent. */
+  waits?: boolean
 }
 
 function capturedMs(scan: Pick<ScanManifest, 'capturedAt'>): number | null {

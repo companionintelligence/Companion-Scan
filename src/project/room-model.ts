@@ -10,6 +10,7 @@
  * DOM-free and Node-API-free (ADR 0002): tests/unit/node/footprint_room.test.ts reads it as the page does.
  */
 import type { ServerStages } from '../shared/server-capabilities.ts'
+import { jobProblem, type JobProblem } from './job-problem.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
 import type { Project, ReviewComment, ScanManifest, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
 import { fromPictures, homeModel, leadScan, scanBuilding, scanBuilt, scansInRoom, sizeKnown, type HomeRoom, type WaitingScan } from './home-model.ts'
@@ -93,13 +94,15 @@ export interface RoomScan {
 
 export type MakeKind = 'model' | 'photoReal' | 'floorPlan' | 'deeper'
 
-export type MakeState = 'make' | 'building' | 'ready' | 'needs-model' | 'not-here' | 'no-scan'
+export type MakeState = 'make' | 'building' | 'ready' | 'failed' | 'needs-model' | 'not-here' | 'no-scan'
 
 export interface MakeRow {
   kind: MakeKind
   state: MakeState
   /** The job Make it queues. */
   job: WorldJobType
+  /** Why it didn't build, with `failed` (A33c, 0016). */
+  problem?: JobProblem
 }
 
 export interface RoomNote {
@@ -239,6 +242,9 @@ function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[]
   if (own.some(running)) return { kind, state: 'building', job }
   if (own.some(made)) return { kind, state: 'ready', job }
   if (kind === 'floorPlan' && !modelReady) return { kind, state: 'needs-model', job }
+  // The newest of the scan's own jobs says how the last try went.
+  const last = [...own].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0]
+  if (last?.status === 'failed') return { kind, state: 'failed', job, problem: jobProblem(last.error) }
   return { kind, state: 'make', job }
 }
 

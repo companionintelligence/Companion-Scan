@@ -47,7 +47,7 @@ Each ticket changes the tests that pin what it replaces, and says which in its T
 | 0013 | [Things in Home, Home in 3D and lining up by hand](0013-things-home-3d-line-up.md) | A23, A24, A26 | 0012 | built; not yet run on a phone |
 | 0014 | [Tripod, video and photos](0014-tripod-video-photos.md) | A27, A28 | 0004, 0009, 0011 | built; not yet run on a phone |
 | 0015 | [Share Home and Ask an AI](0015-share-and-ask-an-ai.md) | A29, A30 | 0004 | built; not yet run on a phone |
-| 0016 | When a walk can't start, and server and job problems | A32, A33 | 0004 | planned |
+| 0016 | [When a walk can't start, and server and job problems](0016-cant-start-and-server-problems.md) | A32, A33 | 0004 | built; not yet run on a phone |
 
 Tickets 0004 to 0016 are listed with their scope. Each one's file is written before its work starts, from the code
 as it is then, because the tickets before it move most of what it would name.

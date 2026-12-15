@@ -11,11 +11,11 @@
 import { serverHost } from '../../capture/keyframe-consent.ts'
 import { browserConsentStorage } from '../../geo/consent.ts'
 import { GEOCODER_HOST, saveGeocodeAnswer, savedGeocodeAnswer } from '../../geo/geocode-consent.ts'
-import { apiUrl, appHasNoServer, isNativeShell } from '../../shared/api-base.ts'
+import { apiBase, apiUrl, appHasNoServer, isNativeShell } from '../../shared/api-base.ts'
 import { loadPortalSession, portalSession } from '../../shared/portal-session.ts'
 import { portalAddress } from '../../shared/portal-device-sign-in.ts'
 import { serverStages } from '../../shared/server-capabilities.ts'
-import { systemBrowser } from '../../shared/shell-sign-in.ts'
+import { beginShellSignIn, systemBrowser } from '../../shared/shell-sign-in.ts'
 import { signInHref } from '../../shared/sign-in-link.ts'
 import { signOut } from '../../shared/sign-out.ts'
 import { SUGGEST_NEAREST_KEY, THEME_KEY } from '../../shared/storage-keys.ts'
@@ -30,7 +30,7 @@ import { confirmSheet } from './confirm.ts'
 import { connectedText, openAddressSheet } from './first-run.ts'
 import { openSettings, type DeveloperTool, type SettingsAccount, type SettingsMemory, type SettingsPage, type SettingsServer, type SettingsView } from './settings.ts'
 import { DELETE_PHOTOS_COPY, deletePhotosBody, makesText } from './settings-copy.ts'
-import { openSignInPage, serverName, type FoundServer } from './sign-in-page.ts'
+import { openServerSignInSheet, openSignInPage, serverName, type FoundServer } from './sign-in-page.ts'
 import { showToast } from './toast.ts'
 
 type KeyStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -126,6 +126,49 @@ function openExternal(doc: Document, url: string): void {
   const opener = isNativeShell() ? systemBrowser() : null
   if (opener) void opener(url).catch(() => doc.defaultView?.open(url, '_blank', 'noopener'))
   else doc.defaultView?.open(url, '_blank', 'noopener')
+}
+
+/**
+ * The two ways a phone gets a server: signing in with the account (A02) and typing its address (A03). Settings opens both.
+ * `changed` runs once a server is this device's: the sheet or page it came from has gone and the toast has said so.
+ */
+function serverSignIn(doc: Document, changed: () => void): { signInWithAccount(): void, changeServer(): void } {
+  const connected = async (server: FoundServer, above?: { close(): void }): Promise<void> => {
+    above?.close()
+    showToast(doc, { message: connectedText(server.name), kind: 'ok' })
+    changed()
+  }
+  const signInWithAccount = (): void => {
+    const opened = openSignInPage({
+      doc,
+      onConnected: (server) => connected(server, opened),
+      onTypeAddress: () => changeServer(),
+      onNoServer: () => openExternal(doc, portalAddress()),
+    })
+  }
+  const changeServer = (): void => {
+    openAddressSheet({ doc, onConnected: connected, onCompanion: signInWithAccount })
+  }
+  return { signInWithAccount, changeServer }
+}
+
+/**
+ * Sign in again at the server in use (A33b, Home's card). An app asks which sign-in first, as a typed server that wants one
+ * does (A02b). A browser goes to its server's own sign-in, which comes back here.
+ */
+export function signInAgain(doc: Document, changed: () => void): void {
+  const origin = apiBase()
+  if (!isNativeShell() || !origin) {
+    doc.defaultView?.location.assign(apiUrl(signInHref()))
+    return
+  }
+  openServerSignInSheet({
+    doc,
+    server: { origin, name: serverName(origin) },
+    onCompanion: () => serverSignIn(doc, changed).signInWithAccount(),
+    // The sign-in opens in the phone's browser and its return is finished by the page (initShellSignIn).
+    onServer: () => { void beginShellSignIn().catch(() => undefined) },
+  })
 }
 
 const TOOL_PATHS: Record<Exclude<DeveloperTool, 'gimbal'>, string> = {
@@ -230,26 +273,10 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     return { state: 'signed-in', account: state.account, server: found, memory: !!session?.memoryName }
   }
 
-  /** A server is this device's now: the sheet or page it came from goes, the toast says so and everything reads again. */
-  const connected = async (server: FoundServer, above?: { close(): void }): Promise<void> => {
-    above?.close()
-    showToast(doc, { message: connectedText(server.name), kind: 'ok' })
+  const { signInWithAccount, changeServer } = serverSignIn(doc, () => {
     options.changed()
     read()
-  }
-
-  const signInWithAccount = (): void => {
-    const opened = openSignInPage({
-      doc,
-      onConnected: (server) => connected(server, opened),
-      onTypeAddress: () => changeServer(),
-      onNoServer: () => openExternal(doc, portalAddress()),
-    })
-  }
-
-  const changeServer = (): void => {
-    openAddressSheet({ doc, onConnected: connected, onCompanion: signInWithAccount })
-  }
+  })
 
   const page = openSettings(doc, view, {
     retry: read,

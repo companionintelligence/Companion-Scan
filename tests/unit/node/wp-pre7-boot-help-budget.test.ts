@@ -46,9 +46,9 @@ test('Home with its boot line is under the ceiling on every device class, and th
   const noLive = cases.filter((c) => c.words.bootHelp === longest)
   assert.ok(noLive.every((c) => !c.state.live), 'the fourteen-word line is only written where nothing walks')
   // Pinned to the measured worst of those, so a copy change moves this on purpose: a browser on A06b1 with the
-  // Offline pill, the can't-build line under Photos and a scan waiting.
+  // Not answering card, the can't-build line under Photos and a scan waiting.
   const worst = noLive.filter((c) => !c.shell)[0]!
-  assert.equal(worst.words.withBootHelp, 92, worst.deviceName + ' reads ' + worst.words.withBootHelp + ' words, not 92')
+  assert.equal(worst.words.withBootHelp, 107, worst.deviceName + ' reads ' + worst.words.withBootHelp + ' words, not 107')
 })
 
 test('the boot line each device class can draw, worst case', () => {

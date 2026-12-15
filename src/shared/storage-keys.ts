@@ -62,6 +62,13 @@ export const ROOM_VIEW_HINT_KEY = 'companion-scan-3d-hint'
 export const TRIPOD_SEEN_KEY = 'companion-scan-tripod-seen'
 
 /**
+ * localStorage key: `{ origin, at }`, when the Scan server in use last answered this phone (wave 29's 0016,
+ * src/project/server-problem.ts). Home's Not answering card says it under Details. Renaming it leaves that time out until
+ * the server answers again: harmless.
+ */
+export const SERVER_ANSWERED_KEY = 'companion-scan-server-answered'
+
+/**
  * localStorage key: marks the FTUE onboarding overlay as already shown.
  * Read/written by src/main.ts. Do not rename — every existing user would
  * see the onboarding flow again on next launch. (CLAUDE.md "Do not

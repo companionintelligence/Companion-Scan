@@ -165,7 +165,7 @@ None. `GET /worlds/:slug/summary.md` is a read of what is stored. The scanner's 
 - [x] Server unit: the summary of a place and of one scan; a viewer gets it and a caller with nothing doesn't where
   strict auth is on.
 - [x] Browser at 411 x 960: each sheet and page state above against a stubbed server; the helper's link to the camera.
-- [ ] `npm run verify`.
+- [x] `npm run verify`.
 
 ## Acceptance Criteria
 
@@ -193,4 +193,4 @@ None. `GET /worlds/:slug/summary.md` is a read of what is stored. The scanner's 
 3. [x] The Share sheet with its codes, Memory and Download, on the four screens.
 4. [x] The helper's question and label.
 5. [x] Ask an AI about Home.
-6. [ ] The browser specs (done); `verify`.
+6. [x] The browser specs; `verify`.

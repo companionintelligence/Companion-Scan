@@ -131,9 +131,9 @@ async function scanServer(page: Page, options: Partial<ServerState> = {}): Promi
  */
 async function openHome(page: Page, options: { projectId?: string, live?: boolean } = {}): Promise<void> {
   const { projectId, live = true } = options
-  // A phone that can't scan as you walk: the browser engine doesn't load and Chromium here has no WebXR AR.
-  if (!live) await page.route('**/xr.js*', (route) => route.abort())
-  const query = new URLSearchParams(live ? { mock: 'xr8' } : { onboarding: '0' })
+  // A phone that can't scan as you walk: the page is held to WebXR and Chromium here has no AR for it. Not an engine whose
+  // file didn't load, which may load the next time (0016).
+  const query = new URLSearchParams(live ? { mock: 'xr8' } : { ar: 'webxr', onboarding: '0' })
   if (projectId) query.set('project', projectId)
   await page.goto(`/?${query}`)
   await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })

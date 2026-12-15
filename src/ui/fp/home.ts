@@ -27,7 +27,8 @@ import type { HomeModel, HomeRoom } from '../../project/home-model.ts'
 import { NO_ROOM_ID } from '../../project/home-model.ts'
 import { searchThings, searchWords, thingsByRoom, typedWords, type HomeThing } from '../../project/home-things.ts'
 import type { RoomPhoto } from '../../project/room-model.ts'
-import { fpButton } from './button.ts'
+import type { ServerProblem } from '../../project/server-problem.ts'
+import { fpButton, setButtonBusy } from './button.ts'
 import { fpEmptyPlan } from './footprint.ts'
 import { h, iconEl } from './dom.ts'
 import {
@@ -49,8 +50,9 @@ import {
   type WayId,
 } from './home-copy.ts'
 import { openMenu, type MenuHandle } from './menu.ts'
-import { fpErrorCard } from './notices.ts'
+import { fpDetailsCard, fpErrorCard } from './notices.ts'
 import { fpPill } from './pill.ts'
+import { notAnsweringDetails, SERVER_PROBLEM_COPY, serverProblemText } from './problem-copy.ts'
 import { fpList, fpRow } from './row.ts'
 import { TRIPOD_COPY, tripodRow } from './tripod-copy.ts'
 import { fpSegmented } from './segmented.ts'
@@ -64,6 +66,10 @@ export interface HomeHandlers {
   settings(): void
   /** The banner's Connect: the first run's Welcome and connect. */
   connect(): void
+  /** The server's other cards (A33): Sign in, Try again (which resolves once the server was asked) and Send now. */
+  signIn(): void
+  tryServer(): Promise<void>
+  sendNow(): Promise<void>
   /** The place's name: the place switcher. */
   switchPlace(): void
   lookAround(): void
@@ -99,6 +105,10 @@ export interface HomeState {
   model: HomeModel | null
   offline: boolean
   noServer: boolean
+  /** What Home's card says of the server (A33); null with nothing to say. */
+  problem: ServerProblem | null
+  /** The server's address, for Not answering's Details. */
+  serverAddress: string
   /** This phone can scan as you walk (a live method can run). */
   live: boolean
   /** The server builds rooms from Tripod, Video and Photos: 'no' adds the line saying it can't. */
@@ -155,6 +165,53 @@ function setWayOff(row: HTMLElement, off: boolean): void {
   row.classList.toggle('is-unavailable', off)
   if (off) row.setAttribute('aria-disabled', 'true')
   else row.removeAttribute('aria-disabled')
+}
+
+/** Home's card for one problem of the server (A33): the fact, then its one action. Amber for what only waits. */
+function serverCard(doc: Document, problem: ServerProblem, state: HomeState, handlers: HomeHandlers): HTMLElement {
+  const action = (id: string, label: string, run: () => void): HTMLButtonElement => {
+    const made = fpButton(doc, { label, kind: 'secondary', onClick: run })
+    made.id = id
+    return made
+  }
+  if (problem.kind === 'no-server') {
+    return fpErrorCard(doc, { message: HOME_COPY.noServer, actions: [action('home-connect', HOME_COPY.connect, () => handlers.connect())], icon: 'info', banner: true, tone: 'neutral' })
+  }
+  const message = serverProblemText(problem, state.serverName)
+  switch (problem.kind) {
+    case 'sign-in':
+      return fpErrorCard(doc, { message, actions: [action('home-sign-in', SERVER_PROBLEM_COPY.signIn, () => handlers.signIn())], banner: true })
+    case 'wrong-server':
+      return fpErrorCard(doc, { message, actions: [action('home-open-settings', SERVER_PROBLEM_COPY.openSettings, () => handlers.settings())], banner: true })
+    case 'offline':
+      return fpErrorCard(doc, { message, icon: 'cloud-off', banner: true, tone: 'neutral' })
+    case 'waiting': {
+      const send = action('home-send-now', SERVER_PROBLEM_COPY.sendNow, () => { void busyWhile(doc, send, SERVER_PROBLEM_COPY.sending, () => handlers.sendNow()) })
+      return fpErrorCard(doc, { message, actions: [send], banner: true, tone: 'warn' })
+    }
+    case 'not-answering': {
+      const card = fpDetailsCard(doc, {
+        message,
+        details: notAnsweringDetails(problem, state.serverAddress),
+        words: SERVER_PROBLEM_COPY,
+        tryAgain: () => { if (card.tryAgain) void busyWhile(doc, card.tryAgain, SERVER_PROBLEM_COPY.trying, () => handlers.tryServer()) },
+        banner: true,
+      })
+      card.tryAgain?.setAttribute('id', 'home-try-again')
+      card.details.id = 'home-server-details'
+      return card.element
+    }
+  }
+}
+
+/** Shows a button as busy for as long as `run` takes. */
+async function busyWhile(doc: Document, button: HTMLButtonElement, label: string, run: () => Promise<void>): Promise<void> {
+  setButtonBusy(doc, button, label)
+  try {
+    await run()
+  } finally {
+    setButtonBusy(doc, button, null)
+  }
 }
 
 export function mountHome(doc: Document, container: HTMLElement, startButton: HTMLButtonElement, handlers: HomeHandlers): Home {
@@ -499,16 +556,22 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     }
   }
 
+  // One card at a time at the top of Home, which it pushes down (A33). It is drawn again only when what it says changes,
+  // so its open Details and the focus on its button outlive Home's other redraws.
+  let bannerSaid = ''
+  const drawBanner = (state: HomeState): void => {
+    const problem = state.problem
+    const said = problem ? JSON.stringify([problem, state.serverName, state.serverAddress]) : ''
+    if (said === bannerSaid) return
+    bannerSaid = said
+    banner.replaceChildren(...(problem ? [serverCard(doc, problem, state, handlers)] : []))
+    banner.hidden = !problem
+  }
+
   const update = (state: HomeState): void => {
-    // The banner: only while there is no server.
-    banner.replaceChildren()
-    if (state.noServer) {
-      const connect = fpButton(doc, { label: HOME_COPY.connect, kind: 'secondary', onClick: () => handlers.connect() })
-      connect.id = 'home-connect'
-      banner.append(fpErrorCard(doc, { message: HOME_COPY.noServer, actions: [connect], icon: 'info', banner: true, tone: 'neutral' }))
-    }
-    banner.hidden = !state.noServer
-    setTopBarOffline(doc, topbar, state.offline)
+    drawBanner(state)
+    // The card says which of the two it is; the top bar's Offline is the phone's own.
+    setTopBarOffline(doc, topbar, state.problem ? state.problem.kind === 'offline' : state.offline)
 
     placeName.textContent = state.placeName
     more.hidden = !state.placeActions

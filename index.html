@@ -228,12 +228,6 @@
 
     <div id="ar-overlay">
 
-      <!-- Persistent permission error banner, shown when motion/camera is denied -->
-      <div id="permission-error-banner" class="scan-permission-banner is-hidden">
-        <div class="scan-permission-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4.2 21 19.4H3z"/><path d="M12 9.8v4.4M12 17h.01"/></svg><span id="permission-error-title">Permission Access Required</span></div>
-        <div id="permission-error-msg"></div>
-      </div>
-
       <!-- The camera during a walk (A09 to A14: the timer, Sending, More, the coach, the footprint, Things and Finish) is
            built here by src/ui/fp/camera.ts at the top of main(), and its sheets by src/ui/fp/walk-sheets.ts. Its buttons
            keep the ids the rest of the app uses: Finish is #stop-scan-btn, More #scan-more-btn and the shutter

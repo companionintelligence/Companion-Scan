@@ -88,6 +88,8 @@ export interface DetailsCardOptions {
   tryAgain?: () => void
   /** `neutral` for a state that is nobody's failure, as AI access being off (A30b). */
   tone?: ErrorTone
+  /** The banner at the top of Home. */
+  banner?: boolean
 }
 
 /** The error card of a send that failed (A27e3, A28): Try again and Details, which opens the error under them. */
@@ -106,7 +108,7 @@ export function fpDetailsCard(doc: Document, options: DetailsCardOptions): { ele
     text.hidden = !text.hidden
     details.setAttribute('aria-expanded', String(!text.hidden))
   })
-  const element = fpErrorCard(doc, { message: options.message, actions: tryAgain ? [tryAgain, details] : [details], ...(options.tone ? { tone: options.tone } : {}) })
+  const element = fpErrorCard(doc, { message: options.message, actions: tryAgain ? [tryAgain, details] : [details], ...(options.tone ? { tone: options.tone } : {}), ...(options.banner ? { banner: true } : {}) })
   element.querySelector('.fp-error-main')?.append(text)
   return { element, tryAgain, details, text }
 }

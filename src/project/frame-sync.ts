@@ -840,17 +840,25 @@ export interface PlaceList {
   /** False when the request failed (no network, or a status that is not a success). An empty list that succeeded is `ok`. */
   ok: boolean
   places: Project[]
+  /** Why there is no list, when there is none. */
+  failure?: PlaceListFailure
+}
+
+/** What came back instead of the places: the server's status, or null when nothing that reads as an answer came. */
+export interface PlaceListFailure {
+  status: number | null
 }
 
 /** The Places the server lists. Never throws, and says whether the answer was one. */
 export async function fetchPlaceList(env: FrameSyncEnv = browserFrameSyncEnv()): Promise<PlaceList> {
   try {
     const response = await fetchWithin(env, env.url('/projects'), {})
-    if (!response.ok || isQueuedOffline(response)) return { ok: false, places: [] }
+    if (isQueuedOffline(response)) return { ok: false, places: [], failure: { status: null } }
+    if (!response.ok) return { ok: false, places: [], failure: { status: response.status } }
     const body: unknown = await response.json()
-    return Array.isArray(body) ? { ok: true, places: body as Project[] } : { ok: false, places: [] }
+    return Array.isArray(body) ? { ok: true, places: body as Project[] } : { ok: false, places: [], failure: { status: null } }
   } catch {
-    return { ok: false, places: [] }
+    return { ok: false, places: [], failure: { status: null } }
   }
 }
 

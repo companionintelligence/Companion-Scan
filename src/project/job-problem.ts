@@ -1,0 +1,30 @@
+/**
+ * Why a job didn't build, read from the message it failed with (A33c, docs/factory/29-footprint-redesign/0016). The
+ * message is a tool's or the server's own and is shown only under Details. What the row says is one of three reasons,
+ * because each has another thing to do about it: the walk sent too few photos, so scan again; the server stopped while
+ * it worked, or it failed for a reason of its own, so try again.
+ *
+ * DOM-free: tests/unit/node/footprint_problems.test.ts holds each pattern to the message the server writes.
+ */
+export type JobProblemReason = 'few-photos' | 'stopped' | 'failed'
+
+export interface JobProblem {
+  reason: JobProblemReason
+  /** The tool's own message, or null when the job kept none. */
+  message: string | null
+}
+
+/**
+ * Messages that mean the walk sent too few photos: none the server can read (preflightWorldJob in server/main.ts,
+ * server/splat/splat_train_dataset.ts) or fewer than the photo-real 3D needs (SplatKit's CaptureSummary and SessionFolder).
+ * COLMAP and LingBot-Map skip such a walk instead of failing on it, so nothing of theirs is here.
+ */
+const FEW_PHOTOS = /requires RGB keyframe observations|no keyframes found in session|no usable keyframes|only \d+ usable frames|only \d+ frames were captured/i
+/** Messages that mean the server stopped, not the work: a job it lost track of, or one past its time (server/main.ts). */
+const STOPPED = /could not record how this job ended|ran past its time limit/i
+
+export function jobProblem(error: string | null | undefined): JobProblem {
+  const message = error?.trim() || null
+  const reason = message === null ? 'failed' : FEW_PHOTOS.test(message) ? 'few-photos' : STOPPED.test(message) ? 'stopped' : 'failed'
+  return { reason, message }
+}

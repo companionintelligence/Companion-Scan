@@ -73,8 +73,14 @@ test('an old Android WebView gets a page that says to update it, not a blank scr
 
   assert.equal(config.server?.errorPath, WEBVIEW_UPDATE_PAGE, 'the page the build puts in www/')
   const page = read(`mobile/${WEBVIEW_UPDATE_PAGE}`)
-  assert.match(page.replace(/\s+/g, ' '), new RegExp(`version ${config.android?.minWebViewVersion} or later`))
   assert.doesNotMatch(page, /<script/i, 'it renders in the old engine it is about')
+  // The same page shows when a new enough engine failed to load the app, so the engine picks the words by color-mix().
+  assert.match(page, /@supports \(color: color-mix\(/)
+  assert.equal(config.android?.minWebViewVersion, 111, 'color-mix() came with Chrome 111: a later minimum needs a later feature in the page')
+  const [update, again] = ['update', 'again'].map((kind) => page.match(new RegExp(`<div class="${kind}">([\\s\\S]*?)</div>`))?.[1] ?? '')
+  assert.match(update!, /Companion Scan can't run on this phone yet[\s\S]*It needs a newer Android System WebView\. Update it from Google Play, then open the app again\./)
+  assert.match(again!, /Companion Scan didn't open[\s\S]*Close it, then open it again\./)
+  assert.match(page, /<div class="foot update">\s*<a href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.google\.android\.webview">Open Google Play<\/a>/)
 
   // Asking for the camera implies a required autofocus, which would hide the app from fixed-focus phones.
   assert.match(read('mobile/android/app/src/main/AndroidManifest.xml'), /<uses-feature android:name="android\.hardware\.camera\.autofocus" android:required="false" \/>/)

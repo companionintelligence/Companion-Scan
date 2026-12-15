@@ -55,15 +55,17 @@ test('the AR-runtime failure reason reaches the start screen, not only the overl
   assert.match(main, /function showArHelp\(reason: string(?:, buildRuntime: string \| null = null)?\): void \{\n[\s\S]*?setStartButtonState\('unavailable', headline\)/, 'its headline becomes the Start button label')
 })
 
-test('a pending verdict leaves the permission banner as it is, and only a ready one takes back a banner it put up', () => {
+test('a pending verdict leaves the page that says a walk didn\'t start as it is and only a ready one takes it back', () => {
   const main = read('src/main.ts')
   const start = main.indexOf('function applyPreflightVerdict(')
   const body = main.slice(start, main.indexOf('function shortName(', start))
   const pending = body.indexOf("if (verdict.outcome === 'warming-up') return")
-  const hide = body.indexOf("banner.classList.add('is-hidden')")
-  assert.ok(start > 0 && pending > 0, 'the pending outcome returns before the banner is touched')
-  assert.ok(hide > pending, 'the banner is hidden only after the pending return')
-  assert.match(body.slice(pending, hide), /if \(verdict\.outcome === 'ready'\)/, 'only a ready verdict reaches the hide')
+  const close = body.indexOf('page?.close()')
+  assert.ok(start > 0 && pending > 0, 'the pending outcome returns before the page is touched')
+  assert.ok(close > pending, 'the page is closed only after the pending return')
+  assert.match(body.slice(pending, close), /if \(verdict\.outcome === 'ready'\)/, 'only a ready verdict reaches the close')
+  assert.match(body.slice(pending, close), /const page = cantStart\n\s+cantStart = null\n/, 'and it is let go of first, so closing it does not leave the walk for Home')
+  assert.match(body.slice(close), /if \(verdict\.problem\) showCantStart\(verdict\.problem\)/, 'a verdict with a problem opens it')
 })
 
 test('source shape: a stream tap is ignored while the streamer is transitioning, and a throw on the way in still clears the busy flag', () => {

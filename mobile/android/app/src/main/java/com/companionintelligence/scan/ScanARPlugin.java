@@ -1,14 +1,18 @@
 package com.companionintelligence.scan;
 
 import android.Manifest;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.net.Uri;
 import android.opengl.GLSurfaceView;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.Size;
 import android.view.ViewGroup;
@@ -240,6 +244,23 @@ public class ScanARPlugin extends Plugin {
             default:
                 return true;
         }
+    }
+
+    /**
+     * Opens this app's page in the phone's settings, where its camera is turned on. The page asks for it once the camera was
+     * refused (src/ui/fp/cant-start.ts): Android answers a second refusal for good, without asking again.
+     */
+    @PluginMethod
+    public void openSettings(PluginCall call) {
+        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getContext().getPackageName(), null));
+        getActivity().runOnUiThread(() -> {
+            try {
+                getActivity().startActivity(intent);
+                call.resolve();
+            } catch (ActivityNotFoundException e) {
+                call.reject("This phone has no settings page for the app.");
+            }
+        });
     }
 
     // ── Session ──────────────────────────────────────────────────────────────

@@ -3,21 +3,51 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Scan</title>
+    <meta name="color-scheme" content="light dark">
+    <title>Companion Scan</title>
     <!--
-      The app shows this instead of a blank screen (capacitor.config.ts: android.minWebViewVersion and
-      server.errorPath). It has to render in the old browser engine it is about: no script, no newer CSS.
+      The app shows this instead of a blank screen (capacitor.config.ts: android.minWebViewVersion and server.errorPath).
+      It has to render in the old browser engine it is about, so there is no script, no file of its own and no CSS an old
+      engine needs. It is A32's layout (src/ui/fp/cant-start.ts) with no Back, because nothing else in the app can open.
+
+      Two cases reach it. Android's WebView is older than 111: the words are the design's (A32b2). Or the engine is new
+      enough and the app's own page did not load, on either phone: then there is nothing to update, so it says to open the
+      app again. The engine itself picks, by color-mix(), which came with Chrome 111. Every iPhone gets the second.
     -->
     <style>
-      body { margin: 0; padding: 48px 24px; background: #041620; color: #e8f1f5; font: 18px/1.5 sans-serif; }
-      h1 { margin: 0 0 16px; font-size: 24px; }
-      p { margin: 0 0 16px; }
+      html, body { height: 100%; }
+      body { margin: 0; background: #f3faf7; color: #0a222e; font: 17px/24px sans-serif; -webkit-text-size-adjust: 100%; }
+      .page { display: flex; flex-direction: column; box-sizing: border-box; min-height: 100%; padding: 74px 16px 12px; }
+      svg { display: block; width: 32px; height: 32px; margin-bottom: 12px; }
+      h1 { margin: 0 0 12px; font-size: 26px; line-height: 32px; font-weight: 500; letter-spacing: -0.015em; }
+      p { margin: 0; }
+      a { display: block; box-sizing: border-box; min-height: 52px; margin-top: 12px; padding: 14px 16px; border-radius: 10px; background: #0a6358; color: #f0fdf4; font-weight: 600; text-align: center; text-decoration: none; }
+      .foot { margin-top: auto; padding-top: 32px; }
+      .again { display: none; }
+      @media (prefers-color-scheme: dark) {
+        body { background: #041620; color: #e8f2f4; }
+        a { background: #c5e8dc; color: #041620; }
+      }
+      @supports (color: color-mix(in srgb, red, red)) or (-webkit-touch-callout: none) {
+        .update { display: none; }
+        .again { display: block; }
+      }
     </style>
   </head>
   <body>
-    <h1>Scan could not start</h1>
-    <p>On Android, open the Play Store, update <strong>Android System WebView</strong> and <strong>Chrome</strong>, then
-      open Scan again. Scan needs version 111 or later.</p>
-    <p>On iPhone, close Scan and open it again.</p>
+    <div class="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
+      <div class="update">
+        <h1>Companion Scan can't run on this phone yet</h1>
+        <p>It needs a newer Android System WebView. Update it from Google Play, then open the app again.</p>
+      </div>
+      <div class="again">
+        <h1>Companion Scan didn't open</h1>
+        <p>Close it, then open it again.</p>
+      </div>
+      <div class="foot update">
+        <a href="https://play.google.com/store/apps/details?id=com.google.android.webview">Open Google Play</a>
+      </div>
+    </div>
   </body>
 </html>

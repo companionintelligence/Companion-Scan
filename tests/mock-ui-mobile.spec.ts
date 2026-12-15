@@ -282,7 +282,7 @@ test.describe('mobile scanner flow screenshots', () => {
     await shot(page, '16-history-drawer.png')
   })
 
-  test('21 motion-permission denial banner', async ({ page }) => {
+  test('21 motion access refused', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
     // Headless Chromium has DeviceOrientationEvent but not requestPermission
     // (iOS Safari only), so install the iOS-shaped API and have it answer
@@ -297,7 +297,7 @@ test.describe('mobile scanner flow screenshots', () => {
       ;(DeviceMotionEvent as any).requestPermission = respond
     })
     await startArScan(page, { waitForPoints: false })
-    await expect(page.locator('#permission-error-banner')).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('#cant-start')).toHaveAttribute('data-problem', 'motion', { timeout: 20_000 })
     await page.waitForTimeout(400)
     await shot(page, '21-permission-denied-banner.png')
   })

@@ -57,6 +57,8 @@ import {
 } from '../../src/ui/ftue-status.ts'
 import { WELCOME_COPY, firstRoomView, type FirstRoomInput, type FirstRoomView } from '../../src/ui/fp/first-run.ts'
 import { HOME_COPY, WAYS, cantRebuildLine, placeMeta } from '../../src/ui/fp/home-copy.ts'
+import { SERVER_PROBLEM_COPY, serverProblemText } from '../../src/ui/fp/problem-copy.ts'
+import type { ServerProblem } from '../../src/project/server-problem.ts'
 import { FIRST_PLACE_NAME } from '../../src/ui/fp/home-screen.ts'
 import { ROOM_ART_THINGS } from '../../src/ui/fp/room-art.ts'
 
@@ -137,6 +139,9 @@ import { ROOM_ART_THINGS } from '../../src/ui/fp/room-art.ts'
  * ceiling stays 190. The first run came to 203 with the design's first words
  * (A01 with A04); the owner kept the ceiling and A04's can't-build and
  * can't-tell lines were cut, so it is 189 at worst.
+ *
+ * The server's cards (0016, the design's A33) took Home's worst from 101 to 116
+ * with the boot line in a browser and from 131 to 143 in the apps.
  */
 export const WORDS_BEFORE_CAMERA_MAX = 190
 
@@ -422,15 +427,29 @@ export function homeExtrasCopy(html: string = indexHtml()): HomeExtrasCopy {
   }
 }
 
+/** Home's cards about a server that is set (no server is `noServer`). */
+export type ServerCard = Exclude<ServerProblem['kind'], 'no-server'>
+
+/** Each card as it is counted: what it says, then its buttons. Details is closed, so the address it holds is not read. */
+const SERVER_CARDS: Record<ServerCard, { problem: Exclude<ServerProblem, { kind: 'no-server' }>, buttons: string[] }> = {
+  'sign-in': { problem: { kind: 'sign-in' }, buttons: [SERVER_PROBLEM_COPY.signIn] },
+  'wrong-server': { problem: { kind: 'wrong-server' }, buttons: [SERVER_PROBLEM_COPY.openSettings] },
+  'not-answering': { problem: { kind: 'not-answering', status: null, lastAnswerAt: null }, buttons: [SERVER_PROBLEM_COPY.tryAgain, SERVER_PROBLEM_COPY.details] },
+  offline: { problem: { kind: 'offline' }, buttons: [] },
+  waiting: { problem: { kind: 'waiting', scans: 2 }, buttons: [SERVER_PROBLEM_COPY.sendNow] },
+}
+
 /** One state Home can be drawn in, before the camera. A place with rooms has been scanned before: it is not counted. */
 export interface HomeState {
   /** A phone app with no Scan server: the No server yet banner. */
   noServer: boolean
+  /** The server's other cards (A33, src/project/server-problem.ts), one at a time; null with none. */
+  problem: ServerCard | null
   /** This phone scans as you walk (liveOn()). Without, A06b1: Whole home and Object set apart, Use a tripod pinned. */
   live: boolean
   /** The server's answer on building rooms from Tripod, Video and Photos: 'no' adds a line under Photos. */
   rebuilds: 'yes' | 'no' | 'unknown'
-  /** The server didn't answer the place list: the Offline pill. */
+  /** The top bar's Offline pill: the phone is offline, or the place list went unanswered and the server is being asked why. */
   offline: boolean
   /** The place has been read and holds no rooms: No rooms yet and the empty plan. Before it is read, neither shows. */
   read: boolean
@@ -472,6 +491,7 @@ export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCo
     ...(state.offline ? [HOME_MIRRORS.offline.words] : []),
     HOME_COPY.settings,
     ...(state.noServer ? [HOME_COPY.noServer, HOME_COPY.connect] : []),
+    ...(state.problem ? [serverProblemText(SERVER_CARDS[state.problem].problem, HOME_SERVER_NAME), ...SERVER_CARDS[state.problem].buttons] : []),
     FIRST_PLACE_NAME,
     ...(state.read ? [placeMeta(0, 0), HOME_COPY.emptyPlan] : []),
     HOME_COPY.ways,
@@ -528,16 +548,18 @@ function combos<T extends Record<string, readonly unknown[]>>(choices: T): Array
 }
 
 /**
- * The states Home can be in on one device. A browser always has its page's server, so it shows no banner and keeps no
- * models, and the apps' extras are theirs. With no server the server can't be asked (rebuilds unknown, never offline)
- * and nothing waits to be sent to it.
+ * The states Home can be in on one device. A browser always has its page's server, so it shows no banner, can't have the
+ * wrong one and keeps no models and the apps' extras are theirs. With no server the server can't be asked (rebuilds
+ * unknown, never offline) and nothing waits to be sent to it. Where a card says what is wrong, the Offline pill is the
+ * phone's own.
  */
 export function homeStates(device: DeviceCapture, shell: boolean): HomeState[] {
   const live = liveOn(device)
+  const cards = [null, 'sign-in', ...(shell ? ['wrong-server'] as const : []), 'not-answering', 'offline', 'waiting'] as const
   const withServer = combos({
-    noServer: [false], rebuilds: ['yes', 'no', 'unknown'], offline: [false, true], outbox: [false, true], kept: [false],
-  } as const)
-  const noServer = combos({ noServer: [true], rebuilds: ['unknown'], offline: [false], outbox: [false], kept: [false, true] } as const)
+    noServer: [false], problem: cards, rebuilds: ['yes', 'no', 'unknown'], offline: [false, true], outbox: [false, true], kept: [false],
+  } as const).filter((state) => (state.problem === null || state.offline === (state.problem === 'offline')) && (state.problem !== 'waiting' || state.outbox))
+  const noServer = combos({ noServer: [true], problem: [null], rebuilds: ['unknown'], offline: [false], outbox: [false], kept: [false, true] } as const)
   const extras = shell
     ? combos({ iphone: [false, true], lidar: ['hidden', 'off', 'on'], privacy: [true] } as const)
     : [{ iphone: false, lidar: 'hidden' as const, privacy: false }]
@@ -573,7 +595,7 @@ export function homeCases(extras: HomeExtrasCopy = homeExtrasCopy()): HomeCase[]
 export const HOME_MOCK: { device: DeviceCapture, state: HomeState } = {
   device: { secureContext: true, nativeAr: 'no', browserAr: 'yes' },
   state: {
-    noServer: false, live: true, rebuilds: 'yes', offline: false, read: true,
+    noServer: false, problem: null, live: true, rebuilds: 'yes', offline: false, read: true,
     iphone: false, lidar: 'hidden', privacy: false, kept: false, outbox: false,
   },
 }

@@ -25,10 +25,7 @@ import { engineExpected } from '../../../src/ar/engine-state.ts'
 import { webRuntimeOrder } from '../../../src/ar/runtime-select.ts'
 import { isClientId, isTakeId, newClientId, newTakeId } from '../../../src/shared/take-id.ts'
 import {
-  IOS_APP_MOTION_DENIAL,
-  SAFARI_MOTION_DENIAL,
   appShell,
-  motionDenialNotice,
 } from '../../../src/ui/platform-advice.ts'
 import { showArHelpWordsMax } from '../../support/startup-budget.ts'
 
@@ -108,6 +105,8 @@ interface Boot {
   /** The browser says it has an immersive AR session (webRuntimeOrder). */
   immersive?: boolean
   forced?: string | null
+  /** Scan a room was tapped before the boot gave up. */
+  tapped?: boolean
 }
 
 /** Stands in for FallbackARProvider: what it was built from. */
@@ -127,19 +126,21 @@ async function runFallback(b: Boot) {
   const block = stripTypeScriptTypes(`const block = async () => {\n${FALLBACK}\n}`)
   let preloads = 0
   const asked: unknown[] = []
-  const settled: boolean[] = []
+  const said: string[] = []
   const next = async () => ({ kind: 'the runtime that takes over' })
   const run = new AsyncFunction(
     'xr8Available', 'createEighthWallProvider', 'createWebXRProvider', 'overlay', 'nativeChoice', 'forcedMode', 'xr8Load',
     'desktopApp', 'showArHelp', 'console', 'buildRuntime', 'immersiveArAdvertised', 'webRuntimeOrder', 'engineExpected',
-    'isDesktopShell', 'FallbackARProvider', 'eighthWallLoaded', 'createEighthWallRuntime', 'preloadSlamChunk', 'settleFirstWalk',
-    'cameraHud',
+    'isDesktopShell', 'FallbackARProvider', 'eighthWallLoaded', 'createEighthWallRuntime', 'preloadSlamChunk',
+    'showCantStart', 'startTried',
     `let use8thWall = false
      let arRuntimeError = null
+     let arRuntimeProblem = 'no-live'
+     let startPressed = ${String(b.tapped ?? false)}
      let provider = null
      ${block}
      await block()
-     return { use8thWall, arRuntimeError, provider }`,
+     return { use8thWall, arRuntimeError, arRuntimeProblem, startPressed, provider }`,
   )
   const eighthWallLoaded = () => b.xr8Available
   const out = await run(
@@ -151,10 +152,10 @@ async function runFallback(b: Boot) {
     b.buildRuntime ?? null,
     b.immersive ?? false, webRuntimeOrder, engineExpected,
     () => b.desktopApp ?? false, StandInFallback, eighthWallLoaded, next, () => { preloads++ },
-    (started: boolean) => { settled.push(started) },
-    null,
+    (problem: string) => { said.push(problem) },
+    { native: null, browser: false },
   )
-  return { ...out, help, statuses, asked, preloads, next, eighthWallLoaded, settled }
+  return { ...out, help, statuses, asked, preloads, next, eighthWallLoaded, said }
 }
 
 const fails = () => Promise.reject(new Error('no'))
@@ -165,7 +166,14 @@ test('F-16: 8th Wall fails, then WebXR fails: the reason reaches the start scree
   assert.deepEqual(r.help, ['AR not available on this device'], 'showArHelp(reason): #ar-help and the Start button')
   assert.equal(r.provider, null, 'the boot returned before a provider was set')
   assert.equal(r.use8thWall, false)
-  assert.deepEqual(r.settled, [false], 'a first run Start already waiting is told the walk did not start')
+  assert.deepEqual(r.said, [], 'nobody has tapped yet, so no page opens')
+  assert.equal(r.arRuntimeProblem, 'no-live', 'and a tap would be told this phone can\'t scan as you walk')
+})
+
+test('0016: a tap that waited for the boot is answered by the page that says why and the next tap is heard', async () => {
+  const r = await runFallback({ xr8Available: true, eighthWall: fails, webxr: fails, tapped: true })
+  assert.deepEqual(r.said, ['no-live'])
+  assert.equal(r.startPressed, false)
 })
 
 test('F-16: 8th Wall fails and WebXR works: the session runs on WebXR, and says so', async () => {
@@ -228,6 +236,9 @@ test('WebXR that cannot be made on an immersive AR browser gives way to 8th Wall
 test('F-16: no engine and no WebXR: the ladder\'s reason, as before', async () => {
   const r = await runFallback({ xr8Available: false, xr8Load: 'timeout', eighthWall: fails, webxr: fails })
   assert.equal(r.arRuntimeError, 'The AR engine did not load in time\n• Reload the page to try again')
+  // An engine that did not load says nothing of the phone: Scan a room stays and a tap on it offers Try again (0016).
+  assert.deepEqual(r.help, [])
+  assert.equal(r.arRuntimeProblem, 'didnt-start')
 })
 
 test('FN-019: the desktop app keeps its own start-screen line when the runtime checks fail', async () => {
@@ -242,7 +253,7 @@ function showArHelp(reason: string, shell: string | null, userAgent = 'Mozilla/5
   const help = { textContent: '', innerHTML: '', hidden: true }
   const labels: Array<string | undefined> = []
   new Function(
-    'reason', 'buildRuntime', 'setStartButtonState', 'navigator', 'location', 'document', 'showPermissionBanner', 'appShell',
+    'reason', 'buildRuntime', 'setStartButtonState', 'navigator', 'location', 'document', 'appShell',
     stripTypeScriptTypes(`${topLevelFunction('showArHelp')}\nshowArHelp(reason, buildRuntime)`),
   )(
     reason,
@@ -251,7 +262,6 @@ function showArHelp(reason: string, shell: string | null, userAgent = 'Mozilla/5
     { userAgent },
     { origin: 'https://scanner.invalid' },
     { getElementById: (id: string) => (id === 'ar-help' ? help : null) },
-    () => {},
     () => shell,
   )
   return { labels, text: help.textContent || help.innerHTML, shown: !help.hidden }
@@ -280,7 +290,7 @@ test("the Android app's WebXR-only build sends the reader to the browser, not to
   assert.equal(showArHelp('AR not available on this device', 'android', ANDROID, null).text, 'Live capture needs Google Play Services for AR on this phone.')
   assert.equal(showArHelp('AR not available on this device', 'android', ANDROID, '8thwall').text, 'Live capture needs Google Play Services for AR on this phone.')
   // The call site passes the build's runtime.
-  assert.ok(main.includes('if (!desktopApp) showArHelp(reason, buildRuntime)'), 'main() hands showArHelp the build runtime')
+  assert.ok(main.includes('if (!desktopApp && !noLoad) showArHelp(reason, buildRuntime)'), 'main() hands showArHelp the build runtime')
 })
 
 test('FN-009: a browser is still told by its user agent', () => {
@@ -304,16 +314,6 @@ test('FN-019: the desktop app says live capture needs a phone, on the Start butt
   const said = at('if (desktopApp) showArHelp(DESKTOP_NO_LIVE_CAPTURE)')
   assert.ok(said < insecureReturn(), 'before anything can return')
   assert.match(mainBody, /if \(!desktopApp\) setStartButtonState\('ready'\)/, 'and the Start button is not made ready again')
-})
-
-test('FN-009: the motion refusal names Safari\'s setting in a browser and the app\'s remedy in the iOS app', () => {
-  assert.equal(motionDenialNotice(null), SAFARI_MOTION_DENIAL)
-  assert.equal(motionDenialNotice('ios'), IOS_APP_MOTION_DENIAL)
-  assert.doesNotMatch(IOS_APP_MOTION_DENIAL, /Safari/)
-  // No motion prompt comes in the app (mobile_shell_config.test.ts), so the line does not tell the person to answer one.
-  assert.doesNotMatch(IOS_APP_MOTION_DENIAL, /\b(?:when asked|allow|prompt)\b/i)
-  assert.match(SAFARI_MOTION_DENIAL, /Motion & Orientation/, 'tests/mock-motion-permission.spec.ts reads this')
-  assert.match(mainBody, /const denialNotice = motionDenialNotice\(appShell\(\)\)/)
 })
 
 test('FN-009: appShell reads what each shell injects', () => {

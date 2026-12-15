@@ -381,7 +381,9 @@ test('offline, the list is the phone\'s copy, with the frame calibrated here', a
   assert.deepEqual(listing.places.map((p) => p.projectId), ['home'])
   assert.equal((listing.places[0]!.spatialFrame as unknown as typeof FRAME_HERE).createdAt, 'here')
   const none = await listPlaces(null, async () => ({ ok: false, places: [] }))
-  assert.deepEqual(none, { places: [], offline: true })
+  assert.deepEqual(none, { places: [], offline: true, failure: { status: null } }, 'nothing that reads as an answer came')
+  const refused = await listPlaces(null, async () => ({ ok: false, places: [], failure: { status: 401 } }))
+  assert.deepEqual(refused.failure, { status: 401 }, 'a status the server gave is kept, so Home can say it asks for a sign-in')
 })
 
 test('New place sends a name, what the place is used as and where the phone is, as a building, and is never queued', async () => {
@@ -444,7 +446,7 @@ function drawHome(handlers: Partial<HomeHandlers> = {}) {
   container.append(start)
   doc.body.append(container)
   const home = mountHome(asDocument(doc), container as unknown as HTMLElement, start as unknown as HTMLButtonElement, {
-    settings: ignore, connect: ignore, switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
+    settings: ignore, connect: ignore, signIn: ignore, tryServer: () => Promise.resolve(), sendNow: () => Promise.resolve(), switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
     share: () => {},
     placeSettings: ignore, deletePlace: ignore, openThing: ignore, checkThese: ignore, thingPhoto: () => Promise.resolve(null),
     ...handlers,
@@ -461,6 +463,8 @@ function state(overrides: Partial<HomeState> = {}): HomeState {
     model: { projectId: null, rooms: [], things: null, tray: [] },
     offline: false,
     noServer: false,
+    problem: null,
+    serverAddress: 'https://beta-red.example',
     live: true,
     rebuilds: 'unknown',
     serverName: 'beta-red',
@@ -473,7 +477,7 @@ const wayIds = (list: FakeElement) => list.querySelectorAll('[data-way]').map((r
 
 test('A06: an empty place shows its dots and the ways to scan, and the banner only with no server', () => {
   const { home, byId, shown, text, container } = drawHome()
-  home.update(state({ noServer: true }))
+  home.update(state({ noServer: true, problem: { kind: 'no-server' } }))
   assert.ok(container.classList.contains('fp-page') && container.classList.contains('fp-home'))
   assert.equal(text(byId('home-place-name')), 'Home')
   assert.equal(text(byId('home-place-meta')), 'No rooms yet')
@@ -510,7 +514,7 @@ test('A27f: a tripod capture kept on the phone shows one row with Carry on, whic
   assert.equal(text(byId('home-carry-on')), 'Carry on')
   fake(byId('home-carry-on')).click()
   assert.deepEqual(ways, ['tripod'])
-  home.update(state({ tripodKept: 2, noServer: true }))
+  home.update(state({ tripodKept: 2, noServer: true, problem: { kind: 'no-server' } }))
   assert.equal(shown(byId('home-tripod-kept')), false, 'with no server Tripod has nowhere to send')
   home.update(state({ tripodKept: 0 }))
   assert.equal(shown(byId('home-tripod-kept')), false)
@@ -645,7 +649,7 @@ test('one room has no tray, and Look around in 3D stays hidden offline or with n
   assert.ok(shown(byId('home-look-around')))
   home.update(state({ model: one, offline: true }))
   assert.equal(shown(byId('home-look-around')), false)
-  home.update(state({ model: one, noServer: true }))
+  home.update(state({ model: one, noServer: true, problem: { kind: 'no-server' } }))
   assert.equal(shown(byId('home-look-around')), false)
 })
 

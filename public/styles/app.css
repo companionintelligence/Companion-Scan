@@ -1846,14 +1846,6 @@ body.page-scan.is-recording-person #scan-more-btn::after {
 /* ===== PAGE: scan — formerly inline style attributes in index.html ===== */
 .page-scan .scan-upload-progress { max-width: 380px; width: 100%; text-align: center; font-size: 12px; color: var(--ci-muted); line-height: 1.55; }
 .page-scan .scan-ar-help { max-width: 340px; text-align: center; color: var(--ci-muted); font-size: 12px; line-height: 1.55; }
-.page-scan .scan-permission-banner {
-  position: absolute; top: calc(env(safe-area-inset-top, 0px) + 60px); left: 14px; right: 14px;
-  background: rgba(239,112,112,0.92); backdrop-filter: blur(8px);
-  border: 1px solid rgba(255,255,255,0.2); border-radius: 5px; padding: 12px; z-index: 20;
-  color: #fff; font-size: 12px; line-height: 1.45; box-shadow: var(--ci-shadow);
-}
-.page-scan .scan-permission-banner:not(.is-hidden) { display: block; }
-.page-scan .scan-permission-title { font-weight: 700; margin-bottom: 4px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
 .page-scan .scan-export-link { color: #72ddd4; font-weight: 700; text-decoration: none; margin-left: 8px; }
 .page-scan .scan-export-link:not(.is-hidden) { display: inline-block; }
 .page-scan .scan-rtc-badge {
@@ -2645,6 +2637,19 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan :is(.fp-details, .fp-error-details)[aria-expanded="true"] > .fp-icon { transform: rotate(180deg); }
 .page-scan .fp-row-busy { flex: none; display: flex; align-items: center; gap: 8px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-row-busy .fp-spin { width: 16px; height: 16px; box-sizing: border-box; }
+
+/* A walk that can't start (A32): the icon, the title and one line, then the buttons at the foot where the thumb is, the
+   last of them 12 px over the phone's own bar. No red: nothing failed that the person did. */
+.page-scan .fp-cant-start .fp-page-body { padding-bottom: 12px; }
+.page-scan .fp-cant-start .fp-page-body > * { flex-shrink: 0; }
+.page-scan .fp-cant-start-say { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding-top: 32px; }
+.page-scan .fp-cant-start-say > .fp-icon { color: var(--foreground); }
+.page-scan .fp-cant-start-say > h1 { text-wrap: balance; }
+.page-scan .fp-cant-start-say > p { text-wrap: pretty; }
+.page-scan .fp-cant-start-acts { display: flex; flex-direction: column; gap: 8px; margin-top: auto; padding-top: 32px; }
+.page-scan .fp-cant-start-acts > .fp-details { align-self: flex-start; padding-left: 0; }
+.page-scan .fp-cant-start-tried { margin-top: -4px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-cant-start-tried > span { display: block; }
 
 /* Share is long: it grows past the other sheets' 60%. So does a code, on a short phone. */
 .page-scan :is(.fp-share, .fp-share-code) { max-height: calc(var(--vv-h, 100dvh) * 0.92); }
@@ -7902,6 +7907,13 @@ html:has(:where(.page-smoke)), .page-smoke {
 .page-scan .fp-room-reason { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; }
 .page-scan .fp-room-reason > .fp-icon { flex: none; margin-top: 2px; }
 .page-scan .fp-room-made { display: flex; align-items: center; gap: 8px; }
+/* Didn't build (A33c): the name and its pill on one line, why and the fix in Text, then the actions and the tool's message. */
+.page-scan .fp-room-failed-head { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-right: -4px; }
+.page-scan .fp-room-failed-head > .fp-row-title { flex: 1; min-width: 0; }
+.page-scan .fp-room-why { margin: 4px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--foreground); text-wrap: pretty; }
+.page-scan .fp-room-make .fp-error-actions { margin: 8px -4px 0 0; }
+.page-scan .fp-room-make .fp-error-details { color: var(--primary); }
+.page-scan .fp-room-tool { margin: 8px 0 4px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); overflow-wrap: anywhere; }
 .page-scan .fp-room-scan-acts { display: flex; align-items: center; margin-right: -12px; }
 .page-scan .fp-room-note-add { margin-top: 12px; }
 .page-scan .fp-room-loading { margin: 0; font: var(--scan-type-secondary); color: var(--muted-foreground); }

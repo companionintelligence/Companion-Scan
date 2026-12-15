@@ -27,27 +27,23 @@ test('source shape: MAIN4-1: the forced-WebXR headline is a few words, and the h
   assert.match(main, /To capture live in Safari, use the main scanner, or install /, 'the iOS help line still says how to fix it')
 })
 
-test('source shape: MAIN4-2: an AR-runtime failure shows its own banner title, not the permission one', () => {
+test('source shape: MAIN4-2: an AR-runtime failure opens its own page, not the one about the camera or motion', () => {
   const main = read('src/main.ts')
-  const start = main.indexOf('const beginArSession = async () => {')
+  const start = main.indexOf('const beginArSession = async (tapped = true) => {')
   assert.ok(start > 0, 'beginArSession is in main')
   const body = main.slice(start, main.indexOf('const startArPressed = new Promise', start))
-  assert.match(body, /showPermissionBanner\(arRuntimeError, 'AR did not start'\)/, 'the banner says AR did not start')
-  assert.doesNotMatch(body, /showPermissionBanner\(arRuntimeError\)/, 'the default permission title is not used for it')
+  assert.match(body, /if \(arRuntimeError\) \{[\s\S]{0,120}showCantStart\(arRuntimeProblem\)/, 'the page is the one that failure has')
+  // An engine that didn't load says nothing of the phone; only a phone with nothing to scan with is told it can't.
+  assert.match(main, /arRuntimeProblem = noLoad \? 'didnt-start' : 'no-live'/)
 })
 
-test('source shape: MAIN4-2: the banner writes each reason line on its own line, without a raw bullet', () => {
-  const main = read('src/main.ts')
-  const start = main.indexOf('function showPermissionBanner(')
-  assert.ok(start > 0, 'the banner helper exists')
-  const body = main.slice(start, main.indexOf('function disableCaptureControls(', start))
-  assert.doesNotMatch(body, /msgEl\.textContent = message/, 'the message is no longer written as one text run')
-  assert.match(body, /message\.split\('\\n'\)/, 'the message is split into its lines')
-  assert.match(body, /createElement\('br'\)/, 'each line after the first starts on a new line')
-  assert.match(body, /line\.replace\(\/\^•\\s\*\/, ''\)/, 'a leading bullet marker is dropped')
+test('source shape: MAIN4-2: what was tried is said a line each under Details, in the app\'s words and not the engine\'s', () => {
+  const page = read('src/ui/fp/cant-start.ts')
+  assert.match(page, /options\.tried\.map\(\(line\) => h\(doc, 'span', '', \{\}, \[line\]\)\)/, 'one line for each way that was tried')
+  assert.doesNotMatch(read('src/main.ts'), /tried: .*arRuntimeError/, 'the runtime\'s own reason is not shown')
 })
 
-test('source shape: MAIN4-3: the camera wait gets a neutral, held overlay line, and the pending return still leaves the banner alone', () => {
+test('source shape: MAIN4-3: the camera wait gets a neutral, held overlay line and the pending return still leaves the page alone', () => {
   const main = read('src/main.ts')
   const start = main.indexOf('function applyPreflightVerdict(')
   assert.ok(start > 0, 'applyPreflightVerdict is in main')
@@ -58,7 +54,7 @@ test('source shape: MAIN4-3: the camera wait gets a neutral, held overlay line, 
   assert.ok(wait > 0 && wait < pending, 'the camera wait line is written before that return')
   const before = body.slice(0, pending)
   assert.match(before, /verdict\.outcome === 'warming-up' && verdict\.headline === CAMERA_WAIT_HEADLINE/, 'only the camera wait is matched')
-  assert.doesNotMatch(before, /permission-error-banner|showPermissionBanner/, 'a pending verdict does not touch the banner')
+  assert.doesNotMatch(before, /cantStart|showCantStart/, 'a pending verdict does not touch the page that says the walk didn\'t start')
   assert.doesNotMatch(before, /setStatus\('Starting AR/, 'the first-frame wait leaves the overlay alone')
   assert.match(main, /const CAMERA_WAIT_HEADLINE = 'Waiting for camera permission'/, 'the wait line copy is the neutral one')
   assert.match(

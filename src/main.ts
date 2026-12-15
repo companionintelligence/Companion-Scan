@@ -55,7 +55,8 @@ import { logLaunchTiming } from './shared/launch-timing'
 const screenWakeLock = createScreenWakeLock()
 import { ScanQualityMonitor, isFrameUnusable } from './capture/quality-monitor'
 import type { FrameQuality, LightingLevel, QualitySnapshot } from './capture/quality-monitor'
-import { probeVerdict, startFailureVerdict, type PreflightVerdict } from './ar/preflight'
+import { cameraAllowed } from './ar/camera-access.ts'
+import { probeVerdict, startFailureVerdict, type PreflightVerdict, type StartProblem } from './ar/preflight'
 import { engineExpected, type XR8Load } from './ar/engine-state'
 import { InferenceRouter, WebGpuInferenceError } from './inference/router'
 import { InferServerError } from './inference/server'
@@ -118,8 +119,12 @@ import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
 import { openFirstRun, type FirstRunEnd } from './ui/fp/first-run.ts'
+import { openCantStart } from './ui/fp/cant-start.ts'
 import { openHelperAsk, openHelperProblem } from './ui/fp/helper-ask.ts'
-import { openSettingsScreen, readSuggestNearest, type SettingsScreenOptions } from './ui/fp/settings-screen.ts'
+import type { PageHandle } from './ui/fp/page.ts'
+import { triedLines, type StartTried } from './ui/fp/problem-copy.ts'
+import { openFirstHref, readOpenFirst, type OpenFirst, type OpenFirstRequest } from './shared/open-first.ts'
+import { openSettingsScreen, readSuggestNearest, signInAgain, type SettingsScreenOptions } from './ui/fp/settings-screen.ts'
 import { mountHome, type Home } from './ui/fp/home.ts'
 import { createHomeScreen, type HomeScreen, type PlacedFirst } from './ui/fp/home-screen.ts'
 import type { WayId } from './ui/fp/home-copy.ts'
@@ -130,7 +135,7 @@ import { nameCategory, walkThingGroups } from './ui/fp/walk-things.ts'
 import { askLeaveScan, askThingName, mountWalkMore, openSendingSheet, openThingCard, openThingsSheet, type ThingsSheetDeps, type WalkMore } from './ui/fp/walk-sheets.ts'
 import { showToast } from './ui/fp/toast.ts'
 import { confirmSheet } from './ui/fp/confirm.ts'
-import { backStack, type LayerHandle } from './ui/fp/back-stack.ts'
+import { backStack } from './ui/fp/back-stack.ts'
 import { openTripodPage, type TripodPage } from './ui/fp/tripod.ts'
 import { buildingShape } from './ui/fp/room-copy.ts'
 import { openUploadPage, readVideoLength, type UploadPage } from './ui/fp/upload-page.ts'
@@ -184,7 +189,8 @@ import { addUploadedScan, pointSavedScanLink, problemCopy, readFirstFrame, readP
 import { helperPlace } from './shared/place-link.ts'
 import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
-import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
+import { checkServer } from './ui/server-setting.ts'
+import { appShell } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
 import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
 import { hasDebugFlag } from './shared/debug-flags'
@@ -256,7 +262,7 @@ const helperProjectId = helperPlace(location.search)
  * What Home's ways to scan run, set at the top of main(): the Video and Photos pages (openUpload) and the Tripod page
  * (openTripod). A walk is Scan a room's own handler (section 0 of main()).
  */
-const homeWays: { upload?: (kind: UploadKind) => void, tripod?: () => void, walk?: () => void } = {}
+const homeWays: { upload?: (kind: UploadKind) => void, tripod?: () => void, walk?: (tapped?: boolean) => void } = {}
 /** Tripod's page while it is open (A27). */
 let tripodPage: TripodPage | null = null
 /** Whether the server builds rooms from a tripod: its report's colmap-poses stage, null until it answers (0014). */
@@ -308,14 +314,14 @@ let decimationNoticeShown = false
  */
 let recordingPaused = false
 
-/**
- * True while #permission-error-banner is showing a PREFLIGHT verdict, as
- * opposed to the motion-permission denial that beginArSession() writes into the
- * same element. Only the former may be cleared by a later 'ready' verdict —
- * see applyPreflightVerdict().
- */
-let preflightBannerShown = false
-
+/** The page that says why a walk did not start (A32, src/ui/fp/cant-start.ts), while it is open. */
+let cantStart: PageHandle | null = null
+/** What this page tried, for that page's Details. Filled as section 3 of main() picks a runtime. */
+const startTried: StartTried = { native: null, browser: false }
+/** An AR runtime was started here and failed. It can't be started twice, so the next walk begins on a page loaded again. */
+let startSpent = false
+/** What the address asked to open first (src/shared/open-first.ts), taken off it as the page loads. */
+const openFirst = takeOpenFirst()
 
 /** The capture status for a refused camera: an app's camera is turned on in its Settings, a page's in the browser. */
 function cameraDeniedStatus(): string {
@@ -378,6 +384,9 @@ async function main() {
   }
   homeWays.upload = (kind) => openWay(() => openUpload(kind))
   homeWays.tripod = () => openWay(openTripod)
+  // A way round a walk that could not start, asked for on the page before this one (A32).
+  if (openFirst?.open === 'tripod') homeWays.tripod()
+  else if (openFirst?.open === 'video' || openFirst?.open === 'photos') homeWays.upload(openFirst.open)
   // A phone app with no Scan server shows only what works without one, and Home says there is none yet.
   followServerState(renderHome)
   // The phone apps' privacy policy, one tap from Home until Settings has it (src/ui/legal-notices.ts).
@@ -484,17 +493,17 @@ async function main() {
    * Scan, AR never starts, no error anywhere.
    */
   let arRuntimeError: string | null = null
-  const beginArSession = async () => {
+  /** The page that says it (A32): the engine did not load, or this phone has nothing to scan with. */
+  let arRuntimeProblem: StartProblem = 'no-live'
+  const beginArSession = async (tapped = true) => {
     if (startPressed) return
     // Nothing downstream is left to honour this tap once section 3 has given
     // up, so report the real reason and leave the start screen (and the
     // still-usable Upload path) standing rather than tearing it down for an
-    // AR session that cannot happen. The banner lives inside #ar-overlay, not
-    // #start-screen, so it survives whichever of the two is torn down first.
+    // AR session that cannot happen.
     if (arRuntimeError) {
-      showPermissionBanner(arRuntimeError, 'AR did not start')
       overlay.setStatus(arRuntimeError)
-      settleFirstWalk(false)
+      showCantStart(arRuntimeProblem)
       return
     }
     startPressed = true
@@ -517,18 +526,26 @@ async function main() {
     overlay.setStatus('Starting AR…')
 
     const permissionChecks = [p1, p2].filter((p): p is Promise<string> => p !== undefined)
-    // Safari's setting in Safari, and the app's own remedy in the iOS app (FN-009, src/ui/platform-advice.ts).
-    const denialNotice = motionDenialNotice(appShell())
+    let motion: 'allowed' | 'refused' | 'needs-tap' = 'allowed'
     try {
       const outcomes = await Promise.all(permissionChecks)
       const refused = outcomes.filter((outcome) => outcome !== 'granted')
       if (refused.length > 0) {
-        console.warn(`[main] Motion/orientation permission ${refused.join('/')} — SLAM will not track`)
-        showPermissionBanner(denialNotice)
+        console.warn(`[main] Motion/orientation permission ${refused.join('/')}: SLAM would not track`)
+        motion = 'refused'
       }
     } catch (err) {
-      console.warn('[main] Motion/orientation permission request failed — SLAM may not track', err)
-      showPermissionBanner(denialNotice)
+      // Safari takes the question only inside a tap and a walk the address started (openFirst) has none. The apps' own
+      // AR reads no motion from the page, so there the walk goes on.
+      console.warn('[main] Motion/orientation permission request failed', err)
+      motion = tapped ? 'refused' : isNativeShell() ? 'allowed' : 'needs-tap'
+    }
+    // Without motion access the scan can't follow the phone, so the camera does not open (A32c). The next tap asks again.
+    if (motion !== 'allowed') {
+      startPressed = false
+      if (motion === 'refused') showCantStart('motion')
+      else cameraHud?.hide()
+      return
     }
     resolveStartAr()
   }
@@ -537,7 +554,11 @@ async function main() {
     resolveStartAr = resolve
     // Scan a room starts the walk in the place Home shows, with no sheet first (decision 2), and inside this tap, which
     // iOS asks for before it grants motion access. Location isn't asked for: it is used only where already allowed.
-    const onStartTap = (): void => {
+    const onStartTap = (tapped = true): void => {
+      if (startSpent) {
+        void reopenAt({ open: 'walk' })
+        return
+      }
       if (startPressed) return
       // A read-only page starts no scan (MAIN10-1).
       if (readOnlyScanner) {
@@ -547,7 +568,7 @@ async function main() {
       }
       if (projectSelectionReady) void startGeoIfAllowed()
       else locationOwed = true
-      void beginArSession()
+      void beginArSession(tapped)
     }
     // Scan a room names no room: a name left by a Room page's Scan again whose walk never started goes with this tap.
     startBtn?.addEventListener('click', () => {
@@ -555,7 +576,7 @@ async function main() {
       onStartTap()
     })
     // Whole home, Object and Person on Home run the same walk until the camera has their variants (0007, 0008).
-    homeWays.walk = onStartTap
+    homeWays.walk = (tapped) => onStartTap(tapped)
   })
   // The button ships `disabled aria-busy="true"` with a "Preparing…" line in
   // index.html, so it never advertises itself as pressable before this point —
@@ -682,6 +703,8 @@ async function main() {
         rememberPlaceSelection(project?.projectId ?? null)
       },
       noServer: appHasNoServer,
+      server: () => ({ online: navigator.onLine, addressCanChange: isNativeShell(), address: scanServerOrigin() }),
+      checkServer: () => checkServer(scanServerOrigin()),
       live: liveHere,
       rebuilds: () => (appHasNoServer() ? Promise.resolve('unknown' as const) : serverBuilds3d()),
       serverName: () => serverName(new URL(apiUrl('/'), location.href).href),
@@ -818,6 +841,12 @@ async function main() {
   }
   // Home's place, again once a server is set or changed.
   globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => { void homeScreen?.refresh() })
+  // Home's card says whether the phone is offline (A33), so it reads again when that changes while Home is shown.
+  for (const change of ['online', 'offline']) {
+    globalThis.addEventListener(change, () => {
+      if (homeMayRead && document.getElementById('start-screen')) void homeScreen?.refresh()
+    })
+  }
   // Tripod, Video and Photos run at once, into the place Home shows (decision 2). A read-only page refuses them: each
   // one writes.
   requestPlaceSelection = readOnlyScanner ? showReadOnlyNotice : (afterSelection) => afterSelection()
@@ -825,6 +854,14 @@ async function main() {
     requestPlaceSelection(wayOwed)
     wayOwed = null
   }
+  // Try again, or the camera turned on in Settings (A32): the walk begins as the page opens, in the place Home shows. A
+  // helper is asked first, as ever (askHelper).
+  if (openFirst?.open === 'walk' && helperProjectId === null) {
+    const { kind, name } = openFirst
+    if (kind === 'whole-home' || kind === 'object') walkKind = kind
+    walkRoomName = name ?? null
+    homeWays.walk?.(false)
+  } else if (openFirst?.open === 'ways') showWays()
 
   /**
    * What Tripod, Video and Photos share: the place and the room they save into, how they send and the phone being online.
@@ -1319,6 +1356,8 @@ async function main() {
   )
   const nativeChoice = chooseNativeRuntime(forcedMode, nativeProbe)
   nativeActive = nativeChoice.native
+  const shell = appShell()
+  if (shell === 'android' || shell === 'ios') startTried.native = { engine: shell === 'android' ? 'arcore' : 'arkit', supported: nativeProbe?.supported ?? false }
   // The engine is waited for whichever web runtime goes first: it is the start screen's evidence that this page can
   // scan, and behind WebXR it is what takes over. index.html skips loading xr.js entirely when ?ar=webxr is set.
   // The wait follows xr.js's own state, not a short timer: where 8th Wall goes first the page preloads a 5.5 MB `slam`
@@ -1356,6 +1395,7 @@ async function main() {
     // reason is below, on the start screen and in arRuntimeError (F-16). That second attempt used to be outside every
     // catch, so a double failure escaped to main().catch with no reason in #ar-help, and an open Place picker could still
     // confirm into "Starting AR…".
+    startTried.browser = true
     const order = webRuntimeOrder(forcedMode, immersiveArAdvertised)
     let webRuntime: ARProvider | null = null
     let webxrFailure: unknown = null
@@ -1398,17 +1438,22 @@ async function main() {
             ? 'The AR engine did not load\n• Reload the page. If it keeps failing, the server may be down'
             : 'AR not available on this device'
       overlay.setStatus(reason)
-      // The reason goes on the start screen too, where the reader is looking. The
+      // A phone with nothing to scan with is told so on the start screen too, where the reader is looking. The
       // overlay above sits under it. See showArHelp(). The desktop app's start screen already
-      // says why it cannot capture (FN-019), which is more use to its reader than this.
-      if (!desktopApp) showArHelp(reason, buildRuntime)
+      // says why it cannot capture (FN-019), which is more use to its reader than this. An engine that did not load says
+      // nothing of the phone, so Scan a room stays and a tap on it says what happened with Try again (A32).
+      const noLoad = xr8Load === 'timeout' || xr8Load === 'failed'
+      if (!desktopApp && !noLoad) showArHelp(reason, buildRuntime)
       // Arms the section-0 gate to report this instead of dead-ending — see
-      // arRuntimeError. Must be set BEFORE the return, because the tap that
-      // needs it may still be sitting behind the open Place picker.
+      // arRuntimeError. Must be set BEFORE the return, because a tap can still come.
       arRuntimeError = reason
+      arRuntimeProblem = noLoad ? 'didnt-start' : 'no-live'
       console.error('[main] No AR runtime available:', webxrFailure)
-      cameraHud?.hide()
-      settleFirstWalk(false)
+      // A tap that was already waiting is answered now.
+      if (startPressed) {
+        startPressed = false
+        showCantStart(arRuntimeProblem)
+      }
       return
     }
     provider = webRuntime
@@ -3071,11 +3116,10 @@ async function main() {
 
   /** A14c1: once the walk has begun, Back with no sheet open asks before it leaves. Pushed once, under every sheet. */
   let walkBackGuarded = false
-  let walkBackLayer: LayerHandle | null = null
   function guardWalkBack(): void {
     if (walkBackGuarded || readOnlyScanner) return
     walkBackGuarded = true
-    walkBackLayer = backStack().push({
+    backStack().push({
       close: () => {},
       ask: async () => {
         if (endingScan) return true
@@ -3093,19 +3137,7 @@ async function main() {
    * and Home's first Back is spent stepping off it.
    */
   async function dropWalkBack(): Promise<void> {
-    const layer = walkBackLayer
-    walkBackLayer = null
-    if (!layer?.open) return
-    await new Promise<void>((resolve) => {
-      const done = (): void => {
-        window.removeEventListener('popstate', done)
-        clearTimeout(timer)
-        resolve()
-      }
-      const timer = setTimeout(done, 500)
-      window.addEventListener('popstate', done)
-      layer.dismiss()
-    })
+    await backStack().clear()
   }
 
   /** What the camera spec holds the walk at (`holdCamera` below); null everywhere else. */
@@ -3218,27 +3250,16 @@ async function main() {
     // permission-checking will fix — gets its own sentence instead of the
     // generic one it used to share.
     const verdict = startFailureVerdict(e, { appShell: isNativeShell() })
-    // The start screen is still standing on this path, and it is what the
-    // reader is looking at: #permission-error-banner lives inside #ar-overlay
-    // (z-index 10), which paints *under* #start-screen (z-index 20). So say it
-    // on the start screen — on the button that was tapped, and in #ar-help,
-    // the line already reserved there for "why AR isn't happening" — right
-    // beside the cards the verdict's next step describes. It describes them
-    // rather than naming them, because renderCaptureChoice() writes those
-    // labels per subject and preflight.ts has no subject. The banner is still
-    // written for the case where the start screen is already gone.
-    setStartButtonState('unavailable', verdict.headline)
-    const arHelp = document.getElementById('ar-help')
-    if (arHelp) {
-      arHelp.textContent = verdict.detail
-      arHelp.hidden = false
-    }
-    showPermissionBanner(verdict.detail, verdict.headline)
+    // Home is still standing on this path and the page that says why opens over it (A32), with a way round that needs no
+    // AR. A phone that can't scan as you walk is remembered as one, so Home offers Tripod first from here on. Any other
+    // failure may go on a second try, so Scan a room stays and starts on a page loaded again.
+    startSpent = true
+    if (verdict.problem === 'no-live') setStartButtonState('unavailable', verdict.headline)
     // Caught live 2026-08-26 on an XREAL companion device: navigator.xr
     // reported immersive-ar supported, but requestSession() rejected with
     // "The specified session configuration is not supported" because the
     // device has no ARCore installed — isSessionSupported() answers whether
-    // the API exists, not whether a backing AR service does. The banner above
+    // the API exists, not whether a backing AR service does. What the page said
     // was already correct and visible, but capture-btn/stream-btn/
     // auto-capture-btn/person-capture-btn are wired in section 4, before this
     // catch can run, and stayed fully interactive. Tapping "Stream keyframes"
@@ -3249,9 +3270,7 @@ async function main() {
     // frame will ever arrive to correct that status text.
     disableCaptureControls('AR did not start — live capture is unavailable')
     overlay.setStatus(verdict.headline)
-    // Home says why, as before; the camera that waited over it goes (A32 is ticket 0016).
-    cameraHud?.hide()
-    settleFirstWalk(false)
+    showCantStart(verdict.problem ?? 'didnt-start')
     return
   }
   // A native session that could not start has handed the scan to the web runtime, which leaves the camera to a person clip.
@@ -4157,15 +4176,7 @@ function showArHelp(reason: string, buildRuntime: string | null = null): void {
             : `To capture live, open this on a phone: ${location.origin}`
 
   const el = document.getElementById('ar-help')
-  if (!el) {
-    // #ar-help lives inside #start-screen, and a Start AR tap removes that
-    // screen — which, now that a tap is honoured during boot (section 0), can
-    // happen before AR runtime detection has failed. Fall back to the
-    // permission banner, a sibling of the start screen that survives it, so
-    // "no AR runtime" can never end as a blank screen with no explanation.
-    showPermissionBanner(nextStep || plain, headline)
-    return
-  }
+  if (!el) return
 
   if (nextStep) {
     el.textContent = nextStep
@@ -4253,7 +4264,7 @@ function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void 
         renderHome()
         readHome()
         // Other ways to scan: Home's Ways to scan.
-        if (how === 'other-ways') document.getElementById('home-ways-heading')?.scrollIntoView({ block: 'start' })
+        if (how === 'other-ways') showWays()
       },
     })
   }
@@ -4325,6 +4336,8 @@ function renderHome(): void {
     model: null,
     offline: false,
     noServer: appHasNoServer(),
+    problem: appHasNoServer() ? { kind: 'no-server' } : null,
+    serverAddress: scanServerOrigin(),
     live: liveHere(),
     rebuilds: 'unknown',
     serverName: appHasNoServer() ? '' : serverName(new URL(apiUrl('/'), location.href).href),
@@ -4366,13 +4379,23 @@ function openOutboxPage(back = 'Back', closed?: () => void): void {
   })
 }
 
+/** Whether a kept scan waits for the server: tried, or kept offline and not one the server refused. */
+function scanWaits(row: ScanOutboxRecord): boolean {
+  return (row.state === 'local' || (row.state === 'queued' && row.reason !== null)) && !rowRefused(row)
+}
+
+/** The Scan server's address, as every request here uses it: the page's own in a browser. */
+function scanServerOrigin(): string {
+  return new URL(apiUrl('/'), location.href).origin
+}
+
 /** The place and room of each scan this phone keeps and hasn't sent, from its scan entry. */
 async function unsentScans(projectStore: ProjectStore): Promise<WaitingScan[]> {
   if (!scanOutbox) return []
   const rows = (await scanOutbox.list()).filter((row) => row.state !== 'synced')
   return Promise.all(rows.map(async (row): Promise<WaitingScan> => {
     const entry = row.scanKey ? await projectStore.getScan(row.scanKey).catch(() => null) : null
-    return { projectId: entry?.projectId ?? null, areaId: entry?.areaId ?? null, ...(row.state === 'uploading' ? { sending: true } : {}) }
+    return { projectId: entry?.projectId ?? null, areaId: entry?.areaId ?? null, ...(row.state === 'uploading' ? { sending: true } : {}), ...(scanWaits(row) ? { waits: true } : {}) }
   }))
 }
 
@@ -4599,6 +4622,13 @@ function mountHomePage(): void {
     // Settings (A31, 0005). Help and tips there opens today's overlay.
     settings: () => { openHomeSettings() },
     connect,
+    // The server's other cards (A33, 0016). A refused or too large scan stays in Scans on this phone, which says why.
+    signIn: () => signInAgain(document, () => {
+      void refreshAccountState()
+      void homeScreen?.refresh()
+    }),
+    tryServer: async () => { await homeScreen?.refresh() },
+    sendNow: async () => { await scanOutbox?.flush('retry') },
     // A tap before the stores open is kept, and the switcher opens once they have (section 1).
     switchPlace: () => {
       if (homeScreen) homeScreen.openSwitcher()
@@ -4734,7 +4764,7 @@ const CAMERA_WAIT_HEADLINE = 'Waiting for camera permission'
  * an absence on a timer, and a false positive there would tear down a working
  * session. Saying the true thing loudly, and leaving the controls alone, is the
  * asymmetry worth taking — and a late pose re-fires this with `'ready'`, which
- * is why the banner is cleared rather than left standing.
+ * takes the page that said so back.
  */
 function applyPreflightVerdict(
   verdict: PreflightVerdict,
@@ -4746,27 +4776,96 @@ function applyPreflightVerdict(
   if (verdict.outcome === 'warming-up' && verdict.headline === CAMERA_WAIT_HEADLINE) {
     overlay.setStatus(CAMERA_WAIT_HEADLINE, 'sticky')
   }
-  // A pending verdict says nothing either way, so the banner stays as it is.
+  // A pending verdict says nothing either way.
   if (verdict.outcome === 'warming-up') return
   if (verdict.outcome === 'ready') {
-    // Only take back a banner this function put up. The healthy path emits
-    // 'ready' at the 5 s mark on every good session, and #permission-error-banner
-    // is shared — beginArSession() writes the motion/orientation denial notice
-    // into it, which is still true and still worth reading after a pose arrives.
-    if (preflightBannerShown) {
-      const banner = document.getElementById('permission-error-banner')
-      if (banner) banner.classList.add('is-hidden')
-      preflightBannerShown = false
-    }
+    // A pose that came after the page said the walk had not started takes the page back and the walk goes on.
+    const page = cantStart
+    cantStart = null
+    page?.close()
     return
   }
   // 'sticky' because this is the answer to "why is nothing happening" and it
   // must survive the next 750 ms of scanner-tick chatter.
   overlay.setStatus(verdict.headline, 'sticky')
-  if (verdict.routeToUpload) {
-    showPermissionBanner(verdict.detail, verdict.headline)
-    preflightBannerShown = true
-  }
+  if (verdict.problem) showCantStart(verdict.problem)
+}
+
+/**
+ * Says why a walk did not start, with the fix and a way round it (A32). It opens over Home, or over the camera when AR had
+ * started and then gave no picture, where Home is gone and everything but a late pose leads to a page loaded again.
+ */
+function showCantStart(problem: StartProblem): void {
+  const homeStands = (): boolean => document.getElementById('start-screen') !== null
+  if (homeStands()) cameraHud?.hide()
+  settleFirstWalk(false)
+  // Once the first run's page has gone, which a walk that did not start closes as that promise settles.
+  setTimeout(() => {
+    if (cantStart?.element.dataset['problem'] === problem) return
+    const before = cantStart
+    cantStart = null
+    before?.close()
+
+    const tryAgain = (): void => { void reopenAt({ open: 'walk' }) }
+    // The phone's own settings page, where an app can open it. The walk starts by itself once the camera is allowed there.
+    const plugin = scanARPlugin()
+    const openSettings = typeof plugin?.openSettings === 'function'
+      ? () => { void plugin.openSettings?.().catch((error: unknown) => console.warn('[main] settings:', error)) }
+      : null
+    const back = (): void => {
+      if (problem !== 'camera' || document.visibilityState !== 'visible') return
+      void cameraAllowed().then((allowed) => { if (allowed && cantStart === page) tryAgain() })
+    }
+    const round = (open: OpenFirst, run: () => void) => (): void => {
+      if (!homeStands()) {
+        void reopenAt({ open })
+        return
+      }
+      page.close()
+      run()
+    }
+    const page = openCantStart(document, {
+      problem,
+      shell: appShell(),
+      tried: triedLines(startTried),
+      openSettings,
+      tryAgain,
+      tripod: round('tripod', () => homeWays.tripod?.()),
+      video: round('video', () => homeWays.upload?.('video')),
+      photos: round('photos', () => homeWays.upload?.('photos')),
+      otherWays: round('ways', showWays),
+      onClose: () => {
+        document.removeEventListener('visibilitychange', back)
+        // Closed by Back. A late pose and the page's own buttons take it off `cantStart` first, or leave.
+        if (cantStart !== page) return
+        cantStart = null
+        if (!homeStands()) void backStack().clear().then(reopenHome)
+      },
+    })
+    cantStart = page
+    document.addEventListener('visibilitychange', back)
+  }, 0)
+}
+
+/** Loads the page again and opens something on it (src/shared/open-first.ts), in the place Home shows. */
+async function reopenAt(request: OpenFirstRequest): Promise<void> {
+  cantStart = null
+  const walk = request.open === 'walk' ? { kind: walkKind, ...(walkRoomName ? { name: walkRoomName } : {}) } : {}
+  await backStack().clear()
+  location.replace(openFirstHref(location.href, { ...request, ...walk }))
+}
+
+/** `?open=` as the page loads: read once and off the address before anything else reads it. */
+function takeOpenFirst(): OpenFirstRequest | null {
+  const read = readOpenFirst(location.href)
+  if (!read) return null
+  history.replaceState(history.state, '', read.rest)
+  return read.request
+}
+
+/** Home's Ways to scan, where Tripod, Video and Photos are. */
+function showWays(): void {
+  document.getElementById('home-ways-heading')?.scrollIntoView({ block: 'start' })
 }
 
 function shortName(filename: string): string {
@@ -4885,6 +4984,7 @@ async function createEighthWallRuntime(): Promise<ARProvider> {
  * its provider) is unchanged; native only chooses to wait for it later.
  */
 async function createWebRuntimeProvider(): Promise<ARProvider> {
+  startTried.browser = true
   if (webRuntimeOrder(null, await isImmersiveARSupported())[0] === 'webxr') {
     return new FallbackARProvider(await createWebXRProvider({ requireCameraImage: eighthWallLoaded }), createEighthWallRuntime)
   }
@@ -5212,33 +5312,6 @@ async function initDrawerGeoMap(fix: GeoFix | null): Promise<void> {
       _currentMarker.setLatLng([fix.lat, fix.lng])
     }
     if (fix) _geoMap.setView([fix.lat, fix.lng], 16)
-  }
-}
-
-/**
- * @param title Heading. Defaults to the permission wording because the original
- *   callers ARE permission denials — but this banner is also the surface for
- *   preflight verdicts, and a device that granted the camera and then produced
- *   no frame was being told "Permission Access Required". That sends someone to
- *   Settings to fix something that is not broken: `Camera status: hasStream`
- *   succeeded on every one of those runs.
- *
- *   A runtime failure passes its own title (beginArSession: "AR did not start").
- *   Each line of `message` is shown on its own line, and a leading bullet marker
- *   is dropped: this banner is plain text, and a raw bullet in it reads as a typo.
- */
-function showPermissionBanner(message: string, title = 'Permission Access Required'): void {
-  const banner = document.getElementById('permission-error-banner')
-  const msgEl = document.getElementById('permission-error-msg')
-  const titleEl = document.getElementById('permission-error-title')
-  if (banner && msgEl) {
-    msgEl.textContent = ''
-    message.split('\n').forEach((line, i) => {
-      if (i > 0) msgEl.append(document.createElement('br'))
-      msgEl.append(line.replace(/^•\s*/, ''))
-    })
-    if (titleEl) titleEl.textContent = title
-    banner.classList.remove('is-hidden')
   }
 }
 
