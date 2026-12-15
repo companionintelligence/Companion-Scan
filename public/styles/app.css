@@ -8241,3 +8241,28 @@ html:has(:where(.page-smoke)), .page-smoke {
         display: flex; justify-content: center; pointer-events: none;
       }
 .page-scan .fp-cam-lined:empty { display: none; }
+/* ------------------------------------------------------------ the Room page (A18, 0011) */
+.page-scan .fp-room-page .fp-page-body > * { flex-shrink: 0; }
+.page-scan .fp-room-title { margin-top: 8px; }
+.page-scan .fp-room-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.page-scan .fp-room-meta-line { margin: 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+/* News, only when there is some: an info icon and the lines beside it. Not lined up adds its Line up. */
+.page-scan .fp-room-news { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; font: var(--scan-type-body); letter-spacing: 0.2pt; }
+.page-scan .fp-room-news > .fp-icon { flex: none; margin-top: 2px; color: var(--info); }
+.page-scan .fp-room-news.is-warn { align-items: center; }
+.page-scan .fp-room-news.is-warn > .fp-icon { color: var(--warning); }
+.page-scan .fp-room-news-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.page-scan .fp-room-plan.is-empty { height: 240px; margin-top: 16px; }
+.page-scan .fp-room-acts { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+/* A thing's 48 px crop of its photo, round the thing. */
+.page-scan .fp-room-thumb { position: relative; display: block; width: 48px; height: 48px; overflow: hidden; border-radius: var(--radius-md); background: var(--card); }
+.page-scan .fp-room-thumb.is-none { display: grid; place-items: center; color: var(--muted-foreground); }
+.page-scan .fp-room-crop { position: absolute; max-width: none; }
+.page-scan .fp-room-make { align-items: center; }
+.page-scan .fp-room-make .fp-row-main { flex: 1; min-width: 0; }
+.page-scan .fp-room-reason { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; }
+.page-scan .fp-room-reason > .fp-icon { flex: none; margin-top: 2px; }
+.page-scan .fp-room-made { display: flex; align-items: center; gap: 8px; }
+.page-scan .fp-room-scan-acts { display: flex; align-items: center; margin-right: -12px; }
+.page-scan .fp-room-note-add { margin-top: 12px; }
+.page-scan .fp-room-loading { margin: 0; font: var(--scan-type-secondary); color: var(--muted-foreground); }

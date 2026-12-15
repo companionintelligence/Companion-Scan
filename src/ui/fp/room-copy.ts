@@ -1,0 +1,132 @@
+/**
+ * The Room page's words (A18), copied from the footprint design's copy list. Ticket 0011
+ * (docs/factory/29-footprint-redesign/0011-room-page.md) says which are ours, where the design has none.
+ */
+import { savedWhen } from './finish-copy.ts'
+import { isItA } from './walk-copy.ts'
+
+export const ROOM_COPY = {
+  more: 'More',
+  rename: 'Rename',
+  download: 'Download',
+  deleteRoom: 'Delete room',
+  keepIt: 'Keep it',
+  linedUp: 'Lined up',
+  placedByHand: 'Placed by hand',
+  notLinedUp: 'Not lined up',
+  lineUp: 'Line up',
+  planCaption: 'Rough plan from your walk',
+  lookAround: 'Look around in 3D',
+  scanAgain: 'Scan again',
+  things: 'Things',
+  checkThese: 'Check these',
+  yes: 'Yes',
+  remove: 'Remove',
+  notFound: 'Named from a photo. Its place in the room wasn\'t found.',
+  makeMore: 'Make more from this room',
+  model: { title: '3D model', meta: 'A solid model of the room, built from the photos for 3D.' },
+  photoReal: { title: 'Photo-real 3D', meta: 'Looks like the photos from every side.' },
+  floorPlan: { title: 'Floor plan', meta: 'Walls drawn from the 3D model. Rough, not a survey.' },
+  deeper: { title: 'Deeper analysis', meta: 'Finds every surface and object in the photos.' },
+  makeIt: 'Make it',
+  building: 'Building',
+  ready: 'Ready',
+  open: 'Open',
+  needsModel: 'Needs the 3D model first',
+  scans: 'Scans',
+  deleteScan: 'Delete scan',
+  notes: 'Notes',
+  noNotes: 'No notes yet.',
+  addNote: 'Add a note',
+  // Ours: the design has no words for these.
+  roomName: 'Room name',
+  name: 'Name',
+  save: 'Save',
+  add: 'Add',
+  note: 'Note',
+  noName: 'Give the room a name.',
+  noNote: 'Write the note first.',
+  notSaved: 'Could not save this. Try again.',
+  deleteScanTitle: 'Delete this scan?',
+  scanDeleted: 'Scan deleted.',
+  thingsLoading: 'Reading what this room holds…',
+} as const
+
+/** The meta line: "Scanned today at 21:20. 18 things." Either sentence is left out when it isn't known. */
+export function roomMeta(scannedAt: number | null, things: number | null, now: number): string {
+  const parts: string[] = []
+  if (scannedAt !== null) parts.push(`Scanned ${savedWhen(scannedAt, now)}.`)
+  if (things !== null) parts.push(`${things} ${things === 1 ? 'thing' : 'things'}.`)
+  return parts.join(' ')
+}
+
+/** A scan row's title: "Today at 21:20", "9 Dec at 18:05". */
+export function scanWhen(at: number, now: number): string {
+  const words = savedWhen(at, now)
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/** A scan row's line: "18 things." The design's "Walk, 1 min 52 s." isn't recorded with a scan (0011's open question). */
+export function scanLine(things: number | null): string {
+  return things === null ? '' : `${things} ${things === 1 ? 'thing' : 'things'}.`
+}
+
+export function buildingNews(server: string): string {
+  return `Building the 3D model on ${server}.`
+}
+
+export function waitingNews(server: string): string {
+  return `Saved on this phone. Waiting to send to ${server}.`
+}
+
+export function notLinedUpNews(place: string): string {
+  return `Not lined up with ${place}'s other rooms.`
+}
+
+/** Check these' question on an unsure find: "Is this a toy?" */
+export function isThisA(label: string): string {
+  return isItA(label).replace(/^Is it /, 'Is this ')
+}
+
+export function showAllThings(count: number): string {
+  return `Show all ${count} things`
+}
+
+export function notOnServer(server: string): string {
+  return `Not on ${server}. Whoever set up ${server} can add it.`
+}
+
+export function notesNudge(place: string): string {
+  return `Notes are for you and the people you share ${place} with.`
+}
+
+export function deleteRoomTitle(name: string): string {
+  return `Delete ${name}?`
+}
+
+/** "Its 2 scans with their photos and its 18 things are deleted from beta-red. This can't be undone." */
+export function deleteRoomBody(scans: number, things: number | null, server: string): string {
+  const scanWords = `${scans} ${scans === 1 ? 'scan' : 'scans'} with ${scans === 1 ? 'its' : 'their'} photos`
+  const thingWords = things ? ` and its ${things} ${things === 1 ? 'thing' : 'things'}` : ''
+  return `Its ${scanWords}${thingWords} ${scans === 1 && !things ? 'is' : 'are'} deleted from ${server}. This can't be undone.`
+}
+
+/** Ours: a scan's delete asks as the room's does. */
+export function deleteScanBody(things: number | null, server: string): string {
+  const thingWords = things ? ` and its ${things} ${things === 1 ? 'thing' : 'things'}` : ''
+  return `Its photos${thingWords} are deleted from ${server}. This can't be undone.`
+}
+
+export function roomDeleted(name: string): string {
+  return `${name} deleted.`
+}
+
+/** Ours: the page can't read what the room holds. */
+export function cantRead(server: string): string {
+  return `Can't reach ${server} now. Its things, notes and what it can make show when it's back.`
+}
+
+/** Ours: a change a server refused. */
+export function notChanged(server: string): string {
+  return `${server} didn't take that change. Try again.`
+}

@@ -1,0 +1,267 @@
+/**
+ * What the Room page (A18, docs/factory/29-footprint-redesign/0011-room-page.md) says about one room of a place: its
+ * pill, its news, its scans, its things from the place's inventory, what the server can make from it and its notes.
+ *
+ * The head (name, when, how many things, lined up, building, waiting) is Home's row for the room (`homeModel`), so the
+ * two never disagree. Things are the inventory's rows (`GET /worlds/:slug/inventory`, server/inventory.ts) that one of
+ * the room's scans saw. Notes are the place's comments on the room's area. Make more is the server's capability report
+ * (`serverStages`) beside the jobs the place's world lists.
+ *
+ * DOM-free and Node-API-free (ADR 0002): tests/unit/node/footprint_room.test.ts reads it as the page does.
+ */
+import type { ServerStages } from '../shared/server-capabilities.ts'
+import { isHandPlaced } from '../world/scan-hand-placement.ts'
+import type { Project, ReviewComment, ScanManifest, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
+import { homeModel, scansInRoom, type HomeRoom, type WaitingScan } from './home-model.ts'
+
+/** Under this, a find nobody named is one to check (`LOW_CONFIDENCE`, src/viewer/scan-health.ts, as the walk's Things). */
+export const ROOM_UNSURE_BELOW = 0.6
+
+/** How many things show before Show all. */
+export const ROOM_THINGS_SHOWN = 3
+
+export type RoomLineUp = 'lined-up' | 'by-hand' | 'not'
+
+/** A keyframe that shows a thing, and the thing's pixel in it (server/inventory.ts `InventoryPhoto`). */
+export interface RoomPhoto {
+  url: string
+  u: number
+  v: number
+  width: number
+  height: number
+}
+
+/** One of the inventory's rows, as the page reads it. */
+export interface InventoryThing {
+  /** `<scanId>:<objectId>:lod` for a scan's own object; a Thing's id or a hand-placed one otherwise. */
+  id: string
+  label: string
+  labelSource: 'person' | 'scan'
+  description: string | null
+  confidence: number | null
+  /** Null for a thing the capture could only guess the position of. */
+  positioned: boolean
+  scanId: string
+  scanIds: string[]
+  photo: RoomPhoto | null
+}
+
+export interface RoomThing extends InventoryThing {
+  /** The tag's id in its scan, for the scan's tag edit; null when the row is not one scan's own object. */
+  objectId: string | null
+  /** The scan file the tag edit is sent to. */
+  filename: string | null
+}
+
+export interface RoomScan {
+  scanId: string
+  filename: string
+  capturedAt: number | null
+  things: number | null
+}
+
+export type MakeKind = 'model' | 'photoReal' | 'floorPlan' | 'deeper'
+
+export type MakeState = 'make' | 'building' | 'ready' | 'needs-model' | 'not-here' | 'no-scan'
+
+export interface MakeRow {
+  kind: MakeKind
+  state: MakeState
+  /** The job Make it queues. */
+  job: WorldJobType
+}
+
+export interface RoomNote {
+  id: string
+  body: string
+  createdAt: string
+}
+
+export interface RoomModel {
+  room: HomeRoom
+  lineUp: RoomLineUp
+  /** "Not lined up with Home's other rooms." with Line up: not lined up, in a place with another room. */
+  lineUpNews: boolean
+  scans: RoomScan[]
+  /** The room's newest scan sent, which Look around in 3D and Make it are for. */
+  newest: RoomScan | null
+  /** Null while the inventory is not read (or couldn't be). */
+  things: { sure: RoomThing[], unsure: RoomThing[], notFound: RoomThing[] } | null
+  /** Null when the server's report isn't known. */
+  make: MakeRow[] | null
+  notes: RoomNote[]
+}
+
+const MAKE_JOBS: Readonly<Record<MakeKind, readonly WorldJobType[]>> = {
+  model: ['lingbot-map-reconstruct'],
+  photoReal: ['splat-train', 'splat-align', 'splat-finish'],
+  floorPlan: ['floor-plan'],
+  deeper: ['panoptic-scan', 'splat-detect'],
+}
+
+const MAKE_ORDER: readonly MakeKind[] = ['model', 'photoReal', 'floorPlan', 'deeper']
+
+function capturedMs(scan: ScanManifest): number | null {
+  if (!scan.capturedAt) return null
+  const ms = Date.parse(scan.capturedAt)
+  return Number.isFinite(ms) ? ms : null
+}
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null
+}
+
+function num(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function readPhoto(value: unknown): RoomPhoto | null {
+  if (!value || typeof value !== 'object') return null
+  const photo = value as Record<string, unknown>
+  const url = text(photo['url'])
+  const u = num(photo['u'])
+  const v = num(photo['v'])
+  const width = num(photo['width'])
+  const height = num(photo['height'])
+  if (!url || u === null || v === null || !width || !height) return null
+  return { url, u, v, width, height }
+}
+
+/** The inventory's rows, as `GET /worlds/:slug/inventory` answers them; null for an answer that isn't a list of rows. */
+export function readInventory(value: unknown): InventoryThing[] | null {
+  const rows = Array.isArray(value) ? value : (value && typeof value === 'object' && Array.isArray((value as { rows?: unknown }).rows) ? (value as { rows: unknown[] }).rows : null)
+  if (!rows) return null
+  const things: InventoryThing[] = []
+  for (const raw of rows) {
+    if (!raw || typeof raw !== 'object') continue
+    const row = raw as Record<string, unknown>
+    const id = text(row['id'])
+    const label = text(row['label'])
+    const scanId = text(row['scanId'])
+    if (!id || !label || !scanId) continue
+    const scanIds = Array.isArray(row['scanIds']) ? row['scanIds'].filter((item): item is string => typeof item === 'string') : [scanId]
+    const photos = Array.isArray(row['photos']) ? row['photos'] : []
+    things.push({
+      id,
+      label,
+      labelSource: row['labelSource'] === 'person' ? 'person' : 'scan',
+      description: text(row['description']),
+      confidence: num(row['confidence']),
+      positioned: row['position'] !== null && typeof row['position'] === 'object',
+      scanId,
+      scanIds,
+      photo: readPhoto(photos[0]),
+    })
+  }
+  return things
+}
+
+/** The tag id in a scan object's row id, `<scanId>:<objectId>:lod`, or null for another kind of row. */
+export function rowObjectId(id: string, scanId: string): string | null {
+  const prefix = `${scanId}:`
+  if (!id.startsWith(prefix) || !id.endsWith(':lod')) return null
+  const objectId = id.slice(prefix.length, -':lod'.length)
+  return objectId && !objectId.startsWith('user-') ? objectId : null
+}
+
+/** Whether a find is one to check: under ROOM_UNSURE_BELOW and named by the scan, not a person. */
+export function thingIsUnsure(thing: Pick<InventoryThing, 'confidence' | 'labelSource'>): boolean {
+  return thing.labelSource === 'scan' && thing.confidence !== null && thing.confidence < ROOM_UNSURE_BELOW
+}
+
+function lineUpOf(scan: ScanManifest | undefined, world: WorldProject): RoomLineUp {
+  if (!scan) return 'not'
+  if (scan.calibrationStatus === 'verified' || scan.calibrationStatus === 'provisional') return 'lined-up'
+  return isHandPlaced(world.editPatches ?? [], scan) ? 'by-hand' : 'not'
+}
+
+function jobsFor(kind: MakeKind, jobs: readonly WorldJob[], scanId: string): WorldJob[] {
+  return jobs.filter((job) => job.scanId === scanId && MAKE_JOBS[kind].includes(job.type))
+}
+
+const running = (job: WorldJob): boolean => job.status === 'queued' || job.status === 'processing'
+const made = (job: WorldJob): boolean => job.status === 'completed' && job.outcome !== 'skipped'
+
+/** One Make more row: what the server can make, whether it is making it, has made it or needs the model first. */
+function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[], newest: RoomScan | null, modelReady: boolean): MakeRow {
+  const available = kind === 'model' ? stages.models : kind === 'photoReal' ? stages.photoReal : kind === 'floorPlan' ? stages.floorPlans : stages.deeper
+  const job = MAKE_JOBS[kind][0]!
+  if (!available) return { kind, state: 'not-here', job }
+  if (!newest) return { kind, state: 'no-scan', job }
+  const own = jobsFor(kind, jobs, newest.scanId)
+  if (own.some(running)) return { kind, state: 'building', job }
+  if (own.some(made)) return { kind, state: 'ready', job }
+  if (kind === 'floorPlan' && !modelReady) return { kind, state: 'needs-model', job }
+  return { kind, state: 'make', job }
+}
+
+/**
+ * The room `roomId` of `place`, from its world (null offline), the scans this phone hasn't sent, the inventory (null
+ * while it isn't read) and the server's report (null when not known).
+ */
+export function roomModel(input: {
+  place: Project
+  world: WorldProject | null
+  roomId: string
+  waiting?: readonly WaitingScan[]
+  inventory?: readonly InventoryThing[] | null
+  stages?: ServerStages | null
+}): RoomModel | null {
+  const { place, world, roomId } = input
+  const home = homeModel(place, world, input.waiting ?? [])
+  const room = home.rooms.find((candidate) => candidate.id === roomId)
+    ?? (place.areas ?? []).filter((area) => area.areaId === roomId && area.kind !== 'site').map((area): HomeRoom => ({
+      id: area.areaId, name: area.name, things: null, scannedAt: null, linedUp: true, building: false, waiting: 0, sending: 0, latestScanId: null,
+    }))[0]
+  if (!room) return null
+  if (!world) {
+    return { room, lineUp: 'lined-up', lineUpNews: false, scans: [], newest: null, things: null, make: null, notes: [] }
+  }
+  const own = scansInRoom(place, world, roomId)
+  const scans = own.map((scan): RoomScan => ({
+    scanId: scan.scanId,
+    filename: scan.filename,
+    capturedAt: capturedMs(scan),
+    things: scan.detectionCount ?? null,
+  }))
+  const newest = scans[0] ?? null
+  const lineUp = lineUpOf(own[0], world)
+  const lineUpNews = lineUp === 'not' && own.length > 0 && home.rooms.length >= 2
+
+  let things: RoomModel['things'] = null
+  if (input.inventory) {
+    const byScan = new Map(own.map((scan) => [scan.scanId, scan.filename]))
+    const mine = input.inventory
+      .filter((row) => row.scanIds.some((id) => byScan.has(id)))
+      .map((row): RoomThing => {
+        const objectId = rowObjectId(row.id, row.scanId)
+        return { ...row, objectId, filename: objectId ? byScan.get(row.scanId) ?? null : null }
+      })
+    things = {
+      sure: mine.filter((row) => row.positioned && !thingIsUnsure(row)),
+      unsure: mine.filter((row) => row.positioned && thingIsUnsure(row)),
+      notFound: mine.filter((row) => !row.positioned),
+    }
+  }
+
+  let make: MakeRow[] | null = null
+  if (input.stages) {
+    const stages = input.stages
+    const modelReady = newest !== null && jobsFor('model', world.jobs, newest.scanId).some(made)
+    make = MAKE_ORDER.map((kind) => makeRow(kind, stages, world.jobs, newest, modelReady))
+    // Deeper analysis is queued as whichever of its jobs the server has: panoptic-scan where it runs, else splat-detect.
+    make = make.map((row) => (row.kind === 'deeper' && stages.deeperJob ? { ...row, job: stages.deeperJob } : row))
+  }
+
+  const notes = (world.comments ?? [])
+    .filter((comment: ReviewComment) => comment.areaId === roomId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((comment) => ({ id: comment.commentId, body: comment.body, createdAt: comment.createdAt }))
+
+  return { room, lineUp, lineUpNews, scans, newest, things, make, notes }
+}
+
+/** The delete confirm's counts: the room's scans and its things. */
+export function roomDeleteCounts(model: RoomModel): { scans: number, things: number | null } {
+  return { scans: model.scans.length, things: model.room.things }
+}

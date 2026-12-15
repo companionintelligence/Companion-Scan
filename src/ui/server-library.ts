@@ -18,6 +18,7 @@ import { captureVerdict, type VerdictChip } from '../viewer/scan-health.ts'
 import { unassignedWorldWithNewestScan } from '../viewer/world-rules.ts'
 import type { ScanManifest, WorldJob, WorldProject } from '../world/types.ts'
 import { UNASSIGNED_PLACE_ID } from '../project/place-list.ts'
+import { readInventory, type InventoryThing } from '../project/room-model.ts'
 
 /** The Place the server files scans under when none was chosen (`DEFAULT_PROJECT` in server/main.ts). */
 export const UNASSIGNED_PLACE = UNASSIGNED_PLACE_ID
@@ -336,6 +337,15 @@ export async function readPlaces(fetchFn: typeof fetch = fetch): Promise<Read<Li
   // "No scans" is only said when both answers came: video uploads are counted by the worlds alone.
   if (!places.length && !worlds.ok) return worlds
   return { ok: true, value: places }
+}
+
+/**
+ * A Place's inventory (`GET /worlds/:slug/inventory`, server/inventory.ts): one row per thing its scans saw, with the name a
+ * person set, its confidence, whether its spot was found and the keyframes that show it. For the Room page (0011).
+ */
+export async function readPlaceInventory(projectId: string, fetchFn: typeof fetch = fetch): Promise<InventoryThing[] | null> {
+  const read = await readJson(fetchFn, `/worlds/${encodeURIComponent(`project-${projectId}`)}/inventory`)
+  return read.ok ? readInventory(read.value) : null
 }
 
 /** A Place's world as the server lists it (`GET /projects/:id/world`): its scans, things and jobs, for Home (wave 29). */

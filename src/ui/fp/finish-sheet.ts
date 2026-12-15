@@ -40,6 +40,8 @@ export interface FinishFacts {
   kind: WalkKind
   /** The labels of the walk's things, for the suggested name. */
   labels: readonly string[]
+  /** The room the walk was started for (the Room page's Scan again): the field starts with its name. */
+  roomName?: string | null
   /** The place the walk saves into, or null when the save creates Home. */
   place: string | null
   /** The place whose marks the walk is lined up with, or null when it isn't lined up. */
@@ -161,7 +163,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   }
 
   // The name: Room name, or Name of the thing on an Object walk, with its chips and the hint.
-  const start = startingName(facts.kind, facts.labels)
+  const start = facts.roomName && facts.kind !== 'object' ? { name: facts.roomName, suggested: false } : startingName(facts.kind, facts.labels)
   const object = facts.kind === 'object'
   const field = fpField(doc, {
     label: object ? FINISH_COPY.thingName : FINISH_COPY.roomName,

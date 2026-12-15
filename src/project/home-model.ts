@@ -162,6 +162,13 @@ export function homeModel(place: Project | null, world: WorldProject | null, wai
   return { projectId, rooms, things: world.things.length, tray }
 }
 
+/** A room's scans as Home files them, newest first: the place's scans in its area, or those in none for NO_ROOM_ID. */
+export function scansInRoom(place: Project | null, world: Pick<WorldProject, 'scans'>, roomId: string): ScanManifest[] {
+  const areaIds = new Set(roomAreas(place).map((area) => area.areaId))
+  const roomOf = (scan: ScanManifest): string => (scan.areaId && areaIds.has(scan.areaId) ? scan.areaId : NO_ROOM_ID)
+  return [...world.scans].sort(newestFirst).filter((scan) => roomOf(scan) === roomId)
+}
+
 /** Whether a place with this model has rooms: what decides between A06 and A07. */
 export function hasRooms(model: HomeModel): boolean {
   return model.rooms.length > 0

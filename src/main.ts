@@ -136,11 +136,11 @@ import { COACH_COPY, Coach, SendingWatch, type CoachLine } from './capture/coach
 import { FootprintTiles, footprintFloorY, gapDirection, toPlan, type GapDirection, type WallSegment } from './capture/footprint-tiles.ts'
 import { LOW_CONFIDENCE } from './viewer/scan-health.ts'
 import { segmentOfOutline } from './viewer/schematic-map.ts'
-import { serverBuilds3d } from './shared/server-capabilities.ts'
+import { serverBuilds3d, serverStages } from './shared/server-capabilities.ts'
 import type { WaitingScan } from './project/home-model.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { openHelp } from './ui/help-page.ts'
-import { apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
+import { apiCredentials, apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
@@ -170,7 +170,7 @@ import { thingIsUnsure } from './ui/detection-facts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
 import { rememberSavedScan, showSavedScanCard, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
-import { addUploadedScan, pointSavedScanLink } from './ui/server-library.ts'
+import { addUploadedScan, pointSavedScanLink, readPlaceInventory } from './ui/server-library.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
@@ -291,6 +291,8 @@ let settingsNaming: SettingsScreenOptions['naming'] = null
 const homeWays: { upload?: (kind: 'video' | 'photos') => void, tripod?: () => void, walk?: () => void } = {}
 /** The way on Home that started the walk (0009): Finish names a room, the whole home or a thing by it. */
 let walkKind: WalkKind = 'room'
+/** The room the walk was started for from its Room page's Scan again (0011): Finish starts with its name. */
+let walkRoomName: string | null = null
 /** What the upload input offers for Video, and for Photos and a tripod's spots. */
 const VIDEO_ACCEPT = 'video/*'
 const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp'
@@ -631,7 +633,11 @@ async function main() {
       else locationOwed = true
       void beginArSession()
     }
-    startBtn?.addEventListener('click', onStartTap)
+    // Scan a room names no room: a name left by a Room page's Scan again whose walk never started goes with this tap.
+    startBtn?.addEventListener('click', () => {
+      walkRoomName = null
+      onStartTap()
+    })
     // Whole home, Object and Person on Home run the same walk until the camera has their variants (0007, 0008).
     homeWays.walk = onStartTap
   })
@@ -794,6 +800,35 @@ async function main() {
       }).catch(() => null),
       remove: (method, path) => fetch(apiUrl(path), { method, headers: noQueueHeaders() }).catch(() => null),
       openEditor: (projectId) => openEditorOn(projectId),
+      // The Room page (0011): its jobs, notes and tag edits go as the editor's and the walk's do, never queued.
+      post: (path, body) => fetch(apiUrl(path), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
+        body: JSON.stringify(body),
+      }).catch(() => null),
+      readInventory: (projectId) => readPlaceInventory(projectId),
+      stages: () => (appHasNoServer() ? Promise.resolve(null) : serverStages()),
+      openScan: (projectId, scanId, edit) => openEditorOn(projectId, scanId, edit === true),
+      scanAgain: (name) => {
+        walkKind = 'room'
+        walkRoomName = name
+        homeWays.walk?.()
+      },
+      download: (filename) => {
+        const link = document.createElement('a')
+        // A link sends no header, so in a shell it carries a URL token for this scan, as the export's link does.
+        link.href = signedHref(`/scans/${encodeURIComponent(filename)}`, '')
+        link.download = filename
+        link.click()
+      },
+      loadPhoto: async (url) => {
+        try {
+          const response = await fetch(apiUrl(url), { credentials: apiCredentials() })
+          return response.ok ? URL.createObjectURL(await response.blob()) : null
+        } catch {
+          return null
+        }
+      },
     })
     homeScreen.setStore(projectStore)
     homePlaceId = () => selectedProject?.projectId ?? null
@@ -2421,6 +2456,7 @@ async function main() {
       lowLightFrames: quality.lowLightFrames,
       kind: walkKind,
       labels: [...detections.values()].map((det) => det.label),
+      roomName: walkRoomName,
       place: place?.name ?? null,
       linedUpWith: sessionCalibration && place ? place.name : null,
       server,
@@ -4569,6 +4605,7 @@ function mountHomePage(): void {
     })
   }
   const runWay = (id: WayId): void => {
+    walkRoomName = null
     // Tripod, Video and Photos send pictures to the server: with none, they lead to connecting one.
     if ((id === 'tripod' || id === 'video' || id === 'photos') && appHasNoServer()) {
       connect()
@@ -4608,13 +4645,13 @@ function mountHomePage(): void {
       if (homeScreen) homeScreen.openSwitcher()
       else switcherOwed = true
     },
-    // Look around in 3D, a room and Line up open the editor until Home in 3D, the Room page and lining up by hand
-    // arrive (0013, 0011). With one room, Look around in 3D opens that room.
+    // Look around in 3D and Line up open the editor until Home in 3D and lining up by hand arrive (0013). With one room,
+    // Look around in 3D opens that room. A room opens its Room page (A18, 0011).
     lookAround: () => {
       const rooms = homeScreen?.rooms() ?? []
       openEditorOn(homePlaceId(), rooms.length === 1 ? rooms[0]!.latestScanId : null)
     },
-    openRoom: (room) => openEditorOn(homePlaceId(), room.latestScanId),
+    openRoom: (room) => homeScreen?.openRoom(room),
     lineUp: (room) => openEditorOn(homePlaceId(), room.latestScanId, true),
     way: runWay,
     // More (A07, 0005).

@@ -48,6 +48,8 @@ export interface ServerStages {
   floorPlans: boolean
   photoReal: boolean
   deeper: boolean
+  /** The job deeper analysis is queued as: panoptic-scan where the server runs it, else splat-detect; null with neither. */
+  deeperJob: 'panoptic-scan' | 'splat-detect' | null
 }
 
 /** Reads a report's ready stages: null for anything that is not a report. */
@@ -65,6 +67,7 @@ export function readServerStages(report: unknown): ServerStages | null {
     floorPlans: ready.has('floor-plan'),
     photoReal: ['splat-train', 'splat-train-splatkit', 'splat-train-spirula'].some((id) => ready.has(id)),
     deeper: ready.has('splat-detect') || ready.has('panoptic-scan'),
+    deeperJob: ready.has('panoptic-scan') ? 'panoptic-scan' : ready.has('splat-detect') ? 'splat-detect' : null,
   }
 }
 

@@ -1,0 +1,319 @@
+/**
+ * The Room page (wave 29's 0011, the design's A18) at 411 x 960: a tap on a room on Home opens it, with its head, news,
+ * plan, things, Check these, Make more, scans and notes. Each change it makes is sent to the server as the editor or the
+ * walk sends it: a tag edit, a job, a comment, the place written whole, a scan deleted.
+ *
+ * The Scan server is routed in the page, as tests/mock-footprint-home.spec.ts routes it, so the page reads a place with
+ * rooms and the inventory the design draws without a real scan behind them.
+ */
+import { test, expect, type Page, type Route } from '@playwright/test'
+import { ROOM_COPY, roomMeta } from '../src/ui/fp/room-copy'
+
+test.use({
+  viewport: { width: 411, height: 960 },
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+})
+
+const NOW = Date.now()
+const SCANNED = new Date(NOW - 60 * 60_000).toISOString()
+const EARLIER = new Date(NOW - 5 * 86_400_000).toISOString()
+
+interface Place {
+  projectId: string
+  name: string
+  floors: unknown[]
+  areas: { areaId: string, name: string, kind: string }[]
+  createdAt: number
+  updatedAt: number
+  revision?: number
+}
+
+const place = (): Place => ({
+  projectId: 'home',
+  name: 'Home',
+  floors: [],
+  areas: [{ areaId: 'living', name: 'Living room', kind: 'room' }, { areaId: 'kitchen', name: 'Kitchen', kind: 'room' }],
+  createdAt: 1,
+  updatedAt: 1,
+  revision: 1,
+})
+
+const MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+const scan = (scanId: string, areaId: string, capturedAt: string, detectionCount: number | null, calibrationStatus = 'verified') =>
+  ({ scanId, filename: `${scanId}.glb`, areaId, capturedAt, calibrationStatus, localToWorld: MATRIX, calibratedLocalToWorld: MATRIX, detectionCount })
+
+const things = (areaId: string, n: number) => Array.from({ length: n }, (_, i) => ({ thingId: `${areaId}-${i}`, areaId }))
+
+/** A row of the place's inventory, seen by the living room's newest scan. */
+const row = (id: string, label: string, extra: Record<string, unknown> = {}) => ({
+  id: `s-living:${id}:lod`,
+  thingId: null,
+  label,
+  labelSource: 'scan',
+  description: null,
+  confidence: 0.92,
+  position: { x: 0, y: 0, z: 0 },
+  scanId: 's-living',
+  scanIds: ['s-living'],
+  photos: [{ frameId: `f-${id}`, scanId: 's-living', url: `/sessions/sess/keyframes/${id}.jpg`, u: 320, v: 240, width: 640, height: 480, depthM: 2 }],
+  ...extra,
+})
+
+const INVENTORY = [
+  row('tv', 'TV', { description: 'Wall-mounted, black' }),
+  row('desk', 'Desk', { description: 'Wood, with a monitor' }),
+  row('cabinet', 'Cabinet', { description: 'Dark wood, with drawers' }),
+  row('lamp', 'Lamp', { description: 'Floor lamp, white shade' }),
+  row('toy', 'toy', { confidence: 0.54 }),
+  row('curtain', 'Curtain', { position: null }),
+]
+
+/** A 2 x 2 JPEG-sized PNG: the keyframes' stand-in. */
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVQI12P4z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==', 'base64')
+
+interface ServerState {
+  place: Place
+  world: { scans: unknown[], things: unknown[], jobs: unknown[], editPatches: unknown[], comments: unknown[] }
+  inventory: ReturnType<typeof row>[]
+  tagEdits: { filename: string, body: unknown }[]
+  jobs: unknown[]
+  comments: unknown[]
+  deleted: string[]
+  puts: Place[]
+}
+
+async function scanServer(page: Page): Promise<ServerState> {
+  const state: ServerState = {
+    place: place(),
+    world: {
+      scans: [scan('s-living', 'living', SCANNED, 18), scan('s-living-old', 'living', EARLIER, null), scan('s-kitchen', 'kitchen', EARLIER, 13, 'uncalibrated')],
+      things: [...things('living', 18), ...things('kitchen', 13)],
+      jobs: [{ jobId: 'j1', worldId: 'w', type: 'lingbot-map-reconstruct', scanId: 's-living', status: 'processing', capabilities: [], createdAt: '', updatedAt: '' }],
+      editPatches: [],
+      comments: [],
+    },
+    inventory: INVENTORY.map((item) => ({ ...item })),
+    tagEdits: [],
+    jobs: [],
+    comments: [],
+    deleted: [],
+    puts: [],
+  }
+  await page.route('**/projects', (route: Route) => (route.request().method() === 'GET' ? route.fulfill({ json: [state.place] }) : route.fallback()))
+  await page.route(/\/projects\/home$/, (route: Route) => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      const body = request.postDataJSON() as Place
+      state.puts.push(body)
+      state.place = { ...body, revision: (state.place.revision ?? 1) + 1 }
+      return route.fulfill({ json: state.place })
+    }
+    if (request.method() === 'GET') return route.fulfill({ json: state.place })
+    return route.fallback()
+  })
+  await page.route(/\/projects\/[^/]+\/world$/, (route: Route) => route.fulfill({ json: state.world }))
+  await page.route('**/worlds/default', (route: Route) => route.fulfill({ status: 404, json: {} }))
+  await page.route('**/worlds/project-home/inventory', (route: Route) => route.fulfill({ json: state.inventory }))
+  await page.route('**/worlds/project-home/jobs', (route: Route) => {
+    const body = route.request().postDataJSON() as { type: string, scanId: string }
+    state.jobs.push(body)
+    state.world.jobs = [...state.world.jobs, { jobId: `j${state.jobs.length + 1}`, worldId: 'w', type: body.type, scanId: body.scanId, status: 'queued', capabilities: [], createdAt: '', updatedAt: '' }]
+    return route.fulfill({ status: 202, json: {} })
+  })
+  await page.route('**/worlds/project-home/comments', (route: Route) => {
+    const body = route.request().postDataJSON() as { body: string, areaId?: string }
+    state.comments.push(body)
+    state.world.comments = [{ commentId: `c${state.comments.length}`, worldId: 'w', body: body.body, areaId: body.areaId ?? null, actorId: 'me', actorRole: 'owner', createdAt: new Date().toISOString() }, ...state.world.comments]
+    return route.fulfill({ status: 201, json: {} })
+  })
+  await page.route(/\/scans\/[^/]+\/tag-edits$/, (route: Route) => {
+    const filename = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[2]!)
+    const body = route.request().postDataJSON() as { objectId: string, label?: string, visible?: boolean }
+    state.tagEdits.push({ filename, body })
+    state.inventory = state.inventory.flatMap((item) => {
+      if (item.id !== `s-living:${body.objectId}:lod`) return [item]
+      if (body.visible === false) return []
+      return [{ ...item, label: body.label ?? item.label, labelSource: 'person' }]
+    })
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.route(/\/scans\/[^/]+\.glb$/, (route: Route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    const filename = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[2]!)
+    state.deleted.push(filename)
+    state.world.scans = state.world.scans.filter((item) => (item as { filename: string }).filename !== filename)
+    return route.fulfill({ json: {} })
+  })
+  await page.route('**/sessions/sess/keyframes/*', (route: Route) => route.fulfill({ contentType: 'image/png', body: PIXEL }))
+  await page.route('**/capabilities?versions=0', (route: Route) => route.fulfill({
+    json: { pipelines: [
+      { id: 'capture-inference', status: 'ready' },
+      { id: 'lingbot-map-reconstruct', status: 'ready' },
+      { id: 'splat-train', status: 'ready' },
+      { id: 'floor-plan', status: 'ready' },
+      { id: 'panoptic-scan', status: 'missing' },
+    ] },
+  }))
+  return state
+}
+
+async function openRoom(page: Page, name = 'Living room'): Promise<void> {
+  await page.goto('/?mock=xr8&project=home')
+  await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
+  await page.locator('#home-rooms .fp-row', { hasText: name }).first().click()
+  await expect(page.locator('#room-page')).toBeVisible()
+  // The inventory has things for the living room only: the Make more list comes with the server's report either way.
+  await expect(page.locator(name === 'Living room' ? '#room-page-things' : '#room-page-make')).toBeVisible({ timeout: 15_000 })
+}
+
+test.describe('The Room page', () => {
+  test.setTimeout(90_000)
+
+  test('A18: a room on Home opens its page, with the head, news, plan, things, Check these, Make more, scans and notes', async ({ page }) => {
+    await scanServer(page)
+    await openRoom(page)
+    await expect(page.locator('#room-page-title')).toHaveText('Living room')
+    await expect(page.locator('#room-page-meta')).toHaveText(roomMeta(Date.parse(SCANNED), 18, Date.now()))
+    await expect(page.locator('#room-page-pill')).toHaveText(ROOM_COPY.linedUp)
+    await expect(page.locator('#room-page-news')).toHaveText(/Building the 3D model on .+\./)
+    await expect(page.locator('#room-page-not-lined-up')).toHaveCount(0)
+    await expect(page.locator('#room-page-plan')).toBeVisible()
+    await expect(page.locator('#room-page-look')).toHaveText(ROOM_COPY.lookAround)
+    await expect(page.locator('#room-page-scan-again')).toHaveText(ROOM_COPY.scanAgain)
+
+    const things = page.locator('#room-page-things .fp-row')
+    await expect(things.locator('.fp-row-title')).toHaveText(['TV', 'Desk', 'Cabinet', 'Show all 4 things'])
+    await expect(things.first().locator('.fp-row-meta')).toHaveText('Wall-mounted, black')
+    await expect(things.first().locator('img.fp-room-crop')).toHaveCount(1)
+    await page.locator('#room-page-show-all').click()
+    await expect(things.locator('.fp-row-title')).toHaveText(['TV', 'Desk', 'Cabinet', 'Lamp'])
+
+    const check = page.locator('#room-page-check .fp-row')
+    await expect(check).toHaveCount(2)
+    await expect(check.nth(0).locator('.fp-row-title')).toHaveText('Is this a toy?')
+    await expect(check.nth(0)).toContainText('Not sure (54%)')
+    await expect(check.nth(0).getByRole('button')).toHaveText([ROOM_COPY.yes, ROOM_COPY.rename, ROOM_COPY.remove])
+    await expect(check.nth(1)).toContainText(ROOM_COPY.notFound)
+
+    const make = page.locator('#room-page-make .fp-room-make')
+    await expect(make.locator('.fp-row-title')).toHaveText(['3D model', 'Photo-real 3D', 'Floor plan', 'Deeper analysis'])
+    await expect(page.locator('#room-page-make-model')).toContainText(ROOM_COPY.building)
+    await expect(page.locator('#room-page-make-photoReal').getByRole('button')).toHaveText(ROOM_COPY.makeIt)
+    await expect(page.locator('#room-page-make-floorPlan')).toContainText(ROOM_COPY.needsModel)
+    await expect(page.locator('#room-page-make-deeper')).toContainText(/Not on .+\. Whoever set up .+ can add it\./)
+
+    const scans = page.locator('#room-page-scans .fp-row')
+    await expect(scans).toHaveCount(2)
+    await expect(scans.nth(0).locator('.fp-row-meta')).toHaveText('18 things.')
+    await expect(page.locator('#room-page-notes')).toContainText(ROOM_COPY.noNotes)
+    await expect(page.locator('#room-page-notes')).toContainText('Notes are for you and the people you share Home with.')
+
+    // Back closes the page and leaves Home as it was.
+    await page.locator('#room-page .fp-topbar .is-back').click()
+    await expect(page.locator('#room-page')).toHaveCount(0)
+    await expect(page.locator('#home-rooms')).toBeVisible()
+  })
+
+  test('Check these: Yes keeps the name through the scan\'s tag edit, and Remove takes the thing off', async ({ page }) => {
+    const state = await scanServer(page)
+    await openRoom(page)
+    const toy = page.locator('#room-page-check .fp-row', { hasText: 'Is this a toy?' })
+    await toy.getByRole('button', { name: ROOM_COPY.yes }).click()
+    await expect.poll(() => state.tagEdits).toEqual([{ filename: 's-living.glb', body: { objectId: 'toy', label: 'toy' } }])
+    await expect(page.locator('#room-page-check .fp-row', { hasText: 'Is this a toy?' })).toHaveCount(0)
+    await page.locator('#room-page-show-all').click()
+    await expect(page.locator('#room-page-things .fp-row-title')).toContainText(['Toy'])
+
+    const lamp = { filename: 's-living.glb', body: { objectId: 'lamp', visible: false } }
+    // Remove on a sure thing is the 3D view's (0012); Check these' Remove is for the unsure. Here: a second unsure find.
+    state.inventory.push(row('vase', 'vase', { confidence: 0.4 }))
+    await page.locator('#room-page .fp-topbar .is-back').click()
+    await openRoom(page)
+    await page.locator('#room-page-check .fp-row', { hasText: 'Is this a vase?' }).getByRole('button', { name: ROOM_COPY.remove }).click()
+    await expect.poll(() => state.tagEdits.at(-1)).toEqual({ filename: 's-living.glb', body: { objectId: 'vase', visible: false } })
+    await expect(page.locator('#room-page-check .fp-row', { hasText: 'vase' })).toHaveCount(0)
+    expect(state.tagEdits).not.toContainEqual(lamp)
+  })
+
+  test('Make it queues the job for the room\'s newest scan, and the row says Building', async ({ page }) => {
+    const state = await scanServer(page)
+    await openRoom(page)
+    await page.locator('#room-page-make-photoReal').getByRole('button', { name: ROOM_COPY.makeIt }).click()
+    await expect.poll(() => state.jobs).toEqual([{ type: 'splat-train', scanId: 's-living' }])
+    await expect(page.locator('#room-page-make-photoReal')).toContainText(ROOM_COPY.building)
+  })
+
+  test('Add a note posts it on the room, and the note is listed', async ({ page }) => {
+    const state = await scanServer(page)
+    await openRoom(page)
+    await page.locator('#room-page-add-note').click()
+    await page.locator('#room-page-note-input').fill('The lamp needs a new bulb')
+    await page.locator('#room-page-note-save').click()
+    await expect.poll(() => state.comments).toEqual([{ body: 'The lamp needs a new bulb', areaId: 'living' }])
+    await expect(page.locator('#room-page-notes')).toContainText('The lamp needs a new bulb')
+  })
+
+  test('More: Rename writes the place with the room\'s new name; Delete room asks, deletes its scans and the room', async ({ page }) => {
+    const state = await scanServer(page)
+    await openRoom(page)
+    await page.locator('#room-page-more').click()
+    await page.getByRole('menuitem', { name: ROOM_COPY.rename }).click()
+    await page.locator('#room-page-rename-input').fill('Lounge')
+    await page.locator('#room-page-rename-save').click()
+    await expect(page.locator('#room-page-title')).toHaveText('Lounge')
+    expect(state.puts.at(-1)?.areas.find((area) => area.areaId === 'living')?.name).toBe('Lounge')
+
+    await page.locator('#room-page-more').click()
+    await page.getByRole('menuitem', { name: ROOM_COPY.deleteRoom }).click()
+    const confirm = page.getByRole('alertdialog')
+    await expect(confirm).toContainText('Delete Lounge?')
+    await expect(confirm).toContainText(/Its 2 scans with their photos and its 18 things are deleted from .+\. This can't be undone\./)
+    await confirm.getByRole('button', { name: ROOM_COPY.deleteRoom }).click()
+    await expect(page.locator('#room-page')).toHaveCount(0)
+    await expect(page.locator('.fp-toast')).toContainText('Lounge deleted.')
+    expect(state.deleted.sort()).toEqual(['s-living-old.glb', 's-living.glb'])
+    expect(state.puts.at(-1)?.areas.map((area) => area.areaId)).toEqual(['kitchen'])
+    await expect(page.locator('#home-rooms .fp-row', { hasText: 'Lounge' })).toHaveCount(0)
+  })
+
+  test('a scan\'s More: Delete scan asks first, then deletes that scan alone', async ({ page }) => {
+    const state = await scanServer(page)
+    await openRoom(page)
+    const older = page.locator('#room-page-scans .fp-row').nth(1)
+    await older.getByRole('button', { name: /More for the scan/ }).click()
+    await page.getByRole('menuitem', { name: ROOM_COPY.deleteScan }).click()
+    const confirm = page.getByRole('alertdialog')
+    await expect(confirm).toContainText(ROOM_COPY.deleteScanTitle)
+    await confirm.getByRole('button', { name: ROOM_COPY.deleteScan }).click()
+    await expect.poll(() => state.deleted).toEqual(['s-living-old.glb'])
+    await expect(page.locator('#room-page-scans .fp-row')).toHaveCount(1)
+  })
+
+  test('a room not lined up says so with Line up, beside the place\'s other room', async ({ page }) => {
+    await scanServer(page)
+    await openRoom(page, 'Kitchen')
+    await expect(page.locator('#room-page-pill')).toHaveText(ROOM_COPY.notLinedUp)
+    await expect(page.locator('#room-page-not-lined-up')).toContainText('Not lined up with Home\'s other rooms.')
+    await expect(page.locator('#room-page-line-up')).toHaveText(ROOM_COPY.lineUp)
+  })
+})
+
+for (const theme of ['dark', 'light'] as const) {
+  test.describe(`The Room page in the ${theme} theme`, () => {
+    test.use({ colorScheme: theme })
+    test.setTimeout(90_000)
+
+    test(`A18 is drawn (${theme})`, async ({ page }, testInfo) => {
+      await scanServer(page)
+      await openRoom(page)
+      await expect(page.locator('#room-page-things img.fp-room-crop').first()).toBeVisible()
+      await page.screenshot({ path: testInfo.outputPath(`a18-${theme}.png`) })
+      await page.locator('#room-page-make').scrollIntoViewIfNeeded()
+      await page.screenshot({ path: testInfo.outputPath(`a18-2-${theme}.png`) })
+      await page.locator('#room-page-notes').scrollIntoViewIfNeeded()
+      await page.screenshot({ path: testInfo.outputPath(`a18-3-${theme}.png`) })
+    })
+  })
+}

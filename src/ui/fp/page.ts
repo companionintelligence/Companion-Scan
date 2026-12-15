@@ -9,7 +9,7 @@
  */
 import { backStack, type BackStack, type LayerHandle } from './back-stack.ts'
 import { h, uid, type Child } from './dom.ts'
-import { fpTopBar } from './topbar.ts'
+import { fpTopBar, type BarAction } from './topbar.ts'
 
 export interface PageOptions {
   /** The page's heading. It labels the page and takes focus on open. */
@@ -19,6 +19,8 @@ export interface PageOptions {
   pinned?: readonly HTMLElement[]
   /** A Back in a top bar, which makes the page a layer. Its word names the parent: Back, Home. */
   back?: { label: string }
+  /** The top bar's buttons after Back, as the Room page's More. */
+  actions?: readonly BarAction[]
   /** Extra classes on the page. */
   className?: string
   /** Called once the page is closed, by any route. */
@@ -57,7 +59,7 @@ export function openPage(doc: Document, options: PageOptions, stack: BackStack =
   const page = h(doc, 'div', classes.join(' '), { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': options.heading.id })
   let layer: LayerHandle | null = null
   if (options.back) {
-    page.append(fpTopBar(doc, { kind: 'page', back: { label: options.back.label, onBack: () => layer?.dismiss() } }))
+    page.append(fpTopBar(doc, { kind: 'page', back: { label: options.back.label, onBack: () => layer?.dismiss() }, ...(options.actions ? { actions: options.actions } : {}) }))
   }
   page.append(body)
   if (options.pinned?.length) page.append(h(doc, 'div', 'fp-pinned', {}, options.pinned))
