@@ -118,7 +118,10 @@ test('the scanner arms the teardown once, stops the AR provider last, and reload
   // Finish keeps its own stop, before its reload: closeWalk stops AR after the stream, and goHome waits for it (wave 29, 0009).
   const close = main.slice(main.indexOf('function closeWalk('), main.indexOf('async function goHome('))
   assert.match(close, /kfStreamer\.stop\([\s\S]*try \{ provider\.stop\(\) \} catch/)
-  assert.match(main.slice(main.indexOf('async function goHome('), main.indexOf('async function leaveSending(')), /await closeWalk\(end\)[\s\S]*window\.location\.reload\(\)/)
+  assert.match(main.slice(main.indexOf('async function goHome('), main.indexOf('async function leaveSending(')), /await closeWalk\(end\)[\s\S]*reopenHome\(\)/)
+  // Home is a fresh page. A helper's goes to this phone's own Home, not back to the question (0015).
+  const home = main.slice(main.indexOf('function reopenHome('), main.indexOf('\n}\n', main.indexOf('function reopenHome(')))
+  assert.match(home, /if \(helperProjectId === null\) window\.location\.reload\(\)\n\s*else window\.location\.replace\('\/'\)/)
 })
 
 test('when ARKit stops the session under a scan, the scanner says why, and its answer ends the scan as Stop does, asked once', () => {

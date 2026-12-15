@@ -1684,7 +1684,8 @@ test('source shape: New place asks not to be queued, reads the answer as a Place
 test('source shape: the starting Place comes from the resolver, which is told whether the list succeeded, and a choice made by query is remembered', () => {
   const main = mainSource()
   assert.match(main, /return resolveInitialPlace\(\{\n\s+store: projectStore,\n\s+list: await fetchPlaceList\(\),/)
-  assert.match(main, /onQueryChoice: \(projectId\) => rememberPlaceSelection\(projectId\),/)
+  // A helper's link names a place for one walk, so this phone keeps the place it had (0015).
+  assert.match(main, /onQueryChoice: \(projectId\) => \{ if \(helperProjectId === null\) rememberPlaceSelection\(projectId\) \},/)
 })
 
 test('the two refusals read as short sentences', () => {
