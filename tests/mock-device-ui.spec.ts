@@ -114,7 +114,7 @@ test('the editor loads the new server even if the dialog closes while it is test
     await expect(dialog).toBeVisible({ timeout: 30_000 })
     const address = dialog.getByLabel('Scan server address')
     await address.fill('http://example.org')
-    await dialog.getByRole('button', { name: 'Test' }).tap()
+    await dialog.getByRole('button', { name: 'Test', exact: true }).tap()
     await expect(address).toHaveAttribute('aria-invalid', 'true')
     await address.fill(SERVER)
     await expect(dialog.getByRole('status')).toBeEmpty()
@@ -153,8 +153,8 @@ test('editor menus, drawer buttons and tab names fit on phones and tablets', asy
     const details = (await page.locator('#details-reopen-tab').boundingBox())!
     expect.soft(scans.x + scans.width + 4, 'separate drawers at ' + width).toBeLessThanOrEqual(details.x)
     expect.soft(await page.locator('#workspace-menu summary').evaluate(el => el.scrollWidth - el.clientWidth), 'Navigate at ' + width).toBe(0)
-    const tools = (await page.locator('#tool-dock').boundingBox())!
-    expect.soft(tools.y + tools.height <= scans.y || (tools.x >= scans.x + scans.width && tools.x + tools.width <= details.x), 'tools at ' + width).toBe(true)
+    // An empty Place has a capture prompt instead of a 3D tools row.
+    await expect(page.locator('#tool-dock')).toBeHidden()
   }
   await page.locator('#sidebar-reopen-tab').tap()
   for (const [width, height] of [[320, 568], [393, 852], [820, 1180], [1366, 830]] as const) {
@@ -169,6 +169,59 @@ test('editor menus, drawer buttons and tab names fit on phones and tablets', asy
       labels.filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent)
     ), { message: 'Uncut tab labels at ' + width }).toEqual([])
   }
+})
+
+test('a loaded Place keeps the tools clear of both drawer controls', async ({ page }) => {
+  await mockTinyPlace(page, [{ id: 'loft', name: 'Loft', capturedAt: '2026-12-01T00:00:00.000Z' }])
+  await openTinyPlace(page, 1)
+  await tinyPlaceLoaded(page)
+  await expect(page.locator('#tool-dock')).toBeVisible()
+  for (const [width, height] of [[320, 568], [360, 640], [393, 852], [568, 320]] as const) {
+    await page.setViewportSize({ width, height })
+    const scans = (await page.locator('#sidebar-reopen-tab').boundingBox())!
+    const details = (await page.locator('#details-reopen-tab').boundingBox())!
+    const tools = (await page.locator('#tool-dock').boundingBox())!
+    expect.soft(tools.y + tools.height <= scans.y || (tools.x >= scans.x + scans.width && tools.x + tools.width <= details.x), 'tools at ' + width).toBe(true)
+  }
+})
+
+test('a saved server accepts the short code on Your first room without opening the camera', async ({ page }) => {
+  await phoneApp(page)
+  await page.addInitScript(([key, server]) => {
+    localStorage.setItem(key, server)
+    navigator.mediaDevices.getUserMedia = async () => {
+      document.body.dataset['asked'] = 'yes'
+      throw new Error('camera off')
+    }
+  }, [SCAN_SERVER_KEY, SERVER] as const)
+  const joined: unknown[] = []
+  await page.route(SERVER + '/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/authenticate/whoami') return route.fulfill(request.headers()['authorization']
+      ? { json: { sub: 'test', name: 'Ada' } } : { status: 401, json: {} })
+    if (path === '/authenticate/pair/join') {
+      joined.push(request.postDataJSON().invite)
+      return route.fulfill({ json: { deviceCode: 'B'.repeat(43), match: '012345', expiresIn: 60 } })
+    }
+    if (path === '/authenticate/pair/token') return route.fulfill({ json: { token: 'mock-session' } })
+    return route.fulfill({ status: 404, json: {} })
+  })
+  await page.goto('/?mock=xr8&firstrun=1')
+  const room = page.locator('.fp-first-room')
+  const enter = room.getByRole('button', { name: 'Enter code' })
+  await enter.tap({ timeout: 20_000 })
+  const dialog = page.getByRole('dialog', { name: 'Sign in with a code' })
+  await expect(dialog.getByRole('textbox')).toBeFocused()
+  await dialog.getByRole('textbox').fill('abcdefgh')
+  await dialog.getByRole('button', { name: 'Use code' }).tap()
+  await expect(dialog).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.locator('body')).toHaveAttribute('data-account', 'signed-in')
+  await expect(enter).toHaveCount(0)
+  await expect(room.locator('.fp-starts button').first()).toBeVisible()
+  await expect(page.locator('body')).not.toHaveAttribute('data-asked', 'yes')
+  expect(joined).toEqual(['ABCD-EFGH'])
+  expect(await page.evaluate(key => localStorage.getItem(key), SCAN_SERVER_KEY)).toBe(SERVER)
 })
 
 test('retrying the saved server clears the offline message without requiring a new save', async ({ page }) => {
@@ -189,12 +242,20 @@ test('retrying the saved server clears the offline message without requiring a n
   const change = status.getByRole('button', { name: 'Change' })
   await change.tap()
   online = true
-  await status.getByRole('button', { name: 'Test' }).tap()
+  await status.getByRole('button', { name: 'Test', exact: true }).tap()
   await expect(status).toContainText('A Scan server answered.')
   await expect(status).not.toContainText('did not answer')
-  await change.tap()
-  await expect(status.getByText('Use Companion Account')).toBeVisible()
-  await expect(status.getByRole('button', { name: 'Scan sign-in QR' })).toBeVisible()
+  await status.getByRole('button', { name: 'Cancel' }).tap()
+  await expect(status.getByRole('link', { name: 'Sign in with Companion Account' })).toBeVisible()
+  await expect(status.getByRole('button', { name: 'Scan QR' })).toBeVisible()
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => { document.body.dataset['asked'] = 'yes'; throw new Error('no camera') }
+  })
+  await status.getByRole('button', { name: 'Enter code' }).tap()
+  const dialog = page.getByRole('dialog', { name: 'Sign in with a code' })
+  await expect(dialog.getByRole('textbox')).toBeFocused()
+  await expect(dialog.getByRole('button', { name: 'Use code' })).toBeVisible()
+  await expect(page.locator('body')).not.toHaveAttribute('data-asked', 'yes')
 })
 
 test('the Layers rail shows full quality tier names on phones and desktops', async ({ page }) => {

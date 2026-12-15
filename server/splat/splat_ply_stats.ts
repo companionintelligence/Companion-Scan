@@ -42,6 +42,11 @@ const TYPE_SIZES: Record<string, number> = {
   float64: 8,
 }
 
+/** The properties a splat cannot do without. f_rest_* come on top, and nx, ny, nz and any other float are passed over. */
+export const SPLAT_PLY_PROPERTIES = [
+  'x', 'y', 'z', 'f_dc_0', 'f_dc_1', 'f_dc_2', 'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3',
+] as const
+
 export interface PlyHeader {
   format: 'binary_little_endian' | 'ascii'
   vertexCount: number

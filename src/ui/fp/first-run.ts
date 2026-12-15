@@ -18,7 +18,7 @@
  * The words are the design's, in the *_COPY tables and firstRoomView(), which tests/unit/node/footprint_first_run.test.ts
  * and the startup word budget (tests/support/startup-budget.ts) read.
  */
-import { phonePairButton } from '../pair-entry.ts'
+import { phoneCodeButton, phonePairButton } from '../pair-entry.ts'
 import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
 import { simulationLink } from './simulation-link.ts'
 import { apiBase, appHasNoServer, isNativeShell, parseServerAddress, saveServerAddress, type ServerAddress } from '../../shared/api-base.ts'
@@ -480,6 +480,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
           h(doc, 'p', 'fp-t-secondary', {}, [WELCOME_COPY.signInNote]),
           phonePairButton(doc),
           type,
+          phoneCodeButton(doc),
           noServer,
           simulationLink(doc, 'onboard-simulation'),
         ]),
@@ -560,6 +561,15 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     const getHeading = h(doc, 'h2', 'fp-t-heading', {}, [view.getHeading])
     const get = h(doc, 'section', 'fp-get', {}, [getHeading, h(doc, 'p', 'fp-t-body', {}, [view.get])])
     const parts: Array<Node | null> = [status, heading, tips, get]
+    // A saved server can now require sign-in. Don't wait on the network to show
+    // the start choices, and never insert an old server's action after a change.
+    const origin = apiBase()
+    const manual = phoneCodeButton(doc)
+    if (manual) {
+      void serverSignInNeed(origin).then((need) => {
+        if (need === 'asks' && status.isConnected && origin === apiBase()) status.after(manual)
+      })
+    }
     let askHeading: HTMLElement | null = null
     if (view.ask) {
       askHeading = h(doc, 'h2', 'fp-t-heading', {}, [view.ask.title])

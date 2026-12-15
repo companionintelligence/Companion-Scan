@@ -66,6 +66,8 @@ export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
   'splat-finish': local(['splat']),
   'sensenova-vision': local(['keyframes']),
   'panoptic-scan': local(['keyframes']),
+  'grounded-sam2': local(['keyframes']),
+  'object-mesh': local(['keyframes'], false),
   'panoptic-lift': local(),
   'floor-plan': local(['point-cloud']),
   'person-4d-reconstruct': {

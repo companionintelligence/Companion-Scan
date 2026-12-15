@@ -221,9 +221,11 @@ try {
   const tools = (await client.listTools()).tools
   const names = tools.map((t) => t.name).sort()
   note(
-    conn.variant.photos ? 'photo search plus the photo tool when enabled' : 'photo search without image access when photos are off',
-    names.length === (conn.variant.photos ? 21 : 20) && names.includes('search_sightings') &&
-      names.includes('get_spatial_map') && names.includes('compare_visits') && names.includes('get_scan_photo') === conn.variant.photos,
+    'the exact read-only tool set and only the enabled photo tool',
+    names.join(',') === ['list_places','describe_place','list_objects','estimate_floor_area','estimate_seating',
+      'room_colors','get_3d_model','query_scene_graph','find_object','what_changed','inventory','count_objects',
+      'search_sightings','compare_visits','get_spatial_map','objects_near','object_relations','measure','free_space','will_it_fit','route',
+      ...(conn.variant.photos ? ['get_scan_photo'] : [])].sort().join(','),
     `got ${names.join(', ')}`,
   )
   note('every tool is read-only and closed-world', tools.every((t) => t.annotations?.readOnlyHint === true && t.annotations?.openWorldHint === false), 'a tool is not annotated read-only')

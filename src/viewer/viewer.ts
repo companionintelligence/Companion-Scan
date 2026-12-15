@@ -158,6 +158,9 @@ import { jobRowMarkup } from './job-row'
 import { distanceM, matrixTranslation, originDecalPlan, transformPoint } from '../world/geo'
 import { mirroredPlacementCount, placementFlagHtml, worldReadoutHtml } from './georef-hud'
 import { placeFrameToScene, placeFrameToSceneFor, sessionToProjectOfPlacement } from '../world/georef'
+import { objectEarthFrame } from '../world/object-earth'
+import { earthToScene } from '../world/scan-geo'
+import { geodeticToEnu } from '../world/enu'
 import { isHandPlaced, replayedScanPlacement } from '../world/scan-hand-placement'
 import { isEarlierFrame } from './georeference-form'
 import { type LocationPanel, mountLocationPanel } from './georeference-panel'
@@ -231,6 +234,8 @@ import {
 } from './layer-rows'
 import { senseNovaFilesLine, senseNovaSummary, worldExportLink } from './job-results'
 import { jobRequiresScan } from '../world/job-types'
+import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh'
+import { isServerSessionId } from '../shared/session-id'
 import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, THING_UNDO_NOTE, undoLeavesStack, type UndoEntry } from './object-undo'
@@ -262,6 +267,7 @@ import { RefusedHere, gltfSplatBudgetProblem, readBodyWithin, scanLayerOf, splat
 import { createScanLayersPanel } from './scan-layers-panel.ts'
 import { isGlbSource, keptSplatUrl, placeSplatLayers, placeSplatPatch, placeSplatTargetId, splatAddressSource, splatLabelOf, takeOutOfPlaceQuestion, type PlaceSplatLayer } from './place-splat-layers.ts'
 import { detectSplatDeviceClass } from './splat-budget.ts'
+import { mountSceneAuthoring } from './scene-authoring.ts'
 
 // Place composition remains opt-in while its building/floor/room editing flow
 // is refined. The static HTML stays hidden unless this build-time flag is set.
@@ -525,7 +531,7 @@ const editSaves = new PendingSaves((state) => {
   renderObjectUndo()
   // The Move banner says when a save did not go through: on a phone the Edit panel is closed.
   moveMode?.sync()
-})
+}, () => sceneAuthoring.unsaved())
 /**
  * The changed, unsaved fields of each object (label, tag, notes, description, facts), under its save key. A save posts
  * only these (./object-edits.ts), so a tag chip no longer posts the label with it. Cleared with editSaves.
@@ -597,6 +603,25 @@ let placesPanel: PlacesPanel | null = null
 function scanRendered(loaded: Pick<LoadedScan, 'visible' | 'inTimeWindow'> | null | undefined): boolean {
   return !!loaded && loaded.visible && loaded.inTimeWindow
 }
+
+const sceneAuthoring = mountSceneAuthoring({
+  url: withAccessToken,
+  world: () => world,
+  ownerLink: () => !!accessToken && !!world?.members?.some(member =>
+    member.role === 'owner' && member.token === accessToken && !member.revokedAt &&
+    (!member.expiresAt || Date.parse(member.expiresAt) > Date.now())),
+  visible: (scanId) => scanRendered(loadedScans.get(scanId)),
+  reveal() {
+    if (document.getElementById('sidebar')?.classList.contains('collapsed')) document.getElementById('sidebar-collapse-btn')?.click()
+  },
+  focus(position) {
+    closeSheets()
+    const direction = camera.getWorldDirection(new THREE.Vector3())
+    controls.target.copy(position)
+    camera.position.copy(position).addScaledVector(direction, -ITEM_FOCUS_DISTANCE_M)
+    controls.update()
+  },
+})
 
 const lingbotOverlays = new Map<string, LingBotMapOverlay>()
 let lingbotShowPoints = false
@@ -781,7 +806,7 @@ function initRenderer(): void {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
-  renderer.setClearColor(0x0a0c14)
+  renderer.setClearColor(0x061c25)
 
   camera = new THREE.PerspectiveCamera(60, 1, 0.01, 800)
   camera.position.set(5, 4, 6)
@@ -811,6 +836,9 @@ function initRenderer(): void {
   viewportResizeObserver?.disconnect()
   viewportResizeObserver = new ResizeObserver(() => onResize())
   viewportResizeObserver.observe(document.getElementById('viewport')!)
+  // Sheets overlay the phone canvas, so its own dimensions do not change as they open.
+  viewportResizeObserver.observe(document.getElementById('sidebar')!)
+  viewportResizeObserver.observe(document.getElementById('details-drawer')!)
   requestAnimationFrame(onResize)
 
   geoMap.mount(document.getElementById('main-area')!)
@@ -935,7 +963,17 @@ function onResize(): void {
   const height = Math.max(1, viewport.clientHeight)
   renderer.setSize(width, height, false)
   camera.aspect = width / height
-  camera.updateProjectionMatrix()
+  // Keep the orbit target in the unobscured part of a phone screen when a sheet opens.
+  // Projected tags and ray picking still share the real, full-sized canvas.
+  const sheet = sheetLayout() && document.querySelector<HTMLElement>('#main-area > :is(#sidebar,#details-drawer):not(.collapsed)')
+  if (sheet) {
+    const available = Math.max(1, height - sheet.offsetHeight - document.getElementById('tool-dock')!.offsetHeight - 16)
+    const frameHeight = Math.min(height, available * 1.28)
+    const frameWidth = camera.aspect * frameHeight
+    camera.setViewOffset(frameWidth, frameHeight, (frameWidth - width) / 2, (frameHeight - available) / 2, width, height)
+  } else {
+    camera.clearViewOffset()
+  }
 }
 
 /** The idle line each per-scan overlay panel starts with (its "select a scan" text in viewer.html). */
@@ -981,6 +1019,7 @@ function initWorldScene(): void {
   // Place without asking. Either way the Edit panel says what was dropped, moves not yet saved included.
   const unsavedEdits = unsavedChangeCount()
   if (unsavedEdits > 0) droppedEdits = unsavedEdits
+  sceneAuthoring.reset()
   editSaves.clear()
   editSaveState = 'saved'
   objectFields.clear()
@@ -1063,6 +1102,7 @@ function startRenderLoop(): void {
       updatePointCloudLOD()
       mapPlane.frame()
       renderer.render(scene, camera)
+      sceneAuthoring.frame(camera)
       updateLabels()
       measure.updateLabel(camera)
       updateWorldHud()
@@ -1363,6 +1403,7 @@ async function loadWorldProject(): Promise<void> {
     world = scopedWorld
     // Every scan loads with this world's patches (applyStoredPatches), or with a newer world's taken since.
     editBases.loaded(scopedWorld)
+    sceneAuthoring.loaded(scopedWorld)
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? null
     if (roomView) {
       roomArea = findRoomArea()
@@ -3709,6 +3750,24 @@ if (TEST_HOOKS_ENABLED) {
 
 /** The section's LAS downloads for `scan`; `lingbotPoints` is 0 until a ready reconstruction has been loaded. */
 function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): void {
+  const located = document.getElementById('located-downloads')
+  if (located) {
+    located.hidden = !world || !scan || scansRefused || !objectEarthFrame(world,scan)
+    for (const [id,path,ext] of [['scan-earth-glb','tagged.glb?includeGeoPose=1','located.glb'],['scan-earth-json','objects.geojson','geojson']] as const) {
+      const a = document.querySelector<HTMLAnchorElement>('#'+id)!
+      if (located.hidden || !world || !scan) { a.removeAttribute('href'); continue }
+      a.href = signedHref(`/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(scan.scanId)}/${path}`,accessToken)
+      a.download = (scan.name || scan.scanId) + '.' + ext
+    }
+  }
+  const tagged = document.getElementById('scan-tagged-glb') as HTMLAnchorElement | null
+  if (tagged) {
+    tagged.hidden = !scan || !world || scansRefused
+    if (scan && world && !scansRefused) {
+      tagged.href = signedHref(`/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(scan.scanId)}/tagged.glb`, accessToken)
+      tagged.download = `${scan.name || scan.scanId}.tagged.glb`
+    } else tagged.removeAttribute('href')
+  }
   showPointCloudLasLinks(
     {
       lingbot: document.getElementById('lingbot-map-download-las') as HTMLAnchorElement | null,
@@ -3845,15 +3904,21 @@ async function refreshFloorPlanPanel(scanId: string): Promise<void> {
   if (gen !== worldGen || readNumber !== floorPlanReads) return
   status.textContent = view.status
   setText('floor-plan-stats', view.stats)
-  showFloorPlanFiles(view.planVersion !== null ? { scan, version: view.planVersion, svgSrc } : null)
+  showFloorPlanFiles(view.planVersion !== null ? { scan, version: view.planVersion, svgSrc, metric: read.state === 'found' && read.value.units === 'm' } : null)
 }
 
 /** Show a scan's plan drawing and its two downloads, or hide all three. `svgSrc` is the drawing's URL, signed. */
-function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc: string } | null): void {
+function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc: string; metric: boolean } | null): void {
   const preview = document.getElementById('floor-plan-preview')
   const image = document.getElementById('floor-plan-preview-img') as HTMLImageElement | null
   const svgLink = document.getElementById('floor-plan-download-svg') as HTMLAnchorElement | null
   const jsonLink = document.getElementById('floor-plan-download-json') as HTMLAnchorElement | null
+  const ifc = document.getElementById('floor-plan-download-ifc') as HTMLAnchorElement | null
+  if (ifc) {
+    ifc.hidden = !plan?.metric || scansRefused
+    if (plan?.metric && !scansRefused) ifc.href = signedHref(`/scans/${encodeURIComponent(plan.scan.filename)}/floor-plan.ifc`, '')
+    else ifc.removeAttribute('href')
+  }
   if (preview) preview.hidden = !plan
   if (svgLink) svgLink.hidden = !plan
   if (jsonLink) jsonLink.hidden = !plan
@@ -4176,7 +4241,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   void refreshSplatDetectPanel(scanId)
 }
 
-/** Reveal (or hide) the Download .ply / .sog links for a scan with a trained splat. */
+/** Reveal (or hide) the .ply, .sog and Unsplat downloads for a scan with a trained splat. */
 function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer): void {
   const link = document.getElementById('splat-download-link') as HTMLAnchorElement | null
   const sogLink = document.getElementById('splat-download-sog-link') as HTMLAnchorElement | null
@@ -4188,6 +4253,13 @@ function setSplatDownloadLink(scan: ScanManifest | null, layer?: ScanSplatLayer)
       link.setAttribute('download', `${scan.name || scan.scanId}.splat.ply`)
       link.hidden = false
     }
+  }
+  // The on-demand workspace is available through /scans only, never through a Place share.
+  const unsplat = document.getElementById('splat-download-unsplat') as HTMLAnchorElement | null
+  if (unsplat) {
+    unsplat.hidden = !scan || scansRefused
+    if (scan && !scansRefused) unsplat.href = signedHref(`/scans/${encodeURIComponent(scan.filename)}/unsplat.zip`, '')
+    else unsplat.removeAttribute('href')
   }
   // The .sog link appears only once the splat-finish job has landed its bundle.
   if (sogLink) {
@@ -5237,8 +5309,69 @@ function syncEditPanel(obj: THREE.Object3D, openEdit = true): void {
   if (openEdit) switchSidebarTab('edit')
 }
 
+function earthFields() {
+  const target = selectedTransformTarget
+  const scan = target && scanForObject(target)
+  if (!world || !target || !scan || target===scan.root || target.userData['scope']==='scan-root') return null
+  const earth = objectEarthFrame(world,scan.manifest)
+  if (!earth) return null
+  const anchor = anchorOf(target)
+  return {target,anchor,earth,point:earth.atScene(anchor)}
+}
+
+function syncEarthFields() {
+  const box = document.getElementById('object-earth')
+  if (!box) return
+  const fields = earthFields()
+  box.hidden = !fields
+  if (!fields) return
+  const {point} = fields
+  const input = (id:string)=>document.querySelector<HTMLInputElement>('#earth-'+id)!
+  input('lat').value = point.lat.toFixed(8)
+  input('lng').value = point.lng.toFixed(8)
+  input('height').value = point.height?.heightM.toFixed(3) ?? ''
+  document.getElementById('earth-height-label')!.hidden = !point.height
+  setText('earth-datum',point.height?.datum==='orthometric' ? 'Height above '+point.height.geoidModel+' (m)' : 'Ellipsoidal height (m)')
+  const accuracy = point.placementAccuracyM==null ? 'unknown accuracy' : 'placement uncertainty '+point.placementAccuracyM.toFixed(1)+' m'
+  setText('earth-note',(point.approximate ? 'Approximate · ' : '')+accuracy+'. '+(point.height ? 'Coordinates refer to the object anchor.' : 'Height unknown. Vertical position stays fixed.'))
+  setText('earth-feedback','')
+}
+
+document.getElementById('apply-earth')?.addEventListener('click',()=>{
+  const fields = earthFields()
+  if (!fields?.target.parent) return
+  const {target,earth,anchor,point} = fields
+  const number = (id:string)=>document.querySelector<HTMLInputElement>('#earth-'+id)!.valueAsNumber
+  const lat=number('lat'),lng=number('lng')
+  const height = point.height ? {...point.height,heightM:number('height')} : null
+  if (!(Math.abs(lat)<=90 && Math.abs(lng)<=180) || (height && !Number.isFinite(height.heightM))) {
+    setText('earth-feedback','Check the latitude, longitude and height.')
+    return
+  }
+  const at = earthToScene(earth.frame,{lat,lng,height},anchor.y)
+  // With no height, keeping scene Y can project a distant target onto the wrong side of Earth.
+  const check = earth.atScene(at)
+  const residual = geodeticToEnu({lat,lng,altitudeM:0},{lat:check.lat,lng:check.lng,altitudeM:0})
+  if (!(Math.hypot(residual.east,residual.north,residual.up) < 0.01)) {
+    setText('earth-feedback','This position is outside the local scene. Check the coordinates and Place origin.')
+    return
+  }
+  const next = new THREE.Vector3(at.x,at.y,at.z)
+  // Translate the anchor in parent space, preserving any mesh-centre offset, scale and rotation.
+  const parent = target.parent!
+  parent.updateWorldMatrix(true,false)
+  if (Math.abs(parent.matrixWorld.determinant())<1e-12 || !Number.isFinite(next.length())) return
+  target.position.add(parent.worldToLocal(next).sub(parent.worldToLocal(anchor)))
+  target.updateMatrix()
+  target.updateMatrixWorld(true)
+  transformControls?.dispatchEvent({type:'objectChange'})
+  updateTransformReadout()
+  setText('earth-feedback','Preview moved. Save Transform to keep this position.')
+})
+
 function updateTransformReadout(): void {
   objectPanel.syncTransform()
+  syncEarthFields()
   moveMode?.sync()
   if (!selectedTransformTarget) return
   selectedTransformTarget.updateMatrix()
@@ -6569,6 +6702,28 @@ function renderJobs(jobs: WorldJob[]): void {
       new Date(job.updatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
       escHtml,
     )
+    if (job.type === 'object-mesh' && !scansRefused) {
+      const url = job.artifacts?.find(a => a.type === 'object-mesh-glb')?.url
+      if (url && /^\/scans\/[^/\\?#]+\.interactive\/job-\d+-[a-f0-9]{8}\.glb$/.test(url)) {
+        const link = document.createElement('a')
+        link.href = signedHref(url, '')
+        link.download = 'object.glb'
+        link.textContent = 'Download object GLB'
+        row.querySelector('.viewer-job-row-main')?.appendChild(link)
+      }
+    }
+    if (job.type === 'grounded-sam2' && !scansRefused && job.artifacts?.some(a => a.type === 'grounded-sam2-output')) {
+      const session = world?.scans.find(scan => scan.scanId === job.scanId)?.sessionId
+      if (session && isServerSessionId(session)) {
+        const link = document.createElement('a')
+        const wildlife = job.payload?.engine === 'megadetector-sam2'
+        const file = wildlife ? 'megadetector-sam2.json' : 'grounded-sam2.json'
+        link.href = signedHref(`/sessions/${encodeURIComponent(session)}/${file}`, '')
+        link.download = file
+        link.textContent = wildlife ? 'Download latest animal sightings (.json)' : 'Download latest masks (.json)'
+        row.querySelector('.viewer-job-row-main')?.appendChild(link)
+      }
+    }
     list.appendChild(row)
   }
 }
@@ -6735,15 +6890,62 @@ function renderScannerShare(scan: PhoneScan | undefined): void {
   })
 }
 
+let meshInputRequest: AbortController | undefined
+function loadMeshInputs(refresh = false): void {
+  const box = document.getElementById('object-mesh-options')
+  const input = document.querySelector<HTMLSelectElement>('#object-mesh-input')
+  const engine = document.querySelector<HTMLSelectElement>('#object-mesh-engine')
+  const note = document.getElementById('object-mesh-note')
+  if (!box || !input || !engine || !note) return
+  box.hidden = document.querySelector<HTMLSelectElement>('#job-type')?.value !== 'object-mesh'
+  const path = !box.hidden && selectedScanId && world
+    ? `/worlds/${encodeURIComponent(world.shareSlug)}/scans/${encodeURIComponent(selectedScanId)}/mesh-inputs` : ''
+  if (!refresh && box.dataset['path'] === path) return
+  meshInputRequest?.abort()
+  box.dataset['path'] = path
+  input.replaceChildren()
+  engine.replaceChildren()
+  note.textContent = path ? 'Checking object masks…' : ''
+  if (!path) return
+  const {signal} = meshInputRequest = new AbortController()
+  void fetch(withAccessToken(path), {signal}).then(async response => {
+    if (!response.ok) throw new Error('Unavailable')
+    const data = await response.json() as {
+      engines: ObjectMeshEngine[]
+      inputs: {objectId:string; label:string; views:number; keyframe:string}[]
+    }
+    if (signal.aborted) return
+    for (const e of data.engines) if (Object.hasOwn(OBJECT_MESH_ENGINES, e)) {
+      engine.add(new Option(OBJECT_MESH_ENGINES[e], e))
+    }
+    for (const item of data.inputs) {
+      input.add(new Option(`${item.label} · ${item.views} view${item.views === 1 ? '' : 's'} · ${item.keyframe} · ${item.objectId.slice(-6)}`, item.objectId))
+    }
+    note.textContent = input.length ? 'The GLB uses one view. Generated geometry needs scale and placement review.'
+      : 'Run object masks on a scan with registered depth, then refresh objects.'
+  }).catch(() => { if (!signal.aborted) note.textContent = 'Could not load object masks. Check editor access and refresh.' })
+}
+
+document.getElementById('object-mesh-refresh')?.addEventListener('click', () => loadMeshInputs(true))
+
 async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
   if (!world) return
+  const maskOptions = type === 'object-mesh' ? {
+    engine: document.querySelector<HTMLSelectElement>('#object-mesh-engine')?.value,
+    objectId: document.querySelector<HTMLSelectElement>('#object-mesh-input')?.value,
+  } : type === 'grounded-sam2' ? {
+    engine: document.querySelector<HTMLSelectElement>('#mask-engine')?.value,
+    bioclip: document.querySelector<HTMLInputElement>('#mask-bioclip')?.checked,
+  } : {}
+  const prompt = type === 'grounded-sam2' && maskOptions.engine !== 'megadetector-sam2'
+    ? document.querySelector<HTMLInputElement>('#grounded-sam2-prompt')?.value.trim() : ''
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       type,
       scanId: selectedScanId ?? undefined,
-      payload: { source: 'viewer', requestedAt: new Date().toISOString() },
+      payload: { source: 'viewer', requestedAt: new Date().toISOString(), ...maskOptions, ...(prompt ? { prompt } : {}) },
     }),
   })
   // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault.
@@ -6752,6 +6954,16 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
   world.jobs.unshift(job)
 }
 
+document.querySelector<HTMLSelectElement>('#mask-engine')?.addEventListener('change', (event) => {
+  const prompt = document.querySelector<HTMLInputElement>('#grounded-sam2-prompt')
+  if (!prompt) return
+  const engine = (event.target as HTMLSelectElement).value
+  prompt.disabled = engine === 'megadetector-sam2'
+  if (prompt.disabled) prompt.value = ''
+  prompt.placeholder = prompt.disabled ? 'Animals only, one sighting per frame' :
+    engine === 'rf-detr-seg-nano' ? 'Leave blank for all COCO classes' : 'Leave blank for common room objects'
+})
+
 async function queueSelectedJob(): Promise<void> {
   const select = document.getElementById('job-type') as HTMLSelectElement
   const type = select.value as WorldJobType
@@ -6759,6 +6971,10 @@ async function queueSelectedJob(): Promise<void> {
   if (jobRequiresScan(type) && !selectedScanId) {
     renderJobTypeHint()
     flashButton('btn-queue-job', 'Select a scan first', 'error')
+    return
+  }
+  if (type === 'object-mesh' && !document.querySelector<HTMLSelectElement>('#object-mesh-input')?.value) {
+    flashButton('btn-queue-job', 'Select a depth-backed object first', 'error')
     return
   }
   await queueJob(type)
@@ -6781,6 +6997,9 @@ function renderJobTypeHint(): void {
   const select = document.getElementById('job-type') as HTMLSelectElement | null
   const hint = document.getElementById('job-type-hint')
   if (!select || !hint) return
+  const masks = document.getElementById('grounded-sam2-options')
+  if (masks) masks.hidden = select.value !== 'grounded-sam2'
+  loadMeshInputs()
   if (!jobRequiresScan(select.value)) {
     hint.textContent = 'Runs for the whole Place.'
     hint.dataset['tone'] = 'plain'
@@ -6904,8 +7123,11 @@ function renderToolbarSummary(queueJobs: WorldJob[]): void {
   const running = queueJobs.filter(job => job.status === 'queued' || job.status === 'processing').length
   setText('toolbar-project-name', world.name)
   setText('toolbar-scan-count', String(world.scans.length))
+  setText('toolbar-scan-unit', world.scans.length === 1 ? 'scan' : 'scans')
   // How many layer rows have something to show in this Place, not the number of layer types there are (F-19).
-  setText('toolbar-layer-count', String(layersWithContent(layerContent, drawnLayers())))
+  const layerCount = String(layersWithContent(layerContent, drawnLayers()))
+  setText('toolbar-layer-count', layerCount)
+  setText('toolbar-layer-unit', layerCount === '1' ? 'layer' : 'layers')
   // Job progress: the jobs finished out of every job the Place has, with a bar.
   setText('toolbar-job-count', `${finished} / ${queueJobs.length}`)
   const fill = document.getElementById('toolbar-job-fill')
@@ -7385,7 +7607,7 @@ function fitCamera(object: THREE.Object3D): void {
   box.getSize(size)
   const maxDim = Math.max(size.x, size.y, size.z, 1)
   const fov = camera.fov * (Math.PI / 180)
-  const distance = (maxDim / 2) / Math.tan(fov / 2) * 1.6
+  const distance = (maxDim / 2) / Math.tan(fov / 2) * 1.6 / Math.min(1, Math.max(0.52, camera.aspect * 1.25))
 
   camera.position.set(center.x + distance * 0.65, center.y + distance * 0.45, center.z + distance * 0.85)
   controls.target.copy(center)
@@ -7740,7 +7962,7 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
 // Unsaved edits live only in memory, so a reload or a leave would lose them. Ask first while an
 // edit is pending or still posting. With nothing pending the page is left alone.
 window.addEventListener('beforeunload', (event) => {
-  if (editSaves.pendingCount === 0 && !editSaves.inFlight) return
+  if (editSaves.pendingCount === 0 && !editSaves.inFlight && !editSaves.hasDraft()) return
   event.preventDefault()
   event.returnValue = ''
 })
@@ -7779,6 +8001,8 @@ function pickFromView(object: THREE.Object3D): void {
     roomView.openThing(viewThingOf(object))
     return
   }
+  const scan = scanForObject(object)
+  if (scan && sceneAuthoring.open() && sceneAuthoring.pick(scan.manifest.scanId, stableObjectId(resolveEditTarget(object)))) return
   const sheets = sheetLayout()
   selectEditableObject(object, !sheets)
   if (sheets) readyEditPanel()
@@ -7829,6 +8053,7 @@ function switchSidebarTab(name: string): void {
   }
   if (name === 'scans' || name === 'things') renderItemsPanel()
   if (name === 'things') renderThingsPanel()
+  sceneAuthoring.tab(name === 'things')
   if (name === 'photos') photoInventory.render()
   else photoInventory.clearFocus()
   if (name === 'world') renderProjectHierarchyEditor()
@@ -8542,6 +8767,8 @@ async function connectServerEvents(): Promise<void> {
         if (msg.type === EVENT.SCAN_ADDED && msg.replaced) reloadShownScan(msg.filename)
       } else if (msg.type === EVENT.SCAN_DELETED || msg.type === EVENT.SCANS_CLEARED) {
         void loadWorldProject()
+      } else if (msg.type === EVENT.SCENE_GRAPH_CHANGED) {
+        if (world && msg.worldId === world.worldId) sceneAuthoring.changed(msg.revision)
       } else if (msg.type === EVENT.WORLD_PATCHED) {
         // Another editor's patch (TAM-7), read and drawn unless it is drawn already: this editor's own, which its save
         // answered with, or one that came in with an answer (drawTakenWorld). Held is not drawn: the world can hold a patch
@@ -8555,6 +8782,7 @@ async function connectServerEvents(): Promise<void> {
       } else if (msg.type === EVENT.WORLD_JOB_UPDATE) {
         const wj: WorldJob = msg.job
         const t: WorldJobType = wj.type
+        if (wj.status === 'completed' && wj.worldId === world?.worldId) sceneAuthoring.changed()
         if (wj.scanId && (wj.status === 'completed' || wj.status === 'failed')) {
           refreshScanHealth(wj.scanId)
           void refreshScanStatus(wj.scanId)
@@ -8719,6 +8947,7 @@ function redrawPatchedScans(scanId: string | null, refusedMove: THREE.Object3D |
  */
 function drawTakenWorld(own: EditPatch | null = null, scans: Iterable<string | null> = [], refusedMove: THREE.Object3D | null = null): boolean {
   if (!world) return false
+  sceneAuthoring.changed()
   // The world can hold a scan's name and notes as another editor saved them (TAM-9): the rows are not built again.
   showWorldScanDetails()
   const redraw = new Set<string | null>(scans)

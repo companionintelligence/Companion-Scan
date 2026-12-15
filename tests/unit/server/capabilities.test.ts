@@ -242,6 +242,8 @@ test('resolution: no tool spec invents an env var the runners do not read', asyn
     // Read by server/splat/splatkit_train.ts's lookup, and documented in .env.example.
     'SPLATKIT_BIN',
     'PANOPTIC_PYTHON',
+    'GROUNDED_SAM2_PYTHON',
+    'SCAN_TAGS_PYTHON',
     'PANOPTIC_DIR',
     'SPLAT_DETECT_PYTHON',
     'SPLAT_DETECT_DIR',
@@ -497,6 +499,14 @@ test('probe: with versions off no COLMAP help is read, and the stages are judged
   const report = await probe({ present: ['/usr/bin/colmap'], path: '/usr/bin' })
   assertEquals(tool(report, 'colmap').colmapOptions, undefined)
   assertEquals(report.pipelines.find((p) => p.id === 'colmap-poses')!.status, 'ready')
+})
+
+test('pipelines: depth export needs the mask interpreter and makes no promise about generators', () => {
+  for (const installed of [false, true]) {
+    const p = assessPipelines([row('grounded-sam2-python', installed)]).find(x => x.id === 'object-mesh')!
+    assertEquals(p.status, installed ? 'ready' : 'blocked')
+    if (installed) assertStringIncludes(p.warnings.join(' '), 'separate environments')
+  }
 })
 
 test('pipelines: an unknown-torch interpreter (versions off) does not warn', () => {

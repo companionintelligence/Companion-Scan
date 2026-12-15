@@ -43,7 +43,18 @@ test('a 0.2.2 entry is read whole', () => {
     placement: 'scene-volume',
     sceneObjectId: 'volume-3',
     obb: FULL.obb,
+    worldRot: FULL.worldRot, captureIndex: 3,
   })
+})
+
+test('capture evidence is bounded, validated and never copies whole client entries', () => {
+  const view = { label: 'couch', worldPos: FULL.worldPos, captureTimestamp: 456, confidence: 0.8, bbox: [0,0,1,1] }
+  const [entry] = readSidecarDetections([{ ...FULL, bbox: [1,1,0,0], observationCount: 21, reviewedByUser: true,
+    captureObservations: [...Array(20).fill({ ...view, image: 'private' }), { ...view, confidence: 9 }] }])
+  assertEquals(entry!.bbox, undefined)
+  assertEquals(entry!.observationCount, 21)
+  assertEquals(entry!.reviewedByUser, true)
+  assertEquals(entry!.captureObservations, Array(15).fill(view))
 })
 
 test('an older entry is label, position and confidence; one with no label or no numeric position is no detection', () => {

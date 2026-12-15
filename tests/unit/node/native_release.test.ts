@@ -333,7 +333,8 @@ test('the desktop build signs only when asked, on main, in jobs that build nothi
   assert.match(wf, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}sign:\n {8}description: [^\n]+\n {8}required: false\n {8}default: false\n {8}type: boolean\n/m, 'signing is off unless asked for')
   assert.match(wf, /^permissions:\n {2}contents: read\n/m, 'every job reads by default')
   const jobs = workflowJobs(wf)
-  assert.deepEqual(Object.keys(jobs), ['build', 'sign-macos', 'sign-windows'])
+  assert.deepEqual(Object.keys(jobs), ['simulation', 'build', 'sign-macos', 'sign-windows'])
+  assert.doesNotMatch(jobs.simulation ?? '', /secrets\./, 'the simulation sees no secret')
   assert.doesNotMatch(jobs.build ?? '', /secrets\./, 'the build sees no secret')
   assert.match(jobs.build ?? '', /\n {8}if: inputs\.sign && github\.ref != 'refs\/heads\/main'\n[\s\S]*?exit 1\n/, 'signing off main stops the build')
   for (const id of ['sign-macos', 'sign-windows']) {
@@ -424,4 +425,34 @@ test('Server CI runs the pipeline smoke test after the server suite, and every f
     assert.ok(existsSync(fileURLToPath(new URL(specifier, pathToFileURL(script)))), `scripts/smoke-pipeline.mjs imports ${specifier}, which is not there`)
   }
   assert.ok(imports.length > 0, 'the imports were read: the smoke test imports the pipeline by path')
+})
+
+test('one mandatory simulation precedes every release build, including every matrix leg', () => {
+  const scripts = JSON.parse(read('package.json')).scripts
+  assert.equal(scripts['test:simulation'], 'node scripts/check-simulation.mjs && python3 -B scripts/check-simulation-poses.py && node scripts/test-simulation.mjs --server')
+  assert.equal(scripts['prebuild:public-site'], 'npm run test:simulation', 'manual Pages deployment')
+  // Explicit edges keep the simulation out of signing jobs and the package writer.
+  const releases = [
+    ['android-release', 'simulation', { build: 'simulation', sign: 'build', upload: 'sign' }],
+    ['desktop-build', 'simulation', { build: 'simulation', 'sign-macos': 'build', 'sign-windows': 'build' }],
+    ['ios-release', 'build', { sign: 'build' }],
+    ['quest-release', 'build', { sign: 'build' }],
+    ['native-release', 'prepare', { android: 'prepare', desktop: 'prepare', publish: '[prepare, desktop, android]' }],
+    ['docker-publish', 'build', { arm64: 'build', publish: '[build, arm64]' }],
+  ] as const
+  for (const [file, gate, dependencies] of releases) {
+    const wf = read(`.github/workflows/${file}.yml`).replace(/\r\n/g, '\n')
+    const jobs = workflowJobs(wf)
+    const job = jobs[gate] ?? ''
+    assert.equal(wf.match(/run: npm run test:simulation\n/g)?.length, 1, file)
+    assert.doesNotMatch(job, /^ {4}(?:if|continue-on-error|strategy):/m, file)
+    assert.ok(job.includes('run: python3 -m pip install -r scripts/requirements-vps-cpu.txt'), file)
+    assert.match(job, /node-version-file: \.node-version\n[\s\S]*?npm ci [^\n]*--include=dev[^\n]*\n[\s\S]*?run: npx playwright install --with-deps chromium\n {6}- name: Run release simulations\n {8}run: npm run test:simulation\n/, file)
+    assert.doesNotMatch(job.split('      - name: Run release simulations')[1]?.split('\n      - ')[0] ?? '', /continue-on-error|if:/, file)
+    for (const [id, needed] of Object.entries(dependencies)) {
+      const downstream = jobs[id] ?? ''
+      assert.ok(downstream.includes(`\n    needs: ${needed}\n`), `${file}: ${id} requires ${needed}`)
+      assert.doesNotMatch(downstream, /^ {4}if: .*\b(?:always|failure|cancelled)\(/m, file)
+    }
+  }
 })

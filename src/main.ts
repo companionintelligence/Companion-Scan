@@ -144,7 +144,6 @@ import type { UploadKind } from './ui/fp/upload-copy.ts'
 import { canFilm, filmCamera } from './capture/film-camera.ts'
 import { TRIPOD_COPY } from './ui/fp/tripod-copy.ts'
 import { sendIngest, type IngestProgress, type IngestRequest, type SaveTarget } from './capture/ingest-send.ts'
-import { distanceText } from './ui/ar-marks.ts'
 import { contextText } from './ui/fp/camera-copy.ts'
 import { linedUpWith } from './ui/fp/marks-copy.ts'
 import { COACH_COPY, Coach, SendingWatch, type CoachLine } from './capture/coach.ts'
@@ -183,7 +182,7 @@ import { startFailedNotice, startRefusedNotice } from './ui/stream-status.ts'
 import { isQueuedOffline } from './shared/offline-queue.ts'
 import { installRemoteLog } from './debug/remote-log'
 import { iconLabel, type LucideName } from './ui/icons'
-import { thingIsUnsure } from './ui/detection-facts'
+import { thingIsUnsure, detectionPositionText, detectionDistanceText } from './ui/detection-facts.ts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
 import { rememberSavedScan, savedNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
@@ -3079,7 +3078,7 @@ async function main() {
       confidence: det.confidence,
       unsure: thingIsUnsure(det, LOW_CONFIDENCE),
       lost,
-      distance: lost || !Number.isFinite(metres) ? null : distanceText(metres),
+      distance: detectionDistanceText(det, metres) || null,
     }, {
       rename: () => { void renameThing(key) },
       confirm: () => confirmThing(key),
@@ -5116,7 +5115,7 @@ let _inferDialogTimer: ReturnType<typeof setTimeout> | null = null
 /** #infer-dialog-title as index.html ships it: the title of a capture's result. */
 const INFER_DIALOG_TITLE = 'Latest scan'
 
-function showInferDialog(dets: Array<{ label: string; description: string; confidence: number; worldPos: { x: number; y: number; z: number } }>): void {
+function showInferDialog(dets: WorldDetection[]): void {
   const dialog = document.getElementById('infer-dialog')
   const body   = document.getElementById('infer-dialog-body')
   const close  = document.getElementById('infer-dialog-close')
@@ -5150,8 +5149,6 @@ function showInferDialog(dets: Array<{ label: string; description: string; confi
   // markup renders as a broken/blank row instead of the text the model returned.
   body.replaceChildren()
   for (const d of dets) {
-    const p = d.worldPos
-
     const row = document.createElement('div')
     row.className = 'scan-signal-row'
 
@@ -5171,9 +5168,11 @@ function showInferDialog(dets: Array<{ label: string; description: string; confi
 
     const pos = document.createElement('span')
     pos.className = 'scan-signal-pos'
-    pos.textContent = `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`
+    pos.textContent = detectionPositionText(d)
 
-    row.append(head, desc, pos)
+    row.append(head)
+    if (d.description?.trim() && d.description.trim().toLowerCase() !== d.label.trim().toLowerCase()) row.append(desc)
+    row.append(pos)
     body.appendChild(row)
   }
 

@@ -10,6 +10,8 @@ tests/fixtures
 public/models
 docs
 .test-run
+.runtime/grounded-sam2
+.runtime/scan-tags
 .claude
 .DS_Store
 *.log

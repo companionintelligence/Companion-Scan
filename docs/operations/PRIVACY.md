@@ -4,6 +4,15 @@
 review environments. Check the actual archive, deployment and third parties before entering store declarations.
 This is a source audit, separate from the [public privacy notice](https://ci.computer/privacy/companion-scan).
 
+**Visual positioning pilot.** The optional [camera query routes](../pipelines/visual-positioning.md)
+take two or three JPEGs with lens and tracking information. The scanner route sends the images and
+lens parameters to a private OpenVPS worker. The owner route processes them locally in memory against
+retained RGB-D frames. Neither route creates a query archive. Protect the worker network, disable
+request-body logging at proxies and obtain permission before sending images. Located GLB and GeoJSON
+downloads disclose object locations to anyone with viewer access, including visitors on open installs.
+The standard tagged download omits object Earth positions. See the
+[query tests](../../tests/unit/server/vps_map_routes.test.ts) and [download tests](../../tests/unit/server/scan_tags.test.ts).
+
 This is the "privacy note for store labels" of WP-15b step 1 and the conditions decision D15 was approved on: consent
 with an easy way to withdraw (Apple 5.1.1(ii)), no feature held back for saying no (5.1.1(ii)), a retention and deletion
 policy with a working deletion path (5.1.1(i)), minimisation (5.1.1(iii)), no camera frame sent to a hosted model without

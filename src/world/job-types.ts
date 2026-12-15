@@ -31,6 +31,8 @@ export const SCAN_REQUIRED_JOB_TYPES: readonly WorldJobType[] = [
   'place-register',
   'sensenova-vision',
   'panoptic-scan',
+  'grounded-sam2',
+  'object-mesh',
   'panoptic-lift',
   'floor-plan',
 ]

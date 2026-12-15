@@ -18,6 +18,7 @@ import type { FloorPlanFile, FloorPlanUnits, PlaceArea, Project, ScanManifest, W
 import { redactForAssist } from '../assist/assist_redaction.ts'
 import { calibrationScaleFromMeta } from '../calibration_fields.ts'
 import { floorPlanScaleKind, isUncalibratedScan, scaleKindOfScan, scenePlanSource, summarizePlan } from '../floor_plan.ts'
+import { readScanTags } from '../scan_tags.ts'
 import { readKeyframes } from '../splat/splat_train_dataset.ts'
 import { withDerivedAreas } from '../wp-a-projects.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
@@ -267,7 +268,14 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
         const file = path.join(deps.scansDir, name)
         try {
           const stat = await fs.stat(file)
-          models.push({ scan, bytes: stat.size, read: () => fs.readFile(file) })
+          models.push({
+            scan, bytes: stat.size, read: () => fs.readFile(file),
+            async tags() {
+              if (deps.beingDeleted?.(scan)) return undefined
+              const session = await deps.sessionDir(scan.sessionId)
+              return readScanTags(path.join(deps.scansDir, baseOf(scan.filename)), scan, session).catch(() => undefined)
+            },
+          })
           break
         } catch { /* a session-backed scan with no GLB */ }
       }
@@ -295,6 +303,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     const fresh = file ? await readJson(file) as WorldProject | null : await deps.findWorld(world.shareSlug)
     if (!fresh || fresh.worldId !== world.worldId || fresh.shareSlug !== world.shareSlug || fresh.projectId !== world.projectId ||
       !Array.isArray(fresh.scans) || JSON.stringify(fresh.editPatches) !== JSON.stringify(world.editPatches) ||
+      JSON.stringify(fresh.sceneGraph) !== JSON.stringify(world.sceneGraph) ||
       JSON.stringify(fresh.things) !== JSON.stringify(world.things) ||
       JSON.stringify(fresh.thingObservations) !== JSON.stringify(world.thingObservations) || !await deps.canRead(fresh)) return false
     const byId = new Map(fresh.scans.map(scan => [scan.scanId, scan]))

@@ -57,6 +57,8 @@ export interface HeadsetPatchHost {
   load(slug: string): Promise<WorldProject>
   /** Opens a socket to the server path `path`. */
   connect(path: string): Promise<WebSocket>
+  /** The scene's overlays changed on another device. */
+  sceneChanged?(world: WorldProject, revision: number): void
   /**
    * Holds a world a save was answered with, without drawing it: the screen shows the change already, and the world holds
    * no other editor's patch the page has not drawn.
@@ -297,9 +299,14 @@ export class HeadsetPatches {
     } catch {
       return
     }
-    if (!isRecord(message) || message['type'] !== EVENT.WORLD_PATCHED || typeof message['patchId'] !== 'string') return
+    if (!isRecord(message)) return
     const world = this.host.world()
     if (!world || message['worldId'] !== world.worldId) return
+    if (message['type'] === EVENT.SCENE_GRAPH_CHANGED && typeof message['revision'] === 'number') {
+      this.host.sceneChanged?.(world, message['revision'])
+      return
+    }
+    if (message['type'] !== EVENT.WORLD_PATCHED || typeof message['patchId'] !== 'string') return
     this.heard.add(message['patchId'])
     this.settle()
   }

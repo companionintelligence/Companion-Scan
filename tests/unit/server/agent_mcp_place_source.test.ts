@@ -420,6 +420,8 @@ test('fresh evidence rejects conflicting photo ownership, changed retention, hid
   await fs.rename(path.join(dir,'kf-00004.jpg'),jpeg)
   await fs.writeFile(file,JSON.stringify({...world,editPatches:[{targetId:'hidden',visible:false}]}))
   assert(!await initial.check())
+  await fs.writeFile(file,JSON.stringify({...world,sceneGraph:{revision:1}}))
+  assert(!await initial.check(), 'a reviewed identity changed during the read')
   await fs.writeFile(file,JSON.stringify({...world,scans:[]}))
   assert(!await initial.check())
   await fs.writeFile(file,JSON.stringify(world))

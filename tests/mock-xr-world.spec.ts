@@ -304,6 +304,49 @@ async function enterVr(page: Page): Promise<void> {
 test.describe('headset world editor on the emulated Quest', () => {
   test.setTimeout(90_000)
 
+  test('headset shows only current spatial overlays in the same scene', async ({ page }) => {
+    const world = () => ({ ...worldFixture(), sceneGraphSummary: { revision: 1, annotations: 2 } })
+    await mockWorldApi(page, { world })
+    let notify: (() => void) | undefined
+    let revision = 1
+    await page.routeWebSocket('**/events*', (socket) => {
+      notify = () => socket.send(JSON.stringify({ type: 'scene-graph-changed', worldId: 'world-headset', revision }))
+    })
+    const chair = {
+      id: 'thing-chair',
+      thingId: 'thing-chair',
+      label: 'Chair',
+      position: { x: 0, y: 1.2, z: -1.5 },
+      state: { power: 'off' },
+      observations: [],
+      stale: false,
+      reviewRequired: false,
+      temporal: false,
+    }
+    const annotations = [false, true].map((stale) => ({
+      nodeId: chair.id,
+      kind: 'dashboard',
+      title: 'Seat',
+      offset: { x: 0, y: 0.3, z: 0 },
+      stale,
+    }))
+    await page.route(/\/worlds\/[^/]+\/scene-graph(\?.*)?$/, (route) => {
+      expect(new URL(route.request().url()).searchParams.get('token')).toBe(TOKEN)
+      return route.fulfill({ json: { frame: 'scene', revision, nodes: [chair], annotations } })
+    })
+    await enterVr(page)
+    const positions = () =>
+      page.evaluate(() =>
+        (window as unknown as { __xrWorldTest: { overlays: () => number[][] } }).__xrWorldTest.overlays(),
+      )
+    await expect.poll(positions).toEqual([[0, 1.5, -1.5]])
+    await expect.poll(() => !!notify).toBe(true)
+    chair.position.x = 0.25
+    revision++
+    notify!()
+    await expect.poll(positions).toEqual([[0.25, 1.5, -1.5]])
+  })
+
   test('select a Thing, relabel it and move it, saving each change as a patch', async ({ page }) => {
     const captured = await mockWorldApi(page)
     await enterVr(page)

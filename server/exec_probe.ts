@@ -197,6 +197,8 @@ export type RunnerToolId =
   | 'splatkit'
   | 'panoptic-python'
   | 'panoptic-worker'
+  | 'scan-tags-python'
+  | 'grounded-sam2-python'
   | 'splat-detect-python'
   | 'splat-detect-dir'
   | 'lingbot-map-python'
@@ -315,6 +317,18 @@ export function runnerToolLookups(
         'On an Apple silicon Mac, install Xcode, fetch its Metal toolchain once (`xcodebuild -downloadComponent ' +
         'MetalToolchain`) and build it with `node scripts/native/build-splat-solver.mjs`, or set SPLATKIT_BIN. ' +
         'See docs/pipelines/splat-train.md — Backends.',
+    },
+    'scan-tags-python': {
+      id: 'scan-tags-python', kind: 'python', envVar: 'SCAN_TAGS_PYTHON',
+      fallbacks: [root + '.runtime/scan-tags/bin/python', root + '.runtime/scan-tags/Scripts/python.exe'],
+      remediation: 'Run npm run setup:scan-tags or set SCAN_TAGS_PYTHON (docs/pipelines/scan-tags.md).',
+    },
+    'grounded-sam2-python': {
+      id: 'grounded-sam2-python',
+      kind: 'python',
+      envVar: 'GROUNDED_SAM2_PYTHON',
+      fallbacks: [root + '.runtime/grounded-sam2/bin/python', root + '.runtime/grounded-sam2/Scripts/python.exe'],
+      remediation: 'Run npm run setup:grounded-sam2 or set GROUNDED_SAM2_PYTHON (docs/pipelines/grounded-sam2.md).',
     },
     'panoptic-python': {
       id: 'panoptic-python',

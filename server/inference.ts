@@ -380,7 +380,16 @@ export function mockAttributes(label: string, full = false): RawObjectFacts {
   return out
 }
 
+export class InferenceBusyError extends Error {}
+export class InferenceTimeoutError extends Error {}
+export class InvalidDetectionReply extends Error {}
+
+const COMPACT_PROMPT = "Return a JSON array of up to three prominent objects. Use this format for each object: {\"label\":\"chair\",\"bbox\":[0.25,0.1,0.8,0.9],\"confidence\":0.8}. Use simple nouns and [left,top,right,bottom] in fractions of image width and height from 0 to 1. If none return []. No prose."
+
 export class InferenceEngine {
+  readonly compact: boolean
+  private active = 0
+  get inFlight(): number { return this.active }
   /**
    * Which model is actually in use, for /health and logs.
    *
@@ -444,6 +453,7 @@ export class InferenceEngine {
     const env = options.env ?? ((name: string) => process.env[name])
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init))
     this._mode = inferenceModeFrom(env('INFERENCE_MODE'))
+    this.compact = this._mode === 'ollama' && env('OLLAMA_DETECTION_PROFILE') === 'compact'
     this.ollamaUrl = normalizeOllamaHost(env('OLLAMA_HOST'))
     this.ollamaModel = env('OLLAMA_MODEL') ?? DEFAULT_MODEL_TAG
     this.ollamaKey = env('OLLAMA_API_KEY')?.trim() || null
@@ -630,13 +640,19 @@ export class InferenceEngine {
    * cannot describe.
    */
   async infer(imageBytes: Uint8Array, request: InferRequest = {}): Promise<RawDetection[]> {
+    if (this.compact && this.active) throw new InferenceBusyError('Recognition is busy')
+    this.active++
     const started = Date.now()
-    const detections = request.mode === 'describe'
-      ? await this._describeDispatch(imageBytes, request.label)
-      : await this._inferDispatch(imageBytes)
-    this._lastInferMs = Date.now() - started
-    this._lastInferAt = Date.now()
-    return detections
+    try {
+      const detections = request.mode === 'describe'
+        ? await this._describeDispatch(imageBytes, request.label)
+        : await this._inferDispatch(imageBytes)
+      this._lastInferMs = Date.now() - started
+      this._lastInferAt = Date.now()
+      return detections
+    } finally {
+      this.active--
+    }
   }
 
   private _describeDispatch(imageBytes: Uint8Array, label: string | undefined): Promise<RawDetection[]> {
@@ -797,8 +813,18 @@ export class InferenceEngine {
   }
 
   private async _inferOllama(imageBytes: Uint8Array): Promise<RawDetection[]> {
-    const reply = await this._ollamaGenerate(SPATIAL_DETECTION_PROMPT, imageBytes, 'inference')
+    // Resize the inference copy only. The aspect ratio and normalized boxes stay in the capture frame.
+    if (this.compact) {
+      const { default: sharp } = await import('sharp')
+      imageBytes = await sharp(imageBytes, { limitInputPixels: 32_000_000 })
+        .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 80 }).toBuffer()
+    }
+    const reply = await this._ollamaGenerate(this.compact ? COMPACT_PROMPT : SPATIAL_DETECTION_PROMPT, imageBytes, 'inference')
     const detections = parseDetections(reply.text)
+    if (!detections.length && !/^(?:```(?:json)?\s*)?\[\s*\](?:\s*```)?$/i.test(reply.text.trim())) {
+      throw new InvalidDetectionReply('The detector did not return valid objects or an empty array')
+    }
     const withAttributes = detections.filter((det) => det.attributes !== undefined).length
     // Counts and timing only. The reply describes what is in a private room (F-07).
     console.log(
@@ -873,7 +899,8 @@ export class InferenceEngine {
     what: 'inference' | 'describe',
   ): Promise<{ text: string; seconds: string; tokens: number | null }> {
     const image = arrayBufferToBase64(imageBytes)
-    const options = { temperature: 0.1, num_ctx: OLLAMA_NUM_CTX, num_predict: this.numPredict }
+    const budget = this.compact && what === 'inference' ? Math.min(this.numPredict, 256) : this.numPredict
+    const options = { temperature: 0.1, num_ctx: OLLAMA_NUM_CTX, num_predict: budget }
     const closeReasoning = this._noThinkMethod === 'prefill'
     const route = closeReasoning ? '/api/chat' : '/api/generate'
     const payload = closeReasoning
@@ -901,7 +928,7 @@ export class InferenceEngine {
       })
     } catch (err) {
       if (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        throw new Error(`Ollama ${what} timed out after ${OLLAMA_TIMEOUT_MS / 1000}s (model: ${this.ollamaModel})`)
+        throw new InferenceTimeoutError(`Ollama ${what} timed out after ${OLLAMA_TIMEOUT_MS / 1000}s (model: ${this.ollamaModel})`)
       }
       throw err
     }
@@ -925,7 +952,7 @@ export class InferenceEngine {
     const tokens = typeof data.eval_count === 'number' ? data.eval_count : null
     if (data.done_reason === 'length') {
       console.warn(
-        `[engine] Ollama ${what} stopped at the ${this.numPredict}-token cap (OLLAMA_NUM_PREDICT): objects after the cut are lost`,
+        `[engine] Ollama ${what} stopped at the ${budget}-token cap (OLLAMA_NUM_PREDICT): objects after the cut are lost`,
       )
     }
     if (!text.trim() && typeof reasoning === 'string' && reasoning.length > 0) {

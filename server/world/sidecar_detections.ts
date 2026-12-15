@@ -20,7 +20,27 @@ import type {
   FactSource, LabelSource, ObjectBox, ObjectFacts, ObjectFactSources, ObjectOrigin, ObjectPlacement, Quat, Vec3,
 } from '../../src/world/types.ts'
 
+type Bbox = [number, number, number, number]
+interface CaptureObservation {
+  label: string
+  captureIndex?: number
+  captureTimestamp: number
+  confidence: number
+  worldPos: Vec3
+  bbox?: Bbox
+}
+
 export interface SidecarDetection {
+  worldRot?: Quat
+  bbox?: Bbox
+  bboxFormat?: 'normalized-xyxy'
+  captureIndex?: number
+  captureTimestamp?: number
+  lastSeenAt?: number
+  descriptionSource?: LabelSource
+  reviewedByUser?: boolean
+  observationCount?: number
+  captureObservations?: CaptureObservation[]
   /** As the client wrote it, not trimmed. Never empty. */
   label: string
   /** The detection's position in the scan frame (the AR session frame of the capture), metres. */
@@ -122,6 +142,45 @@ export function readFacts(value: unknown, sourcesValue: unknown): { facts: Objec
   return Object.keys(facts).length > 0 ? { facts, sources } : undefined
 }
 
+function readBbox(value: unknown): Bbox | undefined {
+  if (!Array.isArray(value) || value.length !== 4 || !value.every(n => finite(n) && n >= 0 && n <= 1)) return
+  const [x, y, x2, y2] = value
+  if (x < x2 && y < y2) return [x, y, x2, y2]
+}
+
+const index = (n: unknown): n is number => finite(n) && Number.isSafeInteger(n) && n >= 0
+
+function captureDetails(detection: SidecarDetection, raw: Record<string, unknown>) {
+  const rotation = readQuat(raw.worldRot)
+  if (rotation) detection.worldRot = rotation
+  if (index(raw.captureIndex)) detection.captureIndex = raw.captureIndex
+  if (finite(raw.captureTimestamp)) detection.captureTimestamp = raw.captureTimestamp
+  if (finite(raw.lastSeenAt)) detection.lastSeenAt = raw.lastSeenAt
+  if (typeof raw.descriptionSource === 'string' && LABEL_SOURCES.has(raw.descriptionSource)) {
+    detection.descriptionSource = raw.descriptionSource as LabelSource
+  }
+  if (typeof raw.reviewedByUser === 'boolean') detection.reviewedByUser = raw.reviewedByUser
+  const bbox = readBbox(raw.bbox)
+  if (bbox) {
+    detection.bbox = bbox
+    detection.bboxFormat = 'normalized-xyxy'
+  }
+  if (index(raw.observationCount)) detection.observationCount = raw.observationCount
+  if (!Array.isArray(raw.captureObservations)) return
+  for (const view of raw.captureObservations.slice(-16)) {
+    const worldPos = readVec3(view?.worldPos)
+    const label = shortText(view?.label, MAX_LABEL_CHARS)
+    if (!label || !worldPos || !finite(view.captureTimestamp) || !finite(view.confidence) ||
+        view.confidence < 0 || view.confidence > 1) continue
+    const box = readBbox(view.bbox)
+    detection.captureObservations ??= []
+    detection.captureObservations.push({
+      label, worldPos, confidence: view.confidence, captureTimestamp: view.captureTimestamp,
+      ...(index(view.captureIndex) ? { captureIndex: view.captureIndex } : {}), ...(box ? { bbox: box } : {}),
+    })
+  }
+}
+
 /** The detections of a sidecar's `detections` value, in order. Anything that is not a list gives none. */
 export function readSidecarDetections(value: unknown): SidecarDetection[] {
   if (!Array.isArray(value)) return []
@@ -137,6 +196,7 @@ export function readSidecarDetections(value: unknown): SidecarDetection[] {
       worldPos,
       confidence: finite(record['confidence']) ? record['confidence'] : null,
     }
+    captureDetails(detection, record)
     const objectId = record['objectId']
     if (isObjectId(objectId)) detection.objectId = objectId
     const description = typeof record['description'] === 'string' ? record['description'].trim().slice(0, MAX_DESCRIPTION_CHARS) : ''

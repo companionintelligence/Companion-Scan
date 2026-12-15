@@ -43,6 +43,29 @@ test('the file holds shapes, labels and kinds, and nothing that says where, what
   assert(primitives.some((p) => p.mode === 0), 'the point cloud is kept')
 })
 
+test('candidate tags have a position and view count without private evidence or a collider', async () => {
+  const candidate = {
+    objectId: 'rgbd-fixture', worldPos: { x: 1, y: 2, z: -3 }, label: 'plant', confidence: 0.86,
+    evidence: { source: 'grounded-sam2', basis: 'visible-depth',
+      observations: [{ file: 'kf-00001.jpg', private: 'crop-secret' }, { file: 'kf-00002.jpg' }, { file: 'kf-00002.jpg' }] },
+  }
+  const { glb } = await agentModel(world(), [{ scan: { ...SCAN, scaleKind: 'metric' }, placed: false, glb: await scanGlb(),
+    tags: { capture: [], candidates: [candidate, { ...candidate, label: 'person', objectId: 'rgbd-person' },
+      { ...candidate, objectId: 'rgbd-animal', label: 'animal', evidence: { source: 'megadetector-sam2',
+        temporalScope: 'sighting', observations: [{ file: 'kf-00003.jpg', private: 'crop-secret' }] } }],
+      summary: { private: 'crop-secret' }, warnings: [] },
+  }], options())
+  const json = glbJson(glb)
+  const plant = json.nodes?.find(n => n.extras?.label === 'plant') as { translation: number[]; extras: unknown; mesh?: number }
+  assertEquals(plant.translation, [1,2,-3])
+  assertEquals(plant.mesh, undefined)
+  assertEquals(plant.extras, { label: 'plant', kind: 'plant', candidate: true, supportingViews: 2 })
+  assertEquals(json.nodes?.find(n => n.extras?.label === 'animal')?.extras,
+    { label: 'animal', kind: 'animal', candidate: true, temporalScope: 'sighting', supportingViews: 1 })
+  assertEquals(json.nodes?.find(n => n.name === 'scan-1')?.extras?.scanUnits, 'm')
+  assert(!/crop-secret|kf-000|rgbd-fixture|"person"|observations3D|session-home/.test(JSON.stringify(json)))
+})
+
 test('values and pictures are in it only when switched on', async () => {
   const valued = await built({ values: true })
   assertEquals(valued.objects.map((o) => [o['label'], o['estimatedValue'], o['currency']]), [['chair', 450, 'USD'], ['lamp', undefined, undefined]])

@@ -24,7 +24,7 @@ import { apiUrl } from '../shared/api-base.ts'
 import { pathLengthM as walkedM } from '../shared/pose-math.ts'
 import { isServerSessionId } from '../shared/session-id.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
-import { detectionFactsLine, detectionSourceNote } from '../ui/detection-facts.ts'
+import { detectionFactsLine, detectionPositionText, detectionSourceNote } from '../ui/detection-facts.ts'
 
 export interface SummaryData {
   store: DetectionStore
@@ -152,7 +152,7 @@ function buildMarkdown(data: SummaryData): string {
     dets.forEach((d, i) => {
       // A tag placed by hand or an object of the room setup has no model confidence: the cell says where it came from.
       const conf = detectionSourceNote(d) ?? `${Math.round(d.confidence * 100)}%`
-      const pos  = `(${d.worldPos.x.toFixed(2)}, ${d.worldPos.y.toFixed(2)}, ${d.worldPos.z.toFixed(2)})`
+      const pos = detectionPositionText(d)
       const captIdx = (d.captureIndex != null) ? `#${d.captureIndex}` : '—'
       const ts = d.captureTimestamp
         ? new Date(d.captureTimestamp).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })

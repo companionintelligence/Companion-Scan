@@ -320,11 +320,11 @@ test('a describe reply with no JSON object answers no detection, not an error', 
   assertEquals(await engine.infer(IMAGE, { mode: 'describe' }), [])
 })
 
-test('a reply that spent the whole cap reasoning gives no detections, and the cap comes from OLLAMA_NUM_PREDICT', async () => {
+test('a reply that spent the cap reasoning fails recognition and the cap comes from OLLAMA_NUM_PREDICT', async () => {
   const stub = stubOllama([{ name: 'gemma4:e4b' }], () => ({ response: '', thinking: 'Let me look at the image...', eval_count: 4096, done_reason: 'length' }))
   const engine = await ollamaEngine('gemma4:e4b', stub, { OLLAMA_NUM_PREDICT: '4096' })
   assertEquals(engine.numPredict, 4096)
-  assertEquals(await engine.infer(IMAGE), [])
+  await (await import('node:assert/strict')).rejects(engine.infer(IMAGE), /did not return valid objects/)
   assertEquals(stub.seen[0]!.body.options.num_predict, 4096)
 })
 
@@ -502,4 +502,27 @@ test('with a key, a redirect is not followed, so no call goes on to another addr
     front.close()
     elsewhere.close()
   }
+})
+
+test('compact mode bounds work, preserves the frame aspect and frees a busy slot after failure', async () => {
+  const { rejects } = await import('node:assert/strict')
+  const { default: sharp } = await import('sharp')
+  const bytes = await sharp({ create: { width: 1280, height: 720, channels: 3, background: 'blue' } }).jpeg().toBuffer()
+  let response = 'not a detection result'
+  const stub = stubOllama([{ name: 'qwen3-vl:4b' }], () => ({ message: { content: response } }))
+  const engine = await ollamaEngine('qwen3-vl:4b', stub, { OLLAMA_DETECTION_PROFILE: 'compact' })
+  const first = engine.infer(bytes)
+  assertEquals(engine.inFlight, 1)
+  await rejects(engine.infer(bytes), /busy/)
+  await rejects(first, /did not return valid objects/)
+  assertEquals(engine.inFlight, 0)
+  const body = stub.seen[0]!.body
+  assertEquals(body.options.num_predict, 256)
+  const sent = await sharp(Buffer.from(body.messages[0].images[0], 'base64')).metadata()
+  assertEquals([sent.width, sent.height], [640, 360])
+  response = '[]'
+  assertEquals(await engine.infer(bytes), [])
+  response = DETECT_REPLY
+  assertEquals((await engine.infer(bytes)).length, 2)
+  assertEquals(engine.inFlight, 0)
 })

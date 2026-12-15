@@ -371,6 +371,14 @@ export function toolSpecs(home: string): ToolSpec[] {
         parse: (stdout, stderr) => firstLine(`${stdout}\n${stderr}`),
       },
     }),
+    row(L['scan-tags-python'], {
+      label: 'Scan tags and IFC interpreter',
+      usedBy: 'RF-DETR-Seg Nano, BioCLIP 2 and architectural IFC4 exports',
+    }),
+    row(L['grounded-sam2-python'], {
+      label: 'Grounded SAM 2 interpreter',
+      usedBy: 'grounded-sam2 for masks and object-mesh for depth or crop extraction',
+    }),
     row(L['panoptic-python'], {
       label: 'Panoptic venv interpreter',
       usedBy: 'panoptic-scan — per-keyframe segmentation (Mask2Former)',
@@ -921,6 +929,20 @@ export function assessPipelines(
       label: 'Splat training — Spirula (optional backend)',
       requires: ['spirula'],
       warn: () => vulkanWarnings('Spirula'),
+    },
+    {
+      id: 'grounded-sam2',
+      label: 'Grounded SAM 2 instance masks',
+      requires: ['grounded-sam2-python'],
+      warn: () => torchless('grounded-sam2-python')
+        ? ['GROUNDED_SAM2_PYTHON has no torch. Run npm run setup:grounded-sam2.']
+        : ['The worker checks the two cached checkpoints at job start.'],
+    },
+    {
+      id: 'object-mesh',
+      label: 'Object GLB from visible depth',
+      requires: ['grounded-sam2-python'],
+      warn: () => ['Requires a current mask with registered depth and NumPy, SciPy and Pillow. Generators have separate environments.'],
     },
     {
       id: 'panoptic-scan',

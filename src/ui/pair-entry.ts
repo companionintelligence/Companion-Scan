@@ -104,13 +104,13 @@ export function enterCodeLink(doc: Document): HTMLAnchorElement {
 }
 
 /** Explicit phone action. No camera permission is requested while the choices are being drawn. */
-export function scanPairButton(doc: Document, beforeScan?: () => void): HTMLButtonElement {
+export function scanPairButton(doc: Document, beforeScan?: () => void, label = SCAN_QR_LABEL): HTMLButtonElement {
   const button = doc.createElement('button')
   button.type = 'button'
   button.className = 'cs-btn cs-pair'
   button.setAttribute('aria-haspopup', 'dialog')
   button.innerHTML = icon('qr', { size: '22px' })
-  button.append(SCAN_QR_LABEL)
+  button.append(label)
   button.addEventListener('click', () => {
     beforeScan?.()
     openScanPairDialog({ scan: true })
@@ -126,6 +126,19 @@ export function phonePairButton(doc: Document, expectedServer?: string, beforeSc
   const entry = fpButton(doc, { label: SCAN_QR_LABEL, icon: 'qr-code', kind: 'secondary', block: true, onClick: () => {
     beforeScan?.()
     openScanPairDialog({ scan: true, expectedServer })
+  } })
+  entry.setAttribute('aria-haspopup', 'dialog')
+  return entry
+}
+
+/** A phone with a saved server can use the short code without requesting camera permission. */
+export function phoneCodeButton(doc: Document, beforeOpen?: () => void): HTMLButtonElement | null {
+  const expectedServer = apiBase()
+  if (!expectedServer || !isCapacitorShell() || isGuestLink(doc)) return null
+  const entry = fpButton(doc, { label: 'Enter code', icon: 'keyboard', kind: 'text', block: true, onClick: () => {
+    if (apiBase() !== expectedServer) return
+    beforeOpen?.()
+    openScanPairDialog({ expectedServer })
   } })
   entry.setAttribute('aria-haspopup', 'dialog')
   return entry

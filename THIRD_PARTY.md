@@ -5,11 +5,11 @@ Every direct dependency declared in this repository's manifests — both
 each group. Transitive dependencies are not listed; resolve them with your
 package manager's own `licenses` command.
 
-**28 direct dependencies** across 5 licence groups.
+**29 direct dependencies** across 5 licence groups.
 
 | Licence | Count |
 | --- | ---: |
-| MIT | 20 |
+| MIT | 21 |
 | Apache-2.0 | 5 |
 | BSD-2-Clause | 1 |
 | not declared in package metadata | 1 |
@@ -37,6 +37,7 @@ package manager's own `licenses` command.
 18. [`iwer`](https://github.com/meta-quest/immersive-web-emulation-runtime#readme) `2.4.0` — dev
 19. [`jimp`](https://github.com/jimp-dev/jimp#readme) `1.6.1` — dev
 20. [`vite`](https://vite.dev) `8.3.0` — dev
+21. [`fflate`](https://github.com/101arrowz/fflate) `0.8.3` — server runtime
 
 ## Apache-2.0
 
@@ -57,6 +58,12 @@ package manager's own `licenses` command.
 ## first-party (internal)
 
 1. [`@companionintelligence/video-kit`](https://github.com/companionintelligence/Companion-Scan) `^0.1.0` — dev
+
+## Optional server tools
+
+[Unsplat](https://github.com/bhqanhuit/unsplat/tree/dbffbe4878eed90f3f2655362b10a21e1abb923e)
+is MIT licensed, copyright 2026 Bùi Huỳnh Quốc Anh. The [download](tests/unit/server/unsplat.test.ts)
+includes its licence whenever it includes the upstream tools.
 
 ## Not in any manifest
 

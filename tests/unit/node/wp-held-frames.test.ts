@@ -1581,7 +1581,7 @@ test('the row says frames wait, how long they are kept, and that a sign-in is wa
   assert.equal(row({ streaming: false, signInNeeded: true, held: 30 }), `On. Not sending: sign in to send camera frames. ${thirty}`)
   assert.equal(row({ streaming: false, held: 30, sending: true }), `On. Sending the frames kept on this phone. ${thirty}`)
   assert.equal(row({ streaming: false, held: 0, sending: true }), 'On. Not sending right now.')
-  assert.equal(row({ state: 'withdrawn', held: 3 }), 'Off. Nothing is sent.')
+  assert.equal(row({ state: 'withdrawn', held: 3 }), 'Keyframe sharing is off. Server recognition can still send images when enabled.')
 })
 
 test('one banner says what the upload queue holds and what frames a sign-in would send', () => {

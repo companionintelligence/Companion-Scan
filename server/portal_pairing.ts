@@ -624,9 +624,9 @@ const BY_HAND = 'Or by hand, on a CI-Portal that has Companion Scan servers: add
   'Self-hosted, as a Companion Scan server, and set PORTAL_APPLIANCE_AUDIENCE to the resource value it shows.'
 
 /** A CI-Portal from before Companion Scan servers (its migration 0102) offers a Memory instead, and has no other way in. */
-const NO_SCAN_KIND = 'If the page it opens offers to add a Companion Memory instead, choose Cancel there: that CI-Portal has ' +
-  'no Companion Scan servers yet, so it can neither pair this server nor add it by hand. Until it can, the apps reach ' +
-  'this server by its address, typed into their settings, and sign in with a code at /authenticate/device.'
+const NO_SCAN_KIND = 'If CI-Portal offers to add a Companion Memory instead, choose Cancel there. ' +
+  'Until CI-Portal supports Scan, it can neither pair this server nor add it by hand. Enter the server address ' +
+  'in app settings and sign in with a code at /authenticate/device.'
 
 /** The page another allowlisted account sees: Pair again moves the pairing, and cuts the first account's apps off. */
 const PAIRED_BY_ANOTHER = 'This server is paired with another Companion Account. Only the apps of the account that ' +
@@ -661,7 +661,7 @@ function settingNote(deps: PortalPairingDeps): string | null {
 function pairingFacts(pairing: PortalPairing): string {
   return `<dl>
   <dt>CI-Portal</dt><dd>${esc(pairing.portal)}</dd>
-  <dt>Id</dt><dd>${esc(pairing.deviceId)}</dd>
+  <dt>Server ID</dt><dd>${esc(pairing.deviceId)}</dd>
   <dt>Since</dt><dd>${esc(pairing.pairedAt)}</dd>
 </dl>`
 }
@@ -683,8 +683,8 @@ function ownerBody(view: {
     parts.push(`<p class="problem">This server was paired with ${esc(pairing.portal)}, but it signs in with ` +
       `${esc(portalOrigin ?? 'no Portal')} now, so that pairing is not used. Pair again.</p>`, pairingFacts(pairing))
   } else if (pairing.pairedBy === session.sub) {
-    parts.push('<p>This server is paired with your Companion Account. The apps you sign in to CI-Portal with this ' +
-      'account can use it: pick it when you approve the device.</p>', pairingFacts(pairing))
+    parts.push('<p>This server is paired with your Companion Account. ' +
+      'Choose it when you approve a device in CI-Portal.</p>', pairingFacts(pairing))
   } else if (pairing.pairedBy === null) {
     parts.push(`<p>${esc(PAIRED_BY_UNKNOWN)}</p>`, pairingFacts(pairing))
   } else {
@@ -696,8 +696,8 @@ function ownerBody(view: {
     // On a Hub nothing is wrong: there is nothing to pair. Anything else is a setting to fix.
     parts.push(deps.onHub ? `<p>${esc(refusal)}</p>` : `<p class="problem">${esc(refusal)}</p>`)
   } else if (address.ok) {
-    parts.push(`<p>Pair opens CI-Portal, which asks you to add this server to your account as a Companion Scan server, at ` +
-      `${esc(address.origin)}, and then sends you back here. ${esc(NO_SCAN_KIND)}</p>`)
+    parts.push(`<p>Add <strong>${esc(address.origin)}</strong> as a Companion Scan server in CI-Portal. You’ll return here after pairing.</p>`)
+    parts.push(`<p class="guide">${esc(NO_SCAN_KIND)}</p>`)
     parts.push(`<form method="post" action="${PORTAL_PAIRING_PATH}">
   <input type="hidden" name="form_token" value="${esc(token)}">
   <div class="buttons"><button type="submit" name="decision" value="pair">${pairing === null ? 'Pair with Companion Account' : 'Pair again'}</button></div>
@@ -706,11 +706,11 @@ function ownerBody(view: {
   if (pairing !== null) {
     parts.push(`<form method="post" action="${PORTAL_PAIRING_PATH}">
   <input type="hidden" name="form_token" value="${esc(token)}">
-  <p>Unpair to stop taking the tokens addressed to this pairing at once. Remove the server in CI-Portal too (User settings &gt; Self-hosted, in the account that paired it), so its apps stop offering it.</p>
+  <p>Unpair to stop accepting this pairing’s tokens immediately. To hide this server in apps, also remove it from the paired account in CI-Portal under User settings &gt; Self-hosted.</p>
   <div class="buttons"><button type="submit" name="decision" value="unpair" class="secondary">Unpair</button></div>
 </form>`)
   }
-  if (!deps.onHub) parts.push(`<p class="muted">${esc(BY_HAND)}</p>`)
+  if (!deps.onHub) parts.push(`<details><summary>Pair manually</summary><p>${esc(BY_HAND)}</p></details>`)
   return parts.join('\n')
 }
 

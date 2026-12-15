@@ -28,6 +28,7 @@ import { photoSummary, readiness, searchSightings, searchSightingsInput } from '
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { z } from 'zod'
+import { sceneGraphForAgent, sceneOutput } from './scene_read.ts'
 import type { PlaceArea, ScanManifest, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { activeMemberForToken } from '../world/world_access.ts'
@@ -110,6 +111,8 @@ export interface StoredModel {
   scan: ScanManifest
   bytes: number
   read(): Promise<Uint8Array>
+  /** Loaded only for a requested model after the size and membership checks. */
+  tags?(): Promise<import('../scan_tags.ts').ScanTags | undefined>
 }
 
 /** What one caller may read. main.ts builds it per request from the caller's viewer tokens. */
@@ -147,6 +150,7 @@ export interface PlaceSource {
 
 export interface AgentMcpOptions {
   source: PlaceSource
+  sceneGraph?: (world:WorldProject)=>Promise<import('../../src/world/scene-graph.ts').SceneGraph>
   /** No image, model, exact position or monetary value, even if enabled server-wide. */
   factsOnly?: boolean
   /** Whether get_scan_photo is offered: camera frames then leave this server for the agent's model provider. */
@@ -524,6 +528,29 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
           : links.length ? ['No scan is placed in the Place frame, so there is no whole-Place file: each file is in its own frame.'] : []),
       ],
     })
+  })
+
+  const readScene = options.sceneGraph
+  if (!factsOnly && readScene) server.registerTool('query_scene_graph', {
+    title: 'Inspect objects and relationships',
+    description: 'Look up the current scene by label or node ID. Returns reviewed links, state and candidate objects. Use node IDs from this tool to refresh a selection. A candidate is not a confirmed identity.',
+    inputSchema: {
+      place: placeArg,
+      id: z.string().min(1).max(200).optional().describe('A node ID returned by query_scene_graph.'),
+      label: z.string().min(1).max(120).optional(),
+      relation: z.string().min(1).max(32).optional().describe('For example part-of, controls, on, inside or near.'),
+      limit: z.number().int().min(1).max(50).optional(),
+    },
+    outputSchema: sceneOutput,
+    annotations: { title: 'Inspect objects and relationships', ...READ_ONLY },
+  }, async ({place,...query})=>{
+    const world = await resolvePlace(source, place)
+    if (typeof world === 'string') return refusal(world)
+    try {
+      const inputs = await source.scans(world)
+      const graph = await readScene(world)
+      return await observedAnswer(world, inputs, sceneGraphForAgent(world.shareSlug, graph, query))
+    } catch { return refusal('Could not verify the current scene. Retry after the scans finish loading.') }
   })
 
   server.registerTool('find_object', {

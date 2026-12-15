@@ -49,7 +49,7 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
   if (active?.open) return active
   const body = document.createElement('div')
   body.className = 'cs-portal'
-  const dialog = openShellDialog('Sign in with a QR code', [body])
+  const dialog = openShellDialog(options.scan ? 'Sign in with a QR code' : 'Sign in with a code', [body])
   active = dialog
   let task: AbortController | undefined
   const close = () => { task?.abort(); dialog.close() }
@@ -135,8 +135,11 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
   function choose(problem?: string): void {
     task?.abort()
     const instruction = text('On your computer, open Account in Companion Scan and choose “Sign in another device”.')
-    show(...(problem ? [alert(problem)] : []), instruction, button('Scan QR code', scan, true))
     const server = options.expectedServer || apiBase()
+    const manual = !options.scan && !!server
+    const camera = button('Scan QR code', scan, !manual)
+    show(...(problem ? [alert(problem)] : []), instruction)
+    if (!manual) body.append(camera)
     if (!server) {
       body.append(button('Add server to enter a code', setServer))
       return
@@ -144,7 +147,7 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     const form = document.createElement('form')
     form.className = 'cs-server-form'
     const label = document.createElement('label')
-    label.textContent = 'Or enter the 8 letters on your computer'
+    label.textContent = manual ? 'Enter the 8 letters on your computer' : 'Or enter the 8 letters on your computer'
     const input = document.createElement('input')
     input.placeholder = 'ABCD-EFGH'
     input.autocapitalize = 'characters'
@@ -156,7 +159,7 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     label.append(input)
     const submit = document.createElement('button')
     submit.type = 'submit'
-    submit.className = 'cs-btn'
+    submit.className = manual ? 'cs-btn cs-btn-primary' : 'cs-btn'
     submit.textContent = 'Use code'
     form.append(label, submit)
     form.addEventListener('submit', e => {
@@ -169,6 +172,10 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
       }
     })
     body.append(form, text(new URL(server).host, 'cs-portal-countdown'))
+    if (manual) {
+      body.append(camera)
+      input.focus()
+    }
   }
 
   function scan(): void {

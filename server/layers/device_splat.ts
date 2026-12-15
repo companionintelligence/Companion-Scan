@@ -50,7 +50,7 @@
  * the layer's size. The route runs one at a time.
  */
 import { Document, Primitive } from '@gltf-transform/core'
-import { parsePlyHeader } from '../splat/splat_ply_stats.ts'
+import { parsePlyHeader, SPLAT_PLY_PROPERTIES } from '../splat/splat_ply_stats.ts'
 import { EXPORT_SPLAT_BUDGET, type ExportSplatBudget } from './export_layers.ts'
 import { KHR_GAUSSIAN_SPLATTING, KHRGaussianSplatting, SPLAT_ATTRIBUTE_PREFIX } from './khr_gaussian_splatting.ts'
 import { splatLayerFromDocument, splatLayerPlacement, type SplatPlacement } from './splat_layer.ts'
@@ -77,11 +77,6 @@ export const OWN_SESSION_NOTE = 'it was made from a capture of its own, so nothi
 
 /** The longest PLY header read, as server/splat/splat_ply_stats.ts reads one. A degree-3 3DGS header is about 2 KiB. */
 const HEADER_MAX_BYTES = 64 * 1024
-
-/** The properties a splat cannot do without. f_rest_* come on top, and nx, ny, nz and any other float are passed over. */
-const REQUIRED_PROPERTIES = [
-  'x', 'y', 'z', 'f_dc_0', 'f_dc_1', 'f_dc_2', 'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3',
-] as const
 
 /** f_rest coefficients per colour channel for SH degree 0 to 3. */
 const REST_PER_CHANNEL = [0, 3, 8, 15] as const
@@ -209,7 +204,7 @@ export function readDeviceSplatHeader(head: Uint8Array, budget: ExportSplatBudge
     if (offsets.has(name)) throw badHeader(`Its PLY header names the property ${name} twice.`)
     offsets.set(name, index * 4)
   }
-  const missing = REQUIRED_PROPERTIES.filter((name) => !offsets.has(name))
+  const missing = SPLAT_PLY_PROPERTIES.filter((name) => !offsets.has(name))
   if (missing.length > 0) throw badHeader(`Its PLY has no ${missing.join(', ')}: it is not a Gaussian splat as SplatKit writes one.`)
   const rest = header.propertyNames.filter((name) => name.startsWith('f_rest_'))
   const shDegree = REST_PER_CHANNEL.findIndex((perChannel) => perChannel * 3 === rest.length)
@@ -262,7 +257,7 @@ export function checkDeviceSplatHeader(head: Uint8Array, opts: DeviceSplatReadOp
 }
 
 /** Where in a row each property a splat needs is. */
-type RowOffsets = Record<(typeof REQUIRED_PROPERTIES)[number], number>
+type RowOffsets = Record<(typeof SPLAT_PLY_PROPERTIES)[number], number>
 
 /** Rows decoded into the layer's arrays, turned into the scan frame as they come. */
 class RowWriter {
@@ -278,7 +273,7 @@ class RowWriter {
 
   constructor(header: DeviceSplatHeader, count: number, background: number) {
     const at = (name: string) => header.offsets.get(name)!
-    this.o = Object.fromEntries(REQUIRED_PROPERTIES.map((name) => [name, at(name)])) as RowOffsets
+    this.o = Object.fromEntries(SPLAT_PLY_PROPERTIES.map((name) => [name, at(name)])) as RowOffsets
     this.perChannel = REST_PER_CHANNEL[header.shDegree]!
     this.rest = Array.from({ length: this.perChannel * 3 }, (_, k) => at(`f_rest_${k}`))
     this.signs = Array.from({ length: this.perChannel }, (_, c) => restSign(c))

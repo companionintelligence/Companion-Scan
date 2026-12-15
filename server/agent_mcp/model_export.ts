@@ -15,6 +15,7 @@
 import { type Accessor, type Buffer as GltfBuffer, Document, type mat4, type Material, type Mesh, type Node as GltfNode, NodeIO } from '@gltf-transform/core'
 import type { ScanManifest, WorldProject } from '../../src/world/types.ts'
 import { normalizeThingLabel, scanTakesPartInThingMatching } from '../thing_match.ts'
+import type { ScanTags } from '../scan_tags.ts'
 import { composeWorldDocument, readScanGlb } from '../world_export.ts'
 import { cutNames, oneLine } from './answer_contract.ts'
 import type { AgentMcpOptions } from './mcp_server.ts'
@@ -29,6 +30,7 @@ export interface AgentModelScan {
   /** Measured in the Place frame (thing matching's rule): it stands where the Place puts it, else in its own frame. */
   placed: boolean
   glb: Uint8Array
+  tags?: ScanTags
 }
 
 export interface AgentModelOptions {
@@ -76,10 +78,12 @@ class Rebuild {
     const label = typeof extras['label'] === 'string' ? oneLine(extras['label']) : ''
     if (label) {
       const kind = normalizeThingLabel((typeof extras['aiLabel'] === 'string' && extras['aiLabel']) || label)
-      if (NOT_PLACE_CONTENTS.has(kind)) return null
+      if (NOT_PLACE_CONTENTS.has(kind) || NOT_PLACE_CONTENTS.has(normalizeThingLabel(label))) return null
       name = `object-${++this.objects}`
       described['label'] = label
       described['kind'] = oneLine(kind)
+      if (typeof extras.sceneNodeId === 'string' && /^[A-Za-z0-9_.:-]{1,180}$/.test(extras.sceneNodeId))
+        described.sceneNodeId = extras.sceneNodeId
       const facts = this.options.values ? extras['facts'] as { estimatedValue?: unknown; currency?: unknown } | undefined : undefined
       if (typeof facts?.estimatedValue === 'number') {
         described['estimatedValue'] = facts.estimatedValue
@@ -91,7 +95,21 @@ class Rebuild {
     } else if (typeof extras['semanticLabel'] === 'string' && KIND_WORD.test(extras['semanticLabel'])) {
       described['kind'] = extras['semanticLabel']
     }
-    const mesh = this.mesh(source.getMesh())
+    // A tag proxy shows where the observation was made. Only its transform belongs in the agent file.
+    const overlay = source.getMesh()?.getExtras().role === 'tag-overlay'
+    if (label && Array.isArray(extras.observations3D)) {
+      described.candidate = extras.reviewedByUser !== true
+      if (extras.temporalScope === 'sighting') described.temporalScope = 'sighting'
+      const frames = new Set<string>()
+      for (const entry of extras.observations3D) {
+        if (!Array.isArray(entry?.observations)) continue
+        for (const view of entry.observations) {
+          if (typeof view?.file === 'string' && /^kf-\d+\.jpe?g$/i.test(view.file)) frames.add(view.file)
+        }
+      }
+      if (frames.size) described.supportingViews = frames.size
+    }
+    const mesh = overlay ? null : this.mesh(source.getMesh())
     // A detection's box is only its true size when the AR runtime measured it (`dimensionsEstimated: false`).
     if (label && mesh) described['sizeMeasured'] = extras['dimensionsEstimated'] === false
     const children = source.listChildren().map((child) => this.node(child)).filter((child) => child !== null)
@@ -188,13 +206,14 @@ export async function agentModel(world: WorldProject, scans: readonly AgentModel
     things: world.things ?? [],
     thingObservations: world.thingObservations ?? [],
     editPatches: world.editPatches ?? [],
-  }, stored)
+  }, stored, { tags: new Map(scans.flatMap(({ scan, tags }) => tags ? [[scan.scanId, tags] as const] : [])) })
   const placed = new Map(scans.map(({ scan, placed }) => [scan.scanId, placed]))
 
   const write = async (points: boolean): Promise<Uint8Array> => {
     const rebuild = new Rebuild(options, points)
     const scene = rebuild.doc.createScene()
     rebuild.doc.getRoot().setDefaultScene(scene)
+    const scale = new Map(scans.map(({ scan }) => [scan.scanId, scan.scaleKind]))
     for (const root of composed.doc.getRoot().getDefaultScene()!.listChildren()) {
       // Only the scans' own roots: the export's Thing nodes repeat the objects the scans hold.
       const scanId = root.getExtras()['scanId']
@@ -204,7 +223,10 @@ export async function agentModel(world: WorldProject, scans: readonly AgentModel
         const copy = rebuild.node(child)
         if (copy) node.addChild(copy)
       }
-      rebuild.described.push({ node, extras: { scan: scanId, frame: placed.get(scanId) ? 'place' : 'scan' } })
+      const units = scale.get(scanId)
+      rebuild.described.push({ node, extras: { scan: scanId, frame: placed.get(scanId) ? 'place' : 'scan',
+        ...(units ? { scanUnits: units === 'metric' ? 'm' : units === 'estimated-metric' ? 'm-estimated' : 'arbitrary' } : {}),
+      } })
       scene.addChild(node)
     }
     // glTF allows no empty list of scene nodes.
@@ -244,7 +266,7 @@ export async function handleAgentModelRequest(options: AgentMcpOptions, place: s
   const tooLarge = () => refuse(413, filename === null ? 'The whole Place is too large for one file: take its scans\' files one by one.' : 'This scan is too large to send as a 3D model.')
   if (wanted.reduce((sum, model) => sum + model.bytes, 0) > MAX_SOURCE_BYTES) return tooLarge()
   const scans: AgentModelScan[] = []
-  for (const model of wanted) scans.push({ scan: model.scan, placed: scanTakesPartInThingMatching(model.scan), glb: await model.read() })
+  for (const model of wanted) scans.push({ scan: model.scan, placed: scanTakesPartInThingMatching(model.scan), glb: await model.read(), tags: await model.tags?.() })
   try {
     const { glb, unreadable } = await agentModel(world, scans, {
       photos: options.photos,
@@ -252,6 +274,14 @@ export async function handleAgentModelRequest(options: AgentMcpOptions, place: s
       redact: (value) => source.redact(value, [world]),
     })
     if (unreadable.length === scans.length) return refuse(422, 'The stored 3D model could not be read.')
+    // A tag, Place membership, or grant may have changed while rebuilding the file.
+    if (source.observationsCurrent) {
+      const requested = new Set(wanted.map(({ scan }) => scan.scanId))
+      const inputs = (await source.scans(world)).filter(({ scan }) => requested.has(scan.scanId))
+      if (inputs.length !== requested.size || !await source.observationsCurrent(world, inputs)) {
+        return refuse(409, 'The available scans changed. Request the model again.')
+      }
+    }
     return new Response(new Uint8Array(glb), {
       headers: {
         'Content-Type': 'model/gltf-binary',

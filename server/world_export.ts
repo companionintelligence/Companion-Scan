@@ -80,6 +80,7 @@
  * Thing and ThingObservation from src/world/types.ts. Nothing new is defined
  * here except the result shape.
  */
+import { addScanTags, markSupportedPoints, withSenseNovaContext, type ScanTags } from './scan_tags.ts'
 import { Document, getBounds, type mat4, type Node as GltfNode, NodeIO, type Scene } from '@gltf-transform/core'
 import { KHRDracoMeshCompression } from '@gltf-transform/extensions'
 import { mergeDocuments, prune, unpartition } from '@gltf-transform/functions'
@@ -110,6 +111,8 @@ import { isTriangleMode, movedTagMatrix, type TagNodeFrames } from '../src/share
 import { type ObjectEdit, type ScanObjectEdits, scanObjectEdits } from '../src/shared/scan-object-edits.ts'
 import { applyTagFieldsPatch, readTagFields } from '../src/shared/tag-fields.ts'
 import { scanEarthPose, toScanGeoPose } from '../src/world/scan-geo.ts'
+import { objectEarthFrame } from '../src/world/object-earth.ts'
+import { attachSceneGraph } from './scene_graph/integration.ts'
 import type { EditPatch, ObjectFacts, ObjectFactSources, ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
 
 export interface WorldExportResult {
@@ -130,6 +133,12 @@ export interface WorldExportResult {
 }
 
 export interface ComposeWorldExportOptions {
+  /** Build only the edited observation nodes for the graph reader. */
+  graphInputOnly?: boolean
+  /** Prepared from the same scan and session by the server. Applied to copies before the edit log. */
+  tags?: ReadonlyMap<string, ScanTags>
+  /** Export just this scan in its own frame. Resolve edits against the complete Place first. */
+  onlyScanId?: string
   /** The one timestamp shared by the whole export. Defaults to now. */
   exportedAt?: string
   /**
@@ -257,8 +266,10 @@ export async function composeWorldDocument(
   doc.getRoot().setDefaultScene(scene)
 
   const edits = resolveEdits(world, world.scans)
+  const locations = new Map<string, NonNullable<ReturnType<typeof objectEarthFrame>>>()
   let scanCount = 0
   for (const scan of world.scans) {
+    if (options.onlyScanId && scan.scanId !== options.onlyScanId) continue
     const label = scanLabel(scan)
     const source = scanGlbs.get(scan.scanId)
     if (!source) {
@@ -268,7 +279,7 @@ export async function composeWorldDocument(
     }
     scanCount += 1
     const root = doc.createNode(label)
-      .setMatrix(scanMatrix(scan, label, warnings))
+      .setMatrix(options.onlyScanId ? IDENTITY_MATRIX : scanMatrix(scan, label, warnings))
       .setExtras({
         scanId: scan.scanId,
         sessionId: scan.sessionId,
@@ -279,11 +290,18 @@ export async function composeWorldDocument(
       })
     scene.addChild(root)
     attachScanGeometry(doc, root, source, label, warnings)
+    const tags = options.tags?.get(scan.scanId)
+    const support = tags && addScanTags(doc, root, scan, withSenseNovaContext(tags, scan.scanId, world.jobs ?? []))
+    if (tags) warnings.push(...tags.warnings.map(w => label + ': ' + w))
     // What people did to the scan's objects in the editor is what the file holds (TAM-2). The source document is untouched:
     // only the copy under `root` is changed.
     const objectEdits = scanObjectEdits(world, scan)
     applyObjectEdits(root, objectEdits)
     addHandAddedObjects(doc, root, objectEdits.added)
+    const earth = options.includeGeoPose ? objectEarthFrame(world, scan) : null
+    if (earth) locations.set(scan.scanId, earth)
+    if (tags || options.includeGeoPose) finishTags(root, scan, world, Boolean(options.onlyScanId), earth)
+    if (support && !options.graphInputOnly) markSupportedPoints(doc, root, support)
     if (objectEdits.revision) root.setExtras({ ...root.getExtras(), editRevision: objectEdits.revision })
   }
 
@@ -294,7 +312,7 @@ export async function composeWorldDocument(
 
   const observationsByThing = groupObservations(world.thingObservations)
   let thingCount = 0
-  for (const thing of world.things) {
+  for (const thing of options.onlyScanId ? [] : world.things) {
     const edit = edits.things.get(thing.thingId)!
     // A person hid or deleted every sighting of it.
     if (edit.gone) continue
@@ -306,6 +324,10 @@ export async function composeWorldDocument(
     const label = edit.tag.label ?? thing.canonicalLabel
     const rows = (observationsByThing.get(thing.thingId) ?? []).filter((row) => !edit.hidden.includes(row))
     const { observationCount, scanIds } = thingProvenance(thing, rows)
+    // A fused Thing already lives in scene space. All its contributing scans must be located.
+    const observations = scanIds.flatMap(id => locations.get(id)?.atScene(position) ?? [])
+    const located = observations.length === scanIds.length && observations.length > 0
+    const accuracy = observations.map(p => p.placementAccuracyM)
     const node = doc.createNode(`${label}-${thing.thingId.slice(-6)}`)
       .setTranslation([position.x, position.y, position.z])
       .setExtras({
@@ -313,6 +335,11 @@ export async function composeWorldDocument(
         thingId: thing.thingId,
         observationCount,
         scanIds,
+        ...(located ? { earthPosition: {
+          ...observations[0], placementSource: 'place-observations',
+          placementAccuracyM: accuracy.every((v): v is number => v !== null) ? Math.max(...accuracy) : null,
+          approximate: observations.some(p => p.approximate),
+        } } : {}),
         // What its observations say it is (server/thing_match.ts merges them), Companion Memory's names and units with
         // where each fact came from, and over that what a person said.
         ...editedExtras({ description: thing.description, facts: thing.facts, factSources: thing.factSources }, edit.tag, edit.moved),
@@ -335,7 +362,9 @@ export async function composeWorldDocument(
     scene.addChild(doc.createNode(world.name).setExtras({ worldId: world.worldId, placeholder: true }))
   }
 
-  scene.setExtras({
+  scene.setExtras(options.onlyScanId ? {
+    frame: 'scan', scanId: options.onlyScanId, exportedAt, upAxis: 'y',
+  } : {
     worldId: world.worldId,
     frame: 'place',
     exportedAt,
@@ -348,6 +377,7 @@ export async function composeWorldDocument(
     ...(options.includeLayers ? { layerCount: layers.layerCount, layersLeftOut: layers.layersLeftOut } : {}),
   })
 
+  if (world.sceneGraph && !options.graphInputOnly) attachSceneGraph(doc, world)
   return { doc, scanCount, thingCount, missingScans, warnings, ...layers }
 }
 
@@ -388,6 +418,12 @@ function attachScanGeometry(
   const sourceScenes = sourceRoot.listScenes()
   const sourceDefault = sourceRoot.getDefaultScene() ?? sourceScenes[0] ?? null
   const copies = mergeDocuments(doc, source)
+  // Reserved output field. A re-imported GLB can have stale coordinates or extra scenes.
+  for (const input of sourceRoot.listNodes()) {
+    const { earthPosition, sceneGraph, sceneNodeId, sceneState, sceneAnnotations, sceneRelations, ...fields } = input.getExtras()
+    if ([earthPosition, sceneGraph, sceneNodeId, sceneState, sceneAnnotations, sceneRelations].some(v => v !== undefined))
+      copies.get(input)?.setExtras(fields)
+  }
 
   // A splat that carries an extension of its own (SPZ compression, say) cannot be written back
   // (server/layers/khr_gaussian_splatting.ts), and the write would refuse the whole Place for it. Its copy is left out,
@@ -415,6 +451,12 @@ function attachScanGeometry(
     const copy = copies.get(sourceScene) as Scene | undefined
     if (!copy) continue
     if (sourceScene === sourceDefault) {
+      // Preserve capture context without transferring raw GPS, addresses, or arbitrary scene-level payloads.
+      const fields = sourceScene.getExtras()
+      const context = Object.fromEntries(['generator', 'version', 'scanName', 'roomName', 'floorName', 'areaId',
+        'pointCount', 'poseCount', 'detectionCount', 'floorY', 'boundingBox', 'lidarPointCount',
+        'frameEpochs', 'qualitySummary'].filter(k => fields[k] != null).map(k => [k, fields[k]]))
+      if (Object.keys(context).length) root.setExtras({ ...root.getExtras(), capture: context })
       for (const child of copy.listChildren()) root.addChild(child)
     }
     copy.dispose()
@@ -422,6 +464,46 @@ function attachScanGeometry(
   if (sourceScenes.length > 1) {
     warnings.push(`Scan "${label}" GLB has ${sourceScenes.length} scenes; only its default scene is exported, as the viewer draws it.`)
   }
+}
+
+/** Record the final drawn centre in explicit frames. Keep the capture evidence separate from an edited pose. */
+function finishTags(root: GltfNode, scan: ScanManifest, world: WorldProject, single: boolean, earth: ReturnType<typeof objectEarthFrame>) {
+  const placement = root.getMatrix()
+  if (!invertAffine([...placement])) return
+  // Compute local bounds once in the same frame on every route. An asymmetric mesh's axis-aligned
+  // centre can change when rotated, which would otherwise invalidate saved state on export.
+  if (!single) root.setMatrix(IDENTITY_MATRIX)
+  const identities = new Map(world.thingObservations.filter(t => t.scanId === scan.scanId).map(t => [t.targetId, t.thingId]))
+  let count = 0
+  root.traverse(node => {
+    const e = node.getExtras()
+    if (typeof e.label !== 'string') return
+    const key = isObjectId(e.objectId) ? e.objectId : node.getName()
+    const targetId = key.startsWith(scan.scanId + ':') ? key : scan.scanId + ':' + key + ':lod'
+    const thingId = identities.get(targetId)
+    // The tag may hold a dequantized mesh child. Its transform alone need not be the box centre.
+    const { min, max } = getBounds(node)
+    const [x, y, z] = node.getWorldTranslation()
+    const scanPosition = min.every(Number.isFinite) && max.every(Number.isFinite)
+      ? { x: (min[0]+max[0])/2, y: (min[1]+max[1])/2, z: (min[2]+max[2])/2 } : { x, y, z }
+    if (!isFinitePoint(scanPosition)) return
+    const scenePos = transformPoint(placement, scanPosition)
+    const { worldPos, obb, thingId: _importedId, ...rest } = e
+    const moved = e.movedByHand === true
+    node.setExtras({
+      ...rest, objectId: key, targetId, scanId: scan.scanId, sourceScanIds: [scan.scanId],
+      sessionId: scan.sessionId, ...(thingId ? { thingId } : {}),
+      ...(moved && worldPos ? { captureWorldPos: worldPos } : {}),
+      ...(obb ? (moved ? { captureObb: obb } : { obb }) : {}),
+      worldPos: moved || !worldPos ? scanPosition : worldPos, positionFrame: 'scan', scanPosition,
+      ...(!single ? { placePosition: scenePos } : {}),
+      ...(earth ? {earthPosition:earth.atScan(scanPosition)} : {}),
+      ...(moved || e.labelSource === 'user' || e.addedByHand ? { reviewedByUser: true, reviewRequired: false } : {}),
+    })
+    count++
+  })
+  if (!single) root.setMatrix(placement)
+  root.setExtras({ ...root.getExtras(), tagCount: count, scaleKind: scan.scaleKind ?? 'unknown' })
 }
 
 /** An object's extras with what a person set over what the scan says of it, as the editor shows it. */

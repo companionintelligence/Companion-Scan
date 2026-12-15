@@ -18,7 +18,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as editorModule from '../../../src/viewer/editor.ts'
-import { PendingSaves } from '../../../src/viewer/editor.ts'
+import { PendingSaves, unsavedChanges } from '../../../src/viewer/editor.ts'
 
 const viewerSource = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -203,6 +203,19 @@ test('V5-3: the leave-page guard does not block the page when nothing is pending
   const guard = unloadGuard(new PendingSaves(() => {}))
   assert.equal(guard.prevented, false)
   assert.equal(guard.returnValue, 'untouched')
+})
+
+test('a spatial draft guards a page leave and a Place switch without becoming a Save Tags retry', () => {
+  let authoring = true
+  const saves = new PendingSaves(() => {}, () => authoring)
+  assert.equal(saves.pendingCount, 0)
+  assert.equal(unloadGuard(saves).prevented, true)
+  assert.equal(unsavedChanges(saves, []), 1)
+  assert.equal(unsavedChanges(saves, ['moved-object']), 2)
+
+  authoring = false
+  assert.equal(unloadGuard(saves).prevented, false)
+  assert.equal(unsavedChanges(saves, []), 0)
 })
 
 test('V5-3: the leave-page guard stops once the refused edit is saved again and accepted', async () => {

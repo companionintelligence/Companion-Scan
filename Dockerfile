@@ -95,6 +95,11 @@ COPY scripts/lingbot_map_worker.py ./scripts/lingbot_map_worker.py
 # 'skipped' with a copy hint at run time, which reads like a missing GPU tool
 # rather than a missing file. Keep it beside the workers.
 COPY scripts/_torch_device.py ./scripts/_torch_device.py
+COPY scripts/scan_tag_models.py scripts/mask_geometry.py scripts/floor_plan_ifc.py scripts/requirements-scan-tags.txt ./scripts/
+COPY scripts/grounded_sam2_worker.py scripts/grounding_dino_server.py ./scripts/
+COPY scripts/megadetector.py scripts/object_mesh.py scripts/generate_object_mesh.py ./scripts/
+COPY scripts/vps_rgbd.py scripts/requirements-vps-cpu.txt ./scripts/
+COPY scripts/setup-grounded-sam2.mjs scripts/requirements-grounded-sam2.txt ./scripts/
 # The repo's Python workers import this sibling to stop when the server is gone. Without it they still run, and say
 # on stderr that they will not stop if the server is killed.
 COPY scripts/_exit_with_parent.py ./scripts/_exit_with_parent.py

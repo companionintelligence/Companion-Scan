@@ -232,7 +232,7 @@ test('a job that reads only its scan\'s own files is not a reader of the session
   // Every type says, and the readers are the runners that open a session's folder (main.ts KEYFRAME_JOB_TYPES and the rest).
   const readers = (Object.keys(WORLD_JOB_RULES) as WorldJobType[]).filter((type) => jobReadsSession(type)).sort()
   assertEquals(readers, [
-    'colmap-poses', 'depth-reconstruct', 'floor-plan', 'lingbot-map-reconstruct', 'panoptic-lift', 'panoptic-scan',
+    'colmap-poses', 'depth-reconstruct', 'floor-plan', 'grounded-sam2', 'lingbot-map-reconstruct', 'object-mesh', 'panoptic-lift', 'panoptic-scan',
     'person-4d-reconstruct', 'place-register', 'pose-refine', 'sensenova-vision', 'splat-align', 'splat-detect', 'splat-train',
     'thing-interactive-asset',
   ])

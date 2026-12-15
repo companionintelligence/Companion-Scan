@@ -339,14 +339,17 @@ agents are back after a restart and a log-in, and that a phone signed in before 
 
 `scan.ci.computer` is not this server. It is the static `vite build` output on the
 Cloudflare Pages project `ci-spatial-scan` with nothing behind it. It only changes
-when someone deploys it:
+when someone deploys it.
+
+Before publishing, install Chromium and activate the CPU solver environment as described in
+[Simulation](../SIMULATION.md#run-the-checks). The [release test](../../tests/unit/node/native_release.test.ts)
+checks the prebuild hook. Run the deploy command only if the gated build succeeds.
 
 ```bash
-npm run build:public-site
-npx wrangler pages deploy dist --project-name=ci-spatial-scan --branch=main
+npm run build:public-site && npx wrangler pages deploy dist --project-name=ci-spatial-scan --branch=main
 ```
 
-`npm run build:public-site` is `npm run build`, then `scripts/public-site.mjs`, which takes out of `dist/` what the
+After the simulation checks, `npm run build:public-site` runs `npm run build` and `scripts/public-site.mjs`. The script removes from `dist/` what the
 apps leave out too: the test fixtures, the device-test screenshots and any model weights. A Scan server's own
 `npm run build` keeps them, because device tests against it fetch `/test-fixtures/`. Until 2026-11-25 the site was
 built with `npm run build` alone, and served both folders.

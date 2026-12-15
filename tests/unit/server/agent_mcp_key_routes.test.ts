@@ -168,10 +168,10 @@ test('scoped keys are MCP-only, restricted across mixed requests, and revocable 
     for (const key of [facts.token, spatial.token+','+facts.token]) {
       const tools = await names(key)
       assert(tools.includes('search_sightings'))
-      for (const method of ['get_scan_photo','get_3d_model','get_spatial_map','route']) assert(!tools.includes(method),method)
+      for (const method of ['get_scan_photo','get_3d_model','get_spatial_map','query_scene_graph','route']) assert(!tools.includes(method),method)
     }
     const layout = await names(spatial.token)
-    assert(layout.includes('get_spatial_map') && layout.includes('get_3d_model') && !layout.includes('get_scan_photo'))
+    assert(layout.includes('get_spatial_map') && layout.includes('query_scene_graph') && layout.includes('get_3d_model') && !layout.includes('get_scan_photo'))
     const list = await server.get(endpoint, admin)
     assertEquals(list.status, 200)
     assert(!list.text.includes(facts.token) && !list.text.includes(stored.token))

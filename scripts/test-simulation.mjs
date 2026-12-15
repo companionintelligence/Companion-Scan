@@ -215,16 +215,20 @@ try {
   const rooms = await run(output)
   if (values.server) {
     const { withServer } = await import('./simulation-server.mjs')
-    await withServer(async check => {
-      for (const env of [...environments, ...rooms]) {
-        const dir = join(output, env.name)
-        const glb = await readFile(join(dir, 'scan.glb'))
-        const metadata = JSON.parse(await readFile(join(dir, 'metadata.json'), 'utf8'))
-        if (!env.room) checkExport(env, glb, metadata)
-        await check({ env, glb, metadata })
-      }
-    }, environments.length + rooms.length)
-    console.log('Verified 15 panorama uploads, inventories and Place GLB downloads.')
+    const {publicationFixture} = await import('./simulation-memory.mjs')
+    const memory = await publicationFixture()
+    try {
+      await withServer(async check => {
+        for (const env of [...environments, ...rooms]) {
+          const dir = join(output, env.name)
+          const glb = await readFile(join(dir, 'scan.glb'))
+          const metadata = JSON.parse(await readFile(join(dir, 'metadata.json'), 'utf8'))
+          if (!env.room) checkExport(env, glb, metadata)
+          await check({ env, glb, metadata })
+        }
+      }, environments.length + rooms.length, memory)
+    } finally { memory.close() }
+    console.log('Verified 15 Place exports, Memory publication contracts and Compass projections.')
     console.log('Verified simulator room exports:', rooms.length)
   }
 } finally {

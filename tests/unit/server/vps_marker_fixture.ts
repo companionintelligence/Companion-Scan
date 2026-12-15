@@ -1,0 +1,31 @@
+import type { FiducialEvidence } from '../../../src/world/fiducial-evidence.ts'
+
+/** Synthetic, fully measured marker for a metric tracking runtime. */
+export const evidence: FiducialEvidence = {
+  tagId: 7,
+  expectedTagId: 7,
+  family: 'cscan-6x6-v1',
+  identityFrames: 8,
+  identityWindow: 8,
+  printedSizeMm: 180,
+  sizeSource: 'measured',
+  mount: 'wall',
+  poseSpreadM: 0.008,
+  headingSpreadDeg: 0.3,
+  rotationSpreadDeg: 0.5,
+  reprojectionRmsPx: 0.4,
+  rangeM: 1.1,
+  nFrames: 17,
+  durationMs: 3000,
+  cameraTravelM: 0.45,
+  cameraTurnDeg: 16,
+  ambiguityRatio: 4,
+  viewAngleDeg: 35,
+  sidePx: 90,
+  maxAngularSpeedDegPerS: 5,
+  sessionUnitsPerMetre: 1,
+  scaleSource: 'runtime-metric',
+  scaleOffFraction: 0.015,
+  scaleBaselineM: 0.4,
+  scaleResidualM: 0.004,
+}

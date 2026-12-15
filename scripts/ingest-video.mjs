@@ -48,11 +48,19 @@ import { filterBlurryFrames } from './ingest-quality.mjs'
 
 const argv = process.argv.slice(2)
 if (argv.length === 0 || argv[0].startsWith('--')) {
-  console.error('usage: node scripts/ingest-video.mjs <video-path> [--session-id <id>] [--fps 2] [--max-frames 300] [--max-long-edge 1440] [--min-sharpness 60] [--scans-dir <dir>] [--sessions-dir <dir>]')
+  console.error('usage: node scripts/ingest-video.mjs <video-path> [--session-id <id>] [--fps 2] [--fov-y-deg <vertical angle>] [--max-frames 300] [--max-long-edge 1440] [--min-sharpness 60] [--scans-dir <dir>] [--sessions-dir <dir>]')
   process.exit(2)
 }
 const VIDEO = argv[0]
 const args = parseArgs(argv.slice(1))
+
+// Only an explicit, fixed vertical field of view of the encoded image
+// qualifies. Same open interval as PLAUSIBLE_FOV_Y_DEG in colmap_sessions.
+const fovYDeg = Object.hasOwn(args, 'fov-y-deg') ? Number(args['fov-y-deg']) : null
+if (fovYDeg !== null && !(fovYDeg > 20 && fovYDeg < 140)) {
+  console.error('Expected a vertical field of view between 20 and 140 degrees')
+  process.exit(2)
+}
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SCANS_DIR = args['scans-dir'] || process.env.SCANS_DIR || path.join(ROOT, 'scans')
@@ -281,7 +289,16 @@ async function main() {
       await rename(path.join(sessionDir, file), path.join(sessionDir, target))
     }
     // NO pose on the records — LingBot-Map estimates poses from RGB later.
-    records.push(JSON.stringify({ index: i, file: target, timestamp: originalIndex / FPS }))
+    const record = { index: i, file: target, timestamp: originalIndex / FPS }
+    if (fovYDeg !== null) {
+      // Use the dimensions after ffmpeg rotates and scales the frame. A
+      // supplied 60° is a measured lens, distinct from AR's placeholder.
+      const { default: sharp } = await import('sharp')
+      const { width, height } = await sharp(path.join(sessionDir, target)).metadata()
+      const focal = height / (2 * Math.tan(fovYDeg * Math.PI / 360))
+      record.intrinsics = { width, height, fx: focal, fy: focal, cx: width / 2, cy: height / 2, fovYDeg }
+    }
+    records.push(JSON.stringify(record))
   }
   await writeFile(path.join(sessionDir, 'keyframes.jsonl'), records.join('\n') + '\n')
 
@@ -289,6 +306,7 @@ async function main() {
   const record = {
     sessionId,
     source: 'video-ingest',
+    ...(fovYDeg !== null ? { fovYDeg, lensSource: 'provided' } : {}),
     sourceVideo: path.basename(VIDEO),
     frameCount,
     fps: FPS,

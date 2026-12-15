@@ -7,7 +7,7 @@
  * edited, and be deleted.
  */
 import type { DetectionStore, StoredDetection } from '../scene/store'
-import { iconLabel } from './icons'
+import { icon, iconLabel } from './icons'
 import { PREVIOUS_RUN_LABEL } from './previous-run'
 import { categoryColor } from './category-color.ts'
 import { buildDetectionEditForm } from './detection-edit-form.ts'
@@ -100,9 +100,9 @@ export class SessionHistory {
     if (sessions.length === 0) {
       this.body.innerHTML = `
         <div class="ui-hist-empty">
-          <div class="ui-hist-empty-icon">🗂</div>
+          <div class="ui-hist-empty-icon">${icon('clock', { size: '30px' })}</div>
           <p class="ui-hist-empty-text">
-            No saved sessions yet.<br>Scan a room to create one.
+            <strong>No saved sessions yet.</strong>Scan a room to create one.
           </p>
         </div>`
       return
@@ -387,7 +387,7 @@ export class SessionHistory {
 
     if (isActive) {
       const editBtn = document.createElement('button')
-      editBtn.textContent = '✏'
+      editBtn.innerHTML = icon('pencil', { size: '18px' })
       editBtn.title = 'Edit'
       editBtn.className = 'ci-icon-btn ci-icon-btn--sm'
       editBtn.setAttribute('aria-label', `Edit ${det.label}`)

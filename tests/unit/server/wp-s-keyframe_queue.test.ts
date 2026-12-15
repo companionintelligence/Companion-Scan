@@ -109,6 +109,18 @@ test('a section that throws reports its own error, and the next section for that
   assertEquals(await queueKeyframeWrite('queue-failure-session', () => Promise.resolve('next ran')), 'next ran')
 })
 
+test('a retry replaces the image and its pose together, including a change of tracking epoch', async () => {
+  await withSessionDir(async (dir) => {
+    for (const epoch of [0, 1]) {
+      await writeKeyframe(dir, { ...frame('kf-00000.jpg', epoch, 100 + epoch, 10000), meta: { epoch, pose: { x: epoch } } })
+    }
+    const lines = await recordLines(dir)
+    assertEquals(lines.length, 1)
+    const { epoch, pose, bytes } = JSON.parse(lines[0]!)
+    assertEquals({ epoch, pose, bytes }, { epoch: 1, pose: { x: 1 }, bytes: 101 })
+  })
+})
+
 test('two overlapping writes of one index leave one frame and one keyframes.jsonl line', async () => {
   await withSessionDir(async (dir) => {
     const outcomes = await Promise.all([

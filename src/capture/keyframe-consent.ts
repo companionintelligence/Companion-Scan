@@ -600,7 +600,7 @@ export function keyframeStatusText(input: {
   /** The server refused the last frame or start for sign-in. */
   signInNeeded?: boolean
 }): string {
-  if (input.state !== 'granted') return 'Off. Nothing is sent.'
+  if (input.state !== 'granted') return 'Keyframe sharing is off. Server recognition can still send images when enabled.'
   const held = input.held ?? 0
   const waiting = held > 0 ? ` ${held} ${held === 1 ? 'frame is' : 'frames are'} waiting, deleted unsent the next time you open the app.` : ''
   if (!input.streaming) {

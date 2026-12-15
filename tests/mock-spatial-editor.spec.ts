@@ -14,8 +14,11 @@
  * Run: node scripts/test-box.mjs tests/mock-spatial-editor.spec.ts --workers=1 --retries=0
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { createHash } from 'node:crypto'
 import { planObjectRevert } from '../src/world/object-revert.ts'
-import type { TransformPatch } from '../src/world/types.ts'
+import type { TransformPatch, WorldProject } from '../src/world/types.ts'
+import { buildSceneGraph, editSceneGraph } from '../server/scene_graph/graph.ts'
+import { provisionalSceneToTracking } from '../src/viewer/scene-ar.ts'
 
 const WORLD_SLUG = 'default'
 const WORLD_ID = 'world-default'
@@ -213,6 +216,21 @@ test.describe('Spatial Editor v1', () => {
     await expect(page.locator('#toolbar-layer-count')).toHaveText('1', { timeout: 30_000 })
   })
 
+  test('loaded geometry exposes the bounds switch and keeps the Layers row in sync', async ({ page }) => {
+    await mockPlace(page, LINKS)
+    await openEditor(page)
+    await page.click('.sidebar-tab[data-tab="layers"]')
+    const row = page.locator('#layer-toggle-detections')
+    const button = page.locator('#btn-toggle-bounds')
+    await expect(row).not.toBeChecked()
+    await expect(button).toBeVisible()
+    await button.click()
+    await expect(row).toBeChecked()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await row.uncheck()
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+  })
+
   test('the View menu has six layer toggles; an empty layer is disabled with its reason', async ({ page }) => {
     await mockPlace(page, LINKS)
     await openEditor(page)
@@ -319,6 +337,39 @@ test.describe('Spatial Editor v1', () => {
     }).__editorTest.originDecal('chair-scan')), { timeout: 30_000 }).toEqual({ decal: true, arrow: true, north: false })
   })
 
+  test('global position previews an eastward object move before saving and offers GIS downloads', async ({page})=>{
+    const state=await mockPlace(page,LINKS)
+    await page.route(/\/worlds\/default(\?.*)?$/,route=>{
+      const w=worldFixture(state,LINKS) as {scans:Record<string,unknown>[]}
+      const origin={...GEO,lat:0,lng:1}
+      w.scans[0] = {...w.scans[0],placementSource:'gps-compass',geoPose:origin}
+      return route.fulfill({json:{...w,originGeoPose:origin,localFrame:{type:'ENU_Y_UP',origin,units:'meters',axes:{x:'east',y:'up',z:'south'}}}})
+    })
+    await openEditor(page)
+    await expect(page.locator('#view-toggle-mesh')).toBeEnabled({timeout:30000})
+    await page.evaluate(()=>(window as unknown as {__editorTest:{selectFirstMesh:(id:string)=>unknown}}).__editorTest.selectFirstMesh('chair-scan'))
+    await page.click('#object-earth > summary')
+    await expect(page.locator('#earth-note')).toContainText('Approximate')
+    await expect(page.locator('#earth-height-label')).toBeHidden()
+    const lon=Number(await page.inputValue('#earth-lng'))
+    await page.fill('#earth-lng','181')
+    await page.click('#apply-earth')
+    await expect(page.locator('#earth-feedback')).toContainText('Check')
+    await page.fill('#earth-lng','-179')
+    await page.click('#apply-earth')
+    await expect(page.locator('#earth-feedback')).toContainText('outside the local scene')
+    await page.fill('#earth-lng',String(lon+0.00001))
+    await page.click('#apply-earth')
+    await expect(page.locator('#earth-feedback')).toContainText('Preview')
+    expect(Number(await page.inputValue('#xf-position-x'))).toBeCloseTo(1.113,2)
+    expect(state.posted).toHaveLength(0)
+    await page.click('#edit-save-transform')
+    await expect.poll(()=>state.posted.length).toBe(1)
+    expect((state.posted[0]['transform'] as { position: { x: number } }).position.x).toBeCloseTo(1.113,2)
+    await expect(page.locator('#scan-earth-glb')).toHaveAttribute('href',/includeGeoPose=1/)
+    await expect(page.locator('#scan-earth-json')).toHaveAttribute('href',/objects\.geojson/)
+  })
+
   test('the object editor edits name, XYZ transform and visibility, and records each change', async ({ page }) => {
     const state = await mockPlace(page, LINKS)
     await openEditor(page)
@@ -333,6 +384,7 @@ test.describe('Spatial Editor v1', () => {
     await expect(page.locator('#edit-obj-rename')).toHaveValue('chair')
     await expect(page.locator('#edit-thing-link')).toHaveText('Not linked to a physical thing')
     await expect(page.locator('#xf-position-x')).toHaveValue('0')
+    await expect(page.locator('#object-earth')).toBeHidden()
 
     // Position: type a value and commit it; the saved transform carries it.
     await page.fill('#xf-position-x', '2.5')
@@ -446,5 +498,232 @@ test.describe('moving a matched object', () => {
     // Read back from the log alone: the Thing's move went with the object's.
     await openEditor(page)
     await expect.poll(chair, { timeout: 30_000 }).toEqual(home)
+  })
+})
+
+test.describe('Spatial authoring', () => {
+  test.setTimeout(120_000)
+  test.use({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+  test('VPS needs an owner click, requests only camera access and never falls back to hit testing', async ({page}) => {
+    const world = worldFixture(await mockPlace(page, LINKS), LINKS) as unknown as WorldProject
+    world.scans[0].sessionId = 'sess-fixture'
+    world.members = [{memberId:'test',role:'owner',token:'owner-token',createdAt:STAMP}]
+    const graph = buildSceneGraph(world, ['desk','screen'].map((label,i)=>({
+      scanId: SCAN_ID, label, objectId: 'obj-'+i, scanPosition: { x:i*2,y:0,z:0 },
+    })))
+    for(const n of graph.nodes) {
+      n.thingId = n.id
+      n.reviewRequired = false
+    }
+    graph.annotations.push({id:'label',kind:'label',nodeId:graph.nodes[0].id,title:'Workstation',offset:{x:0,y:.3,z:0},
+      revision:1,position:graph.nodes[0].position,stale:false,frameVersion:graph.nodes[0].frameVersion})
+    await page.route(/\/worlds\/default(\?.*)?$/,route=>route.fulfill({json:world}))
+    await page.route(/\/worlds\/default\/scene-graph(\?.*)?$/,route=>route.fulfill({json:graph}))
+    const requests:string[][]=[]
+    await page.exposeFunction('captureRequest',(features:string[])=>requests.push(features))
+    await page.addInitScript(()=>{
+      Object.defineProperty(navigator,'xr',{value:{
+        isSessionSupported: async () => true,
+        requestSession: async (_mode:string, options:XRSessionInit) => {
+          await (window as unknown as {captureRequest:(features?:string[])=>Promise<void>}).captureRequest(options.requiredFeatures)
+          throw new Error('No device')
+        },
+      }})
+    })
+    const open = async(token:string)=>{
+      await page.goto('/viewer.html?world=default&mock=editor&token='+token)
+      await expect(page.locator('#toolbar-scan-count')).toHaveText('1', {timeout:30_000})
+      await page.click('#tab-btn-things')
+      await page.click('#scene-authoring > summary')
+      await page.click('#sa-ar-tools > summary')
+    }
+    await open('viewer-token')
+    await expect(page.locator('#sa-vps')).toBeDisabled()
+    await expect(page.locator('#sa-ar')).toBeEnabled()
+    await page.click('#sa-ar')
+    await expect.poll(()=>requests).toEqual([['hit-test']])
+    graph.nodes.pop()
+    await open('owner-token')
+    await expect(page.locator('#sa-ar')).toBeDisabled()
+    await expect(page.locator('#sa-vps-disclosure')).toContainText('two camera photos')
+    await expect(page.locator('#sa-vps')).toBeEnabled()
+    expect(requests).toEqual([['hit-test']])
+    await page.click('#sa-vps')
+    await expect(page.locator('#sa-message')).toContainText('raw camera access')
+    expect(requests).toEqual([['hit-test'],['camera-access']])
+  })
+  test('source frames use only the scan session and verified pixels, then clear on selection', async ({ page }) => {
+    const world = worldFixture(await mockPlace(page, LINKS), LINKS) as unknown as WorldProject
+    world.scans[0].sessionId = 'sess-fixture'
+    await page.route(/\/worlds\/default(\?.*)?$/, route => route.fulfill({ json: world }))
+    const data = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 160
+      canvas.height = 120
+      return canvas.toDataURL('image/jpeg').split(',')[1]
+    })
+    const jpeg = Buffer.from(data, 'base64')
+    const imageSha256 = createHash('sha256').update(jpeg).digest('hex')
+    const graph = buildSceneGraph(world, ['desk', 'screen'].map((label, i) => ({
+      scanId: SCAN_ID, label, objectId: 'frame-' + i, scanPosition: { x: i, y: 0, z: 0 },
+    })))
+    const observation = graph.nodes[0].observations[0]
+    Object.assign(observation, {
+      sessionId: 'sess-untrusted',
+      sourceView: { file: 'kf-00001.jpg', imageSha256, bboxPx: [40, 40, 99, 89], sessionId: 'sess-untrusted' },
+    })
+    await page.route(/\/worlds\/default\/scene-graph(\?.*)?$/, route => route.fulfill({ json: graph }))
+    const paths: string[] = []
+    await page.route('**/sessions/*/keyframes/*', route => {
+      expect(route.request().headers().referer).toBeUndefined()
+      paths.push(new URL(route.request().url()).pathname)
+      return route.fulfill({ body: paths.length === 1 ? Buffer.concat([jpeg, Buffer.from('altered')]) : jpeg, contentType: 'image/jpeg' })
+    })
+    await openEditor(page)
+    await page.click('#tab-btn-things')
+    await page.click('#scene-authoring > summary')
+    await page.getByText('Source observations', { exact: true }).click()
+    expect(paths).toEqual([])
+    const canvas = page.locator('#sa-evidence canvas')
+    await page.getByText('Show frame #1').click()
+    await expect(page.locator('#sa-evidence')).toContainText('could not be verified')
+    await expect(canvas).toHaveCount(0)
+    await page.getByText('Hide frame').click()
+    await page.getByText('Show frame #1').click()
+    await expect(canvas).toBeVisible()
+    expect(paths).toEqual(Array(2).fill('/sessions/sess-fixture/keyframes/kf-00001.jpg'))
+    expect(await canvas.evaluate(el => Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(100, 65, 1, 1).data)))
+      .toEqual([255, 207, 129, 255])
+    await page.selectOption('#sa-object', graph.nodes[1].id)
+    await expect(canvas).toHaveCount(0)
+  })
+  test('provisional AR fit reproduces both landmarks in tracking space and rejects a height or distance mismatch', () => {
+    const a = { x: 3, y: 4, z: 7 },
+      b = { x: 5, y: 4.2, z: 7 }
+    const x = { x: 1, y: 1, z: -2 },
+      y = { x: 1, y: 1.2, z: -4 }
+    const m = provisionalSceneToTracking(a, b, x, y)!.elements
+    for (const [point, hit] of [
+      [a, x],
+      [b, y],
+    ] as const) {
+      expect(m[0] * point.x + m[8] * point.z + m[12]).toBeCloseTo(hit.x)
+      expect(point.y + m[13]).toBeCloseTo(hit.y)
+      expect(m[2] * point.x + m[10] * point.z + m[14]).toBeCloseTo(hit.z)
+    }
+    expect(provisionalSceneToTracking(a, b, x, { ...y, z: -6 })).toBeNull()
+    expect(provisionalSceneToTracking(a, b, x, { ...y, y: 2.3 })).toBeNull()
+    expect(provisionalSceneToTracking(a, a, x, x)).toBeNull()
+  })
+
+  test('identity, state, links and a preview stay anchored to a selected object and stale saves stop', async ({
+    page,
+  }) => {
+    const fixture = await mockPlace(page, LINKS)
+    const world = worldFixture(fixture, LINKS) as unknown as WorldProject
+    const tags = ['monitor', 'keyboard', 'display'].map((label, i) => ({
+      label,
+      scanId: SCAN_ID,
+      objectId: 'candidate-' + i,
+      derivedBy: 'grounded-sam2',
+      scanPosition: { x: 0.25 + i * 0.1, y: 0.25 - i * 0.15, z: 0 },
+      confidence: 0.8,
+    }))
+    const graph = () => buildSceneGraph(world, tags)
+    const ids = tags.map((t) => graph().nodes.find((n) => n.label === t.label)!.id)
+    const writes: string[] = []
+    let refuse = false
+    let notify: (() => void) | undefined
+    await page.routeWebSocket('**/events*', (socket) => {
+      notify = () =>
+        socket.send(JSON.stringify({ type: 'scene-graph-changed', worldId: WORLD_ID, revision: graph().revision }))
+    })
+    await page.route(/\/worlds\/default\/scene-graph(\?.*)?$/, async (route) => {
+      if (route.request().method() === 'POST') {
+        const patch = route.request().postDataJSON()
+        writes.push(patch.op)
+        if (refuse) return route.fulfill({ status: 409, json: { error: 'Stale' } })
+        world.sceneGraph = editSceneGraph(graph(), world.sceneGraph, patch, STAMP)
+      }
+      return route.fulfill({ json: graph() })
+    })
+    await openEditor(page)
+    await page.click('#tab-btn-things')
+    await page.click('#scene-authoring > summary')
+    await expect(page.locator('#sa-object option')).toHaveCount(3)
+    await page.selectOption('#sa-object', ids[0])
+    await page.click('#sa-focus')
+    const pin = page.locator('.sa-marker[title$=" monitor"]')
+    await expect(pin).toBeVisible()
+    await pin.click()
+    await expect(page.locator('#sa-request')).toBeHidden()
+    await page.click('#sa-confirm')
+    await expect(page.locator('#sa-status')).toHaveText('Confirmed')
+    await page.fill('#sa-request', 'Show a dashboard above this chair')
+    await page.click('#sa-preview')
+    await expect(page.locator('#sa-message')).toContainText('does not match')
+    await page.fill('#sa-request', 'Put a floating dashboard above this monitor')
+    await page.click('#sa-preview')
+    await expect(page.locator('#sa-layer .sa-preview')).toBeVisible()
+    expect(writes).toEqual(['confirm'])
+    await page.click('#sa-save')
+    await expect(page.locator('#sa-layer .sa-display')).toHaveCount(1)
+    await expect(page.locator('#sa-layer .sa-preview')).toHaveCount(0)
+    await page.getByText('State & history', { exact: true }).click()
+    await page.fill('#sa-key', 'Power')
+    await page.fill('#sa-value', 'Off')
+    await page.click('#sa-state button')
+    await expect(page.locator('.sa-display')).toContainText('Power · Off')
+    // Another device records the new state. The overlay follows it without a page refresh.
+    const current = graph()
+    world.sceneGraph = editSceneGraph(
+      current,
+      world.sceneGraph,
+      {
+        op: 'state',
+        id: ids[0],
+        key: 'Power',
+        value: 'On',
+        expectedVersion: current.version,
+        expectedRevision: current.revision,
+      },
+      STAMP,
+    )
+    await expect.poll(() => !!notify).toBe(true)
+    notify!()
+    await expect(page.locator('.sa-display')).toContainText('Power · On')
+    await page.selectOption('#sa-object', ids[1])
+    await page.click('#sa-confirm')
+    await expect(page.locator('#sa-status')).toHaveText('Confirmed')
+    await page.getByText('Parts & relationships', { exact: true }).click()
+    await page.selectOption('#sa-relation', 'connected-to')
+    await page.fill('#sa-proof', 'Inspected the cable')
+    await page.click('#sa-link button')
+    await expect(page.locator('#sa-relations')).toContainText('Inspected the cable')
+    await page.selectOption('#sa-object', ids[2])
+    await page.selectOption('#sa-identity', ids[0])
+    await page.click('#sa-confirm')
+    await expect(page.locator('#sa-object option')).toHaveCount(2)
+    await expect(page.locator('#sa-object')).toHaveValue(ids[0])
+    expect(writes).toEqual(['confirm', 'annotate', 'state', 'confirm', 'relate', 'confirm'])
+    expect(graph().nodes.find((n) => n.id === ids[0])?.observations).toHaveLength(2)
+    const previous = await page.locator('.sa-display').evaluate((el) => el.getAttribute('style'))
+    for (const tag of tags) tag.scanPosition.x += 0.12
+    await page.click('#sa-reload')
+    await expect.poll(() => page.locator('.sa-display').evaluate((el) => el.getAttribute('style'))).not.toBe(previous)
+    await expect(page.locator('#sa-relations')).toContainText('needs review')
+    await expect(page.locator('.sa-display')).not.toContainText('Power ·')
+    refuse = true
+    await page.fill('#sa-request', 'Add a label "Monitor"')
+    await page.click('#sa-preview')
+    await page.click('#sa-save')
+    await expect(page.locator('#sa-message')).toContainText('Scene changed')
+    await expect(page.locator('#sa-save')).toBeDisabled()
+    await expect(page.locator('.sa-display')).toHaveCount(0)
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.click('#sa-reload')
+    await expect(page.locator('#sa-request')).toBeEnabled()
+    await page.click('#sa-saved button')
+    await expect(page.locator('#sa-message')).toContainText('Scene changed')
   })
 })

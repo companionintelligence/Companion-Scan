@@ -233,6 +233,24 @@ test('a walkthrough upload is answered with how long the clip is and how much of
     assertEquals(reply.status, 202, reply.text)
     const { durationSeconds, coveredSeconds, truncated } = reply.json<{ durationSeconds: number; coveredSeconds: number; truncated: boolean }>()
     assertEquals([Math.round(durationSeconds), Math.round(coveredSeconds), truncated], [3, 3, false])
+    const records = async (sessionId: string) =>
+      (await fs.readFile(`${server.sessionsDir}/${sessionId}/keyframes.jsonl`, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    assert((await records(reply.json<{sessionId:string}>().sessionId)).every(r => !r.intrinsics))
+    for (const invalid of ['20', '140', 'NaN', '']) {
+      form.set('fovYDeg', invalid)
+      const rejected = await server.request('POST', '/ingest-video', { body: form })
+      assertEquals(rejected.status, 400, rejected.text)
+    }
+    form.set('fovYDeg', '60')
+    const calibrated = await server.request('POST', '/ingest-video', { body: form })
+    assertEquals(calibrated.status, 202, calibrated.text)
+    const frames = await records(calibrated.json<{sessionId:string}>().sessionId)
+    assert(frames.length > 0)
+    for (const { intrinsics: lens, pose } of frames) {
+      assertEquals([lens.width, lens.height, lens.cx, lens.cy, lens.fovYDeg], [320, 240, 160, 120, 60])
+      assert(Math.abs(lens.fx - 120 * Math.sqrt(3)) < 1e-6 && lens.fx === lens.fy)
+      assertEquals(pose, undefined)
+    }
   } finally {
     await server.stop()
   }

@@ -1,0 +1,26 @@
+/** Explicit installation only. Normal jobs have no model download path. */
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const extras = process.argv.includes('--scan-tags')
+const venv = join(root, '.runtime', extras ? 'scan-tags' : 'grounded-sam2')
+const python = join(venv, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+const run = (bin, args) => execFileSync(bin, args, { cwd: root, stdio: 'inherit' })
+if (!existsSync(python)) run('uv', ['venv', '--python', '3.12', venv])
+if (process.argv.includes('--megadetector')) {
+  run('uv', ['pip', 'install', '--python', python, '-r', 'scripts/requirements-grounded-sam2.txt', 'onnxruntime==1.24.3'])
+  run(python, ['scripts/grounded_sam2_worker.py', '--install-sam2'])
+  run(python, ['scripts/megadetector.py', '--install'])
+} else if (extras) {
+  run('uv', ['pip', 'install', '--python', python, '-r', 'scripts/requirements-scan-tags.txt'])
+  run(python, ['scripts/scan_tag_models.py', '--install'])
+  // BioCLIP also runs with Grounding DINO on its separate Transformers 4 runtime.
+  const sam = join(root, '.runtime', 'grounded-sam2', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+  run('uv', ['pip', 'install', '--python', sam, '-r', 'scripts/requirements-grounded-sam2.txt', 'open_clip_torch==4.3.0'])
+} else {
+  run('uv', ['pip', 'install', '--python', python, '-r', 'scripts/requirements-grounded-sam2.txt'])
+  run(python, ['scripts/grounded_sam2_worker.py', '--install'])
+}

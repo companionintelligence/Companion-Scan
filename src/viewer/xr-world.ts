@@ -84,6 +84,9 @@ import { objectNodesOf } from './object-edits'
 import { createXrScanLayers, xrLayerButtonsHint } from './xr-scan-layers'
 import { signedWsUrl } from '../shared/url-token'
 import { HeadsetPatches } from './xr-world-patches'
+import { sceneCards } from './scene-ar'
+import { savedOverlays } from './scene-overlay'
+import type { SceneGraph } from '../world/scene-graph.ts'
 
 const IDLE_COLOR = 0x72ddd4
 const SELECTED_COLOR = 0xffd166
@@ -472,6 +475,8 @@ class HeadsetWorldEditor {
   /** The loaded scans' roots, by scanId. */
   private readonly roots = new Map<string, THREE.Group>()
   private world: WorldProject | null = null
+  private overlayGeneration = 0
+  private overlays: ReturnType<typeof sceneCards> | null = null
   /** A `/scans` request of this page answered 401: it has no session, and with a link's token reads scans through the Place. */
   private scansRefused = false
   private selectedId: string | null = null
@@ -495,9 +500,13 @@ class HeadsetWorldEditor {
     post: (slug, body) => this.post(slug, body),
     load: (slug) => this.loadWorld(`/worlds/${encodeURIComponent(slug)}`),
     connect: async (path) => new WebSocket(await signedWsUrl(path)),
+    sceneChanged: (world, revision) => {
+      if (revision > (world.sceneGraphSummary?.revision ?? -1)) void this.refreshOverlays(world, true)
+    },
     // Held, not drawn: the markers show the change already. The scans' boxes stand where its Thing now is.
     keep: (world) => {
       this.world = world
+      void this.refreshOverlays(world)
       this.showEdits()
     },
     redraw: (world) => this.redraw(world),
@@ -577,6 +586,7 @@ class HeadsetWorldEditor {
     }
 
     const world = this.world
+    void this.refreshOverlays(world)
     this.worldNameEl.textContent = world.name
     this.mapPlane.setWorld(world)
     this.edits = resolveEdits(world, world.scans ?? [])
@@ -1001,6 +1011,7 @@ class HeadsetWorldEditor {
    */
   private redraw(world: WorldProject): void {
     this.world = world
+    void this.refreshOverlays(world)
     // The map under the scans follows a world whose Place was placed or moved; it does nothing when neither changed.
     this.mapPlane.setWorld(world)
     this.showEdits()
@@ -1085,6 +1096,19 @@ class HeadsetWorldEditor {
     } catch {
       return null
     }
+  }
+
+  /** A Place or patch reload may have moved, hidden or detached the anchor. */
+  private async refreshOverlays(world: WorldProject, force = false) {
+    const generation = ++this.overlayGeneration
+    this.overlays?.dispose()
+    this.overlays = null
+    if (!force && !world.sceneGraphSummary?.annotations) return
+    const graph = await this.readJson<SceneGraph>(`/worlds/${encodeURIComponent(world.shareSlug)}/scene-graph`)
+    if (generation !== this.overlayGeneration || graph?.frame !== 'scene') return
+    world.sceneGraphSummary = { revision: graph.revision, annotations: graph.annotations.length }
+    this.overlays = sceneCards(savedOverlays(graph))
+    this.scene.add(this.overlays.group)
   }
 
   /** How this page may read scans, as it knows it (./world-rules.ts). */
@@ -1184,6 +1208,7 @@ class HeadsetWorldEditor {
   /** What tests/mock-xr-world.spec.ts reads: the markers, each scan's boxes as they are drawn, and the card. */
   testHook() {
     return {
+      overlays: () => this.overlays?.group.children.map(child => child.position.toArray()) ?? [],
       markers: () => [...this.markers.values()].map(({ thingId, label, position, scanId, originTargetId }) =>
         ({ thingId, label, position: { ...position }, scanId, originTargetId: originTargetId ?? null })),
       boxes: () => (this.world?.scans ?? []).flatMap((scan) => {

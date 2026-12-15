@@ -96,6 +96,14 @@ async function mockApi(page: Page): Promise<Captured> {
     if (request.method() === 'POST') {
       const body = request.postDataJSON() as Record<string, unknown>
       captured.posts.push({ url: request.url(), authorization: request.headers()['authorization'] ?? null, body })
+      if (path.endsWith('/jobs')) {
+        if (body.type === 'object-mesh') return route.fulfill(json({
+          ...body, jobId:'job-123-1234abcd', status:'completed', updatedAt:NOW,
+          artifacts:[{type:'object-mesh-glb',url:'/scans/scan-a.interactive/job-123-1234abcd.glb'}],
+        }, 202))
+        return route.fulfill(json({ ...body, jobId: 'masks', status: 'completed', updatedAt: NOW,
+          artifacts: [{ type: 'grounded-sam2-output' }] }, 202))
+      }
       const patch = { ...body, patchId: `patch-${captured.posts.length}`, worldId: 'world-inventory', createdAt: NOW }
       patches = [...patches, patch]
       await route.fulfill(json({ ok: true, patch, world: worldFixture(patches) }))
@@ -147,9 +155,11 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await expect(page.locator('#layer-list .layer-item[data-layer="cameraFrustums"] .layer-meta')).toContainText('no frames')
     // One row has something to show: the point cloud's reported count. Not 13.
     await expect(page.locator('#toolbar-layer-count')).toHaveText('1')
-    // The bounds start hidden, and the HUD button and the row are one switch.
+    // The missing GLB leaves a placeholder, without viewport controls. The Layers
+    // row still updates the bounds setting shared with the viewport's button.
+    await expect(page.locator('#btn-toggle-bounds')).toBeHidden()
     await expect(page.locator('#layer-toggle-detections')).not.toBeChecked()
-    await page.click('#btn-toggle-bounds')
+    await page.locator('#layer-toggle-detections').check()
     await expect(page.locator('#layer-toggle-detections')).toBeChecked()
     await expect(page.locator('#btn-toggle-bounds')).toHaveAttribute('aria-pressed', 'true')
   })
@@ -170,6 +180,72 @@ test.describe('editor inventory fixes with a loaded world', () => {
     expect(captured.posts[0]!.authorization).toBeNull()
     // The world the server answers with leaves nothing hidden, so the list goes.
     await expect(page.locator('#hidden-objects-section')).toBeHidden()
+  })
+
+  test('the Grounded SAM 2 queue uses the selected scan and the masks link carries no Place token', async ({ page }) => {
+    const captured = await openEditor(page)
+    await page.click('.scan-item')
+    await page.click('.sidebar-tab[data-tab="world"]')
+    await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
+    const prompt = page.locator('#grounded-sam2-prompt')
+    await expect(prompt).toBeHidden()
+    await page.selectOption('#job-type', 'grounded-sam2')
+    await expect(page.locator('#scan-tagged-glb')).toHaveAttribute('href', /\/worlds\/inventory-fixture\/scans\/scan-a\/tagged\.glb/)
+    await prompt.fill('monitor, office chair')
+    await page.click('#btn-queue-job')
+    await expect.poll(() => captured.posts.length).toBe(1)
+    expect(captured.posts[0]!.body).toMatchObject({ type: 'grounded-sam2', scanId: 'scan-a', payload: { prompt: 'monitor, office chair' } })
+    await expect(page.getByText('Download latest masks (.json)')).toHaveAttribute('href', /\/sessions\/sess-a\/grounded-sam2\.json$/)
+  })
+
+  test('the fixed-class model and biological suggestions reach the selected scan job', async ({ page }) => {
+    const captured = await openEditor(page)
+    await page.click('.scan-item')
+    await page.click('.sidebar-tab[data-tab="world"]')
+    await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
+    await page.selectOption('#job-type', 'grounded-sam2')
+    await page.selectOption('#mask-engine', 'rf-detr-seg-nano')
+    await page.check('#mask-bioclip')
+    await page.click('#btn-queue-job')
+    await expect.poll(() => captured.posts.length).toBe(1)
+    expect(captured.posts[0]!.body).toMatchObject({ type: 'grounded-sam2', scanId: 'scan-a', payload: { engine: 'rf-detr-seg-nano', bioclip: true } })
+  })
+
+  test('MegaDetector omits room prompts and offers a separate wildlife download', async ({ page }) => {
+    const captured = await openEditor(page)
+    await page.click('.scan-item')
+    await page.click('.sidebar-tab[data-tab="world"]')
+    await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
+    await page.selectOption('#job-type', 'grounded-sam2')
+    const prompt = page.locator('#grounded-sam2-prompt')
+    await prompt.fill('chair')
+    await page.selectOption('#mask-engine', 'megadetector-sam2')
+    await expect(prompt).toBeDisabled()
+    await page.click('#btn-queue-job')
+    await expect(page.getByText('Download latest animal sightings (.json)')).toHaveAttribute('href', /\/sessions\/sess-a\/megadetector-sam2\.json$/)
+    expect(captured.posts[0]!.body.payload).toMatchObject({ engine: 'megadetector-sam2' })
+    expect(captured.posts[0]!.body.payload).not.toHaveProperty('prompt')
+    await page.selectOption('#mask-engine', 'grounded-sam2')
+    await expect(prompt).toBeEnabled()
+  })
+
+  test('one object goes to the selected mesh worker and returns a separate GLB', async ({ page }) => {
+    const captured = await openEditor(page)
+    const objectId = 'rgbd-0123456789abcdef01234567'
+    await page.route('**/scans/scan-a/mesh-inputs*', route => route.fulfill({json:{
+      inputs:[{label:'cup', objectId, views:2, keyframe:'kf-00001.jpg'}], engines:['observed','trellis2'],
+    }}))
+    await page.click('.scan-item')
+    await page.click('.sidebar-tab[data-tab="world"]')
+    await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
+    await page.selectOption('#job-type', 'object-mesh')
+    await expect(page.locator('#object-mesh-input')).toHaveValue(objectId)
+    await expect(page.locator('#object-mesh-engine')).toHaveValue('observed')
+    await expect(page.locator('#object-mesh-engine option')).toHaveCount(2)
+    await page.selectOption('#object-mesh-engine', 'trellis2')
+    await page.click('#btn-queue-job')
+    await expect(page.getByText('Download object GLB')).toHaveAttribute('href', /\/scans\/scan-a\.interactive\/job-123-1234abcd\.glb$/)
+    expect(captured.posts[0]!.body).toMatchObject({type:'object-mesh',scanId:'scan-a',payload:{objectId,engine:'trellis2'}})
   })
 
   test('the world GLB link, the SenseNova result and the queue guard', async ({ page }) => {

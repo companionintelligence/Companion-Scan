@@ -72,7 +72,7 @@ test('job rules: the jobs API takes every type it took before, and says which ar
     'panoptic-scan', 'panoptic-lift', 'person-4d-reconstruct', 'thing-interactive-asset', 'memory-push', 'export-world',
     'place-register', 'keyframe-purge',
     // Added since: the floor plan from a LingBot-Map cloud (PR #273's port), and the COLMAP refinement of capture poses.
-    'floor-plan', 'pose-refine',
+    'floor-plan', 'pose-refine', 'grounded-sam2', 'object-mesh',
   ]
   assertEquals([...REQUESTABLE_JOB_TYPES].sort(), [...before].sort())
   // align-scan too, since /process-scan's room-segment stopped queueing it (G22): it queues a check for every unplaced scan.

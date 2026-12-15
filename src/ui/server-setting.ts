@@ -18,6 +18,48 @@ import {
 } from '../shared/api-base.ts'
 import { ensureShellStyles, openShellDialog } from './shell-dialog.ts'
 
+/** Runs the detector with an explicitly requested synthetic frame. No camera, session photo or queued write. */
+export async function checkInference(origin: string, sample: Blob, fetchFn: typeof fetch = fetch) {
+  const start = Date.now()
+  const failure = (message: string) => ({ok:false,message})
+  const form = new FormData()
+  form.set('image', sample, 'synthetic.jpg')
+  try {
+    const response = await fetchFn(origin + '/infer', {
+      method:'POST', body:form, redirect:'error',cache:'no-store',signal:AbortSignal.timeout(80000),
+    })
+    if (response.status === 401 || response.status === 403) return failure('Sign in to test recognition.')
+    if (response.status === 504) return failure('Recognition timed out. Check worker load and retry.')
+    if (response.status === 503 && response.headers.has('Retry-After')) return failure('Recognition is busy. Wait for the current frame, then retry.')
+    if (response.status === 503) return failure('The model is unavailable or still loading. Retry shortly.')
+    if (!response.ok) return failure('Recognition failed. Check the server and retry.')
+    const detections: unknown = await response.json()
+    if (!Array.isArray(detections) || detections.some(d=>!d || typeof d.label !== 'string')) return failure('Unexpected detector response.')
+    const mock = response.headers.get('X-Scan-Engine') === 'mock' ? 'Test engine' : 'Recognition'
+    const profile = response.headers.get('X-Scan-Profile') === 'compact' ? ' · Compact mode, fewer details' : ''
+    return {ok:true,message:mock+profile+' answered in '+((Date.now()-start)/1000).toFixed(1)+' s · 1280 × 720 synthetic image.'}
+  } catch {
+    return failure('Recognition did not answer. Check server load and retry.')
+  }
+}
+
+function sampleFrame(doc: Document) {
+  const canvas = doc.createElement('canvas')
+  canvas.width = 1280
+  canvas.height = 720
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return Promise.resolve(null)
+  ctx.fillStyle = '#e7e5dd'
+  ctx.fillRect(0,0,1280,720)
+  ctx.fillStyle = '#d29363'
+  ctx.fillRect(250,300,780,85)
+  ctx.fillRect(295,380,42,250)
+  ctx.fillRect(945,380,42,250)
+  ctx.fillStyle = '#456176'
+  ctx.fillRect(490,80,300,205)
+  return new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/jpeg',.9))
+}
+
 /** What a test found at an address: a Scan server, something else, or nothing. */
 export type ServerCheck = 'ok' | 'not-scan' | 'no-answer'
 
@@ -133,11 +175,15 @@ export function mountServerForm(container: HTMLElement, options: ServerFormOptio
   save.type = 'submit'
   save.className = 'cs-btn cs-btn-primary'
   save.textContent = 'Save'
-  actions.append(test, save)
+  const inference = doc.createElement('button')
+  inference.type = 'button'
+  inference.className = 'cs-btn cs-btn-quiet'
+  inference.textContent = 'Test recognition'
+  actions.append(test, save, inference)
   if (options.portalSignIn) {
     const find = doc.createElement('button')
     find.type = 'button'
-    find.className = 'cs-btn cs-btn-quiet'
+    find.className = 'cs-btn cs-btn-quiet cs-server-find'
     find.textContent = 'Sign in to find it'
     find.setAttribute('aria-haspopup', 'dialog')
     const portalSignIn = options.portalSignIn
@@ -152,7 +198,7 @@ export function mountServerForm(container: HTMLElement, options: ServerFormOptio
   result.setAttribute('role', 'status')
   result.setAttribute('aria-live', 'polite')
 
-  form.append(label, actions, result)
+  form.append(label, result, actions)
   container.append(form)
 
   const say = (text: string, tone: 'good' | 'bad' | 'neutral') => {
@@ -181,6 +227,21 @@ export function mountServerForm(container: HTMLElement, options: ServerFormOptio
     input.value = parsed.origin
     return parsed.origin
   }
+
+  inference.addEventListener('click', async () => {
+    const origin = address()
+    if (!origin) return
+    if (origin !== apiBase()) return say('Save and connect to this server first.', 'neutral')
+    busy(true)
+    say('Testing a synthetic image. The camera stays off.', 'neutral')
+    try {
+      const sample = await sampleFrame(doc)
+      if (!sample) return say('Could not prepare a test image.', 'bad')
+      const reply = await checkInference(origin,sample,fetchFn)
+      say(reply.message,reply.ok?'good':'bad')
+    } catch { say('Could not prepare a test image.', 'bad') }
+    finally { busy(false) }
+  })
 
   test.addEventListener('click', async () => {
     const origin = address()
@@ -219,6 +280,7 @@ export function openServerDialog(options: ServerFormOptions = {}): HTMLDialogEle
     + 'enter its https address.'
   const holder = document.createElement('div')
   const dialog = openShellDialog('Scan server', [intro, holder])
+  dialog.className += ' cs-server-dialog'
   mountServerForm(holder, { ...options, autofocus: true })
   return dialog
 }

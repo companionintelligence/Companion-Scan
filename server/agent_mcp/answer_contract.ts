@@ -45,6 +45,8 @@ export type Unit = typeof UNITS[number]
  * vision model's fact pipeline (src/shared/object-facts.ts).
  */
 export const METHODS = {
+  'scene-object-centre': 'centre of an edited object in the display scene',
+  'scene-centre-distance': 'straight-line distance between two current object centres',
   'photo-triangulation': 'estimated from overlapping registered photo observations. Review before use',
   'spatial-distance': 'distance between two recorded locations or oriented boxes in one coordinate frame',
   'clear-floor': 'room grid after removing measured furniture and walls',

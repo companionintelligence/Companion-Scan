@@ -7,7 +7,7 @@
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" href="/icon-192.png" type="image/png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#041620" />
+    <meta name="theme-color" content="#061c25" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Scan Web" />
@@ -40,16 +40,15 @@
   </head>
   <body class="page-webxr">
     <main class="panel" aria-label="Companion Scan WebXR mode">
-      <div class="mark" aria-hidden="true"></div>
-      <div class="eyebrow">Companion Intelligence</div>
-      <div class="title">WebXR Scanner</div>
-      <p class="status" id="xr-status">Checking WebXR support…</p>
+      <div class="eyebrow"><img src="/brand-mark.svg" width="30" height="30" alt="" />Companion Scan</div>
+      <h1 class="title">WebXR scanner</h1>
+      <p class="status" id="xr-status" role="status">Checking WebXR support…</p>
       <div id="xr-account" hidden></div>
-      <nav class="actions">
-        <a class="btn primary" id="btn-start" href="/?ar=webxr">Start WebXR Scan</a>
+      <nav class="actions" aria-label="Scanner options">
+        <a class="btn primary" id="btn-start" href="/?ar=webxr">Start WebXR scan</a>
         <a class="btn is-hidden" id="btn-helloxr" href="https://apps.apple.com/us/app/helloxr/id6757726359">Get HelloXR for iOS</a>
-        <a class="btn subtle" href="/?ar=8thwall">8th Wall Scanner</a>
-        <a class="btn subtle" href="/viewer.html">Desktop 3D Viewer</a>
+        <a class="btn subtle" id="btn-browser-scan" href="/?ar=8thwall">Use the 8th Wall scanner</a>
+        <a class="btn subtle" href="/viewer.html">Open Spatial Editor</a>
       </nav>
     </main>
 
@@ -92,16 +91,22 @@
             }
           } catch { /* fall through to guidance */ }
         }
+        // Keep a manual WebXR retry, but lead with the available browser option.
+        startBtn.textContent = 'Try WebXR anyway'
+        startBtn.classList.remove('primary')
+        const browserScan = document.getElementById('btn-browser-scan')
+        browserScan.classList.add('primary')
+        browserScan.parentNode.prepend(browserScan)
         if (isIOS) {
           statusEl.innerHTML =
-            '<strong>This browser has no WebXR AR.</strong> On iOS, open this page inside the '
+            '<strong>WebXR is unavailable in this browser.</strong> On iOS, open this page inside the '
             + '<a href="https://apps.apple.com/us/app/helloxr/id6757726359">HelloXR</a> app — '
             + 'it provides a WebXR-enabled browser. Or use the 8th Wall scanner, which works in Safari.'
           helloxrBtn.classList.remove('is-hidden')
         } else {
           statusEl.innerHTML =
-            '<strong>WebXR immersive-ar is not supported here.</strong> '
-            + 'Use Android Chrome or a headset browser, or fall back to the 8th Wall scanner.'
+            '<strong>WebXR is unavailable in this browser.</strong> '
+            + 'To scan with WebXR, open this page in Chrome on Android or a compatible headset browser. You can also try the 8th Wall scanner here.'
         }
       }
       detect()

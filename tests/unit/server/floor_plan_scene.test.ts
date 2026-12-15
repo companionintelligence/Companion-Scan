@@ -463,6 +463,30 @@ async function settledJobs(server: RunningServer): Promise<WorldJob[]> {
   throw new Error(`the jobs did not settle\n${server.log()}`)
 }
 
+test('a metric scan exports an IFC4 room with quantities and hosted openings, and refuses unitless geometry', {
+  skip: !process.env.SCAN_TAGS_PYTHON && 'Set SCAN_TAGS_PYTHON to the setup:scan-tags interpreter',
+}, async () => {
+  const server = await startServer({ SCAN_TAGS_PYTHON: process.env.SCAN_TAGS_PYTHON!, FLOORPLAN_AUTO: '0' })
+  try {
+    const filename = await upload(server, 'test-room.glb', roomSidecar())
+    const url = '/scans/' + filename + '/floor-plan.ifc'
+    assertEquals((await server.get(url)).status, 404)
+    const path = server.scansDir + '/' + filename.slice(0, -4) + '.floor-plan.json'
+    const plan = buildScenePlan(scenePlanSource(roomSidecar())!)
+    await fs.writeFile(path, JSON.stringify(plan))
+    const model = await server.get(url)
+    assertEquals(model.status, 200, model.text.slice(0, 160) + server.log())
+    assertEquals(model.headers.get('cache-control'), 'private, no-store')
+    assertStringIncludes(model.text, "FILE_SCHEMA(('IFC4'))")
+    for (const [kind, n] of [['IFCWALL', 4], ['IFCDOOR', 1], ['IFCWINDOW', 1], ['IFCSPACE', 1],
+      ['IFCRELFILLSELEMENT', 2], ['IFCRELVOIDSELEMENT', 2], ['IFCQUANTITYAREA', 9]] as const) {
+      assertEquals(model.text.split('=' + kind + '(').length - 1, n, kind)
+    }
+    await fs.writeFile(path, JSON.stringify({ ...plan, units: 'session' }))
+    assertEquals((await server.get(url)).status, 422)
+  } finally { await server.stop() }
+})
+
 test('an upload with scene planes gets its floor plan drawn from them, served like any floor plan', async () => {
   const server = await startServer()
   try {

@@ -601,8 +601,12 @@ export class PendingSaves {
   /** An edit was dropped for a conflict since the queue last drained: the drain reports 'conflict'. */
   private _conflicted = false
 
-  constructor(notify: (state: EditSaveState) => void) {
+  /** A draft saved outside this queue needs leave protection, but cannot be retried by Save Tags. */
+  readonly hasDraft: () => boolean
+
+  constructor(notify: (state: EditSaveState) => void, hasDraft: () => boolean = () => false) {
     this._notify = notify
+    this.hasDraft = hasDraft
   }
 
   /** Edits still waiting for the server, including any the server refused. */
@@ -744,8 +748,8 @@ export class PendingSaves {
  * one of them. A move whose save failed is both, and is one change. `movedIds` are the uuids of the objects moved since
  * they were last saved.
  */
-export function unsavedChanges(saves: Pick<PendingSaves, 'pendingCount' | 'has'>, movedIds: readonly string[]): number {
-  return saves.pendingCount + movedIds.filter((id) => !saves.has(`transform:${id}`)).length
+export function unsavedChanges(saves: Pick<PendingSaves, 'pendingCount' | 'has' | 'hasDraft'>, movedIds: readonly string[]): number {
+  return saves.pendingCount + Number(saves.hasDraft()) + movedIds.filter((id) => !saves.has(`transform:${id}`)).length
 }
 
 /** Pixels a press may travel before its release counts as a drag. */

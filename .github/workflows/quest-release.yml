@@ -65,7 +65,16 @@ jobs:
           node-version-file: .node-version
       # The notices take Apache-2.0's text from a package of the root's lockfile; no install script is needed.
       - name: Install the web dependencies
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --include=dev
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install CPU pose solver
+        run: python3 -m pip install -r scripts/requirements-vps-cpu.txt
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run release simulations
+        run: npm run test:simulation
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
