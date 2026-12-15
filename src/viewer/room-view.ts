@@ -13,7 +13,9 @@ import { photoOf, ROOM_COPY } from '../ui/fp/room-copy.ts'
 import { fpSegmented } from '../ui/fp/segmented.ts'
 import { openSheet, type SheetHandle } from '../ui/fp/sheet.ts'
 import { fpSwitch } from '../ui/fp/switch.ts'
+import { SHARE_COPY } from '../ui/fp/share-copy.ts'
 import { showToast, type ToastClock } from '../ui/fp/toast.ts'
+import { fpBarButton } from '../ui/fp/topbar.ts'
 import { askThingName } from '../ui/fp/walk-sheets.ts'
 import { thingTitle } from '../ui/fp/walk-copy.ts'
 import {
@@ -99,6 +101,8 @@ export interface RoomViewHost {
   serverName(): string
   /** Back to the Room page. */
   back(): void
+  /** Share (A29, 0015), on this room or, in Home in 3D, on the place. */
+  share(): void
   retry(): void
   recenter(): void
   /** Turns the view to north up, or start up. */
@@ -266,7 +270,10 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   const home = host.home ?? null
   // Home in 3D's bar has its title in the middle (A24); a room's has the pill naming what is drawn (A19).
   const title = h(doc, 'h1', 'room-view-title', { id: 'room-view-title' }, [placeIn3d(host.roomName())])
-  const bar = h(doc, 'header', 'room-view-bar', {}, [backButton, h(doc, 'span', 'room-view-spacer'), home ? title : modePill, h(doc, 'span', 'room-view-spacer')])
+  const shareButton = fpBarButton(doc, { icon: 'share-2', label: SHARE_COPY.share, onClick: () => host.share() })
+  shareButton.id = 'room-view-share'
+  shareButton.setAttribute('aria-haspopup', 'dialog')
+  const bar = h(doc, 'header', 'room-view-bar', {}, [backButton, h(doc, 'span', 'room-view-spacer'), home ? title : modePill, h(doc, 'span', 'room-view-spacer'), shareButton])
   if (home) root.classList.add('is-home')
 
   // ── Opening and didn't open ────────────────────────────────────────────────

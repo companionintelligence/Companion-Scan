@@ -82,6 +82,8 @@ import { foundIn, measureWords, namedOn, positionFromStart, scaleWords, seenWhen
 import { askThingName } from '../ui/fp/walk-sheets'
 import { ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
 import { serverName } from '../ui/fp/sign-in-page'
+import { cantReach } from '../ui/fp/share-copy'
+import { showToast } from '../ui/fp/toast'
 import type { FootprintRoom, FootprintThing, PlacedRoom } from '../ui/fp/footprint'
 import { FOOTPRINT_TILE_M } from '../capture/footprint-tiles'
 import { scaleBarLabel, scaleBarNote } from './scale-bar'
@@ -9725,6 +9727,32 @@ async function placingPhoto(objectId: string): Promise<PlacingPhoto | null> {
   }
 }
 
+/**
+ * Share (A29, 0015) from the 3D view: on the room's newest scan, or on the place from Home in 3D. A page opened by a link
+ * asks with that link's key, and the server's answer says whether it may change the place.
+ */
+function shareFromView(): void {
+  const project = currentProject
+  if (!project) return
+  const serverUrl = new URL(apiUrl('/'), location.href).href
+  void import('../ui/fp/share').then(({ openShare }) => {
+    openShare(document, {
+      projectId: project.projectId,
+      placeName: project.name,
+      serverName: roomServerName(),
+      serverUrl,
+      scanId: HOME_VIEW_ON ? null : newestRoomScan()?.manifest.scanId ?? query.get('scan'),
+      canEdit: true,
+      token: accessToken,
+      request: (method, path, body) => fetch(withAccessToken(path), {
+        method,
+        ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      }).catch(() => null),
+      openSettings: () => location.assign('/?settings=1'),
+    })
+  }).catch(() => showToast(document, { message: cantReach(roomServerName()), kind: 'err' }))
+}
+
 function mountRoomViewHost(): void {
   if (!ROOM_VIEW_ON) return
   document.body.classList.add('page-scan', 'room-view-body')
@@ -9734,6 +9762,7 @@ function mountRoomViewHost(): void {
     serverName: roomServerName,
     // A scan in no room is on the page of the place's scans with no room, as Home lists it. Home in 3D's Back is Home.
     back: () => location.assign(HOME_VIEW_ON ? '/' : roomPageHref(activeProjectId ?? '', roomArea?.areaId ?? NO_ROOM_ID)),
+    share: shareFromView,
     retry: () => void loadWorldProject(),
     recenter: frameRoom,
     turnUp: turnRoomUp,

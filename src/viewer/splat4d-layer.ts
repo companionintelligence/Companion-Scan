@@ -31,7 +31,7 @@ import type { Person4DManifest } from '../world/types.ts'
 import { disposeSplat, loadSplat, type LoadedSplat } from './splat-viewer.ts'
 import { frameIndexAt, PlaybackClock, windowAround } from './playback-clock.ts'
 import { apiUrl } from '../shared/api-base.ts'
-import { scanArtifactBaseOf } from './splat-layer.ts'
+import { scanArtifactBaseOf } from '../shared/place-scan-files.ts'
 import { isSplatAuthError } from './splat-budget.ts'
 
 /**

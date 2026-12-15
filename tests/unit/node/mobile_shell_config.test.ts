@@ -394,8 +394,8 @@ test("the iOS privacy manifest's required-reason APIs are the splat solve's, as 
 // ── No motion prompt on iOS ──────────────────────────────────────────────────
 
 const CAPACITOR_IOS = 'mobile/node_modules/@capacitor/ios'
-/** The native sources of Capacitor and of the two plugins the app links from mobile/node_modules (CapApp-SPM's Package.swift). */
-const CAPACITOR_NATIVE = [`${CAPACITOR_IOS}/Capacitor`, `${CAPACITOR_IOS}/CapacitorCordova`, 'mobile/node_modules/@capacitor/app/ios', 'mobile/node_modules/@capacitor/browser/ios']
+/** The native sources of Capacitor and of the three plugins the app links from mobile/node_modules (CapApp-SPM's Package.swift). */
+const CAPACITOR_NATIVE = [`${CAPACITOR_IOS}/Capacitor`, `${CAPACITOR_IOS}/CapacitorCordova`, 'mobile/node_modules/@capacitor/app/ios', 'mobile/node_modules/@capacitor/browser/ios', 'mobile/node_modules/@capacitor/share/ios']
 
 /** The Swift and Objective-C files under `dir`, from the repo root. A hidden folder, such as SwiftPM's .build, is not the app's. */
 function nativeSources(dir: string): string[] {
@@ -457,7 +457,7 @@ test("Capacitor's web view grants WebKit's request for device orientation and mo
     "and the handler is the web view's UI delegate, which WebKit asks",
   )
   const linked = CAPACITOR_NATIVE.flatMap(nativeSources)
-  for (const file of [`${CAPACITOR_IOS}/Capacitor/Capacitor/WebViewDelegationHandler.swift`, 'mobile/node_modules/@capacitor/app/ios/Sources/AppPlugin/AppPlugin.swift', 'mobile/node_modules/@capacitor/browser/ios/Sources/BrowserPlugin/BrowserPlugin.swift']) {
+  for (const file of [`${CAPACITOR_IOS}/Capacitor/Capacitor/WebViewDelegationHandler.swift`, 'mobile/node_modules/@capacitor/app/ios/Sources/AppPlugin/AppPlugin.swift', 'mobile/node_modules/@capacitor/browser/ios/Sources/BrowserPlugin/BrowserPlugin.swift', 'mobile/node_modules/@capacitor/share/ios/Sources/SharePlugin/SharePlugin.swift']) {
     assert.ok(linked.includes(file), `Capacitor's sources were read: ${file}`)
   }
   assert.deepEqual(linked.filter((path) => CORE_MOTION.test(read(path))), [])

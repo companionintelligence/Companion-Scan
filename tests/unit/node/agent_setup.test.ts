@@ -148,15 +148,18 @@ test('source shape: the page reads the Scan server through apiUrl() signed in as
   assert.match(page, /^import '\.\.\/shared\/shell-sign-in\.ts'$/m, 'the app\'s Bearer token rides on the reads')
   assert.match(page, /withToken\(editorPath\(/, 'Back opens viewer.html in the app, where /editor is not rewritten')
   assert.match(page, /^back\.href = pageWorld \? .+ : editorPath\(\)$/m, 'with no Place too, not left at agents.html\'s /editor')
-  // Every other request the page makes is to that endpoint.
+  // Every other request the page makes is to that endpoint, through agent-check.ts, which asks the address it is given.
   const fetches = [...page.matchAll(/\bfetch\(([^,)]+)/g)].map((m) => m[1])
-  assert.deepEqual(fetches, ['apiUrl(withToken(path', 'endpoint', 'endpoint'])
+  assert.deepEqual(fetches, ['apiUrl(withToken(path'])
+  for (const call of page.matchAll(/\b(?:probeAgentAccess|mcpCall)\(([^,)]*)/g)) assert.equal(call[1], 'endpoint')
+  const check = readFileSync(join(ROOT, 'src/agents/agent-check.ts'), 'utf8')
+  assert.deepEqual([...check.matchAll(/\bfetchFn\(([^,)]+)/g)].map((m) => m[1]), ['endpoint', 'endpoint'])
 })
 
 test('the server lets the page send MCP-Protocol-Version from another origin, as its test does after initialize', () => {
   const server = readFileSync(join(ROOT, 'server/main.ts'), 'utf8')
   assert.match(server, /allowHeaders: \['Content-Type', 'Authorization', 'MCP-Protocol-Version', 'Idempotency-Key'\]/)
-  assert.match(readFileSync(join(ROOT, 'src/agents/agents-page.ts'), 'utf8'), /'MCP-Protocol-Version': protocol/)
+  assert.match(readFileSync(join(ROOT, 'src/agents/agent-check.ts'), 'utf8'), /'MCP-Protocol-Version': protocol/)
 })
 
 test('source shape: the page is built, served beside the editor, and linked from its Share menu', () => {

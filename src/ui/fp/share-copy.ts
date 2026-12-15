@@ -1,0 +1,214 @@
+/** The words of Share Home (A29) and Ask an AI about Home (A30), the design's word for word (wave 29's 0015). */
+import { MONTHS } from './finish-copy.ts'
+
+export type LinkRole = 'viewer' | 'commenter' | 'editor'
+
+export const LINK_ROLES: readonly LinkRole[] = ['viewer', 'commenter', 'editor']
+
+export const SHARE_COPY = {
+  share: 'Share',
+  sendLink: 'Send a link',
+  roles: { viewer: 'Can look', commenter: 'Can comment', editor: 'Can edit' } satisfies Record<LinkRole, string>,
+  copyLink: 'Copy link',
+  showCode: 'Show code',
+  linkCopied: 'Link copied',
+  cantSwitchOff: 'You can\'t switch a link off from this phone yet. Send it only to people you trust.',
+  trust: 'Send it only to people you trust.',
+  linksInUse: 'Links in use',
+  turnOff: 'Turn off',
+  keepOn: 'Keep it on',
+  helperHow: 'Open Companion Scan on the other phone and scan this code.',
+  helperScope: 'It can add rooms. It can\'t look at what\'s already here.',
+  copyInstead: 'Copy link instead',
+  startScanning: 'Start scanning',
+  cancel: 'Cancel',
+  memory: 'Send to Companion Memory',
+  memorySending: 'Sending',
+  memorySent: 'Sent to your Memory.',
+  openInMemory: 'Open in Memory',
+  memoryNotSetUp: 'Set up Companion Memory in Settings first.',
+  openSettings: 'Open Settings',
+  download: 'Download',
+  roomFile: '3D file of this room',
+  placeFile: '3D file of the whole place',
+  glb: '(.glb)',
+  building: 'Building',
+  summary: 'Summary',
+  floorPlan: 'Floor plan',
+  tryAgain: 'Try again',
+} as const
+
+export function shareTitle(place: string): string {
+  return `Share ${place}`
+}
+
+/** What a role's link lets people do. */
+export function roleLine(role: LinkRole, place: string): string {
+  switch (role) {
+    case 'viewer':
+      return `They can look around ${place} in 3D and see its things.`
+    case 'commenter':
+      return 'They can also add notes.'
+    case 'editor':
+      return 'They can also rename, move and remove things.'
+  }
+}
+
+export function linkReach(place: string): string {
+  return `People with a link see ${place} in their browser. They don't need the app.`
+}
+
+export function letAnotherPhone(place: string): string {
+  return `Let another phone scan into ${place}`
+}
+
+export function helperTitle(place: string): string {
+  return `Scan into ${place} from another phone`
+}
+
+/** The other phone's question before its camera (A09). */
+export function scanInto(place: string): string {
+  return `Scan into ${place}?`
+}
+
+export function scanIntoBody(place: string, server: string): string {
+  return `This link lets this phone add rooms to ${place} on ${server}. It can't look at what's already there.`
+}
+
+export function memoryLine(place: string): string {
+  return `Sends ${place}'s rooms and things to your Memory.`
+}
+
+export function memoryFailed(place: string, server: string): string {
+  return `${server} couldn't send ${place} to your Memory. Try again.`
+}
+
+export function turnOffLinkTitle(role: LinkRole): string {
+  return `Turn off ${SHARE_COPY.roles[role]}?`
+}
+
+export function turnOffLinkBody(place: string): string {
+  return `Anyone with the link now loses access to ${place}. You can copy a new one.`
+}
+
+/** Can look turned off. Laptop turned off. */
+export function turnedOff(name: string): string {
+  return `${name} turned off.`
+}
+
+/** Why the sheet or the page has nothing to show yet. */
+export function cantReach(server: string): string {
+  return `Can't reach ${server}.`
+}
+
+export function fileFailed(server: string): string {
+  return `${server} couldn't make the file. Try again.`
+}
+
+// ── Ask an AI about Home (A30) ──────────────────────────────────────────────────
+
+export const ASK_COPY = {
+  cost: 'What it reads goes on to the company that runs the assistant.',
+  makeAKey: 'Make a key',
+  name: 'Name',
+  namePlaceholder: 'Laptop',
+  nameMissing: 'Give the key a name.',
+  lasts: 'Lasts',
+  makeKey: 'Make key',
+  making: 'Making',
+  keyFirst: 'Make a key first.',
+  setUp: 'Set up the assistant',
+  send: 'Send the setup to my computer',
+  copy: 'Copy setup',
+  copied: 'Setup copied',
+  show: 'Show setup',
+  holdsKey: 'The setup holds the key.',
+  onlyYourself: 'Send it only to yourself.',
+  sendNow: 'Send',
+  cancel: 'Cancel',
+  check: 'Check it works',
+  test: 'Test the connection',
+  testing: 'Testing',
+  refused: 'That key didn\'t work. Make a new one and set it up again.',
+  turnOff: 'Turn off',
+  details: 'Details',
+  setting: 'AGENT_MCP=1',
+} as const
+
+/** How long a key lasts, in the order the field lists them. 30 days is the one it starts on. */
+export const KEY_LASTS: ReadonlyArray<{ days: number, label: string }> = [
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
+  { days: 365, label: '1 year' },
+]
+export const KEY_DAYS_FIRST = 30
+
+export function askTitle(place: string): string {
+  return `Ask an AI about ${place}`
+}
+
+export function askIntro(place: string, server: string): string {
+  return `An assistant on your computer can answer questions about ${place}, like what's in the living room. It reads ${place} through ${server} and can't change anything.`
+}
+
+/** A key's end: 11 Jan. The year comes with one about a year away, which the day alone wouldn't tell from this year's. */
+export function keyEnd(at: number, now: number): string {
+  const date = new Date(at)
+  const year = at - now > 300 * 24 * 60 * 60 * 1000 ? ` ${date.getFullYear()}` : ''
+  return `${date.getDate()} ${MONTHS[date.getMonth()]}${year}`
+}
+
+export function keyMade(name: string, at: number, now: number): string {
+  return `Key made for ${name}. It ends ${keyEnd(at, now)}.`
+}
+
+/** A key's line in the list. */
+export function endsWhen(at: number, now: number): string {
+  return `Ends ${keyEnd(at, now)}.`
+}
+
+export function chatGptReach(server: string): string {
+  return `ChatGPT connects from its own servers, so it reaches ${server} only if ${server} is on the public internet.`
+}
+
+export function keyWorks(place: string, server: string): string {
+  return `It works. The key can read ${place} on ${server}.`
+}
+
+export function noAnswer(server: string): string {
+  return `${server} didn't answer the test. Try again in a moment.`
+}
+
+export function keysFor(place: string): string {
+  return `Keys for ${place}`
+}
+
+export function ownerOnly(place: string): string {
+  return `Only ${place}'s owner can turn keys off. Each key stops on its end date.`
+}
+
+export function accessOff(server: string): string {
+  return `AI access is off on ${server}. Whoever set up ${server} can turn it on.`
+}
+
+/** A sign-in page stands in front of the server's agent address, so no key is read. */
+export function accessSignIn(server: string): string {
+  return `${server} asks for a sign-in before it reads a key, so an assistant can't get in.`
+}
+
+export function keysFull(place: string): string {
+  return `${place} has 20 keys in use, the most it can hold. A place frees up when a key ends.`
+}
+
+export function keyNotMade(server: string): string {
+  return `${server} didn't make the key. Try again.`
+}
+
+export function turnOffKeyTitle(name: string): string {
+  return `Turn off ${name}?`
+}
+
+export function turnOffKeyBody(place: string): string {
+  return `The assistant set up with this key can't read ${place} any more.`
+}

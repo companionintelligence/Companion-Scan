@@ -391,6 +391,7 @@ function drawHome(more: Partial<HomeHandlers> = {}) {
   const ignore = () => {}
   const home = mountHome(asDocument(doc), container as unknown as HTMLElement, start as unknown as HTMLButtonElement, {
     settings: ignore, connect: ignore, switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
+    share: () => {},
     placeSettings: ignore, deletePlace: ignore, openThing: ignore, checkThese: ignore, thingPhoto: () => Promise.resolve(null),
     ...more,
   })

@@ -169,6 +169,15 @@ test('Manrope is served by the app, byte for byte the fonts package\'s file, at 
   assert.match(read('public/fonts/LICENSE-Manrope.txt'), /SIL OPEN FONT LICENSE Version 1\.1/)
 })
 
+test('JetBrains Mono is served by the app, with its licence, for the setup an assistant is given', () => {
+  const face = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((match) => match[1] ?? '').find((rule) => rule.includes('JetBrains Mono')) ?? ''
+  const url = /url\('([^']+)'\)/.exec(face)?.[1] ?? ''
+  const path = new URL(url, 'https://scan.example/styles/app.css').pathname
+  assert.equal(path, '/fonts/jetbrains-mono-latin-var.woff2')
+  assert.equal(createHash('sha256').update(readFileSync(join(ROOT, 'public', path))).digest('hex'), '18be452724bfdc236c074ca94a249a7f41a86752c7d04ab258ce9ed5651f6a7e')
+  assert.match(read('public/fonts/LICENSE-JetBrains-Mono.txt'), /SIL OPEN FONT LICENSE Version 1\.1/)
+})
+
 test('no page of the app asks Google Fonts for anything', () => {
   const pages = [
     ...readdirSync(ROOT).filter((name) => name.endsWith('.html')),

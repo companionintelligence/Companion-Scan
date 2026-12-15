@@ -10,6 +10,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { join } from 'node:path'
+import { SHARE_COPY, shareTitle } from '../src/ui/fp/share-copy'
 import { HOME_VIEW_COPY, notShown, openingPlace, openRoom, placeIn3d, roomThings, VIEW_COPY } from '../src/ui/fp/view-copy'
 import { roomGlb, type GlbThing } from './support/room-glb'
 
@@ -203,6 +204,20 @@ test.describe('Home in 3D', () => {
     await expect(sheet).toBeVisible({ timeout: 15_000 })
     await expect(sheet.locator('.fp-sheet-title')).toHaveText('Sofa')
     await expect(sheet).toContainText('Living room, Home')
+  })
+
+  test('A29: Share from Home in 3D is the place\'s, with no room in its link', async ({ page }) => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await scanServer(page)
+    await page.route('**/worlds/project-home/share', (route: Route) => route.fulfill({ json: { role: 'editor', links: { viewer: 'https://beta-red.example/editor?world=project-home&token=tok-viewer' } } }))
+    await page.route('**/memory/status', (route: Route) => route.fulfill({ json: { enabled: true } }))
+    await openHome3d(page)
+    await page.locator('#room-view-share').click()
+    const sheet = page.locator('#share-sheet')
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText(shareTitle('Home'))
+    await sheet.getByRole('button', { name: SHARE_COPY.copyLink }).click()
+    await expect(page.locator('.fp-toast')).toContainText(SHARE_COPY.linkCopied)
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://beta-red.example/editor?world=project-home&token=tok-viewer')
   })
 
   test('A24: Back goes to Home', async ({ page }) => {

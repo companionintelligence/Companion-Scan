@@ -1,0 +1,119 @@
+/**
+ * What Share (A29) and Ask an AI (A30) read of a place (wave 29's 0015): its links by role, the link another phone scans
+ * into it with, the files there are to download, and the keys in force. No new kind of any of them (ADR 0001): the
+ * links are `GET /worlds/:slug/share`'s, a key is a member of the world that ends (server/world/world_members.ts).
+ */
+import type { MemberRole, WorldMember, WorldProject } from '../world/types.ts'
+import { HELPER_PARAM } from '../shared/place-link.ts'
+import { scanArtifactBaseOf } from '../shared/place-scan-files.ts'
+import { phoneScanLink } from '../viewer/device-link.ts'
+import { scanBuilt } from './home-model.ts'
+
+export interface PlaceShare {
+  role: MemberRole | null
+  links: Partial<Record<MemberRole, string>>
+}
+
+/** The world a place's scans are filed in. */
+export function placeWorld(projectId: string): string {
+  return `project-${projectId}`
+}
+
+/** A role's link, opening on the scan of the room it was shared from. Null when the caller has none for that role. */
+export function roleLink(share: PlaceShare, role: MemberRole, scanId: string | null): string | null {
+  const link = share.links[role]
+  if (!link) return null
+  if (!scanId) return link
+  try {
+    const url = new URL(link)
+    url.searchParams.set('scan', scanId)
+    return url.toString()
+  } catch {
+    return link
+  }
+}
+
+/** The key a role's link carries. */
+export function linkToken(share: PlaceShare | null, role: MemberRole): string {
+  try {
+    return new URL(share?.links[role] ?? '').searchParams.get('token') ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** The server's address as its own links give it, or null when there are none. */
+export function serverBase(share: PlaceShare): string | null {
+  try {
+    const url = new URL(share.links.viewer ?? share.links.editor ?? share.links.scanner ?? '')
+    return `${url.origin}${url.pathname.replace(/\/(editor|scanner\.html)\/?$/, '')}`.replace(/\/+$/, '')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * What another phone opens to scan into the place: the scanner with the place named, no key (src/viewer/device-link.ts)
+ * and `helper=1`. `fallbackBase` is the server's address where no link names it.
+ */
+export function helperLink(share: PlaceShare, projectId: string, fallbackBase: string): string {
+  const named = share.links.scanner ?? share.links.editor ?? share.links.viewer
+  const search = `?${new URLSearchParams({ world: placeWorld(projectId), project: projectId }).toString()}`
+  const link = new URL(phoneScanLink(named, search, fallbackBase))
+  link.searchParams.set(HELPER_PARAM, '1')
+  return link.toString()
+}
+
+const isActive = (member: WorldMember, now: number): boolean =>
+  !member.revokedAt && (!member.expiresAt || Date.parse(member.expiresAt) > now)
+
+export interface PlaceKey {
+  memberId: string
+  name: string
+  endsAt: number
+}
+
+/** The keys in force, the one that ends first at the top. */
+export function keysInForce(members: readonly WorldMember[], now: number): PlaceKey[] {
+  return members
+    .filter((member) => member.expiresAt && isActive(member, now))
+    .map((member) => ({ memberId: member.memberId, name: member.label?.trim() || 'Key', endsAt: Date.parse(member.expiresAt!) }))
+    .sort((a, b) => a.endsAt - b.endsAt)
+}
+
+/** The member a role's link belongs to: the first of its role that never ends and isn't revoked, as the server picks it. */
+export function linkMember(members: readonly WorldMember[], role: MemberRole): string | null {
+  return members.find((member) => member.role === role && !member.expiresAt && !member.revokedAt)?.memberId ?? null
+}
+
+export type DownloadKind = 'room' | 'place' | 'summary' | 'floorPlan'
+
+export interface DownloadFile {
+  kind: DownloadKind
+  /** Null for the whole place, which is made when it is asked for. */
+  path: string | null
+}
+
+/**
+ * The files there are, in the design's order. `scanId` is the scan of the room Share was opened from, or null from the
+ * place. The whole place is asked of someone who may queue its export. Things report is in the design and left out:
+ * nothing makes one yet.
+ */
+export function downloadFiles(world: Pick<WorldProject, 'scans' | 'jobs'>, projectId: string, scanId: string | null, canEdit: boolean): DownloadFile[] {
+  if (world.scans.length === 0) return []
+  const slug = encodeURIComponent(placeWorld(projectId))
+  const scan = scanId ? world.scans.find((candidate) => candidate.scanId === scanId) : undefined
+  const files: DownloadFile[] = []
+  if (scan && scanBuilt(scan, world.jobs)) files.push({ kind: 'room', path: `/scans/${encodeURIComponent(scan.filename)}` })
+  if (canEdit) files.push({ kind: 'place', path: null })
+  files.push({
+    kind: 'summary',
+    path: `/worlds/${slug}/summary.md${scan ? `?scan=${encodeURIComponent(scan.scanId)}` : ''}`,
+  })
+  const planned = scan && world.jobs.some((job) => job.type === 'floor-plan' && job.scanId === scan.scanId && job.status === 'completed' && job.outcome !== 'skipped')
+  if (planned) {
+    const name = `${scanArtifactBaseOf(scan.filename)}.floor-plan.svg`
+    files.push({ kind: 'floorPlan', path: `/scans/${encodeURIComponent(name)}` })
+  }
+  return files
+}

@@ -42,6 +42,7 @@ import { type SheetHandle } from './sheet.ts'
 import { openTextSheet, thingRows as makeThingRows, type ThingAnswer } from './thing-rows.ts'
 import { thingTitle } from './walk-copy.ts'
 import { savedWhen } from './finish-copy.ts'
+import { SHARE_COPY } from './share-copy.ts'
 
 export interface RoomPageView {
   model: RoomModel
@@ -60,6 +61,8 @@ export type { ThingAnswer } from './thing-rows.ts'
 
 export interface RoomPageHandlers {
   lookAround(): void
+  /** Share Home, opened on this room (A29). */
+  share(): void
   scanAgain(): void
   lineUp(): void
   openScan(scanId: string): void
@@ -163,7 +166,10 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   const page = openPage(doc, {
     heading,
     back: { label: view.placeName },
-    actions: [{ icon: 'ellipsis', label: ROOM_COPY.more, menu: true, onClick: () => openMore() }],
+    actions: [
+      { icon: 'share-2', label: SHARE_COPY.share, onClick: () => handlers.share() },
+      { icon: 'ellipsis', label: ROOM_COPY.more, menu: true, onClick: () => openMore() },
+    ],
     className: 'fp-room-page',
     body: [heading, content],
     pinned: [h(doc, 'span', '')],
@@ -178,6 +184,11 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   const pinned = page.element.querySelector('.fp-pinned') as HTMLElement
   moreButton = page.element.querySelector<HTMLElement>('.fp-topbar [aria-haspopup="menu"]')
   if (moreButton) moreButton.id = 'room-page-more'
+  const shareButton = moreButton?.previousElementSibling
+  if (shareButton) {
+    shareButton.id = 'room-page-share'
+    shareButton.setAttribute('aria-haspopup', 'dialog')
+  }
 
   const openMore = (): void => {
     if (!moreButton) return

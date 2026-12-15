@@ -60,6 +60,7 @@ import {
   type SplatRefusal,
 } from './splat-budget.ts'
 import { apiUrl } from '../shared/api-base.ts'
+import { scanArtifactBaseOf } from '../shared/place-scan-files.ts'
 import { isMatrix16, mat4Close } from '../world/mat4.ts'
 import { placeFrameToSceneFor, sessionToProjectOfPlacement } from '../world/georef.ts'
 import { asScaleKind, scaleKindOfScan, type ScaleKind } from '../world/scale-mode.ts'
@@ -266,11 +267,6 @@ function splatArtifactSize(
 /** Base name a scan's splat artifacts share, e.g. `home.glb` → `home`. */
 export function scanArtifactBase(scan: ScanManifest): string {
   return scanArtifactBaseOf(scan.filename)
-}
-
-/** {@link scanArtifactBase} for a bare filename: the one place the `.glb` suffix is taken off. */
-export function scanArtifactBaseOf(filename: string): string {
-  return filename.replace(/\.glb$/, '')
 }
 
 /** URL of a scan's splat-train manifest on the gated artifact route. */

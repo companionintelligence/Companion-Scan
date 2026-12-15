@@ -9,7 +9,7 @@
  */
 import { backStack, type BackStack, type LayerHandle } from './back-stack.ts'
 import { h, uid, type Child } from './dom.ts'
-import { fpTopBar, type BarAction } from './topbar.ts'
+import { fpTopBar, setTopBarScrolled, type BarAction } from './topbar.ts'
 
 export interface PageOptions {
   /** The page's heading. It labels the page and takes focus on open. */
@@ -69,7 +69,9 @@ export function openPage(doc: Document, options: PageOptions, stack: BackStack =
       if (ask) stack.back()
       else layer?.dismiss()
     }
-    page.append(fpTopBar(doc, { kind: 'page', back: { label: options.back.label, onBack }, ...(options.actions ? { actions: options.actions } : {}) }))
+    const bar = fpTopBar(doc, { kind: 'page', back: { label: options.back.label, onBack }, ...(options.actions ? { actions: options.actions } : {}) })
+    body.addEventListener('scroll', () => setTopBarScrolled(bar, body.scrollTop > 0), { passive: true })
+    page.append(bar)
   }
   page.append(body)
   if (options.pinned?.length) page.append(h(doc, 'div', 'fp-pinned', {}, options.pinned))

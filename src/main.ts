@@ -112,11 +112,13 @@ import { roomNamed, type WalkKind } from './ui/fp/room-name.ts'
 import { openScansOnPhone, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
 import { fpFootprint, type FootprintRoom } from './ui/fp/footprint.ts'
 import { SETTINGS_COPY } from './ui/fp/settings-copy.ts'
+import { cantReach } from './ui/fp/share-copy.ts'
 import { SIGN_IN_WAIT, type ScanOutboxRecord, type UploadProgress } from './capture/scan-outbox.ts'
 import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
 import { openFirstRun, type FirstRunEnd } from './ui/fp/first-run.ts'
+import { openHelperAsk, openHelperProblem } from './ui/fp/helper-ask.ts'
 import { openSettingsScreen, readSuggestNearest, type SettingsScreenOptions } from './ui/fp/settings-screen.ts'
 import { mountHome, type Home } from './ui/fp/home.ts'
 import { createHomeScreen, type HomeScreen, type PlacedFirst } from './ui/fp/home-screen.ts'
@@ -149,6 +151,7 @@ import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { openHelp } from './ui/help-page.ts'
 import { apiCredentials, apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
+import { downloadFile } from './shared/download-file.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
 import { isServerSessionId } from './shared/session-id.ts'
 import { newClientId, newTakeId } from './shared/take-id.ts'
@@ -177,7 +180,9 @@ import { thingIsUnsure } from './ui/detection-facts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
 import { rememberSavedScan, showSavedScanCard, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
-import { addUploadedScan, pointSavedScanLink, readFirstFrame, readPlaceInventory } from './ui/server-library.ts'
+import { addUploadedScan, pointSavedScanLink, problemCopy, readFirstFrame, readPlaceInventory, readPlaces } from './ui/server-library.ts'
+import { helperPlace } from './shared/place-link.ts'
+import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
@@ -245,6 +250,8 @@ const walkActions: CameraHandlers = {
 let frameHeadingLine: string | null = null
 /** Settings > Where things get named, in the web app only: set once the inference router exists (main). */
 let settingsNaming: SettingsScreenOptions['naming'] = null
+/** The place a helper's link asks this phone to scan into (0015), or null on every other visit. */
+const helperProjectId = helperPlace(location.search)
 /**
  * What Home's ways to scan run, set at the top of main(): the Video and Photos pages (openUpload) and the Tripod page
  * (openTripod). A walk is Scan a room's own handler (section 0 of main()).
@@ -340,7 +347,8 @@ async function main() {
   // first run at Welcome and connect whatever the server.
   const onboarding: Onboarding = searchParams.get('onboarding') === '1' ? 'overlay'
     : searchParams.has('firstrun') ? 'first-run'
-    : searchParams.has('mock') || searchParams.get('onboarding') === '0' ? 'skip'
+    // A helper's link asks its own question before the camera (askHelper), and nothing is theirs to set up here.
+    : searchParams.has('mock') || searchParams.get('onboarding') === '0' || helperProjectId !== null ? 'skip'
     : 'first-run'
   const firstRunWelcome = searchParams.get('firstrun') === 'welcome'
 
@@ -661,7 +669,8 @@ async function main() {
   if (home) {
     homeScreen = createHomeScreen({
       home,
-      selected: () => selectedProject,
+      // A helper's phone is not shown the place it scans into (A29b1): Home stands empty behind the question.
+      selected: () => (helperProjectId === null ? selectedProject : null),
       select: (project) => {
         const samePlace = (project?.projectId ?? null) === (selectedProject?.projectId ?? null)
         selectedProject = project
@@ -722,13 +731,9 @@ async function main() {
         walkRoomName = name
         homeWays.walk?.()
       },
-      download: (filename) => {
-        const link = document.createElement('a')
-        // A link sends no header, so in a shell it carries a URL token for this scan, as the export's link does.
-        link.href = signedHref(`/scans/${encodeURIComponent(filename)}`, '')
-        link.download = filename
-        link.click()
-      },
+      // A link sends no header, so in a shell it carries a URL token for this scan, as the export's link does.
+      download: (filename) => { void downloadFile(document, `/scans/${encodeURIComponent(filename)}`, { name: filename }) },
+      share: (place, scanId, canEdit) => openShareSheet(place, scanId, canEdit),
       loadPhoto: loadServerPhoto,
       firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),
       // A27f: a tripod capture kept on this phone shows as Carry on under Look around in 3D.
@@ -741,7 +746,8 @@ async function main() {
     homePlace = () => selectedProject
     homeScreen.render()
     // The places are read once any first run is over (wireOnboarding), as the server's scans were.
-    if (homeMayRead) void homeScreen.refresh()
+    if (helperProjectId !== null) void askHelper(selectedProject, () => homeWays.walk?.())
+    else if (homeMayRead) void homeScreen.refresh()
     if (switcherOwed) {
       switcherOwed = false
       homeScreen.openSwitcher()
@@ -2459,6 +2465,7 @@ async function main() {
       labels: [...detections.values()].map((det) => det.label),
       roomName: walkRoomName,
       place: place?.name ?? null,
+      fixedPlace: helperProjectId !== null,
       linedUpWith: sessionCalibration && place ? place.name : null,
       server,
       photosSent: latestKeyframeCount,
@@ -2618,7 +2625,7 @@ async function main() {
     }
     await projectStore.updateScan(entry).catch((error: unknown) => console.warn('[finish] the scan entry keeps what it had:', error))
     // Home opens on the place the scan went into.
-    if (place) rememberPlaceSelection(place.projectId)
+    if (place && helperProjectId === null) rememberPlaceSelection(place.projectId)
   }
 
   /** The save itself, with its bytes on the bar, and Go to Home once it has been sending for 20 s (A17b). */
@@ -2690,7 +2697,7 @@ async function main() {
     await closeWalk(end)
     remember?.()
     await dropWalkBack()
-    window.location.reload()
+    reopenHome()
   }
 
   /** Go to Home while the scan is still sending (A17b): the outbox sends it after the reload. */
@@ -3059,7 +3066,7 @@ async function main() {
     try { provider.stop() } catch (e) { console.warn('[discard] AR', e) }
     if (!readOnlyScanner) markScanEnded()
     await dropWalkBack()
-    window.location.reload()
+    reopenHome()
   }
 
   /** A14c1: once the walk has begun, Back with no sheet open asks before it leaves. Pushed once, under every sheet. */
@@ -3501,7 +3508,7 @@ async function main() {
       placeName,
       offerMarks: true,
       afterTrackingLoss: options.afterTrackingLoss === true,
-      context: () => contextText(selectedProject?.name ?? null),
+      context: () => contextText(selectedProject?.name ?? null, helperProjectId !== null),
       hitTest: async (x, y) => asyncHitTest
         ? await asyncHitTest(x, y)
         : provider.hitTest(x, y),
@@ -3772,7 +3779,7 @@ async function main() {
       sending,
       coach: line,
       hint: heldHint,
-      context: contextText(selectedProject?.name ?? null),
+      context: contextText(selectedProject?.name ?? null, helperProjectId !== null),
       things: walkDetections().size,
       verdict,
       points: pointCloud.count,
@@ -3859,7 +3866,7 @@ function showCameraLoading(place: string | null): void {
     sending: 'none',
     coach: { id: 'loading', text: COACH_COPY.loading, kind: 'start', icon: 'spinner' },
     hint: null,
-    context: contextText(place),
+    context: contextText(place, helperProjectId !== null),
     things: 0,
     verdict: 'needs-rescan',
     points: 0,
@@ -4016,7 +4023,8 @@ async function resolveInitialProject(projectStore: ProjectStore): Promise<Projec
     // This tab's choice first, then the place Home showed when the app was last open (rememberPlaceSelection). Either is
     // restored only when the server lists it, so a value some older build left names nothing (FN-015).
     storedSelection: storedPlaceSelection(),
-    onQueryChoice: (projectId) => rememberPlaceSelection(projectId),
+    // A helper's link names a place for one walk: this phone keeps the place it had.
+    onQueryChoice: (projectId) => { if (helperProjectId === null) rememberPlaceSelection(projectId) },
   })
 }
 
@@ -4231,7 +4239,8 @@ function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void 
   // sign-in there changes what the account chip says, so it is read again once it closes.
   const readHome = (): void => {
     homeMayRead = true
-    void homeScreen?.refresh()
+    if (helperProjectId === null) void homeScreen?.refresh()
+    if (takeSettingsFirst()) openHomeSettings()
   }
   if (onboarded || onboarding === 'skip') readHome()
   else if (onboarding === 'overlay') void runOnboarding().then(() => { void refreshAccountState(); readHome() })
@@ -4388,6 +4397,28 @@ function fixToGeoPose(fix: GeoFix | null): NonNullable<Project['geoPose']> {
   }
 }
 
+/** Home after a walk: a fresh page, as it was opened. A helper's goes to this phone's own Home, not back to the question. */
+function reopenHome(): void {
+  if (helperProjectId === null) window.location.reload()
+  else window.location.replace('/')
+}
+
+/**
+ * A helper's link (`&helper=1`, 0015): asks Scan into Home? before the camera. With no such place to read, a server that
+ * wants a sign-in gets one, which comes back to this address (src/shared/sign-in-link.ts), and anything else is said.
+ */
+async function askHelper(place: Project | null, walk: () => void): Promise<void> {
+  const leave = (): void => { window.location.replace('/') }
+  if (place?.projectId === helperProjectId) {
+    openHelperAsk(document, { place: place.name, server: serverName(new URL(apiUrl('/'), location.href).href), start: walk, leave })
+    return
+  }
+  const read = await readPlaces()
+  const problem = read.ok || read.problem === 'no-server' ? 'missing' : read.problem
+  if (problem === 'sign-in') location.assign(apiUrl(signInHref()))
+  else openHelperProblem(document, problemCopy(problem, navigator.onLine === false), leave)
+}
+
 function rememberPlaceSelection(projectId: string | null): void {
   const value = JSON.stringify({ projectId })
   try {
@@ -4461,6 +4492,37 @@ function takePlacedFirst(): PlacedFirst | null {
   for (const key of ['placed', 'patch', 'match']) url.searchParams.delete(key)
   history.replaceState(history.state, '', url)
   return projectId ? { projectId, scanId, patchId, matchedScanId } : null
+}
+
+/** Share (A29, src/ui/fp/share.ts), from Home or a room's page. Loaded when it is first asked for: a walk never needs it. */
+function openShareSheet(place: Project, scanId: string | null, canEdit: boolean): void {
+  const serverUrl = new URL(apiUrl('/'), location.href).href
+  void import('./ui/fp/share.ts').then(({ openShare }) => {
+    openShare(document, {
+      projectId: place.projectId,
+      placeName: place.name,
+      serverName: serverName(serverUrl),
+      serverUrl,
+      scanId,
+      canEdit,
+      token: '',
+      request: (method, path, body) => fetch(apiUrl(path), {
+        method,
+        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }).catch(() => null),
+      openSettings: openHomeSettings,
+    })
+  }).catch(() => showToast(document, { message: cantReach(serverName(serverUrl)), kind: 'err' }))
+}
+
+/** `/?settings=1`, as the 3D view's Share asks for Settings (0015): taken off the address, and Settings opens once. */
+function takeSettingsFirst(): boolean {
+  const url = new URL(location.href)
+  if (url.searchParams.get('settings') !== '1') return false
+  url.searchParams.delete('settings')
+  history.replaceState(history.state, '', url)
+  return true
 }
 
 /** Settings (src/ui/fp/settings-screen.ts), from Home's Settings. */
@@ -4554,6 +4616,7 @@ function mountHomePage(): void {
     lineUp: (room) => openEditorOn(homePlaceId(), room.latestScanId, true),
     way: runWay,
     // More (A07, 0005).
+    share: () => homeScreen?.share(),
     placeSettings: () => homeScreen?.openPlaceSettings(),
     deletePlace: () => { void homeScreen?.deletePlace() },
     // Things in Home (A23, 0013).

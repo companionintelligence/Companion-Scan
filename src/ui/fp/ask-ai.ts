@@ -1,0 +1,363 @@
+/**
+ * Ask an AI about Home (A30, wave 29's 0015): connects an assistant on a computer to the place from the phone, in three
+ * steps. The key is this assistant's own and ends by itself, where `/agents.html` copies the view-only link's, which
+ * never does. It is held by this page alone, because the server shows it once: it is never stored, and Show setup draws
+ * it as dots.
+ */
+import { probeAgentAccess, testAgentKey, type KeyTest } from '../../agents/agent-check.ts'
+import {
+  addressReach,
+  AGENT_KEY_PLACEHOLDER,
+  agentEndpoint,
+  agentSetup,
+  maskKey,
+  setupToCopy,
+  setupToSend,
+  type AgentAccess,
+  type AgentClient,
+  type AgentSetup,
+} from '../../agents/agent-setup.ts'
+import { keysInForce, placeWorld, serverBase, type PlaceKey, type PlaceShare } from '../../project/share-model.ts'
+import { shareText } from '../../shared/share-text.ts'
+import type { WorldMember, WorldProject } from '../../world/types.ts'
+import { backStack, type BackStack } from './back-stack.ts'
+import { fpButton, setButtonBusy } from './button.ts'
+import { fpChip, fpChips, setChipSelected } from './chip.ts'
+import { confirmSheet } from './confirm.ts'
+import { copyAndSay } from './copy.ts'
+import { h, iconEl, uid } from './dom.ts'
+import { fpField, setFieldError } from './field.ts'
+import { fpCaution, fpDetailsCard, fpErrorCard } from './notices.ts'
+import { openPage, type PageHandle } from './page.ts'
+import { fpPill } from './pill.ts'
+import { fpList, fpRow } from './row.ts'
+import type { ShareHost } from './share.ts'
+import {
+  accessOff,
+  accessSignIn,
+  ASK_COPY,
+  askIntro,
+  askTitle,
+  cantReach,
+  chatGptReach,
+  endsWhen,
+  KEY_DAYS_FIRST,
+  KEY_LASTS,
+  keyMade,
+  keyNotMade,
+  keysFor,
+  keysFull,
+  keyWorks,
+  noAnswer,
+  ownerOnly,
+  SHARE_COPY,
+  turnedOff,
+  turnOffKeyBody,
+  turnOffKeyTitle,
+} from './share-copy.ts'
+import { openSheet } from './sheet.ts'
+import { showToast } from './toast.ts'
+
+/** The assistants, in the design's order. */
+export const ASK_CLIENTS: readonly AgentClient[] = ['claude-code', 'claude-desktop', 'chatgpt', 'hermes', 'openclaw']
+
+/** The key this page made, for as long as the page is open. */
+interface MadeKey {
+  memberId: string
+  name: string
+  endsAt: number
+  token: string
+}
+
+export interface AskOptions {
+  /** The page closed, by Back: the Share sheet opens again. */
+  onBack?: () => void
+  now?: () => number
+}
+
+export function openAskPage(doc: Document, host: ShareHost, options: AskOptions = {}, stack: BackStack = backStack()): PageHandle {
+  const { placeName, serverName } = host
+  const now = options.now ?? (() => Date.now())
+  const world = encodeURIComponent(placeWorld(host.projectId))
+  const testEndpoint = agentEndpoint(host.serverUrl.replace(/\/+$/, ''), host.serverUrl)
+
+  let share: PlaceShare | null = null
+  let members: readonly WorldMember[] = []
+  let key: MadeKey | null = null
+  let client: AgentClient = 'claude-code'
+  let setupShown = false
+  let result: KeyTest | null = null
+
+  const heading = h(doc, 'h1', 'fp-t-title fp-ask-title', {}, [askTitle(placeName)])
+  const access = h(doc, 'div', 'fp-ask-access', {}, [h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' })])
+  const steps = h(doc, 'div', 'fp-ask-steps', { hidden: '' })
+  const keysPart = h(doc, 'div', 'fp-ask-keys', { id: 'ask-keys', hidden: '' })
+  const page = openPage(doc, {
+    heading,
+    body: [
+      heading,
+      h(doc, 'p', 'fp-sheet-text fp-ask-intro', {}, [askIntro(placeName, serverName)]),
+      fpCaution(doc, ASK_COPY.cost),
+      access,
+      steps,
+      keysPart,
+    ],
+    back: { label: SHARE_COPY.share },
+    className: 'fp-ask-page',
+    onClose: () => {
+      key = null
+      options.onBack?.()
+    },
+  }, stack)
+  page.element.id = 'ask-page'
+
+  // ── The address an assistant is given ──────────────────────────────────────
+  /** The server's address as another computer reaches it: its own name for itself where this page came from localhost. */
+  const endpoint = (): string => {
+    const own = host.serverUrl.replace(/\/+$/, '')
+    const named = share ? serverBase(share) : null
+    const base = named && addressReach(own) === 'this-computer' ? named : own
+    return agentEndpoint(base, base)
+  }
+  const setup = (): AgentSetup => agentSetup(client, { url: endpoint(), key: key?.token ?? AGENT_KEY_PLACEHOLDER })
+
+  // ── 1 Make a key ───────────────────────────────────────────────────────────
+  const name = fpField(doc, { label: ASK_COPY.name, placeholder: ASK_COPY.namePlaceholder, autocomplete: 'off' })
+  name.input.id = 'ask-key-name'
+  name.element.querySelector('label')?.setAttribute('for', name.input.id)
+  name.input.maxLength = 60
+  const lasts = selectField(doc, ASK_COPY.lasts, KEY_LASTS.map((choice) => ({ value: String(choice.days), label: choice.label })), String(KEY_DAYS_FIRST))
+  lasts.select.id = 'ask-key-lasts'
+  lasts.element.querySelector('label')?.setAttribute('for', lasts.select.id)
+  const makeButton = fpButton(doc, { label: ASK_COPY.makeKey, kind: 'primary', icon: 'key-round', block: true, onClick: () => { void makeKey() } })
+  makeButton.id = 'ask-make-key'
+  const keyProblem = h(doc, 'div', 'fp-ask-result', { 'aria-live': 'polite' })
+  const keyForm = h(doc, 'div', 'fp-ask-form', {}, [h(doc, 'div', 'fp-ask-fields', {}, [name.element, lasts.element]), makeButton, keyProblem])
+  const keyDone = h(doc, 'div', 'fp-ask-made', { id: 'ask-key-made', role: 'status' })
+  name.input.addEventListener('input', () => setFieldError(doc, name, null))
+
+  const makeKey = async (): Promise<void> => {
+    const label = name.input.value.trim()
+    if (!label) {
+      setFieldError(doc, name, ASK_COPY.nameMissing)
+      name.input.focus()
+      return
+    }
+    keyProblem.replaceChildren()
+    setButtonBusy(doc, makeButton, ASK_COPY.making)
+    const response = await host.request('POST', `/worlds/${world}/members`, { label, days: Number(lasts.select.value) })
+    const made = response?.ok ? await response.json().catch(() => null) as { member?: WorldMember, token?: string } | null : null
+    setButtonBusy(doc, makeButton, null)
+    if (!page.open) return
+    if (!made?.member?.expiresAt || !made.token) {
+      const full = response?.status === 409
+      keyProblem.replaceChildren(resultLine(doc, full ? keysFull(placeName) : response ? keyNotMade(serverName) : cantReach(serverName), false))
+      return
+    }
+    key = { memberId: made.member.memberId, name: made.member.label ?? label, endsAt: Date.parse(made.member.expiresAt), token: made.token }
+    result = null
+    name.input.value = ''
+    members = [...members, made.member]
+    draw()
+    keyDone.querySelector<HTMLElement>('.fp-pill')?.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  // ── 2 Set up the assistant ─────────────────────────────────────────────────
+  const chips = ASK_CLIENTS.map((option) => {
+    const chip = fpChip(doc, { label: agentSetup(option, { url: 'https://scan.invalid/api/mcp', key: AGENT_KEY_PLACEHOLDER }).title, selected: option === client, onClick: () => {
+      client = option
+      chips.forEach((each, at) => setChipSelected(each, ASK_CLIENTS[at] === client))
+      draw()
+    } })
+    chip.dataset['client'] = option
+    return chip
+  })
+  const chatGpt = fpCaution(doc, chatGptReach(serverName), 'globe')
+  const sendButton = fpButton(doc, { label: ASK_COPY.send, icon: 'laptop', block: true, onClick: () => { if (hasKey()) askBeforeSending() } })
+  sendButton.id = 'ask-send'
+  const copyButton = fpButton(doc, { label: ASK_COPY.copy, icon: 'copy', onClick: () => { if (hasKey()) void copyAndSay(doc, setupToCopy(setup()), copyRow, ASK_COPY.copied) } })
+  copyButton.id = 'ask-copy'
+  const code = h(doc, 'pre', 'fp-ask-code', { id: 'ask-setup', tabindex: '0' })
+  const showButton = h(doc, 'button', 'fp-btn is-text fp-details', { type: 'button', id: 'ask-show', 'aria-expanded': 'false', 'aria-controls': code.id }, [
+    h(doc, 'span', 'fp-btn-label', {}, [ASK_COPY.show]),
+    iconEl(doc, 'chevron-down', 18),
+  ])
+  showButton.addEventListener('click', () => {
+    setupShown = !setupShown
+    draw()
+  })
+  const copyRow = h(doc, 'div', 'fp-ask-setup-row', {}, [copyButton, showButton])
+
+  const hasKey = (): boolean => {
+    if (key) return true
+    showToast(doc, { message: ASK_COPY.keyFirst, kind: 'info' })
+    return false
+  }
+
+  const askBeforeSending = (): void => {
+    const only = h(doc, 'p', 'fp-sheet-text', {}, [ASK_COPY.onlyYourself])
+    const sheet = openSheet(doc, {
+      title: ASK_COPY.holdsKey,
+      body: [only],
+      actions: [
+        fpButton(doc, { label: ASK_COPY.sendNow, kind: 'primary', block: true, onClick: () => {
+          // Asked in the tap itself: a browser opens its share sheet only from one.
+          const sent = setup()
+          const asked = shareText({ title: `Companion Scan, ${sent.title}`, text: setupToSend(sent) })
+          sheet.close()
+          void asked.then((outcome) => (outcome === 'unavailable' ? copyAndSay(doc, setupToSend(sent), copyRow, ASK_COPY.copied) : undefined))
+        } }),
+        fpButton(doc, { label: ASK_COPY.cancel, block: true, onClick: () => sheet.close() }),
+      ],
+      describedBy: only,
+      className: 'fp-confirm',
+    }, stack)
+    sheet.element.id = 'ask-send-sheet'
+  }
+
+  // ── 3 Check it works ───────────────────────────────────────────────────────
+  const testButton = fpButton(doc, { label: ASK_COPY.test, onClick: () => { if (hasKey()) void test() } })
+  testButton.id = 'ask-test'
+  const testResult = h(doc, 'div', 'fp-ask-result', { id: 'ask-result', 'aria-live': 'polite' })
+  const test = async (): Promise<void> => {
+    const tested = key
+    if (!tested) return
+    result = null
+    testResult.replaceChildren()
+    setButtonBusy(doc, testButton, ASK_COPY.testing)
+    const answer = await testAgentKey(testEndpoint, tested.token, placeWorld(host.projectId))
+    setButtonBusy(doc, testButton, null)
+    if (!page.open || key !== tested) return
+    result = answer
+    draw()
+  }
+
+  // ── Keys for Home ──────────────────────────────────────────────────────────
+  const isOwner = (): boolean => share?.role === 'owner'
+  const turnOff = async (held: PlaceKey): Promise<void> => {
+    const yes = await confirmSheet(doc, { title: turnOffKeyTitle(held.name), body: turnOffKeyBody(placeName), action: ASK_COPY.turnOff, keep: SHARE_COPY.keepOn }, stack)
+    if (!yes) return
+    const response = await host.request('POST', `/worlds/${world}/members/${encodeURIComponent(held.memberId)}/revoke`)
+    if (!response?.ok) {
+      showToast(doc, { message: cantReach(serverName), kind: 'err' })
+      return
+    }
+    showToast(doc, { message: turnedOff(held.name), kind: 'ok' })
+    members = members.filter((member) => member.memberId !== held.memberId)
+    if (key?.memberId === held.memberId) {
+      key = null
+      result = null
+    }
+    if (page.open) draw()
+  }
+
+  steps.append(
+    step(doc, 1, ASK_COPY.makeAKey, [keyDone, keyForm]),
+    step(doc, 2, ASK_COPY.setUp, [fpChips(doc, chips, ASK_COPY.setUp), chatGpt, sendButton, copyRow, code]),
+    step(doc, 3, ASK_COPY.check, [testButton, testResult]),
+  )
+
+  const draw = (): void => {
+    const at = now()
+    // A key the test refused stays named, with the form for a new one under it.
+    keyDone.hidden = key === null
+    keyForm.hidden = key !== null && result !== 'refused'
+    keyDone.replaceChildren(...(key ? [fpPill(doc, { label: keyMade(key.name, key.endsAt, at), kind: 'success', icon: 'circle-check' })] : []))
+    chatGpt.hidden = client !== 'chatgpt'
+    code.hidden = !setupShown
+    showButton.setAttribute('aria-expanded', String(setupShown))
+    const shown = setup()
+    code.setAttribute('aria-label', `Setup for ${shown.title}, key hidden`)
+    code.replaceChildren(...maskKey(setupToCopy(shown), key?.token ?? AGENT_KEY_PLACEHOLDER).split('\n').map((line) => h(doc, 'span', 'fp-ask-code-line', {}, [line])))
+    testResult.replaceChildren(...(result === null ? [] : [
+      resultLine(doc, result === 'works' ? keyWorks(placeName, serverName) : result === 'refused' ? ASK_COPY.refused : noAnswer(serverName), result === 'works'),
+    ]))
+    const keys = keysInForce(members, at)
+    keysPart.hidden = keys.length === 0 || steps.hidden
+    keysPart.replaceChildren(
+      h(doc, 'h2', 'fp-t-heading fp-h-section', {}, [keysFor(placeName)]),
+      fpList(doc, keys.map((held) => {
+        if (!isOwner()) return fpRow(doc, { title: held.name, trailing: { kind: 'value', text: endsWhen(held.endsAt, at) } })
+        const off = fpButton(doc, { label: ASK_COPY.turnOff, kind: 'text', onClick: () => { void turnOff(held) } })
+        off.setAttribute('aria-label', `${ASK_COPY.turnOff} ${held.name}`)
+        return fpRow(doc, { title: held.name, secondary: endsWhen(held.endsAt, at), trailing: { kind: 'control', element: off } })
+      }), keysFor(placeName)),
+      ...(isOwner() ? [] : [h(doc, 'p', 'fp-t-secondary fp-ask-owner', {}, [ownerOnly(placeName)])]),
+    )
+  }
+
+  const showAccess = (answer: AgentAccess): void => {
+    steps.hidden = answer !== 'on'
+    access.hidden = answer === 'on'
+    if (answer === 'off') {
+      const card = fpDetailsCard(doc, { message: accessOff(serverName), details: '', words: { tryAgain: SHARE_COPY.tryAgain, details: ASK_COPY.details }, tone: 'neutral' })
+      card.text.replaceChildren('The setting is ', h(doc, 'span', 'fp-ask-setting', {}, [ASK_COPY.setting]), '.')
+      card.element.id = 'ask-off'
+      access.replaceChildren(card.element)
+    } else if (answer === 'sign-in') {
+      access.replaceChildren(fpErrorCard(doc, { message: accessSignIn(serverName), tone: 'neutral' }))
+    } else if (answer === 'unreachable') {
+      access.replaceChildren(fpErrorCard(doc, { message: cantReach(serverName), actions: [smallTryAgain()] }))
+    }
+    draw()
+  }
+  const smallTryAgain = (): HTMLButtonElement => {
+    const button = fpButton(doc, { label: SHARE_COPY.tryAgain, onClick: () => {
+      access.replaceChildren(h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' }))
+      void open()
+    } })
+    button.classList.add('is-small')
+    return button
+  }
+
+  const readPlace = async (): Promise<void> => {
+    const [links, at] = await Promise.all([
+      host.request('GET', `/worlds/${world}/share`),
+      host.request('GET', `/worlds/${world}`),
+    ])
+    if (links?.ok) share = await links.json().catch(() => null) as PlaceShare | null
+    const read = at?.ok ? await at.json().catch(() => null) as WorldProject | null : null
+    // A key made while this was on its way is kept.
+    if (read) members = key && !read.members.some((member) => member.memberId === key!.memberId) ? [...read.members, ...members.filter((member) => member.memberId === key!.memberId)] : read.members
+  }
+  const open = async (): Promise<void> => {
+    const [answer] = await Promise.all([probeAgentAccess(testEndpoint), readPlace()])
+    if (page.open) showAccess(answer)
+  }
+  draw()
+  void open()
+  return page
+}
+
+/** A numbered step: the number in a ring, the heading and what it holds. */
+function step(doc: Document, number: number, title: string, body: readonly HTMLElement[]): HTMLElement {
+  const heading = h(doc, 'h2', 'fp-ask-step-title', { id: uid('fp-ask-step') }, [title])
+  return h(doc, 'section', 'fp-ask-step', { 'aria-labelledby': heading.id }, [
+    h(doc, 'span', 'fp-ask-step-n', { 'aria-hidden': 'true' }, [String(number)]),
+    heading,
+    h(doc, 'div', 'fp-ask-step-body', {}, [...body]),
+  ])
+}
+
+/** One sentence under a button: a check in Success when it worked, the inline error's look when it didn't. */
+function resultLine(doc: Document, text: string, good: boolean): HTMLElement {
+  return h(doc, 'p', good ? 'fp-ask-ok' : 'fp-field-error', { role: good ? 'status' : 'alert' }, [
+    iconEl(doc, good ? 'circle-check' : 'circle-alert', 16),
+    h(doc, 'span', '', {}, [text]),
+  ])
+}
+
+/** A field that opens the phone's own list of choices. */
+function selectField(doc: Document, label: string, choices: ReadonlyArray<{ value: string, label: string }>, chosen: string): { element: HTMLElement, select: HTMLSelectElement } {
+  const select = h(doc, 'select', 'fp-input-el fp-select-el', { id: uid('fp-select') }, choices.map((choice) => {
+    const option = h(doc, 'option', '', { value: choice.value }, [choice.label])
+    if (choice.value === chosen) option.setAttribute('selected', '')
+    return option
+  }))
+  select.value = chosen
+  const element = h(doc, 'div', 'fp-field', {}, [
+    h(doc, 'label', 'fp-field-label', { for: select.id }, [label]),
+    h(doc, 'div', 'fp-input is-select', {}, [select, iconEl(doc, 'chevron-down', 20)]),
+  ])
+  return { element, select }
+}

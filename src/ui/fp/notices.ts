@@ -73,6 +73,11 @@ export function fpErrorCard(doc: Document, options: ErrorCardOptions): HTMLEleme
   ])
 }
 
+/** A 16 px icon in Text before 15/21 words in Text: what sharing gives away (A29, A30). */
+export function fpCaution(doc: Document, text: string, icon: LucideName = 'triangle-alert'): HTMLElement {
+  return h(doc, 'p', 'fp-caution', {}, [iconEl(doc, icon, 16), h(doc, 'span', '', {}, [text])])
+}
+
 export interface DetailsCardOptions {
   message: string
   /** What the Details word shows: the server's own error, or its status. */
@@ -81,6 +86,8 @@ export interface DetailsCardOptions {
   words: { tryAgain: string, details: string }
   /** Leave out where trying the same thing again can't help. */
   tryAgain?: () => void
+  /** `neutral` for a state that is nobody's failure, as AI access being off (A30b). */
+  tone?: ErrorTone
 }
 
 /** The error card of a send that failed (A27e3, A28): Try again and Details, which opens the error under them. */
@@ -99,7 +106,7 @@ export function fpDetailsCard(doc: Document, options: DetailsCardOptions): { ele
     text.hidden = !text.hidden
     details.setAttribute('aria-expanded', String(!text.hidden))
   })
-  const element = fpErrorCard(doc, { message: options.message, actions: tryAgain ? [tryAgain, details] : [details] })
+  const element = fpErrorCard(doc, { message: options.message, actions: tryAgain ? [tryAgain, details] : [details], ...(options.tone ? { tone: options.tone } : {}) })
   element.querySelector('.fp-error-main')?.append(text)
   return { element, tryAgain, details, text }
 }

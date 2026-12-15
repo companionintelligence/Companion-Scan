@@ -87,6 +87,8 @@ export interface HomeScreenOptions {
    * says it once it has read the place, with Undo while the patch is known.
    */
   placedFirst?: PlacedFirst | null
+  /** Share (A29, 0015) for a place: from its page, or on the lead scan of the room it was opened from. */
+  share?(place: Project, scanId: string | null, canEdit: boolean): void
   /** A walk in the place whose Finish names the room `name`. */
   scanAgain?(name: string | null): void
   download?(filename: string): void
@@ -120,6 +122,8 @@ export interface HomeScreen {
   openSwitcher(options?: { onChosen?: () => void, onDismiss?: () => void }): void
   /** The rooms Home shows now. */
   rooms(): HomeRoom[]
+  /** Share for the place Home shows. */
+  share(): void
   /** Place settings for the place Home shows (More > Place settings). */
   openPlaceSettings(): void
   /** Asks, then deletes the place Home shows with its scans (More > Delete place, or Place settings'). */
@@ -209,6 +213,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       rebuilds,
       serverName: options.serverName(),
       placeActions: place !== null && !options.noServer(),
+      canShare: place !== null && options.share !== undefined && (canEditPlace(place) || (model?.rooms.length ?? 0) > 0),
       canDelete: place !== null && canDeletePlace(place),
       things: place ? things.get(place.projectId) ?? null : null,
       tripodKept: tripodSpots,
@@ -652,6 +657,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     }
     return {
       lookAround: () => options.openScan?.(place.projectId, lead()),
+      share: () => options.share?.(place, lead(), canEditPlace(place)),
       scanAgain: () => {
         const name = roomView()?.model.room.name ?? null
         roomPage?.close()
@@ -814,6 +820,10 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     refresh,
     openSwitcher,
     rooms: () => state().model?.rooms ?? [],
+    share: () => {
+      const place = options.selected()
+      if (place) options.share?.(place, null, canEditPlace(place))
+    },
     openPlaceSettings: openSettings,
     deletePlace: removePlace,
     pickPlace,

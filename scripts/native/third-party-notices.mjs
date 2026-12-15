@@ -35,7 +35,7 @@
  *     to mobile/build/ios/, and mobile/scripts/ios-notices.mjs puts it into the iOS app on cap copy and cap sync.
  *   - Components no package manager knows: the vendored XR Engine (mobile, except a build that forces
  *     WebXR, which leaves it out; the scanner the desktop app serves to phones, and so the desktop app:
- *     scripts/native/build-web.mjs, shipsEngine), the Draco decoder, qrcodegen, the Manrope typeface,
+ *     scripts/native/build-web.mjs, shipsEngine), the Draco decoder, qrcodegen, the two typefaces,
  *     Lucide's icons and the WebView2 loader (Windows). No app carries the onnxruntime-web WASM files
  *     (build-web.mjs, ON_DEVICE_RUNTIME).
  *   - Data the bundle includes by its module: the World Magnetic Model coefficients (NOAA NCEI), when
@@ -328,7 +328,7 @@ function addMobilePackage(notices, lock, group, name) {
  */
 function addIosRuntime(notices) {
   const lock = readJson(join(ROOT, 'mobile', 'package-lock.json'))
-  for (const name of ['@capacitor/ios', '@capacitor/app', '@capacitor/browser', '@capacitor/core']) {
+  for (const name of ['@capacitor/ios', '@capacitor/app', '@capacitor/browser', '@capacitor/share', '@capacitor/core']) {
     addMobilePackage(notices, lock, 'iosruntime', name)
   }
   notices.add({
@@ -344,7 +344,7 @@ function addIosRuntime(notices) {
 /** Capacitor's Android runtime, from mobile/package-lock.json, and every library in the APK, from the Gradle lockfile. */
 function addAndroid(notices) {
   const lock = readJson(join(ROOT, 'mobile', 'package-lock.json'))
-  for (const name of ['@capacitor/android', '@capacitor/app', '@capacitor/browser', '@capacitor/core']) {
+  for (const name of ['@capacitor/android', '@capacitor/app', '@capacitor/browser', '@capacitor/share', '@capacitor/core']) {
     addMobilePackage(notices, lock, 'android', name)
   }
   // Every library in the release APK, direct or transitive, as the Gradle lockfile pins it.
@@ -483,6 +483,12 @@ function addVendored(notices, shell, targets, engineBundled) {
     licence: 'OFL-1.1',
     source: 'https://github.com/sharanda/manrope',
   }, [readFileSync(join(ROOT, 'public', 'fonts', 'LICENSE-Manrope.txt'), 'utf8').replace(/\r\n/g, '\n').trim()])
+  notices.add({
+    group: 'vendored',
+    name: 'JetBrains Mono typeface (The JetBrains Mono Project Authors), in fonts/jetbrains-mono-latin-var.woff2',
+    licence: 'OFL-1.1',
+    source: 'https://github.com/JetBrains/JetBrainsMono',
+  }, [readFileSync(join(ROOT, 'public', 'fonts', 'LICENSE-JetBrains-Mono.txt'), 'utf8').replace(/\r\n/g, '\n').trim()])
   notices.add({
     group: 'vendored',
     name: 'Lucide icons, in src/ui/icons.ts',

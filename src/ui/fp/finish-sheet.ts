@@ -43,6 +43,8 @@ export interface FinishFacts {
   roomName?: string | null
   /** The place the walk saves into, or null when the save creates Home. */
   place: string | null
+  /** The place can't be changed: a helper's walk goes to the place its link names (0015). */
+  fixedPlace?: boolean
   /** The place whose marks the walk is lined up with, or null when it isn't lined up. */
   linedUpWith: string | null
   /** The Scan server's name, or null with none. */
@@ -182,7 +184,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   const placeRow = h(doc, 'div', 'fp-row no-lead fp-finish-place', {}, [
     h(doc, 'span', 'fp-row-label', {}, [FINISH_COPY.place]),
     placeValue,
-    change,
+    facts.fixedPlace ? null : change,
   ])
   const moved = note(doc, '', 'fp-finish-moved')
   moved.hidden = true

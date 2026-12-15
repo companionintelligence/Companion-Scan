@@ -70,7 +70,7 @@
  *                                          the RoomPlan room the iOS app sent with the scan)
  *   GET  /projects/:id/world             → a Place's world
  *   GET  /worlds, POST /worlds           → the world list, and making a world (the only way to make one)
- *   GET  /worlds/:slug, /share, /patches, /comments, /jobs, /frames/:scanId, /inventory, /export.glb; POST /patches,
+ *   GET  /worlds/:slug, /share, /patches, /comments, /jobs, /frames/:scanId, /inventory, /summary.md, /export.glb; POST /patches,
  *        /patches/revert, /comments, /jobs  → one world (404 for a world with no file, except default and a Place's)
  *   POST /worlds/:slug/members, /members/:memberId/revoke  → an agent key (editor), revoking a member (owner)
  *   GET  /memory/status                  → whether Companion Memory is connected (memory_push.ts)
@@ -399,6 +399,7 @@ import { registerGeoreferenceRoutes } from './world/georef_routes.ts'
 import { projectLocation } from './world/project_locations.ts'
 import { registerScanGeoRoutes } from './world/scan_geo_routes.ts'
 import { registerPlaceScanFileRoutes } from './world/place_scan_files.ts'
+import { placeSummary } from './world/place_summary.ts'
 import { registerScanDetailsRoutes, settleScanDetails } from './world/scan_details.ts'
 import { registerScanLocationsRoute } from './world/scan_locations.ts'
 import { registerVpsMapRoutes } from './vps/vps_map_routes.ts'
@@ -415,7 +416,7 @@ import {
   type ScanDetectionInput,
 } from './thing_match.ts'
 import { readSidecarDetections } from './world/sidecar_detections.ts'
-import { buildInventory, INVENTORY_SCHEMA_VERSION, inventoryCsv } from './inventory.ts'
+import { buildInventory, INVENTORY_SCHEMA_VERSION, inventoryCsv, type InventoryRow } from './inventory.ts'
 import { tallyScansByFrame } from './place_frames.ts'
 import { createPlaceMoves } from './place_moves.ts'
 import { registerPlaceFrameRoutes } from './place_frame_routes.ts'
@@ -8818,6 +8819,16 @@ app.get('/worlds/:slug/frames/:scanId', async (c) => {
   })
 })
 
+/** The inventory's rows for a world: each scan's sidecar and keyframe log are read for it, and nothing is written. */
+async function inventoryRows(world: WorldProject): Promise<InventoryRow[]> {
+  const scans = await Promise.all(world.scans.map(async (scan) => ({
+    scan,
+    detections: readSidecarDetections((await readScanSidecar(scan.filename))?.['detections']),
+    frames: (await frameObservationsForScan(scan, MAX_KEYFRAMES_PER_SESSION)).frames,
+  })))
+  return buildInventory(world, scans)
+}
+
 // The Place's physical inventory (server/inventory.ts): one row per thing, with the name and Companion Memory category a
 // person set in the editor (else the scan's), where it is, and the keyframes that show it. `?format=csv` gives a
 // spreadsheet. It reads each scan's sidecar and keyframe log and writes nothing. A row names photos by the keyframe
@@ -8828,12 +8839,7 @@ app.get('/worlds/:slug/inventory', async (c) => {
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
-  const scans = await Promise.all(world.scans.map(async (scan) => ({
-    scan,
-    detections: readSidecarDetections((await readScanSidecar(scan.filename))?.['detections']),
-    frames: (await frameObservationsForScan(scan, MAX_KEYFRAMES_PER_SESSION)).frames,
-  })))
-  const rows = buildInventory(world, scans)
+  const rows = await inventoryRows(world)
   const headers = { 'Cache-Control': 'private, no-store' }
   if (c.req.query('format') === 'csv') {
     // A spreadsheet opens a photo by its whole address: the one a browser reaches this server at (clientBaseUrl).
@@ -8846,6 +8852,33 @@ app.get('/worlds/:slug/inventory', async (c) => {
     })
   }
   return c.json({ schemaVersion: INVENTORY_SCHEMA_VERSION, worldId: world.worldId, count: rows.length, rows }, 200, headers)
+})
+
+// The Place, or the room of the scan `?scan=` names, as Markdown to keep (server/world/place_summary.ts): its rooms, when
+// they were scanned and the things in them, read from what the inventory reads. Scan data, so the inventory's rule.
+app.get('/worlds/:slug/summary.md', async (c) => {
+  const slug = c.req.param('slug')
+  const world = await findWorld(slug)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, world, 'viewer')
+  if (denied) return denied
+  const place = world.projectId ? (await loadProjects()).find((project) => project.projectId === world.projectId) : undefined
+  const scanId = c.req.query('scan') || null
+  const summary = placeSummary({
+    placeName: place?.name ?? world.name,
+    areas: place?.areas ?? [],
+    scans: world.scans,
+    things: await inventoryRows(world),
+    scanId,
+  })
+  if (summary === null) return c.json({ error: 'Scan not found' }, 404)
+  return new Response(summary, {
+    headers: {
+      'Content-Type': 'text/markdown; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${safeSlug(slug)}${scanId ? `-${safeSlug(scanId)}` : ''}-summary.md"`,
+      'Cache-Control': 'private, no-store',
+    },
+  })
 })
 
 // The file the export-world job built: every scan's decoded geometry, each detection's photo crop and

@@ -150,7 +150,7 @@ export function outboxIntro(server: string): string {
   return `A scan stays on this phone until ${server} has it. It's sent again when it can be. Nothing here is deleted unless you delete it.`
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 /** When a scan was saved, as A17f's rows say it: "today at 21:20", "yesterday at 9:05", "9 Dec at 21:20". */
 export function savedWhen(at: number, now: number): string {

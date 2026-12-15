@@ -10,6 +10,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { join } from 'node:path'
 import { ROOM_COPY } from '../src/ui/fp/room-copy'
+import { SHARE_COPY, shareTitle } from '../src/ui/fp/share-copy'
 import { openingRoom, VIEW_COPY } from '../src/ui/fp/view-copy'
 import { planObjectRevert } from '../src/world/object-revert'
 import { PIXEL, roomGlb, type GlbThing } from './support/room-glb'
@@ -116,6 +117,16 @@ async function scanServer(page: Page): Promise<ServerState> {
 async function shot(page: Page, name: string): Promise<void> {
   const dir = process.env['SHOTS']
   if (dir) await page.screenshot({ path: join(dir, `${name}.png`) })
+}
+
+/** What Share reads: the links by role, or the refusal someone without the place's edit role gets, the world and Memory. */
+async function shareLinks(page: Page, status = 200): Promise<void> {
+  const link = (role: string) => `https://beta-red.example/editor?world=project-home&token=tok-${role}`
+  await page.route('**/worlds/project-home/share', (route: Route) => route.fulfill(status === 200
+    ? { json: { role: 'editor', links: { viewer: link('viewer'), commenter: link('commenter'), editor: link('editor') } } }
+    : { status, json: { error: 'Forbidden' } }))
+  await page.route(/\/worlds\/project-home$/, (route: Route) => route.fulfill({ json: { projectId: 'home', name: 'Home', scans: [SCAN], members: [], jobs: [] } }))
+  await page.route('**/memory/status', (route: Route) => route.fulfill({ json: { enabled: true } }))
 }
 
 /** The editor on the living room's scan, as Look around in 3D opens it, once the room is drawn. */
@@ -293,6 +304,40 @@ test.describe('The 3D view of a room', () => {
 
     await page.goBack()
     await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
+  })
+
+  test('A29: Share opens over the room, its link opens on this room and Download has its file; Back comes back to the room', async ({ page }) => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await scanServer(page)
+    await shareLinks(page)
+    await openView(page)
+    await page.locator('#room-view-share').click()
+    const sheet = page.locator('#share-sheet')
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText(shareTitle('Home'))
+    await shot(page, 'A29-from-the-3d-view')
+    await sheet.getByRole('button', { name: SHARE_COPY.copyLink }).click()
+    await expect(page.locator('.fp-toast')).toContainText(SHARE_COPY.linkCopied)
+    const link = new URL(await page.evaluate(() => navigator.clipboard.readText()))
+    expect(link.searchParams.get('scan')).toBe('s-living')
+    expect(link.searchParams.get('token')).toBe('tok-viewer')
+    await page.locator('#share-download').click()
+    await expect(page.locator('#share-download-sheet .fp-row-title')).toHaveText([
+      `${SHARE_COPY.roomFile} ${SHARE_COPY.glb}`, `${SHARE_COPY.placeFile} ${SHARE_COPY.glb}`, SHARE_COPY.summary,
+    ])
+    await page.goBack()
+    await expect(page.locator('#share-download-sheet')).toHaveCount(0)
+    await expect(page.locator('#room-view')).toBeVisible()
+    await expect(page).toHaveURL(/\/editor\?project=home&scan=s-living$/)
+  })
+
+  test('A29: a link that can\'t change the place gets Download alone', async ({ page }) => {
+    await scanServer(page)
+    await shareLinks(page, 403)
+    await openView(page)
+    await page.locator('#room-view-share').click()
+    await expect(page.locator('#share-sheet #share-download')).toBeVisible()
+    await expect(page.locator('#share-sheet .fp-row')).toHaveCount(1)
+    await expect(page.locator('#share-sheet .fp-share-link')).toBeHidden()
   })
 
   test('on a computer\'s width the page is still the editor, and Line up is its own page', async ({ page }) => {

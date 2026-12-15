@@ -237,6 +237,7 @@ function viewPage(over: { hintSeen?: boolean, plan?: PlanView | null } = {}) {
     placeName: () => 'Home',
     serverName: () => 'beta-red',
     back: () => calls.push('back'),
+    share: () => calls.push('share'),
     retry: () => calls.push('retry'),
     recenter: () => calls.push('recenter'),
     turnUp: () => calls.push('turn up'),

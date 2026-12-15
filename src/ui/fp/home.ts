@@ -57,6 +57,7 @@ import { fpSegmented } from './segmented.ts'
 import { PLACE_SETTINGS_COPY } from './settings-copy.ts'
 import { thingThumbs } from './thing-rows.ts'
 import { fpBarButton, fpTopBar, setTopBarOffline, setTopBarScrolled } from './topbar.ts'
+import { SHARE_COPY } from './share-copy.ts'
 import { thingTitle } from './walk-copy.ts'
 
 export interface HomeHandlers {
@@ -70,6 +71,8 @@ export interface HomeHandlers {
   lineUp(room: HomeRoom): void
   /** A way to scan, or the pinned Use a tripod (`'tripod'`). Scan a room is `#start-ar-btn`'s own handler. */
   way(id: WayId): void
+  /** Share Home (A29). */
+  share(): void
   /** More > Place settings. */
   placeSettings(): void
   /** More > Delete place. */
@@ -104,6 +107,8 @@ export interface HomeState {
   serverName: string
   /** More is offered: the place is on the server. Not for the Home a first save will create. */
   placeActions?: boolean
+  /** Share is offered: the place can be changed, or has something to download. */
+  canShare?: boolean
   /** Delete place is in More: the place isn't shared with this account by someone else. */
   canDelete?: boolean
   /** The place's things; null or absent while neither the server nor the phone's copy has them. */
@@ -182,9 +187,14 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   more.id = 'home-more'
   more.setAttribute('aria-expanded', 'false')
   more.hidden = true
+  const share = fpBarButton(doc, { icon: 'share-2', label: SHARE_COPY.share, onClick: () => handlers.share() })
+  share.id = 'home-share'
+  share.setAttribute('aria-haspopup', 'dialog')
+  share.hidden = true
   const placeHead = h(doc, 'div', 'fp-place-head', {}, [
     h(doc, 'h1', 'fp-place-title', {}, [switchButton]),
     h(doc, 'span', 'fp-spacer'),
+    share,
     more,
   ])
   const meta = h(doc, 'p', 'fp-page-meta', { id: 'home-place-meta' })
@@ -502,6 +512,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
 
     placeName.textContent = state.placeName
     more.hidden = !state.placeActions
+    share.hidden = !(state.placeActions && state.canShare)
     canDelete = state.canDelete ?? false
     const model = state.model
     const rooms = model?.rooms.length ?? 0

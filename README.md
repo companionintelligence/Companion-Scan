@@ -943,7 +943,7 @@ A world token is the token in one of a world's share links (owner, editor, comme
 | Request on one world (`/worlds/<slug>…`) | What it needs |
 |---|---|
 | `GET` of the record, `/patches`, `/comments`, `/jobs` | Nothing, even with sign-in on. The record holds the world's name, location, scans, Things and comments. Its share tokens are blanked for a caller with no token. |
-| `GET /frames/:scanId`, `GET /inventory`, `GET /export.glb` | A viewer token or higher, or a signed-in account |
+| `GET /frames/:scanId`, `GET /inventory`, `GET /summary.md`, `GET /export.glb` | A viewer token or higher, or a signed-in account |
 | `GET /scans/:file`, `GET /scans/:file/manifest`, `GET /scans/:file/layers`, `GET /scans/:folder/:frame` (the files of a scan the Place lists: see below) | A viewer token or higher, or a signed-in account |
 | `POST /comments` | A commenter token or higher, or a signed-in account |
 | `GET /share`, `POST /patches`, `POST /patches/revert`, `POST /neighbour-match`, `POST /jobs` | An editor token or higher, or a signed-in account |
