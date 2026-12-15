@@ -30,6 +30,7 @@ import {
   connectedText,
   firstRoomView,
   foldAddress,
+  motionAsked,
   openFirstRun,
   serverSignInNeed,
   typedAddress,
@@ -442,4 +443,20 @@ test('opened from Home, Welcome and connect names Home and Back goes there; as t
   } finally {
     globals.window = before
   }
+})
+
+// Android's WebView has requestPermission too now, so the Fold7's "Your first room" page said "the camera and motion".
+test('only an iPhone or iPad browser asks for motion', () => {
+  const asks = { DeviceMotionEvent: { requestPermission: () => Promise.resolve('granted') } }
+  const on = (userAgent: string, maxTouchPoints = 5) => ({ ...asks, navigator: { userAgent, maxTouchPoints } })
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1'
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15'
+  const ANDROID = 'Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36'
+  assert.equal(motionAsked(on(IPHONE), null), true)
+  assert.equal(motionAsked(on(MAC), null), true, 'an iPad says it is a Mac')
+  assert.equal(motionAsked(on(MAC, 0), null), false, 'a Mac')
+  assert.equal(motionAsked(on(ANDROID), null), false)
+  assert.equal(motionAsked(on(ANDROID), 'android'), false)
+  assert.equal(motionAsked(on(IPHONE), 'ios'), false, 'the iOS app grants it without a prompt')
+  assert.equal(motionAsked({ navigator: { userAgent: IPHONE, maxTouchPoints: 5 } }, null), false, 'a browser with nothing to ask')
 })

@@ -26,7 +26,7 @@ import { ONBOARDING_KEY } from '../../shared/storage-keys.ts'
 import { cameraAllowed } from '../../ar/camera-access.ts'
 import { firstRunWhere, KEYFRAME_CONSENT_COPY, KeyframeConsent, serverHost } from '../../capture/keyframe-consent.ts'
 import { recordFirstRunAnswer } from '../keyframe-consent-ui.ts'
-import { appShell } from '../platform-advice.ts'
+import { appShell, type AppShell } from '../platform-advice.ts'
 import { checkServer, PROBLEM_TEXT, STORAGE_BLOCKED } from '../server-setting.ts'
 import type { LucideName } from '../icons.ts'
 import { fpButton, setButtonBusy } from './button.ts'
@@ -233,13 +233,21 @@ function markOnboarded(): void {
 }
 
 /**
- * A motion prompt follows the camera's. Only WebKit on iOS and iPadOS asks for motion (src/ui/platform-advice.ts), and
- * not in the iOS app, whose web view grants it without a prompt (tests/unit/node/mobile_shell_config.test.ts).
+ * A motion prompt follows the camera's. Only Safari's engine on an iPhone or iPad asks for motion
+ * (src/ui/platform-advice.ts). The iOS app doesn't: its web view grants it without a prompt
+ * (tests/unit/node/mobile_shell_config.test.ts). Having `requestPermission` is not enough to tell: Chromium has it too
+ * now (seen in Android's WebView 158) and answers "granted" without asking. An iPad says it is a Mac, with a touch screen.
  */
-function motionAsked(): boolean {
-  if (appShell() === 'ios') return false
-  const motion = (globalThis as { DeviceMotionEvent?: { requestPermission?: unknown } }).DeviceMotionEvent
-  return typeof motion?.requestPermission === 'function'
+export function motionAsked(scope: MotionScope = globalThis as MotionScope, shell: AppShell = appShell()): boolean {
+  if (shell === 'ios' || typeof scope.DeviceMotionEvent?.requestPermission !== 'function') return false
+  const { userAgent = '', maxTouchPoints = 0 } = scope.navigator ?? {}
+  return /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)
+}
+
+/** The parts of the window {@link motionAsked} reads. */
+export interface MotionScope {
+  DeviceMotionEvent?: { requestPermission?: unknown }
+  navigator?: { userAgent?: string; maxTouchPoints?: number }
 }
 
 /** `text` with `host` in it kept on one line. */

@@ -544,7 +544,8 @@ test("device:preflight's reason for the motion string names no prompt that shows
 
 // docs/targets/android-arcore.md (Run, step 3) and docs/testing/DEVICE_TEST_KIT.md (the Android phone's step 4) say no motion
 // prompt comes in the Android app: it asks for no permission but these, and the page asks for motion only where the browser
-// offers requestPermission, which only WebKit does (src/ui/platform-advice.ts).
+// offers requestPermission. Android's WebView offers it too since Chromium added it (seen in 158) and answers "granted"
+// with no prompt, so the first run doesn't speak of one there (motionAsked, src/ui/fp/first-run.ts).
 test('the Android app asks for no motion permission, and the page asks for motion only where requestPermission exists', () => {
   // Every permission the manifest asks for, in any form (uses-permission-sdk-23, attributes in any order), comments aside.
   const manifest = read('mobile/android/app/src/main/AndroidManifest.xml').replace(/<!--[\s\S]*?-->/g, '')
