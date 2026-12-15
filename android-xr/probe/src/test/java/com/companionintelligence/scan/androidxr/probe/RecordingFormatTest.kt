@@ -54,7 +54,12 @@ class RecordingFormatTest {
         )
         assertTrue(
             "server/wp-a-keyframes.ts still appends file, bytes and receivedAt to the meta",
-            serverKeyframes.contains("JSON.stringify({ ...meta, ...depthFields, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now() })"),
+            // The same record is now serialized on append and passed to the retry writer.
+            // wp-s-keyframe_queue.test.ts verifies its serialized keys on both paths, including
+            // omission of the optional image and depth hashes when the probe sends only a JPEG.
+            serverKeyframes.contains("...meta, ...depthFields, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now()") &&
+                serverKeyframes.contains("fs.appendFile(jsonl, JSON.stringify(record)") &&
+                serverKeyframes.contains("rewriteFrameRecord(jsonl, frame.name, record)"),
         )
         val meta = KeyframeMeta(
             index = 3,
