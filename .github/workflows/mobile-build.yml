@@ -88,11 +88,23 @@ jobs:
         working-directory: mobile/android
         run: ./gradlew testDebugUnitTest :app:assembleDebugAndroidTest --no-daemon
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: android_debug_artifact
         with:
           name: scan-android-debug-apk
           path: mobile/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Summarize Android debug evidence
+        env:
+          ARTIFACT_DIGEST: ${{ steps.android_debug_artifact.outputs.artifact-digest }}
+        run: |
+          {
+            printf '### Android debug evidence\n\n'
+            printf -- '- Commit `%s`\n' "$(git rev-parse HEAD)"
+            printf -- '- JVM unit tests passed and instrumented tests compiled. Device execution was skipped in this job.\n'
+            printf -- '- Artifact `scan-android-debug-apk`, archive digest `%s`\n' "$ARTIFACT_DIGEST"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   android-8thwall:
     name: Android, 8th Wall (debug APK)
