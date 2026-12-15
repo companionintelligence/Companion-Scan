@@ -2181,7 +2181,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-sheet-grab::before { content: ""; width: 40px; height: 4px; border-radius: 2px; background: var(--muted-foreground); }
 .page-scan .fp-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; padding: 0 4px 4px 16px; }
 .page-scan .fp-sheet-title { margin: 0; font: var(--scan-type-sheet); letter-spacing: 0; outline: none; }
-.page-scan .fp-sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
+/* Give auto-height dialogs a content basis. WebKit otherwise collapses the body between the pinned rows. */
+.page-scan .fp-sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
 .page-scan .fp-sheet-actions {
         flex: none; display: flex; flex-direction: column; gap: 8px;
         padding: 12px 16px; border-top: 1px solid var(--border);
