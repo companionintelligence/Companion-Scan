@@ -416,15 +416,17 @@ function buildWebRuntime(stands: {
   /** The browser has an immersive AR session. An app's WebView, where native sessions run, does not. */
   immersive?: boolean
   eighthWallLoaded?: () => boolean
+  /** What Details says was tried when no runtime starts (0016). */
+  startTried?: { browser: boolean }
 }): () => Promise<unknown> {
   const build = new Function(
     'waitForXR8', 'XR8_LOAD_TIMEOUT_MS', 'createEighthWallProvider', 'createWebXRProvider',
-    'isImmersiveARSupported', 'webRuntimeOrder', 'FallbackARProvider', 'eighthWallLoaded',
+    'isImmersiveARSupported', 'webRuntimeOrder', 'FallbackARProvider', 'eighthWallLoaded', 'startTried',
     `${webRuntimeSource()}\nreturn createWebRuntimeProvider`,
   )
   return build(
     stands.waitForXR8, 90_000, stands.createEighthWallProvider, stands.createWebXRProvider,
-    async () => stands.immersive ?? false, webRuntimeOrder, FallbackARProvider, stands.eighthWallLoaded ?? (() => false),
+    async () => stands.immersive ?? false, webRuntimeOrder, FallbackARProvider, stands.eighthWallLoaded ?? (() => false), stands.startTried ?? { browser: false },
   ) as () => Promise<unknown>
 }
 
@@ -434,6 +436,8 @@ interface WebRuntimeRun {
   /** Which factories it called, in order. */
   made: string[]
   waits: number[]
+  /** Whether it noted that the browser was tried. */
+  browserTried: boolean
 }
 
 const EIGHTH_WALL = { runtime: '8th Wall provider' }
@@ -442,7 +446,9 @@ const WEBXR = { runtime: 'WebXR provider' }
 async function webRuntime(waited: Waited, factories: { eighthWall?: () => Promise<unknown>, immersive?: boolean } = {}): Promise<WebRuntimeRun> {
   const made: string[] = []
   const waits: number[] = []
+  const startTried = { browser: false }
   const createWebRuntimeProvider = buildWebRuntime({
+    startTried,
     immersive: factories.immersive,
     waitForXR8: async (timeoutMs: number) => { waits.push(timeoutMs); return waited },
     createEighthWallProvider: async () => {
@@ -457,7 +463,8 @@ async function webRuntime(waited: Waited, factories: { eighthWall?: () => Promis
   const quiet = console.warn
   console.warn = () => undefined
   try {
-    return { outcome: await createWebRuntimeProvider(), made, waits }
+    const outcome = await createWebRuntimeProvider()
+    return { outcome, made, waits, browserTried: startTried.browser }
   } finally {
     console.warn = quiet
   }
@@ -468,6 +475,7 @@ test('the web runtime a native session falls back to: 8th Wall when its engine l
   assert.equal(run.outcome, EIGHTH_WALL)
   assert.deepEqual(run.made, ['8thwall'])
   assert.deepEqual(run.waits, [90_000], 'the wait is the one the boot uses, with the same bound')
+  assert.equal(run.browserTried, true, 'Details can say the browser was tried')
 })
 
 test('the web runtime a native session falls back to: WebXR when the engine failed or timed out, and 8th Wall is not even tried', async () => {
