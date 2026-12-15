@@ -811,7 +811,7 @@ test('a shift during the wait for the reference photo is seen when the wait is o
   await placePair(flow)
   void flow.press(COMMIT)
   await settle()
-  assert.equal(flow.status(), 'Saving reference photos…', 'the commit is waiting for the camera: the done card says so')
+  assert.equal(flow.status(), 'Saving the photos of the marks…', 'the commit is waiting for the camera: the done card says so')
   flow.counters.poseJumps += 1
   flow.release()
   await settle()
@@ -918,7 +918,7 @@ test('a tap near no marker still reads a burst, and a tap with a marker selected
   const bursts = flow.asked.length
   await flow.tapAt(0.3, 2.5) // on no marker
   assert.equal(flow.asked.length, bursts + 1, 'read as a burst')
-  assert.equal(flow.status(), 'Tap a marker to select it, then tap where it should go.')
+  assert.equal(flow.status(), 'Tap a mark to pick it up, then tap where it should go.')
   await flow.tapAt(-1.2, 1) // on the landmark: selects it, without a burst
   assert.equal(flow.status(), markSelected(1))
   assert.equal(flow.asked.length, bursts + 1)
@@ -1022,12 +1022,12 @@ test('a tap while a commit waits for its photos is not taken: the pair the commi
   await placePair(flow)
   void flow.press(COMMIT)
   await settle()
-  assert.equal(flow.status(), 'Saving reference photos…')
+  assert.equal(flow.status(), 'Saving the photos of the marks…')
   const bursts = flow.asked.length
   await flow.tapAt(0.3, 2)
   await flow.tapAt(-1.2, 1)
   assert.equal(flow.asked.length, bursts, 'no tap was read')
-  assert.equal(flow.status(), 'Saving reference photos…')
+  assert.equal(flow.status(), 'Saving the photos of the marks…')
   flow.release()
   await settle()
   const { calibration } = await committed(flow)

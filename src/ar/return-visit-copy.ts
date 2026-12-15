@@ -167,12 +167,12 @@ export interface PhotoProblem {
   kind: 'out-of-view' | 'failed'
 }
 
-const POINT_LETTER: Record<ReferencePhotoRole, string> = { landmark: 'A', headingMarker: 'B', check1: 'C', check2: 'D', check3: 'E' }
+const MARK_NUMBER: Record<ReferencePhotoRole, number> = { landmark: 1, headingMarker: 2, check1: 3, check2: 4, check3: 5 }
 
-/** "Point B", or "Points A and B". Roles come in the order the points are placed. */
-function namePoints(roles: readonly ReferencePhotoRole[]): string {
-  const letters = roles.map((role) => POINT_LETTER[role])
-  return roles.length === 1 ? `Point ${letters[0]}` : `Points ${letters.join(' and ')}`
+/** "mark 2", or "marks 1 and 2", as the marks card names them. Roles come in the order the points are placed. */
+function nameMarks(roles: readonly ReferencePhotoRole[]): string {
+  const numbers = roles.map((role) => MARK_NUMBER[role])
+  return roles.length === 1 ? `mark ${numbers[0]}` : `marks ${numbers.join(' and ')}`
 }
 
 /** What the sentence says to press when the caller does not know the button's name: it is the one the person just pressed. */
@@ -194,12 +194,13 @@ export function photoHoldText(problems: readonly PhotoProblem[], button?: string
   const parts: string[] = []
   if (outOfView.length > 0) {
     const one = outOfView.length === 1
-    parts.push(`${namePoints(outOfView)} ${one ? 'is' : 'are'} not in the camera view. Aim at ${one ? 'it' : 'them'}, then press ${press} again.`)
+    const name = nameMarks(outOfView)
+    parts.push(`${name[0]!.toUpperCase()}${name.slice(1)} ${one ? "isn't" : "aren't"} in view. Point the phone at ${one ? 'it' : 'them'}, then tap ${press} again.`)
   }
   if (failed.length > 0) {
-    parts.push(`The camera gave no photo of ${namePoints(failed)}. Press ${press} again to try once more.`)
+    parts.push(`The camera gave no photo of ${nameMarks(failed)}. Tap ${press} again to try once more.`)
   }
-  parts.push('If a photo is still missing, the alignment is saved without reference photos.')
+  parts.push('If a photo is still missing, the marks are saved without photos.')
   return parts.join(' ')
 }
 

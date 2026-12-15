@@ -211,8 +211,6 @@ async function freezeMock(page: Page): Promise<void> {
 async function placePairAndCommit(page: Page): Promise<void> {
   await freezeMock(page)
   await tapCanvas(page, TAP_A, TAP_ROW)
-  await expect(page.locator('#project-calibration-confirm')).toBeVisible()
-  await page.locator('#project-calibration-confirm').click()
   await expect(page.locator('#project-calibration-status')).toHaveText(markFound(1, null))
   await tapCanvas(page, TAP_B, TAP_ROW)
   // A pair with no check point is not offered one: the step after the heading marker is the review, and the button that skips the

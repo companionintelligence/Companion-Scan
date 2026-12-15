@@ -27,6 +27,10 @@ export const MARKS_COPY = {
   // A tap before tracking has started: the coach's line 4.
   findingPlace: 'Move the phone slowly from side to side.',
   setAnyway: 'Set the mark anyway',
+  // A tap that lands on no mark once both are set. Ours, as markSelected is.
+  pickUp: 'Tap a mark to pick it up, then tap where it should go.',
+  // Start the walk, while the photos of the marks come in. Ours.
+  savingPhotos: 'Saving the photos of the marks…',
   cancel: 'Cancel',
   // A25, a later room.
   findFirst: 'Find the marks first.',

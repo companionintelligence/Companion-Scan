@@ -360,9 +360,13 @@ async function placeBothMarkers(page: Page, labels?: { a?: string; b?: string })
   await freezeMock(page)
   const leaving = await page.locator(CALIB).getAttribute('data-mode') === 'marks'
   await tapCanvas(page, TAP_A, ROW)
-  await expect(page.locator('#project-calibration-confirm')).toBeVisible()
-  if (labels?.a) await page.locator('#project-calibration-label-input').fill(labels.a)
-  await page.locator('#project-calibration-confirm').click()
+  if (leaving) {
+    await expect(page.locator('#project-calibration-confirm')).toBeVisible()
+    if (labels?.a) await page.locator('#project-calibration-label-input').fill(labels.a)
+    await page.locator('#project-calibration-confirm').click()
+  }
+  // Both ways the card is on mark 2 now. A later room goes there from the tap (A25).
+  await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'heading')
   await tapCanvas(page, TAP_B, ROW)
   if (leaving) {
     // Leaving marks, mark 2 is named and has its own Next, which reads the name: the field is filled before it is pressed. The
@@ -668,12 +672,9 @@ test.describe('two-point calibration', () => {
       await tapCanvas(page, TAP_A, ROW)
       // This Place already has a two-point frame, so the one-point tier is not offered: a scan taken with it
       // would sit in another frame, rotated by the baseline's bearing (WP-02, D5).
-      await expect(page.locator('#project-calibration-confirm')).toBeVisible()
-      await expect(page.locator('#project-calibration-fallback')).toBeHidden()
-      await page.locator('#project-calibration-confirm').click()
-
       // Stage 2 shows point B's photo, not point A's. It asks for mark 2 by its stored name.
       await expect(status).toHaveText(markFound(1, 'radiator corner'))
+      await expect(page.locator('#project-calibration-fallback')).toBeHidden()
       await expect(title).toContainText(/Point B/i)
       await expect(page.locator('#project-calibration-reference-label')).toContainText('radiator corner')
       await expect(figure).toBeVisible({ timeout: 15_000 })
@@ -1094,11 +1095,8 @@ test.describe('two-point calibration', () => {
       // The same two pixels as visit 1 (placeBothMarkers), which the sampler reads: it refuses a spot over 3 m away, and the
       // far edges of the view this test used before it had that limit (x 0.10 and 0.86) are 3.18 and 3.10 m from the camera.
       await freezeMock(page)
+      expect(await sceneMarks(page, 'calibration distance ring'), 'no ring until mark 1 is tapped').toHaveLength(0)
       await tapCanvas(page, TAP_A, ROW)
-      // The landmark is down (its Confirm is up) before the ring is asked about: before it exists, "no ring" would hold for nothing.
-      await expect(page.locator('#project-calibration-confirm')).toBeVisible()
-      expect(await sceneMarks(page, 'calibration distance ring'), 'no ring until the landmark is confirmed').toHaveLength(0)
-      await page.locator('#project-calibration-confirm').click()
 
       // Point B's step asks for it by its stored name. The ring marks the distance it was on the floor, round the landmark.
       await expect(status).toHaveText(markFound(1, 'radiator corner'))
@@ -1252,8 +1250,9 @@ test.describe('two-point calibration', () => {
       const tapPairOnPhone = async (): Promise<void> => {
         await freezeMock(page)
         await tapCanvas(page, TAP_A, PHONE_ROW)
-        await expect(page.locator('#project-calibration-confirm')).toBeVisible()
-        await page.locator('#project-calibration-confirm').click()
+        // Leaving marks, mark 1 has its Next. A later room has none (A25).
+        if (await page.locator(CALIB).getAttribute('data-mode') === 'marks') await page.locator('#project-calibration-confirm').click()
+        await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'heading')
         await tapCanvas(page, TAP_B, PHONE_ROW)
       }
 
@@ -1442,9 +1441,13 @@ test.describe('check point', () => {
     await freezeMock(page)
     const leaving = await page.locator(CALIB).getAttribute('data-mode') === 'marks'
     await tapFarSpot(page, 0.10)
-    await expect(page.locator('#project-calibration-confirm')).toBeVisible()
-    if (labels.a) await page.locator('#project-calibration-label-input').fill(labels.a)
-    await page.locator('#project-calibration-confirm').click()
+    if (leaving) {
+      await expect(page.locator('#project-calibration-confirm')).toBeVisible()
+      if (labels.a) await page.locator('#project-calibration-label-input').fill(labels.a)
+      await page.locator('#project-calibration-confirm').click()
+    }
+    // A later room goes on to mark 2 from the tap (A25).
+    await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'heading')
     await tapFarSpot(page, 0.86)
     if (!leaving) return
     await expect(page.locator('#project-calibration-named')).toBeVisible()

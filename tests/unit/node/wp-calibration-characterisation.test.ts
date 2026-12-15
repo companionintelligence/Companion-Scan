@@ -458,7 +458,7 @@ test('one point on a Place with a two-point frame is not offered, and a click th
 
 test('a second commit press while the photos are pending is ignored: one result, one pair of markers', () => {
   const found = outcome('commit pressed twice while the photos are pending')
-  assert.equal(found.looks['waiting']!.status, 'Saving reference photos…')
+  assert.equal(found.looks['waiting']!.status, 'Saving the photos of the marks…')
   assert.equal(found.closed, true)
   assert.equal(found.counts.captures, 2)
   assert.equal(found.scene.filter((entry) => entry.name === 'calibration origin').length, 1, 'one origin decal, not one for each press')

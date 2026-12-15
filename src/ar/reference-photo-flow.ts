@@ -32,10 +32,11 @@
  * ## When it is taken, and when it is taken again
  *
  * Each marker at its own tap, while the person is looking at the spot they just tapped (the modal decides which taps ask:
- * `applyTap` and the Confirm button in ./project-calibration.ts): the landmark at Confirm, and again each time it is moved
- * after that; the heading marker and the check point at their taps, on a visit that writes the Place's frame. A visit to a
- * stored pair takes the markers it keeps only when "Use anyway" keeps them, at the commit and after the mismatch check, so
- * that a pair that is sent back for re-placement costs no frame. Labels typed later are put on the photos when the commit
+ * `applyTap` and the Confirm button in ./project-calibration.ts): all three at their taps on a visit that writes the Place's
+ * frame. The landmark's was taken at Confirm alone until 2026-12-15: its name is typed between the two, with the phone
+ * lowered, so on a Fold7 the photo did not show it. A visit to a stored pair takes the landmark's at Confirm and again each
+ * time it is moved after that and the others only when "Use anyway" keeps them, at the commit and after the mismatch check,
+ * so that a pair that is sent back for re-placement costs no frame. Labels typed later are put on the photos when the commit
  * collects them, not when they are taken.
  *
  * **One frame at a time.** A provider takes a single camera frame and refuses a request made while one is pending

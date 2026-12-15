@@ -243,11 +243,9 @@ test('a first visit is offered the one-point tier from the landmark on, under th
 test('a Place with a two-point frame is never offered it, at the landmark, the heading step or the review', async () => {
   const { el, tapAt, press } = await openModal(placeWith(TWO_POINT))
   await tapAt(-1.2, 1)
-  assert.equal(el('project-calibration-confirm').hidden, false, 'the landmark is placed, so the button would have shown')
-  assert.equal(el(FALLBACK).hidden, true, 'landmark step')
-
-  await press('project-calibration-confirm')
-  assert.equal(el(FALLBACK).hidden, true, 'heading step')
+  assert.equal(el('project-calibration-status').textContent, markFound(1, null), 'the landmark is placed, so the button would have shown')
+  assert.equal(el('project-calibration-confirm').hidden, true, 'a later room has no Next after mark 1 (A25)')
+  assert.equal(el(FALLBACK).hidden, true, 'landmark and heading step')
 
   await tapAt(1.2, 1)
   assert.equal(el('project-calibration-commit').hidden, false, 'both markers are placed: the review')
@@ -724,7 +722,7 @@ test('the label field comes with a mark\'s tap and goes with its Next. A name gi
   await session.tapAt(1.8, 1)
   assert.equal(session.el('project-calibration-status').textContent, markSet(2))
   assert.equal(session.el('project-calibration-label-field').hidden, false)
-  assert.equal(session.el('project-calibration-label-caption').textContent, 'Name point B (optional)')
+  assert.equal(session.el('project-calibration-label-caption').textContent, 'Name mark 2 (optional)')
   typeLabel(session, 'radiator corner')
   await session.press('project-calibration-named')
   assert.equal(session.el('project-calibration-label-field').hidden, true, 'the done card names nothing')
@@ -733,7 +731,7 @@ test('the label field comes with a mark\'s tap and goes with its Next. A name gi
   assert.equal(session.el('project-calibration-label-field').hidden, true, 'a field here would name a point that is not there, or the one the card is not asking for')
   await session.tapAt(0, 3)                                // mark 3, waiting for its name
   assert.equal(session.el('project-calibration-label-field').hidden, false)
-  assert.equal(session.el('project-calibration-label-caption').textContent, 'Name point C (optional)', 'what is typed now names the point just tapped')
+  assert.equal(session.el('project-calibration-label-caption').textContent, 'Name mark 3 (optional)', 'what is typed now names the point just tapped')
   assert.equal(session.el('project-calibration-label-input').value, '')
   await session.press('project-calibration-named')
   await session.tapAt(1.8, 1)                              // select the heading marker...

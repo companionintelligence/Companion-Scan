@@ -432,7 +432,8 @@ landmark's photo is taken when **Confirm landmark** is pressed and the heading m
 **Use this alignment** is pressed — the two moments the user is still standing where they
 tapped. Capturing both at frame commit would give point A a photo taken from point B, whose
 crosshair coordinates would be meaningless. A marker re-placed after its photo was taken drops
-that photo rather than keeping a stale one.
+that photo rather than keeping a stale one. (Since wave 29 both are taken at their taps while marks
+are left: a name is typed between the landmark's tap and its confirmation, with the phone lowered.)
 
 **Point B could not be named where the ticket implies.** Placing the heading marker advances to
 `'review'` in the same tick, so a label field bound to the placement stages alone is

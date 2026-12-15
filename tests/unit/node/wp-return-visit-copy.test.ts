@@ -317,21 +317,21 @@ test('the boundary is strict, as the commit\'s is (the sweep above holds the two
 test('a point that is not in the camera view is named, with what to do and what happens if it stays out', () => {
   assert.equal(
     photoHoldText([{ role: 'headingMarker', kind: 'out-of-view' }], 'Use this alignment'),
-    'Point B is not in the camera view. Aim at it, then press Use this alignment again. If a photo is still missing, the alignment is saved without reference photos.',
+    "Mark 2 isn't in view. Point the phone at it, then tap Use this alignment again. If a photo is still missing, the marks are saved without photos.",
   )
   assert.equal(
     photoHoldText([{ role: 'landmark', kind: 'out-of-view' }, { role: 'headingMarker', kind: 'out-of-view' }], 'Use this alignment'),
-    'Points A and B are not in the camera view. Aim at them, then press Use this alignment again. If a photo is still missing, the alignment is saved without reference photos.',
+    "Marks 1 and 2 aren't in view. Point the phone at them, then tap Use this alignment again. If a photo is still missing, the marks are saved without photos.",
   )
 })
 
 test('a camera that gave no frame is said, separately, and is told to try once more', () => {
   assert.equal(
     photoHoldText([{ role: 'landmark', kind: 'failed' }], 'Use this alignment'),
-    'The camera gave no photo of Point A. Press Use this alignment again to try once more. If a photo is still missing, the alignment is saved without reference photos.',
+    'The camera gave no photo of mark 1. Tap Use this alignment again to try once more. If a photo is still missing, the marks are saved without photos.',
   )
   const mixed = photoHoldText([{ role: 'landmark', kind: 'out-of-view' }, { role: 'headingMarker', kind: 'failed' }], 'Use this alignment')
-  assert.match(mixed, /^Point A is not in the camera view\. Aim at it, then press Use this alignment again\. The camera gave no photo of Point B\./)
+  assert.match(mixed, /^Mark 1 isn't in view\. Point the phone at it, then tap Use this alignment again\. The camera gave no photo of mark 2\./)
 })
 
 test('the hold tells the person to press the button they pressed, by the name the card gives it, and never writes a name of its own', () => {
@@ -340,22 +340,22 @@ test('the hold tells the person to press the button they pressed, by the name th
   const labels = [MARKS_COPY.startWalk, "Replace this Place's reference", 'Use this alignment', 'Use anyway']
   for (const label of labels) {
     const out = photoHoldText([{ role: 'headingMarker', kind: 'out-of-view' }], label)
-    assert.ok(out.includes(`then press ${label} again.`), `${label}: ${out}`)
+    assert.ok(out.includes(`then tap ${label} again.`), `${label}: ${out}`)
     for (const other of labels) {
       if (other !== label) assert.ok(!out.includes(other), `${label}: no other button's name in the sentence`)
     }
     const failed = photoHoldText([{ role: 'headingMarker', kind: 'failed' }], label)
-    assert.ok(failed.includes(`Press ${label} again to try once more.`), `${label}: ${failed}`)
+    assert.ok(failed.includes(`Tap ${label} again to try once more.`), `${label}: ${failed}`)
   }
   // Space round the name on the card is not part of it.
-  assert.match(photoHoldText([{ role: 'landmark', kind: 'failed' }], '  Use anyway \n'), /Press Use anyway again to try once more\./)
+  assert.match(photoHoldText([{ role: 'landmark', kind: 'failed' }], '  Use anyway \n'), /Tap Use anyway again to try once more\./)
 })
 
 test('with no name for the button the hold says "the same button", which is true of whichever was pressed', () => {
   for (const none of [undefined, null, '', '   ']) {
     const out = photoHoldText([{ role: 'landmark', kind: 'out-of-view' }, { role: 'headingMarker', kind: 'failed' }], none)
-    assert.match(out, /then press the same button again\./)
-    assert.match(out, /Press the same button again to try once more\./)
+    assert.match(out, /then tap the same button again\./)
+    assert.match(out, /Tap the same button again to try once more\./)
     assert.doesNotMatch(out, /Use this alignment|Use anyway/)
   }
 })

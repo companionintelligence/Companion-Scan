@@ -335,10 +335,9 @@ withVisit('a visit that skips the stored check point is judged by the distance a
 
 // ── The ring ─────────────────────────────────────────────────────────────────────────────────────
 
-withVisit('a ring at the stored distance is drawn round the landmark once it is confirmed, and not before', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
+withVisit('a ring at the stored distance is drawn round the landmark once it is tapped and not before', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
+  assert.deepEqual(visit.rings(), [], 'nothing to walk away from yet')
   const a = await visit.tap(0.5, 0.6)
-  assert.deepEqual(visit.rings(), [], 'placed but not confirmed: nothing to walk away from yet')
-  await visit.press('confirm')
   const [ring, ...others] = visit.rings()
   assert.deepEqual(others, [])
   assert.ok(ring)
@@ -534,7 +533,7 @@ withVisit('the exit pressed while Use anyway waits for its photos ends the flow:
   await visit.press('commit')
   visit.capture.mode = 'hold'
   await visit.press('override')
-  assert.equal(visit.status(), 'Saving reference photos…')
+  assert.equal(visit.status(), 'Saving the photos of the marks…')
 
   await visit.press('wrongPlace')
   assert.equal(visit.wrongPlaceCalls, 1)
@@ -604,10 +603,14 @@ function photosOf(result: CalibrationResult | null): { landmark: PendingReferenc
   return { landmark, heading }
 }
 
-withVisit('the landmark\'s crosshair is where the landmark is in the photo: the phone turned 7 degrees between the tap and Confirm', {}, async (visit) => {
+withVisit('the landmark\'s crosshair is where the landmark is in the photo: the phone turned 7 degrees between the tap and the frame', {}, async (visit) => {
   const tap = { u: 0.5, v: 0.6 }
+  visit.capture.mode = 'hold'
   const a = await visit.tap(tap.u, tap.v)
   visit.camera.pose = poseFrom(START_POSE.position, -35, -7)
+  visit.capture.release()
+  await visit.settle()
+  visit.capture.mode = 'ok'
   await visit.press('confirm')
   // The heading marker's hit snaps 25 cm along the floor off the ray through the pixel, as a feature-point hit does, so a
   // crosshair worked out from the marker's position and one that is the tapped pixel are told apart.
@@ -708,7 +711,7 @@ async function placeBWhileTurning(visit: Visit): Promise<Vec3> {
 withVisit('a landmark moved after Confirm is photographed again, and the frame has both photos (the old modal gave the commit one)', {}, async (visit) => {
   await visit.tap(0.5, 0.6)
   await visit.press('confirm')
-  assert.equal(visit.capture.calls, 1, 'the landmark, at Confirm')
+  assert.equal(visit.capture.calls, 1, 'the landmark, at its tap')
   visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3 }, -35, 0)
   await visit.tap(0.5, 0.6)
   assert.equal(visit.capture.calls, 2, 'the heading marker, at its tap')
@@ -731,13 +734,55 @@ withVisit('a landmark moved after Confirm is photographed again, and the frame h
   assert.deepEqual([landmark.role, heading.role], ['landmark', 'headingMarker'])
 })
 
-withVisit('a landmark moved before Confirm costs no extra photo: it is photographed once, at Confirm', {}, async (visit) => {
+withVisit('mark 1 moved before its Next is photographed at each tap and Next keeps the last one', {}, async (visit) => {
   await visit.tap(0.5, 0.6)
   await visit.tap(0.5, 0.6)
-  await visit.tap(0.7, 0.66)
-  assert.equal(visit.capture.calls, 0)
+  assert.equal(visit.capture.calls, 1, 'a tap on the mark picks it up and takes no photo')
+  const last = await visit.tap(0.7, 0.66)
+  assert.equal(visit.capture.calls, 2)
   await visit.press('confirm')
-  assert.equal(visit.capture.calls, 1)
+  assert.equal(visit.capture.calls, 2, 'the photo of the last tap is good, so Next asks for none')
+  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3 }, -35, 0)
+  await visit.tap(0.5, 0.6)
+  await pressNext(visit)
+  await visit.press('commit')
+  const { landmark } = photosOf(await visit.result())
+  const expected = seenFrom(last, landmark.pose)!
+  near(landmark.tapPoint.x, expected.x, 1e-9, 'of the spot tapped last: x')
+  near(landmark.tapPoint.y, expected.y, 1e-9, 'y')
+})
+
+// A Fold7, 2026-12-15: 18 seconds went on typing the name of mark 1, with the phone lowered. Its photo was taken at Next, did not show
+// the mark and Start the walk asked the person to go back and aim at it.
+withVisit('the phone lowered while mark 1 is named costs nothing: its photo is the one taken at its tap and Start the walk asks for none', {}, async (visit) => {
+  const a = await visit.tap(0.5, 0.6)
+  visit.camera.pose = poseFrom(START_POSE.position, -35, 160)
+  await visit.type('Cupboard')
+  await visit.press('confirm')
+  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3 }, -35, 0)
+  await visit.tap(0.5, 0.6)
+  await pressNext(visit)
+  await visit.press('commit')
+  assert.equal(visit.closed(), true, 'not held for a photo')
+  assert.equal(visit.capture.calls, 2, 'one frame for each mark')
+  const { landmark } = photosOf(await visit.result())
+  assert.equal(landmark.label, 'Cupboard', 'a name typed after the photo is on it')
+  const expected = seenFrom(a, landmark.pose)!
+  near(landmark.tapPoint.x, expected.x, 1e-9, 'x')
+  near(landmark.tapPoint.y, expected.y, 1e-9, 'y')
+})
+
+withVisit('on a later room the tap on mark 1 is all it takes: the card goes on to mark 2 with no Next', { stored: storedPair({ separationM: 3.2, photos: true }) }, async (visit) => {
+  const asked = visit.status()
+  assert.match(asked, /^Find mark 1/)
+  await visit.tap(0.5, 0.6)
+  assert.match(visit.status(), /^Mark 1 found\. Now find mark 2/)
+  assert.ok(!visit.shown().includes('confirm'), 'no Next')
+  // A second tap on the same spot picks the mark up and says so; the tap after it moves it. Neither goes back to asking for mark 1.
+  await visit.tap(0.5, 0.6)
+  assert.equal(visit.status(), 'Mark 1 selected. Tap where it should go.')
+  await visit.tap(0.52, 0.61)
+  assert.match(visit.status(), /^Mark 1 found\. Now find mark 2/)
 })
 
 // ── What is said when a photo cannot show its marker ──────────────────────────────────────────────
@@ -753,7 +798,7 @@ withVisit('a heading marker whose frame arrives after the person turned away hol
   assert.equal(visit.closed(), false, 'held')
   assert.equal(
     visit.status(),
-    `Point B is not in the camera view. Aim at it, then press ${MARKS_COPY.startWalk} again. If a photo is still missing, the alignment is saved without reference photos.`,
+    `Mark 2 isn't in view. Point the phone at it, then tap ${MARKS_COPY.startWalk} again. If a photo is still missing, the marks are saved without photos.`,
   )
   assert.ok(visit.shown().includes('commit'), 'the button is still there to press')
 
@@ -792,19 +837,19 @@ withVisit('a camera that gives no frame holds the commit with its own sentence, 
   assert.equal(visit.closed(), false)
   assert.equal(
     visit.status(),
-    `The camera gave no photo of Points A and B. Press ${MARKS_COPY.startWalk} again to try once more. If a photo is still missing, the alignment is saved without reference photos.`,
+    `The camera gave no photo of marks 1 and 2. Tap ${MARKS_COPY.startWalk} again to try once more. If a photo is still missing, the marks are saved without photos.`,
   )
   await visit.press('commit')
   assert.equal(visit.closed(), true)
   assert.deepEqual((await visit.result())?.referencePhotos, [])
 })
 
-withVisit('a camera that mends before the second press saves both photos, with the landmark\'s kept from Confirm', {}, async (visit) => {
-  // A's frame is taken at Confirm. B's is refused at its tap, and still is when Commit asks again.
+withVisit('a camera that mends before the second press saves both photos, with the landmark\'s kept from its tap', {}, async (visit) => {
+  // A's frame is taken at its tap. B's is refused at its own and still is when Commit asks again.
   await placePair(visit, 3, undefined, 'reject')
   await visit.press('commit')
   assert.equal(visit.closed(), false)
-  assert.match(visit.status(), /^The camera gave no photo of Point B\./)
+  assert.match(visit.status(), /^The camera gave no photo of mark 2\./)
   visit.capture.mode = 'ok'
   const before = visit.capture.calls
   await visit.press('commit')
@@ -813,7 +858,7 @@ withVisit('a camera that mends before the second press saves both photos, with t
   assert.equal(visit.capture.calls - before, 1, 'only B is photographed again')
 })
 
-withVisit('a landmark whose photo failed at Confirm needs the phone aimed at it again at Commit, and says so', {}, async (visit) => {
+withVisit('a landmark whose photo failed at its tap and at Confirm needs the phone aimed at it again at Commit and says so', {}, async (visit) => {
   visit.capture.mode = 'reject'
   await visit.tap(0.5, 0.6)
   await visit.press('confirm')
@@ -823,7 +868,7 @@ withVisit('a landmark whose photo failed at Confirm needs the phone aimed at it 
   await pressNext(visit)
   await visit.press('commit')
   assert.equal(visit.closed(), false)
-  assert.match(visit.status(), /^Point A is not in the camera view\. Aim at it/, 'the person is standing at B, with A behind them')
+  assert.match(visit.status(), /^Mark 1 isn't in view\. Point the phone at it/, 'the person is standing at B, with A behind them')
   // They turn round and look at A from where they are: it is in view, and the photo is of it.
   visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3 }, -35, 180)
   await visit.press('commit')
@@ -832,26 +877,26 @@ withVisit('a landmark whose photo failed at Confirm needs the phone aimed at it 
 })
 
 withVisit('a photo taken again at the commit waits for the frame already on its way, and is not asked for while it is pending (a provider refuses a second request)', {}, async (visit) => {
-  // Point A's frame is refused at Confirm. Point B's is asked for at its tap, and the camera is slow to give it.
+  // Point A's frame is refused at its tap and at Confirm. Point B's is asked for at its tap and the camera is slow to give it.
   visit.capture.mode = 'reject'
   await placePair(visit, 3, undefined, 'hold')
   await visit.press('commit')
-  assert.equal(visit.capture.calls, 2, 'Point A\'s frame failed at Confirm, and Point B\'s is on its way')
-  assert.equal(visit.status(), 'Saving reference photos…')
+  assert.equal(visit.capture.calls, 3, 'Point A\'s frame failed twice and Point B\'s is on its way')
+  assert.equal(visit.status(), 'Saving the photos of the marks…')
 
   visit.capture.release()
   await visit.settle()
-  assert.equal(visit.capture.calls, 3, 'Point A is asked for again once Point B\'s frame has arrived, and not before')
+  assert.equal(visit.capture.calls, 4, 'Point A is asked for again once Point B\'s frame has arrived and not before')
   visit.capture.release()
   await visit.settle()
-  assert.match(visit.status(), /^Point A is not in the camera view\./, 'the person is at B: the answer is that A is behind them, not that the camera failed')
+  assert.match(visit.status(), /^Mark 1 isn't in view\./, 'the person is at B: the answer is that A is behind them, not that the camera failed')
 })
 
 withVisit('frames asked for at the taps are asked for one at a time: B\'s waits for A\'s, and neither is asked for again at Commit', {}, async (visit) => {
   visit.capture.mode = 'hold'
   await visit.tap(0.5, 0.6)
   await visit.press('confirm')
-  assert.equal(visit.capture.calls, 1, 'A, at Confirm')
+  assert.equal(visit.capture.calls, 1, 'A, at its tap: Confirm waits for that one')
   // B is tapped from where A was, a long way up the floor, while A's frame is still on its way: the phone has not moved, so both are in view.
   await visit.tap(0.5, 0.35)
   assert.equal(visit.capture.calls, 1, 'the camera is not asked for a second frame while the first is pending')
@@ -909,14 +954,14 @@ withVisit('nothing is moved while a commit waits for its photos: a tap then chan
   await visit.tap(0.5, 0.6)
   await pressNext(visit)
   await visit.press('commit')
-  assert.equal(visit.status(), 'Saving reference photos…')
+  assert.equal(visit.status(), 'Saving the photos of the marks…')
   assert.equal(visit.capture.calls, 1, 'the landmark\'s frame, at Confirm, is on its way; the heading marker\'s waits for it')
 
   // Select the landmark and move it, as a person might while the card says it is saving.
   visit.camera.pose = START_POSE
   await visit.tap(0.5, 0.6)
   await visit.tap(0.7, 0.66)
-  assert.equal(visit.status(), 'Saving reference photos…', 'the card is not disturbed')
+  assert.equal(visit.status(), 'Saving the photos of the marks…', 'the card is not disturbed')
   assert.equal(visit.capture.calls, 1, 'and no photo is taken for a marker that did not move')
 
   // The frames arrive late, taken from wherever the phone is now: back where it started, both points are in view. The second is asked for when the first is.
@@ -965,7 +1010,7 @@ for (const via of ['review', 'mismatch'] as const) {
       await visit.press(pressed)
       assert.equal(visit.closed(), false, 'held')
       const said = visit.status()
-      assert.ok(said.includes(`press ${label} again`) || said.includes(`Press ${label} again`), said)
+      assert.ok(said.includes(`tap ${label} again`) || said.includes(`Tap ${label} again`), said)
       assert.ok(visit.shown().includes(pressed), `${label} is on the card, for the person to press`)
       for (const other of ['commit', 'override'] as const) {
         if (other !== pressed) assert.ok(!said.includes(visit.part(BUTTON_IDS[other]).textContent), `the sentence does not name "${visit.part(BUTTON_IDS[other]).textContent}"`)
@@ -986,7 +1031,7 @@ for (const via of ['review', 'mismatch'] as const) {
 withVisit('Try again (Re-place points) clicked while the commit waits for its photos stands: the pair it was pressed for is not committed when the frame arrives', {}, async (visit) => {
   await placePair(visit, 3, undefined, 'hold')
   await visit.press('commit')
-  assert.equal(visit.status(), 'Saving reference photos…')
+  assert.equal(visit.status(), 'Saving the photos of the marks…')
 
   await visit.press('replace')
   assert.equal(title(visit), MARKS_COPY.mark1Line, 'back at mark 1')
@@ -996,7 +1041,7 @@ withVisit('Try again (Re-place points) clicked while the commit waits for its ph
   assert.equal(visit.scene.getObjectByName('calibration origin'), undefined, 'and none of it was dropped into the scene')
   assert.equal(title(visit), MARKS_COPY.mark1Line)
   assert.equal(visit.copy(), MARKS_COPY.mark1Hint)
-  assert.notEqual(visit.status(), 'Saving reference photos…')
+  assert.notEqual(visit.status(), 'Saving the photos of the marks…')
 
   // They go on from there, and what is committed is the new pair.
   visit.capture.mode = 'ok'
@@ -1013,18 +1058,17 @@ withVisit('Try again (Re-place points) clicked while the commit waits for its ph
   photosOf(result)
 })
 
-withVisit('anything that takes the flow to another step while the commit waits for its photos ends that commit, not only Try again', {}, async (visit) => {
+withVisit('a script\'s click on the hidden Next while the commit waits for its photos moves nothing and the commit goes through', {}, async (visit) => {
   await placePair(visit, 3, undefined, 'hold')
   await visit.press('commit')
-  assert.equal(visit.status(), 'Saving reference photos…')
-  // A script's click on Confirm, which a person cannot make on the done card (the card hides it), puts the flow back at mark 2 with both markers where they were.
+  assert.equal(visit.status(), 'Saving the photos of the marks…')
+  // Next confirms mark 1 in mark 1's step alone. It used to put the flow back at mark 2 from any step.
   await visit.press('confirm')
-  assert.equal(step(visit), markStep(2))
-  assert.equal(title(visit), MARKS_COPY.mark2Line)
+  assert.equal(visit.status(), 'Saving the photos of the marks…')
   visit.capture.release()
   await visit.settle()
-  assert.equal(visit.closed(), false, 'the flow is at another step: the commit that was waiting is not carried out')
-  assert.equal(visit.scene.getObjectByName('calibration origin'), undefined)
+  assert.equal(visit.closed(), true)
+  assert.ok(visit.scene.getObjectByName('calibration origin'))
 })
 
 withVisit('a tap that was on its way when Commit was pressed moves a marker under the commit: that commit is not carried out, and the pair on the card is what the next press commits', {}, async (visit) => {
@@ -1034,7 +1078,7 @@ withVisit('a tap that was on its way when Commit was pressed moves a marker unde
   visit.hits.mode = 'hold'
   const moved = await visit.tap(0.7, 0.6)
   await visit.press('commit')
-  assert.equal(visit.status(), 'Saving reference photos…')
+  assert.equal(visit.status(), 'Saving the photos of the marks…')
 
   // The tap lands under the commit, and asks for a frame of B where it is now, behind the one the commit waits for. Both arrive.
   visit.hits.release()
@@ -1045,7 +1089,7 @@ withVisit('a tap that was on its way when Commit was pressed moves a marker unde
   await visit.settle()
   assert.equal(visit.closed(), false, 'the pair the commit was pressed for is not the pair on the card')
   assert.equal(visit.scene.getObjectByName('calibration origin'), undefined, 'and none of it was dropped into the scene')
-  assert.notEqual(visit.status(), 'Saving reference photos…')
+  assert.notEqual(visit.status(), 'Saving the photos of the marks…')
 
   visit.hits.mode = 'ok'
   visit.capture.mode = 'ok'
@@ -1079,7 +1123,7 @@ withVisit('a tap that was on its way when Commit was pressed moves the check mar
   const moved = await visit.tap(0.2, 0.6)
   assert.ok(Math.hypot(moved.x - c.x, moved.z - c.z) > 0.01, 'the tap is somewhere else')
   await visit.press('commit')
-  assert.equal(visit.status(), 'Saving reference photos…')
+  assert.equal(visit.status(), 'Saving the photos of the marks…')
 
   visit.hits.release()
   await visit.settle()
@@ -1103,7 +1147,7 @@ for (const via of ['a first visit', 'a return visit that uses the pair anyway'] 
     }
     visit.capture.mode = 'hold'
     await visit.press(mismatch ? 'override' : 'commit')
-    assert.equal(visit.status(), 'Saving reference photos…')
+    assert.equal(visit.status(), 'Saving the photos of the marks…')
 
     await visit.press('skip')
     assert.equal(visit.closed(), true)
@@ -1126,7 +1170,7 @@ withVisit('a commit that was waiting when the flow ended, and would have ended i
   visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3 }, -35, 160)
   await pressNext(visit)
   await visit.press('commit')
-  assert.equal(visit.status(), 'Saving reference photos…')
+  assert.equal(visit.status(), 'Saving the photos of the marks…')
   await visit.press('skip')
   for (let i = 0; i < 4; i++) {
     visit.capture.release()
@@ -1269,8 +1313,12 @@ withVisit('a phone that has not moved since the tap gives the tap itself as the 
 })
 
 withVisit('a provider that hands back one pose object, changed in place, does not make a phone that turned look as if it had not', { reusePose: true }, async (visit) => {
+  visit.capture.mode = 'hold'
   const a = await visit.tap(0.5, 0.6)
   visit.camera.pose = poseFrom(START_POSE.position, -35, -7)
+  visit.capture.release()
+  await visit.settle()
+  visit.capture.mode = 'ok'
   await visit.press('confirm')
   visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3 }, -35, 0)
   await visit.tap(0.5, 0.6)

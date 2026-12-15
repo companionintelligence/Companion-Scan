@@ -234,7 +234,8 @@ async function startFlow(t: TestContext, setup: Setup) {
      */
     async placeBoth() {
       await tap(this.landmark, 0.3, 0.5)
-      press('project-calibration-confirm')
+      // A later room goes on to mark 2 by itself (A25).
+      if (!part('project-calibration-confirm').hidden) press('project-calibration-confirm')
       await tap(this.marker, 0.7, 0.5)
       if (!part('project-calibration-named').hidden) press('project-calibration-named')
       else if (!part('project-calibration-check').hidden) press('project-calibration-check')
