@@ -2,12 +2,13 @@
 
 XREAL Aura is a pair of wired XR glasses. The glasses have optical see-through displays and do
 their own tracking, and apps run on Android XR on the Compute Puck the glasses plug into. Scan has
-two ways onto it, and neither has run on one yet:
+two ways onto it. The Android app was installed on one Aura on 2026-11-24; the browser path remains
+untested ([device report](#status)):
 
 1. **The [WebXR-only Android build](android-webxr.md)**: the Android shell, built to run WebXR
-   alone. Android XR's WebView is not known to have WebXR, so this APK most likely has no capture
-   on Aura. It is then the editor, the viewer, the Places map, the Scan server setting and sign-in,
-   in a panel.
+   alone. On the tested puck, `navigator.xr` was undefined in its WebView, so that build opened as
+   the editor, viewer, Places map, Scan server setting and sign-in, without capture. The current
+   `.webxr` package has not been installed on hardware ([device report](#status)).
 2. **Chrome on the puck**, opening the server's `/webxr.html`. That is the existing
    [Web, WebXR](web-webxr.md) target, and it needs no build. Google documents WebXR for Chrome on
    Android XR, so this is the capture path to try first ([below](#the-capture-path-to-try-first-chrome)).
