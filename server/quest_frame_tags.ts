@@ -1,6 +1,7 @@
 /** Quest NanoDet observations are in JPEG coordinates. They have no depth or world-space identity. */
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
+import { questCamera } from './quest_room.ts'
 import { queueKeyframeWrite } from './wp-a-keyframes.ts'
 import { addFrame, ordered, savedFrameTags, type QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
 export { frameDetections, savedFrameTags, type QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
@@ -10,9 +11,10 @@ const MAX_LINE_BYTES = 32 * 1024
 
 /** Count and extract in one pass, after pending writes. A damaged line never shifts later frame indices.
  * On unreadable or oversized input return null so the caller can use the actual JPEG count and keep any prior summary. */
-export function questFrameSnapshot(dir: string, limit: number) {
+export function questFrameSnapshot(dir: string, limit: number, checkRoom = false) {
   return queueKeyframeWrite(dir, async () => {
     const frames = new Map<number, QuestFrameTags>()
+    const cameras: Array<ReturnType<typeof questCamera>> = []
     let keyframeCount = 0
     try {
       const file = await open(`${dir}/keyframes.jsonl`, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -34,15 +36,18 @@ export function questFrameSnapshot(dir: string, limit: number) {
           start = end + 1
           if (!line.length) continue
           if (++keyframeCount > limit) return null
-          if (line.length > MAX_LINE_BYTES || !line.includes('"frameTags"')) continue
+          // Every line must prove alignment, including a damaged line or a frame without tags.
+          if (checkRoom) cameras.push(null)
+          if (line.length > MAX_LINE_BYTES || (!checkRoom && !line.includes('"frameTags"'))) continue
           try {
             const meta = JSON.parse(line.toString('utf8'))
             const index = meta?.index
             if (!Number.isInteger(index) || meta.file !== `kf-${String(index).padStart(5, '0')}.jpg`) continue
+            if (checkRoom && index >= 0 && index < limit) cameras[cameras.length - 1] = questCamera(meta)
             addFrame(frames, index, meta.frameTags, limit)
           } catch { /* Ignore one malformed line, including any untrusted text in the parse error. */ }
         }
-        return { keyframeCount, frameTags: ordered(frames) }
+        return { keyframeCount, frameTags: ordered(frames), ...(checkRoom ? { cameras } : {}) }
       } finally {
         await file.close()
       }
