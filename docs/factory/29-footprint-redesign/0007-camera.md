@@ -257,4 +257,4 @@ VITE_URL=https://localhost:5193 npx playwright test --project=chromium-mock mock
 4. [x] The names' layout and the overlay.
 5. [x] Wiring in `src/main.ts`; the old HUD out; Frame heading to Developer tools.
 6. [x] The old HUD's tests changed; the browser spec; `verify`.
-7. [ ] The Fold7 run.
+7. [x] The Fold7 run.

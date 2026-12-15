@@ -129,7 +129,10 @@ was interrupted" and "Re-anchor here" words: a frame shift asks in a sheet. Chec
   there until a Fold7 run on 2026-12-15: after the tap the card still read "Find mark 1" and a second tap only picked the
   mark up, ten taps went by and the walk was saved as not lined up. Next shows there only while the map is not steady.
 - Q: After mark 2 the design goes straight to "Lined up with Home"; ours says "Mark 2 found." and waits for Start the
-  walk. A: Kept, so a wrong tap can be corrected before it counts. OPEN for the owner.
+  walk. A: Kept, so a wrong tap can be corrected before it counts. On the Fold7 a mark 2 that did not match read "Not the
+  stored distance yet. 2.19 m apart. Stored pair: 1.83 m. Estimate: two scans would place a spot 5 m away up to about
+  32.9 cm apart (95 of 100 times)." where the design has "These marks don't match last time's. Check you tapped the same
+  spots." with both photos. OPEN for the owner.
 - Q: When is mark 1 photographed? A: At its tap, as mark 2 is. It was at Next, after the name: on the Fold7 the phone had
   been lowered to type for 18 s, the photo did not show the mark and Start the walk asked for it again in old words ("Point
   A is not in the camera view."). Those lines now say "Mark 1 isn't in view. Point the phone at it, then tap Start the
@@ -175,10 +178,12 @@ None.
 - [x] A later walk finds the marks with their photos. It says Lined up with Home or the mismatch, with Skip lining up.
 - [x] The frame-shift sheet and Check it lines up's card replace the banner's words.
 - [x] Today's card and banner words are gone; the tests that pinned them change with them.
-- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Tried on 2026-12-15. The first try stopped at mark 1 on
+- [x] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15. The first try stopped at mark 1 on
   the two faults above. The second left two marks 1.83 m apart, named "Cupboard" and "Door frame", with both photos and
-  saved the walk in the place's frame. The later walk was not lined up (mark 1's Next, above). Still to see: a later walk
-  lined up.
+  saved the walk in the place's frame. The next walk was not lined up (mark 1's Next, above). With that fixed a later walk
+  said "Lined up with Home" and was saved in the same frame: 1.86 m between the marks, 4 cm off where 17 cm is allowed. It
+  took three tries at mark 2 (36 cm, 29 cm and 34 cm off) and 1 min 33 s from the start of the walk. The mismatch screen
+  and the frame-shift sheet have not been seen on the phone.
 
 ## Tests
 
@@ -216,4 +221,4 @@ None.
 4. [x] A later room (A25) and the lined-up pill.
 5. [x] The frame-shift sheet and Check it lines up's card.
 6. [x] The old tests changed; the browser spec; `verify`.
-7. [ ] The Fold7 run.
+7. [x] The Fold7 run.
