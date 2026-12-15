@@ -353,6 +353,42 @@ test('the first-time hint shows once the room is drawn; it goes for good at the 
   assert.equal(ROOM_VIEW_HINT_KEY, 'companion-scan-3d-hint')
 })
 
+test('moving a thing: Back and a tool both cancel it and leave nothing behind, Done keeps it', async () => {
+  const p = viewPage()
+  p.view.ready()
+  const start = (): void => {
+    p.view.openThing(viewThing())
+    p.byId('room-view-thing-move').click()
+    p.history.flush()
+    assert.equal(p.view.isMoving, true)
+    assert.match(p.byId('room-view-plate').textContent, /Drag it along the floor\./)
+  }
+  start()
+  p.history.back()
+  p.history.flush()
+  assert.deepEqual(p.calls, ['move cabinet-1', 'move cancel'], 'Back cancels the move and stays in the view')
+  assert.equal(p.view.isMoving, false)
+  assert.equal(isHidden(p.byId('room-view-plate')), true)
+
+  start()
+  p.byId('room-view-tool-plan').click()
+  p.history.flush()
+  assert.equal(p.calls.at(-1), 'move cancel')
+  assert.equal(isHidden(p.byId('room-view-plate')), true, 'Plan has the screen to itself')
+  assert.equal(isHidden(p.byId('room-view-plan')), false)
+  p.byId('room-view-tool-plan').click()
+
+  const cancelled = p.calls.filter((call) => call === 'move cancel').length
+  start()
+  p.byId('room-view-move-done').click()
+  await new Promise((done) => setImmediate(done))
+  p.history.flush()
+  assert.equal(p.calls.filter((call) => call === 'move cancel').length, cancelled, 'Done is no Cancel')
+  assert.equal(p.view.isMoving, false)
+  assert.equal(p.stack.depth, 1, 'only the view is left')
+  assert.match(p.fakeDoc.body.querySelector('.fp-toast')!.textContent, /moved\./)
+})
+
 test('Back with nothing open goes to the Room page', () => {
   const p = viewPage()
   p.byId('room-view-back').click()

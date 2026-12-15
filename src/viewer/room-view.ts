@@ -192,6 +192,8 @@ export interface RoomView {
   placed(name: string | null): void
   /** Whether a placing plate is up, so a tap goes to the Add tool. */
   readonly isPlacing: boolean
+  /** Whether a thing is being moved: a tap then opens nothing else. */
+  readonly isMoving: boolean
   readonly mode: ViewMode
   /** Home in 3D: the layer the rooms' name plates are drawn in, over the stage. */
   readonly roomsLayer: HTMLElement
@@ -377,6 +379,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   function setTool(next: Tool): void {
     if (tool === 'measure' && next !== 'measure') host.measure.stop()
     if (placingIntent && next !== null) cancelPlacing()
+    if (next !== null) moving?.dismiss()
     tool = next
     for (const key of ['plan', 'measure'] as const) {
       const button = toolButtons.get(key)!
@@ -779,21 +782,28 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   }
 
   // ── Moving (A22) ───────────────────────────────────────────────────────────
+  let moving: LayerHandle | null = null
   function startMoving(thing: ViewThing): void {
     setTool(null)
     host.thing.move(thing)
+    // Back is Cancel and so is opening a tool: the plate and the thing's arrows never stay under something else.
+    let saved = false
+    const layer = stack.push({ close: () => {
+      if (moving === layer) moving = null
+      clearPlate()
+      if (!saved) host.thing.moveCancel()
+    } })
+    moving = layer
     const done = fpButton(doc, { label: VIEW_COPY.done, kind: 'primary', onClick: () => {
       done.disabled = true
       void host.thing.moveDone().then((ok) => {
-        clearPlate()
+        saved = true
+        layer.dismiss()
         if (ok) showToast(doc, { message: thingMoved(thing.name), kind: 'plain', icon: 'circle-check', action: { label: VIEW_COPY.undo, run: () => host.thing.undo() }, above: tools }, options.toastClock)
       })
     } })
     done.id = 'room-view-move-done'
-    const cancel = fpButton(doc, { label: VIEW_COPY.cancel, onClick: () => {
-      host.thing.moveCancel()
-      clearPlate()
-    } })
+    const cancel = fpButton(doc, { label: VIEW_COPY.cancel, onClick: () => layer.dismiss() })
     showPlate([
       h(doc, 'p', 'room-view-plate-context', {}, [thing.name]),
       h(doc, 'p', 'room-view-plate-title', {}, [VIEW_COPY.moving]),
@@ -812,6 +822,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   return {
     element: root,
     get isPlacing() { return placingIntent !== null },
+    get isMoving() { return moving !== null },
     get mode() { return mode },
     roomsLayer,
     named() {

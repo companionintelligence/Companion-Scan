@@ -827,6 +827,8 @@ function initRenderer(): void {
     // A press that started on the gizmo is a gizmo gesture, even when the pointer did not move.
     if (press?.onGizmo) return
     if (isDragRelease(press, { x: event.clientX, y: event.clientY }, press?.tolerancePx)) return
+    // A thing being moved keeps the view to itself until Done or Cancel (A22).
+    if (roomView?.isMoving) return
     const rect = canvas.getBoundingClientRect()
     const ndx = ((event.clientX - rect.left) / rect.width) * 2 - 1
     const ndy = -((event.clientY - rect.top) / rect.height) * 2 + 1
@@ -7478,12 +7480,12 @@ function openRoomMarkAt(clientX: number, clientY: number, slackPx: number): bool
 
 function openRoomThing(label: Label3D): void {
   const target = label.target ?? label.object
-  if (target && roomView && !roomView.isPlacing) pickFromView(target)
+  if (target && roomView && !roomView.isPlacing && !roomView.isMoving) pickFromView(target)
 }
 
 /** A bubble's things as a list, biggest first: "7 things here". */
 function openRoomBubble(held: readonly Label3D[]): void {
-  if (!roomView || roomView.isPlacing) return
+  if (!roomView || roomView.isPlacing || roomView.isMoving) return
   roomView.openThings([...held].sort((a, b) => a.room!.rank - b.room!.rank).flatMap((label) => {
     const target = label.target ?? label.object
     return target ? [{ thing: viewThingOf(target), open: () => openRoomThing(label) }] : []
