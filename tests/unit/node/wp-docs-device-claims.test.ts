@@ -27,9 +27,9 @@ import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
 import { FLOOR_CHECK_BYPASSED_TEXT, NO_ALIGNMENT_TEXT, NORTH_TICK_NOTE, alignmentStatusText } from '../../../src/ar/alignment-status.ts'
 import { GHOST_NAME } from '../../../src/ar/constellation-ghosts.ts'
-import { SKIP_CHECK_LABEL } from '../../../src/ar/constellation-copy.ts'
 import { ONE_POINT_LABEL } from '../../../src/ar/one-point-offer.ts'
-import { REANCHOR_LABEL, interruptionText } from '../../../src/ar/reanchor-copy.ts'
+import { REANCHOR_LABEL, SHIFT_BODY, SHIFT_TITLE } from '../../../src/ar/reanchor-copy.ts'
+import { MARKS_COPY } from '../../../src/ui/fp/marks-copy.ts'
 import { RECORD_UNVERIFIED_LABEL, REPLACE_REFERENCE_LABEL } from '../../../src/ar/replace-copy.ts'
 import { WRONG_PLACE_LABEL } from '../../../src/ar/return-visit-copy.ts'
 import { returnAidsEnabled } from '../../../src/ar/return-visit-aids.ts'
@@ -121,6 +121,12 @@ function cardLabel(name: string): string {
   const match = new RegExp(`<button id="project-calibration-${name}"[^>]*>([^<]*)</button>`).exec(CARD)
   assert.ok(match, `the card has no button project-calibration-${name}`)
   const text = match[1]!.trim()
+  // The card's own words since wave 29 (0010) are MARKS_COPY's: `${MARKS_COPY.next}`.
+  const marks = /^\$\{MARKS_COPY\.([A-Za-z0-9]+)\}$/.exec(text)?.[1]
+  if (marks) {
+    assert.ok(marks in MARKS_COPY, `the label of ${name} is MARKS_COPY.${marks}, which marks-copy.ts does not have`)
+    return MARKS_COPY[marks as keyof typeof MARKS_COPY]
+  }
   const constant = /^\$\{([A-Z_]+)\}$/.exec(text)?.[1]
   if (!constant) return text
   assert.ok(constant in CONSTANT_LABELS, `the label of ${name} is the constant ${constant}, which this test does not know`)
@@ -205,10 +211,13 @@ test('O2 and B2 row 1: they say how the origin is committed, and name every part
   for (const part of words) assert.ok(b2.includes(part), `B2 row 1 does not name the decal's ${part}`)
   assert.ok(b2.includes(COMMITTED_ORIGIN_NAME), `B2 row 1 does not name the scene object ${COMMITTED_ORIGIN_NAME}`)
 
-  // First calibration: Confirm landmark, the heading point, the check-point step, and only then Commit.
+  // First calibration (wave 29, 0010): Leave marks, mark 1 and Next, mark 2 and Next, and only then Start the walk. No check-point
+  // step opens by itself: Add a third mark beside Start the walk asks for one.
   const o2 = row('O2')
-  for (const control of [cardLabel('confirm'), SKIP_CHECK_LABEL, cardLabel('commit')]) assert.ok(o2.includes(control), `O2 does not tell a person to press ${control}`)
-  assert.ok(o2.indexOf(SKIP_CHECK_LABEL) < o2.indexOf(cardLabel('commit')), 'O2 puts the check-point step before the commit, as the card does')
+  for (const control of [MARKS_COPY.leaveMarks, cardLabel('confirm'), cardLabel('named'), cardLabel('commit'), MARKS_COPY.addThird]) {
+    assert.ok(o2.includes(`**${control}**`), `O2 does not tell a person to press ${control}`)
+  }
+  assert.ok(o2.indexOf(MARKS_COPY.leaveMarks) < o2.indexOf(cardLabel('confirm')) && o2.indexOf(cardLabel('confirm')) < o2.indexOf(cardLabel('commit')), 'O2 puts Leave marks and Next before the commit, as the card does')
   assert.ok(o2.includes('calibration anchor check'), 'O2 says what a placed check point leaves in the scene')
 })
 
@@ -250,7 +259,9 @@ test('O7: the status a return visit prints is the one the build makes of the rec
   assert.ok(o7.includes(distance[1]!.replace(/^• /, '').replace(/[\d.]+ cm/, 'N cm')), 'O7 does not quote the line that gives the distance off the stored one')
   assert.ok(o7.includes(fitted[0]!.replace(/[\d.]+ cm/, 'N cm')), `O7 does not quote "${fitted[0]}", what a visit that fitted three points prints`)
   assert.ok(o7.includes(NOT_CHECKED_SPOTS), 'O7 does not quote what a fit says it did not check')
-  assert.match(o7, /Skip the check point/, 'O7 says which Place each reading is for: the one whose frame was made with the check point skipped')
+  assert.match(o7, /two marks/, 'O7 says which Place each reading is for: the one whose frame has two marks')
+  assert.match(o7, /third mark/, 'and the one whose frame has a third')
+  assert.ok(o7.includes('"Lined up with"'), 'O7 names the pill a later room that lined up shows (A25b2)')
   assert.ok(o7.includes(STORED_ORIGIN_NAME) || /stored origin/.test(o7), 'O7 names the stored origin')
   assert.ok(o7.includes(GHOST_NAME), `O7 does not name the rings of the stored points (${GHOST_NAME})`)
 })
@@ -258,7 +269,8 @@ test('O7: the status a return visit prints is the one the build makes of the rec
 test('O8 and O10: the buttons and the gate message are the build\'s, and the row says which of them rewrites the Place', () => {
   const o8 = row('O8')
   assert.ok(o8.includes(REPLACE_REFERENCE_LABEL), `O8 does not name the button "${REPLACE_REFERENCE_LABEL}"`)
-  assert.ok(o8.includes(cardLabel('replace')), 'O8 does not name Re-place points')
+  assert.ok(o8.includes(cardLabel('replace')), `O8 does not name ${cardLabel('replace')}, which sends the person back to the marks`)
+  assert.ok(o8.includes(MARKS_COPY.findFirst) && o8.includes(MARKS_COPY.mismatch), 'O8 quotes the card a mismatch shows')
   assert.match(o8, /scratch/i, 'O8 rewrites the Place\'s reference, so it says to use another Place or run it last')
   const o10 = row('O10')
   assert.ok(o10.includes('Aim at the floor, or tap the same height again to use it anyway'), 'O10 does not quote what the card says when a tap is off the floor')
@@ -270,8 +282,10 @@ test('O9 and O11: the button and the status are the build\'s, and a re-anchor le
   const o9 = row('O9')
   assert.ok(o9.includes(skip), `O9 does not name ${skip}`)
   assert.ok(o9.includes(REANCHOR_LABEL), `O9 does not take the leg that begins with ${REANCHOR_LABEL}`)
-  assert.ok(o9.includes(interruptionText(1)), `O9 does not quote the prompt that offers it: "${interruptionText(1)}"`)
+  assert.ok(o9.includes(SHIFT_TITLE) && o9.includes(SHIFT_BODY), `O9 does not quote the sheet that offers it: "${SHIFT_TITLE}"`)
+  assert.ok(o9.includes(MARKS_COPY.skip), `O9 does not name ${MARKS_COPY.skip}, the re-anchor leg's way on without lining up`)
   assert.ok(row('O11').includes(skip), `O11 does not name ${skip}`)
+  assert.ok(row('O11').includes(MARKS_COPY.skip), `O11 does not name ${MARKS_COPY.skip}`)
   const o11 = row('O11')
   for (const line of NO_ALIGNMENT_TEXT.split('\n')) {
     const text = line.replace(/^[⚠•]\s*/, '')
@@ -297,7 +311,7 @@ test('O13: the frame heading is a row in Developer tools, and the row says when 
   assert.ok(read('src/ui/fp/settings-copy.ts').includes("frameHeading: 'Frame heading'"), 'Developer tools names the row')
   assert.ok(o13.includes('**Frame heading**'), 'O13 does not name the row')
   assert.ok(o13.includes('Developer tools'), 'O13 does not say where the row is')
-  for (const when of [/one-point/, /Continue uncalibrated/, /Re-anchor/i, /lost a conflict|conflict/]) assert.match(o13, when, `O13 does not say the row goes after ${when}`)
+  for (const when of [/one-point/, new RegExp(MARKS_COPY.notNow), new RegExp(MARKS_COPY.skip), /re-anchor/i, /lost a conflict|conflict/]) assert.match(o13, when, `O13 does not say the row goes after ${when}`)
 })
 
 test('the rows run O1 to O13 without a gap, and the documents that count them agree', () => {
@@ -320,7 +334,7 @@ test('the ticket\'s acceptance criteria and definition of done quote only text t
 test('the Place state each row needs is said: first pass, the return visit, and the rows that rewrite or bypass', () => {
   const intro = flat(A_ORIGIN.split('\n| # |')[0]!)
   assert.match(intro, /scratch Place/, 'the checklist says which rows need a scratch Place')
-  assert.match(intro, /Skip the check point/, 'the checklist says how the first pass is committed, because O7 depends on it')
+  assert.match(intro, /without a third mark/, 'the checklist says how the first pass is committed, because O7 depends on it')
 })
 
 test('the mismatch screen and the bypass: the documents that name "Replace this Place\'s reference" say what the same button reads under a bypass', () => {

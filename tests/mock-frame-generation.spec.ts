@@ -15,9 +15,11 @@
  *
  * How the pair is placed. The scanner turns away a calibration tap more than 3 m from the camera, and takes that spot only when it is
  * tapped a second time (src/ar/tap-sampling.ts), whether the tap is read as a burst of hits or as one (`?tap=single` has the same
- * range gate), so the helpers below tap two spots inside it (TAP_A and TAP_B). A first calibration is offered a check point after the
- * heading marker, but the Places here store a pair and no check point, and a return visit is not offered one (`planCheckPoint`,
- * src/ar/constellation-flow.ts): the heading marker leads to the review step, which has the commit button.
+ * range gate), so the helpers below tap two spots inside it (TAP_A and TAP_B). Every Place here has a stored frame, so its walk opens
+ * on finding the marks (A25, docs/factory/29-footprint-redesign/0010) and not on the offer to leave them. The Places store a pair and
+ * no check point. A return visit is not offered one (`planCheckPoint`, src/ar/constellation-flow.ts), so mark 2 leads to the
+ * review step, which has Start the walk (the commit button). A mismatch says MARKS_COPY.mismatch, with Try again (today's Re-place
+ * points) beside the way to keep the pair.
  *
  * Not covered here:
  *  - "Wrong Place? Choose another". Its button is on the mismatch card (WP-07), and this package answers its `onWrongPlace` hook
@@ -34,6 +36,7 @@ import { test, expect, type Page, type APIRequestContext } from '@playwright/tes
 import { GEOCODE_CONSENT_KEY, ONBOARDING_KEY } from '../src/shared/storage-keys'
 import { GEOCODER_HOST } from '../src/geo/geocode-consent'
 import type { Project, ProjectSpatialFrame } from '../src/world/types'
+import { MARKS_COPY, findMark, markDefaultName, markFound } from '../src/ui/fp/marks-copy'
 import { FakeFrameServer, twoPointScan, type ScanFacts } from './unit/node/support/fake-frame-server'
 
 const CALIB = '#project-calibration'
@@ -145,21 +148,31 @@ async function startArWithPlace(page: Page, placeId: string): Promise<void> {
   await page.locator(CALIB).waitFor({ state: 'attached', timeout: 30_000 })
 }
 
+/**
+ * A return visit finds the marks (A25): no offer first. The floor has to lock: a mark set with the floor check bypassed never writes
+ * the Place's frame (`mayWritePlaceFrame`, src/ar/ground-gate.ts), so keeping the pair would not replace the reference and none of
+ * what these tests read would be asked. The stage is waited on, as the card's words no longer name it.
+ */
 async function reachLandmarkStage(page: Page): Promise<void> {
-  const status = page.locator('#project-calibration-status')
-  await expect(async () => {
-    const text = (await status.textContent()) ?? ''
-    if (/place the landmark/i.test(text)) return
-    const override = page.locator('#project-calibration-skip-ground')
-    if (await override.isVisible().catch(() => false)) await override.click()
-    throw new Error(`still on the ground stage: ${text}`)
-  }).toPass({ timeout: 60_000 })
+  const card = page.locator(CALIB)
+  await expect(card).toHaveAttribute('data-mode', 'find')
+  await expect(card).toHaveAttribute('data-stage', 'landmark', { timeout: 60_000 })
+  // The stored frame names no mark, so each is asked for by its number.
+  await expect(page.locator('#project-calibration-status')).toHaveText(findMark(1, null))
 }
 
+/** A tap on the camera. The HUD stays over it on a return visit (the footprint panel and the well). A tap there is not a mark. */
 async function tapCanvas(page: Page, nx: number, ny: number): Promise<void> {
   const box = await page.locator('canvas').first().boundingBox()
   if (!box) throw new Error('no AR canvas')
-  await page.mouse.click(box.x + box.width * nx, box.y + box.height * ny)
+  const x = box.x + box.width * nx
+  const y = box.y + box.height * ny
+  const under = await page.evaluate(([px, py]) => {
+    const el = document.elementFromPoint(px!, py!)
+    return el instanceof HTMLCanvasElement ? null : el ? `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${el.className}` : 'nothing'
+  }, [x, y])
+  if (under) throw new Error(`the tap at (${nx}, ${ny}) lands on ${under}, not the camera`)
+  await page.mouse.click(x, y)
   await page.waitForTimeout(800)
 }
 
@@ -171,8 +184,8 @@ async function tapCanvas(page: Page, nx: number, ny: number): Promise<void> {
  * src/ar/tap-sampling.ts): x 0.10 is 3.18 m away and x 0.86 is 3.10 m, and a tap there is refused with "Move closer and tap again"
  * and places nothing, so the confirm button does not come. (Tapping the same spot again takes it and says "Used anyway"; that is the
  * reader's own test, in mock-two-point-calibration.spec.ts, and not what replacing a reference is about.) 0.28 and 0.72 are 2.89 m
- * away and clear of the card (x 0.35 to 0.65), and frozen they are 1.76 m apart: more than the 1 m the commit asks of a pair, and
- * nowhere near the 6 m of the reference that `storeReference` gives a Place.
+ * away and clear of the card under the plate and of the HUD a return visit keeps (`tapCanvas` checks). Frozen they are 1.76 m
+ * apart: more than the 1 m the commit asks of a pair and nowhere near the 6 m of the reference that `storeReference` gives a Place.
  */
 const TAP_A = 0.28
 const TAP_B = 0.72
@@ -192,14 +205,15 @@ async function freezeMock(page: Page): Promise<void> {
 }
 
 /**
- * Freeze the mock's pose, then place both markers 1.76 m apart and commit: a return visit to a 6 m reference lands on the mismatch
- * screen. The Place stores a pair and no check point, so the heading marker leads to the review step, with the commit button on it.
+ * Freeze the mock's pose, then find both marks 1.76 m apart and Start the walk: a return visit to a 6 m reference lands on the
+ * mismatch screen. The Place stores a pair and no check point, so mark 2 leads to the review step, with the commit button on it.
  */
 async function placePairAndCommit(page: Page): Promise<void> {
   await freezeMock(page)
   await tapCanvas(page, TAP_A, TAP_ROW)
   await expect(page.locator('#project-calibration-confirm')).toBeVisible()
   await page.locator('#project-calibration-confirm').click()
+  await expect(page.locator('#project-calibration-status')).toHaveText(markFound(1, null))
   await tapCanvas(page, TAP_B, TAP_ROW)
   // A pair with no check point is not offered one: the step after the heading marker is the review, and the button that skips the
   // check-point step is not there to press. `toBeEnabled` alone would pass for a button that is still hidden.
@@ -210,10 +224,16 @@ async function placePairAndCommit(page: Page): Promise<void> {
   await commit.click()
 }
 
+/** The mismatch screen of a return visit (A25): its stage and the sentence that says the marks don't match last time's. */
+async function expectMismatch(page: Page): Promise<void> {
+  await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'mismatch')
+  await expect(page.locator('#project-calibration-status')).toHaveText(MARKS_COPY.mismatch)
+}
+
 async function reachMismatch(page: Page): Promise<void> {
   await reachLandmarkStage(page)
   await placePairAndCommit(page)
-  await expect(page.locator('#project-calibration-title')).toHaveText(/do not match/i)
+  await expectMismatch(page)
 }
 
 test.describe('replacing a Place\'s reference', () => {
@@ -239,6 +259,12 @@ test.describe('replacing a Place\'s reference', () => {
       await expect(override).toHaveText("Replace this Place's reference")
       await expect(page.locator('#project-calibration-improve')).toBeHidden()
       await expect(page.locator(CALIB)).not.toContainText('Use anyway')
+      // Beside it Try again (today's Re-place points) and the stored marks by their names, which this frame never gave them.
+      await expect(page.locator('#project-calibration-replace')).toBeVisible()
+      await expect(page.locator('#project-calibration-replace')).toHaveText(MARKS_COPY.tryAgain)
+      await expect(page.locator('#project-calibration-mark-photos')).toBeVisible()
+      await expect(page.locator('#project-calibration-mark-name-landmark')).toHaveText(markDefaultName(1))
+      await expect(page.locator('#project-calibration-mark-name-heading')).toHaveText(markDefaultName(2))
 
       await override.click()
       const dialog = page.locator('[role=alertdialog]')
@@ -250,16 +276,19 @@ test.describe('replacing a Place\'s reference', () => {
         '3 scans in this Place were made against it. They stay in the Place, listed as previous reference, and are not moved to match the new one.',
       )
       expect(status.requests()).toBe(1)
-      // The modal's own card is put away while the question is open: its title is in that card, and the mismatch screen's buttons are
-      // hidden on that screen anyway, so only the card's own title says the card itself is not showing.
-      await expect(page.locator('#project-calibration-title')).toBeHidden()
+      // The modal's own card is put away while the question is open, the mismatch sentence on it with it. The plate above the card
+      // is not part of it (A25's "Find the marks first.").
+      await expect(page.locator('#project-calibration-card')).toBeHidden()
+      await expect(page.locator('#project-calibration-status')).toBeHidden()
 
       // Scans are tied to it, so a word has to be typed.
       const confirm = page.locator('#frame-replace-confirm')
       await expect(page.locator('#frame-replace-typed-label')).toHaveText('Type replace to confirm.')
+      await expect(page.locator('#frame-replace-typed-field'), 'the word is asked for where it can be typed').toBeVisible()
       await expect(confirm).toBeDisabled()
       await page.locator('#frame-replace-typed').fill('nope')
       await expect(confirm).toBeDisabled()
+      await expect(page.locator('#project-calibration-card'), 'the card stays put away while the question waits for its word').toBeHidden()
       expect(writes, 'nothing is written before the question is answered').toEqual([])
       await page.locator('#frame-replace-typed').fill(' Replace ')
       await expect(confirm).toBeEnabled()
@@ -368,7 +397,8 @@ test.describe('replacing a Place\'s reference', () => {
       await page.locator('#frame-replace-cancel').click()
       // The mismatch card is back, nothing was committed, and the Place keeps its reference.
       await expect(page.locator('#frame-replace-title')).toHaveCount(0)
-      await expect(page.locator('#project-calibration-title')).toHaveText(/do not match/i)
+      await expect(page.locator('#project-calibration-card')).toBeVisible()
+      await expectMismatch(page)
       await expect(page.locator('#project-calibration-override')).toBeVisible()
       // Focus is back on the button that asked, and not left on the page body where it falls when the question is removed.
       await expect(page.locator('#project-calibration-override')).toBeFocused()
@@ -388,12 +418,13 @@ test.describe('replacing a Place\'s reference', () => {
       await reachLandmarkStage(page)
       await context.setOffline(true)
       await placePairAndCommit(page)
-      await expect(page.locator('#project-calibration-title')).toHaveText(/do not match/i)
+      await expectMismatch(page)
       await page.locator('#project-calibration-override').click()
 
       // Offline, the count cannot be had, and the card says both things.
       await expect(page.locator('#frame-replace-offline')).toHaveText('No connection. The new reference is kept on this phone and sent when it is back online.')
       await expect(page.locator('#frame-replace-scans')).toContainText('Could not check which scans were made against it.')
+      await expect(page.locator('#frame-replace-typed-field'), 'the word is asked for where it can be typed').toBeVisible()
       await page.locator('#frame-replace-typed').fill('replace')
       await page.locator('#frame-replace-confirm').click()
       await expect(page.locator(CALIB)).toHaveCount(0)

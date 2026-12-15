@@ -36,7 +36,7 @@ import { withdrawCalibrationDrawings } from './ar/project-calibration'
 import { openPlacePickerAndWait } from './ar/calibration-exits'
 import { calibrationTapSampler, probeTapReader } from './ar/calibration-taps'
 import { stampScale } from './ar/engine-config'
-import { alignmentStatusText } from './ar/alignment-status'
+import { alignmentStatusText, linedUpWithStoredMarks } from './ar/alignment-status'
 import { PointCloud } from './scene/pointcloud'
 import { CaptureModule } from './capture/capture'
 import { AutoCapture } from './capture/auto-capture'
@@ -94,7 +94,7 @@ import {
   whenFramesSettled,
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
-import type { RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
+import type { CalibrationReferencePhoto, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
 import { writeStatus, type StatusPriority } from './ui/status-line'
@@ -131,6 +131,7 @@ import { confirmSheet } from './ui/fp/confirm.ts'
 import { backStack, type LayerHandle } from './ui/fp/back-stack.ts'
 import { distanceText } from './ui/ar-marks.ts'
 import { contextText } from './ui/fp/camera-copy.ts'
+import { linedUpWith } from './ui/fp/marks-copy.ts'
 import { COACH_COPY, Coach, SendingWatch, type CoachLine } from './capture/coach.ts'
 import { FootprintTiles, footprintFloorY, gapDirection, toPlan, type GapDirection, type WallSegment } from './capture/footprint-tiles.ts'
 import { LOW_CONFIDENCE } from './viewer/scan-health.ts'
@@ -1047,7 +1048,8 @@ async function main() {
       dropCalibrationDrawings({ floor: true })
     },
     get keyframes() { return keyframes },
-    calibrate: calibrateScan,
+    // A re-anchor's calibration comes after the phone lost its place, and the card says so (A25c1's leg, 0010).
+    calibrate: () => calibrateScan({ afterTrackingLoss: true }),
     ensureEntry: ensureSessionScanEntry,
     capturing: () => captureInFlight,
     reading: () => unread > 0,
@@ -1055,7 +1057,17 @@ async function main() {
   // When the runtime's frame may have moved under a calibrated scan the person chooses to re-anchor (this scan is saved
   // and the next one begins, calibrated again) or to keep going; Check drift taps the landmark again to measure it.
   const reanchor = new ReanchorFlow({
-    view: createReanchorView({ canvas }),
+    // Check it lines up shows the mark's stored photo beside its words (A25c2, A25c3).
+    view: createReanchorView({
+      canvas,
+      loadPhoto: async (mark) => {
+        const frame = selectedProject?.spatialFrame
+        const photo = frame?.method === 'two-point-ground'
+          ? frame.referencePhotos?.[mark === 'landmark' ? 'landmark' : 'headingMarker']
+          : undefined
+        return photo ? loadReferencePhoto(photo) : null
+      },
+    }),
     epochs: scanFrameEpochs,
     arRunId: () => store.arRunId,
     autosplit: autosplitRequested(location.search),
@@ -3396,9 +3408,23 @@ async function main() {
     withdrawCalibrationDrawings(provider.getScene?.() ?? null, options)
   }
 
+  /**
+   * A mark's stored photo as a URL: the local blob first, the server copy second. That order is what makes the aid work
+   * offline on the device that took it, while still working at all on a second device, which is the scenario the server
+   * copy exists for.
+   */
+  async function loadReferencePhoto(photo: CalibrationReferencePhoto): Promise<string | null> {
+    const local = await projectStore.getReferencePhoto(photo.localKey).catch(() => null)
+    if (local?.blob) return URL.createObjectURL(local.blob)
+    if (!photo.url) return null
+    const res = await fetch(apiUrl(photo.url)).catch(() => null)
+    if (!res?.ok) return null
+    return URL.createObjectURL(await res.blob())
+  }
+
   // The Place calibration: for this scan now, and for the one a re-anchor begins after a frame shift
   // (src/ar/reanchor-flow.ts). Resolves true when it made a calibration.
-  async function calibrateScan(): Promise<boolean> {
+  async function calibrateScan(options: { afterTrackingLoss?: boolean } = {}): Promise<boolean> {
     if (!selectedProject) return false
     // Read before the calibration flow, so the unit stamped on it can say whether a point was measured
     // before the scale was ready (see engine-config.ts). Read for each flow, not once.
@@ -3409,9 +3435,16 @@ async function main() {
     // so a shift while it runs counts against it. A Clear keeps the calibration, and the log
     // keeps this epoch with it (ScanFrameEpochLog.noteCalibrated).
     const calibrationEpoch = scanFrameEpochs.currentEpoch
+    // Whether the place had marks as the walk began: a later room finds them, and lining up with them is said (A25b2).
+    const hadMarks = selectedProject.spatialFrame?.method === 'two-point-ground'
+    const placeName = selectedProject.name
     const calibration = await runProjectCalibration({
       provider,
       canvas,
+      placeName,
+      offerMarks: true,
+      afterTrackingLoss: options.afterTrackingLoss === true,
+      context: () => contextText(selectedProject?.name ?? null),
       hitTest: async (x, y) => asyncHitTest
         ? await asyncHitTest(x, y)
         : provider.hitTest(x, y),
@@ -3442,17 +3475,7 @@ async function main() {
           frameSize: { width: frame.frameWidth, height: frame.frameHeight },
         }
       },
-      // Local blob first, server copy second. That order is what makes the aid
-      // work offline on the device that took it, while still working at all on
-      // a second device - which is the scenario the server copy exists for.
-      loadReferencePhoto: async (photo) => {
-        const local = await projectStore.getReferencePhoto(photo.localKey).catch(() => null)
-        if (local?.blob) return URL.createObjectURL(local.blob)
-        if (!photo.url) return null
-        const res = await fetch(apiUrl(photo.url)).catch(() => null)
-        if (!res?.ok) return null
-        return URL.createObjectURL(await res.blob())
-      },
+      loadReferencePhoto,
       // The Place's reference (WP-08): which Place is selected now, how to open the picker for "Wrong Place? Choose
       // another", and what to wait for before the modal runs again. See ./ar/calibration-run.
       exits: {
@@ -3499,12 +3522,22 @@ async function main() {
       // prompt is dropped inside that window. What each outcome says, and why the
       // two-point one reports a distance and not an alignment, is in
       // ./ar/alignment-status.ts.
-      overlay.setStatus(alignmentStatusText(sessionCalibration), 'sticky')
+      // A later room that lined up says so with A25b2's pill; marks just left were said by the card ("Both marks are set").
+      // Every other outcome (one point, a floor check bypassed, a mismatch kept) is a warning, said as today.
+      if (hadMarks && linedUpWithStoredMarks(sessionCalibration)) {
+        writeStatus(statusNode, alignmentStatusText(sessionCalibration), 'sticky')
+        cameraHud?.linedUp(linedUpWith(placeName))
+      } else if (!hadMarks && calibration.spatialFrame) {
+        writeStatus(statusNode, alignmentStatusText(sessionCalibration), 'sticky')
+      } else {
+        overlay.setStatus(alignmentStatusText(sessionCalibration), 'sticky')
+      }
       showFrameSyncNote(statusNode, frameSync)
     } else {
-      // Continued without a frame: the same reason to hold it. And no frame, so nothing drawn for one: what an earlier
+      // Continued without a frame: the same reason to hold it. Not now and Skip lining up say nothing more (A16, A25).
+      // And no frame, so nothing drawn for one: what an earlier
       // calibration of this page left in the scene and on the HUD is not this scan's, the floor grid included.
-      overlay.setStatus(alignmentStatusText(null), 'sticky')
+      writeStatus(statusNode, alignmentStatusText(null), 'sticky')
       dropCalibrationDrawings({ floor: true })
     }
     return !!calibration

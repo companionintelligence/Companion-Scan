@@ -29,7 +29,8 @@ function epochAfterFirstRead(first: number, later: number): { provider: Record<s
   }
 }
 
-const TWO_POINT: Scenario['steps'] = [{ tap: floor(1.5, -2) }, { press: 'confirm' }, { tap: floor(3.3, 0.4) }, { press: 'commit' }]
+// Mark 2's Next (wave 29, 0010) comes before Start the walk, which is on the card only once both marks are named.
+const TWO_POINT: Scenario['steps'] = [{ tap: floor(1.5, -2) }, { press: 'confirm' }, { tap: floor(3.3, 0.4) }, { press: 'named' }, { press: 'commit' }]
 const ONE_POINT: Scenario['steps'] = [{ tap: floor(1.5, -2) }, { press: 'fallback' }]
 
 const scenario = (name: string, steps: Scenario['steps'], provider?: Record<string, unknown>): Scenario => ({

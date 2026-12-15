@@ -5,9 +5,9 @@
  *
  * The fake-provider tests (wp-09b-reanchor-flow.test.ts, wp-09b-reanchor-host.test.ts) hold each decision. What only the real
  * tracker can say is whether the claim the work package makes holds from end to end: that a scan which is held while the
- * choice is open has points from one epoch only, that Re-anchor leaves the scan it ends in one epoch and begins one in the
- * epoch the runtime moved to, that a shift while a drift check is open is held like any other, and that what the editor is
- * told (the sidecar, the verdict) says what was recorded. A relocalization here is the engine reporting LIMITED with the
+ * choice is open has points from one epoch only, that the re-anchor (Save this part, then line up again) leaves the scan
+ * it ends in one epoch and begins one in the epoch the runtime moved to, that a shift while a drift check is open is held
+ * like any other and that what the editor is told (the sidecar, the verdict) says what was recorded. A relocalization here is the engine reporting LIMITED with the
  * reason RELOCALIZING and then NORMAL with the camera stepped a little: the tracker's "recovered" path (src/ar/frame-epoch.ts).
  *
  * The page's lines are mirrored (the tick that adds points, the entry, the reset, the ports): tests/unit/node/wp-09b-wiring.test.ts
@@ -282,7 +282,7 @@ async function world(t: TestContextLike, options: WorldOptions = {}) {
   }
 }
 
-test('a shift after the calibration holds the scan; Re-anchor ends it in one epoch and begins the next in the epoch the runtime is in', async (t) => {
+test('a shift after the calibration holds the scan; Save this part ends it in one epoch and begins the next in the epoch the runtime is in', async (t) => {
   const w = await world(t)
   await w.firstScan()
   const before = w.cloud.count
@@ -301,10 +301,12 @@ test('a shift after the calibration holds the scan; Re-anchor ends it in one epo
   assert.equal(w.poseHistory.length, posesAtHold, 'no poses either')
   assert.deepEqual(w.epochs(), [0])
 
-  w.relocalize() // another, with the banner open
+  w.relocalize() // another, with the sheet open
   assert.equal(w.provider.getFrameEpoch(), 2)
   assert.equal(w.flow.heldShifts, 2)
-  assert.match(w.view.current!.text, /2 times/)
+  assert.equal(w.view.kind, 'interruption', 'the same question, still open')
+  assert.equal(w.view.current!.text, copy.SHIFT_TITLE)
+  assert.deepEqual(w.view.labels, [copy.KEEP_GOING_LABEL, copy.REANCHOR_LABEL])
 
   w.view.press('reanchor')
   await waitFor(() => w.flow.phase === 'watching', 'the new scan to be calibrated and watched')

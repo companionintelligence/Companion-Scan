@@ -110,6 +110,8 @@ export class FakeElement {
 /** The buttons on the card, by the name the scenarios use. */
 export const BUTTON_IDS = {
   confirm: 'project-calibration-confirm',
+  /** Next after mark 2 or 3 is named, while marks are left (wave 29's A16b1): mark 1's Next is `confirm`. */
+  named: 'project-calibration-named',
   commit: 'project-calibration-commit',
   /** The one check-point button: it skips the step, adds the point back from review, or takes a placed one away (WP-04b). */
   check: 'project-calibration-check',

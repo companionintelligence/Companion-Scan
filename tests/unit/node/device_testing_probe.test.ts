@@ -458,14 +458,17 @@ test("Procedure 2's short baseline clears the scanner's own minimum: a 1.2 m pai
 test('Procedure 2 says what to do when the scanner will not accept the pair, and does not let a blocked session be tapped through', () => {
   const text = section('### Procedure 2 — probe-point protocol (DX2)')
   const flat = text.replace(/\s+/g, ' ')
-  assert.match(flat, /the markers are too close together, the session is \*\*blocked\*\*/)
-  assert.match(flat, /Do not walk further or tap again until the button comes on, because that measures a longer baseline than the one you taped/)
+  assert.match(flat, /If it says mark 2 is too close .*, the session is \*\*blocked\*\*/)
+  assert.match(flat, /Do not walk further and tap again, because that measures a longer baseline than the one you taped/)
   assert.match(flat, /A blocked session is not one of the five: run another, and count the blocked ones for each baseline/)
   assert.match(flat, /Sessions blocked as too close together: ______ of ______ started/, 'the results record how often it happened')
-  // The words the scanner really shows, so the document names the state the person will see.
+  // The words the scanner really shows, so the document names the state the person will see: on a return visit the sentence,
+  // leaving marks (wave 29, 0010) how far mark 2 is and "Walk a bit further.", with no Next for it.
   const card = readFileSync(join(ROOT, 'src/ar/project-calibration.ts'), 'utf8')
   assert.ok(card.includes('The markers are too close together to fix a reliable heading.'), 'the card no longer says this: the document names a state that is not there')
-  assert.ok(card.includes("show(commitBtn, stage === 'review')") && card.includes('commitBtn.disabled = !farEnough'), 'the commit button is still disabled under the minimum')
+  assert.ok(readFileSync(join(ROOT, 'src/ui/fp/marks-copy.ts'), 'utf8').includes('Walk a bit further.'), 'leaving marks, the card no longer says this')
+  assert.ok(card.includes("show(commitBtn, mode === 'find' ? stage === 'review' : marksDone())") && card.includes('commitBtn.disabled = !farEnough'), 'the commit button is still disabled under the minimum on a return visit, and not shown before both marks are named')
+  assert.ok(/if \(\(separation\(\) \?\? 0\) < MIN_POINT_SEPARATION_M\) return null/.test(card), 'leaving marks, mark 2 under the minimum is not offered its Next')
 })
 
 // ── What the document says each field means, held to the code ────────────────────────────────

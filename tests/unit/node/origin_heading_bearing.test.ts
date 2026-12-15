@@ -234,6 +234,12 @@ const SETUPS: Setup[] = [
 const label = (s: Setup) => `start ${s.psi}, turned ${s.turn}, baseline at ${s.baselineBearing}`
 
 const LANDMARK_AT: Enu = { east: 1.5, north: -2, up: -1.2 }
+/**
+ * Next after mark 2 (or mark 3) is named. A first calibration leaves marks (wave 29, docs/factory/29-footprint-redesign/0010):
+ * each mark after the first waits for its name and this Next before Start the walk shows. No step for the check point opens
+ * by itself, so two points need no skip; a third mark is asked for from the done card by Add a third mark.
+ */
+const NAMED = 'project-calibration-named'
 
 for (const setup of SETUPS) {
   test(`two points (${label(setup)}): the needle, the record, the baseline and the picture are one bearing`, async (t) => {
@@ -241,7 +247,7 @@ for (const setup of SETUPS) {
     const baseline = constellation(LANDMARK_AT, setup.baselineBearing, 2.4)
     await flow.placeLandmark(flow.physical(baseline.landmark))
     await flow.tap(flow.physical(baseline.marker))
-    flow.skipCheckPoint()
+    flow.press(NAMED)
     flow.press('project-calibration-commit')
     const result = await flow.finish()
     assert.ok(result, 'the two points committed')
@@ -270,7 +276,7 @@ test('two points with no compass fix: no tick, no bearing, and the HUD is told n
   const baseline = constellation(LANDMARK_AT, 123, 2.4)
   await flow.placeLandmark(flow.physical(baseline.landmark))
   await flow.tap(flow.physical(baseline.marker))
-  flow.skipCheckPoint()
+  flow.press(NAMED)
   flow.press('project-calibration-commit')
   const result = await flow.finish()
   assert.ok(result)
@@ -298,7 +304,7 @@ for (const setup of SETUPS) {
     const marker = flow.physical(baseline.marker)
     await flow.placeLandmark(landmark)
     await flow.tap(marker)
-    flow.skipCheckPoint()
+    flow.press(NAMED)
     flow.press('project-calibration-commit')
     const result = await flow.finish()
     assert.ok(result)
@@ -336,7 +342,10 @@ test('three points fitted to the stored ones: the needle is the arrow on the flo
   const physical = constellation(LANDMARK_AT, 70, 2.4)
   await first.placeLandmark(first.physical(physical.landmark))
   await first.tap(first.physical(physical.marker))
+  first.press(NAMED)
+  first.press('project-calibration-check')                // Add a third mark
   await first.tap(first.physical(physical.check))
+  first.press(NAMED)
   first.press('project-calibration-commit')
   const stored = await first.finish()
   assert.ok(stored?.spatialFrame, 'the first calibration wrote the Place frame')

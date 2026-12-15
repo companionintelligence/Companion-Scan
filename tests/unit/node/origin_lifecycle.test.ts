@@ -36,7 +36,7 @@
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/origin_lifecycle.test.ts
  */
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
@@ -62,6 +62,8 @@ import {
   startFlow,
   withdrawCalibrationDrawings,
   type Enu,
+  type Flow,
+  type FlowSetup,
   type Spots,
 } from './origin_rig.ts'
 
@@ -84,6 +86,19 @@ const FLOOR = 'calibration floor plane'
 const ORIGIN = 'calibration origin'
 const STORED_ORIGIN = 'calibration stored origin'
 const CHECK_MARKER = 'calibration anchor check'
+
+
+
+/**
+ * Ends a first calibration with no calibration, as Not now does. These flows are started by code, with no offer, so they
+ * open on mark 1 with Skip hidden and Cancel going back to mark 1: the click is a script's. On a walk (`offerMarks`,
+ * src/main.ts) the person reaches the same button by Cancel and then Not now on the offer.
+ */
+function notNow(flow: Flow): void {
+  const skip = flow.part('project-calibration-skip')
+  assert.equal(skip.hidden, true, 'leaving marks, the way out is Cancel in the well')
+  skip.click()
+}
 
 /** What a scene holds, ordered, so two scenes can be compared as sets of names. */
 const sortedNames = (scene: THREE.Object3D): string[] => [...namesIn(scene)].sort()
@@ -416,7 +431,7 @@ function restOfBlock(from: number): string {
 const DROP_SITES = {
   conflict: `overlay.setStatus(FRAME_CONFLICT_TEXT, 'sticky')`,
   reanchor: 'clearCalibration: () => {',
-  skip: `overlay.setStatus(alignmentStatusText(null), 'sticky')`,
+  skip: `writeStatus(statusNode, alignmentStatusText(null), 'sticky')`,
 } as const
 type DropSite = keyof typeof DROP_SITES
 
@@ -467,7 +482,7 @@ test('the floor grid goes where the scan goes with the calibration, and stays wh
 })
 
 test('a calibration flow that ends with a calibration shows the needle for it, and one that ends with none takes the one before down', () => {
-  const body = mainFunction('  async function calibrateScan(): Promise<boolean> {', '  ')
+  const body = mainFunction('  async function calibrateScan(options: { afterTrackingLoss?: boolean } = {}): Promise<boolean> {', '  ')
   // The branch that made a calibration shows or hides the needle for the bearing the new calibration came with.
   assert.match(body, /setFrameHeadingNeedle\(calibration\.originBearingDeg \?\? null\)/)
   // The branch that made none: the drop is the one at the `skip` site, which sits inside this function.
@@ -508,7 +523,7 @@ test('a Place frame that lost a conflict takes the calibration\'s drawings down 
   assert.deepEqual(namesIn(scene), [FLOOR], 'the scan goes on in the frame it was in, on the ground it keeps')
 })
 
-test('re-anchor, then Continue uncalibrated: the new scan has no calibration, so nothing of the old one is left on the floor, the grid included', async (t) => {
+test('re-anchor, then Not now: the new scan has no calibration, so nothing of the old one is left on the floor, the grid included', async (t) => {
   const scene = new THREE.Scene()
   await calibrateFirst(t, { ...FIRST, scene }, SPOTS)
   assert.deepEqual(sortedNames(scene), [CHECK_MARKER, FLOOR, ORIGIN].sort(), 'the first calibration leaves its origin, its check marker and the ground')
@@ -527,8 +542,8 @@ test('re-anchor, then Continue uncalibrated: the new scan has no calibration, so
   assert.equal(floorPlanes(scene), 1, 'the flow\'s own grid, and not the old scan\'s beside it')
   assert.notEqual(scene.getObjectByName(FLOOR), oldGrid)
 
-  // "Continue uncalibrated", and the page's branch for a flow that made no calibration.
-  flow.press('project-calibration-skip')
+  // Not now, then the page's branch for a flow that made no calibration.
+  notNow(flow)
   assert.equal(await flow.finish(), null)
   drop(dropOptionsAt('skip'))
 
@@ -536,7 +551,7 @@ test('re-anchor, then Continue uncalibrated: the new scan has no calibration, so
   const fresh = new THREE.Scene()
   const skipped = await startFlow(t, { ...SECOND, scene: fresh })
   await skipped.placeLandmark(skipped.physical(SPOTS.landmark))
-  skipped.press('project-calibration-skip')
+  notNow(skipped)
   assert.equal(await skipped.finish(), null)
   dropOver({ getScene: () => fresh })(dropOptionsAt('skip'))
 
@@ -554,7 +569,7 @@ test('a flow that ends with no calibration leaves no floor plane of an earlier o
   // No `clearCalibration` first: the flow's own end is what is held to the ticket's "Given a skip, then ... no calibration floor plane remain".
   const flow = await startFlow(t, { ...SECOND, scene })
   await flow.placeLandmark(flow.physical(SPOTS.landmark))
-  flow.press('project-calibration-skip')
+  notNow(flow)
   assert.equal(await flow.finish(), null)
   dropOver({ getScene: () => scene })(dropOptionsAt('skip'))
 

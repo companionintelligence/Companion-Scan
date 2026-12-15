@@ -1255,29 +1255,6 @@ body.page-scan.is-recording-person #scan-more-btn::after {
 
 .page-scan .project-calibration-label-field { display: block; margin-top: 10px; }
 
-.page-scan .project-calibration-label-field span {
-        display: block;
-        margin-bottom: 4px;
-        color: var(--ci-muted);
-        font-size: 11px;
-      }
-
-.page-scan .project-calibration-label-field input {
-        width: 100%;
-        padding: 8px 10px;
-        border: 1px solid rgba(114,221,212,0.3);
-        border-radius: 5px;
-        background: rgba(3,15,23,0.6);
-        color: var(--ci-text);
-        font: inherit;
-        font-size: 13px;
-      }
-
-.page-scan .project-calibration-label-field input:focus {
-        outline: none;
-        border-color: rgba(114,221,212,0.75);
-      }
-
 .page-scan .project-calibration-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 15px; }
 
 .page-scan .project-calibration-link[disabled] { opacity: 0.45; cursor: not-allowed; }
@@ -6870,61 +6847,56 @@ html:has(> body.page-viewer) {
  * ################################################################ */
 
 /* ===== COMPONENT: reanchor-banner ===== */
-#reanchor-banner {
-  position: fixed;
-  z-index: 30;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: calc(max(18px, env(safe-area-inset-bottom)) + 122px);
-  left: max(16px, env(safe-area-inset-left));
-  max-width: 390px;
-  /* What the HUD above and the capture bar below leave. The longer words scroll inside it and the buttons stay in view. */
-  max-height: calc(100vh - 230px);
-  max-height: calc(100dvh - 230px);
-  display: flex;
-  flex-direction: column;
-  margin: auto;
-  padding: 14px 16px;
-  box-sizing: border-box;
-  border: 1px solid rgba(255, 183, 77, 0.6);
-  border-radius: 5px;
-  background: rgba(5, 22, 31, 0.94);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.42);
-  color: #eff0f0;
-  pointer-events: auto;
-}
-/* On a screen too short to leave room above the capture bar, a phone on its side, the banner goes down over it and takes
-   the height that leaves. A capture is turned away while a choice about the scan is open. */
+/* Wave 29 (0010). The frame-shift question (A25c1) and saving the part it leads to are a bottom sheet over the dimmed
+   camera; the check (A25c2, A25c3) is a glass card under the coach with the mark's photo. One element, src/ar/reanchor-banner.ts. */
+.page-scan #reanchor-banner {
+        --fp-cam-top: env(safe-area-inset-top, 0px);
+        --fp-cam-bottom: env(safe-area-inset-bottom, 0px);
+        position: fixed; z-index: 30; box-sizing: border-box; display: flex; flex-direction: column;
+        color: var(--foreground); pointer-events: auto;
+      }
+.page-scan #reanchor-banner[hidden] { display: none; }
+.page-scan #reanchor-banner .reanchor-text { margin: 0; }
+.page-scan #reanchor-banner .reanchor-detail { margin: 4px 0 0; }
+.page-scan #reanchor-banner .reanchor-detail[hidden] { display: none; }
+.page-scan #reanchor-banner .reanchor-actions { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.page-scan #reanchor-banner .reanchor-actions:empty { display: none; }
+/* The sheet (A25c1): over the dimmed camera, the grab handle, the title, its line, a hairline and the two choices. */
+.page-scan #reanchor-banner[data-shape="sheet"] {
+        left: 0; right: 0; bottom: 0; max-width: 640px; max-height: 60dvh; margin: 0 auto;
+        padding: 0 0 env(safe-area-inset-bottom, 0px);
+        border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; background: var(--scan-sheet);
+        box-shadow: 0 0 0 100vmax var(--scan-scrim), var(--shadow-md), inset 0 1px 0 var(--scan-sheet-edge);
+      }
+.page-scan #reanchor-banner[data-shape="sheet"] .reanchor-ask { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 8px 16px 16px; }
+.page-scan #reanchor-banner[data-shape="sheet"] .reanchor-text { font: var(--scan-type-sheet); letter-spacing: 0; }
+.page-scan #reanchor-banner[data-shape="sheet"] .reanchor-detail { margin-top: 8px; font: var(--scan-type-body); letter-spacing: 0.2pt; color: var(--foreground); }
+.page-scan #reanchor-banner[data-shape="sheet"] .reanchor-actions { padding: 12px 16px; border-top: 1px solid var(--scan-sheet-edge); }
+.page-scan #reanchor-banner[data-shape="sheet"] .reanchor-photo { display: none; }
+/* The card (A25c2, A25c3): under the coach, the mark's photo beside the words, the buttons under them. */
+.page-scan #reanchor-banner[data-shape="card"] {
+        /* Under a coach of two lines (A25c2): its top, 62 px under the top row, and its height, about 96 px. */
+        left: 12px; right: 12px; top: calc(var(--fp-cam-top) + 62px + 104px); max-width: 480px; margin: 0 auto;
+        max-height: calc(100dvh - var(--fp-cam-top) - 62px - 104px - 80px - 136px - 24px - var(--fp-cam-bottom));
+        overflow-y: auto; padding: 12px; border-radius: var(--radius-xl);
+        background: var(--scan-hud-glass); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+      }
+.page-scan #reanchor-banner[data-shape="card"] .reanchor-grab { display: none; }
+.page-scan #reanchor-banner .reanchor-ask { display: flex; align-items: flex-start; gap: 12px; }
+.page-scan #reanchor-banner .reanchor-words { flex: 1; min-width: 0; }
+.page-scan #reanchor-banner[data-shape="card"] .reanchor-text { font: var(--scan-type-body); letter-spacing: 0.2pt; }
+.page-scan #reanchor-banner[data-shape="card"] .reanchor-detail { font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan #reanchor-banner[data-shape="card"] .reanchor-actions { margin-top: 12px; }
+.page-scan #reanchor-banner .reanchor-photo { flex: none; width: 96px; height: 96px; margin: 0; border-radius: var(--radius-md); overflow: hidden; }
+.page-scan #reanchor-banner .reanchor-photo[hidden] { display: none; }
+.page-scan #reanchor-banner .reanchor-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* A screen under 520 px tall (a phone on its side): under the coach there is no room left, so the card starts under the top
+   row, over the coach, and scrolls in the rest. */
 @media (max-height: 520px) {
-  #reanchor-banner {
-    bottom: max(12px, env(safe-area-inset-bottom));
-    max-height: calc(100vh - 100px);
-    max-height: calc(100dvh - 100px);
-  }
-}
-#reanchor-banner[hidden] { display: none; }
-#reanchor-banner .reanchor-text { flex: none; margin: 0; font-size: 13px; font-weight: 700; line-height: 1.4; }
-#reanchor-banner .reanchor-detail { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: 6px 0 0; color: rgba(239, 240, 240, 0.72); font-size: 12px; line-height: 1.45; }
-#reanchor-banner .reanchor-detail[hidden] { display: none; }
-#reanchor-banner .reanchor-actions { flex: none; display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 12px; }
-#reanchor-banner .reanchor-actions:empty { display: none; }
-#reanchor-banner button {
-  min-height: 44px;
-  padding: 10px 14px;
-  border: 0;
-  background: transparent;
-  color: rgba(239, 240, 240, 0.72);
-  font-size: 12px;
-  text-decoration: underline;
-  cursor: pointer;
-}
-#reanchor-banner button[data-primary='true'] {
-  border: 1px solid rgba(114, 221, 212, 0.62);
-  border-radius: 5px;
-  background: rgba(114, 221, 212, 0.14);
-  color: #72ddd4;
-  font-weight: 700;
-  text-decoration: none;
+  .page-scan #reanchor-banner[data-shape="card"] {
+        top: calc(var(--fp-cam-top) + 62px);
+        max-height: calc(100dvh - var(--fp-cam-top) - 62px - 12px - var(--fp-cam-bottom));
+      }
 }
 
 /* ===== COMPONENT: shell-dialog ===== */
@@ -8166,3 +8138,106 @@ html:has(:where(.page-smoke)), .page-smoke {
 @media (min-width: 721px) and (min-height: 501px) {
   .page-viewer #sidebar > #sidebar-layer-info { flex: 1 1 auto; min-height: 0; max-height: none; }
 }
+
+/* ── Marks as a walk begins (wave 29, A16 and A25; docs/factory/29-footprint-redesign/0010) ──────────────────────
+   Today's calibration card (src/ar/project-calibration.ts) in the design's look. The plate takes the coach's place
+   under the top row, the card sits under it (the offer, a later room) or at the foot over the well while marks are
+   left, and Cancel fills the well. The camera's own coach, footprint and well give way while it is up. */
+.page-scan #project-calibration.fp-marks {
+        --fp-cam-top: env(safe-area-inset-top, 0px);
+        --fp-cam-bottom: env(safe-area-inset-bottom, 0px);
+        color: var(--foreground);
+        font: var(--scan-type-body); letter-spacing: 0.2pt;
+      }
+.page-scan #project-calibration.fp-marks [hidden] { display: none !important; }
+.page-scan #project-calibration.fp-marks .is-glass { background: var(--scan-hud-glass); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.page-scan #project-calibration.fp-marks .project-calibration-backdrop { background: none; }
+.page-scan .fp-marks-top {
+        position: absolute; top: calc(var(--fp-cam-top) + 62px); left: 12px; right: 12px;
+        display: flex; flex-direction: column; align-items: center; gap: 12px;
+      }
+.page-scan #project-calibration .fp-marks-plate { position: static; transform: none; pointer-events: none; }
+.page-scan #project-calibration .fp-marks-plate h2 { margin: 0; }
+.page-scan #project-calibration .fp-marks-plate p { margin: 4px 0 0; }
+.page-scan #project-calibration .project-calibration-card {
+        position: static; box-sizing: border-box; width: 100%; max-width: none; margin: 0;
+        padding: 16px; border: 0; border-radius: var(--radius-xl); box-shadow: none;
+        /* Never over the footprint panel or the well (A25's build note): what does not fit scrolls inside it. */
+        max-height: calc(100dvh - var(--fp-cam-top) - 62px - 96px - 92px - 136px - 12px - var(--fp-cam-bottom));
+        overflow-y: auto;
+      }
+.page-scan #project-calibration[data-mode="marks"] .project-calibration-card {
+        position: fixed; left: 12px; right: 12px; width: auto;
+        bottom: calc(var(--fp-cam-bottom) + 80px + 12px);
+        max-height: calc(100dvh - var(--fp-cam-top) - 62px - 140px - 80px - 24px - var(--fp-cam-bottom));
+      }
+/* A mismatch (A25b3): both stored marks, 96 px, with their names under them. */
+.page-scan #project-calibration .fp-mark-photos { display: flex; gap: 12px; margin-top: 12px; }
+.page-scan #project-calibration .fp-mark-photos figure { display: flex; flex-direction: column; gap: 4px; width: 96px; margin: 0; }
+.page-scan #project-calibration .fp-mark-photos img { display: block; width: 96px; height: 96px; border-radius: var(--radius-md); object-fit: cover; }
+.page-scan #project-calibration .fp-mark-photos figcaption { font: var(--scan-type-label); color: var(--muted-foreground); overflow-wrap: anywhere; }
+/* Both marks set (A16b4): no Cancel, so the card sits at the foot. */
+.page-scan #project-calibration[data-mode="marks"].is-done .project-calibration-card { bottom: calc(var(--fp-cam-bottom) + 12px); }
+/* A screen under 520 px tall (a phone on its side): the footprint's and the well's bands would leave the card nothing, so it
+   keeps clear of the plate and Cancel only, and scrolls in what is left. */
+@media (max-height: 520px) {
+  .page-scan #project-calibration .project-calibration-card {
+        max-height: calc(100dvh - var(--fp-cam-top) - 62px - 96px - 24px - var(--fp-cam-bottom));
+      }
+  .page-scan #project-calibration[data-mode="marks"] .project-calibration-card {
+        max-height: calc(100dvh - var(--fp-cam-top) - 62px - 96px - 80px - 24px - var(--fp-cam-bottom));
+      }
+}
+.page-scan #project-calibration .project-calibration-card p { margin: 0; color: inherit; font: inherit; }
+.page-scan .fp-marks-offer-title { margin: 0; font: var(--scan-type-sheet); letter-spacing: 0; color: var(--foreground); }
+.page-scan #project-calibration .fp-marks-offer-body { margin-top: 4px; }
+.page-scan #project-calibration .fp-marks-offer .fp-btn { margin-top: 12px; }
+.page-scan .fp-marks-ask { display: flex; align-items: flex-start; gap: 12px; }
+.page-scan #project-calibration .project-calibration-status { flex: 1; min-width: 0; color: var(--foreground); font: var(--scan-type-body); letter-spacing: 0.2pt; }
+/* A later room's photo of the mark: 96 px, under its own crosshair. Its heading is in the card's sentence. */
+.page-scan #project-calibration .fp-marks-ask .project-calibration-reference {
+        position: relative; inset: auto; flex: none; width: 96px; margin: 0; padding: 0; border: 0; background: none; box-shadow: none;
+      }
+.page-scan #project-calibration .fp-marks-ask .project-calibration-reference-head { display: none; }
+.page-scan #project-calibration .fp-marks-ask .project-calibration-reference-figure {
+        width: 96px; height: 96px; margin: 0; border-radius: var(--radius-md); overflow: hidden;
+      }
+.page-scan #project-calibration .fp-marks-ask .project-calibration-reference-figure img { width: 100%; height: 100%; object-fit: cover; }
+.page-scan #project-calibration .fp-marks-ask .project-calibration-reference-note { font: var(--scan-type-secondary); color: var(--muted-foreground); }
+.page-scan #project-calibration .project-calibration-label-field { margin-top: 12px; }
+.page-scan #project-calibration .project-calibration-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.page-scan #project-calibration .project-calibration-actions:not(:has(> :not([hidden]))) { display: none; }
+.page-scan #project-calibration .project-calibration-actions > .fp-btn.is-text {
+        align-self: flex-start; margin-left: -12px; max-width: calc(100% + 12px); min-height: 44px; padding: 10px 12px;
+        white-space: normal; text-align: left;
+      }
+.page-scan #project-calibration .project-calibration-card p.fp-marks-cost { margin-top: 8px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+/* Today's measurement lines stay, in the card's small type (0010's open question). */
+.page-scan #project-calibration :is(.project-calibration-ground, .project-calibration-separation, .project-calibration-fit) {
+        margin-top: 8px; padding: 0; background: none; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground);
+      }
+.page-scan #project-calibration :is(.project-calibration-ground, .project-calibration-separation, .project-calibration-fit):is([data-state='warn'], [data-state='short'], [data-state='fail'], [data-state='mismatch']) { color: var(--destructive); }
+/* The offer asks first: nothing measured shows under it. Leaving marks, the plate says what the readouts would. */
+.page-scan #project-calibration[data-mode="offer"] :is(.fp-marks-ask, #project-calibration-compare, .project-calibration-hold, .project-calibration-ground, .project-calibration-separation, .project-calibration-fit, #project-calibration-label-field) { display: none !important; }
+.page-scan #project-calibration[data-mode="marks"] :is(#project-calibration-ground, #project-calibration-tracking, .project-calibration-separation, .project-calibration-fit) { display: none !important; }
+/* A later room finds marks that already have names (A25): no field, and the floor's and tracking's diagnostics stay out of it. */
+.page-scan #project-calibration[data-mode="find"] :is(#project-calibration-ground, #project-calibration-tracking, #project-calibration-label-field) { display: none !important; }
+/* The 48 px sage ring on the floor under the centre of the view, on every marks step. */
+.page-scan .fp-marks-ring {
+        pointer-events: none; position: absolute; left: 50%; top: 57%; width: 48px; height: 20px; transform: translate(-50%, -50%);
+        border: 3px solid var(--primary); border-radius: 50%; box-shadow: 0 0 0 1.5px var(--scan-stage);
+      }
+.page-scan .fp-marks-well {
+        position: absolute; left: 0; right: 0; bottom: 0; box-sizing: border-box; pointer-events: auto;
+        height: calc(80px + var(--fp-cam-bottom)); padding: 12px 16px calc(12px + var(--fp-cam-bottom));
+        display: flex; align-items: center;
+      }
+/* What the camera gives way to while the card is up: its coach, always; leaving marks, the footprint, the shutter and the well too (A16a). */
+.page-scan:has(#project-calibration.fp-marks) .fp-camera .fp-coach { visibility: hidden; }
+.page-scan:has(#project-calibration.fp-marks[data-mode="marks"]) .fp-camera :is(.fp-cam-panel, .fp-cam-shutter, .fp-cam-well) { visibility: hidden; }
+/* A25b2: Lined up with Home, under the coach for 4 s (src/ui/fp/camera.ts, linedUp). */
+.page-scan .fp-cam-lined {
+        position: absolute; left: 0; right: 0; top: calc(var(--fp-cam-top) + 62px + 96px);
+        display: flex; justify-content: center; pointer-events: none;
+      }
+.page-scan .fp-cam-lined:empty { display: none; }

@@ -159,6 +159,19 @@ export function alignmentStatusText(calibration: ScanCalibration | null | undefi
 
 type TwoPointCalibration = Extract<ScanCalibration, { method: 'two-point-ground' }>
 
+/**
+ * A later room whose marks matched the stored ones: the moment A25b2 says "Lined up with Home". Compared with the stored
+ * marks, inside the tolerance, not kept over a mismatch and with the floor checked. Verified or not: two marks can never be
+ * verified (src/world/frame-fit.ts), and they still lined up; the status line under the pill keeps today's words, which say
+ * what was checked. A fit of three points that is not verified is left out: its line says the check could not be relied on.
+ */
+export function linedUpWithStoredMarks(calibration: ScanCalibration | null | undefined): boolean {
+  if (!calibration || calibration.floorCheckBypassed === true || calibration.method !== 'two-point-ground') return false
+  if (calibration.status === 'verified') return true
+  if (calibration.status !== 'provisional' || calibration.checkedBy !== 'separation') return false
+  return Number.isFinite(calibration.residualM) && Math.abs(calibration.residualM) <= calibration.toleranceM
+}
+
 /** What a two-point calibration says for itself: the fit's verdict, or the spacing that was compared, or that nothing was. */
 function twoPointStatusText(calibration: TwoPointCalibration): string {
   const off = centimetres(calibration.residualM)

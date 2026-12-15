@@ -389,7 +389,7 @@ test('source shape: main.ts no longer says "Alignment verified", and the outcome
     assert.ok(!main.includes(inline), `"${inline}" is in src/ar/alignment-status.ts, not repeated in main.ts`)
   }
   assert.ok(
-    /import \{ alignmentStatusText \} from '\.\/ar\/alignment-status(?:\.ts)?'/.test(main),
+    /import \{ alignmentStatusText(?:, linedUpWithStoredMarks)? \} from '\.\/ar\/alignment-status(?:\.ts)?'/.test(main),
     'main.ts imports the copy from ./ar/alignment-status',
   )
 })
@@ -403,13 +403,17 @@ test('source shape: both outcome writes are sticky and precede the tracking prom
   assert.ok(prompt > calibrate, 'the tracking prompt follows the calibration and is still written at the default priority')
 
   const between = main.slice(calibrate, prompt)
-  const writes = between.split('\n').filter((line) => line.includes('overlay.setStatus('))
-  assert.equal(writes.length, 2, 'the only status writes between them are the committed outcome and the continued-without one')
+  // Since wave 29 (0010) three outcomes write the line alone, with no toast: a later room that lined up (its pill says so),
+  // marks just left (the card said so) and a walk begun without lining up (Not now, Skip lining up). writeStatus is the
+  // hold overlay.setStatus writes through, so the prompt is dropped behind either.
+  const writes = between.split('\n').filter((line) => line.includes('overlay.setStatus(') || line.includes('writeStatus(statusNode,'))
+  assert.equal(writes.length, 4, 'the only status writes between them are the committed outcomes and the continued-without one')
   // The stamped copy (src/ar/engine-config.ts, `stampScale`), not the modal's own: the unit the session ran in is on it, and the line
   // that quotes centimetres must be able to say when they are not metres.
   assert.match(between, /sessionCalibration = stampScale\(calibration\.calibration, provider, calibrationStartedAt\)/, 'the unit this session ran in is written onto the calibration first')
   assert.match(between, /overlay\.setStatus\(alignmentStatusText\(sessionCalibration\), 'sticky'\)/, 'the committed calibration, with its unit, is reported through the copy')
-  assert.match(between, /overlay\.setStatus\(alignmentStatusText\(null\), 'sticky'\)/, 'so is a calibration the person continued without')
+  assert.match(between, /writeStatus\(statusNode, alignmentStatusText\(null\), 'sticky'\)/, 'so is a calibration the person continued without, on the line alone')
+  assert.match(between, /if \(hadMarks && linedUpWithStoredMarks\(sessionCalibration\)\) \{\n\s+writeStatus\(statusNode, alignmentStatusText\(sessionCalibration\), 'sticky'\)\n\s+cameraHud\?\.linedUp\(/, 'a later room that lined up says it with the pill')
   for (const line of writes) assert.match(line, /, 'sticky'\)\s*$/, `sticky, or the prompt replaces it: ${line.trim()}`)
 })
 

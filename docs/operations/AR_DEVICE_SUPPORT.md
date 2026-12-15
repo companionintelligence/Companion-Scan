@@ -329,7 +329,7 @@ signals do, from a second place, so it starts an epoch only for what nothing els
   an anchor is for: a resume cannot say how far the frame moved, and an anchor that comes back
   displaced can.
 - **Drift** of 0.10 m or 2 degrees or more from where the anchor was first located is a quality
-  flag and a "Check drift" prompt, not an epoch. A new epoch starts the count again: the provider
+  flag and a prompt to check it lines up (Check it lines up, "Check drift" before wave 29), not an epoch. A new epoch starts the count again: the provider
   rebases the anchors it can locate at every epoch, and leaves one that is away alone so that its
   return is still seen.
 
@@ -369,7 +369,7 @@ from `getTrackingDiagnostics().anchors.driftFlagged`; and the tests over the Chr
 
 Not built, and waiting for the calibration-flow wave: making an anchor at the landmark once a
 calibration is committed, and at any calibrated point more than 8 m from an existing one; the
-`anchors` list in the upload sidecar; the "Check drift" prompt that reads the flag; and, on Quest,
+`anchors` list in the upload sidecar; the Check it lines up prompt that reads the flag; and, on Quest,
 the copy "Remember this spot on this headset" and the restore at the start of a return visit. A
 restored anchor there will only pre-position the ghosts: the taps still define the frame and the
 status does not change, because nothing measured says an anchor stays put (ADR 0005 rule 3).

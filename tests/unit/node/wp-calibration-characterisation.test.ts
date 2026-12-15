@@ -48,6 +48,7 @@ import type { Vec3 } from '../../../src/world/types.ts'
 import { FLOOR_Y, SCENARIO_CAMERA, SCENARIO_NOW, loadModal, runScenario, type Outcome, type Scenario } from './support/calibration-flow-driver.ts'
 import { SCENARIOS } from './support/calibration-flow-scenarios.ts'
 import { GOLDEN } from './support/calibration-flow-goldens.ts'
+import { MARKS_COPY, markDefaultName, markFound, markSet, tooClose } from '../../../src/ui/fp/marks-copy.ts'
 
 /** The modal under test: this build's, or the build at `CALIBRATION_MODAL_URL` (a file URL), to hold another to the goldens. */
 const runModal = await loadModal(process.env['CALIBRATION_MODAL_URL'])
@@ -340,24 +341,24 @@ test('the modal cannot write a known-distance calibration: that tier is the serv
 
 // ── The sentences and the edges, written out by hand ────────────────────────────────────────────────────────
 
-const MISMATCH_TITLE = 'These markers do not match the stored pair'
-const MISMATCH_TAIL = 'than the recorded pair. One marker may be on a different feature. Re-place them, or record this pair as unverified.'
-
-for (const [name, sentence] of [
-  ['return visit, 40 cm further apart', `Measured 40 cm further apart ${MISMATCH_TAIL}`],
-  ['return visit, 30 cm closer together', `Measured 30 cm closer together ${MISMATCH_TAIL}`],
-  ['return visit, stored tolerance 0.4, 30 cm off', `Measured 30 cm further apart ${MISMATCH_TAIL}`],
-  ['return visit, exactly at the tolerance', `Measured 25 cm further apart ${MISMATCH_TAIL}`],
-  ['return visit, just over the tolerance', `Measured 25 cm further apart ${MISMATCH_TAIL}`],
-  ['return visit, a hair past the spacing tolerance', `Measured 17 cm further apart ${MISMATCH_TAIL}`],
+// A later room's mismatch is the design's one line (A25, docs/factory/29-footprint-redesign/0010): the measured gap stays
+// in the small readout under it, where the stored pair is named beside this one.
+for (const [name, readout] of [
+  ['return visit, 40 cm further apart', '3.40 m apart. Stored pair: 3.00 m.'],
+  ['return visit, 30 cm closer together', '2.70 m apart. Stored pair: 3.00 m.'],
+  ['return visit, stored tolerance 0.4, 30 cm off', '3.30 m apart. Stored pair: 3.00 m.'],
+  ['return visit, exactly at the tolerance', '2.25 m apart. Stored pair: 2.00 m.'],
+  ['return visit, just over the tolerance', '2.25 m apart. Stored pair: 2.00 m.'],
+  ['return visit, a hair past the spacing tolerance', '2.17 m apart. Stored pair: 2.00 m.'],
 ] as const) {
   test(`mismatch screen: ${name}`, () => {
     const found = outcome(name)
     assert.equal(found.closed, false, 'nothing is committed')
     const card = found.looks['mismatch']!
-    assert.equal(card.title, MISMATCH_TITLE)
-    assert.equal(card.copy, sentence)
-    assert.equal(card.status, 'Not committed yet.')
+    assert.equal(card.title, MARKS_COPY.findFirst)
+    assert.equal(card.copy, '')
+    assert.equal(card.status, MARKS_COPY.mismatch)
+    assert.ok(card.separation.text.startsWith(`${readout} Estimate: `), card.separation.text)
     assert.deepEqual(card.shown, ['replace', 'adjust', 'override', 'skip'], 'the ways out: re-place, adjust a point, "Use anyway", continue uncalibrated')
     assert.ok(!card.shown.includes('wrong-place'), '"Wrong Place? Choose another" is the host\'s to supply (WP-07, WP-08)')
     assert.equal(card.fit, undefined, 'a pair has one sentence and no readout')
@@ -375,13 +376,15 @@ test('the spacing tolerance comparison is strict: a gap a little inside it commi
 test('the minimum baseline is inclusive: 1.0 m commits, a hair under it is refused and costs nothing', () => {
   assert.equal(MIN_POINT_SEPARATION_M, 1)
   assert.equal(returned('first calibration, pair exactly the minimum apart').calibration['separationM'], 1)
-  for (const name of ['first calibration, pair just under the minimum', 'first calibration, pair 0.6 m apart']) {
+  for (const [name, apart, shown] of [['first calibration, pair just under the minimum', 0.9999999, '0.9'], ['first calibration, pair 0.6 m apart', 0.6, '0.6']] as const) {
     const found = outcome(name)
     assert.equal(found.closed, false)
     assert.equal(found.counts.captures, 1, 'the landmark photo only: no frame is taken for a refused pair')
     assert.equal(found.counts.compass, 0, 'and the compass is not read for one')
     const card = Object.values(found.looks).at(-1)!
-    assert.equal(card.status, 'The markers are too close together to fix a reliable heading.')
+    assert.equal(card.title, tooClose(apart), 'A16b2: how far mark 2 is from mark 1, rounded down')
+    assert.ok(card.title.startsWith(`That's ${shown} m from mark 1.`), 'a pair just under the limit never reads as the limit')
+    assert.equal(card.copy, MARKS_COPY.tooCloseHint)
     assert.ok(card.disabled.includes('commit'), 'the button a person meets is disabled; a script\'s click is what the modal refuses')
   }
 })
@@ -427,10 +430,10 @@ for (const [name, how] of [
     const found = outcome(name)
     for (const look of ['no surface', 'after the poll']) {
       const card = found.looks[look]!
-      assert.equal(card.status, NO_SURFACE, `${look}: the message survives the 200 ms render poll`)
+      assert.equal(card.title, NO_SURFACE, `${look}: the message survives the 200 ms render poll, on the plate while marks are left`)
       assert.ok(!card.shown.includes('confirm'), `${look}: nothing was placed, so there is nothing to confirm`)
     }
-    assert.match(found.looks['landmark placed']!.status, /^Landmark placed\./, 'the next tap places the landmark: the failed read did not wedge the modal')
+    assert.equal(found.looks['landmark placed']!.status, markSet(1), 'the next tap places mark 1: the failed read did not wedge the modal')
     assert.equal(found.closed, true, 'and the calibration goes on to commit')
     assert.equal(found.counts.hitTests, 3, 'asked for the touch that found nothing, and for each of the two taps')
     assert.deepEqual(found.scene.map((entry) => entry.name), ['calibration origin'], 'only the two real taps were placed: one decal')
@@ -442,8 +445,8 @@ for (const [name, how] of [
 test('one point: no compass reading is refused with its reason, and nothing is committed or dropped', () => {
   const found = outcome('one point, no compass reading')
   assert.equal(found.closed, false)
-  assert.equal(found.looks['refused']!.status, 'No usable compass bearing, so one point cannot set the heading. Point the camera ahead, not down, and try again, or use two points.')
-  assert.equal(found.looks['heading step']!.title, 'Place the heading marker', 'two points are still on offer')
+  assert.equal(found.looks['refused']!.title, 'No usable compass bearing, so one point cannot set the heading. Point the camera ahead, not down, and try again, or use two points.')
+  assert.equal(found.looks['heading step']!.title, MARKS_COPY.mark2Line, 'two points are still on offer')
   assert.deepEqual(found.scene, [])
 })
 
@@ -469,8 +472,10 @@ test('what a commit records is read when it completes, not when the button was p
   assert.notEqual(calibration['anchorBearingDeg'], sessionFrameBearingDeg(100, SCENARIO_CAMERA))
   assert.equal(calibration['calibratedAt'], '2026-11-16T09:30:05.000Z', 'the clock moved on 5 s during the wait')
   assert.equal(result.spatialFrame?.['createdAt'], '2026-11-16T09:30:05.000Z')
-  assert.deepEqual(result.spatialFrame?.['pointLabels'], ['', 'typed during the wait'], 'a label typed during the wait is the one stored')
-  assert.deepEqual(result.referencePhotos?.map((photo) => photo.label), [null, 'typed during the wait'], 'and the one on its photo')
+  // Since wave 29 a mark is named before its Next, so a field typed in during the wait names nothing: unnamed marks save
+  // under their numbers.
+  assert.deepEqual(result.spatialFrame?.['pointLabels'], [markDefaultName(1), markDefaultName(2)], 'the names at Next are the ones stored')
+  assert.deepEqual(result.referencePhotos?.map((photo) => photo.label), [markDefaultName(1), markDefaultName(2)], 'and the ones on the photos')
 })
 
 test('the first two-point calibration names the points and photographs both markers, with the labels as typed at commit', () => {
@@ -486,13 +491,13 @@ const photoRoles = (name: string) => returned(name).referencePhotos?.map((photo)
 const ringsOf = (name: string) => outcome(name).scene.filter((entry) => entry.name === 'calibration stored reference')
 const gapsOf = (name: string) => outcome(name).scene.filter((entry) => entry.name === 'calibration stored reference gap')
 
-test('after the heading marker the card is the check-point step: what it asks, who the label field names, and the ways on', () => {
+test('Add a third mark on the done card is the check-point step: what it asks, who the label field names, and the ways on', () => {
   const card = outcome('first calibration with a check point, named and photographed').looks['check step']!
-  assert.equal(card.title, 'Add a check point (recommended)')
-  assert.match(card.copy, /^Step 3 of 3 \(optional\) — tap a third ground feature at least 3 m from point A and 2 m off the line from A to B\. Later visits can then compare the shape the three points make/)
-  assert.equal(card.status, 'Tap the ground to place the check point.')
+  assert.equal(card.title, MARKS_COPY.mark3Line, 'A16b5: mark 3 is optional, and helps later rooms check they line up')
+  assert.equal(card.copy, '')
+  assert.equal(card.status, '')
   assert.equal(card.label.hidden, true, 'a field here would name a point that is not there yet')
-  assert.deepEqual(card.shown, ['check', 'fallback', 'skip'], 'skip the step, the one-point tier, or continue uncalibrated: the commit is not offered until the step is answered')
+  assert.deepEqual(card.shown, ['fallback'], 'no commit and no second Add a third mark until mark 3 is down: Cancel goes back to the offer')
   assert.match(card.separation.text, /^3\.50 m apart\. Estimate: /, 'the pair\'s line is still there')
 })
 
@@ -501,26 +506,27 @@ test('a first calibration with a check point stores it in the Place frame with i
   const frame = result.spatialFrame as { checkPoints: Array<Record<string, unknown>>; pointLabels: string[] }
   assert.equal(frame.checkPoints.length, 1)
   assert.equal(frame.checkPoints[0]!['label'], 'by the radiator')
-  assert.deepEqual(frame.pointLabels, ['north door frame', ''], 'the label typed once the check point is down names the check point, not point B')
-  assert.deepEqual(photoRoles('first calibration with a check point, named and photographed'), [['landmark', 'north door frame'], ['headingMarker', null], ['check1', 'by the radiator']])
+  assert.deepEqual(frame.pointLabels, ['north door frame', markDefaultName(2)], 'the label typed once the check point is down names the check point, not mark 2')
+  assert.deepEqual(photoRoles('first calibration with a check point, named and photographed'), [['landmark', 'north door frame'], ['headingMarker', markDefaultName(2)], ['check1', 'by the radiator']])
   assert.ok(!('fit' in result.calibration) && !('checkedBy' in result.calibration), 'a first calibration compared nothing')
   assert.deepEqual(outcome('first calibration with a check point, named and photographed').scene.map((entry) => entry.name), ['calibration origin', 'calibration anchor check'])
   const review = outcome('first calibration with a check point, named and photographed').looks['review with the check point']!
   assert.match(review.separation.text, /^Point C: 2\.8 m from A, 2\.6 m off the A–B line\. Estimate: .* At least 3 m from A and 2 m off the line is better\.$/)
-  assert.match(review.copy, /all three sit on features/)
+  assert.equal(review.status, markSet(3), 'mark 3 waits for its name and Next like the other two')
+  assert.deepEqual(review.shown, ['named', 'fallback'])
 })
 
 test('a check point taken and then removed leaves the frame the pair it always was, with no photo for it', () => {
   const result = returned('first calibration, check point taken and then removed')
   assert.ok(!('checkPoints' in (result.spatialFrame ?? {})))
-  assert.deepEqual(photoRoles('first calibration, check point taken and then removed'), [['landmark', null], ['headingMarker', null]])
+  assert.deepEqual(photoRoles('first calibration, check point taken and then removed'), [['landmark', markDefaultName(1)], ['headingMarker', markDefaultName(2)]])
   assert.match(outcome('first calibration, check point taken and then removed').looks['after removing']!.separation.text, /^3\.50 m apart\. Estimate: /)
 })
 
 test('skipping the step is not final: review offers the check point again, and it commits like any other', () => {
   const skipped = outcome('first calibration, check point skipped and added back from review')
   assert.ok(skipped.looks['skipped']!.shown.includes('check'), 'the one button is there, now to add')
-  assert.equal(skipped.looks['asked again']!.title, 'Add a check point (recommended)')
+  assert.equal(skipped.looks['asked again']!.title, MARKS_COPY.mark3Line)
   assert.equal((returned('first calibration, check point skipped and added back from review').spatialFrame as { checkPoints: unknown[] }).checkPoints.length, 1)
 })
 
@@ -538,8 +544,9 @@ test('a check point the fit cannot use is red, cannot be committed, and a script
 
 test('a return visit asks for last time\'s check point with its name and distance, and offers only the way to skip it', () => {
   const card = outcome('return visit with a check point, all three re-tapped').looks['check step']!
-  assert.equal(card.title, 'Tap the check point from last time')
-  assert.equal(card.copy, 'Step 3 of 3 — tap point C, the check point from last time, about 2.8 m from the landmark. It lets this visit compare the shape the three points make, not only the distance between two.')
+  assert.equal(card.title, MARKS_COPY.findFirst)
+  assert.equal(card.copy, '')
+  assert.equal(card.status, markFound(2, 'by the radiator'), 'A25: each mark found names the next')
   assert.equal(card.label.hidden, true, 'the check step has no label field until its marker is down')
   assert.equal(outcome('return visit with a check point, all three re-tapped').looks['review']!.label.value, 'by the radiator', 'the stored name is prefilled once it is, as for the other two')
   assert.deepEqual(card.shown, ['check', 'skip'], 'no one-point tier on a Place that has a frame, and no commit until the step is answered')
@@ -570,15 +577,17 @@ test('a check point a metre off is a mismatch the distance check could not see: 
   const live = found.looks['review, off']!
   assert.equal(live.fit?.state, 'mismatch', 'the readout is live before the commit is pressed')
   const screen = found.looks['mismatch']!
-  assert.equal(screen.title, 'These points do not match the stored ones')
-  assert.equal(screen.copy, 'They do not line up with the stored points. Adjust a point, re-place them, or record these points as unverified.')
+  assert.equal(screen.title, MARKS_COPY.findFirst)
+  assert.equal(screen.copy, '')
+  assert.equal(screen.status, MARKS_COPY.mismatch)
   assert.deepEqual(screen.shown, ['replace', 'adjust', 'override', 'skip'])
   const lines = screen.fit!.text.split('\n')
   assert.match(lines[0]!, /^3 points are \d\d\.\d cm off the stored ones on average \(limit 8\.4 cm\)\.$/)
   assert.match(lines.at(-1)!, /^A \d\d\.\d cm · B \d\d\.\d cm · C \d\d\.\d cm$/, 'the points one by one, last')
   assert.equal(screen.fit!.state, 'mismatch')
   // Back to the markers, nothing committed, the readout still the one the markers give.
-  assert.equal(found.looks['adjusting']!.title, 'Check the alignment')
+  assert.equal(found.looks['adjusting']!.title, MARKS_COPY.findFirst)
+  assert.equal(found.looks['adjusting']!.status, 'These points do not match the stored ones yet.')
   assert.equal(found.looks['adjusting']!.fit?.state, 'mismatch')
   // Moving the point redoes the comparison, and it is then verified.
   assert.equal(found.looks['after the re-tap']!.fit?.state, 'ok')
@@ -588,8 +597,9 @@ test('a check point a metre off is a mismatch the distance check could not see: 
 
 test('a swapped pair is a mismatch that says the first two points may be swapped', () => {
   const screen = outcome('return visit with a check point, pair swapped').looks['mismatch']!
-  assert.equal(screen.title, 'These points do not match the stored ones')
-  assert.equal(screen.fit!.text, 'The first two points may be swapped.')
+  assert.equal(screen.title, MARKS_COPY.findFirst)
+  assert.equal(screen.status, MARKS_COPY.mismatch)
+  assert.equal(screen.fit!.text, 'The first two points may be swapped.', 'the readout under it still says which')
 })
 
 test('skipping the check point on a return visit says what is then checked, and the visit is provisional by distance', () => {
@@ -621,7 +631,7 @@ test('a check point tapped on a table agrees in position and not in height: prov
   assert.match(readout.text, /\nNot verified: Heights are \d+\.\d cm off on average \(limit 8\.4 cm\)\.\n/)
   assert.equal(returned(name).calibration['status'], 'provisional')
   assert.equal(returned(name).calibration['checkedBy'], 'constellation')
-  assert.match(outcome(name).looks['review']!.status, /^That point measured 30 cm above the landmark/, 'the floor warning every marker gets')
+  assert.match(outcome(name).looks['review']!.status, /^That mark measured 30 cm above mark 1\./, 'the floor warning every marker gets')
 })
 
 test('a stored check point that cannot serve as a reference is not compared, and the readout says why and what is compared instead', () => {

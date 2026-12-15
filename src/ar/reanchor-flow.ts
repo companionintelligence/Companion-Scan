@@ -13,7 +13,7 @@
  * Warn and mark the scan for review, never split it on its own. When a discontinuity arrives after the calibration
  * and the Place has a two-point frame, the scan stops recording and the person chooses:
  *
- *  - **Re-anchor here** ends this scan (it is saved through the export it already has and keeps the calibration it
+ *  - **Save this part, then line up again** (Re-anchor here before wave 29) ends this scan (it is saved through the export it already has and keeps the calibration it
  *    was made with) and begins another in the epoch the runtime is in now. The new scan is set against the Place's
  *    saved points by the same return-visit flow any later visit uses, so the server needs no new matrix logic: each
  *    scan is one rigid frame, and a scan that lives in one epoch is one scan.
@@ -64,7 +64,7 @@ import type { TapRefusal, TapResult, TapSample } from './tap-sampling.ts'
  *
  * Adopted, not measured (ADR 0005 rule 5). The upload is a bare request with no limit of its own, and an upload of a
  * scan of some megabytes over a phone's connection takes seconds; a minute is about ten times that. Too short, and a
- * slow upload that was going to finish is called failed while it goes on, and the person who presses Re-anchor again
+ * slow upload that was going to finish is called failed while it goes on, and the person who presses Save this part again
  * saves the same scan twice; too long, and recording stays held for it. Replace it with the upload times DX4's walks
  * record.
  */
@@ -96,6 +96,8 @@ export interface Prompt {
   actions: PromptAction[]
   /** True while a tap is being read: the prompt stays and its buttons wait. */
   busy?: boolean
+  /** The stored photo of the mark the prompt is about, beside its words (A25c2, A25c3). */
+  photo?: 'landmark' | 'heading'
 }
 
 /** What the flow draws with and listens through. The DOM one is ./reanchor-banner.ts. */
@@ -420,20 +422,35 @@ export class ReanchorFlow {
     return !!frame && !!calibration && frame.createdAt === calibration.calibratedAt
   }
 
+  /** The frame-shift sheet (A25c1): what happened, that nothing is added, then Keep going over Save this part. */
   private showInterruptionPrompt(): void {
     this.view.showPrompt({
       kind: 'interruption',
-      text: copy.interruptionText(this.epochs.frameShifts),
-      detail: copy.interruptionDetail(this.host.storedFrame()),
+      text: copy.SHIFT_TITLE,
+      detail: copy.SHIFT_BODY,
       actions: this.choiceActions(),
     })
   }
 
+  /** The sheet's two choices, the same size: neither is the one to prefer while it is not known whether anything moved. */
   private choiceActions(): PromptAction[] {
+    return [
+      { id: 'keep', label: copy.KEEP_GOING_LABEL, run: () => this.keepGoing() },
+      { id: 'reanchor', label: copy.REANCHOR_LABEL, run: () => void this.reanchor() },
+    ]
+  }
+
+  /** A check that found the walk shifted (A25c2): Save this part first, as the answer is the reason to. */
+  private shiftedActions(): PromptAction[] {
     return [
       { id: 'reanchor', label: copy.REANCHOR_LABEL, primary: true, run: () => void this.reanchor() },
       { id: 'keep', label: copy.KEEP_GOING_LABEL, run: () => this.keepGoing() },
     ]
+  }
+
+  /** A check's answer that asks nothing more (A25c3): Keep going closes it. */
+  private doneActions(): PromptAction[] {
+    return [{ id: 'done', label: copy.KEEP_GOING_LABEL, run: () => this.endCheck() }]
   }
 
   // ── The two choices ───────────────────────────────────────────────────────
@@ -553,7 +570,7 @@ export class ReanchorFlow {
       this.view.showPrompt({
         kind: 'closure',
         text: copy.CHECK_UNAVAILABLE_TEXT,
-        actions: [{ id: 'done', label: copy.DONE_LABEL, primary: true, run: () => this.endCheck() }],
+        actions: this.doneActions(),
       })
       this._phase = 'checking'
       this._check = { step: 'result', landmark: null, busy: false }
@@ -623,20 +640,20 @@ export class ReanchorFlow {
     const check = this._check
     if (!check) return
     const frame = this.host.storedFrame()
-    const labels = frame?.method === 'two-point-ground' ? frame.pointLabels : undefined
     const separation = frame?.method === 'two-point-ground' ? frame.separationM : undefined
     const heading = check.step === 'heading'
     const detail = check.busy
       ? copy.READING_TAP_TEXT
       : refusal
         ? copy.refusedTapDetail(refusal)
-        : heading ? copy.tapHeadingDetail(separation) : copy.TAP_LANDMARK_DETAIL
+        : heading ? copy.tapHeadingDetail(separation) : undefined
     this.view.showPrompt({
       kind: heading ? 'tap-heading' : 'tap-landmark',
-      text: heading ? copy.tapHeadingText(labels?.[1]) : copy.tapLandmarkText(labels?.[0]),
-      detail,
+      text: heading ? copy.TAP_MARK_2_TEXT : copy.TAP_MARK_1_TEXT,
+      ...(detail ? { detail } : {}),
       actions: this.tapActions(check.step),
       busy: check.busy,
+      photo: heading ? 'heading' : 'landmark',
     })
   }
 
@@ -679,13 +696,9 @@ export class ReanchorFlow {
     const proposes = record.exceeded && canReanchor(this.host.storedFrame())
     this.view.showPrompt({
       kind: 'closure',
-      text: copy.closureMeasurementText(record),
-      detail: proposes
-        ? `${copy.closureVerdictText(record)} ${copy.reanchorDetail(this.host.storedFrame())}`
-        : copy.closureVerdictText(record),
-      actions: proposes
-        ? this.choiceActions()
-        : [{ id: 'done', label: copy.DONE_LABEL, primary: true, run: () => this.endCheck() }],
+      text: copy.closureAnswerText(record),
+      actions: proposes ? this.shiftedActions() : this.doneActions(),
+      photo: 'landmark',
     })
   }
 
@@ -694,7 +707,7 @@ export class ReanchorFlow {
     this.view.showPrompt({
       kind: 'closure',
       text: copy.CHECK_FAILED_TEXT,
-      actions: [{ id: 'done', label: copy.DONE_LABEL, primary: true, run: () => this.endCheck() }],
+      actions: this.doneActions(),
     })
   }
 

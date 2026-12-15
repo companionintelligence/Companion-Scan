@@ -882,7 +882,7 @@ test('a frame shift between the landmark and the commit disturbs it, and says so
   assert.equal(flow.taps.isDisturbed(), false, 'a calm walk')
   m.counters.poseJumps += 1
   assert.equal(flow.taps.isDisturbed(), true)
-  assert.equal(flow.taps.disturbedText(), 'Tracking was disturbed, tap the landmark again')
+  assert.equal(flow.taps.disturbedText(), 'Your phone lost its place for a moment. Tap mark 1 again.')
   assert.equal(flow.taps.disturbedText(), placementDisturbedText('pose-jump'))
 })
 
@@ -964,7 +964,7 @@ test('the clock the flow uses by default is Date.now, read when it is asked, so 
 
 test('the text before any check has run is the shift sentence, not a crash', () => {
   const flow = flowOver(undefined)
-  assert.equal(flow.taps.disturbedText(), 'Tracking was disturbed, tap the landmark again')
+  assert.equal(flow.taps.disturbedText(), 'Your phone lost its place for a moment. Tap mark 1 again.')
 })
 
 test('the shifts are watched from the tap that placed the landmark, and the clock only from its confirmation', () => {

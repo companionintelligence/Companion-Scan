@@ -51,6 +51,7 @@ import {
 } from '../server/physical_oracle.ts'
 import { compassReadingFromEvent, pairCompassWithPose, rawOrientationOf, type CompassReading } from '../../../src/geo/compass-heading.ts'
 import { arPoseFor, eulerAnglesFor, phoneAt } from './compass_oracle.ts'
+import { MARKS_COPY, markSet } from '../../../src/ui/fp/marks-copy.ts'
 
 register('data:text/javascript,' + encodeURIComponent(`
 export async function resolve(specifier, context, nextResolve) {
@@ -217,21 +218,26 @@ async function startFlow(t: TestContext, setup: Setup) {
     part,
     press,
     status: () => part('project-calibration-status').textContent,
+    /** The plate's line. While marks are left a refusal is said there, where the person is looking (wave 29, 0010). */
+    plate: () => part('project-calibration-title').textContent,
     isClosed: () => closed,
     perfect,
     tap,
     landmark: physical(LANDMARK_ENU),
     marker: physical(markerEnu),
     /**
-     * Place the landmark, confirm it, place the heading marker: ready to commit two points. A first calibration is then in the
-     * check-point step, which a person who wants two points skips with the one check-point button, as this does when it is showing
-     * (a Place with a stored pair and no check point is not offered the step, and the button is not there).
+     * Place the landmark, confirm it, place the heading marker: ready to commit two points. A first calibration leaves marks
+     * (wave 29, docs/factory/29-footprint-redesign/0010): mark 2 then waits for its name and Next, which this presses. The done
+     * card asks for no third. A return visit to a Place that stores a check point is then in the check-point step, which a
+     * person who wants two points skips with the one check-point button (a Place with a stored pair and no check point is
+     * offered neither the step nor the button).
      */
     async placeBoth() {
       await tap(this.landmark, 0.3, 0.5)
       press('project-calibration-confirm')
       await tap(this.marker, 0.7, 0.5)
-      if (!part('project-calibration-check').hidden) press('project-calibration-check')
+      if (!part('project-calibration-named').hidden) press('project-calibration-named')
+      else if (!part('project-calibration-check').hidden) press('project-calibration-check')
     },
     /** Where the north tick on the committed landmark decal points, in session space. */
     northTick(): Vec3 | null {
@@ -357,13 +363,14 @@ test('one point with no compass reading: it does not commit, says why, and drops
   await settle()
   assert.equal(flow.isClosed(), false, 'the flow is still open')
   assert.equal(
-    flow.status(),
+    flow.plate(),
     'No usable compass bearing, so one point cannot set the heading. Point the camera ahead, not down, and try again, or use two points.',
   )
+  assert.equal(flow.status(), markSet(1), 'mark 1 is still set, waiting for its Next')
   assert.deepEqual(leftBehind(flow.scene), [], 'nothing was committed to the scene')
   // Two points is still on offer: the compass was never needed for it.
   flow.press('project-calibration-confirm')
-  assert.equal(flow.part('project-calibration-title').textContent, 'Place the heading marker')
+  assert.equal(flow.plate(), MARKS_COPY.mark2Line)
 })
 
 test('one point: a compass that returns after a refusal lets the same flow commit', async (t) => {
@@ -412,7 +419,7 @@ for (const [label, pitchDown, roll, turn] of [
     flow.press('project-calibration-fallback')
     await settle()
     // A flow that refused would stay open for ever and the test would wait on its result: say so instead.
-    assert.equal(flow.isClosed(), true, `the one point did not commit: ${flow.status()}`)
+    assert.equal(flow.isClosed(), true, `the one point did not commit: ${flow.plate()}`)
     const result = (await flow.result) as CalibrationResult
     const calibration = result.calibration as { sessionToProject: number[]; anchorBearingDeg: number | null }
     assert.ok(Math.abs(angDiff(calibration.anchorBearingDeg!, trueSessionZBearing(psi))) < 1e-6, `anchorBearingDeg ${calibration.anchorBearingDeg}`)
@@ -433,7 +440,7 @@ test('one point with the camera looking at the floor: the compass has a reading 
   flow.press('project-calibration-fallback')
   await settle()
   assert.equal(flow.isClosed(), false, 'the flow is still open: a bearing that may be a quarter turn out is not stored')
-  assert.match(flow.status(), /^No usable compass bearing, so one point cannot set the heading\. Point the camera ahead, not down/)
+  assert.match(flow.plate(), /^No usable compass bearing, so one point cannot set the heading\. Point the camera ahead, not down/)
   assert.deepEqual(leftBehind(flow.scene), [], 'nothing was committed to the scene')
 })
 

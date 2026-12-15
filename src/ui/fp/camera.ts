@@ -82,7 +82,12 @@ export interface CameraHud {
   setPhotosPaused(paused: boolean): void
   /** Add a thing's mode with the plate's line (the instruction, or the miss), or null to leave it. */
   setAdding(line: string | null): void
+  /** A25b2: the success pill under the coach for 4 s, Lined up with Home, as a later room's walk begins. */
+  linedUp(text: string): void
 }
+
+/** How long Lined up with Home stays under the coach. */
+export const LINED_UP_MS = 4_000
 
 /** The crosshair of Add a thing, as the kit draws it: sage on a Night casing, like the dots. */
 const AIM_SVG = '<svg width="64" height="64" viewBox="-32 -32 64 64" aria-hidden="true" focusable="false">'
@@ -185,8 +190,11 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     if (keys) handlers.bubble(keys.split('\n'))
     else if (mark.dataset['key']) handlers.thing(mark.dataset['key'])
   })
+  // A25b2's pill, under the coach while it shows.
+  const lined = h(doc, 'div', 'fp-cam-lined', { role: 'status' })
+  let linedTimer: ReturnType<typeof setTimeout> | null = null
   const element = h(doc, 'div', 'fp-stage fp-camera', { id: 'camera-hud', 'data-verdict': 'needs-rescan' }, [
-    marks, top, coach, pose, panel, aim, result, shutter, well, status,
+    marks, top, coach, lined, pose, panel, aim, result, shutter, well, status,
   ])
   element.hidden = true
   host.append(element)
@@ -326,6 +334,17 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     openMap,
     setPhotosPaused(on) {
       pausedPill.hidden = !on
+    },
+    linedUp(text) {
+      if (linedTimer !== null) clearTimeout(linedTimer)
+      lined.replaceChildren(h(doc, 'span', 'fp-pill is-success is-glass has-icon', {}, [
+        iconEl(doc, 'circle-check', 16),
+        h(doc, 'span', 'fp-pill-label', {}, [text]),
+      ]))
+      linedTimer = setTimeout(() => {
+        lined.replaceChildren()
+        linedTimer = null
+      }, LINED_UP_MS)
     },
     setAdding(line) {
       adding = line

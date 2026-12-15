@@ -21,6 +21,8 @@ export class FakeEl {
   focused = false
   attrs = new Map<string, string>()
   children: FakeEl[] = []
+  /** The element this one sits in: null unless a test sets it. */
+  parentElement: FakeEl | null = null
   parts = new Map<string, FakeEl>()
   /** What `querySelector` answers for a selector that is not an id: set by the test. */
   selectors = new Map<string, FakeEl>()
