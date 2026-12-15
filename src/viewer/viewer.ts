@@ -63,6 +63,7 @@ import { thingTitle } from '../ui/fp/walk-copy.ts'
 import {
   chipWords,
   homeViewWanted,
+  lineUpWanted,
   namedThingIds,
   onTiles,
   percentileBox,
@@ -226,7 +227,12 @@ import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage } 
 import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, THING_UNDO_NOTE, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createStitchTools, type StitchTools } from './stitch-tools'
-import { createServerNeighbourMatch } from './neighbour-match.ts'
+import { chooseNeighbour, createServerNeighbourMatch, footprintOf, sharedFloor, type NeighbourCandidate } from './neighbour-match.ts'
+import { mountLineUpView, type LineUpAnswer, type LineUpHost, type LineUpView } from './line-up-view.ts'
+import { matchIsBusy, matchLines, movedBy, movedTiles, noMatchText, planBounds, tilesMiddle } from './line-up-model.ts'
+import { liveScanPlacementPatches } from '../world/scan-placement.ts'
+import type { NeighbourMatchAnswer } from '../world/neighbour-match.ts'
+import { followTheme } from '../ui/theme.ts'
 import { matrixOf } from './stitch-session'
 import { matricesClose, plainServerError } from './transform-tools'
 import { scanARPlugin, type NativeSplat } from '../ar/native-bridge.ts'
@@ -1329,6 +1335,7 @@ async function loadWorldProject(): Promise<void> {
       else if (newest) selectScan(newest.scanId, true, false, false)
       else fitCamera(worldGroup)
       roomReady()
+      lineUpReady()
     } else {
       showPlaceholder('Nothing could be drawn', 'Open Scans to see what each scan is waiting for, or which one failed.', { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() })
       roomView?.failed('Nothing could be drawn. Each scan of the room failed to load.')
@@ -8958,6 +8965,15 @@ function photoHitAt(ndx: number, ndy: number): { scanId: string; frameId: string
 const HOME_VIEW_ON = homeViewWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
 const ROOM_VIEW_ON = roomViewWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches) || HOME_VIEW_ON
 const roomIntent = roomViewIntent(location.search)
+/** Line up by hand (A26, 0013): on a phone, `edit=1` on a scan of a place opens the line-up page over the editor. */
+const LINE_UP_ON = lineUpWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
+let lineUpView: LineUpView | null = null
+/**
+ * The line-up page's frame, read once the scans are drawn: where the scan was, its tiles then, the lined-up rooms (which
+ * don't move), the plan's corner and extent, and a match shown and not yet accepted.
+ */
+let lineUpStart: { root: THREE.Object3D, matrix: number[], tiles: RoomTiles, others: PlanRoomInput[], origin: { x: number, z: number }, bounds: { minX: number, minY: number, maxX: number, maxY: number } } | null = null
+let lineUpShown: { before: number[], neighbourScanId: string } | null = null
 /** Home in 3D: the rooms Show switched off, the room a tap picked and the rooms' name plates. */
 const homeHidden = new Set<string>()
 let homePicked: string | null = null
@@ -9245,6 +9261,196 @@ function newestRoomScan(): LoadedScan | null {
 }
 
 /** The room is drawn: scope, frame, tiles, chips, then the view. */
+// ─── Line up by hand (A26, 0013) ────────────────────────────────────────────
+
+/** The scan being lined up. */
+function lineUpScan(): ScanManifest | null {
+  const scanId = query.get('scan')
+  return world?.scans.find((scan) => scan.scanId === scanId) ?? null
+}
+
+/** A scan's room as Home names it. */
+function roomNameOf(scan: ScanManifest | null): string {
+  if (!scan) return ''
+  const rooms = homeRooms()
+  const id = homeRoomOf(scan, new Set(rooms.map((room) => room.id)))
+  const room = rooms.find((candidate) => candidate.id === id)
+  return room ? homeViewRoom(room).name : HOME_COPY.noRoom
+}
+
+/** The scan's tiles where it is now, and the plan's turn: its tiles as read at the start, carried by the move. */
+function lineUpMoved(matrix: number[]): { tiles: RoomTiles, rot: number } | null {
+  return lineUpStart ? movedTiles(lineUpStart.tiles, lineUpStart.matrix, matrix) : null
+}
+
+/** The plan: the lined-up rooms, the room where it is now (dragged), and where it was dragged to while a match shows. */
+function lineUpPlan(): ReturnType<LineUpHost['plan']> {
+  const start = lineUpStart
+  if (!start) return null
+  const scan = lineUpScan()
+  const now = lineUpMoved(matrixOf(start.root))
+  const name = roomNameOf(scan)
+  const things = planThings(start.tiles, new Set(scan ? [scan.scanId] : []))
+  const inputs: PlanRoomInput[] = [...start.others]
+  if (now) inputs.push({ id: 'line-up-room', name, tiles: now.tiles, things })
+  const ghost = lineUpShown ? lineUpMoved(lineUpShown.before) : null
+  if (ghost) inputs.push({ id: 'line-up-dragged', name, tiles: ghost.tiles })
+  const rooms = placePlanRooms(inputs, start.origin)
+  if (now) {
+    const moving = rooms[start.others.length]!
+    // A match shown is drawn as the room lined up; the dragged room is dashed at 60% (A26, A26b).
+    if (!lineUpShown) moving.drag = true
+    if (now.rot) moving.rot = now.rot
+  }
+  if (ghost) {
+    const dragged = rooms[rooms.length - 1]!
+    dragged.ghost = true
+    if (ghost.rot) dragged.rot = ghost.rot
+  }
+  return { rooms, bounds: start.bounds }
+}
+
+/** The lined-up scan the room overlaps now, as the editor's match picks one; null when it overlaps none. */
+function lineUpNeighbour(): { scan: ScanManifest, room: string } | null {
+  const current = world
+  const scan = lineUpScan()
+  const root = lineUpStart?.root
+  const moving = scan && root ? loadedScans.get(scan.scanId) : undefined
+  if (!current || !scan || !moving?.loaded) return null
+  const footprint = footprintOf(moving.root, moving.points)
+  if (!footprint) return null
+  const others: NeighbourCandidate[] = []
+  for (const other of current.scans) {
+    if (other.scanId === scan.scanId || !scanLinedUp(other, current)) continue
+    const loaded = loadedScans.get(other.scanId)
+    const box = loaded?.loaded ? footprintOf(loaded.root, loaded.points) : null
+    if (box) others.push({ scan: other, footprint: box })
+  }
+  const chosen = chooseNeighbour({ scan, footprint }, others)
+  if (!chosen || sharedFloor(footprint, chosen.footprint) <= 0) return null
+  const neighbour = current.scans.find((candidate) => candidate.scanId === chosen.scan.scanId)
+  return neighbour ? { scan: neighbour, room: roomNameOf(neighbour) } : null
+}
+
+/** Puts the scan at `matrix` as the editor's unsaved move. */
+function lineUpMoveTo(matrix: number[]): void {
+  if (lineUpStart && stitch?.moveAttached(matrix)) return
+  if (lineUpStart) applyMatrix(lineUpStart.root, matrix)
+}
+
+async function lineUpMatch(): Promise<LineUpAnswer> {
+  const current = world
+  const scan = lineUpScan()
+  const neighbour = lineUpNeighbour()
+  const root = lineUpStart?.root
+  if (!current || !scan || !neighbour || !root) return { kind: 'failed' }
+  const before = matrixOf(root)
+  const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(current.shareSlug)}/neighbour-match`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scanId: scan.scanId, referenceScanId: neighbour.scan.scanId, placement: before }),
+  })
+  if (!response.ok) return matchIsBusy(response.status, await response.text()) ? { kind: 'busy' } : { kind: 'failed' }
+  const answer = await response.json() as NeighbourMatchAnswer
+  if (answer.status !== 'proposed' || !answer.matrix) return { kind: 'none', text: noMatchText(answer.message, answer.referenceName, neighbour.room) }
+  lineUpShown = { before, neighbourScanId: neighbour.scan.scanId }
+  lineUpMoveTo([...answer.matrix])
+  return { kind: 'match', ...matchLines(answer) }
+}
+
+/**
+ * Saves the move as the editor's scan patch and goes back where Line up was pressed, which says so with Undo: Home, or
+ * the Room page (`back=room`). `matched` names the scan a match lined it up with.
+ */
+async function lineUpSave(matched: string | null): Promise<boolean> {
+  const scan = lineUpScan()
+  const root = lineUpStart?.root
+  if (!scan || !root) return false
+  await saveSelectedTransform(root)
+  const patch = liveScanPlacementPatches(world?.editPatches ?? [], scan).at(-1)
+  lineUpLeave({ placed: scan.scanId, ...(patch?.patchId ? { patch: patch.patchId } : {}), ...(matched ? { match: matched } : {}) })
+  return true
+}
+
+function lineUpLeave(said: Record<string, string> = {}): void {
+  const projectId = activeProjectId ?? ''
+  const scan = lineUpScan()
+  const back = query.get('back') === 'room' ? roomPageHref(projectId, scan?.areaId ?? NO_ROOM_ID) : `/?${new URLSearchParams({ project: projectId }).toString()}`
+  const url = new URL(back, location.origin)
+  for (const [key, value] of Object.entries(said)) url.searchParams.set(key, value)
+  location.assign(`${url.pathname}${url.search}`)
+}
+
+function lineUpHost(): LineUpHost {
+  return {
+    roomName: () => roomNameOf(lineUpScan()),
+    placeName: () => currentProject?.name ?? '',
+    serverName: roomServerName,
+    plan: lineUpPlan,
+    shift: (x, z) => {
+      if (lineUpStart) lineUpMoveTo(movedBy(matrixOf(lineUpStart.root), { shift: { x, z } }))
+    },
+    turn: (yawDeg) => {
+      const now = lineUpStart ? lineUpMoved(matrixOf(lineUpStart.root)) : null
+      if (lineUpStart && now) lineUpMoveTo(movedBy(matrixOf(lineUpStart.root), { yawDeg, about: tilesMiddle(now.tiles) }))
+    },
+    neighbour: () => lineUpNeighbour()?.room ?? null,
+    match: lineUpMatch,
+    accept: () => lineUpSave(lineUpShown?.neighbourScanId ?? null),
+    discard: () => {
+      if (lineUpShown) lineUpMoveTo(lineUpShown.before)
+      lineUpShown = null
+    },
+    done: () => {
+      const root = lineUpStart?.root
+      // Nothing moved: Done leaves with nothing to say.
+      if (!root || !stitch?.isUnsaved(root)) {
+        lineUpLeave()
+        return Promise.resolve(true)
+      }
+      return lineUpSave(null)
+    },
+    cancel: () => {
+      const root = lineUpStart?.root
+      if (root && stitch?.isUnsaved(root)) stitch.restore(root)
+      lineUpLeave()
+    },
+  }
+}
+
+function mountLineUpHost(): void {
+  if (!LINE_UP_ON) return
+  document.body.classList.add('page-scan', 'line-up-body')
+  followTheme()
+  lineUpView = mountLineUpView(document, lineUpHost())
+}
+
+/** The scans are drawn: read the plan's frame and attach the scan to the editor's move. */
+function lineUpReady(): void {
+  const scan = lineUpScan()
+  const loaded = scan ? loadedScans.get(scan.scanId) : undefined
+  if (!lineUpView || !scan || !loaded?.loaded) return
+  attachTransformTarget(loaded.root)
+  const tiles = tilesFromPoints(pointsOf([scan.scanId]))
+  if (!tiles) return
+  const others: PlanRoomInput[] = []
+  for (const { room, scanIds } of homeViewRooms()) {
+    const ids = scanIds.filter((id) => id !== scan.scanId)
+    const roomTiles = ids.length ? tilesFromPoints(pointsOf(ids)) : null
+    if (roomTiles) others.push({ id: room.id, name: room.name, tiles: roomTiles, things: planThings(roomTiles, new Set(ids)) })
+  }
+  const all = [...others.map((other) => other.tiles), tiles]
+  const origin = { x: Math.min(...all.map((t) => t.originX)), z: Math.min(...all.map((t) => t.originZ)) }
+  const placed = placePlanRooms([...others, { id: 'line-up-room', name: roomNameOf(scan), tiles }], origin)
+  // One tile round the rooms, as the design draws the place to the plan's edges (A26). The extent is fixed while the page
+  // is open, so a drag never rescales the plan under the finger.
+  const margin = 1
+  const bounds = planBounds(placed, margin)
+  if (!bounds) return
+  lineUpStart = { root: loaded.root, matrix: matrixOf(loaded.root), tiles, others, origin, bounds }
+  lineUpView.ready()
+}
+
 // ─── Home in 3D (A24, 0013) ─────────────────────────────────────────────────
 
 /** The place's rooms as Home lists them (A06), in Home's order. */
@@ -9716,6 +9922,7 @@ initStitchTools()
 initMoveMode()
 initScanHealth()
 mountRoomViewHost()
+mountLineUpHost()
 // A field being typed in stays above the on-screen keyboard (the scanner does the same).
 installKeyboardAvoidance()
 startRenderLoop()

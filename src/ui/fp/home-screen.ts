@@ -30,6 +30,7 @@ import { openRoomPage, type RoomPage, type RoomPageHandlers, type RoomPageView }
 import { notChanged, ROOM_COPY, roomDeleted } from './room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText } from './settings-copy.ts'
 import { showToast } from './toast.ts'
+import { LINE_UP_COPY, linedUpWith, placedByHand } from './view-copy.ts'
 
 /** The place Home shows before a first save creates one. */
 export const FIRST_PLACE_NAME = 'Home'
@@ -81,11 +82,27 @@ export interface HomeScreenOptions {
   openScan?(projectId: string, scanId: string | null, edit?: boolean, view?: Readonly<Record<string, string>>): void
   /** A room whose page opens once Home has read its place: the 3D view's Back, `/?project=<id>&room=<areaId>` (0012). */
   roomFirst?: { projectId: string, roomId: string } | null
+  /**
+   * A move Line up by hand saved (A26, 0013), from `&placed=<scanId>&patch=<patchId>&match=<scanId>` on the address: Home
+   * says it once it has read the place, with Undo while the patch is known.
+   */
+  placedFirst?: PlacedFirst | null
   /** A walk in the place whose Finish names the room `name`. */
   scanAgain?(name: string | null): void
   download?(filename: string): void
   /** An object URL for a keyframe the inventory names, or null. */
   loadPhoto?(url: string): Promise<string | null>
+}
+
+/** What Line up by hand's Done or Accept left on the address (A26, 0013). */
+export interface PlacedFirst {
+  projectId: string
+  /** The scan that was moved. */
+  scanId: string
+  /** The patch that moved it, which Undo reverts; null when the save was queued offline and has none yet. */
+  patchId: string | null
+  /** The lined-up scan it was matched to, or null when it was placed by hand. */
+  matchedScanId: string | null
 }
 
 export interface HomeScreen {
@@ -291,6 +308,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     rebuilds = builds
     render()
     openRoomFirst()
+    sayPlacedFirst()
     // Things in Home (A23): the phone's copy at once, the server's once it answers.
     if (current && (state().model?.rooms.length ?? 0) > 0) void readThings(current)
   }
@@ -305,6 +323,48 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     roomFirst = null
     const room = current.projectId === owed.projectId ? rooms.find((row) => row.id === owed.roomId) : undefined
     if (room) openRoom(room)
+  }
+
+  // Line up by hand's Done (A26): Bedroom placed by hand, or lined up with Hall, with Undo. Only in that place.
+  let placedFirst = options.placedFirst ?? null
+  const sayPlacedFirst = (): void => {
+    const owed = placedFirst
+    const current = options.selected()
+    const world = current ? worlds.get(current.projectId) : undefined
+    const rooms = state().model?.rooms
+    if (!owed || !current || !world || !rooms) return
+    placedFirst = null
+    if (current.projectId !== owed.projectId) return
+    const ids = new Set(rooms.map((room) => room.id))
+    const roomName = (scanId: string): string => {
+      const scan = world.scans.find((row) => row.scanId === scanId)
+      const id = scan?.areaId && ids.has(scan.areaId) ? scan.areaId : NO_ROOM_ID
+      return rooms.find((room) => room.id === id)?.name ?? HOME_COPY.noRoom
+    }
+    const room = roomName(owed.scanId)
+    const message = owed.matchedScanId ? linedUpWith(room, roomName(owed.matchedScanId)) : placedByHand(room)
+    const patchId = owed.patchId
+    const post = options.post
+    showToast(doc, {
+      message,
+      kind: 'ok',
+      ...(patchId && post
+        ? {
+            action: {
+              label: LINE_UP_COPY.undo,
+              run: () => {
+                void (async () => {
+                  const path = `/worlds/${encodeURIComponent(`project-${current.projectId}`)}/patches/revert`
+                  const response = await post(path, { scanId: owed.scanId, patchId })
+                  if (!response?.ok) showToast(doc, { message: notChanged(options.serverName()), kind: 'err' })
+                  await readWorld(current.projectId)
+                  render()
+                })()
+              },
+            },
+          }
+        : {}),
+    })
   }
 
   const open = (place: Project): void => {
@@ -584,7 +644,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         roomPage?.close()
         options.scanAgain?.(name)
       },
-      lineUp: () => options.openScan?.(place.projectId, newest(), true),
+      // Line up by hand (A26) comes back to this page: its Cancel and Done name it.
+      lineUp: () => options.openScan?.(place.projectId, newest(), true, { back: 'room' }),
       openScan: (scanId) => options.openScan?.(place.projectId, scanId),
       placeIt: (thing) => {
         if (!thing.objectId || !thing.filename) return

@@ -73,10 +73,11 @@ export interface PlanRoomInput {
  * Rooms at one scale on one plan (Home in 3D's Plan, A24; the line-up page's, A26): each room's tiles where its corner
  * is in the scene, counted in tiles from the corner of them all. Up on the plan is the scene's -z, as a room's Plan.
  */
-export function placePlanRooms(rooms: readonly PlanRoomInput[]): PlacedRoom[] {
+export function placePlanRooms(rooms: readonly PlanRoomInput[], origin?: { x: number, z: number }): PlacedRoom[] {
   if (rooms.length === 0) return []
-  const minX = Math.min(...rooms.map((room) => room.tiles.originX))
-  const minZ = Math.min(...rooms.map((room) => room.tiles.originZ))
+  // A fixed corner (the line-up page's) keeps the others still while one room is dragged past them.
+  const minX = origin?.x ?? Math.min(...rooms.map((room) => room.tiles.originX))
+  const minZ = origin?.z ?? Math.min(...rooms.map((room) => room.tiles.originZ))
   return rooms.map((room) => ({
     room: { id: room.id, name: room.name, cols: room.tiles.cols, rows: room.tiles.rows, tiles: room.tiles.tiles, things: room.things ?? [] },
     x: (room.tiles.originX - minX) / FOOTPRINT_TILE_M,

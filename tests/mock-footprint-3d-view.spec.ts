@@ -295,15 +295,16 @@ test.describe('The 3D view of a room', () => {
     await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
   })
 
-  test('on a computer\'s width or to line up, the page is still the editor', async ({ page }) => {
+  test('on a computer\'s width the page is still the editor, and Line up is its own page', async ({ page }) => {
     await scanServer(page)
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/editor?project=home&scan=s-living')
     await expect(page.locator('#sidebar')).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('#room-view')).toHaveCount(0)
     await page.setViewportSize({ width: 411, height: 960 })
+    // On a phone, Line up's address is the line-up page (A26, tests/mock-footprint-line-up.spec.ts), not the 3D view.
     await page.goto('/editor?project=home&scan=s-living&edit=1')
-    await expect(page.locator('#top-toolbar')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('#line-up')).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('#room-view')).toHaveCount(0)
   })
 })

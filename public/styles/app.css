@@ -8432,3 +8432,31 @@ body.room-view-body .label3d.label3d-room-unsure { border: 1px dashed var(--fore
 body.room-view-body .label3d.label3d-dot,
 body.room-view-body.room-view-no-names .label3d { width: 14px; height: 14px; padding: 0; font-size: 0; border: 2px solid var(--background); background: var(--primary); transform: translate(-50%, -50%); }
 body.room-view-body #measure-label { border-radius: var(--radius-full); padding: 6px 14px; background: var(--scan-hud-glass); font: 600 17px/22px var(--font-sans); color: var(--foreground); }
+
+/* Line up by hand (A26, A26b; docs/factory/29-footprint-redesign/0013). A page over the editor: the plan of the place is
+   the canvas and the room being moved is the one drawn as picked up. The editor's chrome gives way underneath. */
+body.line-up-body { overflow: hidden; }
+body.line-up-body :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #hud-info, #view-dock,
+  #map-plane-panel, #measure-area-panel, #schematic-map-panel, #add-object-prompt, #inspector-panel, #loading-overlay, #solved-splat-bar, #banner-slot,
+  #photo-viewer, .measure-area-label-corner, #room-view) { display: none !important; }
+/* Cancel and Done take the same width so the title sits on the centre line. */
+.page-scan .line-up-bar { padding-right: 4px; }
+.page-scan .line-up-bar :is(.line-up-cancel, .line-up-done) { flex: none; min-width: 84px; }
+.page-scan .line-up-bar .line-up-done { justify-content: flex-end; }
+.page-scan .line-up-title { flex: 1; min-width: 0; margin: 0; text-align: center; font: var(--scan-type-heading); letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The plan takes the height the controls leave. */
+.page-scan .line-up-body { padding-bottom: 16px; overflow: hidden; }
+.page-scan .line-up-hint { margin-top: 4px; text-wrap: balance; }
+.page-scan .line-up-plan { flex: 1; min-height: 200px; margin-top: 12px; touch-action: none; cursor: grab; }
+.page-scan .line-up-plan > .fp-footprint { width: 100%; height: 100%; }
+.page-scan .line-up-plan svg { display: block; width: 100%; height: 100%; }
+/* Turn and Nudge: the way to do it without dragging (WCAG 2.5.7), docked above the nav bar. */
+.page-scan .line-up-tools { gap: 16px; padding-bottom: 12px; }
+.page-scan .line-up-ctl { display: flex; align-items: center; gap: 8px; }
+.page-scan .line-up-ctl-label { flex: none; width: 56px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .line-up-ctl .fp-btn { flex: 1; min-width: 0; padding: 0 8px; font-variant-numeric: tabular-nums; }
+/* The match sheet (A26b): the plan stays above the scrim, so the page dims its bar and hint itself. */
+.page-scan .line-up-match-sheet::backdrop { background: transparent; }
+.page-scan .line-up.is-matching { padding-bottom: var(--line-up-sheet-h, 0px); }
+.page-scan .line-up.is-matching :is(.line-up-bar, .line-up-hint) { opacity: 0.4; }
+.page-scan .line-up.is-matching .line-up-tools { display: none; }

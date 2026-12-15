@@ -691,6 +691,8 @@ export interface PlacedRoom {
   rot?: number
   /** Being dragged: at 60% with a dashed outline. */
   drag?: boolean
+  /** Where it was dragged to while a match shows elsewhere: its dashed outline alone, at half strength (A26b). */
+  ghost?: boolean
 }
 
 export interface PlacePlanOptions {
@@ -713,6 +715,8 @@ export interface PlacePlanOptions {
   dotTile?: number
   alt?: string
   measure?: MeasureText
+  /** The plan's extent in tiles. Kept while a room is dragged (A26), so the plan holds still under the finger. */
+  bounds?: { minX: number, minY: number, maxX: number, maxY: number }
 }
 
 /** "A, B and C". */
@@ -721,7 +725,7 @@ function listWords(words: readonly string[]): string {
 }
 
 /** Home's place plan: the lined-up rooms at one scale, names on plates inside each room. */
-export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], options: PlacePlanOptions): { svg: SVGSVGElement, tile: number, width: number, height: number } {
+export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], options: PlacePlanOptions): { svg: SVGSVGElement, tile: number, width: number, height: number, offX: number, offY: number } {
   const thumb = options.thumb === true
   const names = thumb ? false : options.names !== false
   const dots = thumb ? false : options.dots !== false
@@ -740,6 +744,7 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
     maxX = Math.max(maxX, p.x + p.room.cols + ext)
     maxY = Math.max(maxY, p.y + p.room.rows + ext)
   }
+  if (options.bounds) ({ minX, minY, maxX, maxY } = options.bounds)
   const W = options.width ?? 379
   const spanX = maxX - minX
   const spanY = maxY - minY
@@ -763,6 +768,11 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
     const g = svgEl(doc, 'g', { class: 'fp-place-room', opacity: opacity < 1 ? opacity : null }, svg)
     const turn = p.rot ? `rotate(${p.rot} ${r2(ox + (rm.cols * t) / 2)} ${r2(oy + (rm.rows * t) / 2)})` : null
     if (turn) g.setAttribute('transform', turn)
+    if (p.ghost) {
+      g.setAttribute('opacity', '0.5')
+      svgEl(doc, 'rect', { x: r2(ox - 3), y: r2(oy - 3), width: r2(rm.cols * t + 6), height: r2(rm.rows * t + 6), rx: 4, class: 'fp-dash' }, g)
+      return
+    }
     drawTiles(doc, g, rm, ox, oy, t)
     if (dots) {
       for (const th of rm.things ?? []) {
@@ -815,8 +825,8 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
       svgText(doc, { x: r2(best.x + w / 2), y: r2(best.y + 15.5), 'text-anchor': 'middle', class: 'fp-room' }, lb.text, lg)
     }
   }
-  svg.setAttribute('aria-label', options.alt ?? `Plan of ${options.place}: ${listWords(rooms.map((p) => p.room.name))}.`)
-  return { svg, tile: t, width: W, height: H }
+  svg.setAttribute('aria-label', options.alt ?? `Plan of ${options.place}: ${listWords(rooms.filter((p) => !p.ghost).map((p) => p.room.name))}.`)
+  return { svg, tile: t, width: W, height: H, offX, offY }
 }
 
 /** Home's place plan in a `div.fp-footprint`. */

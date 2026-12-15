@@ -119,7 +119,7 @@ import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
 import { openFirstRun, type FirstRunEnd } from './ui/fp/first-run.ts'
 import { openSettingsScreen, readSuggestNearest, type SettingsScreenOptions } from './ui/fp/settings-screen.ts'
 import { mountHome, type Home } from './ui/fp/home.ts'
-import { createHomeScreen, type HomeScreen } from './ui/fp/home-screen.ts'
+import { createHomeScreen, type HomeScreen, type PlacedFirst } from './ui/fp/home-screen.ts'
 import type { WayId } from './ui/fp/home-copy.ts'
 import { serverName } from './ui/fp/sign-in-page.ts'
 import { mountCamera, eventToast, walkThings, type CameraHandlers, type CameraHud } from './ui/fp/camera.ts'
@@ -810,6 +810,7 @@ async function main() {
       stages: () => (appHasNoServer() ? Promise.resolve(null) : serverStages()),
       openScan: (projectId, scanId, edit, view) => openEditorOn(projectId, scanId, edit === true, view),
       roomFirst: takeRoomFirst(),
+      placedFirst: takePlacedFirst(),
       scanAgain: (name) => {
         walkKind = 'room'
         walkRoomName = name
@@ -4584,6 +4585,22 @@ function takeRoomFirst(): { projectId: string, roomId: string } | null {
   url.searchParams.delete('room')
   history.replaceState(history.state, '', url)
   return projectId ? { projectId, roomId } : null
+}
+
+/**
+ * What Line up by hand's Done or Accept saved (`&placed=<scanId>&patch=<patchId>&match=<scanId>`, A26, 0013), taken off
+ * the address as it is read: Home says it once. A reload says nothing.
+ */
+function takePlacedFirst(): PlacedFirst | null {
+  const url = new URL(location.href)
+  const projectId = url.searchParams.get('project')
+  const scanId = url.searchParams.get('placed')
+  if (!scanId) return null
+  const patchId = url.searchParams.get('patch')
+  const matchedScanId = url.searchParams.get('match')
+  for (const key of ['placed', 'patch', 'match']) url.searchParams.delete(key)
+  history.replaceState(history.state, '', url)
+  return projectId ? { projectId, scanId, patchId, matchedScanId } : null
 }
 
 /** Settings (src/ui/fp/settings-screen.ts), from Home's Settings. */

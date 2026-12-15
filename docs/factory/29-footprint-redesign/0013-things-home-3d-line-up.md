@@ -93,22 +93,32 @@ whole place (`openEditorOn`, `src/main.ts`). Line up opens the editor's Edit tab
   match button.
 - **The plan**: `drawPlacePlan` with every lined-up room's tiles (`tilesFromPoints` of each room's scans, as the
   editor shows them) on one grid in the place's frame. The room being lined up is drawn where it is now, dashed with
-  `--scan-control-line` and its tiles at 60%. Up on the plan is the place's −z, as the room view's Plan.
+  `--scan-control-line` and its tiles at 60%. Up on the plan is the place's −z, as the room view's Plan. The plan's
+  extent is the rooms with one tile round them, as the design draws the place to the plan's edges, and it is fixed
+  while the page is open, so a drag never rescales the plan under the finger.
 - **Moving**: one finger drags the room; two fingers turn it about its middle (and drag). Turn buttons turn 15°;
   Nudge moves 10 cm. Each changes the editor's unsaved move of the scan (`stitch-tools.ts`'s transform session),
   so the editor's own rules hold: the size stays and the height stays.
 - **Done** saves the move as today's scan patch (`saveSelectedTransform`), then goes back where Line up was pressed
-  (Home, or the Room page) with "Bedroom placed by hand." and Undo, which reverts that patch (`postPatchRevert`).
-  Cancel discards the move and goes back. Android Back is Cancel.
+  (Home, or the Room page) with "Bedroom placed by hand." and Undo, which reverts that patch (the revert route
+  `postPatchRevert` uses). The page hands Home the scan, the patch and the matched scan on the address
+  (`&placed=&patch=&match=`); Home takes them off as it reads them, so a reload says nothing. The Room page's Line up
+  adds `back=room`. Done with nothing moved goes back with nothing said. Cancel discards the move and goes back.
+  Android Back is Cancel. A save that fails stays on the page with "beta-red didn't take that change. Try again."
+  (`notChanged`), as the Room page says it.
 - **Match**: "Match to Hall" with the magnet icon shows only while the room's tiles overlap a lined-up room's, named by
   the room the editor's pick finds (`chooseNeighbour`: the scan whose footprint shares the most floor, never one filed
   under another room; see the open question). Busy: "Matching to Hall". The answer is the server's:
   - a match: the sheet "Match to Hall" / "Moves it 54 cm and turns it 3.0°." / "1199 of 1199 wall cells line up
     (100%), 2.5 cm apart." / Accept match / Discard. The room is drawn where the match puts it and the dragged
-    outline stays faint. Accept saves through the same patch route and toasts "Bedroom lined up with Hall." with Undo;
+    outline stays faint. The plan stays above the scrim, as A26b draws it: the sheet's backdrop is clear, the bar and
+    the hint dim, Turn and Nudge go under the sheet and the plan takes the height above it. Accept saves through the
+    same patch route and leaves as Done does, with "Bedroom lined up with Hall." and Undo. Discard, Back or a tap
+    off the sheet puts the room back where it was dragged to;
   - no match: the server's sentence, with "(RMS)" and internals left out, then "Line it up by hand, or drag it closer
     and match again.";
-  - busy (503): "Another match is running on beta-red. Try again in a moment."
+  - busy (503): "Another match is running on beta-red. Try again in a moment.";
+  - any other failure: "beta-red didn't take that change. Try again." The room stays where it was.
 - **Pills afterwards** are Home's and the Room page's as built: a room placed by hand reads Placed by hand
   (`isHandPlaced`), one matched reads Lined up once the match is saved and it is no longer at its calibration.
 - **States**: picked up, dragging, turned, match offered, matching, match shown, no match, accepted, done, undone.
@@ -149,6 +159,9 @@ whole place (`openEditorOn`, `src/main.ts`). Line up opens the editor's Edit tab
   A24 shows; zoomed in, the chips come back. OPEN for the owner.
 - Q: Home in 3D with no room lined up (two rooms, neither with marks). A: Nothing is drawn and the not lined up card
   names the first room with Line up. OPEN for the owner.
+- Q: With the match only between scans of one room (the first question), the sheet reads "Match to Bedroom" and the
+  toast "Bedroom lined up with Bedroom." on Line up Bedroom. A: Built as the design's words with the neighbour's room
+  name; they read oddly until the server matches across rooms. OPEN for the owner, with the first question.
 
 ## Files impacted
 
@@ -174,30 +187,30 @@ inventory rows as Home last read them. Nothing on the server changes.
 - [x] A thing opens its sheet in its room's 3D view.
 - [x] Home in 3D: lined-up rooms framed together, room labels, a tapped room's card, the not lined up card, Show's
   Rooms, Plan of the place.
-- [ ] Line up by hand: drag, turn with two fingers, Turn and Nudge, Done with Undo, Cancel.
-- [ ] Match with its sheet, Accept with Undo, Discard, no match and busy.
-- [ ] The desktop editor and its Edit tab unchanged.
+- [x] Line up by hand: drag, turn with two fingers, Turn and Nudge, Done with Undo, Cancel.
+- [x] Match with its sheet, Accept with Undo, Discard, no match and busy.
+- [x] The desktop editor and its Edit tab unchanged.
 
 ## Tests
 
 - [x] Unit (`footprint_things.test.ts`): the words; `searchThings` (words, starts of words, descriptions, case); the
   things by room; Seen and Seen in 2 scans; the phone copy's rows.
-- [ ] Unit (`footprint_line_up.test.ts`): the words; `homeViewWanted`, `lineUpWanted`; the plan's grid; the drag and
+- [x] Unit (`footprint_line_up.test.ts`): the words; `homeViewWanted`, `lineUpWanted`; the plan's grid; the drag and
   turn's matrix; the match's sentences.
-- [ ] Browser at 411 x 960: Home's search (answers, none, offline) and Things; Home in 3D (opening, a room tapped, not
+- [x] Browser at 411 x 960: Home's search (answers, none, offline) and Things; Home in 3D (opening, a room tapped, not
   lined up, Show's Rooms, Back); Line up (drag, Turn, Nudge, Done and Undo, Match with Accept, no match, Cancel).
 - [ ] The editor's specs at desktop size pass as they were.
 - [ ] `npm run verify`.
 
 ## Acceptance Criteria
 
-- [ ] Given Home with a lamp in two rooms, typing "lamp" lists "2 things called lamp" with "Living room. Seen today."
+- [x] Given Home with a lamp in two rooms, typing "lamp" lists "2 things called lamp" with "Living room. Seen today."
   and "Bedroom. Seen 9 Dec."; offline the same answers come with "Searching what's on this phone."
-- [ ] Given three lined-up rooms and Bedroom not, Look around in 3D opens Home in 3D with three rooms drawn and
+- [x] Given three lined-up rooms and Bedroom not, Look around in 3D opens Home in 3D with three rooms drawn and
   "Bedroom isn't lined up, so it isn't shown."; a tap on Living room reads "Living room. 18 things."
-- [ ] Given Line up Bedroom, a drag and Done save one scan patch and toast "Bedroom placed by hand." with Undo, which
+- [x] Given Line up Bedroom, a drag and Done save one scan patch and toast "Bedroom placed by hand." with Undo, which
   reverts it.
-- [ ] Given the editor at 1440 px with `edit=1`, nothing changes.
+- [x] Given the editor at 1440 px with `edit=1`, nothing changes.
 
 ## Risks / potential issues
 
@@ -212,5 +225,5 @@ inventory rows as Home last read them. Nothing on the server changes.
 1. [x] This ticket.
 2. [x] A23: the model, the phone copy, Home's search and Things, with their tests.
 3. [x] A24: Home in 3D on the room view, with its tests.
-4. [ ] A26: the line-up page, with its tests.
+4. [x] A26: the line-up page, with its tests.
 5. [ ] The browser specs; `verify`.
