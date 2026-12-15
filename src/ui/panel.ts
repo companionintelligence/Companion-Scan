@@ -165,7 +165,7 @@ export class SidePanel {
     closeBtn.type = 'button'
     closeBtn.setAttribute('aria-label', 'Close panel')
     closeBtn.className = 'ci-icon-btn ci-icon-btn--sm'
-    closeBtn.textContent = '✕'
+    closeBtn.innerHTML = icon('close', { size: '20px' })
     closeBtn.addEventListener('click', () => this.setOpen(false))
     row.append(tabs, closeBtn)
     panelHeader.append(grab, row)
@@ -244,7 +244,7 @@ export class SidePanel {
       processWrap.className = 'ui-panel-group needs-server'
       const label = document.createElement('div')
       label.className = 'ui-panel-group-label'
-      label.textContent = 'Server Processing'
+      label.textContent = 'Server processing'
       processWrap.appendChild(label)
       const actions: [string, IconName, string][] = [
         ['floor-plan', 'floorplan', 'Generate Floor Plan'],
@@ -322,7 +322,7 @@ export class SidePanel {
 
       const aiLabel = document.createElement('div')
       aiLabel.className = 'ui-panel-group-label'
-      aiLabel.textContent = 'AI Engine'
+      aiLabel.textContent = 'Object detection'
       aiWrap.appendChild(aiLabel)
 
       // A phone app with no saved server has no engine to choose (no app build carries the on-device one): the row and
@@ -584,7 +584,7 @@ export class SidePanel {
         <div class="ui-panel-empty">
           <div class="ui-panel-empty-icon">${icon('pin', { size: '32px' })}</div>
           <p class="ui-panel-empty-text">
-            No objects yet.<br>Walk slowly, or tap the shutter.
+            <strong>No objects yet.</strong>Walk slowly or tap the shutter to capture an object.
           </p>${earlier > 0 ? `
           <p data-previous-run-note class="ui-panel-empty-note">
             ${previousRunPanelNote(earlier)}
@@ -680,7 +680,7 @@ export class SidePanel {
 
     const editBtn = document.createElement('button')
     editBtn.type = 'button'
-    editBtn.textContent = '✏'
+    editBtn.innerHTML = icon('pencil', { size: '18px' })
     editBtn.title = 'Edit label & description'
     editBtn.setAttribute('aria-label', `Edit ${det.label}`)
     editBtn.className = 'ci-icon-btn ci-icon-btn--sm'

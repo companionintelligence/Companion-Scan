@@ -274,10 +274,19 @@ class ModelHolder:
             }
 
 
+def phrase_at_token(labels: list[str], input_ids: list[int], period: int, index: int) -> str:
+    """Recover a whole candidate phrase from the winning token, even when it is a wordpiece."""
+    if not 0 < index < len(input_ids) - 1 or input_ids[index] == period:
+        return ""
+    phrase = input_ids[:index].count(period)
+    return labels[phrase] if phrase < len(labels) else ""
+
+
 class GroundingDinoDetector:
     """Grounding DINO through transformers, on the device _torch_device.py picks."""
 
-    def __init__(self, model_id: str, requested_device: str | None) -> None:
+    def __init__(self, model_id: str, requested_device: str | None, *, whole_phrases: bool = False) -> None:
+        self._whole_phrases = whole_phrases
         # Ops Apple's MPS backend does not have run on the CPU instead of failing the load or a
         # detection, as in the panoptic and LingBot-Map workers. torch reads this as it loads, so it is
         # set before the import below; an operator's own setting wins, and it does nothing on CUDA,
@@ -306,6 +315,11 @@ class GroundingDinoDetector:
         self._model = AutoModelForZeroShotObjectDetection.from_pretrained(model_id).to(self._device).eval()
         self._lock = threading.Lock()
         self._warm_up()
+
+    @property
+    def device(self) -> str:
+        """Resolved device for a segmenter sharing this detector's input."""
+        return self._device
 
     @property
     def device_label(self) -> str:
@@ -342,10 +356,20 @@ class GroundingDinoDetector:
                 text_threshold=text_threshold,
                 target_sizes=[(frame.height, frame.width)],
             )[0]
+            names = list(result["text_labels"])
+            if self._whole_phrases:
+                # The pinned processor keeps queries in order when their maximum token score exceeds threshold.
+                # Its word-level text threshold can decode "tabletop" as "tablet" or "##op" in a cluttered room.
+                scores, indices = outputs.logits[0].sigmoid().max(dim=-1)
+                tokens = inputs.input_ids[0].tolist()
+                period = self._processor.tokenizer.convert_tokens_to_ids(".")
+                names = [phrase_at_token(labels, tokens, period, i) for i in indices[scores > threshold].tolist()]
+                if len(names) != len(result["scores"]):
+                    raise RuntimeError("Detector query order changed. Check the pinned transformers version.")
             return (
                 result["scores"].float().tolist(),
                 result["boxes"].float().tolist(),
-                list(result["text_labels"]),
+                names,
             )
 
     def detect(

@@ -101,6 +101,17 @@ test('repeat sightings of one object merge, and a guessed position is counted ap
   assertEquals([sofa.position.basis, sofa.position.method, sofa.position.confidence, sofa.position.unit], ['measured', 'depth', 'medium', 'm'])
 })
 
+test('only an unambiguous reviewed binding joins the legacy object to its scene ID', () => {
+  const input = {scan:scanManifest({scanId:'scan-test'}),meta:{detections:[detection('chair',1,1,{objectId:'chair_001'})]}}
+  const binding = {scanId:'scan-test',objectId:'chair_001',thingId:'thing-sg-review',label:'blue chair',revision:1}
+  const match = (bindings: typeof binding[]) => placeObjects({...world(),sceneGraph:{
+    bindings,revision:1,events:[],relations:[],annotations:[],
+  }},[input]).objects[0]!.sceneId
+  assertEquals(match([binding]),binding.thingId)
+  assertEquals(match([{...binding,scanId:'other'}]),undefined)
+  assertEquals(match([binding,{...binding,thingId:'other'}]),undefined)
+})
+
 test('ids stay the same from one request to the next, though the matcher runs again for each', () => {
   const scan: ScanInput = { scan: scanManifest({ scanId: 'scan-living' }), meta: { detections: LIVING_ROOM } }
   const first = placeObjects(world(), [scan]).objects

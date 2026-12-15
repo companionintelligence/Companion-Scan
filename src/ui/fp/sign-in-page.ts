@@ -30,7 +30,7 @@ import {
 } from '../../shared/portal-device-sign-in.ts'
 import { loadPortalSession, portalSession, type TokenPair } from '../../shared/portal-session.ts'
 import { closeBrowserSheet, systemBrowser } from '../../shared/shell-sign-in.ts'
-import { phonePairButton } from '../pair-entry.ts'
+import { phoneCodeButton, phonePairButton } from '../pair-entry.ts'
 import { checkServer } from '../server-setting.ts'
 import { approvalAddress, CODE_PROBLEM_TEXT, countdownText, ENDED_TEXT, SCAN_CHECK_TEXT, SCAN_PROBLEM_TEXT } from '../portal-sign-in-dialog.ts'
 import { serverHost } from '../../capture/keyframe-consent.ts'
@@ -485,14 +485,16 @@ export function openServerSignInSheet(options: ServerSignInOptions): SheetHandle
   const instead = fpButton(doc, { label: SIGN_IN_COPY.serverInstead(options.server.name), kind: 'secondary', block: true })
   const cancel = fpButton(doc, { label: SIGN_IN_COPY.cancel, kind: 'text' })
   let chosen = false
-  const qr = phonePairButton(doc, options.server.origin, () => {
+  const closeForPairing = (): void => {
     chosen = true
     sheet.close()
-  })
+  }
+  const qr = phonePairButton(doc, options.server.origin, closeForPairing)
+  const code = qr && phoneCodeButton(doc, closeForPairing)
   const sheet = openSheet(doc, {
     title: SIGN_IN_COPY.serverAsks(options.server.name),
     body: [host],
-    actions: [companion, ...(qr ? [qr] : []), instead, cancel],
+    actions: [companion, ...(qr ? [qr] : []), ...(code ? [code] : []), instead, cancel],
     className: 'fp-server-sign-in',
     describedBy: host,
     onClose: () => { if (!chosen) options.onCancel?.() },

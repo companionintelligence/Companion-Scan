@@ -543,36 +543,94 @@ export function page(
 <meta name="robots" content="noindex">
 <title>${esc(title)} · Companion Scan</title>
 <style>
-  :root { color-scheme: light dark; --fg: #1b1d21; --muted: #5d6470; --bg: #f5f6f8; --card: #fff; --line: #d9dde3;
-    --accent: #0a6358; --accent-fg: #fff; --warn: #8a4b00; }
-  @media (prefers-color-scheme: dark) { :root { --fg: #e9ecf0; --muted: #a3abb7; --bg: #121417; --card: #1b1e23;
-    --line: #2e333b; --accent: #4fc3b0; --accent-fg: #062b26; --warn: #f0b35c; } }
+  /* Shared by the two approval flows. The page needs no external fonts, assets, or scripts. */
+  :root {
+    color-scheme: dark;
+    --ink: #edf6f3; --muted: #a8bdbd; --sage: #c5e8dc; --bg: #061c25;
+    --panel: #0e2b34; --raised: #173942; --rule: #31505a; --warn: #ffcf96;
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--fg);
-    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 30rem; margin: 0 auto; padding: 2rem 1rem; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1.5rem; }
-  h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
-  p { margin: .75rem 0; }
-  .muted { color: var(--muted); font-size: .9rem; }
-  .code { font: 600 2rem/1.2 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; letter-spacing: .12em;
-    text-align: center; padding: .75rem; border: 1px dashed var(--line); border-radius: 8px; margin: 1rem 0; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: 1rem 0; }
+  body {
+    margin: 0; display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh;
+    background: var(--bg); color: var(--ink); overflow-wrap: anywhere;
+    font: 450 .95rem/1.45 Manrope, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { width: min(100%, 35rem); margin: auto; padding: clamp(12px, 4vw, 28px); }
+  header { display: flex; align-items: center; gap: 10px; margin: 0 0 18px 2px; font-weight: 650; letter-spacing: -.02em; }
+  header svg { flex: none; color: var(--sage); }
+  .card { padding: clamp(16px, 5vw, 28px); background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; }
+  .card > :last-child, .card > :last-child > :last-child { margin-bottom: 0; }
+  h1 { margin: 0; font-size: clamp(1.5rem, 6vw, 1.8rem); font-weight: 700; line-height: 1.16; letter-spacing: -.035em; text-wrap: balance; }
+  p { margin: 14px 0; }
+  .muted, details { color: var(--muted); font-size: .875rem; }
+  h1 + .muted { padding-bottom: 14px; margin: 6px 0 16px; border-bottom: 1px solid var(--rule); }
+  .problem, .caution { padding: 12px 14px; border-radius: 8px; background: #393630; color: var(--warn); font-weight: 550; }
+  .caution { font-size: .875rem; }
+  .guide { color: var(--muted); font-size: .875rem; }
+  .code, input[type=text] {
+    display: block; width: 100%; background: var(--bg); color: var(--sage); border-radius: 8px; text-align: center;
+    font: 600 clamp(1.35rem, 7vw, 1.85rem)/1.2 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    letter-spacing: .12em; padding: .65rem .3rem;
+  }
+  .code { margin: -4px 0 14px; }
+  dl {
+    display: grid; grid-template-columns: minmax(0, 5.7rem) minmax(0, 1fr); gap: 10px;
+    margin: 0; padding: 14px 0; border-block: 1px solid var(--rule); font-size: .9rem;
+  }
   dt { color: var(--muted); }
-  dd { margin: 0; overflow-wrap: anywhere; }
-  label { display: flex; gap: .6rem; align-items: flex-start; margin: .75rem 0; }
-  input[type=checkbox] { width: 1.2rem; height: 1.2rem; margin-top: .15rem; flex: none; }
-  input[type=text] { width: 100%; font: 600 1.4rem ui-monospace, Menlo, Consolas, monospace; letter-spacing: .1em;
-    text-transform: uppercase; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: 8px;
-    background: var(--bg); color: var(--fg); }
-  .buttons { display: flex; gap: .75rem; flex-wrap: wrap; margin-top: 1.25rem; }
-  button { font: inherit; font-weight: 600; padding: .7rem 1.1rem; border-radius: 8px; border: 1px solid var(--accent);
-    background: var(--accent); color: var(--accent-fg); cursor: pointer; }
-  button.secondary { background: transparent; color: var(--fg); border-color: var(--line); }
-  .problem { color: var(--warn); font-weight: 600; }
+  dd { margin: 0; font-weight: 600; }
+  dd .muted { font-weight: 450; font-size: .83rem; }
+  label { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; padding: 8px 0; cursor: pointer; }
+  label[for=user_code] { display: block; padding: 0; margin-bottom: 10px; min-height: auto; cursor: text; }
+  input[type=checkbox] { flex: none; width: 21px; height: 21px; margin: 1px 0 0; accent-color: var(--sage); }
+  input[type=text] { text-transform: uppercase; border: 1px solid #63858b; }
+  input::placeholder { color: var(--muted); }
+  input[aria-invalid=true] { border-color: var(--warn); }
+  .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+  button, a {
+    font: inherit; font-weight: 675; line-height: 1.32; text-decoration: none; text-align: center;
+    border: 1px solid transparent; border-radius: 8px; min-height: 48px; padding: .78rem 1rem;
+    background: var(--sage); color: var(--bg); cursor: pointer;
+  }
+  button { flex: 1 1 auto; }
+  a { display: block; }
+  button.secondary { background: transparent; color: var(--ink); border-color: #63858b; }
+  button:hover, a:hover { background: var(--ink); }
+  button.secondary:hover { background: var(--raised); }
+  a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--sage); outline-offset: 3px; }
+  form + form, details { margin-top: 18px; border-top: 1px solid var(--rule); }
+  summary { color: var(--sage); cursor: pointer; font-weight: 650; padding: 13px 0 10px; }
+  details p { margin: 0; }
+  @media (max-width: 28rem) {
+    header { margin-bottom: 10px; }
+    .card { padding: 16px; }
+    h1 + .muted { padding-bottom: 10px; margin-bottom: 12px; }
+    dl { padding-block: 10px; }
+    p, .buttons { margin-block: 10px; }
+    .buttons { margin-bottom: 0; }
+    .caution { padding: 9px 12px; }
+    dl { grid-template-columns: max-content minmax(0, 1fr); gap: 8px 12px; }
+    button { padding-inline: 12px; }
+  }
+  @media (max-width: 22rem) {
+    dl { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+    dt:not(:first-child) { margin-top: 9px; }
+    .buttons button { flex-basis: 100%; }
+  }
 </style>
 </head>
-<body><main><div class="card">
+<body>
+<main>
+<header>
+  <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor">
+    <circle cx="16" cy="16" r="14.5" stroke-width="1.8"/>
+    <circle cx="16" cy="16" r="9" stroke-dasharray="3.9 3.17" stroke-width="1.1"/>
+    <path d="M8 12V8h4m8 0h4v4m0 8v4h-4m-8 0H8v-4" stroke-width="1.4"/>
+    <circle cx="16" cy="16" r="1" fill="currentColor"/>
+  </svg>
+  Companion Scan
+</header>
+<div class="card">
 ${body}
 </div></main></body>
 </html>`, status)
@@ -589,11 +647,11 @@ function resultBody(heading: string, message: string): string {
 function enterCodeBody(session: SessionClaims, typed = '', problem?: string): string {
   return `<h1>Connect a device</h1>
 <p class="muted">Signed in as ${esc(session.email)}</p>
-${problem ? `<p class="problem">${esc(problem)}</p>` : ''}
+${problem ? `<p class="problem" id="code-error">${esc(problem)}</p>` : ''}
 <form method="get" action="/authenticate/device">
-  <p><label for="user_code" style="display:block;margin:0 0 .4rem">Enter the code your headset or phone shows</label>
+  <p><label for="user_code">Enter the code on your headset or phone.</label>
   <input type="text" id="user_code" name="user_code" value="${esc(typed)}" placeholder="XXXX-XXXX" maxlength="24"
-    autocomplete="off" autocapitalize="characters" spellcheck="false" required></p>
+    autocomplete="off" autocapitalize="characters" spellcheck="false" required${problem ? ' aria-invalid="true" aria-describedby="code-error"' : ''}></p>
   <div class="buttons"><button type="submit">Continue</button></div>
 </form>`
 }
@@ -613,15 +671,16 @@ function consentBody(
   return `<h1>Connect a device</h1>
 <p class="muted">Signed in as ${esc(session.email)}</p>
 ${problem ? `<p class="problem">${esc(problem)}</p>` : ''}
-<p>Check that this is the code showing on your device:</p>
+<p>Does this code match your device’s code?</p>
 <div class="code">${esc(formatUserCode(grant.userCode))}</div>
 <dl>
   <dt>App</dt><dd>${esc(DEVICE_CLIENTS[grant.clientId] ?? grant.clientId)}</dd>
-  <dt>Device</dt><dd>${esc(said)}<br><span class="muted">as the device describes itself, which it could fake</span></dd>
-  <dt>Asked from</dt><dd>${esc(grant.requestAddress)}<br><span class="muted">the address the request came from, as this server or its proxy saw it</span></dd>
+  <dt>Device</dt><dd><bdi>${esc(said)}</bdi><br><span class="muted">The device reports this name and can fake it.</span></dd>
+  <dt>Asked from</dt><dd>${esc(grant.requestAddress)}<br><span class="muted">Request address seen by this server or its proxy.</span></dd>
   <dt>Code expires</dt><dd>in ${minutesLeft} min</dd>
 </dl>
 <p>If you connect it, that device can use this scanner as you for ${lifetimeText(sessionTtlSec)}, or until you sign out on it.</p>
+<p class="caution">If someone sent you this link or code, choose Deny.</p>
 <form method="post" action="/authenticate/device">
   <input type="hidden" name="user_code" value="${esc(grant.userCode)}">
   <input type="hidden" name="form_token" value="${esc(token)}">
@@ -631,6 +690,5 @@ ${problem ? `<p class="problem">${esc(problem)}</p>` : ''}
     <button type="submit" name="decision" value="approve">Connect this device</button>
     <button type="submit" name="decision" value="deny" class="secondary" formnovalidate>Deny</button>
   </div>
-</form>
-<p class="muted">If someone sent you this link or code, choose Deny.</p>`
+</form>`
 }

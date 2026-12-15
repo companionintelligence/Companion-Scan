@@ -73,5 +73,5 @@ test('the public site is built by build:public-site, and DEPLOY.md deploys that 
   assert.match(scripts['build:public-site'] ?? '', /^npm run build && node scripts\/public-site\.mjs dist$/)
   const deploy = read('docs/operations/DEPLOY.md')
   const section = deploy.slice(deploy.indexOf('## The public site'))
-  assert.match(section, /npm run build:public-site\s*\nnpx wrangler pages deploy dist --project-name=ci-spatial-scan/)
+  assert.match(section, /npm run build:public-site && npx wrangler pages deploy dist --project-name=ci-spatial-scan/)
 })

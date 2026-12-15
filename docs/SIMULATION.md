@@ -26,7 +26,7 @@ npm run test:simulation
 
 The client check runs [fixture validation](../scripts/check-simulation.mjs), environment switching, room imports and export checks. The full command also runs [CPU pose recovery](../scripts/check-simulation-poses.py) against a held-out frame per scene. Each query needs at least 20 inliers and must land within 5 cm and 0.5° of the synthetic reference.
 
-Only the full test harness [starts an isolated Scan server](../scripts/simulation-server.mjs). It creates test Places, uploads each export, validates the downloaded bytes, compares inventory tags and checks the corresponding Place GLB. This does not exercise publishing to Memory or Compass. Append `-- --out /path/to/empty-directory` to keep screenshots, GLBs and sidecars.
+Only the full test harness [starts an isolated Scan server](../scripts/simulation-server.mjs). It creates test Places, uploads each export, validates the downloaded bytes, compares inventory tags and checks the corresponding Place GLB. It checks Compass coordinates and [publication to a local Memory fixture](#review-and-publish-a-simulated-place). Neither live service receives test data. Append `-- --out /path/to/empty-directory` to keep screenshots, GLBs and sidecars.
 
 To compare the original panoramas without copying or uploading them, point the [checker](../scripts/check-simulation.mjs) at their directory.
 
@@ -72,3 +72,19 @@ echo "$rooms"
 - `pico` expects the Toren1BD OBJ and its Main and Decor PNGs. Only those named files are opened. The dynamic TV poster is omitted. The assumed apartment floor is at Y = −1 in model units, using the three-unit room height as 3 m. This model is distinct from a live PICO video see-through background or spatial-meshing session.
 
 The camera starts 1.55 m above the assumed floor. The conversion uses synthetic north and the same artificial origin as the panorama controls. [Scan's exporter](../src/simulation/scan.ts) records source hash, camera origin, anchor ID, original size and placement source. The reference projection is generated using [Scan's geodetic conversion](../src/world/enu.ts).
+
+## Review and publish a simulated Place
+
+The [server check](../scripts/simulation-server.mjs) verifies the uploaded bytes and inventory, then confirms each object. It checks the exported object IDs and coordinates against Compass and tests owner-only publication with a [local Memory fixture](../scripts/simulation-memory.mjs). This does not contact a live Memory account.
+
+## Import a video from a calibrated renderer
+
+A walkthrough video can supply the **vertical** field of view of the encoded camera as the multipart field `fovYDeg` on `POST /ingest-video` or as `--fov-y-deg` on the ingest script. Use a known fixed perspective projection with square pixels and a centred principal point. For a 640 × 480 render with a 320 px focal length, use the following command.
+
+```sh
+node scripts/ingest-video.mjs walk.mp4 --fps 2 --fov-y-deg 73.73979529168804
+```
+
+The importer computes the focal length for each saved JPEG from its decoded height, records the source of the lens and leaves poses unknown. The existing COLMAP solver uses those values as a starting point and can refine them. The value must be strictly between 20 and 140 degrees. Leave it unset when the lens is unknown or changes during the clip. Do not pass a panorama's 360° coverage as the perspective field of view.
+
+A registered frame count alone can miss a bad camera solution. Compare the recovered focal length, camera centres and viewing directions against the renderer after aligning the two trajectories. The 3 × 4 COLMAP matrix in `colmap.poses.json` retains its historical key `cameraToWorld` but maps world to OpenCV camera coordinates. Use the existing `openCvW2cToC2w` conversion before comparing camera positions. For accuracy testing, keep the original camera path separate from the input frames.

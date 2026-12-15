@@ -122,6 +122,7 @@ export const EVENT = {
    * and draws the scan it names with it, TAM-7).
    */
   WORLD_PATCHED: 'world-patched',
+  SCENE_GRAPH_CHANGED: 'scene-graph-changed',
 } as const
 
 export type EventType = typeof EVENT[keyof typeof EVENT]
@@ -240,6 +241,7 @@ export type EventPayload =
     frameCount: number
   }
   | { type: typeof EVENT.WORLD_JOB_UPDATE; worldId: string; job: WorldJob }
+  | { type: typeof EVENT.SCENE_GRAPH_CHANGED; worldId: string; revision: number }
   | { type: typeof EVENT.JOB_UPDATE; job: LegacyJobUpdateJob }
   | {
     type: typeof EVENT.WORLD_PATCHED

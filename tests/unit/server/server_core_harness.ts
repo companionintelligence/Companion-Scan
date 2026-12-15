@@ -86,9 +86,9 @@ function withToken(path: string, token: string | undefined): string {
   return `${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
 }
 
-async function send(base: string, method: string, path: string, opts: RequestOptions): Promise<Reply> {
+async function send(base: string, method: string, path: string, opts: RequestOptions, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Reply> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(new Error(`Timed out after ${timeoutMs} ms: ${method} ${path.split("?")[0]}`)), timeoutMs)
   const headers: Record<string, string> = { ...(opts.headers ?? {}) }
   if (opts.bearer) headers['Authorization'] = `Bearer ${opts.bearer}`
   if (opts.cookie) headers['Cookie'] = opts.cookie
@@ -128,6 +128,8 @@ function baseEnv(root: string): Record<string, string> {
     TAILSCALE_HOSTNAME: 'scan.test',
     // No GPU or reconstruction tool is ever found: a job that reaches one skips.
     PANOPTIC_PYTHON: `${root}/no-tool/python`,
+    SCAN_TAGS_PYTHON: `${root}/no-tool/python`,
+    GROUNDED_SAM2_PYTHON: `${root}/no-tool/python`,
     PANOPTIC_DIR: `${root}/no-tool`,
     SENSENOVA_DIR: `${root}/no-tool`,
     BRUSH_BIN: `${root}/no-tool/brush`,
@@ -167,6 +169,8 @@ export async function startServer(
      * is the caller's, so stop() leaves it.
      */
     appDir?: string
+    /** Large replay GLBs can take longer than small API fixtures on CPU-only runners. */
+    requestTimeoutMs?: number
   } = {},
 ): Promise<RunningServer> {
   const { appDir } = options
@@ -221,7 +225,7 @@ export async function startServer(
       throw new Error(`the server did not start (${JSON.stringify(outcome)}). Its output:\n${output.slice(-4000)}`)
     }
     const base = `http://127.0.0.1:${outcome.port}`
-    const request = (method: string, path: string, opts: RequestOptions = {}) => send(base, method, path, opts)
+    const request = (method: string, path: string, opts: RequestOptions = {}) => send(base, method, path, opts, options.requestTimeoutMs)
     return {
       ...dirs,
       port: outcome.port,
@@ -325,12 +329,12 @@ export async function waitForJob(
   server: RunningServer,
   slug: string,
   jobId: string,
-  opts: { token?: string; timeoutMs?: number } = {},
+  opts: { token?: string; bearer?: string; timeoutMs?: number } = {},
 ): Promise<JobRecord> {
   const deadline = Date.now() + (opts.timeoutMs ?? 30_000)
   let job: JobRecord | undefined
   while (Date.now() < deadline) {
-    const jobs = await server.get(`/worlds/${slug}/jobs`, { token: opts.token })
+    const jobs = await server.get(`/worlds/${slug}/jobs`, { token: opts.token, bearer: opts.bearer })
     if (jobs.status === 200) {
       job = jobs.json<JobRecord[]>().find((item) => item.jobId === jobId)
       if (job && (job.status === 'completed' || job.status === 'failed')) return job

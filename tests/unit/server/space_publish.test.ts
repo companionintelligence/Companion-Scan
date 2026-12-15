@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { readFile, unlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { companionSession, SIGN_IN_ON, startServer } from './server_core_harness.ts'
+
+test('photo-only Quest sessions publish retained evidence, never a guessed object', async () => {
+  const sent: { objects:unknown[]; sightings: {frame:number;label:string}[] }[] = []
+  const receiver = createServer(async (req,res) => {
+    let raw = ''
+    for await (const data of req) raw += data
+    sent.push(JSON.parse(raw).snapshot)
+    res.writeHead(201,{'Content-Type':'application/json'}).end(JSON.stringify({
+      id:'00000000-0000-4000-8000-000000000001',revision:sent.length,
+    }))
+  })
+  receiver.listen(0,'127.0.0.1')
+  await once(receiver,'listening')
+  try {
+    const address = receiver.address()
+    assert.ok(address && typeof address !== 'string')
+    const server = await startServer({...SIGN_IN_ON,CI_SERVER_URL:'http://127.0.0.1:'+address.port+'/api',CI_SERVER_TOKEN:'fixture-only'})
+    try {
+      const owner = { bearer:await companionSession() }
+      const {sessionId} = (await server.post('/sessions',{},owner)).json<{sessionId:string}>()
+      const base = '/sessions/'+sessionId
+      for(const index of [0,2]){
+        const form = new FormData()
+        form.set('image',new Blob([new Uint8Array(600)],{type:'image/jpeg'}),'test.jpg')
+        form.set('meta',JSON.stringify({index,timestamp:index*3000,frameTags:['chair','person','hidden note'].map(
+          label=>({label,confidence:0.86,bbox:[0.1,0.2,0.6,0.7],privateField:'discard'}))}))
+        const upload = await server.request('POST',base+'/keyframes',{...owner,body:form})
+        assert.equal(upload.status,200,upload.text)
+      }
+      const finish = await server.post(base+'/finalize',{registerScan:true,source:'quest-passthrough'},owner)
+      assert.equal(finish.status,200,finish.text)
+      const route='/worlds/default/scene-graph'
+      async function publish(){
+        const view=(await server.get(route,owner)).json<{revision:number;version:string}>()
+        const result=await server.post(route+'/publish',{expectedRevision:view.revision,expectedVersion:view.version},owner)
+        assert.equal(result.status,200,result.text)
+        return sent.at(-1)!
+      }
+      const first=await publish()
+      assert.deepEqual(first.objects,[])
+      assert.deepEqual(first.sightings.map(s=>[s.frame,s.label]),[[0,'chair'],[2,'chair']])
+      assert.doesNotMatch(JSON.stringify(first),/privateField|person|hidden note|\.jpg/)
+      await unlink(join(server.sessionsDir,sessionId,'kf-00000.jpg'))
+      assert.deepEqual((await publish()).sightings.map(s=>s.frame),[2])
+
+      // A scan may still exist after its session is registered to a different scan.
+      const file = join(server.sessionsDir, sessionId, 'session.json')
+      const record = JSON.parse(await readFile(file, 'utf8'))
+      await writeFile(file, JSON.stringify({ ...record, registeredScanId: 'other-scan' }))
+      const view = (await server.get(route, owner)).json<{revision:number;version:string}>()
+      const refused = await server.post(route + '/publish', { expectedRevision: view.revision, expectedVersion: view.version }, owner)
+      assert.equal(refused.status, 409)
+      assert.equal(sent.length, 2)
+    }finally{await server.stop()}
+  }finally{receiver.close()}
+})

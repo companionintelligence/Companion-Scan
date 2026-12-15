@@ -44,6 +44,7 @@
  * are three.js poses and are converted in `poseToSession`, the one place that needs the flip.
  */
 import type { Pose } from '../provider.ts'
+import { DEFAULT_FIDUCIAL_GATES, MIN_SCALE_BASELINE_M } from '../../world/fiducial-verdict.ts'
 import type { Quat, Vec3 } from '../../world/types.ts'
 import { quatFromRotationMatrix } from '../../shared/pose-math.ts'
 import { axisBearingDeg, classifyMount, tagHeadingAxis, wrapDeg } from './tag-mount.ts'
@@ -74,9 +75,9 @@ export const MAX_ASPECT_MISMATCH = 0.02
  * (measured on synthetic frames, see `detector.ts`), so this is a bound on a fit that is not an edge at all, not a
  * tolerance on noise. Adopted, not measured (ADR 0005 rule 5).
  */
-export const DEFAULT_MAX_EDGE_RMS_PX = 1
+export const DEFAULT_MAX_EDGE_RMS_PX = DEFAULT_FIDUCIAL_GATES.maxEdgeRmsPx
 /** A frame in which fewer than this share of an edge's samples lay on its fitted line is dropped. The detector's own acceptance is the same number. Adopted, not measured. */
-export const DEFAULT_MIN_EDGE_INLIER_FRACTION = 0.6
+export const DEFAULT_MIN_EDGE_INLIER_FRACTION = DEFAULT_FIDUCIAL_GATES.minEdgeInlierFraction
 /**
  * A frame whose detected quad is smaller than this, in pixels (mean side), is left out of a pose: the corners of a
  * smaller quad are too few pixels apart to fix the tag's tilt. A range gate expressed in the unit the error is
@@ -88,9 +89,9 @@ export const DEFAULT_MIN_EDGE_INLIER_FRACTION = 0.6
  * on three phones. A quad that is still large enough to be named (`minIdentitySidePx` in `tag-session.ts`) is read for its
  * id and counted, and is not used for a pose.
  */
-export const POSE_GRADE_MIN_SIDE_PX = 40
+export const POSE_GRADE_MIN_SIDE_PX = DEFAULT_FIDUCIAL_GATES.minPoseSidePx
 /** Frames nearer than this are dropped: the tag then fills the frame and its border is cut off. Adopted, not measured. */
-export const DEFAULT_MIN_RANGE_M = 0.3
+export const DEFAULT_MIN_RANGE_M = DEFAULT_FIDUCIAL_GATES.minRangeM
 /**
  * Frames farther than this are dropped. A tag's pose error grows with the square of the range (its
  * pixel size falls linearly and depth sensitivity falls with it again). 4 m keeps a 0.2 m tag above
@@ -100,13 +101,13 @@ export const DEFAULT_MAX_RANGE_M = 4
 /** A solution whose own corners disagree with it by more than this is not a square seen through this lens. Adopted, not measured. */
 export const DEFAULT_MAX_REPROJECTION_RMS_PX = 2
 /** Beyond this the tag is seen nearly edge-on and its corners say little. Adopted, not measured. */
-export const DEFAULT_MAX_VIEW_ANGLE_DEG = 70
+export const DEFAULT_MAX_VIEW_ANGLE_DEG = DEFAULT_FIDUCIAL_GATES.maxViewAngleDeg
 /** Frames needed before a fused pose is offered. Adopted, not measured. */
 export const DEFAULT_MIN_FRAMES = 5
 /** Largest robust scatter of the tag centre across frames, metres. Adopted, not measured. */
 export const DEFAULT_MAX_POSE_SPREAD_M = 0.03
 /** Largest robust scatter of the tag orientation across frames, degrees. Adopted, not measured. */
-export const DEFAULT_MAX_ROTATION_SPREAD_DEG = 3
+export const DEFAULT_MAX_ROTATION_SPREAD_DEG = DEFAULT_FIDUCIAL_GATES.maxRotationSpreadDeg
 /** Median `ambiguityRatio` at or above which a frame already tells the mirror solutions apart. Adopted, not measured. */
 export const AMBIGUITY_DECISIVE_RATIO = 2
 /** The mirror hypothesis counts as still standing when its spread is within this factor of the chosen one's, plus `MIRROR_SPREAD_SLACK_M`. Adopted, not measured. */
@@ -1131,7 +1132,7 @@ export interface SessionScaleEstimate {
 }
 
 /** Least extent of camera travel, metres, below which no scale is offered. Adopted, not measured. */
-export const MIN_SCALE_BASELINE_M = 0.3
+export { MIN_SCALE_BASELINE_M }
 
 /**
  * How many session units make a metre, using the tag as the ruler.

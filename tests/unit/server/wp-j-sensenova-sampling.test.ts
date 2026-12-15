@@ -92,7 +92,8 @@ test('SenseNova: a 10-keyframe walk hands the run 8 frames spread across it, not
         modelPath,
         bashBin: 'bash',
       })
-      assertEquals(result.status, 'ok', `expected ok, got ${result.status}: ${result.remediation ?? result.error}`)
+      assertEquals(result.status, 'error', 'the recording launcher writes no prediction')
+      assert(result.error?.includes('produced no valid') === true, result.error ?? result.remediation)
 
       const recorded = (await fs.readFile(`${repo}/scripts/args.txt`, 'utf8')).split('\n')
       const imageArg = recorded.find((line) => line.includes('.jpg'))
@@ -129,7 +130,8 @@ test('SenseNova: a measured depth map beside a frame is not given to it as a pic
         modelPath,
         bashBin: 'bash',
       })
-      assertEquals(result.status, 'ok', `expected ok, got ${result.status}: ${result.remediation ?? result.error}`)
+      assertEquals(result.status, 'error', 'the recording launcher writes no prediction')
+      assert(result.error?.includes('produced no valid') === true, result.error ?? result.remediation)
       const recorded = (await fs.readFile(`${repo}/scripts/args.txt`, 'utf8')).split('\n')
       const imageArg = recorded.find((line) => line.includes('.jpg'))
       assert(imageArg !== undefined, 'the launcher was not given the image list')

@@ -338,6 +338,22 @@ test('capturedAt is one value, shared by the scene and every node', async () => 
   }
 })
 
+test('bounded observation history reaches the GLB without local session identifiers', async () => {
+  const chair = detection('chair', 0, 3)
+  chair.observations = Array.from({ length: 20 }, (_, i) => ({
+    ...chair, captureIndex: i + 1, sessionId: 'local-private', observationId: 'observation-' + i,
+  }))
+  const json = await exportFixture([['chair:0', chair]])
+  const e = extrasOf(json.nodes!.find(n => extrasOf(n).objectType === 'detection')!)
+  assert.equal(e.observationCount, 20)
+  assert.equal(e.positionFrame, 'scan')
+  const rows = e.captureObservations as Array<Record<string,unknown>>
+  assert.equal(rows.length, 16)
+  assert.equal(rows[0]?.captureIndex, 5)
+  assert.equal(rows.at(-1)?.captureIndex, 20)
+  assert(!JSON.stringify(rows).includes('local-private'))
+})
+
 test('captureIndex round-trips to the GLB', async () => {
   // Bug A: captureIndex exists on WorldDetection, is persisted to IndexedDB and
   // is the summary's "Scan #" column — the GLB was the one artifact that

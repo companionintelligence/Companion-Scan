@@ -158,6 +158,15 @@ function detectionWireFields(det: StoredDetection, obb: ObjectBox | null): Recor
   const facts = det.facts && !isFactsEmpty(det.facts) ? det.facts : null
   return {
     ...(facts ? { facts, factSources: factSourcesOf(det) } : {}),
+    // Compact supporting views, without JPEGs, local session identifiers or raw model responses.
+    observationCount: det.observations?.length ?? 0,
+    ...(det.observations?.length ? { captureObservations: det.observations.slice(-16).map(view => ({
+      captureIndex: view.captureIndex, captureTimestamp: view.captureTimestamp, label: view.label,
+      confidence: view.confidence, worldPos: view.worldPos, bbox: view.bbox,
+    })) } : {}),
+    ...(Number.isFinite(det.lastSeenAt) ? { lastSeenAt: det.lastSeenAt } : {}),
+    bboxFormat: 'normalized-xyxy',
+    positionFrame: 'scan',
     ...(aiLabel !== undefined ? { aiLabel } : {}),
     labelSource: det.labelSource ?? 'vision',
     ...(det.descriptionSource ? { descriptionSource: det.descriptionSource } : {}),
@@ -205,22 +214,11 @@ function simulationFields(data: ExportData) {
   } : {}
 }
 
-/** Keep replay evidence in the portable files only. Normal scans retain their existing wire format. */
-function simulationTagFields(simulation: SimulationExport, det: StoredDetection, objectId: string) {
+/** Require a matching tag on replay. Observation fields come from detectionWireFields for both capture paths. */
+function simulationTagFields(simulation: SimulationExport, objectId: string): SimulationTag {
   const tag = simulation.tags.get(objectId)
   if (!tag) throw new Error('Missing simulation evidence for ' + objectId)
-  return {
-    ...tag,
-    // Compact supporting views, without JPEGs, local session identifiers or raw model responses.
-    observationCount: det.observations?.length ?? 0,
-    ...(det.observations?.length ? { captureObservations: det.observations.slice(-16).map(view => ({
-      captureIndex: view.captureIndex, captureTimestamp: view.captureTimestamp, label: view.label,
-      confidence: view.confidence, worldPos: view.worldPos, bbox: view.bbox,
-    })) } : {}),
-    ...(Number.isFinite(det.lastSeenAt) ? { lastSeenAt: det.lastSeenAt } : {}),
-    bboxFormat: 'normalized-xyxy',
-    positionFrame: 'scan',
-  }
+  return tag
 }
 
 export interface ExportData {
@@ -623,7 +621,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
       mesh.userData = {
         objectId:           objectId,
         objectType:         'detection',
-        ...(data.simulation ? simulationTagFields(data.simulation, det, objectId) : {}),
+        ...(data.simulation ? simulationTagFields(data.simulation, objectId) : {}),
         class:              inferClass(det.label),
         label:              det.label,
         tag:                det.label.toLowerCase().replace(/\s+/g, '_'),
@@ -792,12 +790,10 @@ function scanMetadata(
       objectId: objectIds[i],
       label: d.label,
       confidence: d.confidence,
-      ...(data.simulation ? {
-        ...simulationTagFields(data.simulation, d, objectIds[i]!),
-        bbox: d.bbox,
-        captureTimestamp: d.captureTimestamp,
-        reviewedByUser: reviewedByUser(d),
-      } : {}),
+      ...(data.simulation ? simulationTagFields(data.simulation, objectIds[i]!) : {}),
+      bbox: d.bbox,
+      captureTimestamp: d.captureTimestamp,
+      reviewedByUser: reviewedByUser(d),
       worldPos: d.worldPos,
       worldRot: d.worldRot,
       description: d.description,

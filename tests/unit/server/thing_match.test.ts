@@ -30,6 +30,8 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 test('normalizes common object synonyms', () => {
+  for (const name of ['flower bed', 'Flowerbed', 'Flower-beds']) assertEquals(normalizeThingLabel(name), 'flower bed')
+  assertEquals(normalizeThingLabel('bed'), 'bed')
   assertEquals(normalizeThingLabel('Armchair'), 'chair')
   // server/prompt.ts's canon, since wave 14-0002: television is a tv, and a tv is not a monitor.
   assertEquals(normalizeThingLabel('Television'), 'tv')

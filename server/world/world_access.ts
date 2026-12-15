@@ -178,8 +178,10 @@ export function shareableRoles(caller: WorldCaller, strict: boolean): MemberRole
 export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): WorldProject {
   const member = caller.member
   const canSeeTokens = heldRole(caller) === 'owner'
+  const { sceneGraph, memorySpace: _receipt, ...visible } = world
   return {
-    ...world,
+    ...visible,
+    ...(sceneGraph ? { sceneGraphSummary: { revision: sceneGraph.revision, annotations: sceneGraph.annotations.length } } : {}),
     members: world.members.map((item) => ({
       ...item,
       token: !item.agentScope && (canSeeTokens || item.memberId === member?.memberId) ? item.token : '',

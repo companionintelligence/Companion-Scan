@@ -8,6 +8,7 @@
  *
  * Pure: no DOM, so tests/unit/node runs it directly.
  */
+import { distanceText } from './ar-marks.ts'
 import type { WorldDetection } from '../spatial/resolver.ts'
 import { formatFactsSummary } from '../shared/object-facts.ts'
 
@@ -41,4 +42,16 @@ export function detectionSourceNote(det: Pick<WorldDetection, 'origin'>): string
  */
 export function thingIsUnsure(det: Pick<WorldDetection, 'origin' | 'confidence' | 'labelSource'>, low: number): boolean {
   return detectionSourceNote(det) === null && det.labelSource !== 'user' && det.confidence < low
+}
+
+/** A fallback point only gives the renderer a direction. Its placeholder depth is never a measurement. */
+export function detectionPositionText(det: Pick<WorldDetection, 'worldPos' | 'placement'>): string {
+  if (det.placement === 'fallback') return 'Depth unknown'
+  const p = det.worldPos
+  return `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`
+}
+
+export function detectionDistanceText(det: Pick<WorldDetection, 'placement'>, metres: number): string {
+  if (det.placement === 'fallback' || !Number.isFinite(metres)) return ''
+  return distanceText(metres)
 }

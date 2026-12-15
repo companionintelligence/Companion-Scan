@@ -176,7 +176,7 @@ function install(ids: string[]): El {
 
 install([])
 const { buildDetectionEditForm, factsPatchFromText, factsText } = await import('../../../src/ui/detection-edit-form.ts')
-const { DELETE_TAG_CONFIRM, detectionFactsLine, detectionSourceNote } = await import('../../../src/ui/detection-facts.ts')
+const { DELETE_TAG_CONFIRM, detectionDistanceText, detectionPositionText, detectionFactsLine, detectionSourceNote } = await import('../../../src/ui/detection-facts.ts')
 const { MAX_TAG_RANGE_M, canvasPoint, mountAddTag, tagRefusalText } = await import('../../../src/ui/add-tag.ts')
 const { WALK_COPY } = await import('../../../src/ui/fp/walk-copy.ts')
 const { DetectionStore } = await import('../../../src/scene/store.ts')
@@ -527,4 +527,14 @@ test('a touch tap is read once, not twice', async () => {
   rig.canvas.fire('pointerdown', { pointerType: 'touch', clientX: 40, clientY: 80 })
   await rig.settle()
   assert.deepEqual(rig.reads, [[0.1, 0.1]])
+})
+
+test('an unmeasured ray never claims the two-metre placeholder as a distance or coordinates', () => {
+  const worldPos = { x: 0, y: 0, z: -2 }
+  assert.equal(detectionPositionText({ placement: 'fallback', worldPos }), 'Depth unknown')
+  assert.equal(detectionDistanceText({ placement: 'fallback' }, 2), '')
+  assert.equal(detectionDistanceText({ placement: 'fallback' }, 0.8), '')
+  assert.equal(detectionPositionText({ placement: 'depth', worldPos }), '(0.00, 0.00, -2.00)')
+  assert.equal(detectionDistanceText({ placement: 'hit-test' }, 2), '2.0 m')
+  assert.equal(detectionDistanceText({ placement: 'point-cloud' }, 0.8), '80 cm')
 })

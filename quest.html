@@ -7,7 +7,7 @@
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" href="/icon-192.png" type="image/png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#041620" />
+    <meta name="theme-color" content="#061c25" />
     <meta name="mobile-web-app-capable" content="yes" />
     <script>
       // Writes down how this page was come to, for the scanner it leads on to (readEntry in src/shared/app-launch.ts, which
@@ -37,16 +37,15 @@
   </head>
   <body class="page-quest">
     <main class="panel" aria-label="Companion Scan Quest scene mode">
-      <div class="mark" aria-hidden="true"></div>
-      <div class="eyebrow">Companion Intelligence</div>
-      <div class="title">Quest Scene Scanner</div>
-      <p class="status" id="xr-status">Checking WebXR support…</p>
+      <div class="eyebrow"><img src="/brand-mark.svg" width="30" height="30" alt="" />Companion Scan</div>
+      <h1 class="title">Quest scene scanner</h1>
+      <p class="status" id="xr-status" role="status">Checking WebXR support…</p>
       <div id="xr-account" hidden></div>
-      <nav class="actions">
+      <nav class="actions" aria-label="Scanner options">
         <button class="btn primary" id="btn-start" type="button" disabled>Allow camera and start</button>
         <a class="btn subtle" id="btn-skip-camera" href="/?ar=webxr&amp;xrscene=on" hidden>Start without the camera</a>
-        <a class="btn subtle" href="/webxr.html">WebXR scanner (phone mode)</a>
-        <a class="btn subtle" href="/viewer.html">Desktop 3D Viewer</a>
+        <a class="btn subtle" href="/webxr.html">Use the phone scanner</a>
+        <a class="btn subtle" href="/viewer.html">Open Spatial Editor</a>
       </nav>
     </main>
 
@@ -107,7 +106,7 @@
           } catch { /* not supported */ }
         }
         if (!supported) {
-          say('WebXR immersive-ar is not supported here.', 'Open this page in the Meta Quest Browser on a Quest 3, or use the WebXR scanner on a phone.')
+          say('Immersive AR is not supported here.', 'Open this page in Meta Quest Browser on a Quest 3, or try the phone scanner.')
           startBtn.hidden = true
           return
         }
@@ -117,7 +116,7 @@
           skipLink.hidden = false
           return
         }
-        say('WebXR AR is available.', 'Tap Allow camera and start: the camera is asked for here, before the immersive session, so its prompt can be answered.')
+        say('WebXR AR is available.', 'Your browser will ask for camera access before scanning. The camera lets you photograph and tag objects.')
         startBtn.disabled = false
         startBtn.addEventListener('click', allowCameraThenStart)
       }

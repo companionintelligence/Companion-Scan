@@ -80,7 +80,8 @@ test('SenseNova: a bare "bash" resolves through PATH, so the launcher actually r
         bashBin: 'bash',
       })
 
-      assertEquals(result.status, 'ok', `expected ok, got ${result.status}: ${result.remediation ?? result.error}`)
+      assertEquals(result.status, 'error', 'the recording launcher writes no prediction')
+      assert(result.error?.includes('produced no valid') === true, result.error ?? result.remediation)
       const recorded = (await fs.readFile(`${repo}/scripts/args.txt`, 'utf8')).split('\n')
       assert(recorded.includes('inference'))
       assert(recorded.includes('recon3d'))
@@ -167,12 +168,13 @@ test('SenseNova: a run past its budget is stopped with the child its launcher st
   const previous = process.env.SENSENOVA_TIMEOUT_MS
   let child = 0
   try {
-    process.env.SENSENOVA_TIMEOUT_MS = '300'
+    // Leave time for the supervisor to start bash on a busy test host.
+    process.env.SENSENOVA_TIMEOUT_MS = '2000'
     const { repo, sessionDir, outputDir, modelPath } = await makeFixture(root, LAUNCHER_WITH_CHILD)
     const result = await runSenseNovaVision({ sessionDir, outputDir, task: 'recon3d', repoDir: repo, modelPath, bashBin: 'bash' })
 
     assertEquals(result.status, 'error')
-    assertStringIncludes(result.error ?? '', 'timed out after 300 ms and was stopped')
+    assertStringIncludes(result.error ?? '', 'timed out after 2 s and was stopped')
     child = Number((await fs.readFile(`${repo}/scripts/child.pid`, 'utf8')).trim())
     assert(Number.isSafeInteger(child) && child > 0, 'the launcher wrote its child\'s pid')
     assert(await gone(child), `the launcher's child ${child} outlived the kill`)

@@ -1,0 +1,120 @@
+import { test } from 'node:test'
+import * as fs from 'node:fs/promises'
+import { join } from 'node:path'
+import { assert, assertEquals, assertFalse } from './assert.ts'
+import { companionSession, SIGN_IN_ON, startServer, waitForJob } from './server_core_harness.ts'
+import { dedupeKeyFor, parseJobRequest } from '../../../server/world/job_request.ts'
+
+const type = 'grounded-sam2'
+const prompt = 'monitor, keyboard, mouse, chair, bottle, cup, desk, plant'
+const options = { prompt, maxFrames: 7, threshold: 0.3 }
+
+test('Grounded SAM 2 accepts bounded requests and deduplicates only matching prompts and settings', () => {
+  assert(parseJobRequest({ type, scanId: 'scan-a', payload: options }).ok)
+  const wildlife = { engine: 'megadetector-sam2', bioclip: true }
+  assert(parseJobRequest({ type, scanId: 'scan-a', payload: wildlife }).ok)
+  assertFalse(parseJobRequest({ type, scanId: 'scan-a', payload: { ...wildlife, prompt: 'vehicle' } }).ok)
+  for (const payload of [{ maxFrames: 17 }, { maxFrames: 1.5 }, { maxFrames: 0 }, { threshold: '0.5' },
+    { threshold: -1 }, { prompt: ' ' }, { prompt: 'chair, '.repeat(17) }, { prompt: 'x\ny' },
+    { engine: 'unknown' }, { bioclip: 'false' }, { model: 'untrusted' }, { frame: '../other.jpg' }]) {
+    assertFalse(parseJobRequest({ type, payload }).ok)
+  }
+  const key = (payload: Record<string, unknown>) => dedupeKeyFor({ type, scanId: 'scan-a', payload })
+  assert(key(wildlife) !== key({ bioclip: true }))
+  for (const diff of [{ maxFrames: 1 }, { threshold: 0.5 }, { prompt: 'chair' }, { bioclip: true }, { engine: 'rf-detr-seg-nano' }]) {
+    assert(key(options) !== key({ ...options, ...diff }))
+  }
+})
+
+for (const mode of ['missing', 'room', 'wildlife']) {
+  const real = mode !== 'missing'
+  const wildlife = mode === 'wildlife'
+  const sample = wildlife ? process.env.MEGADETECTOR_TEST_FRAMES : process.env.GROUNDED_SAM2_TEST_FRAMES
+  test(wildlife ? 'MegaDetector on four camera trap frames through the HTTP job queue'
+    : real ? 'Grounded SAM 2 on seven TUM Freiburg 1 Desk frames through the HTTP job queue'
+    : 'Grounded SAM 2 reports missing tools and leaves previous results and panoptic data alone', {
+    skip: real && !sample && (wildlife ? 'Set MEGADETECTOR_TEST_FRAMES to the prepared squirrel validation frames'
+      : 'Set GROUNDED_SAM2_TEST_FRAMES to the prepared TUM sample directory'),
+  }, async () => {
+    const server = await startServer({
+      ...SIGN_IN_ON, OMP_NUM_THREADS: '4',
+      GROUNDED_SAM2_PYTHON: real ? process.env.GROUNDED_SAM2_PYTHON ?? '' : '/no/grounded-sam2/python',
+      ...(real && process.env.HF_HOME ? { HF_HOME: process.env.HF_HOME } : {}),
+    })
+    try {
+      const auth = { bearer: await companionSession() }
+      const opened = await server.post('/sessions', {}, auth)
+      assertEquals(opened.status, 201, opened.text)
+      const { sessionId } = opened.json<{ sessionId: string }>()
+      const dir = join(server.sessionsDir, sessionId)
+      for (let index = 0; index < (wildlife ? 4 : real ? 7 : 1); index++) {
+        const file = 'kf-' + String(index).padStart(5, '0') + '.jpg'
+        const bytes = real ? await fs.readFile(join(sample!, file)) : new Uint8Array(600)
+        const form = new FormData()
+        form.append('image', new Blob([bytes], { type: 'image/jpeg' }), file)
+        form.append('meta', JSON.stringify({ index, timestamp: index * 3000 }))
+        const sent = await server.request('POST', '/sessions/' + sessionId + '/keyframes', { ...auth, body: form })
+        assertEquals(sent.status, 200, sent.text)
+      }
+      const finalized = await server.post('/sessions/' + sessionId + '/finalize', { registerScan: true }, auth)
+      assertEquals(finalized.status, 200, finalized.text)
+      const rows = (await server.get('/worlds/default', auth)).json<{ scans: { scanId: string }[] }>().scans
+      const scanId = rows[0]!.scanId
+      const path = '/sessions/' + sessionId + (wildlife ? '/megadetector-sam2.json' : '/grounded-sam2.json')
+      assertEquals((await server.get(path, auth)).status, 404)
+      await fs.writeFile(join(dir, 'panoptic.segments.json'), '{"previous":true}')
+      if (!real || wildlife) await fs.writeFile(join(dir, 'grounded-sam2.json'), '{"previous":true}')
+      const payload = wildlife ? { engine: 'megadetector-sam2', bioclip: true } : options
+      const queued = await server.post('/worlds/default/jobs', { type, scanId, payload }, auth)
+      assertEquals(queued.status, 202, queued.text)
+      const job = await waitForJob(server, 'default', queued.json<{ jobId: string }>().jobId, { ...auth, timeoutMs: real ? 600_000 : 30_000 })
+      assertEquals(job.status, 'completed', JSON.stringify(job) + server.log())
+      assertEquals((await server.get(path)).status, 401)
+      assertEquals((await server.get(path, { token: 'a-place-link' })).status, 401)
+      const result = await server.get(path, auth)
+      assertEquals(result.status, 200)
+      assertEquals(result.headers.get('cache-control'), 'private, no-store')
+      assertEquals(await fs.readFile(join(dir, 'panoptic.segments.json'), 'utf8'), '{"previous":true}')
+      if (!real) {
+        assertEquals(job.artifacts?.[0]?.type, 'grounded-sam2-skip', JSON.stringify(job))
+        assertEquals(result.text, '{"previous":true}')
+        return
+      }
+      assertEquals(job.artifacts?.[0]?.url, path, JSON.stringify(job))
+      if (wildlife) {
+        const data = result.json<{ engine: string; objects: unknown[]; frames: { instances: {
+          label: string; biologySkipped: string; review: string[]; maskPng: string
+        }[] }[] }>()
+        assertEquals(data.engine, 'megadetector-sam2')
+        assertEquals(data.frames.length, 4)
+        assertEquals(data.objects, [])
+        assertEquals(await fs.readFile(join(dir, 'grounded-sam2.json'), 'utf8'), '{"previous":true}')
+        for (const frame of data.frames) {
+          assertEquals(frame.instances.length, 1)
+          const item = frame.instances[0]!
+          assertEquals(item.label, 'animal')
+          assertEquals(item.review, ['no-depth'])
+          assertEquals(item.biologySkipped, 'small-crop')
+          assert(item.maskPng.startsWith('iVBORw0KGgo'))
+        }
+        if (process.env.MEGADETECTOR_TEST_RESULT) await fs.writeFile(process.env.MEGADETECTOR_TEST_RESULT, result.body, { flag: 'wx' })
+        return
+      }
+      const data = result.json<{ frames: { width: number; height: number; instances: { label: string; maskPng: string }[] }[] }>()
+      assertEquals(data.frames.length, 7)
+      const masks = data.frames.flatMap(f => f.instances)
+      assert(masks.some(m => m.label === 'monitor') && masks.some(m => m.label === 'keyboard'))
+      for (const frame of data.frames) for (const mask of frame.instances) {
+        const png = Buffer.from(mask.maskPng, 'base64')
+        assertEquals(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+        assertEquals([png.readUInt32BE(16), png.readUInt32BE(20)], [frame.width, frame.height])
+      }
+      console.log(JSON.stringify(job.artifacts?.[0]?.metadata))
+      if (process.env.GROUNDED_SAM2_TEST_RESULT) {
+        await fs.writeFile(process.env.GROUNDED_SAM2_TEST_RESULT, result.body, { flag: 'wx' })
+      }
+    } finally {
+      await server.stop()
+    }
+  })
+}

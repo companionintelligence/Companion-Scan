@@ -20,6 +20,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
 import { composeWorldExport, readScanGlb } from '../../../server/world_export.ts'
 import { optimizeScan } from '../../../server/pipeline.ts'
 import { composeYUpTransform } from '../../../src/world/geo.ts'
+import { geodeticToEnu } from '../../../src/world/enu.ts'
 import type { EditPatch, ProjectGeoreference, ScanManifest, Thing, ThingObservation, WorldProject } from '../../../src/world/types.ts'
 import { test } from 'node:test'
 
@@ -225,6 +226,17 @@ test('composeWorldExport: a Thing node sits at thing.position and carries its id
   assertEquals(table.getExtras()['tagId'], THING_TABLE.thingId)
   assertEquals(table.getExtras()['observationCount'], 1)
   assertEquals(table.getExtras()['scanIds'], ['scan-b'])
+  const placed = georeferencedWorld()
+  for (const scan of placed.scans) scan.placementSource = 'georeference'
+  const locate = async () => readOutput((await composeWorldExport(placed, scanGlbs, { includeGeoPose:true })).bytes)
+  const registered = await locate()
+  const point = nodeNamed(registered, 'chair-d4e5f6').getExtras().earthPosition as { lat:number; lng:number; height:{heightM:number} }
+  const enu = geodeticToEnu({lat:51.5007,lng:-0.1246,altitudeM:11},{lat:point.lat,lng:point.lng,altitudeM:point.height.heightM})
+  assert(Math.abs(enu.east-9.25)<.001 && Math.abs(enu.north-2.5)<.001 && Math.abs(enu.up-.4)<.001)
+  placed.scans[0]!.placementStale = true
+  const partial = await locate()
+  assertEquals(nodeNamed(partial,'chair-d4e5f6').getExtras().earthPosition,undefined)
+  assert(nodeNamed(partial,'table-3c4b5a').getExtras().earthPosition)
 })
 
 test('composeWorldExport: the scene carries one timestamp, the frame, and the export counts', async () => {
@@ -758,6 +770,70 @@ test('composeWorldExport: a scan\'s tags are exported as people left them: renam
   const sourceSofa = source.getRoot().listNodes().find((node) => node.getName() === 'sofa_001')
   assertEquals(sourceSofa?.getExtras()['label'], 'sofa')
   assertEquals(source.getRoot().listNodes().filter((node) => node.getName() === 'lamp_002').length, 1)
+})
+
+test('WGS84 tag centres follow a saved edit and the scan transform exactly once in either GLB', async () => {
+  const world=editedWorld()
+  const placed=georeferencedWorld()
+  Object.assign(world,{localFrame:placed.localFrame,georeference:GEOREFERENCE,georefVersion:3})
+  const scan=world.scans[0]!
+  scan.placementSource='georeference'
+  const source=await readScanGlb(await taggedGlb({earthPosition:{lat:-55,lng:-33}}))
+  async function sofa(includeGeoPose:boolean, single=false) {
+    const result=await composeWorldExport(world,new Map([['scan-a',source]]),{
+      tags:new Map([['scan-a',{capture:[],candidates:[],warnings:[],summary:{}}]]),
+      includeGeoPose,onlyScanId:single?'scan-a':undefined,
+    })
+    const doc=await readOutput(result.bytes)
+    assert(!doc.getRoot().listNodes().some(n=>n.getExtras().label==='lamp'))
+    return nodeNamed(doc,'sofa_001').getExtras().earthPosition as {lat:number;lng:number;height:{heightM:number}}|undefined
+  }
+  assertEquals(await sofa(false),undefined)
+  const point=await sofa(true)
+  assert(point)
+  assertEquals(await sofa(true,true),point)
+  const m=geodeticToEnu({lat:51.5007,lng:-0.1246,altitudeM:11},{lat:point.lat,lng:point.lng,altitudeM:point.height.heightM})
+  assert(Math.abs(m.east-12)<.001 && Math.abs(m.north-5.5)<.001 && Math.abs(m.up)<.001,JSON.stringify(m))
+  scan.placementStale=true
+  assertEquals(await sofa(true),undefined)
+  scan.placementStale=false
+  scan.placementSource='grid'
+  assertEquals(await sofa(true),undefined)
+})
+
+test('a tagged export keeps reviewed fields and live coordinates and drops old point bindings on a move or hide', async () => {
+  const world = editedWorld()
+  const source = await readScanGlb(await taggedGlb({
+    worldPos: { x: 1, y: 0, z: 2 }, facts: { brand: 'Test' }, factSources: { brand: 'user' },
+  }))
+  const scene = source.getRoot().listScenes()[0]!
+  const points = source.createAccessor().setType('VEC3').setArray(new Float32Array([1.01,0,2,3,0,1,4,0,0]))
+    .setBuffer(source.getRoot().listBuffers()[0])
+  scene.addChild(source.createNode('point-cloud').setMesh(source.createMesh().addPrimitive(
+    source.createPrimitive().setMode(Primitive.Mode.POINTS).setAttribute('POSITION', points))))
+  const candidate = (label: string, x: number, z: number) => ({
+    label, objectId: label + '-evidence', worldPos: { x, y: 0, z }, confidence: 0.8,
+    evidence: { source: 'grounded-sam2', basis: 'visible-depth' }, cells5cm: [[x*20, 0, z*20, 2]],
+  })
+  const tags = new Map([['scan-a', {
+    capture: [{ label: 'lamp', objectId: 'lamp_002', worldPos: {x:3,y:0,z:1}, confidence: 0.8 }],
+    candidates: [candidate('sofa',1,2),candidate('lamp',3,1),candidate('chair',4,0)], warnings: [], summary: {},
+  }]])
+  const out = await composeWorldExport(world, new Map([['scan-a',source]]), { tags })
+  const result = await readOutput(out.bytes)
+  const sofa = nodeNamed(result, 'sofa_001').getExtras()
+  assertEquals(sofa.label, 'Couch')
+  assertEquals(sofa.facts, {brand:'Test'})
+  assertEquals(sofa.fields, { seats: { type: 'integer', value: 3 } })
+  assertEquals(sofa.captureWorldPos, {x:1,y:0,z:2})
+  assertEquals(sofa.worldPos, sofa.scanPosition)
+  assertEquals(sofa.reviewedByUser, true)
+  assertEquals((sofa.observations3D as unknown[]).length, 1)
+  assert(!result.getRoot().listNodes().some(n => n.getExtras().label === 'lamp'))
+  const indices = nodeNamed(result, 'point-cloud').getMesh()!.listPrimitives()[0]!.getAttribute('_SCAN_TAG')!
+  const ids = Array.from(indices.getArray()!)
+  assertEquals(ids.slice(0,2), [0,0])
+  assert(ids[2] > 0)
 })
 
 test('composeWorldExport: a person\'s fields go over the scan\'s key by key, and null brings the scan\'s value back (TAM-6)', async () => {

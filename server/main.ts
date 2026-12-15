@@ -9,6 +9,7 @@
  * GET  /scans/:filename/manifest     → optimization manifest (artifacts + stats)
  * GET  /scans/:filename/point-cloud.las?source=lingbot-map|live  → the scan's stored point cloud as LAS 1.2, estimated, not surveyed (server/point_cloud_las.ts)
  * GET  /scans/:filename/layers         → { scan, layers: [records] }: the scan's layer files on disk (src/shared/scan-layers.ts)
+ * GET  /scans/:filename/unsplat.zip    → trained splat and Unsplat Blender workspace (server/unsplat/download.ts)
  * GET  /scans/:filename/bundle.glb     → the scan's scene with one node per layer, made on request (server/layers/layer_bundle.ts)
  * POST /scans/:filename/splat-layer?trained=scan-session|own-session  application/octet-stream SplatKit PLY → 201|200 { layer, replaced, bytes }: a splat made on a device, as the scan's splat layer; owner only (server/layers/device_splat_route.ts)
  * POST /scans/:filename/optimize     → (re-)enqueue optimization job
@@ -26,8 +27,10 @@
  * GET  /sessions/:id/station-coverage  → station-dome coverage + whether it can reconstruct
  * POST /sessions/:id/station-capture   JSON { name?, projectId?, areaId?, knownDistances? } → 202 { sessionId, scanId, jobId, frameCount, stationCount, framesPerStation } | 422 (cannot reconstruct)
  * GET  /sessions/:id/known-distances   → { sessionId, measurements }
+ * GET  /sessions/:id/grounded-sam2.json → latest room masks
+ * GET  /sessions/:id/megadetector-sam2.json → latest animal sightings
  * POST /sessions/:id/known-distances   JSON { knownDistances: [{ from, to, metres }] } → { sessionId, measurements }
- * POST /ingest-video      multipart { video: File, name?, fps?, projectId?, areaId? } → 202 { sessionId, scanId, jobId, frameCount } | 413 (over INGEST_MAX_VIDEO_BYTES bytes)
+ * POST /ingest-video      multipart { video: File, name?, fps?, fovYDeg?, projectId?, areaId? } → 202 { sessionId, scanId, jobId, frameCount } | 413 (over INGEST_MAX_VIDEO_BYTES bytes)
  * POST /ingest-photos     multipart { files: File[], name?, projectId?, areaId?, stations?, knownDistances? } → 202 { sessionId, scanId, jobId, frameCount, droppedBlurry } | 413 (over INGEST_MAX_PHOTOS_BYTES bytes, over INGEST_MAX_PHOTOS_COUNT photos, or a photo over UPLOAD_MAX_FRAME_BYTES) | 422 (stations sent, cannot reconstruct)
  *   Both write the upload to disk as it arrives, answer 408 when it stops arriving for 2 minutes or arrives slower than
  *   32 KiB a second on average after its first minute, 413 past their part caps, and 503 with Retry-After when
@@ -103,7 +106,7 @@ import { startWsHeartbeat } from './ws_heartbeat.ts'
 import { type Context, Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { REPO_ROOT } from './repo-root.ts'
-import { DescribeUnsupportedError, describeUnsupportedText, InferenceEngine, inferRequestFrom, ModelServerError } from './inference.ts'
+import { InferenceBusyError, InferenceTimeoutError, InvalidDetectionReply, DescribeUnsupportedError, describeUnsupportedText, InferenceEngine, inferRequestFrom, ModelServerError } from './inference.ts'
 import { type CapabilityReport, formatCapabilityReport, probeCapabilities, withoutAddress } from './capabilities.ts'
 import { hubLinkAtBoot } from './hub_link.ts'
 import { BASEMAP_ENV_VAR, basemapFromEnv, basemapProblemText, tileProxyFromEnv } from '../src/geo/tile-source.ts'
@@ -120,6 +123,8 @@ import {
   WorldJobPump,
 } from './world/world_job_pump.ts'
 import { stampJobOutcome } from './world/job_outcome.ts'
+import { publishSpace, spaceSnapshot } from './space_publish.ts'
+import { retainedFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
 import { legacyScanId, safeSlug, scanIdFor } from './scan_id.ts'
 import { isServerSessionId, newServerSessionId, openScansDir, openSessionsDir, resolveSessionDir, sessionDirPath } from './session_id.ts'
@@ -303,6 +308,10 @@ import { UncarriedSplatExtensionError } from './layers/khr_gaussian_splatting.ts
 import { DEPTH_RECONSTRUCT_MANIFEST_SUFFIX, isDerivedScanFile as isDerivedScanGlb } from '../src/shared/scan-layers.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
+import { floorPlanIfc } from './floor_plan_ifc.ts'
+import { readScanTags, type ScanTags } from './scan_tags.ts'
+import { ObjectMeshError, meshEngines, meshInputs, runObjectMesh } from './object_mesh.ts'
+import { GROUNDED_MASKS, WILDLIFE_MASKS, maskEngineName, runGroundedSam2 } from './grounded_sam2.ts'
 import { runPanopticLift } from './panoptic/panoptic_lift.ts'
 import {
   floorPlanCloud, type FloorPlanManifest, floorPlanFromScenePlanes, isUncalibratedScan, runFloorPlan, scaleKindOfScan,
@@ -404,6 +413,11 @@ import { placeSummary } from './world/place_summary.ts'
 import { registerScanDetailsRoutes, settleScanDetails } from './world/scan_details.ts'
 import { registerScanLocationsRoute } from './world/scan_locations.ts'
 import { registerVpsMapRoutes } from './vps/vps_map_routes.ts'
+import { registerLocalizeRoute } from './vps/localize_route.ts'
+import { clearRgbdReference, locateInScan } from './vps/rgbd.ts'
+import { editSceneGraph, pruneSceneGraph, querySceneGraph, sceneNeighbors, SceneGraphError, type SceneTag } from './scene_graph/graph.ts'
+import { collectSceneTags, projectSceneGraph, compassFeatures } from './scene_graph/integration.ts'
+import { queryProblem, type Query as VpsQuery } from './vps/position.ts'
 import {
   deleteVpsMapsOfSession,
   releaseVpsMapsOfPlace,
@@ -421,13 +435,14 @@ import { buildInventory, INVENTORY_SCHEMA_VERSION, inventoryCsv, type InventoryR
 import { tallyScansByFrame } from './place_frames.ts'
 import { createPlaceMoves } from './place_moves.ts'
 import { registerPlaceFrameRoutes } from './place_frame_routes.ts'
+import { unsplatDownload } from './unsplat/download.ts'
 import { registerCaptureReviewRoute } from './capture/capture_review_route.ts'
 import { registerAssistRoutes } from './assist/assist_routes.ts'
 import type { EvictedScan } from './world/scan_carry.ts'
 import { fileQuestSession, type FilingResult, type QuestDestination } from './world/file_quest_session.ts'
 import { createWorldHandOver, handOverAnswer } from './world/world_hand_over.ts'
 import { frameIdOf, type FrameMismatchBody, type HandOverReport, type ScanFrameCounts } from '../src/world/frame-generations.ts'
-import { composeWorldExport, readScanGlb } from './world_export.ts'
+import { composeWorldDocument, composeWorldExport, readScanGlb } from './world_export.ts'
 import { guardRegistrationPatch, type PlaceRegisterSfmHost, queuePlaceRegisterForScan, runPlaceRegisterJob } from './register/place_register.ts'
 import {
   answerNeighbourMatch,
@@ -995,6 +1010,7 @@ app.use(
     // sends after initialize. In the app the page's origin is not the server's, so the header has to be allowed here.
     // Idempotency-Key: a native shell names its scan upload with it from another origin (src/capture/scan-outbox-page.ts).
     allowHeaders: ['Content-Type', 'Authorization', 'MCP-Protocol-Version', 'Idempotency-Key'],
+    exposeHeaders: ['X-Scan-Engine','X-Inference-Ms'],
     credentials: true,
   }),
 )
@@ -1091,6 +1107,7 @@ app.get('/health', (c) => c.json({
   mode: engine.mode,
   // How the Ollama model is kept from reasoning (server/inference.ts, OLLAMA_NO_THINK): `think-false` or `prefill`.
   noThink: engine.mode === 'ollama' ? engine.noThinkMethod : null,
+  ...(engine.compact ? { detectionProfile: 'compact', inFlight: engine.inFlight } : {}),
   engineLoadState: modelLoaded ? 'ready' : engineLoading ? 'loading' : 'failed',
   uptimeMs: Date.now() - SERVER_STARTED_AT,
   lastInferMs: engine.lastInferMs,
@@ -1255,8 +1272,20 @@ app.post('/infer', async (c) => {
     console.log(`[infer] ${mode}: returning ${detections.length} detection(s), ${withAttributes} with attributes, in ${elapsed}ms`)
     c.header('Server-Timing', `infer;dur=${elapsed}`)
     c.header('X-Inference-Ms', String(elapsed))
+    c.header('X-Scan-Engine',engine.mode)
+    if (engine.compact) c.header('X-Scan-Profile','compact')
     return c.json(detections)
   } catch (err) {
+    if (err instanceof InferenceBusyError) {
+      c.header('Retry-After', '5')
+      return c.json({ error: 'Recognition is busy. Retry shortly.', code: 'busy' }, 503)
+    }
+    if (err instanceof InferenceTimeoutError) {
+      return c.json({ error: 'Recognition timed out. Check worker load and retry.', code: 'timeout' }, 504)
+    }
+    if (err instanceof InvalidDetectionReply) {
+      return c.json({ error: 'Recognition returned no usable answer. Retry this frame.', code: 'invalid-reply' }, 502)
+    }
     if (err instanceof DescribeUnsupportedError) {
       // A fixed sentence that names the engine mode, never an error's own text (FN-118).
       return c.json({ error: describeUnsupportedText(err.engineMode), code: 'describe-unsupported' }, 501)
@@ -1701,6 +1730,44 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
   } catch (err) {
     console.error('[point-cloud las error]', err)
     return c.json({ error: 'Internal server error' }, 500)
+  }
+})
+
+// Bound memory across the on-demand model downloads. Neither route creates a permanent copy.
+let tagDownloads = 0
+async function buildTagDownload(c: Context, build: () => Promise<Response>) {
+  if (tagDownloads >= 2) return c.json({ error: 'Two model downloads are already being built. Try again shortly.' }, 503)
+  tagDownloads++
+  try {
+    return await build()
+  } catch (error) {
+    console.error('[scan export]', error)
+    return c.json({ error: 'Unable to build scan export.' }, 500)
+  } finally {
+    tagDownloads--
+  }
+}
+
+app.get('/scans/:filename/floor-plan.ifc', async (c) => {
+  const filename = safeScanName(c.req.param('filename'))
+  if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
+  if (scanIsBeingDeleted(filename)) return c.json({ error: 'Scan unavailable' }, 404)
+  return buildTagDownload(c, () => floorPlanIfc(SCANS_DIR + '/' + filename.slice(0, -4)))
+})
+
+// Session-guarded like the other on-demand downloads. No corresponding Place share route.
+app.get('/scans/:filename/unsplat.zip', async (c) => {
+  const filename = safeScanName(c.req.param('filename'))
+  if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
+  try {
+    const response = await unsplatDownload(SCANS_DIR, filename, c.req.method === 'HEAD')
+    for (const [name, value] of Object.entries(originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST))) {
+      response.headers.set(name, value)
+    }
+    return response
+  } catch (err) {
+    console.error('[unsplat error]', err)
+    return c.json({ error: 'Could not prepare Unsplat download' }, 500)
   }
 })
 
@@ -2498,7 +2565,10 @@ const COLMAP_SESSION_ARTIFACTS: Record<string, string> = {
 }
 
 /** The files a session serves beside its keyframes, clip and pose track, by name. */
-const SESSION_ARTIFACTS: Record<string, string> = { ...LINGBOT_MAP_ARTIFACTS, ...COLMAP_SESSION_ARTIFACTS }
+const SESSION_ARTIFACTS: Record<string, string> = {
+  ...LINGBOT_MAP_ARTIFACTS, ...COLMAP_SESSION_ARTIFACTS, [GROUNDED_MASKS]: 'application/json',
+  [WILDLIFE_MASKS]: 'application/json',
+}
 
 /**
  * A JSON artifact as it is served: the file's own bytes, or, when a runner wrote a server path into it, the same JSON
@@ -2635,7 +2705,7 @@ app.get('/sessions/:id/clip/:file', async (c) => {
   })
 })
 
-app.get('/sessions/:id/:artifact{(?:lingbot-map\\..+|colmap-poses\\.manifest\\.json|colmap\\.poses\\.json|pose-refine\\.manifest\\.json|pose-refine\\.poses\\.json)}', async (c) => {
+app.get('/sessions/:id/:artifact{(?:(?:grounded|megadetector)-sam2\\.json|lingbot-map\\..+|colmap-poses\\.manifest\\.json|colmap\\.poses\\.json|pose-refine\\.manifest\\.json|pose-refine\\.poses\\.json)}', async (c) => {
   const dir = sessionDir(c.req.param('id'))
   const artifact = c.req.param('artifact')
   const mime = dir ? SESSION_ARTIFACTS[artifact] : undefined
@@ -2655,6 +2725,10 @@ app.get('/sessions/:id/:artifact{(?:lingbot-map\\..+|colmap-poses\\.manifest\\.j
     // The viewer's panel shows only the manifest's error, so a degenerate run's fix is served inside it (the file is not changed).
     if (artifact === 'lingbot-map.manifest.json') {
       data = new TextEncoder().encode(lingBotManifestForViewer(new TextDecoder().decode(data)))
+    }
+    // The worker writes only basenames and mask data. A path scrubber can corrupt a base64 PNG.
+    if (artifact === GROUNDED_MASKS || artifact === WILDLIFE_MASKS) {
+      return new Response(data, { headers: { 'Content-Type': mime, 'Cache-Control': 'private, no-store' } })
     }
     const body = mime === 'application/json' ? servedJsonArtifact(data) : data
     return new Response(body, {
@@ -3103,7 +3177,7 @@ app.post('/ingest-video', async (c) => {
       form = await streamFormToDisk(c.req.raw, {
         maxBytes: INGEST_MAX_VIDEO_BYTES,
         maxParts: INGEST_SPARE_PARTS,
-        fields: ['name', 'projectId', 'areaId', 'fps', 'mode', 'takeId', 'clientId', 'mimeType'],
+        fields: ['name', 'projectId', 'areaId', 'fps', 'fovYDeg', 'mode', 'takeId', 'clientId', 'mimeType'],
         // The first video and the first pose track are kept. Any other file is counted and dropped.
         fileTarget: (part) => {
           if (part.field === 'video' && !videoNamed) {
@@ -3158,6 +3232,11 @@ app.post('/ingest-video', async (c) => {
     // so every existing client is unaffected.
     const modeRaw = form.get('mode')
     const personMode = modeRaw === 'person'
+    const verticalAngle = form.get('fovYDeg')
+    const fovYDeg = verticalAngle == null ? null : Number(verticalAngle)
+    if (fovYDeg !== null && (personMode || !(fovYDeg > 20 && fovYDeg < 140))) {
+      return c.json({ error: 'fovYDeg must be a walkthrough lens angle between 20 and 140 degrees' }, 400)
+    }
 
     // `null` means "pass no --fps at all", which is NOT the same as passing the
     // script's documented 2fps default: without the flag, ingest-video.mjs runs
@@ -3209,6 +3288,7 @@ app.post('/ingest-video', async (c) => {
         '--session-id',
         mintedSessionId,
         ...(fps === null ? [] : ['--fps', fps]),
+        ...(fovYDeg === null ? [] : ['--fov-y-deg', String(fovYDeg)]),
       ],
       stdout: 'piped',
       stderr: 'piped',
@@ -4301,6 +4381,7 @@ async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
  * See `world_lock.ts`.
  */
 async function writeWorldUnlocked(world: WorldProject): Promise<void> {
+  if (world.sceneGraph) world.sceneGraph = pruneSceneGraph(world.sceneGraph, new Set(world.scans.map(s => s.scanId)))
   world.updatedAt = new Date().toISOString()
   const tmp = `${worldPath(world.shareSlug)}.${crypto.randomUUID()}.tmp`
   try {
@@ -5636,6 +5717,15 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
       return
     }
 
+    if (job.type === 'grounded-sam2') {
+      await _runGroundedSam2Job(slug, jobId, signal)
+      return
+    }
+    if (job.type === 'object-mesh') {
+      await _runObjectMeshJob(slug, jobId, signal)
+      return
+    }
+
     if (job.type === 'panoptic-scan') {
       await _runPanopticScanJob(slug, jobId, signal)
       return
@@ -5889,6 +5979,7 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
     const world = listedWorld(await loadWorld(slug))
     const scanGlbs = new Map<string, Document>()
     const unreadable: string[] = []
+    const tags = new Map<string, ScanTags>()
     for (const scan of world.scans) {
       stopIfOverdue(signal)
       const bytes = await scanGlbBytesForExport(scan.filename)
@@ -5901,12 +5992,18 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
       }
     }
 
+    for (const scan of world.scans) {
+      if (!scanGlbs.has(scan.scanId)) continue
+      stopIfOverdue(signal)
+      tags.set(scan.scanId, await exportTagsForScan(scan))
+    }
+
     // A GeoPose in the export is off unless the job asks for it (payload.includeGeoPose).
     const includeGeoPose = world.jobs.find(candidate => candidate.jobId === jobId)?.payload?.['includeGeoPose'] === true
     // So are the scans' layers (payload.includeLayers), each under its scan's node, within one splat budget (G16).
     const includeLayers = world.jobs.find(candidate => candidate.jobId === jobId)?.payload?.['includeLayers'] === true
     const scanLayers = includeLayers ? await exportLayerSources(world.scans.filter((scan) => scanGlbs.has(scan.scanId))) : undefined
-    const exported = await composeWorldExport(world, scanGlbs, { includeGeoPose, includeLayers, scanLayers })
+    const exported = await composeWorldExport(world, scanGlbs, { includeGeoPose, includeLayers, scanLayers, tags })
     stopIfOverdue(signal)
     const path = worldExportPath(slug)
     const tmp = `${path}.${crypto.randomUUID()}.tmp`
@@ -5934,6 +6031,7 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
         url: `/worlds/${encodeURIComponent(safeSlug(slug))}/export.glb`,
         metadata: {
           bytes: exported.bytes.byteLength,
+          ...(world.sceneGraph ? {sceneRevision:world.sceneGraph.revision} : {}),
           scanCount: exported.scanCount,
           thingCount: exported.thingCount,
           missingScans: exported.missingScans,
@@ -6615,7 +6713,7 @@ async function _runSenseNovaVisionJob(slug: string, jobId: string, signal?: Abor
         currentJob.artifacts = [{
           type: 'sensenova-output',
           label: `${scan.name} SenseNova ${task}`,
-          metadata: { task, files: result.files, outputDir: result.outputDir },
+          metadata: { task, files: result.evidence?.outputs.map(output => output.file), evidence: result.evidence },
         }]
         applyCompletedJobToWorld(currentJob, current)
       } else if (result.status === 'skipped') {
@@ -6723,6 +6821,65 @@ async function _runPanopticScanJob(slug: string, jobId: string, signal?: AbortSi
     if (chainedLiftJobId) await completeJobSoon(slug, chainedLiftJobId)
   } catch (error) {
     console.error('[panoptic] job failed:', error)
+    await failWorldJob(slug, jobId, errorMessage(error))
+  }
+}
+
+async function _runObjectMeshJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
+  try {
+    const start = await claimSessionJob(slug, jobId)
+    if (!start) return
+    const { scan, sessionId, sessionPath, payload } = start
+    if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb')) throw new Error('Invalid scan filename.')
+    const folder = interactiveAssetFolderName(scan.filename)
+    const result = await runObjectMesh({
+      session: sessionPath, sessionId, scanId: scan.scanId, jobId, signal, payload: payload ?? {},
+      tags: await exportTagsForScan(scan), assetDir: SCANS_DIR + '/' + folder, maxBytes: UPLOAD_MAX_SCAN_BYTES,
+    })
+    await commitWorldJob(slug, jobId, current => {
+      current.progress = 1
+      current.status = 'completed'
+      current.updatedAt = new Date().toISOString()
+      current.result = result.engine === 'observed'
+        ? 'Visible surface in scan coordinates. Unseen areas remain open.'
+        : 'Generated object for review. Scale and placement are unverified.'
+      current.artifacts = [{ type: 'object-mesh-glb', label: 'Object mesh', metadata: result,
+        url: `/scans/${encodeURIComponent(folder)}/${jobId}.glb` }]
+    })
+  } catch (err) {
+    console.error('[object-mesh]', err)
+    await failWorldJob(slug, jobId, err instanceof ObjectMeshError ? err.message : 'Cannot export this object. Check the server logs.')
+  }
+}
+
+/** Keep the 2D evidence even when camera/depth registration prevents 3D placement. */
+async function _runGroundedSam2Job(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
+  try {
+    const start = await claimSessionJob(slug, jobId)
+    if (!start) return
+    const result = await runGroundedSam2(start.sessionPath, start.payload, signal, start.scan.scanId)
+    await commitWorldJob(slug, jobId, (job) => {
+      job.progress = 1
+      job.status = 'completed'
+      job.updatedAt = new Date().toISOString()
+      if (result.status === 'ok') {
+        const engine = maskEngineName(result.engine)
+        const wildlife = result.engine === 'megadetector-sam2'
+        job.result = `${engine} found ${result.instances} instance masks in ${result.frames} frame(s). ${result.objects} candidate 3D tags.`
+        if (result.suggestions) job.result += ` BioCLIP 2 suggested labels for ${result.suggestions} sightings.`
+        if (result.nearFullFrame) job.result += ` Review ${result.nearFullFrame} covering at least 90% of a frame.`
+        job.artifacts = [{
+          type: 'grounded-sam2-output', label: 'Latest ' + engine + ' masks',
+          url: `/sessions/${encodeURIComponent(start.sessionId)}/${wildlife ? WILDLIFE_MASKS : GROUNDED_MASKS}`, metadata: result,
+        }]
+      } else {
+        const engine = maskEngineName(start.payload?.engine)
+        job.result = engine + ' skipped: ' + result.remediation
+        job.artifacts = [{ type: 'grounded-sam2-skip', label: engine + ' setup', metadata: result }]
+      }
+    })
+  } catch (error) {
+    console.error('[grounded-sam2] job failed:', error)
     await failWorldJob(slug, jobId, errorMessage(error))
   }
 }
@@ -7059,6 +7216,7 @@ async function removeSessionCaseCopiesHere(sessionId: string): Promise<number> {
  * that is kept keeps its summaries too.
  */
 async function removeSessionDataElsewhere(sessionId: string): Promise<number> {
+  await clearRgbdReference(sessionId)
   const copies = await removeSessionCaseCopiesHere(sessionId)
   const maps = await deleteVpsMapsOfSession(vpsMapDeletion, sessionId)
   return copies + maps + await removeSessionSummaries(SUMMARIES_DIR, sessionId)
@@ -7976,11 +8134,13 @@ async function keyframePreflight(slug: string, jobId: string): Promise<JobPrefli
   try {
     const world = await loadWorld(slug)
     const job = world.jobs.find(j => j.jobId === jobId)
-    if (!job || !KEYFRAME_JOB_TYPES.includes(job.type)) return {}
+    if (!job || !(KEYFRAME_JOB_TYPES.includes(job.type) || job.type === 'grounded-sam2' || job.type === 'object-mesh')) return {}
     const scan = scanForJob(job, world)
     if (!scan?.sessionId) return {}
     const sessionPath = await resolveSessionDirFor(scan.sessionId)
     if (!sessionPath) return { keyframeDirExists: false }
+    // Neither job requires a station solve. Object export verifies registered depth against the selected mask.
+    if (job.type === 'grounded-sam2' || job.type === 'object-mesh') return { keyframeDirExists: true }
     // Same gate POST /sessions/:id/station-capture applies, applied again here
     // because a job can be re-queued by hand long after that route ran — and a
     // degenerate capture that reaches COLMAP fails twenty confusing minutes
@@ -8013,7 +8173,7 @@ function jobFailureReason(job: WorldJob, world: WorldProject, preflight: JobPref
   // thing the user can actually do something about.
   // The scan is already a row of the world, so there is no export left to start streaming before: the advice is for the
   // next capture. "Camera frames" is the row of the scanner's panel that sends them (src/ui/keyframe-consent-ui.ts).
-  if (KEYFRAME_JOB_TYPES.includes(job.type) && scan && (!scan.sessionId || preflight.keyframeDirExists === false)) {
+  if ((KEYFRAME_JOB_TYPES.includes(job.type) || job.type === 'grounded-sam2' || job.type === 'object-mesh') && scan && (!scan.sessionId || preflight.keyframeDirExists === false)) {
     return `${job.type} requires RGB keyframe observations, and the server has none for this scan. Scan it again with Camera frames turned on.`
   }
   if (KEYFRAME_JOB_TYPES.includes(job.type) && preflight.stationCaptureBlock) {
@@ -8137,6 +8297,10 @@ function jobResultFor(job: WorldJob): string {
       return 'Splat finished with splat-transform. The web-optimized .sog and .compressed.ply sidecars are ready for delivery.'
     case 'sensenova-vision':
       return 'SenseNova-Vision processed the scan keyframes and wrote task-specific visual geometry artifacts.'
+    case 'grounded-sam2':
+      return 'Grounded SAM 2 segmented the requested objects in the scan keyframes.'
+    case 'object-mesh':
+      return 'Exported one object as a separate GLB for review.'
     case 'panoptic-scan':
       return 'Panoptic segmentation labelled every pixel of the scan keyframes, separating discrete objects from room surfaces.'
     case 'panoptic-lift':
@@ -8463,6 +8627,10 @@ if (AGENT_MCP) {
     photos: !restrictions.get(source)?.scoped && AGENT_MCP_PHOTOS,
     values: !restrictions.get(source)?.scoped && AGENT_MCP_VALUES,
     version: PACKAGE_VERSION,
+    sceneGraph: async (world: WorldProject) => {
+      const result = await loadSceneInput(world)
+      return projectSceneGraph(result.world, result.tags)
+    },
   })
 
   app.all('/api/mcp', async (c) => {
@@ -8485,9 +8653,8 @@ if (AGENT_MCP) {
   })
 }
 
-app.get('/worlds', async (c) => {
+async function listWorlds() {
   const worlds: WorldProject[] = []
-  const stored = await listedStoredScans().catch(() => [])
   try {
     for (const entry of await fs.readdir(WORLDS_DIR, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue
@@ -8498,6 +8665,16 @@ app.get('/worlds', async (c) => {
   } catch { /* directory may not exist yet */ }
   if (worlds.length === 0) worlds.push(await loadWorld('default'))
   worlds.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  return worlds
+}
+
+if (process.env.VPS_LOCALIZE === '1') registerLocalizeRoute(app, {
+  listWorlds, projectWorldSlug, loadProjects: () => loadProjects(), maxBytes: UPLOAD_MAX_FRAME_BYTES,
+})
+
+app.get('/worlds', async (c) => {
+  const worlds = await listWorlds()
+  const stored = await listedStoredScans().catch(() => [])
   // Counted as GET /worlds/:slug lists them: a scan being deleted is not one.
   return c.json(worlds.map(listedWorld).map(w => ({
     worldId: w.worldId,
@@ -9119,6 +9296,12 @@ app.get('/worlds/:slug/export.glb', async (c) => {
   if (world.scans.some((scan) => scanIsBeingDeleted(scan.filename))) {
     return c.json({ error: 'World export is not available while a scan is being removed from this world. Try again shortly.' }, 404)
   }
+  if (world.sceneGraph) {
+    const published = world.jobs.filter(j=>j.type==='export-world' && j.status==='completed')
+      .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))[0]?.artifacts?.find(a=>a.type==='world-glb')
+    if (published && published.metadata?.sceneRevision !== world.sceneGraph.revision)
+      return c.json({error:'The saved graph changed. Run export-world again to get the current GLB.'},409)
+  }
   const data = await readBytes(worldExportPath(slug)).catch(() => null)
   if (!data) return c.json({ error: 'World export has not been built. Queue an export-world job for this world first.' }, 404)
   return new Response(data, {
@@ -9130,6 +9313,259 @@ app.get('/worlds/:slug/export.glb', async (c) => {
     },
   })
 })
+
+async function exportTagsForScan(scan: ScanManifest): Promise<ScanTags> {
+  const empty = { capture: [], candidates: [], summary: {}, warnings: ['Tag evidence unavailable.'] }
+  if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb')) return empty
+  try {
+    return await readScanTags(SCANS_DIR + '/' + scan.filename.slice(0, -4), scan, scan.sessionId && sessionIsBeingDeleted(scan.sessionId) ? null : sessionDir(scan.sessionId))
+  } catch (error) {
+    console.warn('[scan tags]', error)
+    return empty
+  }
+}
+
+// Resolve the same visible nodes as a tagged download, one GLB at a time. A candidate never supplies
+// its own frame, world, identity or Earth coordinates. A scan moving between Places is excluded here too.
+let graphReaders = 0
+async function loadSceneInput(world: WorldProject) {
+  if (graphReaders >= 2) throw new SceneGraphError(503, 'Another graph is loading. Retry shortly.')
+  graphReaders++
+  try {
+    const tags: SceneTag[] = []
+    const scans: ScanManifest[] = []
+    const available = async (scan: ScanManifest) => {
+      if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb') || whatOfScanIsBeingDeleted(scan)) return false
+      const meta = await readScanSidecar(scan.filename)
+      return belongsToWorldProject(world.projectId ?? null, scanProjectId(meta ?? {}))
+    }
+    for (const scan of world.scans) {
+      if (!(await available(scan))) continue
+      const bytes = await scanGlbBytesForExport(scan.filename)
+      if (!bytes) continue
+      const evidence = await exportTagsForScan(scan)
+      const {doc} = await composeWorldDocument(world, new Map([[scan.scanId, await readScanGlb(bytes)]]), {
+        onlyScanId: scan.scanId, tags: new Map([[scan.scanId, evidence]]), graphInputOnly: true,
+      })
+      scans.push(scan)
+      const views = new Map(meshInputs(evidence).map(({objectId,view})=>[objectId,view]))
+      for (const tag of collectSceneTags(doc,world)) {
+        const view = views.get(String(tag.objectId))
+        if (view) tag.sourceView = {file:view.file,imageSha256:view.imageSha256,bboxPx:view.bboxPx}
+        tags.push(tag)
+      }
+    }
+    for (const scan of scans) if (!(await available(scan))) throw new SceneGraphError(409, 'Scan membership changed. Reload the scene.')
+    return {world: {...world,scans},tags}
+  } finally { graphReaders-- }
+}
+
+app.post('/worlds/:slug/scene-graph/publish', async c => {
+  c.header('Cache-Control','private, no-store')
+  const world = await findWorld(c.req.param('slug'))
+  if (!world) return c.json(WORLD_NOT_FOUND,404)
+  const body = await jsonBody(c) as Record<string, unknown> | null
+  try {
+    return await withWorldLock(world.shareSlug,async () => {
+      const current = await readWorldUnlocked(world.shareSlug,false)
+      const {caller,denied} = await worldAccess(c,current,'owner')
+      if (denied) return denied
+      if (heldRole(caller) !== 'owner') return c.json({error:'Open this Place as its owner to publish.'},403)
+      if (!memoryPushCfg.enabled) return c.json({error:'Connect Companion Memory on the Hub first.'},503)
+      const input = await loadSceneInput(current)
+      const graph = projectSceneGraph(input.world,input.tags,true)
+      if (body?.['expectedRevision'] !== graph.revision || body?.['expectedVersion'] !== graph.version)
+        return c.json({error:'Place changed. Refresh and review before publishing.'},409)
+      const evidence = []
+      const geometry = new Set(input.world.scans.map(scan => scan.scanId))
+      // A photo-only session has a manifest and sidecar but no GLB. Its retained
+      // frame detections can only enter the separate, unpositioned sightings set.
+      for (const scan of current.scans) {
+        const sessionOnly = !geometry.has(scan.scanId)
+        if (sessionOnly && (!sessionDir(scan.sessionId) || scan.filename !== scan.sessionId + '.glb' ||
+          !safeScanName(scan.filename) || whatOfScanIsBeingDeleted(scan))) continue
+        const meta = await readScanSidecar(scan.filename)
+        if (sessionOnly && (meta?.['source'] !== 'quest-passthrough' || meta['sessionId'] !== scan.sessionId ||
+          !belongsToWorldProject(current.projectId ?? null,scanProjectId(meta)))) continue
+        if (!meta || whatOfScanIsBeingDeleted(scan) || !belongsToWorldProject(current.projectId??null,scanProjectId(meta)))
+          return c.json({error:'Scan changed. Refresh and review.'},409)
+        const dir = meta['source'] === 'quest-passthrough' && await resolveSessionDirFor(scan.sessionId)
+        // Apply the same two-way session, owner and filing checks as the MCP evidence reader.
+        if (dir && !await photoSessionMatches(dir, scan, meta)) {
+          return c.json({ error: 'Photo evidence changed. Refresh and review.' }, 409)
+        }
+        const log = dir ? await questFrameSnapshot(dir,MAX_KEYFRAMES_PER_SESSION) : null
+        const files = dir ? await fs.readdir(dir).catch(()=>[]) : []
+        evidence.push({scanId:scan.scanId,simulated:meta['simulated']===true,capturedAt:scan.capturedAt??null,
+          frames:retainedFrameTags(log ? {...meta,frameTags:log.frameTags}:meta,scan.sessionId,files)})
+      }
+      const snapshot = spaceSnapshot(input.world,graph,evidence,input.tags)
+      if (!current.memorySpace) {
+        current.memorySpace = {source:crypto.randomUUID(),revision:0}
+        // Persist the idempotency key before making a request whose reply could be lost.
+        await writeWorldUnlocked(current)
+      }
+      const receipt = await publishSpace(memoryPushCfg,current.memorySpace,snapshot).catch(()=>null)
+      if (receipt === 'conflict') return c.json({error:'Memory has a different revision or the Place was removed. Check Memory.'},409)
+      if (!receipt || receipt === 'rejected') return c.json({error:'Publication unconfirmed. Check the Memory connection and capture permission, then retry.'},502)
+      current.memorySpace = {...current.memorySpace,...receipt}
+      await writeWorldUnlocked(current)
+      return c.json({...receipt,objects:snapshot.objects.length,sightings:snapshot.sightings.length,simulated:snapshot.simulated})
+    })
+  } catch (error) {
+    if (error instanceof SceneGraphError) return c.json({error:error.message},error.status)
+    throw error
+  }
+})
+
+app.get('/worlds/:slug/scene-graph', sceneGraphRequest)
+app.post('/worlds/:slug/scene-graph', sceneGraphRequest)
+async function sceneGraphRequest(c: Context): Promise<Response> {
+  c.header('Cache-Control', 'private, no-store')
+  const write = c.req.method === 'POST'
+  const world = await findWorld(c.req.param('slug')!)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const {denied} = await worldAccess(c, world, write ? 'editor' : 'viewer')
+  if (denied) return denied
+  const patch = write ? await jsonBody(c) : null
+  const id = c.req.query('id')
+  const limit = c.req.query('limit')
+  if (limit !== undefined && (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 500))
+    return c.json({error: 'Limit must be between 1 and 500.'},400)
+  try {
+    // Keep the snapshot and write in the same lock as the patch log. A stale editor receives 409.
+    if (write) return await withWorldLock(world.shareSlug, async () => {
+      const current = await readWorldUnlocked(world.shareSlug, false)
+      const access = await worldAccess(c, current, 'editor')
+      if (access.denied) return access.denied
+      const input = await loadSceneInput(current)
+      const graph = projectSceneGraph(input.world,input.tags)
+      const state = editSceneGraph(graph, current.sceneGraph, patch)
+      current.sceneGraph = state
+      const next = projectSceneGraph({...input.world, sceneGraph:state},input.tags,true)
+      await writeWorldUnlocked(current)
+      broadcast({ type: EVENT.SCENE_GRAPH_CHANGED, worldId: current.worldId, revision: state.revision }, scopeOfWorld(current))
+      return c.json(next)
+    })
+    const input = await loadSceneInput(world)
+    const graph = projectSceneGraph(input.world,input.tags,true)
+    if (c.req.query('projection') === 'compass') return c.json(compassFeatures(graph))
+    const query = {id, scanId:c.req.query('scanId'), label:c.req.query('label'), relation:c.req.query('relation'),
+      limit:limit ? Number(limit) : undefined}
+    const result = Object.values(query).some(v=>v!==undefined) ? querySceneGraph(graph,query) : graph
+    return c.json(id ? {...result, neighbors:sceneNeighbors(graph,id)} : result)
+  } catch (error) {
+    if (error instanceof SceneGraphError) return c.json({error:error.message},error.status)
+    throw error
+  }
+}
+
+// A one-scan owner check, independent of the published OpenVPS map and never an automatic fallback.
+if (process.env.VPS_RGBD_PYTHON) app.post('/worlds/:slug/scans/:scanId/localize', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  const world = await findWorld(c.req.param('slug'))
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, world, 'owner', { requireToken:true })
+  if (denied) return denied
+  const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
+  if (!scan?.sessionId || !safeScanName(scan.filename) || whatOfScanIsBeingDeleted(scan) ||
+      !belongsToWorldProject(world.projectId ?? null, scanProjectId(await readScanSidecar(scan.filename) ?? {}))) {
+    return c.json({error:'Scan unavailable'},404)
+  }
+  const raw = await readTextCapped(c.req.raw, UPLOAD_MAX_FRAME_BYTES)
+  if (raw === null) return c.json({error:'Query too large.'},413)
+  let q: VpsQuery
+  try { q = JSON.parse(raw) } catch { return c.json({error:'Invalid JSON.'},400) }
+  const problem = queryProblem(q,true)
+  if (problem) return c.json({error:problem},400)
+  const session = await resolveSessionDirFor(scan.sessionId)
+  if (!session || scaleKindOfScan(scan)==='arbitrary' || whatOfScanIsBeingDeleted(scan)) return c.json({error:'Need a metric RGB-D session.'},409)
+  try {
+    const result = await locateInScan(process.env.VPS_RGBD_PYTHON!, session, scan, world, q, c.req.raw.signal)
+    if (result.outcome==='busy') return c.json({error:'A localization is in progress.'},429)
+    const current = await findWorld(world.shareSlug)
+    const row = current?.scans.find(s => s.scanId === scan.scanId)
+    if (!current || !row || row.sessionId !== scan.sessionId || whatOfScanIsBeingDeleted(row) ||
+        current.georefVersion !== world.georefVersion || current.projectId !== world.projectId ||
+        JSON.stringify(row) !== JSON.stringify(scan) || JSON.stringify(current.editPatches) !== JSON.stringify(world.editPatches) ||
+        JSON.stringify(current.originGeoPose) !== JSON.stringify(world.originGeoPose) ||
+        (await worldAccess(c,current,'owner',{requireToken:true})).denied) {
+      return c.json({outcome:'refused', reason:'stale-revision', requestId:result.requestId})
+    }
+    return c.json(result)
+  } catch {
+    return c.json({error:'Check the RGB-D worker and at least two registered views from a single epoch.'},422)
+  }
+})
+
+// Only the editor choosing a source tag needs this list. No pictures, paths or camera poses.
+app.get('/worlds/:slug/scans/:scanId/mesh-inputs', async (c) => {
+  const world = await findWorld(c.req.param('slug'))
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, world, 'editor')
+  if (denied) return denied
+  const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
+  if (!scan || !safeScanName(scan.filename) || !scan.filename.endsWith('.glb') || scanIsBeingDeleted(scan.filename) ||
+      !belongsToWorldProject(world.projectId ?? null, scanProjectId(await readScanSidecar(scan.filename) ?? {}))) {
+    return c.json({error: 'Scan unavailable'}, 404)
+  }
+  const inputs = meshInputs(await exportTagsForScan(scan)).map(({objectId, label, views, view}) =>
+    ({objectId, label, views, keyframe: view.file, bboxPx: view.bboxPx}))
+  c.header('Cache-Control', 'private, no-store')
+  return c.json({engines: meshEngines(), inputs})
+})
+
+// The GeoJSON and both GLBs use the same resolved, edited object centres.
+app.get('/worlds/:slug/scans/:scanId/tagged.glb', taggedDownload)
+app.get('/worlds/:slug/scans/:scanId/objects.geojson', taggedDownload)
+async function taggedDownload(c: Context) {
+  const world = await findWorld(c.req.param('slug')!)
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, world, 'viewer')
+  if (denied) return denied
+  const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
+  if (!scan || !safeScanName(scan.filename) || !scan.filename.endsWith('.glb') || scanIsBeingDeleted(scan.filename) ||
+      !belongsToWorldProject(world.projectId ?? null, scanProjectId(await readScanSidecar(scan.filename) ?? {}))) {
+    return c.json({ error: 'Scan unavailable' }, 404)
+  }
+  const geojson = c.req.path.endsWith('/objects.geojson')
+  const includeGeoPose = geojson || c.req.query('includeGeoPose') === '1'
+  return buildTagDownload(c, async () => {
+    const bytes = await scanGlbBytesForExport(scan.filename)
+    if (!bytes) return c.json({ error: 'This scan has no GLB yet.' }, 404)
+    const tags = await exportTagsForScan(scan)
+    const inputs = new Map([[scan.scanId, await readScanGlb(bytes)]])
+    const options = {onlyScanId:scan.scanId, tags:new Map([[scan.scanId,tags]]), includeGeoPose}
+    if (geojson) {
+      const {doc} = await composeWorldDocument(world,inputs,options)
+      if (scanIsBeingDeleted(scan.filename)) return c.json({error:'Scan unavailable'},404)
+      const features = doc.getRoot().listNodes().flatMap(n => {
+        const e = n.getExtras()
+        if (e.scanId !== scan.scanId || typeof e.objectId !== 'string' || !e.scanPosition || typeof e.label !== 'string') return []
+        const point = e.earthPosition as import('../src/world/scan-geo.ts').EarthPoint | undefined
+        if (!point) return []
+        const coordinates = [point.lng,point.lat]
+        if (point.height?.datum === 'ellipsoid') coordinates.push(point.height.heightM)
+        return [{type:'Feature',id:e.objectId,geometry:{type:'Point',coordinates},
+          properties:{label:e.label,objectId:e.objectId,scanId:scan.scanId,thingId:e.thingId,sceneNodeId:e.sceneNodeId,sceneState:e.sceneState,earthPosition:point,
+            reviewRequired:e.reviewRequired,confidence:e.confidence,scanPosition:e.scanPosition}}]
+      })
+      if (!features.length) return c.json({error:'No located tags. Place this scan on the map and check its tags.'},409)
+      return new Response(JSON.stringify({type:'FeatureCollection',features}),{headers:{
+        'Content-Type':'application/geo+json','Cache-Control':'private, no-store',
+        'Content-Disposition':'attachment; filename="objects.geojson"',
+      }})
+    }
+    const result = await composeWorldExport(world,inputs,options)
+    if (scanIsBeingDeleted(scan.filename) || !(await fs.stat(SCANS_DIR + '/' + scan.filename).catch(() => null))) {
+      return c.json({ error: 'Scan unavailable' }, 404)
+    }
+    return new Response(new Uint8Array(result.bytes), { headers: {
+      'Content-Type': 'model/gltf-binary', 'Cache-Control': 'private, no-store',
+      'Content-Disposition': includeGeoPose ? 'attachment; filename="located.glb"' : 'attachment; filename="tagged.glb"',
+    } })
+  })
+}
 
 // The files of a Place's scans (server/world/place_scan_files.ts), under the export's rule above: a viewer's token wherever
 // strict world auth is on, and no token only on an install that is open by design. They are the files GET /scans/... serves,

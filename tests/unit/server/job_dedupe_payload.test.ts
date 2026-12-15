@@ -28,6 +28,8 @@ test('a request that asks for other work is another job', () => {
     ['splat-detect', { minPeakScore: 0.1 }, { minPeakScore: 0.3 }],
     ['panoptic-scan', { model: 'small' }, { model: 'large' }],
     ['panoptic-scan', { maxFrames: 10 }, { maxFrames: 20 }],
+    ['object-mesh', {engine: 'observed'}, {engine: 'trellis2'}],
+    ['object-mesh', {objectId: 'a'}, {objectId: 'b'}],
     ['panoptic-lift', { minSegmentPixels: 100 }, { minSegmentPixels: 500 }],
     ['sensenova-vision', { task: 'depth' }, { task: 'normal' }],
     ['sensenova-vision', { query: 'the sofa' }, { query: 'the lamp' }],

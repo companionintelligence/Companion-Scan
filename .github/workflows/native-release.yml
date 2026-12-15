@@ -69,7 +69,7 @@ jobs:
   prepare:
     name: Check the release
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -123,6 +123,18 @@ jobs:
           for f in .env .env.local .env.production .env.production.local; do
             test ! -e "$f" || { echo "::error::$f must not exist in a release checkout."; exit 1; }
           done
+
+      - name: Install simulation dependencies
+        run: npm ci --include=dev --no-audit --no-fund
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install CPU pose solver
+        run: python3 -m pip install -r scripts/requirements-vps-cpu.txt
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run release simulations
+        run: npm run test:simulation
 
   desktop:
     name: Desktop (${{ matrix.name }})

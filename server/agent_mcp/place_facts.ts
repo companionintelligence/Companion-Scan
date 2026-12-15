@@ -118,6 +118,8 @@ export type PositionFrame = 'place' | 'scan'
 
 export interface PlaceObject {
   id: string
+  /** Published scene identity when every visible observation has the same explicit binding. */
+  sceneId?: string
   /** What it is called: the name a person gave it in the editor, else the label it is filed under. */
   label: string
   /** Whose `label` is: a person's, or the scan's. */
@@ -460,7 +462,7 @@ export function walkEnds(scans: readonly ScanInput[]): Map<string, string> {
  * hold.
  */
 export function placeObjects(
-  world: Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'> & Partial<Pick<WorldProject, 'editPatches' | 'projectId'>>,
+  world: Pick<WorldProject, 'worldId' | 'things' | 'thingObservations'> & Partial<Pick<WorldProject, 'editPatches' | 'projectId' | 'sceneGraph'>>,
   scans: readonly ScanInput[],
 ): PlaceObjects {
   // Only what the Place's scans saw: a world file can still hold the sightings of a scan since deleted or filed under
@@ -609,6 +611,19 @@ export function placeObjects(
   }
   if (things.some(({ object }) => object.labelSource === 'person' || object.categorySource === 'person')) {
     notes.push('A label or category marked "person" was set by someone in the editor; it stands over what the scan said.')
+  }
+  // Never guess a reviewed identity by object label, spatial proximity or row order.
+  if (world.sceneGraph?.bindings.length) {
+    const identity = new Map<string,string | null>()
+    for (const b of world.sceneGraph.bindings) {
+      const target = b.objectId.startsWith(b.scanId + ':') ? b.objectId : b.scanId + ':' + b.objectId + ':lod'
+      const key = JSON.stringify([b.scanId,target])
+      identity.set(key,identity.has(key) ? null : b.thingId)
+    }
+    for (const { object, sightings } of things) {
+      const ids = sightings.map(o=>identity.get(JSON.stringify([o.scanId,o.targetId])))
+      if (ids[0] && ids.every(id=>id===ids[0])) object.sceneId = ids[0]
+    }
   }
   things.sort((a, b) => a.object.label.localeCompare(b.object.label) || b.object.sightings - a.object.sightings || a.object.id.localeCompare(b.object.id))
   return {

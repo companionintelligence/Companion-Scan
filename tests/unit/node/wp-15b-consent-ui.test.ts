@@ -275,7 +275,7 @@ test('the row starts off: the switch says off, the line says what is sent, and n
     assert.equal(toggle.getAttribute('aria-checked'), 'false')
     assert.equal(toggle.textContent, 'Send camera frames: Off')
     assert.equal(container.byId('keyframe-consent-line').textContent, KEYFRAME_CONSENT_COPY.line)
-    assert.equal(container.byId('keyframe-consent-status').textContent, 'Off. Nothing is sent.')
+    assert.equal(container.byId('keyframe-consent-status').textContent, 'Keyframe sharing is off. Server recognition can still send images when enabled.')
     assert.equal(container.byId('keyframe-consent-delete').hidden, true, 'a phone that has sent nothing has nothing to delete')
   })
 })
@@ -294,7 +294,7 @@ test('the switch follows the answer, and the status line follows the streamer', 
     assert.equal(kit.container.byId('keyframe-consent-status').textContent, 'Sending frames. 5 sent, 1 skipped.')
     kit.consent.withdraw()
     assert.equal(toggle.getAttribute('aria-checked'), 'false')
-    assert.equal(kit.container.byId('keyframe-consent-status').textContent, 'Off. Nothing is sent.')
+    assert.equal(kit.container.byId('keyframe-consent-status').textContent, 'Keyframe sharing is off. Server recognition can still send images when enabled.')
   })
 })
 
@@ -512,7 +512,7 @@ test('when the device is pointed at another Scan server the yes stops counting: 
     assert.equal(frames.consent.state, 'unset', 'the yes was for the first server')
     assert.equal(streamer.abandons, 1, 'and what was being sent there stopped')
     assert.equal(toggle.getAttribute('aria-checked'), 'false')
-    assert.equal(footer.byId('keyframe-consent-status').textContent, 'Off. Nothing is sent.')
+    assert.equal(footer.byId('keyframe-consent-status').textContent, 'Keyframe sharing is off. Server recognition can still send images when enabled.')
 
     // Pointed back at it, the yes counts again, but nothing starts by itself: the next scan, or a tap, does.
     page.location.origin = ORIGIN

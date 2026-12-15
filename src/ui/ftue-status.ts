@@ -22,6 +22,7 @@ import { apiBase, apiCredentials, apiUrl, appHasNoServer, isCapacitorShell, isNa
 import { SIGN_IN_HREF, signInHref } from '../shared/sign-in-link.ts'
 import { shellSignedIn } from '../shared/shell-sign-in.ts'
 import { signOut } from '../shared/sign-out.ts'
+import { openScanPairDialog } from './scan-pair-dialog.ts'
 import { enterCodeLink, ENTER_CODE_LABEL, isGuestLink, pairLink, SCAN_QR_LABEL, scanPairButton } from './pair-entry.ts'
 import { mountServerForm } from './server-setting.ts'
 import { ACCOUNT_MANAGEMENT_URL, openInAppSheet, openLegalNotices } from './legal-notices.ts'
@@ -77,6 +78,8 @@ export interface FtueRow {
    * browser or a shell (src/shared/sign-out.ts).
    */
   control?: { action: 'server' | 'legal' | 'sign-out' | 'scan-qr', text: string }
+  /** A saved phone server also accepts a code without opening the camera. */
+  manualPair?: boolean
   /** A signed-in shell's link, after the row's text, to the account's settings page, where the account is deleted. */
   account?: { href: string, text: string }
 }
@@ -128,10 +131,13 @@ export function ftueRows(s: FtueSnapshot, shell?: ShellServer, offerCode = false
 function shellRows(s: FtueSnapshot, shell: ShellServer): FtueRow[] {
   const rows = serverRows(s, shell)
   if (shell.phone && !s.signIn?.signedIn && s.signIn?.enabled !== false) {
-    // Two ways to sign in. Keep both within the existing first-run copy budget.
+    // A saved server can accept the short code without opening the camera.
     const signIn = rows.find(row => row.link)?.link
-    if (signIn && !s.signIn?.problem) signIn.text = 'Use Companion Account'
-    rows.push({ control: { action: 'scan-qr', text: SCAN_QR_LABEL } })
+    if (signIn && !s.signIn?.problem) signIn.text = 'Companion Account'
+    else if (signIn?.text === SIGN_IN_FAILED) signIn.text = 'Sign-in failed. Retry'
+    rows.push(shell.origin && s.signIn?.enabled
+      ? { control: { action: 'scan-qr', text: 'Scan QR' }, manualPair: true }
+      : { control: { action: 'scan-qr', text: SCAN_QR_LABEL } })
   }
   return [...rows, { control: { action: 'legal', text: 'Legal notices' } }]
 }
@@ -182,7 +188,7 @@ function signInRow(s: SignInStatus | null): FtueRow {
 
 /** The words a row shows, as one string. The budget counts this, and the screen draws the same parts. */
 export function ftueRowText(row: FtueRow): string {
-  return [row.label, row.link ? row.link.text : row.text, row.enterCode ? ENTER_CODE_LABEL : undefined, row.account?.text, row.control?.text].filter(Boolean).join(' ')
+  return [row.label, row.link ? row.link.text : row.text, row.enterCode ? ENTER_CODE_LABEL : undefined, row.account?.text, row.control?.text, row.manualPair ? 'Enter code' : undefined].filter(Boolean).join(' ')
 }
 
 interface MemoryReply { enabled?: unknown, reachable?: unknown }
@@ -297,6 +303,7 @@ export function drawFtueRows(list: HTMLElement, rows: FtueRow[]): void {
       a.className = 'ftue-signin'
       a.setAttribute('href', row.link.href)
       a.textContent = row.link.text
+      if (row.link.text === 'Companion Account') a.setAttribute('aria-label', 'Sign in with Companion Account')
       li.append(a)
       if (row.enterCode) {
         a.setAttribute('aria-label', 'Sign in with Companion Account')
@@ -330,7 +337,17 @@ export function drawFtueRows(list: HTMLElement, rows: FtueRow[]): void {
       li.append(text)
     }
     if (row.control?.action === 'scan-qr') {
-      li.append(scanPairButton(list.ownerDocument))
+      li.append(scanPairButton(list.ownerDocument, undefined, row.control.text))
+      if (row.manualPair) {
+        const enter = list.ownerDocument.createElement('button')
+        enter.type = 'button'
+        enter.className = 'cs-btn cs-pair'
+        enter.setAttribute('aria-haspopup', 'dialog')
+        enter.textContent = 'Enter code'
+        enter.addEventListener('click', () => openScanPairDialog({ expectedServer: apiBase() }))
+        li.classList.add('ftue-pair-options')
+        li.append(enter)
+      }
     } else if (row.control) {
       const button = document.createElement('button')
       button.type = 'button'
@@ -385,10 +402,12 @@ function wireServerControl(list: HTMLElement, redraw: () => void): void {
   const button = list.querySelector<HTMLButtonElement>('button.ftue-control[data-action="server"]')
   const row = button?.closest('li')
   if (!button || !row) return
+  const openLabel = button.textContent
   button.addEventListener('click', () => {
     const open = row.querySelector('form.cs-server-form')
     if (open) {
       open.remove()
+      button.textContent = openLabel
       button.setAttribute('aria-expanded', 'false')
       // A retry may have reached a server that was offline when these rows opened.
       redraw()
@@ -401,6 +420,7 @@ function wireServerControl(list: HTMLElement, redraw: () => void): void {
     if (summary && current) summary.textContent = new URL(current).host
     // A shell can also find its server by signing in at the Portal, which lists the person's servers.
     mountServerForm(row, { autofocus: true, onSaved: redraw, portalSignIn: () => { openPortalSignIn({ onChange: redraw }) } })
+    button.textContent = 'Cancel'
     button.setAttribute('aria-expanded', 'true')
   })
 }

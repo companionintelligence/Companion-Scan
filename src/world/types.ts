@@ -81,6 +81,10 @@ export type WorldJobType =
    * docs/pipelines/panoptic-scan.md).
    */
   | 'panoptic-scan'
+  /** Grounding DINO and SAM 2.1. A session's per-frame instance masks, independent of panoptic room surfaces. */
+  | 'grounded-sam2'
+  /** One depth-backed tag, exported separately as an observed surface or generated asset. */
+  | 'object-mesh'
   /**
    * Lift `panoptic-scan`'s 2D thing segments into world space by casting each
    * segment centroid against the scan's own point cloud (see
@@ -2016,6 +2020,12 @@ export interface ThingObservation {
 }
 
 export interface WorldProject {
+  /** Server-private publication receipt. Never grant access from this field. */
+  memorySpace?: {source: string; revision: number; id?: string}
+  /** Operator decisions. Geometry is rebuilt from current, visible observations. */
+  sceneGraph?: import('./scene-graph.ts').SceneGraphState
+  /** Lightweight hint on world reads. Fetch the graph separately with the current role. */
+  sceneGraphSummary?: { revision: number; annotations: number }
   worldId: string
   name: string
   shareSlug: string

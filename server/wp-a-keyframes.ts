@@ -19,6 +19,7 @@
  * with its reason on the frame's line (`depthDropped`), and the frame is written. The depth file lives in the session
  * folder, so every removal of the session removes it.
  */
+import { createHash } from 'node:crypto'
 import { withWorldLock } from './world/world_lock.ts'
 import * as fs from 'node:fs/promises'
 import { isNotFound } from './fs_util.ts'
@@ -155,11 +156,8 @@ export interface KeyframeWrite {
   onDepth?: (outcome: KeyframeDepthOutcome) => void
 }
 
-/**
- * Puts `fields` in place of the depth fields of the line recorded for `name`, for a repeated index whose depth is not
- * what the first one's was. The number of lines does not change, and the file is replaced whole.
- */
-async function rewriteDepthRecord(jsonlPath: string, name: string, fields: Record<string, unknown>): Promise<void> {
+/** Replace the whole record on retry. A new photo and depth must never inherit the old pose or lens. */
+async function rewriteFrameRecord(jsonlPath: string, name: string, fields: Record<string, unknown>): Promise<void> {
   const text = await fs.readFile(jsonlPath, 'utf8')
   let changed = false
   const lines = text.split('\n').map((line) => {
@@ -170,11 +168,8 @@ async function rewriteDepthRecord(jsonlPath: string, name: string, fields: Recor
     } catch {
       return line
     }
-    // Only the two depth fields can change.
-    if (JSON.stringify([record['depth'], record['depthDropped']]) === JSON.stringify([fields['depth'], fields['depthDropped']])) return line
-    const { depth: _depth, depthDropped: _dropped, ...rest } = record
     changed = true
-    return JSON.stringify({ ...rest, ...fields })
+    return JSON.stringify(fields)
   })
   if (!changed) return
   const temporary = `${jsonlPath}.tmp`
@@ -243,10 +238,15 @@ export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise
     // recorded, because finalize counts the lines of keyframes.jsonl.
     const jsonl = `${sessionDir}/keyframes.jsonl`
     const repeated = sizes.has(frame.name)
+    const record = {
+      ...meta, ...depthFields, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now(),
+      imageSha256: depth?.ok ? createHash('sha256').update(frame.bytes).digest('hex') : undefined,
+      depthSha256: depth?.ok ? createHash('sha256').update(depth.bytes).digest('hex') : undefined,
+    }
     if (!repeated || !(await keyframeRecorded(jsonl, frame.name))) {
-      await fs.appendFile(jsonl, JSON.stringify({ ...meta, ...depthFields, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now() }) + '\n')
-    } else if (depth !== null || earlierDepth.length > 0) {
-      await rewriteDepthRecord(jsonl, frame.name, depthFields)
+      await fs.appendFile(jsonl, JSON.stringify(record) + '\n')
+    } else {
+      await rewriteFrameRecord(jsonl, frame.name, record)
     }
     if (depth) frame.onDepth?.(depth.ok ? { depth: depth.name } : { depthDropped: depth.reason })
     return 'written'

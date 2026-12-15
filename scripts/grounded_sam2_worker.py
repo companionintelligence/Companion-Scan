@@ -1,0 +1,208 @@
+"""Local, text-prompted instance masks over the keyframes selected by the Scan server."""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+from _exit_with_parent import exit_with_parent
+from grounding_dino_server import GroundingDinoDetector, parse_labels, shape_detections
+
+DINO = "IDEA-Research/grounding-dino-tiny"
+SAM = "facebook/sam2.1-hiera-tiny"
+REVISIONS = {
+    DINO: "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+    SAM: "de431c4043854a71d8101e17995dfe596bf101a5",
+}
+MAX_INSTANCES = 12
+MAX_OUTPUT = 32 * 1024 * 1024
+
+
+def checkpoints(install=False, sam_only=False):
+    from huggingface_hub import snapshot_download
+
+    return [snapshot_download(repo, revision=revision, local_files_only=not install,
+                              allow_patterns=["*.json", "*.txt", "model.safetensors"], max_workers=3)
+            for repo, revision in REVISIONS.items() if not sam_only or repo == SAM]
+
+
+def proposals(detections):
+    """Suppress duplicate boxes for one phrase while keeping nested objects of other classes."""
+    selected = []
+    for item in detections:
+        x, y, w, h = item["bbox"]
+        if w <= 0 or h <= 0:
+            continue
+        for other in selected:
+            if other["label"] != item["label"]:
+                continue
+            a, b, c, d = other["bbox"]
+            intersection = max(0, min(x+w, a+c) - max(x, a)) * max(0, min(y+h, b+d) - max(y, b))
+            if intersection > 0.65 * (w*h + c*d - intersection):
+                break
+        else:
+            selected.append(item)
+            if len(selected) == MAX_INSTANCES:
+                break
+    return selected
+
+
+def encode_instance(detection, mask, predicted_iou):
+    import numpy as np
+    from PIL import Image
+
+    # Avoid two camera-sized arrays of coordinates for a mask covering nearly the whole photo.
+    rows, cols = mask.sum(axis=1), mask.sum(axis=0)
+    area = int(rows.sum())
+    if not area:
+        return None
+    y, x = np.flatnonzero(rows), np.flatnonzero(cols)
+    buf = io.BytesIO()
+    Image.fromarray(mask).save(buf, format="PNG")
+    return {"label": detection["label"], "detectorScore": detection["confidence"],
+            "review": ["near-full-frame"] if area >= 0.9 * mask.size else [],
+            "predictedIoU": round(float(predicted_iou), 4) if predicted_iou is not None else None, "areaPx": area,
+            "centroidPx": [round(float(x @ cols[x]) / area, 2), round(float(y @ rows[y]) / area, 2)],
+            "bboxPx": [int(x.min()), int(y.min()), int(x.max()), int(y.max())],
+            "maskPng": base64.b64encode(buf.getvalue()).decode("ascii")}
+
+
+def grounded(raw, labels, threshold, detector, processor, model, device, *, record_proposal=False):
+    import torch
+    from PIL import Image
+
+    width, height, scores, boxes, names = detector.detect(raw, labels, threshold, 0.25)
+    selected = proposals(shape_detections(scores, boxes, names, width, height, len(scores)))
+    instances = []
+    if selected:
+        prompts = [[x, y, x+w, y+h] for x, y, w, h in (item["bbox"] for item in selected)]
+        with Image.open(io.BytesIO(raw)) as image, torch.inference_mode():
+            inputs = processor(images=image.convert("RGB"), input_boxes=[prompts], return_tensors="pt")
+            sizes = inputs.pop("original_sizes")
+            output = model(**inputs.to(device), multimask_output=False)
+            # One image embedding for all boxes. Resize only one mask at a time at camera resolution.
+            for i, item in enumerate(selected):
+                mask = processor.post_process_masks(output.pred_masks[:, i:i+1].cpu(), sizes)[0][0, 0]
+                instance = encode_instance(item, mask.numpy(), output.iou_scores[0, i, 0].item())
+                if instance:
+                    if record_proposal:
+                        instance["detectorBoxPxXYWH"] = item["bbox"]
+                    instances.append(instance)
+    return width, height, instances
+
+
+def segment(path, run, suggest):
+    started = time.monotonic()
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 32 * 1024 * 1024:
+        raise ValueError("Expected a regular keyframe of at most 32 MiB")
+    raw = path.read_bytes()
+    width, height, instances = run(raw)
+    if suggest:
+        suggest(raw, instances)
+    return {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest(),
+            "width": width, "height": height, "instances": instances,
+            "elapsedMs": round((time.monotonic() - started) * 1000)}
+
+
+def main():
+    exit_with_parent("grounded-sam2")
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+    if sys.argv[1:] in (["--install"], ["--install-sam2"]):
+        checkpoints(install=True, sam_only=sys.argv[1] == "--install-sam2")
+        print("Cached the requested checkpoints")
+        return 0
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--session-dir", type=Path, required=True)
+    parser.add_argument("--frame", action="append", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--prompt", required=True)
+    parser.add_argument("--threshold", type=float, required=True)
+    parser.add_argument("--device", default="auto")
+    parser.add_argument("--engine", choices=["grounded-sam2", "rf-detr-seg-nano", "megadetector-sam2"], default="grounded-sam2")
+    parser.add_argument("--bioclip", action="store_true")
+    parser.add_argument("--scan-id")
+    args = parser.parse_args()
+    if len(args.frame) > 16 or any(not re.fullmatch(r"kf-[0-9]+\.(?:jpe?g|png)", f, re.I) for f in args.frame):
+        parser.error("Expected up to 16 keyframe names")
+    labels = parse_labels(args.prompt)
+    wildlife = args.engine == "megadetector-sam2"
+    if wildlife:
+        if labels and labels != ["animal"]:
+            parser.error("MegaDetector supports animal sightings only")
+        labels = ["animal"]
+    if len(labels) > 16 or (not labels and args.engine == "grounded-sam2") or not 0.1 <= args.threshold <= 1:
+        parser.error("Expected 1 to 16 labels and a threshold between 0.1 and 1")
+
+    from mask_geometry import lift
+    import scan_tag_models as extra
+    if args.engine == "rf-detr-seg-nano":
+        import torch
+        from _torch_device import resolve_torch_device
+        chosen = resolve_torch_device(torch, args.device)
+        device, device_label = chosen.device, chosen.label
+        run = extra.rf_segmenter(device, labels, args.threshold, encode_instance, MAX_INSTANCES)
+        revisions = {extra.RF: extra.REVISIONS[extra.RF]}
+    else:
+        from huggingface_hub.errors import LocalEntryNotFoundError
+        try:
+            paths = checkpoints(sam_only=wildlife)
+        except LocalEntryNotFoundError:
+            setup = "setup:megadetector" if wildlife else "setup:grounded-sam2"
+            print(f"Missing local model files. Run npm run {setup}.", file=sys.stderr)
+            return 78
+
+        sam_path = paths[-1]
+        if wildlife:
+            import torch
+            import megadetector as md
+            from _torch_device import resolve_torch_device
+            detector = md.AnimalDetector(resolve_torch_device(torch, args.device))
+            revisions = {md.MODEL: md.MODEL_SHA256, SAM: REVISIONS[SAM]}
+        else:
+            detector = GroundingDinoDetector(paths[0], args.device, whole_phrases=True)
+            revisions = dict(REVISIONS)
+        from transformers import Sam2Model, Sam2Processor
+        processor = Sam2Processor.from_pretrained(sam_path)
+        # The official checkpoint also supports video. Require a fully populated image model.
+        model, loaded = Sam2Model.from_pretrained(sam_path, output_loading_info=True)
+        if loaded["missing_keys"] or loaded["mismatched_keys"] or loaded["error_msgs"]:
+            raise RuntimeError("Incomplete SAM 2 image weights. Check the pinned checkpoint and transformers version.")
+        model.to(detector.device).eval()
+        device, device_label = detector.device, detector.device_label
+        def run(raw):
+            return grounded(raw, labels, args.threshold, detector, processor, model, device, record_proposal=wildlife)
+
+    suggest = None
+    if args.bioclip:
+        try:
+            suggest = extra.bioclip(device, min_side=64 if wildlife else 20)
+        except ModuleNotFoundError:
+            return 78
+        revisions[extra.BIO] = extra.REVISIONS[extra.BIO]
+    data = {"schemaVersion": 1, "models": revisions, "device": device_label, "engine": args.engine,
+            "scanId": args.scan_id, "sessionId": args.session_dir.name,
+            "labels": labels, "threshold": args.threshold, "maxInstancesPerFrame": MAX_INSTANCES, "frames": []}
+    size = 0
+    for file in args.frame:
+        frame = segment(args.session_dir / file, run, suggest)
+        size += len(json.dumps(frame, allow_nan=False))
+        if size > MAX_OUTPUT - 4096:
+            raise ValueError("Mask output exceeds 32 MiB. Request fewer frames or labels.")
+        data["frames"].append(frame)
+        print(f"{file}: {len(frame['instances'])} instances ({frame['elapsedMs']} ms)", file=sys.stderr, flush=True)
+    data["objects"] = lift(args.session_dir, data["frames"], single_frame=wildlife)
+    args.out.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

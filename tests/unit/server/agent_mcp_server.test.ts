@@ -9,6 +9,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 import { redactForAssist } from '../../../server/assist/assist_redaction.ts'
+import { handleAgentModelRequest } from '../../../server/agent_mcp/model_export.ts'
+import { scanGlb } from './agent_mcp_glb_fixture.ts'
 import { BASES, CONFIDENCES, METHODS } from '../../../server/agent_mcp/answer_contract.ts'
 import {
   agentCanRead,
@@ -20,6 +22,7 @@ import {
   type PlaceSource,
 } from '../../../server/agent_mcp/mcp_server.ts'
 import type { ScanInput } from '../../../server/agent_mcp/place_facts.ts'
+import { buildSceneGraph } from '../../../server/scene_graph/graph.ts'
 import { runThingCorrespondence, thingLikesForScan } from '../../../server/thing_match.ts'
 import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
 import type { PlaceArea, ScanManifest, WorldProject } from '../../../src/world/types.ts'
@@ -143,6 +146,7 @@ function fakeSource(worlds: WorldProject[]): PlaceSource {
 async function connect(options: Partial<AgentMcpOptions> & { worlds?: WorldProject[] } = {}): Promise<Client> {
   const opts: AgentMcpOptions = {
     source: options.source ?? fakeSource(options.worlds ?? [HOME, OFFICE]),
+    sceneGraph: options.sceneGraph,
     photos: options.photos ?? false,
     factsOnly: options.factsOnly ?? false,
     values: options.values ?? false,
@@ -167,6 +171,22 @@ after(async () => {
 
 type Structured = Record<string, unknown>
 const structured = (result: unknown) => (result as { structuredContent: Structured }).structuredContent
+
+test('scene MCP lists candidate IDs but never exports earth positions, sightings or people', async () => {
+  const graph = buildSceneGraph(HOME, ['monitor','person','cat'].map((label,i)=>({
+    scanId:'scan-home',objectId:'item-'+i,label,scanPosition:{x:i,y:0,z:1},placePosition:{x:i,y:0,z:1},
+    temporalScope: i===2 ? 'sighting':undefined,
+  })))
+  for (const node of graph.nodes) Object.assign(node,{earthPosition:{lat:35.8764321,lng:10},privateNotes:'private-text'})
+  const client=await connect({worlds:[HOME],sceneGraph:async()=>graph})
+  const tool=(await client.listTools()).tools.find(t=>t.name==='query_scene_graph')
+  assert(tool?.annotations?.readOnlyHint)
+  const result=await client.callTool({name:'query_scene_graph',arguments:{place:'home'}})
+  const output=structured(result)
+  assertEquals(output.matched,1)
+  assertEquals((output.nodes as Structured[])[0]?.id,graph.nodes.find(n=>n.label==='monitor')?.id)
+  assert(!/"observations"|35\.8764321|earthPosition|private-text|sess-scan-home/.test(JSON.stringify(result)))
+})
 
 test('initialize names the server, and every tool is read-only and closed-world', async () => {
   const client = await connect()
@@ -990,13 +1010,29 @@ test('a restricted connection omits images, spatial coordinates, boxes, model li
 })
 
 test('a request loses evidence when the final access check fails', async () => {
-  const client = await connect({ source: { ...fakeSource([HOME]), observationsCurrent: async () => false } })
-  for (const name of ['describe_place', 'search_sightings', 'compare_visits']) {
+  const client = await connect({
+    source: { ...fakeSource([HOME]), observationsCurrent: async () => false },
+    sceneGraph: async () => buildSceneGraph(HOME, []),
+  })
+  for (const name of ['describe_place', 'search_sightings', 'compare_visits', 'query_scene_graph']) {
     const result = await client.callTool({ name, arguments: {} })
     assert(result.isError)
     assert(!result.structuredContent)
   }
   await client.close()
+})
+
+test('a model cannot be returned after the grant or reviewed scene changed during assembly', async () => {
+  const bytes = await scanGlb()
+  const scan = HOME.scans[0]!
+  const source: PlaceSource = {
+    ...fakeSource([HOME]),
+    scanModels: async () => [{ scan, bytes: bytes.length, read: async () => bytes }],
+    observationsCurrent: async () => false,
+  }
+  const result = await handleAgentModelRequest({ source, photos: false, version: '1' }, HOME.shareSlug, scan.filename)
+  assertEquals(result.status, 409)
+  assertEquals(result.headers.get('Content-Type'), 'application/json')
 })
 
 test('compare_visits pages current matched IDs and cites both observations without turning a missed object into a removal', async () => {

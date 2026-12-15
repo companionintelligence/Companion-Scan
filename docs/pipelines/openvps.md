@@ -1,5 +1,9 @@
 # OpenVPS pilot for Scan and Compass
 
+For the implemented query routes, CPU alternative, editor and GIS exports see
+[Visual positioning and global objects](visual-positioning.md). The sequence below is the pilot plan.
+Automatic map construction and fitting in Scan and live Compass capture remain open.
+
 Companion Scan prepares a visual map from an owner's private Place. Companion
 Compass uses a camera observation to locate itself against that map and align
 its session to the same Place frame. Start with one opted-in test site, one

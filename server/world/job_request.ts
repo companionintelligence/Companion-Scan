@@ -42,6 +42,8 @@
  */
 import type { WorldJob, WorldJobType } from '../../src/world/types.ts'
 import { worldJobTarget } from './world_job_pump.ts'
+import { maskRequestProblem } from '../grounded_sam2.ts'
+import { meshRequestProblem } from '../../src/shared/object-mesh.ts'
 import { requestsPhotoMethod } from '../../src/world/register-proposal.ts'
 
 export type JobStarter = 'jobs-api' | 'upload' | 'scan-route' | 'chain' | 'timer' | 'process-scan' | 'delete-route'
@@ -79,6 +81,8 @@ export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
   'splat-finish': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target', readsSession: false },
   'sensenova-vision': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
   'panoptic-scan': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
+  'grounded-sam2': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
+  'object-mesh': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
   // After a panoptic-scan that found objects, and after a splat-align when segments are on disk.
   'panoptic-lift': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target', readsSession: true },
   // After a lingbot-map-reconstruct that succeeded, on an upload whose sidecar has floor or wall planes (FLOORPLAN_AUTO=0
@@ -173,6 +177,8 @@ const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field
     ['minPeakScore', knob],
   ],
   'panoptic-scan': [['model', nonEmptyText], ['maxFrames', numeric]],
+  'grounded-sam2': [['engine', nonEmptyText], ['bioclip', (v) => v === true ? 'on' : undefined], ['prompt', trimmedText], ['maxFrames', numeric], ['threshold', numeric]],
+  'object-mesh': [['engine', nonEmptyText], ['objectId', nonEmptyText]],
   'panoptic-lift': [['minSegmentPixels', numeric]],
   'sensenova-vision': [['task', nonEmptyText], ['query', nonEmptyText]],
   'floor-plan': [['minWallM', fromZero]],
@@ -354,6 +360,7 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
   }
   if (type === 'memory-push' && 'memoryMode' in record) return refuse('Use payload.memoryMode for a Memory summary.')
   const payloadRaw = summary ? record['payload'] ?? {} : record['payload']
+  if (type === 'object-mesh' && payloadRaw == null) return refuse('object-mesh requires an engine and objectId.')
   if (payloadRaw === undefined || payloadRaw === null) return { ok: true, type: type as WorldJobType, scanId, payload: undefined }
   if (typeof payloadRaw !== 'object' || Array.isArray(payloadRaw)) return refuse('payload must be a JSON object.')
   const entries = Object.entries(payloadRaw as Record<string, unknown>)
@@ -373,6 +380,14 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
   }
   if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > JOB_PAYLOAD_MAX_BYTES) {
     return refuse(`payload is over ${JOB_PAYLOAD_MAX_BYTES} bytes.`)
+  }
+  if (type === 'grounded-sam2') {
+    const problem = maskRequestProblem(payload)
+    if (problem) return refuse(problem)
+  }
+  if (type === 'object-mesh') {
+    const problem = meshRequestProblem(payload)
+    if (problem) return refuse(problem)
   }
   if (type === 'memory-push' && payload['memoryMode'] !== undefined && payload['memoryMode'] !== 'summary') {
     return refuse('Use payload.memoryMode = "summary" for label counts or omit it for a full push.')

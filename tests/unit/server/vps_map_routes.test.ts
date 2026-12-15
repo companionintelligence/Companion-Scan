@@ -31,6 +31,11 @@ import { makeTempDir } from '../../../server/fs_util.ts'
 import type { Project, ProjectSpatialFrame, VpsMapRevision, VpsMapStatus } from '../../../src/world/types.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import sharp from 'sharp'
+import { evidence } from './vps_marker_fixture.ts'
+import { VPS_WORKER_PIN } from '../../../server/vps/vps_worker.ts'
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -173,6 +178,94 @@ const putStatus = (server: RunningServer, revisionId: string, json: unknown, opt
 const deleteMap = (server: RunningServer, revisionId: string, version: number | string | null, opts: RequestOptions = {}) =>
   server.request('DELETE', `/projects/${PLACE}/vps-maps/${revisionId}${version === null ? '' : `?expectedVersion=${version}`}`, opts)
 const errorOf = (reply: Reply) => reply.json<{ error?: string }>().error ?? ''
+
+test('OpenVPS only accepts scanner keys and current maps, checks quality and never forwards a worker GeoPose',async()=>{
+  let inliers=65, calls=0, wrongMotion=false, retire=false
+  let onRetire=async()=>{}
+  const requests:string[]=[]
+  const worker=createServer(async(req,res)=>{
+    res.setHeader('Content-Type','application/json')
+    if (req.url==='/health') {
+      res.end(JSON.stringify({...VPS_WORKER_PIN,status:'ok',stub:false,service:'vps-worker',
+        localizer:{ready:true,loadedMaps:1,maxLoadedMaps:3},gpu:{cuda:true,name:'test'}}))
+      return
+    }
+    let raw=''
+    for await(const chunk of req) raw+=chunk
+    const frame=JSON.parse(raw).sensorReadings.cameraReadings[0]
+    requests.push(req.url+' '+req.headers.accept+' '+frame.params.model+' '+frame.size.join('x'))
+    calls++
+    if (retire) { retire=false; await onRetire() }
+    const x=frame.timestamp===1000?0:wrongMotion?1:0.1
+    res.end(JSON.stringify({geopose:{bogus:123},geoposes:[{bogus:123}],
+      poses:[{frame_ref:{uuid:req.url!.split('/')[2],coord_convention:'CV'},
+        pose:{t:{x,y:0,z:0}, q:{x:1,y:0,z:0,w:0}}}],quality:[{inliers,matches:123,reprojectionErrorPx:1.4}]}))
+  })
+  worker.listen(0,'127.0.0.1')
+  await once(worker,'listening')
+  const addr=worker.address()
+  assert(addr && typeof addr!=='string')
+  const place=placeRecord(PLACE,[revision(1,PLACE,'active')],1)
+  const other=placeRecord('proj-other',[revision(2,'proj-other','active')],1)
+  const server=await startServer({VPS_LOCALIZE:'1',VPS_WORKER_URL:'http://127.0.0.1:'+addr.port},seed([place,other],[]))
+  try {
+    const tokens=await placeTokens(server)
+    const frames=await Promise.all([0,1].map(async i=>({
+      timestampMs:1000+300*i,devicePose:{position:{x:i*.1,y:0,z:0},rotation:{x:0,y:0,z:0,w:1}},
+      intrinsics:{model:'PINHOLE',width:32,height:24,fx:30,fy:30,cx:16,cy:12},
+      image:{mimeType:'image/jpeg',base64:(await sharp({create:{channels:3,width:32,height:24,background:i?'white':'blue'}}).jpeg().toBuffer()).toString('base64')},
+    })))
+    const path='/api/vps/localize', q={projectId:PLACE,frames,epoch:0}
+    for(const role of ['owner','editor','viewer']) assertEquals((await server.post(path,q,{bearer:tokens[role]})).status,401)
+    assertEquals((await server.post(path,q,{token:tokens.scanner})).status,401)
+    const post=(data:unknown=q)=>server.post(path,data,{bearer:tokens.scanner})
+    assertEquals((await post({...q,frames:[frames[0],frames[0]]})).status,400)
+    assertEquals((await post({...q,frames:[frames[0],{...frames[1],epoch:1}]})).status,400)
+    assertEquals((await post({...q,projectId:'proj-other'})).json<{reason:string}>().reason,'no-candidate')
+    assertEquals((await post({...q,projectId:'no-such-place'})).json<{reason:string}>().reason,'no-candidate')
+    assertEquals(calls,0)
+    const answer=await post()
+    assertEquals(answer.status,200,answer.text)
+    assertEquals(answer.headers.get('cache-control'),'private, no-store')
+    const body=JSON.parse(answer.text)
+    assertEquals(body.outcome,'accepted',answer.text)
+    assertEquals(body.poses[0].pose.position.x,.1)
+    assertEquals(body.poses[0].trackingToPlace[12],0)
+    assertEquals(body.poses[0].covariance.type,'COV_POSE6')
+    assertFalse(/bogus|geopose|imageBytes/.test(answer.text))
+    assertEquals(requests[0],'/maps/'+rev(1)+'/localize application/vnd.oscp+json;version=2.0 PINHOLE 32x24')
+    const markerCheck = {
+      frame: 'place', projectId: PLACE, frameId: 'gen-a', revisionId: rev(1), epoch: 0, timestampMs: 1200,
+      trackingToPlace: body.poses[0].trackingToPlace, evidence,
+    }
+    const checked = await post({ ...q, markerCheck })
+    assertEquals(checked.json<typeof body>().provenance.markerCheck, { distanceM: 0, angleDeg: 0 })
+    assertFalse(/tagId|identityFrames/.test(checked.text))
+    const shifted = markerCheck.trackingToPlace.slice()
+    shifted[12] = .3
+    for (const [patch, reason] of [
+      [{ trackingToPlace: shifted }, 'marker-disagreement'],
+      [{ epoch: 1 }, 'marker-stale'],
+      [{ evidence: { ...evidence, identityFrames: 2 } }, 'marker-weak'],
+    ] as const) {
+      const result = await post({ ...q, markerCheck: { ...markerCheck, ...patch } })
+      assertEquals(result.json<{reason: string}>().reason, reason)
+    }
+    const tokens2=await placeTokens(server,'proj-other')
+    const both=await server.post(path,{epoch:0,frames,placeHint:[PLACE,'proj-other']},{bearer:tokens.scanner+','+tokens2.scanner})
+    assertEquals(both.json<{reason:string}>().reason,'ambiguous')
+    inliers=49
+    assertEquals(JSON.parse((await post()).text).reason,'weak-match')
+    inliers=50
+    wrongMotion=true
+    assertEquals(JSON.parse((await post()).text).reason,'disagreement')
+    wrongMotion=false
+    onRetire=async()=>{ await putStatus(server,rev(1),{status:'revoked',expectedVersion:1},{token:tokens.owner}) }
+    retire=true
+    assertEquals(JSON.parse((await post()).text).reason,'stale-revision')
+    assertEquals(JSON.parse((await post()).text).reason,'no-candidate')
+  } finally { worker.close(); await server.stop() }
+})
 
 // ── Who may write ─────────────────────────────────────────────────────────────────────────────
 

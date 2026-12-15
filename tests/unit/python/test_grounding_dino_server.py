@@ -51,6 +51,13 @@ def body(**fields):
 
 
 class ParseLabelsTest(unittest.TestCase):
+    def test_a_winning_wordpiece_names_the_whole_prompt(self):
+        labels = ["monitor", "tabletop", "office chair"]
+        # [CLS] monitor . tablet ##op . office chair . [SEP]
+        tokens = [101, 700, 1012, 701, 702, 1012, 703, 704, 1012, 102]
+        self.assertEqual([gd.phrase_at_token(labels, tokens, 1012, i) for i in [0, 1, 3, 4, 5, 7, 9, 11]],
+                         ["", "monitor", "tabletop", "tabletop", "", "office chair", "", ""])
+
     def test_commas_full_stops_semicolons_and_new_lines_separate_phrases(self):
         self.assertEqual(
             gd.parse_labels("a cat, a dog. the remote;a mug\nchair"),

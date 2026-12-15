@@ -92,6 +92,7 @@ const FACTS_NOTE = 'Its subcategory, brand, model and condition, each with its b
 const NEEDS_REVIEW = 'True when its sightings are spread wider than one object of its size allows, so it may be several objects merged into one. A count that includes it is low confidence.'
 
 const placeObject = z.object({
+  sceneId: z.string().optional().describe('Reviewed scene identity for joining to the tagged GLB, Memory and Compass. Absent when ambiguous.'),
   id: z.string().describe('The object\'s id, the same on every request.'),
   label: z.string().describe('What it is called: a person\'s name for it when they gave one, else the label it is filed under.'),
   labelSource: z.enum(['person', 'scan']).optional().describe('Whose `label` is.'),

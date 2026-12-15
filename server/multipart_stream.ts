@@ -451,7 +451,15 @@ async function readWithin(
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(timedOut()), ms)
+    // Node rounds fractional timer delays down. A timer can wake before the
+    // grace period has elapsed. Keep the same read and verify the deadline.
+    const deadline = performance.now() + ms
+    const check = () => {
+      const remaining = deadline - performance.now()
+      if (remaining > 0) timer = setTimeout(check, Math.ceil(remaining))
+      else reject(timedOut())
+    }
+    timer = setTimeout(check, Math.ceil(ms))
   })
   try {
     return await Promise.race([reader.read(), timeout])

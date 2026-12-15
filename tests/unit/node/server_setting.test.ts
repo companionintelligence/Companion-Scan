@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CHECK_TEXT, PROBLEM_TEXT, checkMessage, checkServer, formAddress, openServerDialog } from '../../../src/ui/server-setting.ts'
+import { checkInference, CHECK_TEXT, PROBLEM_TEXT, checkMessage, checkServer, formAddress, openServerDialog } from '../../../src/ui/server-setting.ts'
 import type { ServerAddressProblem } from '../../../src/shared/api-base.ts'
 
 const ORIGIN = 'https://scan.example.ts.net'
@@ -21,6 +21,22 @@ function fakeFetch(respond: () => Response | Promise<Response>) {
   }) as typeof fetch
   return { fetchFn, asked }
 }
+
+test('recognition requires a detector response and distinguishes overload and sign-in', async () => {
+  const sample = new Blob(['fixture'])
+  for (const status of [401,403,503,504]) {
+    const {fetchFn,asked}=fakeFetch(()=>new Response('',{status}))
+    const result=await checkInference(ORIGIN,sample,fetchFn)
+    assert.equal(result.ok,false)
+    assert.equal(asked[0]?.url,ORIGIN+'/infer')
+    assert.equal(asked[0]?.init?.redirect,'error')
+    assert.equal(asked.length,1)
+  }
+  for (const body of [{status:'ok'},[{}],[null],[]]) {
+    const {fetchFn}=fakeFetch(()=>Response.json(body))
+    assert.equal((await checkInference(ORIGIN,sample,fetchFn)).ok,Array.isArray(body)&&body.length===0)
+  }
+})
 
 test('a Scan server is what answers /health with status ok and a model', async () => {
   const { fetchFn, asked } = fakeFetch(() => Response.json({ status: 'ok', model: 'Ollama/qwen3-vl:4b', engineLoadState: 'ready' }))

@@ -11,6 +11,8 @@ import { sampleEvenly } from './sample_even.ts'
 import { budgetFromEnv, KILL_GRACE_MS, runWithDeadline } from './run_with_deadline.ts'
 import { underExitWithParent } from './subprocess.ts'
 import * as fs from 'node:fs/promises'
+import { join } from 'node:path'
+import { senseInputs, validateSenseOutputs, type SenseNovaEvidence } from './sensenova_artifacts.ts'
 
 /** One hour: a recon3d pass over eight keyframes is minutes on a GPU. Untuned. */
 const DEFAULT_SENSENOVA_TIMEOUT_MS = 60 * 60 * 1000
@@ -38,6 +40,7 @@ export interface SenseNovaVisionResult {
   task: SenseNovaTask
   outputDir: string
   files: string[]
+  evidence?: SenseNovaEvidence
   log: string
   error?: string
   remediation?: string
@@ -94,23 +97,30 @@ export async function runSenseNovaVision(opts: SenseNovaVisionRunOptions): Promi
       return { ...base, status: 'skipped', log: '', remediation: `SenseNova model not found at ${modelPath}. ${modelLookup.remediation}` }
     }
   }
-  const images = await sessionImages(opts.sessionDir, opts.maxImages ?? (opts.task === 'recon3d' || opts.task === 'camera_pose' ? 8 : 1))
+  // Upstream caps poses at ten images. Do not attribute an unused frame to its result.
+  const limit = opts.task === 'camera_pose' ? Math.min(opts.maxImages ?? 8, 10)
+    : opts.task === 'recon3d' ? opts.maxImages ?? 8 : Math.min(opts.maxImages ?? 1, 1)
+  const images = await sessionImages(opts.sessionDir, limit)
   if (images.length === 0) {
     return { ...base, status: 'skipped', log: '', remediation: 'This scan has no uploaded keyframes. Capture with keyframe streaming enabled.' }
   }
 
-  await fs.mkdir(opts.outputDir, { recursive: true })
-  const query = opts.query?.trim() || defaultQuery(opts.task)
-  const runtimePath = (path: string): string => useWsl ? windowsPathToWsl(path) : path
-  const args = useWsl
-    ? ['--cd', runtimePath(repoDir), 'bash', runtimePath(launcher), 'inference', opts.task, query, images.map(runtimePath).join(','), '--model_path', runtimePath(modelPath), '--output_dir', runtimePath(opts.outputDir)]
-    : [launcher, 'inference', opts.task, query, images.join(','), '--model_path', modelPath, '--output_dir', opts.outputDir]
-  // The launcher runs Python under bash, and is not this repo's, so it cannot watch its stdin as the repo's workers do:
-  // it runs under server/exit_with_parent.ts, which watches it for them, in a process group of its own. A deadline kills
-  // that group whole, the server stops it when the server stops, and it stops itself when the server is gone
-  // (subprocess.ts). On Windows, through WSL or not, it runs as it is: there are no process groups there.
-  const launch = underExitWithParent('sensenova', bashBin, args)
+  let runDir: string | undefined
+  let log = ''
   try {
+    const inputs = await senseInputs(images)
+    await fs.mkdir(opts.outputDir, { recursive: true })
+    runDir = await fs.mkdtemp(join(opts.outputDir, 'run-'))
+    const query = opts.query?.trim() || defaultQuery(opts.task)
+    const runtimePath = (path: string): string => useWsl ? windowsPathToWsl(path) : path
+    const args = useWsl
+      ? ['--cd', runtimePath(repoDir), '--exec', 'bash', runtimePath(launcher), 'inference', opts.task, query, images.map(runtimePath).join(','), '--model_path', runtimePath(modelPath), '--output_dir', runtimePath(runDir)]
+      : [launcher, 'inference', opts.task, query, images.join(','), '--model_path', modelPath, '--output_dir', runDir]
+    // The launcher runs Python under bash, and is not this repo's, so it cannot watch its stdin as the repo's workers do:
+    // it runs under server/exit_with_parent.ts, which watches it for them, in a process group of its own. A deadline kills
+    // that group whole, the server stops it when the server stops, and it stops itself when the server is gone
+    // (subprocess.ts). On Windows, through WSL or not, it runs as it is: there are no process groups there.
+    const launch = underExitWithParent('sensenova', bashBin, args)
     const output = await runWithDeadline(launch.bin, {
       ...launch.options,
       cwd: repoDir,
@@ -118,17 +128,22 @@ export async function runSenseNovaVision(opts: SenseNovaVisionRunOptions): Promi
       stdout: 'piped',
       stderr: 'piped',
     }, budgetFromEnv('SENSENOVA_TIMEOUT_MS', DEFAULT_SENSENOVA_TIMEOUT_MS), KILL_GRACE_MS, opts.signal)
-    const log = [new TextDecoder().decode(output.stdout), new TextDecoder().decode(output.stderr)].filter(Boolean).join('\n').trim()
-    const files = await listFiles(opts.outputDir)
+    log = [new TextDecoder().decode(output.stdout), new TextDecoder().decode(output.stderr)].filter(Boolean).join('\n').trim()
     if (!output.success) {
       const error = output.timeoutReason
         ? `SenseNova ${output.timeoutReason} and was stopped`
         : `SenseNova exited ${output.code}`
       return { ...base, status: 'error', log, error }
     }
-    return { ...base, status: 'ok', files, log }
+    const validated = await validateSenseOutputs(opts.task, runDir, inputs)
+    const after = await senseInputs(images)
+    if (after.some((image, i) => image.sha256 !== inputs[i]?.sha256)) throw new Error('SenseNova keyframes changed during inference')
+    runDir = undefined // Retain only a completed run.
+    return { ...base, status: 'ok', ...validated, log }
   } catch (error) {
-    return { ...base, status: 'error', log: '', error: error instanceof Error ? error.message : String(error) }
+    return { ...base, status: 'error', log, error: error instanceof Error ? error.message : String(error) }
+  } finally {
+    if (runDir) await fs.rm(runDir, { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -155,19 +170,6 @@ async function sessionImages(sessionDir: string, limit: number): Promise<string[
   } catch { return [] }
   const sorted = entries.sort((a, b) => a.name.localeCompare(b.name))
   return sampleEvenly(sorted, limit).map(entry => entry.path)
-}
-
-async function listFiles(dir: string): Promise<string[]> {
-  const files: string[] = []
-  async function walk(current: string): Promise<void> {
-    for (const entry of await fs.readdir(current, { withFileTypes: true })) {
-      const path = `${current}/${entry.name}`
-      if (entry.isDirectory()) await walk(path)
-      else if (entry.isFile()) files.push(path)
-    }
-  }
-  try { await walk(dir) } catch { /* missing output is represented by an empty artifact list */ }
-  return files
 }
 
 async function exists(path: string): Promise<boolean> {

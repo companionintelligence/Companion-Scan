@@ -322,14 +322,14 @@ test('the delete confirm says which frames, that it cannot be undone, what a sca
 
 test('the status line says what is happening, and counts the frames a slow link made the phone skip', () => {
   const none = { sent: 0, skipped: 0, failed: 0 }
-  assert.equal(keyframeStatusText({ state: 'unset', streaming: false, counts: none, offline: false }), 'Off. Nothing is sent.')
-  assert.equal(keyframeStatusText({ state: 'withdrawn', streaming: false, counts: none, offline: false }), 'Off. Nothing is sent.')
+  assert.equal(keyframeStatusText({ state: 'unset', streaming: false, counts: none, offline: false }), 'Keyframe sharing is off. Server recognition can still send images when enabled.')
+  assert.equal(keyframeStatusText({ state: 'withdrawn', streaming: false, counts: none, offline: false }), 'Keyframe sharing is off. Server recognition can still send images when enabled.')
   assert.equal(keyframeStatusText({ state: 'granted', streaming: false, counts: none, offline: false }), 'On. Not sending right now.')
   assert.equal(keyframeStatusText({ state: 'granted', streaming: true, counts: { sent: 12, skipped: 0, failed: 0 }, offline: false }), 'Sending frames. 12 sent.')
   assert.equal(keyframeStatusText({ state: 'granted', streaming: true, counts: { sent: 12, skipped: 3, failed: 1 }, offline: false }), 'Sending frames. 12 sent, 3 skipped, 1 failed.')
   assert.equal(keyframeStatusText({ state: 'granted', streaming: true, counts: { sent: 0, skipped: 0, failed: 2 }, offline: true }), 'Sending frames (server not answering). 0 sent, 2 failed.')
   // A device that has said no is never shown as sending, whatever a stale streamer reports.
-  assert.equal(keyframeStatusText({ state: 'withdrawn', streaming: true, counts: { sent: 9, skipped: 0, failed: 0 }, offline: false }), 'Off. Nothing is sent.')
+  assert.equal(keyframeStatusText({ state: 'withdrawn', streaming: true, counts: { sent: 9, skipped: 0, failed: 0 }, offline: false }), 'Keyframe sharing is off. Server recognition can still send images when enabled.')
 })
 
 // ── The sessions this device streamed to ─────────────────────────────────────────────────────────

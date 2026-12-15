@@ -34,6 +34,7 @@
  */
 import { spawn, spawnSync, type ChildProcess, type StdioOptions } from 'node:child_process'
 import * as fs from 'node:fs/promises'
+import { Socket } from 'node:net'
 import { constants } from 'node:os'
 import { Readable, Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -88,9 +89,9 @@ export interface SpawnedCommand {
   output(): Promise<CommandOutput>
   /** Sends `signal` (SIGTERM by default). A child that has already exited is left alone. */
   kill(signal?: NodeJS.Signals | number): void
-  /** Lets the server exit while the child runs. */
-  unref(): void
-  ref(): void
+  /** Idle workers must also unref any open stdio pipes that hold the event loop open. */
+  unref(withPipes?: boolean): void
+  ref(withPipes?: boolean): void
 }
 
 /** The children started with `processGroup` whose leader is still running: what the server stops when it stops. */
@@ -225,12 +226,14 @@ class Spawned implements SpawnedCommand {
     this.child.kill(signal)
   }
 
-  unref(): void {
+  unref(withPipes = false): void {
     this.child.unref()
+    if (withPipes) for (const pipe of this.child.stdio) if (pipe instanceof Socket) pipe.unref()
   }
 
-  ref(): void {
+  ref(withPipes = false): void {
     this.child.ref()
+    if (withPipes) for (const pipe of this.child.stdio) if (pipe instanceof Socket) pipe.ref()
   }
 }
 

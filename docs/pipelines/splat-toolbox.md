@@ -35,6 +35,7 @@ stay in `scans/sessions/<id>/`.
 | **Finish** | [@playcanvas/splat-transform](https://github.com/playcanvas/splat-transform) | `splat-finish` world job (auto-chained after train) | `<base>.sog` + `<base>.compressed.ply` (+ manifest) |
 | **Align** | Umeyama 7-DoF similarity fit (pure TS) | `splat-align` world job (**queued explicitly**) | `<base>.splat-align.manifest.json` — the metric scale |
 | **Detect** | [splat_analyzer](#detect--splat_analyzer) + OWLv2 | `splat-detect` world job | `<base>.interactions.json` (+ manifest) |
+| **Rebuild** | [Unsplat in Blender](unsplat.md) | `GET /scans/:filename/unsplat.zip` | [Trained splat and setup script](../../tests/unit/server/unsplat.test.ts), with draft boxes when available |
 | **Floor plan** | [`scripts/floor_plan_worker.py`](#floor-plan--walls-and-area-from-a-lingbot-map-cloud-cpu) (numpy, CPU) | `floor-plan` world job (auto-chained after `lingbot-map-reconstruct`) | `<base>.floor-plan.json` + `.svg` + `.dxf` (+ manifest), fitted to the capture's AR poses: metres when they were |
 | **Ingest video** | ffmpeg (+ adaptive fps + blur gate) | `scripts/ingest-video.mjs` / `POST /ingest-video` | keyframe session (pose-less) |
 | **Ingest photos** | sharp/jimp (+ EXIF ordering + blur gate) | `scripts/ingest-photos.mjs` / `POST /ingest-photos` | keyframe session(s) (pose-less) |
@@ -774,6 +775,8 @@ dependencies.
   now that `colmap-poses` gives pose-less sessions a CPU solver, but it would
   still collapse two stages into one. Note that neither of these recovers
   scale either — pose-free is not metric.
+
+See the [segmentation comparison and proposed experiment](unsplat.md#which-segmentation-tool-to-try-next) for the path from boxes to individual objects.
 
 **Splat segmentation / language-embedded (richer than box detection):**
 - **LangSplat** — embeds CLIP language features per Gaussian for open-vocab 3D

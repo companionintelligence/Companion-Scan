@@ -109,6 +109,13 @@ test('with sign-in on, every file get_3d_model lists downloads with the agent\'s
     const key = (await worldTokens(server, 'project-p1'))['viewer']!
     const otherKey = (await worldTokens(server, 'project-p2'))['viewer']!
 
+    const scene = await callTool(server, key, 'query_scene_graph')
+    const nodes = scene['nodes'] as Array<{ label: string }>
+    assertEquals(scene['place'], 'project-p1')
+    assert(nodes.some(node => node.label === 'sofa'), 'the agent graph includes the capture sidecar')
+    assert(!nodes.some(node => node.label === 'person'), 'people are excluded from the graph')
+    assert(!/earthPosition|sessionId|imageSha256|bboxPx|Fixture Street/.test(JSON.stringify(scene)))
+
     const files = (await callTool(server, key, 'get_3d_model'))['files'] as Array<{ path: string; format: string }>
     assertEquals(files.map((f) => f.format), ['world-glb', 'scan-glb'], why('the whole Place and the scan'))
     for (const file of files) {
@@ -121,7 +128,11 @@ test('with sign-in on, every file get_3d_model lists downloads with the agent\'s
       for (const secret of [...FIXTURE_SECRETS, '"geo', '"description', '"estimatedValue', '"currency', '"facts', '"thumbnail']) {
         assert(!text.includes(secret), why(`${secret} is in ${file.path}`))
       }
-      assertEquals((json.nodes ?? []).flatMap((node) => node.extras?.['label'] ? [node.extras['label']] : []), ['chair', 'lamp'], why(file.path))
+      // The GLB contains the chair and lamp. The separate capture sidecar also contributes a sofa tag.
+      assertEquals((json.nodes ?? []).flatMap((node) => node.extras?.['label'] ? [node.extras['label']] : []), ['chair', 'lamp', 'sofa'], why(file.path))
+      const sofaTag = json.nodes?.find(n=>n.extras?.label==='sofa')
+      assert(sofaTag && sofaTag.mesh === undefined, 'Sidecar placeholders must not become measured geometry.')
+      assert(!/observations3D|sessionId|imageSha256|bboxPx/.test(text), 'No source evidence in agent files')
     }
 
     const scanPath = files.find((f) => f.format === 'scan-glb')!.path

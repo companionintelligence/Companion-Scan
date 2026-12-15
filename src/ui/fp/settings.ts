@@ -8,7 +8,7 @@
  * a red icon and Text words: a page never carries red text.
  */
 import { isNativeShell } from '../../shared/api-base.ts'
-import { enterCodeLink, isGuestLink, pairLink, phonePairButton } from '../pair-entry.ts'
+import { enterCodeLink, isGuestLink, pairLink, phoneCodeButton, phonePairButton } from '../pair-entry.ts'
 import { formatBytes } from '../../inference/model-provisioning.ts'
 import type { ThemeChoice } from '../theme.ts'
 import { fpButton } from './button.ts'
@@ -375,6 +375,8 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
         if (account.state === 'signed-out') {
           const scan = phonePairButton(doc)
           if (scan) links.push(scan)
+          const manual = phoneCodeButton(doc)
+          if (manual) links.push(manual)
           if (pair && !isNativeShell()) links.push(enterCodeLink(doc))
         }
       }

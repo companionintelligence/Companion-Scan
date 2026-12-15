@@ -6,6 +6,7 @@
     <title>Spatial Editor</title>
     <link rel="manifest" href="/manifest.json" />
     <!-- Manrope is served by the app (@font-face in /styles/app.css, the file in /fonts/), so no page asks a font CDN. -->
+    <link rel="preload" href="/fonts/manrope-latin-var.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="icon" href="/icon-192.png" type="image/png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta name="theme-color" content="#041620" />
@@ -20,15 +21,15 @@
 
       <!-- Top toolbar: primary workspace actions -->
       <div id="top-toolbar">
-        <span id="top-toolbar-title" aria-label="Companion Scan"><span>Companion</span><span>Scan</span></span>
-        <button type="button" class="toolbar-project" id="toolbar-project" title="This Place: processing, location and settings"><span id="toolbar-project-name">Loading project</span></button>
+        <svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5M12 12v10"/></svg><span id="top-toolbar-title" aria-label="Companion Scan"><span>Companion</span><span>Scan</span></span>
+        <button type="button" class="toolbar-project" id="toolbar-project" title="This Place: processing, location and settings"><span id="toolbar-project-name">Loading project</span><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
         <div class="toolbar-metrics" aria-label="Project statistics">
-          <span class="toolbar-metric"><strong id="toolbar-scan-count">--</strong><span>scans</span></span>
-          <span class="toolbar-metric"><strong id="toolbar-layer-count">--</strong><span>layers</span></span>
+          <span class="toolbar-metric"><strong id="toolbar-scan-count">--</strong><span id="toolbar-scan-unit">scans</span></span>
+          <span class="toolbar-metric"><strong id="toolbar-layer-count">--</strong><span id="toolbar-layer-unit">layers</span></span>
           <span class="toolbar-metric jobs" id="toolbar-jobs" title="Jobs finished out of all jobs in this place"><strong id="toolbar-job-count">--</strong><span class="toolbar-job-bar" aria-hidden="true"><span id="toolbar-job-fill"></span></span><span>jobs</span></span>
         </div>
         <details id="view-menu">
-          <summary>View</summary>
+          <summary><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>View</span></summary>
           <div class="view-menu-panel">
             <div class="view-menu-actions">
               <button type="button" class="view-menu-action" id="view-show-all">Show all</button>
@@ -63,7 +64,7 @@
         <button class="mode-btn" id="btn-livefeed" hidden><svg width="14px" height="14px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="2.2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 16.2a6 6 0 0 0 0-8.4"/><path d="M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 19.2a10.2 10.2 0 0 0 0-14.4"/></svg><span>Live</span></button>
         <div id="toolbar-session-actions">
           <details id="help-menu">
-            <summary title="How to move around, and what the colours mean" aria-label="Help">Help</summary>
+            <summary title="How to move around, and what the colours mean" aria-label="Help"><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.1a2.6 2.6 0 1 1 4 2.2c-.9.6-1.4 1-1.4 2.1m0 3h.01"/></svg><span>Help</span></summary>
             <div class="help-menu-panel">
               <span class="help-menu-heading">Move around</span>
               <dl class="help-list">
@@ -84,11 +85,11 @@
             </div>
           </details>
           <details id="workspace-menu">
-            <summary>Navigate</summary>
+            <summary><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Navigate</span></summary>
             <div class="workspace-menu-panel">
-              <span class="workspace-menu-heading">Workspace destinations</span>
+              <span class="workspace-menu-heading">Workspace</span>
               <a href="/" id="scan-place-link" class="workspace-menu-link"><span>Scan a Place</span><small>Start a camera scan or upload media.</small></a>
-              <a href="/webxr.html" id="webxr-link" class="workspace-menu-link"><span>WebXR scanner</span><small>Open the browser-based WebXR scan view.</small></a>
+              <a href="/webxr.html" id="webxr-link" class="workspace-menu-link"><span>WebXR scanner</span><small>Scan in a compatible browser.</small></a>
               <div id="scanner-share-host"></div>
               <div id="phone-server-host"></div>
               <div class="workspace-menu-divider" aria-hidden="true"></div>
@@ -96,7 +97,7 @@
             </div>
           </details>
           <details id="share-menu">
-            <summary>Share</summary>
+            <summary><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v6c0 1 1 2 2 2h10c1 0 2-1 2-2v-6"/></svg><span>Share</span></summary>
             <div class="share-menu-panel">
               <span class="share-menu-heading">Share this place</span>
               <div id="share-links" class="share-entries">
@@ -207,6 +208,85 @@
                 <strong>Things</strong>
                 <span id="things-panel-summary">Loading Things...</span>
               </div>
+              <details id="scene-authoring">
+                <summary>Spatial authoring</summary>
+                <div class="sa-stack">
+                  <div class="sa-row">
+                    <label><input id="sa-numbers" type="checkbox" checked> Number objects</label>
+                    <button id="sa-reload" type="button">Refresh</button>
+                  </div>
+                  <p role="status" id="sa-message"></p>
+                  <div class="sa-row">
+                    <button type="button" id="sa-publish">Publish to Memory</button>
+                    <a id="sa-memory" target="_blank" rel="noopener noreferrer" hidden>Ask &amp; share ↗</a>
+                  </div>
+                  <fieldset id="sa-controls" hidden>
+                    <label>Scene object<select id="sa-object" class="ci-select"></select></label>
+                    <div class="sa-row">
+                      <span id="sa-status"></span>
+                      <button type="button" id="sa-focus">Frame object</button>
+                    </div>
+                    <details>
+                      <summary>Source observations</summary>
+                      <div id="sa-evidence"></div>
+                    </details>
+                    <form id="sa-review" class="sa-stack">
+                      <label>Object name<input id="sa-name" class="ci-input" required maxlength="120"></label>
+                      <label>Identity<select id="sa-identity" class="ci-select"></select></label>
+                      <button type="submit" class="sa-primary" id="sa-confirm">Confirm object</button>
+                    </form>
+                    <div id="sa-tools" class="sa-stack">
+                      <form id="sa-compose" class="sa-stack">
+                        <label>Describe an overlay
+                          <textarea class="ci-input" id="sa-request" rows="2" maxlength="240" required placeholder="Put a floating dashboard above this monitor"></textarea>
+                        </label>
+                        <p>Try a dashboard, note or label. Use quotes for custom text.</p>
+                        <div class="sa-row">
+                          <button type="submit" id="sa-preview">Preview</button>
+                          <button type="button" id="sa-save" class="sa-primary" disabled>Save overlay</button>
+                        </div>
+                        <div id="sa-draft" hidden></div>
+                      </form>
+                      <div id="sa-saved"></div>
+                      <details>
+                        <summary>State &amp; history</summary>
+                        <div id="sa-history"></div>
+                        <form id="sa-state" class="sa-stack">
+                          <label>Property<input class="ci-input" id="sa-key" required maxlength="48" placeholder="Power"></label>
+                          <label>Observed value<input class="ci-input" id="sa-value" required maxlength="120" placeholder="Off"></label>
+                          <label>Source (optional)<input class="ci-input" id="sa-source" maxlength="280" placeholder="Front status light"></label>
+                          <button type="submit">Record state</button>
+                        </form>
+                      </details>
+                      <details>
+                        <summary>Parts &amp; relationships</summary>
+                        <div id="sa-relations"></div>
+                        <form id="sa-link" class="sa-stack">
+                          <label>Relationship<select class="ci-select" id="sa-relation"></select></label>
+                          <label>Related object<select class="ci-select" id="sa-to" required></select></label>
+                          <label>Evidence<input class="ci-input" id="sa-proof" maxlength="280" required placeholder="How do you know?"></label>
+                          <button type="submit">Save relationship</button>
+                        </form>
+                      </details>
+                    </div>
+                    <button type="button" id="sa-discard" hidden>Discard draft</button>
+                    <details id="sa-ar-tools">
+                      <summary>View overlays in AR</summary>
+                      <div class="sa-stack">
+                        <strong>Visual positioning</strong>
+                        <p id="sa-vps-disclosure">VPS sends two camera photos and their poses to the Place owner’s Scan server to match the selected object’s scan.</p>
+                        <p id="sa-vps-help"></p>
+                        <button type="button" id="sa-vps" aria-describedby="sa-vps-disclosure sa-vps-help" disabled>Locate with scan (VPS)</button>
+                        <strong>Two landmarks</strong>
+                        <p id="sa-ar-help"></p>
+                        <label>First landmark<select class="ci-select" id="sa-first"></select></label>
+                        <label>Second landmark<select class="ci-select" id="sa-second"></select></label>
+                        <button type="button" id="sa-ar" disabled>Start two-point AR</button>
+                      </div>
+                    </details>
+                  </fieldset>
+                </div>
+              </details>
               <div class="catalogue-controls">
                 <label class="catalogue-field">
                   <span>Search</span>
@@ -247,12 +327,12 @@
           <div class="sidebar-panel" id="tab-world" role="tabpanel" aria-labelledby="tab-btn-world">
             <div id="world-panel-content">
               <div class="edit-section">
-                <div class="edit-section-title">Guided Processing</div>
-                <div class="layer-meta vu-mb-8">Select a scan, then move through one clear outcome at a time. Source media and prior layers remain intact.</div>
+                <div class="edit-section-title">Guided processing</div>
+                <div class="layer-meta vu-mb-8">Choose a step for this scan. Originals and existing layers stay intact.</div>
                 <div class="layer-meta vu-mb-8 job-target" id="job-target-guided" hidden></div>
                 <div class="processing-flow" id="processing-flow">
-                  <div class="processing-step"><div><strong>1. Prepare</strong><span>Not built yet: indexing and layer extraction. Adds no-op notes to the job list.</span></div><button class="job-btn" data-workflow="prepare" aria-describedby="job-target-guided">Prepare</button></div>
-                  <div class="processing-step"><div><strong>2. Understand</strong><span>Link durable Things. Semantic analysis is not built yet and adds a no-op note.</span></div><button class="job-btn" data-workflow="understand" aria-describedby="job-target-guided">Understand</button></div>
+                  <div class="processing-step"><div><strong>1. Prepare</strong><span>Indexing and layer extraction are not built yet. Both log a no-op.</span></div><button class="job-btn" data-workflow="prepare" aria-describedby="job-target-guided">Prepare</button></div>
+                  <div class="processing-step"><div><strong>2. Understand</strong><span>Link durable Things. Semantic analysis is not built yet and logs a no-op.</span></div><button class="job-btn" data-workflow="understand" aria-describedby="job-target-guided">Understand</button></div>
                   <div class="processing-step"><div><strong>3. Reconstruct</strong><span>Build a dense map or photoreal splat from keyframes.</span></div><button class="job-btn" data-workflow="reconstruct" aria-describedby="job-target-guided">Reconstruct</button></div>
                   <div class="processing-step"><div><strong>4. Publish</strong><span>Send the original model, splat, tags, notes, custom fields and GPS address to Companion Memory. Prepare a world export.</span></div><button class="job-btn" data-workflow="publish" aria-describedby="job-target-guided">Publish</button></div>
                 </div>
@@ -325,6 +405,8 @@
                   <option value="lingbot-map-reconstruct">LingBot-Map reconstruct</option>
                   <option value="splat-train">Splat train</option>
                   <option value="splat-detect">Splat detect</option>
+                  <option value="grounded-sam2">Grounded SAM 2 (object masks)</option>
+                  <option value="object-mesh">Export one object (GLB)</option>
                   <option value="splat-finish">Splat finish (compress)</option>
                   <option value="sensenova-vision">SenseNova Vision</option>
                   <option value="export-world">Export world</option>
@@ -332,7 +414,34 @@
                   <option value="align-scan">Alignment check, every scan (proposes moves)</option>
                 </select>
                 <div class="layer-meta" id="job-type-hint" role="status" aria-live="polite"></div>
+                <div id="grounded-sam2-options" hidden>
+                  <label for="mask-engine" class="layer-meta">Segmentation model</label>
+                  <select id="mask-engine" class="ci-select ci-select-block">
+                    <option value="grounded-sam2">Grounded SAM 2 · custom labels</option>
+                    <option value="rf-detr-seg-nano">RF-DETR-Seg Nano · COCO classes</option>
+                    <option value="megadetector-sam2">MegaDetector + SAM 2 · animal sightings</option>
+                  </select>
+                  <label for="grounded-sam2-prompt" class="layer-meta">Objects in camera frames, separated by commas</label>
+                  <input id="grounded-sam2-prompt" type="text" class="vu-w-full vu-mb-8" maxlength="200"
+                    placeholder="Leave blank for common room objects" />
+                  <label><input id="mask-bioclip" type="checkbox" /> Suggest plant and animal names with BioCLIP 2</label>
+                  <p class="layer-meta">3D tags require registered depth and camera poses. Review suggested names before use.</p>
+                </div>
+                <div id="object-mesh-options" hidden>
+                  <label for="object-mesh-input" class="layer-meta">Depth-backed object</label>
+                  <select id="object-mesh-input" class="ci-select ci-select-block"></select>
+                  <label for="object-mesh-engine" class="layer-meta">Geometry source</label>
+                  <select id="object-mesh-engine" class="ci-select ci-select-block"></select>
+                  <p id="object-mesh-note" role="status" class="layer-meta"></p>
+                  <button type="button" class="job-btn" id="object-mesh-refresh">Refresh objects</button>
+                </div>
                 <button class="job-btn vu-w-full" id="btn-queue-job">Queue Job</button>
+                <a class="job-btn vu-link-flex-center vu-mt-8" id="scan-tagged-glb" download hidden>Download tagged GLB</a>
+                <div id="located-downloads" hidden>
+                  <p class="layer-meta">These files include object locations on Earth.</p>
+                  <a class="job-btn vu-link-flex-center" id="scan-earth-glb" download>Located tags · GLB</a>
+                  <a class="job-btn vu-link-flex-center vu-mt-8" id="scan-earth-json" download>Object points · GeoJSON</a>
+                </div>
                 <div class="vu-mt-8" id="job-list">
                   <div class="layer-meta">No jobs queued yet.</div>
                 </div>
@@ -473,6 +582,7 @@
                     >Download SVG</a>
                   <a id="floor-plan-download-json" class="job-btn vu-link-flex-center" href="#" download hidden
                     >Download JSON</a>
+                  <a id="floor-plan-download-ifc" class="job-btn vu-link-flex-center" download hidden>Download IFC4</a>
                   <!-- Shown by src/viewer/floor-plan-dxf-link.ts, when the plan whose JSON is offered has a DXF too. -->
                   <a id="floor-plan-download-dxf" class="job-btn vu-link-flex-center" href="#" download hidden
                     >Download DXF</a>
@@ -592,6 +702,11 @@
                   <input type="checkbox" id="splat-detect-toggle" />
                   <span>Show detected object boxes</span>
                 </label>
+
+                <div class="vu-btn-row">
+                  <a id="splat-download-unsplat" class="job-btn vu-link-flex-center vu-mt-8" download hidden
+                    title="Original splat, available object boxes and a Blender setup script">Download Unsplat for Blender (.zip)</a>
+                </div>
 
                 <details class="vu-mt-12">
                   <summary class="edit-section-title vu-pointer">External splat</summary>
@@ -726,6 +841,15 @@
                       <input class="ci-input transform-axis" id="xf-scale-z" data-xf-group="scale" data-xf-axis="z" type="number" step="any" aria-label="Scale Z" />
                     </div>
                   </div>
+                  <details id="object-earth" hidden>
+                    <summary>Global position · WGS84</summary>
+                    <p class="layer-meta" id="earth-note"></p>
+                    <label>Latitude (°)<input id="earth-lat" class="ci-input" type="number" step="any" min="-90" max="90"></label>
+                    <label>Longitude (°)<input id="earth-lng" class="ci-input" type="number" step="any" min="-180" max="180"></label>
+                    <label id="earth-height-label"><span id="earth-datum"></span><input id="earth-height" class="ci-input" type="number" step="any"></label>
+                    <button type="button" class="job-btn vu-w-full-mt-7" id="apply-earth">Move to coordinates</button>
+                    <p class="layer-meta" id="earth-feedback" role="status"></p>
+                  </details>
                   <button class="job-btn vu-w-full-mt-7" id="edit-save-transform">Save Transform</button>
                 </div>
 
@@ -892,6 +1016,7 @@
         <!-- Viewport -->
         <div id="viewport">
           <canvas id="viewer-canvas"></canvas>
+          <div id="sa-layer" aria-label="Scene objects and overlays"></div>
 
           <div id="viewer-placeholder">
             <div class="icon"><svg width="28px" height="28px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 10.6 12 4l8 6.6V19a1.4 1.4 0 0 1-1.4 1.4H5.4A1.4 1.4 0 0 1 4 19z"/><path d="M9.8 20.4v-6h4.4v6"/></svg></div>

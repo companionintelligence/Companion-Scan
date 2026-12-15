@@ -205,6 +205,7 @@ export function captureCanon(label: string): string {
 export function normalizeThingLabel(label: string): string {
   const lead = (label.split(',')[0] ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
   if (!lead) return 'object'
+  if (/^flower[- ]?beds?$/.test(lead)) return 'flower bed'
   const canon = captureCanon(lead) || lead
   if (CORE_LABELS.includes(canon)) return canon
   const folded = THING_ONLY_FOLDS.get(canon)
