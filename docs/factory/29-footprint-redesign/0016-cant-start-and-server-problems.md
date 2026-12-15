@@ -85,6 +85,10 @@ if it was never asked for.
   settings, then try again." with Try again where the apps have Open Settings. OPEN: the words.
 - Q: Motion refused in Safari, not the app. A: "Turn it on in Settings > Safari > Motion & Orientation Access, then try
   again.", with Try again. OPEN: the words.
+- Q: The page says "Settings > Apps > Companion Scan" and Android lists the app as "Scan" (`app_name`). A: The
+  app is renamed. Android and iOS both list it as "Companion Scan", as the help, the top bar and a store listing say.
+  Decided by the owner, 2026-12-15. The package id and the sign-in address stay `com.companionintelligence.scan`. The
+  8th Wall and WebXR test builds keep their short names.
 - Q: Use a video or photos instead is one button for two ways. A: It goes to Home's Ways to scan, where Tripod, Video and
   Photos are. OPEN: whether it should open one of them.
 - Q: The design has the words for the 3D model's failed job alone. A: The others read "couldn't build the photo-real 3D",
@@ -111,8 +115,9 @@ answered. Nothing reads it but the card's Details.
 ## Definition of Done
 
 - [x] The four pages of A32, from each failure, with their buttons.
-- [ ] Open Settings on Android and iOS and coming back with the camera allowed. Android compiles and waits for the Fold7.
-  iOS is written but not compiled: it needs a Mac.
+- [ ] Open Settings on Android and iOS and coming back with the camera allowed. Android ran on the Fold7 on 2026-12-15:
+  Open Settings opens the app's page and allowing the camera there starts the walk on the way back. iOS is written but
+  not compiled: it needs a Mac.
 - [x] The old-WebView page.
 - [x] Home's cards in order, each with its action.
 - [x] Didn't build in Make more with its three reasons.
@@ -123,7 +128,7 @@ answered. Nothing reads it but the card's Details.
   order; the reason each job message gives.
 - [x] Browser at 411 x 960 (`mock-footprint-problems.spec.ts`): each page from a failed start, Try again, the ways round,
   each card and the failed job against a stubbed server.
-- [ ] Android: the app's page in the phone's settings opens, on the Fold7.
+- [x] Android: the app's page in the phone's settings opens, on the Fold7.
 - [x] `npm run verify`.
 
 ## Acceptance Criteria

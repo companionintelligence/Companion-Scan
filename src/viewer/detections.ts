@@ -71,6 +71,20 @@ export function collectDetections(root: THREE.Object3D): Array<{ node: THREE.Obj
   return found
 }
 
+/**
+ * The Three.js layer a thing's shape is on where a view shows things by their names alone: the phone's 3D view of a room,
+ * which draws dots and floor tiles (wave 29's 0012, the design's A19). A camera draws layer 0 only and a ray looks at
+ * layer 0 only unless told otherwise, so the shape is not drawn and Measure and Place it land on the dots behind it. The
+ * editor's pick looks at this layer too, so a tap on a thing's dots still finds the thing. Layer 1 is the photos'
+ * (FRAME_PICK_LAYER, ./frame-photos.ts).
+ */
+export const UNDRAWN_THING_LAYER = 2
+
+/** Draws a thing's shape, or keeps it for picking only. */
+export function drawThing(thing: THREE.Object3D, drawn: boolean): void {
+  thing.traverse((node) => node.layers.set(drawn ? 0 : UNDRAWN_THING_LAYER))
+}
+
 /** True when some ancestor of `obj` (up to but excluding `root`) is itself labelled. */
 export function hasLabelledAncestor(obj: THREE.Object3D, root: THREE.Object3D): boolean {
   if (obj === root) return false

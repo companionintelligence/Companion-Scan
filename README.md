@@ -25,9 +25,10 @@ The current product contract is [Place-First Product Design](docs/product/PLACE_
 
 ## Builds
 
-Each build is named **Companion Scan** plus what sets it apart from the other builds on the same device. The
-device in your hand already says which platform you are on, so the name leaves that out and this
-table adds it. A store listing, when there is one, says **Companion Scan**. The iPhone app and the
+The iPhone app and the Android ARCore app are named **Companion Scan**, as the app's own help says. Every other
+build is named **Scan** plus what sets it apart from the other builds on the same device, and the desktop app is
+**Companion Scan Editor**. The device in your hand already says which platform you are on, so the name leaves that
+out and this table adds it. A store listing, when there is one, says **Companion Scan**. The iPhone app and the
 Android ARCore app wear the room alone, and every other app adds a badge to it
 (`scripts/icon-source/badges.mjs`). `npm run gen-icons` draws this repository's icons, and
 `node scripts/generate-icons.mjs others <dir>` the copies kept in companion-unity and
@@ -35,8 +36,8 @@ Companion-Scan-Meta.
 
 | Icon | Name | Runs on | How it captures | Build | Docs |
 |---|---|---|---|---|---|
-| <img src="docs/images/builds/scan.png" width="44" alt="Scan icon"> | **Scan** for iPhone | iPhone | ARKit | `npm run build` in `mobile/`, then Xcode | [ios.md](docs/targets/ios.md) |
-| <img src="docs/images/builds/scan.png" width="44" alt="Scan icon"> | **Scan** for Android | Android phones and tablets | ARCore first | `npm run build` in `mobile/`, then `./gradlew assembleDebug` in `mobile/android/` | [android-arcore.md](docs/targets/android-arcore.md) |
+| <img src="docs/images/builds/scan.png" width="44" alt="Companion Scan icon"> | **Companion Scan** for iPhone | iPhone | ARKit | `npm run build` in `mobile/`, then Xcode | [ios.md](docs/targets/ios.md) |
+| <img src="docs/images/builds/scan.png" width="44" alt="Companion Scan icon"> | **Companion Scan** for Android | Android phones and tablets | ARCore first | `npm run build` in `mobile/`, then `./gradlew assembleDebug` in `mobile/android/` | [android-arcore.md](docs/targets/android-arcore.md) |
 | <img src="docs/images/builds/8thwall.png" width="44" alt="Scan 8W icon"> | **Scan 8W** | Android 7 or later, old phones without ARCore included | 8th Wall, never ARCore | `npm run build:8thwall` in `mobile/`, then Gradle | [android-8thwall.md](docs/targets/android-8thwall.md) |
 | <img src="docs/images/builds/webxr.png" width="44" alt="Scan WebXR icon"> | **Scan WebXR** | XREAL Aura, PICO | WebXR only | `npm run build:webxr` in `mobile/`, then Gradle | [android-webxr.md](docs/targets/android-webxr.md) |
 | <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for iPhone and iPad | iPhone, iPad | ARKit | `tools/build.sh scan ios <out>`, then `tools/xcode-build.sh` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
@@ -52,10 +53,13 @@ Companion-Scan-Meta.
 | <img src="docs/images/builds/probe.png" width="44" alt="Scan Probe icon"> | **Scan Probe** | XREAL Aura | A diagnostic recording, uploads nothing | `./gradlew :probe:assembleDebug` in `android-xr/` | [android-xr/README.md](android-xr/README.md) |
 |  | **Scan Server** | Linux, Apple silicon Macs | Receives the scans; the container serves Scan Web over HTTPS | `Dockerfile`, or `npm run server` | [server.md](docs/targets/server.md) |
 
-The three Android app builds (Scan, Scan 8W and Scan WebXR) share one app ID, so each replaces the
-others on a device. PICO Space Pro has no build of its own yet: reading its camera needs PICO's new
-Unity SDK, which companion-unity does not install. The PICO build has not run on a headset. What each
-target has run on hardware is [below](#device-targets).
+The Android app builds have separate package IDs: Companion Scan is `com.companionintelligence.scan`,
+Scan 8W is `com.companionintelligence.scan.eighthwall` and Scan WebXR is
+`com.companionintelligence.scan.webxr`. Their separate IDs allow side-by-side installation
+(`mobile/tests/native-config.test.mjs`), though that has not been checked on hardware. PICO Space Pro
+has no build of its own yet: reading its camera needs PICO's new Unity SDK, which companion-unity does
+not install. The PICO build has not run on a headset. What each target has run on hardware is
+[below](#device-targets).
 
 ---
 
@@ -70,8 +74,8 @@ counts as verified only when someone ran it on the hardware and read the output 
 | **Web, 8th Wall**: iPhone and iPad Safari | In code. The iPhone 15 and desktop Safari Playwright profiles pass on `npm run test:box`'s servers (`TEST_BOX_PROJECTS`), again on 2026-12-08. No run on an iPhone or iPad is recorded. | [web-8thwall.md](docs/targets/web-8thwall.md) |
 | **Web, WebXR**: Android Chrome with ARCore, Meta Quest Browser | In code. These browsers start on WebXR at `/`, with 8th Wall behind it. On Android one session start was seen, and tracking was not reached. On 2026-12-07/08 an emulated Quest 3 ran a scene-mode capture, and Android Chrome without ARCore moved to 8th Wall once its install bar was dismissed. Quest support is documented, not verified. | [web-webxr.md](docs/targets/web-webxr.md) |
 | **Android app, ARCore**: the Capacitor shell with `ScanAR`, native first, then 8th Wall, then WebXR | Built at `9872ccb` on 2026-11-25, with its 19 JVM unit tests; Mobile Build last ran on `main` at `bd80f58` (run 45330560945). It starts on an Android 16 emulator, which has no ARCore; on 2026-12-07/08, with the one web client, it fell back to 8th Wall on an emulator and 24 JVM tests passed. Not run on a device: [Checklist E](docs/testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app). | [android-arcore.md](docs/targets/android-arcore.md) |
-| **Android app, 8th Wall**: the same shell built with `VITE_AR_RUNTIME=8thwall` | Built at `9872ccb` on 2026-11-25, and by Mobile Build's 8th Wall job on `main` at `bd80f58` (run 45330560945); `npm run build:8thwall` in `mobile/` makes it. On 2026-12-07 the 8th Wall camera and tracking started inside it on an Android 14 emulator, and on 2026-12-07/08 a test build saved a capture to a local server. No device run is recorded. It shares the app id, so it replaces the ARCore build on a device. | [android-8thwall.md](docs/targets/android-8thwall.md) |
-| **Android app, WebXR only**: the same shell built with `VITE_AR_RUNTIME=webxr`, for XREAL Aura and PICO | Built at `9872ccb` on 2026-11-25, with no 8th Wall engine. Installed on one XREAL Aura, whose WebView has no WebXR, so it cannot capture there. On an emulator it offers no live capture (2026-12-07/08). It shares the app id too. | [android-webxr.md](docs/targets/android-webxr.md) |
+| **Android app, 8th Wall**: the same shell built with `VITE_AR_RUNTIME=8thwall` | Built at `9872ccb` on 2026-11-25, and by Mobile Build's 8th Wall job on `main` at `bd80f58` (run 45330560945); `npm run build:8thwall` in `mobile/` makes it. On 2026-12-07 the 8th Wall camera and tracking started inside it on an Android 14 emulator, and on 2026-12-07/08 a test build saved a capture to a local server. No device run is recorded. Current builds use the `.eighthwall` package suffix (`mobile/tests/native-config.test.mjs`). | [android-8thwall.md](docs/targets/android-8thwall.md) |
+| **Android app, WebXR only**: the same shell built with `VITE_AR_RUNTIME=webxr`, for XREAL Aura and PICO | Built at `9872ccb` on 2026-11-25, with no 8th Wall engine. Installed on one XREAL Aura, whose WebView has no WebXR, so it cannot capture there. On an emulator it offers no live capture (2026-12-07/08). Current builds use the `.webxr` package suffix (`mobile/tests/native-config.test.mjs`); the earlier Aura install does not verify that package. | [android-webxr.md](docs/targets/android-webxr.md) |
 | **Meta Quest app**: a native headset app on the Meta Spatial SDK (`meta/`) | Built locally at `81e437c`, and by the Quest Build workflow on `main` after wave 14 (run 45327834865), whose 108 JVM unit tests pass, and passed again on 2026-12-07/08 (one on a rerun). It signs in with `shell=quest`. Not run on a headset. | [meta-quest.md](docs/targets/meta-quest.md) |
 | **iOS app**: the Capacitor shell with ARKit through `ScanAR` | In code, drawn in RealityKit's `ARView` (ADR 0012), with a geo view on ARKit geo tracking (ADR 0017). Built for a device and the Simulator at `9872ccb` on 2026-11-25; Mobile Build's Simulator job last ran on `main` at `bd80f58`. Installed on one iPhone; no row of Checklist D has run on it. In the iOS Simulator it captured on 8th Wall and saved (2026-12-07/08). That iPhone has made splats on the phone itself (2026-12-08). | [ios.md](docs/targets/ios.md) |
 | **Desktop app**: the editor and viewer, for Windows, macOS and Linux | In code. Its window cannot capture; it can serve the web scanner to phones on its network, which no phone has opened yet. On a Mac with Apple silicon it can train a splat of a captured scan itself (*Solve on this Mac*), tried only on a synthetic capture. The universal macOS app built at `9872ccb` on 2026-11-25. A test copy with the one web client ran on a Mac on 2026-12-07/08 against a local server, and its phone sharing answered over loopback only. Sign-in has not run against a real Portal. | [desktop/README.md](desktop/README.md) |
@@ -90,8 +94,8 @@ holds each row this repository sets to its file.
 
 | Surface | Shows | Set in |
 |---|---|---|
-| iOS app, home screen | Scan | `CFBundleDisplayName` in `mobile/ios/App/App/Info.plist` |
-| Android app, launcher | Scan | `app_name` and `title_activity_main` in `mobile/android/app/src/main/res/values/strings.xml` |
+| iOS app, home screen | Companion Scan | `CFBundleDisplayName` in `mobile/ios/App/App/Info.plist` |
+| Android app, launcher | Companion Scan | `app_name` and `title_activity_main` in `mobile/android/app/src/main/res/values/strings.xml` |
 | Android app, 8th Wall build, launcher | Scan 8W | `app_name` and `title_activity_main` in `mobile/android/app/src/runtime-8thwall/res/values/strings.xml` |
 | Android app, WebXR-only build, launcher | Scan WebXR | `app_name` and `title_activity_main` in `mobile/android/app/src/runtime-webxr/res/values/strings.xml` |
 | Meta Quest app, launcher | Scan for Quest | `android:label` in `meta/app/src/main/AndroidManifest.xml` |

@@ -19,6 +19,7 @@ import { unassignedWorldWithNewestScan } from '../viewer/world-rules.ts'
 import type { ScanManifest, WorldJob, WorldProject } from '../world/types.ts'
 import { UNASSIGNED_PLACE_ID } from '../project/place-list.ts'
 import { readInventory, type InventoryThing } from '../project/room-model.ts'
+import { readRoomTiles, type RoomTiles } from '../project/room-plan.ts'
 
 /** The Place the server files scans under when none was chosen (`DEFAULT_PROJECT` in server/main.ts). */
 export const UNASSIGNED_PLACE = UNASSIGNED_PLACE_ID
@@ -353,6 +354,11 @@ export async function readFirstFrame(projectId: string, scanId: string, fetchFn:
   const read = await readJson(fetchFn, `/worlds/${encodeURIComponent(`project-${projectId}`)}/frames/${encodeURIComponent(scanId)}?limit=1`)
   const url = read.ok ? (read.value as { frames?: Array<{ rgbUrl?: unknown }> } | null)?.frames?.[0]?.rgbUrl : null
   return typeof url === 'string' ? url : null
+}
+
+/** The floor a scan saw, from its model on the server, for the Room page's rough plan (src/project/room-plan.ts). */
+export function readScanTiles(filename: string, fetchFn: typeof fetch = fetch): Promise<RoomTiles | null> {
+  return readRoomTiles(filename, (path) => fetchFn(apiUrl(path), { credentials: apiCredentials() }))
 }
 
 /** A Place's world as the server lists it (`GET /projects/:id/world`): its scans, things and jobs, for Home (wave 29). */

@@ -285,5 +285,5 @@ test('the inventory\'s row is the server\'s InventoryRow: the fields the page re
     assert.ok(server.includes(field), `InventoryRow has ${field}`)
   }
   const sample: InventoryThing[] = readInventory([row('tv', 'TV')])!
-  assert.equal(sample[0]!.positioned, true)
+  assert.ok(sample[0]!.position)
 })

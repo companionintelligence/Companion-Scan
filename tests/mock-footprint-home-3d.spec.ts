@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { SHARE_COPY, shareTitle } from '../src/ui/fp/share-copy'
 import { HOME_VIEW_COPY, notShown, openingPlace, openRoom, placeIn3d, roomThings, VIEW_COPY } from '../src/ui/fp/view-copy'
 import { roomGlb, type GlbThing } from './support/room-glb'
+import { pageZoom, pinch } from './support/touch'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -181,6 +182,16 @@ test.describe('Home in 3D', () => {
     for (const name of ['Living room', 'Kitchen', 'Hall']) await expect(plan).toContainText(name)
     await expect(plan).not.toContainText('Bedroom')
     await shot(page, 'A24-plan')
+    // Two fingers zoom the plan, not the page.
+    const drawing = plan.locator('.fp-footprint')
+    const box = (await drawing.boundingBox())!
+    const tile = async () => (await drawing.locator('rect').first().boundingBox())!.width
+    const whole = await tile()
+    await pinch(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 80, 160)
+    await expect(drawing).toHaveClass(/is-zoomed/)
+    await expect.poll(tile).toBeGreaterThan(whole * 1.5)
+    expect(await pageZoom(page)).toBe(1)
+    await shot(page, 'A24-plan-zoomed')
     await page.locator('#room-view-tool-plan').click()
 
     await page.locator('#room-view-tool-show').click()

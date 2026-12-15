@@ -365,6 +365,36 @@ test('names on a plan stay inside the frame and never overlap each other, a dot 
   assert.ok(hero.querySelectorAll('.fp-name').every((n) => n.textContent === n.textContent.toLowerCase()), 'lower case on the hero')
 })
 
+test('the arrow stands clear of the tiles, whatever the room\'s shape and reads N or Start', () => {
+  for (const [cols, rows] of [[10, 8], [8, 6], [14, 4], [4, 14], [9, 9], [1, 1]] as const) {
+    const room: FootprintRoom = { name: 'Den', cols, rows, tiles: new Array(cols * rows).fill('seen') }
+    const svg = svgOf(room, { preset: 'plan', state: 'ready', width: 379, height: 341, scale: true, scaleAt: 'bottom', compass: 0, compassStart: true })
+    const tiles = svg.querySelectorAll('.fp-seen')
+    const right = Math.max(...tiles.map((tile) => Number(tile.getAttribute('x')) + Number(tile.getAttribute('width'))))
+    const top = Math.min(...tiles.map((tile) => Number(tile.getAttribute('y'))))
+    const word = svg.querySelector('.fp-compass')!.querySelector('.fp-scale-t')!
+    assert.equal(word.textContent, 'Start')
+    const half = tableTextWidth('Start', 13) / 2
+    assert.ok(top > Number(word.getAttribute('y')) || right < Number(word.getAttribute('x')) - half, `${cols} x ${rows}: the tiles start at ${top} and end at ${right}`)
+  }
+  const north = svgOf(canonicalRoom('living'), { preset: 'plan', width: 377, compass: -20 })
+  assert.equal(north.querySelector('.fp-compass')!.querySelector('.fp-scale-t')!.textContent, 'N')
+  assert.equal(drawFootprint(doc(), canonicalRoom('living'), { preset: 'plan', width: 377, compass: -20 }).info.tile, 26, 'the design\'s room keeps its size')
+})
+
+test('the 1 m bar stands beside the room, whatever the room\'s shape', () => {
+  for (const [cols, rows] of [[8, 6], [12, 4], [10, 8], [11, 18], [3, 3]] as const) {
+    const room: FootprintRoom = { name: 'Den', cols, rows, tiles: new Array(cols * rows).fill('seen') }
+    for (const preset of ['plan', 'hero'] as const) {
+      const svg = svgOf(room, { preset, width: 377 })
+      const right = Math.max(...svg.querySelectorAll('.fp-seen').map((tile) => Number(tile.getAttribute('x')) + Number(tile.getAttribute('width'))))
+      const bar = Number(/^M([\d.]+)/.exec(svg.querySelector('.fp-scale')!.getAttribute('d')!)![1])
+      assert.ok(bar > right, `${preset} ${cols} x ${rows}: the bar starts at ${bar}, the room ends at ${right}`)
+    }
+  }
+  assert.equal(drawFootprint(doc(), canonicalRoom('living'), { preset: 'plan', width: 377 }).info.tile, 26, 'the design\'s room keeps its size')
+})
+
 test('a name is text, never markup', () => {
   const room: FootprintRoom = {
     name: '<b>Den</b>',

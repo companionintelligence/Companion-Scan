@@ -27,6 +27,7 @@ import {
   type FootprintRoom,
   type FootprintThing,
 } from './footprint.ts'
+import { PlanZoom } from './plan-zoom.ts'
 import { openSheet, type SheetHandle } from './sheet.ts'
 import { showToast, type ToastKind } from './toast.ts'
 
@@ -262,14 +263,18 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     if (on) doc.defaultView?.navigator?.vibrate?.(10)
   }
 
+  let mapZoom = new PlanZoom()
   const drawMapSheet = (nowMs: number): void => {
     if (!mapView || !lastRoom) return
-    mapView.draw(lastRoom.room, { ...lastRoom.options }, nowMs)
+    const { tile } = mapView.draw(lastRoom.room, { ...lastRoom.options, view: mapZoom.view }, nowMs)
+    mapZoom.drawn(tile)
   }
 
   const openMap = (): void => {
     if (mapSheet?.open) return
     mapView = new FootprintView(doc, 'map')
+    mapZoom = new PlanZoom()
+    mapZoom.attach(mapView.el, () => drawMapSheet(performance.now()))
     const legend = fpFootprintLegend(doc)
     mapSheet = openSheet(doc, {
       title: CAMERA_COPY.mapTitle,

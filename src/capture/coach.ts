@@ -26,6 +26,12 @@ export const COACH_LONG_WALK_MS = 8 * 60_000
 export const COACH_CATCHING_UP_MS = 10_000
 /** A second recovery this soon after Tracking slipped was said is the same slip, and isn't said again. */
 export const COACH_SLIPPED_MERGE_MS = 8_000
+/**
+ * Mirrors and glass is said for one hold and then not again for this long. The sign for it is only how much light and
+ * dark one photo has in it: on two walks of an office (2026-12-15) it fired on 115 of 155 photos and the line was up
+ * for 46% of the second walk over the floor's progress.
+ */
+export const COACH_MIRRORS_EVERY_MS = 60_000
 /** A frame failed and none has been sent since, for this long: photos for 3D aren't reaching the server. */
 export const SENDING_STALL_MS = 10_000
 
@@ -179,6 +185,7 @@ export class Coach {
   private lostSeen = false
   private slippedOwed = false
   private slippedAt: number | null = null
+  private mirrorsAt: number | null = null
   private shifts = 0
 
   update(signals: CoachSignals, now: number): CoachLine {
@@ -200,8 +207,10 @@ export class Coach {
       this.lostSeen = false
       recovered()
     }
+    const mirrorsFor = this.mirrorsAt === null ? null : now - this.mirrorsAt
     const input: CoachInput = {
       ...signals,
+      reflective: signals.reflective && (mirrorsFor === null || mirrorsFor < COACH_HOLD_MS || mirrorsFor >= COACH_MIRRORS_EVERY_MS),
       sinceFirstPoseMs,
       catchingUp: this.unreadSince !== null && now - this.unreadSince >= COACH_CATCHING_UP_MS,
       slipped: this.slippedOwed,
@@ -220,6 +229,7 @@ export class Coach {
       this.slippedOwed = false
       this.slippedAt = now
     }
+    if (next.id === 'mirrors') this.mirrorsAt = now
     this.shown = next
     this.shownAt = now
     return next

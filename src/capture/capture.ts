@@ -7,6 +7,7 @@
  *   3. Returns { blob, pose, timestamp } to the caller
  */
 import type { ARProvider } from '../ar/provider'
+import { captureWhenFree } from '../ar/provider-plumbing.ts'
 import { FRAME_JPEG_MAX_LONG_EDGE_PX, FRAME_JPEG_QUALITY, blobToDataUrl, encodeFrameJpeg } from './frame-image.ts'
 
 export interface CaptureResult {
@@ -48,7 +49,7 @@ export class CaptureModule {
   }
 
   async capture(timeoutMs = 4000): Promise<CaptureResult> {
-    const frame = await this.provider.captureFrame(timeoutMs)
+    const frame = await captureWhenFree((left) => this.provider.captureFrame(left), timeoutMs)
     const { pixels, width, height, pose, timestamp } = frame
 
     // Downscaled to maxLongEdgePx and encoded as JPEG (./frame-image.ts, which the keyframes use too): small, good for

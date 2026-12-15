@@ -80,6 +80,7 @@ import type { TrackingStatus } from './tracking-quality'
 import { FrameEpochTracker, type FrameDiscontinuity, type FrameDiscontinuityListener, type TrackingDiagnostics } from './frame-epoch.ts'
 import { FIRST_POSE_TIMEOUT_MS, firstFrameVerdict, startFailureVerdict, type PreflightVerdict, reportedStartFailure } from './preflight.ts'
 import { poseDistance, usefulWorldPoint } from './point-filter.ts'
+import { CAPTURE_PENDING_MESSAGE } from './provider-plumbing.ts'
 import { imagePointToViewportPoint, type ImageHitTestContract, type ViewSize } from '../spatial/resolver.ts'
 import type { ScaleKind, ScaleMode } from '../world/scale-mode.ts'
 import {
@@ -1147,7 +1148,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     if (this.delegate) return this.delegate.captureFrame(timeoutMs)
     this.refuseAfterFailure()
     if (!this.plugin || !this.nativeRunning) throw new Error('Native AR is not running')
-    if (this.captureInFlight) throw new Error('Capture already pending')
+    if (this.captureInFlight) throw new Error(CAPTURE_PENDING_MESSAGE)
     this.captureInFlight = true
     // In the same call as the JPEG, so the two are of one camera frame.
     const wantDepth = request?.depth === true && this.depthRunning

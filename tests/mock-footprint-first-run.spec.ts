@@ -258,6 +258,30 @@ test.describe('the first run', () => {
     await expect.poll(() => opened.length, { timeout: 15_000, message: 'a keyframe session opened on the server' }).toBeGreaterThan(0)
   })
 
+  test('the first server opens the outbox without loading the page again, so the first walk is kept until it is sent', async ({ page, baseURL }) => {
+    // The app's own bundle is https://localhost with no port. Only there does a page have no server at all, so the dev
+    // page is served at that address, file by file.
+    await androidApp(page)
+    await page.route('https://localhost/**', async (route) => {
+      const url = new URL(route.request().url())
+      await route.fulfill({ response: await route.fetch({ url: `${new URL(baseURL!).origin}${url.pathname}${url.search}` }) })
+    })
+    await scanServer(page)
+    const outboxes = () => page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name).filter((name) => name === 'companion-scan-outbox').length)
+    await page.goto('https://localhost/?mock=xr8&firstrun=welcome')
+    await bootReady(page)
+    await expect(page.locator('html')).toHaveClass(/scan-no-server/)
+    expect(await outboxes(), 'nothing is kept for a server there is none of').toBe(0)
+
+    await page.getByRole('button', { name: 'Type the address' }).click()
+    const sheet = page.locator('.fp-sheet.fp-address')
+    await sheet.getByRole('textbox', { name: 'Address' }).fill(HOST)
+    await sheet.getByRole('button', { name: 'Connect' }).click()
+    await expect(page.locator('.fp-page.fp-first-room')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('html')).not.toHaveClass(/scan-no-server/)
+    await expect.poll(outboxes, { message: 'the outbox is open' }).toBe(1)
+  })
+
   test('A02b: a typed server with sign-in on asks which sign-in and Cancel leaves the welcome page', async ({ page }) => {
     await androidApp(page)
     await scanServer(page, { signIn: true })

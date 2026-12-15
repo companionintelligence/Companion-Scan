@@ -42,11 +42,20 @@ test('before the capture the status is neutral, and "saved, not placed" appears 
   assert.doesNotMatch(main, /Unstable tracking/)
   const docStart = main.indexOf('async function doCapture()')
   const taken = main.indexOf('await capture.capture(CAPTURE_FRAME_TIMEOUT_MS)', docStart)
-  const neutral = main.indexOf("overlay.setStatus('Capturing…', 'sticky')", docStart)
+  const neutral = main.indexOf("overlay.setStatus('Capturing…', 'sticky', { toast: !autoCapture.enabled })", docStart)
   assert.ok(docStart > 0 && taken > docStart, 'the capture call sits in doCapture')
   assert.ok(neutral > docStart && neutral < taken, 'a neutral line is shown before the capture runs')
   assert.doesNotMatch(main.slice(docStart, taken), /UNPLACED_STATUS/, 'the saved-not-placed line is not shown before the capture')
   assert.ok(main.indexOf("overlay.setStatus(UNPLACED_STATUS, 'sticky')", taken) > taken, 'the saved-not-placed line comes after the capture succeeds')
+})
+
+// On a walk that takes its own photos these came up again with every photo, over the coach line that says the same.
+test('a photo auto-capture took puts no toast over the camera, for being taken or for its light', () => {
+  const main = read('src/main.ts')
+  for (const line of ['⚠ Low light\\n• Add lighting', '⚠ Reflective surface\\n• Shift the angle']) {
+    assert.ok(main.includes(`overlay.setStatus('${line}', 'sticky', { toast: false })`), line)
+  }
+  assert.match(main, /if \(priority === 'sticky' && wanted && cameraHud\) \{/)
 })
 
 test('the AR-runtime failure reason reaches the start screen, not only the overlay beneath it', () => {

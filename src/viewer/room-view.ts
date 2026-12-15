@@ -8,7 +8,8 @@
 import { backStack, type BackStack, type LayerHandle } from '../ui/fp/back-stack.ts'
 import { fpButton } from '../ui/fp/button.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
-import { fpFootprint, fpPlacePlan, type FootprintRoom, type PlacedRoom } from '../ui/fp/footprint.ts'
+import { drawFootprint, drawPlacePlan as placePlanSvg, type FootprintRoom, type PlacedRoom } from '../ui/fp/footprint.ts'
+import { PlanZoom } from '../ui/fp/plan-zoom.ts'
 import { photoOf, ROOM_COPY } from '../ui/fp/room-copy.ts'
 import { fpSegmented } from '../ui/fp/segmented.ts'
 import { openSheet, type SheetHandle } from '../ui/fp/sheet.ts'
@@ -31,6 +32,7 @@ import {
   thingAdded,
   thingMoved,
   thingRemoved,
+  thingsHere,
   thingWhere,
   thisWall,
   VIEW_COPY,
@@ -38,7 +40,7 @@ import {
 } from '../ui/fp/view-copy.ts'
 import type { LucideName } from '../ui/icons.ts'
 import type { PhotoCrop } from '../project/room-model.ts'
-import { STILL_OPENING_MS, thingQuestion, thingRows, type ViewThing } from './room-view-model.ts'
+import { chipWords, STILL_OPENING_MS, thingQuestion, thingRows, viewThingUnsure, type ViewThing } from './room-view-model.ts'
 
 export type ViewMode = 'dots' | 'model' | 'photoReal'
 export type ShowLayer = 'things' | 'names' | 'floorTiles' | 'path' | 'photos' | 'surfaces' | 'lidar' | 'floorGrid' | 'map' | 'marks'
@@ -57,8 +59,8 @@ export interface PlanView {
   room: FootprintRoom
   /** Each wall's length in metres, in `room.walls`' order. Empty when no floor plan is built. */
   wallLengths: readonly number[]
-  /** Degrees clockwise from up, when the place has a heading. */
-  compass?: number
+  /** The arrow's degrees clockwise from up and whether it points north or the way the walk started. */
+  compass: { deg: number, north: boolean }
   floorPlan: 'ready' | 'none' | 'needs-model'
 }
 
@@ -91,7 +93,7 @@ export interface HomeViewHost {
   roomShown(id: string): boolean
   showRoom(id: string, on: boolean): void
   /** The place plan: the lined-up rooms' tiles at one scale. */
-  plan(): { rooms: PlacedRoom[], compass?: number } | null
+  plan(): { rooms: PlacedRoom[] } | null
 }
 
 export interface RoomViewHost {
@@ -177,6 +179,8 @@ export interface RoomView {
   /** The room is drawn. */
   ready(): void
   openThing(thing: ViewThing): void
+  /** A count bubble was tapped: its things in a list, each opening as its own dot would. */
+  openThings(things: ReadonlyArray<{ thing: ViewThing, open: () => void }>): void
   /** A measure tap landed (or missed). */
   measured(): void
   /** The camera moved: the compass needle's angle, whether north is known and the scale bar's words. */
@@ -189,6 +193,8 @@ export interface RoomView {
   placed(name: string | null): void
   /** Whether a placing plate is up, so a tap goes to the Add tool. */
   readonly isPlacing: boolean
+  /** Whether a thing is being moved: a tap then opens nothing else. */
+  readonly isMoving: boolean
   readonly mode: ViewMode
   /** Home in 3D: the layer the rooms' name plates are drawn in, over the stage. */
   readonly roomsLayer: HTMLElement
@@ -374,6 +380,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   function setTool(next: Tool): void {
     if (tool === 'measure' && next !== 'measure') host.measure.stop()
     if (placingIntent && next !== null) cancelPlacing()
+    if (next !== null) moving?.dismiss()
     tool = next
     for (const key of ['plan', 'measure'] as const) {
       const button = toolButtons.get(key)!
@@ -446,6 +453,21 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   }
 
   // ── Plan (A21) ─────────────────────────────────────────────────────────────
+  const planZoom = new PlanZoom()
+
+  /** A plan that zooms under two fingers: `draw` makes it again for what is looked at. */
+  function zoomedPlan(kind: 'plan' | 'place', draw: () => { svg: SVGSVGElement, tile: number }): HTMLElement {
+    const drawing = h(doc, 'div', `fp-footprint is-${kind}`)
+    const redraw = (): void => {
+      const { svg, tile } = draw()
+      drawing.replaceChildren(svg)
+      planZoom.drawn(tile)
+    }
+    redraw()
+    planZoom.attach(drawing, redraw)
+    return drawing
+  }
+
   function drawPlan(which: 'rough' | 'floor', tapped?: number): void {
     if (home) {
       drawPlacePlan()
@@ -464,6 +486,8 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       onChange: (index) => drawPlan(index === 0 ? 'rough' : 'floor'),
     }))
     planStage.replaceChildren()
+    // A tapped wall is drawn where the plan was being looked at. Anything else starts from the whole plan.
+    if (tapped === undefined) planZoom.reset()
     if (!view) {
       planStage.append(h(doc, 'p', 'room-view-plan-caption', {}, [VIEW_COPY.planNotBuilt]))
       return
@@ -471,9 +495,12 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     const width = Math.max(200, Math.min(planStage.clientWidth || doc.documentElement.clientWidth || 411, 520) - 32)
     if (which === 'rough') {
       planStage.append(
-        h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-rough' }, [fpFootprint(doc, { ...view.room, walls: undefined }, {
-          preset: 'plan', state: 'ready', width, height: Math.round(width * 0.9), names: 8, scale: true, scaleAt: 'bottom',
-          ...(view.compass === undefined ? {} : { compass: view.compass }),
+        h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-rough' }, [zoomedPlan('plan', () => {
+          const { svg, info } = drawFootprint(doc, { ...view.room, walls: undefined }, {
+            preset: 'plan', state: 'ready', width, height: Math.round(width * 0.9), names: 8, scale: true, scaleAt: 'bottom',
+            compass: view.compass.deg, compassStart: !view.compass.north, view: planZoom.view,
+          })
+          return { svg, tile: info.tile }
         })]),
         h(doc, 'p', 'room-view-plan-caption', {}, [VIEW_COPY.roughCaption]),
       )
@@ -491,9 +518,12 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       ]))
       return
     }
-    const drawing = fpFootprint(doc, view.room, {
-      preset: 'plan', state: 'ready', width, height: Math.round(width * 0.9), names: false, walls: true, tileOpacity: 0.25,
-      ...(tapped === undefined ? {} : { wallTap: tapped }),
+    const drawing = zoomedPlan('plan', () => {
+      const { svg, info } = drawFootprint(doc, view.room, {
+        preset: 'plan', state: 'ready', width, height: Math.round(width * 0.9), names: false, walls: true, tileOpacity: 0.25,
+        ...(tapped === undefined ? {} : { wallTap: tapped }), view: planZoom.view,
+      })
+      return { svg, tile: info.tile }
     })
     // A wall is a 3 px line: a tap picks the nearest one within 24 px.
     drawing.addEventListener('click', (event) => {
@@ -531,8 +561,11 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       return
     }
     const width = Math.max(200, Math.min(planStage.clientWidth || doc.documentElement.clientWidth || 411, 520) - 32)
+    planZoom.reset()
     planStage.append(
-      h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-place' }, [fpPlacePlan(doc, view.rooms, { place: host.roomName(), width, height: Math.round(width * 1.1) })]),
+      h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-place' }, [
+        zoomedPlan('place', () => placePlanSvg(doc, view.rooms, { place: host.roomName(), width, height: Math.round(width * 1.1), view: planZoom.view })),
+      ]),
       h(doc, 'p', 'room-view-plan-caption', {}, [VIEW_COPY.roughCaption]),
     )
   }
@@ -725,6 +758,31 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     thingSheet = sheet
   }
 
+  function openThings(things: ReadonlyArray<{ thing: ViewThing, open: () => void }>): void {
+    if (placingIntent) return
+    const sheet = openSheet(doc, {
+      title: thingsHere(things.length),
+      body: things.map(({ thing, open }) => {
+        const photo = h(doc, 'span', 'fp-row-thumb room-view-things-photo', { 'aria-hidden': 'true' })
+        void host.thing.photo(thing).then((url) => {
+          if (url) photo.style.backgroundImage = `url("${url}")`
+        })
+        const row = h(doc, 'button', 'fp-row has-thumb is-tap', { type: 'button' }, [
+          photo,
+          h(doc, 'span', 'fp-row-title', {}, [chipWords(thing.name, viewThingUnsure(thing))]),
+          iconEl(doc, 'chevron-right'),
+        ])
+        row.addEventListener('click', () => {
+          sheet.close()
+          open()
+        })
+        return row
+      }),
+      className: 'room-view-sheet room-view-things',
+    }, stack)
+    sheet.element.id = 'room-view-things'
+  }
+
   async function renameThing(thing: ViewThing): Promise<void> {
     const name = await askThingName(doc, { value: thing.name, action: VIEW_COPY.save }, stack)
     if (!name || name === thing.name) return
@@ -751,21 +809,28 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   }
 
   // ── Moving (A22) ───────────────────────────────────────────────────────────
+  let moving: LayerHandle | null = null
   function startMoving(thing: ViewThing): void {
     setTool(null)
     host.thing.move(thing)
+    // Back is Cancel and so is opening a tool: the plate and the thing's arrows never stay under something else.
+    let saved = false
+    const layer = stack.push({ close: () => {
+      if (moving === layer) moving = null
+      clearPlate()
+      if (!saved) host.thing.moveCancel()
+    } })
+    moving = layer
     const done = fpButton(doc, { label: VIEW_COPY.done, kind: 'primary', onClick: () => {
       done.disabled = true
       void host.thing.moveDone().then((ok) => {
-        clearPlate()
+        saved = true
+        layer.dismiss()
         if (ok) showToast(doc, { message: thingMoved(thing.name), kind: 'plain', icon: 'circle-check', action: { label: VIEW_COPY.undo, run: () => host.thing.undo() }, above: tools }, options.toastClock)
       })
     } })
     done.id = 'room-view-move-done'
-    const cancel = fpButton(doc, { label: VIEW_COPY.cancel, onClick: () => {
-      host.thing.moveCancel()
-      clearPlate()
-    } })
+    const cancel = fpButton(doc, { label: VIEW_COPY.cancel, onClick: () => layer.dismiss() })
     showPlate([
       h(doc, 'p', 'room-view-plate-context', {}, [thing.name]),
       h(doc, 'p', 'room-view-plate-title', {}, [VIEW_COPY.moving]),
@@ -784,6 +849,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   return {
     element: root,
     get isPlacing() { return placingIntent !== null },
+    get isMoving() { return moving !== null },
     get mode() { return mode },
     roomsLayer,
     named() {
@@ -836,6 +902,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       }
     },
     openThing,
+    openThings,
     measured: renderMeasure,
     frame(needleRad, northKnown, scaleText) {
       compass.style.setProperty('--needle', `${needleRad}rad`)

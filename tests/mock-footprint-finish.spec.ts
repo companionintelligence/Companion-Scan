@@ -15,7 +15,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { startArScan } from './support/start-scan'
 import { finishSheet, keepScanning, openFinish, saveFrom } from './support/finish'
-import { PLACE_SELECTION_SESSION_KEY, PROJECTS_DB_NAME } from '../src/shared/storage-keys'
+import { PLACE_SELECTION_SESSION_KEY, PROJECTS_DB_NAME, SCAN_DB_NAME } from '../src/shared/storage-keys'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -90,6 +90,23 @@ async function places(page: Page, start: Place[]) {
 /** The place Home showed last time, as the app keeps it: the walk saves into it. */
 async function remember(page: Page, projectId: string): Promise<void> {
   await page.addInitScript(([key, id]) => localStorage.setItem(key!, JSON.stringify({ projectId: id })), [PLACE_SELECTION_SESSION_KEY, projectId])
+}
+
+/** The walks with things in them that this phone keeps a record of, read from the scanner's own database. */
+async function walksKept(page: Page): Promise<number> {
+  return page.evaluate((name) => new Promise<number>((resolve, reject) => {
+    const open = indexedDB.open(name)
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const all = db.transaction('sessions', 'readonly').objectStore('sessions').getAll()
+      all.onerror = () => reject(all.error)
+      all.onsuccess = () => {
+        db.close()
+        resolve((all.result as Array<{ detections: unknown[] }>).filter((walk) => walk.detections.length > 0).length)
+      }
+    }
+  }), SCAN_DB_NAME)
 }
 
 /** A walk in a remembered place opens with the place's calibration card over the camera; these tests go on without it. */
@@ -191,12 +208,14 @@ test.describe('Finish, saving and sending', () => {
     expect(metadata['projectId']).toBe('home')
     expect(metadata['areaId']).toBe(added!.areaId)
 
+    expect(await walksKept(page), 'the phone keeps the walk until the server has it').toBe(1)
     answer()
     // A17c: the room's page, with the toast over it. Back goes to Home on the place, with the room's row.
     const room = page.locator('#room-page')
     await expect(page.locator('#room-page-title')).toHaveText('Living room', { timeout: 30_000 })
     await expect(page.locator('.fp-toast').last()).toHaveText('Living room saved')
     await shot(page, 'A17c-saved')
+    await expect.poll(() => walksKept(page), { message: 'the server has the walk, so the phone\'s copy went' }).toBe(0)
     await page.goBack()
     await expect(room).toHaveCount(0)
     await expect(page.locator('#start-ar-btn')).toBeVisible()
@@ -288,6 +307,12 @@ test.describe('Finish, saving and sending', () => {
     await expect(page.locator('#room-page-title')).toHaveText('Kitchen', { timeout: 30_000 })
     await expect(page.locator('.fp-toast', { hasText: 'saved' }), 'the sheet has said it').toHaveCount(0)
     await shot(page, 'A17d-room-page')
+    // Not sent yet, so the phone's record of the walk stays. It goes once the upload gets through.
+    expect(await walksKept(page)).toBe(1)
+    await page.unroute('**/upload-scan')
+    await page.route('**/upload-scan', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-kitchen.glb' }) }))
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect.poll(() => walksKept(page), { timeout: 15_000 }).toBe(0)
   })
 
   test('A17e: a server that refuses the scan keeps it on this phone, with Details, Scans on this phone and Delete', async ({ page }) => {
@@ -332,6 +357,7 @@ test.describe('Finish, saving and sending', () => {
     await shot(page, 'A17f-scans-on-this-phone-dark')
     await page.emulateMedia({ colorScheme: 'light' })
 
+    expect(await walksKept(page)).toBe(1)
     await row.getByRole('button', { name: 'Delete' }).click()
     const confirm = page.locator('dialog.fp-confirm[open]:not(.is-closing)')
     await expect(confirm.locator('.fp-sheet-title')).toHaveText('Delete this scan?')
@@ -339,6 +365,7 @@ test.describe('Finish, saving and sending', () => {
     await expect(confirm.getByRole('button', { name: 'Keep it' })).toBeFocused()
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(outbox.locator('.fp-outbox-none')).toHaveText('No scan is kept on this phone.')
+    await expect.poll(() => walksKept(page), { message: 'Delete takes the walk\'s photos and things too' }).toBe(0)
 
     // Back goes to Home.
     await page.goBack()

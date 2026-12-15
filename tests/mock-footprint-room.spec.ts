@@ -4,10 +4,13 @@
  * walk sends it: a tag edit, a job, a comment, the place written whole, a scan deleted.
  *
  * The Scan server is routed in the page, as tests/mock-footprint-home.spec.ts routes it, so the page reads a place with
- * rooms and the inventory the design draws without a real scan behind them.
+ * rooms and the inventory the design draws without a real scan behind them. Set SHOTS to a folder to keep pictures.
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { join } from 'node:path'
 import { ROOM_COPY, roomMeta } from '../src/ui/fp/room-copy'
+import { roomGlb } from './support/room-glb'
+import { doubleTap, moveFingers, pageZoom, pinch } from './support/touch'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -172,6 +175,96 @@ async function openRoom(page: Page, name = 'Living room'): Promise<void> {
 
 test.describe('The Room page', () => {
   test.setTimeout(90_000)
+
+  test('A18: the plan is the walk\'s floor with its things on it, read from the scan\'s model', async ({ page }) => {
+    const state = await scanServer(page)
+    // Where things stand in the model's 4 x 3 m room, whose middle is its origin.
+    const spots: Record<string, { x: number, z: number }> = { TV: { x: 0, z: -1.4 }, Desk: { x: 1.3, z: 1.1 }, Cabinet: { x: 1.2, z: -1 }, Lamp: { x: -1.6, z: 1.2 }, toy: { x: -0.4, z: 0.2 } }
+    state.inventory = state.inventory.map((item) => ({ ...item, ...(spots[item.label] ? { position: { x: spots[item.label]!.x, y: 0, z: spots[item.label]!.z } } : {}) }))
+    await page.route(/\/scans\/s-living\.glb$/, (route: Route) => (route.request().method() === 'GET'
+      ? route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb([]) })
+      : route.fallback()))
+    await openRoom(page)
+    const plan = page.locator('#room-page-plan')
+    const drawing = plan.locator('svg')
+    await expect(drawing).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('#room-page-plan-caption')).toHaveText(ROOM_COPY.planCaption)
+    // 8 x 6 half metre tiles, at the plan's height and the page's width, with the 1 m bar.
+    await expect(drawing.locator('.fp-seen')).toHaveCount(48)
+    expect((await plan.boundingBox())!.height).toBe(240)
+    expect((await drawing.boundingBox())!.width).toBeLessThanOrEqual((await plan.boundingBox())!.width)
+    await expect(drawing).toContainText('1 m')
+    // The sure things are named, the one to check is a dot and the one with no spot is not on it.
+    await expect(drawing.locator('.fp-dot')).toHaveCount(5)
+    for (const name of ['TV', 'Desk', 'Cabinet', 'Lamp']) await expect(drawing).toContainText(name)
+    await expect(drawing).not.toContainText('Toy')
+    await expect(drawing).not.toContainText('Curtain')
+    const shots = process.env['SHOTS']
+    if (shots) await page.screenshot({ path: join(shots, 'A18-plan.png') })
+
+    await page.locator('#room-page-check .fp-row').first().getByRole('button', { name: ROOM_COPY.remove }).click()
+    await expect(drawing.locator('.fp-dot')).toHaveCount(4)
+  })
+
+  test('A18: two fingers zoom the plan and not the page; one moves it, a double tap shows it all and then scrolls the page', async ({ page }) => {
+    await scanServer(page)
+    await page.route(/\/scans\/s-living\.glb$/, (route: Route) => (route.request().method() === 'GET'
+      ? route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb([]) })
+      : route.fallback()))
+    await openRoom(page)
+    const frame = page.locator('#room-page-plan > .fp-footprint')
+    const tile = frame.locator('.fp-seen').first()
+    await expect(tile).toBeVisible({ timeout: 15_000 })
+    const whole = (await tile.boundingBox())!
+    const box = (await page.locator('#room-page-plan').boundingBox())!
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    const scrolled = () => page.evaluate(() => [...document.querySelectorAll('*')].reduce((sum, el) => sum + el.scrollTop, 0))
+
+    await pinch(page, middle, 80, 150)
+    await expect(frame).toHaveClass(/is-zoomed/)
+    await expect.poll(async () => (await tile.boundingBox())!.width).toBeGreaterThan(whole.width * 1.5)
+    expect(await pageZoom(page), 'the page keeps its size').toBe(1)
+    const shots = process.env['SHOTS']
+    if (shots) await page.screenshot({ path: join(shots, 'A18-plan-zoomed.png') })
+
+    // Zoomed in, one finger moves the plan and the page stays where it is.
+    const before = (await tile.boundingBox())!
+    await moveFingers(page, [middle], [{ x: middle.x + 40, y: middle.y + 50 }])
+    await expect.poll(async () => (await tile.boundingBox())!.y).toBeGreaterThan(before.y + 20)
+    expect(await scrolled()).toBe(0)
+
+    // A double tap goes back to the whole plan and another zooms to the spot.
+    await doubleTap(page, middle)
+    await expect(frame).not.toHaveClass(/is-zoomed/)
+    await expect.poll(async () => Math.round((await tile.boundingBox())!.width)).toBe(Math.round(whole.width))
+    await page.waitForTimeout(400)
+    await doubleTap(page, middle)
+    await expect(frame).toHaveClass(/is-zoomed/)
+    await page.waitForTimeout(400)
+    await pinch(page, middle, 200, 40)
+    await expect(frame).not.toHaveClass(/is-zoomed/)
+
+    // The whole plan leaves one finger to the page, which scrolls.
+    await moveFingers(page, [middle], [{ x: middle.x, y: middle.y - 150 }])
+    await expect.poll(scrolled).toBeGreaterThan(50)
+    await expect(frame).not.toHaveClass(/is-zoomed/)
+
+    // Off the plan a pinch is the page's own, for anyone who needs it bigger (WCAG 1.4.4).
+    const caption = (await page.locator('#room-page-things').boundingBox())!
+    await pinch(page, { x: caption.x + caption.width / 2, y: caption.y + 12 }, 80, 160)
+    await expect.poll(() => pageZoom(page)).toBeGreaterThan(1.2)
+    await expect(frame).not.toHaveClass(/is-zoomed/)
+  })
+
+  test('A18: a model that can\'t be read leaves the empty plan, with no caption', async ({ page }) => {
+    await scanServer(page)
+    const asked = page.waitForResponse(/\/scans\/s-living\.glb$/)
+    await page.route(/\/scans\/s-living\.glb$/, (route: Route) => (route.request().method() === 'GET' ? route.fulfill({ status: 404, json: {} }) : route.fallback()))
+    await openRoom(page)
+    await asked
+    await expect(page.locator('#room-page-plan.is-empty')).toBeVisible()
+    await expect(page.locator('#room-page-plan-caption')).toBeHidden()
+  })
 
   test('A18: a room on Home opens its page, with the head, news, plan, things, Check these, Make more, scans and notes', async ({ page }) => {
     await scanServer(page)

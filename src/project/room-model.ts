@@ -12,7 +12,9 @@
 import type { ServerStages } from '../shared/server-capabilities.ts'
 import { jobProblem, type JobProblem } from './job-problem.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
-import type { Project, ReviewComment, ScanManifest, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
+import { invertAffine } from '../world/anchor-placement.ts'
+import { identityMatrix, transformPoint } from '../world/geo.ts'
+import type { Project, ReviewComment, ScanManifest, Vec3, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
 import { fromPictures, homeModel, leadScan, NO_ROOM_ID, scanBuilding, scanBuilt, scansInRoom, sizeKnown, type HomeRoom, type WaitingScan } from './home-model.ts'
 
 /** Under this, a find nobody named is one to check (`LOW_CONFIDENCE`, src/viewer/scan-health.ts, as the walk's Things). */
@@ -67,8 +69,10 @@ export interface InventoryThing {
   labelSource: 'person' | 'scan'
   description: string | null
   confidence: number | null
-  /** Null for a thing the capture could only guess the position of. */
-  positioned: boolean
+  /** Where it stands in the place's frame, in metres. Null for a thing the capture could only guess the position of. */
+  position: Vec3 | null
+  /** How big the AI says it is, in metres corner to corner; 0 when it didn't say. A plan names the biggest first. */
+  size: number
   scanId: string
   scanIds: string[]
   photo: RoomPhoto | null
@@ -79,6 +83,17 @@ export interface RoomThing extends InventoryThing {
   objectId: string | null
   /** The scan file the tag edit is sent to. */
   filename: string | null
+}
+
+/** A thing on the room's rough plan: where it stands on the floor, in the frame of the walk the plan is drawn from. */
+export interface PlanThing {
+  id: string
+  label: string
+  x: number
+  z: number
+  size: number
+  confidence: number | null
+  unsure: boolean
 }
 
 export interface RoomScan {
@@ -127,6 +142,8 @@ export interface RoomModel {
   buildingShape: boolean
   /** Null while the inventory is not read (or couldn't be). */
   things: { sure: RoomThing[], unsure: RoomThing[], notFound: RoomThing[] } | null
+  /** The things the room's lead scan saw, for its rough plan. Empty while the inventory is not read. */
+  onPlan: PlanThing[]
   /** Null when the server's report isn't known. */
   make: MakeRow[] | null
   /** The walk the room stands on sent no photos for 3D, which a job here needs: the page says so over Make more. */
@@ -210,13 +227,36 @@ export function readInventory(value: unknown): InventoryThing[] | null {
       labelSource: row['labelSource'] === 'person' ? 'person' : 'scan',
       description: text(row['description']),
       confidence: num(row['confidence']),
-      positioned: row['position'] !== null && typeof row['position'] === 'object',
+      position: readVec(row['position']),
+      size: sizeOf(row['facts']),
       scanId,
       scanIds,
       photo: readPhoto(photos[0]),
     })
   }
   return things
+}
+
+function readVec(value: unknown): Vec3 | null {
+  if (value === null || typeof value !== 'object') return null
+  const [x, y, z] = ['x', 'y', 'z'].map((axis) => num((value as Record<string, unknown>)[axis]))
+  return x === null || y === null || z === null ? null : { x: x!, y: y!, z: z! }
+}
+
+function sizeOf(facts: unknown): number {
+  if (facts === null || typeof facts !== 'object') return 0
+  return Math.hypot(...['lengthMm', 'widthMm', 'heightMm'].map((side) => num((facts as Record<string, unknown>)[side]) ?? 0)) / 1000
+}
+
+/** The things `scan` saw, where they stand in its own frame: a place's positions taken back through where the scan stands. */
+function thingsOnPlan(scan: ScanManifest | undefined, things: readonly InventoryThing[]): PlanThing[] {
+  const back = scan ? invertAffine(scan.localToWorld?.length === 16 ? scan.localToWorld : identityMatrix()) : null
+  if (!scan || !back) return []
+  return things.flatMap((thing) => {
+    if (!thing.position || !thing.scanIds.includes(scan.scanId)) return []
+    const { x, z } = transformPoint(back, thing.position)
+    return [{ id: thing.id, label: thing.label, x, z, size: thing.size, confidence: thing.confidence, unsure: thingIsUnsure(thing) }]
+  })
 }
 
 /** The tag id in a scan object's row id, `<scanId>:<objectId>:lod`, or null for another kind of row. */
@@ -284,7 +324,7 @@ export function roomModel(input: {
     }))[0]
   if (!room) return null
   if (!world) {
-    return { room, lineUp: 'lined-up', lineUpNews: false, scans: [], lead: null, fromPictures: false, shapeOnly: false, buildingShape: false, things: null, make: null, noPhotos: false, notes: [] }
+    return { room, lineUp: 'lined-up', lineUpNews: false, scans: [], lead: null, fromPictures: false, shapeOnly: false, buildingShape: false, things: null, onPlan: [], make: null, noPhotos: false, notes: [] }
   }
   const own = scansInRoom(place, world, roomId)
   const scans = own.map((scan): RoomScan => ({
@@ -310,9 +350,9 @@ export function roomModel(input: {
         return { ...row, objectId, filename: objectId ? byScan.get(row.scanId) ?? null : null }
       })
     things = {
-      sure: mine.filter((row) => row.positioned && !thingIsUnsure(row)),
-      unsure: mine.filter((row) => row.positioned && thingIsUnsure(row)),
-      notFound: mine.filter((row) => !row.positioned),
+      sure: mine.filter((row) => row.position && !thingIsUnsure(row)),
+      unsure: mine.filter((row) => row.position && thingIsUnsure(row)),
+      notFound: mine.filter((row) => !row.position),
     }
   }
 
@@ -340,6 +380,8 @@ export function roomModel(input: {
     fromPictures: own.length > 0 && own.every(fromPictures),
     shapeOnly: shapeOnly(own),
     buildingShape: underWay.length > 0 && underWay.every(fromPictures),
-    things, make, noPhotos: make?.some((row) => row.state === 'needs-photos') ?? false, notes,
+    things,
+    onPlan: thingsOnPlan(leading, input.inventory ?? []),
+    make, noPhotos: make?.some((row) => row.state === 'needs-photos') ?? false, notes,
   }
 }

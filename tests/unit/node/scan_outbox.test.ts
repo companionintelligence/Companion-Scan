@@ -609,6 +609,21 @@ test('the list is newest first, and only the last SYNCED_KEPT synced scans stay,
   assert.equal(h.memory.bodies.size, 0)
 })
 
+test('the save that ends a walk marks its row with the walk and the mark outlives the send and a reload', async () => {
+  const page = harness({ online: false })
+  await page.outbox.capture(scan('a', { walk: { sessionId: 'sess-abc', arRunId: 'run-1' } }))
+  await page.outbox.capture(scan('b', { autoSaved: true }))
+  page.setOnline(true)
+  await page.outbox.flush('online')
+  await settle()
+  const reloaded = harness({ store: page.memory })
+  const rows = await reloaded.outbox.list()
+  assert.deepEqual(rows.map((one) => [one.filename, one.state, one.walk]), [
+    ['room-scan-a.glb', 'synced', { sessionId: 'sess-abc', arRunId: 'run-1' }],
+    ['room-scan-b.glb', 'synced', undefined],
+  ])
+})
+
 test('a newer autosave of a scan replaces an older one that is not yet sent; a manual export and another scan are kept', async () => {
   const h = harness({ online: false })
   await h.outbox.capture(scan('manual', { autoSaved: false }))

@@ -166,15 +166,21 @@ Today's "Stop scanning?" question, its "Still saving" and "The server did not ta
   says it, as a warning: "Living room saved. 3 photos for 3D are waiting to send. They're deleted if you close the app
   first." Our words: the design has none for it. OPEN for the owner.
 - Q: The card's Past scans was the last way to the sessions this phone keeps (`src/ui/history.ts`), where one could be
-  loaded or deleted. A: The design moves Past scans to the Room page's Scans, which lists the server's scans. Nothing on
-  the phone now clears a kept session except the app's own data reset and "Storage nearly full" still warns about them.
-  Whether a session goes once its scan is on the server is the owner's call, since it deletes data. The drawer's code
-  stays until then. OPEN for the owner.
+  loaded or deleted. A: The design moves Past scans to the Room page's Scans, which lists the server's scans. The phone
+  deletes its own copy of a walk once the server has the scan. A scan not yet sent stays. Decided by the owner,
+  2026-12-15 (`src/capture/walk-records.ts`, ADR 0019). The copy stays while any finished save of the walk waits, while
+  it holds things or photos from before the app was closed mid-walk and never saved and while the walk is still going.
+  Delete on Scans on this phone takes the copy too, as A17e says ("until it's sent or you delete it"). Copies left by
+  earlier builds stay, since nothing on the phone says the server has them. The drawer's code can go with the old scan
+  sheet's, in a PR of its own.
 - Q: 0004 says the walk saves each room's footprint with the room here, for Home's 48 px thumbnails, the place's plan
   and the Room page's plan. A: Not done in this ticket. No type holds a footprint today, and the wave's rule keeps a
   walk's upload as it is, so where it lives is the owner's call: on this phone with the walk's session, or sent with
-  the scan's details so every device draws it. Until then Home's rooms and Scans on this phone show the empty tile.
-  OPEN for the owner.
+  the scan's details so every device draws it. The Room page no longer waits for it: it works its plan out from the
+  scan's model (0011). Home's 48 px thumbnails and the place's plan on Home still show the empty tile. OPEN for the
+  owner.
+- Q: Do photos go on while the Finish sheet is open? A: No. They stop at the tap on Finish, so the count of photos still
+  being read can only fall and Keep scanning starts them again. Decided here, 2026-12-15.
 - Q: A walk in a place moved by the switcher. A: The place's calibration was for the other place, so it is dropped
   before the save and the scan saves uncalibrated into the new place. Decided here, 2026-12-15.
 
@@ -203,7 +209,12 @@ None.
   large, no copy kept, kept as a model.
 - [x] Scans on this phone is A17f's page with Try again and Delete behind its confirm.
 - [x] Stop's question, End anyway and the save's status lines are gone.
-- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010).
+- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15 with a server on the laptop: Finish, the
+  suggested name, "Wait, then save" and a save as a new room in a new place Home, which opened the room's page. It found
+  two faults, both fixed: the app went on taking photos under the open Finish sheet and one photo still to read was "1
+  photos". A second walk that day took no photo under the open Finish sheet and went on taking them after Keep
+  scanning. Its scan was saved as a new room and sent, the server confirmed it and the phone deleted its own copy of the
+  walk. Still to see: "1 photo" and the saved toast (the log's cable was out just then).
 
 ## Tests
 

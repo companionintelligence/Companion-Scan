@@ -11,6 +11,7 @@ import {
   COACH_COPY,
   COACH_HOLD_MS,
   COACH_LONG_WALK_MS,
+  COACH_MIRRORS_EVERY_MS,
   COACH_SLIPPED_MERGE_MS,
   COACH_START_MS,
   COACH_WALLS_MS,
@@ -144,6 +145,17 @@ test('a line stays 4 s before another that doesn\'t block may take its place', (
   assert.equal(coach.update(signals(), 15_000).text, COACH_COPY.slowDown, 'held')
   assert.equal(coach.update(signals({ reflective: true }), 14_000 + COACH_HOLD_MS - 1).text, COACH_COPY.slowDown)
   assert.equal(coach.update(signals({ reflective: true }), 14_000 + COACH_HOLD_MS).text, COACH_COPY.mirrors)
+})
+
+test('mirrors and glass is said for one hold, then not again for a minute, however long the photos look that way', () => {
+  const coach = new Coach()
+  coach.update(signals({ walkMs: 0 }), 0)
+  const shiny = signals({ reflective: true })
+  assert.equal(coach.update(shiny, 10_000).text, COACH_COPY.mirrors)
+  assert.equal(coach.update(shiny, 10_000 + COACH_HOLD_MS - 1).text, COACH_COPY.mirrors)
+  assert.equal(coach.update(shiny, 10_000 + COACH_HOLD_MS).text, COACH_COPY.keepGoing, 'the progress line has the plate again')
+  assert.equal(coach.update(shiny, 10_000 + COACH_MIRRORS_EVERY_MS - 1).text, COACH_COPY.keepGoing)
+  assert.equal(coach.update(shiny, 10_000 + COACH_MIRRORS_EVERY_MS).text, COACH_COPY.mirrors)
 })
 
 test('a blocking line takes the line at once, and gives it back at once', () => {

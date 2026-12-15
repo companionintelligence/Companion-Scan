@@ -18,6 +18,7 @@ import { MAP_NOTE } from '../src/ui/fp/camera'
 import { FOOTPRINT_PAUSED } from '../src/ui/fp/footprint'
 import { startArScan } from './support/start-scan'
 import { keepScanning, openFinish } from './support/finish.ts'
+import { pageZoom, pinch } from './support/touch'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -157,6 +158,18 @@ test.describe('the camera during a walk', () => {
     const at = await seconds(page)
     await expect.poll(() => seconds(page), { timeout: 5_000 }).toBeGreaterThan(at)
     await shot(page, 'a10b-map')
+
+    // Two fingers zoom the map, which goes on drawing the walk and not the page.
+    const map = sheet.locator('.fp-footprint.is-map')
+    const tile = async () => (await map.locator('.fp-tiles rect').first().boundingBox())!.width
+    const whole = await tile()
+    const box = (await map.boundingBox())!
+    await pinch(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 80, 160)
+    await expect.poll(tile).toBeGreaterThan(whole * 1.3)
+    expect(await pageZoom(page)).toBe(1)
+    await page.waitForTimeout(1_200)
+    expect(await tile(), 'it stays zoomed as the walk draws on').toBeGreaterThan(whole * 1.3)
+    await shot(page, 'a10b-map-zoomed')
 
     await page.goBack()
     await expect(sheet).toBeHidden()

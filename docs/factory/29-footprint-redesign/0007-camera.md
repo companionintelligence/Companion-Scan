@@ -52,7 +52,8 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
   8. Long walk. Finish soon so it stays accurate.: after 8 minutes of walking.
   9. The floor to your left isn't covered yet. (left, right, ahead, behind) or Walk to the outlined tiles on the map.
      (see the gap rule below).
-  10. Mirrors and glass can fool the scan. Pass them slowly.: the last frame looked reflective.
+  10. Mirrors and glass can fool the scan. Pass them slowly.: the last frame looked reflective. Said for one 4 s hold
+      and then not again for a minute (the question below).
   11. It's a bit dark. More light helps.: the lighting tier is `dim`.
   12. Tracking slipped, so parts may be out of place.: once, after a recovery: tracking came back from a loss of item
       2, or the frame shifted under the walk (a frame shift counted by `src/ar/frame-epoch.ts`, less any a re-anchor
@@ -151,6 +152,8 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
   relocalization) a recovery? The old HUD said "Tracking was interrupted: parts may be shifted" for it. A: Yes. Both a
   loss that ends and a frame shift owe the line, and one within 8 s of the other is the same slip. Decided here,
   2026-12-15.
+- Q: Zooming the floor map (A10b). A: Two fingers zoom the map and not the page (0012). It goes on drawing the walk while
+  zoomed. The map is fitted to the sheet again as the walk grows, so a zoomed map shifts a little then.
 - Q: New tiles fade in over 150 ms. A: Not built. The panel's drawing is made whole every 500 ms, so every tile would
   fade each time; a fade needs the view to keep its tiles from one draw to the next. OPEN for the owner.
 - Q: The redraw "only when the grid changed" (Risks)? A: Your arrow moves every frame, so the panel is drawn every
@@ -160,6 +163,11 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
 - Q: The scanner's startup budget held the camera to 25% of the screen painted over. The design's camera (top row,
   coach plate, footprint panel and well) measures 34% at 375 x 812 with a two-line coach line. A: The spec now holds
   the camera to its own parts (nothing else paints over the feed) and a 36% ceiling. OPEN for the owner.
+- Q: How long does the mirrors line stay? A: One hold, then not for a minute (`COACH_MIRRORS_EVERY_MS`). The sign for it
+  (`LUMI_REFL` in `src/capture/quality-monitor.ts`) is only how much light and dark a photo has in it. Two walks of an
+  office on 2026-12-15 set it off on 115 of 155 photos and the line covered the progress lines for 46% of the second
+  walk. The sign itself is as `main` has it: it also keeps a photo that couldn't be named from being tried again and
+  puts "Review reflective surfaces" in the summary. Making it mean mirrors is OPEN.
 - Q: Frame heading is known only during the walk that committed the origin, and Settings can't be opened during a
   walk: the design's More (A14) has no Settings row. Where is the row read? A: Nowhere yet, so DEVICE_TESTING's O13
   can't be run. Keeping the bearing with the place, or a Developer tools row in More, would let it. OPEN for the
@@ -195,8 +203,15 @@ None.
   fallback, bubbles, zones.
 - [x] Today's status panel, verdict chip, coverage bar, compass and five-button bar are gone; Frame heading is in
   Developer tools.
-- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15 with no server set: the camera and the
-  walk start and the screen matches the design. Still to run: a walk of a room, for the tiles, the gap rule and the names.
+- [x] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15 with no server set: the camera and the
+  walk start and the screen matches the design. A walk of an office the same day with a server: 2 min 12 s, 92 photos
+  for 3D, 10 photos to name things from, 61 things, the tiles, the coach line and the names drawn and no page error. It
+  found three faults, all fixed. "Capturing…" came as a toast for every photo the app took by itself; now only the
+  shutter's does. "Low light" and "Reflective surface" came as toasts too, though the coach line says them. And
+  "Capture failed" came when a photo was asked for while another was on its way; it now waits its turn
+  (`captureWhenFree`). A second walk that evening (2 min 26 s, 63 photos for 3D, 36 things) had no toast, no failed
+  capture and no page error. At each of its photos a name was drawn only for a thing in the camera's view. It found the
+  mirrors line up for 46% of the walk, which is paced now and not yet run on a phone.
 
 ## Tests
 

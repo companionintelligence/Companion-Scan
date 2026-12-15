@@ -231,8 +231,12 @@ test('a capture asked for while the choice is open is refused in words, before i
 })
 
 test('keyframes are not taken while it is held, and each carries the run the store is in', () => {
-  // More's Pause photos (wave 29's A14) holds them too.
-  assert.match(main, /keyframes = new KeyframeStreamer\(provider, \{ hold: \(\) => reanchor\.recordingHeld \|\| photosPaused, runId: \(\) => store\.arRunId \}\)/)
+  const made = main.slice(main.indexOf('keyframes = new KeyframeStreamer(provider, {'))
+  const options = made.slice(0, made.indexOf('\n  })'))
+  // More's Pause photos (wave 29's A14) holds them too. So does the Finish sheet: on a real walk 14 of 92 photos were
+  // taken after the tap on Finish, with the phone already pointing at the floor.
+  assert.match(options, /hold: \(\) => reanchor\.recordingHeld \|\| photosPaused \|\| endingScan \|\| finishSheet !== null,/)
+  assert.match(options, /runId: \(\) => store\.arRunId,/)
 })
 
 // ── The verdict ─────────────────────────────────────────────────────────────────────────────────────

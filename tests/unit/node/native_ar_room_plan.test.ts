@@ -144,12 +144,12 @@ test('Save room takes the room before the save, only with Room on and a provider
   assert.match(capture, /if \(room\.outcome !== 'unavailable'\) \{\n\s*arStopped = true\n\s*autoCapture\.paused = true\n(\s*\/\/.*\n)*\s*if \(!clipRecorder\) setPersonCaptureUI\(false, ''\)\n\s*\}/,
     'the Person button is told')
   // The room rides on the End-scan save only: every other export of the page is what it was.
-  const exports = [...main.matchAll(/exportToGLB\(\s*\{([^}]*)\}/g)].map((m) => m[1] ?? '')
+  const exports = [...main.matchAll(/exportToGLB\(\s*\{([^}]*)/g)].map((m) => m[1] ?? '')
   assert.ok(exports.length >= 3, `the page's exports were read (${exports.length})`)
   const carrying = exports.filter((fields) => /\broomPlan\b/.test(fields))
   assert.equal(carrying.length, 1, 'one export carries the room')
-  assert.match(carrying[0] ?? '', /, roomPlan: roomForUpload\s*$/)
-  assert.match(main, /exportScan: async \(\) => \{[\s\S]{0,400}?exportToGLB\(\s*\{[^}]*roomPlan: roomForUpload \}/, 'and it is the save Stop makes (scanHost.exportScan)')
+  assert.match(carrying[0] ?? '', /, roomPlan: roomForUpload,/)
+  assert.match(main, /exportScan: async \(\) => \{[\s\S]{0,400}?exportToGLB\(\s*\{[^}]*roomPlan: roomForUpload, /, 'and it is the save Stop makes (scanHost.exportScan)')
 })
 
 // ── The provider: captureRoom() over the fake plugin ─────────────────────────────────────────────────────

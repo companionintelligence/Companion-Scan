@@ -114,8 +114,9 @@ None.
 
 ## Acceptance Criteria
 
-- [ ] Given a phone on beta-red, when the owner opens Settings, then Your server reads beta-red, Connected and
-  Naming things: Ready. The Photos for 3D switch is as A04 left it.
+- [x] Given a phone on beta-red, when the owner opens Settings, then Your server reads beta-red, Connected and
+  Naming things: Ready. The Photos for 3D switch is as A04 left it. Run on the Fold7 on 2026-12-15 with a server on the
+  laptop in beta-red's place.
 - [x] Given Appearance set to Light, then every page and sheet is light at once and stays light after a restart.
 
 ## Risks / potential issues

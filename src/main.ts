@@ -175,6 +175,7 @@ import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT } from './page-upload-queue.ts'
 import { openScanOutbox } from './capture/scan-outbox-page.ts'
+import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
 import { forgetFramesFromBeforeLaunch } from './capture/held-frames.ts'
 import { startFailedNotice, startRefusedNotice } from './ui/stream-status.ts'
@@ -185,7 +186,7 @@ import { thingIsUnsure } from './ui/detection-facts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
 import { rememberSavedScan, savedNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
-import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces } from './ui/server-library.ts'
+import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces, readScanTiles } from './ui/server-library.ts'
 import { helperPlace } from './shared/place-link.ts'
 import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
@@ -437,15 +438,30 @@ async function main() {
   if (isNativeShell() || import.meta.env.VITE_DISABLE_PWA) runQueueHere()
   // Only the writer page keeps and sends scans (src/shared/scanner-lock.ts), and only where there is a Scan server to send
   // them to: a phone app with no server keeps the model instead (src/ui/kept-models.ts). Elsewhere nothing here runs.
-  if (!readOnlyScanner && !appHasNoServer()) {
-    void openScanOutbox({ fetch: scanFetch, notify: showQueueNotice, synced: announceScanUploaded }).then((outbox) => {
+  let outboxOpening = false
+  const openOutbox = (): void => {
+    if (outboxOpening || readOnlyScanner || appHasNoServer()) return
+    outboxOpening = true
+    void openScanOutbox({
+      fetch: scanFetch,
+      notify: showQueueNotice,
+      synced: (filename, objectIds) => {
+        announceScanUploaded(filename, objectIds)
+        void clearWalks()
+      },
+    }).then((outbox) => {
       if (!outbox) return
       mountScanOutbox(outbox, openOutboxPage)
       scanOutbox = outbox
       outbox.subscribe(() => { void homeScreen?.refresh() })
       void homeScreen?.refresh()
+      void clearWalks()
     })
   }
+  openOutbox()
+  // A phone app connects its first server without loading the page again (the first run, Home's Connect, Settings). The
+  // outbox opens then, so the first walk is kept on the phone until that server has it, like every later one.
+  globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, openOutbox)
 
   const canvas = document.getElementById('camerafeed') as HTMLCanvasElement
   const overlay = setupStatusOverlay()
@@ -673,6 +689,17 @@ async function main() {
     // The record is back, the objects in it are not in this page's frame. See DetectionStore.currentRunDetections.
     overlay.setStatus(previousRunNotice(store.previousRunCount()))
   }
+  // After the resume above, so a walk being gone on with is this page's own and stays. A walk sent straight to the server
+  // goes here, on the reload that ends it.
+  clearWalks = async (options) => {
+    if (!scanOutbox) return
+    try {
+      await forgetWalks(await scanOutbox.list(), store, options)
+    } catch (error) {
+      console.warn('[walk-records] the walks on this phone could not be read:', error)
+    }
+  }
+  void clearWalks()
   void checkStorageQuota(store, overlay)
   const projectStore = new ProjectStore()
   outboxScanName = async (row) => {
@@ -763,6 +790,7 @@ async function main() {
       share: (place, scanId, canEdit) => openShareSheet(place, scanId, canEdit),
       loadPhoto: loadServerPhoto,
       firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),
+      roomTiles: (filename) => readScanTiles(filename),
       // A27f: a tripod capture kept on this phone shows as Carry on under Look around in 3D.
       tripodKept: async () => {
         const kept = await loadTripodCapture()
@@ -994,6 +1022,8 @@ async function main() {
   let photosPaused = false
   // Set while Stop saves: no new capture, tag or autosave joins a scan that is being saved.
   let endingScan = false
+  /** The Finish sheet (A15, then A17 while it saves) while it is up. */
+  let finishSheet: FinishSheet | null = null
   // Stop waits only this long for a photo still being identified: a model can take half a minute, and the walk matters
   // more than the last photo's labels.
   const END_SCAN_CAPTURE_WAIT_MS = 3_000
@@ -1113,7 +1143,7 @@ async function main() {
       // With no Scan server there is nowhere to send it: the phone keeps the model instead (src/ui/kept-models.ts).
       const noServer = appHasNoServer()
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload },
+        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
         { download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       )
       savedScanNeedsSignIn = result.heldForSignIn === true
@@ -1502,8 +1532,12 @@ async function main() {
   document.getElementById('start-screen')?.setAttribute('data-probe', 'settled')
 
   // ── 4. AR Overlay & Capture setup ──────────────────────────────────────────
-  // Held while the choice about the scan's frame is open, and while Pause photos is on (A14).
-  keyframes = new KeyframeStreamer(provider, { hold: () => reanchor.recordingHeld || photosPaused, runId: () => store.arRunId })
+  // Held while the choice about the scan's frame is open, while Pause photos is on (A14) and from the tap on Finish:
+  // the walk is over unless Keep scanning closes the sheet and the phone points at the floor by then.
+  keyframes = new KeyframeStreamer(provider, {
+    hold: () => reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null,
+    runId: () => store.arRunId,
+  })
   const arOverlay = new AROverlay(store, use8thWall, provider)
   const capture = new CaptureModule(provider)
   // The asynchronous hit test serves calibration exactly: WebXR asks its session, and native asks
@@ -1545,8 +1579,9 @@ async function main() {
       poseValid = await waitForTracking(provider, TRACKING_WAIT_MS)
     }
     // Neutral until the capture has run. "Saved, not placed" is only true once the frame
-    // is stored, so it is set below, after the capture succeeds.
-    overlay.setStatus('Capturing…', 'sticky')
+    // is stored, so it is set below, after the capture succeeds. Said on the camera only to the person who pressed the
+    // shutter: on auto it would come up again with every photo.
+    overlay.setStatus('Capturing…', 'sticky', { toast: !autoCapture.enabled })
     // Named before the try so the catch can reach them: the frame is stored by
     // then, and the failure path's job is to mark that record and decide whether
     // its image is worth holding — not to mourn it.
@@ -1625,8 +1660,9 @@ async function main() {
         overlay.setStatus('✕ Camera unavailable\n• Reopen the app, then retry', 'sticky')
         throw new Error('Camera frame is uniform; the live camera feed is not available')
       }
-      if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky')
-      if (quality.reflective) overlay.setStatus('⚠ Reflective surface\n• Shift the angle', 'sticky')
+      // No toast for these two: the coach line says them, once, for as long as they last (src/ui/fp/coach.ts).
+      if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky', { toast: false })
+      if (quality.reflective) overlay.setStatus('⚠ Reflective surface\n• Shift the angle', 'sticky', { toast: false })
 
       // The photo is taken and kept: the shutter and auto-capture are free while it is identified, in its turn.
       const photoId = pendingCaptureId
@@ -2449,7 +2485,8 @@ async function main() {
   // lack (no reload, no back). It opens the Finish sheet (A15, ticket 0009), whose Save room saves the scan the way a
   // re-anchor ends one (src/ar/reanchor-host.ts: it waits briefly for a photo still being identified, uploads, and keeps
   // it on the phone while offline), finalizes a running keyframe stream, stops the AR session and goes back to Home. The
-  // next scan starts empty (SCAN_ENDED_AT_KEY); this one stays in the history.
+  // next scan starts empty (SCAN_ENDED_AT_KEY) and this one's record stays on the phone until the server has it
+  // (src/capture/walk-records.ts).
   const endScanBtn = document.getElementById('stop-scan-btn') as HTMLButtonElement
 
   /** What this scan holds now, for the status line. */
@@ -2491,8 +2528,6 @@ async function main() {
   // scanning leaves auto-capture paused.
   let arStopped = false
   const AR_STOPPED_TEXT = 'AR stopped. Tap Stop to save the scan.'
-  /** The Finish sheet (A15, then A17 while it saves) while it is up. */
-  let finishSheet: FinishSheet | null = null
   /** The bytes of Finish's own upload as they go, for the sheet's bar: exportScan hands it to the outbox. */
   let finishUploadProgress: UploadProgress | undefined
   /** Set while Wait, then save waits for the photos being read. Save now clears it. */
@@ -2504,7 +2539,8 @@ async function main() {
 
   /**
    * Finish (A15): one sheet over the running camera with the room's picture, what the walk found, its name and its
-   * place. AR, the coach and the photos keep running under it, so Keep scanning loses nothing.
+   * place. AR and the coach keep running under it, so Keep scanning loses nothing. No photo is taken under it, for
+   * naming or for 3D and Keep scanning starts both again.
    */
   async function stopScan(): Promise<void> {
     if (endingScan || finishSheet?.open) return
@@ -3974,12 +4010,14 @@ function setupStatusOverlay() {
      * ./ui/status-line.ts. Every writer of `#status-text` goes through here or
      * through writeStatus() itself (src/pwa.ts, the boot's own failure lines), so
      * the hold is the same whichever of them writes (FN-010).
+     *
+     * `toast: false` holds the line without the camera's toast, for what the camera already shows another way.
      */
-    setStatus(text: string, priority: StatusPriority = 'normal') {
+    setStatus(text: string, priority: StatusPriority = 'normal', { toast: wanted = true }: { toast?: boolean } = {}) {
       writeStatus(document.getElementById('status-text'), text, priority)
       // On the camera an event the person must read shows as a toast above the footprint, for as long as the line holds
       // it. Ordinary writes are state, which the coach and the pills say now (ticket 0007).
-      if (priority === 'sticky' && cameraHud) {
+      if (priority === 'sticky' && wanted && cameraHud) {
         const toast = eventToast(text)
         cameraHud.say(toast.message, toast.kind)
       }
@@ -4392,6 +4430,12 @@ let switcherOwed = false
 /** The scans this phone keeps and hasn't sent (src/capture/scan-outbox.ts), once it is open. */
 let scanOutbox: Awaited<ReturnType<typeof openScanOutbox>> = null
 
+/**
+ * Deletes the phone's own record of each walk the server has, or the person deleted (src/capture/walk-records.ts). Set
+ * once the scanner's store is open and run again as the outbox sends a scan.
+ */
+let clearWalks: (options?: ForgetOptions) => Promise<void> = async () => {}
+
 /** The room a kept scan saves into, for Scans on this phone: read from its scan entry once the Place store is open. */
 let outboxScanName: (row: ScanOutboxRecord) => Promise<string | null> = async () => null
 
@@ -4405,7 +4449,13 @@ function openOutboxPage(back = 'Back', closed?: () => void): void {
   openScansOnPhone(document, {
     list: () => outbox.list(),
     retry: (localId) => outbox.retry(localId),
-    remove: (localId) => outbox.remove(localId),
+    remove: async (localId) => {
+      const row = (await outbox.list()).find((one) => one.localId === localId)
+      const result = await outbox.remove(localId)
+      // A17e says the photos and things stay "until it's sent or you delete it". Opened over a refused save, the walk is over.
+      if (result === 'removed' && row) await clearWalks({ deleted: row, walkEnded: closed !== undefined })
+      return result
+    },
     subscribe: (listener) => outbox.subscribe(listener),
     nameOf: (row) => outboxScanName(row),
     server: () => serverName(new URL(apiUrl('/'), location.href).href),

@@ -193,8 +193,10 @@ None.
 - [x] The Sending pill opens the Sending sheet; Pause photos holds photos and shows the pill.
 - [x] Back during a walk asks Leave this scan?.
 - [x] Today's rail, tag sheet and the Objects tab's way in are gone; the headset panel still works.
-- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15 with no server set: Things with nothing
-  found, More, Back's "Leave this scan?" and Discard scan, which goes back to Home. Still to run: a walk that finds things.
+- [x] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15 with no server set: Things with nothing
+  found, More, Back's "Leave this scan?" and Discard scan, which goes back to Home. A walk the same day found 61 things
+  and a dot opened its card. A second walk opened the Things sheet with 16 things, a row's menu, More, two thing cards
+  and two bubbles ("2 things here").
 
 ## Tests
 

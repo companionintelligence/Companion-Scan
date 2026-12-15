@@ -4,8 +4,7 @@
  *
  * Each layer adds a history entry for the current address, unchanged, with its depth in `history.state`. So the
  * browser's Back and the Back control (which calls {@link BackStack.back}) arrive here as `popstate`, and so does
- * Android's: Capacitor's App plugin (8.1.2), with no `backButton` listener, sends Back to the WebView's own history
- * whenever it can go back, and these entries are what lets it. With no layer open nothing here runs, and Back does
+ * Android's, which the app hands over ({@link handleBackButton}). With no layer open nothing here runs and Back does
  * what it did before.
  *
  * The page can load onto a layer's entry: a reload while a sheet was open lands on the sheet's entry, and the sheet is
@@ -195,10 +194,31 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
   return stack
 }
 
+/** The part of Capacitor's App plugin (8.1.2) that hands over Android's Back. */
+export interface BackButtonSource {
+  addListener?(event: 'backButton', listener: (event: { canGoBack?: boolean }) => void): unknown
+}
+
+/**
+ * Android's Back in the app. Left to itself the App plugin asks the WebView to go back and Chromium passes over an entry
+ * that was added with no touch on the page since the one before it. So Back did nothing on a layer that opened by itself:
+ * a page opened when the server answered, the room's page after a save, a second sheet after a first Back (seen on a
+ * Fold7). Going back from the page passes over nothing. With no layer open Back goes where the WebView could, or nowhere.
+ */
+export function handleBackButton(stack: BackStack, history: Pick<HistoryLike, 'back'>, app: BackButtonSource | undefined): void {
+  app?.addListener?.('backButton', ({ canGoBack }) => {
+    if (stack.depth > 0) stack.back()
+    else if (canGoBack) history.back()
+  })
+}
+
 let shared: BackStack | null = null
 
-/** The scan page's one stack, made on first use. */
+/** The page's one stack, made on first use. */
 export function backStack(): BackStack {
-  shared ??= createBackStack(window.history, window)
+  if (!shared) {
+    shared = createBackStack(window.history, window)
+    handleBackButton(shared, window.history, (globalThis as { Capacitor?: { Plugins?: { App?: BackButtonSource } } }).Capacitor?.Plugins?.App)
+  }
   return shared
 }

@@ -86,7 +86,8 @@ const row = (id: string, label: string, scanIds: string[], extra: Partial<Invent
   labelSource: 'scan',
   description: null,
   confidence: 0.9,
-  positioned: true,
+  position: { x: 0, y: 0, z: 0 },
+  size: 0,
   scanId: scanIds[0]!,
   scanIds,
   photo: null,
@@ -121,7 +122,7 @@ const thing = (label: string, roomId: string, extra: Partial<HomeThing> = {}): H
 test('Things: Check these holds the unsure finds and the spots not found; each room\'s sure things follow in Home\'s order', () => {
   const unsure = thing('toy', 'area-living', { confidence: 0.54 })
   const named = thing('box', 'area-living', { confidence: 0.4, labelSource: 'person' })
-  const lost = thing('rug', 'area-bed', { positioned: false })
+  const lost = thing('rug', 'area-bed', { position: null })
   const view = thingsByRoom([
     thing('lamp', 'area-bed'),
     unsure,

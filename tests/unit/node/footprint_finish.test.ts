@@ -63,7 +63,7 @@ test("Finish's words are the design's, with its examples as rules", () => {
   assert.equal(threeDLine('beta-red', 214, false), 'beta-red keeps the photos until it can build 3D.')
   assert.equal(threeDLine('beta-red', 0, true), 'No photos for 3D were sent on this walk.')
   assert.equal(photosBeingRead(4), '4 photos are still being read. Saving now leaves their things out.')
-  assert.equal(photosBeingRead(1), '1 photo is still being read. Saving now leaves their things out.')
+  assert.equal(photosBeingRead(1), '1 photo is still being read. Saving now leaves its things out.')
   assert.equal(placeChangedLine('Home', 'Workshop'), 'This walk was lined up with Home. In Workshop it saves as Not lined up.')
   assert.equal(FINISH_COPY.nothingYet, 'Nothing to save yet. Walk a little further or discard the scan.')
   assert.equal(FINISH_COPY.coachReady, "Looks complete. Finish when you're ready.")
