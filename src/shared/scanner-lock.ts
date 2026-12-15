@@ -13,6 +13,7 @@
  *
  * No DOM and no store imports here, so the decision and the acquisition run under node tests.
  */
+import { isCapacitorShell } from './api-base.ts'
 
 /** The Web Lock name, shared by every scanner page on the origin. */
 export const SCANNER_WRITER_LOCK = 'companion-scanner-writer'
@@ -22,6 +23,13 @@ export const SCANNER_WRITER_LOCK = 'companion-scanner-writer'
  * `ifAvailable` request at once, so an answer this late is not coming.
  */
 export const SCANNER_ROLE_TIMEOUT_MS = 3000
+
+/**
+ * How long a phone app's page waits for a writer that is on its way out. Android can make the app's screen again in the
+ * same process (the font size changed, a notification or the system opened the app over itself), and for a moment there
+ * are two pages: the one being destroyed still holds the lock. On a Fold7 the old one went within half a second.
+ */
+export const APP_WRITER_WAIT_MS = 2000
 
 /** Whether this page writes the scan store. */
 export type ScannerRole = 'writer' | 'readOnly'
@@ -43,7 +51,7 @@ export function decideScannerRole(state: { lockApiAvailable: boolean; lockGrante
 export interface LockManagerLike {
   request(
     name: string,
-    options: { ifAvailable: boolean },
+    options: { ifAvailable?: boolean, signal?: AbortSignal },
     callback: (lock: unknown) => unknown,
   ): Promise<unknown>
 }
@@ -59,6 +67,10 @@ export interface NavigatorLike {
  * The request is made with `ifAvailable`, so the answer comes at once: the callback runs
  * with the lock, or with null when another page holds it. A page never queues behind the
  * writer.
+ *
+ * With `waitMs` a page that is refused asks once more and waits that long for the lock. Only a phone app's page is given
+ * one (APP_WRITER_WAIT_MS): the app shows one page at a time, so the other is one that is closing. A browser tab is
+ * refused at once, as another tab may hold the lock for hours.
  *
  * The writer's callback returns a promise that never settles. That keeps the lock for the
  * page's life. It also means the request promise never settles for the writer, so the
@@ -78,6 +90,7 @@ export interface NavigatorLike {
 export function acquireScannerRole(
   nav: NavigatorLike | null | undefined,
   timeoutMs: number = SCANNER_ROLE_TIMEOUT_MS,
+  waitMs: number = isCapacitorShell() ? APP_WRITER_WAIT_MS : 0,
 ): Promise<ScannerRole> {
   const locks = nav?.locks
   if (!locks || typeof locks.request !== 'function') {
@@ -85,6 +98,7 @@ export function acquireScannerRole(
   }
   return new Promise<ScannerRole>((resolve) => {
     let settled = false
+    let waiting = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const settle = (role: ScannerRole): void => {
       if (settled) return
@@ -93,22 +107,35 @@ export function acquireScannerRole(
       resolve(role)
     }
     const failed = (): void => settle(decideScannerRole({ lockApiAvailable: false, lockGranted: false }))
+    const refused = (): void => settle(decideScannerRole({ lockApiAvailable: true, lockGranted: false }))
+    const granted = (): Promise<never> => {
+      settle(decideScannerRole({ lockApiAvailable: true, lockGranted: true }))
+      // Held for the page's life. This never settles, and the browser releases the lock when the page goes away.
+      return new Promise<never>(() => {})
+    }
+    /** In the queue behind the page that holds it: granted as that page goes, refused when it is still there. */
+    const waitForIt = (): void => {
+      try {
+        Promise.resolve(locks.request(SCANNER_WRITER_LOCK, { signal: AbortSignal.timeout(waitMs) }, granted)).then(refused, refused)
+      } catch {
+        refused()
+      }
+    }
     timer = setTimeout(() => {
       console.warn('[scanner-lock] no answer from the lock manager within ' + timeoutMs + ' ms; this page takes the writer role')
       failed()
-    }, timeoutMs)
+    }, timeoutMs + waitMs)
     try {
       Promise.resolve(
         locks.request(SCANNER_WRITER_LOCK, { ifAvailable: true }, (lock) => {
-          if (!lock) {
-            settle(decideScannerRole({ lockApiAvailable: true, lockGranted: false }))
-            return undefined
-          }
-          settle(decideScannerRole({ lockApiAvailable: true, lockGranted: true }))
-          // Held for the page's life. This never settles, and the browser releases the lock when the page goes away.
-          return new Promise<never>(() => {})
+          if (lock) return granted()
+          if (waitMs > 0) {
+            waiting = true
+            waitForIt()
+          } else refused()
+          return undefined
         }),
-      ).then(failed, failed)
+      ).then(() => { if (!waiting) failed() }, failed)
     } catch {
       failed()
     }

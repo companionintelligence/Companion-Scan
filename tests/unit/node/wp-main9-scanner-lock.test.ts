@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  APP_WRITER_WAIT_MS,
   SCANNER_WRITER_LOCK,
   acquireScannerRole,
   decideScannerRole,
@@ -124,6 +125,66 @@ test('MAIN9-1: a request that settles without calling the callback resolves writ
     },
   }
   assert.equal(await acquireScannerRole({ locks: silent }), 'writer')
+})
+
+// ── The phone app: two pages for a moment, when Android makes the app's screen again ─────────────────────────────
+
+/** A lock manager that queues as the browser does: `ifAvailable` answers at once and a waiting request can be aborted. */
+function queueingLocks() {
+  let held = false
+  const queue: Array<() => void> = []
+  const run = (callback: (lock: unknown) => unknown): Promise<unknown> => {
+    held = true
+    return Promise.resolve(callback({})).finally(() => release())
+  }
+  const release = (): void => {
+    held = false
+    queue.shift()?.()
+  }
+  const locks: LockManagerLike = {
+    request(_name, options, callback) {
+      if (!held) return run(callback)
+      if (options.ifAvailable) return Promise.resolve(callback(null))
+      return new Promise((resolve, reject) => {
+        const take = () => { resolve(run(callback)) }
+        queue.push(take)
+        options.signal?.addEventListener('abort', () => {
+          const at = queue.indexOf(take)
+          if (at < 0) return
+          queue.splice(at, 1)
+          reject(options.signal!.reason)
+        })
+      })
+    },
+  }
+  return { locks, release, get held() { return held } }
+}
+
+test("an app's page waits for the page it replaces and becomes the writer when that one goes", async () => {
+  const manager = queueingLocks()
+  assert.equal(await acquireScannerRole({ locks: manager.locks }, 3000, 500), 'writer', 'the page being replaced')
+  let role: string | null = null
+  const second = acquireScannerRole({ locks: manager.locks }, 3000, 500).then((answer) => { role = answer })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(role, null, 'still waiting, not refused')
+  manager.release()
+  await second
+  assert.equal(role, 'writer')
+  assert.equal(manager.held, true, 'and it holds the lock')
+})
+
+test('an app page that waits in vain is read-only, as a second page has to be', async () => {
+  const manager = queueingLocks()
+  await acquireScannerRole({ locks: manager.locks }, 3000, 10)
+  assert.equal(await acquireScannerRole({ locks: manager.locks }, 3000, 10), 'readOnly')
+})
+
+test('a browser tab does not wait: another tab may hold the lock for hours', async () => {
+  const manager = queueingLocks()
+  await acquireScannerRole({ locks: manager.locks })
+  const began = performance.now()
+  assert.equal(await acquireScannerRole({ locks: manager.locks }), 'readOnly')
+  assert.ok(performance.now() - began < APP_WRITER_WAIT_MS / 4)
 })
 
 // ── MAIN9-2: the wiring in main.ts ───────────────────────────────────────────────
