@@ -16,7 +16,7 @@
  *
  * Run: npx playwright test --project=chromium-mock mock-export-outcome
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type Route } from '@playwright/test'
 import { QUEUED_OFFLINE_HEADER } from '../src/shared/offline-queue'
 import { startArScan } from './support/start-scan'
 import { requireUsableInferenceEngine } from './support/inference-engine'
@@ -86,12 +86,22 @@ async function reconnect(page: Page) {
   }, '/src/capture/scan-outbox-page.ts')
 }
 
+// On a slow device the automatic snapshot may arrive before the button is pressed.
+// Give it its own response and count only the manual export and its retries.
+async function routeManualExport(page: Page, respond: (route: Route) => Promise<void>): Promise<void> {
+  await page.route('**/upload-scan', (route) => {
+    const body = route.request().postDataBuffer()
+    if (body?.includes('"autoSaved":true')) return route.fulfill({ json: { filename: 'autosave-room-scan.glb' } })
+    return respond(route)
+  })
+}
+
 test.describe('export outcome reporting', () => {
   test.setTimeout(150_000)
 
   test('HTTP 500 keeps the scan and retries the same upload on reconnect', async ({ page }) => {
     const keys: string[] = []
-    await page.route('**/upload-scan', (route) => {
+    await routeManualExport(page, (route) => {
       keys.push(route.request().headers()['idempotency-key'] ?? '')
       return keys.length === 1
         ? route.fulfill({ status: 500, body: 'server error' })
@@ -112,7 +122,7 @@ test.describe('export outcome reporting', () => {
 
   test('HTTP 400 keeps a local copy without retrying on reconnect', async ({ page }) => {
     let uploads = 0
-    await page.route('**/upload-scan', (route) => {
+    await routeManualExport(page, (route) => {
       uploads++
       return route.fulfill({ status: 400, body: 'invalid scan' })
     })
