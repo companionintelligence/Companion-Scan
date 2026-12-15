@@ -21,6 +21,7 @@
  * `#start-splat-card`, which src/ar/splat-solve.ts shows and wires on an iPhone that can. Each other row calls
  * `handlers.way`, and `update()` only orders them and marks the ones that can't run here.
  */
+import { STATION_MIN } from '../../capture/station-capture.ts'
 import { SPLAT_CARD_ID, SPLAT_NOTE_ID } from '../../ar/splat-solve.ts'
 import type { HomeModel, HomeRoom } from '../../project/home-model.ts'
 import { NO_ROOM_ID } from '../../project/home-model.ts'
@@ -51,6 +52,7 @@ import { openMenu, type MenuHandle } from './menu.ts'
 import { fpErrorCard } from './notices.ts'
 import { fpPill } from './pill.ts'
 import { fpList, fpRow } from './row.ts'
+import { TRIPOD_COPY, tripodRow } from './tripod-copy.ts'
 import { fpSegmented } from './segmented.ts'
 import { PLACE_SETTINGS_COPY } from './settings-copy.ts'
 import { thingThumbs } from './thing-rows.ts'
@@ -106,6 +108,8 @@ export interface HomeState {
   canDelete?: boolean
   /** The place's things; null or absent while neither the server nor the phone's copy has them. */
   things?: HomeThingsState | null
+  /** The spots of a tripod capture kept on this phone (A27f): its Carry on row shows while there are any. */
+  tripodKept?: number
   now?: number
 }
 
@@ -205,6 +209,21 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   look.id = 'home-look-around'
   look.classList.add('fp-home-look')
 
+  // A tripod capture kept on this phone (A27f): one row under Look around in 3D, Carry on opening Tripod.
+  const paused = h(doc, 'div', 'fp-list fp-home-paused', { id: 'home-tripod-kept', hidden: '' })
+  const drawPaused = (spots: number): void => {
+    paused.hidden = spots <= 0
+    if (spots <= 0) {
+      paused.replaceChildren()
+      return
+    }
+    const carryOn = fpButton(doc, { label: TRIPOD_COPY.carryOn, kind: 'secondary', onClick: () => handlers.way('tripod') })
+    carryOn.id = 'home-carry-on'
+    carryOn.classList.add('is-small')
+    const tile = h(doc, 'span', 'fp-home-paused-tile', { 'aria-hidden': 'true' }, [iconEl(doc, 'rotate-3d', 22)])
+    paused.replaceChildren(fpRow(doc, { title: tripodRow(spots, STATION_MIN), thumb: tile, trailing: { kind: 'control', element: carryOn } }))
+  }
+
   const tray = h(doc, 'section', 'fp-home-tray', { 'aria-labelledby': 'home-tray-heading' })
   const roomsList = h(doc, 'div', 'fp-home-rooms', { id: 'home-rooms' })
 
@@ -263,6 +282,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     meta,
     plan,
     look,
+    paused,
     tray,
     search,
     answers,
@@ -496,6 +516,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     plan.hidden = !empty
     drawDots()
     look.hidden = rooms === 0 || state.offline || state.noServer
+    drawPaused(state.noServer ? 0 : state.tripodKept ?? 0)
 
     drawRooms(state)
     drawWays(state)

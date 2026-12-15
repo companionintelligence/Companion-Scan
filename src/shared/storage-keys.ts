@@ -56,6 +56,12 @@ export const INFER_MODE_KEY = 'infer-mode'
 export const ROOM_VIEW_HINT_KEY = 'companion-scan-3d-hint'
 
 /**
+ * localStorage key: '1' once a first tripod spot is done on this phone, so Tripod's How this works starts closed (wave
+ * 29's 0014, src/ui/fp/tripod.ts). Renaming it opens the disclosure once more for everyone: harmless.
+ */
+export const TRIPOD_SEEN_KEY = 'companion-scan-tripod-seen'
+
+/**
  * localStorage key: marks the FTUE onboarding overlay as already shown.
  * Read/written by src/main.ts. Do not rename — every existing user would
  * see the onboarding flow again on next launch. (CLAUDE.md "Do not

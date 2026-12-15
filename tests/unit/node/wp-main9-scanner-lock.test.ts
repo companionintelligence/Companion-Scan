@@ -178,7 +178,7 @@ test('source shape: MAIN10-6: main awaits the role decision before the write pat
   assert.ok(decided > start, 'the decision is awaited inside main')
   for (const [name, call] of [
     ['wireContentUpload', /^  wireContentUpload\(readOnlyScanner\)$/m],
-    ['mountTripodCapture', /^  mountTripodCapture\(readOnlyScanner\)$/m],
+    ['homeWays.tripod', /^  homeWays\.tripod = \(\) => \{$/m],
   ] as const) {
     const at = main.slice(start).search(call)
     assert.ok(at >= 0, name + '() is called in main with the role')

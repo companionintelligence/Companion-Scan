@@ -45,9 +45,9 @@
  *   - a gesture handler whose preventDefault comes more than 400 characters after the event name, an
  *     `ongesturestart=` attribute, a `wheel` handler that cancels ctrl+wheel (desktop trackpad pinch), a `touchmove`
  *     handler that cancels two-finger moves;
- *   - runtime-built fields and the tripod exclusion are held by a named test, not by the generic rule: script creates
+ *   - runtime-built fields and the redesign's exclusion are held by a named test, not by the generic rule: script creates
  *     index.html's fields, so they are invisible here, and the page names itself in tests/unit/node/viewport_zoom.test.ts,
- *     which also checks that its floor still leaves the 22px tripod distance fields out (`input:not(..., .tripod-unit input)`);
+ *     which also checks that its floor still leaves the 17px fields of src/ui/fp/field.ts out (`input:not(..., .fp-input-el)`);
  *     a floor that would shrink a field that is already bigger is not noticed anywhere else;
  *   - whether the 16px rule beats a more specific rule on the same field (measure it), and `<style media="...">`.
  */

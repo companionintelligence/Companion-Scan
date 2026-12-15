@@ -674,6 +674,8 @@ export class FakeDocument {
   readonly body: FakeElement
   activeElement: FakeElement
   defaultView: FakeWindow | null
+  visibilityState: 'visible' | 'hidden' = 'visible'
+  private readonly listeners = new Map<string, Listener[]>()
 
   constructor(options: { window?: boolean } = {}) {
     this.documentElement = new FakeElement(this, 'html')
@@ -705,6 +707,20 @@ export class FakeDocument {
 
   getElementById(id: string): FakeElement | null {
     return this.documentElement.descendants().find((element) => element.id === id) ?? null
+  }
+
+  addEventListener(type: string, listener: Listener): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
+  }
+
+  removeEventListener(type: string, listener: Listener): void {
+    this.listeners.set(type, (this.listeners.get(type) ?? []).filter((one) => one !== listener))
+  }
+
+  /** The app goes to the background, or comes back. */
+  show(state: 'visible' | 'hidden'): void {
+    this.visibilityState = state
+    for (const listener of this.listeners.get('visibilitychange') ?? []) listener(new FakeEvent('visibilitychange'))
   }
 
   /** Focus moves: focusout on the old element, then focusin on the new one, both bubbling. */

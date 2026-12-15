@@ -129,6 +129,9 @@ import { askLeaveScan, askThingName, mountWalkMore, openSendingSheet, openThingC
 import { showToast } from './ui/fp/toast.ts'
 import { confirmSheet } from './ui/fp/confirm.ts'
 import { backStack, type LayerHandle } from './ui/fp/back-stack.ts'
+import { openTripodPage, type TripodPage } from './ui/fp/tripod.ts'
+import { TRIPOD_COPY } from './ui/fp/tripod-copy.ts'
+import { sendIngest } from './capture/ingest-send.ts'
 import { distanceText } from './ui/ar-marks.ts'
 import { contextText } from './ui/fp/camera-copy.ts'
 import { linedUpWith } from './ui/fp/marks-copy.ts'
@@ -173,7 +176,7 @@ import { rememberSavedScan, showSavedScanCard, tallyLine, type SavedScan, type S
 import { addUploadedScan, pointSavedScanLink, readPlaceInventory } from './ui/server-library.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
-import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
+import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
 import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
 import { hasDebugFlag } from './shared/debug-flags'
 import { formatPoseDelta, poseDelta } from './capture/pose-delta'
@@ -183,53 +186,9 @@ import {
   uploadExpectationLine,
   type ScanCapability,
 } from './capture/upload-expectation'
-import {
-  DISTANCE_PROMPT,
-  DROP_SPOT_CANCEL_LABEL,
-  DROP_SPOT_CONFIRM_LABEL,
-  DROP_SPOT_LABEL,
-  TRIPOD_PATH_SUMMARY,
-  WHY_SEVERAL_SPOTS,
-  addPhotos,
-  beginSweep,
-  canDropSpots,
-  clearDistance,
-  createStationCapture,
-  currentSpot,
-  dropSpot,
-  dropSpotConfirm,
-  endSweep,
-  finishCapture,
-  finishVerdict,
-  nextSpot,
-  recordDistance,
-  shouldAskDistance,
-  sizeVerdict,
-  skipDistance,
-  spotSummary,
-  stationGuidance,
-  totalPhotos,
-  type StationCaptureState,
-} from './capture/station-capture'
-import { readSpotDistance, spotDistanceEcho } from './capture/spot-distance'
 import { SweepCamera } from './capture/sweep-camera'
-import { CAMERA_ON_LABEL, sweepCountLine, sweepEndNotice, sweepMotionNotice } from './capture/sweep-cadence'
-import {
-  RECOVERY_DISCARD_LABEL,
-  RECOVERY_KEEP_LABEL,
-  RECOVERY_LOST_SWEEP,
-  newSpotKey,
-  recoveryHeadline,
-  restoreTripodCapture,
-  tripodMetaOf,
-} from './capture/tripod-persistence'
-import {
-  filesFor,
-  knownDistancesFor,
-  planStationFrames,
-  stationsFor,
-  type KnownDistance,
-} from './capture/station-upload'
+import { sweepEndNotice } from './capture/sweep-cadence'
+import { restoreTripodCapture } from './capture/tripod-persistence'
 import {
   deviceFromProbe,
   resolveCapture,
@@ -286,9 +245,13 @@ let frameHeadingLine: string | null = null
 let settingsNaming: SettingsScreenOptions['naming'] = null
 /**
  * What Home's ways to scan run, set by the function that owns each method: the upload input (wireContentUpload) and
- * the tripod sheet (mountTripodCapture). A walk is Scan a room's own handler (section 0 of main()).
+ * the Tripod page (openTripod). A walk is Scan a room's own handler (section 0 of main()).
  */
 const homeWays: { upload?: (kind: 'video' | 'photos') => void, tripod?: () => void, walk?: () => void } = {}
+/** Tripod's page while it is open (A27). */
+let tripodPage: TripodPage | null = null
+/** Whether the server builds rooms from a tripod: its report's colmap-poses stage, null until it answers (0014). */
+let tripodStages: boolean | null = null
 /** The way on Home that started the walk (0009): Finish names a room, the whole home or a thing by it. */
 let walkKind: WalkKind = 'room'
 /** The room the walk was started for from its Room page's Scan again (0011): Finish starts with its name. */
@@ -296,43 +259,6 @@ let walkRoomName: string | null = null
 /** What the upload input offers for Video, and for Photos and a tripod's spots. */
 const VIDEO_ACCEPT = 'video/*'
 const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp'
-/**
- * A claim on the shared file input, held while Tripod Scan is collecting one
- * spot's photos.
- *
- * There is exactly one `#upload-video-input` and one `uploadPlaceTarget`, and
- * both paths want the same two things — pick photos, send them to this Place —
- * so the tripod path borrows the input rather than adding a second one beside
- * it. The consumer is what tells the change handler which of the two asked:
- * set, the files go to the station loop and nothing is uploaded yet; unset,
- * the handler behaves exactly as it always has.
- */
-let pendingPhotoIntake: ((files: File[]) => void) | null = null
-/**
- * What a tripod capture adds to the one upload, held for the single send that
- * claims it.
- *
- * The same borrowing as `pendingPhotoIntake`, at the other end of the flow.
- * Tripod Scan's photos go out through `wireContentUpload()`'s handler like any
- * other photo set — same endpoint, same Place target, same progress line — and
- * these are the two fields that make them a capture of a room rather than a
- * pile of pictures: which spot each photo came from, and the one measured
- * length. Without them the server cannot refuse a capture taken from a single
- * spot and cannot size the result, which is what used to happen to every
- * capture the app made itself.
- *
- * `settle` is how the tripod sheet learns what became of them, so the two
- * screens reporting the same upload cannot disagree.
- */
-let pendingUploadExtras:
-  | {
-      stations: number[]
-      knownDistances: KnownDistance[]
-      /** Replaces the generic success line with one worded for this capture. */
-      successLine: (frameCount: number) => string
-      settle: (ok: boolean, message: string) => void
-    }
-  | null = null
 /**
  * Whether recommending a live scan is honest advice on this device.
  *
@@ -412,7 +338,7 @@ async function main() {
   // Which page may write the scan store is settled first, before anything is wired (MAIN10-1; see
   // src/shared/scanner-lock.ts). The lock decision needs no store, so it runs here. Each write path
   // below is wired after it, and a read-only page wires its path to refuse (see wireContentUpload()
-  // and mountTripodCapture()).
+  // and openTripod()).
   const scannerRole = await acquireScannerRole(navigator)
   const readOnlyScanner = scannerRole === 'readOnly'
   // Another scanner page on this origin holds the writer lock, so this page writes nothing. Capture,
@@ -457,11 +383,12 @@ async function main() {
   // The camera during a walk (A09 to A12), hidden until Scan a room. Built before anything below looks up its buttons.
   mountCameraHud()
   wireContentUpload(readOnlyScanner)
-  // Tripod Scan, for the same reason: no AR runtime is involved in it at all,
-  // and the phones this path exists for are the ones where the boot below
-  // gives up. It borrows the input wireContentUpload() just wired, so it
-  // follows it.
-  mountTripodCapture(readOnlyScanner)
+  // Tripod, for the same reason: no AR runtime is involved in it at all, and the phones this path exists for are the
+  // ones where the boot below gives up. It opens into the place Home shows (requestPlaceSelection, wired in main()).
+  homeWays.tripod = () => {
+    if (requestPlaceSelection) requestPlaceSelection(openTripod, 'tripod')
+    else if (!readOnlyScanner) openTripod()
+  }
   // A phone app with no Scan server shows only what works without one, and Home says there is none yet.
   followServerState(renderHome)
   // The phone apps' privacy policy, one tap from Home until Settings has it (src/ui/legal-notices.ts).
@@ -824,6 +751,11 @@ async function main() {
         link.click()
       },
       loadPhoto: loadServerPhoto,
+      // A27f: a tripod capture kept on this phone shows as Carry on under Look around in 3D.
+      tripodKept: async () => {
+        const kept = await loadTripodCapture()
+        return kept ? restoreTripodCapture(kept.meta, kept.banks)?.state.spots.length ?? 0 : 0
+      },
     })
     homeScreen.setStore(projectStore)
     homePlaceId = () => selectedProject?.projectId ?? null
@@ -906,6 +838,54 @@ async function main() {
   requestPlaceSelection = readOnlyScanner ? showReadOnlyNotice : (afterSelection) => {
     uploadPlaceTarget = { projectId: selectedProject?.projectId ?? null, areaId: null }
     afterSelection?.()
+  }
+
+  /**
+   * Tripod (A27, docs/factory/29-footprint-redesign/0014): its page over Home (src/ui/fp/tripod.ts), opened by Home's
+   * Tripod, Use a tripod and Carry on. The page draws station-capture.ts's capture, keeps it in the scan store's `tripod`
+   * store and sends it to `/ingest-photos` into its room and place, made as Finish makes them. A read-only page opens it
+   * with nothing written.
+   */
+  function openTripod(): void {
+    if (tripodPage?.open) return
+    tripodPage = openTripodPage(document, {
+      serverName: () => serverName(new URL(apiUrl('/'), location.href).href),
+      canBuild: () => tripodStages,
+      place: () => selectedProject,
+      placeById: (projectId) => projectStore.getProject(projectId),
+      pickPlace: async (current) => (await homeScreen?.pickPlace(current)) ?? null,
+      target: (place, name) => saveTarget(place, name),
+      camera: (events) => new SweepCamera({
+        onFrame: (file) => events.onFrame(file),
+        onEnded: (reason, captured) => events.onEnded(sweepEndNotice(reason, captured)),
+      }),
+      store: { load: loadTripodCapture, save: saveTripodCapture, deleteSpot: deleteTripodSpot, clear: clearTripodCapture },
+      send: (request, onProgress) => sendIngest(() => new XMLHttpRequest(), apiUrl(request.route), request, onProgress),
+      wakeLock: { start: () => { void screenWakeLock.start() }, stop: () => { void screenWakeLock.stop() } },
+      readOnly: readOnlyScanner,
+      later: () => {
+        showToast(document, { message: TRIPOD_COPY.saved, kind: 'ok' })
+        void homeScreen?.refresh()
+      },
+      sent: ({ place, areaId }) => { void homeScreen?.showRoom(place, areaId) },
+      seen: { get: () => localStorage.getItem(TRIPOD_SEEN_KEY) === '1', set: () => localStorage.setItem(TRIPOD_SEEN_KEY, '1') },
+      online: {
+        now: () => navigator.onLine,
+        on: (listener) => {
+          addEventListener('online', listener)
+          return () => removeEventListener('online', listener)
+        },
+      },
+    })
+    // The capability report is read once per server and kept: Home has usually read it already.
+    if (!appHasNoServer()) {
+      void serverStages().then((stages) => {
+        const builds = stages ? stages.tripods : null
+        if (builds === tripodStages) return
+        tripodStages = builds
+        tripodPage?.redraw()
+      })
+    }
   }
   const pointCloud = new PointCloud(0.05)   // 5 cm voxel deduplication grid
   // The LiDAR layer's depth points, when the person turned the layer on (src/ar/lidar-layer.ts): its own cloud, since a depth point
@@ -2554,18 +2534,36 @@ async function main() {
     return home
   }
 
+  /** The room a walk saves into: none for an Object walk, else roomInPlace's. */
+  async function roomForSave(place: Project | null, name: string, setPlace: (place: Project) => void): Promise<string | null> {
+    return walkKind === 'object' ? null : roomInPlace(place, name, setPlace)
+  }
+
   /**
    * The room a name saves into (ADR 0001: a room is an area of the place): the place's room of that name, or one added
-   * now. Null for none: an Object walk, no name, no place, or a place that couldn't be written.
+   * now. Null for none: no name, no place, or a place that couldn't be written. Finish, Tripod, Video and Photos share it
+   * (0014).
    */
-  async function roomForSave(place: Project | null, name: string, setPlace: (place: Project) => void): Promise<string | null> {
-    if (!place || walkKind === 'object' || !name) return null
+  async function roomInPlace(place: Project | null, name: string, setPlace: (place: Project) => void): Promise<string | null> {
+    if (!place || !name) return null
     const known = roomNamed((place.areas ?? []).filter((area) => area.kind !== 'site'), name)
     if (known) return known.areaId
     const added = (await homeScreen?.addRoom(place, name)) ?? null
     if (!added) return null
     setPlace(added.place)
     return added.areaId
+  }
+
+  /**
+   * Where Tripod, Video and Photos save (0014): the place shown or picked, or Home made now, and its room of that name,
+   * made as Finish makes them. Null when there is no place to save into.
+   */
+  async function saveTarget(place: Project | null, name: string): Promise<{ place: Project, areaId: string | null } | null> {
+    let chosen = place
+    const setPlace = (next: Project) => { chosen = next }
+    const into = await placeForSave(place, setPlace)
+    const areaId = await roomInPlace(into, name, setPlace)
+    return chosen ? { place: chosen, areaId } : null
   }
 
   /** The walk's scan entry names its place and room before the export reads it, so the scan is sent with them. */
@@ -4009,12 +4007,6 @@ function storedPlaceSelection(): string | null {
  */
 export type PlaceSelectionPurpose = 'scan' | 'upload' | 'tripod'
 
-function escapeHtml(value: string): string {
-  const el = document.createElement('span')
-  el.textContent = value
-  return el.innerHTML
-}
-
 /**
  * One-time HUD warning when IndexedDB usage crosses 80 % of the browser quota.
  *
@@ -4337,18 +4329,6 @@ function wireContentUpload(readOnly: boolean): void {
   input.addEventListener('change', () => {
     const files = [...(input.files ?? [])]
     if (files.length === 0) return
-    // Tripod Scan is collecting one spot's photos through this same input (see
-    // pendingPhotoIntake). Hand them over and upload nothing: that capture is
-    // sent as one set at the end, and a per-spot upload would produce three to
-    // five unrelated captures of the same room.
-    if (pendingPhotoIntake) {
-      const consume = pendingPhotoIntake
-      // Cleared before the value is reset, so the reset cannot re-enter here.
-      pendingPhotoIntake = null
-      input.value = ''
-      consume(files)
-      return
-    }
     const allPhotos = files.every(file => file.type.startsWith('image/'))
     const oneVideo = files.length === 1 && files[0]!.type.startsWith('video/')
     if (!allPhotos && !oneVideo) {
@@ -4356,12 +4336,6 @@ function wireContentUpload(readOnly: boolean): void {
       input.value = ''
       return
     }
-    // Claimed for exactly one send, and cleared before anything can go wrong:
-    // a tripod capture's spot numbers must never be attached to the next,
-    // unrelated, upload of a few photos.
-    const extras = pendingUploadExtras
-    pendingUploadExtras = null
-
     setUploadRowsBusy(true)
     if (openLink) openLink.hidden = true
     if (progress) progress.textContent = 'Uploading… 0%'
@@ -4372,14 +4346,6 @@ function wireContentUpload(readOnly: boolean): void {
     form.append('name', oneVideo ? files[0]!.name.replace(/\.[^.]+$/, '') : `Photo set ${new Date().toLocaleDateString()}`)
     if (uploadPlaceTarget.projectId) form.append('projectId', uploadPlaceTarget.projectId)
     if (uploadPlaceTarget.areaId) form.append('areaId', uploadPlaceTarget.areaId)
-    if (extras && !oneVideo) {
-      // The two fields that make this a capture of a room rather than a pile of
-      // photos: which spot each one was taken from, positionally against
-      // `files`, and the one measured length. Sent on the same request as the
-      // photos so they cannot arrive without each other.
-      form.append('stations', JSON.stringify(extras.stations))
-      if (extras.knownDistances.length > 0) form.append('knownDistances', JSON.stringify(extras.knownDistances))
-    }
 
     const xhr = new XMLHttpRequest()
     xhr.open('POST', apiUrl(oneVideo ? '/ingest-video' : '/ingest-photos'))
@@ -4393,17 +4359,10 @@ function wireContentUpload(readOnly: boolean): void {
         let result: { frameCount?: number; droppedBlurry?: number; scanId?: string } = {}
         try { result = JSON.parse(xhr.responseText) as typeof result } catch { /* ignore */ }
         const dropNote = result.droppedBlurry ? ` ${result.droppedBlurry} blurry photo${result.droppedBlurry === 1 ? '' : 's'} skipped.` : ''
-        // A tripod capture words its own result, because the thing worth
-        // saying about it is whether it came back with a real size — and
-        // UPLOAD_RESULT_NOTE's promise ("nothing catalogued") is about an
-        // upload of someone else's pictures, not about this.
-        const line = extras
-          ? `${extras.successLine(result.frameCount ?? 0)}${dropNote}`
-          : result.frameCount
-            ? `Uploaded — ${result.frameCount} keyframes extracted.${dropNote} ${UPLOAD_RESULT_NOTE}`
-            : `Uploaded — processing started. ${UPLOAD_RESULT_NOTE}`
+        const line = result.frameCount
+          ? `Uploaded — ${result.frameCount} keyframes extracted.${dropNote} ${UPLOAD_RESULT_NOTE}`
+          : `Uploaded — processing started. ${UPLOAD_RESULT_NOTE}`
         if (progress) progress.textContent = line
-        extras?.settle(true, line)
         if (openLink) {
           // A free upload (no Place) is in the default world, so the link says so.
           openLink.href = editorPath(uploadPlaceTarget.projectId
@@ -4422,15 +4381,12 @@ function wireContentUpload(readOnly: boolean): void {
           if (xhr.status === 413 && body.maxBytes) message += ` (max ${(body.maxBytes / 1e6).toFixed(0)} MB)`
         } catch { /* keep default */ }
         if (progress) progress.textContent = message
-        extras?.settle(false, message)
       }
       input.value = ''
     })
     xhr.addEventListener('error', () => {
       setUploadRowsBusy(false)
-      const message = 'Upload failed — check your connection.'
-      if (progress) progress.textContent = message
-      extras?.settle(false, message)
+      if (progress) progress.textContent = 'Upload failed — check your connection.'
       input.value = ''
     })
     xhr.send(form)
@@ -4715,879 +4671,6 @@ function mountHomePage(): void {
 function setCaptureDevice(next: Partial<DeviceCapture>): void {
   captureDevice = { ...captureDevice, ...next }
   renderHome()
-}
-
-/**
- * Tripod Scan — the third capture path, and the station loop that guides it.
- *
- * The operator sweeps the room from one spot, carries the tripod, and sweeps
- * again, three to five times. All four questions that loop raises are on this
- * screen at all times: which spot they are on, whether the sweep is running,
- * whether they may move yet, and whether the capture is finished. The rules
- * behind it — a sweep that produced nothing is not a spot, and fewer than
- * three spots is not a room — live in src/capture/station-capture.ts, where
- * they are testable without a browser.
- *
- * It borrows rather than builds: the Place picker chooses where this capture
- * belongs (`'tripod'` purpose), `#upload-video-input` collects the photos, and
- * the finished set goes out through the existing upload handler by dispatching
- * a `change` on that same input — so the tripod path adds no second uploader,
- * no second Place target, and no second progress line.
- *
- * On a read-only page (MAIN10-2) nothing here writes. The sheet cannot be opened, because the card
- * only shows the read-only notice. restore() reads and renders the capture another tab left behind,
- * but clears nothing: that record may be the writer's, and clearTripodCapture() has no gate of its own.
- */
-function mountTripodCapture(readOnly: boolean): void {
-  const input = document.getElementById('upload-video-input') as HTMLInputElement | null
-  if (!input) return
-
-  let state: StationCaptureState = createStationCapture()
-  /**
-   * The photos, kept BY SPOT rather than in one pile.
-   *
-   * This is the whole difference between a tripod capture and a bag of photos.
-   * The server can refuse a capture taken from a single spot, group the frames
-   * into viewpoints, and size the room from one measured length — and every one
-   * of those needs to know which spot each photo came from. A flat File[] threw
-   * that away before anything left the phone.
-   *
-   * It mirrors `state.spots` exactly: `spotFiles[i]` is the photos behind
-   * `state.spots[i]`, and `pendingFiles` is the sweep in progress, committed
-   * only where `endSweep` commits its count.
-   */
-  let spotFiles: File[][] = []
-  /**
-   * The storage key each entry of `spotFiles` is written under, kept beside it
-   * rather than inside it.
-   *
-   * Two arrays because `spotFiles` is what `planStationFrames` consumes and
-   * `filesFor` flattens, and threading a key through the uploader would be a
-   * new shape in four modules for the benefit of one. They are only ever
-   * changed together — a spot commits, a spot is discarded, the capture is
-   * reset or restored — and each of those four places does both lines.
-   *
-   * The key never moves once minted, so discarding spot 2 deletes one record
-   * instead of rewriting spots 3, 4 and 5.
-   */
-  let spotKeys: string[] = []
-  let spotSeq = 0
-  let pendingFiles: File[] = []
-  /**
-   * A capture that came back from storage and has not been acknowledged.
-   *
-   * Set only by the restore, cleared by the first thing the operator does with
-   * it. It exists so that restoring is LOUD: the alternative is someone
-   * reopening the app, finding themselves at spot 3 of 5, and having no way to
-   * know whether those photos are of this room.
-   */
-  let recovered: { spots: number, photos: number, savedAt: number } | null = null
-  /** Which spot a Discard has been asked about, and is waiting to be confirmed. */
-  let confirmDrop: number | null = null
-  /**
-   * Whether the last write to storage worked.
-   *
-   * Storage is optional, exactly like the camera, and a tab that will not give
-   * the page a database must still be able to run a whole capture — but it must
-   * not be told the capture is safe to leave. Null until anything has been
-   * written.
-   */
-  let persisted: boolean | null = null
-  /**
-   * A one-off message that outranks the finish refusal in the same slot —
-   * "those were not photos", "this browser cannot hand them over". Cleared by
-   * the next action, so it never outlives the thing it is about.
-   */
-  let notice: string | null = null
-  /** True while the capture is on the wire, so a second tap cannot send it twice. */
-  let sending = false
-  /**
-   * True once the camera is actually open and banking frames for this sweep.
-   *
-   * Separate from `state.phase === 'sweeping'`, because they genuinely come
-   * apart: a sweep whose camera was refused is still a sweep — the tripod is
-   * down, the gimbal is turning, and the photos can still be added by hand —
-   * and showing a preview frame for it would be the screen claiming a camera
-   * it does not have.
-   */
-  let cameraLive = false
-
-  const sheet = document.createElement('div')
-  sheet.id = 'tripod-sheet'
-  sheet.className = 'place-sheet'
-  sheet.hidden = true
-  sheet.innerHTML = `
-    <div class="place-sheet-panel" role="dialog" aria-modal="true" aria-labelledby="tripod-headline">
-      <div class="place-sheet-title" tabindex="-1">Tripod Scan · <span id="tripod-step"></span></div>
-      <!-- What came back after the app was closed or the tab was thrown away.
-           Above everything, because it is the first thing that has to be true
-           before any other number on this screen means anything. -->
-      <div id="tripod-recovered" class="tripod-recovered" hidden>
-        <b id="tripod-recovered-headline"></b>
-        <span>${escapeHtml(RECOVERY_LOST_SWEEP)}</span>
-        <button id="tripod-recovered-keep" type="button" class="tripod-wide-btn">${escapeHtml(RECOVERY_KEEP_LABEL)}</button>
-        <button id="tripod-recovered-drop" type="button" class="tripod-plain-btn">${escapeHtml(RECOVERY_DISCARD_LABEL)}</button>
-      </div>
-      <div id="tripod-intro" class="place-upload-note">
-        <b>What this path is for</b>
-        ${escapeHtml(TRIPOD_PATH_SUMMARY)}
-        <span>${escapeHtml(WHY_SEVERAL_SPOTS)}</span>
-      </div>
-      <ol id="tripod-dots" class="project-calibration-steps"></ol>
-      <div id="tripod-headline" class="tripod-headline" aria-live="polite"></div>
-      <p id="tripod-detail" class="tripod-detail"></p>
-      <!-- What the phone can see, while it is looking. Hidden the rest of the
-           time so a dead black rectangle never sits in the sheet implying a
-           camera that is not open. The muted + playsinline pair is what lets
-           it show at all on Android Chrome without going full-screen. -->
-      <div id="tripod-camera" class="tripod-camera" hidden>
-        <video id="tripod-preview" playsinline muted aria-label="What the camera can see"></video>
-        <p id="tripod-camera-line" class="tripod-camera-line" aria-live="polite"></p>
-        <!-- The shape of the sweep, not just its size. A jammed gimbal keeps
-             the tally climbing and every photo is of the same wall; this is the
-             only thing on the screen that can say so. -->
-        <p id="tripod-camera-still" class="tripod-camera-still" aria-live="polite" hidden></p>
-      </div>
-      <div class="tripod-tally">
-        <span id="tripod-tally-spots"></span>
-        <span id="tripod-tally-photos"></span>
-      </div>
-      <!-- Every spot in hand, and the way to throw one away. A sweep that
-           photographed a cupboard used to cost the whole capture to fix. -->
-      <ul id="tripod-spot-list" class="tripod-spot-list" hidden></ul>
-      <!-- Only ever shown when saving FAILED. A capture that is safely stored
-           says nothing, because "your work is saved" is the claim this repo
-           keeps making without earning it. -->
-      <p id="tripod-storage" class="tripod-blocked" hidden></p>
-      <div id="tripod-measure" class="tripod-measure" hidden>
-        <div class="tripod-measure-q">${escapeHtml(DISTANCE_PROMPT.question)}</div>
-        <p class="tripod-detail">${escapeHtml(DISTANCE_PROMPT.why)} ${escapeHtml(DISTANCE_PROMPT.how)}</p>
-        <div class="tripod-measure-row">
-          <label class="tripod-unit" for="tripod-metres">
-            <input id="tripod-metres" type="number" inputmode="numeric" min="0" max="25" step="1" autocomplete="off">
-            <span>metres</span>
-          </label>
-          <label class="tripod-unit" for="tripod-centimetres">
-            <input id="tripod-centimetres" type="number" inputmode="numeric" min="0" max="99" step="1" autocomplete="off">
-            <span>centimetres</span>
-          </label>
-        </div>
-        <p id="tripod-measure-echo" class="tripod-measure-echo" aria-live="polite"></p>
-        <p class="tripod-measure-unit">${escapeHtml(DISTANCE_PROMPT.unitNote)}</p>
-        <button id="tripod-measure-save" type="button" class="tripod-wide-btn">${escapeHtml(DISTANCE_PROMPT.save)}</button>
-        <button id="tripod-measure-skip" type="button" class="tripod-plain-btn">${escapeHtml(DISTANCE_PROMPT.skip)}</button>
-      </div>
-      <div id="tripod-size" class="tripod-size" hidden>
-        <b id="tripod-size-headline"></b>
-        <span id="tripod-size-detail"></span>
-      </div>
-      <button id="tripod-measure-open" type="button" class="tripod-plain-btn" hidden>${escapeHtml(DISTANCE_PROMPT.reopen)}</button>
-      <button id="tripod-camera-on" type="button" class="tripod-wide-btn" hidden>${escapeHtml(CAMERA_ON_LABEL)}</button>
-      <button id="tripod-add" type="button" class="tripod-plain-btn" hidden></button>
-      <button id="tripod-send" type="button" class="tripod-wide-btn" hidden></button>
-      <p id="tripod-blocked" class="tripod-blocked" hidden></p>
-      <div class="place-sheet-actions">
-        <button id="tripod-primary" type="button" class="place-confirm"></button>
-        <button id="tripod-close" type="button">Close</button>
-      </div>
-    </div>`
-  document.body.appendChild(sheet)
-
-  const introEl = sheet.querySelector<HTMLElement>('#tripod-intro')!
-  const stepEl = sheet.querySelector<HTMLElement>('#tripod-step')!
-  const dotsEl = sheet.querySelector<HTMLElement>('#tripod-dots')!
-  const headlineEl = sheet.querySelector<HTMLElement>('#tripod-headline')!
-  const detailEl = sheet.querySelector<HTMLElement>('#tripod-detail')!
-  const cameraEl = sheet.querySelector<HTMLElement>('#tripod-camera')!
-  const previewEl = sheet.querySelector<HTMLVideoElement>('#tripod-preview')!
-  const cameraLineEl = sheet.querySelector<HTMLElement>('#tripod-camera-line')!
-  const cameraStillEl = sheet.querySelector<HTMLElement>('#tripod-camera-still')!
-  const spotListEl = sheet.querySelector<HTMLElement>('#tripod-spot-list')!
-  const storageEl = sheet.querySelector<HTMLElement>('#tripod-storage')!
-  const recoveredEl = sheet.querySelector<HTMLElement>('#tripod-recovered')!
-  const recoveredHeadlineEl = sheet.querySelector<HTMLElement>('#tripod-recovered-headline')!
-  const recoveredKeepBtn = sheet.querySelector<HTMLButtonElement>('#tripod-recovered-keep')!
-  const recoveredDropBtn = sheet.querySelector<HTMLButtonElement>('#tripod-recovered-drop')!
-  const tallySpotsEl = sheet.querySelector<HTMLElement>('#tripod-tally-spots')!
-  const tallyPhotosEl = sheet.querySelector<HTMLElement>('#tripod-tally-photos')!
-  const measureEl = sheet.querySelector<HTMLElement>('#tripod-measure')!
-  const metresInput = sheet.querySelector<HTMLInputElement>('#tripod-metres')!
-  const cmInput = sheet.querySelector<HTMLInputElement>('#tripod-centimetres')!
-  const echoEl = sheet.querySelector<HTMLElement>('#tripod-measure-echo')!
-  const saveBtn = sheet.querySelector<HTMLButtonElement>('#tripod-measure-save')!
-  const skipBtn = sheet.querySelector<HTMLButtonElement>('#tripod-measure-skip')!
-  const reopenBtn = sheet.querySelector<HTMLButtonElement>('#tripod-measure-open')!
-  const sizeEl = sheet.querySelector<HTMLElement>('#tripod-size')!
-  const sizeHeadlineEl = sheet.querySelector<HTMLElement>('#tripod-size-headline')!
-  const sizeDetailEl = sheet.querySelector<HTMLElement>('#tripod-size-detail')!
-  const cameraOnBtn = sheet.querySelector<HTMLButtonElement>('#tripod-camera-on')!
-  const addBtn = sheet.querySelector<HTMLButtonElement>('#tripod-add')!
-  const sendBtn = sheet.querySelector<HTMLButtonElement>('#tripod-send')!
-  const blockedEl = sheet.querySelector<HTMLElement>('#tripod-blocked')!
-  const primaryBtn = sheet.querySelector<HTMLButtonElement>('#tripod-primary')!
-  const closeBtn = sheet.querySelector<HTMLButtonElement>('#tripod-close')!
-
-  /**
-   * The echo under the two boxes: the reading restated, and the same length in
-   * feet.
-   *
-   * The feet half is the only check that catches the failure this whole entry
-   * is shaped around. A distance given in feet is arithmetically indetectable
-   * downstream — a room 3.28x too big is a perfectly self-consistent room — so
-   * the number is read back in the unit that would be wrong, where the person
-   * holding the tape can see it disagree.
-   */
-  const renderEcho = () => {
-    const reading = readSpotDistance(metresInput.value, cmInput.value)
-    if (reading.ok) {
-      echoEl.textContent = spotDistanceEcho(reading)
-      echoEl.dataset.tone = 'ok'
-      saveBtn.disabled = false
-      return
-    }
-    echoEl.textContent = reading.empty ? '' : reading.reason
-    echoEl.dataset.tone = reading.empty ? '' : 'warn'
-    saveBtn.disabled = true
-  }
-
-  const render = () => {
-    const guidance = stationGuidance(state)
-    const verdict = finishVerdict(state)
-    const done = state.spots.length
-    // The measurement is asked once, at the first pause after the second spot,
-    // and it takes the screen while it is being asked: both answers are one
-    // tap, and leaving "carry on" visible beside them is how a question gets
-    // answered by accident.
-    const asking = shouldAskDistance(state)
-
-    // The "why more than one spot" note is worth the whole top of the sheet
-    // before the first spot exists, and is in the way after: from spot two on,
-    // the operator is standing in a room holding a tripod and needs the step,
-    // not the rationale they have already acted on. It comes back if the
-    // capture is reset, which is the only time it is unread again.
-    introEl.hidden = done > 0
-    stepEl.textContent = guidance.step
-    headlineEl.textContent = guidance.headline
-    headlineEl.dataset.tone = guidance.tone
-    detailEl.textContent = guidance.detail
-
-    // One marker per planned spot, filled in as they are captured. The count
-    // is the plan, not the photos: this is the row that answers "how much of
-    // this is left to carry the tripod through".
-    dotsEl.replaceChildren(...Array.from({ length: state.target }, (_, i) => {
-      const li = document.createElement('li')
-      li.textContent = String(i + 1)
-      // Nothing is marked active while the tripod is being carried: no spot is
-      // being worked then, and lighting up the next one contradicts the title
-      // above it, which is still reporting the spot that just finished.
-      const working = state.phase === 'ready' || state.phase === 'sweeping'
-      li.dataset.state = i < done ? 'done' : i === done && working ? 'active' : ''
-      return li
-    }))
-
-    tallySpotsEl.textContent = `${done} of ${state.target} spots`
-    const photos = totalPhotos(state)
-    tallyPhotosEl.innerHTML = `<b>${photos}</b> photo${photos === 1 ? '' : 's'}`
-
-    measureEl.hidden = !asking || recovered !== null
-    if (asking && recovered === null) renderEcho()
-
-    // What this capture will know about its own size, said the moment the
-    // answer exists and again on the screen that sends it — the last point at
-    // which "nothing measured this" can still be acted on.
-    const size = sizeVerdict(state)
-    const showSize = state.measurement !== null && (state.phase === 'move' || state.phase === 'done')
-    sizeEl.hidden = !showSize
-    sizeEl.dataset.tone = size.trueToSize ? 'ok' : 'plain'
-    sizeHeadlineEl.textContent = size.headline
-    sizeDetailEl.textContent = size.detail
-
-    // The way back from a skip. Offered rather than nagged: the question has
-    // been answered, and this is the door left open beside the answer.
-    reopenBtn.hidden = asking || state.phase === 'done' || state.measurement?.kind !== 'skipped'
-
-    // The recovery banner outranks the measurement question: someone who has
-    // just been handed back two spots has to know what they are before they are
-    // asked to measure between them.
-    recoveredEl.hidden = recovered === null
-    if (recovered) {
-      recoveredHeadlineEl.textContent =
-        recoveryHeadline(recovered.spots, recovered.photos, recovered.savedAt, Date.now())
-    }
-
-    // The spots in hand, each with the way to throw it away. Hidden during a
-    // sweep — photos are landing, and `state.spots` is not what is changing.
-    const listable = canDropSpots(state) && !asking && recovered === null
-    spotListEl.hidden = !listable
-    // Emptied rather than left in place when it goes away: a hidden list still
-    // has its rows, and the next thing to reveal it — or anything reading the
-    // page aloud — would find a spot that has just been thrown away.
-    if (!listable) spotListEl.replaceChildren()
-    if (listable) {
-      spotListEl.replaceChildren(...state.spots.map((spot, i) => {
-        const li = document.createElement('li')
-        const label = document.createElement('span')
-        label.textContent = spotSummary(i, spot.photos)
-        li.append(label)
-        if (confirmDrop === i) {
-          // The count that is about to be lost, then the two answers. A single
-          // tap must not be able to destroy a sweep somebody walked to.
-          const q = document.createElement('span')
-          q.className = 'tripod-drop-q'
-          q.textContent = dropSpotConfirm(i, spot.photos)
-          const yes = document.createElement('button')
-          yes.type = 'button'
-          yes.className = 'tripod-drop-yes'
-          yes.textContent = DROP_SPOT_CONFIRM_LABEL
-          yes.addEventListener('click', () => discardSpot(i))
-          const no = document.createElement('button')
-          no.type = 'button'
-          no.className = 'tripod-drop-no'
-          no.textContent = DROP_SPOT_CANCEL_LABEL
-          no.addEventListener('click', () => { confirmDrop = null; render() })
-          li.append(q, yes, no)
-        } else {
-          const drop = document.createElement('button')
-          drop.type = 'button'
-          drop.className = 'tripod-drop-btn'
-          drop.textContent = DROP_SPOT_LABEL
-          drop.setAttribute('aria-label', `${DROP_SPOT_LABEL} ${spotSummary(i, spot.photos)}`)
-          drop.addEventListener('click', () => { confirmDrop = i; render() })
-          li.append(drop)
-        }
-        return li
-      }))
-    }
-
-    // Said only when it is false. A capture that cannot be written down is
-    // still a capture — it is just one that a locked screen can end.
-    const unsaved = persisted === false && state.spots.length > 0 && state.phase !== 'done'
-    storageEl.hidden = !unsaved
-    storageEl.textContent = unsaved
-      ? 'This capture is only in this tab — it could not be saved on this phone, so closing the app or reloading would lose it. Send it before you stop.'
-      : ''
-
-    const sweeping = state.phase === 'sweeping'
-
-    // The preview is the honest half of the tally: it is on screen exactly
-    // while a camera is open, and the line under it counts photos that have
-    // been encoded and banked, not shutter clicks.
-    cameraEl.hidden = !(sweeping && cameraLive)
-    if (sweeping && cameraLive) paintCameraLine()
-
-    // Offered exactly when a sweep is running and nothing is photographing it:
-    // after a refusal, after a stall, and on a sheet re-opened mid-sweep. Never
-    // beside a live camera, where it would read as a second shutter.
-    cameraOnBtn.hidden = asking || !sweeping || cameraLive || recovered !== null
-
-    // Still the import path, and still available during every sweep. It is the
-    // way back from a refused camera and the way to finish a capture whose
-    // photos were taken on something else, so it is never the camera's
-    // replacement and never hidden by it — only its wording changes, so that
-    // during a live sweep it does not read as the thing to press.
-    addBtn.hidden = asking || !sweeping || recovered !== null
-    addBtn.textContent = state.pending === 0
-      ? "Add this spot's photos"
-      : cameraLive
-        ? `Add photos from the gallery too — ${state.pending} so far`
-        : `Add more — ${state.pending} from this spot`
-
-    sendBtn.hidden = asking || sending || state.phase === 'done' || !verdict.ok || recovered !== null
-    sendBtn.textContent = `Send ${done} spots as one capture`
-
-    primaryBtn.hidden = asking || sending || guidance.primary === null || recovered !== null
-    primaryBtn.textContent = guidance.primary ?? ''
-    closeBtn.textContent = state.phase === 'done' ? 'Close' : 'Continue later'
-
-    // The refusal belongs on the screen where stopping is the live question —
-    // the tripod is down, the sweep is finished, and "can I call it a day?" is
-    // exactly what is being asked. Elsewhere it is stale advice, and it is the
-    // short form because the long one is already on screen, four lines up.
-    const blocked = notice ?? (!verdict.ok && state.phase === 'move' ? verdict.short : null)
-    blockedEl.textContent = blocked ?? ''
-    blockedEl.hidden = blocked === null
-  }
-
-  /**
-   * The two lines under the preview: how many photos, and whether the view is
-   * still moving.
-   *
-   * Repainted on its own timer as well as on every banked frame, because the
-   * thing it has to be able to say is that NOTHING is happening — and a screen
-   * that only redraws when a photo arrives cannot say that. The count is read
-   * off the camera, which counts encodes that produced bytes.
-   */
-  const paintCameraLine = () => {
-    cameraLineEl.textContent = sweepCountLine(camera.captured)
-    const still = sweepMotionNotice(camera.viewStillMs)
-    cameraStillEl.textContent = still ?? ''
-    cameraStillEl.hidden = still === null
-  }
-
-  /**
-   * A once-a-second repaint while the camera is open, and only then.
-   *
-   * Cleared in releaseCamera, so it cannot outlive the stream it reports on.
-   */
-  let cameraTicker: ReturnType<typeof setInterval> | null = null
-
-  /**
-   * Write the capture down.
-   *
-   * Called at every point the set of finished spots or the measurement changes,
-   * and never during a sweep: the photos landing in `pendingFiles` belong to a
-   * sweep nobody has watched finish, and storing them would let a restore bank
-   * a spot the operator never accepted (see tripod-persistence.ts).
-   *
-   * `spot` is the one record that is new, if any — passing it is what keeps a
-   * save O(1) instead of rewriting every spot's photos each time.
-   */
-  const persist = (spot?: { id: string, files: File[] }) => {
-    // Nothing is written on a read-only page (MAIN10-2).
-    if (readOnly) return
-    const meta = tripodMetaOf(state, spotKeys, Date.now())
-    void saveTripodCapture(meta, spot).then(ok => {
-      // Only ever downgrades within a capture: one failed write means the
-      // stored copy is already behind, whatever the next one does.
-      if (persisted !== false) persisted = ok
-      if (!ok) render()
-    })
-  }
-
-  /**
-   * Give the shared file input back.
-   *
-   * The claim is taken when "Add this spot's photos" is tapped and used to be
-   * given up only when a pick actually came back — so a CANCELLED picker left
-   * it held, and the next thing to open that same input had its files
-   * swallowed by a sweep that was already over. Measured 2026-08-30: with the
-   * sheet closed, choosing a video on the upload card uploaded nothing, and
-   * the explanation was written onto a sheet nobody could see.
-   *
-   * Called wherever the sweep that took the claim stops being the thing on
-   * screen. Never while a picker is genuinely open — the sheet is behind it,
-   * so none of these can be reached until it closes.
-   */
-  const releaseIntake = () => { pendingPhotoIntake = null }
-
-  /** Forget the capture, in memory and on disk. Every ending goes through here. */
-  const resetCapture = () => {
-    releaseIntake()
-    state = createStationCapture()
-    spotFiles = []
-    spotKeys = []
-    pendingFiles = []
-    recovered = null
-    confirmDrop = null
-    persisted = null
-    metresInput.value = ''
-    cmInput.value = ''
-    notice = null
-    if (!readOnly) void clearTripodCapture()
-  }
-
-  /**
-   * Throw one spot away — the photos with it, in memory and on disk.
-   *
-   * The gates are not touched, which is the point: `dropSpot` puts the state
-   * back to what it would have been if that sweep had never happened, so a
-   * capture that falls under three spots goes back to refusing to send, and a
-   * measurement that was about a spot which no longer exists is asked for
-   * again. Nothing here has to remember to keep them honest.
-   */
-  const discardSpot = (index: number) => {
-    if (index < 0 || index >= state.spots.length) return
-    const key = spotKeys[index]
-    const before = state.spots.length
-    state = dropSpot(state, index)
-    if (state.spots.length === before) return   // refused; change nothing else
-    spotFiles = spotFiles.filter((_, i) => i !== index)
-    spotKeys = spotKeys.filter((_, i) => i !== index)
-    confirmDrop = null
-    notice = null
-    if (key && !readOnly) void deleteTripodSpot(key)
-    if (state.spots.length === 0) {
-      // Nothing left to store, and an empty meta record would be recovered as
-      // a capture on the next open.
-      if (!readOnly) void clearTripodCapture()
-      persisted = null
-    } else {
-      persist()
-    }
-    render()
-  }
-
-  /**
-   * Put back whatever the last session left behind.
-   *
-   * Runs once, at mount, before the sheet has ever been opened, so the card is
-   * already carrying a real capture the first time it is tapped. The state is
-   * built from the FILES that came back rather than from the numbers in the
-   * record — see restoreTripodCapture — so a partial write cannot produce a
-   * sheet that counts spots it cannot upload.
-   */
-  const restore = async () => {
-    const stored = await loadTripodCapture()
-    if (!stored) return
-    const back = restoreTripodCapture(stored.meta, stored.banks)
-    if (!back) {
-      // Meta with no usable photos behind it. Nothing to offer, and leaving it
-      // there would make every future open try again. A read-only page leaves it
-      // alone: the record may be the writer's capture, and this page only reads (MAIN10-2).
-      if (!readOnly) void clearTripodCapture()
-      return
-    }
-    // A capture in progress in THIS tab outranks anything on disk: the operator
-    // is standing in a room with a tripod, and replacing what they are doing
-    // with something from an hour ago would be the worst possible moment.
-    if (state.spots.length > 0 || state.phase !== 'ready' || pendingFiles.length > 0) return
-    state = back.state
-    spotFiles = back.spotFiles
-    spotKeys = back.spotKeys
-    spotSeq = spotKeys.length
-    persisted = true
-    recovered = {
-      spots: back.spotFiles.length,
-      photos: back.spotFiles.reduce((n, files) => n + files.length, 0),
-      savedAt: back.savedAt,
-    }
-    render()
-  }
-
-  /**
-   * The sheet's camera. One instance for the whole capture, re-opened per
-   * sweep — a second one could hold the device against the first.
-   *
-   * Its frames go exactly where the gallery picker's do: onto `pendingFiles`,
-   * through `addPhotos`, committed by `endSweep`. Nothing downstream of this
-   * closure can tell which of the two took a photo, which is why the uploader,
-   * the spot labelling and the refusals all still work untouched.
-   */
-  const camera = new SweepCamera({
-    onFrame: (file) => {
-      pendingFiles = [...pendingFiles, file]
-      state = addPhotos(state, 1)
-      render()
-    },
-    onEnded: (reason, captured) => {
-      cameraLive = false
-      // The sweep itself is NOT ended here. The camera stopping is not the
-      // operator deciding this spot is done, and ending the spot for them
-      // would bank a sweep they never watched finish — so the phase stays
-      // 'sweeping', the photos stay pending, and the line says what happened.
-      notice = sweepEndNotice(reason, captured)
-      render()
-    },
-  })
-
-  /**
-   * Close the camera. Every exit from a sweep goes through here.
-   *
-   * It redraws, because two of the four ways in here are not followed by a
-   * render of their own — `pagehide` above all. Without it the sheet kept the
-   * preview box and its "N photos taken from this spot" line on screen after
-   * the stream was stopped, AND kept the button that reopens the camera
-   * hidden: a page restored from the back/forward cache came back showing a
-   * live camera that was not running, with no way to restart it. Measured
-   * 2026-08-30 in headless Chromium — after a pagehide, both tracks read
-   * 'ended' and `video.srcObject` was null while `#tripod-camera` was still
-   * visible and `#tripod-camera-on` still hidden.
-   *
-   * The screen lock goes with it. See openCamera().
-   */
-  const releaseCamera = () => {
-    camera.stop()
-    cameraLive = false
-    if (cameraTicker !== null) {
-      clearInterval(cameraTicker)
-      cameraTicker = null
-    }
-    void screenWakeLock.stop()
-    render()
-  }
-
-  /**
-   * Open the camera for the spot being swept.
-   *
-   * Always called straight out of a tap, because the permission prompt needs
-   * that gesture, and it resolves long after the screen has redrawn — so the
-   * only thing it does on the way back is report what happened.
-   */
-  const openCamera = () => {
-    void camera.start(previewEl, currentSpot(state)).then(refusal => {
-      cameraLive = refusal === null && camera.isRunning
-      // Keep the screen up while the camera is banking frames, and only then.
-      //
-      // This is the most unattended capture in the app — the screen one step
-      // back says "step out of the way", and nobody touches the phone again
-      // until the sweep is over. The AR path already holds this lock for the
-      // same reason, after a gimbal dome scan produced 0 keyframes across 10
-      // converged positions because the screen locked partway through
-      // (src/capture/wake-lock.ts). The same thing ends a sweep here: Android
-      // backgrounds Chrome on lock, and a hidden page banks nothing
-      // (sweep-cadence.ts's `hidden` branch). Measured 2026-08-30: a live
-      // sweep with the camera open and six photos banked had requested zero
-      // screen locks.
-      //
-      // The one lock is shared with the AR session, which is safe because the
-      // two cannot run together — the tripod card lives on the start screen,
-      // and starting AR removes it. `start()` is idempotent and `stop()` is a
-      // no-op when nothing was acquired.
-      if (cameraLive) void screenWakeLock.start()
-      // The stillness line has to be able to appear while nothing else is
-      // happening — that is the whole case it reports on.
-      if (cameraLive && cameraTicker === null) {
-        cameraTicker = setInterval(() => {
-          if (cameraLive && state.phase === 'sweeping') paintCameraLine()
-        }, 1000)
-      }
-      if (refusal) notice = refusal
-      render()
-    })
-  }
-
-  primaryBtn.addEventListener('click', () => {
-    notice = null
-    confirmDrop = null
-    if (state.phase === 'ready') {
-      state = beginSweep(state)
-      // Opened from inside the tap, so the permission prompt is attributed to
-      // a gesture. It resolves after the sheet has already redrawn as
-      // 'sweeping': a refused camera leaves that screen exactly as it was
-      // before this feature existed, with the import button and a sentence
-      // saying why.
-      openCamera()
-    } else if (state.phase === 'sweeping') {
-      // Before endSweep, so the count the sweep is judged on is final and no
-      // frame can land in a spot that has already closed. The gallery's claim
-      // on the shared input goes at the same moment and for the same reason:
-      // a pick that comes back after this belongs to no sweep.
-      releaseCamera()
-      releaseIntake()
-      const before = state.spots.length
-      state = endSweep(state)
-      // The files commit exactly where the count does. An empty sweep advances
-      // nothing, so its (empty) pile is dropped and the spot stays open —
-      // anything else would leave photos filed under a spot that does not
-      // exist, which is the same lie in a different place.
-      if (state.spots.length > before) {
-        const key = newSpotKey(Date.now(), spotSeq++)
-        spotFiles = [...spotFiles, pendingFiles]
-        spotKeys = [...spotKeys, key]
-        // Written the moment the count moves, and with exactly the photos the
-        // count is of. This is the write the discarded tab cost: a spot that
-        // exists only in a `let` is a spot Chrome may take at any moment.
-        persist({ id: key, files: pendingFiles })
-      }
-      pendingFiles = []
-    } else if (state.phase === 'move') state = nextSpot(state)
-    render()
-  })
-
-  // Carrying on is an acknowledgement, not a change: the capture is already
-  // restored, and this only takes the banner off the screen.
-  recoveredKeepBtn.addEventListener('click', () => {
-    recovered = null
-    notice = null
-    render()
-  })
-
-  // The other half of "obvious rather than silent". Someone who does not want
-  // yesterday's half-capture must be able to say so in one tap, from the same
-  // panel that told them about it.
-  recoveredDropBtn.addEventListener('click', () => {
-    resetCapture()
-    render()
-  })
-
-  for (const box of [metresInput, cmInput]) box.addEventListener('input', renderEcho)
-
-  saveBtn.addEventListener('click', () => {
-    const reading = readSpotDistance(metresInput.value, cmInput.value)
-    // Belt and braces: the button is disabled while the reading is not
-    // acceptable, and a saved number that was never accepted would travel with
-    // the capture as if it had been measured.
-    if (!reading.ok) {
-      renderEcho()
-      return
-    }
-    notice = null
-    state = recordDistance(state, reading.metres)
-    if (state.spots.length > 0) persist()
-    render()
-  })
-
-  skipBtn.addEventListener('click', () => {
-    notice = null
-    state = skipDistance(state)
-    if (state.spots.length > 0) persist()
-    render()
-  })
-
-  reopenBtn.addEventListener('click', () => {
-    notice = null
-    metresInput.value = ''
-    cmInput.value = ''
-    state = clearDistance(state)
-    if (state.spots.length > 0) persist()
-    render()
-  })
-
-  cameraOnBtn.addEventListener('click', () => {
-    notice = null
-    if (state.phase !== 'sweeping' || cameraLive) return
-    openCamera()
-    render()
-  })
-
-  addBtn.addEventListener('click', () => {
-    notice = null
-    // Claims the shared input for one pick. wireContentUpload()'s change
-    // handler routes here instead of uploading while this is set.
-    pendingPhotoIntake = (files) => {
-      // The sweep this pick was opened for may be over by the time the picker
-      // hands anything back — the picker was cancelled and the spot marked
-      // finished, or the sheet was closed and something else opened the same
-      // input. `addPhotos` already refuses outside a sweep; without the same
-      // test HERE the two halves came apart, because `pendingFiles` was
-      // appended to unconditionally while the count was not. The extra photos
-      // then rode into whichever spot closed next, uncounted.
-      //
-      // Measured 2026-08-30 on this build: a sheet reading "12 photos from 3
-      // spots" against a POST body carrying 15 files and a 15-entry `stations`
-      // list. The tally, the stored spot and the upload have to be the same
-      // number or none of them is worth anything.
-      if (state.phase !== 'sweeping') {
-        notice = 'That sweep had already finished, so those photos were not added to it. '
-          + 'Start the sweep at this spot and add them again.'
-        render()
-        return
-      }
-      const photos = files.filter(file => file.type.startsWith('image/'))
-      if (photos.length === 0) {
-        // Nothing was added, so nothing may look as if it was: the tally and
-        // the sweep both stay exactly where they were.
-        notice = 'Those were not photos, so this spot is unchanged. Pick the images the sweep took.'
-      } else {
-        pendingFiles = [...pendingFiles, ...photos]
-        state = addPhotos(state, photos.length)
-        if (photos.length < files.length) {
-          notice = `${files.length - photos.length} file(s) were not photos and were left out.`
-        }
-      }
-      render()
-    }
-    input.accept = PHOTO_ACCEPT
-    input.click()
-  })
-
-  sendBtn.addEventListener('click', () => {
-    notice = null
-    const verdict = finishVerdict(state)
-    if (!verdict.ok) {
-      notice = `${verdict.headline}. ${verdict.detail}`
-      render()
-      return
-    }
-    if (sending) return
-
-    // Handing the files back to the one uploader, rather than posting them
-    // here: that handler already knows the Place target, the endpoint, the
-    // progress percentage and every failure message. DataTransfer is how a
-    // File[] becomes an input's FileList; if it is missing, say so instead of
-    // pretending the capture went anywhere.
-    if (typeof DataTransfer === 'undefined') {
-      notice = 'This browser will not let the app hand the photos to the uploader. Use the upload card on the start screen and pick all of the spots’ photos together.'
-      render()
-      return
-    }
-
-    // What is new is what goes WITH them. The photos used to leave as one flat
-    // set with no record of which spot each came from, so a capture the app
-    // made itself was indistinguishable from a bag of holiday snaps: the
-    // server could not refuse one taken from a single spot, and had nothing to
-    // size the room with. Both ride on the same request as the photos.
-    const frames = planStationFrames(spotFiles)
-    const spots = spotFiles.length
-    const size = sizeVerdict(state)
-    sending = true
-    pendingUploadExtras = {
-      stations: stationsFor(frames),
-      knownDistances: knownDistancesFor(state.measurement, spots),
-      successLine: frameCount =>
-        `Sent — ${frameCount || frames.length} photos from ${spots} spots. ${size.headline}.`,
-      settle: (ok, message) => {
-        sending = false
-        // The capture has landed, so the copy on this phone is no longer the
-        // only one — and keeping it would mean every sent capture's photos
-        // stayed on the device forever. A failed send keeps everything.
-        if (ok && !readOnly) void clearTripodCapture()
-        // A refused or failed upload registered nothing, so nothing may look
-        // as though it did: the capture stays exactly where it was, with the
-        // same Send button and the same photos still in hand.
-        notice = ok ? null : message
-        if (ok) state = finishCapture(state)
-        render()
-      },
-    }
-    // The sheet is over the progress line under the cards, so it says the same
-    // thing itself rather than leaving a screen with every button gone.
-    notice = `Sending ${frames.length} photos from ${spots} spots…`
-    const transfer = new DataTransfer()
-    for (const file of filesFor(frames)) transfer.items.add(file)
-    input.files = transfer.files
-    render()
-    input.dispatchEvent(new Event('change'))
-  })
-
-  closeBtn.addEventListener('click', () => {
-    sheet.hidden = true
-    // Focus goes back to Home's Tripod, not to the page top.
-    document.getElementById('home-way-tripod')?.focus()
-    // The sheet is gone, so nothing is showing what the camera sees — leaving
-    // it open would be a phone quietly filming a room with its preview closed,
-    // and it is also what makes the next open fail.
-    releaseCamera()
-    releaseIntake()
-    confirmDrop = null
-    if (state.phase !== 'done') {
-      // Closing part-way through is "continue later", and it now means it: the
-      // finished spots are on disk, so this is the one path that got worse when
-      // a tab was discarded and is now the same as any other pause.
-      render()
-      return
-    }
-    // Only a sent capture resets.
-    resetCapture()
-    render()
-  })
-
-  // The last way out. A page being discarded or navigated away from still
-  // holds the camera until something stops it, and on Android that is the
-  // state that makes the next open time out.
-  addEventListener('pagehide', releaseCamera)
-
-  const open = () => {
-    notice = null
-    render()
-    sheet.hidden = false
-    // Into the dialog, so a screen reader announces it. Close returns focus to the card.
-    sheet.querySelector<HTMLElement>('.place-sheet-title')?.focus()
-  }
-
-  // Home's Tripod and Use a tripod. requestPlaceSelection is only wired deep inside main(), after the secure-context
-  // check, so an early tap (or an insecure page) must still reach the loop rather than dying silently. A read-only page
-  // is the exception: it opens no sweep, not even then (MAIN10-1, MAIN10-2).
-  homeWays.tripod = () => {
-    if (requestPlaceSelection) requestPlaceSelection(open, 'tripod')
-    else if (!readOnly) open()
-  }
-
-  render()
-  // After the first render, so a phone with slow storage shows the sheet's
-  // start screen rather than nothing, and the recovered capture replaces it a
-  // moment later with the banner saying where it came from.
-  void restore()
 }
 
 function setCaptureBusy(busy: boolean): void {

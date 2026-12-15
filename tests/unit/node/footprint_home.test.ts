@@ -476,6 +476,23 @@ test('A06: an empty place shows its dots and the ways to scan, and the banner on
   assert.equal(doc(byId('home-connect')), null)
 })
 
+test('A27f: a tripod capture kept on the phone shows one row with Carry on, which opens Tripod', () => {
+  const ways: string[] = []
+  const { home, byId, shown, text } = drawHome({ way: (id) => { ways.push(id) } })
+  home.update(state())
+  assert.equal(shown(byId('home-tripod-kept')), false, 'nothing kept, no row')
+  home.update(state({ tripodKept: 2 }))
+  assert.equal(shown(byId('home-tripod-kept')), true)
+  assert.equal(text(byId('home-tripod-kept').querySelector('.fp-row-title')), 'Tripod scan, 2 of 3 spots')
+  assert.equal(text(byId('home-carry-on')), 'Carry on')
+  fake(byId('home-carry-on')).click()
+  assert.deepEqual(ways, ['tripod'])
+  home.update(state({ tripodKept: 2, noServer: true }))
+  assert.equal(shown(byId('home-tripod-kept')), false, 'with no server Tripod has nowhere to send')
+  home.update(state({ tripodKept: 0 }))
+  assert.equal(shown(byId('home-tripod-kept')), false)
+})
+
 /** An element that has left the page reads as gone. */
 function doc(element: FakeElement | null) {
   return element?.isConnected ? element : null

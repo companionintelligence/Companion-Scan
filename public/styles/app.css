@@ -1435,356 +1435,6 @@ body.page-scan.is-recording-person #scan-more-btn::after {
         line-height: 1.45;
       }
 
-/* Tripod Scan's station loop (#tripod-sheet, built by mountTripodCapture()
-         in src/main.ts). It borrows .place-sheet / .place-sheet-panel /
-         .place-upload-note / .place-sheet-actions wholesale — this is the same
-         kind of thing as the Place picker, a modal that asks for one decision
-         at a time, so it gets the same box rather than a second one. Only the
-         parts that have no equivalent are new: a headline big enough to read
-         from arm's length while standing over a tripod, and a progress row.
-
-         The dots are .project-calibration-steps, the segmented row that
-         already exists for a two-step flow over the camera. Same job here —
-         "which of these am I on" — and one implementation. */
-
-.page-scan .tripod-headline {
-        margin: 2px 0 6px;
-        font-family: var(--ci-font-display);
-        font-size: 21px;
-        font-weight: 500;
-        line-height: 1.25;
-        color: var(--ci-text);
-      }
-
-.page-scan .tripod-detail {
-        margin: 0 0 10px;
-        color: var(--ci-muted);
-        font-size: 13px;
-        line-height: 1.5;
-      }
-
-/* A sweep that produced nothing. Warm rather than red: nothing is broken
-         and nothing was lost — the spot simply has not been captured yet, and
-         the copy says so. Red here would read as a failed upload. */
-
-.page-scan .tripod-headline[data-tone='warn'] { color: #ffcf8b; }
-
-.page-scan .tripod-tally {
-        display: flex;
-        justify-content: space-between;
-        gap: 10px;
-        margin: 0 0 10px;
-        color: var(--ci-muted);
-        font-size: 12px;
-        font-weight: 700;
-      }
-
-.page-scan .tripod-tally b { color: #72ddd4; }
-
-/* What the phone can see, while it is looking. Sized so the whole sheet
-         still fits a 375x812 viewport with the step, the guidance and the
-         buttons — the preview is a confidence check that the lens is pointed
-         at the room, not the subject of this screen, so it is deliberately
-         small and deliberately never the thing you scroll to. */
-
-.page-scan .tripod-camera {
-        margin: 0 0 10px;
-      }
-
-.page-scan .tripod-camera[hidden] { display: none; }
-
-.page-scan #tripod-preview {
-        display: block;
-        width: 100%;
-        max-height: 30vh;
-        aspect-ratio: 16 / 9;
-        object-fit: cover;
-        border-radius: 5px;
-        border: 1px solid rgba(114, 221, 212, 0.35);
-        background: #000;
-      }
-
-.page-scan .tripod-camera-line {
-        margin: 6px 0 0;
-        font-size: 12px;
-        line-height: 1.4;
-        color: #72ddd4;
-      }
-
-/* Full-width actions that belong to the step being read, not to the
-         modal — "add this spot's photos" and "send the capture" are things you
-         do to the thing above them, so they sit in the body rather than in the
-         sticky row, which stays [do the next thing] [close]. Same visual
-         weight as #place-area-save, which is the same kind of button. */
-
-.page-scan .tripod-wide-btn {
-        display: block;
-        width: 100%;
-        min-height: 44px;
-        margin: 0 0 10px;
-        border: 1px solid rgba(114, 221, 212, 0.55);
-        border-radius: 5px;
-        color: var(--ci-mint);
-        background: rgba(114, 221, 212, 0.1);
-        font-weight: 700;
-      }
-
-.page-scan .tripod-wide-btn[hidden] { display: none; }
-
-.page-scan .tripod-wide-btn:disabled {
-        opacity: 0.45;
-        border-color: rgba(255, 255, 255, 0.18);
-        color: var(--ci-muted);
-        background: rgba(255, 255, 255, 0.04);
-      }
-
-/* The second answer to the measurement question. Quiet rather than
-         hidden: skipping is a real outcome — a capture with no measurement is
-         a good capture of the shape of a room — so it is a plain button beside
-         the primary one, not a link buried under it. */
-
-.page-scan .tripod-plain-btn {
-        display: block;
-        width: 100%;
-        min-height: 44px;
-        margin: 0 0 10px;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        border-radius: 5px;
-        color: var(--ci-muted);
-        background: transparent;
-        font-size: 13px;
-      }
-
-.page-scan .tripod-plain-btn[hidden] { display: none; }
-
-/* The measured distance — the one number that turns a capture of a shape
-         into a capture of a room.
-
-         The unit is the hazard: a reading in feet is arithmetically
-         indistinguishable from a reading in metres downstream and is wrong by
-         3.28x. So there is no unit selector to leave on the wrong setting —
-         the reading is entered as metres AND centimetres, each box carrying
-         its unit in the layout where it cannot be scrolled past. */
-
-.page-scan .tripod-measure {
-        margin: 0 0 10px;
-        padding: 11px 11px 1px;
-        border: 1px solid rgba(114, 221, 212, 0.3);
-        border-radius: 5px;
-        background: rgba(114, 221, 212, 0.06);
-      }
-
-.page-scan .tripod-measure[hidden] { display: none; }
-
-.page-scan .tripod-measure-q {
-        margin: 0 0 6px;
-        font-family: var(--ci-font-display);
-        font-size: 17px;
-        font-weight: 500;
-        color: var(--ci-text);
-      }
-
-.page-scan .tripod-measure-row {
-        display: flex;
-        gap: 10px;
-        margin: 0 0 8px;
-      }
-
-.page-scan .tripod-unit {
-        display: flex;
-        flex: 1;
-        align-items: baseline;
-        gap: 6px;
-        padding: 6px 9px;
-        border: 1px solid rgba(255, 255, 255, 0.16);
-        border-radius: 5px;
-        background: rgba(0, 0, 0, 0.28);
-      }
-
-.page-scan .tripod-unit input {
-        width: 100%;
-        min-width: 0;
-        border: 0;
-        color: var(--ci-text);
-        background: transparent;
-        font-family: var(--ci-font-display);
-        font-size: 22px;
-        font-weight: 600;
-      }
-
-.page-scan .tripod-unit input:focus { outline: none; }
-
-/* The unit sits inside the box with the number, permanently. It is the
-         reason a wrong unit is hard to enter: there is nothing to set. */
-
-.page-scan .tripod-unit span {
-        flex: none;
-        color: var(--ci-mint);
-        font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 0.02em;
-      }
-
-/* The reading, restated, plus the same length in feet — the only check a
-         person can perform against the tape in their hand. */
-
-.page-scan .tripod-measure-echo {
-        margin: 0 0 8px;
-        min-height: 16px;
-        font-size: 12px;
-        line-height: 1.45;
-        color: var(--ci-muted);
-      }
-
-.page-scan .tripod-measure-echo[data-tone='ok'] { color: #72ddd4; }
-
-.page-scan .tripod-measure-echo[data-tone='warn'] { color: #ffcf8b; }
-
-.page-scan .tripod-measure-unit {
-        margin: 0 0 10px;
-        color: var(--ci-muted);
-        font-size: 11px;
-        line-height: 1.45;
-      }
-
-/* What this capture knows about its own size, shown the moment the
-         answer exists. */
-
-.page-scan .tripod-size {
-        display: grid;
-        gap: 3px;
-        margin: 0 0 10px;
-        padding: 9px 10px;
-        border-left: 2px solid rgba(255, 255, 255, 0.2);
-        border-radius: 5px;
-        background: rgba(255, 255, 255, 0.05);
-        font-size: 12px;
-        line-height: 1.5;
-        color: var(--ci-muted);
-      }
-
-.page-scan .tripod-size[hidden] { display: none; }
-
-.page-scan .tripod-size b { color: var(--ci-text); }
-
-.page-scan .tripod-size[data-tone='ok'] {
-        border-left-color: rgba(114, 221, 212, 0.6);
-        background: rgba(114, 221, 212, 0.08);
-      }
-
-.page-scan .tripod-size[data-tone='ok'] b { color: #72ddd4; }
-
-/* The stillness warning, under the photo count. Amber rather than the
-         preview's teal because it is the one line on this screen that reports
-         something going wrong while everything looks fine — the tally is still
-         climbing, the preview still shows a picture, and every photo is of the
-         same wall. */
-
-.page-scan .tripod-camera-still {
-        margin: 6px 0 0;
-        font-size: 12px;
-        line-height: 1.4;
-        color: #ffcf8b;
-      }
-
-.page-scan .tripod-camera-still[hidden] { display: none; }
-
-/* One row per spot in hand, each with the way to throw it away. Rows
-         rather than chips: the photo count is the thing being judged, so it
-         has to be readable at arm's length beside its own Discard. */
-
-.page-scan .tripod-spot-list {
-        list-style: none;
-        margin: 0 0 10px;
-        padding: 0;
-        display: grid;
-        gap: 6px;
-      }
-
-.page-scan .tripod-spot-list[hidden] { display: none; }
-
-.page-scan .tripod-spot-list li {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 8px;
-        padding: 8px 10px;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 5px;
-        background: rgba(255, 255, 255, 0.03);
-        font-size: 13px;
-        color: var(--ci-text);
-      }
-
-.page-scan .tripod-spot-list li > span:first-child { flex: 1 1 auto; }
-
-.page-scan .tripod-drop-btn,
-      .page-scan .tripod-drop-yes,
-      .page-scan .tripod-drop-no {
-        flex: 0 0 auto;
-        min-height: 34px;
-        padding: 6px 12px;
-        border-radius: 5px;
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        background: transparent;
-        color: var(--ci-muted);
-        font-size: 12px;
-        font-weight: 700;
-      }
-
-/* The confirmation names the photos that are about to go, and takes the
-         whole row, so the two answers below it are read after it rather than
-         beside it. */
-
-.page-scan .tripod-drop-q {
-        flex: 1 1 100%;
-        color: #ffcf8b;
-        font-size: 12px;
-        line-height: 1.5;
-      }
-
-.page-scan .tripod-drop-yes {
-        border-color: rgba(255, 138, 128, 0.6);
-        color: #ff8a80;
-      }
-
-.page-scan .tripod-drop-no { color: var(--ci-text); }
-
-/* What came back after the app was closed. Teal and at the very top,
-         because until this is read every other number on the screen is about
-         photos the operator has not been told exist. */
-
-.page-scan .tripod-recovered {
-        display: grid;
-        gap: 6px;
-        margin: 0 0 12px;
-        padding: 10px;
-        border-left: 2px solid rgba(114, 221, 212, 0.6);
-        border-radius: 5px;
-        background: rgba(114, 221, 212, 0.08);
-        color: var(--ci-muted);
-        font-size: 12px;
-        line-height: 1.5;
-      }
-
-.page-scan .tripod-recovered[hidden] { display: none; }
-
-.page-scan .tripod-recovered b { color: var(--ci-text); font-size: 13px; }
-
-/* Shown only while finishing is refused, so the Send button never sits
-         next to an unexplained disabled state. */
-
-.page-scan .tripod-blocked {
-        margin: 0 0 10px;
-        padding: 9px 10px;
-        border-left: 2px solid rgba(255, 207, 139, 0.6);
-        border-radius: 5px;
-        background: rgba(255, 207, 139, 0.08);
-        color: var(--ci-text);
-        font-size: 12px;
-        line-height: 1.5;
-      }
-
 /* Current location, directly under the title: coordinates first, because
          they are the one part of the fix that is unambiguous. Accuracy sits on
          the same line so "where am I" and "how sure" are read together. */
@@ -2303,12 +1953,12 @@ body.page-scan.is-recording-person #scan-more-btn::after {
          Touch screens only, so desktop sizes stay as designed. These fields are built in src/ (main.ts,
          ui/panel.ts, ui/history.ts, ar/project-calibration.ts) with sizes from several rules above, some at
          ID specificity, so this is !important: a floor, not a style. It must not shrink a field that is
-         already larger, which !important cannot tell, so the tripod distance fields (22px on purpose) are
-         left out of it.
+         already larger, which !important cannot tell, so the redesign's fields (src/ui/fp/field.ts, 17px)
+         are left out of it.
          tests/unit/node/viewport_zoom.test.ts fails if this page loses it. */
 
 @media (pointer: coarse) {
-        .page-scan input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"], .tripod-unit input, .fp-input-el), .page-scan select, .page-scan textarea {
+        .page-scan input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"], .fp-input-el), .page-scan select, .page-scan textarea {
           font-size: 16px !important;
         }
         /* Touch targets: the place form's fields and selects are 44px tall on a
@@ -3299,10 +2949,10 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-finish-chips { margin-top: 8px; }
 .page-scan .fp-finish-hint { margin: 8px 0 0; }
 .page-scan .fp-finish-hint[hidden], .page-scan .fp-finish-moved[hidden] { display: none; }
-.page-scan .fp-finish-place { display: flex; align-items: center; gap: 12px; margin-top: 8px; min-height: 48px; padding: 0; }
-.page-scan .fp-finish-place .fp-row-label { color: var(--muted-foreground); font: var(--scan-type-row); }
-.page-scan .fp-finish-place .fp-row-main { flex: 1; min-width: 0; }
-.page-scan .fp-finish-place .fp-btn { margin-right: -12px; }
+.page-scan :is(.fp-finish-place, .fp-tripod-place) { display: flex; align-items: center; gap: 16px; margin-top: 8px; min-height: 48px; padding: 0; }
+.page-scan :is(.fp-finish-place, .fp-tripod-place) .fp-row-label { flex: none; min-width: 72px; color: var(--muted-foreground); font: var(--scan-type-secondary); letter-spacing: 0.2pt; }
+.page-scan :is(.fp-finish-place, .fp-tripod-place) .fp-row-main { flex: 1; min-width: 0; }
+.page-scan :is(.fp-finish-place, .fp-tripod-place) .fp-btn { margin-right: -12px; }
 .page-scan .fp-finish-moved, .page-scan .fp-finish-3d { margin-top: 4px; }
 .page-scan .fp-finish-actions { display: flex; flex-direction: column; gap: 8px; }
 .page-scan .fp-finish-actions > .fp-btn.is-danger-text { align-self: flex-start; }
@@ -8460,3 +8110,66 @@ body.line-up-body :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-draw
 .page-scan .line-up.is-matching { padding-bottom: var(--line-up-sheet-h, 0px); }
 .page-scan .line-up.is-matching :is(.line-up-bar, .line-up-hint) { opacity: 0.4; }
 .page-scan .line-up.is-matching .line-up-tools { display: none; }
+
+/* Tripod (A27; docs/factory/29-footprint-redesign/0014, src/ui/fp/tripod.ts). One layout for every step: the title,
+   the spot and its stepper, the step's own words, then what the step needs (the preview, the spots so far, the form). */
+.page-scan .fp-tripod .fp-page-body > * { flex-shrink: 0; }
+.page-scan .fp-tripod-content { flex: 1 0 auto; display: flex; flex-direction: column; }
+.page-scan .fp-tripod-content > * { flex-shrink: 0; }
+.page-scan .fp-tripod :is(h2, p) { text-wrap: pretty; }
+.page-scan .fp-tripod-title { margin-top: 8px; }
+.page-scan .fp-tripod-head > .fp-page-meta { margin-top: 4px; font-variant-numeric: tabular-nums; }
+/* The stepper: a footprint tile a spot, filled when done, an outline to do and a 2 px ring on the current one. */
+.page-scan .fp-tripod-steps { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.page-scan .fp-tripod-step { flex: none; width: 24px; height: 24px; border-radius: var(--scan-radius-tile); border: 1px solid var(--scan-tile-unseen); }
+.page-scan .fp-tripod-step.is-done { background: var(--scan-tile-seen); border-color: var(--scan-tile-seen); }
+.page-scan .fp-tripod-step.is-current { box-shadow: 0 0 0 3px var(--background), 0 0 0 5px var(--primary); }
+.page-scan .fp-tripod-head > .fp-tripod-note { margin-top: 12px; }
+/* How this works: a disclosure between two hairlines, open until a first spot is done on this phone. */
+.page-scan .fp-tripod-how { margin-top: 16px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.page-scan .fp-tripod-how[open] { padding-bottom: 16px; }
+.page-scan .fp-tripod-how-head { display: flex; align-items: center; justify-content: space-between; min-height: 48px; list-style: none; cursor: pointer; font: var(--scan-type-heading); color: var(--foreground); }
+.page-scan .fp-tripod-how-head::-webkit-details-marker { display: none; }
+.page-scan .fp-tripod-how-head > .fp-icon { color: var(--muted-foreground); }
+.page-scan .fp-tripod-how[open] > .fp-tripod-how-head > .fp-icon { transform: rotate(180deg); }
+.page-scan .fp-tripod-how > .fp-t-body { font: var(--scan-type-secondary); letter-spacing: 0.2pt; }
+.page-scan .fp-tripod-say { margin-top: 24px; }
+.page-scan .fp-tripod h2.fp-tripod-say { text-wrap: balance; }
+.page-scan .fp-tripod-how + .fp-tripod-say { margin-top: 20px; }
+.page-scan .fp-tripod-say-body, .page-scan .fp-tripod-meta { margin-top: 4px; }
+/* The preview: the sweep camera's own video, framed like the plan. It takes the height the step leaves, so the page ends
+   the same way on every step, and never less than A27d3's 146 px. */
+.page-scan .fp-tripod-frame { position: relative; flex: 1 0 146px; max-height: 480px; margin-top: 16px; border-radius: var(--radius-xl); overflow: hidden; background: var(--scan-stage); }
+.page-scan .fp-tripod-preview { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+/* A line of news: a 16 px icon in Muted and the words in Text. */
+.page-scan .fp-tripod-news { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; font-variant-numeric: tabular-nums; color: var(--foreground); }
+.page-scan .fp-tripod-news > .fp-icon { flex: none; margin-top: 0.5px; color: var(--muted-foreground); }
+.page-scan .fp-tripod-news.is-ok > .fp-icon { color: var(--success); }
+.page-scan .fp-tripod-count { margin-top: 8px; }
+.page-scan .fp-tripod-frame + .fp-tripod-count + .fp-btn { margin-top: 16px; }
+.page-scan :is(.fp-tripod-meta, .fp-tripod-news) + .fp-tripod-news { margin-top: 8px; }
+.page-scan .fp-tripod-skipped { margin-top: 8px; }
+.page-scan .fp-tripod-skipped > .fp-tripod-news { margin-top: 0; }
+.page-scan .fp-tripod-skipped > .fp-btn { margin: 8px 0 0 24px; }
+/* A turn that took nothing (A27c1): in the count's place, no card. The icon carries the kind and the words the news. */
+.page-scan .fp-tripod-alert { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; }
+.page-scan .fp-tripod-alert > .fp-icon { flex: none; margin-top: 2px; color: var(--warning); }
+.page-scan .fp-tripod-alert-body { margin-top: 2px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; }
+.page-scan .fp-tripod-alert + .fp-btn { margin-top: 16px; }
+.page-scan .fp-tripod-spots { margin-top: 8px; }
+.page-scan .fp-tripod-spot .fp-row-title { font-variant-numeric: tabular-nums; }
+.page-scan .fp-tripod-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.page-scan .fp-tripod-room { margin-top: 24px; }
+.page-scan .fp-tripod-note { margin-top: 12px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-tripod-note.is-warn { color: var(--foreground); }
+/* Continue later lines up with the gutter under the step's primary. */
+.page-scan .fp-tripod .fp-pinned > .fp-btn.is-text { align-self: flex-start; }
+.page-scan .fp-tripod .fp-pinned > .fp-progress-meta { font-variant-numeric: tabular-nums; }
+.page-scan .fp-tripod-details { margin-left: auto; color: var(--foreground); }
+/* The distance sheet (A27d1): a short field, so the m sits beside the number. */
+.page-scan .fp-tripod-distance { margin-top: 16px; }
+.page-scan .fp-tripod-distance .fp-input { width: 168px; }
+.page-scan .fp-input-suffix { flex: none; margin-left: auto; padding-left: 8px; font: 400 17px/24px var(--font-sans); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+/* A27f: a tripod capture kept on this phone, its 48 px tile lined up with the rooms' thumbnails. */
+.page-scan .fp-home-paused { margin-top: 14px; }
+.page-scan .fp-home-paused-tile { display: grid; place-items: center; color: var(--foreground); }

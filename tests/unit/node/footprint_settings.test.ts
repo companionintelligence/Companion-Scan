@@ -53,14 +53,14 @@ test('Found on your account names the server and Companion Memory when the sign-
 })
 
 test('what the server makes, from the stages its report says are ready, then what isn\'t on it', () => {
-  const all = { things: true, models: true, floorPlans: true, photoReal: true, deeper: true, deeperJob: 'panoptic-scan' as const }
+  const all = { things: true, models: true, floorPlans: true, photoReal: true, deeper: true, deeperJob: 'panoptic-scan' as const, tripods: true }
   assert.equal(makesText(all, 'beta-red'), 'Makes things with photos, rough plans, 3D models, floor plans, photo-real 3D and deeper analysis.')
   assert.equal(
-    makesText({ ...all, photoReal: false, deeper: false, deeperJob: null }, 'beta-red'),
+    makesText({ ...all, photoReal: false, deeper: false, deeperJob: null, tripods: true }, 'beta-red'),
     'Makes things with photos, rough plans, 3D models and floor plans. Not on beta-red: photo-real 3D and deeper analysis.',
   )
   assert.equal(
-    makesText({ things: false, models: false, floorPlans: false, photoReal: false, deeper: false, deeperJob: null }, 'beta-red'),
+    makesText({ things: false, models: false, floorPlans: false, photoReal: false, deeper: false, deeperJob: null, tripods: true }, 'beta-red'),
     'Makes rough plans. Not on beta-red: 3D models, floor plans, photo-real 3D and deeper analysis.',
   )
 })
@@ -69,10 +69,10 @@ test('the report\'s ready stages: naming, LingBot-Map, the floor plan, any splat
   const report = (ready: string[]) => ({ pipelines: ['capture-inference', 'lingbot-map-reconstruct', 'floor-plan', 'splat-train-spirula', 'panoptic-scan']
     .map((id) => ({ id, status: ready.includes(id) ? 'ready' : 'missing' })) })
   assert.deepEqual(readServerStages(report(['capture-inference', 'lingbot-map-reconstruct', 'floor-plan'])), {
-    things: true, models: true, floorPlans: true, photoReal: false, deeper: false, deeperJob: null,
+    things: true, models: true, floorPlans: true, photoReal: false, deeper: false, deeperJob: null, tripods: false,
   })
   assert.deepEqual(readServerStages(report(['splat-train-spirula', 'panoptic-scan'])), {
-    things: false, models: false, floorPlans: false, photoReal: true, deeper: true, deeperJob: 'panoptic-scan',
+    things: false, models: false, floorPlans: false, photoReal: true, deeper: true, deeperJob: 'panoptic-scan', tripods: false,
   })
   assert.equal(readServerStages({ error: 'unauthorized' }), null)
   assert.equal(readServerStages(null), null)

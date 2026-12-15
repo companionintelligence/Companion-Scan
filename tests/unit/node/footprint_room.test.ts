@@ -74,7 +74,7 @@ function world(scans: ScanManifest[], extra: Partial<WorldProject> = {}): WorldP
 
 const HOME = place([['site', 'Whole place', 'site'], ['living', 'Living room'], ['kitchen', 'Kitchen']])
 
-const ALL: ServerStages = { things: true, models: true, floorPlans: true, photoReal: true, deeper: false, deeperJob: null }
+const ALL: ServerStages = { things: true, models: true, floorPlans: true, photoReal: true, deeper: false, deeperJob: null, tripods: true }
 
 function job(type: WorldJob['type'], scanId: string, status: WorldJob['status'], outcome?: 'skipped'): WorldJob {
   return { jobId: `${type}-${scanId}`, worldId: 'w', type, status, scanId, capabilities: [], createdAt: '', updatedAt: '', ...(outcome ? { outcome } : {}) } as WorldJob

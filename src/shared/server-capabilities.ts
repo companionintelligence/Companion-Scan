@@ -50,6 +50,8 @@ export interface ServerStages {
   deeper: boolean
   /** The job deeper analysis is queued as: panoptic-scan where the server runs it, else splat-detect; null with neither. */
   deeperJob: 'panoptic-scan' | 'splat-detect' | null
+  /** Rooms from a tripod's spots: a tripod capture is queued as colmap-poses (0014). */
+  tripods: boolean
 }
 
 /** Reads a report's ready stages: null for anything that is not a report. */
@@ -68,6 +70,7 @@ export function readServerStages(report: unknown): ServerStages | null {
     photoReal: ['splat-train', 'splat-train-splatkit', 'splat-train-spirula'].some((id) => ready.has(id)),
     deeper: ready.has('splat-detect') || ready.has('panoptic-scan'),
     deeperJob: ready.has('panoptic-scan') ? 'panoptic-scan' : ready.has('splat-detect') ? 'splat-detect' : null,
+    tripods: ready.has('colmap-poses'),
   }
 }
 

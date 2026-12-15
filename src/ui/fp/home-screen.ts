@@ -92,6 +92,8 @@ export interface HomeScreenOptions {
   download?(filename: string): void
   /** An object URL for a keyframe the inventory names, or null. */
   loadPhoto?(url: string): Promise<string | null>
+  /** The spots of a tripod capture kept on this phone (A27f, 0014): 0 for none. */
+  tripodKept?(): Promise<number>
 }
 
 /** What Line up by hand's Done or Accept left on the address (A26, 0013). */
@@ -134,6 +136,11 @@ export interface HomeScreen {
   addRoom(place: Project, name: string): Promise<{ place: Project, areaId: string } | null>
   /** The Room page (A18, 0011) for one of Home's rooms. */
   openRoom(room: HomeRoom): void
+  /**
+   * The room a tripod capture, a video or photos were sent into (0014): Home shows its place, reads it again and opens
+   * the room's page.
+   */
+  showRoom(place: Project, roomId: string | null): Promise<void>
   /** A thing on Things or in the search (A23): its sheet in its room's 3D view, or its room's page when its spot wasn't found. */
   openThing(thing: HomeThing): void
   /** Things > Check these (A23): a sheet with the Room page's rows to check, for every room. */
@@ -184,6 +191,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   let checkSheet: { sheet: SheetHandle, draw(): void } | null = null
   let thingsLoading = false
   let stages: ServerStages | null = null
+  let tripodSpots = 0
 
   const state = (): HomeState => {
     const place = options.selected()
@@ -201,6 +209,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       placeActions: place !== null && !options.noServer(),
       canDelete: place !== null && canDeletePlace(place),
       things: place ? things.get(place.projectId) ?? null : null,
+      tripodKept: tripodSpots,
     }
   }
 
@@ -296,14 +305,16 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const current = options.selected()
     const fresh = current ? places.find((place) => place.projectId === current.projectId) : undefined
     if (fresh && fresh !== current) options.select(fresh)
-    const [, unsent, older, builds] = await Promise.all([
+    const [, unsent, older, builds, kept] = await Promise.all([
       current && !offline ? readWorld(current.projectId) : Promise.resolve(),
       options.waiting().catch(() => [] as WaitingScan[]),
       offline ? Promise.resolve(null) : readPlaceScans(UNASSIGNED_PLACE_ID),
       options.rebuilds().catch(() => 'unknown' as const),
+      options.tripodKept ? options.tripodKept().catch(() => 0) : Promise.resolve(0),
     ])
     if (run !== reading) return
     waiting = unsent
+    tripodSpots = kept
     if (older) olderIds = older.ok ? older.value.scans.map((scan) => scan.scanId) : olderIds
     rebuilds = builds
     render()
@@ -803,6 +814,12 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     createHome,
     addRoom,
     openRoom,
+    showRoom: async (place, roomId) => {
+      options.select(place)
+      await refresh()
+      const room = state().model?.rooms.find((row) => row.id === roomId)
+      if (room && options.selected()?.projectId === place.projectId) openRoom(room)
+    },
     openThing,
     openCheckThese,
   }
