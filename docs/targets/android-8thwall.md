@@ -17,8 +17,8 @@ starts on the 8th Wall engine and never on the phone's ARCore session.
   WebXR, which the Android WebView does not have.
 - The launcher shows it as **Scan 8W**, with a badged icon: `mobile/android/app/build.gradle` lays
   `src/runtime-8thwall/res` over `src/main` when the web bundle names this runtime.
-- Everything else is the default shell: the same `applicationId`, `com.companionintelligence.scan`,
-  the same Scan server setting, sign-in, permissions and notices.
+- The package ID is `com.companionintelligence.scan.eighthwall`; the Scan server setting, sign-in,
+  permissions and notices follow the default shell (`mobile/tests/native-config.test.mjs`).
 
 ## Old phones
 
@@ -84,10 +84,10 @@ npx cap sync android
 (cd android && ./gradlew assembleDebug)
 ```
 
-The two Android builds share the `applicationId`, so on one device each replaces the other: they
-cannot be installed side by side. Android installs an update only when it is signed with the same
-key. A build signed with another key needs the installed app removed first, and that removes the
-scans it keeps on the phone.
+The current Scan 8W and default builds have separate package IDs and can be installed side by side
+(`mobile/tests/native-config.test.mjs`). Android installs an update to one package only when it is
+signed with the same key. Replacing a package signed with another key requires uninstalling that
+package first, which removes the scans it keeps on the phone.
 
 ## Run
 
@@ -118,7 +118,6 @@ Without a device: `npm run test:native-ar` runs `native_ar_runtime_select.test.t
 
 - Native Release does not build this APK, and no install or run of it on a physical device is
   recorded.
-- The two Android builds replace each other on a device, so comparing ARCore and 8th Wall on one
-  phone means reinstalling.
+- Side-by-side installation of the current package IDs has not been checked on a physical phone.
 - The XR Engine licence sign-off that gates any store build applies here as in the default build
   ([mobile/README.md](../../mobile/README.md#gates)).
