@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 /**
- * Capacitor config for the Scan iOS + Android shell.
+ * Capacitor config for the Companion Scan iOS + Android shell.
  *
  * SCAFFOLD, NOT FOR STORE SUBMISSION. README.md lists the gates: a device
  * measurement step, the xr.js licence check, and Apple 4.2 and 4.2.1.
@@ -12,7 +12,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
  */
 const config: CapacitorConfig = {
   appId: 'com.companionintelligence.scan',
-  appName: 'Scan',
+  appName: 'Companion Scan',
   webDir: 'www',
   server: {
     // Android serves the bundle from https://localhost (iOS: capacitor://localhost).

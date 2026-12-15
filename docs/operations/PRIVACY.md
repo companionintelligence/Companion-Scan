@@ -633,10 +633,10 @@ tracking: there is no code that does either.
 - The operating system's own camera indicator (the iOS dot, Android's privacy indicator) is the platform's. **Not verified:**
   it has not been seen on a device with this build (see below).
 - The iOS splat capture shows the live camera full screen while it captures, with the number of frames it has.
-- The iOS camera prompt (`NSCameraUsageDescription`, `mobile/ios/App/App/Info.plist`) reads "Scan uses the camera to follow the
-  phone's movement, take photos as you walk through a room, and build a 3D map or splat on this device. The optional Room scan
-  also uses LiDAR. If you add your own Scan server, Scan can send photos and walkthrough videos there to build 3D models and
-  name objects." The same words show when the on-device splat capture and the file picker's Take Photo or Video ask for the
+- The iOS camera prompt (`NSCameraUsageDescription`, `mobile/ios/App/App/Info.plist`) reads "Companion Scan uses the camera to
+  follow the phone's movement, take photos as you walk through a room, and build a 3D map or splat on this device. The
+  optional Room scan also uses LiDAR. If you add your own Scan server, Companion Scan can send photos and walkthrough videos
+  there to build 3D models and name objects." The same words show when the on-device splat capture and the file picker's Take Photo or Video ask for the
   camera, so they cover all three, and they make the upload depend on a server the person adds. They claim no LiDAR depth:
   keyframe depth is off unless a build sets `VITE_ENABLE_KEYFRAME_DEPTH=true` (`src/capture/keyframe-depth-feature.ts`), and the
   splat capture turns it off. A build that turns it on must change these words and `KEYFRAME_CONSENT_COPY_VERSION` with it. The LiDAR depth

@@ -25,9 +25,10 @@ The current product contract is [Place-First Product Design](docs/product/PLACE_
 
 ## Builds
 
-Each build is named **Companion Scan** plus what sets it apart from the other builds on the same device. The
-device in your hand already says which platform you are on, so the name leaves that out and this
-table adds it. A store listing, when there is one, says **Companion Scan**. The iPhone app and the
+The iPhone app and the Android ARCore app are named **Companion Scan**, as the app's own help says. Every other
+build is named **Scan** plus what sets it apart from the other builds on the same device, and the desktop app is
+**Companion Scan Editor**. The device in your hand already says which platform you are on, so the name leaves that
+out and this table adds it. A store listing, when there is one, says **Companion Scan**. The iPhone app and the
 Android ARCore app wear the room alone, and every other app adds a badge to it
 (`scripts/icon-source/badges.mjs`). `npm run gen-icons` draws this repository's icons, and
 `node scripts/generate-icons.mjs others <dir>` the copies kept in companion-unity and
@@ -35,8 +36,8 @@ Companion-Scan-Meta.
 
 | Icon | Name | Runs on | How it captures | Build | Docs |
 |---|---|---|---|---|---|
-| <img src="docs/images/builds/scan.png" width="44" alt="Scan icon"> | **Scan** for iPhone | iPhone | ARKit | `npm run build` in `mobile/`, then Xcode | [ios.md](docs/targets/ios.md) |
-| <img src="docs/images/builds/scan.png" width="44" alt="Scan icon"> | **Scan** for Android | Android phones and tablets | ARCore first | `npm run build` in `mobile/`, then `./gradlew assembleDebug` in `mobile/android/` | [android-arcore.md](docs/targets/android-arcore.md) |
+| <img src="docs/images/builds/scan.png" width="44" alt="Companion Scan icon"> | **Companion Scan** for iPhone | iPhone | ARKit | `npm run build` in `mobile/`, then Xcode | [ios.md](docs/targets/ios.md) |
+| <img src="docs/images/builds/scan.png" width="44" alt="Companion Scan icon"> | **Companion Scan** for Android | Android phones and tablets | ARCore first | `npm run build` in `mobile/`, then `./gradlew assembleDebug` in `mobile/android/` | [android-arcore.md](docs/targets/android-arcore.md) |
 | <img src="docs/images/builds/8thwall.png" width="44" alt="Scan 8W icon"> | **Scan 8W** | Android 7 or later, old phones without ARCore included | 8th Wall, never ARCore | `npm run build:8thwall` in `mobile/`, then Gradle | [android-8thwall.md](docs/targets/android-8thwall.md) |
 | <img src="docs/images/builds/webxr.png" width="44" alt="Scan WebXR icon"> | **Scan WebXR** | XREAL Aura, PICO | WebXR only | `npm run build:webxr` in `mobile/`, then Gradle | [android-webxr.md](docs/targets/android-webxr.md) |
 | <img src="docs/images/builds/unity.png" width="44" alt="Scan Unity icon"> | **Scan Unity** for iPhone and iPad | iPhone, iPad | ARKit | `tools/build.sh scan ios <out>`, then `tools/xcode-build.sh` in companion-unity | [companion-unity](https://github.com/companionintelligence/companion-unity/blob/main/Assets/Apps/Scan/README.md) |
@@ -52,8 +53,8 @@ Companion-Scan-Meta.
 | <img src="docs/images/builds/probe.png" width="44" alt="Scan Probe icon"> | **Scan Probe** | XREAL Aura | A diagnostic recording, uploads nothing | `./gradlew :probe:assembleDebug` in `android-xr/` | [android-xr/README.md](android-xr/README.md) |
 |  | **Scan Server** | Linux, Apple silicon Macs | Receives the scans; the container serves Scan Web over HTTPS | `Dockerfile`, or `npm run server` | [server.md](docs/targets/server.md) |
 
-The three Android app builds (Scan, Scan 8W and Scan WebXR) share one app ID, so each replaces the
-others on a device. PICO Space Pro has no build of its own yet: reading its camera needs PICO's new
+The three Android app builds (Companion Scan, Scan 8W and Scan WebXR) share one app ID, so each
+replaces the others on a device. PICO Space Pro has no build of its own yet: reading its camera needs PICO's new
 Unity SDK, which companion-unity does not install. The PICO build has not run on a headset. What each
 target has run on hardware is [below](#device-targets).
 
@@ -90,8 +91,8 @@ holds each row this repository sets to its file.
 
 | Surface | Shows | Set in |
 |---|---|---|
-| iOS app, home screen | Scan | `CFBundleDisplayName` in `mobile/ios/App/App/Info.plist` |
-| Android app, launcher | Scan | `app_name` and `title_activity_main` in `mobile/android/app/src/main/res/values/strings.xml` |
+| iOS app, home screen | Companion Scan | `CFBundleDisplayName` in `mobile/ios/App/App/Info.plist` |
+| Android app, launcher | Companion Scan | `app_name` and `title_activity_main` in `mobile/android/app/src/main/res/values/strings.xml` |
 | Android app, 8th Wall build, launcher | Scan 8W | `app_name` and `title_activity_main` in `mobile/android/app/src/runtime-8thwall/res/values/strings.xml` |
 | Android app, WebXR-only build, launcher | Scan WebXR | `app_name` and `title_activity_main` in `mobile/android/app/src/runtime-webxr/res/values/strings.xml` |
 | Meta Quest app, launcher | Scan for Quest | `android:label` in `meta/app/src/main/AndroidManifest.xml` |
