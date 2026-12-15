@@ -378,6 +378,7 @@ import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
 import { CROPS_DIR_SUFFIX, cropsOfForm, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
 import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
+import { scanSourceChanged, scanSourceFromMeta } from './scan_source_fields.ts'
 import { buildRevertPatch, planRevert, stampFirstSightPlacements } from '../src/world/scan-placement.ts'
 import { composeYUpTransform, geoToEnu, hasGeoPose } from '../src/world/geo.ts'
 import { defaultLayerIndex, LAYERS_HIDDEN_BY_DEFAULT } from '../src/world/layers.ts'
@@ -448,6 +449,7 @@ import type {
   ScanManifest,
   ScanManifestStatus,
   ScanQualitySummary,
+  ScanSource,
   Thing,
   ThingObservation,
   Vec3,
@@ -2721,7 +2723,7 @@ app.post('/sessions/:id/finalize', async (c) => {
       if (projectId) await loadProjectWorld(projectId)
       let sidecar: Promise<void> | undefined
       const updated = await updateWorld(targetSlug, (world) => {
-        const scan = registerSessionScan(world, sessionId, scanName, keyframeCount, source, projectId, areaId, (write) => {
+        const scan = registerSessionScan(world, sessionId, scanName, keyframeCount, source, projectId, areaId, {}, (write) => {
           sidecar = write
         })
         const solve = queueWalkSolve(world, scan, { source, sessionId, frameCount: keyframeCount, projectId, areaId })
@@ -2812,6 +2814,8 @@ async function finalizeStationCapture(opts: {
   projectId: string | null
   areaId: string | null
   measurements: DistanceMeasurement[]
+  /** How many of the photos sent the blur filter left out, for an upload. */
+  droppedBlurry?: number
 }): Promise<{ scanId: string; jobId: string; slug: string; frameCount: number; stationCount: number; framesPerStation: number[] }> {
   const { assessment } = opts
   const frameCount = assessment.coverage.frameCount
@@ -2846,6 +2850,7 @@ async function finalizeStationCapture(opts: {
       'station-dome',
       opts.projectId,
       opts.areaId,
+      { ...(opts.measurements.length > 0 ? { measured: true } : {}), droppedBlurry: opts.droppedBlurry ?? 0 },
     )
     const job = createWorldJob(world, 'colmap-poses', scan.scanId, {
       source: STATION_DOME_SOURCE,
@@ -3586,6 +3591,7 @@ app.post('/ingest-photos', async (c) => {
         projectId,
         areaId,
         measurements: parsedMeasurements.measurements,
+        droppedBlurry: parsed.droppedBlurry ?? 0,
       })
       broadcast({
         type: EVENT.PHOTOS_INGESTED,
@@ -3612,7 +3618,7 @@ app.post('/ingest-photos', async (c) => {
     const targetSlug = projectId ? projectWorldSlug(projectId) : 'default'
     if (projectId) await loadProjectWorld(projectId)
     const { world, value: { scan, job } } = await updateWorld(targetSlug, (world) => {
-      const scan = registerSessionScan(world, sessionId, scanName ?? undefined, frameCount, 'photo-ingest', projectId, areaId)
+      const scan = registerSessionScan(world, sessionId, scanName ?? undefined, frameCount, 'photo-ingest', projectId, areaId, { droppedBlurry: parsed.droppedBlurry ?? 0 })
       const job = createWorldJob(world, 'lingbot-map-reconstruct', scan.scanId, {
         source: 'photo-ingest', projectId, areaId,
         sessionId,
@@ -4101,6 +4107,8 @@ function scanManifestFromStored(
     frameSetUrl: asString(scan.meta['sessionId'])
       ? `/worlds/${encodeURIComponent(safeSlug(slug))}/frames/${encodeURIComponent(scanId)}`
       : undefined,
+    // How it was made, for the phone's Room page (server/scan_source_fields.ts).
+    ...scanSourceFromMeta(scan.meta),
     qualitySummary,
     status: scanStatusFromQuality(scan.meta),
   }
@@ -4127,9 +4135,11 @@ function registerSessionScan(
   // fixed spots, with no AR pose at all. Same session-backed shape as the
   // ingest sources — it differs only in where the parallax came from, which
   // matters for diagnosing a failed solve, not for anything downstream.
-  source: 'video-ingest' | 'photo-ingest' | 'person-capture' | 'station-dome' | 'session-stream' | 'quest-passthrough' = 'video-ingest',
+  source: ScanSource = 'video-ingest',
   projectId: string | null = null,
   areaId: string | null = null,
+  /** What only the upload knows: that a distance was measured with it and how many blurry photos it left out. */
+  taken: { measured?: true; droppedBlurry?: number } = {},
   /** Given the write of the sidecar, which the call does not wait for, for a caller that must. */
   onSidecarWrite?: (write: Promise<void>) => void,
 ): ScanManifest {
@@ -4143,6 +4153,8 @@ function registerSessionScan(
     keyframeCount: frameCount,
     projectId,
     areaId,
+    ...(taken.measured ? { measured: true } : {}),
+    ...(taken.droppedBlurry ? { droppedBlurry: taken.droppedBlurry } : {}),
     ...(scanName ? { scanName } : {}),
   }
   const stored: StoredScanInfo = {
@@ -4772,6 +4784,7 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
       || scan.geoDistanceM !== next.geoDistanceM
       || !!scan.geoOutlier !== !!next.geoOutlier
       || scan.frameSetUrl !== next.frameSetUrl
+      || scanSourceChanged(scan, next)
       || JSON.stringify(scan.qualitySummary ?? null) !== JSON.stringify(next.qualitySummary ?? null)
       || JSON.stringify(scan.layerIndex) !== JSON.stringify(next.layerIndex)
     return worldOrigin.withStoredPlacementStamps({ ...scan, ...next, status: nextStatus, localToWorld: scan.localToWorld, name: scan.name || next.name }, scan)

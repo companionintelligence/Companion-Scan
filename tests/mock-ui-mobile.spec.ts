@@ -304,19 +304,19 @@ test.describe('mobile scanner flow screenshots', () => {
 
   test('22 walkthrough-video upload path', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
-    await page.route('**/ingest-video', async (route) => {
-      await route.fulfill({
-        status: 202, contentType: 'application/json',
-        body: JSON.stringify({ sessionId: 'sess-doc', scanId: 'scan-sess-doc', jobId: 'job-x', frameCount: 12 }),
-      })
-    })
+    // The mock server builds nothing, so its report is stubbed: without a stage to build with, the page takes no video.
+    await page.route('**/capabilities?versions=0', (route) => route.fulfill({ json: { pipelines: [{ id: 'capture-inference', status: 'ready' }, { id: 'lingbot-map-reconstruct', status: 'ready' }] } }))
     await page.goto('/?mock=xr8')
     const video = page.locator('#home-way-video')
     await expect(video).toBeVisible({ timeout: 20_000 })
-    // Video on Home opens the picker; the upload goes to the place Home shows, with no sheet first.
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 20_000 }), video.click()])
+    // Video on Home opens its page; the picture is the page with a video chosen and its room named.
+    await video.click()
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 20_000 }), page.locator('#upload-choose').click()])
     await chooser.setFiles({ name: 'walkthrough.mp4', mimeType: 'video/mp4', buffer: Buffer.from('FAKE-VIDEO-BYTES') })
-    await page.locator('#upload-video-open').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {})
+    await page.locator('#upload-change-saves').click()
+    await page.locator('#upload-room-name').fill('Living room')
+    await page.locator('#upload-saves-done').click()
+    await page.locator('#upload-send').waitFor({ state: 'visible', timeout: 10_000 })
     await page.waitForTimeout(500)
     await shot(page, '22-video-upload.png')
   })

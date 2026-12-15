@@ -9,6 +9,7 @@
 import type { MakeKind, MakeRow, RoomModel, RoomPhoto, RoomScan, RoomThing } from '../../project/room-model.ts'
 import { ROOM_THINGS_SHOWN } from '../../project/room-model.ts'
 import type { LucideName } from '../icons.ts'
+import type { BackStack } from './back-stack.ts'
 import { fpButton } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
@@ -18,6 +19,7 @@ import { openPage } from './page.ts'
 import { fpPill } from './pill.ts'
 import {
   buildingNews,
+  buildingShape,
   cantRead,
   deleteRoomBody,
   deleteRoomTitle,
@@ -25,11 +27,13 @@ import {
   notesNudge,
   notLinedUpNews,
   notOnServer,
+  photoOf,
   ROOM_COPY,
   roomMeta,
   scanLine,
   scanWhen,
   showAllThings,
+  uploadLines,
   waitingNews,
 } from './room-copy.ts'
 import { fpList, fpRow } from './row.ts'
@@ -73,6 +77,8 @@ export interface RoomPageHandlers {
   addNote(body: string): Promise<string | null>
   /** An object URL for a thing's photo, or null when it can't be loaded. */
   loadPhoto(photo: RoomPhoto): Promise<string | null>
+  /** An object URL for the room's photo, its newest scan's first picture, or null when there is none to show (0014). */
+  roomPhoto?(scanId: string): Promise<string | null>
   /** Says a refusal where the page has no place for it. */
   problem(words: string): void
   closed?(): void
@@ -101,7 +107,8 @@ function section(doc: Document, title: string): HTMLElement {
   return h(doc, 'h2', 'fp-t-heading fp-h-section', {}, [title])
 }
 
-export function openRoomPage(doc: Document, initial: RoomPageView, handlers: RoomPageHandlers): RoomPage {
+/** Opens the page. `stack` is the scan page's own unless a test gives one. */
+export function openRoomPage(doc: Document, initial: RoomPageView, handlers: RoomPageHandlers, stack?: BackStack): RoomPage {
   let view = initial
   let showAll = false
   const busy = new Set<string>()
@@ -123,6 +130,35 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   const win = doc.defaultView
   if (win && 'ResizeObserver' in win) new win.ResizeObserver(drawDots).observe(planDots)
   const content = h(doc, 'div', 'fp-room-body')
+  // A room whose size isn't measured has its photo where the plan goes (A28, 0014): the newest scan's first picture.
+  const photoImage = h(doc, 'img', '', { alt: '', hidden: '' }) as HTMLImageElement
+  const photo = h(doc, 'figure', 'fp-room-photo', { id: 'room-page-photo' }, [photoImage])
+  let photoFor: string | null = null
+  let photoUrl: string | null = null
+  const dropPhoto = (): void => {
+    if (photoUrl) URL.revokeObjectURL(photoUrl)
+    photoUrl = null
+    photoImage.hidden = true
+    photoImage.removeAttribute('src')
+  }
+  const drawPhoto = (scanId: string): void => {
+    photoImage.alt = photoOf(view.model.room.name)
+    if (photoFor === scanId) return
+    photoFor = scanId
+    dropPhoto()
+    photo.hidden = false
+    void (handlers.roomPhoto?.(scanId) ?? Promise.resolve(null)).then((url) => {
+      if (photoFor !== scanId || !page.open) {
+        if (url) URL.revokeObjectURL(url)
+        return
+      }
+      photoUrl = url
+      // With no picture to show, the line under it says what the room has.
+      photo.hidden = url === null
+      photoImage.hidden = url === null
+      if (url) photoImage.src = url
+    })
+  }
   let moreButton: HTMLElement | null = null
   const page = openPage(doc, {
     heading,
@@ -130,21 +166,25 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     actions: [{ icon: 'ellipsis', label: ROOM_COPY.more, menu: true, onClick: () => openMore() }],
     className: 'fp-room-page',
     body: [heading, content],
+    pinned: [h(doc, 'span', '')],
     onClose: () => {
       checkRows.dispose()
+      photoFor = null
+      dropPhoto()
       handlers.closed?.()
     },
-  })
+  }, stack)
   page.element.id = 'room-page'
+  const pinned = page.element.querySelector('.fp-pinned') as HTMLElement
   moreButton = page.element.querySelector<HTMLElement>('.fp-topbar [aria-haspopup="menu"]')
   if (moreButton) moreButton.id = 'room-page-more'
 
   const openMore = (): void => {
     if (!moreButton) return
-    const newest = view.model.newest
+    const lead = view.model.lead
     const items = [
       ...(view.canEdit ? [{ label: ROOM_COPY.rename, icon: 'pencil' as const, run: () => { openRenameSheet() } }] : []),
-      ...(newest ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(newest) }] : []),
+      ...(lead?.built ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(lead) }] : []),
       ...(view.canEdit ? [{ label: ROOM_COPY.deleteRoom, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askDeleteRoom() } }] : []),
     ]
     if (items.length) openMenu(doc, moreButton, items)
@@ -186,7 +226,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     answer: (thing, answer) => handlers.answer(thing, answer),
     placeIt: (thing) => handlers.placeIt(thing),
     canEdit: () => view.canEdit,
-    canPlace: () => view.model.newest !== null,
+    canPlace: () => view.model.lead !== null,
     run,
     busy,
     redraw: () => draw(),
@@ -199,8 +239,9 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   const head = (): HTMLElement[] => {
     const { model } = view
     const parts: HTMLElement[] = []
-    const meta = roomMeta(model.room.scannedAt, model.room.things, view.now)
-    const pill = view.offline ? null : model.lineUp === 'lined-up'
+    // A room made from pictures has no things to count and nothing to line it up by until its size is known.
+    const meta = roomMeta(model.room.scannedAt, model.fromPictures && !model.room.things ? null : model.room.things, view.now)
+    const pill = view.offline || model.shapeOnly ? null : model.lineUp === 'lined-up'
       ? fpPill(doc, { label: ROOM_COPY.linedUp, kind: 'success' })
       : model.lineUp === 'by-hand'
         ? fpPill(doc, { label: ROOM_COPY.placedByHand, kind: 'info' })
@@ -211,13 +252,13 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       pill,
     ]))
     const news: HTMLElement[] = []
-    if (model.room.building) news.push(h(doc, 'span', '', {}, [buildingNews(view.serverName)]))
+    if (model.room.building) news.push(h(doc, 'span', '', {}, [model.buildingShape ? buildingShape(view.serverName) : buildingNews(view.serverName)]))
     if (model.room.waiting > 0) news.push(h(doc, 'span', '', {}, [waitingNews(view.serverName)]))
     if (view.offline) news.push(h(doc, 'span', '', {}, [cantRead(view.serverName)]))
     if (news.length) {
       parts.push(h(doc, 'p', 'fp-room-news', { id: 'room-page-news', role: 'status' }, [iconEl(doc, 'info'), h(doc, 'span', 'fp-room-news-lines', {}, news)]))
     }
-    if (model.lineUpNews) {
+    if (model.lineUpNews && !model.shapeOnly) {
       const lineUp = keyed(fpButton(doc, { label: ROOM_COPY.lineUp, kind: 'secondary', onClick: () => handlers.lineUp() }), 'line-up')
       lineUp.classList.add('is-small')
       lineUp.id = 'room-page-line-up'
@@ -227,15 +268,26 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
         lineUp,
       ]))
     }
-    parts.push(plan)
+    if (model.shapeOnly && model.lead) {
+      drawPhoto(model.lead.scanId)
+      parts.push(photo, h(doc, 'p', 'fp-room-photo-caption', { id: 'room-page-shape-only' }, [ROOM_COPY.shapeOnly]))
+    } else parts.push(plan)
     const look = keyed(fpButton(doc, { label: ROOM_COPY.lookAround, kind: 'primary', block: true, onClick: () => handlers.lookAround() }), 'look')
     look.id = 'room-page-look'
-    if (!model.newest) look.disabled = true
-    const again = keyed(fpButton(doc, { label: ROOM_COPY.scanAgain, kind: 'secondary', icon: 'footprints', block: true, onClick: () => handlers.scanAgain() }), 'again')
-    again.id = 'room-page-scan-again'
-    parts.push(h(doc, 'div', 'fp-room-acts', {}, [look, ...(view.canEdit ? [again] : [])]))
+    if (!model.lead) look.disabled = true
+    // Scan again is at the foot of a room made from pictures: a walk is what names its things.
+    const acts = [...(hasShape() ? [look] : []), ...(view.canEdit && !model.fromPictures ? [scanAgain('secondary')] : [])]
+    if (acts.length) parts.push(h(doc, 'div', 'fp-room-acts', {}, acts))
     return parts
   }
+
+  const scanAgain = (kind: 'primary' | 'secondary'): HTMLElement => {
+    const again = keyed(fpButton(doc, { label: ROOM_COPY.scanAgain, kind, icon: 'footprints', block: true, onClick: () => handlers.scanAgain() }), 'again')
+    again.id = 'room-page-scan-again'
+    return again
+  }
+  /** Whether the room has something to look at in 3D: one made from pictures has nothing until its shape is built. */
+  const hasShape = (): boolean => !view.model.fromPictures || view.model.lead?.built === true
 
   const thingRows = (): HTMLElement[] => {
     const things = view.model.things
@@ -244,8 +296,14 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       return [section(doc, ROOM_COPY.things), h(doc, 'p', 'fp-t-secondary fp-room-loading', { id: 'room-page-things-loading' }, [ROOM_COPY.thingsLoading])]
     }
     const parts: HTMLElement[] = []
+    if (view.model.fromPictures && !things.sure.length && !things.unsure.length && !things.notFound.length) {
+      return [section(doc, ROOM_COPY.things), h(doc, 'div', 'fp-empty', { id: 'room-page-no-things' }, [
+        h(doc, 'p', 'fp-empty-what', {}, [ROOM_COPY.noThings]),
+        h(doc, 'p', 'fp-empty-nudge', {}, [ROOM_COPY.onlyNamedLive]),
+      ])]
+    }
     // Add a thing ends the list, so a room with nothing found yet still has the way to add one.
-    const canAdd = view.canEdit && view.model.newest !== null
+    const canAdd = view.canEdit && view.model.lead !== null
     if (things.sure.length || canAdd) {
       const shown = showAll ? things.sure : things.sure.slice(0, ROOM_THINGS_SHOWN)
       const rows = shown.map((thing) => fpRow(doc, {
@@ -284,7 +342,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
 
   const makeRows = (): HTMLElement[] => {
     const make = view.model.make
-    if (!make || view.offline) return []
+    if (!make || view.offline || !hasShape()) return []
     const rows = make.map((row) => {
       const words = MAKE_COPY[row.kind]
       const key = `make:${row.kind}`
@@ -325,17 +383,19 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       ])
       more.addEventListener('click', () => {
         openMenu(doc, more, [
-          { label: ROOM_COPY.download, icon: 'download', run: () => handlers.download(scan) },
+          ...(scan.built ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(scan) }] : []),
           ...(view.canEdit ? [{ label: ROOM_COPY.deleteScan, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askDeleteScan(scan) } }] : []),
         ])
       })
       const open = h(doc, 'button', 'fp-btn is-text', { type: 'button' }, [h(doc, 'span', 'fp-btn-label', {}, [ROOM_COPY.open])])
       open.addEventListener('click', () => handlers.openScan(scan.scanId))
+      const lines = scan.upload ? uploadLines(scan.upload.from, scan.upload.pictures, scan.upload.droppedBlurry) : [scanLine(scan.things)].filter(Boolean)
       const row = fpRow(doc, {
         title: scan.capturedAt === null ? ROOM_COPY.scans : scanWhen(scan.capturedAt, view.now),
-        ...(scanLine(scan.things) ? { secondary: scanLine(scan.things) } : {}),
-        trailing: { kind: 'control', element: h(doc, 'span', 'fp-room-scan-acts', {}, [open, more]) },
+        ...(lines[0] ? { secondary: lines[0] } : {}),
+        trailing: { kind: 'control', element: h(doc, 'span', 'fp-room-scan-acts', {}, [...(scan.built ? [open] : []), more]) },
       })
+      for (const line of lines.slice(1)) row.querySelector('.fp-row-main')?.append(h(doc, 'span', 'fp-row-meta', {}, [line]))
       row.setAttribute('data-scan', scan.scanId)
       if (busy.has(`scan:${scan.scanId}`)) row.setAttribute('aria-busy', 'true')
       return row
@@ -389,6 +449,9 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   const draw = (): void => {
     heading.textContent = view.model.room.name ?? ''
     redrawKeepingFocus(doc, content, [...head(), ...thingRows(), ...makeRows(), ...scanRows(), ...noteRows()])
+    const foot = view.model.fromPictures && view.canEdit ? [scanAgain('primary')] : []
+    pinned.hidden = foot.length === 0
+    redrawKeepingFocus(doc, pinned, foot)
   }
   draw()
 

@@ -21,6 +21,10 @@ export interface PageOptions {
   back?: { label: string }
   /** The top bar's buttons after Back, as the Room page's More. */
   actions?: readonly BarAction[]
+  /** `stage` for a layer that stays Night in both themes, as the film stage (A28) and the camera are. */
+  surface?: 'page' | 'stage'
+  /** Back asks this first, the bar's and the phone's alike: resolve true to let the page close. */
+  ask?: () => boolean | Promise<boolean>
   /** Extra classes on the page. */
   className?: string
   /** Called once the page is closed, by any route. */
@@ -54,12 +58,18 @@ export function openPage(doc: Document, options: PageOptions, stack: BackStack =
   options.heading.id ||= uid('fp-page-title')
   options.heading.setAttribute('tabindex', '-1')
   const body = h(doc, 'div', 'fp-page-body', {}, options.body)
-  const classes = ['fp-page']
+  const classes = [options.surface === 'stage' ? 'fp-stage' : 'fp-page']
   if (options.className) classes.push(options.className)
   const page = h(doc, 'div', classes.join(' '), { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': options.heading.id })
   let layer: LayerHandle | null = null
+  const ask = options.ask
   if (options.back) {
-    page.append(fpTopBar(doc, { kind: 'page', back: { label: options.back.label, onBack: () => layer?.dismiss() }, ...(options.actions ? { actions: options.actions } : {}) }))
+    // A page that asks goes through Back, which asks. The rest close at once.
+    const onBack = (): void => {
+      if (ask) stack.back()
+      else layer?.dismiss()
+    }
+    page.append(fpTopBar(doc, { kind: 'page', back: { label: options.back.label, onBack }, ...(options.actions ? { actions: options.actions } : {}) }))
   }
   page.append(body)
   if (options.pinned?.length) page.append(h(doc, 'div', 'fp-pinned', {}, options.pinned))
@@ -77,7 +87,7 @@ export function openPage(doc: Document, options: PageOptions, stack: BackStack =
     options.onClose?.()
     if (opener && opener.isConnected) opener.focus()
   }
-  if (options.back) layer = stack.push({ close: finish })
+  if (options.back) layer = stack.push({ close: finish, ...(ask ? { ask } : {}) })
   options.heading.focus()
 
   return {

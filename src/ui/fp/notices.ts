@@ -10,7 +10,8 @@
  *   message is in Text colour and only the icon and the edge are red.
  */
 import type { LucideName } from '../icons.ts'
-import { h, iconEl } from './dom.ts'
+import { fpButton } from './button.ts'
+import { h, iconEl, uid } from './dom.ts'
 
 export interface PrimerOptions {
   text: string
@@ -70,4 +71,35 @@ export function fpErrorCard(doc: Document, options: ErrorCardOptions): HTMLEleme
       actions.length ? h(doc, 'div', 'fp-error-actions', {}, actions) : null,
     ]),
   ])
+}
+
+export interface DetailsCardOptions {
+  message: string
+  /** What the Details word shows: the server's own error, or its status. */
+  details: string
+  /** The words of the two buttons. */
+  words: { tryAgain: string, details: string }
+  /** Leave out where trying the same thing again can't help. */
+  tryAgain?: () => void
+}
+
+/** The error card of a send that failed (A27e3, A28): Try again and Details, which opens the error under them. */
+export function fpDetailsCard(doc: Document, options: DetailsCardOptions): { element: HTMLElement, tryAgain: HTMLButtonElement | null, details: HTMLButtonElement, text: HTMLElement } {
+  const text = h(doc, 'p', 'fp-error-note', { id: uid('fp-details') }, [options.details])
+  text.hidden = true
+  const run = options.tryAgain
+  const tryAgain = run ? fpButton(doc, { label: options.words.tryAgain, kind: 'secondary', onClick: () => run() }) : null
+  tryAgain?.classList.add('is-small')
+  const details = fpButton(doc, { label: options.words.details, kind: 'text' })
+  details.classList.add('fp-error-details')
+  details.append(iconEl(doc, 'chevron-down', 18))
+  details.setAttribute('aria-expanded', 'false')
+  details.setAttribute('aria-controls', text.id)
+  details.addEventListener('click', () => {
+    text.hidden = !text.hidden
+    details.setAttribute('aria-expanded', String(!text.hidden))
+  })
+  const element = fpErrorCard(doc, { message: options.message, actions: tryAgain ? [tryAgain, details] : [details] })
+  element.querySelector('.fp-error-main')?.append(text)
+  return { element, tryAgain, details, text }
 }

@@ -8,9 +8,7 @@
  */
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonBusy, setButtonUnavailable } from './button.ts'
-import { fpChip, fpChips } from './chip.ts'
 import { h, iconEl } from './dom.ts'
-import { fpField } from './field.ts'
 import { openSheet, type SheetHandle } from './sheet.ts'
 import {
   FINISH_COPY,
@@ -27,7 +25,8 @@ import {
   troubleLines,
   verdictLine,
 } from './finish-copy.ts'
-import { OTHER_CHIP, roomChips, startingName, type WalkKind } from './room-name.ts'
+import { fpRoomField } from './room-field.ts'
+import { startingName, type WalkKind } from './room-name.ts'
 
 /** What the walk came to, as the sheet opens. */
 export interface FinishFacts {
@@ -165,35 +164,16 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   // The name: Room name, or Name of the thing on an Object walk, with its chips and the hint.
   const start = facts.roomName && facts.kind !== 'object' ? { name: facts.roomName, suggested: false } : startingName(facts.kind, facts.labels)
   const object = facts.kind === 'object'
-  const field = fpField(doc, {
-    label: object ? FINISH_COPY.thingName : FINISH_COPY.roomName,
-    value: start.name,
-    placeholder: object ? FINISH_COPY.thingName : FINISH_COPY.roomName,
-    autocomplete: 'off',
-  })
-  field.input.setAttribute('autocapitalize', 'words')
-  field.input.setAttribute('enterkeyhint', 'done')
-  field.element.classList.add('fp-finish-name')
   const hint = h(doc, 'p', 'fp-field-help fp-finish-hint', {}, [FINISH_COPY.suggested])
   hint.hidden = !start.suggested
-  const chips = h(doc, 'div', 'fp-finish-chips')
-  const drawChips = (): void => {
-    if (object) return
-    chips.replaceChildren(fpChips(doc, roomChips(field.input.value).map((label) => fpChip(doc, {
-      label,
-      onClick: () => {
-        field.input.value = label === OTHER_CHIP ? '' : label
-        hint.hidden = true
-        drawChips()
-        field.input.focus()
-      },
-    })), 'Other names'))
-  }
-  drawChips()
-  field.input.addEventListener('input', () => {
-    hint.hidden = true
-    drawChips()
+  const field = fpRoomField(doc, {
+    label: object ? FINISH_COPY.thingName : FINISH_COPY.roomName,
+    value: start.name,
+    chips: !object,
+    onEdit: () => { hint.hidden = true },
   })
+  field.element.classList.add('fp-finish-name')
+  const chips = field.chips
 
   // The place it saves into.
   const placeValue = h(doc, 'span', 'fp-row-main fp-row-title', {}, [facts.place ?? FINISH_COPY.newHome])

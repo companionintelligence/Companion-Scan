@@ -8,6 +8,7 @@
  * picture of each step.
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { ROOM_COPY } from '../src/ui/fp/room-copy'
 import { TRIPOD_COPY } from '../src/ui/fp/tripod-copy'
 
 test.use({
@@ -103,7 +104,13 @@ function field(body: string, name: string): string | null {
 
 /** A 202, with the scan and its job filed first. */
 const taken = (state: ServerState) => async (route: Route): Promise<void> => {
-  state.scans = [scan('s-new', field(state.bodies.at(-1)!, 'areaId'), null, 'processing'), ...state.scans]
+  const body = state.bodies.at(-1)!
+  state.scans = [{
+    ...scan('s-new', field(body, 'areaId'), null, 'processing'),
+    source: 'station-dome',
+    keyframeCount: body.split('name="files"').length - 1,
+    ...(field(body, 'knownDistances') ? { measured: true } : {}),
+  }, ...state.scans]
   state.jobs = [{ jobId: 'j1', worldId: 'w', type: 'colmap-poses', scanId: 's-new', status: 'processing', capabilities: [], createdAt: '', updatedAt: '' }]
   await route.fulfill({ status: 202, json: { sessionId: 'sess', scanId: 's-new', jobId: 'j1', frameCount: 6 } })
 }
@@ -221,6 +228,8 @@ test.describe('Tripod', () => {
 
     await expect(page.locator('#tripod')).toHaveCount(0)
     await expect(page.locator('#room-page-title')).toHaveText('Living room')
+    await expect(page.locator('#room-page-news')).toHaveText("Building the room's shape on localhost.")
+    await expect(page.locator('#room-page-no-things')).toContainText(ROOM_COPY.onlyNamedLive)
     await shot(page, 'a27-room-page')
     const body = state.bodies[0]!
     const areaId = state.places[0]!.areas.find((area) => area.name === 'Living room')?.areaId

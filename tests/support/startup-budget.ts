@@ -200,8 +200,8 @@ function attr(attrs: string, name: string): string | null {
  *
  * Skips four things, and each omission is a claim the parity assertion in the
  * Playwright spec has to survive: subtrees carrying the `hidden` attribute
- * (Home's kept extras that ship hidden: `#ar-help`, `#upload-video-open`, the
- * LiDAR row, the privacy link), subtrees named in `skipIds`, subtrees whose
+ * (Home's kept extras that ship hidden: `#ar-help`, the LiDAR row, the
+ * privacy link), subtrees named in `skipIds`, subtrees whose
  * class is in `skipClasses`, and `<svg>`/`<style>`/`<script>`.
  *
  * Not counted: Scan a room's `.start-path-status` line (HOME_SKIPPED_CLASSES). It

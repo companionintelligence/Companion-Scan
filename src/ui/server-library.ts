@@ -348,6 +348,13 @@ export async function readPlaceInventory(projectId: string, fetchFn: typeof fetc
   return read.ok ? readInventory(read.value) : null
 }
 
+/** The address of a scan's first picture (`GET /worlds/:slug/frames/:scanId`): the photo of a room whose size isn't known (0014). */
+export async function readFirstFrame(projectId: string, scanId: string, fetchFn: typeof fetch = fetch): Promise<string | null> {
+  const read = await readJson(fetchFn, `/worlds/${encodeURIComponent(`project-${projectId}`)}/frames/${encodeURIComponent(scanId)}?limit=1`)
+  const url = read.ok ? (read.value as { frames?: Array<{ rgbUrl?: unknown }> } | null)?.frames?.[0]?.rgbUrl : null
+  return typeof url === 'string' ? url : null
+}
+
 /** A Place's world as the server lists it (`GET /projects/:id/world`): its scans, things and jobs, for Home (wave 29). */
 export async function readPlaceWorld(projectId: string, fetchFn: typeof fetch = fetch): Promise<Read<WorldProject>> {
   const read = await readJson(fetchFn, `/projects/${encodeURIComponent(projectId)}/world`)

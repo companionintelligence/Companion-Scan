@@ -12,7 +12,7 @@
 import type { ServerStages } from '../shared/server-capabilities.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
 import type { Project, ReviewComment, ScanManifest, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
-import { homeModel, scansInRoom, type HomeRoom, type WaitingScan } from './home-model.ts'
+import { fromPictures, homeModel, leadScan, scanBuilding, scanBuilt, scansInRoom, sizeKnown, type HomeRoom, type WaitingScan } from './home-model.ts'
 
 /** Under this, a find nobody named is one to check (`LOW_CONFIDENCE`, src/viewer/scan-health.ts, as the walk's Things). */
 export const ROOM_UNSURE_BELOW = 0.6
@@ -85,6 +85,10 @@ export interface RoomScan {
   filename: string
   capturedAt: number | null
   things: number | null
+  /** Made from a video, photos or a tripod rather than a walk (0014), with how many pictures it gave and left out. */
+  upload: { from: 'video' | 'photos', pictures: number | null, droppedBlurry: number } | null
+  /** Whether there is something to look at in 3D: a scan made from pictures has nothing until the server has built it. */
+  built: boolean
 }
 
 export type MakeKind = 'model' | 'photoReal' | 'floorPlan' | 'deeper'
@@ -110,8 +114,14 @@ export interface RoomModel {
   /** "Not lined up with Home's other rooms." with Line up: not lined up, in a place with another room. */
   lineUpNews: boolean
   scans: RoomScan[]
-  /** The room's newest scan sent, which Look around in 3D and Make it are for. */
-  newest: RoomScan | null
+  /** The scan the room stands on (`leadScan`), which Look around in 3D and Make it are for. */
+  lead: RoomScan | null
+  /** Every scan in the room came from a video, photos or a tripod (0014): nothing in it was named and only a walk does that. */
+  fromPictures: boolean
+  /** Of those, no distance was measured: the room's size isn't known, so its page shows its photo in place of a plan (decision 5). */
+  shapeOnly: boolean
+  /** What the server is building is the shape of a scan made from pictures, not a walk's 3D model. */
+  buildingShape: boolean
   /** Null while the inventory is not read (or couldn't be). */
   things: { sure: RoomThing[], unsure: RoomThing[], notFound: RoomThing[] } | null
   /** Null when the server's report isn't known. */
@@ -127,6 +137,16 @@ const MAKE_JOBS: Readonly<Record<MakeKind, readonly WorldJobType[]>> = {
 }
 
 const MAKE_ORDER: readonly MakeKind[] = ['model', 'photoReal', 'floorPlan', 'deeper']
+
+function uploadOf(scan: ScanManifest): RoomScan['upload'] {
+  if (!fromPictures(scan)) return null
+  return { from: scan.source === 'video-ingest' ? 'video' : 'photos', pictures: scan.keyframeCount ?? null, droppedBlurry: scan.droppedBlurry ?? 0 }
+}
+
+/** Whether these scans give a room's shape and not its size: there is one and each was made from pictures with no distance measured. */
+export function shapeOnly(scans: readonly ScanManifest[]): boolean {
+  return scans.length > 0 && !scans.some(sizeKnown)
+}
 
 function capturedMs(scan: ScanManifest): number | null {
   if (!scan.capturedAt) return null
@@ -210,12 +230,12 @@ const running = (job: WorldJob): boolean => job.status === 'queued' || job.statu
 const made = (job: WorldJob): boolean => job.status === 'completed' && job.outcome !== 'skipped'
 
 /** One Make more row: what the server can make, whether it is making it, has made it or needs the model first. */
-function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[], newest: RoomScan | null, modelReady: boolean): MakeRow {
+function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[], lead: RoomScan | null, modelReady: boolean): MakeRow {
   const available = kind === 'model' ? stages.models : kind === 'photoReal' ? stages.photoReal : kind === 'floorPlan' ? stages.floorPlans : stages.deeper
   const job = MAKE_JOBS[kind][0]!
   if (!available) return { kind, state: 'not-here', job }
-  if (!newest) return { kind, state: 'no-scan', job }
-  const own = jobsFor(kind, jobs, newest.scanId)
+  if (!lead) return { kind, state: 'no-scan', job }
+  const own = jobsFor(kind, jobs, lead.scanId)
   if (own.some(running)) return { kind, state: 'building', job }
   if (own.some(made)) return { kind, state: 'ready', job }
   if (kind === 'floorPlan' && !modelReady) return { kind, state: 'needs-model', job }
@@ -242,7 +262,7 @@ export function roomModel(input: {
     }))[0]
   if (!room) return null
   if (!world) {
-    return { room, lineUp: 'lined-up', lineUpNews: false, scans: [], newest: null, things: null, make: null, notes: [] }
+    return { room, lineUp: 'lined-up', lineUpNews: false, scans: [], lead: null, fromPictures: false, shapeOnly: false, buildingShape: false, things: null, make: null, notes: [] }
   }
   const own = scansInRoom(place, world, roomId)
   const scans = own.map((scan): RoomScan => ({
@@ -250,9 +270,12 @@ export function roomModel(input: {
     filename: scan.filename,
     capturedAt: capturedMs(scan),
     things: scan.detectionCount ?? null,
+    upload: uploadOf(scan),
+    built: scanBuilt(scan, world.jobs),
   }))
-  const newest = scans[0] ?? null
-  const lineUp = lineUpOf(own[0], world)
+  const leading = leadScan(own, world.jobs)
+  const lead = scans.find((scan) => scan.scanId === leading?.scanId) ?? null
+  const lineUp = lineUpOf(leading, world)
   const lineUpNews = lineUp === 'not' && own.length > 0 && home.rooms.length >= 2
 
   let things: RoomModel['things'] = null
@@ -274,8 +297,8 @@ export function roomModel(input: {
   let make: MakeRow[] | null = null
   if (input.stages) {
     const stages = input.stages
-    const modelReady = newest !== null && jobsFor('model', world.jobs, newest.scanId).some(made)
-    make = MAKE_ORDER.map((kind) => makeRow(kind, stages, world.jobs, newest, modelReady))
+    const modelReady = lead !== null && jobsFor('model', world.jobs, lead.scanId).some(made)
+    make = MAKE_ORDER.map((kind) => makeRow(kind, stages, world.jobs, lead, modelReady))
     // Deeper analysis is queued as whichever of its jobs the server has: panoptic-scan where it runs, else splat-detect.
     make = make.map((row) => (row.kind === 'deeper' && stages.deeperJob ? { ...row, job: stages.deeperJob } : row))
   }
@@ -285,7 +308,14 @@ export function roomModel(input: {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((comment) => ({ id: comment.commentId, body: comment.body, createdAt: comment.createdAt }))
 
-  return { room, lineUp, lineUpNews, scans, newest, things, make, notes }
+  const underWay = own.filter((scan) => scanBuilding(scan, world.jobs))
+  return {
+    room, lineUp, lineUpNews, scans, lead,
+    fromPictures: own.length > 0 && own.every(fromPictures),
+    shapeOnly: shapeOnly(own),
+    buildingShape: underWay.length > 0 && underWay.every(fromPictures),
+    things, make, notes,
+  }
 }
 
 /** The delete confirm's counts: the room's scans and its things. */

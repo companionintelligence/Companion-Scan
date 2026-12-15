@@ -11,6 +11,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -34,12 +35,6 @@ function codeLines(block: string): string[] {
   })
 }
 
-const uploadSource = () => between(
-  read('src/main.ts'),
-  'function wireContentUpload(readOnly: boolean): void {',
-  '\n/** Whether this phone can scan as you walk',
-)
-
 /** Tripod's page (A27, src/ui/fp/tripod.ts): what it writes goes through its host's store, behind `host.readOnly`. */
 const tripodSource = () => read('src/ui/fp/tripod.ts')
 
@@ -48,37 +43,48 @@ const openTripodSource = () => between(read('src/main.ts'), '  function openTrip
 
 // ── MAIN10-1: the write paths are wired with the role the page was given ─────────
 
-test('source shape: MAIN10-1: main passes the role into both write paths, and calls neither without it', () => {
+test('source shape: MAIN10-1: Tripod, Video and Photos are wired once, through the check that knows the role', () => {
   const main = read('src/main.ts')
-  assert.match(main, /^  wireContentUpload\(readOnlyScanner\)$/m)
-  assert.doesNotMatch(main, /^  wireContentUpload\(\)$/m, 'no call without the role')
+  assert.match(main, /^  homeWays\.upload = \(kind\) => openWay\(\(\) => openUpload\(kind\)\)$/m)
+  assert.match(main, /^  homeWays\.tripod = \(\) => openWay\(openTripod\)$/m)
+  assert.equal(main.match(/homeWays\.(upload|tripod) = /g)?.length, 2, 'no other wiring')
   assert.match(openTripodSource(), /^      readOnly: readOnlyScanner,$/m, 'Tripod\'s page is opened with the role')
 })
 
-test('source shape: MAIN10-1: a read-only Video or Photos row opens no picker, even before requestPlaceSelection is set', () => {
-  const wire = uploadSource()
-  const guard = wire.indexOf('if (readOnly && !requestPlaceSelection) return')
-  const run = wire.indexOf("if (requestPlaceSelection) requestPlaceSelection(choose, 'upload')")
-  const fallback = wire.indexOf('else choose()')
-  assert.ok(guard > 0, 'the role is checked before anything opens')
-  assert.ok(run > guard, 'then the place check, which refuses a read-only page with its notice (MAIN9-2)')
-  assert.ok(fallback > run, 'and the picker opens directly only for a writer, before requestPlaceSelection is set')
-})
-
-test('source shape: MAIN10-1: a read-only page attaches no change handler to the upload input, so a file handed to it is not sent', () => {
-  const wire = uploadSource()
-  assert.match(
-    wire,
-    /\/\/ A read-only page sends nothing, so the input gets no change handler \(MAIN10-1\)\.\n  if \(readOnly\) return\n  input\.addEventListener\('change', \(\) => \{/,
-    'the check is the last thing before the change handler is attached',
+/** `openWay` as main.ts has it, with what it reads passed in. */
+function openWayWith(state: { readOnly: boolean, coming: boolean, request: ((open: () => void) => void) | null }): { opened: number, owed: boolean } {
+  const source = between(read('src/main.ts'), '  const openWay = (open: () => void): void => {', '\n  }\n')
+  const body = stripTypeScriptTypes(source.slice(source.indexOf('{') + 1))
+  const seen = { opened: 0, owed: false }
+  new Function('open', 'readOnlyScanner', 'placeComing', 'requestPlaceSelection', 'owe', `let wayOwed = null\n${body}\nif (wayOwed) owe()`)(
+    () => { seen.opened += 1 }, state.readOnly, state.coming, state.request, () => { seen.owed = true },
   )
-  assert.equal(wire.split("addEventListener('change'").length - 1, 1, 'one change handler, behind the check')
+  return seen
+}
+
+test('MAIN10-1: a read-only Tripod, Video or Photos opens no page, not even where the boot gave up before the places were read', () => {
+  const refuse = (): void => {}
+  assert.deepEqual(openWayWith({ readOnly: true, coming: false, request: refuse }), { opened: 0, owed: false }, 'refused with the notice')
+  assert.deepEqual(openWayWith({ readOnly: true, coming: false, request: null }), { opened: 0, owed: false }, 'an insecure page')
+  assert.match(read('src/main.ts'), /requestPlaceSelection = readOnlyScanner \? showReadOnlyNotice : /, 'which refuses a read-only page with its notice')
 })
 
-test('source shape: MAIN10-1: a read-only Tripod row opens no page, not even before requestPlaceSelection is set', () => {
+test('Tripod, Video and Photos open at once with the place read, wait for it while the page starts and open without one where it never will be', () => {
+  const run = (open: () => void): void => open()
+  assert.deepEqual(openWayWith({ readOnly: false, coming: true, request: run }), { opened: 1, owed: false })
+  assert.deepEqual(openWayWith({ readOnly: false, coming: true, request: null }), { opened: 0, owed: true }, 'kept until section 1 has read the place')
+  assert.deepEqual(openWayWith({ readOnly: false, coming: false, request: null }), { opened: 1, owed: false }, 'an insecure page, or a boot that failed')
+})
+
+test('source shape: what Tripod, Video and Photos are given reads nothing the boot sets late, so they open on an insecure page', () => {
+  // `selectedProject` is a `let` after the insecure-page return: read there it throws. The place is read through homePlace.
   const main = read('src/main.ts')
-  assert.match(main, /homeWays\.tripod = \(\) => \{\n    if \(requestPlaceSelection\) requestPlaceSelection\(openTripod, 'tripod'\)\n    else if \(!readOnlyScanner\) openTripod\(\)\n  \}/)
-  assert.match(main, /requestPlaceSelection = readOnlyScanner \? showReadOnlyNotice : /, 'which refuses a read-only page with its notice')
+  const host = between(main, '  function sendingHost() {', '\n  }\n')
+  assert.match(host, /place: \(\) => homePlace\(\),/)
+  for (const source of [host, openTripodSource(), between(main, '  function openUpload(kind: UploadKind): void {', '\n  }\n')]) {
+    assert.doesNotMatch(source, /selectedProject/)
+  }
+  assert.match(between(main, '  async function saveTarget(', '\n  }\n'), /if \(!homeScreen\) return \{ place: null, areaId: null \}/)
 })
 
 // ── MAIN10-2: a read-only page reads the tripod capture and writes none of it ────

@@ -32,7 +32,7 @@ import { filesFor, knownDistancesFor, planStationFrames, stationsFor } from '../
 import { readSpotDistance } from '../../capture/spot-distance.ts'
 import { sweepMotionNotice } from '../../capture/sweep-cadence.ts'
 import { newSpotKey, restoreTripodCapture, tripodMetaOf, type TripodSpotRecord } from '../../capture/tripod-persistence.ts'
-import { ingestBytes, type IngestAnswer, type IngestProgress, type IngestRequest, type IngestSend } from '../../capture/ingest-send.ts'
+import { ingestBytes, type IngestAnswer, type IngestProgress, type IngestRequest, type IngestSend, type SaveTarget } from '../../capture/ingest-send.ts'
 import type { Project } from '../../world/types.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonUnavailable } from './button.ts'
@@ -41,7 +41,7 @@ import { h, iconEl } from './dom.ts'
 import { fpField } from './field.ts'
 import { openPage, type PageHandle } from './page.ts'
 import { pickFiles } from './pick-files.ts'
-import { fpErrorCard } from './notices.ts'
+import { fpDetailsCard } from './notices.ts'
 import { fpRow } from './row.ts'
 import { openSheet, type SheetHandle } from './sheet.ts'
 import { showToast } from './toast.ts'
@@ -95,9 +95,7 @@ export interface TripodStore {
 }
 
 /** Where a capture was sent: its place and its room. */
-export interface TripodSent {
-  place: Project
-  areaId: string | null
+export interface TripodSent extends SaveTarget {
   answer: Extract<IngestAnswer, { kind: 'sent' }>
 }
 
@@ -112,7 +110,7 @@ export interface TripodHost {
   /** The place switcher over the page (0009's Change). Resolves with the place picked, or null. */
   pickPlace(current: Project | null): Promise<Project | null>
   /** The room of that name in that place, made now if it has none (0009's save). Null when it couldn't be written. */
-  target(place: Project | null, roomName: string): Promise<{ place: Project, areaId: string | null } | null>
+  target(place: Project | null, roomName: string): Promise<SaveTarget | null>
   camera(events: TripodCameraEvents): TripodCamera
   store: TripodStore
   /** One send of the photos. */
@@ -468,7 +466,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     }
     place = target.place
     persist()
-    const body = request(target.areaId, target.place.projectId)
+    const body = request(target.areaId, target.place?.projectId ?? null)
     sending = host.send(body, (sent, of) => sendingBar(files.length, sent, of))
     const answer = await sending.answer
     sending = null
@@ -686,24 +684,18 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
         if (ending === 'refused') parts.push(h(doc, 'p', 'fp-tripod-note is-warn', { id: 'tripod-refused', role: 'alert' }, [refusedSpots(server)]))
         let errorCard: HTMLElement | null = null
         if (ending === 'not-answering') {
-          const retry = fpButton(doc, { label: TRIPOD_COPY.tryAgain, kind: 'secondary', onClick: () => { void send() } })
-          retry.id = 'tripod-try-again'
-          retry.classList.add('is-small')
-          const more = h(doc, 'p', 'fp-error-note', { id: 'tripod-details-text' }, [endingDetails || notAnswering(server)])
-          more.hidden = true
-          const details = fpButton(doc, { label: TRIPOD_COPY.details, kind: 'text' })
-          details.id = 'tripod-details'
-          details.classList.add('fp-tripod-details')
-          details.append(iconEl(doc, 'chevron-down', 18))
-          details.setAttribute('aria-expanded', 'false')
-          details.setAttribute('aria-controls', 'tripod-details-text')
-          details.addEventListener('click', () => {
-            more.hidden = !more.hidden
-            details.setAttribute('aria-expanded', String(!more.hidden))
+          const card = fpDetailsCard(doc, {
+            message: notAnswering(server),
+            details: endingDetails || notAnswering(server),
+            words: TRIPOD_COPY,
+            tryAgain: () => { void send() },
           })
-          errorCard = fpErrorCard(doc, { message: notAnswering(server), actions: [retry, details] })
+          if (card.tryAgain) card.tryAgain.id = 'tripod-try-again'
+          card.details.id = 'tripod-details'
+          card.text.id = 'tripod-details-text'
+          card.details.setAttribute('aria-controls', card.text.id)
+          errorCard = card.element
           errorCard.id = 'tripod-not-answering'
-          errorCard.querySelector('.fp-error-main')?.append(more)
         }
         const sendButton = button('tripod-send', sendTo(server), 'primary', () => { void send() })
         const sync = (): void => {

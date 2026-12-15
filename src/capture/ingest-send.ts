@@ -8,7 +8,18 @@
  * says them. The request is made by the caller (`open`), so a test passes a fake one in.
  */
 
+import type { Project } from '../world/types.ts'
+
 export type IngestRoute = '/ingest-video' | '/ingest-photos'
+
+/**
+ * Where an upload is filed: the place and its room of the name given. No place on a page whose boot gave up before the
+ * places were read (an insecure one): the server files the scan without one.
+ */
+export interface SaveTarget {
+  place: Project | null
+  areaId: string | null
+}
 
 /** What one send carries: one video, or photos in order, with the form's other fields. */
 export interface IngestRequest {

@@ -148,7 +148,6 @@ test('a second tap while the person recorder is opening asks for a stop, never a
 test('the shell editor links open the viewer with the same project suffix the scanner builds', () => {
   const index = read('index.html')
   const main = read('src/main.ts')
-  assert.match(index, /id="upload-video-open" href="\/viewer\.html" hidden/)
   assert.doesNotMatch(index, /href="\/editor"/)
   // Home's ways into the editor (Look around in 3D, a room, Line up) go through editorPath(): /editor on a server and the
   // public site, which rewrite it, and /viewer.html in a native shell, which has no rewrite (src/shared/api-base.ts).
@@ -156,11 +155,6 @@ test('the shell editor links open the viewer with the same project suffix the sc
   assert.match(main, /location\.assign\(editorPath\(`\?\$\{query\.toString\(\)\}`\)\)/)
   assert.doesNotMatch(main, /getElementById\('viewer-link'\)/)
   assert.match(main, /import \{[^}]*\beditorPath\b[^}]*\} from '\.\/shared\/api-base\.ts'/)
-  assert.match(
-    main,
-    /editorPath\(uploadPlaceTarget\.projectId\n\s*\? `\?project=\$\{encodeURIComponent\(uploadPlaceTarget\.projectId\)\}`\n\s*: '\?world=default'\)/,
-    'a free upload (no Place) links to the default world, and a Place upload links to that Place, both through editorPath()',
-  )
   assert.doesNotMatch(main, /'\/editor'/)
 })
 
@@ -205,16 +199,6 @@ test('the export links sit in the drawer\'s footer, where taps reach them, and n
   assert.match(footer, /^<div id="panel-footer"><div id="export-result" data-tab="save"><div id="autosave-status">[^<]*<\/div><a id="export-view-link"[^>]*>[^<]*<\/a><a id="export-download-link"/)
   const styles = read('public/styles/app.css')
   assert.doesNotMatch(styles, /#export-result[^{]*\{[^}]*pointer-events: none/)
-})
-
-test('the tripod sheet buttons meet the 44 px target, and the sheet takes and returns focus', () => {
-  const index = read('public/styles/app.css')
-  assert.match(index, /\.page-scan \.tripod-wide-btn \{[^}]*min-height: 44px;/)
-  assert.match(index, /\.page-scan \.tripod-plain-btn \{[^}]*min-height: 44px;/)
-  const main = read('src/main.ts')
-  assert.match(main, /<div class="place-sheet-title" tabindex="-1">Tripod Scan/)
-  assert.match(main, /sheet\.querySelector<HTMLElement>\('\.place-sheet-title'\)\?\.focus\(\)/)
-  assert.match(main, /sheet\.hidden = true\n\s+\/\/ Focus goes back[^\n]*\n\s+document\.getElementById\('home-way-tripod'\)\?\.focus\(\)/)
 })
 
 test('an edit in progress survives a re-render of the side panel, and only within its own session', () => {

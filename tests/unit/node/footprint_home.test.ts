@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { homeModel, MODEL_BUILD_JOBS, NO_ROOM_ID, scanLinedUp, type HomeModel, type HomeRoom } from '../../../src/project/home-model.ts'
+import { homeModel, leadScan, MODEL_BUILD_JOBS, NO_ROOM_ID, scanLinedUp, type HomeModel, type HomeRoom } from '../../../src/project/home-model.ts'
 import { createPlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../../src/project/place-list.ts'
 import type { PendingFrameRecord } from '../../../src/project/project-store.ts'
 import { mountHome, type HomeHandlers, type HomeState } from '../../../src/ui/fp/home.ts'
@@ -231,6 +231,28 @@ test('a room is lined up when its newest scan is verified, provisional or placed
     scan('new', 'kitchen', '2026-12-14T08:00:00Z', 'uncalibrated'),
   ]))
   assert.equal(model.rooms[0]!.linedUp, false)
+})
+
+test('a room stands on its newest scan with a known size, so a video sent to it later does not undo its line-up (0014)', () => {
+  const job = (scanId: string, status: string) => ({ jobId: 'j', scanId, type: 'lingbot-map-reconstruct', status }) as unknown as WorldJob
+  const at = (scanId: string, hour: number, extra: Partial<ScanManifest>) => ({ scanId, capturedAt: `2026-12-14T${hour}:00:00Z`, status: 'processing', ...extra }) as unknown as ScanManifest
+  const walk = at('walk', 10, { status: 'ready', calibrationStatus: 'verified' })
+  const tripod = at('tripod', 11, { source: 'station-dome', measured: true })
+  const oldVideo = at('old-video', 12, { source: 'video-ingest' })
+  const photos = at('photos', 13, { source: 'photo-ingest' })
+  assert.equal(leadScan([photos, oldVideo, walk], [])!.scanId, 'walk')
+  assert.equal(leadScan([photos, tripod, walk], [])!.scanId, 'tripod', 'a distance gives it its size')
+  assert.equal(leadScan([photos, oldVideo], [job('old-video', 'completed')])!.scanId, 'old-video', 'the one there is something to look at in')
+  assert.equal(leadScan([photos, oldVideo], [])!.scanId, 'photos')
+  assert.equal(leadScan([], []), undefined)
+
+  const place = { projectId: 'home', name: 'Home', areas: [{ areaId: 'a', name: 'Kitchen', kind: 'room' }, { areaId: 'b', name: 'Hall', kind: 'room' }] } as unknown as Project
+  const inRoom = (scan: ScanManifest, areaId: string) => ({ ...scan, areaId })
+  const world = { scans: [inRoom(walk, 'a'), inRoom(photos, 'a'), inRoom(oldVideo, 'b')], things: [], jobs: [], editPatches: [] } as unknown as WorldProject
+  const model = homeModel(place, world, [])
+  assert.deepEqual(model.rooms.map((room) => [room.name, room.latestScanId, room.linedUp]), [['Kitchen', 'walk', true], ['Hall', 'old-video', true]])
+  assert.equal(model.rooms[0]!.scannedAt, Date.parse('2026-12-14T13:00:00Z'), 'when it was last scanned')
+  assert.deepEqual(model.tray, [], "a room whose size isn't known has nothing to line up yet")
 })
 
 test('a room is building while one of its scans has a 3D-model job queued or running', () => {

@@ -1328,106 +1328,6 @@ body.page-scan.is-recording-person #scan-more-btn::after {
 
 .kept-model { display: grid; gap: 10px; }
 
-/* The visible area, not the layout viewport: --vv-h and --vv-top come from
-         visualViewport (src/ui/keyboard.ts). With the keyboard up, a dialog
-         sized to the screen has its bottom under the keyboard. */
-
-.page-scan .place-sheet {
-        position: fixed;
-        top: var(--vv-top, 0px);
-        left: 0;
-        right: 0;
-        height: var(--vv-h, 100%);
-        z-index: 80;
-        display: grid;
-        align-items: center;
-        /* Darker than the 0.38 this used to be. The start screen behind is
-           bright, and the panel token is only 96% opaque, so its headings read
-           straight through the dialog — over the sub-labels this modal now
-           relies on to explain what each row opens. */
-        background: rgba(0, 0, 0, 0.66);
-        /* The panel is a grid item centred in a full-viewport grid area, so
-           this padding is what its `max-height: 100%` resolves against — it
-           keeps the sheet clear of a notch and a gesture bar instead of
-           tucking its first and last rows under them. */
-        padding:
-          max(12px, env(safe-area-inset-top))
-          max(12px, env(safe-area-inset-right))
-          max(12px, env(safe-area-inset-bottom))
-          max(12px, env(safe-area-inset-left));
-      }
-
-.page-scan .place-sheet[hidden] {
-        display: none;
-      }
-
-/* Bounded and scrollable. This panel grows with its content — a selected
-         place adds a confirm button, an opened areas section adds a list and a
-         form — and it had no ceiling and no scroller, so on a short phone the
-         actions row (including "Skip for now", the only path to the camera
-         without creating a Place) sat below the fold with no way to reach it. */
-
-.page-scan .place-sheet-panel {
-        width: min(520px, 100%);
-        max-height: 100%;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        margin: 0 auto;
-        /* No bottom padding: .place-sheet-actions is the last child and is
-           sticky, and a scroll container's bottom padding is scrollable area —
-           content slid underneath the pinned row and showed in that band. The
-           row carries the 14px itself instead. */
-        padding: 14px 14px 0;
-        border: 1px solid var(--ci-line);
-        border-radius: 5px;
-        background: #05141c;
-        box-shadow: var(--ci-shadow);
-      }
-
-.page-scan .place-sheet-title {
-        margin-bottom: 10px;
-        font-size: 13px;
-        font-weight: 700;
-        color: var(--ci-muted);
-        text-transform: uppercase;
-      }
-
-/* Upload path only: what the upload will and will not build, directly
-         under the title so it is read before the file picker opens rather than
-         after a reconstruction comes back with an empty object list. Warmer
-         than an error and cooler than the accent — uploading is a legitimate
-         choice, so this is information, not a warning. */
-
-.page-scan .place-upload-note {
-        margin: 0 0 10px;
-        padding: 10px 11px;
-        border-left: 2px solid rgba(114, 221, 212, 0.55);
-        border-radius: 5px;
-        background: rgba(114, 221, 212, 0.07);
-        color: var(--ci-text);
-        font-size: 12px;
-        line-height: 1.5;
-      }
-
-.page-scan .place-upload-note b {
-        display: block;
-        margin-bottom: 3px;
-        color: #72ddd4;
-        font-size: 10px;
-        font-weight: 800;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-      }
-
-/* The alternative is the actionable half, so it does not read as more
-         fine print than the limit above it. */
-
-.page-scan .place-upload-note span {
-        display: block;
-        margin-top: 5px;
-        color: var(--ci-muted);
-      }
-
 .page-scan .place-empty {
         margin: 0 0 10px;
         color: var(--ci-muted);
@@ -1805,54 +1705,6 @@ body.page-scan.is-recording-person #scan-more-btn::after {
 
 .page-scan #place-area-save { min-height:36px; border:1px solid rgba(114,221,212,.55); border-radius:5px; color:var(--ci-mint); background:rgba(114,221,212,.1); font-weight:700; }
 
-/* Sticky to the bottom of the scrolling panel above, so the row that
-         leads out of this modal is on screen whatever the panel's height —
-         scrolling to find it is the fallback, not the normal case. The
-         negative side margins let its opaque band reach the panel's inner
-         edges so nothing shows in the gutter beside it as content passes
-         under. */
-
-.page-scan .place-sheet-actions {
-        position: sticky;
-        bottom: 0;
-        z-index: 1;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin: 10px -14px 0;
-        padding: 10px 14px 14px;
-        background: #05141c;
-      }
-
-.page-scan .place-sheet-actions button { flex: 1; min-height: 44px; border: 1px solid var(--ci-line); border-radius: 5px; color: var(--ci-text); background: var(--ci-surface); }
-
-/* The confirm button names what it will do ("Scan This Place" / "Upload
-         to This Place"), so it should also look like the thing you came here
-         to press — it sat visually identical to Cancel. */
-
-.page-scan .place-sheet-actions .place-confirm {
-        border-color: transparent;
-        background: #72ddd4;
-        color: #042226;
-        font-weight: 700;
-      }
-
-.page-scan .place-sheet-actions .place-confirm:hover { background: #8ce7df; }
-
-/* The way to the camera is the big button on top: the chosen Place, or else without one. */
-
-.page-scan .place-sheet-actions .place-confirm,
-      .page-scan .place-sheet-actions:not(:has(.place-confirm)) #place-skip-btn { order: -1; flex-basis: 100%; min-height: 52px; font-size: 15px; }
-
-.page-scan .place-sheet-actions:has(.place-confirm) #place-back-btn { flex: 0 0 88px; }
-
-.page-scan .place-sheet-actions:not(:has(.place-confirm)) #place-skip-btn {
-        border-color: transparent;
-        background: #72ddd4;
-        color: #042226;
-        font-weight: 700;
-      }
-
 /* Leaflet dark-mode overrides */
 
 .page-scan .leaflet-container { background: #0a222e !important; font-family: inherit; }
@@ -1983,7 +1835,6 @@ body.page-scan.is-recording-person #scan-more-btn::after {
 
 /* ===== PAGE: scan — formerly inline style attributes in index.html ===== */
 .page-scan .scan-upload-progress { max-width: 380px; width: 100%; text-align: center; font-size: 12px; color: var(--ci-muted); line-height: 1.55; }
-.page-scan .scan-upload-open { color: #72ddd4; font-size: 12px; font-weight: 700; text-decoration: none; }
 .page-scan .scan-ar-help { max-width: 340px; text-align: center; color: var(--ci-muted); font-size: 12px; line-height: 1.55; }
 .page-scan .scan-permission-banner {
   position: absolute; top: calc(env(safe-area-inset-top, 0px) + 60px); left: 14px; right: 14px;
@@ -2437,6 +2288,7 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-error-msg { margin: 0; font: var(--scan-type-body); letter-spacing: 0.2pt; }
 .page-scan .fp-error-note { margin: 4px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-error-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.page-scan .fp-error-details { margin-left: auto; color: var(--foreground); }
 .page-scan .fp-error.is-banner { margin: 8px 0 4px; }
 .page-scan .fp-error.is-neutral { border-color: var(--scan-control-line); }
 .page-scan .fp-error.is-neutral > .fp-icon { color: var(--foreground); }
@@ -2949,10 +2801,10 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-finish-chips { margin-top: 8px; }
 .page-scan .fp-finish-hint { margin: 8px 0 0; }
 .page-scan .fp-finish-hint[hidden], .page-scan .fp-finish-moved[hidden] { display: none; }
-.page-scan :is(.fp-finish-place, .fp-tripod-place) { display: flex; align-items: center; gap: 16px; margin-top: 8px; min-height: 48px; padding: 0; }
-.page-scan :is(.fp-finish-place, .fp-tripod-place) .fp-row-label { flex: none; min-width: 72px; color: var(--muted-foreground); font: var(--scan-type-secondary); letter-spacing: 0.2pt; }
-.page-scan :is(.fp-finish-place, .fp-tripod-place) .fp-row-main { flex: 1; min-width: 0; }
-.page-scan :is(.fp-finish-place, .fp-tripod-place) .fp-btn { margin-right: -12px; }
+.page-scan :is(.fp-finish-place, .fp-tripod-place, .fp-upload-place) { display: flex; align-items: center; gap: 16px; margin-top: 8px; min-height: 48px; padding: 0; }
+.page-scan :is(.fp-finish-place, .fp-tripod-place, .fp-upload-place) .fp-row-label { flex: none; min-width: 72px; color: var(--muted-foreground); font: var(--scan-type-secondary); letter-spacing: 0.2pt; }
+.page-scan :is(.fp-finish-place, .fp-tripod-place, .fp-upload-place) .fp-row-main { flex: 1; min-width: 0; }
+.page-scan :is(.fp-finish-place, .fp-tripod-place, .fp-upload-place) .fp-btn { margin-right: -12px; }
 .page-scan .fp-finish-moved, .page-scan .fp-finish-3d { margin-top: 4px; }
 .page-scan .fp-finish-actions { display: flex; flex-direction: column; gap: 8px; }
 .page-scan .fp-finish-actions > .fp-btn.is-danger-text { align-self: flex-start; }
@@ -7940,6 +7792,11 @@ html:has(:where(.page-smoke)), .page-smoke {
 .page-scan .fp-room-news.is-warn > .fp-icon { color: var(--warning); }
 .page-scan .fp-room-news-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .page-scan .fp-room-plan.is-empty { height: 240px; margin-top: 16px; }
+/* A room made from a video, photos or a tripod with no distance (A28, 0014): its photo, at the plan's height and Shape only. */
+.page-scan .fp-room-photo { position: relative; height: 240px; margin: 16px 0 0; border-radius: var(--radius-xl); overflow: hidden; background: var(--card); }
+.page-scan .fp-room-photo[hidden], .page-scan .fp-room-photo img[hidden] { display: none; }
+.page-scan .fp-room-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.page-scan .fp-room-photo-caption { margin: 8px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-room-acts { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 /* A thing's 48 px crop of its photo, round the thing. */
 .page-scan .fp-room-thumb { position: relative; display: block; width: 48px; height: 48px; overflow: hidden; border-radius: var(--radius-md); background: var(--card); }
@@ -8043,6 +7900,8 @@ body.room-view-body #viewport canvas { width: 100% !important; height: 100% !imp
 /* Plan (A21): the room from above on the stage. */
 .room-view-plan { position: absolute; top: calc(var(--rv-top) + 56px); left: 0; right: 0; bottom: calc(var(--rv-bottom) + 64px); background: var(--background); display: flex; flex-direction: column; justify-content: center; padding: 72px 16px 16px; gap: 12px; }
 .room-view-plan-drawing { display: flex; justify-content: center; }
+.room-view-plan-photo { margin: 0; height: 240px; border-radius: var(--radius-xl); overflow: hidden; background: var(--card); }
+.room-view-plan-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .room-view-plan-caption { font: var(--scan-type-secondary); color: var(--muted-foreground); }
 .room-view-plan-title { font: var(--scan-type-row); }
 .room-view-plan-empty { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
@@ -8165,7 +8024,6 @@ body.line-up-body :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-draw
 /* Continue later lines up with the gutter under the step's primary. */
 .page-scan .fp-tripod .fp-pinned > .fp-btn.is-text { align-self: flex-start; }
 .page-scan .fp-tripod .fp-pinned > .fp-progress-meta { font-variant-numeric: tabular-nums; }
-.page-scan .fp-tripod-details { margin-left: auto; color: var(--foreground); }
 /* The distance sheet (A27d1): a short field, so the m sits beside the number. */
 .page-scan .fp-tripod-distance { margin-top: 16px; }
 .page-scan .fp-tripod-distance .fp-input { width: 168px; }
@@ -8173,3 +8031,62 @@ body.line-up-body :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-draw
 /* A27f: a tripod capture kept on this phone, its 48 px tile lined up with the rooms' thumbnails. */
 .page-scan .fp-home-paused { margin-top: 14px; }
 .page-scan .fp-home-paused-tile { display: grid; place-items: center; color: var(--foreground); }
+
+/* Video and Photos (A28; docs/factory/29-footprint-redesign/0014, src/ui/fp/upload-page.ts): what to do, what it gives
+   and what it doesn't, where it saves, then what was chosen with Send pinned. */
+.page-scan .fp-upload .fp-page-body > * { flex-shrink: 0; }
+.page-scan .fp-upload :is(h2, p, li) { text-wrap: pretty; }
+.page-scan .fp-upload-title { margin-top: 8px; }
+.page-scan .fp-upload-intro { margin-top: 8px; }
+.page-scan .fp-upload-source { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.page-scan .fp-upload-note { margin-top: 12px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--foreground); }
+/* The three lines' icons differ in shape (check, x, footprints), so nothing rests on colour. */
+.page-scan .fp-upload-gives { display: flex; flex-direction: column; gap: 12px; padding: 0; list-style: none; }
+.page-scan .fp-upload-gives > li { display: flex; align-items: flex-start; gap: 12px; font: var(--scan-type-body); letter-spacing: 0.2pt; }
+.page-scan .fp-upload-gives .fp-icon { flex: none; margin-top: 2px; color: var(--muted-foreground); }
+.page-scan .fp-upload-saves { min-height: 48px; padding: 0; }
+.page-scan .fp-upload-chosen .fp-row-title { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.page-scan .fp-upload-chosen .fp-row-meta { font-variant-numeric: tabular-nums; }
+.page-scan .fp-row > .fp-btn[aria-disabled="true"]:not(.is-unavailable) { cursor: default; }
+/* The chosen picture is blurred, as the picker's were. The blur stays inside a crisp edge. */
+.page-scan .fp-upload-thumb { position: relative; }
+.page-scan .fp-upload-thumb > * { display: block; width: 100%; height: 100%; object-fit: cover; filter: blur(3px); }
+.page-scan .fp-upload-thumb.is-photos { display: grid; grid-template-columns: 23px 23px; gap: 2px; background: var(--background); }
+.page-scan .fp-upload-thumb.is-photos > * { width: 23px; height: 23px; clip-path: inset(0 round 3px); }
+.page-scan .fp-upload .fp-error { margin-top: 12px; }
+.page-scan .fp-upload .fp-pinned .fp-error { margin-top: 0; }
+/* Sending: the bytes, then the bar with Cancel at its end, where Send was. */
+.page-scan .fp-upload .fp-pinned.is-sending { gap: 4px; padding-top: 16px; }
+.page-scan .fp-upload .fp-pinned.is-sending > .fp-progress-meta { margin-top: 0; }
+.page-scan .fp-upload-bar { display: flex; align-items: center; gap: 12px; }
+.page-scan .fp-upload-bar > .fp-progress { flex: 1; margin-top: 0; }
+.page-scan .fp-upload-bar > .fp-progress-meta { flex: 1; margin: 0; }
+.page-scan .fp-upload-bar > .fp-btn { margin-right: -12px; }
+
+/* Film now (A28, src/ui/fp/film-stage.ts): the rear camera over the whole screen, Night in both themes. */
+.page-scan .fp-film { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: var(--scan-stage); overflow: hidden; padding-top: env(safe-area-inset-top, 0px); }
+.page-scan .fp-film .fp-page-body { flex: 1; min-height: 0; overflow: hidden; padding: 0; }
+.page-scan .fp-film .fp-topbar { position: relative; z-index: 1; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.page-scan .fp-film .fp-topbar > .fp-bar-btn { padding-right: 16px; border-radius: var(--radius-full); background: var(--scan-hud-glass); }
+.page-scan .fp-film-frame { display: contents; }
+.page-scan .fp-film-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--scan-stage); }
+.page-scan .fp-film-video.is-filmed { position: static; flex: 1; min-height: 0; height: auto; object-fit: contain; }
+.page-scan .fp-film .fp-film-hint { margin: 0; font: var(--scan-type-coach); letter-spacing: 0; text-wrap: balance; background: var(--scan-hud-glass); }
+.page-scan .fp-film-timer { position: absolute; z-index: 1; top: calc(env(safe-area-inset-top, 0px) + 10px); right: 12px; }
+.page-scan .fp-film-timer .fp-pill-label { font-variant-numeric: tabular-nums; }
+.page-scan .fp-film .fp-pinned { position: relative; z-index: 1; border-top: 0; background: transparent; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+.page-scan .fp-film-foot { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+/* The kit's record button: a ring round a red disc, a square while it records. */
+.page-scan .fp-rec {
+        display: inline-flex; flex-direction: column; align-items: center; gap: 8px; padding: 4px 12px; border: 0; background: transparent;
+        font: var(--scan-type-label); letter-spacing: 0; color: var(--foreground); cursor: pointer; -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-rec:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-lg); }
+.page-scan .fp-rec-ring { display: grid; place-items: center; box-sizing: border-box; width: 72px; height: 72px; border: 3px solid var(--foreground); border-radius: 50%; background: var(--scan-scrim); }
+.page-scan .fp-rec-ring::before { content: ""; width: 56px; height: 56px; border-radius: 50%; background: var(--destructive); transition: width var(--scan-dur-fade) var(--scan-ease), height var(--scan-dur-fade) var(--scan-ease), border-radius var(--scan-dur-fade) var(--scan-ease); }
+.page-scan .fp-rec.is-on .fp-rec-ring::before { width: 28px; height: 28px; border-radius: 6px; }
+.page-scan .fp-rec[aria-disabled="true"] .fp-rec-ring::before { background: var(--muted-foreground); }
+.page-scan .fp-rec-label { padding: 2px 8px; border-radius: var(--radius-full); background: var(--scan-hud-glass); }
+@media (prefers-reduced-motion: reduce) {
+  .page-scan .fp-rec-ring::before { transition: none; }
+}

@@ -337,7 +337,7 @@ test('FN-009: appShell reads what each shell injects', () => {
 
 test('F-17: a read-only tab says why on the start screen, from the start and on each refused tap', () => {
   const shown = at('if (readOnlyScanner) showStartScreenNotice(READ_ONLY_NOTICE)')
-  assert.ok(shown < at('wireContentUpload(readOnlyScanner)'), 'before the cards are wired')
+  assert.ok(shown < at('homeWays.upload = (kind) =>'), 'before the ways to scan are wired')
   assert.match(mainBody, /const showReadOnlyNotice = \(\) => \{\n\s+overlay\.setStatus\(READ_ONLY_NOTICE, 'sticky'\)\n\s+showStartScreenNotice\(READ_ONLY_NOTICE\)\n\s+\}/)
   assert.equal(main.split("const READ_ONLY_NOTICE = 'Scanner is open in another tab.").length, 2, 'one notice')
 })

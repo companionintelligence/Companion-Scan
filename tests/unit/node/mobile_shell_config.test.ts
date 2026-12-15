@@ -518,10 +518,10 @@ test('Info.plist keeps the purpose strings device:preflight checks, the motion o
   }
 })
 
-// The upload card's file input takes video/* (index.html), and iOS offers "Take Photo or Video" there. A recorded video has
+// The Video page's picker takes video/* (src/ui/fp/upload-page.ts) and iOS offers "Take Photo or Video" there. A recorded video has
 // sound, so iOS needs this string, and ends an app that has none (not run on a device).
-test('the file input can record a video, so Info.plist says why the microphone is used', () => {
-  assert.match(read('index.html'), /<input id="upload-video-input" type="file" accept="video\/\*/)
+test('the Video page\'s picker can record a video, so Info.plist says why the microphone is used', () => {
+  assert.match(read('src/ui/fp/upload-page.ts'), /UPLOAD_ACCEPT[^=]*= \{ video: 'video\/\*'/)
   const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
   const purpose = info['NSMicrophoneUsageDescription']
   assert.ok(typeof purpose === 'string' && /microphone|sound/i.test(purpose), 'NSMicrophoneUsageDescription is in Info.plist, saying why')

@@ -167,7 +167,7 @@ test('source shape: MAIN9-2: the read-only branch shows the notice, disables the
 test('source shape: MAIN9-2: a read-only page says so in place of a capture, so no scan, upload or tripod sweep starts there', () => {
   const main = read('src/main.ts')
   // Since Home (docs/factory/29-footprint-redesign/0004) a capture runs at once into the place Home shows.
-  assert.match(main, /requestPlaceSelection = readOnlyScanner \? showReadOnlyNotice : \(afterSelection\) => \{/)
+  assert.match(main, /requestPlaceSelection = readOnlyScanner \? showReadOnlyNotice : \(afterSelection\) => afterSelection\(\)/)
 })
 
 test('source shape: MAIN10-6: main awaits the role decision before the write paths are wired, so a read-only page wires them with the role known', () => {
@@ -177,12 +177,12 @@ test('source shape: MAIN10-6: main awaits the role decision before the write pat
   const decided = main.indexOf('await acquireScannerRole(navigator)', start)
   assert.ok(decided > start, 'the decision is awaited inside main')
   for (const [name, call] of [
-    ['wireContentUpload', /^  wireContentUpload\(readOnlyScanner\)$/m],
-    ['homeWays.tripod', /^  homeWays\.tripod = \(\) => \{$/m],
+    ['homeWays.upload', /^  homeWays\.upload = \(kind\) => openWay\(\(\) => openUpload\(kind\)\)$/m],
+    ['homeWays.tripod', /^  homeWays\.tripod = \(\) => openWay\(openTripod\)$/m],
   ] as const) {
     const at = main.slice(start).search(call)
-    assert.ok(at >= 0, name + '() is called in main with the role')
-    assert.ok(decided < start + at, 'the role decision is awaited before ' + name + '() is called')
+    assert.ok(at >= 0, name + ' is wired in main, through openWay, which knows the role')
+    assert.ok(decided < start + at, 'the role decision is awaited before ' + name + ' is wired')
   }
 })
 

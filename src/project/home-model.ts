@@ -10,7 +10,7 @@
  *
  * DOM-free and Node-API-free (ADR 0002), so tests/unit/node/footprint_home.test.ts reads it as Home does.
  */
-import type { PlaceArea, Project, ScanManifest, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
+import type { PlaceArea, Project, ScanManifest, ScanSource, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
 import { proposedMethods, readPlaceRegisterResult, registerApplyState } from '../world/register-proposal.ts'
 
@@ -42,13 +42,14 @@ export interface HomeRoom {
   things: number | null
   /** When its newest scan was captured (ms), or null when no scan says. */
   scannedAt: number | null
+  /** Lined up, or with nothing to line up yet: a scan this phone holds, or a room whose size isn't known (0014). */
   linedUp: boolean
   building: boolean
   /** Scans of this room this phone hasn't sent, the one being sent among them. */
   waiting: number
   /** Of those, the ones being sent now. */
   sending: number
-  /** Its newest scan, which the editor opens on until the Room page (0011). */
+  /** The scan the room stands on (`leadScan`), which the 3D view opens on. */
   latestScanId: string | null
 }
 
@@ -92,11 +93,45 @@ export function scanLinedUp(scan: ScanManifest, world: Pick<WorldProject, 'editP
   return isHandPlaced(world?.editPatches ?? [], scan)
 }
 
-function scanBuilding(scan: ScanManifest, jobs: readonly WorldJob[]): boolean {
+/** Whether the server is building this scan's 3D now: a job that writes one is queued or running. */
+export function scanBuilding(scan: ScanManifest, jobs: readonly WorldJob[]): boolean {
   return jobs.some((job) =>
     job.scanId === scan.scanId
     && MODEL_BUILD_JOBS.has(job.type)
     && (job.status === 'queued' || job.status === 'processing'))
+}
+
+/**
+ * The jobs whose result is a shape to look at. A scan made from pictures keeps the status `processing` until a job writes
+ * its 3D file and not every one of these does.
+ */
+const SHAPE_JOBS: ReadonlySet<WorldJobType> = new Set<WorldJobType>(['lingbot-map-reconstruct', 'colmap-poses', 'splat-train'])
+
+/** The sources a room's shape comes from without a walk. */
+const PICTURE_SOURCES: ReadonlySet<ScanSource> = new Set<ScanSource>(['video-ingest', 'photo-ingest', 'station-dome'])
+
+/** Whether the scan came from a video, photos or a tripod (0014): the server builds its shape and names nothing in it. */
+export function fromPictures(scan: Pick<ScanManifest, 'source'>): boolean {
+  return scan.source !== undefined && PICTURE_SOURCES.has(scan.source)
+}
+
+/** Whether the scan's true size is known: a walk's, or a tripod's sent with a distance. */
+export function sizeKnown(scan: Pick<ScanManifest, 'source' | 'measured'>): boolean {
+  return !fromPictures(scan) || scan.measured === true
+}
+
+/** Whether the scan has something to look at in 3D: a walk does once it is sent, pictures once the server has built them. */
+export function scanBuilt(scan: ScanManifest, jobs: readonly WorldJob[]): boolean {
+  return !fromPictures(scan) || scan.status !== 'processing'
+    || jobs.some((job) => job.scanId === scan.scanId && SHAPE_JOBS.has(job.type) && job.status === 'completed' && job.outcome !== 'skipped')
+}
+
+/**
+ * The scan a room stands on, from its scans newest first: the newest whose size is known, else the newest that is built,
+ * else the newest. A video sent to a room that has been walked adds to it: the room stays the walk's, lined up as it was.
+ */
+export function leadScan(own: readonly ScanManifest[], jobs: readonly WorldJob[]): ScanManifest | undefined {
+  return own.find(sizeKnown) ?? own.find((scan) => scanBuilt(scan, jobs)) ?? own[0]
 }
 
 /**
@@ -135,7 +170,8 @@ export function homeModel(place: Project | null, world: WorldProject | null, wai
   const row = (id: string, name: string | null): HomeRoom | null => {
     const own = scans.filter((scan) => roomOf(scan) === id)
     const newest = own[0]
-    if (!newest) {
+    const lead = leadScan(own, world.jobs)
+    if (!newest || !lead) {
       // A room whose only scan is still on this phone: the server knows nothing of it yet.
       const unsent = waitingIn(id)
       if (!unsent) return null
@@ -146,11 +182,11 @@ export function homeModel(place: Project | null, world: WorldProject | null, wai
       name,
       things: thingsIn(id),
       scannedAt: capturedMs(newest),
-      linedUp: scanLinedUp(newest, world),
+      linedUp: !sizeKnown(lead) || scanLinedUp(lead, world),
       building: own.some((scan) => scanBuilding(scan, world.jobs)),
       waiting: waitingIn(id),
       sending: sendingIn(id),
-      latestScanId: newest.scanId,
+      latestScanId: lead.scanId,
     }
   }
 

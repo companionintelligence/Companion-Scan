@@ -55,7 +55,7 @@ import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
 import { classifyPointScale, formatArea, measureUnitFor } from './measure-area'
 import { mountRoomView, type HomeViewHost, type HomeViewRoom, type PlacingPhoto, type PlanView, type RoomView, type RoomViewHost, type ShowLayer } from './room-view'
-import { PHOTO_CROP_SHARE, photoCrop, rowObjectId } from '../project/room-model.ts'
+import { PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly } from '../project/room-model.ts'
 import { homeModel, NO_ROOM_ID, scanLinedUp, type HomeRoom } from '../project/home-model.ts'
 import { HOME_COPY } from '../ui/fp/home-copy.ts'
 import { readPlaceInventory } from '../ui/server-library.ts'
@@ -9229,6 +9229,36 @@ function planThings(tiles: RoomTiles, scanIds: ReadonlySet<string>): FootprintTh
   return things
 }
 
+/** The room's scans as its world lists them, newest first. */
+function roomScans(): ScanManifest[] {
+  return (world?.scans ?? []).filter((scan) => roomScanIds.has(scan.scanId))
+    .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))
+}
+
+/** The room's photo, where a room with no true size has no plan: its newest scan's first picture, read once (0014). */
+let roomPhotoRead: { scanId: string, url: Promise<string | null> } | null = null
+function roomPhoto(scans: readonly ScanManifest[]): Promise<string | null> {
+  const newest = scans[0]
+  if (!newest?.frameSetUrl) return Promise.resolve(null)
+  if (roomPhotoRead?.scanId === newest.scanId) return roomPhotoRead.url
+  const read = async (): Promise<string | null> => {
+    const answer = await fetch(withAccessToken(`${newest.frameSetUrl}?limit=1`))
+    const first = answer.ok ? (await answer.json() as { frames?: FrameObservation[] }).frames?.[0] : undefined
+    const picture = first ? await fetch(withAccessToken(first.rgbUrl)) : null
+    if (!picture?.ok) return null
+    const url = URL.createObjectURL(await picture.blob())
+    roomPhotoUrls.push(url)
+    return url
+  }
+  const url = read().catch(() => null).then((found) => {
+    // A picture that couldn't be read is asked for again the next time Plan opens.
+    if (found === null) roomPhotoRead = null
+    return found
+  })
+  roomPhotoRead = { scanId: newest.scanId, url }
+  return roomPhotoRead.url
+}
+
 function roomPlanOf(tiles: RoomTiles, things: FootprintThing[]): PlanView {
   const newest = newestRoomScan()
   const plan = newest ? floorPlanFiles.get(newest.manifest.scanId)?.plan ?? null : null
@@ -9783,6 +9813,10 @@ function mountRoomViewHost(): void {
       },
     },
     plan: roomPlanView,
+    shapeOnly: () => {
+      const scans = roomScans()
+      return shapeOnly(scans) ? () => roomPhoto(scans) : null
+    },
     makeFloorPlan: () => queueFloorPlanJob().then(() => true, () => false),
     thing: {
       photo: async (thing) => {

@@ -5,8 +5,8 @@
  * scan above it. This checks that each way in works:
  *   - the live path   : #start-ar-btn (Scan a room) starts live AR (?mock=xr8, points
  *                       accumulate in #camera-hud's data-points), with no sheet first
- *   - the upload path : Video and Photos (#home-way-video, #home-way-photos) open the hidden
- *                       #upload-video-input; a chosen file POSTs to the REAL
+ *   - the upload path : Video and Photos (#home-way-video, #home-way-photos) open their page; a
+ *                       video chosen there and sent POSTs to the REAL
  *                       /ingest-video route on the isolated mock server (a
  *                       tiny fake blob, never a real video). We assert the
  *                       request reaches the route (a non-404 response) rather
@@ -62,12 +62,6 @@ test.describe('FTUE: Home\'s ways in', () => {
     expect((await video.boundingBox())!.height).toBeGreaterThanOrEqual(56)
     expect((await photos.boundingBox())!.height).toBeGreaterThanOrEqual(56)
 
-    // The file input exists, takes video, and stays hidden: the rows open the picker from their click handlers, after
-    // the place to send to is settled.
-    const input = page.locator('#upload-video-input')
-    await expect(input).toHaveAttribute('type', 'file')
-    await expect(input).toHaveAttribute('accept', /video\/\*/)
-    await expect(input).toBeHidden()
     expect(await video.evaluate((el) => el.tagName)).toBe('BUTTON')
     expect(await photos.evaluate((el) => el.tagName)).toBe('BUTTON')
 
@@ -132,16 +126,17 @@ test.describe('FTUE: Home\'s ways in', () => {
       }
     })
 
+    // The mock server builds nothing, so its report is stubbed: without a stage to build with, the page takes no video.
+    await page.route('**/capabilities?versions=0', (route) => route.fulfill({ json: { pipelines: [{ id: 'capture-inference', status: 'ready' }, { id: 'lingbot-map-reconstruct', status: 'ready' }] } }))
     await page.goto('/?mock=xr8')
     const video = page.locator('#home-way-video')
     await expect(video).toBeVisible({ timeout: 15_000 })
 
-    // Video on Home opens the picker for videos, inside the tap: a picker opened later is refused by the browser.
+    await video.click()
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser', { timeout: 20_000 }),
-      video.click(),
+      page.locator('#upload-choose').click(),
     ])
-    expect(await chooser.element().getAttribute('id')).toBe('upload-video-input')
     expect(await chooser.element().getAttribute('accept')).toBe('video/*')
 
     // Feed a tiny fake blob through it.
@@ -150,15 +145,17 @@ test.describe('FTUE: Home\'s ways in', () => {
       mimeType: 'video/webm',
       buffer: Buffer.from('fake-video-bytes'),
     })
+    await page.locator('#upload-change-saves').click()
+    await page.locator('#upload-room-name').fill('Walkthrough')
+    await page.locator('#upload-saves-done').click()
+    await page.locator('#upload-send').click()
 
     // The real route answers (any non-404 status proves the POST landed there).
     await expect.poll(() => ingestStatus, { timeout: 20_000 }).not.toBeNull()
     expect(ingestStatus).not.toBe(404)
 
-    // wireVideoUpload reflects a terminal state in the progress line (either an
-    // "Uploaded…" success or an "Upload failed (…)" line for the fake blob).
-    await expect(page.locator('#upload-video-progress'))
-      .toHaveText(/Upload(ed|\s+failed)/i, { timeout: 20_000 })
+    // The page says how it ended: the room's page for a 202, or the card for an answer that isn't one.
+    await expect(page.locator('#room-page, #upload-refused, #upload-no-answer')).toBeVisible({ timeout: 20_000 })
   })
 
   test('onboarding shows once, then not again', async ({ page }) => {

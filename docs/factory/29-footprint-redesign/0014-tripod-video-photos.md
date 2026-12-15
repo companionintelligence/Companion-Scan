@@ -109,7 +109,10 @@ nothing can be cancelled and nothing marks a room made from an upload.
 ### A28 Video and photos
 
 - **Opens** from Home's Video and Photos rows (`runWay('video' | 'photos')`); `homeWays.upload`, the shared
-  `#upload-video-input`, `#upload-video-progress` and `#upload-video-open` go. The page is `src/ui/fp/upload-page.ts`.
+  `#upload-video-input` and `#upload-video-open` go. `#upload-video-progress` stays: the start screen says there that the
+  page is read only and what became of held frames. The page is `src/ui/fp/upload-page.ts`.
+- A tap before the boot has read the place is kept and opens the page once it has. On a page that isn't secure there are
+  no places to read, so the page opens with none and the server files the scan without one.
 - **Head**: "Video" / "Film the room on this phone, or choose a video you already have." / Film now (primary, video
   icon) / Choose a video (secondary, images icon). Photos: "Photos" / "Choose 20 or more photos from all round the
   room." / Choose photos (primary).
@@ -125,8 +128,11 @@ nothing can be cancelled and nothing marks a room made from an upload.
   photos chosen." with Change. Then Send to beta-red (primary, pinned).
 - **Sending**: "Sending to beta-red. 120 of 310 MB" over a progress bar with Cancel, which aborts the request and goes
   back to Chosen.
-- **Offline** (the phone offline at Send, or no byte taken before the request failed): "Waiting for a connection. It
-  sends by itself when you're back online." It sends when the page sees the phone online again.
+- **Offline** (the phone says it is offline, at Send or when the request fails): "Waiting for a connection. It sends by
+  itself when you're back online." It sends when the page sees the phone online again. A send that fails while the phone
+  says it is online shows "beta-red isn't answering." with Try again and Details.
+- **Refused**: "beta-red couldn't build a room from this video." ("these photos") with Details; **busy** (a 503): "is
+  busy" with Try again.
 - **Too big** (a 413): "This video is bigger than beta-red takes. Choose a shorter one or trim it first."
 - **Film now** (video only): the Night stage over the page: the rear camera's preview (`getUserMedia`, no sound), a red
   Record button, a tabular timer "0:48" and "Walk slowly round the room. Keep the phone level." Record turns into
@@ -134,9 +140,11 @@ nothing can be cancelled and nothing marks a room made from an upload.
   chosen video, named after the room (`living-room.webm`, or `.mp4` where the phone records that). Back on the stage
   closes it without a video.
 - **Server can't build**: when the report says no stage of `RECONSTRUCTION_STAGES` is ready (`serverBuilds3d() === 'no'`),
-  "beta-red can't build rooms from a video yet." and Film now and Choose a video are off (Photos: "from photos").
+  "beta-red can't build rooms from a video yet." and Film now and Choose a video are off (Photos: "from photos"). Before
+  you send it and Saves as are left out: nothing can be sent and the first line wouldn't be true.
 - **Sent** (202): the room's page opens with "Building the room's shape on beta-red." and, when the server skipped
-  some, "3 blurry photos skipped." (`droppedBlurry`).
+  some, "3 blurry photos skipped." (`droppedBlurry`). With no place, or when the place can't be read back, there is no
+  page to open and a toast says "Building the room's shape on beta-red."
 
 ### The room afterwards (A18, A21)
 
@@ -148,7 +156,13 @@ nothing can be cancelled and nothing marks a room made from an upload.
 - `UPLOAD_RESULT_NOTE` becomes "Things are named only on a live walk." (decision 12), with the check in
   `tests/unit/node/upload_expectation.test.ts` that pins it.
 - A tripod room with a measured distance has its true size, so decision 5 gives it a plan; the plan comes from the
-  server's floor plan once built and the page shows today's empty plan until then (decision 21).
+  server's floor plan once built and the page shows today's empty plan until then (decision 21). Its news, its Things and
+  Scan again at the foot are those of any room made from pictures.
+- A shape-only room has no Lined up pill and no "Not lined up" news, as A18b draws it and it isn't in Home's tray. Look
+  around in 3D, Make more and a scan's Open and Download come once the server has built something to open.
+- A room **stands on** its newest scan whose size is known, else its newest built one, else its newest (`leadScan` in
+  `src/project/home-model.ts`). Look around in 3D, Make more, Line up and the Lined up pill are for that scan, so a video
+  sent to a room that has been walked doesn't turn it "Not lined up" or open on a shape that isn't built.
 
 ## Before implementation
 
@@ -176,8 +190,14 @@ nothing can be cancelled and nothing marks a room made from an upload.
 - Q: Continue later while turning. A: The turn ends as Spot done when it took photos, so nothing is lost; a running
   turn was never stored before.
 - Q: A tripod room with a measured distance (decision 21). A: As written above. OPEN for the owner.
-- Q: The room's photo for a shape-only room. A: The newest scan's first keyframe. OPEN for the owner.
-
+- Q: The room's photo for a shape-only room. A: The first keyframe of the scan it stands on. OPEN for the owner.
+- Q: A shape-only room once its shape is built (A18b draws it being built). A: Look around in 3D, Make more and the
+  scan's Open come back; the photo, "Shape only, size not measured." and Scan again at the foot stay. OPEN for the owner.
+- Q: A scan's line for a video (A18b draws photos). A: "From a video." OPEN for the owner.
+- Q: The words the design doesn't give: the filmed video's leave confirm, no answer, busy and refused. A: "Discard this
+  video?" with Keep it and Tripod's words for the other three. OPEN for the owner.
+- Q: A room with a walk and a built video opened in 3D. A: Both are drawn, as any room with two scans and the video's
+  shape has no true size beside the walk. OPEN for the owner.
 - Q: The Carry on row for a capture with 3 spots or more (A27f draws 2 of 3). A: "Tripod scan, 4 spots". OPEN for the
   owner.
 - Q: The preview asks for the camera as Tripod opens, on a first visit too (A27b). A: As the design draws it. The
@@ -196,7 +216,8 @@ nothing can be cancelled and nothing marks a room made from an upload.
   old upload elements); `src/ui/fp/home.ts`, `home-screen.ts`, `home-copy.ts` (the Carry on row), `room-page.ts`,
   `room-copy.ts`; `src/project/room-model.ts` (shape only); `src/viewer/room-view.ts` (Plan's no true size);
   `src/capture/upload-expectation.ts`; `src/shared/storage-keys.ts`; `src/world/types.ts` (`ScanManifest.source`,
-  `measured`); `server/main.ts` (`scanManifestFromStored`, `registerSessionScan`'s meta for a measured tripod);
+  `measured`, `keyframeCount`, `droppedBlurry`); `src/project/home-model.ts` (`leadScan`);
+  `server/scan_source_fields.ts` (new); `server/main.ts` (`scanManifestFromStored`, `registerSessionScan`'s meta for a measured tripod);
   `public/styles/app.css`; `package.json` (`test:footprint`); tests that pin the old sheet or picker; this wave's
   README.
 
@@ -205,28 +226,30 @@ nothing can be cancelled and nothing marks a room made from an upload.
 `ScanManifest` gains `source?: 'video-ingest' | 'photo-ingest' | 'station-dome' | 'person-capture' |
 'session-stream' | 'quest-passthrough'` (read from the stored meta's `source`, which the server already writes) and
 `measured?: true` (a tripod capture sent with a distance; written into the scan's meta by `finalizeStationCapture`).
-Both extend the existing type (ADR 0001); older scans have neither and read as walked.
+It also gains `keyframeCount?` (the photos a scan came from) and `droppedBlurry?` (those the server skipped), which the
+Scans row says. All four extend the existing type (ADR 0001) and are read by `server/scan_source_fields.ts`. A scan stored
+before this keeps its `source` when its meta has one; one with none reads as walked.
 
 ## Definition of Done
 
 - [x] Tripod: ready, turning, nothing taken, move, distance (asked, skipped, measured), ready to send, sending,
   refused, not answering, discard, continue later with Home's Carry on, can't build; the old sheet removed.
-- [ ] Video and Photos: nothing chosen, picker closed, chosen, Film now, sending with Cancel, offline, too big,
+- [x] Video and Photos: nothing chosen, picker closed, chosen, Film now, sending with Cancel, offline, too big,
   can't build; the old picker removed.
-- [ ] Both open the room's page when sent. A shape-only room shows its photo and "Shape only, size not measured."
-- [ ] `UPLOAD_RESULT_NOTE` and its test changed.
+- [x] Both open the room's page when sent. A shape-only room shows its photo and "Shape only, size not measured."
+- [x] `UPLOAD_RESULT_NOTE` and its test changed.
 
 ## Tests
 
 - [x] Unit (`footprint_tripod.test.ts`): the words; the stepper's tiles; the step line and the counts; the distance
   field's reading; what Continue later keeps.
-- [ ] Unit (`footprint_upload.test.ts`): the words; the chosen line ("1 min 48 s. 310 MB."); the multipart body; the
+- [x] Unit (`footprint_upload.test.ts`): the words; the chosen line ("1 min 48 s. 310 MB."); the multipart body; the
   answer's kinds (sent, refused, too big, busy, not answering); shape only.
-- [ ] Server unit: the world's scan entries carry `source` and a measured tripod's `measured`.
-- [ ] Browser at 411 x 960: Tripod through three spots with a fake camera, the distance, Discard, Continue later and
+- [x] Server unit: the world's scan entries carry `source` and a measured tripod's `measured`.
+- [x] Browser at 411 x 960: Tripod through three spots with a fake camera, the distance, Discard, Continue later and
   Carry on, Send to the Room page, refused and not answering; Video chosen, Cancel, too big, offline, Film now with a
   fake camera; Photos chosen and sent; the Room page's shape only.
-- [ ] The specs that drove the old sheet and picker changed to the pages.
+- [x] The specs that drove the old sheet and picker changed to the pages.
 - [ ] `npm run verify`.
 
 ## Acceptance Criteria
@@ -236,9 +259,9 @@ Both extend the existing type (ADR 0001); older scans have neither and read as w
   opens Living room's page with "Building the room's shape on beta-red."
 - [x] Given Continue later after spot 2, Home shows "Saved. Open Tripod to carry on." and "Tripod scan, 2 of 3 spots";
   Carry on opens spot 3.
-- [ ] Given a 310 MB video chosen, Sending shows "Sending to beta-red. 120 of 310 MB" and Cancel stops it with nothing
+- [x] Given a 310 MB video chosen, Sending shows "Sending to beta-red. 120 of 310 MB" and Cancel stops it with nothing
   sent.
-- [ ] Given a room whose only scan came from a video, its page shows its photo and "Shape only, size not measured."
+- [x] Given a room whose only scan came from a video, its page shows its photo and "Shape only, size not measured."
 
 ## Risks / potential issues
 
@@ -253,6 +276,6 @@ Both extend the existing type (ADR 0001); older scans have neither and read as w
 
 1. [x] This ticket.
 2. [x] A27: the Tripod page, Home's Carry on row and the shared save helpers, with their tests; the old sheet removed.
-3. [ ] A28: the Video and Photos page, Film now, the Room page's shape only and the server's `source`, with their
+3. [x] A28: the Video and Photos page, Film now, the Room page's shape only and the server's `source`, with their
    tests; the old picker removed.
 4. [ ] The browser specs; `verify`.

@@ -2,6 +2,7 @@
  * The Room page's words (A18), copied from the footprint design's copy list. Ticket 0011
  * (docs/factory/29-footprint-redesign/0011-room-page.md) says which are ours, where the design has none.
  */
+import { UPLOAD_RESULT_NOTE } from '../../capture/upload-expectation.ts'
 import { savedWhen } from './finish-copy.ts'
 import { isItA } from './walk-copy.ts'
 
@@ -16,6 +17,10 @@ export const ROOM_COPY = {
   notLinedUp: 'Not lined up',
   lineUp: 'Line up',
   planCaption: 'Rough plan from your walk',
+  // A room made from a video, photos or a tripod with no distance measured (A28, 0014).
+  shapeOnly: 'Shape only, size not measured.',
+  noThings: 'No things.',
+  onlyNamedLive: UPLOAD_RESULT_NOTE,
   lookAround: 'Look around in 3D',
   scanAgain: 'Scan again',
   things: 'Things',
@@ -69,6 +74,17 @@ export function scanWhen(at: number, now: number): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/** A scan row's lines for one made from pictures: "From 32 photos." and "3 blurry photos skipped." A video's are ours. */
+export function uploadLines(from: 'video' | 'photos', pictures: number | null, droppedBlurry: number): string[] {
+  const line = from === 'video' ? 'From a video.' : pictures === null ? 'From photos.' : `From ${pictures} ${pictures === 1 ? 'photo' : 'photos'}.`
+  return droppedBlurry > 0 ? [line, `${droppedBlurry} blurry ${droppedBlurry === 1 ? 'photo' : 'photos'} skipped.`] : [line]
+}
+
+/** A room's photo, for a screen reader. */
+export function photoOf(room: string | null): string {
+  return room ? `Photo of ${room}` : 'Photo of the room'
+}
+
 /** A scan row's line: "18 things." The design's "Walk, 1 min 52 s." isn't recorded with a scan (0011's open question). */
 export function scanLine(things: number | null): string {
   return things === null ? '' : `${things} ${things === 1 ? 'thing' : 'things'}.`
@@ -76,6 +92,11 @@ export function scanLine(things: number | null): string {
 
 export function buildingNews(server: string): string {
   return `Building the 3D model on ${server}.`
+}
+
+/** A room the server is making from a video, photos or a tripod. */
+export function buildingShape(server: string): string {
+  return `Building the room's shape on ${server}.`
 }
 
 export function waitingNews(server: string): string {

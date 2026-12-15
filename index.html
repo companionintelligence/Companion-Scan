@@ -193,7 +193,6 @@
            be silently dropped. main.ts attaches the handler at the top of its boot (section 0) and clears both there. The
            status line is for a screen reader: Preparing, Starting AR, or why it can't start. -->
       <button id="start-ar-btn" class="fp-btn is-primary is-block" type="button" disabled aria-busy="true"><svg class="fp-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/></svg><span class="fp-btn-label">Scan a room</span><span class="start-path-status fp-sr-only" aria-live="polite">Preparing…</span></button>
-      <input id="upload-video-input" type="file" accept="video/*,image/jpeg,image/png,image/webp" multiple class="is-hidden" />
 
       <!-- The LiDAR layer's switch (src/ar/lidar-layer.ts). Ships `hidden` and is unhidden by main.ts only in the iOS app on a
            phone or pad whose plugin says it has a LiDAR scanner, so it costs no words anywhere else (the startup budget counts
@@ -217,11 +216,8 @@
       <!-- The scans this phone keeps until the server has them (src/ui/scan-outbox-ui.ts): shown while one is waiting. -->
       <button type="button" id="scan-outbox-btn" class="ci-inline-btn" hidden></button>
 
-      <!-- Upload progress / result line, driven by wireVideoUpload() -->
+      <!-- What the start screen has to say: the scanner is open in another tab, or frames were deleted at the launch. -->
       <div id="upload-video-progress" aria-live="polite" class="scan-upload-progress"></div>
-      <a id="upload-video-open" href="/viewer.html" hidden class="scan-upload-open needs-server">
-        Processing started — open the 3D editor →
-      </a>
 
       <!-- Per-platform guidance, populated + unhidden by main.ts when no AR runtime is available -->
       <div id="ar-help" hidden class="scan-ar-help"></div>

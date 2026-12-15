@@ -135,7 +135,7 @@ test('the head is Home\'s row: the name, the newest scan\'s time, the room\'s th
   assert.equal(model.room.things, 18)
   assert.equal(model.room.scannedAt, Date.parse('2026-12-14T21:20:00Z'))
   assert.deepEqual(model.scans.map((s) => [s.scanId, s.things]), [['s-new', 18], ['s-old', null]])
-  assert.equal(model.newest?.scanId, 's-new')
+  assert.equal(model.lead?.scanId, 's-new')
   assert.equal(model.lineUp, 'lined-up')
   assert.equal(model.lineUpNews, false)
 })

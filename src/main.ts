@@ -130,8 +130,12 @@ import { showToast } from './ui/fp/toast.ts'
 import { confirmSheet } from './ui/fp/confirm.ts'
 import { backStack, type LayerHandle } from './ui/fp/back-stack.ts'
 import { openTripodPage, type TripodPage } from './ui/fp/tripod.ts'
+import { buildingShape } from './ui/fp/room-copy.ts'
+import { openUploadPage, readVideoLength, type UploadPage } from './ui/fp/upload-page.ts'
+import type { UploadKind } from './ui/fp/upload-copy.ts'
+import { canFilm, filmCamera } from './capture/film-camera.ts'
 import { TRIPOD_COPY } from './ui/fp/tripod-copy.ts'
-import { sendIngest } from './capture/ingest-send.ts'
+import { sendIngest, type IngestProgress, type IngestRequest, type SaveTarget } from './capture/ingest-send.ts'
 import { distanceText } from './ui/ar-marks.ts'
 import { contextText } from './ui/fp/camera-copy.ts'
 import { linedUpWith } from './ui/fp/marks-copy.ts'
@@ -173,7 +177,7 @@ import { thingIsUnsure } from './ui/detection-facts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
 import { rememberSavedScan, showSavedScanCard, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
-import { addUploadedScan, pointSavedScanLink, readPlaceInventory } from './ui/server-library.ts'
+import { addUploadedScan, pointSavedScanLink, readFirstFrame, readPlaceInventory } from './ui/server-library.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { appShell, motionDenialNotice } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
@@ -181,11 +185,6 @@ import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, ty
 import { hasDebugFlag } from './shared/debug-flags'
 import { formatPoseDelta, poseDelta } from './capture/pose-delta'
 import { installProbeLog } from './capture/probe-log'
-import {
-  UPLOAD_RESULT_NOTE,
-  uploadExpectationLine,
-  type ScanCapability,
-} from './capture/upload-expectation'
 import { SweepCamera } from './capture/sweep-camera'
 import { sweepEndNotice } from './capture/sweep-cadence'
 import { restoreTripodCapture } from './capture/tripod-persistence'
@@ -208,9 +207,15 @@ const TRACKING_WAIT_MS = 2500
 const UNPLACED_STATUS = '⚠ Tracking not ready. Photo saved, not placed. Move slowly, then capture again.'
 /** See `lightSampleTick` — one luminance sample every fourth 750 ms scanner tick. */
 const LIGHT_SAMPLE_EVERY_TICKS = 4
-let requestPlaceSelection:
-  | ((afterSelection?: () => void, purpose?: PlaceSelectionPurpose, onDismiss?: () => void) => void)
-  | null = null
+/**
+ * Opens Tripod, Video or Photos into the place Home shows, or refuses it with the notice on a read-only page. Null until
+ * section 1 of main() has read the place.
+ */
+let requestPlaceSelection: ((afterSelection: () => void) => void) | null = null
+/** Whether section 1 is still to read the place: not on an insecure page, nor once the boot has failed. */
+let placeComing = window.isSecureContext
+/** Tripod, Video or Photos tapped before the place was read: it opens once it has been. */
+let wayOwed: (() => void) | null = null
 /**
  * Starts the walk from the first run's Start (src/ui/fp/first-run.ts, A04), inside that tap. Set by section 0 of main();
  * null until then and on a page that returned before it. Resolves true once the camera runs, false when it did not.
@@ -218,9 +223,6 @@ let requestPlaceSelection:
 let startFirstWalk: (() => Promise<boolean> | null) | null = null
 /** Tells the first run's Start how the walk went: called where AR starts and where it gives up. */
 let settleFirstWalk: (started: boolean) => void = () => {}
-// Upload selection is wired before IndexedDB and Place data finish loading, so
-// retain its current target in module state for the upload handler.
-let uploadPlaceTarget: { projectId: string | null; areaId: string | null } = { projectId: null, areaId: null }
 /** Home (src/ui/fp/home.ts), drawn into #start-screen at the top of main(); null on a page with no #start-screen. */
 let home: Home | null = null
 /** Home's places and its place switcher (src/ui/fp/home-screen.ts), read again after an upload or a sign-in. */
@@ -244,36 +246,22 @@ let frameHeadingLine: string | null = null
 /** Settings > Where things get named, in the web app only: set once the inference router exists (main). */
 let settingsNaming: SettingsScreenOptions['naming'] = null
 /**
- * What Home's ways to scan run, set by the function that owns each method: the upload input (wireContentUpload) and
- * the Tripod page (openTripod). A walk is Scan a room's own handler (section 0 of main()).
+ * What Home's ways to scan run, set at the top of main(): the Video and Photos pages (openUpload) and the Tripod page
+ * (openTripod). A walk is Scan a room's own handler (section 0 of main()).
  */
-const homeWays: { upload?: (kind: 'video' | 'photos') => void, tripod?: () => void, walk?: () => void } = {}
+const homeWays: { upload?: (kind: UploadKind) => void, tripod?: () => void, walk?: () => void } = {}
 /** Tripod's page while it is open (A27). */
 let tripodPage: TripodPage | null = null
 /** Whether the server builds rooms from a tripod: its report's colmap-poses stage, null until it answers (0014). */
 let tripodStages: boolean | null = null
+/** Video's or Photos' page while it is open (A28). */
+let uploadPage: UploadPage | null = null
+/** Whether the server builds rooms in 3D at all: null until its report answers and when it doesn't say (0014). */
+let serverBuildsRooms: boolean | null = null
 /** The way on Home that started the walk (0009): Finish names a room, the whole home or a thing by it. */
 let walkKind: WalkKind = 'room'
 /** The room the walk was started for from its Room page's Scan again (0011): Finish starts with its name. */
 let walkRoomName: string | null = null
-/** What the upload input offers for Video, and for Photos and a tripod's spots. */
-const VIDEO_ACCEPT = 'video/*'
-const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp'
-/**
- * Whether recommending a live scan is honest advice on this device.
- *
- * Read by the upload path, which has to name an alternative to an upload's one
- * real limitation (it builds the room but places nothing in it) and must not
- * say "walk the room instead" to someone holding a phone that has already been
- * found unable to. Starts 'unknown' because wireContentUpload() runs at the top
- * of main(), before the secure-context check and long before an AR runtime
- * exists — a tap can genuinely arrive before there is an answer.
- *
- * Written from the preflight verdict rather than re-derived here, so there is
- * one notion of "can this device scan" (src/ar/preflight.ts) and not a second.
- */
-let scanCapability: ScanCapability = 'unknown'
-
 /**
  * What this device has actually been found able to do — the other half of the
  * recommendation.
@@ -337,8 +325,7 @@ async function main() {
 
   // Which page may write the scan store is settled first, before anything is wired (MAIN10-1; see
   // src/shared/scanner-lock.ts). The lock decision needs no store, so it runs here. Each write path
-  // below is wired after it, and a read-only page wires its path to refuse (see wireContentUpload()
-  // and openTripod()).
+  // below is wired after it and a read-only page wires its path to refuse (see openWay()).
   const scannerRole = await acquireScannerRole(navigator)
   const readOnlyScanner = scannerRole === 'readOnly'
   // Another scanner page on this origin holds the writer lock, so this page writes nothing. Capture,
@@ -357,14 +344,6 @@ async function main() {
     : 'first-run'
   const firstRunWelcome = searchParams.get('firstrun') === 'welcome'
 
-  // A native shell serves its bundle as plain files, so the markup's `/editor` (a server and
-  // Pages rewrite) would fall back to this scanner page. Point the upload's editor link at the file
-  // before anything below can return early.
-  if (isNativeShell()) {
-    const link = document.getElementById('upload-video-open')
-    if (link instanceof HTMLAnchorElement) link.href = editorPath()
-  }
-
   // Remote log mirror — inert unless armed via ?debug=remote or localStorage
   installRemoteLog()
   // Fields under the on-screen keyboard: publish the visible height and bring
@@ -376,19 +355,21 @@ async function main() {
   // tap later says it again, through showReadOnlyNotice().
   if (readOnlyScanner) showStartScreenNotice(READ_ONLY_NOTICE)
 
-  // Walkthrough-video upload — a server-side path that needs no AR runtime or
-  // secure context, so wire it before the isSecureContext bail-out below.
   // Home (A06, A07), drawn into #start-screen before anything below wires a control on it.
   mountHomePage()
   // The camera during a walk (A09 to A12), hidden until Scan a room. Built before anything below looks up its buttons.
   mountCameraHud()
-  wireContentUpload(readOnlyScanner)
-  // Tripod, for the same reason: no AR runtime is involved in it at all, and the phones this path exists for are the
-  // ones where the boot below gives up. It opens into the place Home shows (requestPlaceSelection, wired in main()).
-  homeWays.tripod = () => {
-    if (requestPlaceSelection) requestPlaceSelection(openTripod, 'tripod')
-    else if (!readOnlyScanner) openTripod()
+  // Tripod, Video and Photos need no AR runtime and the phones they exist for are the ones where the boot below gives
+  // up, so they are wired before it can. Each opens into the place Home shows (requestPlaceSelection, section 1). A tap
+  // before that is read is kept and where the boot gives up first they open with no place and the server files the
+  // pictures without one. A read-only page opens none of them: each one writes.
+  const openWay = (open: () => void): void => {
+    if (requestPlaceSelection) requestPlaceSelection(open)
+    else if (placeComing) wayOwed = open
+    else if (!readOnlyScanner) open()
   }
+  homeWays.upload = (kind) => openWay(() => openUpload(kind))
+  homeWays.tripod = () => openWay(openTripod)
   // A phone app with no Scan server shows only what works without one, and Home says there is none yet.
   followServerState(renderHome)
   // The phone apps' privacy policy, one tap from Home until Settings has it (src/ui/legal-notices.ts).
@@ -595,7 +576,6 @@ async function main() {
       sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, JSON.stringify({ projectId: null }))
       selectedProject = null
       selectedAreaId = null
-      uploadPlaceTarget = { projectId: null, areaId: null }
       void beginArSession()
       return settled
     }
@@ -686,10 +666,9 @@ async function main() {
         const samePlace = (project?.projectId ?? null) === (selectedProject?.projectId ?? null)
         selectedProject = project
         // Home reads the place again whenever the outbox or the list changes, and hands back the newer record of the same
-        // place (its frame saved, a rename). The walk going on in it keeps its entry, its area and its upload target.
+        // place (its frame saved, a rename). The walk going on in it keeps its entry and its area.
         if (samePlace) return
         selectedAreaId = null
-        uploadPlaceTarget = { projectId: project?.projectId ?? null, areaId: null }
         sessionScanEntry = null
         rememberPlaceSelection(project?.projectId ?? null)
       },
@@ -751,6 +730,7 @@ async function main() {
         link.click()
       },
       loadPhoto: loadServerPhoto,
+      firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),
       // A27f: a tripod capture kept on this phone shows as Carry on under Look around in 3D.
       tripodKept: async () => {
         const kept = await loadTripodCapture()
@@ -758,7 +738,7 @@ async function main() {
       },
     })
     homeScreen.setStore(projectStore)
-    homePlaceId = () => selectedProject?.projectId ?? null
+    homePlace = () => selectedProject
     homeScreen.render()
     // The places are read once any first run is over (wireOnboarding), as the server's scans were.
     if (homeMayRead) void homeScreen.refresh()
@@ -767,7 +747,6 @@ async function main() {
       homeScreen.openSwitcher()
     }
   }
-  uploadPlaceTarget = { projectId: selectedProject?.projectId ?? null, areaId: null }
   // A frame a calibration made and the server does not hold yet is sent again when the page loads, when the
   // connection comes back and when the Place picker opens. A read-only page sends nothing. What the server
   // answers reaches the Place this page works with, whoever asked: a later calibration then names the revision
@@ -835,9 +814,41 @@ async function main() {
   globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => { void homeScreen?.refresh() })
   // Tripod, Video and Photos run at once, into the place Home shows (decision 2). A read-only page refuses them: each
   // one writes.
-  requestPlaceSelection = readOnlyScanner ? showReadOnlyNotice : (afterSelection) => {
-    uploadPlaceTarget = { projectId: selectedProject?.projectId ?? null, areaId: null }
-    afterSelection?.()
+  requestPlaceSelection = readOnlyScanner ? showReadOnlyNotice : (afterSelection) => afterSelection()
+  if (wayOwed) {
+    requestPlaceSelection(wayOwed)
+    wayOwed = null
+  }
+
+  /**
+   * What Tripod, Video and Photos share: the place and the room they save into, how they send and the phone being online.
+   * They can open on a page whose boot gave up, so nothing here may read what section 1 sets but through `homePlace` and
+   * `homeScreen`.
+   */
+  function sendingHost() {
+    return {
+      serverName: () => serverName(new URL(apiUrl('/'), location.href).href),
+      place: () => homePlace(),
+      pickPlace: async (current: Project | null) => (await homeScreen?.pickPlace(current)) ?? null,
+      target: (place: Project | null, name: string) => saveTarget(place, name),
+      send: (request: IngestRequest, onProgress: IngestProgress) => sendIngest(() => new XMLHttpRequest(), apiUrl(request.route), request, onProgress),
+      wakeLock: { start: () => { void screenWakeLock.start() }, stop: () => { void screenWakeLock.stop() } },
+      online: {
+        now: () => navigator.onLine,
+        on: (listener: () => void) => {
+          addEventListener('online', listener)
+          return () => removeEventListener('online', listener)
+        },
+      },
+    }
+  }
+  /**
+   * Sent: the room's page, which says the server is building its shape. With no place, or when the place can't be read
+   * back, there is no page to open, so it is said here.
+   */
+  async function showSent(place: Project | null, areaId: string | null): Promise<void> {
+    if (place && homeScreen && await homeScreen.showRoom(place, areaId)) return
+    showToast(document, { message: buildingShape(serverName(new URL(apiUrl('/'), location.href).href)), kind: 'ok' })
   }
 
   /**
@@ -849,33 +860,22 @@ async function main() {
   function openTripod(): void {
     if (tripodPage?.open) return
     tripodPage = openTripodPage(document, {
-      serverName: () => serverName(new URL(apiUrl('/'), location.href).href),
+      ...sendingHost(),
       canBuild: () => tripodStages,
-      place: () => selectedProject,
-      placeById: (projectId) => projectStore.getProject(projectId),
-      pickPlace: async (current) => (await homeScreen?.pickPlace(current)) ?? null,
-      target: (place, name) => saveTarget(place, name),
+      // Async, so on a page whose boot gave up before the place store opened this is refused and the place stays as it was.
+      placeById: async (projectId) => projectStore.getProject(projectId),
       camera: (events) => new SweepCamera({
         onFrame: (file) => events.onFrame(file),
         onEnded: (reason, captured) => events.onEnded(sweepEndNotice(reason, captured)),
       }),
       store: { load: loadTripodCapture, save: saveTripodCapture, deleteSpot: deleteTripodSpot, clear: clearTripodCapture },
-      send: (request, onProgress) => sendIngest(() => new XMLHttpRequest(), apiUrl(request.route), request, onProgress),
-      wakeLock: { start: () => { void screenWakeLock.start() }, stop: () => { void screenWakeLock.stop() } },
       readOnly: readOnlyScanner,
       later: () => {
         showToast(document, { message: TRIPOD_COPY.saved, kind: 'ok' })
         void homeScreen?.refresh()
       },
-      sent: ({ place, areaId }) => { void homeScreen?.showRoom(place, areaId) },
+      sent: ({ place, areaId }) => { void showSent(place, areaId) },
       seen: { get: () => localStorage.getItem(TRIPOD_SEEN_KEY) === '1', set: () => localStorage.setItem(TRIPOD_SEEN_KEY, '1') },
-      online: {
-        now: () => navigator.onLine,
-        on: (listener) => {
-          addEventListener('online', listener)
-          return () => removeEventListener('online', listener)
-        },
-      },
     })
     // The capability report is read once per server and kept: Home has usually read it already.
     if (!appHasNoServer()) {
@@ -884,6 +884,32 @@ async function main() {
         if (builds === tripodStages) return
         tripodStages = builds
         tripodPage?.redraw()
+      })
+    }
+  }
+
+  /**
+   * Video and Photos (A28, docs/factory/29-footprint-redesign/0014): a page each over Home (src/ui/fp/upload-page.ts),
+   * opened by Home's Video and Photos and by Person on a phone that can't record one on a walk. What is chosen or filmed
+   * goes to `/ingest-video` or `/ingest-photos` into its room and place, made as Finish makes them.
+   */
+  function openUpload(kind: UploadKind): void {
+    if (uploadPage?.open) return
+    uploadPage = openUploadPage(document, {
+      ...sendingHost(),
+      kind,
+      canBuild: () => serverBuildsRooms,
+      canWalk: liveHere,
+      sent: ({ place, areaId }) => { void showSent(place, areaId) },
+      ...(canFilm() ? { film: filmCamera } : {}),
+      videoLength: (file) => readVideoLength(document, file),
+    })
+    if (!appHasNoServer()) {
+      void serverBuilds3d().then((builds) => {
+        const known = builds === 'unknown' ? null : builds === 'yes'
+        if (known === serverBuildsRooms) return
+        serverBuildsRooms = known
+        uploadPage?.redraw()
       })
     }
   }
@@ -2556,9 +2582,11 @@ async function main() {
 
   /**
    * Where Tripod, Video and Photos save (0014): the place shown or picked, or Home made now, and its room of that name,
-   * made as Finish makes them. Null when there is no place to save into.
+   * made as Finish makes them. Null when the place couldn't be made. On a page whose boot gave up before the places were
+   * read (an insecure one) there is none to make and the server files the pictures without one.
    */
-  async function saveTarget(place: Project | null, name: string): Promise<{ place: Project, areaId: string | null } | null> {
+  async function saveTarget(place: Project | null, name: string): Promise<SaveTarget | null> {
+    if (!homeScreen) return { place: null, areaId: null }
     let chosen = place
     const setPlace = (next: Project) => { chosen = next }
     const into = await placeForSave(place, setPlace)
@@ -4002,12 +4030,6 @@ function storedPlaceSelection(): string | null {
 }
 
 /**
- * What a capture asks for its place for: a walk, an upload or a tripod sweep. Since the Place sheet went (wave 29,
- * 0004), each runs at once into the place Home shows, and the purpose only names the caller.
- */
-export type PlaceSelectionPurpose = 'scan' | 'upload' | 'tripod'
-
-/**
  * One-time HUD warning when IndexedDB usage crosses 80 % of the browser quota.
  *
  * Wave 05 ticket 0002 (docs/factory/05-on-device-inference/0002-browser-model-provisioning.md)
@@ -4061,19 +4083,11 @@ function setStartButtonState(state: 'ready' | 'unavailable', label?: string): vo
   btn.disabled = state !== 'ready'
   btn.removeAttribute('aria-busy')   // no longer booting, either way
 
-  // Every dead end funnels through here — insecure context, no AR runtime, a
-  // failed start — so this is the one place that catches them all, including
-  // the ones that return before the preflight probe ever runs. Only the
-  // negative is taken: 'ready' fires in section 0, before an AR runtime has
-  // been created, and would be claiming a scan is possible on evidence that
-  // is only "the button's click handler is attached".
-  if (state === 'unavailable') scanCapability = 'unavailable'
-
   // Close the live rungs and let the resolver pick again, so the screen ends up
   // recommending something that can still run rather than a dead card with an
-  // apology under it. Done here rather than at each call site for the reason
-  // above: this is where every dead end ends up, including the ones that return
-  // before the preflight probe runs.
+  // apology under it. Done here rather than at each call site because every dead
+  // end ends up here — insecure context, no AR runtime, a failed start —
+  // including the ones that return before the preflight probe runs.
   if (state === 'unavailable') setCaptureDevice(withoutLiveCapture(captureDevice))
 
   const status = btn.querySelector<HTMLElement>('.start-path-status')
@@ -4166,9 +4180,8 @@ const DESKTOP_NO_LIVE_CAPTURE = 'Live capture needs a phone'
  * Say something on the start screen, in the line under the cards (F-17).
  *
  * `#status-text` is painted under `#start-screen` (z-index 10 against 20), so a notice written only
- * there is not seen while the start screen stands. This is the line the upload and tripod paths
- * report on. A read-only page, the caller, uploads nothing, so the line is free there. Once AR is
- * running the start screen is gone, and the status line is the place again.
+ * there is not seen while the start screen stands. Once AR is running the start screen is gone and
+ * the status line is the place again.
  */
 function showStartScreenNotice(text: string): void {
   if (!document.getElementById('start-screen')) return
@@ -4283,116 +4296,6 @@ function runOnboarding(): Promise<void> {
   })
 }
 
-/**
- * Wire the Place-scoped media upload path. One video is ingested as a
- * walkthrough; one or more images become a photo-ingest session.
- * Deliberately isolated from the AR start flow: it neither removes the start
- * screen nor touches the onboarding/insecure-context paths.
- *
- * A read-only page (MAIN10-1) opens no picker, not even while it boots, and has no change handler
- * on the input, so a file handed to the input is not sent.
- */
-function wireContentUpload(readOnly: boolean): void {
-  const input = document.getElementById('upload-video-input') as HTMLInputElement | null
-  const progress = document.getElementById('upload-video-progress')
-  const openLink = document.getElementById('upload-video-open') as HTMLAnchorElement | null
-  if (!input) return
-  // While a send runs, Video and Photos on Home can't start a second one.
-  const setUploadRowsBusy = (busy: boolean): void => {
-    for (const id of ['home-way-video', 'home-way-photos']) {
-      const row = document.getElementById(id)
-      if (!row || row.classList.contains('is-unavailable')) continue
-      if (busy) row.setAttribute('aria-disabled', 'true')
-      else row.removeAttribute('aria-disabled')
-    }
-  }
-
-  // Home's Video and Photos (until their own screens, 0014): the file picker for videos or for photos, into the place
-  // Home shows. requestPlaceSelection isn't wired until deep in main(), after the isSecureContext check this function
-  // is deliberately called before, so until then (and on an insecure page, for good) the picker opens with no place.
-  // The status line says first what the server builds from it: it is what the person comes back to once the picker
-  // closes, and it is still before a byte has been uploaded.
-  homeWays.upload = (kind) => {
-    // A read-only page opens no picker (MAIN10-1).
-    if (readOnly && !requestPlaceSelection) return
-    const choose = (): void => {
-      if (progress) progress.textContent = uploadExpectationLine(scanCapability)
-      input.accept = kind === 'video' ? VIDEO_ACCEPT : PHOTO_ACCEPT
-      input.click()
-    }
-    if (requestPlaceSelection) requestPlaceSelection(choose, 'upload')
-    else choose()
-  }
-
-  // A read-only page sends nothing, so the input gets no change handler (MAIN10-1).
-  if (readOnly) return
-  input.addEventListener('change', () => {
-    const files = [...(input.files ?? [])]
-    if (files.length === 0) return
-    const allPhotos = files.every(file => file.type.startsWith('image/'))
-    const oneVideo = files.length === 1 && files[0]!.type.startsWith('video/')
-    if (!allPhotos && !oneVideo) {
-      if (progress) progress.textContent = '• Choose one video, or several photos from one Place'
-      input.value = ''
-      return
-    }
-    setUploadRowsBusy(true)
-    if (openLink) openLink.hidden = true
-    if (progress) progress.textContent = 'Uploading… 0%'
-
-    const form = new FormData()
-    if (oneVideo) form.append('video', files[0]!, files[0]!.name)
-    else for (const file of files) form.append('files', file, file.name)
-    form.append('name', oneVideo ? files[0]!.name.replace(/\.[^.]+$/, '') : `Photo set ${new Date().toLocaleDateString()}`)
-    if (uploadPlaceTarget.projectId) form.append('projectId', uploadPlaceTarget.projectId)
-    if (uploadPlaceTarget.areaId) form.append('areaId', uploadPlaceTarget.areaId)
-
-    const xhr = new XMLHttpRequest()
-    xhr.open('POST', apiUrl(oneVideo ? '/ingest-video' : '/ingest-photos'))
-    xhr.upload.addEventListener('progress', (e) => {
-      if (!progress || !e.lengthComputable) return
-      progress.textContent = `Uploading… ${Math.round((e.loaded / e.total) * 100)}%`
-    })
-    xhr.addEventListener('load', () => {
-      setUploadRowsBusy(false)
-      if (xhr.status >= 200 && xhr.status < 300) {
-        let result: { frameCount?: number; droppedBlurry?: number; scanId?: string } = {}
-        try { result = JSON.parse(xhr.responseText) as typeof result } catch { /* ignore */ }
-        const dropNote = result.droppedBlurry ? ` ${result.droppedBlurry} blurry photo${result.droppedBlurry === 1 ? '' : 's'} skipped.` : ''
-        const line = result.frameCount
-          ? `Uploaded — ${result.frameCount} keyframes extracted.${dropNote} ${UPLOAD_RESULT_NOTE}`
-          : `Uploaded — processing started. ${UPLOAD_RESULT_NOTE}`
-        if (progress) progress.textContent = line
-        if (openLink) {
-          // A free upload (no Place) is in the default world, so the link says so.
-          openLink.href = editorPath(uploadPlaceTarget.projectId
-            ? `?project=${encodeURIComponent(uploadPlaceTarget.projectId)}`
-            : '?world=default') + (result.scanId ? `&scan=${encodeURIComponent(result.scanId)}` : '')
-          openLink.hidden = false
-        }
-        void homeScreen?.refresh()
-      } else {
-        let message = xhr.status >= 500
-          ? 'Upload failed: server unreachable, try again later'
-          : `Upload failed (${xhr.status})`
-        try {
-          const body = JSON.parse(xhr.responseText) as { error?: string; maxBytes?: number }
-          if (body.error) message = `Upload failed: ${body.error}`
-          if (xhr.status === 413 && body.maxBytes) message += ` (max ${(body.maxBytes / 1e6).toFixed(0)} MB)`
-        } catch { /* keep default */ }
-        if (progress) progress.textContent = message
-      }
-      input.value = ''
-    })
-    xhr.addEventListener('error', () => {
-      setUploadRowsBusy(false)
-      if (progress) progress.textContent = 'Upload failed — check your connection.'
-      input.value = ''
-    })
-    xhr.send(form)
-  })
-}
-
 /** Whether this phone can scan as you walk: a live method is among those `resolveCapture` says can run here. */
 function liveHere(): boolean {
   const rec = resolveCapture('room', captureDevice)
@@ -4420,7 +4323,8 @@ function renderHome(): void {
 }
 
 /** The place Home shows, as section 1 keeps it (`selectedProject`); null before it, and for the Home not made yet. */
-let homePlaceId: () => string | null = () => null
+let homePlace: () => Project | null = () => null
+const homePlaceId = (): string | null => homePlace()?.projectId ?? null
 
 /** Set once any first run is over: Home reads the server's places from then on, as the start screen's list did. */
 let homeMayRead = false
@@ -4738,12 +4642,6 @@ function cameraLightSource(): HTMLVideoElement | null {
 function applyPreflightToStartScreen(verdict: PreflightVerdict): void {
   if (verdict.outcome === 'unavailable') {
     setStartButtonState('unavailable', verdict.headline)
-  } else if (verdict.canScan) {
-    // Reached only after an AR runtime was actually created (section 3), so
-    // this is a good deal more than the API answering yes — enough to offer
-    // "walk the room instead" to someone about to upload. Still not a promise:
-    // if the session then fails, the start-failure path downgrades it above.
-    scanCapability = 'available'
   }
   // `caveat` and not `canScan`: the case worth showing is a verdict that says
   // yes and should still be read — a browser advertising AR support on a device
@@ -5104,6 +5002,10 @@ function showProcessingResult(result: { action: string; result: string }): void 
 
 main().catch((e: unknown) => {
   console.error('[main]', e)
+  // The place won't be read now: Tripod, Video and Photos open without one, the one tapped during the boot included.
+  placeComing = false
+  wayOwed?.()
+  wayOwed = null
   // Through the status line's own writer, so the hold applies to it as to every other write (FN-010).
   setupStatusOverlay().setStatus(`Error: ${e instanceof Error ? e.message : String(e)}`, 'sticky')
   // Boot died. If it got as far as section 0 the button is enabled but its

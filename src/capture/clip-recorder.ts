@@ -91,19 +91,70 @@ export class ClipRecorder {
   private _provider: ARProvider | null
   private _meta: { clientId: string | null; takeId: string | null }
   private _engine: NativeARCapabilities['engine'] | null
+  private _bitsPerSecond: number | null
+  /** Let go while the permission prompt was up: the stream that opens after it is closed at once. */
+  private _released = false
 
-  /** `meta.engine` is the native engine the page found (ScanAR.capabilities()), which a refusal names. */
+  /**
+   * `meta.engine` is the native engine the page found (ScanAR.capabilities()), which a refusal names.
+   * `meta.videoBitsPerSecond` is asked of the recorder; left out, the browser picks.
+   */
   constructor(
     provider: ARProvider | null,
-    meta: { clientId?: string | null; takeId?: string | null; engine?: NativeARCapabilities['engine'] | null } = {},
+    meta: { clientId?: string | null; takeId?: string | null; engine?: NativeARCapabilities['engine'] | null; videoBitsPerSecond?: number } = {},
   ) {
     this._provider = provider
     this._meta = { clientId: meta.clientId ?? null, takeId: meta.takeId ?? null }
     this._engine = meta.engine ?? null
+    this._bitsPerSecond = meta.videoBitsPerSecond ?? null
   }
 
   set onStatus(fn: ClipStatusCallback) { this._onStatus = fn }
   get isRecording(): boolean { return this._recorder?.state === 'recording' }
+
+  /**
+   * Show the camera on `video` and record nothing. `start()` then records the stream this opened, so the picture does
+   * not stop between the two.
+   *
+   * Resolves as `start()` does: `false` when the camera is unavailable, having said why through `onStatus`.
+   */
+  async preview(video: HTMLVideoElement): Promise<boolean> {
+    const blocked = personClipBlocked(this._provider, this._engine)
+    if (blocked) {
+      this._status('error', blocked)
+      return false
+    }
+    this._released = false
+    if (!await this._openCamera() || !this._stream) return false
+    video.srcObject = this._stream
+    video.muted = true
+    try {
+      await video.play()
+    } catch {
+      // An autoplay refusal leaves the picture still. The recording doesn't read the element.
+    }
+    return true
+  }
+
+  /** The camera's stream, opened now if none is. `false` when it would not open, having said why. */
+  private async _openCamera(): Promise<boolean> {
+    if (this._stream) return true
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(CLIP_CONSTRAINTS)
+      if (this._released) {
+        stream.getTracks().forEach(t => t.stop())
+        return false
+      }
+      this._stream = stream
+      return true
+    } catch (e) {
+      // The Checklist C1 case lands here on iOS if XR8 holds the camera.
+      const detail = e instanceof Error ? e.message : String(e)
+      this._status('error', `Could not open the camera: ${detail}`)
+      this._cleanup()
+      return false
+    }
+  }
 
   /**
    * Begin recording.
@@ -134,18 +185,14 @@ export class ClipRecorder {
       return false
     }
 
-    try {
-      this._stream = await navigator.mediaDevices.getUserMedia(CLIP_CONSTRAINTS)
-    } catch (e) {
-      // The Checklist C1 case lands here on iOS if XR8 holds the camera.
-      const detail = e instanceof Error ? e.message : String(e)
-      this._status('error', `Could not open the camera: ${detail}`)
-      this._cleanup()
-      return false
-    }
+    this._released = false
+    if (!await this._openCamera() || !this._stream) return false
 
     try {
-      this._recorder = new MediaRecorder(this._stream, { mimeType })
+      this._recorder = new MediaRecorder(this._stream, {
+        mimeType,
+        ...(this._bitsPerSecond ? { videoBitsPerSecond: this._bitsPerSecond } : {}),
+      })
     } catch (e) {
       this._status('error', `Could not start recording: ${e instanceof Error ? e.message : String(e)}`)
       this._cleanup()
@@ -239,6 +286,7 @@ export class ClipRecorder {
 
   /** Release the camera and every timer. Safe to call repeatedly. */
   dispose(): void {
+    this._released = true
     try { this._recorder?.stop() } catch { /* already stopped */ }
     this._cleanup()
   }

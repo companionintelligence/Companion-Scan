@@ -1494,6 +1494,12 @@ export interface ScanEarthAnchor {
  */
 export type ScanPlacementSource = 'place-frame' | 'georeference' | 'gps-compass' | 'grid'
 
+/**
+ * How a scan was made, as its sidecar's `source` says (`registerSessionScan`, server/main.ts): from an uploaded video or
+ * photos, a tripod's spots, a clip of a person, or a walk whose frames were streamed.
+ */
+export type ScanSource = 'video-ingest' | 'photo-ingest' | 'station-dome' | 'person-capture' | 'session-stream' | 'quest-passthrough'
+
 export interface ScanManifest {
   scanId: string
   projectId: string | null
@@ -1648,6 +1654,17 @@ export interface ScanManifest {
   detectionCount: number | null
   layerIndex: LayerManifest[]
   frameSetUrl?: string
+  /**
+   * How the scan was made (server/scan_source_fields.ts). Absent on a walk saved with its 3D file and on a row stored
+   * before the field existed, which read as walked.
+   */
+  source?: ScanSource
+  /** True when a distance was measured with the pictures, so the scan's size is its true one. Absent otherwise. */
+  measured?: true
+  /** How many pictures a video, a set of photos or a tripod gave the scan. Absent for a walk. */
+  keyframeCount?: number
+  /** How many of the photos sent the server left out as blurry. Absent when none were. */
+  droppedBlurry?: number
   qualitySummary?: ScanQualitySummary | null
   status: ScanManifestStatus
 }

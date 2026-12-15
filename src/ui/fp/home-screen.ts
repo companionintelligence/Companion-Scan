@@ -92,6 +92,8 @@ export interface HomeScreenOptions {
   download?(filename: string): void
   /** An object URL for a keyframe the inventory names, or null. */
   loadPhoto?(url: string): Promise<string | null>
+  /** The address of a scan's first picture (`GET /worlds/:slug/frames/:scanId`), or null when it has none (0014). */
+  firstFrame?(projectId: string, scanId: string): Promise<string | null>
   /** The spots of a tripod capture kept on this phone (A27f, 0014): 0 for none. */
   tripodKept?(): Promise<number>
 }
@@ -138,9 +140,9 @@ export interface HomeScreen {
   openRoom(room: HomeRoom): void
   /**
    * The room a tripod capture, a video or photos were sent into (0014): Home shows its place, reads it again and opens
-   * the room's page.
+   * the room's page. False when there is no such room to open: the place couldn't be read back.
    */
-  showRoom(place: Project, roomId: string | null): Promise<void>
+  showRoom(place: Project, roomId: string | null): Promise<boolean>
   /** A thing on Things or in the search (A23): its sheet in its room's 3D view, or its room's page when its spot wasn't found. */
   openThing(thing: HomeThing): void
   /** Things > Check these (A23): a sheet with the Room page's rows to check, for every room. */
@@ -642,27 +644,27 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
 
   const roomHandlers = (place: Project): RoomPageHandlers => {
     const server = (): string => options.serverName()
-    const newest = (): string | null => roomView()?.model.newest?.scanId ?? null
+    const lead = (): string | null => roomView()?.model.lead?.scanId ?? null
     const worldPath = (rest: string): string => `/worlds/${encodeURIComponent(`project-${place.projectId}`)}${rest}`
     const reread = async (): Promise<void> => {
       await readWorld(place.projectId)
       render()
     }
     return {
-      lookAround: () => options.openScan?.(place.projectId, newest()),
+      lookAround: () => options.openScan?.(place.projectId, lead()),
       scanAgain: () => {
         const name = roomView()?.model.room.name ?? null
         roomPage?.close()
         options.scanAgain?.(name)
       },
       // Line up by hand (A26) comes back to this page: its Cancel and Done name it.
-      lineUp: () => options.openScan?.(place.projectId, newest(), true, { back: 'room' }),
+      lineUp: () => options.openScan?.(place.projectId, lead(), true, { back: 'room' }),
       openScan: (scanId) => options.openScan?.(place.projectId, scanId),
       placeIt: (thing) => {
         if (!thing.objectId || !thing.filename) return
-        options.openScan?.(place.projectId, newest(), false, { place: thing.objectId, name: thing.label, from: thing.filename })
+        options.openScan?.(place.projectId, lead(), false, { place: thing.objectId, name: thing.label, from: thing.filename })
       },
-      addThing: () => options.openScan?.(place.projectId, newest(), false, { add: '1' }),
+      addThing: () => options.openScan?.(place.projectId, lead(), false, { add: '1' }),
       download: (scan) => options.download?.(scan.filename),
       deleteScan: async (scan) => {
         const response = await options.remove('DELETE', `/scans/${encodeURIComponent(scan.filename)}`)
@@ -699,14 +701,14 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       },
       answer: (thing, answer) => answerThing(place, thing, answer),
       make: async (row) => {
-        const scanId = newest()
+        const scanId = lead()
         if (!scanId || !options.post) return notChanged(server())
         const response = await options.post(worldPath('/jobs'), { type: row.job, scanId })
         if (!response?.ok) return notChanged(server())
         await reread()
         return null
       },
-      openMade: () => options.openScan?.(place.projectId, newest()),
+      openMade: () => options.openScan?.(place.projectId, lead()),
       addNote: async (text) => {
         if (!options.post || roomId === null) return notChanged(server())
         const response = await options.post(worldPath('/comments'), { body: text, ...(roomId === NO_ROOM_ID ? {} : { areaId: roomId }) })
@@ -715,6 +717,10 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         return null
       },
       loadPhoto: (photo) => options.loadPhoto?.(photo.url) ?? Promise.resolve(null),
+      roomPhoto: async (scanId) => {
+        const url = (await options.firstFrame?.(place.projectId, scanId).catch(() => null)) ?? null
+        return url === null ? null : (await options.loadPhoto?.(url)) ?? null
+      },
       problem: (words) => { showToast(doc, { message: words, kind: 'err' }) },
       closed: () => {
         roomPage = null
@@ -818,7 +824,9 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       options.select(place)
       await refresh()
       const room = state().model?.rooms.find((row) => row.id === roomId)
-      if (room && options.selected()?.projectId === place.projectId) openRoom(room)
+      if (!room || options.selected()?.projectId !== place.projectId) return false
+      openRoom(room)
+      return roomPage?.open === true
     },
     openThing,
     openCheckThese,

@@ -1,5 +1,5 @@
 /**
- * Pre-upload expectation copy — src/capture/upload-expectation.ts.
+ * What an upload is said to give: src/ui/fp/upload-copy.ts before it is sent and src/capture/upload-expectation.ts after.
  *
  * The thing under test is a claim, not a computation: an uploaded video
  * rebuilds the room and places nothing in it (measured — 48/48 frames
@@ -13,101 +13,46 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {
-  UPLOAD_RESULT_NOTE,
-  uploadExpectation,
-  uploadExpectationLine,
-  type ScanCapability,
-} from '../../../src/capture/upload-expectation.ts'
+import { UPLOAD_RESULT_NOTE } from '../../../src/capture/upload-expectation.ts'
+import { ROOM_COPY } from '../../../src/ui/fp/room-copy.ts'
+import { buildsLine, UPLOAD_COPY, UPLOAD_KIND_COPY, type UploadKind } from '../../../src/ui/fp/upload-copy.ts'
 
-const ALL: ScanCapability[] = ['available', 'unavailable', 'unknown']
+const KINDS: UploadKind[] = ['video', 'photos']
 
-test('every verdict says the upload builds the room AND that it places nothing', () => {
-  // Both halves, always. "Builds a 3D reconstruction" alone is the sentence
-  // that was already on the start card and is what sent someone off to wait
-  // for a furniture list that was never coming; "cannot place objects" alone
-  // would read as a failure notice for a path that works.
-  for (const scan of ALL) {
-    const copy = uploadExpectation(scan)
-    assert.match(copy.builds, /3D/, `${scan}: must name what it does build`)
-    assert.match(copy.limit, /cannot|not/i, `${scan}: must name what it does not`)
-    assert.match(copy.limit, /furniture|objects/i, `${scan}: the limit must be about things`)
-  }
+test('both pages say the upload builds the room AND that it names and places nothing in it', () => {
+  // Both halves, always. "Builds the room's shape" alone is what sent someone off to wait for a furniture list that was
+  // never coming; "nothing gets named" alone would read as a failure notice for a path that works.
+  assert.equal(buildsLine('video', 'beta-red'), "beta-red builds the room's shape from it.")
+  assert.equal(buildsLine('photos', 'beta-red'), "beta-red builds the room's shape from them.")
+  assert.equal(UPLOAD_COPY.limit, "Nothing in the room gets named or placed and its size isn't measured.")
 })
 
-test('a device that can scan is told scanning is the way to place objects', () => {
-  const copy = uploadExpectation('available')
-  assert.match(copy.alternative, /walking the room with this phone/i)
-  // Uploading is a legitimate choice, so the alternative must read as "and
-  // also", not as "you should have done this instead".
-  assert.match(copy.alternative, /upload now/i)
+test('a device that can scan is told a walk names the things and that both end up in the same room', () => {
+  assert.match(UPLOAD_COPY.walk, /scan the room as you walk/)
+  assert.match(UPLOAD_COPY.walk, /same room/)
 })
 
-test('a device that cannot scan is not told to scan instead', () => {
-  // The XREAL Beam Pro case (src/ar/preflight.ts): AR is advertised, no AR
-  // service exists behind it, and no amount of retrying changes that. Telling
-  // that user to walk the room with the phone is advice they cannot take.
-  const copy = uploadExpectation('unavailable')
-  assert.match(copy.alternative, /this device cannot/i)
-  assert.doesNotMatch(
-    copy.alternative,
-    /(walk|scan) the room with this phone/i,
-    'must not recommend the one thing this device has already been found unable to do',
-  )
+test('a device that cannot scan is not told to scan instead on the Video page', () => {
+  // The XREAL Beam Pro case (src/ar/preflight.ts): AR is advertised, no AR service exists behind it and no amount of
+  // retrying changes that. Telling that person to walk the room with the phone is advice they cannot take.
+  assert.equal(UPLOAD_KIND_COPY.video.noWalk, "This phone can't scan as you walk, so a video is the most it can give.")
+  assert.doesNotMatch(UPLOAD_KIND_COPY.video.noWalk, /scan the room/)
 })
 
-test('an unsettled verdict claims nothing about this device', () => {
-  // wireContentUpload() runs before the secure-context check and long before
-  // an AR runtime exists, so a fast tap lands here. The copy may describe the
-  // method; it may not describe the phone in the user's hand.
-  const copy = uploadExpectation('unknown')
-  assert.doesNotMatch(copy.alternative, /this device|this phone/i)
-  assert.match(copy.alternative, /walking a room with a phone/i)
-})
-
-test('no verdict prints implementation vocabulary at the user', () => {
-  // Same rule the startup budget spec applies to onboarding copy, applied to
-  // the copy one tap further in. 'no-pose' in particular is the internal
-  // refusal reason and must never reach a screen.
+test('no line prints implementation vocabulary at the person', () => {
   const banned = [
     'pose', 'SfM', 'COLMAP', 'parallax', 'VIO', 'SLAM', 'keyframe', 'segment',
-    'pipeline', 'job', 'metric scale', 'panoptic', 'splat', 'no-pose',
+    'pipeline', 'job', 'metric', 'panoptic', 'splat', 'ingest',
   ]
-  for (const scan of ALL) {
-    const copy = uploadExpectation(scan)
-    const all = `${copy.title} ${copy.builds} ${copy.limit} ${copy.alternative}`
-    for (const term of banned) {
-      assert.doesNotMatch(all, new RegExp(term, 'i'), `${scan}: copy must not say "${term}"`)
-    }
-  }
-  assert.doesNotMatch(UPLOAD_RESULT_NOTE, /pose|splat|panoptic|job/i)
+  const all = [
+    ...KINDS.flatMap((kind) => [buildsLine(kind, 'beta-red'), ...Object.values(UPLOAD_KIND_COPY[kind])]),
+    ...Object.values(UPLOAD_COPY),
+    UPLOAD_RESULT_NOTE,
+  ].join(' ')
+  for (const term of banned) assert.doesNotMatch(all, new RegExp(term, 'i'), `the copy must not say "${term}"`)
 })
 
-test('the one-line form carries the whole verdict, in order', () => {
-  // #upload-video-progress is a single centred paragraph with no room for a
-  // heading, so if the line dropped a part there would be nowhere else for it.
-  for (const scan of ALL) {
-    const copy = uploadExpectation(scan)
-    const line = uploadExpectationLine(scan)
-    assert.ok(line.includes(copy.builds), `${scan}: line drops what it builds`)
-    assert.ok(line.includes(copy.limit), `${scan}: line drops the limit`)
-    assert.ok(line.includes(copy.alternative), `${scan}: line drops the alternative`)
-    assert.ok(
-      line.indexOf(copy.builds) < line.indexOf(copy.limit),
-      `${scan}: what the upload builds must lead — it is the reason to do it`,
-    )
-    // The heading is a dialog affordance; repeating it inline would read as a
-    // stray sentence fragment.
-    assert.ok(!line.includes(copy.title))
-  }
-})
-
-test('the finished-upload note stays short enough for the result line', () => {
-  // It is appended to "Uploaded — N keyframes extracted." in a 380 px centred
-  // block; measured at 65 characters, and a paragraph there would be skipped.
-  assert.ok(
-    UPLOAD_RESULT_NOTE.length <= 80,
-    `result note is ${UPLOAD_RESULT_NOTE.length} chars, budget 80`,
-  )
-  assert.match(UPLOAD_RESULT_NOTE, /objects are not placed/i)
+test("the room's page says why its list of things is empty", () => {
+  assert.equal(UPLOAD_RESULT_NOTE, 'Things are named only on a live walk.')
+  assert.equal(ROOM_COPY.onlyNamedLive, UPLOAD_RESULT_NOTE)
 })

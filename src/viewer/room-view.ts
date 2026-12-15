@@ -9,6 +9,7 @@ import { backStack, type BackStack, type LayerHandle } from '../ui/fp/back-stack
 import { fpButton } from '../ui/fp/button.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
 import { fpFootprint, fpPlacePlan, type FootprintRoom, type PlacedRoom } from '../ui/fp/footprint.ts'
+import { photoOf, ROOM_COPY } from '../ui/fp/room-copy.ts'
 import { fpSegmented } from '../ui/fp/segmented.ts'
 import { openSheet, type SheetHandle } from '../ui/fp/sheet.ts'
 import { fpSwitch } from '../ui/fp/switch.ts'
@@ -118,6 +119,11 @@ export interface RoomViewHost {
     view(): MeasureView
   }
   plan(): PlanView | null
+  /**
+   * A room whose size isn't measured (A21's no true size, 0014) has its photo where the plan goes: what loads it, as an
+   * object URL or null. Null for a room with its true size.
+   */
+  shapeOnly?(): (() => Promise<string | null>) | null
   makeFloorPlan(): Promise<boolean>
   thing: {
     photo(thing: ViewThing): Promise<string | null>
@@ -438,6 +444,11 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       drawPlacePlan()
       return
     }
+    const loadPhoto = host.shapeOnly?.() ?? null
+    if (loadPhoto) {
+      drawRoomPhoto(loadPhoto)
+      return
+    }
     const view = host.plan()
     top.replaceChildren(fpSegmented(doc, {
       label: VIEW_COPY.plan,
@@ -486,6 +497,20 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     if (tapped !== undefined && view.wallLengths[tapped] !== undefined) lines.push(h(doc, 'p', 'room-view-plan-title', { id: 'room-view-wall' }, [thisWall(view.wallLengths[tapped])]))
     lines.push(h(doc, 'p', 'room-view-plan-caption', {}, [wallsFrom(host.serverName())]))
     planStage.append(h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-floor' }, [drawing]), ...lines)
+  }
+
+  /** Plan for a room whose size isn't measured: no plan and no Rough | Floor switch, the room's photo instead (A21). */
+  function drawRoomPhoto(load: () => Promise<string | null>): void {
+    top.replaceChildren()
+    top.hidden = true
+    const image = h(doc, 'img', '', { alt: photoOf(host.roomName()), hidden: '' }) as HTMLImageElement
+    const photo = h(doc, 'figure', 'room-view-plan-photo', { id: 'room-view-plan-photo' }, [image])
+    planStage.replaceChildren(photo, h(doc, 'p', 'room-view-plan-caption', { id: 'room-view-shape-only' }, [ROOM_COPY.shapeOnly]))
+    void load().then((url) => {
+      photo.hidden = url === null
+      image.hidden = url === null
+      if (url) image.src = url
+    })
   }
 
   /** Home in 3D's Plan: the lined-up rooms at one scale, names inside each room, no Rough | Floor switch (A24). */
