@@ -9,7 +9,8 @@
  */
 import type { GeoPose, PlaceArea, Project, WorldProject } from '../../world/types.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, suggestedFixes, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
-import { roomModel, type InventoryThing } from '../../project/room-model.ts'
+import { roomModel, type InventoryThing, type RoomThing } from '../../project/room-model.ts'
+import { homeThings, thingToCheck, type HomeThing } from '../../project/home-things.ts'
 import type { ServerStages } from '../../shared/server-capabilities.ts'
 import { createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
@@ -17,8 +18,12 @@ import type { ProjectStore } from '../../project/project-store.ts'
 import { putPlaceChange, type PlaceSend } from '../../project/place-write.ts'
 import { readPlaceScans, readPlaceWorld } from '../server-library.ts'
 import { confirmSheet } from './confirm.ts'
-import type { Home, HomeState } from './home.ts'
-import { placeMeta, SHARED_ROLE_WORDS } from './home-copy.ts'
+import type { Home, HomeState, HomeThingsState } from './home.ts'
+import { HOME_COPY, placeMeta, SHARED_ROLE_WORDS, THINGS_COPY } from './home-copy.ts'
+import { h } from './dom.ts'
+import { fpList } from './row.ts'
+import { openSheet, type SheetHandle } from './sheet.ts'
+import { thingRows, type ThingAnswer } from './thing-rows.ts'
 import { openPlaceSettings, type PlaceSettingsPage, type PlaceSettingsView } from './place-settings.ts'
 import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlaceCard, type PlaceSwitcher, type PlacesView } from './places.ts'
 import { openRoomPage, type RoomPage, type RoomPageHandlers, type RoomPageView } from './room-page.ts'
@@ -112,6 +117,10 @@ export interface HomeScreen {
   addRoom(place: Project, name: string): Promise<{ place: Project, areaId: string } | null>
   /** The Room page (A18, 0011) for one of Home's rooms. */
   openRoom(room: HomeRoom): void
+  /** A thing on Things or in the search (A23): its sheet in its room's 3D view, or its room's page when its spot wasn't found. */
+  openThing(thing: HomeThing): void
+  /** Things > Check these (A23): a sheet with the Room page's rows to check, for every room. */
+  openCheckThese(): void
 }
 
 /** Whether this account can change a place's name and type: its own, or one shared with it to edit. */
@@ -153,6 +162,9 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   let roomPage: RoomPage | null = null
   let roomId: string | null = null
   let inventory: { projectId: string, rows: InventoryThing[] | null } | null = null
+  /** Each place's things (A23): the server's once read, else the phone's copy. */
+  const things = new Map<string, HomeThingsState>()
+  let checkSheet: { sheet: SheetHandle, draw(): void } | null = null
   let thingsLoading = false
   let stages: ServerStages | null = null
 
@@ -171,6 +183,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       serverName: options.serverName(),
       placeActions: place !== null && !options.noServer(),
       canDelete: place !== null && canDeletePlace(place),
+      things: place ? things.get(place.projectId) ?? null : null,
     }
   }
 
@@ -218,6 +231,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     switcher?.update(view())
     const place = options.selected()
     if (settings?.open && place) settings.update(settingsView(place))
+    if (checkSheet?.sheet.open) checkSheet.draw()
     if (roomPage?.open) {
       const next = roomView()
       // A room that is gone (deleted elsewhere, or its place changed) closes its page.
@@ -277,6 +291,8 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     rebuilds = builds
     render()
     openRoomFirst()
+    // Things in Home (A23): the phone's copy at once, the server's once it answers.
+    if (current && (state().model?.rooms.length ?? 0) > 0) void readThings(current)
   }
 
   // The 3D view's Back names a room: its page opens once the place it is in has been read. Only in that place.
@@ -294,7 +310,15 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   const open = (place: Project): void => {
     options.select(place)
     render()
-    if (!worlds.has(place.projectId) && !offline) void readWorld(place.projectId).then(render)
+    const things = (): void => {
+      if ((state().model?.rooms.length ?? 0) > 0) void readThings(place)
+    }
+    if (!worlds.has(place.projectId) && !offline) {
+      void readWorld(place.projectId).then(() => {
+        render()
+        things()
+      })
+    } else things()
   }
 
   const openSwitcher = (opened: { onChosen?: () => void, onDismiss?: () => void } = {}): void => {
@@ -484,19 +508,65 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     return { place: next, areaId }
   }
 
+  /** The phone's copy of a place's things, when Home has nothing better (offline, or before the inventory answers). */
+  const loadThingsCopy = async (projectId: string): Promise<void> => {
+    if (things.has(projectId) || !store) return
+    const copy = await store.getThingsCopy(projectId).catch(() => null)
+    if (!copy || things.has(projectId)) return
+    things.set(projectId, { things: copy.things, fromPhone: true })
+    render()
+  }
+
+  /**
+   * The place's inventory: the Room page's things and Home's (A23). Home's are kept on the phone each time they are
+   * read, so the search answers offline. Null when it couldn't be read.
+   */
+  const readPlaceInventory = async (place: Project): Promise<InventoryThing[] | null> => {
+    if (offline || !options.readInventory) return null
+    const rows = await options.readInventory(place.projectId).catch(() => null)
+    inventory = { projectId: place.projectId, rows }
+    const world = worlds.get(place.projectId)
+    if (rows && world) {
+      const list = homeThings(place, world, rows)
+      things.set(place.projectId, { things: list, fromPhone: false })
+      void store?.putThingsCopy({ projectId: place.projectId, savedAt: Date.now(), things: list }).catch(() => undefined)
+    }
+    return rows
+  }
+
+  /** Home's things for the place it shows: the server's when it answers, the phone's copy until then. */
+  const readThings = async (place: Project): Promise<void> => {
+    await loadThingsCopy(place.projectId)
+    if (offline) return
+    const before = things.get(place.projectId)
+    await readPlaceInventory(place)
+    if (things.get(place.projectId) !== before) render()
+  }
+
   /** What the Room page reads beyond the world: the inventory and the server's report. */
   const readRoomData = async (place: Project): Promise<void> => {
     if (offline || !options.readInventory) return
     thingsLoading = true
     render()
-    const [rows, report] = await Promise.all([
-      options.readInventory(place.projectId).catch(() => null),
+    const [, report] = await Promise.all([
+      readPlaceInventory(place),
       (options.stages?.() ?? Promise.resolve(null)).catch(() => null),
     ])
-    inventory = { projectId: place.projectId, rows }
     stages = report
     thingsLoading = false
     render()
+  }
+
+  /** A Check these answer (the Room page's and Home's sheet's): the scan's tag edit, then the things read again. */
+  const answerThing = async (place: Project, thing: RoomThing, answer: ThingAnswer): Promise<string | null> => {
+    if (!thing.objectId || !thing.filename || !options.post) return notChanged(options.serverName())
+    const body = answer.kind === 'remove'
+      ? { objectId: thing.objectId, visible: false }
+      : { objectId: thing.objectId, label: answer.kind === 'rename' ? answer.label : thing.label }
+    const response = await options.post(`/scans/${encodeURIComponent(thing.filename)}/tag-edits`, body)
+    if (!response?.ok) return notChanged(options.serverName())
+    await readRoomData(place)
+    return null
   }
 
   const roomHandlers = (place: Project): RoomPageHandlers => {
@@ -555,16 +625,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         worlds.delete(place.projectId)
         void refresh()
       },
-      answer: async (thing, answer) => {
-        if (!thing.objectId || !thing.filename || !options.post) return notChanged(server())
-        const body = answer.kind === 'remove'
-          ? { objectId: thing.objectId, visible: false }
-          : { objectId: thing.objectId, label: answer.kind === 'rename' ? answer.label : thing.label }
-        const response = await options.post(`/scans/${encodeURIComponent(thing.filename)}/tag-edits`, body)
-        if (!response?.ok) return notChanged(server())
-        await readRoomData(place)
-        return null
-      },
+      answer: (thing, answer) => answerThing(place, thing, answer),
       make: async (row) => {
         const scanId = newest()
         if (!scanId || !options.post) return notChanged(server())
@@ -604,6 +665,71 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     void readRoomData(place)
   }
 
+  const openThing = (thing: HomeThing): void => {
+    const place = options.selected()
+    if (!place) return
+    if (thing.positioned && thing.objectId) {
+      options.openScan?.(place.projectId, thing.scanId, false, { thing: thing.objectId })
+      return
+    }
+    // A thing whose spot wasn't found has no place in 3D yet: its room's page, where Place it is.
+    const room = state().model?.rooms.find((candidate) => candidate.id === thing.roomId)
+    if (room) openRoom(room)
+  }
+
+  const openCheckThese = (): void => {
+    const place = options.selected()
+    if (!place || checkSheet?.sheet.open) return
+    const busy = new Set<string>()
+    const body = h(doc, 'div', 'fp-check-these', { id: 'home-check-these' })
+    const newestIn = (roomId: string): string | null => state().model?.rooms.find((room) => room.id === roomId)?.latestScanId ?? null
+    const draw = (): void => {
+      const list = (things.get(place.projectId)?.things ?? []).filter(thingToCheck)
+      const rooms = state().model?.rooms ?? []
+      const parts: HTMLElement[] = []
+      for (const room of rooms) {
+        const mine = list.filter((thing) => thing.roomId === room.id)
+        if (!mine.length) continue
+        const name = room.name ?? HOME_COPY.noRoom
+        parts.push(
+          h(doc, 'h3', 'fp-things-room fp-check-room', {}, [name]),
+          fpList(doc, mine.map((thing) => (thing.positioned ? rows.unsureRow(thing) : rows.notFoundRow(thing))), name),
+        )
+      }
+      body.replaceChildren(...parts)
+    }
+    const run = async (key: string, work: () => Promise<string | null>): Promise<void> => {
+      if (busy.has(key)) return
+      busy.add(key)
+      draw()
+      const words = await work()
+      busy.delete(key)
+      if (words) showToast(doc, { message: words, kind: 'err' })
+      if (sheet.open) draw()
+    }
+    const rows = thingRows(doc, {
+      loadPhoto: (photo) => options.loadPhoto?.(photo.url) ?? Promise.resolve(null),
+      answer: (thing, answer) => answerThing(place, thing, answer),
+      placeIt: (thing) => {
+        const home = thing as HomeThing
+        const scanId = newestIn(home.roomId)
+        if (!thing.objectId || !thing.filename || !scanId) return
+        sheet.close()
+        options.openScan?.(place.projectId, scanId, false, { place: thing.objectId, name: thing.label, from: thing.filename })
+      },
+      canEdit: () => canEditPlace(place),
+      canPlace: (thing) => newestIn((thing as HomeThing).roomId) !== null,
+      run,
+      busy,
+      redraw: draw,
+      isOpen: () => sheet.open,
+    })
+    const sheet = openSheet(doc, { title: THINGS_COPY.checkThese, body: [body], onClose: () => rows.dispose() })
+    sheet.element.id = 'home-check-sheet'
+    checkSheet = { sheet, draw }
+    draw()
+  }
+
   return {
     setStore: (next) => { store = next },
     render,
@@ -616,5 +742,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     createHome,
     addRoom,
     openRoom,
+    openThing,
+    openCheckThese,
   }
 }

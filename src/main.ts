@@ -822,14 +822,7 @@ async function main() {
         link.download = filename
         link.click()
       },
-      loadPhoto: async (url) => {
-        try {
-          const response = await fetch(apiUrl(url), { credentials: apiCredentials() })
-          return response.ok ? URL.createObjectURL(await response.blob()) : null
-        } catch {
-          return null
-        }
-      },
+      loadPhoto: loadServerPhoto,
     })
     homeScreen.setStore(projectStore)
     homePlaceId = () => selectedProject?.projectId ?? null
@@ -4559,6 +4552,16 @@ async function locationAllowed(): Promise<boolean> {
  * editorPath() is /editor on a server and the public site, which rewrite it, and /viewer.html in a native shell, which
  * has no rewrite and would show the scanner.
  */
+/** An object URL for a keyframe the place's inventory names (a thing's photo), or null when it can't be read. */
+async function loadServerPhoto(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(apiUrl(url), { credentials: apiCredentials() })
+    return response.ok ? URL.createObjectURL(await response.blob()) : null
+  } catch {
+    return null
+  }
+}
+
 function openEditorOn(projectId: string | null, scanId: string | null = null, edit = false, view: Readonly<Record<string, string>> = {}): void {
   const query = new URLSearchParams()
   if (projectId) query.set('project', projectId)
@@ -4661,11 +4664,13 @@ function mountHomePage(): void {
       if (homeScreen) homeScreen.openSwitcher()
       else switcherOwed = true
     },
-    // Look around in 3D and Line up open the editor until Home in 3D and lining up by hand arrive (0013). With one room,
-    // Look around in 3D opens that room. A room opens its Room page (A18, 0011).
+    // Look around in 3D opens Home in 3D with two rooms or more (A24, 0013) and that room's 3D view with one (0012).
+    // Line up opens lining up by hand on the room's newest scan (A26). A computer gets the editor for both. A room
+    // opens its Room page (A18, 0011).
     lookAround: () => {
       const rooms = homeScreen?.rooms() ?? []
-      openEditorOn(homePlaceId(), rooms.length === 1 ? rooms[0]!.latestScanId : null)
+      if (rooms.length === 1) openEditorOn(homePlaceId(), rooms[0]!.latestScanId)
+      else openEditorOn(homePlaceId(), null, false, { view: 'home' })
     },
     openRoom: (room) => homeScreen?.openRoom(room),
     lineUp: (room) => openEditorOn(homePlaceId(), room.latestScanId, true),
@@ -4673,6 +4678,10 @@ function mountHomePage(): void {
     // More (A07, 0005).
     placeSettings: () => homeScreen?.openPlaceSettings(),
     deletePlace: () => { void homeScreen?.deletePlace() },
+    // Things in Home (A23, 0013).
+    openThing: (thing) => homeScreen?.openThing(thing),
+    checkThese: () => homeScreen?.openCheckThese(),
+    thingPhoto: (photo) => loadServerPhoto(photo.url),
   })
   home.extras.append(...kept)
   renderHome()

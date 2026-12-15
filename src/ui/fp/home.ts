@@ -1,7 +1,8 @@
 /**
  * Home (A06, A07; docs/factory/29-footprint-redesign/0004): one place at a time. The top bar with Settings, the
  * No server yet banner, the place's name (it opens the place switcher, ./places.ts) and what it holds, its plan, Look
- * around in 3D, the rooms not lined up yet, its rooms, the ways to scan and Scan a room pinned at the foot.
+ * around in 3D, the rooms not lined up yet, the search and Rooms | Things (A23, 0013), its rooms or its things, the
+ * ways to scan and Scan a room pinned at the foot.
  *
  * It is drawn in `#start-screen`, which keeps its id: the walk removes it when AR starts, as it removed the start
  * screen. `#start-ar-btn` is the pinned Scan a room and keeps its id and its boot state (`disabled aria-busy` in
@@ -9,8 +10,12 @@
  *
  * The plan of lined-up rooms and the rooms' 48 px footprints are drawn by the footprint (0006) from what the walk saves
  * (0009); until then the plan frame shows the empty plan's dots and the thumbnails are empty tiles. More, beside the
- * place's name, opens a menu with Place settings and Delete place (0005) once the place is on the server. Share and the
- * search field arrive with their pages (0015, 0013) and are left off until then.
+ * place's name, opens a menu with Place settings and Delete place (0005) once the place is on the server. Share arrives
+ * with its page (0015) and is left off until then.
+ *
+ * The search answers as you type from the things Home holds (the server's, or the phone's copy offline, A23d). While
+ * something is typed the page shows the place's head, the field and the answers: `is-searching` on the container sets
+ * the rest aside in CSS, so what each part's own `hidden` says is kept for when the search is cleared.
  *
  * The ways to scan are built once, so a row another module wires keeps its listener: Photo-real on this iPhone is
  * `#start-splat-card`, which src/ar/splat-solve.ts shows and wires on an iPhone that can. Each other row calls
@@ -19,16 +24,25 @@
 import { SPLAT_CARD_ID, SPLAT_NOTE_ID } from '../../ar/splat-solve.ts'
 import type { HomeModel, HomeRoom } from '../../project/home-model.ts'
 import { NO_ROOM_ID } from '../../project/home-model.ts'
+import { searchThings, searchWords, thingsByRoom, typedWords, type HomeThing } from '../../project/home-things.ts'
+import type { RoomPhoto } from '../../project/room-model.ts'
 import { fpButton } from './button.ts'
 import { fpEmptyPlan } from './footprint.ts'
 import { h, iconEl } from './dom.ts'
 import {
   cantRebuildLine,
+  checkTheseCount,
   emptyPlanLabel,
+  findThingIn,
   HOME_COPY,
+  nothingCalled,
   placeMeta,
   roomMeta,
   scannedWhen,
+  seenIn,
+  seenInScans,
+  THINGS_COPY,
+  thingsCalled,
   WAYS,
   type Way,
   type WayId,
@@ -37,8 +51,11 @@ import { openMenu, type MenuHandle } from './menu.ts'
 import { fpErrorCard } from './notices.ts'
 import { fpPill } from './pill.ts'
 import { fpList, fpRow } from './row.ts'
+import { fpSegmented } from './segmented.ts'
 import { PLACE_SETTINGS_COPY } from './settings-copy.ts'
+import { thingThumbs } from './thing-rows.ts'
 import { fpBarButton, fpTopBar, setTopBarOffline, setTopBarScrolled } from './topbar.ts'
+import { thingTitle } from './walk-copy.ts'
 
 export interface HomeHandlers {
   settings(): void
@@ -55,6 +72,19 @@ export interface HomeHandlers {
   placeSettings(): void
   /** More > Delete place. */
   deletePlace(): void
+  /** A thing on Things or in the search's answers (A23): its sheet in its room's 3D view, or its room's page. */
+  openThing(thing: HomeThing): void
+  /** Things > Check these. */
+  checkThese(): void
+  /** An object URL for a thing's photo, or null when it can't be loaded. */
+  thingPhoto(photo: RoomPhoto): Promise<string | null>
+}
+
+/** The place's things as Home knows them (A23). */
+export interface HomeThingsState {
+  things: HomeThing[]
+  /** The phone's copy: offline, or before the server's inventory has answered. */
+  fromPhone: boolean
 }
 
 export interface HomeState {
@@ -74,6 +104,8 @@ export interface HomeState {
   placeActions?: boolean
   /** Delete place is in More: the place isn't shared with this account by someone else. */
   canDelete?: boolean
+  /** The place's things; null or absent while neither the server nor the phone's copy has them. */
+  things?: HomeThingsState | null
   now?: number
 }
 
@@ -176,6 +208,37 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const tray = h(doc, 'section', 'fp-home-tray', { 'aria-labelledby': 'home-tray-heading' })
   const roomsList = h(doc, 'div', 'fp-home-rooms', { id: 'home-rooms' })
 
+  // ── Things in Home (A23) ──
+  const searchInput = h(doc, 'input', 'fp-input-el fp-search-input', {
+    id: 'home-search-input',
+    type: 'search',
+    autocomplete: 'off',
+    autocapitalize: 'off',
+    spellcheck: 'false',
+    enterkeyhint: 'search',
+  })
+  const clearSearch = h(doc, 'button', 'fp-search-clear', { type: 'button', id: 'home-search-clear', hidden: '' }, [THINGS_COPY.clear])
+  const search = h(doc, 'div', 'fp-search', { role: 'search', id: 'home-search', hidden: '' }, [iconEl(doc, 'search'), searchInput, clearSearch])
+  let showing: 'rooms' | 'things' = 'rooms'
+  const switcher = fpSegmented(doc, {
+    label: `${THINGS_COPY.rooms} or ${THINGS_COPY.things}`,
+    options: [{ label: THINGS_COPY.rooms }, { label: THINGS_COPY.things }],
+    selected: 0,
+    onChange: (index) => {
+      showing = index === 1 ? 'things' : 'rooms'
+      if (lastState) drawLists(lastState)
+    },
+  })
+  switcher.id = 'home-switch'
+  switcher.classList.add('fp-home-switch')
+  switcher.hidden = true
+  const thingsList = h(doc, 'div', 'fp-home-things', { id: 'home-things', hidden: '' })
+  const answersOffline = h(doc, 'p', 'fp-home-offline', { id: 'home-search-offline', hidden: '' }, [iconEl(doc, 'cloud-off', 16), h(doc, 'span', '', {}, [THINGS_COPY.offline])])
+  const answersSay = h(doc, 'p', 'fp-home-found', { id: 'home-search-say', role: 'status', 'aria-live': 'polite' })
+  const answersList = h(doc, 'div', 'fp-home-answers-list', { id: 'home-search-list' })
+  const answers = h(doc, 'div', 'fp-home-answers', { id: 'home-search-answers', hidden: '' }, [answersOffline, answersSay, answersList])
+  const thumbs = thingThumbs(doc, (photo) => handlers.thingPhoto(photo))
+
   // ── The ways to scan ──
   const waysHeading = h(doc, 'h2', 'fp-t-heading fp-h-section', { id: 'home-ways-heading' }, [HOME_COPY.ways])
   const rows = new Map<WayId, HTMLButtonElement>()
@@ -201,7 +264,11 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     plan,
     look,
     tray,
+    search,
+    answers,
+    switcher,
     roomsList,
+    thingsList,
     waysHeading,
     waysOn,
     waysOff,
@@ -218,6 +285,98 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   container.replaceChildren(topbar, body, pinned)
 
   let lastLive: boolean | null = null
+  let lastState: HomeState | null = null
+
+  const roomName = (state: HomeState, id: string): string =>
+    state.model?.rooms.find((room) => room.id === id)?.name ?? HOME_COPY.noRoom
+
+  /** A thing's row on Things or in the answers: its photo, its name and `line`, opening its sheet. */
+  const thingRow = (thing: HomeThing, line: string | undefined, more?: string): HTMLElement => {
+    const row = fpRow(doc, {
+      title: thingTitle(thing.label),
+      ...(line ? { secondary: line } : {}),
+      thumb: thumbs.thumb(thing),
+      onClick: () => handlers.openThing(thing),
+    })
+    row.dataset.thing = thing.id
+    if (more) row.querySelector('.fp-row-main')?.append(h(doc, 'span', 'fp-row-meta', {}, [more]))
+    return row
+  }
+
+  /** The search's answers, drawn as each letter is typed (A23b to A23d). */
+  const drawAnswers = (): void => {
+    const state = lastState
+    const typed = searchInput.value
+    const searching = searchWords(typed).length > 0
+    container.classList.toggle('is-searching', searching)
+    clearSearch.hidden = typed.length === 0
+    answers.hidden = !searching
+    if (!searching || !state) {
+      answersSay.textContent = ''
+      answersList.replaceChildren()
+      return
+    }
+    const known = state.things ?? null
+    answersOffline.hidden = !known?.fromPhone
+    if (!known) {
+      answersSay.textContent = ''
+      answersList.replaceChildren()
+      return
+    }
+    const words = typedWords(typed)
+    const found = searchThings(known.things, typed)
+    answersSay.classList.toggle('is-none', found.length === 0)
+    answersSay.textContent = found.length ? thingsCalled(found.length, words) : nothingCalled(words, state.placeName)
+    const now = state.now ?? Date.now()
+    answersList.replaceChildren(...(found.length ? [fpList(doc, found.map((thing) => thingRow(thing, seenIn(roomName(state, thing.roomId), thing.seenAt, now))))] : []))
+  }
+
+  /** Rooms or Things under the switch (A07, A23). */
+  const drawLists = (state: HomeState): void => {
+    const rooms = state.model?.rooms ?? []
+    const hasRooms = rooms.length > 0
+    search.hidden = !hasRooms
+    switcher.hidden = !hasRooms
+    if (!hasRooms && searchInput.value) searchInput.value = ''
+    roomsList.hidden = rooms.length === 0 || showing !== 'rooms'
+    thingsList.hidden = !hasRooms || showing !== 'things'
+    thingsList.replaceChildren()
+    const known = state.things ?? null
+    if (thingsList.hidden || !known) return
+    if (known.things.length === 0) {
+      thingsList.append(h(doc, 'p', 'fp-t-secondary fp-home-things-empty', { id: 'home-things-empty' }, [THINGS_COPY.empty]))
+      return
+    }
+    const now = state.now ?? Date.now()
+    const grouped = thingsByRoom(known.things, rooms.map((room) => room.id))
+    if (grouped.check.length) {
+      const check = fpRow(doc, { title: checkTheseCount(grouped.check.length), icon: 'circle-help', trailing: { kind: 'chevron' }, onClick: () => handlers.checkThese() })
+      check.id = 'home-things-check'
+      thingsList.append(fpList(doc, [check]))
+    }
+    for (const group of grouped.rooms) {
+      const name = roomName(state, group.roomId)
+      const count = group.things.length
+      thingsList.append(
+        h(doc, 'div', 'fp-things-head', { 'data-room': group.roomId }, [
+          h(doc, 'h3', 'fp-things-room', {}, [name]),
+          h(doc, 'span', 'fp-things-count', { 'aria-label': `${count} ${count === 1 ? 'thing' : 'things'}` }, [String(count)]),
+        ]),
+        fpList(doc, group.things.map((thing) => thingRow(
+          thing,
+          thing.description ?? undefined,
+          thing.scanIds.length >= 2 ? seenInScans(thing.scanIds.length, thing.seenAt, now) : undefined,
+        )), name),
+      )
+    }
+  }
+
+  searchInput.addEventListener('input', () => drawAnswers())
+  clearSearch.addEventListener('click', () => {
+    searchInput.value = ''
+    drawAnswers()
+    searchInput.focus()
+  })
 
   const drawRooms = (state: HomeState): void => {
     const model = state.model
@@ -340,6 +499,11 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
 
     drawRooms(state)
     drawWays(state)
+    lastState = state
+    searchInput.placeholder = findThingIn(state.placeName)
+    searchInput.setAttribute('aria-label', findThingIn(state.placeName))
+    drawLists(state)
+    drawAnswers()
   }
 
   return { element: container, extras, update }

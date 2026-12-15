@@ -12,7 +12,7 @@
  * runs the same code against the real server.
  *
  * What it pins, against the failures the work package describes:
- *  - the database goes from v1 or v2 to v3 and keeps every Place, scan and reference photo it had;
+ *  - the database goes from v1, v2 or v3 to v4 and keeps every Place, scan and reference photo it had;
  *  - a copy of a Place with a lower frame revision cannot take the frame from the one it replaces, even from
  *    another tab at the same moment, and the server's own answer is the one copy that can;
  *  - a calibration whose storage fails, or never answers, still sends its frame, and one the server did not take
@@ -179,7 +179,7 @@ function brokenStore(): FrameStore {
   }
 }
 
-// ── The database: v1 and v2 become v3 without losing anything ─────────────────────────────────────
+// ── The database: v1, v2 and v3 become v4 without losing anything────────────────────────────────────
 
 const PHOTO = (localKey: string, projectId: string, role: string) => ({
   localKey,
@@ -213,16 +213,16 @@ const V2_STORES = (): StoreSpec[] => [
   },
 ]
 
-test('a fresh install makes all four stores at version 3, and the database keeps its name', async () => {
+test('a fresh install makes all five stores at version 4, and the database keeps its name', async () => {
   const { fake } = await opened()
-  assert.equal(fake.databases.get(DB)?.version, 3)
-  assert.deepEqual(fake.stores(DB), ['pendingFrame', 'projects', 'referencePhotos', 'scans'])
+  assert.equal(fake.databases.get(DB)?.version, 4)
+  assert.deepEqual(fake.stores(DB), ['pendingFrame', 'projects', 'referencePhotos', 'scans', 'things'])
   assert.equal(fake.databases.get(DB)?.stores.get('pendingFrame')?.keyPath, 'projectId')
   assert.equal(fake.databases.size, 1, 'a rename would leave the old database holding every Place')
 })
 
 for (const [from, stores] of [[1, V1_STORES], [2, V2_STORES]] as const) {
-  test(`a v${from} database upgrades to v3 and keeps every Place, scan and reference photo it had`, async () => {
+  test(`a v${from} database upgrades to v4 and keeps every Place, scan and reference photo it had`, async () => {
     const fake = install()
     fake.seed(DB, from, stores())
     const before = {
@@ -233,8 +233,8 @@ for (const [from, stores] of [[1, V1_STORES], [2, V2_STORES]] as const) {
     const store = new ProjectStore()
     await store.open()
 
-    assert.equal(fake.databases.get(DB)?.version, 3)
-    assert.deepEqual(fake.stores(DB), ['pendingFrame', 'projects', 'referencePhotos', 'scans'])
+    assert.equal(fake.databases.get(DB)?.version, 4)
+    assert.deepEqual(fake.stores(DB), ['pendingFrame', 'projects', 'referencePhotos', 'scans', 'things'])
     // Byte for byte, not merely "the store still exists".
     assert.deepEqual(fake.rows(DB, 'projects'), before.projects)
     assert.deepEqual(fake.rows(DB, 'scans'), before.scans)
@@ -257,17 +257,27 @@ for (const [from, stores] of [[1, V1_STORES], [2, V2_STORES]] as const) {
   })
 }
 
-test('a database already at v3 opens as it is, with no upgrade', async () => {
+test('a v3 database upgrades to v4 with its frames waiting, and the new store keeps a copy of a place\'s things', async () => {
   const fake = install()
   fake.seed(DB, 3, [...V2_STORES(), { name: 'pendingFrame', keyPath: 'projectId', rows: [{ projectId: 'proj-1', frame: F1, expectedRevision: 0, syncState: 'failed', recordedAt: 1, updatedAt: 2, attempts: 3 }] }])
   const store = new ProjectStore()
   await store.open()
+  assert.equal(fake.databases.get(DB)?.version, 4)
   assert.equal((await store.getPendingFrame('proj-1'))?.attempts, 3, 'a row a previous visit left is still there')
+  assert.equal(await store.getThingsCopy('proj-1'), null, 'the new store is there and empty')
+  const lamp = {
+    id: 'scan-1:obj-1:lod', label: 'lamp', labelSource: 'scan' as const, description: 'Small brass lamp', confidence: 0.9,
+    positioned: true, scanId: 'scan-1', scanIds: ['scan-1'], photo: null, objectId: 'obj-1', filename: 'scan-1.glb', roomId: 'area-1', seenAt: 3,
+  }
+  await store.putThingsCopy({ projectId: 'proj-1', savedAt: 9, things: [lamp] })
+  assert.deepEqual(await store.getThingsCopy('proj-1'), { projectId: 'proj-1', savedAt: 9, things: [lamp] })
+  await store.deleteProject('proj-1')
+  assert.equal(await store.getThingsCopy('proj-1'), null, 'deleting the place deletes its copy')
 })
 
 // ── The upgrade another tab can hold up ──────────────────────────────────────────────────────────
 
-test('a tab from before v3 holding the database does not hold the page: the store opens without it, then takes it when the tab lets go', async () => {
+test('a tab from before v4 holding the database does not hold the page: the store opens without it, then takes it when the tab lets go', async () => {
   mock.timers.enable({ apis: ['setTimeout'] })
   try {
     const fake = install()
@@ -293,7 +303,7 @@ test('a tab from before v3 holding the database does not hold the page: the stor
 
     oldTab.close()
     await settle()
-    assert.equal(fake.databases.get(DB)?.version, 3, 'the upgrade finishes when the tab lets go')
+    assert.equal(fake.databases.get(DB)?.version, 4, 'the upgrade finishes when the tab lets go')
     assert.equal((await store.getProject('proj-1'))?.name, 'Place proj-1', 'and the store works, with its data')
     assert.equal(fake.rows(DB, 'referencePhotos').length, 2)
   } finally {
@@ -303,7 +313,7 @@ test('a tab from before v3 holding the database does not hold the page: the stor
 
 test('a database that cannot be opened, as when a newer build upgraded it past this one, does not end the start: the store opens without it', async () => {
   const fake = install()
-  fake.seed(DB, 4, V2_STORES())
+  fake.seed(DB, 5, V2_STORES())
   const warn = mock.method(console, 'warn', () => {})
   try {
     const store = new ProjectStore()
@@ -312,7 +322,7 @@ test('a database that cannot be opened, as when a newer build upgraded it past t
     assert.deepEqual(await store.listPendingFrames(), [])
     await assert.rejects(() => store.updateProject(place('proj-1')), /DB not open/)
     assert.match(String(warn.mock.calls[0]?.arguments[0]), /could not be opened/)
-    assert.equal(fake.databases.get(DB)?.version, 4, 'and nothing was downgraded')
+    assert.equal(fake.databases.get(DB)?.version, 5, 'and nothing was downgraded')
   } finally {
     warn.mock.restore()
   }
@@ -320,7 +330,7 @@ test('a database that cannot be opened, as when a newer build upgraded it past t
 
 test('without a database the scan bookkeeping is skipped, so a scan can still be exported; with one, a failed write is still an error', async () => {
   const fake = install()
-  fake.seed(DB, 4, V2_STORES())
+  fake.seed(DB, 5, V2_STORES())
   const warn = mock.method(console, 'warn', () => {})
   try {
     const degraded = new ProjectStore()
@@ -341,7 +351,7 @@ test('without a database the scan bookkeeping is skipped, so a scan can still be
 
 test('the store lets a newer build upgrade the database instead of holding it open', async () => {
   const { fake, store } = await opened()
-  const request = fake.open(DB, 4)
+  const request = fake.open(DB, 5)
   let upgraded = false
   request.onupgradeneeded = () => {
     upgraded = true

@@ -2967,6 +2967,43 @@ html:has(> body.page-scan) .fp-stage {
       }
 .page-scan .fp-home-look { margin-top: 12px; }
 .page-scan .fp-home-rooms { margin-top: 16px; }
+/* Things in Home (A23): the search field (A07's: 52 px, the search icon, Clear while something is typed), Rooms |
+   Things, the things by room under sticky headers, and the answers. */
+.page-scan .fp-search {
+        display: flex; align-items: center; gap: 10px; height: 52px; margin-top: 16px; padding: 0 6px 0 14px;
+        border: 1px solid var(--scan-control-line); border-radius: var(--radius-lg); color: var(--muted-foreground);
+      }
+.page-scan .fp-search:focus-within { border: 2px solid var(--ring); padding: 0 5px 0 13px; }
+.page-scan .fp-search > .fp-icon { flex: none; }
+.page-scan .fp-search-input::-webkit-search-cancel-button { display: none; }
+.page-scan .fp-search-clear {
+        flex: none; height: 48px; padding: 0 8px; border: 0; background: transparent; cursor: pointer;
+        color: var(--primary); font: 600 15px/20px var(--font-sans);
+      }
+.page-scan .fp-home-switch { margin-top: 16px; }
+.page-scan .fp-home-things { margin-top: 8px; }
+.page-scan .fp-home-things-empty { margin: 16px 0 0; }
+.page-scan .fp-things-head {
+        position: sticky; top: 0; z-index: 1;
+        display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
+        margin-top: 16px; padding: 4px 0; background: var(--background);
+      }
+.page-scan .fp-things-room { margin: 0; font: var(--scan-type-heading); letter-spacing: 0; }
+.page-scan .fp-things-count { font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.page-scan .fp-check-room { margin-top: 16px; }
+.page-scan .fp-check-room:first-child { margin-top: 0; }
+.page-scan .fp-home-answers { margin-top: 16px; }
+.page-scan .fp-home-offline {
+        display: flex; align-items: flex-start; gap: 8px; margin: 0 0 8px;
+        font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--foreground);
+      }
+.page-scan .fp-home-offline > .fp-icon { flex: none; margin-top: 2.5px; color: var(--muted-foreground); }
+.page-scan .fp-home-found { margin: 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.page-scan .fp-home-found.is-none { font: var(--scan-type-body); color: var(--foreground); }
+.page-scan .fp-home-answers-list { margin-top: 8px; }
+.page-scan .fp-home-answers-list:empty { display: none; }
+/* While a search is typed, Home is its head, the field and the answers; each part keeps its own hidden for afterwards. */
+.page-scan .fp-home.is-searching :is(#home-place-meta, #home-plan, .fp-home-look, .fp-home-tray, #home-switch, #home-rooms, #home-things, #home-ways-heading, #home-ways, #home-ways-off, #home-extras) { display: none !important; }
 /* A room with no footprint yet: an empty tile where the 48 px footprint goes. */
 .page-scan .fp-thumb-empty { display: block; width: 100%; height: 100%; background: var(--card); }
 .page-scan .fp-btn.is-small { min-height: 40px; padding: 0 14px; font: 600 15px/20px var(--font-sans); }
@@ -8329,6 +8366,19 @@ body.room-view-body #viewport canvas { width: 100% !important; height: 100% !imp
 .room-view-plate .fp-btn { min-height: 40px; padding: 0 16px; }
 .room-view-place { display: flex; align-items: center; gap: 12px; }
 .room-view-place-text { flex: 1; min-width: 0; }
+
+/* Home in 3D (A24): the title in the bar, the rooms' name plates over their points and two cards above the tool bar,
+   the room not lined up 8 px over the tapped room's. */
+.room-view-title { position: absolute; left: 50%; top: 50%; margin: 0; transform: translate(-50%, -50%); font: var(--scan-type-heading); white-space: nowrap; pointer-events: none; }
+.room-view > .room-view-rooms { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.room-view-room-label { position: absolute; left: 0; top: 0; pointer-events: auto; border: 0; border-radius: var(--radius-full); padding: 6px 14px; font: 600 17px/22px var(--font-sans); color: var(--foreground); white-space: nowrap; cursor: pointer; }
+.room-view-room-label.is-dim { opacity: 0.6; }
+.room-view-room-label.is-hidden, .room-view:not(.is-ready) .room-view-room-label, .room-view.is-planning .room-view-room-label { display: none; }
+.room-view-card { border-radius: var(--radius-xl); padding: 12px 16px; }
+.room-view-card-text { margin: 0; font: var(--scan-type-body); font-variant-numeric: tabular-nums; }
+.room-view-not-shown { display: flex; align-items: center; gap: 12px; }
+.room-view-not-shown .room-view-card-text { flex: 1; }
+.room-view-room-card .fp-btn { margin-top: 12px; }
 
 /* Tool bar: four quarters, 64 px, the open tool underlined. */
 .room-view-tools { position: absolute; left: 0; right: 0; bottom: 0; height: calc(64px + var(--rv-bottom)); padding-bottom: var(--rv-bottom); display: grid; grid-template-columns: repeat(4, 1fr); }

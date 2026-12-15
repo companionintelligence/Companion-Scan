@@ -7,12 +7,11 @@
  * `room-page-`.
  */
 import type { MakeKind, MakeRow, RoomModel, RoomPhoto, RoomScan, RoomThing } from '../../project/room-model.ts'
-import { PHOTO_CROP_SHARE, photoCrop, ROOM_THINGS_SHOWN } from '../../project/room-model.ts'
+import { ROOM_THINGS_SHOWN } from '../../project/room-model.ts'
 import type { LucideName } from '../icons.ts'
-import { fpButton, setButtonBusy } from './button.ts'
+import { fpButton } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
-import { fpField, setFieldError } from './field.ts'
 import { fpEmptyPlan } from './footprint.ts'
 import { openMenu } from './menu.ts'
 import { openPage } from './page.ts'
@@ -23,7 +22,6 @@ import {
   deleteRoomBody,
   deleteRoomTitle,
   deleteScanBody,
-  isThisA,
   notesNudge,
   notLinedUpNews,
   notOnServer,
@@ -36,8 +34,9 @@ import {
 } from './room-copy.ts'
 import { fpList, fpRow } from './row.ts'
 import { keyed, redrawKeepingFocus } from './settings.ts'
-import { openSheet, setSheetBusy, type SheetHandle } from './sheet.ts'
-import { notSureLine, thingTitle } from './walk-copy.ts'
+import { type SheetHandle } from './sheet.ts'
+import { openTextSheet, thingRows as makeThingRows, type ThingAnswer } from './thing-rows.ts'
+import { thingTitle } from './walk-copy.ts'
 import { savedWhen } from './finish-copy.ts'
 
 export interface RoomPageView {
@@ -53,8 +52,7 @@ export interface RoomPageView {
   now: number
 }
 
-/** A Check these answer: Yes keeps the name, Rename gives another, Remove takes the thing off. */
-export type ThingAnswer = { kind: 'yes' } | { kind: 'rename', label: string } | { kind: 'remove' }
+export type { ThingAnswer } from './thing-rows.ts'
 
 export interface RoomPageHandlers {
   lookAround(): void
@@ -93,8 +91,6 @@ const MAKE_COPY: Readonly<Record<MakeKind, { title: string, meta: string }>> = {
   deeper: ROOM_COPY.deeper,
 }
 
-const THUMB_PX = 48
-
 const smallButton = (doc: Document, label: string, run: () => void): HTMLButtonElement => {
   const button = fpButton(doc, { label, kind: 'secondary', onClick: run })
   button.classList.add('is-small')
@@ -108,8 +104,6 @@ function section(doc: Document, title: string): HTMLElement {
 export function openRoomPage(doc: Document, initial: RoomPageView, handlers: RoomPageHandlers): RoomPage {
   let view = initial
   let showAll = false
-  const photos = new Map<string, Promise<string | null>>()
-  const urls: string[] = []
   const busy = new Set<string>()
 
   const heading = h(doc, 'h1', 'fp-t-title fp-room-title', { id: 'room-page-title' }, [view.model.room.name ?? ''])
@@ -137,7 +131,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     className: 'fp-room-page',
     body: [heading, content],
     onClose: () => {
-      for (const url of urls) URL.revokeObjectURL(url)
+      checkRows.dispose()
       handlers.closed?.()
     },
   })
@@ -177,38 +171,6 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     save: handlers.rename,
   })
 
-  const photoThumb = (thing: RoomThing): HTMLElement => {
-    const box = h(doc, 'span', 'fp-room-thumb')
-    const photo = thing.photo
-    if (!photo) {
-      box.classList.add('is-none')
-      box.append(iconEl(doc, 'box'))
-      return box
-    }
-    let loading = photos.get(photo.url)
-    if (!loading) {
-      loading = handlers.loadPhoto(photo).then((url) => {
-        if (url) urls.push(url)
-        return url
-      })
-      photos.set(photo.url, loading)
-    }
-    const { width: w, height: hgt, left, top } = photoCrop(photo, THUMB_PX, PHOTO_CROP_SHARE)
-    void loading.then((url) => {
-      if (!url) {
-        box.classList.add('is-none')
-        box.replaceChildren(iconEl(doc, 'box'))
-        return
-      }
-      const img = h(doc, 'img', 'fp-room-crop', { alt: '', src: url })
-      img.style.width = `${w.toFixed(1)}px`
-      img.style.height = `${hgt.toFixed(1)}px`
-      img.style.left = `${left.toFixed(1)}px`
-      img.style.top = `${top.toFixed(1)}px`
-      box.replaceChildren(img)
-    })
-    return box
-  }
 
   const run = async (key: string, work: () => Promise<string | null>): Promise<void> => {
     if (busy.has(key)) return
@@ -219,6 +181,20 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     if (words) handlers.problem(words)
     if (page.open) draw()
   }
+  const checkRows = makeThingRows(doc, {
+    loadPhoto: (photo) => handlers.loadPhoto(photo),
+    answer: (thing, answer) => handlers.answer(thing, answer),
+    placeIt: (thing) => handlers.placeIt(thing),
+    canEdit: () => view.canEdit,
+    canPlace: () => view.model.newest !== null,
+    run,
+    busy,
+    redraw: () => draw(),
+    isOpen: () => page.open,
+  })
+  const photoThumb = checkRows.thumb
+  const unsureRow = checkRows.unsureRow
+  const notFoundRow = checkRows.notFoundRow
 
   const head = (): HTMLElement[] => {
     const { model } = view
@@ -303,53 +279,8 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     return parts
   }
 
-  const answers = (thing: RoomThing, yes: boolean): HTMLElement => {
-    const key = `thing:${thing.id}`
-    const buttons: HTMLButtonElement[] = []
-    if (yes) buttons.push(smallButton(doc, ROOM_COPY.yes, () => { void run(key, () => handlers.answer(thing, { kind: 'yes' })) }))
-    buttons.push(smallButton(doc, ROOM_COPY.rename, () => {
-      openTextSheet(doc, {
-        title: ROOM_COPY.rename,
-        label: ROOM_COPY.name,
-        value: thingTitle(thing.label),
-        action: ROOM_COPY.save,
-        missing: ROOM_COPY.noName,
-        id: 'room-page-thing-name',
-        save: async (label) => {
-          busy.add(key)
-          const words = await handlers.answer(thing, { kind: 'rename', label })
-          busy.delete(key)
-          if (page.open) draw()
-          return words
-        },
-      })
-    }))
-    buttons.push(smallButton(doc, ROOM_COPY.remove, () => { void run(key, () => handlers.answer(thing, { kind: 'remove' })) }))
-    if (busy.has(key) || !thing.objectId || !view.canEdit) for (const button of buttons) button.disabled = true
-    return h(doc, 'span', 'fp-walk-ask fp-room-answers', {}, buttons)
-  }
 
-  const unsureRow = (thing: RoomThing): HTMLElement => {
-    const row = fpRow(doc, {
-      title: isThisA(thing.label),
-      thumb: photoThumb(thing),
-      pills: [fpPill(doc, { label: notSureLine(thing.confidence ?? 0), kind: 'warning', icon: 'circle-help' })],
-    })
-    row.classList.add('is-check', 'is-top')
-    row.setAttribute('data-thing', thing.id)
-    row.querySelector('.fp-row-main')?.append(answers(thing, true))
-    return row
-  }
 
-  const notFoundRow = (thing: RoomThing): HTMLElement => {
-    const row = fpRow(doc, { title: thingTitle(thing.label), secondary: ROOM_COPY.notFound, thumb: photoThumb(thing) })
-    row.classList.add('is-top')
-    row.setAttribute('data-thing', thing.id)
-    const place = smallButton(doc, ROOM_COPY.placeIt, () => handlers.placeIt(thing))
-    if (!thing.objectId || !thing.filename || !view.canEdit || view.model.newest === null) place.disabled = true
-    row.querySelector('.fp-row-main')?.append(h(doc, 'span', 'fp-walk-ask fp-room-answers', {}, [place]))
-    return row
-  }
 
   const makeRows = (): HTMLElement[] => {
     const make = view.model.make
@@ -473,55 +404,4 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       page.close()
     },
   }
-}
-
-/** A sheet with one text field and its action: Rename, Add a note. A non-empty answer from `save` is said under the field. */
-function openTextSheet(doc: Document, options: {
-  title: string
-  label: string
-  value: string
-  action: string
-  missing: string
-  id: string
-  save: (text: string) => Promise<string | null>
-}): SheetHandle {
-  const field = fpField(doc, { label: options.label, autocomplete: 'off' })
-  field.input.value = options.value
-  field.input.id = `${options.id}-input`
-  field.input.setAttribute('enterkeyhint', 'done')
-  const button = fpButton(doc, { label: options.action, kind: 'primary', block: true })
-  button.id = `${options.id}-save`
-  const sheet = openSheet(doc, { title: options.title, body: [field.element], actions: [button], initialFocus: field.input })
-  let saving = false
-  const submit = async (): Promise<void> => {
-    if (saving) return
-    const text = field.input.value.trim()
-    if (!text) {
-      setFieldError(doc, field, options.missing)
-      field.input.focus()
-      return
-    }
-    if (text === options.value) {
-      sheet.close()
-      return
-    }
-    saving = true
-    setButtonBusy(doc, button, options.action)
-    setSheetBusy(sheet, true)
-    const words = await options.save(text)
-    saving = false
-    if (!sheet.open) return
-    setButtonBusy(doc, button, null)
-    setSheetBusy(sheet, false)
-    if (words) setFieldError(doc, field, words)
-    else sheet.close()
-  }
-  button.addEventListener('click', () => { void submit() })
-  field.input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      void submit()
-    }
-  })
-  return sheet
 }

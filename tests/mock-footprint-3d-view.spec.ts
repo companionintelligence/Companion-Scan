@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { ROOM_COPY } from '../src/ui/fp/room-copy'
 import { openingRoom, VIEW_COPY } from '../src/ui/fp/view-copy'
 import { planObjectRevert } from '../src/world/object-revert'
+import { PIXEL, roomGlb, type GlbThing } from './support/room-glb'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -24,8 +25,7 @@ const NOW = Date.now()
 const SCANNED = new Date(NOW - 60 * 60_000).toISOString()
 const MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
-/** One thing in the room: its node's name and extras, its box's size and its middle. */
-interface Thing { id: string, label: string, confidence: number, size: [number, number, number], at: [number, number, number], description?: string }
+type Thing = GlbThing
 
 const THINGS: Thing[] = [
   { id: 'sofa', label: 'sofa', confidence: 0.95, size: [2, 0.9, 0.9], at: [-0.8, 0.45, -1.0], description: 'Grey, three seats' },
@@ -37,65 +37,7 @@ const THINGS: Thing[] = [
   { id: 'toy', label: 'toy', confidence: 0.54, size: [0.3, 0.25, 0.3], at: [0.6, 0.13, 0.6] },
 ]
 
-/** A binary glTF: the room's walls and floor as dots, with each thing a labelled box the editor names. */
-function roomGlb(): Buffer {
-  const dots: number[] = []
-  const step = 0.08
-  for (let x = -2; x <= 2.0001; x += step) for (let z = -1.5; z <= 1.5001; z += step) dots.push(x, 0, z)
-  for (let y = 0; y <= 2.4001; y += step) {
-    for (let x = -2; x <= 2.0001; x += step) dots.push(x, y, -1.5, x, y, 1.5)
-    for (let z = -1.5; z <= 1.5001; z += step) dots.push(-2, y, z, 2, y, z)
-  }
-  const box = [-0.5, -0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, -0.5, -0.5, 0.5, -0.5, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, 0.5, 0.5, -0.5, 0.5, 0.5]
-  const faces = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2]
-  const dotBytes = Buffer.from(new Float32Array(dots).buffer)
-  const boxBytes = Buffer.from(new Float32Array(box).buffer)
-  const faceBytes = Buffer.from(new Uint16Array(faces).buffer)
-  const bin = Buffer.concat([dotBytes, boxBytes, faceBytes, Buffer.alloc((4 - ((dotBytes.length + boxBytes.length + faceBytes.length) % 4)) % 4)])
-  const json = {
-    asset: { version: '2.0' },
-    scene: 0,
-    scenes: [{ nodes: THINGS.map((_, i) => i + 1).concat(0) }],
-    nodes: [
-      { name: 'points', mesh: 0 },
-      ...THINGS.map((thing) => ({
-        name: thing.id, mesh: 1, translation: thing.at, scale: thing.size,
-        extras: { label: thing.label, confidence: thing.confidence, ...(thing.description ? { description: thing.description } : {}) },
-      })),
-    ],
-    meshes: [
-      { primitives: [{ attributes: { POSITION: 0 }, mode: 0 }] },
-      { primitives: [{ attributes: { POSITION: 1 }, indices: 2, mode: 4 }] },
-    ],
-    buffers: [{ byteLength: bin.length }],
-    bufferViews: [
-      { buffer: 0, byteOffset: 0, byteLength: dotBytes.length },
-      { buffer: 0, byteOffset: dotBytes.length, byteLength: boxBytes.length },
-      { buffer: 0, byteOffset: dotBytes.length + boxBytes.length, byteLength: faceBytes.length },
-    ],
-    accessors: [
-      { bufferView: 0, componentType: 5126, count: dots.length / 3, type: 'VEC3', min: [-2, 0, -1.5], max: [2, 2.4, 1.5] },
-      { bufferView: 1, componentType: 5126, count: 8, type: 'VEC3', min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] },
-      { bufferView: 2, componentType: 5123, count: faces.length, type: 'SCALAR' },
-    ],
-  }
-  let text = Buffer.from(JSON.stringify(json))
-  text = Buffer.concat([text, Buffer.alloc((4 - (text.length % 4)) % 4, 0x20)])
-  const header = Buffer.alloc(12)
-  header.write('glTF', 0)
-  header.writeUInt32LE(2, 4)
-  header.writeUInt32LE(12 + 8 + text.length + 8 + bin.length, 8)
-  const chunk = (bytes: Buffer, kind: string): Buffer => {
-    const head = Buffer.alloc(8)
-    head.writeUInt32LE(bytes.length, 0)
-    head.write(kind, 4)
-    return Buffer.concat([head, bytes])
-  }
-  return Buffer.concat([header, chunk(text, 'JSON'), chunk(bin, 'BIN\0')])
-}
-
-const GLB = roomGlb()
-const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVQI12P4z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==', 'base64')
+const GLB = roomGlb(THINGS)
 
 const place = () => ({
   projectId: 'home',

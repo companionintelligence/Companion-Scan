@@ -8,7 +8,7 @@
 import { backStack, type BackStack, type LayerHandle } from '../ui/fp/back-stack.ts'
 import { fpButton } from '../ui/fp/button.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
-import { fpFootprint, type FootprintRoom } from '../ui/fp/footprint.ts'
+import { fpFootprint, fpPlacePlan, type FootprintRoom, type PlacedRoom } from '../ui/fp/footprint.ts'
 import { fpSegmented } from '../ui/fp/segmented.ts'
 import { openSheet, type SheetHandle } from '../ui/fp/sheet.ts'
 import { fpSwitch } from '../ui/fp/switch.ts'
@@ -17,7 +17,13 @@ import { askThingName } from '../ui/fp/walk-sheets.ts'
 import { thingTitle } from '../ui/fp/walk-copy.ts'
 import {
   compassAndScale,
+  HOME_VIEW_COPY,
+  notShown,
+  openingPlace,
   openingRoom,
+  openRoom,
+  placeIn3d,
+  roomThings,
   roomDidntOpen,
   thingAdded,
   thingMoved,
@@ -60,7 +66,33 @@ export interface ThingDetails {
   id: string
 }
 
+/** A room of Home in 3D (A24): drawn when it is lined up. */
+export interface HomeViewRoom {
+  id: string
+  name: string
+  things: number | null
+}
+
+/** What Home in 3D (A24, 0013) adds to the view: the place's rooms, a tapped room's card and the room not lined up. */
+export interface HomeViewHost {
+  /** The lined-up rooms, in Home's order. */
+  rooms(): readonly HomeViewRoom[]
+  /** Every thing in the place, or null when not known. */
+  things(): number | null
+  /** The first room not lined up, in Home's order, or null. */
+  notLinedUp(): HomeViewRoom | null
+  /** The room's own 3D view. */
+  openRoom(id: string): void
+  /** Line up by hand (A26). */
+  lineUp(id: string): void
+  roomShown(id: string): boolean
+  showRoom(id: string, on: boolean): void
+  /** The place plan: the lined-up rooms' tiles at one scale. */
+  plan(): { rooms: PlacedRoom[], compass?: number } | null
+}
+
 export interface RoomViewHost {
+  /** The room's name; Home in 3D's is the place's. */
   roomName(): string
   placeName(): string | null
   serverName(): string
@@ -108,6 +140,8 @@ export interface RoomViewHost {
     begin(): void
     cancel(): void
   }
+  /** Home in 3D: the view is of the whole place. */
+  home?: HomeViewHost
 }
 
 /** A thing's photo for the plate: an object URL and where it sits in the plate's square. */
@@ -146,6 +180,10 @@ export interface RoomView {
   /** Whether a placing plate is up, so a tap goes to the Add tool. */
   readonly isPlacing: boolean
   readonly mode: ViewMode
+  /** Home in 3D: the layer the rooms' name plates are drawn in, over the stage. */
+  readonly roomsLayer: HTMLElement
+  /** Home in 3D: a room was tapped (on its plate or its dots), or null for none. */
+  picked(id: string | null): void
 }
 
 export interface RoomViewOptions {
@@ -219,10 +257,15 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   const modeLabel = h(doc, 'span', 'fp-pill-label', {}, [MODE_WORD[mode]])
   const modePill = h(doc, 'button', 'room-view-mode is-glass', { type: 'button', id: 'room-view-mode', 'aria-haspopup': 'dialog' }, [iconEl(doc, 'layers', 16), modeLabel])
   modePill.addEventListener('click', () => openShow())
-  const bar = h(doc, 'header', 'room-view-bar', {}, [backButton, h(doc, 'span', 'room-view-spacer'), modePill, h(doc, 'span', 'room-view-spacer')])
+  const home = host.home ?? null
+  // Home in 3D's bar has its title in the middle (A24); a room's has the pill naming what is drawn (A19).
+  const title = h(doc, 'h1', 'room-view-title', { id: 'room-view-title' }, [placeIn3d(host.roomName())])
+  const bar = h(doc, 'header', 'room-view-bar', {}, [backButton, h(doc, 'span', 'room-view-spacer'), home ? title : modePill, h(doc, 'span', 'room-view-spacer')])
+  if (home) root.classList.add('is-home')
 
   // ── Opening and didn't open ────────────────────────────────────────────────
-  const openingWords = h(doc, 'span', '', {}, [openingRoom(host.roomName())])
+  const openingText = (): string => (home ? openingPlace(host.roomName(), home.rooms().length, home.things()) : openingRoom(host.roomName()))
+  const openingWords = h(doc, 'span', '', {}, [openingText()])
   const openingLine = h(doc, 'p', 'room-view-opening-line', {}, [h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' }), openingWords])
   const stillLine = h(doc, 'p', 'room-view-still', { hidden: '' }, [VIEW_COPY.stillOpening])
   const opening = h(doc, 'div', 'room-view-opening', { id: 'room-view-opening', role: 'status', 'aria-live': 'polite' }, [openingLine, stillLine])
@@ -264,7 +307,21 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
 
   const plate = h(doc, 'div', 'room-view-plate', { id: 'room-view-plate', hidden: '' })
   const live = h(doc, 'div', 'room-view-live', { role: 'status', 'aria-live': 'polite', id: 'room-view-live' })
-  const foot = h(doc, 'div', 'room-view-foot', {}, [orient, hint, plate])
+
+  // ── Home in 3D's cards (A24): the room not lined up, and the tapped room ────
+  const notShownWords = h(doc, 'p', 'room-view-card-text', {}, [''])
+  let notShownRoom: HomeViewRoom | null = null
+  const lineUpButton = fpButton(doc, { label: HOME_VIEW_COPY.lineUp, kind: 'secondary', onClick: () => { if (notShownRoom) home?.lineUp(notShownRoom.id) } })
+  lineUpButton.classList.add('is-small')
+  lineUpButton.id = 'room-view-line-up'
+  const notShownCard = h(doc, 'div', 'room-view-card room-view-not-shown is-glass', { id: 'room-view-not-shown', role: 'note', hidden: '' }, [notShownWords, lineUpButton])
+  const roomCardWords = h(doc, 'p', 'room-view-card-text', { id: 'room-view-room-words' }, [''])
+  let pickedRoom: HomeViewRoom | null = null
+  const openRoomButton = fpButton(doc, { label: '', kind: 'primary', block: true, onClick: () => { if (pickedRoom) home?.openRoom(pickedRoom.id) } })
+  openRoomButton.id = 'room-view-open-room'
+  const roomCard = h(doc, 'div', 'room-view-card room-view-room-card is-glass', { id: 'room-view-room-card', role: 'status', 'aria-live': 'polite', hidden: '' }, [roomCardWords, openRoomButton])
+  const roomsLayer = h(doc, 'div', 'room-view-rooms', { id: 'room-view-rooms' })
+  const foot = h(doc, 'div', 'room-view-foot', {}, [orient, hint, notShownCard, roomCard, plate])
 
   const toolButtons = new Map<string, HTMLButtonElement>()
   const tools = h(doc, 'nav', 'room-view-tools is-glass', { 'aria-label': 'Tools', id: 'room-view-tools' }, TOOLS.map((item) => {
@@ -280,7 +337,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   const top = h(doc, 'div', 'room-view-top', { id: 'room-view-top', hidden: '' })
   const planStage = h(doc, 'section', 'room-view-plan', { id: 'room-view-plan', hidden: '', 'aria-label': VIEW_COPY.plan })
 
-  root.append(bar, top, planStage, opening, failed, foot, tools, live)
+  root.append(roomsLayer, bar, top, planStage, opening, failed, foot, tools, live)
   doc.body.classList.add('room-view-on')
 
   // The view is the bottom layer: with nothing open, Back goes to the room's page.
@@ -377,6 +434,10 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
 
   // ── Plan (A21) ─────────────────────────────────────────────────────────────
   function drawPlan(which: 'rough' | 'floor', tapped?: number): void {
+    if (home) {
+      drawPlacePlan()
+      return
+    }
     const view = host.plan()
     top.replaceChildren(fpSegmented(doc, {
       label: VIEW_COPY.plan,
@@ -427,6 +488,23 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     planStage.append(h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-floor' }, [drawing]), ...lines)
   }
 
+  /** Home in 3D's Plan: the lined-up rooms at one scale, names inside each room, no Rough | Floor switch (A24). */
+  function drawPlacePlan(): void {
+    top.replaceChildren()
+    top.hidden = true
+    planStage.replaceChildren()
+    const view = home?.plan() ?? null
+    if (!view || view.rooms.length === 0) {
+      planStage.append(h(doc, 'p', 'room-view-plan-caption', {}, [VIEW_COPY.planNotBuilt]))
+      return
+    }
+    const width = Math.max(200, Math.min(planStage.clientWidth || doc.documentElement.clientWidth || 411, 520) - 32)
+    planStage.append(
+      h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-place' }, [fpPlacePlan(doc, view.rooms, { place: host.roomName(), width, height: Math.round(width * 1.1) })]),
+      h(doc, 'p', 'room-view-plan-caption', {}, [VIEW_COPY.roughCaption]),
+    )
+  }
+
   // ── Show (A19c) ────────────────────────────────────────────────────────────
   function openShow(): void {
     if (!isReady || showSheet?.open) return
@@ -474,9 +552,18 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
         className: 'room-view-sheet',
       }, stack)
     })
+    // Home in 3D: a Rooms group, one switch per lined-up room, in place of the room's Scans (A24).
+    const roomRows: HTMLElement[] = home ? [
+      h(doc, 'h3', 'room-view-show-group', {}, [HOME_VIEW_COPY.rooms]),
+      ...home.rooms().map((room) => {
+        const toggle = fpSwitch(doc, { label: room.name, on: home.roomShown(room.id), onChange: (on) => home.showRoom(room.id, on) })
+        toggle.id = `room-view-room-${room.id}`
+        return h(doc, 'div', 'fp-row room-view-show-row', {}, [h(doc, 'span', 'fp-row-title', {}, [room.name]), toggle])
+      }),
+    ] : []
     showSheet = openSheet(doc, {
       title: VIEW_COPY.show,
-      body: [seg, h(doc, 'div', 'room-view-not-built-row', {}, notBuilt), ...rows, scanRow, moreRow],
+      body: [seg, h(doc, 'div', 'room-view-not-built-row', {}, notBuilt), ...rows, ...(home ? roomRows : [scanRow]), moreRow],
       className: 'room-view-sheet room-view-show',
       onClose: () => { showSheet = null },
     }, stack)
@@ -666,11 +753,22 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     element: root,
     get isPlacing() { return placingIntent !== null },
     get mode() { return mode },
+    roomsLayer,
     named() {
       const name = host.roomName()
       backLabel.textContent = name
-      openingWords.textContent = openingRoom(name)
+      title.textContent = placeIn3d(name)
+      openingWords.textContent = openingText()
       failedTitle.textContent = roomDidntOpen(name)
+    },
+    picked(id) {
+      pickedRoom = id ? home?.rooms().find((room) => room.id === id) ?? null : null
+      roomCard.hidden = pickedRoom === null
+      if (!pickedRoom) return
+      roomCardWords.textContent = roomThings(pickedRoom.name, pickedRoom.things)
+      const label = openRoomButton.querySelector('.fp-btn-label')
+      if (label) label.textContent = openRoom(pickedRoom.name)
+      else openRoomButton.textContent = openRoom(pickedRoom.name)
     },
     loading(on) {
       root.classList.toggle('is-opening', on)
@@ -699,6 +797,11 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       isReady = true
       root.classList.add('is-ready')
       if (!options.hintSeen() && !placingIntent) hint.hidden = false
+      if (home) {
+        notShownRoom = home.notLinedUp()
+        notShownCard.hidden = notShownRoom === null
+        if (notShownRoom) notShownWords.textContent = notShown(notShownRoom.name)
+      }
     },
     openThing,
     measured: renderMeasure,

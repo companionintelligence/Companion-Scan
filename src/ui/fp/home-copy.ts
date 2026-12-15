@@ -1,8 +1,8 @@
 /**
  * The words of Home (A06, A07) and the place switcher with New place and Move (A08), from the wave's design, word for
  * word (docs/factory/29-footprint-redesign/0004). DOM-free, so tests/unit/node/footprint_home.test.ts and the startup
- * word budget (tests/support/startup-budget.ts) read them as the pages do. The words of what arrives later (Share, More,
- * the search, Nearby and Shared with you) come with their tickets.
+ * word budget (tests/support/startup-budget.ts) read them as the pages do. The words of what arrives later (Share and
+ * Nearby) come with their tickets.
  */
 import type { LucideName } from '../icons.ts'
 import type { MemberRole } from '../../world/types.ts'
@@ -79,13 +79,18 @@ export function placeMeta(rooms: number, things: number | null): string {
   return parts.join(' ')
 }
 
-/** When a room was scanned, as its row says it: today, or the day and month (9 Dec), with the year when it isn't this one. */
-export function scannedWhen(scannedAt: number, now: number = Date.now()): string {
-  if (new Date(scannedAt).toDateString() === new Date(now).toDateString()) return 'Scanned today.'
-  const date = new Date(scannedAt)
+/** A day as Home says it: today, or the day and month (9 Dec), with the year when it isn't this one. */
+export function dayWords(at: number, now: number = Date.now()): string {
+  if (new Date(at).toDateString() === new Date(now).toDateString()) return 'today'
+  const date = new Date(at)
   const month = date.toLocaleString('en-GB', { month: 'short' })
   const sameYear = date.getFullYear() === new Date(now).getFullYear()
-  return `Scanned ${date.getDate()} ${month}${sameYear ? '' : ` ${date.getFullYear()}`}.`
+  return `${date.getDate()} ${month}${sameYear ? '' : ` ${date.getFullYear()}`}`
+}
+
+/** When a room was scanned, as its row says it: Scanned today. or Scanned 9 Dec. */
+export function scannedWhen(scannedAt: number, now: number = Date.now()): string {
+  return `Scanned ${dayWords(scannedAt, now)}.`
 }
 
 /**
@@ -97,6 +102,46 @@ export function roomMeta(things: number | null, when: string | null, linedUp: bo
   if (!linedUp) parts.push('Not lined up.')
   else if (when) parts.push(when)
   return parts.join(' ')
+}
+
+/** Things in Home (A23, 0013): the search and the place's things by room. */
+export const THINGS_COPY = {
+  rooms: 'Rooms',
+  things: 'Things',
+  clear: 'Clear',
+  empty: 'No things yet. Things appear as you scan rooms.',
+  offline: 'Searching what\'s on this phone.',
+  checkThese: 'Check these',
+} as const
+
+/** The search's placeholder: Find a thing in Home. */
+export function findThingIn(place: string): string {
+  return `Find a thing in ${place}`
+}
+
+/** The answers' count: 2 things called lamp. */
+export function thingsCalled(count: number, words: string): string {
+  return `${count} ${count === 1 ? 'thing' : 'things'} called ${words}`
+}
+
+/** No answers: Nothing called drill in Home. Try another word, or look in another place. */
+export function nothingCalled(words: string, place: string): string {
+  return `Nothing called ${words} in ${place}. Try another word, or look in another place.`
+}
+
+/** The row that opens the finds to check: Check these (3). */
+export function checkTheseCount(count: number): string {
+  return `${THINGS_COPY.checkThese} (${count})`
+}
+
+/** An answer's line: Living room. Seen today. A thing no scan dates gives its room alone. */
+export function seenIn(room: string, seenAt: number | null, now: number = Date.now()): string {
+  return seenAt === null ? `${room}.` : `${room}. Seen ${dayWords(seenAt, now)}.`
+}
+
+/** A thing two scans or more saw: Seen in 2 scans, last today. */
+export function seenInScans(scans: number, last: number | null, now: number = Date.now()): string {
+  return last === null ? `Seen in ${scans} scans.` : `Seen in ${scans} scans, last ${dayWords(last, now)}.`
 }
 
 /** The place switcher (A08). */

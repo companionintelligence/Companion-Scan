@@ -52,6 +52,7 @@ import type { FrameReplaces } from '../world/frame-replacement.ts'
 import { placeFrameRevision } from '../world/spatial-frame.ts'
 import { placeVpsMapsVersion } from '../world/vps-maps.ts'
 import { PROJECTS_DB_NAME } from '../shared/storage-keys.ts'
+import { readThingsCopy, type ThingsCopy } from './home-things.ts'
 
 /**
  * A reference photo's bytes, held locally so the aid works offline and on the
@@ -164,16 +165,19 @@ export interface PendingFrameRecord {
 const DB_NAME = PROJECTS_DB_NAME
 /**
  * v2 added the `referencePhotos` store (wave 09 ticket 0007), the first upgrade this
- * database had. v3 adds `pendingFrame`. The database holds the Place records themselves
+ * database had. v3 adds `pendingFrame`. v4 adds `things`, the phone's copy of each Place's
+ * things for Home's search (wave 29, docs/factory/29-footprint-redesign/0013), a cache Home
+ * writes each time it reads the inventory. The database holds the Place records themselves
  * rather than regenerable session data, so `onupgradeneeded` below only ever *creates*
  * what is missing and never touches a store that exists. A v1 or v2 database keeps every
  * Place, scan and reference photo it had.
  */
-const DB_VERSION = 3
+const DB_VERSION = 4
 const PROJECTS_STORE = 'projects'
 const SCANS_STORE = 'scans'
 const REFERENCE_PHOTOS_STORE = 'referencePhotos'
 const PENDING_FRAME_STORE = 'pendingFrame'
+const THINGS_STORE = 'things'
 
 /**
  * How long `open()` waits for an upgrade that another tab is holding up. A tab running a build from before
@@ -250,6 +254,10 @@ export class ProjectStore {
         // v2 → v3. Purely additive as well.
         if (!db.objectStoreNames.contains(PENDING_FRAME_STORE)) {
           db.createObjectStore(PENDING_FRAME_STORE, { keyPath: 'projectId' })
+        }
+        // v3 → v4. Purely additive as well.
+        if (!db.objectStoreNames.contains(THINGS_STORE)) {
+          db.createObjectStore(THINGS_STORE, { keyPath: 'projectId' })
         }
       }
       req.onsuccess = () => {
@@ -345,6 +353,7 @@ export class ProjectStore {
     const scans = await this.listScans(projectId)
     for (const s of scans) await this._delete(SCANS_STORE, s.scanId)
     await this._delete(PENDING_FRAME_STORE, projectId)
+    await this._delete(THINGS_STORE, projectId)
     await this._delete(PROJECTS_STORE, projectId)
   }
 
@@ -454,6 +463,18 @@ export class ProjectStore {
 
   async deleteReferencePhoto(localKey: string): Promise<void> {
     await this._delete(REFERENCE_PHOTOS_STORE, localKey)
+  }
+
+  // ── The phone's copy of a Place's things (Home's search, 0013) ─────────────────
+
+  /** Keeps a Place's things as Home last read them: one row a Place, replaced each time. */
+  async putThingsCopy(copy: ThingsCopy): Promise<void> {
+    await this._modify<ThingsCopy>(THINGS_STORE, copy.projectId, () => ({ write: copy }))
+  }
+
+  /** The Place's things as Home last read them, or null when the phone has none. */
+  async getThingsCopy(projectId: string): Promise<ThingsCopy | null> {
+    return readThingsCopy(await this._get<unknown>(THINGS_STORE, projectId))
   }
 
   // ── Frames not yet confirmed by the server ────────────────────────────────────

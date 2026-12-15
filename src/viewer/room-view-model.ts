@@ -4,6 +4,7 @@
  * Plan and the rows of a thing's sheet. `room-view.ts` draws it; `viewer.ts` feeds it.
  */
 import { FOOTPRINT_TILE_M, type TileState } from '../capture/footprint-tiles.ts'
+import type { FootprintThing, PlacedRoom } from '../ui/fp/footprint.ts'
 import { LOW_CONFIDENCE } from './scan-health.ts'
 import type { ObjectFacts, ObjectFactSources } from '../world/types.ts'
 import {
@@ -40,10 +41,60 @@ export function roomViewWanted(search: string, sheetLayout: boolean): boolean {
 
 /** What the view is opened to do besides looking: place a thing whose spot wasn't found, or add one (A22b). */
 /** `from` is the file of the scan whose photo named the thing, so its row can be hidden once the thing is placed. */
-export type RoomViewIntent = { kind: 'look' } | { kind: 'place', objectId: string, name: string | null, from: string | null } | { kind: 'add' }
+/**
+ * Whether the editor page draws Home in 3D (A24, 0013): opened on a place with `view=home` and no scan, on a phone's
+ * layout. Look around in 3D on Home opens it with two rooms or more.
+ */
+export function homeViewWanted(search: string, sheetLayout: boolean): boolean {
+  if (!sheetLayout) return false
+  const query = new URLSearchParams(search)
+  return Boolean(query.get('project')) && !query.get('scan') && query.get('view') === 'home'
+}
+
+/**
+ * Whether the editor page draws the line-up page (A26, 0013): opened on a place's scan to line it up (`edit=1`), on a
+ * phone's layout. On a computer `edit=1` is the editor's Edit tab, as before.
+ */
+export function lineUpWanted(search: string, sheetLayout: boolean): boolean {
+  if (!sheetLayout) return false
+  const query = new URLSearchParams(search)
+  return Boolean(query.get('project')) && Boolean(query.get('scan')) && query.get('edit') === '1'
+}
+
+/** One room for a plan of several: its tiles from its points, its name and its things on its own tiles. */
+export interface PlanRoomInput {
+  id: string
+  name: string
+  tiles: RoomTiles
+  things?: FootprintThing[]
+}
+
+/**
+ * Rooms at one scale on one plan (Home in 3D's Plan, A24; the line-up page's, A26): each room's tiles where its corner
+ * is in the scene, counted in tiles from the corner of them all. Up on the plan is the scene's -z, as a room's Plan.
+ */
+export function placePlanRooms(rooms: readonly PlanRoomInput[]): PlacedRoom[] {
+  if (rooms.length === 0) return []
+  const minX = Math.min(...rooms.map((room) => room.tiles.originX))
+  const minZ = Math.min(...rooms.map((room) => room.tiles.originZ))
+  return rooms.map((room) => ({
+    room: { id: room.id, name: room.name, cols: room.tiles.cols, rows: room.tiles.rows, tiles: room.tiles.tiles, things: room.things ?? [] },
+    x: (room.tiles.originX - minX) / FOOTPRINT_TILE_M,
+    y: (room.tiles.originZ - minZ) / FOOTPRINT_TILE_M,
+  }))
+}
+
+/** `thing` is a thing to open the sheet of, from Home's Things and search (A23, 0013): its tag id in the scan. */
+export type RoomViewIntent =
+  | { kind: 'look' }
+  | { kind: 'thing', objectId: string }
+  | { kind: 'place', objectId: string, name: string | null, from: string | null }
+  | { kind: 'add' }
 
 export function roomViewIntent(search: string): RoomViewIntent {
   const query = new URLSearchParams(search)
+  const thing = query.get('thing')
+  if (thing) return { kind: 'thing', objectId: thing }
   const place = query.get('place')
   if (place) return { kind: 'place', objectId: place, name: query.get('name'), from: query.get('from') }
   if (query.get('add') === '1') return { kind: 'add' }

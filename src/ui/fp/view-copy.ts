@@ -240,3 +240,96 @@ export function scaleWords(label: string): string {
   if (!label.startsWith('≈') && !label.includes('unit')) return label
   return measureWords(label)
 }
+
+// ── Home in 3D (A24, 0013) ──────────────────────────────────────────────────
+
+/** Home in 3D's fixed words. */
+export const HOME_VIEW_COPY = {
+  lineUp: 'Line up',
+  rooms: 'Rooms',
+} as const
+
+/** The title: Home in 3D. */
+export function placeIn3d(place: string): string {
+  return `${place} in 3D`
+}
+
+function count(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+/** Opening: Opening Home in 3D. 3 rooms, 35 things. Things not known leave the count of things out. */
+export function openingPlace(place: string, rooms: number, things: number | null): string {
+  const what = things === null ? `${count(rooms, 'room', 'rooms')}.` : `${count(rooms, 'room', 'rooms')}, ${count(things, 'thing', 'things')}.`
+  return `Opening ${place} in 3D. ${what}`
+}
+
+/** A room not drawn: Bedroom isn't lined up, so it isn't shown. */
+export function notShown(room: string): string {
+  return `${room} isn't lined up, so it isn't shown.`
+}
+
+/** A tapped room: Living room. 18 things. */
+export function roomThings(room: string, things: number | null): string {
+  return things === null ? `${room}.` : `${room}. ${count(things, 'thing', 'things')}.`
+}
+
+/** The tapped room's button: Open Living room. */
+export function openRoom(room: string): string {
+  return `Open ${room}`
+}
+
+// ── Line up by hand (A26, 0013) ─────────────────────────────────────────────
+
+/** Line up's fixed words. */
+export const LINE_UP_COPY = {
+  cancel: 'Cancel',
+  done: 'Done',
+  turn: 'Turn',
+  turnLeft: '15° left',
+  turnRight: '15° right',
+  nudge: 'Nudge',
+  left: 'Left',
+  right: 'Right',
+  up: 'Up',
+  down: 'Down',
+  accept: 'Accept match',
+  discard: 'Discard',
+  noMatchNext: 'Line it up by hand, or drag it closer and match again.',
+  undo: 'Undo',
+} as const
+
+/** The title: Line up Bedroom. */
+export function lineUpTitle(room: string): string {
+  return `Line up ${room}`
+}
+
+/** The line under the title: Drag Bedroom into place. Turn it with two fingers. */
+export function dragInto(room: string): string {
+  return `Drag ${room} into place. Turn it with two fingers.`
+}
+
+/** The match button and the sheet's title: Match to Hall. */
+export function matchTo(room: string): string {
+  return `Match to ${room}`
+}
+
+/** The match button while the server matches: Matching to Hall. */
+export function matchingTo(room: string): string {
+  return `Matching to ${room}`
+}
+
+/** A busy server: Another match is running on beta-red. Try again in a moment. */
+export function matchBusy(server: string): string {
+  return `Another match is running on ${server}. Try again in a moment.`
+}
+
+/** The toast after Done: Bedroom placed by hand. */
+export function placedByHand(room: string): string {
+  return `${room} placed by hand.`
+}
+
+/** The toast after Accept match: Bedroom lined up with Hall. */
+export function linedUpWith(room: string, neighbour: string): string {
+  return `${room} lined up with ${neighbour}.`
+}
