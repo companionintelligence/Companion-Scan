@@ -104,9 +104,12 @@ async function scanServer(page: Page): Promise<ServerState> {
   await page.route(/\/projects\/home$/, (route: Route) => {
     const request = route.request()
     if (request.method() === 'PUT') {
-      const body = request.postDataJSON() as Place
+      const body = request.postDataJSON() as Place & { expectedUpdatedAt: number }
       state.puts.push(body)
-      state.place = { ...body, revision: (state.place.revision ?? 1) + 1 }
+      if (body.expectedUpdatedAt !== state.place.updatedAt) {
+        return route.fulfill({ status: 409, json: { current: state.place } })
+      }
+      state.place = { ...body, updatedAt: state.place.updatedAt + 1, revision: (state.place.revision ?? 1) + 1 }
       return route.fulfill({ json: state.place })
     }
     if (request.method() === 'GET') return route.fulfill({ json: state.place })
@@ -143,7 +146,7 @@ async function scanServer(page: Page): Promise<ServerState> {
     const filename = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[2]!)
     state.deleted.push(filename)
     state.world.scans = state.world.scans.filter((item) => (item as { filename: string }).filename !== filename)
-    return route.fulfill({ json: {} })
+    return route.fulfill({ json: { ok: true, filename } })
   })
   await page.route('**/sessions/sess/keyframes/*', (route: Route) => route.fulfill({ contentType: 'image/png', body: PIXEL }))
   await page.route('**/capabilities?versions=0', (route: Route) => route.fulfill({
@@ -254,7 +257,7 @@ test.describe('The Room page', () => {
     await expect(page.locator('#room-page-notes')).toContainText('The lamp needs a new bulb')
   })
 
-  test('More: Rename writes the place with the room\'s new name; Delete room asks, deletes its scans and the room', async ({ page }) => {
+  test('More: Rename writes the place with the room\'s new name; Remove room keeps scans, photos and notes accessible', async ({ page }) => {
     const state = await scanServer(page)
     await openRoom(page)
     await page.locator('#room-page-more').click()
@@ -265,16 +268,70 @@ test.describe('The Room page', () => {
     expect(state.puts.at(-1)?.areas.find((area) => area.areaId === 'living')?.name).toBe('Lounge')
 
     await page.locator('#room-page-more').click()
-    await page.getByRole('menuitem', { name: ROOM_COPY.deleteRoom }).click()
+    await page.getByRole('menuitem', { name: ROOM_COPY.removeRoom }).click()
     const confirm = page.getByRole('alertdialog')
-    await expect(confirm).toContainText('Delete Lounge?')
-    await expect(confirm).toContainText(/Its 2 scans with their photos and its 6 things are deleted from .+\. This can't be undone\./)
-    await confirm.getByRole('button', { name: ROOM_COPY.deleteRoom }).click()
+    await expect(confirm).toContainText('Remove Lounge?')
+    await expect(confirm).toContainText('No room set')
+    state.world.comments = [{ commentId: 'c1', areaId: 'living', body: 'Keep this note', createdAt: SCANNED }]
+    await confirm.getByRole('button', { name: ROOM_COPY.removeRoom }).click()
     await expect(page.locator('#room-page')).toHaveCount(0)
-    await expect(page.locator('.fp-toast')).toContainText('Lounge deleted.')
-    expect(state.deleted.sort()).toEqual(['s-living-old.glb', 's-living.glb'])
+    await expect(page.locator('.fp-toast')).toContainText('Lounge removed.')
+    expect(state.deleted).toEqual([])
     expect(state.puts.at(-1)?.areas.map((area) => area.areaId)).toEqual(['kitchen'])
     await expect(page.locator('#home-rooms .fp-row', { hasText: 'Lounge' })).toHaveCount(0)
+    await openRoom(page, 'No room set')
+    await expect(page.locator('#room-page-title')).toHaveText('No room set')
+    await expect(page.locator('#room-page-scans .fp-row')).toHaveCount(2)
+    await expect(page.locator('#room-page-notes')).toContainText('Keep this note')
+    await expect(page.locator('#room-page-scans [data-scan="s-living-old"]').getByRole('button', { name: 'Open' })).toBeVisible()
+    await page.locator('#room-page-more').click()
+    await expect(page.getByRole('menuitem', { name: ROOM_COPY.removeRoom })).toHaveCount(0)
+    await expect(page.getByRole('menuitem', { name: ROOM_COPY.rename })).toHaveCount(0)
+  })
+
+  test('Remove room does not retry or delete scans if another device changed the room during confirmation', async ({ page }) => {
+    const state = await scanServer(page)
+    await openRoom(page)
+    await page.locator('#room-page-more').click()
+    await page.getByRole('menuitem', { name: ROOM_COPY.removeRoom }).click()
+    const confirm = page.getByRole('alertdialog')
+    await expect(confirm).toBeVisible()
+    state.place.updatedAt += 1
+    state.place.areas[0]!.name = 'New room'
+    await confirm.getByRole('button', { name: ROOM_COPY.removeRoom }).click()
+    await expect(page.locator('.fp-toast')).toContainText('Could not save')
+    expect(state.deleted).toEqual([])
+    expect(state.puts).toHaveLength(1)
+    expect(state.place.areas[0]?.name).toBe('New room')
+  })
+
+  test('Delete scan refuses a stale room selection after a move to a different room', async ({ page }) => {
+    const state = await scanServer(page)
+    await openRoom(page)
+    const older = page.locator('#room-page-scans .fp-row').nth(1)
+    await older.getByRole('button', { name: /More for the scan/ }).click()
+    await page.getByRole('menuitem', { name: ROOM_COPY.deleteScan }).click()
+    const confirm = page.getByRole('alertdialog')
+    await expect(confirm).toContainText('s-living-old.glb')
+    const moved = state.world.scans[1] as { areaId: string }
+    moved.areaId = 'kitchen'
+    await confirm.getByRole('button', { name: ROOM_COPY.deleteScan }).click()
+    await expect(page.locator('#room-page-scans .fp-row')).toHaveCount(1)
+    expect(state.deleted).toEqual([])
+  })
+
+  test('Delete scan reports a pending job without claiming the scan is gone', async ({ page }) => {
+    const state = await scanServer(page)
+    await page.route('**/scans/s-living-old.glb', (route: Route) => route.request().method() === 'DELETE'
+      ? route.fulfill({ status: 202, json: { ok: true, filename: 's-living-old.glb', pending: true } })
+      : route.fallback())
+    await openRoom(page)
+    const older = page.locator('#room-page-scans .fp-row').nth(1)
+    await older.getByRole('button', { name: /More for the scan/ }).click()
+    await page.getByRole('menuitem', { name: ROOM_COPY.deleteScan }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: ROOM_COPY.deleteScan }).click()
+    await expect(page.locator('.fp-toast')).toContainText(ROOM_COPY.scanPending)
+    expect(state.deleted).toEqual([])
   })
 
   test('a scan\'s More: Delete scan asks first, then deletes that scan alone', async ({ page }) => {

@@ -6,6 +6,7 @@
  * handler for every change; Home (./home-screen.ts) reads and writes the place. Every id the page sets starts with
  * `room-page-`.
  */
+import { NO_ROOM_ID } from '../../project/home-model.ts'
 import type { MakeKind, MakeRow, RoomModel, RoomPhoto, RoomScan, RoomThing } from '../../project/room-model.ts'
 import { ROOM_THINGS_SHOWN } from '../../project/room-model.ts'
 import type { LucideName } from '../icons.ts'
@@ -14,6 +15,7 @@ import { fpButton } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
 import { fpEmptyPlan } from './footprint.ts'
+import { HOME_COPY } from './home-copy.ts'
 import { openMenu } from './menu.ts'
 import { openPage } from './page.ts'
 import { fpPill } from './pill.ts'
@@ -22,8 +24,8 @@ import {
   buildingNews,
   buildingShape,
   cantRead,
-  deleteRoomBody,
-  deleteRoomTitle,
+  removeRoomBody,
+  removeRoomTitle,
   deleteScanBody,
   notesNudge,
   notLinedUpNews,
@@ -76,7 +78,7 @@ export interface RoomPageHandlers {
   download(scan: RoomScan): void
   deleteScan(scan: RoomScan): Promise<string | null>
   rename(name: string): Promise<string | null>
-  deleteRoom(): Promise<void>
+  removeRoom(roomId: string, name: string): Promise<void>
   answer(thing: RoomThing, answer: ThingAnswer): Promise<string | null>
   make(row: MakeRow): Promise<string | null>
   /** Asks to send photos for 3D and turns them on after a yes. */
@@ -121,7 +123,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   let showAll = false
   const busy = new Set<string>()
 
-  const heading = h(doc, 'h1', 'fp-t-title fp-room-title', { id: 'room-page-title' }, [view.model.room.name ?? ''])
+  const heading = h(doc, 'h1', 'fp-t-title fp-room-title', { id: 'room-page-title' }, [view.model.room.name ?? HOME_COPY.noRoom])
   // No footprint is saved with a room yet (0009's open question): the empty plan Home draws, at the plan's 240 px, with no
   // caption and no scale bar. Its dots are laid out for the frame's size, as Home lays them out.
   const plan = h(doc, 'div', 'fp-plan is-empty fp-room-plan', { id: 'room-page-plan', 'aria-hidden': 'true' })
@@ -198,29 +200,31 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   const openMore = (): void => {
     if (!moreButton) return
     const lead = view.model.lead
+    const editable = view.canEdit && view.model.room.id !== NO_ROOM_ID
     const items = [
-      ...(view.canEdit ? [{ label: ROOM_COPY.rename, icon: 'pencil' as const, run: () => { openRenameSheet() } }] : []),
+      ...(editable ? [{ label: ROOM_COPY.rename, icon: 'pencil' as const, run: () => { openRenameSheet() } }] : []),
       ...(lead?.built ? [{ label: ROOM_COPY.download, icon: 'download' as const, run: () => handlers.download(lead) }] : []),
-      ...(view.canEdit ? [{ label: ROOM_COPY.deleteRoom, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askDeleteRoom() } }] : []),
+      ...(editable ? [{ label: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, separated: true, run: () => { void askRemoveRoom() } }] : []),
     ]
     if (items.length) openMenu(doc, moreButton, items)
   }
 
-  const askDeleteRoom = async (): Promise<void> => {
-    const name = view.model.room.name ?? ''
+  const askRemoveRoom = async (): Promise<void> => {
+    const { id, name } = view.model.room
+    if (id === NO_ROOM_ID || !name) return
     const yes = await confirmSheet(doc, {
-      title: deleteRoomTitle(name),
-      body: deleteRoomBody(view.model.scans.length, view.model.room.things, view.serverName),
-      action: ROOM_COPY.deleteRoom,
+      title: removeRoomTitle(name),
+      body: removeRoomBody(view.placeName),
+      action: ROOM_COPY.removeRoom,
       keep: ROOM_COPY.keepIt,
     })
-    if (yes) await handlers.deleteRoom()
+    if (yes && page.open) await handlers.removeRoom(id, name)
   }
 
   const openRenameSheet = (): SheetHandle => openTextSheet(doc, {
     title: ROOM_COPY.rename,
     label: ROOM_COPY.roomName,
-    value: view.model.room.name ?? '',
+    value: view.model.room.name ?? HOME_COPY.noRoom,
     action: ROOM_COPY.save,
     missing: ROOM_COPY.noName,
     id: 'room-page-rename',
@@ -478,11 +482,11 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   const askDeleteScan = async (scan: RoomScan): Promise<void> => {
     const yes = await confirmSheet(doc, {
       title: ROOM_COPY.deleteScanTitle,
-      body: deleteScanBody(scan.things, view.serverName),
+      body: deleteScanBody(scan.filename, scan.things, view.serverName),
       action: ROOM_COPY.deleteScan,
       keep: ROOM_COPY.keepIt,
     })
-    if (yes) await run(`scan:${scan.scanId}`, () => handlers.deleteScan(scan))
+    if (yes && page.open) await run(`scan:${scan.scanId}`, () => handlers.deleteScan(scan))
   }
 
   const noteRows = (): HTMLElement[] => {
@@ -517,7 +521,8 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   }
 
   const draw = (): void => {
-    heading.textContent = view.model.room.name ?? ''
+    heading.textContent = view.model.room.name ?? HOME_COPY.noRoom
+    if (moreButton) moreButton.hidden = !(view.canEdit && view.model.room.id !== NO_ROOM_ID) && !view.model.lead?.built
     redrawKeepingFocus(doc, content, [...head(), ...thingRows(), ...makeRows(), ...scanRows(), ...noteRows()])
     const foot = view.model.fromPictures && view.canEdit ? [scanAgain('primary')] : []
     pinned.hidden = foot.length === 0

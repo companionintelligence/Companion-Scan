@@ -13,7 +13,7 @@ import type { ServerStages } from '../shared/server-capabilities.ts'
 import { jobProblem, type JobProblem } from './job-problem.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
 import type { Project, ReviewComment, ScanManifest, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
-import { fromPictures, homeModel, leadScan, scanBuilding, scanBuilt, scansInRoom, sizeKnown, type HomeRoom, type WaitingScan } from './home-model.ts'
+import { fromPictures, homeModel, leadScan, NO_ROOM_ID, scanBuilding, scanBuilt, scansInRoom, sizeKnown, type HomeRoom, type WaitingScan } from './home-model.ts'
 
 /** Under this, a find nobody named is one to check (`LOW_CONFIDENCE`, src/viewer/scan-health.ts, as the walk's Things). */
 export const ROOM_UNSURE_BELOW = 0.6
@@ -325,8 +325,12 @@ export function roomModel(input: {
     make = make.map((row) => (row.kind === 'deeper' && stages.deeperJob ? { ...row, job: stages.deeperJob } : row))
   }
 
+  // Keep the removed areas' notes alongside their scans in No room set.
+  const formerAreas = roomId === NO_ROOM_ID ? new Set(own.map((scan) => scan.areaId)) : null
   const notes = (world.comments ?? [])
-    .filter((comment: ReviewComment) => comment.areaId === roomId)
+    .filter((comment: ReviewComment) => formerAreas
+      ? !comment.areaId || formerAreas.has(comment.areaId)
+      : comment.areaId === roomId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((comment) => ({ id: comment.commentId, body: comment.body, createdAt: comment.createdAt }))
 
@@ -338,9 +342,4 @@ export function roomModel(input: {
     buildingShape: underWay.length > 0 && underWay.every(fromPictures),
     things, make, noPhotos: make?.some((row) => row.state === 'needs-photos') ?? false, notes,
   }
-}
-
-/** The delete confirm's counts: the room's scans and its things. */
-export function roomDeleteCounts(model: RoomModel): { scans: number, things: number | null } {
-  return { scans: model.scans.length, things: model.room.things }
 }

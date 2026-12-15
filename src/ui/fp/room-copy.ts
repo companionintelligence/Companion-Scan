@@ -10,7 +10,7 @@ export const ROOM_COPY = {
   more: 'More',
   rename: 'Rename',
   download: 'Download',
-  deleteRoom: 'Delete room',
+  removeRoom: 'Remove room',
   keepIt: 'Keep it',
   linedUp: 'Lined up',
   placedByHand: 'Placed by hand',
@@ -59,6 +59,9 @@ export const ROOM_COPY = {
   notSaved: 'Could not save this. Try again.',
   deleteScanTitle: 'Delete this scan?',
   scanDeleted: 'Scan deleted.',
+  scanPending: 'Scan deletion is pending until its job stops.',
+  scanChanged: 'This scan changed or moved. Check the room and try again.',
+  linkedRoom: 'This room contains other areas. Move them in the editor first.',
   // Photos for 3D are on by now, so only the scan is left to do.
   noPhotosButOn: 'This scan didn\'t send photos for 3D. Scan the room again.',
   thingsLoading: 'Reading what this room holds…',
@@ -128,25 +131,22 @@ export function notesNudge(place: string): string {
   return `Notes are for you and the people you share ${place} with.`
 }
 
-export function deleteRoomTitle(name: string): string {
-  return `Delete ${name}?`
+export function removeRoomTitle(name: string): string {
+  return `Remove ${name}?`
 }
 
-/** "Its 2 scans with their photos and its 18 things are deleted from beta-red. This can't be undone." */
-export function deleteRoomBody(scans: number, things: number | null, server: string): string {
-  const scanWords = `${scans} ${scans === 1 ? 'scan' : 'scans'} with ${scans === 1 ? 'its' : 'their'} photos`
+export function removeRoomBody(place: string): string {
+  return `This removes the room from ${place}. Its scans and photos stay in ${place} under “No room set”.`
+}
+
+/** The server deletes the named scan globally, independent of its current filing. */
+export function deleteScanBody(filename: string, things: number | null, server: string): string {
   const thingWords = things ? ` and its ${things} ${things === 1 ? 'thing' : 'things'}` : ''
-  return `Its ${scanWords}${thingWords} ${scans === 1 && !things ? 'is' : 'are'} deleted from ${server}. This can't be undone.`
+  return `This permanently deletes ${filename}${things ? ',' : ' and'} its photos${thingWords} from ${server}, even if the scan moves to another room or place.`
 }
 
-/** Ours: a scan's delete asks as the room's does. */
-export function deleteScanBody(things: number | null, server: string): string {
-  const thingWords = things ? ` and its ${things} ${things === 1 ? 'thing' : 'things'}` : ''
-  return `Its photos${thingWords} are deleted from ${server}. This can't be undone.`
-}
-
-export function roomDeleted(name: string): string {
-  return `${name} deleted.`
+export function roomRemoved(name: string): string {
+  return `${name} removed.`
 }
 
 /** Ours: the page can't read what the room holds. */

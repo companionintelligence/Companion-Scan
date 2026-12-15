@@ -71,11 +71,10 @@ the tap opens the editor on the room's newest scan (`openEditorOn`, `src/main.ts
 - **Notes**: the place's comments on this room (`ReviewComment` with the room's `areaId`, from the world Home reads),
   newest first, or the empty state "No notes yet." and "Notes are for you and the people you share Home with." Add a
   note opens a sheet with a text field and Add, which posts the comment (`POST /worlds/:slug/comments`).
-- **More**: Rename (a sheet with the name field; it renames the room's area with the place's write, as 0005's Place
-  settings do), Download (the newest scan's GLB) and Delete room, which asks "Delete Living room?" with "Its 2 scans
-  with their photos and its 18 things are deleted from beta-red. This can't be undone." and Delete room or Keep it
-  (Keep it in focus). Delete room deletes each scan, then removes the area from the place, closes the page and says
-  "Living room deleted." on Home.
+- **More** offers Rename, Download and Remove room. Removing the room only removes its area. Its scans and notes
+  remain available under “No room set”. A conflicting edit stops the removal without a retry.
+  Delete scan names one file and checks the latest room before sending the global delete. A pending deletion
+  has its own status (`tests/mock-footprint-room.spec.ts`).
 - **States**: offline (no world: the head, the plan and the empty lists' words; the rest says it can't be read now),
   just saved (Building), not lined up, a room with no scans yet and the light theme (the page follows the phone, as
   every page does since 0001).
@@ -152,14 +151,14 @@ None.
 - [x] Things, Check these and Spot not found from the inventory, with Yes, Rename and Remove.
 - [x] Make more from what the server reports, with Make it queuing the job.
 - [x] Scans with Open, Download and Delete scan; Notes with Add a note.
-- [x] More: Rename, Download and Delete room.
+- [x] More offers Rename, Download and Remove room.
 
 ## Tests
 
 - [x] Unit (`tests/unit/node/footprint_room.test.ts`): the words against the design; the meta's dates; which news
   shows; the pill; the things' split; Make more's states; the delete sentence's counts.
 - [x] Browser (`tests/mock-footprint-room.spec.ts`) at 411 x 960, dark and light: the page from a tap on Home, Check
-  these' writes, Make it, Delete scan, Add a note, Rename and Delete room; screenshots of each state.
+  these' writes, Make it, Delete scan, Add a note, Rename and Remove room.
 - [x] The tests that pinned the room tap opening the editor, changed. None did: Home's and Finish's specs pass as
   they were.
 - [x] `npm run verify`.
@@ -170,7 +169,7 @@ None.
   things." and its pill; Back returns to Home.
 - [x] Given an unsure find, Yes sends its label and the row moves to Things.
 - [x] Given a server whose report has floor plans ready and no model built, Floor plan reads "Needs the 3D model first".
-- [x] Given Delete room, the confirm names the scans and things. Delete room leaves Home without the room.
+- [x] Remove room preserves scans and notes after reload (`tests/mock-footprint-room.spec.ts`).
 
 ## Risks / potential issues
 

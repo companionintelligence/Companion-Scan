@@ -6,7 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { placeMarks, suggestedFixes } from '../../../src/project/home-model.ts'
-import { DELETE_PLACE_TRIES, DELETE_PLACE_WAIT_MS, deletePlace } from '../../../src/project/place-list.ts'
+import { deletePlace } from '../../../src/project/place-list.ts'
 import { mountHome, type HomeHandlers, type HomeState } from '../../../src/ui/fp/home.ts'
 import { openMenu } from '../../../src/ui/fp/menu.ts'
 import { openPlaceNameSheet, openPlaceSettings, openPlaceTypeSheet, type PlaceSettingsHandlers, type PlaceSettingsView } from '../../../src/ui/fp/place-settings.ts'
@@ -29,19 +29,12 @@ test('Place settings\' values: 4 rooms, Marks 2, left in Kitchen', () => {
   assert.equal(marksText(3, null), '3')
 })
 
-test('Delete place\'s confirm, as the design words it for 4 rooms and 44 things, then for less', () => {
+test('Delete place explains what must be moved or removed separately', () => {
   assert.equal(deletePlaceTitle('Home'), 'Delete Home?')
-  assert.equal(
-    deletePlaceBody(4, 6, 44, 'beta-red'),
-    'Its 4 rooms with their scans and photos and its 44 things are deleted from beta-red. This can\'t be undone.',
-  )
-  assert.equal(deletePlaceBody(1, 1, null, 'beta-red'), 'Its 1 room with its scans and photos is deleted from beta-red. This can\'t be undone.')
-  assert.equal(deletePlaceBody(1, 2, 1, 'beta-red'), 'Its 1 room with its scans and photos and its 1 thing are deleted from beta-red. This can\'t be undone.')
-  assert.equal(deletePlaceBody(0, 2, 0, 'beta-red'), 'Its 2 scans with their photos are deleted from beta-red. This can\'t be undone.')
-  assert.equal(deletePlaceBody(0, 0, null, 'beta-red'), 'It\'s deleted from beta-red. This can\'t be undone.')
+  assert.equal(deletePlaceBody('beta-red'), "This deletes the place, its rooms and reference photos from beta-red. Move or delete its scans and linked places first. This can't be undone.")
   assert.equal(placeDeletedText('Home'), 'Home deleted.')
   assert.equal(placeNotDeletedText('Home', 'has-places'), 'Home has places inside it. Take them out of it in the editor first.')
-  assert.equal(placeNotDeletedText('Home', 'still-deleting'), 'Some of Home\'s scans are still being deleted. Try again in a moment.')
+  assert.equal(placeNotDeletedText('Home', 'has-scans'), 'Home still has scans. Move or delete them individually first.')
 })
 
 // ── What a place says ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -147,47 +140,43 @@ function server(answers: Record<string, Array<{ status: number, body?: unknown }
     const reply = answer ?? { status: 200 }
     return new Response(JSON.stringify(reply.body ?? {}), { status: reply.status })
   }
-  const waits: number[] = []
-  const wait = async (ms: number) => { waits.push(ms) }
-  return { sent, send, waits, wait }
+  return { sent, send }
 }
 
-test('Delete place: each scan, then the place; a scan already gone is deleted', async () => {
-  const api = server({ '/scans/a.glb': [{ status: 200 }], '/scans/b%201.glb': [{ status: 404 }], '/projects/home': [{ status: 200, body: { ok: true } }] })
-  assert.deepEqual(await deletePlace('home', ['a.glb', 'b 1.glb'], api.send, api.wait), { ok: true })
-  assert.deepEqual(api.sent, ['DELETE /scans/a.glb', 'DELETE /scans/b%201.glb', 'DELETE /projects/home'])
-  // A place the server no longer has is gone.
-  const gone = server({ '/projects/home': [{ status: 404 }] })
-  assert.deepEqual(await deletePlace('home', [], gone.send, gone.wait), { ok: true })
+test('Delete place only asks the server to remove the place, even when its cached scans have moved', async () => {
+  const api = server({ '/projects/home%201': [{ status: 200, body: { ok: true } }] })
+  assert.deepEqual(await deletePlace('home 1', api.send, async () => false), { ok: true })
+  assert.deepEqual(api.sent, ['DELETE /projects/home%201'])
 })
 
-test('Delete place waits for a scan a job is still ending, then stops asking', async () => {
-  const counted = { status: 409, body: { error: 'project has scans', scanCount: 1 } }
-  const api = server({ '/scans/a.glb': [{ status: 202 }], '/projects/home': [counted, counted, { status: 200 }] })
-  assert.deepEqual(await deletePlace('home', ['a.glb'], api.send, api.wait), { ok: true })
-  assert.deepEqual(api.waits, [DELETE_PLACE_WAIT_MS, DELETE_PLACE_WAIT_MS])
-  const stuck = server({ '/scans/a.glb': [{ status: 202 }], '/projects/home': [counted] })
-  assert.deepEqual(await deletePlace('home', ['a.glb'], stuck.send, stuck.wait), { ok: false, reason: 'still-deleting' })
-  assert.equal(stuck.sent.filter((line) => line === 'DELETE /projects/home').length, DELETE_PLACE_TRIES)
+test('Delete place does not cascade or retry after the server reports a conflict', async () => {
+  for (const [body, reason] of [
+    [{ childCount: 2 }, 'has-places'],
+    [{ scanCount: 1 }, 'has-scans'],
+    [{ code: 'job-running' }, 'refused'],
+    [{ error: 'transfer pending' }, 'refused'],
+  ] as const) {
+    const api = server({ '/projects/home': [{ status: 409, body }, { status: 200, body: { ok: true } }] })
+    assert.deepEqual(await deletePlace('home', api.send, async () => false), { ok: false, reason })
+    assert.deepEqual(api.sent, ['DELETE /projects/home'])
+  }
 })
 
-test('Delete place stops where the server says no', async () => {
-  // A scan it kept: the place isn't asked for.
-  const kept = server({ '/scans/a.glb': [{ status: 409, body: { error: 'restored' } }] })
-  assert.deepEqual(await deletePlace('home', ['a.glb', 'b.glb'], kept.send, kept.wait), { ok: false, reason: 'refused' })
-  assert.deepEqual(kept.sent, ['DELETE /scans/a.glb'])
-  // Places inside it.
-  const parent = server({ '/projects/home': [{ status: 409, body: { error: 'project has linked child Places', childCount: 2 } }] })
-  assert.deepEqual(await deletePlace('home', [], parent.send, parent.wait), { ok: false, reason: 'has-places' })
-  // A scan its world didn't list: asking again changes nothing.
-  const unlisted = server({ '/projects/home': [{ status: 409, body: { error: 'project has scans', scanCount: 1 } }] })
-  assert.deepEqual(await deletePlace('home', [], unlisted.send, unlisted.wait), { ok: false, reason: 'refused' })
-  assert.deepEqual(unlisted.waits, [])
-  // No connection.
-  const offline = server({ '/scans/a.glb': [null] })
-  assert.deepEqual(await deletePlace('home', ['a.glb'], offline.send, offline.wait), { ok: false, reason: 'needs-connection' })
-  const failed = server({ '/projects/home': [{ status: 500 }] })
-  assert.deepEqual(await deletePlace('home', [], failed.send, failed.wait), { ok: false, reason: 'refused' })
+test('Delete place requires an explicit acknowledgement before discarding the local mirror', async () => {
+  const offline = server({ '/projects/home': [null] })
+  assert.deepEqual(await deletePlace('home', offline.send, async () => false), { ok: false, reason: 'needs-connection' })
+  for (const status of [200, 202, 404, 500]) {
+    const failed = server({ '/projects/home': [{ status }] })
+    assert.deepEqual(await deletePlace('home', failed.send, async () => false), { ok: false, reason: 'refused' })
+  }
+})
+
+test('Delete place leaves the place intact if local work is pending or the outbox could not be checked', async () => {
+  const api = server({})
+  for (const pending of [async () => true, async () => { throw new Error('outbox unavailable') }]) {
+    assert.deepEqual(await deletePlace('home', api.send, pending), { ok: false, reason: 'pending' })
+  }
+  assert.deepEqual(api.sent, [])
 })
 
 // ── The pages ─────────────────────────────────────────────────────────────────────────────────────────────────────

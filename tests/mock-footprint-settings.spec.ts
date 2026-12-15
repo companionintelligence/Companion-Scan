@@ -282,6 +282,8 @@ interface PlaceServer {
   puts: Array<Record<string, unknown>>
   /** Each DELETE, in order. */
   deletes: string[]
+  /** Whether Home still has any scans on the server. */
+  hasScans: boolean
 }
 
 /**
@@ -317,6 +319,7 @@ async function placeServer(page: Page): Promise<PlaceServer> {
     ],
     puts: [],
     deletes: [],
+    hasScans: true,
   }
   const scans = ROOMS.map(([areaId], i) => ({
     scanId: `scan-${areaId}`,
@@ -361,6 +364,7 @@ async function placeServer(page: Page): Promise<PlaceServer> {
     }
     if (request.method() === 'DELETE') {
       state.deletes.push(`/projects/${id}`)
+      if (id === 'home' && state.hasScans) return route.fulfill({ status: 409, json: { scanCount: 4 } })
       state.places = state.places.filter((place) => place.projectId !== id)
       return route.fulfill({ json: { ok: true } })
     }
@@ -475,13 +479,13 @@ test.describe('Place settings', () => {
     await expect(placeRow(page, 'Type').locator('.fp-row-value')).toHaveText('Rental')
   })
 
-  test('Delete place asks, keeps on Keep it, then deletes each scan before the place and opens the next place', async ({ page }) => {
+  test('Delete place keeps on cancel, preserves scans on conflict and only deletes the empty place', async ({ page }) => {
     const state = await placeServer(page)
     await openPlace(page)
     await openPlaceSettings(page)
     await placeRow(page, 'Delete place').click()
     const confirm = page.getByRole('alertdialog', { name: 'Delete Home?' })
-    await expect(confirm).toContainText('Its 4 rooms with their scans and photos and its 44 things are deleted from localhost. This can\'t be undone.')
+    await expect(confirm).toContainText('Move or delete its scans and linked places first.')
     await expect(confirm.getByRole('button', { name: 'Keep it' })).toBeFocused()
     await confirm.getByRole('button', { name: 'Keep it' }).click()
     await expect(confirm).toHaveCount(0)
@@ -489,10 +493,16 @@ test.describe('Place settings', () => {
 
     await placeRow(page, 'Delete place').click()
     await page.getByRole('alertdialog', { name: 'Delete Home?' }).getByRole('button', { name: 'Delete place' }).click()
-    await expect(page.locator('.fp-toast')).toContainText('Home deleted.')
-    expect(state.deletes).toEqual([
-      '/scans/scan-living.glb', '/scans/scan-kitchen.glb', '/scans/scan-hall.glb', '/scans/scan-bedroom.glb', '/projects/home',
-    ])
+    await expect(page.locator('.fp-toast')).toContainText('Home still has scans.')
+    expect(state.deletes).toEqual(['/projects/home'])
+    await expect(placeSettings(page)).toBeVisible()
+
+    // Another device moves every scan away. Home still lists them from the previous read.
+    state.hasScans = false
+    await placeRow(page, 'Delete place').click()
+    await page.getByRole('alertdialog', { name: 'Delete Home?' }).getByRole('button', { name: 'Delete place' }).click()
+    await expect(page.locator('.fp-toast').filter({ hasText: 'Home deleted.' })).toBeVisible()
+    expect(state.deletes).toEqual(['/projects/home', '/projects/home'])
     await expect(placeSettings(page)).toHaveCount(0)
     await expect(page.locator('#home-place-name')).toHaveText('Workshop')
   })

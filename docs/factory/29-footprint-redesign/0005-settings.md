@@ -45,7 +45,8 @@ The ticket lands in two commits: Settings first, then Place settings.
   Location switches. With it off New place sends no pose: the design says the switch "Uses this phone's location
   when you add or switch places". The walk's own geo fix is unchanged.
 - Place settings writes a place with `putPlaceChange` (`PUT /projects/:id` with `expectedUpdatedAt`, TAM-7) and
-  deletes it with `DELETE /projects/:id`, after its rooms' scans (the server refuses a place that holds scans).
+  deletes an empty place with `DELETE /projects/:id`. Home never deletes scans from the cached list. A scan may
+  have moved, or the server may refuse to remove a parent place (`tests/mock-footprint-settings.spec.ts`).
 - Settings is a page (`openPage`) with Back named Home. Its sub-pages are pages with Back named Settings. Confirms
   are `confirmSheet`.
 
@@ -106,7 +107,7 @@ None.
 - [x] Unit: the copy of each page and state; each row's value from the state it reads; the switches write their
   keys; Delete photos counts the walks the ledger holds (`footprint_settings` and `deleteConfirmed` in
   `wp-15b-keyframe-controller`). Place settings' rows, the marks and the fixes read from a place, Delete place's
-  requests in their order with each refusal, the Name and Type sheets and the menu (`footprint_place_settings`, 15).
+  single request and each refusal, the Name and Type sheets and the menu (`footprint_place_settings`).
 - [x] Browser (`?mock=`): Settings from Home, each sub-page and Back, the Photos for 3D switch, the theme, dark and
   light at 411 x 960. More and Place settings: the menu with the keyboard, every row's value, Name and Type saved on
   the version read, Delete place kept and then done, dark and light (`mock-footprint-settings`, 18 tests).
@@ -162,10 +163,9 @@ None.
   applied (`registerApplyState` is ready). None has no chevron. A world that couldn't be read draws no row.
 - Q: The Name and Type sheets have no design. A: New place's field and chips under the row's title, with Save. The
   same type, or the same name, closes the sheet without a write.
-- Q: Delete place's failures and its done toast have no words in the design. A: "Home deleted." in the form of
-  "Cabinet moved." Each refusal gets a fact then a fix: no connection, places inside it, scans still being
-  deleted (a scan a job was working on answers 202 and goes when the job stops, so the place is asked for again six
-  times, 2 s apart), or the server kept something. OPEN for the owner to word.
+- Delete place waits for this phone's pending scans and calibration to sync. A refusal leaves scans intact and
+  requires fresh confirmation. “Home deleted.” follows a server acknowledgement
+  (`tests/unit/node/footprint_place_settings.test.ts`, `tests/unit/node/wp-place-frame-sync.test.ts`).
 - Q: Who gets which rows? A: More only for a place on the server (not the Home a first save will create). Name and
   Type for the account's own places and ones shared with it to edit. Delete place for its own only. After a delete,
   Home opens the first place left, or the first-place Home when none is.

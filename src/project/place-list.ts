@@ -107,48 +107,28 @@ export const PLACE_KIND_BY_WORD: Readonly<Record<string, PlaceKind>> = {
 }
 
 /** Why a place wasn't deleted. */
-export type PlaceDeletionProblem = 'needs-connection' | 'has-places' | 'still-deleting' | 'refused'
+export type PlaceDeletionProblem = 'needs-connection' | 'has-places' | 'has-scans' | 'pending' | 'refused'
 
 export type PlaceDeletion = { ok: true } | { ok: false, reason: PlaceDeletionProblem }
 
-/** How many times the place is asked for again while a scan it held is still being deleted, then how long apart. */
-export const DELETE_PLACE_TRIES = 6
-export const DELETE_PLACE_WAIT_MS = 2000
-
 /**
- * Deletes a place from the server (Place settings > Delete place, A31). The server refuses a place that holds scans, so
- * its scans go first, one `DELETE /scans/:filename` each, then `DELETE /projects/:id`. A scan is deleted when it
- * answers 200 or 404. One a job is working on answers 202 and goes when the job stops, so the place is asked for again
- * a few times while the server still counts it. Never queued for later, as New place isn't.
- *
- * A scan the server kept (409 after a resave, or any other refusal) stops it there, with the place and its other scans
- * as they are. A place with places inside it is refused by the server until they are taken out of it.
+ * Only the server can tell whether the place is empty. Never issue global scan deletes from a cached world:
+ * another device may have moved the scans, or the server may refuse to remove a parent place. Do not retry a
+ * destructive request after a conflict. The person must see the new state and confirm again.
  */
 export async function deletePlace(
   projectId: string,
-  filenames: readonly string[],
   send: (method: 'DELETE', path: string) => Promise<Response | null>,
-  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  pending: () => Promise<boolean>,
 ): Promise<PlaceDeletion> {
-  let ending = false
-  for (const filename of filenames) {
-    const response = await send('DELETE', `/scans/${encodeURIComponent(filename)}`)
-    if (!response) return { ok: false, reason: 'needs-connection' }
-    if (response.status === 202) ending = true
-    else if (!response.ok && response.status !== 404) return { ok: false, reason: 'refused' }
-  }
-  for (let attempt = 1; ; attempt += 1) {
-    const response = await send('DELETE', `/projects/${encodeURIComponent(projectId)}`)
-    if (!response) return { ok: false, reason: 'needs-connection' }
-    // 404: the place is gone already.
-    if (response.ok || response.status === 404) return { ok: true }
-    if (response.status !== 409) return { ok: false, reason: 'refused' }
-    const body = await response.json().catch(() => null) as { childCount?: unknown, scanCount?: unknown } | null
+  if (await pending().catch(() => true)) return { ok: false, reason: 'pending' }
+  const response = await send('DELETE', `/projects/${encodeURIComponent(projectId)}`)
+  if (!response) return { ok: false, reason: 'needs-connection' }
+  const body = await response.json().catch(() => null) as { ok?: unknown, childCount?: unknown, scanCount?: unknown } | null
+  if (response.status === 200 && body?.ok === true) return { ok: true }
+  if (response.status === 409) {
     if (typeof body?.childCount === 'number' && body.childCount > 0) return { ok: false, reason: 'has-places' }
-    // A scan count with no scan still ending is a scan the world didn't list: asking again won't change it.
-    if (typeof body?.scanCount === 'number' && !ending) return { ok: false, reason: 'refused' }
-    // A scan still ending, a map job or scans being handed over: each says to try again in a moment.
-    if (attempt >= DELETE_PLACE_TRIES) return { ok: false, reason: 'still-deleting' }
-    await wait(DELETE_PLACE_WAIT_MS)
+    if (typeof body?.scanCount === 'number' && body.scanCount > 0) return { ok: false, reason: 'has-scans' }
   }
+  return { ok: false, reason: 'refused' }
 }

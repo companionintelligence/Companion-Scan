@@ -438,6 +438,17 @@ test('two tabs writing the same Place at the same moment cannot lose the frame, 
   }
 })
 
+test('forgetting a deleted server Place preserves scans and calibrations added during the request', async () => {
+  const { store } = await opened()
+  await store.updateProject(place('proj-1'))
+  await store.putPendingFrame({ projectId: 'proj-1', frame: F1, expectedRevision: 0, syncState: 'pending', recordedAt: 1, updatedAt: 1, attempts: 0 })
+  await store.addScan({ projectId: 'proj-1', sessionId: 'sess-1', name: 'one', status: 'draft', capturedAt: 1 })
+  await store.forgetProjectMirror('proj-1')
+  assert.equal(await store.getProject('proj-1'), null)
+  assert.equal((await store.getPendingFrame('proj-1'))?.syncState, 'pending')
+  assert.equal((await store.getScanBySession('sess-1'))?.name, 'one')
+})
+
 test('deleting a Place from the mirror takes its waiting frame and its scans with it, and leaves another Place\'s alone', async () => {
   const { store } = await opened()
   await store.updateProject(place('proj-1'))

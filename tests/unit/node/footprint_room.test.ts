@@ -12,8 +12,8 @@ import { readInventory, roomModel, rowObjectId, thingIsUnsure, type InventoryThi
 import { readServerStages, type ServerStages } from '../../../src/shared/server-capabilities.ts'
 import {
   buildingNews,
-  deleteRoomBody,
-  deleteRoomTitle,
+  removeRoomBody,
+  removeRoomTitle,
   deleteScanBody,
   isThisA,
   notesNudge,
@@ -115,10 +115,9 @@ test('A18\'s words, as the design writes them', () => {
   assert.equal(showAllThings(18), 'Show all 18 things')
   assert.equal(notOnServer('beta-red'), 'Not on beta-red. Whoever set up beta-red can add it.')
   assert.equal(notesNudge('Home'), 'Notes are for you and the people you share Home with.')
-  assert.equal(deleteRoomTitle('Living room'), 'Delete Living room?')
-  assert.equal(deleteRoomBody(2, 18, 'beta-red'), 'Its 2 scans with their photos and its 18 things are deleted from beta-red. This can\'t be undone.')
-  assert.equal(deleteRoomBody(1, 0, 'beta-red'), 'Its 1 scan with its photos is deleted from beta-red. This can\'t be undone.')
-  assert.equal(deleteScanBody(18, 'beta-red'), 'Its photos and its 18 things are deleted from beta-red. This can\'t be undone.')
+  assert.equal(removeRoomTitle('Living room'), 'Remove Living room?')
+  assert.equal(removeRoomBody('Home'), 'This removes the room from Home. Its scans and photos stay in Home under “No room set”.')
+  assert.equal(deleteScanBody('walk.glb', 18, 'beta-red'), "This permanently deletes walk.glb, its photos and its 18 things from beta-red, even if the scan moves to another room or place.")
   assert.equal(ROOM_COPY.notFound, 'Named from a photo. Its place in the room wasn\'t found.')
   assert.equal(ROOM_COPY.noNotes, 'No notes yet.')
   assert.equal(ROOM_COPY.planCaption, 'Rough plan from your walk')

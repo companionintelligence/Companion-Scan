@@ -353,6 +353,11 @@ export class ProjectStore {
     const scans = await this.listScans(projectId)
     for (const s of scans) await this._delete(SCANS_STORE, s.scanId)
     await this._delete(PENDING_FRAME_STORE, projectId)
+    await this.forgetProjectMirror(projectId)
+  }
+
+  /** Drop only cached server data. A scan or calibration may have arrived while the server was deleting a Place. */
+  async forgetProjectMirror(projectId: string): Promise<void> {
     await this._delete(THINGS_STORE, projectId)
     await this._delete(PROJECTS_STORE, projectId)
   }

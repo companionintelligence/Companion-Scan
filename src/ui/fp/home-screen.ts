@@ -30,7 +30,7 @@ import { thingRows, type ThingAnswer } from './thing-rows.ts'
 import { openPlaceSettings, type PlaceSettingsPage, type PlaceSettingsView } from './place-settings.ts'
 import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlaceCard, type PlaceSwitcher, type PlacesView } from './places.ts'
 import { openRoomPage, type RoomPage, type RoomPageHandlers, type RoomPageView } from './room-page.ts'
-import { notChanged, ROOM_COPY, roomDeleted } from './room-copy.ts'
+import { notChanged, ROOM_COPY, roomRemoved } from './room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText } from './settings-copy.ts'
 import { showToast, type ToastOptions } from './toast.ts'
 import { LINE_UP_COPY, linedUpWith, placedByHand } from './view-copy.ts'
@@ -142,7 +142,7 @@ export interface HomeScreen {
   share(): void
   /** Place settings for the place Home shows (More > Place settings). */
   openPlaceSettings(): void
-  /** Asks, then deletes the place Home shows with its scans (More > Delete place, or Place settings'). */
+  /** Asks, then deletes the empty place Home shows (More > Delete place, or Place settings'). */
   deletePlace(): Promise<void>
   /**
    * Finish's Change (0009): the switcher over the Finish sheet, on the walk's place. Resolves with the place picked for
@@ -510,10 +510,13 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   }
 
   /** Writes a change to the place Home shows. Resolves with the words for the sheet, or null once it is saved. */
-  const writePlace = async (change: (place: Project) => Project): Promise<string | null> => {
+  const writePlace = async (change: (place: Project) => Project, retryOnConflict = true): Promise<string | null> => {
     const place = options.selected()
     if (!place) return PLACE_SETTINGS_COPY.notSaved
-    const response = await putPlaceChange(options.putPlace, place, (base) => withoutAccess(change(base)))
+    // Never replay a room removal over a newer version that wasn't in the confirmation.
+    const response = retryOnConflict
+      ? await putPlaceChange(options.putPlace, place, (base) => withoutAccess(change(base)))
+      : await options.putPlace({ ...withoutAccess(change(place)), expectedUpdatedAt: place.updatedAt })
     const saved = response ? await readCreatedPlace(response) : null
     if (!saved?.ok) return PLACE_SETTINGS_COPY.notSaved
     // The server's record, with what this account may do with it as the list said.
@@ -542,35 +545,40 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   const removePlace = async (): Promise<void> => {
     const place = options.selected()
     if (!place || deleting || !canDeletePlace(place)) return
-    const known = worlds.get(place.projectId) ?? null
-    const model = homeModel(place, known, waiting, filed(place))
-    const rooms = model.rooms.filter((room) => room.id !== NO_ROOM_ID).length
+    const openedOn = options.server().address
     const yes = await confirmSheet(doc, {
       title: deletePlaceTitle(place.name),
-      body: deletePlaceBody(rooms, known?.scans.length ?? 0, model.things, options.serverName()),
+      body: deletePlaceBody(options.serverName()),
       action: PLACE_SETTINGS_COPY.deletePlace,
     })
-    if (!yes) return
+    if (!yes || deleting) return
     deleting = true
     render()
-    // Its scans go first, so its world is read now if it wasn't. A place whose world can't be read is asked for alone:
-    // the server says whether it still holds scans.
-    if (!known) await readWorld(place.projectId)
-    const files = worlds.get(place.projectId)?.scans.map((scan) => scan.filename) ?? []
-    const result = await deletePlace(place.projectId, files, (method, path) => options.remove(method, path))
+    const result = await deletePlace(place.projectId, (method, path) => {
+      const selected = options.selected()
+      if (selected?.projectId !== place.projectId || !canDeletePlace(selected) || options.server().address !== openedOn) {
+        return Promise.resolve(null)
+      }
+      return options.remove(method, path)
+    }, async () => {
+      const [unsent, frame] = await Promise.all([options.waiting(), store?.getPendingFrame(place.projectId)])
+      return !!frame || unsent.some((scan) => scan.projectId === place.projectId)
+    })
     deleting = false
     if (!result.ok) {
-      // Some of its scans may be gone: what is left is read again.
+      // The server may have newer membership than the last read.
       worlds.delete(place.projectId)
       showToast(doc, { message: placeNotDeletedText(place.name, result.reason), kind: 'err' })
       void refresh()
       return
     }
-    await store?.deleteProject(place.projectId).catch(() => undefined)
+    await store?.forgetProjectMirror(place.projectId).catch(() => undefined)
     places = places.filter((candidate) => candidate.projectId !== place.projectId)
     worlds.delete(place.projectId)
-    settings?.close()
-    options.select(places[0] ?? null)
+    if (options.selected()?.projectId === place.projectId) {
+      settings?.close()
+      options.select(places[0] ?? null)
+    }
     render()
     showToast(doc, { message: placeDeletedText(place.name), kind: 'ok' })
     void refresh()
@@ -702,6 +710,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
 
   const roomHandlers = (place: Project): RoomPageHandlers => {
     const server = (): string => options.serverName()
+    const openedOn = options.server().address
     const lead = (): string | null => roomView()?.model.lead?.scanId ?? null
     const worldPath = (rest: string): string => `/worlds/${encodeURIComponent(`project-${place.projectId}`)}${rest}`
     const reread = async (): Promise<void> => {
@@ -726,35 +735,53 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       addThing: () => options.openScan?.(place.projectId, lead(), false, { add: '1' }),
       download: (scan) => options.download?.(scan.filename),
       deleteScan: async (scan) => {
+        // The person asked to delete this specific scan on the server. Catch a stale selection before
+        // issuing the global request. This read cannot prevent a subsequent concurrent move.
+        const read = await readPlaceWorld(place.projectId)
+        const selected = options.selected()
+        if (!read.ok || selected?.projectId !== place.projectId || !canEditPlace(selected) ||
+          options.server().address !== openedOn || roomId === null) return notChanged(server())
+        const model = roomModel({ place: selected, world: read.value, roomId })
+        const item = read.value.scans.find((candidate) => candidate.scanId === scan.scanId)
+        if ((item?.projectId && item.projectId !== place.projectId) || !model?.scans.some((candidate) =>
+          candidate.scanId === scan.scanId && candidate.filename === scan.filename && candidate.capturedAt === scan.capturedAt)) {
+          worlds.set(place.projectId, read.value)
+          render()
+          return ROOM_COPY.scanChanged
+        }
         const response = await options.remove('DELETE', `/scans/${encodeURIComponent(scan.filename)}`)
-        if (!response || (!response.ok && response.status !== 404)) return notChanged(server())
-        showToast(doc, { message: ROOM_COPY.scanDeleted, kind: 'ok' })
+        const result = await response?.json().catch(() => null) as { ok?: boolean, filename?: string, pending?: boolean } | null
         await reread()
+        if (!response || result?.ok !== true || result.filename !== scan.filename) return notChanged(server())
+        const pending = response.status === 202 && result.pending === true
+        if (!pending && response.status !== 200) return notChanged(server())
+        showToast(doc, { message: pending ? ROOM_COPY.scanPending : ROOM_COPY.scanDeleted, kind: pending ? 'info' : 'ok' })
         return null
       },
       rename: (name) => writePlace((base) => ({
         ...base,
         areas: (base.areas ?? []).map((area) => (area.areaId === roomId ? { ...area, name } : area)),
       })),
-      deleteRoom: async () => {
-        const model = roomView()?.model
-        if (!model) return
-        const name = model.room.name ?? ''
-        for (const scan of model.scans) {
-          const response = await options.remove('DELETE', `/scans/${encodeURIComponent(scan.filename)}`)
-          if (!response || (!response.ok && response.status !== 404)) {
-            showToast(doc, { message: notChanged(server()), kind: 'err' })
-            await reread()
-            return
-          }
+      removeRoom: async (gone, name) => {
+        const selected = options.selected()
+        const area = selected?.areas?.find((candidate) => candidate.areaId === gone)
+        if (gone === NO_ROOM_ID || gone !== roomId || selected?.projectId !== place.projectId ||
+          !canEditPlace(selected) || options.server().address !== openedOn || area?.name !== name || area.kind === 'site') {
+          showToast(doc, { message: notChanged(server()), kind: 'err' })
+          return
         }
-        const gone = model.room.id
-        const words = gone === NO_ROOM_ID ? null : await writePlace((base) => ({
+        if (selected.areas?.some((candidate) => candidate.parentAreaId === gone)) {
+          showToast(doc, { message: ROOM_COPY.linkedRoom, kind: 'err' })
+          return
+        }
+        // Home groups scans whose area is gone under No room set. Removing a room must never issue
+        // file deletes, including when its scans have moved elsewhere since the page opened.
+        const words = await writePlace((base) => ({
           ...base,
-          areas: (base.areas ?? []).filter((area) => area.areaId !== gone),
-        }))
-        roomPage?.close()
-        showToast(doc, { message: words ?? roomDeleted(name), kind: words ? 'err' : 'ok' })
+          areas: (base.areas ?? []).filter((candidate) => candidate.areaId !== gone),
+        }), false)
+        if (!words && roomId === gone) roomPage?.close()
+        showToast(doc, { message: words ?? roomRemoved(name), kind: words ? 'err' : 'ok' })
         worlds.delete(place.projectId)
         void refresh()
       },
