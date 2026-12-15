@@ -14,10 +14,11 @@ import type { BackStack } from './back-stack.ts'
 import { fpButton } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
-import { fpEmptyPlan, fpFootprint } from './footprint.ts'
+import { drawFootprint, fpEmptyPlan } from './footprint.ts'
 import { openMenu } from './menu.ts'
 import { openPage } from './page.ts'
 import { fpPill } from './pill.ts'
+import { PlanZoom } from './plan-zoom.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from './problem-copy.ts'
 import {
   buildingNews,
@@ -132,6 +133,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   let tiles: RoomTiles | null = null
   let tilesOf: string | null = null
   let dotsDrawn = ''
+  const zoom = new PlanZoom()
   /** Both drawings are laid out for the frame's size, so a turned phone draws them again. */
   const drawPlan = (): void => {
     const width = plan.clientWidth
@@ -142,7 +144,16 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     if (tiles) {
       dotsDrawn = ''
       plan.removeAttribute('aria-hidden')
-      plan.replaceChildren(fpFootprint(doc, planRoom(view.model.room.name ?? '', tiles, view.model.onPlan), { preset: 'plan', width, height }))
+      const { svg, info } = drawFootprint(doc, planRoom(view.model.room.name ?? '', tiles, view.model.onPlan), { preset: 'plan', width, height, view: zoom.view })
+      zoom.drawn(info.tile)
+      const drawing = plan.querySelector<HTMLElement>(':scope > .fp-footprint')
+      if (drawing) {
+        drawing.replaceChildren(svg)
+        return
+      }
+      const made = h(doc, 'div', 'fp-footprint is-plan', {}, [svg])
+      plan.replaceChildren(made)
+      zoom.attach(made, drawPlan)
       return
     }
     plan.setAttribute('aria-hidden', 'true')
@@ -151,13 +162,19 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     plan.replaceChildren(h(doc, 'div', 'fp-plan-dots', {}, [fpEmptyPlan(doc, { width, height })]))
   }
   const win = doc.defaultView
-  if (win && 'ResizeObserver' in win) new win.ResizeObserver(drawPlan).observe(plan)
+  if (win && 'ResizeObserver' in win) {
+    new win.ResizeObserver(() => {
+      zoom.reset()
+      drawPlan()
+    }).observe(plan)
+  }
   const readTiles = (scan: RoomScan | null): void => {
     // The plan is of a walk. A video, photos or a tripod gives a shape with no floor walked (0014).
     const filename = scan?.built && scan.upload === null ? scan.filename : null
     if (tilesOf === filename || view.offline) return
     tilesOf = filename
     tiles = null
+    zoom.reset()
     if (filename === null) return
     void (handlers.roomTiles?.(filename) ?? Promise.resolve(null)).then((read) => {
       if (tilesOf !== filename || !page.open || !read) return

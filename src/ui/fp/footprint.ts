@@ -21,6 +21,7 @@ import {
   type TileState,
 } from '../../capture/footprint-tiles.ts'
 import { h, uid } from './dom.ts'
+import { WHOLE_PLAN, type PlanView } from './plan-zoom.ts'
 import { manropeMeasure, type MeasureText } from './text-width.ts'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -97,6 +98,8 @@ export interface FootprintOptions {
   verdictReady?: boolean
   /** False when the pose can't be trusted for a direction (8th Wall): the name leaves the direction out. */
   directionTrusted?: boolean
+  /** Looked at closer (./plan-zoom.ts). Names, dots and lines keep their size and what is in view is named. */
+  view?: PlanView
   /** The screen-reader name, instead of the drawing's own. */
   alt?: string
   measure?: MeasureText
@@ -156,6 +159,9 @@ export const FOOTPRINT_LEGEND = {
 
 export const FOOTPRINT_PAUSED = 'Paused'
 export const FOOTPRINT_SCALE_LABEL = '1 m'
+/** The bar of a plan zoomed in so far that a metre is wider than the design's longest bar, 110 px. */
+export const FOOTPRINT_HALF_SCALE_LABEL = '50 cm'
+const SCALE_BAR_MAX_PX = 110
 export const FOOTPRINT_NORTH = 'N'
 export const FOOTPRINT_START = 'Start'
 
@@ -461,7 +467,8 @@ export function drawFootprint(doc: Document, input: FootprintRoom, options: Foot
   const o = resolve(options)
   const measure = options.measure ?? manropeMeasure(doc)
   const room = o.fit ? cropAround(input, o.fit[1]) : input
-  const { W, H, t } = sizeOf(o, room.cols, room.rows, measure)
+  const { W, H, t: whole } = sizeOf(o, room.cols, room.rows, measure)
+  let t = whole
   const rw = room.cols * t
   const rh = room.rows * t
   const reserveB = o.scale && o.scaleAt === 'bottom' ? 20 : 0
@@ -477,6 +484,12 @@ export function drawFootprint(doc: Document, input: FootprintRoom, options: Foot
   if (o.align === 'left') oy = o.pad
   ox = Math.round(ox)
   oy = Math.round(oy)
+  const view = options.view ?? WHOLE_PLAN
+  if (view.scale > 1) {
+    t *= view.scale
+    ox = ox * view.scale + view.x
+    oy = oy * view.scale + view.y
+  }
 
   const svg = svgEl(doc, 'svg', {
     class: 'fp-footprint-svg',
@@ -494,8 +507,8 @@ export function drawFootprint(doc: Document, input: FootprintRoom, options: Foot
   else if (live) gap = gapDirection(room).dir
   const info: FootprintInfo = { share, gap, things: 0, names: [], label: '', wallMid: null, tile: t }
 
-  if (t > 0) drawRoom(doc, svg, room, o, { W, H, t, ox, oy }, info, measure)
-  if (o.compass !== undefined) drawCompass(doc, svg, W, o.pad, o.compass, o.compassStart ? FOOTPRINT_START : FOOTPRINT_NORTH)
+  if (t > 0) drawRoom(doc, svg, room, o, { W, H, t, ox, oy, zoomed: view.scale > 1 }, info, measure)
+  if (o.compass !== undefined) drawCompass(doc, svg, W, o.pad, o.compass, o.compassStart ? FOOTPRINT_START : FOOTPRINT_NORTH, view.scale > 1)
 
   let label = options.alt
   if (!label) {
@@ -515,11 +528,11 @@ function drawRoom(
   svg: Element,
   room: FootprintRoom,
   o: Resolved,
-  at: { W: number, H: number, t: number, ox: number, oy: number },
+  at: { W: number, H: number, t: number, ox: number, oy: number, zoomed: boolean },
   info: FootprintInfo,
   measure: MeasureText,
 ): void {
-  const { W, H, t, ox, oy } = at
+  const { W, H, t, ox, oy, zoomed } = at
   const tileAt = (x: number, y: number): TileState | null => {
     const c = Math.floor(x)
     const r = Math.floor(y)
@@ -592,11 +605,15 @@ function drawRoom(
     obstacles.push({ x: ax - 10 * s, y: ay - 10 * s, w: 20 * s, h: 20 * s, id: '_you' })
   }
 
+  if (o.walls) info.wallMid = drawWalls(doc, svg, room, ox, oy, t, o.wallTap)
+
   // The 1 m bar.
   const bounds = { x: 3, y: 3, w: W - 6, h: H - 6 }
   if (o.scale) {
-    const L = 2 * t
-    const lw2 = measure(FOOTPRINT_SCALE_LABEL, 13) + 6
+    const half = zoomed && 2 * t > SCALE_BAR_MAX_PX
+    const L = half ? t : 2 * t
+    const said = half ? FOOTPRINT_HALF_SCALE_LABEL : FOOTPRINT_SCALE_LABEL
+    const lw2 = measure(said, 13) + 6
     let sx: number
     let sy: number
     if (o.scaleAt === 'bottom') {
@@ -608,19 +625,28 @@ function drawRoom(
       sy = oy + room.rows * t - 7
     }
     const sg = svgEl(doc, 'g', { class: 'fp-scale-bar' }, svg)
+    // Zoomed in, the tiles run under the bar, so it keeps to the corner on a plate.
+    if (zoomed) {
+      sx = W - o.pad - L - lw2
+      sy = H - o.pad - 7
+      svgEl(doc, 'rect', { x: r2(sx - 8), y: r2(sy - 12), width: r2(L + lw2 + 14), height: 24, rx: 6, class: 'fp-zoom-plate' }, sg)
+    }
     svgEl(doc, 'path', {
       d: `M${r2(sx)} ${r2(sy - 4)} V${r2(sy + 4)} M${r2(sx)} ${r2(sy)} H${r2(sx + L)} M${r2(sx + L)} ${r2(sy - 4)} V${r2(sy + 4)}`,
       class: 'fp-scale',
     }, sg)
-    svgText(doc, { x: r2(sx + L + 6), y: r2(sy + 4.5), class: 'fp-scale-t' }, FOOTPRINT_SCALE_LABEL, sg)
-    obstacles.push({ x: sx - 2, y: sy - 9, w: L + lw2 + 6, h: 18, id: '_scale' })
+    svgText(doc, { x: r2(sx + L + 6), y: r2(sy + 4.5), class: 'fp-scale-t' }, said, sg)
+    obstacles.push(zoomed
+      ? { x: sx - 8, y: sy - 12, w: L + lw2 + 14, h: 24, id: '_scale' }
+      : { x: sx - 2, y: sy - 9, w: L + lw2 + 6, h: 18, id: '_scale' })
   }
-
-  if (o.walls) info.wallMid = drawWalls(doc, svg, room, ox, oy, t, o.wallTap)
+  if (zoomed && o.compass !== undefined) obstacles.push({ ...compassPlate(W, o.pad), id: '_compass' })
 
   // Names: up to 8, biggest and surest first, never overlapping.
   if (o.names !== false && shown.length) {
-    const want = namedThings(shown, o.names)
+    // Zoomed in, the names go to the things in view.
+    const inView = zoomed ? shown.filter((th) => inside({ x: ox + th.x * t, y: oy + th.y * t, w: 0, h: 0 }, bounds)) : shown
+    const want = namedThings(inView, o.names)
     const labelBounds = o.labelRoom ? { x: 0, y: 0, w: W, h: H } : bounds
     const placed = placeLabels(doc, svg, want.map((th) => ({
       id: th.id,
@@ -647,11 +673,18 @@ function drawRoom(
   }
 }
 
+/** The plate under the arrow and its word once the tiles of a zoomed plan run under them. */
+const compassPlate = (W: number, pad: number): Box => ({ x: W - pad - 31, y: pad - 5, w: 42, h: 50 })
+
 /** An arrow pointing north, or the way the walk started, with its word under it: top right, turned `deg` clockwise from the top of the plan. */
-function drawCompass(doc: Document, svg: Element, W: number, pad: number, deg: number, word: string): void {
+function drawCompass(doc: Document, svg: Element, W: number, pad: number, deg: number, word: string, plated: boolean): void {
   const cx = W - pad - 10
   const cy = pad + 11
   const g = svgEl(doc, 'g', { class: 'fp-compass', 'aria-hidden': 'true' }, svg)
+  if (plated) {
+    const { x, y, w, h: height } = compassPlate(W, pad)
+    svgEl(doc, 'rect', { x: r2(x), y: r2(y), width: w, height, rx: 6, class: 'fp-zoom-plate' }, g)
+  }
   const a = svgEl(doc, 'g', { transform: `translate(${r2(cx)} ${r2(cy)}) rotate(${r2(deg)})` }, g)
   svgEl(doc, 'path', { d: 'M0 9 V-4', class: 'fp-compass-needle' }, a)
   svgEl(doc, 'path', { d: 'M0 -11 L5 -2.5 L-5 -2.5 Z', class: 'fp-compass-arrow' }, a)
@@ -729,6 +762,8 @@ export interface PlacePlanOptions {
   dotTile?: number
   alt?: string
   measure?: MeasureText
+  /** Looked at closer (./plan-zoom.ts): names and dots keep their size. */
+  view?: PlanView
   /** The plan's extent in tiles. Kept while a room is dragged (A26), so the plan holds still under the finger. */
   bounds?: { minX: number, minY: number, maxX: number, maxY: number }
 }
@@ -765,8 +800,14 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
   let t = rooms.length ? (W - 2 * pad) / spanX : 0
   const H = options.height ?? Math.round(spanY * t + 2 * pad)
   if (rooms.length) t = Math.min(t, (H - 2 * pad) / spanY)
-  const offX = (W - spanX * t) / 2 - minX * t
-  const offY = (H - spanY * t) / 2 - minY * t
+  let offX = (W - spanX * t) / 2 - minX * t
+  let offY = (H - spanY * t) / 2 - minY * t
+  const view = options.view ?? WHOLE_PLAN
+  if (view.scale > 1) {
+    t *= view.scale
+    offX = offX * view.scale + view.x
+    offY = offY * view.scale + view.y
+  }
 
   const svg = svgEl(doc, 'svg', { class: 'fp-footprint-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img' }) as SVGSVGElement
   const obstacles: Obstacle[] = []

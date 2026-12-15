@@ -14,6 +14,7 @@ import { SHARE_COPY, shareTitle } from '../src/ui/fp/share-copy'
 import { openingRoom, VIEW_COPY } from '../src/ui/fp/view-copy'
 import { planObjectRevert } from '../src/world/object-revert'
 import { PIXEL, roomGlb, type GlbThing } from './support/room-glb'
+import { pageZoom, pinch } from './support/touch'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -292,6 +293,17 @@ test.describe('The 3D view of a room', () => {
     await expect(page.locator('#room-view-plan-rough svg')).toBeVisible()
     await expect(page.locator('#room-view-plan')).toContainText(VIEW_COPY.roughCaption)
     await shot(page, 'A21a-rough-plan')
+    // Two fingers zoom the plan, not the page. Its bar and arrow stay in the corners.
+    const frame = page.locator('#room-view-plan-rough > .fp-footprint')
+    const box = (await frame.boundingBox())!
+    const tile = async () => (await frame.locator('.fp-tiles rect').first().boundingBox())!.width
+    const whole = await tile()
+    await pinch(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 80, 160)
+    await expect(frame).toHaveClass(/is-zoomed/)
+    await expect.poll(tile).toBeGreaterThan(whole * 1.5)
+    expect(await pageZoom(page)).toBe(1)
+    await expect(frame.locator('.fp-zoom-plate')).toHaveCount(2)
+    await shot(page, 'A21a-rough-plan-zoomed')
     await page.locator('#room-view-top').getByRole('radio', { name: VIEW_COPY.floorPlan }).click()
     await expect(page.locator('#room-view-plan-none')).toContainText(VIEW_COPY.planNotBuilt)
     await shot(page, 'A21c-not-built')

@@ -8,7 +8,8 @@
 import { backStack, type BackStack, type LayerHandle } from '../ui/fp/back-stack.ts'
 import { fpButton } from '../ui/fp/button.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
-import { fpFootprint, fpPlacePlan, type FootprintRoom, type PlacedRoom } from '../ui/fp/footprint.ts'
+import { drawFootprint, drawPlacePlan as placePlanSvg, type FootprintRoom, type PlacedRoom } from '../ui/fp/footprint.ts'
+import { PlanZoom } from '../ui/fp/plan-zoom.ts'
 import { photoOf, ROOM_COPY } from '../ui/fp/room-copy.ts'
 import { fpSegmented } from '../ui/fp/segmented.ts'
 import { openSheet, type SheetHandle } from '../ui/fp/sheet.ts'
@@ -452,6 +453,21 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   }
 
   // ── Plan (A21) ─────────────────────────────────────────────────────────────
+  const planZoom = new PlanZoom()
+
+  /** A plan that zooms under two fingers: `draw` makes it again for what is looked at. */
+  function zoomedPlan(kind: 'plan' | 'place', draw: () => { svg: SVGSVGElement, tile: number }): HTMLElement {
+    const drawing = h(doc, 'div', `fp-footprint is-${kind}`)
+    const redraw = (): void => {
+      const { svg, tile } = draw()
+      drawing.replaceChildren(svg)
+      planZoom.drawn(tile)
+    }
+    redraw()
+    planZoom.attach(drawing, redraw)
+    return drawing
+  }
+
   function drawPlan(which: 'rough' | 'floor', tapped?: number): void {
     if (home) {
       drawPlacePlan()
@@ -470,6 +486,8 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       onChange: (index) => drawPlan(index === 0 ? 'rough' : 'floor'),
     }))
     planStage.replaceChildren()
+    // A tapped wall is drawn where the plan was being looked at. Anything else starts from the whole plan.
+    if (tapped === undefined) planZoom.reset()
     if (!view) {
       planStage.append(h(doc, 'p', 'room-view-plan-caption', {}, [VIEW_COPY.planNotBuilt]))
       return
@@ -477,9 +495,12 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     const width = Math.max(200, Math.min(planStage.clientWidth || doc.documentElement.clientWidth || 411, 520) - 32)
     if (which === 'rough') {
       planStage.append(
-        h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-rough' }, [fpFootprint(doc, { ...view.room, walls: undefined }, {
-          preset: 'plan', state: 'ready', width, height: Math.round(width * 0.9), names: 8, scale: true, scaleAt: 'bottom',
-          compass: view.compass.deg, compassStart: !view.compass.north,
+        h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-rough' }, [zoomedPlan('plan', () => {
+          const { svg, info } = drawFootprint(doc, { ...view.room, walls: undefined }, {
+            preset: 'plan', state: 'ready', width, height: Math.round(width * 0.9), names: 8, scale: true, scaleAt: 'bottom',
+            compass: view.compass.deg, compassStart: !view.compass.north, view: planZoom.view,
+          })
+          return { svg, tile: info.tile }
         })]),
         h(doc, 'p', 'room-view-plan-caption', {}, [VIEW_COPY.roughCaption]),
       )
@@ -497,9 +518,12 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       ]))
       return
     }
-    const drawing = fpFootprint(doc, view.room, {
-      preset: 'plan', state: 'ready', width, height: Math.round(width * 0.9), names: false, walls: true, tileOpacity: 0.25,
-      ...(tapped === undefined ? {} : { wallTap: tapped }),
+    const drawing = zoomedPlan('plan', () => {
+      const { svg, info } = drawFootprint(doc, view.room, {
+        preset: 'plan', state: 'ready', width, height: Math.round(width * 0.9), names: false, walls: true, tileOpacity: 0.25,
+        ...(tapped === undefined ? {} : { wallTap: tapped }), view: planZoom.view,
+      })
+      return { svg, tile: info.tile }
     })
     // A wall is a 3 px line: a tap picks the nearest one within 24 px.
     drawing.addEventListener('click', (event) => {
@@ -537,8 +561,11 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       return
     }
     const width = Math.max(200, Math.min(planStage.clientWidth || doc.documentElement.clientWidth || 411, 520) - 32)
+    planZoom.reset()
     planStage.append(
-      h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-place' }, [fpPlacePlan(doc, view.rooms, { place: host.roomName(), width, height: Math.round(width * 1.1) })]),
+      h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-place' }, [
+        zoomedPlan('place', () => placePlanSvg(doc, view.rooms, { place: host.roomName(), width, height: Math.round(width * 1.1), view: planZoom.view })),
+      ]),
       h(doc, 'p', 'room-view-plan-caption', {}, [VIEW_COPY.roughCaption]),
     )
   }

@@ -10,6 +10,7 @@ import { test, expect, type Page, type Route } from '@playwright/test'
 import { join } from 'node:path'
 import { ROOM_COPY, roomMeta } from '../src/ui/fp/room-copy'
 import { roomGlb } from './support/room-glb'
+import { doubleTap, moveFingers, pageZoom, pinch } from './support/touch'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -200,6 +201,56 @@ test.describe('The Room page', () => {
 
     await page.locator('#room-page-check .fp-row').first().getByRole('button', { name: ROOM_COPY.remove }).click()
     await expect(drawing.locator('.fp-dot')).toHaveCount(4)
+  })
+
+  test('A18: two fingers zoom the plan and not the page; one moves it, a double tap shows it all and then scrolls the page', async ({ page }) => {
+    await scanServer(page)
+    await page.route(/\/scans\/s-living\.glb$/, (route: Route) => (route.request().method() === 'GET'
+      ? route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb([]) })
+      : route.fallback()))
+    await openRoom(page)
+    const frame = page.locator('#room-page-plan > .fp-footprint')
+    const tile = frame.locator('.fp-seen').first()
+    await expect(tile).toBeVisible({ timeout: 15_000 })
+    const whole = (await tile.boundingBox())!
+    const box = (await page.locator('#room-page-plan').boundingBox())!
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    const scrolled = () => page.evaluate(() => [...document.querySelectorAll('*')].reduce((sum, el) => sum + el.scrollTop, 0))
+
+    await pinch(page, middle, 80, 150)
+    await expect(frame).toHaveClass(/is-zoomed/)
+    await expect.poll(async () => (await tile.boundingBox())!.width).toBeGreaterThan(whole.width * 1.5)
+    expect(await pageZoom(page), 'the page keeps its size').toBe(1)
+    const shots = process.env['SHOTS']
+    if (shots) await page.screenshot({ path: join(shots, 'A18-plan-zoomed.png') })
+
+    // Zoomed in, one finger moves the plan and the page stays where it is.
+    const before = (await tile.boundingBox())!
+    await moveFingers(page, [middle], [{ x: middle.x + 40, y: middle.y + 50 }])
+    await expect.poll(async () => (await tile.boundingBox())!.y).toBeGreaterThan(before.y + 20)
+    expect(await scrolled()).toBe(0)
+
+    // A double tap goes back to the whole plan and another zooms to the spot.
+    await doubleTap(page, middle)
+    await expect(frame).not.toHaveClass(/is-zoomed/)
+    await expect.poll(async () => Math.round((await tile.boundingBox())!.width)).toBe(Math.round(whole.width))
+    await page.waitForTimeout(400)
+    await doubleTap(page, middle)
+    await expect(frame).toHaveClass(/is-zoomed/)
+    await page.waitForTimeout(400)
+    await pinch(page, middle, 200, 40)
+    await expect(frame).not.toHaveClass(/is-zoomed/)
+
+    // The whole plan leaves one finger to the page, which scrolls.
+    await moveFingers(page, [middle], [{ x: middle.x, y: middle.y - 150 }])
+    await expect.poll(scrolled).toBeGreaterThan(50)
+    await expect(frame).not.toHaveClass(/is-zoomed/)
+
+    // Off the plan a pinch is the page's own, for anyone who needs it bigger (WCAG 1.4.4).
+    const caption = (await page.locator('#room-page-things').boundingBox())!
+    await pinch(page, { x: caption.x + caption.width / 2, y: caption.y + 12 }, 80, 160)
+    await expect.poll(() => pageZoom(page)).toBeGreaterThan(1.2)
+    await expect(frame).not.toHaveClass(/is-zoomed/)
   })
 
   test('A18: a model that can\'t be read leaves the empty plan, with no caption', async ({ page }) => {

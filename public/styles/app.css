@@ -2258,6 +2258,12 @@ html:has(> body.page-scan) .fp-stage {
    every drawing. A01's still Living room (room-art.ts) is the same drawing. */
 .page-scan .fp-footprint { position: relative; line-height: 0; }
 .page-scan .fp-footprint-svg { display: block; overflow: visible; }
+/* A plan that zooms (src/ui/fp/plan-zoom.ts). The frame takes the fingers, since the drawing in it is made again as they
+   move. The whole plan leaves one finger to the page, to scroll it. */
+.page-scan .fp-footprint.is-zoomable { touch-action: pan-x pan-y; }
+.page-scan .fp-footprint.is-zoomable > .fp-footprint-svg { pointer-events: none; }
+.page-scan .fp-footprint.is-zoomable.is-zoomed { touch-action: none; overflow: hidden; border-radius: var(--radius-xl); cursor: grab; }
+.page-scan .fp-footprint-svg .fp-zoom-plate { fill: var(--card); }
 .page-scan .fp-footprint-svg :is(.fp-seen, .fp-little) { fill: var(--scan-tile-seen); }
 .page-scan .fp-footprint-svg .fp-unseen { fill: none; stroke: var(--scan-tile-unseen); stroke-width: 1; }
 .page-scan .fp-footprint-svg .fp-casing { fill: none; stroke: var(--scan-fp-ink); stroke-linecap: round; stroke-linejoin: round; }

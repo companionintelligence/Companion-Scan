@@ -151,6 +151,8 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
   relocalization) a recovery? The old HUD said "Tracking was interrupted: parts may be shifted" for it. A: Yes. Both a
   loss that ends and a frame shift owe the line, and one within 8 s of the other is the same slip. Decided here,
   2026-12-15.
+- Q: Zooming the floor map (A10b). A: Two fingers zoom the map and not the page (0012). It goes on drawing the walk while
+  zoomed. The map is fitted to the sheet again as the walk grows, so a zoomed map shifts a little then.
 - Q: New tiles fade in over 150 ms. A: Not built. The panel's drawing is made whole every 500 ms, so every tile would
   fade each time; a fade needs the view to keep its tiles from one draw to the next. OPEN for the owner.
 - Q: The redraw "only when the grid changed" (Risks)? A: Your arrow moves every frame, so the panel is drawn every

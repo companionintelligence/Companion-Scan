@@ -134,6 +134,8 @@ the tap opens the editor on the room's newest scan (`openEditorOn`, `src/main.ts
   (`homeModel`'s `known`). Offline the phone's copy of it counts. Decided here, 2026-12-15.
 - Q: Place it on a row Spot not found. A: Placing a thing is the 3D view's (0012), so the row has no button yet.
 - Q: Share in the top bar. A: Sharing is 0015's; the bar has More alone until then.
+- Q: Zooming the plan. A: Two fingers zoom the plan and not the page (0012). While the whole plan shows, one finger on
+  it scrolls the page.
 - Q: Can look and Can comment. A: `GET /projects` never says either today (0004's open question), so every page is an
   editor's. OPEN for the owner.
 
