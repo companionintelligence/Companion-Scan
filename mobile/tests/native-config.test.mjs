@@ -36,6 +36,8 @@ test('a build with a forced AR runtime takes that runtime\'s own name, icon, pac
   // The meta tag vite.config.ts writes into the bundle cap sync copies in, and the folder laid over src/main.
   assert.match(gradle, /<meta name="scan-ar-runtime" content="\(8thwall\|webxr\)"/);
   assert.match(gradle, /applicationIdSuffix forcedRuntimeSuffix/);
+  assert.match(gradle, /forcedRuntime == '8thwall' \? '\.eighthwall'/);
+  assert.match(gradle, /forcedRuntime == 'webxr' \? '\.webxr'/);
   assert.match(gradle, /manifestPlaceholders = \[authScheme: authScheme\]/);
   assert.match(gradle, /debug\.res\.srcDir "src\/runtime-\$\{forcedRuntime\}\/res"/);
   assert.match(gradle, /release\.res\.srcDir "src\/runtime-\$\{forcedRuntime\}\/res"/);

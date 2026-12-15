@@ -16,8 +16,8 @@ Plan: [wave 17](../factory/17-xr-device-targets/README.md).
 
 ## What it is
 
-- **Scan WebXR** on the launcher, with a badged icon (`mobile/android/app/src/runtime-webxr/res`). It
-  shares the default build's app ID, so one replaces the other on a device.
+- **Scan WebXR** on the launcher, with a badged icon (`mobile/android/app/src/runtime-webxr/res`). Its
+  package ID is `com.companionintelligence.scan.webxr`, separate from the default build (`mobile/tests/native-config.test.mjs`).
 - **WebXR only.** The web bundle is built with `VITE_AR_RUNTIME=webxr`
   (`scripts/native/build-web.mjs --ar-runtime=webxr`). `pageForcedRuntime` in
   `src/ar/runtime-select.ts` then forces WebXR, whatever the address says.
@@ -39,8 +39,8 @@ Plan: [wave 17](../factory/17-xr-device-targets/README.md).
   - The app is then the editor, the viewer, the Places map, the Scan server setting and sign-in.
   - Before [0006](../factory/17-xr-device-targets/0006-webxr-build-help-line.md), that line asked for
     Google Play Services for AR. The first install on an Aura showed it.
-- **Everything else is the default shell:** the `applicationId` `com.companionintelligence.scan`,
-  the sign-in return, the permissions, the Scan server setting, and the portrait lock.
+- **Everything else follows the default shell:** the sign-in return, the permissions, the Scan server
+  setting, and the portrait lock. The package ID has the `.webxr` suffix (`mobile/tests/native-config.test.mjs`).
 - **No device's own libraries, permissions or manifest entries.** Native runtimes for Android XR
   and for PICO are tickets of their own (wave 17, 0003 and 0005).
 
@@ -110,9 +110,11 @@ Its devices run Android, so the iOS project never gets this bundle. The APK is
 `mobile/android/app/build/outputs/apk/debug/app-debug.apk`. It is a debug build: use it on your own
 device only.
 
-This APK and the ARCore build share the `applicationId`, so on one device each replaces the other.
-Android installs an update only when it is signed with the same key. A build signed with another
-key needs the installed app removed first, which removes the scans it keeps on the device.
+The current WebXR and ARCore builds have separate package IDs and can be installed side by side
+(`mobile/tests/native-config.test.mjs`). Android installs an update to one package only when it is
+signed with the same key. Replacing a package signed with another key requires uninstalling that
+package first, which removes the scans it keeps on the device. The earlier Aura install does not
+verify the current `.webxr` package on hardware.
 
 ## Test
 
