@@ -8,6 +8,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { apiBase, saveServerAddress } from '../../../src/shared/api-base.ts'
 import {
   DESKTOP_RETURN_PREFIX,
   SHELL_EIGHTHWALL_RETURN_PREFIX,
@@ -153,6 +154,49 @@ test('a sign-in opens the server in the browser, and its return trades the code 
 function sentState(opened: string): string {
   return new URL(opened, 'https://unused.invalid').searchParams.get('state') ?? ''
 }
+
+test('a refused typed server never replaces the previous server or its session', async () => {
+  const shell = installShell(() => Response.json({}, { status: 403 }))
+  try {
+    const results: boolean[] = []
+    saveServerAddress('https://before.example')
+    shell.storage.set(TOKEN_KEY, 'before-token')
+    const origin = 'https://after.example'
+    await beginShellSignIn({ origin, signal: new AbortController().signal, onFinished: (ok) => results.push(ok) })
+    const state = sentState(shell.opened[0]!)
+    assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}&state=${state}`), false)
+    assert.equal(shell.requests[0]?.url, origin + '/authenticate/shell/exchange')
+    assert.deepEqual(results, [false])
+    assert.equal(apiBase(), 'https://before.example')
+    assert.equal(shell.storage.get(TOKEN_KEY), 'before-token')
+  } finally {
+    shell.restore()
+  }
+})
+
+test('a typed-server exchange finished after Cancel or a server switch never stores its token', async () => {
+  for (const change of ['cancel', 'switch']) {
+    const controller = new AbortController()
+    const shell = installShell(() => {
+      if (change === 'cancel') controller.abort()
+      else saveServerAddress('https://other.example')
+      return Response.json({ token: 'late-token' })
+    })
+    try {
+      saveServerAddress('https://before.example')
+      await beginShellSignIn({
+        origin: 'https://after.example', signal: controller.signal, onFinished: () => assert.fail('stale return'),
+      })
+      const state = sentState(shell.opened[0]!)
+      assert.equal(await finishShellSignIn(`${SHELL_RETURN_PREFIX}?code=${CODE}&state=${state}`), null)
+      assert.equal(apiBase(), change === 'cancel' ? 'https://before.example' : 'https://other.example')
+      assert.equal(shell.storage.has(TOKEN_KEY), false)
+    } finally {
+      controller.abort()
+      shell.restore()
+    }
+  }
+})
 
 test("an exchange the server refuses, for this sign-in's own return, is a failed sign-in, and the pending sign-in is dropped", async () => {
   const shell = installShell(() => Response.json({ error: 'Sign-in expired. Start again.' }, { status: 400 }))

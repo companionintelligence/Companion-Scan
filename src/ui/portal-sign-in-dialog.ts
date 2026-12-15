@@ -131,7 +131,7 @@ export const SCAN_PROBLEM_TEXT: Record<NonNullable<FoundServers['scanProblem']>,
   'not-kept': 'Your Scan server was found, but this device could not keep it.',
 }
 
-const SCAN_CHECK_TEXT: Record<NonNullable<FoundServers['scan']>['check'], string> = {
+export const SCAN_CHECK_TEXT: Record<NonNullable<FoundServers['scan']>['check'], string> = {
   'accepted': '',
   'open': ' It has sign-in off.',
   'refused': ' It does not take this sign-in yet, and may need an update. You can sign in there directly.',

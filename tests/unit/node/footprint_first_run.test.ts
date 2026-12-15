@@ -136,7 +136,11 @@ test('a typed server asks for a sign-in when whoami refuses a caller with no ses
   assert.equal(await serverSignInNeed(ORIGIN, answering(401)), 'asks')
   assert.equal(await serverSignInNeed(ORIGIN, answering(403)), 'asks')
   assert.equal(await serverSignInNeed(ORIGIN, answering(404)), 'open', 'sign-in off: no route')
-  assert.equal(await serverSignInNeed(ORIGIN, answering(200)), 'open')
+  assert.equal(await serverSignInNeed(ORIGIN, async () => Response.json({ sub: 'mock-user' })), 'open')
+  assert.equal(await serverSignInNeed(ORIGIN, answering(200)), 'unknown', 'no identity in the response')
+  assert.equal(await serverSignInNeed(ORIGIN, answering(503)), 'unknown')
+  assert.equal(await serverSignInNeed(ORIGIN, answering(429)), 'unknown')
+  assert.equal(await serverSignInNeed(ORIGIN, async () => new Response('<html>Log in</html>')), 'unknown')
   assert.equal(await serverSignInNeed(ORIGIN, (async () => { throw new TypeError('offline') }) as typeof fetch), 'unknown')
   let asked = ''
   await serverSignInNeed(ORIGIN, (async (url: string) => { asked = url; return new Response('{}', { status: 404 }) }) as unknown as typeof fetch)

@@ -27,6 +27,7 @@ import { cameraAllowed } from '../../ar/camera-access.ts'
 import { firstRunWhere, KEYFRAME_CONSENT_COPY, KeyframeConsent, serverHost } from '../../capture/keyframe-consent.ts'
 import { recordFirstRunAnswer } from '../keyframe-consent-ui.ts'
 import { appShell } from '../platform-advice.ts'
+import { SIGN_IN_FAILED } from '../ftue-status.ts'
 import { checkServer, PROBLEM_TEXT, STORAGE_BLOCKED } from '../server-setting.ts'
 import type { LucideName } from '../icons.ts'
 import { fpButton, setButtonBusy } from './button.ts'
@@ -193,9 +194,25 @@ export async function serverSignInNeed(origin: string, fetchFn: typeof fetch = (
     const res = await fetchFn(`${origin}/authenticate/whoami`, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(8_000) })
     // A server registers its sign-in routes only with sign-in on (server/portal_auth.ts).
     if (res.status === 401 || res.status === 403) return 'asks'
-    return 'open'
+    if (res.status === 404) return 'open'
+    if (!res.ok || res.redirected) return 'unknown'
+    const who = await res.json()
+    return typeof who?.sub === 'string' || typeof who?.email === 'string' ? 'open' : 'unknown'
   } catch {
     return 'unknown'
+  }
+}
+
+/** Hub SSO can protect both /health and /authenticate/whoami. Only the explicit, public sign-in status is enough
+ * to offer the browser sign-in in that case. No address is saved until the server accepts the exchange. */
+async function protectedServer(origin: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${origin}/authenticate/status`, {
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8_000),
+    })
+    return response.ok && (await response.json())?.enabled === true
+  } catch {
+    return false
   }
 }
 
@@ -278,11 +295,26 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
       server,
       onCompanion: () => options.onCompanion(),
       onServer: () => {
-        if (!saveServerAddress(server.origin)) return
-        // The server's own sign-in, in the browser. Its return is finished by the page (initShellSignIn), which this
-        // page sits under.
-        void beginShellSignIn().catch(() => undefined)
-        void options.onConnected(server)
+        const controller = new AbortController()
+        const cancel = fpButton(doc, { label: 'Cancel', kind: 'secondary', block: true })
+        const waiting = openSheet(doc, {
+          title: 'Waiting for sign-in',
+          body: [h(doc, 'p', 'fp-t-secondary fp-found-host', {}, [serverHost(server.origin)])],
+          actions: [cancel],
+          onClose: () => controller.abort(),
+        })
+        cancel.addEventListener('click', () => waiting.close())
+        const onFinished = (signedIn: boolean): void => {
+          if (!waiting.open) return
+          if (signedIn) {
+            setSheetBusy(waiting, true)
+            void options.onConnected(server, waiting)
+          } else {
+            waiting.close()
+            showToast(doc, { message: SIGN_IN_FAILED, kind: 'err' })
+          }
+        }
+        void beginShellSignIn({ origin: server.origin, signal: controller.signal, onFinished }).catch(() => onFinished(false))
       },
     })
   }
@@ -342,13 +374,14 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
     lock(true)
     const answered = await checkServer(address.origin)
     if (!sheet.open) return
-    if (answered !== 'ok') {
+    let need = answered === 'ok' ? await serverSignInNeed(address.origin) : 'unknown'
+    if (need === 'unknown' && sheet.open && await protectedServer(address.origin)) need = 'asks'
+    if (!sheet.open) return
+    if (need === 'unknown') {
       lock(false)
-      showError(answered === 'no-answer' ? ADDRESS_COPY.noAnswer : ADDRESS_COPY.wrongServer)
+      showError(answered === 'not-scan' ? ADDRESS_COPY.wrongServer : ADDRESS_COPY.noAnswer)
       return
     }
-    const need = await serverSignInNeed(address.origin)
-    if (!sheet.open) return
     const server: FoundServer = { origin: address.origin, name: serverName(address.origin) }
     if (need === 'asks') {
       // The address sheet turns into A02b.

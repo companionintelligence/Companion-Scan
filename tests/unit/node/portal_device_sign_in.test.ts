@@ -22,6 +22,7 @@ import {
   requestDeviceCode,
   savePendingCode,
   savePortalAddress,
+  takeFoundServers,
   type DeviceCode,
   type GrantClock,
   type ListedApp,
@@ -607,6 +608,50 @@ test("an approved sign-in keeps its tokens, takes the Scan server listed for the
     assert.equal(shellSessionToken(), ACCESS)
   } finally {
     phone.restore()
+  }
+})
+
+test('a deferred server belongs to the sign-in that discovered it, even after another approval', async () => {
+  const phone = installPhone({ web: { [SCAN_SERVER_KEY]: TYPED, [SHELL_SESSION_KEY]: 'typed-server-session' } })
+  try {
+    const found = await completeSignIn(PORTAL, TOKENS, {
+      transport: appList(LISTED_SCAN).transport, check: async () => 'accepted', defer: true,
+    })
+    assert.equal(found.scan?.origin, SCAN)
+    assert.equal(apiBase(), TYPED)
+    const next = session({ accessToken: 'access-two', refreshToken: 'refresh-two', scan: null })
+    assert.ok(await keepPortalSession(next))
+    assert.equal((await takeFoundServers(found)).scanProblem, 'not-kept')
+    assert.equal(portalSession()?.scan, null)
+    assert.equal(apiBase(), TYPED)
+    assert.equal(shellSessionToken(), 'typed-server-session')
+  } finally {
+    phone.restore()
+  }
+})
+
+test('a deferred server whose address could not be saved leaves the original server and its session in place', async () => {
+  const web = webStorage({ [SCAN_SERVER_KEY]: TYPED, [SHELL_SESSION_KEY]: 'typed-server-session' })
+  const restores = [
+    stubGlobal('localStorage', {
+      ...web.storage,
+      setItem: (key: string, value: string) => {
+        if (key === SCAN_SERVER_KEY) throw new Error('QuotaExceededError')
+        web.storage.setItem(key, value)
+      },
+    }),
+    stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: {} }),
+  ]
+  try {
+    const found = await completeSignIn(PORTAL, TOKENS, {
+      transport: appList(LISTED_SCAN).transport, check: async () => 'accepted', defer: true,
+    })
+    assert.equal((await takeFoundServers(found)).scanProblem, 'not-kept')
+    assert.equal(apiBase(), TYPED)
+    assert.equal(portalSession()?.scan, null)
+    assert.equal(shellSessionToken(), 'typed-server-session')
+  } finally {
+    restores.forEach((put) => put())
   }
 })
 

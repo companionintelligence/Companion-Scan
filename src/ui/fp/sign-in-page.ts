@@ -7,7 +7,8 @@
  * The page asks the Portal for a code and shows it as the page's largest text, with its countdown, Open sign-in page
  * (the approval page in the system browser, the code filled in) and Copy code. Once the person approves, the servers on
  * the account are looked up without taking one (`defer`) and a sheet shows the Scan server found with its full host.
- * Nothing connects until Connect, which checks the server's /health first. Each way it can fail is an error card that
+ * Nothing connects until Connect. The authenticated whoami verifies a protected server. A server with sign-in off
+ * must answer /health before it is kept. Each way this can fail is an error card that
  * says what fixes it. A state the design gives no words for keeps today's (portal-sign-in-dialog.ts).
  *
  * The words are in SIGN_IN_COPY and signInErrorView(), which tests/unit/node/footprint_first_run.test.ts reads.
@@ -30,7 +31,7 @@ import {
 import { loadPortalSession, portalSession, type TokenPair } from '../../shared/portal-session.ts'
 import { closeBrowserSheet, systemBrowser } from '../../shared/shell-sign-in.ts'
 import { checkServer } from '../server-setting.ts'
-import { approvalAddress, CODE_PROBLEM_TEXT, countdownText, ENDED_TEXT, SCAN_PROBLEM_TEXT } from '../portal-sign-in-dialog.ts'
+import { approvalAddress, CODE_PROBLEM_TEXT, countdownText, ENDED_TEXT, SCAN_CHECK_TEXT, SCAN_PROBLEM_TEXT } from '../portal-sign-in-dialog.ts'
 import { serverHost } from '../../capture/keyframe-consent.ts'
 import { fpButton, setButtonBusy } from './button.ts'
 import { h } from './dom.ts'
@@ -91,6 +92,7 @@ export type SignInError =
   | { kind: 'not-kept' }
   | { kind: 'scan'; problem: NonNullable<FoundServers['scanProblem']> }
   | { kind: 'not-answering' }
+  | { kind: 'denied-server'; host: string; check: 'refused' | 'not-allowed' }
 
 /** The error card's words and its fixes, primary first. */
 export function signInErrorView(error: SignInError, portal: string): { message: string; fixes: SignInFix[] } {
@@ -105,6 +107,8 @@ export function signInErrorView(error: SignInError, portal: string): { message: 
       return { message: ENDED_TEXT[error.why], fixes: ['new-code'] }
     case 'not-kept':
       return { message: 'This device could not keep the sign-in, so it was ended. Try again.', fixes: ['new-code'] }
+    case 'denied-server':
+      return { message: `Found ${error.host}.${SCAN_CHECK_TEXT[error.check]}`, fixes: ['new-code', 'type-address'] }
     case 'not-answering':
       return { message: SIGN_IN_ERRORS.notAnswering, fixes: ['try-again', 'type-address'] }
     case 'scan':
@@ -348,7 +352,12 @@ export function openSignInPage(options: SignInPageOptions): PageHandle {
       showError({ kind: 'scan', problem: result.scanProblem ?? 'none-listed' })
       return
     }
-    const server: FoundServer = { origin: result.scan.origin, name: result.scan.name }
+    const { origin, name, check } = result.scan
+    if (check === 'refused' || check === 'not-allowed') {
+      showError({ kind: 'denied-server', host: serverHost(origin), check })
+      return
+    }
+    const server: FoundServer = { origin, name }
     const host = h(doc, 'p', 'fp-t-secondary fp-found-host', {}, [serverHost(server.origin)])
     const what = h(doc, 'p', 'fp-t-body fp-found-what', {}, [foundLine(result.memory)])
     const connect = fpButton(doc, { label: SIGN_IN_COPY.connect, kind: 'primary', block: true })
@@ -381,8 +390,10 @@ export function openSignInPage(options: SignInPageOptions): PageHandle {
       setButtonBusy(doc, connect, SIGN_IN_COPY.connecting(server.name))
       setSheetBusy(sheet, true)
       void (async () => {
-        const answered = await checkServer(server.origin)
-        const taken = answered === 'ok' ? await takeFoundServers(result) : null
+        // Hub protects /health too. The shell cannot authenticate a bare request to a server not yet selected.
+        const verified = check === 'accepted' || await checkServer(server.origin) === 'ok'
+        if (stopped) return
+        const taken = verified ? await takeFoundServers(result) : null
         if (stopped) return
         if (!taken?.scan) {
           setSheetBusy(sheet, false)

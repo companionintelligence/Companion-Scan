@@ -13,7 +13,7 @@
  * Run: npx playwright test --project=chromium-mock mock-footprint-first-run
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
+import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -29,18 +29,28 @@ const DEVICE = 'urn:ci:device:made-up-hub'
 
 type Builds = 'yes' | 'no' | 'unknown'
 
-/** An Android app with no plugins, holding `items` in its web storage before any page script runs. */
-async function androidApp(page: Page, items: Record<string, string> = {}): Promise<void> {
-  await page.addInitScript((kept) => {
+/** An Android app with an optional stand-in browser, holding `items` in its web storage before any page script runs. */
+async function androidApp(page: Page, items: Record<string, string> = {}, browser = false): Promise<void> {
+  await page.addInitScript(({ kept, browser }) => {
     ;(window as unknown as Record<string, unknown>).Capacitor = {
       isNativePlatform: () => true,
       getPlatform: () => 'android',
       Plugins: {},
     }
+    // Install only the two plugins the shell sign-in uses. Both ends of the exchange stay on this machine.
+    if (browser) {
+      const testWindow = window as unknown as { Capacitor: { Plugins: object }; opened: string }
+      Object.assign(testWindow.Capacitor.Plugins, {
+        Browser: { open: async ({ url }: { url: string }) => { testWindow.opened = url }, close: async () => {} },
+        App: { addListener: async (name: string, run: (event: { url: string }) => void) => {
+          if (name === 'appUrlOpen') window.addEventListener('test-return', (e) => run({ url: (e as CustomEvent).detail }))
+        } },
+      })
+    }
     for (const [key, value] of Object.entries(kept)) {
       if (localStorage.getItem(key) === null) localStorage.setItem(key, value)
     }
-  }, items)
+  }, { kept: items, browser })
 }
 
 /** A JSON answer the page may read across origins. */
@@ -173,6 +183,7 @@ test.describe('the first run', () => {
 
   test('A03 says what each refused address is and keeps the field as typed', async ({ page }) => {
     await androidApp(page)
+    await scanServer(page)
     let health: ServerOptions['health'] = 'none'
     await page.route(`${ORIGIN}/health`, (route) => (
       health === 'none' ? route.abort('connectionrefused')
@@ -266,9 +277,74 @@ test.describe('the first run', () => {
     expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
   })
 
+  async function typeHost(page: Page): Promise<void> {
+    await page.goto('/?mock=xr8&firstrun=welcome')
+    await page.getByRole('button', { name: 'Type the address' }).click()
+    const sheet = page.locator('.fp-sheet.fp-address')
+    await sheet.getByRole('textbox', { name: 'Address' }).fill(HOST)
+    await sheet.getByRole('button', { name: 'Connect' }).click()
+  }
+
+  test('A03 keeps the form open when whoami is unavailable', async ({ page }) => {
+    await androidApp(page)
+    await scanServer(page)
+    await page.route(`${ORIGIN}/authenticate/whoami`, (route) => answer(route, 503, {}))
+    await typeHost(page)
+    await expect(page.locator('.fp-sheet.fp-address')).toContainText('No answer from that address')
+    expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
+  })
+
+  test('A02b leaves the server alone if no system browser can open', async ({ page }) => {
+    await androidApp(page)
+    await scanServer(page, { signIn: true })
+    await typeHost(page)
+    await page.getByRole('button', { name: 'Sign in at beta-red instead' }).click()
+    await expect(page.getByText('Sign-in failed. Try again.')).toBeVisible()
+    expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
+    await expect(page.locator('.fp-first-room')).toHaveCount(0)
+  })
+
+  test('A02b waits for the matching app return, supports cancel and only then connects to the protected Hub', async ({ page }) => {
+    await androidApp(page, {}, true)
+    await scanServer(page, { signIn: true })
+    await page.route(`${ORIGIN}/health`, (route) => route.request().headers()['authorization']
+      ? answer(route, 200, { status: 'ok', model: 'made-up' })
+      : answer(route, 401, {}))
+    await page.route(`${ORIGIN}/authenticate/status`, (route) => answer(route, 200, { enabled: true }))
+    await page.route(`${ORIGIN}/authenticate/shell/exchange`, (route) => answer(route, 200, { token: 'fake-server-session' }))
+    const start = async () => {
+      await typeHost(page)
+      await page.getByRole('button', { name: 'Sign in at beta-red instead' }).click({ timeout: 7_000 })
+      await page.waitForFunction(() => !!(window as unknown as { opened: string }).opened, null, { timeout: 5_000 })
+      const opened = new URL(await page.evaluate(() => (window as unknown as { opened: string }).opened))
+      expect(opened.origin).toBe(ORIGIN)
+      expect(opened.pathname).toBe('/authenticate/oidc')
+      expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
+      await expect(page.locator('.fp-first-room')).toHaveCount(0)
+      return opened.searchParams.get('state')
+    }
+    const cancelled = await start()
+    await page.getByRole('dialog', { name: 'Waiting for sign-in' }).getByRole('button', { name: 'Cancel' }).click()
+    expect(await stored(page, SHELL_SIGN_IN_PENDING_KEY)).toBeNull()
+    const state = await start()
+    const returned = (s: string | null, letter: string) => page.evaluate((url) => {
+      window.dispatchEvent(new CustomEvent('test-return', { detail: url }))
+    }, `com.companionintelligence.scan://auth?code=${letter.repeat(43)}&state=${s}`)
+    await returned(cancelled, 'A')
+    expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
+    await returned(state, 'B')
+    await expect(page.locator('.fp-first-room')).toBeVisible()
+    expect(await stored(page, SCAN_SERVER_KEY)).toBe(ORIGIN)
+    expect(await stored(page, SHELL_SESSION_KEY)).toBe('fake-server-session')
+  })
+
   test('the sign-in path: a code, approval, the server found, Connect, then Start without them opens the camera', async ({ page }) => {
     await androidApp(page)
     await scanServer(page, { builds: 'no' })
+    // The Hub's SSO protects /health. Only /authenticate/whoami with the Portal token has confirmed the server.
+    await page.route(`${ORIGIN}/health`, (route) => route.request().headers()['authorization']
+      ? answer(route, 200, { status: 'ok', model: 'made-up' })
+      : answer(route, 401, {}))
     const approval = await portal(page)
     const opened = sessionsOpened(page)
     await page.goto('/?mock=xr8&firstrun=welcome')
@@ -307,6 +383,40 @@ test.describe('the first run', () => {
     await walking(page)
     expect(await consentRecord(page)).toMatchObject({ state: 'withdrawn', server: ORIGIN })
     expect(opened, 'a no sends nothing').toEqual([])
+  })
+
+  for (const [status, explanation] of [
+    [401, 'It does not take this sign-in yet'],
+    [403, 'It does not let this account in'],
+  ] as const) {
+    test(`A02 keeps the current server when whoami returns ${status} even if health is public`, async ({ page }) => {
+      await androidApp(page)
+      await scanServer(page)
+      await page.route(`${ORIGIN}/authenticate/whoami`, (route) => answer(route, status, {}))
+      const approval = await portal(page)
+      await page.goto('/?mock=xr8&firstrun=welcome')
+      await page.getByRole('button', { name: 'Sign in with Companion Account' }).click()
+      approval.decide()
+      const error = page.locator('.fp-signin-error')
+      await expect(error).toContainText(explanation, { timeout: 10_000 })
+      await expect(error.getByRole('button', { name: 'New code' })).toBeVisible()
+      await expect(error.getByRole('button', { name: 'Type the address' })).toBeVisible()
+      await expect(page.locator('.fp-sheet.fp-found')).toHaveCount(0)
+      expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
+    })
+  }
+
+  test('A02 still verifies health when the server has no sign-in routes', async ({ page }) => {
+    await androidApp(page)
+    await scanServer(page, { health: 'other' })
+    await page.route(`${ORIGIN}/authenticate/whoami`, (route) => answer(route, 404, {}))
+    const approval = await portal(page)
+    await page.goto('/?mock=xr8&firstrun=welcome')
+    await page.getByRole('button', { name: 'Sign in with Companion Account' }).click()
+    approval.decide()
+    await page.locator('.fp-sheet.fp-found').getByRole('button', { name: 'Connect' }).click()
+    await expect(page.locator('.fp-signin-error')).toContainText("it didn't answer from here")
+    expect(await stored(page, SCAN_SERVER_KEY)).toBeNull()
   })
 
   test('a declined sign-in says so and offers a new code', async ({ page }) => {

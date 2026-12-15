@@ -697,9 +697,18 @@ export async function findServers(session: PortalSession, options: CompleteOptio
       : onDevice(scanApps, session.device, session.portal).length > 0 ? 'unusable'
       : 'none-listed'
   }
-  if (options.defer) return found
+  if (options.defer) {
+    if (found.scan && (found.scan.check === 'accepted' || found.scan.check === 'open')) {
+      deferredSessions.set(Object.freeze(found.scan), session)
+    }
+    return found
+  }
   return keepFound(found, session)
 }
+
+// Bind a pending choice to the sign-in that discovered it. completeSignIn spreads the outer result, so key on
+// the shared Scan entry. The session never becomes a field of a result the UI displays.
+const deferredSessions = new WeakMap<NonNullable<FoundServers['scan']>, PortalSession>()
 
 /**
  * Takes what a deferred {@link findServers} found, when the person says Connect: keeps it with the sign-in this device
@@ -707,9 +716,11 @@ export async function findServers(session: PortalSession, options: CompleteOptio
  * ended since, or one this device could not keep the server with, takes nothing (`not-kept`).
  */
 export async function takeFoundServers(found: FoundServers): Promise<FoundServers> {
-  const live = portalSession()
-  if (!live) return { scan: null, scanProblem: 'not-kept', memory: found.memory }
-  return keepFound(found, live)
+  const session = found.scan && deferredSessions.get(found.scan)
+  if (!session || session !== portalSession() || session.expiresAt <= Date.now()) {
+    return { scan: null, scanProblem: 'not-kept', memory: found.memory }
+  }
+  return keepFound(found, session)
 }
 
 /** Keeps `found` with `session`'s sign-in and switches to the Scan server found. See {@link findServers}. */
@@ -733,8 +744,12 @@ async function keepFound(found: FoundServers, session: PortalSession): Promise<F
     return found.scan ? { scan: null, scanProblem: 'not-kept', memory: found.memory } : found
   }
   if (found.scan) {
+    if (apiBase() !== found.scan.origin && !saveServerAddress(found.scan.origin)) {
+      // The address and the sign-in have separate stores. Keep the previous pairing if the address write fails.
+      if (portalSession() === kept) await keepPortalSession(live)
+      return { scan: null, scanProblem: 'not-kept', memory: found.memory }
+    }
     if (found.scan.check === 'accepted') await dropShellSession()
-    if (apiBase() !== found.scan.origin) saveServerAddress(found.scan.origin)
   }
   return found
 }
