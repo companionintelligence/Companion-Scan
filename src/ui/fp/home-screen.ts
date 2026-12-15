@@ -69,8 +69,13 @@ export interface HomeScreenOptions {
   readInventory?(projectId: string): Promise<InventoryThing[] | null>
   /** What the server makes (`serverStages`), or null when it didn't say. */
   stages?(): Promise<ServerStages | null>
-  /** The editor on one scan of the place, on its Edit tab with `edit`. */
-  openScan?(projectId: string, scanId: string | null, edit?: boolean): void
+  /**
+   * The editor on one scan of the place, on its Edit tab with `edit`. `view` adds the 3D view's own query: `place`,
+   * `name` and `from` for Place it, `add` for Add a thing (0012).
+   */
+  openScan?(projectId: string, scanId: string | null, edit?: boolean, view?: Readonly<Record<string, string>>): void
+  /** A room whose page opens once Home has read its place: the 3D view's Back, `/?project=<id>&room=<areaId>` (0012). */
+  roomFirst?: { projectId: string, roomId: string } | null
   /** A walk in the place whose Finish names the room `name`. */
   scanAgain?(name: string | null): void
   download?(filename: string): void
@@ -271,6 +276,19 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     if (older) olderIds = older.ok ? older.value.scans.map((scan) => scan.scanId) : olderIds
     rebuilds = builds
     render()
+    openRoomFirst()
+  }
+
+  // The 3D view's Back names a room: its page opens once the place it is in has been read. Only in that place.
+  let roomFirst = options.roomFirst ?? null
+  const openRoomFirst = (): void => {
+    const owed = roomFirst
+    const current = options.selected()
+    const rooms = state().model?.rooms
+    if (!owed || !current || !rooms) return
+    roomFirst = null
+    const room = current.projectId === owed.projectId ? rooms.find((row) => row.id === owed.roomId) : undefined
+    if (room) openRoom(room)
   }
 
   const open = (place: Project): void => {
@@ -498,6 +516,11 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       },
       lineUp: () => options.openScan?.(place.projectId, newest(), true),
       openScan: (scanId) => options.openScan?.(place.projectId, scanId),
+      placeIt: (thing) => {
+        if (!thing.objectId || !thing.filename) return
+        options.openScan?.(place.projectId, newest(), false, { place: thing.objectId, name: thing.label, from: thing.filename })
+      },
+      addThing: () => options.openScan?.(place.projectId, newest(), false, { add: '1' }),
       download: (scan) => options.download?.(scan.filename),
       deleteScan: async (scan) => {
         const response = await options.remove('DELETE', `/scans/${encodeURIComponent(scan.filename)}`)

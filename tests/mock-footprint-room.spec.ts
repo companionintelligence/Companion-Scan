@@ -184,11 +184,11 @@ test.describe('The Room page', () => {
     await expect(page.locator('#room-page-scan-again')).toHaveText(ROOM_COPY.scanAgain)
 
     const things = page.locator('#room-page-things .fp-row')
-    await expect(things.locator('.fp-row-title')).toHaveText(['TV', 'Desk', 'Cabinet', 'Show all 4 things'])
+    await expect(things.locator('.fp-row-title')).toHaveText(['TV', 'Desk', 'Cabinet', 'Show all 4 things', ROOM_COPY.addThing])
     await expect(things.first().locator('.fp-row-meta')).toHaveText('Wall-mounted, black')
     await expect(things.first().locator('img.fp-room-crop')).toHaveCount(1)
     await page.locator('#room-page-show-all').click()
-    await expect(things.locator('.fp-row-title')).toHaveText(['TV', 'Desk', 'Cabinet', 'Lamp'])
+    await expect(things.locator('.fp-row-title')).toHaveText(['TV', 'Desk', 'Cabinet', 'Lamp', ROOM_COPY.addThing])
 
     const check = page.locator('#room-page-check .fp-row')
     await expect(check).toHaveCount(2)

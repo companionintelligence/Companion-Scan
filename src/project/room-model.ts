@@ -31,6 +31,33 @@ export interface RoomPhoto {
   height: number
 }
 
+/** How much of a photo's width a thing's crop shows round it. */
+export const PHOTO_CROP_SHARE = 0.35
+
+/** Where a photo sits in a square crop of it: its size and offset in px. */
+export interface PhotoCrop {
+  width: number
+  height: number
+  left: number
+  top: number
+}
+
+/**
+ * A `px` square crop of a photo round its thing: the photo scaled so `share` of its width fills the square, with the
+ * thing's pixel at the middle where the photo's edges allow. The Room page's rows (0011) and the 3D view's plate (0012).
+ */
+export function photoCrop(photo: RoomPhoto, px: number, share: number): PhotoCrop {
+  const scale = px / (photo.width * share)
+  const width = photo.width * scale
+  const height = photo.height * scale
+  return {
+    width,
+    height,
+    left: Math.min(0, Math.max(px - width, px / 2 - photo.u * scale)),
+    top: Math.min(0, Math.max(px - height, px / 2 - photo.v * scale)),
+  }
+}
+
 /** One of the inventory's rows, as the page reads it. */
 export interface InventoryThing {
   /** `<scanId>:<objectId>:lod` for a scan's own object; a Thing's id or a hand-placed one otherwise. */

@@ -7,7 +7,7 @@
  * `room-page-`.
  */
 import type { MakeKind, MakeRow, RoomModel, RoomPhoto, RoomScan, RoomThing } from '../../project/room-model.ts'
-import { ROOM_THINGS_SHOWN } from '../../project/room-model.ts'
+import { PHOTO_CROP_SHARE, photoCrop, ROOM_THINGS_SHOWN } from '../../project/room-model.ts'
 import type { LucideName } from '../icons.ts'
 import { fpButton, setButtonBusy } from './button.ts'
 import { confirmSheet } from './confirm.ts'
@@ -61,6 +61,10 @@ export interface RoomPageHandlers {
   scanAgain(): void
   lineUp(): void
   openScan(scanId: string): void
+  /** The 3D view, to put a thing whose spot wasn't found where it is (A22b, 0012). */
+  placeIt(thing: RoomThing): void
+  /** The 3D view, to add a thing the scan missed (decision 20). */
+  addThing(): void
   download(scan: RoomScan): void
   deleteScan(scan: RoomScan): Promise<string | null>
   rename(name: string): Promise<string | null>
@@ -89,8 +93,6 @@ const MAKE_COPY: Readonly<Record<MakeKind, { title: string, meta: string }>> = {
   deeper: ROOM_COPY.deeper,
 }
 
-/** How much of a photo's width the 48 px crop shows round the thing. */
-const CROP_SHARE = 0.35
 const THUMB_PX = 48
 
 const smallButton = (doc: Document, label: string, run: () => void): HTMLButtonElement => {
@@ -191,12 +193,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       })
       photos.set(photo.url, loading)
     }
-    // The crop: the photo scaled so CROP_SHARE of its width fills the box, with the thing's pixel at the centre where it can be.
-    const scale = THUMB_PX / (photo.width * CROP_SHARE)
-    const w = photo.width * scale
-    const hgt = photo.height * scale
-    const left = Math.min(0, Math.max(THUMB_PX - w, THUMB_PX / 2 - photo.u * scale))
-    const top = Math.min(0, Math.max(THUMB_PX - hgt, THUMB_PX / 2 - photo.v * scale))
+    const { width: w, height: hgt, left, top } = photoCrop(photo, THUMB_PX, PHOTO_CROP_SHARE)
     void loading.then((url) => {
       if (!url) {
         box.classList.add('is-none')
@@ -271,7 +268,9 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
       return [section(doc, ROOM_COPY.things), h(doc, 'p', 'fp-t-secondary fp-room-loading', { id: 'room-page-things-loading' }, [ROOM_COPY.thingsLoading])]
     }
     const parts: HTMLElement[] = []
-    if (things.sure.length) {
+    // Add a thing ends the list, so a room with nothing found yet still has the way to add one.
+    const canAdd = view.canEdit && view.model.newest !== null
+    if (things.sure.length || canAdd) {
       const shown = showAll ? things.sure : things.sure.slice(0, ROOM_THINGS_SHOWN)
       const rows = shown.map((thing) => fpRow(doc, {
         title: thingTitle(thing.label),
@@ -285,6 +284,11 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
         } }), 'show-all')
         all.id = 'room-page-show-all'
         rows.push(all)
+      }
+      if (canAdd) {
+        const add = keyed(fpRow(doc, { title: ROOM_COPY.addThing, icon: 'plus', trailing: { kind: 'chevron' }, onClick: () => handlers.addThing() }), 'add-thing')
+        add.id = 'room-page-add-thing'
+        rows.push(add)
       }
       const list = fpList(doc, rows, ROOM_COPY.things)
       list.id = 'room-page-things'
@@ -341,6 +345,9 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     const row = fpRow(doc, { title: thingTitle(thing.label), secondary: ROOM_COPY.notFound, thumb: photoThumb(thing) })
     row.classList.add('is-top')
     row.setAttribute('data-thing', thing.id)
+    const place = smallButton(doc, ROOM_COPY.placeIt, () => handlers.placeIt(thing))
+    if (!thing.objectId || !thing.filename || !view.canEdit || view.model.newest === null) place.disabled = true
+    row.querySelector('.fp-row-main')?.append(h(doc, 'span', 'fp-walk-ask fp-room-answers', {}, [place]))
     return row
   }
 

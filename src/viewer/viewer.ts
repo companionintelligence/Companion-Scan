@@ -53,7 +53,32 @@ import { drawScannerShare } from './scanner-share.ts'
 import { mountViewMenu, type ViewMenu } from './view-menu'
 import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
-import { classifyPointScale } from './measure-area'
+import { classifyPointScale, formatArea, measureUnitFor } from './measure-area'
+import { mountRoomView, type PlacingPhoto, type PlanView, type RoomView, type RoomViewHost, type ShowLayer } from './room-view'
+import { PHOTO_CROP_SHARE, photoCrop, rowObjectId } from '../project/room-model.ts'
+import { NO_ROOM_ID } from '../project/home-model.ts'
+import { readPlaceInventory } from '../ui/server-library.ts'
+import { thingTitle } from '../ui/fp/walk-copy.ts'
+import {
+  chipWords,
+  namedThingIds,
+  onTiles,
+  percentileBox,
+  roomPageHref,
+  roomViewIntent,
+  roomViewWanted,
+  tilesFromPoints,
+  viewThingUnsure,
+  wallLength,
+  type RoomTiles,
+  type ViewThing,
+} from './room-view-model'
+import { foundIn, measureWords, namedOn, positionFromStart, scaleWords, seenWhen, thingId, VIEW_COPY } from '../ui/fp/view-copy'
+import { askThingName } from '../ui/fp/walk-sheets'
+import { ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
+import { serverName } from '../ui/fp/sign-in-page'
+import type { FootprintRoom, FootprintThing } from '../ui/fp/footprint'
+import { FOOTPRINT_TILE_M } from '../capture/footprint-tiles'
 import { scaleBarLabel, scaleBarNote } from './scale-bar'
 import { collectDetections, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
@@ -792,7 +817,10 @@ function initRenderer(): void {
       return
     }
     // Measure mode swallows clicks before selection
-    if (measure.handleClick(ndx, ndy, camera)) return
+    if (measure.handleClick(ndx, ndy, camera)) {
+      roomView?.measured()
+      return
+    }
     // A click on a photo's frustum opens the photo (./photo-inventory.ts), unless an object is nearer along the ray:
     // the frustums are on by default and every photo has one, so a far plane behind an object must not take its click.
     // The frustums themselves never stop a pick.
@@ -1192,6 +1220,7 @@ function isLabelVisible(label: Label3D): boolean {
 async function loadWorldProject(): Promise<void> {
   const gen = ++worldGen
   showLoading(true, 'Loading world...')
+  roomView?.loading(true)
   scanToPickAgain = selectedScanId ?? scanToPickAgain
   initWorldScene()
 
@@ -1212,6 +1241,10 @@ async function loadWorldProject(): Promise<void> {
     // Every scan loads with this world's patches (applyStoredPatches), or with a newer world's taken since.
     editBases.loaded(scopedWorld)
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? null
+    if (roomView) {
+      roomArea = findRoomArea()
+      roomView.named()
+    }
     refreshExpectedAnchorPins()
     document.title = `${scopedWorld.name} - Spatial Editor`
     setText('sidebar-title', scopedWorld.name)
@@ -1249,6 +1282,7 @@ async function loadWorldProject(): Promise<void> {
     if (scopedWorld.scans.length === 0) {
       // The empty state in the middle of the view says it; the running totals have nothing to add.
       document.getElementById('hud-info')?.classList.remove('visible')
+      roomView?.failed('No scans here yet. Scan a room with your phone or headset, and it appears here.')
       return
     }
 
@@ -1269,8 +1303,10 @@ async function loadWorldProject(): Promise<void> {
       if (selectedScanId || selectedTransformTarget) keepSelection(newest?.scanId)
       else if (newest) selectScan(newest.scanId, true, false, false)
       else fitCamera(worldGroup)
+      roomReady()
     } else {
       showPlaceholder('Nothing could be drawn', 'Open Scans to see what each scan is waiting for, or which one failed.', { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() })
+      roomView?.failed('Nothing could be drawn. Each scan of the room failed to load.')
     }
 
     updateHudInfo()
@@ -1309,6 +1345,9 @@ function openScanner(): void {
 /** A Place that did not load says why in plain words, never the server's raw answer. */
 function showWorldLoadFailure(status: number | undefined, gen: number): void {
   if (!world) setText('toolbar-project-name', 'No Place open')
+  if (roomView) {
+    roomView.failed(status === 401 ? 'This server only shows it to people who are signed in.' : status === 403 ? 'This link cannot open this Place.' : status === 404 ? 'This Place is not on this server.' : status ? `The server answered ${status}.` : 'The Scan server did not answer.')
+  }
   const retry = { label: 'Try again', icon: 'refresh' as const, run: () => void loadWorldProject() }
   if (status === 401 || status === 403) {
     showPlaceholder(
@@ -5505,7 +5544,22 @@ function placeObjectAt(ndx: number, ndy: number): void {
     return
   }
   setAddToolActive(false)
-  void addUserObject(target.scanId, target.position, 'editor-3d')
+  const placing = roomView?.isPlacing === true
+  void addUserObject(target.scanId, target.position, 'editor-3d').then((result) => {
+    if (!placing || !roomView) return
+    const name = result?.objectId ? roomPlacedName : null
+    roomView.placed(name)
+    if (!name) return
+    decorateRoomChips()
+    // Placed by hand, the thing named from a photo leaves Check these: its own row is hidden with its tag edit.
+    if (roomIntent.kind === 'place' && roomIntent.from) {
+      void fetch(withAccessToken(`/scans/${encodeURIComponent(roomIntent.from)}/tag-edits`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ objectId: roomIntent.objectId, visible: false }),
+      }).catch(() => {})
+    }
+  })
 }
 
 /** A new id for an object added by hand. */
@@ -5541,10 +5595,15 @@ async function addUserObject(
   const asked = loadedScans.get(scanId)
   if (!asked?.loaded || !world) return null
   const gen = worldGen
-  const label = await promptObjectLabel({
+  const askLabel = roomPlaceLabel
+  const label = askLabel ? await askLabel() : await promptObjectLabel({
     where: where ?? `in ${asked.manifest.name || asked.manifest.filename}`,
     suggestions: newObjectSuggestions(),
   })
+  if (askLabel) {
+    roomPlaceLabel = null
+    roomPlacedName = label
+  }
   // The scan may have been loaded again (its full GLB after the preview) while the form was open.
   const loaded = loadedScans.get(scanId)
   if (!label || gen !== worldGen || !loaded?.loaded) return null
@@ -7038,6 +7097,10 @@ function updateWorldHud(): void {
   if (compassArrow) compassArrow.style.setProperty('--compass-rad', `${compassNeedleRad(direction, world?.localFrame?.axes?.z)}rad`)
 
   updateScaleWidget()
+  if (roomView) {
+    roomView.frame(compassNeedleRad(direction, world?.localFrame?.axes?.z), Boolean(world?.localFrame), scaleWords(document.getElementById('scale-label')?.textContent ?? ''))
+    roomView.element.style.setProperty('--scale-px', document.getElementById('scale-bar')?.style.getPropertyValue('--scale-bar-width') || '72px')
+  }
 
   const readout = document.getElementById('coord-readout')
   if (!readout || !world) return
@@ -7511,6 +7574,12 @@ function readyEditPanel(): void {
 
 /** A tap on a thing in the 3D view. On a phone the Edit sheet would cover it: the card names it instead. */
 function pickFromView(object: THREE.Object3D): void {
+  // The room view opens the thing's sheet (A22) instead of the inspector card.
+  if (roomView) {
+    selectEditableObject(object, false)
+    roomView.openThing(viewThingOf(object))
+    return
+  }
   const sheets = sheetLayout()
   selectEditableObject(object, !sheets)
   if (sheets) readyEditPanel()
@@ -8853,6 +8922,541 @@ function photoHitAt(ndx: number, ndy: number): { scanId: string; frameId: string
   return best
 }
 
+// ─── The phone's 3D view of a room (wave 29's 0012, ./room-view.ts) ──────────
+
+/**
+ * On a phone opened on a place's scan, not to line it up, the editor's chrome gives way to the room view: the room's
+ * scans only, four tools, Show, Measure, Plan and a thing's sheet. Everything it draws and saves goes through the
+ * editor's own functions below. Off everywhere else, so each hook in this file is a line that does nothing.
+ */
+const ROOM_VIEW_ON = roomViewWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
+const roomIntent = roomViewIntent(location.search)
+let roomView: RoomView | null = null
+/** The room the view is of: the area of the scan it was opened on, once the world says which. */
+let roomArea: { areaId: string | null, name: string } | null = null
+const roomScanIds = new Set<string>()
+/** One scan of the room shown alone (Show > Scans), or null for all of them. */
+let roomOneScan: string | null = null
+let roomTiles: RoomTiles | null = null
+let roomTileGroup: THREE.Group | null = null
+const roomLayers: Record<ShowLayer, boolean> = {
+  things: true, names: true, floorTiles: true, path: false, photos: false, surfaces: false, lidar: false, floorGrid: false, map: false, marks: false,
+}
+/** The label Add a thing asks for, while placing: addUserObject asks this instead of its own form. */
+let roomPlaceLabel: (() => Promise<string | null>) | null = null
+/** The name the last placing saved, for its toast. */
+let roomPlacedName: string | null = null
+const roomPhotoUrls: string[] = []
+/** The placing plate's photo, as the A22b2 plate draws it. */
+const PLATE_PHOTO_PX = 56
+
+function roomServerName(): string {
+  return serverName(apiBase() || location.origin)
+}
+
+/** The room the requested scan is in, by the place's areas. */
+function findRoomArea(): { areaId: string | null, name: string } | null {
+  const scanId = query.get('scan')
+  const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
+  if (!scan) return null
+  const areaId = scan.areaId ?? null
+  const area = areaId ? currentProject?.areas?.find((candidate) => candidate.areaId === areaId) : undefined
+  return { areaId, name: area?.name || scan.name || scan.filename.replace(/\.glb$/, '') }
+}
+
+/** Draws the room's scans and no others: the others are switched off as the Scans list's checkbox does. */
+function scopeToRoom(): void {
+  roomScanIds.clear()
+  const scanId = query.get('scan')
+  for (const scan of world?.scans ?? []) {
+    const inRoom = roomArea?.areaId ? scan.areaId === roomArea.areaId : scan.scanId === scanId
+    if (inRoom) roomScanIds.add(scan.scanId)
+  }
+  for (const [id, loaded] of loadedScans) {
+    loaded.visible = roomScanIds.has(id) && (roomOneScan === null || roomOneScan === id)
+    loaded.root.visible = scanRendered(loaded)
+  }
+  applyLayerVisibility()
+}
+
+/** The room's points in the scene's frame, as x, y, z triples: at most about 200,000 of them. */
+function roomPoints(): Float32Array {
+  const clouds: THREE.Points[] = []
+  for (const id of roomScanIds) {
+    const loaded = loadedScans.get(id)
+    if (loaded?.loaded && loaded.visible) clouds.push(...loaded.points)
+  }
+  const total = clouds.reduce((sum, cloud) => sum + (cloud.geometry.getAttribute('position')?.count ?? 0), 0)
+  const step = Math.max(1, Math.ceil(total / 200_000))
+  const out: number[] = []
+  const point = new THREE.Vector3()
+  for (const cloud of clouds) {
+    const position = cloud.geometry.getAttribute('position')
+    if (!position) continue
+    cloud.updateWorldMatrix(true, false)
+    for (let i = 0; i < position.count; i += step) {
+      point.fromBufferAttribute(position, i).applyMatrix4(cloud.matrixWorld)
+      out.push(point.x, point.y, point.z)
+    }
+  }
+  return new Float32Array(out)
+}
+
+/** Frames the room on the 2nd to 98th percentile of its points, from the angle fitCamera uses. */
+function frameRoom(): void {
+  const box = percentileBox(roomPoints())
+  if (!box || !camera || !controls) {
+    const newest = [...roomScanIds].map((id) => loadedScans.get(id)).find((loaded) => loaded?.loaded)
+    if (newest) fitCamera(newest.root)
+    return
+  }
+  // Aimed a quarter of the way up the room, so its floor fills the middle of the screen.
+  const center = new THREE.Vector3((box.min[0] + box.max[0]) / 2, box.min[1] + (box.max[1] - box.min[1]) * 0.25, (box.min[2] + box.max[2]) / 2)
+  const radius = Math.max(Math.hypot(box.max[0] - box.min[0], box.max[2] - box.min[2]) / 2, 0.5)
+  // A phone is narrow: the room is fitted to the narrower of the two angles the camera sees.
+  const vFov = camera.fov * Math.PI / 180
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect)
+  const distance = radius / Math.sin(Math.min(vFov, hFov) / 2)
+  // From a corner of the room, looking down at about 55 degrees, as A19 draws it.
+  const down = THREE.MathUtils.degToRad(55)
+  const across = distance * Math.cos(down) * Math.SQRT1_2
+  camera.position.set(center.x + across, center.y + distance * Math.sin(down), center.z + across)
+  controls.target.copy(center)
+  controls.update()
+}
+
+/** Turns the view so north (or the walk's start) is up, keeping the distance and the height. */
+function turnRoomUp(): void {
+  if (!camera || !controls) return
+  const offset = camera.position.clone().sub(controls.target)
+  const across = Math.hypot(offset.x, offset.z)
+  const s = world?.localFrame?.axes?.z === 'south' ? -1 : 1
+  camera.position.set(controls.target.x, controls.target.y + offset.y, controls.target.z - s * across)
+  controls.update()
+}
+
+/** The room's tiles from its points, drawn faint at floor height for Floor tiles. */
+function drawRoomTiles(): void {
+  roomTileGroup?.removeFromParent()
+  roomTileGroup = null
+  roomTiles = tilesFromPoints(roomPoints())
+  if (!roomTiles || !scene) return
+  const group = new THREE.Group()
+  group.name = 'room-view-tiles'
+  const size = FOOTPRINT_TILE_M * 0.92
+  const geometry = new THREE.PlaneGeometry(size, size)
+  geometry.rotateX(-Math.PI / 2)
+  for (const state of ['seen', 'little'] as const) {
+    const cells = roomTiles.tiles.map((tile, index) => (tile === state ? index : -1)).filter((index) => index >= 0)
+    if (cells.length === 0) continue
+    const material = new THREE.MeshBasicMaterial({ color: 0xc5e8dc, transparent: true, opacity: state === 'seen' ? 0.14 : 0.06, depthWrite: false, side: THREE.DoubleSide })
+    const mesh = new THREE.InstancedMesh(geometry, material, cells.length)
+    const matrix = new THREE.Matrix4()
+    cells.forEach((index, i) => {
+      const col = index % roomTiles!.cols
+      const row = Math.floor(index / roomTiles!.cols)
+      matrix.makeTranslation(roomTiles!.originX + (col + 0.5) * FOOTPRINT_TILE_M, roomTiles!.floorY + 0.004, roomTiles!.originZ + (row + 0.5) * FOOTPRINT_TILE_M)
+      mesh.setMatrixAt(i, matrix)
+    })
+    // Never a pick or a measure point: the tiles are drawn over the floor, not part of the scan.
+    mesh.raycast = () => {}
+    group.add(mesh)
+  }
+  group.visible = roomLayers.floorTiles
+  scene.add(group)
+  roomTileGroup = group
+}
+
+/** The room's things as the view names them: chips over the five biggest, dots for the rest, "Toy?" when unsure. */
+function decorateRoomChips(): void {
+  const things: Array<{ id: string, size: number, confidence?: number, label: Label3D, unsure: boolean }> = []
+  for (const label of labels) {
+    const target = label.target ?? label.object
+    if (!target || (label.scanId && !roomScanIds.has(label.scanId))) continue
+    const data = editor.getInspectorData(target)
+    const box = new THREE.Box3().setFromObject(target)
+    const size = box.isEmpty() ? 0 : box.getSize(new THREE.Vector3()).length()
+    const named = data.labelSource === 'user'
+    const unsure = viewThingUnsure({ confidence: data.confidence, named, byHand: data.origin === 'user' })
+    const fresh = label.el.dataset['roomThing'] === undefined
+    things.push({ id: label.el.dataset['roomThing'] ?? (label.el.dataset['roomThing'] = String(things.length)), size, confidence: data.confidence, label, unsure })
+    // A tap on a chip opens its own thing, never the mesh behind it (A22's build note).
+    if (fresh) {
+      label.el.addEventListener('click', (event) => {
+        event.stopPropagation()
+        if (!roomView || roomView.isPlacing) return
+        selectEditableObject(target, false)
+        roomView.openThing(viewThingOf(target))
+      })
+    }
+  }
+  const named = namedThingIds(things)
+  for (const thing of things) {
+    // The thing's name: the editor's chip text also carries the AI's confidence, which the view's chips leave out.
+    const target = thing.label.target ?? thing.label.object!
+    const words = chipWords(thingTitle(String(editor.getInspectorData(target).label || thing.label.text)), thing.unsure)
+    if (thing.label.el.textContent !== words) thing.label.el.textContent = words
+    thing.label.el.classList.toggle('label3d-dot', !named.has(thing.id))
+    thing.label.el.classList.toggle('label3d-room-unsure', thing.unsure)
+  }
+}
+
+/** A thing as the view's sheet reads it. */
+function viewThingOf(obj: THREE.Object3D): ViewThing {
+  const data = editor.getInspectorData(obj)
+  const loaded = scanForObject(obj)
+  const box = new THREE.Box3().setFromObject(obj)
+  const size = box.isEmpty() ? null : box.getSize(new THREE.Vector3())
+  const scale = loaded ? classifyPointScale({ reconstruction: false, scan: loaded.manifest, rootScale: loaded.root.getWorldScale(new THREE.Vector3()) }) : 'unrecorded'
+  return {
+    id: stableObjectId(obj),
+    name: thingTitle(String(data.label || data.name || obj.name || 'Thing')),
+    label: data.aiLabel || data.label || data.name || '',
+    ...(data.description ? { description: data.description } : {}),
+    ...(data.confidence === undefined ? {} : { confidence: data.confidence }),
+    named: data.labelSource === 'user',
+    byHand: data.origin === 'user',
+    ...(data.facts ? { facts: data.facts } : {}),
+    ...(data.factSources ? { factSources: data.factSources } : {}),
+    ...(size && obj.userData['dimensionsBasis'] !== 'marker' ? { boxWidth: Math.max(size.x, size.z) } : {}),
+    metres: scale === 'metric' || scale === 'estimated-metric',
+    capturedAt: loaded?.manifest.capturedAt ? Date.parse(loaded.manifest.capturedAt) || null : null,
+    hidden: objectHidden(obj),
+  }
+}
+
+/** The scene object a view thing names, in a loaded scan of the room. */
+function roomObjectOf(thing: ViewThing): THREE.Object3D | null {
+  for (const id of roomScanIds) {
+    const loaded = loadedScans.get(id)
+    if (!loaded?.loaded) continue
+    const found = findObjectByTargetId(loaded.root, thing.id)
+    if (found && found !== loaded.root) return resolveEditTarget(found)
+  }
+  return editor.selectedObject && stableObjectId(editor.selectedObject) === thing.id ? editor.selectedObject : null
+}
+
+/** What Plan draws: the room's tiles, its things and, when built, the newest scan's floor plan walls. */
+function roomPlanView(): PlanView | null {
+  if (!roomTiles) drawRoomTiles()
+  const tiles = roomTiles
+  if (!tiles) return null
+  const things: FootprintThing[] = []
+  for (const label of labels) {
+    const target = label.target ?? label.object
+    if (!target || (label.scanId && !roomScanIds.has(label.scanId)) || objectHidden(target)) continue
+    const at = target.getWorldPosition(new THREE.Vector3())
+    const box = new THREE.Box3().setFromObject(target)
+    const data = editor.getInspectorData(target)
+    const spot = onTiles(tiles, at.x, at.z)
+    things.push({
+      id: stableObjectId(target),
+      // The thing's name, as the chips say it: the editor's chip text also carries the AI's confidence.
+      name: thingTitle(String(data.label || label.text)),
+      x: spot.x,
+      y: spot.y,
+      size: box.isEmpty() ? 0 : box.getSize(new THREE.Vector3()).length(),
+      ...(data.confidence === undefined ? {} : { confidence: data.confidence }),
+      unsure: viewThingUnsure({ confidence: data.confidence, named: data.labelSource === 'user', byHand: data.origin === 'user' }),
+    })
+  }
+  const newest = newestRoomScan()
+  const plan = newest ? floorPlanFiles.get(newest.manifest.scanId)?.plan ?? null : null
+  const walls: Array<[number, number, number, number]> = []
+  const lengths: number[] = []
+  if (newest && plan && plan.frame === 'scan' && plan.units !== 'cloud') {
+    const floorY = plan.floorY ?? 0
+    for (const [a, b] of plan.walls) {
+      const p = newest.root.localToWorld(new THREE.Vector3(a.u, floorY, -a.v))
+      const q = newest.root.localToWorld(new THREE.Vector3(b.u, floorY, -b.v))
+      const pa = onTiles(tiles, p.x, p.z)
+      const pb = onTiles(tiles, q.x, q.z)
+      walls.push([pa.x, pa.y, pb.x, pb.y])
+      lengths.push(wallLength([p.x, p.z, q.x, q.z]))
+    }
+  }
+  const modelBuilt = [...roomScanIds].some((id) => lingbotOverlays.get(id)?.manifest.status === 'ok')
+  const room: FootprintRoom = { cols: tiles.cols, rows: tiles.rows, tiles: tiles.tiles, name: roomArea?.name ?? '', things, ...(walls.length ? { walls } : {}) }
+  return {
+    room,
+    wallLengths: lengths,
+    ...(world?.localFrame ? { compass: 0 } : {}),
+    floorPlan: walls.length ? 'ready' : modelBuilt ? 'none' : 'needs-model',
+  }
+}
+
+function newestRoomScan(): LoadedScan | null {
+  return [...roomScanIds].map((id) => loadedScans.get(id)).filter((loaded): loaded is LoadedScan => Boolean(loaded?.loaded))
+    .sort((a, b) => (Date.parse(b.manifest.capturedAt ?? '') || 0) - (Date.parse(a.manifest.capturedAt ?? '') || 0))[0] ?? null
+}
+
+/** The room is drawn: scope, frame, tiles, chips, then the view. */
+function roomReady(): void {
+  if (!roomView) return
+  roomArea = findRoomArea()
+  scopeToRoom()
+  if (groundGrid) groundGrid.visible = roomLayers.floorGrid
+  setScanSplatVisible(false)
+  for (const type of ['cameraPath', 'cameraFrustums', 'rgbFrames', 'floor', 'depth'] as const) {
+    if (globalLayerVisible[type]) setLayerVisible(type, false)
+  }
+  frameRoom()
+  drawRoomTiles()
+  decorateRoomChips()
+  const newest = newestRoomScan()
+  if (newest) void ensureFloorPlanFiles([newest.manifest.scanId])
+  roomView.ready()
+  if (roomIntent.kind !== 'look') startRoomPlacing()
+}
+
+/** Place it or Add a thing, as the Room page asked. */
+function startRoomPlacing(): void {
+  if (!roomView) return
+  const intent = roomIntent
+  if (intent.kind !== 'place') {
+    roomView.placing({ name: null, photo: null })
+    return
+  }
+  roomView.placing({ name: intent.name ? thingTitle(intent.name) : null, photo: placingPhoto(intent.objectId) })
+}
+
+/**
+ * The photo the Room page showed for a thing whose spot wasn't found: its inventory row's keyframe, cropped round it as
+ * the page crops it (0011), at the plate's 56 px.
+ */
+async function placingPhoto(objectId: string): Promise<PlacingPhoto | null> {
+  if (!activeProjectId) return null
+  const rows = await readPlaceInventory(activeProjectId, (input, init) => fetch(withAccessToken(String(input)), init))
+  const photo = rows?.find((row) => rowObjectId(row.id, row.scanId) === objectId)?.photo
+  if (!photo) return null
+  try {
+    const response = await fetch(withAccessToken(photo.url))
+    if (!response.ok) return null
+    const url = URL.createObjectURL(await response.blob())
+    roomPhotoUrls.push(url)
+    return { url, crop: photoCrop(photo, PLATE_PHOTO_PX, PHOTO_CROP_SHARE) }
+  } catch {
+    return null
+  }
+}
+
+function mountRoomViewHost(): void {
+  if (!ROOM_VIEW_ON) return
+  document.body.classList.add('page-scan', 'room-view-body')
+  const host: RoomViewHost = {
+    roomName: () => roomArea?.name ?? findRoomArea()?.name ?? '',
+    placeName: () => currentProject?.name ?? null,
+    serverName: roomServerName,
+    // A scan in no room is on the page of the place's scans with no room, as Home lists it.
+    back: () => location.assign(roomPageHref(activeProjectId ?? '', roomArea?.areaId ?? NO_ROOM_ID)),
+    retry: () => void loadWorldProject(),
+    recenter: frameRoom,
+    turnUp: turnRoomUp,
+    modes: () => ({
+      model: [...roomScanIds].some((id) => lingbotOverlays.get(id)?.manifest.status === 'ok'),
+      photoReal: [...roomScanIds].some((id) => Boolean(scanSplatLayers.get(id)?.loaded)),
+    }),
+    setMode: (mode) => {
+      setLingBotPointsVisible(mode === 'model')
+      setScanSplatVisible(mode === 'photoReal')
+      setLayerVisible('points', mode !== 'photoReal')
+    },
+    layer: (key) => roomLayers[key],
+    setLayer: (key, on) => {
+      roomLayers[key] = on
+      if (key === 'things') {
+        setLayerVisible('labels', on)
+      } else if (key === 'names') {
+        document.body.classList.toggle('room-view-no-names', !on)
+      } else if (key === 'floorTiles') {
+        if (roomTileGroup) roomTileGroup.visible = on
+      } else if (key === 'path') {
+        setLayerVisible('cameraPath', on)
+      } else if (key === 'photos') {
+        setLayerVisible('cameraFrustums', on)
+        setLayerVisible('rgbFrames', on)
+      } else if (key === 'surfaces') {
+        setLayerVisible('floor', on)
+      } else if (key === 'lidar') {
+        setLayerVisible('depth', on)
+      } else if (key === 'floorGrid') {
+        if (groundGrid) groundGrid.visible = on
+      } else if (key === 'map') {
+        const toggle = document.getElementById('view-toggle-map-plane') as HTMLInputElement | null
+        if (toggle && !toggle.disabled && toggle.checked !== on) toggle.click()
+      } else if (key === 'marks') {
+        setLayerVisible('anchor', on)
+      }
+    },
+    hasLidar: () => [...roomScanIds].some((id) => (world?.scans.find((scan) => scan.scanId === id)?.layerIndex ?? []).some((layer) => layer.type === 'depth' && (layer.count ?? 0) > 0)),
+    scans: () => [...roomScanIds].map((id) => world?.scans.find((scan) => scan.scanId === id))
+      .filter((scan): scan is ScanManifest => Boolean(scan))
+      .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))
+      .map((scan) => ({ id: scan.scanId, when: scan.capturedAt ? seenWhen(Date.parse(scan.capturedAt), Date.now()) : scan.name || scan.scanId })),
+    shownScan: () => roomOneScan,
+    showScan: (id) => {
+      roomOneScan = id
+      scopeToRoom()
+      drawRoomTiles()
+    },
+    measure: {
+      start: (kind) => {
+        measure.labelWords = measureWords
+        // A20's sage, the design's --primary on the dark stage.
+        measure.colour = 0xc5e8dc
+        if (kind === 'distance' && !measure.active) document.getElementById('btn-measure')?.click()
+        if (kind === 'area' && !areaMeasure.active) document.getElementById('btn-measure-area')?.click()
+      },
+      stop: () => {
+        if (measure.active) document.getElementById('btn-measure')?.click()
+        if (areaMeasure.active) document.getElementById('btn-measure-area')?.click()
+      },
+      undo: () => {
+        if (measure.active) measure.undo()
+        else areaMeasure.undo()
+      },
+      clear: () => {
+        if (measure.active) measure.clear()
+        else areaMeasure.clear()
+      },
+      view: () => {
+        if (measure.active) return { kind: 'distance', points: measure.pointCount, result: measure.label, missed: measure.missed, closed: false }
+        const measurement = areaMeasure.measurement
+        const unit = measureUnitFor(areaMeasure.points.map((point) => point.source))
+        const result = areaMeasure.closed && measurement?.area !== null && measurement?.area !== undefined ? measureWords(formatArea(measurement.area, unit)) : null
+        return { kind: 'area', points: areaMeasure.points.length, result, missed: areaMeasure.missed, closed: areaMeasure.closed }
+      },
+    },
+    plan: roomPlanView,
+    makeFloorPlan: () => queueFloorPlanJob().then(() => true, () => false),
+    thing: {
+      photo: async (thing) => {
+        const obj = roomObjectOf(thing)
+        const blob = obj ? await objectPicture(obj).catch(() => null) : null
+        if (!blob) return null
+        const url = URL.createObjectURL(blob)
+        roomPhotoUrls.push(url)
+        return url
+      },
+      details: (thing) => {
+        const obj = roomObjectOf(thing)
+        const loaded = obj ? scanForObject(obj) : null
+        let position: string | null = null
+        if (obj && loaded) {
+          const local = loaded.root.worldToLocal(obj.getWorldPosition(new THREE.Vector3()))
+          position = positionFromStart(local.x, -local.z)
+        }
+        const frame = obj?.userData['frameIndex'] ?? obj?.userData['keyframeIndex']
+        return {
+          named: namedOn(roomServerName()),
+          found: foundIn(thing.capturedAt ?? null, Date.now(), typeof frame === 'number' ? frame : null),
+          position,
+          // The tag's own id: one the editor made up for a node without one leads with its scan's.
+          id: thingId(thing.id.replace(/^[^:]*:/, '')),
+        }
+      },
+      yes: async (thing) => {
+        const obj = roomObjectOf(thing)
+        if (!obj) return false
+        const saved = await renameSelectedObject(obj, thing.label || thing.name)
+        if (saved) decorateRoomChips()
+        return saved
+      },
+      rename: async (thing, name) => {
+        const obj = roomObjectOf(thing)
+        if (!obj) return false
+        const saved = await renameSelectedObject(obj, name)
+        if (saved) {
+          for (const label of labels) if ((label.target ?? label.object) === obj) label.text = name
+          decorateRoomChips()
+        }
+        return saved
+      },
+      hide: (thing) => {
+        const obj = roomObjectOf(thing)
+        if (obj) hideObject(obj, 'edit-hide-object', 'Hidden')
+      },
+      show: (thing) => {
+        const obj = roomObjectOf(thing)
+        const loaded = obj ? scanForObject(obj) : null
+        if (!obj || !loaded) return
+        unhideObject({ targetId: thing.id, scanId: loaded.manifest.scanId } as HiddenObject, document.createElement('button'))
+      },
+      remove: (thing) => {
+        const obj = roomObjectOf(thing)
+        if (obj) hideObject(obj, 'edit-delete-object', 'Deleted')
+      },
+      undo: () => void undoObjectEdit().then(() => decorateRoomChips()),
+      focus: (thing) => {
+        const obj = roomObjectOf(thing)
+        if (!obj || !camera || !controls) return
+        const at = new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3())
+        const back = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-ITEM_FOCUS_DISTANCE_M)
+        controls.target.copy(at)
+        camera.position.copy(at).add(back)
+        controls.update()
+        selectEditableObject(obj, false)
+      },
+      move: (thing) => {
+        const obj = roomObjectOf(thing)
+        if (!obj) return
+        selectEditableObject(obj, false)
+        moveMode?.enter('translate')
+      },
+      moveDone: async () => {
+        const unsaved = stitch?.unsaved() ?? []
+        const results = await Promise.all(unsaved.map((object) => editSaves.save(`transform:${object.uuid}`, () => saveSelectedTransform(object))))
+        moveMode?.exit()
+        return unsaved.length > 0 && results.every(Boolean)
+      },
+      moveCancel: () => {
+        for (const object of stitch?.unsaved() ?? []) stitch?.restore(object)
+        moveMode?.exit()
+      },
+      notes: (thing) => {
+        const obj = roomObjectOf(thing)
+        return obj ? String(editor.getTagInfo(obj)?.notes ?? editor.getInspectorData(obj).notes ?? '') : ''
+      },
+      saveNotes: async (thing, text) => {
+        const obj = roomObjectOf(thing)
+        return obj ? saveObjectFields(obj, { notes: text ? text : null }) : false
+      },
+    },
+    place: {
+      begin: () => {
+        roomPlacedName = null
+        roomPlaceLabel = roomIntent.kind === 'place' && roomIntent.name
+          ? () => Promise.resolve(roomIntent.name)
+          : () => askThingName(document, { action: VIEW_COPY.add })
+        setAddToolActive(true)
+      },
+      cancel: () => {
+        roomPlaceLabel = null
+        setAddToolActive(false)
+      },
+    },
+  }
+  roomView = mountRoomView(document, host, {
+    hintSeen: () => {
+      try { return localStorage.getItem(ROOM_VIEW_HINT_KEY) === '1' } catch { return true }
+    },
+    markHintSeen: () => {
+      try { localStorage.setItem(ROOM_VIEW_HINT_KEY, '1') } catch { /* private mode: the hint shows again next time */ }
+    },
+  })
+  document.getElementById('app')?.append(roomView.element)
+  roomView.loading(true)
+  // The first drag or pinch takes the hint away.
+  controls?.addEventListener('start', () => roomView?.touched())
+  // An area tap redraws Measure's plate; the tool's own panel is hidden here.
+  const areaChanged = areaMeasure.onChange
+  areaMeasure.onChange = () => {
+    areaChanged()
+    roomView?.measured()
+  }
+  window.addEventListener('pagehide', () => { for (const url of roomPhotoUrls) URL.revokeObjectURL(url) })
+}
+
 // ─── Boot ────────────────────────────────────────────────────────────────────
 
 const solvedSplatId = solvedSplatIdFrom(location.search)
@@ -8861,6 +9465,7 @@ initRenderer()
 initStitchTools()
 initMoveMode()
 initScanHealth()
+mountRoomViewHost()
 // A field being typed in stays above the on-screen keyboard (the scanner does the same).
 installKeyboardAvoidance()
 startRenderLoop()

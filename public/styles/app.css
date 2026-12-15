@@ -8266,3 +8266,119 @@ html:has(:where(.page-smoke)), .page-smoke {
 .page-scan .fp-room-scan-acts { display: flex; align-items: center; margin-right: -12px; }
 .page-scan .fp-room-note-add { margin-top: 12px; }
 .page-scan .fp-room-loading { margin: 0; font: var(--scan-type-secondary); color: var(--muted-foreground); }
+
+/* ===== The phone's 3D view of a room (wave 29's 0012, src/viewer/room-view.ts) =====
+   On a phone opened on a place's scan the editor's chrome gives way to the design's A19 to A22: the canvas fills the
+   screen under a glass bar and four tools. The body carries page-scan too, for the redesign's tokens and components. */
+body.room-view-body { --rv-top: env(safe-area-inset-top, 0px); --rv-bottom: env(safe-area-inset-bottom, 0px); background: var(--background); overflow: hidden; }
+body.room-view-body :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #hud-info, #view-dock,
+  #map-plane-panel, #measure-area-panel, #schematic-map-panel, #add-object-prompt, #inspector-panel, #loading-overlay, #solved-splat-bar, #banner-slot,
+  #photo-viewer, .measure-area-label-corner) { display: none !important; }
+body.room-view-body #app, body.room-view-body #main-area { position: fixed; inset: 0; display: block; }
+body.room-view-body #viewport { position: absolute; inset: 0; }
+body.room-view-body #viewport canvas { width: 100% !important; height: 100% !important; }
+
+.room-view { position: fixed; inset: 0; z-index: 20; pointer-events: none; color: var(--foreground); font-family: var(--font-sans); }
+.room-view > * { pointer-events: auto; }
+.room-view .is-glass { background: var(--scan-hud-glass); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.room-view [hidden] { display: none !important; }
+
+/* Top bar: Back with the room's name, the layer pill in the middle. */
+.room-view-bar { position: absolute; top: var(--rv-top); left: 0; right: 0; height: 56px; display: flex; align-items: center; gap: 4px; padding: 0 4px; background: var(--scan-hud-glass); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.room-view-spacer { flex: 1; }
+.room-view-bar .fp-bar-btn { position: relative; height: 48px; padding: 0 12px 0 8px; display: inline-flex; align-items: center; gap: 2px; border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--foreground); font: 500 15px/20px var(--font-sans); white-space: nowrap; max-width: 46vw; }
+.room-view-bar .fp-bar-label { overflow: hidden; text-overflow: ellipsis; }
+.room-view-mode { height: 40px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: var(--radius-full); color: var(--foreground); font: var(--scan-type-chip); white-space: nowrap; }
+.room-view-bar > .room-view-spacer:last-child { flex: 1; }
+
+/* Opening and didn't open (A19b1, A19b2). */
+.room-view-opening { position: absolute; left: 24px; right: 24px; top: 46%; text-align: center; pointer-events: none; }
+.room-view-opening-line { display: inline-flex; align-items: center; gap: 10px; font: var(--scan-type-coach); }
+.room-view-still { margin-top: 8px; font: var(--scan-type-secondary); color: var(--muted-foreground); }
+.room-view-failed { position: absolute; left: 12px; right: 12px; top: 42%; display: flex; gap: 12px; padding: 16px; border: 1px solid var(--destructive); border-radius: var(--radius-xl); }
+.room-view-failed > svg { color: var(--destructive); flex: none; margin-top: 2px; }
+.room-view-failed-title { font: var(--scan-type-row); }
+.room-view-failed-hint { margin-top: 4px; font: var(--scan-type-secondary); color: var(--muted-foreground); }
+.room-view-failed-actions { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.room-view-fail-detail { margin-top: 8px; font: var(--scan-type-secondary); color: var(--muted-foreground); }
+.room-view.is-opening .room-view-tools .room-view-tool { opacity: 0.6; }
+
+/* The foot: compass and scale over the hint or a plate, over the tool bar. */
+.room-view-foot { position: absolute; left: 12px; right: 12px; bottom: calc(var(--rv-bottom) + 64px + 12px); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.room-view-foot > * { pointer-events: auto; }
+.room-view-orient { display: flex; align-items: flex-start; gap: 8px; align-self: flex-start; }
+.room-view:not(.is-ready) .room-view-orient, .room-view.is-planning .room-view-orient { display: none; }
+.room-view-compass { position: relative; width: 48px; height: 48px; border: 0; border-radius: 50%; padding: 0; box-shadow: inset 0 0 0 1px var(--scan-control-line); color: var(--foreground); }
+.room-view-needle { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotate(var(--needle, 0rad)); }
+/* The kit's needle (scan-kit.js orient): north 11.5 px long and 8 px wide, south 10 px and muted; "N" rides beside the
+   north tip, upright. "Start" sits under the circle when north isn't known. */
+.room-view-needle::before { content: ""; position: absolute; left: -4px; top: -11.5px; border: 4px solid transparent; border-bottom: 11.5px solid var(--foreground); border-top: 0; }
+.room-view-needle::after { content: ""; position: absolute; left: -4px; top: 0; border: 4px solid transparent; border-top: 10px solid var(--muted-foreground); border-bottom: 0; opacity: 0.7; }
+.room-view-compass-word { position: absolute; left: 50%; top: 50%; font: 700 9px/1 var(--font-sans); color: var(--foreground); transform: translate(-50%, -50%) rotate(var(--needle, 0rad)) translateY(-16.5px) rotate(calc(-1 * var(--needle, 0rad))); }
+.room-view-compass.is-start { margin-bottom: 16px; }
+.room-view-compass.is-start .room-view-compass-word { top: auto; bottom: -15px; font: 600 11px/12px var(--font-sans); color: var(--muted-foreground); transform: translateX(-50%); }
+.room-view-scale { height: 48px; padding: 0 16px; border-radius: var(--radius-full); display: flex; align-items: center; gap: 8px; box-shadow: inset 0 0 0 1px var(--scan-control-line); }
+.room-view-scale-bar { width: var(--scale-px, 72px); height: 8px; border: 2px solid var(--foreground); border-top: 0; }
+.room-view-scale-word { font: 600 13px/16px var(--font-sans); white-space: nowrap; }
+.room-view-hint { border-radius: var(--radius-xl); padding: 12px 16px; font: var(--scan-type-body); }
+.room-view-plate { border-radius: var(--radius-xl); padding: 12px 16px; background: var(--scan-hud-glass); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.room-view-plate-title { font: var(--scan-type-sheet); font-variant-numeric: tabular-nums; }
+.room-view-plate-sub { margin-top: 4px; font: var(--scan-type-secondary); color: var(--muted-foreground); }
+.room-view-plate-context { font: var(--scan-type-label); color: var(--muted-foreground); }
+.room-view-plate-actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+.room-view-plate .fp-btn { min-height: 40px; padding: 0 16px; }
+.room-view-place { display: flex; align-items: center; gap: 12px; }
+.room-view-place-text { flex: 1; min-width: 0; }
+
+/* Tool bar: four quarters, 64 px, the open tool underlined. */
+.room-view-tools { position: absolute; left: 0; right: 0; bottom: 0; height: calc(64px + var(--rv-bottom)); padding-bottom: var(--rv-bottom); display: grid; grid-template-columns: repeat(4, 1fr); }
+.room-view-tool { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 0; background: transparent; font: var(--scan-type-label); color: var(--muted-foreground); }
+.room-view-tool.is-on { color: var(--foreground); }
+.room-view-tool.is-on::after { content: ""; position: absolute; bottom: 0; left: 50%; width: 48px; margin-left: -24px; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); }
+
+/* Measure's and Plan's switch, 8 px under the bar. */
+.room-view-top { position: absolute; top: calc(var(--rv-top) + 64px); left: 12px; right: 12px; z-index: 2; }
+.room-view-top .fp-seg { background: var(--scan-hud-glass); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+
+/* Plan (A21): the room from above on the stage. */
+.room-view-plan { position: absolute; top: calc(var(--rv-top) + 56px); left: 0; right: 0; bottom: calc(var(--rv-bottom) + 64px); background: var(--background); display: flex; flex-direction: column; justify-content: center; padding: 72px 16px 16px; gap: 12px; }
+.room-view-plan-drawing { display: flex; justify-content: center; }
+.room-view-plan-caption { font: var(--scan-type-secondary); color: var(--muted-foreground); }
+.room-view-plan-title { font: var(--scan-type-row); }
+.room-view-plan-empty { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+
+/* Sheets: Show and a thing. */
+.room-view-not-built-row { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; margin: 6px 0 4px; }
+.room-view-not-built { font: var(--scan-type-secondary); color: var(--muted-foreground); }
+.room-view-show .fp-seg-item.is-unavailable { border: 1px dashed var(--scan-control-line); color: var(--foreground); opacity: 1; }
+.room-view-show-row { display: flex; align-items: center; gap: 12px; min-height: 56px; width: 100%; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--foreground); text-align: left; }
+.room-view-show-row .fp-row-title { flex: 1; font: var(--scan-type-row); }
+.room-view-show-row .fp-row-value { font: var(--scan-type-secondary); color: var(--muted-foreground); }
+.room-view-thing .fp-sheet-head { align-items: center; gap: 12px; }
+.room-view-thing-names { flex: 1; min-width: 0; }
+.room-view-thing-foot { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 16px; }
+.room-view-thing-photo { width: 72px; height: 72px; flex: none; border-radius: var(--radius-md); background: var(--card) center / cover no-repeat; }
+.room-view-thing-photo.is-small { width: 56px; height: 56px; }
+.room-view-thing-photo.is-small { position: relative; overflow: hidden; }
+.room-view-thing-photo.is-none { display: grid; place-items: center; color: var(--muted-foreground); }
+.room-view-thing-where { font: var(--scan-type-secondary); color: var(--muted-foreground); }
+.room-view-thing-note { display: flex; gap: 12px; align-items: flex-start; margin-top: 12px; font: var(--scan-type-body); }
+.room-view-thing-rows { margin-top: 12px; }
+.room-view-thing-row { display: grid; grid-template-columns: 120px 1fr auto; gap: 12px; align-items: start; padding: 12px 0; border: 0; border-top: 1px solid var(--border); background: transparent; width: 100%; color: var(--foreground); text-align: left; }
+.room-view-thing-row dt, .room-view-thing-label { font: 400 15px/21px var(--font-sans); color: var(--muted-foreground); }
+.room-view-thing-row dd { grid-column: 2 / 4; font: 400 17px/24px var(--font-sans); }
+.room-view-thing-note-word { color: var(--muted-foreground); font-size: 15px; }
+.room-view-thing-link { font: 600 17px/24px var(--font-sans); color: var(--primary); }
+.room-view-thing-question { margin-top: 8px; font: var(--scan-type-body); }
+.room-view-thing-answers, .room-view-thing-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.room-view-thing-actions { margin-top: 16px; }
+.room-view-thing-details { margin-top: 4px; font: var(--scan-type-secondary); color: var(--muted-foreground); display: grid; gap: 4px; }
+.room-view-thing-details-toggle { margin-top: 8px; padding-left: 0 !important; }
+.room-view-notes-field { width: 100%; min-height: 96px; resize: vertical; }
+
+/* Things in 3D: a pill beside a sage dot; past the five biggest, the dot alone. An unsure name is dashed. */
+body.room-view-body .label3d { pointer-events: auto; cursor: pointer; border-radius: var(--radius-full); padding: 6px 14px; background: var(--scan-hud-glass); border: 1px solid transparent; font: 600 17px/22px var(--font-sans); color: var(--foreground); }
+body.room-view-body .label3d.label3d-room-unsure { border: 1px dashed var(--foreground); color: var(--foreground); }
+body.room-view-body .label3d.label3d-dot,
+body.room-view-body.room-view-no-names .label3d { width: 14px; height: 14px; padding: 0; font-size: 0; border: 2px solid var(--background); background: var(--primary); transform: translate(-50%, -50%); }
+body.room-view-body #measure-label { border-radius: var(--radius-full); padding: 6px 14px; background: var(--scan-hud-glass); font: 600 17px/22px var(--font-sans); color: var(--foreground); }

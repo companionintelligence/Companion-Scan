@@ -49,6 +49,13 @@ export const REMOTE_LOG_KEY = 'remote-log'
 export const INFER_MODE_KEY = 'infer-mode'
 
 /**
+ * localStorage key: '1' once the 3D view's first-time hint ("Drag to look around. Pinch to zoom. Two fingers to move.")
+ * has gone, after the first drag or pinch (wave 29's 0012, src/viewer/room-view.ts). Renaming it shows the hint once
+ * more to everyone: harmless.
+ */
+export const ROOM_VIEW_HINT_KEY = 'companion-scan-3d-hint'
+
+/**
  * localStorage key: marks the FTUE onboarding overlay as already shown.
  * Read/written by src/main.ts. Do not rename — every existing user would
  * see the onboarding flow again on next launch. (CLAUDE.md "Do not

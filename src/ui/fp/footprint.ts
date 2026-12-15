@@ -232,11 +232,11 @@ function drawWalls(doc: Document, svg: Element, room: FootprintRoom, ox: number,
       picked = [a, b]
       return
     }
-    svgEl(doc, 'line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'fp-wall' }, g)
+    svgEl(doc, 'line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'fp-wall', 'data-wall': i }, g)
   })
   if (!picked) return null
   const [a, b] = picked as [PlanXY, PlanXY]
-  svgEl(doc, 'line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'fp-wall is-tapped' }, g)
+  svgEl(doc, 'line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'fp-wall is-tapped', 'data-wall': tap ?? -1 }, g)
   for (const p of [a, b]) svgEl(doc, 'circle', { cx: p[0], cy: p[1], r: 5.5, class: 'fp-wall-end' }, g)
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
 }

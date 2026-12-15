@@ -43,7 +43,7 @@ Each ticket changes the tests that pin what it replaces, and says which in its T
 | 0009 | [Finish, saving and sending](0009-finish-and-saving.md) | A15, A17 | 0007 | built; not yet run on a phone |
 | 0010 | [Marks as a walk begins](0010-marks-as-a-walk-begins.md) | A16, A25 | 0007 | built; not yet run on a phone |
 | 0011 | [The Room page](0011-room-page.md) | A18 | 0009 | built; not yet run on a phone |
-| 0012 | The 3D view: Show, Measure, Plan and the Thing sheet | A19 to A22 | 0011 | planned |
+| 0012 | [The 3D view: Show, Measure, Plan and the Thing sheet](0012-3d-view.md) | A19 to A22 | 0011 | built; not yet run on a phone |
 | 0013 | Things in Home, Home in 3D and lining up by hand | A23, A24, A26 | 0012 | planned |
 | 0014 | Tripod, video and photos | A27, A28 | 0004 | planned |
 | 0015 | Share Home and Ask an AI | A29, A30 | 0004 | planned |

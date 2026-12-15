@@ -808,7 +808,8 @@ async function main() {
       }).catch(() => null),
       readInventory: (projectId) => readPlaceInventory(projectId),
       stages: () => (appHasNoServer() ? Promise.resolve(null) : serverStages()),
-      openScan: (projectId, scanId, edit) => openEditorOn(projectId, scanId, edit === true),
+      openScan: (projectId, scanId, edit, view) => openEditorOn(projectId, scanId, edit === true, view),
+      roomFirst: takeRoomFirst(),
       scanAgain: (name) => {
         walkKind = 'room'
         walkRoomName = name
@@ -4558,13 +4559,28 @@ async function locationAllowed(): Promise<boolean> {
  * editorPath() is /editor on a server and the public site, which rewrite it, and /viewer.html in a native shell, which
  * has no rewrite and would show the scanner.
  */
-function openEditorOn(projectId: string | null, scanId: string | null = null, edit = false): void {
+function openEditorOn(projectId: string | null, scanId: string | null = null, edit = false, view: Readonly<Record<string, string>> = {}): void {
   const query = new URLSearchParams()
   if (projectId) query.set('project', projectId)
   else query.set('world', 'default')
   if (scanId) query.set('scan', scanId)
   if (edit) query.set('edit', '1')
+  for (const [key, value] of Object.entries(view)) query.set(key, value)
   location.assign(editorPath(`?${query.toString()}`))
+}
+
+/**
+ * The room the 3D view's Back names (`/?project=<id>&room=<areaId>`, 0012), taken off the address as it is read: Home
+ * opens its page once. A reload shows Home.
+ */
+function takeRoomFirst(): { projectId: string, roomId: string } | null {
+  const url = new URL(location.href)
+  const projectId = url.searchParams.get('project')
+  const roomId = url.searchParams.get('room')
+  if (!roomId) return null
+  url.searchParams.delete('room')
+  history.replaceState(history.state, '', url)
+  return projectId ? { projectId, roomId } : null
 }
 
 /** Settings (src/ui/fp/settings-screen.ts), from Home's Settings. */

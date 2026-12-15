@@ -145,7 +145,7 @@ None.
   these' writes, Make it, Delete scan, Add a note, Rename and Delete room; screenshots of each state.
 - [x] The tests that pinned the room tap opening the editor, changed. None did: Home's and Finish's specs pass as
   they were.
-- [ ] `npm run verify`.
+- [x] `npm run verify`.
 
 ## Acceptance Criteria
 
@@ -168,4 +168,4 @@ None.
 2. [x] The words and the model, with their tests.
 3. [x] The page: head, news, plan, buttons, scans, More.
 4. [x] Things and Check these; Make more; Notes.
-5. [ ] The old tests changed; the browser spec; `verify`.
+5. [x] The old tests changed; the browser spec; `verify`.

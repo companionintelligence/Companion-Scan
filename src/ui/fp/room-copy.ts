@@ -23,6 +23,9 @@ export const ROOM_COPY = {
   yes: 'Yes',
   remove: 'Remove',
   notFound: 'Named from a photo. Its place in the room wasn\'t found.',
+  // A22b1: the row's way into the 3D view to put it where it is (0012). Add a thing ends Things (decision 20).
+  placeIt: 'Place it',
+  addThing: 'Add a thing',
   makeMore: 'Make more from this room',
   model: { title: '3D model', meta: 'A solid model of the room, built from the photos for 3D.' },
   photoReal: { title: 'Photo-real 3D', meta: 'Looks like the photos from every side.' },
