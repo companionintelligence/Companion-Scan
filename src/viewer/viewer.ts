@@ -87,7 +87,7 @@ import { showToast } from '../ui/fp/toast'
 import type { FootprintRoom, FootprintThing, PlacedRoom } from '../ui/fp/footprint'
 import { FOOTPRINT_TILE_M } from '../capture/footprint-tiles'
 import { scaleBarLabel, scaleBarNote } from './scale-bar'
-import { collectDetections, hasLabelledAncestor } from './detections'
+import { collectDetections, drawThing, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
 import { createGeoPlacementMap } from './geo-placement-map'
 import type { LiveFeed } from './livefeed'
@@ -2752,6 +2752,15 @@ function upgradeSemanticMeshes(root: THREE.Object3D, scanId: string): void {
     // Its extent too, for the duplicate check: the stand-in models added below are not the object's size.
     if (bounds) lod.userData['boxExtent'] = { min: { ...bounds.min }, max: { ...bounds.max } }
 
+    // The phone's 3D view shows the room's dots and the things' names, with no shape for a thing (A19): no stand-in
+    // models and its box is there to be tapped and moved.
+    if (ROOM_VIEW_ON) {
+      drawThing(node, false)
+      drawThing(lod, false)
+      parent.add(lod)
+      continue
+    }
+
     const medium = createMediumPolyAsset(label)
     medium.userData = lod.userData
     lod.addLevel(medium, 4)
@@ -2909,6 +2918,7 @@ function applyStoredPatches(root: THREE.Object3D, scan: ScanManifest): void {
   for (const spec of userObjectsForScan(patches, scan.scanId)) {
     if (findObjectByTargetId(root, spec.targetId)) continue
     const marker = createUserObjectMarker(spec)
+    if (ROOM_VIEW_ON) drawThing(marker, false)
     root.add(marker)
     baseOf(marker)
     keepLoadedTransform(marker)
@@ -5643,6 +5653,7 @@ async function addUserObject(
   if (!label || gen !== worldGen || !loaded?.loaded) return null
   const targetId = userObjectTargetId(scanId, newObjectId())
   const marker = createUserObjectMarker({ targetId, scanId, label, position, placedFrom, patchId: '', createdAt: new Date().toISOString() })
+  if (ROOM_VIEW_ON) drawThing(marker, false)
   loaded.root.add(marker)
   adoptNewObject(loaded, marker)
   selectEditableObject(marker)
@@ -8997,6 +9008,14 @@ const roomLayers: Record<ShowLayer, boolean> = {
 let roomPlaceLabel: (() => Promise<string | null>) | null = null
 /** The name the last placing saved, for its toast. */
 let roomPlacedName: string | null = null
+/** The thing being moved: the one whose box the view draws, so the person sees what the arrows move. */
+let roomMoving: THREE.Object3D | null = null
+
+function drawMoving(thing: THREE.Object3D | null): void {
+  if (roomMoving) drawThing(roomMoving, false)
+  roomMoving = thing
+  if (thing) drawThing(thing, true)
+}
 const roomPhotoUrls: string[] = []
 /** The placing plate's photo, as the A22b2 plate draws it. */
 const PLATE_PHOTO_PX = 56
@@ -9919,17 +9938,20 @@ function mountRoomViewHost(): void {
         const obj = roomObjectOf(thing)
         if (!obj) return
         selectEditableObject(obj, false)
+        drawMoving(obj)
         moveMode?.enter('translate')
       },
       moveDone: async () => {
         const unsaved = stitch?.unsaved() ?? []
         const results = await Promise.all(unsaved.map((object) => editSaves.save(`transform:${object.uuid}`, () => saveSelectedTransform(object))))
         moveMode?.exit()
+        drawMoving(null)
         return unsaved.length > 0 && results.every(Boolean)
       },
       moveCancel: () => {
         for (const object of stitch?.unsaved() ?? []) stitch?.restore(object)
         moveMode?.exit()
+        drawMoving(null)
       },
       notes: (thing) => {
         const obj = roomObjectOf(thing)

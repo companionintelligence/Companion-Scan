@@ -177,6 +177,37 @@ test.describe('The 3D view of a room', () => {
     await expect(page.locator('#room-view-hint')).toBeHidden()
   })
 
+  test('A19: a thing is its name, with no box or stand-in model drawn; moving one draws its box until it is done', async ({ page }) => {
+    await scanServer(page)
+    await openView(page, '&mock=editor')
+    await expect(page.locator('.label3d:not(.is-hidden)')).toHaveCount(THINGS.length, { timeout: 15_000 })
+    // What a camera draws is on layer 0. The editor's measure hook reaches the scene.
+    const drawn = () => page.evaluate(() => {
+      interface Node3D { type: string, layers: { mask: number }, parent: Node3D | null, userData: Record<string, unknown>, traverse(visit: (node: Node3D) => void): void }
+      const scene = (window as never as { __measureTool: { getScene(): Node3D } }).__measureTool.getScene()
+      const names = new Set<string>()
+      let things = 0
+      scene.traverse((node) => {
+        if (node.type !== 'Mesh') return
+        let thing: Node3D | null = node
+        while (thing && !thing.userData['label']) thing = thing.parent
+        if (!thing) return
+        things += 1
+        if (node.layers.mask & 1) names.add(String(thing.userData['label']))
+      })
+      return { things, names: [...names] }
+    })
+    expect(await drawn()).toEqual({ things: THINGS.length, names: [] })
+
+    await page.locator('.label3d', { hasText: 'Cabinet' }).click()
+    await page.locator('#room-view-thing-move').click()
+    await expect(page.locator('#room-view-move-done')).toBeVisible()
+    expect((await drawn()).names).toEqual(['cabinet'])
+    await shot(page, 'A22-moving')
+    await page.getByRole('button', { name: VIEW_COPY.cancel }).click()
+    expect((await drawn()).names).toEqual([])
+  })
+
   test('A20: Measure asks for two points; Undo point and Clear start again', async ({ page }) => {
     await scanServer(page)
     await openView(page)
