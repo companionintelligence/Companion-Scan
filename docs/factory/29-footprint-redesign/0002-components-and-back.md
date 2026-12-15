@@ -77,6 +77,13 @@ browser's Back all pop one level.
 
 ## Open questions & answers
 
+- Q: A walk in Chrome on Android, in the browser's own AR. A: Chrome shows the page's body over the camera there and
+  nothing in the top layer, so a modal sheet was open, unseen and in the way of every tap (#363 found it for the old
+  dialog). Sheets, menus and toasts now go through `src/ui/top-layer.ts`, which the old dialog uses too: over such a
+  session they are part of the page, over a shade. `tests/mock-footprint-over-ar.spec.ts` holds it. Found 2026-12-15, after
+  the sheets were built. OPEN: seen in Chrome on a phone.
+- Q: A menu on the last row of a sheet. A: It opens over its button when there is no room under it. It used to open off
+  the bottom of the screen.
 - Q: Reuse `askSheet` for the confirm sheet? A: No. `askSheet` is a native `<dialog>` with today's look and many
   callers; the confirm sheet is built on `fp-sheet`, and each caller moves when its screen is rebuilt. `askSheet` is
   deleted when its last caller moves.

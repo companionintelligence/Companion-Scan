@@ -10,6 +10,7 @@
  */
 import { publishVisibleViewport } from '../keyboard.ts'
 import { dragSheetToClose } from '../sheet-drag.ts'
+import { showDialog } from '../top-layer.ts'
 import { backStack, type BackStack, type LayerHandle } from './back-stack.ts'
 import { h, uid, type Child } from './dom.ts'
 
@@ -109,7 +110,9 @@ export function openSheet(doc: Document, options: SheetOptions, stack: BackStack
   }
 
   doc.body.append(dialog)
-  dialog.showModal()
+  // Over a browser's AR session the sheet is part of the page: its shade is the scrim, whose tap is Back.
+  const show = (): void => showDialog(dialog, doc, { shade: 'fp-shade', dialog: 'is-in-page', onShade: () => stack.back() })
+  show()
   const layer: LayerHandle = stack.push({ close: finish, ...(options.ask ? { ask: options.ask } : {}) })
 
   closeButton?.addEventListener('click', () => layer.dismiss())
@@ -122,7 +125,7 @@ export function openSheet(doc: Document, options: SheetOptions, stack: BackStack
   // been no tap since the last close. That is a Back too. A sheet that asks is put back up to ask.
   dialog.addEventListener('close', () => {
     if (closed) return
-    if (options.ask) dialog.showModal()
+    if (options.ask) show()
     stack.back()
   })
   // A tap on the scrim lands on the dialog element, outside its box.

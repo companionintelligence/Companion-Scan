@@ -9,6 +9,7 @@
  * above Home and not above the menu.
  */
 import type { LucideName } from '../icons.ts'
+import { showDialog } from '../top-layer.ts'
 import { backStack, type BackStack, type LayerHandle } from './back-stack.ts'
 import { h, iconEl } from './dom.ts'
 
@@ -65,7 +66,11 @@ export function openMenu(doc: Document, anchor: HTMLElement, items: readonly Men
   }
 
   doc.body.append(dialog)
-  dialog.showModal()
+  showDialog(dialog, doc, { shade: 'fp-shade', dialog: 'is-in-page' })
+  // With no room under the button, as on the last row of a sheet, the card opens over it.
+  const height = list.offsetHeight
+  const screen = doc.documentElement.clientHeight || doc.defaultView?.innerHeight || 0
+  if (height > 0 && screen > 0 && box.bottom + GAP_PX + height > screen) list.style.top = `${Math.max(GAP_PX, Math.round(box.top - GAP_PX - height))}px`
   anchor.setAttribute('aria-expanded', 'true')
   const layer: LayerHandle = stack.push({ close: finish })
 

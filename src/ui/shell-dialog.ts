@@ -11,6 +11,7 @@
  */
 
 import { publishVisibleViewport } from './keyboard.ts'
+import { showDialog } from './top-layer.ts'
 
 /** Kept so shells that still call it compile; the styles now live in /styles/app.css. */
 export function ensureShellStyles(_doc: Document = document): void {}
@@ -50,28 +51,6 @@ export function openShellDialog(title: string, body: Node[], doc: Document = doc
   dialog.append(head, content)
   dialog.addEventListener('close', () => dialog.remove())
   doc.body.append(dialog)
-  // Every WebView the shells ship has showModal(); the fallback only keeps an old one usable.
-  if (overArSession(doc)) showInPage(dialog, doc)
-  else if (typeof dialog.showModal === 'function') dialog.showModal()
-  else dialog.setAttribute('open', '')
+  showDialog(dialog, doc, { shade: 'cs-shade', dialog: 'cs-in-page' })
   return dialog
-}
-
-/**
- * A WebXR AR session with a DOM overlay shows the page's body over the camera, and on an Android tablet's Chrome nothing
- * in the top layer above it: a modal dialog was open, made the rest of the page inert and was never seen. The body is
- * the document's full-screen element for as long as the session is (src/ar/webxr.ts asks for it as the overlay).
- */
-const overArSession = (doc: Document): boolean => !!doc.body && doc.fullscreenElement === doc.body
-
-/** The dialog as part of the page, over a shade that takes the taps meant for what is behind it. */
-function showInPage(dialog: HTMLDialogElement, doc: Document): void {
-  const shade = doc.createElement('div')
-  shade.className = 'cs-shade'
-  dialog.classList.add('cs-in-page')
-  // A tap on either is not also a tap on the room.
-  for (const element of [shade, dialog]) element.addEventListener('beforexrselect', (event) => event.preventDefault())
-  dialog.addEventListener('close', () => shade.remove())
-  dialog.before(shade)
-  dialog.setAttribute('open', '')
 }

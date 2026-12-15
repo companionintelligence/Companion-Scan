@@ -11,6 +11,7 @@
  * pinned block (`.fp-pinned`). A screen whose pinned block is something else (the camera's footprint panel) names it.
  */
 import type { LucideName } from '../icons.ts'
+import { overArSession } from '../top-layer.ts'
 import { h, iconEl } from './dom.ts'
 
 export type ToastKind = 'ok' | 'info' | 'warn' | 'err' | 'plain'
@@ -100,7 +101,9 @@ export function showToast(doc: Document, options: ToastOptions, clock: ToastCloc
   showing.get(doc)?.dismiss()
   const host = liveRegion(doc)
   const kind = options.kind ?? 'plain'
-  const toast = h(doc, 'div', `fp-toast is-${kind}`, { popover: 'manual' }, [
+  // A browser's AR session shows nothing in the top layer, so the toast is part of the page over it.
+  const inPage = overArSession(doc)
+  const toast = h(doc, 'div', `fp-toast is-${kind}${inPage ? ' is-in-page' : ''}`, inPage ? {} : { popover: 'manual' }, [
     iconEl(doc, options.icon ?? ICONS[kind]),
     h(doc, 'span', 'fp-toast-msg', {}, [options.message]),
   ])
@@ -160,7 +163,7 @@ export function showToast(doc: Document, options: ToastOptions, clock: ToastCloc
       gone = true
       if (timer !== null) clock.clearTimeout(timer)
       timer = null
-      toast.hidePopover?.()
+      if (!inPage) toast.hidePopover?.()
       toast.remove()
       if (showing.get(doc) === handle) showing.delete(doc)
       options.onDismiss?.(acted)
@@ -170,7 +173,7 @@ export function showToast(doc: Document, options: ToastOptions, clock: ToastCloc
   if (pinned !== null) toast.style.setProperty('--fp-toast-over', `${pinned}px`)
   host.append(toast)
   // In the top layer, so a toast shows above a sheet that is already open.
-  toast.showPopover?.()
+  if (!inPage) toast.showPopover?.()
   showing.set(doc, handle)
   start()
   return handle

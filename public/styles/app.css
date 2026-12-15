@@ -2200,6 +2200,14 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-confirm-body { margin: 0; font: var(--scan-type-body); letter-spacing: 0.2pt; }
 .page-scan .fp-confirm .fp-sheet-actions { border-top: 0; padding-top: 8px; }
 
+/* Over a browser's AR session (src/ui/top-layer.ts) a sheet and a menu are part of the page, over a shade in place of the
+   backdrop. Both have one z-index, so a second sheet's shade covers the first sheet; a toast is above them all. */
+.page-scan .fp-shade { position: fixed; inset: 0; z-index: 2147483646; background: rgb(4 22 32 / 0.6); animation: fp-fade-in var(--scan-dur-sheet) var(--scan-ease); }
+.page-scan .fp-shade:has(+ .is-closing) { animation: fp-fade-out var(--scan-dur-sheet) var(--scan-ease) forwards; }
+.page-scan .fp-shade:has(+ .fp-menu-layer) { background: none; }
+.page-scan :is(.fp-sheet, .fp-menu-layer).is-in-page { z-index: 2147483646; }
+.page-scan .fp-toast-host:has(.is-in-page) { z-index: 2147483647; }
+
 /* Toast: bottom centre on --popover, 12 px above the pinned button or bar (src/ui/fp/toast.ts measures it into
    --fp-toast-over), or above the bottom inset when there is none. The host is the page's one polite live region; each
    toast is a manual popover, so it shows above an open sheet. */
@@ -6563,7 +6571,7 @@ html:has(> body.page-viewer) {
 .cs-portal-setting summary { cursor: pointer; color: rgba(239,240,240,.78); min-height: 44px; display: flex; align-items: center; }
 .cs-portal-qr { margin: 0; display: grid; justify-items: center; gap: 6px; color: rgba(239,240,240,.78); }
 .cs-portal-qr svg { display: block; border-radius: 5px; }
-/* Drawn in the page, over an AR session (overArSession below). */
+/* Drawn in the page, over an AR session (src/ui/top-layer.ts). */
 .cs-shade { position: fixed; inset: 0; z-index: 2147483646; background: rgba(4,22,32,.72); }
 .cs-dialog.cs-in-page { position: fixed; left: 0; right: 0; z-index: 2147483647; }
 
