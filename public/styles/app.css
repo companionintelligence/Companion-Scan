@@ -3221,7 +3221,7 @@ html:has(> body.page-viewer) {
         border-radius: 4px;
         background: transparent;
         color: rgba(255, 255, 255, 0.62);
-        font-size: max(13px, var(--ci-text-min, 13px));
+        font-size: max(13px, var(--ci-text-min));
         cursor: pointer;
       }
       .page-viewer .scan-delete-btn:hover {
@@ -4526,7 +4526,7 @@ html:has(> body.page-viewer) {
 
       .page-viewer #inspector-title {
         padding-right: 24px;
-        font-size: max(13px, var(--ci-text-min, 13px));
+        font-size: max(13px, var(--ci-text-min));
         font-weight: 700;
         color: #fff;
         white-space: nowrap;
@@ -4827,7 +4827,7 @@ html:has(> body.page-viewer) {
         list-style: none;
       }
       .page-viewer #share-menu > summary::-webkit-details-marker { display: none; }
-      .page-viewer #share-menu > summary::after { content: '⌄'; position: relative; top: -2px; margin-left: 5px; color: var(--ci-mint); font-size: max(13px, var(--ci-text-min, 13px)); }
+      .page-viewer #share-menu > summary::after { content: '⌄'; position: relative; top: -2px; margin-left: 5px; color: var(--ci-mint); font-size: max(13px, var(--ci-text-min)); }
       .page-viewer #share-menu[open] > summary { border-color: rgba(114,221,212,.42); background: rgba(114,221,212,.1); }
       .page-viewer #workspace-menu > summary {
         display: flex;
@@ -4841,7 +4841,7 @@ html:has(> body.page-viewer) {
         list-style: none;
       }
       .page-viewer #workspace-menu > summary::-webkit-details-marker { display: none; }
-      .page-viewer #workspace-menu > summary::after { content: '⌄'; position: relative; top: -2px; margin-left: 5px; color: var(--ci-mint); font-size: max(13px, var(--ci-text-min, 13px)); }
+      .page-viewer #workspace-menu > summary::after { content: '⌄'; position: relative; top: -2px; margin-left: 5px; color: var(--ci-mint); font-size: max(13px, var(--ci-text-min)); }
       .page-viewer #workspace-menu[open] > summary { border-color: rgba(114,221,212,.42); background: rgba(114,221,212,.1); }
       .page-viewer .share-menu-panel {
         position: absolute;
@@ -4909,7 +4909,7 @@ html:has(> body.page-viewer) {
         max-width: 180px;
         overflow: hidden;
         color: var(--ci-paper);
-        font-size: max(13px, var(--ci-text-min, 13px));
+        font-size: max(13px, var(--ci-text-min));
         font-weight: 800;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -5578,7 +5578,7 @@ html:has(> body.page-viewer) {
         .page-viewer :is(#view-menu, #share-menu, #workspace-menu) > summary { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 44px; width: 44px; min-height: 44px; padding: 0; font-size: var(--ci-text-min); font-weight: 700; line-height: 1.1; }
         .page-viewer #workspace-menu > summary { width: max-content; padding-inline: 5px; }
         .page-viewer :is(#view-menu, #share-menu, #workspace-menu) > summary::after { content: none; }
-        .page-viewer #view-menu > summary::before { content: '◉'; font-size: max(13px, var(--ci-text-min, 13px)); }
+        .page-viewer #view-menu > summary::before { content: '◉'; font-size: max(13px, var(--ci-text-min)); }
         .page-viewer #share-menu > summary::before { content: '↗'; font-size: 14px; }
         .page-viewer #workspace-menu > summary::before { content: '☰'; font-size: 14px; }
         .page-viewer .view-menu-panel { position: fixed; top: calc(64px + env(safe-area-inset-top, 0px)); right: 10px; width: min(270px, calc(100vw - 20px)); }
@@ -5888,7 +5888,7 @@ html:has(> body.page-viewer) {
       .page-viewer .fact-badge[data-source="vision"] { color: #ce93d8; border-color: rgba(206,147,216,0.45); }
       .page-viewer .fact-badge[hidden],
       .page-viewer .details-revert[hidden] { display: none; }
-      .page-viewer .details-revert { padding: 0 3px; border: 0; background: transparent; color: rgba(255,255,255,0.6); font-size: max(13px, var(--ci-text-min, 13px)); line-height: 1; cursor: pointer; }
+      .page-viewer .details-revert { padding: 0 3px; border: 0; background: transparent; color: rgba(255,255,255,0.6); font-size: max(13px, var(--ci-text-min)); line-height: 1; cursor: pointer; }
       .page-viewer .details-revert:hover { color: #fff; }
       .page-viewer .details-actions { display: flex; gap: 6px; margin-top: 10px; }
       .page-viewer .details-actions .job-btn { flex: 1 1 0; }
@@ -6029,7 +6029,7 @@ html:has(> body.page-viewer) {
         background: transparent;
         color: var(--ci-paper);
         font: inherit;
-        font-size: max(13px, var(--ci-text-min, 13px));
+        font-size: max(13px, var(--ci-text-min));
         font-weight: 600;
         text-decoration: none;
         cursor: pointer;
@@ -6177,7 +6177,7 @@ html:has(> body.page-viewer) {
 .page-viewer .vu-label-btn { display:block;text-align:center;cursor:pointer; }
 .page-viewer .is-hidden { display: none !important; }
 .page-viewer .vu-save-status { font-size:var(--ci-text-min);min-height:0;margin:0 0 8px; }
-.page-viewer .vu-obj-name { font-size:max(13px, var(--ci-text-min, 13px));font-weight:700;color:#fff;margin-bottom:6px;word-break:break-all; }
+.page-viewer .vu-obj-name { font-size:max(13px, var(--ci-text-min));font-weight:700;color:#fff;margin-bottom:6px;word-break:break-all; }
 .page-viewer .vu-obj-meta { font-size:var(--ci-text-min);color:rgba(255,255,255,0.4);line-height:1.7; }
 .page-viewer .vu-w-full-mt-7 { width:100%;margin-top:7px; }
 .page-viewer .vu-textarea-full { width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:3px;color:#fff;font-size:var(--ci-text-min);padding:8px;resize:vertical;min-height:64px;outline:none;font-family:inherit; }
@@ -6425,7 +6425,7 @@ html:has(> body.page-viewer) {
    map dialog (place-georef-map.ts) uses the same classes. ===== */
 .page-viewer .geo-placement {position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;background:rgba(2,12,18,0.62);}
 .page-viewer .geo-placement[hidden] {display:none;}
-.page-viewer .geo-placement-card {width:min(1100px,calc(100vw - 24px));height:min(760px,calc(100vh - 24px));display:flex;flex-direction:column;border-radius:12px;overflow:hidden;background:#0a222e;color:#eff0f0;border:1px solid rgba(114,221,212,0.35);font:max(13px, var(--ci-text-min, 13px))/1.45 -apple-system,BlinkMacSystemFont,sans-serif;}
+.page-viewer .geo-placement-card {width:min(1100px,calc(100vw - 24px));height:min(760px,calc(100vh - 24px));display:flex;flex-direction:column;border-radius:12px;overflow:hidden;background:#0a222e;color:#eff0f0;border:1px solid rgba(114,221,212,0.35);font:max(13px, var(--ci-text-min))/1.45 -apple-system,BlinkMacSystemFont,sans-serif;}
 .page-viewer .geo-placement-head {display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,0.1);}
 .page-viewer .geo-placement-head h2 {flex:1;margin:0;font-size:15px;font-weight:700;}
 .page-viewer .geo-placement-body {flex:1;display:flex;min-height:0;}
@@ -8721,7 +8721,7 @@ body.page-viewer {
   --ci-paper: var(--studio-ink, #edf6f3);
   --ci-line: var(--studio-rule, #28464e);
   --ci-mint: var(--studio-sage, #c5e8dc);
-  --editor-type: max(13px, var(--ci-text-min, 13px));
+  --editor-type: max(13px, var(--ci-text-min));
   --editor-hit: 35px;
   background: var(--ci-ink);
   color: var(--ci-paper);
