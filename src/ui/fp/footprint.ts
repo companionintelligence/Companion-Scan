@@ -83,8 +83,10 @@ export interface FootprintOptions {
   tileOpacity?: number
   /** The arrow's direction in degrees clockwise from up, instead of the walk's. */
   heading?: number
-  /** Draws N with an arrow, turned this many degrees, top right. Only when the heading is known. */
+  /** Draws an arrow with N under it, turned this many degrees, top right. */
   compass?: number
+  /** The heading isn't known: the arrow points the way the walk started and reads Start. */
+  compassStart?: boolean
   walls?: boolean
   wallTap?: number
   /** Fit 5 to 7 m across and follow you: tiles no bigger than [0] across, the room cropped to [1] around you. */
@@ -121,6 +123,7 @@ interface Resolved {
   tileOpacity: number
   heading?: number
   compass?: number
+  compassStart?: boolean
   walls: boolean
   wallTap?: number
   fit?: readonly [number, number]
@@ -154,6 +157,7 @@ export const FOOTPRINT_LEGEND = {
 export const FOOTPRINT_PAUSED = 'Paused'
 export const FOOTPRINT_SCALE_LABEL = '1 m'
 export const FOOTPRINT_NORTH = 'N'
+export const FOOTPRINT_START = 'Start'
 
 /** A live map's name changes at most this often. */
 export const FOOTPRINT_LABEL_INTERVAL_MS = 10_000
@@ -400,6 +404,7 @@ function resolve(options: FootprintOptions): Resolved & { verdictReady: boolean 
   set('tileOpacity', options.tileOpacity)
   set('heading', options.heading)
   set('compass', options.compass)
+  set('compassStart', options.compassStart)
   set('walls', options.walls)
   set('wallTap', options.wallTap)
   set('fit', options.fit)
@@ -416,6 +421,10 @@ function resolve(options: FootprintOptions): Resolved & { verdictReady: boolean 
   }
   return { ...o, verdictReady }
 }
+
+/** What the arrow and its word take in the top right corner: down from the padding and in from it. */
+const COMPASS_DOWN = 44
+const COMPASS_IN = 30
 
 /** The drawing's size and tile size (the kit's `sizeOf`). */
 function sizeOf(o: Resolved, cols: number, rows: number, measure: MeasureText): { W: number, H: number, t: number } {
@@ -440,6 +449,8 @@ function sizeOf(o: Resolved, cols: number, rows: number, measure: MeasureText): 
   let tt = Math.min(tw, th)
   // The 1 m bar stands beside the room: a wide, short room is drawn a little smaller so the bar's two tiles fit there too.
   if (o.scale && o.scaleAt === 'right') tt = Math.min(tt, (W - 2 * o.pad - measure(FOOTPRINT_SCALE_LABEL, 13) - 10) / (cols + 2))
+  // The arrow stands clear of the tiles, over the room or beside it, whichever leaves the room bigger.
+  if (o.compass !== undefined) tt = Math.min(tt, Math.max((H - 2 * o.pad - reserveB - COMPASS_DOWN) / rows, (W - 2 * o.pad - 2 * COMPASS_IN) / cols))
   if (o.fit) tt = Math.min(tt, (W - 2 * o.pad) / o.fit[0])
   if (o.intTile && tt >= 8) tt = Math.floor(tt)
   return { W, H, t: tt }
@@ -462,6 +473,7 @@ export function drawFootprint(doc: Document, input: FootprintRoom, options: Foot
     else ox = o.pad + Math.max(0, (W - 2 * o.pad - rw - need) / 2)
   }
   let oy = o.pad + (H - 2 * o.pad - reserveB - rh) / 2
+  if (o.compass !== undefined && ox + rw > W - o.pad - COMPASS_IN) oy = Math.max(oy, o.pad + COMPASS_DOWN)
   if (o.align === 'left') oy = o.pad
   ox = Math.round(ox)
   oy = Math.round(oy)
@@ -483,7 +495,7 @@ export function drawFootprint(doc: Document, input: FootprintRoom, options: Foot
   const info: FootprintInfo = { share, gap, things: 0, names: [], label: '', wallMid: null, tile: t }
 
   if (t > 0) drawRoom(doc, svg, room, o, { W, H, t, ox, oy }, info, measure)
-  if (o.compass !== undefined) drawCompass(doc, svg, W, o.pad, o.compass)
+  if (o.compass !== undefined) drawCompass(doc, svg, W, o.pad, o.compass, o.compassStart ? FOOTPRINT_START : FOOTPRINT_NORTH)
 
   let label = options.alt
   if (!label) {
@@ -635,15 +647,15 @@ function drawRoom(
   }
 }
 
-/** N with an arrow pointing north, top right, turned `deg` clockwise from the top of the plan. */
-function drawCompass(doc: Document, svg: Element, W: number, pad: number, deg: number): void {
+/** An arrow pointing north, or the way the walk started, with its word under it: top right, turned `deg` clockwise from the top of the plan. */
+function drawCompass(doc: Document, svg: Element, W: number, pad: number, deg: number, word: string): void {
   const cx = W - pad - 10
   const cy = pad + 11
   const g = svgEl(doc, 'g', { class: 'fp-compass', 'aria-hidden': 'true' }, svg)
   const a = svgEl(doc, 'g', { transform: `translate(${r2(cx)} ${r2(cy)}) rotate(${r2(deg)})` }, g)
   svgEl(doc, 'path', { d: 'M0 9 V-4', class: 'fp-compass-needle' }, a)
   svgEl(doc, 'path', { d: 'M0 -11 L5 -2.5 L-5 -2.5 Z', class: 'fp-compass-arrow' }, a)
-  svgText(doc, { x: r2(cx), y: r2(cy + 27), 'text-anchor': 'middle', class: 'fp-scale-t' }, FOOTPRINT_NORTH, g)
+  svgText(doc, { x: r2(cx), y: r2(cy + 27), 'text-anchor': 'middle', class: 'fp-scale-t' }, word, g)
 }
 
 /** One room drawn, in a `div.fp-footprint` sized to it. */

@@ -66,7 +66,7 @@ const row = (id: string, label: string, extra: Record<string, unknown> = {}) => 
 
 interface ServerState { tagEdits: { filename: string, body: unknown }[], patches: unknown[], reverted: string[] }
 
-async function scanServer(page: Page): Promise<ServerState> {
+async function scanServer(page: Page, glb = GLB): Promise<ServerState> {
   const state: ServerState = { tagEdits: [], patches: [], reverted: [] }
   const world = {
     worldId: 'w', projectId: 'home', name: 'Home', shareSlug: 'project-home', scans: [SCAN], things: [], thingObservations: [], members: [], comments: [], jobs: [],
@@ -104,7 +104,7 @@ async function scanServer(page: Page): Promise<ServerState> {
     json: [...THINGS.map((thing) => row(thing.id, thing.label, { confidence: thing.confidence })), row('curtain', 'curtain', { position: null })],
   }))
   await page.route(/\/scans\/s-living\.glb(\?.*)?$/, (route: Route) => (route.request().method() === 'GET'
-    ? route.fulfill({ contentType: 'model/gltf-binary', body: GLB })
+    ? route.fulfill({ contentType: 'model/gltf-binary', body: glb })
     : route.fallback()))
   await page.route(/\/scans\/[^/]+\/tag-edits$/, (route: Route) => {
     state.tagEdits.push({ filename: decodeURIComponent(new URL(route.request().url()).pathname.split('/')[2]!), body: route.request().postDataJSON() })
@@ -112,6 +112,14 @@ async function scanServer(page: Page): Promise<ServerState> {
   })
   await page.route('**/sessions/sess/keyframes/*', (route: Route) => route.fulfill({ contentType: 'image/png', body: PIXEL }))
   return state
+}
+
+/** A tap on a thing's name or dot. Marks take no pointer events of their own: the tap reaches them through the canvas. */
+async function tapMark(page: Page, text: string): Promise<void> {
+  const mark = page.locator('.label3d:not(.is-hidden)', { hasText: text })
+  await expect(mark).toHaveCount(1, { timeout: 15_000 })
+  const box = (await mark.boundingBox())!
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
 }
 
 async function shot(page: Page, name: string): Promise<void> {
@@ -151,7 +159,8 @@ test.describe('The 3D view of a room', () => {
     await expect(page.locator('#room-view-mode')).toHaveText(VIEW_COPY.dots)
     await expect(page.locator('#room-view-hint')).toHaveText(VIEW_COPY.hint)
     await expect(page.locator('#room-view-tools button')).toHaveText([VIEW_COPY.plan, VIEW_COPY.measure, VIEW_COPY.show, VIEW_COPY.recenter])
-    await expect(page.locator('#room-view-compass')).toBeVisible()
+    // Nothing says where north is, so the compass points the way the walk started and says so.
+    await expect(page.locator('#room-view-compass')).toHaveText(VIEW_COPY.start)
     await expect(page.locator('#room-view-scale-word')).not.toHaveText('')
     // The editor's own chrome is out of the way.
     for (const id of ['#top-toolbar', '#sidebar', '#details-drawer']) await expect(page.locator(id)).toBeHidden()
@@ -166,7 +175,6 @@ test.describe('The 3D view of a room', () => {
     // The first drag puts the hint away for good.
     const canvas = page.locator('#viewport canvas').first()
     const box = (await canvas.boundingBox())!
-    // From the empty dark above the room: a chip takes its own taps.
     await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.2)
     await page.mouse.down()
     await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height * 0.2 + 10, { steps: 4 })
@@ -199,13 +207,55 @@ test.describe('The 3D view of a room', () => {
     })
     expect(await drawn()).toEqual({ things: THINGS.length, names: [] })
 
-    await page.locator('.label3d', { hasText: 'Cabinet' }).click()
+    await tapMark(page, 'Cabinet')
     await page.locator('#room-view-thing-move').click()
     await expect(page.locator('#room-view-move-done')).toBeVisible()
     expect((await drawn()).names).toEqual(['cabinet'])
     await shot(page, 'A22-moving')
     await page.getByRole('button', { name: VIEW_COPY.cancel }).click()
     expect((await drawn()).names).toEqual([])
+  })
+
+  test('A19: where dots crowd, a bubble counts them and opens them as a list; every thing is somewhere', async ({ page }) => {
+    const books: Thing[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `book-${i}`, label: 'book', confidence: 0.9, size: [0.1, 0.2, 0.1], at: [-1.5 + i * 0.02, 0.9, 0.2],
+    }))
+    await scanServer(page, roomGlb([...THINGS, ...books]))
+    await openView(page)
+    const bubble = page.locator('.room-view-bubble', { hasText: '6' })
+    await expect(bubble).toHaveCount(1, { timeout: 15_000 })
+    await expect(bubble).toHaveAttribute('aria-label', '6 things here')
+    await expect(page.locator('.label3d:not(.is-hidden)')).toHaveCount(THINGS.length)
+    await shot(page, 'A19d-bubble')
+    await expect(page.locator('.label3d:not(.label3d-dot):not(.is-hidden)')).toHaveCount(5)
+
+    const box = (await bubble.boundingBox())!
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+    const list = page.locator('#room-view-things')
+    await expect(list.locator('.fp-sheet-title')).toHaveText('6 things here')
+    await expect(list.locator('.fp-row')).toHaveText(Array.from({ length: 6 }, () => 'Book'))
+    await shot(page, 'A19d-things-here')
+    await list.locator('.fp-row').first().click()
+    await expect(list).toBeHidden()
+    await expect(page.locator('#room-view-thing .fp-sheet-title')).toHaveText('Book')
+    // Back closes the thing and leaves the 3D view.
+    await page.goBack()
+    await expect(page.locator('#room-view-thing')).toBeHidden()
+    await expect(page.locator('#room-view')).toBeVisible()
+  })
+
+  test('A19: a drag that starts on a name turns the view and opens nothing', async ({ page }) => {
+    await scanServer(page)
+    await openView(page)
+    const mark = page.locator('.label3d:not(.is-hidden)', { hasText: 'Cabinet' })
+    await expect(mark).toHaveCount(1, { timeout: 15_000 })
+    const before = (await mark.boundingBox())!
+    await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(before.x + before.width / 2 + 90, before.y + before.height / 2, { steps: 6 })
+    await page.mouse.up()
+    await expect.poll(async () => Math.abs(((await mark.boundingBox())?.x ?? before.x) - before.x)).toBeGreaterThan(10)
+    await expect(page.locator('#room-view-thing')).toBeHidden()
   })
 
   test('A20: Measure asks for two points; Undo point and Clear start again', async ({ page }) => {
@@ -269,7 +319,7 @@ test.describe('The 3D view of a room', () => {
   test('A22: a chip opens its thing\'s sheet; the unsure one asks "Is it a toy?"', async ({ page }) => {
     await scanServer(page)
     await openView(page)
-    await page.locator('.label3d', { hasText: 'Cabinet' }).click()
+    await tapMark(page, 'Cabinet')
     const sheet = page.locator('#room-view-thing')
     await expect(sheet).toBeVisible()
     await expect(sheet.locator('.fp-sheet-title')).toHaveText('Cabinet')
@@ -285,7 +335,7 @@ test.describe('The 3D view of a room', () => {
     await sheet.getByRole('button', { name: 'Close' }).click()
     await expect(sheet).toBeHidden()
 
-    await page.locator('.label3d', { hasText: 'Toy?' }).click()
+    await tapMark(page, 'Toy?')
     await expect(page.locator('#room-view-thing')).toContainText('Is it a toy?')
     await expect(page.locator('#room-view-thing')).toContainText('Not sure (54%)')
     await shot(page, 'A22-unsure')
@@ -294,7 +344,7 @@ test.describe('The 3D view of a room', () => {
   test('A22: Remove saves the edit, says "Cabinet removed." and Undo brings it back', async ({ page }) => {
     const state = await scanServer(page)
     await openView(page)
-    await page.locator('.label3d', { hasText: 'Cabinet' }).click()
+    await tapMark(page, 'Cabinet')
     await page.locator('#room-view-thing-remove').click()
     await expect(page.locator('#room-view-thing')).toBeHidden()
     const toast = page.locator('.fp-toast', { hasText: 'Cabinet removed.' })

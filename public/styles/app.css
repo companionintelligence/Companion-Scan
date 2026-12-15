@@ -8001,11 +8001,25 @@ body.room-view-body #viewport canvas { width: 100% !important; height: 100% !imp
 .room-view-thing-details-toggle { margin-top: 8px; padding-left: 0 !important; }
 .room-view-notes-field { width: 100%; min-height: 96px; resize: vertical; }
 
-/* Things in 3D: a pill beside a sage dot; past the five biggest, the dot alone. An unsure name is dashed. */
-body.room-view-body .label3d { pointer-events: auto; cursor: pointer; border-radius: var(--radius-full); padding: 6px 14px; background: var(--scan-hud-glass); border: 1px solid transparent; font: 600 17px/22px var(--font-sans); color: var(--foreground); }
+/* Things in 3D: a pill beside a sage dot; past the five biggest, the dot alone. An unsure name is dashed. Taps reach
+   them through the canvas (openRoomMarkAt, src/viewer/viewer.ts), so a drag that starts on one still turns the view. */
+body.room-view-body .label3d { --dot-gap: 13px; border-radius: var(--radius-full); padding: 6px 14px; background: var(--scan-hud-glass); border: 1px solid transparent; font: 600 17px/22px var(--font-sans); color: var(--foreground); }
 body.room-view-body .label3d.label3d-room-unsure { border: 1px dashed var(--foreground); color: var(--foreground); }
-body.room-view-body .label3d.label3d-dot,
-body.room-view-body.room-view-no-names .label3d { width: 14px; height: 14px; padding: 0; font-size: 0; border: 2px solid var(--background); background: var(--primary); transform: translate(-50%, -50%); }
+body.room-view-body .label3d[data-side='right'] { transform: translate(var(--dot-gap), -50%); }
+body.room-view-body .label3d[data-side='left'] { transform: translate(calc(-100% - var(--dot-gap)), -50%); }
+body.room-view-body .label3d[data-side='above'] { transform: translate(calc(-50% + var(--slide, 0px)), calc(-100% - var(--dot-gap))); }
+body.room-view-body .label3d[data-side='below'] { transform: translate(calc(-50% + var(--slide, 0px)), var(--dot-gap)); }
+body.room-view-body .label3d.label3d-dot { width: 14px; height: 14px; padding: 0; font-size: 0; border: 2px solid var(--background); background: var(--primary); transform: translate(-50%, -50%); }
+/* The named thing's own dot, on its spot beside the name: the pill's 1 px border is outside what this is placed by. */
+body.room-view-body .label3d:not(.label3d-dot)::before { content: ''; position: absolute; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--background); background: var(--primary); }
+body.room-view-body .label3d[data-side='right']::before { left: calc(-8px - var(--dot-gap)); top: calc(50% - 7px); }
+body.room-view-body .label3d[data-side='left']::before { right: calc(-8px - var(--dot-gap)); top: calc(50% - 7px); }
+body.room-view-body .label3d[data-side='above']::before { left: calc(50% - 7px - var(--slide, 0px)); bottom: calc(-8px - var(--dot-gap)); }
+body.room-view-body .label3d[data-side='below']::before { left: calc(50% - 7px - var(--slide, 0px)); top: calc(-8px - var(--dot-gap)); }
+/* Where dots crowd, how many: the camera's count bubble. */
+body.room-view-body .room-view-bubble { position: absolute; left: var(--label-x); top: var(--label-y); transform: translate(-50%, -50%); pointer-events: none; box-sizing: border-box; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; display: grid; place-items: center; background: var(--scan-hud-glass); box-shadow: 0 0 0 1.5px var(--primary); font: 600 13px/16px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--foreground); }
+.page-scan .fp-row-thumb.room-view-things-photo { background: var(--card) center / cover no-repeat; }
+.room-view-things .fp-row-title { flex: 1; min-width: 0; }
 body.room-view-body #measure-label { border-radius: var(--radius-full); padding: 6px 14px; background: var(--scan-hud-glass); font: 600 17px/22px var(--font-sans); color: var(--foreground); }
 
 /* Line up by hand (A26, A26b; docs/factory/29-footprint-redesign/0013). A page over the editor: the plan of the place is

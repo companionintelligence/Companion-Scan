@@ -31,6 +31,7 @@ import {
   thingAdded,
   thingMoved,
   thingRemoved,
+  thingsHere,
   thingWhere,
   thisWall,
   VIEW_COPY,
@@ -38,7 +39,7 @@ import {
 } from '../ui/fp/view-copy.ts'
 import type { LucideName } from '../ui/icons.ts'
 import type { PhotoCrop } from '../project/room-model.ts'
-import { STILL_OPENING_MS, thingQuestion, thingRows, type ViewThing } from './room-view-model.ts'
+import { chipWords, STILL_OPENING_MS, thingQuestion, thingRows, viewThingUnsure, type ViewThing } from './room-view-model.ts'
 
 export type ViewMode = 'dots' | 'model' | 'photoReal'
 export type ShowLayer = 'things' | 'names' | 'floorTiles' | 'path' | 'photos' | 'surfaces' | 'lidar' | 'floorGrid' | 'map' | 'marks'
@@ -57,8 +58,8 @@ export interface PlanView {
   room: FootprintRoom
   /** Each wall's length in metres, in `room.walls`' order. Empty when no floor plan is built. */
   wallLengths: readonly number[]
-  /** Degrees clockwise from up, when the place has a heading. */
-  compass?: number
+  /** The arrow's degrees clockwise from up and whether it points north or the way the walk started. */
+  compass: { deg: number, north: boolean }
   floorPlan: 'ready' | 'none' | 'needs-model'
 }
 
@@ -91,7 +92,7 @@ export interface HomeViewHost {
   roomShown(id: string): boolean
   showRoom(id: string, on: boolean): void
   /** The place plan: the lined-up rooms' tiles at one scale. */
-  plan(): { rooms: PlacedRoom[], compass?: number } | null
+  plan(): { rooms: PlacedRoom[] } | null
 }
 
 export interface RoomViewHost {
@@ -177,6 +178,8 @@ export interface RoomView {
   /** The room is drawn. */
   ready(): void
   openThing(thing: ViewThing): void
+  /** A count bubble was tapped: its things in a list, each opening as its own dot would. */
+  openThings(things: ReadonlyArray<{ thing: ViewThing, open: () => void }>): void
   /** A measure tap landed (or missed). */
   measured(): void
   /** The camera moved: the compass needle's angle, whether north is known and the scale bar's words. */
@@ -473,7 +476,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       planStage.append(
         h(doc, 'div', 'room-view-plan-drawing', { id: 'room-view-plan-rough' }, [fpFootprint(doc, { ...view.room, walls: undefined }, {
           preset: 'plan', state: 'ready', width, height: Math.round(width * 0.9), names: 8, scale: true, scaleAt: 'bottom',
-          ...(view.compass === undefined ? {} : { compass: view.compass }),
+          compass: view.compass.deg, compassStart: !view.compass.north,
         })]),
         h(doc, 'p', 'room-view-plan-caption', {}, [VIEW_COPY.roughCaption]),
       )
@@ -725,6 +728,31 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     thingSheet = sheet
   }
 
+  function openThings(things: ReadonlyArray<{ thing: ViewThing, open: () => void }>): void {
+    if (placingIntent) return
+    const sheet = openSheet(doc, {
+      title: thingsHere(things.length),
+      body: things.map(({ thing, open }) => {
+        const photo = h(doc, 'span', 'fp-row-thumb room-view-things-photo', { 'aria-hidden': 'true' })
+        void host.thing.photo(thing).then((url) => {
+          if (url) photo.style.backgroundImage = `url("${url}")`
+        })
+        const row = h(doc, 'button', 'fp-row has-thumb is-tap', { type: 'button' }, [
+          photo,
+          h(doc, 'span', 'fp-row-title', {}, [chipWords(thing.name, viewThingUnsure(thing))]),
+          iconEl(doc, 'chevron-right'),
+        ])
+        row.addEventListener('click', () => {
+          sheet.close()
+          open()
+        })
+        return row
+      }),
+      className: 'room-view-sheet room-view-things',
+    }, stack)
+    sheet.element.id = 'room-view-things'
+  }
+
   async function renameThing(thing: ViewThing): Promise<void> {
     const name = await askThingName(doc, { value: thing.name, action: VIEW_COPY.save }, stack)
     if (!name || name === thing.name) return
@@ -836,6 +864,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       }
     },
     openThing,
+    openThings,
     measured: renderMeasure,
     frame(needleRad, northKnown, scaleText) {
       compass.style.setProperty('--needle', `${needleRad}rad`)

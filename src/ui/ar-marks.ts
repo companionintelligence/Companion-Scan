@@ -25,8 +25,8 @@ const PILL_GAP = 13
 const PILL_PAD = 12
 const DIST_GAP = 6
 /** The dot's radius with its ring, and the bubble's. */
-const DOT_R = 7
-const BUBBLE_R = 12
+export const DOT_R = 7
+export const BUBBLE_R = 12
 
 export interface Rect {
   left: number
@@ -91,7 +91,7 @@ export function nameText(thing: Pick<ArThing, 'name' | 'unsure'>): string {
   return thing.unsure ? `${thing.name}?` : thing.name
 }
 
-const overlaps = (a: Rect, b: Rect): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+export const overlaps = (a: Rect, b: Rect): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 
 /** The AR zone: the rows between the top and bottom bands. */
 export function zoneBounds(zone: ArZone): { top: number, bottom: number } {
@@ -110,6 +110,50 @@ function pillRect(x: number, y: number, width: number, side: NameSide): Rect {
   if (side === 'left') return { left: x - PILL_GAP - width, top: y - PILL_H / 2, right: x - PILL_GAP, bottom: y + PILL_H / 2 }
   const top = side === 'above' ? y - 48 : y + 16
   return { left: x - width / 2, top, right: x + width / 2, bottom: top + PILL_H }
+}
+
+/** The middle of a group of dots. */
+export function middle(group: ReadonlyArray<{ x: number, y: number }>): { x: number, y: number } {
+  return {
+    x: group.reduce((sum, t) => sum + t.x, 0) / group.length,
+    y: group.reduce((sum, t) => sum + t.y, 0) / group.length,
+  }
+}
+
+/**
+ * Dots that crowd, in groups: one of more than one is a count bubble at its middle. In order of key, so a group is the
+ * same from frame to frame.
+ */
+export function mergeCrowded<T extends { key: string, x: number, y: number }>(things: readonly T[]): T[][] {
+  const groups: T[][] = []
+  for (const thing of [...things].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
+    const near = groups.find((group) => {
+      const at = middle(group)
+      return Math.hypot(thing.x - at.x, thing.y - at.y) < AR_MERGE_PX
+    })
+    if (near) near.push(thing)
+    else groups.push([thing])
+  }
+  // A group's middle moves as it grows, so two marks can still end up over each other: any two that would overlap
+  // merge too, until none do. A bubble never covers a dot or another bubble.
+  const radius = (group: readonly T[]): number => (group.length > 1 ? BUBBLE_R : DOT_R)
+  const clash = (a: readonly T[], b: readonly T[]): boolean => {
+    const ma = middle(a)
+    const mb = middle(b)
+    return Math.hypot(ma.x - mb.x, ma.y - mb.y) < radius(a) + radius(b)
+  }
+  for (let merged = true; merged;) {
+    merged = false
+    for (let i = 0; i < groups.length; i++) {
+      for (let j = i + 1; j < groups.length; j++) {
+        if (!clash(groups[i]!, groups[j]!)) continue
+        groups[i]!.push(...groups.splice(j, 1)[0]!)
+        merged = true
+        j = i
+      }
+    }
+  }
+  return groups
 }
 
 /**
@@ -136,43 +180,9 @@ export class ArMarkLayout {
       { left: thing.x - DOT_R, top: thing.y - DOT_R, right: thing.x + DOT_R, bottom: thing.y + DOT_R }, zone, bounds,
     ))
 
-    // Dots that crowd merge into a bubble at their middle. In order of key, so a group is the same from frame to frame.
-    const groups: ArThing[][] = []
-    for (const thing of [...inZone].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
-      const near = groups.find((group) => {
-        const cx = group.reduce((sum, t) => sum + t.x, 0) / group.length
-        const cy = group.reduce((sum, t) => sum + t.y, 0) / group.length
-        return Math.hypot(thing.x - cx, thing.y - cy) < AR_MERGE_PX
-      })
-      if (near) near.push(thing)
-      else groups.push([thing])
-    }
-    // A group's middle moves as it grows, so two marks can still end up over each other: any two that would overlap
-    // merge too, until none do. A bubble never covers a dot or another bubble.
-    const middle = (group: readonly ArThing[]): { x: number, y: number } => ({
-      x: group.reduce((sum, t) => sum + t.x, 0) / group.length,
-      y: group.reduce((sum, t) => sum + t.y, 0) / group.length,
-    })
-    const radius = (group: readonly ArThing[]): number => (group.length > 1 ? BUBBLE_R : DOT_R)
-    const clash = (a: readonly ArThing[], b: readonly ArThing[]): boolean => {
-      const ma = middle(a)
-      const mb = middle(b)
-      return Math.hypot(ma.x - mb.x, ma.y - mb.y) < radius(a) + radius(b)
-    }
-    for (let merged = true; merged;) {
-      merged = false
-      for (let i = 0; i < groups.length; i++) {
-        for (let j = i + 1; j < groups.length; j++) {
-          if (!clash(groups[i]!, groups[j]!)) continue
-          groups[i]!.push(...groups.splice(j, 1)[0]!)
-          merged = true
-          j = i
-        }
-      }
-    }
     const bubbles: ArBubble[] = []
     const singles: ArThing[] = []
-    for (const group of groups) {
+    for (const group of mergeCrowded(inZone)) {
       if (group.length === 1) {
         singles.push(group[0]!)
         continue

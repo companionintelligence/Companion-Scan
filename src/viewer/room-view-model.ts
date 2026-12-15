@@ -6,7 +6,7 @@
 import { FOOTPRINT_TILE_M, type TileState } from '../capture/footprint-tiles.ts'
 import type { FootprintThing, PlacedRoom } from '../ui/fp/footprint.ts'
 import { LOW_CONFIDENCE } from './scan-health.ts'
-import type { ObjectFacts, ObjectFactSources } from '../world/types.ts'
+import type { ObjectFacts, ObjectFactSources, ScanPlacementSource } from '../world/types.ts'
 import {
   conditionWord,
   howSure,
@@ -28,6 +28,40 @@ export const STILL_OPENING_MS = 10_000
 export const PLAN_HEIGHT_M = 2
 /** Rough plan: a room is cut to this many tiles a side (20 m at 0.5 m). */
 export const PLAN_MAX_TILES = 40
+
+/** Where the view's compass points, over the floor in the scene's x and z. */
+export interface ViewHeading {
+  /** True for north. False for the way the walk started, which the compass then says. */
+  north: boolean
+  x: number
+  z: number
+}
+
+/**
+ * North, once a heading put the room's newest scan where it stands: the place's location on the map, or the walk's own
+ * compass. Every world names its axes east and north, whether or not anything was measured, so the axes alone say
+ * nothing. Without a heading it is the way the walk started (`start`, its scan's own -Z in the scene).
+ */
+export function viewHeading(
+  zAxis: 'north' | 'south' | undefined,
+  placementSource: ScanPlacementSource | undefined,
+  start: { x: number, z: number } | null,
+): ViewHeading {
+  // A world whose z is north is from before the axes were put right and its scans were placed mirrored.
+  if (zAxis === 'south' && (placementSource === 'georeference' || placementSource === 'gps-compass')) return { north: true, x: 0, z: -1 }
+  const length = start ? Math.hypot(start.x, start.z) : 0
+  return length > 1e-6 ? { north: false, x: start!.x / length, z: start!.z / length } : { north: false, x: 0, z: -1 }
+}
+
+/** The compass needle's angle, clockwise from up in radians, for a camera looking along `direction`. */
+export function needleRad(direction: { x: number, z: number }, heading: ViewHeading): number {
+  return Math.atan2(heading.z * direction.x - heading.x * direction.z, heading.x * direction.x + heading.z * direction.z)
+}
+
+/** The same on a plan, whose top is the scene's -Z, in degrees. */
+export function planNeedleDeg(heading: ViewHeading): number {
+  return needleRad({ x: 0, z: -1 }, heading) * 180 / Math.PI
+}
 
 /**
  * Whether the editor page draws the phone's room view: opened on a place's scan, not to line it up, on a phone's

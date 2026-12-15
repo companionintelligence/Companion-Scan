@@ -65,20 +65,25 @@ import {
   homeViewWanted,
   lineUpWanted,
   namedThingIds,
+  needleRad,
   onTiles,
   percentileBox,
   placePlanRooms,
+  planNeedleDeg,
   roomPageHref,
   roomViewIntent,
   roomViewWanted,
   tilesFromPoints,
+  viewHeading,
   viewThingUnsure,
   wallLength,
   type PlanRoomInput,
   type RoomTiles,
+  type ViewHeading,
   type ViewThing,
 } from './room-view-model'
-import { foundIn, measureWords, namedOn, positionFromStart, scaleWords, seenWhen, thingId, VIEW_COPY } from '../ui/fp/view-copy'
+import { placeRoomMarks, type RoomMarkThing } from './room-marks'
+import { foundIn, measureWords, namedOn, positionFromStart, scaleWords, seenWhen, thingId, thingsHere, VIEW_COPY } from '../ui/fp/view-copy'
 import { askThingName } from '../ui/fp/walk-sheets'
 import { ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
 import { serverName } from '../ui/fp/sign-in-page'
@@ -302,6 +307,8 @@ interface Label3D {
    * own objects, so a rename, a revert or a details save rewrites the chip at once (refreshLabelFor).
    */
   target?: THREE.Object3D
+  /** The phone's 3D view (decorateRoomChips): this thing's place by size, the biggest 0 and whether it is named. */
+  room?: { key: string, rank: number, named: boolean }
 }
 
 interface InventoryItem {
@@ -839,7 +846,9 @@ function initRenderer(): void {
     const gizmo = transformControls?.getHelper() ?? null
     const passThrough = [...(gizmo ? [gizmo] : []), ...[...scanFrameLayers.values()].flatMap((layers) => [layers.frustums, layers.photos])]
     // A tap on an object's chip picks that object. A finger gets some slack around the chip's one line of text.
-    const chipped = chipAt(event.clientX, event.clientY, (press?.tolerancePx ?? 0) > dragToleranceFor('mouse') ? 8 : 0)
+    const finger = (press?.tolerancePx ?? 0) > dragToleranceFor('mouse')
+    if (ROOM_VIEW_ON && openRoomMarkAt(event.clientX, event.clientY, finger ? ROOM_MARK_SLACK_PX : 0)) return
+    const chipped = ROOM_VIEW_ON ? null : chipAt(event.clientX, event.clientY, finger ? 8 : 0)
     if (chipped) {
       pickFromView(chipped)
       return
@@ -1007,6 +1016,8 @@ function initWorldScene(): void {
   const axes = new THREE.AxesHelper(1.5)
   axes.name = 'World axes'
   axes.position.set(0, 0.02, 0)
+  // The phone's view has a compass for its direction (A19).
+  axes.visible = !ROOM_VIEW_ON
   scene.add(axes)
 
   worldGroup = new THREE.Group()
@@ -1096,13 +1107,12 @@ const LABEL_CHAR_ADVANCE = 5.7
 const LABEL_CHIP_GAP = 3
 /**
  * The phone's 3D view draws the design's chips (public/styles/app.css, `.room-view-body .label3d`): 17 px semibold in a
- * pill with 6 px by 14 px of padding and a 1 px border, so 36 px tall, 30 px of chrome and about 9.6 px a glyph. Its
- * unnamed things are 14 px dots on their anchor. Home in 3D's room plates are the same pill, centred on the room.
+ * pill with 6 px by 14 px of padding and a 1 px border, so 36 px tall, 30 px of chrome and about 9.6 px a glyph, beside
+ * a 14 px dot (./room-marks.ts). Home in 3D's room plates are the same pill, centred on the room.
  */
 const ROOM_CHIP_HEIGHT = 36
 const ROOM_CHIP_CHROME = 30
 const ROOM_CHAR_ADVANCE = 9.6
-const ROOM_DOT_PX = 14
 
 interface ScreenBox { left: number, right: number, top: number, bottom: number }
 
@@ -1126,15 +1136,16 @@ function estimateChipWidth(text: string): number {
 
 function updateLabels(): void {
   const viewport = document.getElementById('viewport')!
-  const roomNamesOff = ROOM_VIEW_ON && document.body.classList.contains('room-view-no-names')
   const width = viewport.clientWidth
   const height = viewport.clientHeight
   const projected = new THREE.Vector3()
 
   // ── Pass 1: project, cull, and collect candidates ──────────────────────────
   const candidates: LabelPlacement[] = []
+  const roomSpots: RoomSpot[] = []
   for (const label of labels) {
-    if (!isLabelVisible(label)) {
+    // The phone's 3D view marks its things and nothing else.
+    if (!isLabelVisible(label) || (ROOM_VIEW_ON && !label.room)) {
       label.el.classList.add('is-hidden')
       continue
     }
@@ -1160,6 +1171,11 @@ function updateLabels(): void {
       continue
     }
 
+    if (ROOM_VIEW_ON) {
+      roomSpots.push({ label, x, y })
+      continue
+    }
+
     // Keep the chip whole without ever measuring it. A chip is centred on its
     // anchor by `translate(-50%)`, so an anchor close to the edge hangs half a
     // box outside the canvas and gets sliced — that is how "lamp 94%" arrived as
@@ -1177,11 +1193,8 @@ function updateLabels(): void {
       x < LABEL_EDGE_ZONE ? 'left' : x > width - LABEL_EDGE_ZONE ? 'right' : ''
     const anchorX = pin === 'left' ? LABEL_EDGE_PAD : pin === 'right' ? width - LABEL_EDGE_PAD : x
     const anchorY = Math.max(LABEL_MIN_TOP, y)
-    // The 3D view's unnamed things are dots centred on their anchor (a class read, not a layout read).
-    const dot = ROOM_VIEW_ON && (roomNamesOff || label.el.classList.contains('label3d-dot'))
-    const chipW = dot ? ROOM_DOT_PX : estimateChipWidth(label.text)
-    const chipH = ROOM_VIEW_ON ? ROOM_CHIP_HEIGHT : LABEL_CHIP_HEIGHT
-    const left = dot ? anchorX - chipW / 2 : pin === 'left' ? anchorX : pin === 'right' ? anchorX - chipW : anchorX - chipW / 2
+    const chipW = estimateChipWidth(label.text)
+    const left = pin === 'left' ? anchorX : pin === 'right' ? anchorX - chipW : anchorX - chipW / 2
 
     candidates.push({
       label, pin,
@@ -1194,13 +1207,16 @@ function updateLabels(): void {
       left,
       right: left + chipW,
       // The chip sits above its anchor: translate(-100%) then -6px.
-      top: dot ? anchorY - ROOM_DOT_PX / 2 : anchorY - chipH - 6,
-      bottom: dot ? anchorY + ROOM_DOT_PX / 2 : anchorY - 6,
+      top: anchorY - LABEL_CHIP_HEIGHT - 6,
+      bottom: anchorY - 6,
     })
   }
 
-  // Home in 3D's room plates are placed first, and a chip that would cover one gives way (A24).
-  const plates = placeHomeLabels(width, height)
+  if (ROOM_VIEW_ON) {
+    // Home in 3D's room plates are placed first and a mark that would cover one gives way (A24).
+    drawRoomMarks(roomSpots, placeHomeLabels(width, height), width, height)
+    return
+  }
 
   // ── Pass 2: nearest-wins de-collision ──────────────────────────────────────
   // Chips are opaque, so two that overlap do not produce two readable labels —
@@ -1213,7 +1229,7 @@ function updateLabels(): void {
   // is the one that survives, and the order is a total order on an integer, so
   // two captures of the same camera resolve identically.
   candidates.sort((a, b) => a.depthCm - b.depthCm || (a.label.text < b.label.text ? -1 : 1))
-  const placed: ScreenBox[] = [...plates]
+  const placed: ScreenBox[] = []
   for (const c of candidates) {
     const collides = placed.some(p =>
       c.left < p.right + LABEL_CHIP_GAP && c.right + LABEL_CHIP_GAP > p.left
@@ -1229,6 +1245,64 @@ function updateLabels(): void {
     el.style.setProperty('--label-x', `${c.x}px`)
     el.style.setProperty('--label-y', `${c.y}px`)
     el.style.setProperty('--label-z', String(Math.max(1, 1_000_000 - c.depthCm)))
+  }
+}
+
+interface RoomSpot { label: Label3D, x: number, y: number }
+
+/** The count bubbles drawn, by the things each stands for. */
+const roomBubbles = new Map<string, { el: HTMLElement, labels: Label3D[] }>()
+
+/** The phone's 3D view: each thing's name, dot or bubble where ./room-marks.ts puts it. Writes only, as updateLabels. */
+function drawRoomMarks(spots: RoomSpot[], plates: ScreenBox[], width: number, height: number): void {
+  const namesOff = document.body.classList.contains('room-view-no-names')
+  const byKey = new Map<string, Label3D>()
+  const things: RoomMarkThing[] = spots
+    .sort((a, b) => a.label.room!.rank - b.label.room!.rank)
+    .map(({ label, x, y }) => {
+      const { key, named } = label.room!
+      byKey.set(key, label)
+      return { key, x, y, nameWidth: named && !namesOff ? estimateChipWidth(label.el.textContent ?? '') : null }
+    })
+  const { dots, bubbles } = placeRoomMarks(things, { width, height, top: LABEL_MIN_TOP, nameHeight: ROOM_CHIP_HEIGHT, avoid: plates })
+  for (const dot of dots) {
+    const label = byKey.get(dot.key)!
+    byKey.delete(dot.key)
+    label.el.classList.remove('is-hidden')
+    label.el.classList.toggle('label3d-dot', dot.side === null)
+    if (dot.side) label.el.dataset['side'] = dot.side
+    label.el.style.setProperty('--slide', `${dot.slide.toFixed(1)}px`)
+    label.el.style.setProperty('--label-x', `${dot.x.toFixed(1)}px`)
+    label.el.style.setProperty('--label-y', `${dot.y.toFixed(1)}px`)
+  }
+  // The rest are in a bubble, or under one of Home in 3D's plates.
+  for (const label of byKey.values()) label.el.classList.add('is-hidden')
+
+  const all = new Map(things.map((thing, index) => [thing.key, spots[index]!.label]))
+  const drawn = new Set<string>()
+  for (const bubble of bubbles) {
+    const key = bubble.keys.join('|')
+    drawn.add(key)
+    let mark = roomBubbles.get(key)
+    if (!mark) {
+      const el = document.createElement('div')
+      el.className = 'room-view-bubble'
+      el.setAttribute('role', 'button')
+      el.setAttribute('aria-label', thingsHere(bubble.keys.length))
+      el.textContent = String(bubble.keys.length)
+      const held = { el, labels: bubble.keys.map((one) => all.get(one)!) }
+      el.addEventListener('click', () => openRoomBubble(held.labels))
+      labelContainer.appendChild(el)
+      mark = held
+      roomBubbles.set(key, mark)
+    }
+    mark.el.style.setProperty('--label-x', `${bubble.x.toFixed(1)}px`)
+    mark.el.style.setProperty('--label-y', `${bubble.y.toFixed(1)}px`)
+  }
+  for (const [key, mark] of roomBubbles) {
+    if (drawn.has(key)) continue
+    mark.el.remove()
+    roomBubbles.delete(key)
   }
 }
 
@@ -7143,7 +7217,8 @@ function updateWorldHud(): void {
 
   updateScaleWidget()
   if (roomView) {
-    roomView.frame(compassNeedleRad(direction, world?.localFrame?.axes?.z), Boolean(world?.localFrame), scaleWords(document.getElementById('scale-label')?.textContent ?? ''))
+    const heading = roomHeading()
+    roomView.frame(needleRad(direction, heading), heading.north, scaleWords(document.getElementById('scale-label')?.textContent ?? ''))
     roomView.element.style.setProperty('--scale-px', document.getElementById('scale-bar')?.style.getPropertyValue('--scale-bar-width') || '72px')
   }
 
@@ -7376,9 +7451,50 @@ function chipAt(clientX: number, clientY: number, slackPx: number): THREE.Object
   return under ?? near
 }
 
+/** A finger's reach round a 14 px dot: a 44 px target, as the camera's dots have. */
+const ROOM_MARK_SLACK_PX = 15
+
+/**
+ * Opens the name, dot or bubble at a point of the phone's 3D view: the nearest within the slack. Marks win over the
+ * meshes behind them (A22's build note) and like the editor's chips they take no pointer events, so a drag that starts
+ * on one still turns the view.
+ */
+function openRoomMarkAt(clientX: number, clientY: number, slackPx: number): boolean {
+  let best: (() => void) | null = null
+  let bestGap = Infinity
+  const offer = (el: HTMLElement, open: () => void): void => {
+    const box = el.getBoundingClientRect()
+    const gap = Math.max(box.left - clientX, clientX - box.right, box.top - clientY, clientY - box.bottom, 0)
+    if (gap <= slackPx && gap < bestGap) { best = open; bestGap = gap }
+  }
+  for (const label of labels) {
+    if (label.room && !label.el.classList.contains('is-hidden')) offer(label.el, () => openRoomThing(label))
+  }
+  for (const { el, labels: held } of roomBubbles.values()) offer(el, () => openRoomBubble(held))
+  if (!best) return false
+  ;(best as () => void)()
+  return true
+}
+
+function openRoomThing(label: Label3D): void {
+  const target = label.target ?? label.object
+  if (target && roomView && !roomView.isPlacing) pickFromView(target)
+}
+
+/** A bubble's things as a list, biggest first: "7 things here". */
+function openRoomBubble(held: readonly Label3D[]): void {
+  if (!roomView || roomView.isPlacing) return
+  roomView.openThings([...held].sort((a, b) => a.room!.rank - b.room!.rank).flatMap((label) => {
+    const target = label.target ?? label.object
+    return target ? [{ thing: viewThingOf(target), open: () => openRoomThing(label) }] : []
+  }))
+}
+
 function clearLabels(): void {
   for (const label of labels) label.el.remove()
   labels = []
+  for (const { el } of roomBubbles.values()) el.remove()
+  roomBubbles.clear()
   clearDetectionBounds()
 }
 
@@ -9106,13 +9222,20 @@ function frameRoom(): void {
   controls.update()
 }
 
+/** North, or the way the newest scan's walk started while nothing says where north is (A19). */
+function roomHeading(): ViewHeading {
+  const newest = newestRoomScan()
+  const start = newest ? new THREE.Vector3(0, 0, -1).transformDirection(newest.root.matrixWorld) : null
+  return viewHeading(world?.localFrame?.axes?.z, newest?.manifest.placementSource, start)
+}
+
 /** Turns the view so north (or the walk's start) is up, keeping the distance and the height. */
 function turnRoomUp(): void {
   if (!camera || !controls) return
   const offset = camera.position.clone().sub(controls.target)
   const across = Math.hypot(offset.x, offset.z)
-  const s = world?.localFrame?.axes?.z === 'south' ? -1 : 1
-  camera.position.set(controls.target.x, controls.target.y + offset.y, controls.target.z - s * across)
+  const heading = roomHeading()
+  camera.position.set(controls.target.x - heading.x * across, controls.target.y + offset.y, controls.target.z - heading.z * across)
   controls.update()
 }
 
@@ -9148,7 +9271,7 @@ function drawRoomTiles(): void {
   roomTileGroup = group
 }
 
-/** The room's things as the view names them: chips over the five biggest, dots for the rest, "Toy?" when unsure. */
+/** The room's things as the view names them: the five biggest by name, the rest as dots, "Toy?" when unsure. */
 function decorateRoomChips(): void {
   const things: Array<{ id: string, size: number, confidence?: number, label: Label3D, unsure: boolean }> = []
   for (const label of labels) {
@@ -9161,23 +9284,17 @@ function decorateRoomChips(): void {
     const unsure = viewThingUnsure({ confidence: data.confidence, named, byHand: data.origin === 'user' })
     const fresh = label.el.dataset['roomThing'] === undefined
     things.push({ id: label.el.dataset['roomThing'] ?? (label.el.dataset['roomThing'] = String(things.length)), size, confidence: data.confidence, label, unsure })
-    // A tap on a chip opens its own thing, never the mesh behind it (A22's build note).
-    if (fresh) {
-      label.el.addEventListener('click', (event) => {
-        event.stopPropagation()
-        if (!roomView || roomView.isPlacing) return
-        selectEditableObject(target, false)
-        roomView.openThing(viewThingOf(target))
-      })
-    }
+    // A finger's tap goes through the canvas (openRoomMarkAt). This is a screen reader's.
+    if (fresh) label.el.addEventListener('click', () => openRoomThing(label))
   }
   const named = namedThingIds(things)
-  for (const thing of things) {
+  things.sort((a, b) => b.size - a.size || (b.confidence ?? 1) - (a.confidence ?? 1))
+  for (const [rank, thing] of things.entries()) {
+    thing.label.room = { key: thing.id, rank, named: named.has(thing.id) }
     // The thing's name: the editor's chip text also carries the AI's confidence, which the view's chips leave out.
     const target = thing.label.target ?? thing.label.object!
     const words = chipWords(thingTitle(String(editor.getInspectorData(target).label || thing.label.text)), thing.unsure)
     if (thing.label.el.textContent !== words) thing.label.el.textContent = words
-    thing.label.el.classList.toggle('label3d-dot', !named.has(thing.id))
     thing.label.el.classList.toggle('label3d-room-unsure', thing.unsure)
   }
 }
@@ -9297,11 +9414,12 @@ function roomPlanOf(tiles: RoomTiles, things: FootprintThing[]): PlanView {
     }
   }
   const modelBuilt = [...roomScanIds].some((id) => lingbotOverlays.get(id)?.manifest.status === 'ok')
+  const heading = roomHeading()
   const room: FootprintRoom = { cols: tiles.cols, rows: tiles.rows, tiles: tiles.tiles, name: roomArea?.name ?? '', things, ...(walls.length ? { walls } : {}) }
   return {
     room,
     wallLengths: lengths,
-    ...(world?.localFrame ? { compass: 0 } : {}),
+    compass: { deg: planNeedleDeg(heading), north: heading.north },
     floorPlan: walls.length ? 'ready' : modelBuilt ? 'none' : 'needs-model',
   }
 }
@@ -9634,7 +9752,7 @@ function openHomeRoom(id: string, lineUp: boolean): void {
 }
 
 /** The place plan: the drawn rooms' tiles at one scale, each with its things. */
-function homePlanView(): { rooms: PlacedRoom[], compass?: number } | null {
+function homePlanView(): { rooms: PlacedRoom[] } | null {
   const inputs: PlanRoomInput[] = []
   for (const { room, scanIds } of homeViewRooms()) {
     if (homeHidden.has(room.id)) continue
@@ -9643,7 +9761,7 @@ function homePlanView(): { rooms: PlacedRoom[], compass?: number } | null {
     inputs.push({ id: room.id, name: room.name, tiles, things: planThings(tiles, new Set(scanIds)) })
   }
   if (inputs.length === 0) return null
-  return { rooms: placePlanRooms(inputs), ...(world?.localFrame ? { compass: 0 } : {}) }
+  return { rooms: placePlanRooms(inputs) }
 }
 
 function homeViewHost(): HomeViewHost {
