@@ -50,7 +50,7 @@ The app icon and both launch screens are drawn from `scripts/icon-source/scan-ro
 
 | Item | Value | Why |
 |---|---|---|
-| Bundle id, Android applicationId | `com.companionintelligence.scan` | Provisional. An Android id is permanent once uploaded. |
+| Bundle id, Android applicationId | `com.companionintelligence.scan` | The default app ID. Forced 8th Wall and WebXR builds add `.eighthwall` and `.webxr` suffixes (`tests/native-config.test.mjs`). An Android ID is permanent once uploaded. |
 | Display name | Scan | |
 | Devices | iPhone only (`TARGETED_DEVICE_FAMILY = 1`) | First review is iPhone-only. |
 | iOS minimum | 18.0 | The on-device splat solve (`ios/SplatKit`, from Splatelier) needs iOS 18. The web bundle needs only 16.4, for its class static blocks, which was the minimum until the solve was added. |
