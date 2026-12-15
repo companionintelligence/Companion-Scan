@@ -10,6 +10,7 @@
 import type { GeoPose, PlaceArea, Project, WorldProject } from '../../world/types.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, suggestedFixes, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
 import { roomModel, type InventoryThing, type RoomThing } from '../../project/room-model.ts'
+import type { RoomTiles } from '../../project/room-plan.ts'
 import { homeThings, thingToCheck, type HomeThing } from '../../project/home-things.ts'
 import type { ServerStages } from '../../shared/server-capabilities.ts'
 import type { PlaceListFailure } from '../../project/frame-sync.ts'
@@ -112,6 +113,8 @@ export interface HomeScreenOptions {
   loadPhoto?(url: string): Promise<string | null>
   /** The address of a scan's first picture (`GET /worlds/:slug/frames/:scanId`), or null when it has none (0014). */
   firstFrame?(projectId: string, scanId: string): Promise<string | null>
+  /** The floor a scan saw, from its model, for the Room page's rough plan, or null when there is none to draw. */
+  roomTiles?(filename: string): Promise<RoomTiles | null>
   /** The spots of a tripod capture kept on this phone (A27f, 0014): 0 for none. */
   tripodKept?(): Promise<number>
 }
@@ -781,6 +784,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         return null
       },
       loadPhoto: (photo) => options.loadPhoto?.(photo.url) ?? Promise.resolve(null),
+      roomTiles: (filename) => options.roomTiles?.(filename) ?? Promise.resolve(null),
       roomPhoto: async (scanId) => {
         const url = (await options.firstFrame?.(place.projectId, scanId).catch(() => null)) ?? null
         return url === null ? null : (await options.loadPhoto?.(url)) ?? null
@@ -810,7 +814,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   const openThing = (thing: HomeThing): void => {
     const place = options.selected()
     if (!place) return
-    if (thing.positioned && thing.objectId) {
+    if (thing.position && thing.objectId) {
       options.openScan?.(place.projectId, thing.scanId, false, { thing: thing.objectId })
       return
     }
@@ -835,7 +839,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         const name = room.name ?? HOME_COPY.noRoom
         parts.push(
           h(doc, 'h3', 'fp-things-room fp-check-room', {}, [name]),
-          fpList(doc, mine.map((thing) => (thing.positioned ? rows.unsureRow(thing) : rows.notFoundRow(thing))), name),
+          fpList(doc, mine.map((thing) => (thing.position ? rows.unsureRow(thing) : rows.notFoundRow(thing))), name),
         )
       }
       body.replaceChildren(...parts)

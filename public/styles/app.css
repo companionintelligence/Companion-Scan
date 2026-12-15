@@ -7850,12 +7850,12 @@ html:has(:where(.page-smoke)), .page-smoke {
 .page-scan .fp-room-news.is-warn { align-items: center; }
 .page-scan .fp-room-news.is-warn > .fp-icon { color: var(--warning); }
 .page-scan .fp-room-news-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.page-scan .fp-room-plan.is-empty { height: 240px; margin-top: 16px; }
+.page-scan .fp-room-plan, .page-scan .fp-room-plan.is-empty { height: 240px; margin-top: 16px; }
 /* A room made from a video, photos or a tripod with no distance (A28, 0014): its photo, at the plan's height and Shape only. */
 .page-scan .fp-room-photo { position: relative; height: 240px; margin: 16px 0 0; border-radius: var(--radius-xl); overflow: hidden; background: var(--card); }
 .page-scan .fp-room-photo[hidden], .page-scan .fp-room-photo img[hidden] { display: none; }
 .page-scan .fp-room-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.page-scan .fp-room-photo-caption { margin: 8px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan :is(.fp-room-photo-caption, .fp-room-plan-caption) { margin: 8px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-room-acts { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 /* A thing's 48 px crop of its photo, round the thing. */
 .page-scan .fp-room-thumb { position: relative; display: block; width: 48px; height: 48px; overflow: hidden; border-radius: var(--radius-md); background: var(--card); }

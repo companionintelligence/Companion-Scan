@@ -185,7 +185,7 @@ import { thingIsUnsure } from './ui/detection-facts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
 import { rememberSavedScan, savedNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
-import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces } from './ui/server-library.ts'
+import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces, readScanTiles } from './ui/server-library.ts'
 import { helperPlace } from './shared/place-link.ts'
 import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
@@ -763,6 +763,7 @@ async function main() {
       share: (place, scanId, canEdit) => openShareSheet(place, scanId, canEdit),
       loadPhoto: loadServerPhoto,
       firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),
+      roomTiles: (filename) => readScanTiles(filename),
       // A27f: a tripod capture kept on this phone shows as Carry on under Look around in 3D.
       tripodKept: async () => {
         const kept = await loadTripodCapture()

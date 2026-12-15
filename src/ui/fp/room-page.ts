@@ -8,12 +8,13 @@
  */
 import type { MakeKind, MakeRow, RoomModel, RoomPhoto, RoomScan, RoomThing } from '../../project/room-model.ts'
 import { ROOM_THINGS_SHOWN } from '../../project/room-model.ts'
+import { planRoom, type RoomTiles } from '../../project/room-plan.ts'
 import type { LucideName } from '../icons.ts'
 import type { BackStack } from './back-stack.ts'
 import { fpButton } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
-import { fpEmptyPlan } from './footprint.ts'
+import { fpEmptyPlan, fpFootprint } from './footprint.ts'
 import { openMenu } from './menu.ts'
 import { openPage } from './page.ts'
 import { fpPill } from './pill.ts'
@@ -85,6 +86,8 @@ export interface RoomPageHandlers {
   addNote(body: string): Promise<string | null>
   /** An object URL for a thing's photo, or null when it can't be loaded. */
   loadPhoto(photo: RoomPhoto): Promise<string | null>
+  /** The floor a scan saw, for the rough plan, or null when there is none to draw. */
+  roomTiles?(filename: string): Promise<RoomTiles | null>
   /** An object URL for the room's photo, its newest scan's first picture, or null when there is none to show (0014). */
   roomPhoto?(scanId: string): Promise<string | null>
   /** Says a refusal where the page has no place for it. */
@@ -122,21 +125,46 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   const busy = new Set<string>()
 
   const heading = h(doc, 'h1', 'fp-t-title fp-room-title', { id: 'room-page-title' }, [view.model.room.name ?? ''])
-  // No footprint is saved with a room yet (0009's open question): the empty plan Home draws, at the plan's 240 px, with no
-  // caption and no scale bar. Its dots are laid out for the frame's size, as Home lays them out.
+  // The rough plan, worked out from the model of the scan the room stands on. Until that is read, or when there is none, it
+  // is the empty plan Home draws, at the plan's 240 px, with no caption and no scale bar.
   const plan = h(doc, 'div', 'fp-plan is-empty fp-room-plan', { id: 'room-page-plan', 'aria-hidden': 'true' })
-  const planDots = h(doc, 'div', 'fp-plan-dots')
-  plan.append(planDots)
+  const planCaption = h(doc, 'p', 'fp-room-plan-caption', { id: 'room-page-plan-caption', hidden: '' }, [ROOM_COPY.planCaption])
+  let tiles: RoomTiles | null = null
+  let tilesOf: string | null = null
   let dotsDrawn = ''
-  const drawDots = (): void => {
-    const width = planDots.clientWidth
-    const height = planDots.clientHeight
-    if (!width || !height || dotsDrawn === `${width}x${height}`) return
+  /** Both drawings are laid out for the frame's size, so a turned phone draws them again. */
+  const drawPlan = (): void => {
+    const width = plan.clientWidth
+    const height = plan.clientHeight
+    plan.classList.toggle('is-empty', tiles === null)
+    planCaption.hidden = tiles === null
+    if (!width || !height) return
+    if (tiles) {
+      dotsDrawn = ''
+      plan.removeAttribute('aria-hidden')
+      plan.replaceChildren(fpFootprint(doc, planRoom(view.model.room.name ?? '', tiles, view.model.onPlan), { preset: 'plan', width, height }))
+      return
+    }
+    plan.setAttribute('aria-hidden', 'true')
+    if (dotsDrawn === `${width}x${height}`) return
     dotsDrawn = `${width}x${height}`
-    planDots.replaceChildren(fpEmptyPlan(doc, { width, height }))
+    plan.replaceChildren(h(doc, 'div', 'fp-plan-dots', {}, [fpEmptyPlan(doc, { width, height })]))
   }
   const win = doc.defaultView
-  if (win && 'ResizeObserver' in win) new win.ResizeObserver(drawDots).observe(planDots)
+  if (win && 'ResizeObserver' in win) new win.ResizeObserver(drawPlan).observe(plan)
+  const readTiles = (scan: RoomScan | null): void => {
+    // The plan is of a walk. A video, photos or a tripod gives a shape with no floor walked (0014).
+    const filename = scan?.built && scan.upload === null ? scan.filename : null
+    if (tilesOf === filename || view.offline) return
+    tilesOf = filename
+    tiles = null
+    if (filename === null) return
+    void (handlers.roomTiles?.(filename) ?? Promise.resolve(null)).then((read) => {
+      if (tilesOf !== filename || !page.open || !read) return
+      tiles = read
+      drawPlan()
+    })
+  }
   const content = h(doc, 'div', 'fp-room-body')
   // A room whose size isn't measured has its photo where the plan goes (A28, 0014): the newest scan's first picture.
   const photoImage = h(doc, 'img', '', { alt: '', hidden: '' }) as HTMLImageElement
@@ -287,7 +315,7 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
     if (model.shapeOnly && model.lead) {
       drawPhoto(model.lead.scanId)
       parts.push(photo, h(doc, 'p', 'fp-room-photo-caption', { id: 'room-page-shape-only' }, [ROOM_COPY.shapeOnly]))
-    } else parts.push(plan)
+    } else parts.push(plan, planCaption)
     const look = keyed(fpButton(doc, { label: ROOM_COPY.lookAround, kind: 'primary', block: true, onClick: () => handlers.lookAround() }), 'look')
     look.id = 'room-page-look'
     if (!model.lead) look.disabled = true
@@ -519,6 +547,10 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   const draw = (): void => {
     heading.textContent = view.model.room.name ?? ''
     redrawKeepingFocus(doc, content, [...head(), ...thingRows(), ...makeRows(), ...scanRows(), ...noteRows()])
+    if (!view.model.shapeOnly) {
+      readTiles(view.model.lead)
+      drawPlan()
+    }
     const foot = view.model.fromPictures && view.canEdit ? [scanAgain('primary')] : []
     pinned.hidden = foot.length === 0
     redrawKeepingFocus(doc, pinned, foot)

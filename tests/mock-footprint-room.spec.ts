@@ -4,10 +4,12 @@
  * walk sends it: a tag edit, a job, a comment, the place written whole, a scan deleted.
  *
  * The Scan server is routed in the page, as tests/mock-footprint-home.spec.ts routes it, so the page reads a place with
- * rooms and the inventory the design draws without a real scan behind them.
+ * rooms and the inventory the design draws without a real scan behind them. Set SHOTS to a folder to keep pictures.
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { join } from 'node:path'
 import { ROOM_COPY, roomMeta } from '../src/ui/fp/room-copy'
+import { roomGlb } from './support/room-glb'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -169,6 +171,46 @@ async function openRoom(page: Page, name = 'Living room'): Promise<void> {
 
 test.describe('The Room page', () => {
   test.setTimeout(90_000)
+
+  test('A18: the plan is the walk\'s floor with its things on it, read from the scan\'s model', async ({ page }) => {
+    const state = await scanServer(page)
+    // Where things stand in the model's 4 x 3 m room, whose middle is its origin.
+    const spots: Record<string, { x: number, z: number }> = { TV: { x: 0, z: -1.4 }, Desk: { x: 1.3, z: 1.1 }, Cabinet: { x: 1.2, z: -1 }, Lamp: { x: -1.6, z: 1.2 }, toy: { x: -0.4, z: 0.2 } }
+    state.inventory = state.inventory.map((item) => ({ ...item, ...(spots[item.label] ? { position: { x: spots[item.label]!.x, y: 0, z: spots[item.label]!.z } } : {}) }))
+    await page.route(/\/scans\/s-living\.glb$/, (route: Route) => (route.request().method() === 'GET'
+      ? route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb([]) })
+      : route.fallback()))
+    await openRoom(page)
+    const plan = page.locator('#room-page-plan')
+    const drawing = plan.locator('svg')
+    await expect(drawing).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('#room-page-plan-caption')).toHaveText(ROOM_COPY.planCaption)
+    // 8 x 6 half metre tiles, at the plan's height and the page's width, with the 1 m bar.
+    await expect(drawing.locator('.fp-seen')).toHaveCount(48)
+    expect((await plan.boundingBox())!.height).toBe(240)
+    expect((await drawing.boundingBox())!.width).toBeLessThanOrEqual((await plan.boundingBox())!.width)
+    await expect(drawing).toContainText('1 m')
+    // The sure things are named, the one to check is a dot and the one with no spot is not on it.
+    await expect(drawing.locator('.fp-dot')).toHaveCount(5)
+    for (const name of ['TV', 'Desk', 'Cabinet', 'Lamp']) await expect(drawing).toContainText(name)
+    await expect(drawing).not.toContainText('Toy')
+    await expect(drawing).not.toContainText('Curtain')
+    const shots = process.env['SHOTS']
+    if (shots) await page.screenshot({ path: join(shots, 'A18-plan.png') })
+
+    await page.locator('#room-page-check .fp-row').first().getByRole('button', { name: ROOM_COPY.remove }).click()
+    await expect(drawing.locator('.fp-dot')).toHaveCount(4)
+  })
+
+  test('A18: a model that can\'t be read leaves the empty plan, with no caption', async ({ page }) => {
+    await scanServer(page)
+    const asked = page.waitForResponse(/\/scans\/s-living\.glb$/)
+    await page.route(/\/scans\/s-living\.glb$/, (route: Route) => (route.request().method() === 'GET' ? route.fulfill({ status: 404, json: {} }) : route.fallback()))
+    await openRoom(page)
+    await asked
+    await expect(page.locator('#room-page-plan.is-empty')).toBeVisible()
+    await expect(page.locator('#room-page-plan-caption')).toBeHidden()
+  })
 
   test('A18: a room on Home opens its page, with the head, news, plan, things, Check these, Make more, scans and notes', async ({ page }) => {
     await scanServer(page)

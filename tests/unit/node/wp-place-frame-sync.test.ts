@@ -267,7 +267,7 @@ test('a v3 database upgrades to v4 with its frames waiting, and the new store ke
   assert.equal(await store.getThingsCopy('proj-1'), null, 'the new store is there and empty')
   const lamp = {
     id: 'scan-1:obj-1:lod', label: 'lamp', labelSource: 'scan' as const, description: 'Small brass lamp', confidence: 0.9,
-    positioned: true, scanId: 'scan-1', scanIds: ['scan-1'], photo: null, objectId: 'obj-1', filename: 'scan-1.glb', roomId: 'area-1', seenAt: 3,
+    position: { x: 0, y: 0, z: 0 }, size: 0, scanId: 'scan-1', scanIds: ['scan-1'], photo: null, objectId: 'obj-1', filename: 'scan-1.glb', roomId: 'area-1', seenAt: 3,
   }
   await store.putThingsCopy({ projectId: 'proj-1', savedAt: 9, things: [lamp] })
   assert.deepEqual(await store.getThingsCopy('proj-1'), { projectId: 'proj-1', savedAt: 9, things: [lamp] })

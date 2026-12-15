@@ -76,8 +76,8 @@ export function homeThings(place: Pick<Project, 'areas'>, world: Pick<WorldProje
 }
 
 /** Whether a thing goes under Check these: unsure, or its spot wasn't found. */
-export function thingToCheck(thing: Pick<InventoryThing, 'positioned' | 'confidence' | 'labelSource'>): boolean {
-  return !thing.positioned || thingIsUnsure(thing)
+export function thingToCheck(thing: Pick<InventoryThing, 'position' | 'confidence' | 'labelSource'>): boolean {
+  return !thing.position || thingIsUnsure(thing)
 }
 
 /**

@@ -418,7 +418,7 @@ function resolve(options: FootprintOptions): Resolved & { verdictReady: boolean 
 }
 
 /** The drawing's size and tile size (the kit's `sizeOf`). */
-function sizeOf(o: Resolved, cols: number, rows: number): { W: number, H: number, t: number } {
+function sizeOf(o: Resolved, cols: number, rows: number, measure: MeasureText): { W: number, H: number, t: number } {
   let W = o.w ?? 0
   let H = o.h ?? 0
   if (o.tile) {
@@ -438,6 +438,8 @@ function sizeOf(o: Resolved, cols: number, rows: number): { W: number, H: number
   const tw = (W - 2 * o.pad) / cols
   const th = (H - 2 * o.pad - reserveB) / rows
   let tt = Math.min(tw, th)
+  // The 1 m bar stands beside the room: a wide, short room is drawn a little smaller so the bar's two tiles fit there too.
+  if (o.scale && o.scaleAt === 'right') tt = Math.min(tt, (W - 2 * o.pad - measure(FOOTPRINT_SCALE_LABEL, 13) - 10) / (cols + 2))
   if (o.fit) tt = Math.min(tt, (W - 2 * o.pad) / o.fit[0])
   if (o.intTile && tt >= 8) tt = Math.floor(tt)
   return { W, H, t: tt }
@@ -448,7 +450,7 @@ export function drawFootprint(doc: Document, input: FootprintRoom, options: Foot
   const o = resolve(options)
   const measure = options.measure ?? manropeMeasure(doc)
   const room = o.fit ? cropAround(input, o.fit[1]) : input
-  const { W, H, t } = sizeOf(o, room.cols, room.rows)
+  const { W, H, t } = sizeOf(o, room.cols, room.rows, measure)
   const rw = room.cols * t
   const rh = room.rows * t
   const reserveB = o.scale && o.scaleAt === 'bottom' ? 20 : 0
