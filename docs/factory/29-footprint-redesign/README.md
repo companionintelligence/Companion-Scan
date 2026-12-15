@@ -38,9 +38,9 @@ Each ticket changes the tests that pin what it replaces, and says which in its T
 | 0004 | [Home and the place switcher](0004-home-and-places.md) | A06 to A08 | 0003 | built; run on a Fold7 with and without a server, the place switcher not yet |
 | 0005 | [Settings and Place settings](0005-settings.md) | A31 | 0004 | built; Settings run on a Fold7, Place settings not yet |
 | 0006 | [The footprint: tiles from the walk, drawn at every size](0006-footprint.md) | used by A07, A10, A15, A18, A21 | 0001 | built; Home draws its empty plan with it, 0007 and 0009 the rest |
-| 0007 | [The camera: coach line, footprint panel, bottom well, names with distance and sureness](0007-camera.md) | A09 to A12 | 0002, 0006 | built; a real walk run on a Fold7, its fixes to run in a second |
-| 0008 | [Things and More during the walk](0008-things-and-more.md) | A13, A14 | 0007 | built; run on a Fold7 but for Things with many finds |
-| 0009 | [Finish, saving and sending](0009-finish-and-saving.md) | A15, A17 | 0007 | built; a real walk saved on a Fold7, its fixes to run in a second |
+| 0007 | [The camera: coach line, footprint panel, bottom well, names with distance and sureness](0007-camera.md) | A09 to A12 | 0002, 0006 | built; two real walks run on a Fold7 |
+| 0008 | [Things and More during the walk](0008-things-and-more.md) | A13, A14 | 0007 | built; run on a Fold7 |
+| 0009 | [Finish, saving and sending](0009-finish-and-saving.md) | A15, A17 | 0007 | built; two real walks saved on a Fold7, the saved toast not seen yet |
 | 0010 | [Marks as a walk begins](0010-marks-as-a-walk-begins.md) | A16, A25 | 0007 | built; not yet run on a phone |
 | 0011 | [The Room page](0011-room-page.md) | A18 | 0009 | built; a real room opened on a Fold7 with its plan |
 | 0012 | [The 3D view: Show, Measure, Plan and the Thing sheet](0012-3d-view.md) | A19 to A22 | 0011 | built; a real room run on a Fold7, Measure and Place it not yet |

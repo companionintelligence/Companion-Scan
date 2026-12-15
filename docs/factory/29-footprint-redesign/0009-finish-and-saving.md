@@ -212,7 +212,9 @@ None.
 - [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15 with a server on the laptop: Finish, the
   suggested name, "Wait, then save" and a save as a new room in a new place Home, which opened the room's page. It found
   two faults, both fixed: the app went on taking photos under the open Finish sheet and one photo still to read was "1
-  photos". Still to run: both fixes and the saved toast, in a second walk.
+  photos". A second walk that day took no photo under the open Finish sheet and went on taking them after Keep
+  scanning. Its scan was saved as a new room and sent, the server confirmed it and the phone deleted its own copy of the
+  walk. Still to see: "1 photo" and the saved toast (the log's cable was out just then).
 
 ## Tests
 

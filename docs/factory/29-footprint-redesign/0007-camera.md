@@ -203,13 +203,15 @@ None.
   fallback, bubbles, zones.
 - [x] Today's status panel, verdict chip, coverage bar, compass and five-button bar are gone; Frame heading is in
   Developer tools.
-- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15 with no server set: the camera and the
+- [x] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15 with no server set: the camera and the
   walk start and the screen matches the design. A walk of an office the same day with a server: 2 min 12 s, 92 photos
   for 3D, 10 photos to name things from, 61 things, the tiles, the coach line and the names drawn and no page error. It
   found three faults, all fixed. "Capturing…" came as a toast for every photo the app took by itself; now only the
   shutter's does. "Low light" and "Reflective surface" came as toasts too, though the coach line says them. And
   "Capture failed" came when a photo was asked for while another was on its way; it now waits its turn
-  (`captureWhenFree`). Still to run: the three fixes, in a second walk.
+  (`captureWhenFree`). A second walk that evening (2 min 26 s, 63 photos for 3D, 36 things) had no toast, no failed
+  capture and no page error. At each of its photos a name was drawn only for a thing in the camera's view. It found the
+  mirrors line up for 46% of the walk, which is paced now and not yet run on a phone.
 
 ## Tests
 
