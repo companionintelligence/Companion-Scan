@@ -377,7 +377,7 @@ test('the page keeps the fetch from before the page queue, and only the writer p
   const pageQueue = main.indexOf('installPageUploadQueue({ flush: !readOnlyScanner')
   assert.ok(scanFetch > 0, 'the outbox takes the fetch the page had')
   assert.ok(scanFetch < pageQueue, 'before the page queue is put in front of it, so a native shell\'s queue never holds a scan')
-  assert.match(main, /if \(!readOnlyScanner && !appHasNoServer\(\)\) \{\n\s*void openScanOutbox\(\{ fetch: scanFetch, notify: showQueueNotice, synced: announceScanUploaded \}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
+  assert.match(main, /if \(!readOnlyScanner && !appHasNoServer\(\)\) \{\n\s*void openScanOutbox\(\{\n\s*fetch: scanFetch,\n\s*notify: showQueueNotice,\n\s*synced: \(filename, objectIds\) => \{\n\s*announceScanUploaded\(filename, objectIds\)\n\s*void clearWalks\(\)\n\s*\},\n\s*\}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
   // Home's Waiting to send is the outbox's: read again whenever a row changes (src/ui/fp/home-screen.ts).
   assert.match(main, /scanOutbox = outbox\n\s*outbox\.subscribe\(\(\) => \{ void homeScreen\?\.refresh\(\) \}\)/)
 })
@@ -402,6 +402,7 @@ test('the export keeps the scan in the outbox when there is one, and keeps the o
   const legacy = gltf.indexOf("const resp = await fetch(url, { method: 'POST', body: form })")
   assert.ok(outbox > 0 && legacy > outbox, 'the outbox is asked first; the direct upload is the fallback')
   assert.match(gltf, /scanKey: scanEntry\?\.scanId \?\? null/)
+  assert.match(gltf, /\.\.\.\(data\.walk \? \{ walk: data\.walk \} : \{\}\)/)
   assert.match(gltf, /if \(kept\.outcome === 'queued' && kept\.heldForSignIn\) return \{ outcome: 'queued-offline', keptOnDevice: true, heldForSignIn: true \}/)
   assert.match(gltf, /if \(kept\.outcome === 'queued'\) return \{ outcome: 'queued-offline', keptOnDevice: true \}/)
 })

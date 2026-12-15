@@ -166,10 +166,13 @@ Today's "Stop scanning?" question, its "Still saving" and "The server did not ta
   says it, as a warning: "Living room saved. 3 photos for 3D are waiting to send. They're deleted if you close the app
   first." Our words: the design has none for it. OPEN for the owner.
 - Q: The card's Past scans was the last way to the sessions this phone keeps (`src/ui/history.ts`), where one could be
-  loaded or deleted. A: The design moves Past scans to the Room page's Scans, which lists the server's scans. Nothing on
-  the phone now clears a kept session except the app's own data reset and "Storage nearly full" still warns about them.
-  Whether a session goes once its scan is on the server is the owner's call, since it deletes data. The drawer's code
-  stays until then. OPEN for the owner.
+  loaded or deleted. A: The design moves Past scans to the Room page's Scans, which lists the server's scans. The phone
+  deletes its own copy of a walk once the server has the scan. A scan not yet sent stays. Decided by the owner,
+  2026-12-15 (`src/capture/walk-records.ts`, ADR 0019). The copy stays while any finished save of the walk waits, while
+  it holds things or photos from before the app was closed mid-walk and never saved and while the walk is still going.
+  Delete on Scans on this phone takes the copy too, as A17e says ("until it's sent or you delete it"). Copies left by
+  earlier builds stay, since nothing on the phone says the server has them. The drawer's code can go with the old scan
+  sheet's, in a PR of its own.
 - Q: 0004 says the walk saves each room's footprint with the room here, for Home's 48 px thumbnails, the place's plan
   and the Room page's plan. A: Not done in this ticket. No type holds a footprint today, and the wave's rule keeps a
   walk's upload as it is, so where it lives is the owner's call: on this phone with the walk's session, or sent with

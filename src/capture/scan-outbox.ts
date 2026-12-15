@@ -77,6 +77,8 @@ export interface ScanOutboxRecord {
   /** The scan's identity on this device (the Place's scan entry), and whether it was an autosave: see supersedeOlder. */
   scanKey: string | null
   autoSaved: boolean
+  /** The walk this scan is the whole of (CapturedScan.walk). Absent on any other scan and on a row an older build wrote. */
+  walk?: FinishedWalk
   /** The Idempotency-Key every try of this scan sends (uploadKeyOf). Fixed at capture. */
   uploadKey: string
   state: ScanOutboxState
@@ -89,6 +91,15 @@ export interface ScanOutboxRecord {
   /** The file name the server gave the scan, once it holds it. */
   serverFilename: string | null
   syncedAt: number | null
+}
+
+/**
+ * A finished walk, as the scanner's store names it (src/scene/store.ts): its record and the AR run the save carries. Once
+ * the server holds the scan, the record can go (./walk-records.ts).
+ */
+export interface FinishedWalk {
+  sessionId: string
+  arRunId: string
 }
 
 /** A scan's bytes, as the upload sends them. The sidecar text and the RoomPlan JSON are frozen at capture. */
@@ -254,6 +265,8 @@ export interface CapturedScan {
   scanKey: string | null
   autoSaved: boolean
   objectIds: readonly string[]
+  /** Set by the save that ends a walk, never by an autosave or an export the walk goes on after. */
+  walk?: FinishedWalk
   body: ScanBody
   /**
    * The bytes of this capture's own upload as they go (Finish's progress bar, src/ui/fp/finish-sheet.ts): only the try
@@ -532,6 +545,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       objectIds: [...scan.objectIds],
       scanKey: scan.scanKey,
       autoSaved: scan.autoSaved,
+      ...(scan.walk ? { walk: { ...scan.walk } } : {}),
       uploadKey,
       state: online ? 'queued' : 'local',
       attempts: 0,

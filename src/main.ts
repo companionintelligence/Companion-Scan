@@ -175,6 +175,7 @@ import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT } from './page-upload-queue.ts'
 import { openScanOutbox } from './capture/scan-outbox-page.ts'
+import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
 import { forgetFramesFromBeforeLaunch } from './capture/held-frames.ts'
 import { startFailedNotice, startRefusedNotice } from './ui/stream-status.ts'
@@ -438,12 +439,20 @@ async function main() {
   // Only the writer page keeps and sends scans (src/shared/scanner-lock.ts), and only where there is a Scan server to send
   // them to: a phone app with no server keeps the model instead (src/ui/kept-models.ts). Elsewhere nothing here runs.
   if (!readOnlyScanner && !appHasNoServer()) {
-    void openScanOutbox({ fetch: scanFetch, notify: showQueueNotice, synced: announceScanUploaded }).then((outbox) => {
+    void openScanOutbox({
+      fetch: scanFetch,
+      notify: showQueueNotice,
+      synced: (filename, objectIds) => {
+        announceScanUploaded(filename, objectIds)
+        void clearWalks()
+      },
+    }).then((outbox) => {
       if (!outbox) return
       mountScanOutbox(outbox, openOutboxPage)
       scanOutbox = outbox
       outbox.subscribe(() => { void homeScreen?.refresh() })
       void homeScreen?.refresh()
+      void clearWalks()
     })
   }
 
@@ -673,6 +682,17 @@ async function main() {
     // The record is back, the objects in it are not in this page's frame. See DetectionStore.currentRunDetections.
     overlay.setStatus(previousRunNotice(store.previousRunCount()))
   }
+  // After the resume above, so a walk being gone on with is this page's own and stays. A walk sent straight to the server
+  // goes here, on the reload that ends it.
+  clearWalks = async (options) => {
+    if (!scanOutbox) return
+    try {
+      await forgetWalks(await scanOutbox.list(), store, options)
+    } catch (error) {
+      console.warn('[walk-records] the walks on this phone could not be read:', error)
+    }
+  }
+  void clearWalks()
   void checkStorageQuota(store, overlay)
   const projectStore = new ProjectStore()
   outboxScanName = async (row) => {
@@ -1115,7 +1135,7 @@ async function main() {
       // With no Scan server there is nowhere to send it: the phone keeps the model instead (src/ui/kept-models.ts).
       const noServer = appHasNoServer()
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload },
+        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
         { download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       )
       savedScanNeedsSignIn = result.heldForSignIn === true
@@ -2439,7 +2459,8 @@ async function main() {
   // lack (no reload, no back). It opens the Finish sheet (A15, ticket 0009), whose Save room saves the scan the way a
   // re-anchor ends one (src/ar/reanchor-host.ts: it waits briefly for a photo still being identified, uploads, and keeps
   // it on the phone while offline), finalizes a running keyframe stream, stops the AR session and goes back to Home. The
-  // next scan starts empty (SCAN_ENDED_AT_KEY); this one stays in the history.
+  // next scan starts empty (SCAN_ENDED_AT_KEY) and this one's record stays on the phone until the server has it
+  // (src/capture/walk-records.ts).
   const endScanBtn = document.getElementById('stop-scan-btn') as HTMLButtonElement
 
   /** What this scan holds now, for the status line. */
@@ -4363,6 +4384,12 @@ let switcherOwed = false
 /** The scans this phone keeps and hasn't sent (src/capture/scan-outbox.ts), once it is open. */
 let scanOutbox: Awaited<ReturnType<typeof openScanOutbox>> = null
 
+/**
+ * Deletes the phone's own record of each walk the server has, or the person deleted (src/capture/walk-records.ts). Set
+ * once the scanner's store is open and run again as the outbox sends a scan.
+ */
+let clearWalks: (options?: ForgetOptions) => Promise<void> = async () => {}
+
 /** The room a kept scan saves into, for Scans on this phone: read from its scan entry once the Place store is open. */
 let outboxScanName: (row: ScanOutboxRecord) => Promise<string | null> = async () => null
 
@@ -4376,7 +4403,13 @@ function openOutboxPage(back = 'Back', closed?: () => void): void {
   openScansOnPhone(document, {
     list: () => outbox.list(),
     retry: (localId) => outbox.retry(localId),
-    remove: (localId) => outbox.remove(localId),
+    remove: async (localId) => {
+      const row = (await outbox.list()).find((one) => one.localId === localId)
+      const result = await outbox.remove(localId)
+      // A17e says the photos and things stay "until it's sent or you delete it". Opened over a refused save, the walk is over.
+      if (result === 'removed' && row) await clearWalks({ deleted: row, walkEnded: closed !== undefined })
+      return result
+    },
     subscribe: (listener) => outbox.subscribe(listener),
     nameOf: (row) => outboxScanName(row),
     server: () => serverName(new URL(apiUrl('/'), location.href).href),
