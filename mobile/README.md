@@ -44,7 +44,7 @@ The Android debug build is `./gradlew assembleDebug` from `android/`. It needs J
 
 ## Icons and launch screens
 
-The app icon and both launch screens are drawn from `scripts/icon-source/scan-reticle.svg` by `npm run gen-icons` at the repo root. The background is the night-space colour `#041620`, the one `index.html`, `public/manifest.json` and `capacitor.config.ts` use. `tests/unit/node/app_icons.test.ts` fails if they drift apart. Rerun the script after changing the reticle or the colour, and don't edit the PNGs by hand.
+The app icon and both launch screens are drawn from `scripts/icon-source/scan-room.svg` by `npm run gen-icons` at the repo root. The background is the night-space colour `#041620`, the one `index.html`, `public/manifest.json` and `capacitor.config.ts` use. `tests/unit/node/app_icons.test.ts` fails if they drift apart. Rerun the script after changing the room or the colour, and don't edit the PNGs by hand.
 
 ## Decisions (provisional)
 

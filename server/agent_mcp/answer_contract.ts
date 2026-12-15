@@ -50,7 +50,7 @@ export const METHODS = {
   'scan-footprint': 'the floor the walk saw around its path and the objects it placed',
   'sum-of-scans': 'the sum of the scans\' own figures',
   'largest-scan': 'the largest single scan\'s figure',
-  'thing-count': 'objects after repeat sightings within the match radius were merged',
+  'thing-count': 'objects after repeat sightings of one kind were merged, by size or overlapping boxes',
   'seat-rule': 'seats per object by type, a sofa or bench by its length',
   'vision-model': 'the vision model\'s estimate from the camera frames',
   'scene-box': 'a box the AR runtime measured',

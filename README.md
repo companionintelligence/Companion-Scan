@@ -28,7 +28,7 @@ The current product contract is [Place-First Product Design](docs/product/PLACE_
 Each build is named **Companion Scan** plus what sets it apart from the other builds on the same device. The
 device in your hand already says which platform you are on, so the name leaves that out and this
 table adds it. A store listing, when there is one, says **Companion Scan**. The iPhone app and the
-Android ARCore app wear the scanner reticle alone, and every other app adds a badge to it
+Android ARCore app wear the room alone, and every other app adds a badge to it
 (`scripts/icon-source/badges.mjs`). `npm run gen-icons` draws this repository's icons, and
 `node scripts/generate-icons.mjs others <dir>` the copies kept in companion-unity and
 Companion-Scan-Meta.

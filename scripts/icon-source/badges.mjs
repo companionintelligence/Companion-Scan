@@ -1,5 +1,5 @@
 /**
- * The badge that tells Companion Scan's builds apart on a home screen: the reticle, a little smaller, over a
+ * The badge that tells Companion Scan's builds apart on a home screen: the room, a little smaller, over a
  * coloured pill with a short word. scripts/generate-icons.mjs draws the icons from this.
  *
  * The letters are paths of our own, not a font, so an icon is the same on every machine that draws it.
@@ -47,21 +47,23 @@ const GLYPHS = {
 const STROKE = 2
 const SPACE = 1.2
 
-// The design, as shares of the icon's side: the reticle's outer ring, and the pill over the ring's foot. Together they
-// are centred top to bottom as they show: the ring's top is as far from the top edge as the pill's foot is from the
+// The design, as shares of the icon's side: the room's width, and the pill over the room's foot. Together they
+// are centred top to bottom as they show: the room's top is as far from the top edge as the pill's foot is from the
 // bottom. The pill's outline is drawn in the colour behind it, so the foot that shows is the fill's, half an outline
 // inside the pill's edge. The pill stays inside the middle of the icon, so a round launcher mask does not cut it.
-const RING_DIAMETER = 0.7
+const MARK_WIDTH = 0.7
 const PILL_HEIGHT = 0.17
 const PILL_OUTLINE = 0.012
-// How far the pill comes up over the ring's foot.
-const PILL_OVER_RING = 0.135
-const DESIGN_HEIGHT = RING_DIAMETER - PILL_OVER_RING + PILL_HEIGHT - PILL_OUTLINE / 2
+// How far the pill comes up over the room's foot.
+const PILL_OVER_MARK = 0.135
+// The ink of scan-room.svg: 161.68 of its units wide and 156.76 tall, centred on (100, 100). The room is a little wider than
+// it is tall, so its height share follows from its width share.
+const SOURCE_MARK = { width: 161.68, height: 156.76, centre: 100 }
+const MARK_HEIGHT = (MARK_WIDTH * SOURCE_MARK.height) / SOURCE_MARK.width
+const DESIGN_HEIGHT = MARK_HEIGHT - PILL_OVER_MARK + PILL_HEIGHT - PILL_OUTLINE / 2
 const MARGIN = (1 - DESIGN_HEIGHT) / 2
-const RING = { diameter: RING_DIAMETER, centreY: MARGIN + RING_DIAMETER / 2 }
-const PILL = { width: 0.44, height: PILL_HEIGHT, top: MARGIN + RING_DIAMETER - PILL_OVER_RING, outline: PILL_OUTLINE }
-// The outer ring of scan-reticle.svg: 164 of its units wide, centred on (100, 100).
-const SOURCE_RING = { diameter: 164, centre: 100 }
+const MARK = { centreY: MARGIN + MARK_HEIGHT / 2 }
+const PILL = { width: 0.44, height: PILL_HEIGHT, top: MARGIN + MARK_HEIGHT - PILL_OVER_MARK, outline: PILL_OUTLINE }
 
 /** The word's paths, centred on (x, y), no taller than half the pill and no wider than most of it. */
 function word(text, x, y, pillWidth, pillHeight, ink) {
@@ -81,18 +83,18 @@ function word(text, x, y, pillWidth, pillHeight, ink) {
 }
 
 /**
- * The badged icon as an SVG of `size` px, with no background. `mark` is scan-reticle.svg without its <svg>
+ * The badged icon as an SVG of `size` px, with no background. `mark` is scan-room.svg without its <svg>
  * wrapper. `inset` shrinks the whole design towards the centre, for the icons a launcher crops.
  */
 export function badgedSvg(mark, name, size, background, inset = 1) {
   const badge = BADGES[name]
   if (!badge) throw new Error(`badges: no badge named "${name}"`)
-  const scale = (RING.diameter * size) / SOURCE_RING.diameter
+  const scale = (MARK_WIDTH * size) / SOURCE_MARK.width
   const pill = { width: PILL.width * size, height: PILL.height * size, top: PILL.top * size }
   const shift = (size / 2) * (1 - inset)
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">`
     + `<g transform="translate(${shift.toFixed(3)} ${shift.toFixed(3)}) scale(${inset.toFixed(5)})">`
-    + `<g transform="translate(${(size / 2 - SOURCE_RING.centre * scale).toFixed(3)} ${(RING.centreY * size - SOURCE_RING.centre * scale).toFixed(3)}) scale(${scale.toFixed(5)})">${mark}</g>`
+    + `<g transform="translate(${(size / 2 - SOURCE_MARK.centre * scale).toFixed(3)} ${(MARK.centreY * size - SOURCE_MARK.centre * scale).toFixed(3)}) scale(${scale.toFixed(5)})">${mark}</g>`
     + `<rect x="${((size - pill.width) / 2).toFixed(3)}" y="${pill.top.toFixed(3)}" width="${pill.width.toFixed(3)}" height="${pill.height.toFixed(3)}"`
     + ` rx="${(pill.height / 2).toFixed(3)}" fill="${badge.fill}" stroke="${background}" stroke-width="${(PILL.outline * size).toFixed(3)}"/>`
     + word(badge.text, size / 2, pill.top + pill.height / 2, pill.width, pill.height, badge.ink)

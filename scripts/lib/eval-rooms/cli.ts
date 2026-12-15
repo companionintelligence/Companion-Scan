@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { FormatError, fileText, predictionsToJson, truthToJson, type TruthRoom } from './format.ts'
 import { loadPredictions, loadTruth, type Skipped } from './load.ts'
-import { DEFAULT_IOUS, DEFAULT_LAYOUT_THICKNESS_M, defaultOptions, evaluate, type EvalOptions, type LabelMode } from './metrics.ts'
+import { DEFAULT_IOUS, DEFAULT_LAYOUT_THICKNESS_M, defaultOptions, evaluate, thingsFromScans, type EvalOptions, type LabelMode } from './metrics.ts'
 import { DEFAULT_MAX_RESIDUAL_M, defaultRegisterOptions, registerPredictions, type RegisterOptions, type RegistrationFit } from './registration.ts'
 import { ladderLines, noteLines, registrationLines, reportJson, tableLines, type RunReport } from './render.ts'
 import { NOISE_PRESETS, NOISE_PRESET_NAMES, generateSynthetic, type NoiseModel, type NoisePreset } from './synthetic.ts'
@@ -29,12 +29,13 @@ Options:
   --iou 0.25,0.5         overlap thresholds (default 0.25,0.5)
   --labels aware|ignore  a match needs the same label, or not (default aware)
   --identity-iou X       overlap at which a sighting depicts a truth object (default: the lowest --iou)
+  --thing-sizes          give the Thing matcher each sighting's box (size and turn), as a scan's sidecar does
   --layout-thickness M   thickness given to planes for the layout overlap, metres (default ${DEFAULT_LAYOUT_THICKNESS_M})
   --json FILE            also write the report as JSON
   --seed N               seed of the synthetic rooms and noise (default 1)
   --noise NAME           noise preset of the synthetic run (default medium); all runs each in turn
   --scans N              scans per synthetic room, 2 or more for identity (default 2)
-  --out DIR              write the synthetic truth and predictions as files under DIR
+  --out DIR              write the synthetic truth, predictions and the Things the matcher makes of them as files under DIR
   --room ID              the room of a single prediction file whose name does not give it
   --register             first fit each prediction to the truth's frame from the named points both give: a turn about the
                          vertical axis and a shift (3 or more points, spread around the room)
@@ -64,13 +65,14 @@ export interface Args {
   labels: LabelMode
   layoutThickness: number
   identityIou?: number
+  thingSizes: boolean
   json?: string
   register: boolean
   registerScale: boolean
   registerMaxResidual?: number
 }
 
-const BOOLEAN_FLAGS = new Set(['synthetic', 'help', 'register', 'register-scale'])
+const BOOLEAN_FLAGS = new Set(['synthetic', 'help', 'thing-sizes', 'register', 'register-scale'])
 const VALUE_FLAGS = new Set(['seed', 'noise', 'scans', 'out', 'truth', 'pred', 'room', 'iou', 'labels', 'layout-thickness', 'identity-iou', 'json', 'register-max-residual'])
 
 /** Every option the command line takes, with its leading dashes. */
@@ -110,6 +112,7 @@ export function parseArgs(argv: readonly string[]): Args {
     scans: number('scans', given.get('scans') ?? '2', (value) => Number.isInteger(value) && value >= 1 && value <= 26, 'a whole number from 1 to 26'),
     ious,
     labels,
+    thingSizes: given.has('thing-sizes'),
     layoutThickness: number('layout-thickness', given.get('layout-thickness') ?? String(DEFAULT_LAYOUT_THICKNESS_M), (value) => value > 0, 'a number above 0'),
     register: given.has('register'),
     registerScale: given.has('register-scale'),
@@ -126,7 +129,7 @@ export function parseArgs(argv: readonly string[]): Args {
 }
 
 function optionsOf(args: Args): EvalOptions {
-  return defaultOptions({ ious: args.ious, labels: args.labels, layoutThicknessM: args.layoutThickness, ...(args.identityIou === undefined ? {} : { identityIou: args.identityIou }) })
+  return defaultOptions({ ious: args.ious, labels: args.labels, layoutThicknessM: args.layoutThickness, thingSizes: args.thingSizes, ...(args.identityIou === undefined ? {} : { identityIou: args.identityIou }) })
 }
 
 function registerOptionsOf(args: Args): RegisterOptions {
@@ -166,6 +169,23 @@ function writeSynthetic(out: string, truths: readonly TruthRoom[], preset: strin
   mkdirSync(join(out, 'pred', preset), { recursive: true })
   for (const truth of truths) writeFileSync(join(out, 'truth', `${truth.roomId}.json`), fileText(truthToJson(truth)))
   for (const set of sets) writeFileSync(join(out, 'pred', preset, `${set.roomId}.${set.scanId}.json`), fileText(predictionsToJson(set)))
+  writeWorlds(out, preset, truths, sets)
+}
+
+/**
+ * The Things Scan's matcher makes of each room's scans, given each box as a scan's sidecar would (so with its extents), as world
+ * files (`worlds/<preset>/<roomId>.json`: a worldId, its things and their observations, the shape of a Scan world file), to
+ * score for overlap with --truth and --pred.
+ */
+function writeWorlds(out: string, preset: string, truths: readonly TruthRoom[], sets: ReturnType<typeof generateSynthetic>['sets']): void {
+  mkdirSync(join(out, 'worlds', preset), { recursive: true })
+  for (const truth of truths) {
+    const scans = sets.filter((set) => set.roomId === truth.roomId)
+    if (scans.length === 0) continue
+    const made = thingsFromScans(truth.roomId, scans, true)
+    const world = { worldId: truth.roomId, things: made.things, thingObservations: made.observations }
+    writeFileSync(join(out, 'worlds', preset, `${truth.roomId}.json`), `${JSON.stringify(world, null, 2)}\n`)
+  }
 }
 
 function writeReport(path: string | undefined, io: Io, json: unknown): void {

@@ -124,6 +124,8 @@ export interface FoundObject {
   lastSeen: LastSeen
   position: PositionFigure
   sightings: number
+  /** Its sightings are spread wider than one object of its size allows: it may be several objects merged into one. */
+  needsReview: boolean
   observations: string[]
   /** Which of its fields the question matched. */
   matchedOn: string[]
@@ -194,6 +196,7 @@ export function findObjects(things: readonly PlaceThing[], query: string, index:
           lastSeen: index.lastSeen(thing),
           position: o.position,
           sightings: o.sightings,
+          needsReview: o.needsReview,
           observations: o.observations,
           matchedOn,
         },

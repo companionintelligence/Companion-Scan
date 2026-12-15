@@ -1,6 +1,6 @@
 /**
- * Companion Scan's reticle mark, for the Home top bar: the geometry of public/brand-mark.svg (from
- * scripts/generate-icons.mjs), drawn in the design's mark colours (--scan-mark and --scan-mark-dash), which switch
+ * The design's reticle mark (decision 13), for the Home top bar: the app icon's geometry until #468 made the icon a
+ * room (public/brand-mark.svg), drawn in the design's mark colours (--scan-mark and --scan-mark-dash), which switch
  * with the theme. It carries the app's name for screen readers only where no word sits beside it.
  */
 
