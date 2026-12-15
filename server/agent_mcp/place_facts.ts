@@ -24,7 +24,7 @@
 import { createHash } from 'node:crypto'
 import { pointInPolygon } from '../../src/ar/scene-geometry.ts'
 import { defaultCategoryForTag } from '../../src/shared/scene-labels.ts'
-import { objectKey, resolveEdits, type ResolvedObject, type ResolvedThing } from '../../src/shared/thing_tags.ts'
+import { earliestSighting, objectKey, resolveEdits, type ResolvedObject, type ResolvedThing } from '../../src/shared/thing_tags.ts'
 import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
 import type { ScaleKind } from '../../src/world/scale-mode.ts'
 import type {
@@ -35,8 +35,8 @@ import { buildInventory, type InventoryCategorySource, type InventoryRow, type I
 import { legacyScanId } from '../scan_id.ts'
 import { CORE_LABELS } from '../prompt.ts'
 import {
-  captureCanon, type DetectionLike, MERGE_CENTER_FRACTION, normalizeThingLabel, pruneThingsToScans, runThingCorrespondence, scanTakesPartInThingMatching,
-  THING_MATCH_RADIUS_M, THING_ONLY_FOLDS, thingLikesForScan,
+  captureCanon, type DetectionLike, MERGE_CENTER_FRACTION, normalizeThingLabel, pruneThingsToScans, reviewOf, runThingCorrespondence, scanTakesPartInThingMatching,
+  THING_MATCH_RADIUS_M, THING_ONLY_FOLDS, THING_SAME_SCAN_RADIUS_M, thingLikesForScan,
 } from '../thing_match.ts'
 import { readSidecarDetections } from '../world/sidecar_detections.ts'
 import {
@@ -332,6 +332,16 @@ function taggedAs(row: InventoryRow): {
   }
 }
 
+/** An edit or a guessed position can remove evidence after matching. Use the same representative rule as pruning. */
+function visibleNeedsReview({ thing, sightings, hidden }: ResolvedThing): boolean {
+  if (!hidden.length && sightings.length === thing.observationIds.length) return thing.review !== undefined
+  if (sightings.length < 2) return false
+  const representativeTargetId = sightings.some((s) => s.targetId === thing.representativeTargetId)
+    ? thing.representativeTargetId
+    : earliestSighting(sightings)!.targetId
+  return reviewOf({ representativeTargetId }, sightings) !== undefined
+}
+
 function toPlaceThing(
   row: InventoryRow,
   edit: ResolvedThing,
@@ -353,7 +363,7 @@ function toPlaceThing(
     id: thing.thingId,
     ...fields,
     sightings: Math.max(1, mine.length),
-    needsReview: thing.review !== undefined,
+    needsReview: visibleNeedsReview(edit),
     observations: ids,
     scanIds: [...new Set(mine.length ? mine.map((o) => o.scanId) : [thing.firstSeenScanId, thing.lastSeenScanId])],
     position: { ...lengthFigure(units, { x: round(at.x), y: round(at.y), z: round(at.z) }, how.basis, how.method, how.confidence, !put && last ? [last.observationId] : []), frame },
@@ -567,7 +577,7 @@ export function placeObjects(
   }
   if (people.count > 0) notes.push(`${people.count} sighting${people.count === 1 ? ' of a person or a hand was' : 's of people or hands were'} left out: they are not contents of the Place.`)
   if (things.length > 0) {
-    notes.push(`Objects come from a small vision model run on the scan's frames: it sometimes names one object twice or sees one that is not there, and repeat sightings merge when their centres are within ${MERGE_CENTER_FRACTION} of their boxes' mean longest side (at least ${THING_MATCH_RADIUS_M} m for an estimated box) or their boxes overlap, and within ${THING_MATCH_RADIUS_M} m when either has no box, so treat counts as approximate and more likely high than low.`)
+    notes.push(`Objects come from a small vision model run on the scan's frames: it sometimes names one object twice or sees one that is not there, so treat counts as approximate. Across scans, repeat sightings merge when their centres are within ${MERGE_CENTER_FRACTION} of their boxes' mean longest side (at least ${THING_MATCH_RADIUS_M} m for an estimated box) or their boxes overlap, and within ${THING_MATCH_RADIUS_M} m when either has no box. Within one scan, the estimated floor and the fallback radius are ${THING_SAME_SCAN_RADIUS_M} m.`)
     const review = things.filter(({ object }) => object.needsReview).length
     if (review > 0) {
       notes.push(`${review} object${review === 1 ? ' needs' : 's need'} review: ${review === 1 ? 'its sightings are' : 'their sightings are'} spread wider than ${review === 1 ? 'its' : 'their'} size allows, so ${review === 1 ? 'it may be' : 'each may be'} more than one object merged into one, and a count that includes ${review === 1 ? 'it' : 'them'} is low confidence.`)

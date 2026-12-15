@@ -336,7 +336,8 @@ drift from the code. What they mean is the section above.
 A scan's detection can carry an oriented box (the sidecar's `obb`), and the matcher stores it on the sighting (`ThingObservation.box`). A
 sighting with a box is the same object as a Thing when the centres of its box and of the box of the Thing's representative (the sighting
 that made it) are closer than 0.6 of the mean of their longest sides, never nearer than 0.15 m for two measured boxes or 0.75 m for any
-other pair, or when the two boxes overlap; with either box missing it is the fixed 0.75 m, against where the Thing stands, as before
+other pair across scans, or when the two boxes overlap. With either box missing the matcher uses the fixed 0.75 m across scans.
+Within one scan the first view anchors the size test, with 0.4 m as the estimated floor and the fallback for missing boxes
 (`sameObjectBySize` and `thingCandidates` in `server/thing_match.ts`; `tests/unit/server/thing_match.test.ts` has the cases in metres). A
 Thing whose sightings spread over more than 1.5 times its representative's longest side carries `review`.
 
@@ -346,11 +347,19 @@ Thing whose sightings spread over more than 1.5 times its representative's longe
 node scripts/eval-rooms.mjs --synthetic --seed 1 --noise all --thing-sizes
 ```
 
-The synthetic boxes are estimates, which the rule never matches nearer than the fixed radius, and nothing in the synthetic noise moves an
-object's boxes by a share of its size (a sofa seen from two sides is not modelled here), so the ladder this prints is the baseline's,
-to the character; `tests/unit/node/eval_rooms_doc.test.ts` holds it to that. A big object that the fixed radius split, and one measured
-chair kept apart from its neighbour, show in the unit tests and not in this table. No Thing of these rooms has `review`: their
-sightings never spread wider than the size of the object.
+With seed 1, giving the matcher the estimated boxes raises high-noise identity recall from 0.89 to 1.00.
+The other displayed metrics match the baseline. The estimates can also merge distinct objects. The five-seed
+comparison in [ticket 0001](../factory/21-spatial-map-agent-tools/0001-size-relative-thing-merge.md) shows a small
+precision loss at medium noise. `tests/unit/node/eval_rooms_doc.test.ts` checks the table below against the command.
+
+```text
+noise   F1@.25  F1@.5  AP@.25  AP@.5   idP   idR  scale%
+------  ------  -----  ------  -----  ----  ----  ------
+none      1.00   1.00    1.00   1.00  1.00  1.00     0.0
+low       1.00   1.00    1.00   1.00  1.00  1.00     0.2
+medium    0.79   0.58    0.79   0.55  1.00  0.90     2.2
+high      0.33   0.14    0.28   0.15  0.53  1.00     6.6
+```
 
 `--out DIR` also writes the Things the matcher makes of each room's scans, given their boxes, as world files, which the harness scores
 for overlap like any prediction (the adapter reads each Thing's size and turn from its representative observation's box):
@@ -365,8 +374,8 @@ noise   Things  F1@.25  F1@.5
 ------  ------  ------  -----
 none        26    1.00   1.00
 low         26    1.00   1.00
-medium      33    0.85   0.58
-high        35    0.30   0.07
+medium      32    0.86   0.59
+high        31    0.32   0.07
 ```
 
 There are 26 truth objects. Before a Thing had a box none of these Things could be matched to one: the overlap metrics left all of them

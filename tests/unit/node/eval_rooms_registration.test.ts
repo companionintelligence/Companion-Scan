@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { main, parseArgs, type Io } from '../../../scripts/lib/eval-rooms/cli.ts'
-import { fileText, parsePredictionBoxes, parseTruthRoom, predictionsToJson, type PredictionSet, type TruthRoom } from '../../../scripts/lib/eval-rooms/format.ts'
+import { fileText, parsePredictionBoxes, parseTruthRoom, predictionsToJson, truthToJson, type PredictionSet, type TruthRoom } from '../../../scripts/lib/eval-rooms/format.ts'
 import { degToRad, radToDeg, type Vec3 } from '../../../scripts/lib/eval-rooms/geometry.ts'
 import { defaultOptions, evaluate, type RoomResult } from '../../../scripts/lib/eval-rooms/metrics.ts'
 import {
@@ -470,6 +470,38 @@ test('--register needs a scale asked for when the prediction\'s lengths differ, 
     const loose = run(['--truth', truth, '--pred', moved, '--register', '--register-max-residual', '0.5'])
     assert.equal(loose.code, 0, 'a looser limit lets a rigid fit through, and its residual is printed')
     assert.ok(registrationRows(loose.out).every((row) => Number(row[7]) > 0.1), 'the residual that was let through is printed')
+  })
+})
+
+test('--register --register-scale --thing-sizes passes the fitted box sizes to the identity matcher', () => {
+  inTemporaryFolder((folder) => {
+    const truth = join(folder, 'truth.json')
+    const pred = join(folder, 'pred')
+    const report = join(folder, 'report.json')
+    mkdirSync(pred)
+    writeFileSync(truth, fileText(truthToJson({
+      ...truthRoom(), boxes: [{ id: 'sofa', label: 'sofa', center: [2, 0.5, 1.5], size: [2, 1, 1], yaw: 0 }],
+    })))
+    // Half-scale scans. After fitting, both sightings depict the sofa but are 1.1 m apart along its 1 m depth.
+    // They cannot overlap. Only the fitted 2 m width gives enough reach (1.2 m) to match them.
+    const points: Record<string, Vec3> = { a: [0, 0, 0], b: [2, 0, 0], c: [2, 0, 1.5], d: [0, 1.25, 0] }
+    for (const [scanId, z] of [['scan-a', 0.475], ['scan-b', 1.025]] as const) {
+      const set = scan(points, { scanId, boxes: [{ id: 's', label: 'sofa', center: [1, 0.25, z], size: [1, 0.5, 0.5], yaw: 0 }] })
+      writeFileSync(join(pred, `${scanId}.json`), fileText(predictionsToJson(set)))
+    }
+
+    const score = (...extra: string[]) => {
+      const result = run(['--truth', truth, '--pred', pred, '--register', '--register-scale', ...extra, '--json', report])
+      assert.equal(result.code, 0, result.err)
+      const json = JSON.parse(readFileSync(report, 'utf8'))
+      assert.equal(json.register.scale, true)
+      assert.equal(json.options.thingSizes, extra.includes('--thing-sizes'))
+      nearVec(json.runs[0].registration.map((fit: { scale: number }) => fit.scale), [2, 2])
+      const { things, truePairs, correctPairs } = json.runs[0].overall.identity
+      return { things, truePairs, correctPairs }
+    }
+    assert.deepEqual(score(), { things: 2, truePairs: 1, correctPairs: 0 })
+    assert.deepEqual(score('--thing-sizes'), { things: 1, truePairs: 1, correctPairs: 1 })
   })
 })
 

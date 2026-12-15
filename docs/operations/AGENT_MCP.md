@@ -222,9 +222,8 @@ How the figures are reached (`server/agent_mcp/place_facts.ts`, `tests/unit/serv
   (`sameObjectBySize`, `server/thing_match.ts`). A sighting that has a box (the scan's `obb`) and a Thing whose first sighting has
   one are the same object when the centres of the two boxes are closer than 0.6 of the mean of their longest sides, or when the boxes
   overlap, so a sofa seen from three sides is one sofa. The distance is never under 0.15 m for two boxes the AR runtime measured, and
-  never under 0.75 m for any other, so an estimated box merges as the fixed radius always did, and a big object merges more readily.
-  A sighting or a Thing with no box is matched within 0.75 m, as before. Within one scan the capture's own 0.4 m decides, since a scan
-  lists an object once. An object whose sightings spread over more than 1.5 times the longest side of its first sighting's box (1.5
+  otherwise the minimum is 0.75 m across scans and 0.4 m within one scan. These last two radii also apply when a box is missing.
+  Within a scan, compare each box to that object's first view in the scan. An object whose sightings spread over more than 1.5 times the longest side of its first sighting's box (1.5
   times 0.75 m when that has no box) has `needsReview: true`: it may be several objects merged into one. It is still listed and
   counted, every count that includes it is low confidence, and the notes say how many there are (`estimate_seating` says it in its
   assumptions)

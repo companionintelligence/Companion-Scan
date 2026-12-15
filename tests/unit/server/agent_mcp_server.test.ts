@@ -235,6 +235,21 @@ test('with two Places and none named, a tool asks which', async () => {
   await client.close()
 })
 
+test('describe_place counts one sofa seen from three sides within a single scan', async () => {
+  const detections = [2, 3.1, 0.9].map(x => ({
+    ...d('sofa', x, 1), placement: 'scene-plane',
+    obb: { center: { x, y: 0.4, z: 1 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, size: { x: 2, y: 0.85, z: 0.9 }, basis: 'bbox-at-distance' },
+  }))
+  const client = await connect({ source: { ...fakeSource([HOME]), scans: async () => [{ scan: HOME.scans[0]!, meta: { detections } }] } })
+  try {
+    const place = structured(await client.callTool({ name: 'describe_place', arguments: {} }))
+    assertEquals((place['objectCount'] as Structured)['value'], 1)
+    assertEquals(((place['seating'] as Structured)['seats'] as Structured)['value'], 3)
+  } finally {
+    await client.close()
+  }
+})
+
 test('describe_place answers the square-footage, seating, colour and material questions at once', async () => {
   const client = await connect()
   const place = structured(await client.callTool({ name: 'describe_place', arguments: { place: 'Home' } }))

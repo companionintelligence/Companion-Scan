@@ -784,6 +784,35 @@ test('a sofa seen from three sides is one Thing: each view is tested on the firs
   assertEquals(without.things.length, 3, 'with no boxes the third is 2.2 m from where the second left it')
 })
 
+test('within a scan, boxed sightings stay anchored to the first view, including on replay', () => {
+  const view = (x: number, i: number) => boxedSeen('scan-a', `sofa_${i}`, v3(x, 0.43, 1), SOFA_SIZE)
+  // The last view overlaps the second but is too far from the first. It belongs to another sofa.
+  const views = [0, 1.1, -1.1, 2.2].map(view)
+  const first = runThingCorrespondence(emptyWorld(), views, NOW)
+  assertEquals(first.things.map(t => t.observationIds.length), [3, 1])
+  const again = runThingCorrespondence(carried(first), views, NOW)
+  assertEquals(again.things.map(t => [t.thingId, t.observationIds]), first.things.map(t => [t.thingId, t.observationIds]))
+})
+
+test('within a scan, estimated chairs retain the capture radius and small measured objects stay distinct', () => {
+  const chairs = [0, 0.55, 1.10, 1.65].map((x, i) => boxedSeen('s', `chair_${i}`, v3(x, 0.25, 0), v3(0.5, 0.5, 0.5), { label: 'chair' }))
+  const cups = [0, 0.35].map((x, i) => boxedSeen('s', `cup_${i}`, v3(x, 1, 0), v3(0.2, 0.2, 0.2), { label: 'cup', basis: 'scene-mesh' }))
+  assertEquals(runThingCorrespondence(emptyWorld(), chairs, NOW).things.length, 4)
+  assertEquals(runThingCorrespondence(emptyWorld(), cups, NOW).things.length, 2)
+})
+
+test('adding measured boxes to a previously filed pair preserves its existing assignment', () => {
+  const views = [0, 0.35].map((x, i) => boxedSeen('s', `cup_${i}`, v3(x, 1, 0), v3(0.2, 0.2, 0.2), { label: 'cup', basis: 'scene-mesh' }))
+  const original = runThingCorrespondence(emptyWorld(), views.map(({ box: _box, ...view }) => view), NOW)
+  assertEquals(original.things.length, 1)
+  const enriched = runThingCorrespondence(carried(original), views, NOW)
+  const replay = runThingCorrespondence(carried(enriched), views, NOW)
+  for (const run of [enriched, replay]) {
+    assertEquals(run.things.map(t => [t.thingId, t.position, t.observationIds]), original.things.map(t => [t.thingId, t.position, t.observationIds]))
+    assert(run.things[0]!.review, 'keep the stored pair but flag the spread')
+  }
+})
+
 test('a sighting with no box, or a Thing whose representative has none, is matched by the fixed radius against where the Thing stands', () => {
   const sofa = (scanId: string, x: number, day: number) => boxedSeen(scanId, 'sofa_001', v3(x, 0.43, 1), SOFA_SIZE, { day })
   const bare = ({ box: _box, ...rest }: ReturnType<typeof sofa>) => rest
@@ -893,7 +922,11 @@ test('a box that cannot be carried is left off, and the sighting is matched as o
   const stretched = [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
   const broken = [...identity]
   broken[5] = Number.NaN
-  for (const matrix of [mirror, stretched, broken]) {
+  // Equal axis lengths do not imply a rotation. The second unit vector here is oblique to the first.
+  const shear = [1, 0, 0, 0, 0.6, 0.8, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  const perspective = [...identity]
+  perspective[3] = 0.1
+  for (const matrix of [mirror, stretched, broken, shear, perspective]) {
     const like = scanWith(matrix)
     assertEquals('box' in like, false)
   }

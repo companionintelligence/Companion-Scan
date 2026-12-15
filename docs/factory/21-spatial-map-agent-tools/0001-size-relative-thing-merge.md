@@ -11,8 +11,8 @@
 > Built: the three optional fields, the box carried into the Place frame, the rule in `thingCandidates` with its floors, strict
 > comparisons and overlap test, the review flag, the credit, the agent answers (`needsReview`, the `low` count, the `METHODS`
 > note, the merge note, the output schemas) and the tests below. Not built: the before and after counts on the local Quest room
-> corpus (the last Definition of Done item and the last subtask), which is git-ignored and not in the repository. The two
-> things the build found that this ticket does not settle are under "Open questions & answers". `measuredSightings` is
+> corpus (the last Definition of Done item and the last subtask), which is git-ignored and not in the repository. The remaining
+> questions are under "Open questions & answers". `measuredSightings` is
 > `sightingsOf` in `place_facts.ts` on main.
 
 ## Goal
@@ -69,8 +69,10 @@ merges of small objects.
       size as axis-aligned extents, with rotation ignored.
     - The comparison is strictly less-than: boxes that only touch do not merge.
   - **Otherwise** the rule is today's: the distance between positions is at most `THING_MATCH_RADIUS_M`.
-  - The floor of 0.75 m for any estimated box means a small estimated object merges exactly as it did before. Only big
-    objects merge more readily, and measured ones less.
+  - Across scans the estimated floor stays at 0.75 m. Within one scan use its own first view of the object as the
+    anchor for the size and overlap tests. Use the capture radius (`THING_SAME_SCAN_RADIUS_M`, 0.4 m) for the
+    estimated floor and the position fallback. Two measured boxes still use 0.15 m. Preserve pinned observations
+    and existing assignments that pass the original capture radius when boxes are added (`thing_match.test.ts`).
 - **The review flag.** It is set after the run, for each Thing with at least two observations:
   - `spreadM` is the largest distance between any two of its observations' centres: the box centre when there is one,
     else `worldPos`.
@@ -120,11 +122,9 @@ merges of small objects.
 - Q: Does an estimated Quest box (`'bbox-at-distance'`) help at all? — OPEN, to be measured. Run the count before and
   after on the local Quest room corpus (2026-11-29), which is git-ignored, against a hand count of that room's objects by
   label. Record the table here and commit no data. Not done: the corpus is not in the repository. What is known is only
-  from the harness's synthetic rooms (`docs/testing/EVALUATION_ROOMS.md`, seeds 1 to 5, estimated boxes): the rule leaves
-  identity where it was at medium noise (precision 0.932, recall 0.924), and at the highest noise moves precision from
-  0.382 to 0.378 with recall at 0.720. An estimated box is never matched nearer than the fixed radius, so the rule can only
-  merge more; a floor of 0.3 m for an estimated box gives 0.430 on the same runs, with the same recall. That is a number
-  about synthetic noise, not a reason to change the floor before the corpus is counted.
+  from the harness's synthetic rooms (`docs/testing/EVALUATION_ROOMS.md`, seeds 1 to 5, two scans each, estimated boxes).
+  Averaging unrounded identity scores across seeds, medium noise precision moves from 0.933 to 0.926 with recall at 0.927.
+  At high noise precision moves from 0.383 to 0.386 and recall from 0.719 to 0.775. These figures cover synthetic noise only.
 - Q: Which producers write `obb`? — A (answered 2026-12-14 from the code): in this repository, only the web scanner.
   `detectionWireFields` in `src/export/gltf.ts` writes a detection's `obb` into the sidecar's `detections` (and its GLB node)
   when it is usable: a finite centre, three sides above 0 and a rotation with a length. A detection has one when the scene
@@ -136,12 +136,9 @@ merges of small objects.
   package (`unity/`) and the desktop app write no `detections` of their own: a search for `obb`, `worldPos` and `detections`
   finds nothing outside `src/`, `server/` and `scripts/`. The Unity Quest app is in another repository, and
   `server/world/sidecar_detections.ts` says it writes `obb`; that cannot be checked from here.
-- Q: A scan lists an object once, so within one scan a sighting joins a Thing only within `THING_SAME_SCAN_RADIUS_M` (0.4 m).
-  Should the size-relative rule also apply within one scan? — OPEN, and not changed here. The first acceptance criterion
-  below reads "one scan in which a sofa was seen from three sides": the rule merges the views across scans (the saves of
-  one walk, two walks), which `agent_mcp_place_facts.test.ts` tests, but not three records of one scan 1.1 m apart. Applying
-  it within a scan would also merge dining chairs whose estimated boxes are 0.55 m apart (an estimated pair is never under
-  0.75 m): the case "four dining chairs 0.55 m apart are four Things" guards, there with no boxes.
+- Q: Does the rule also apply within one scan? — Yes. `thing_match.test.ts` covers a sofa observed from three sides,
+  replay, a second sofa overlapping a secondary view, four estimated chairs 0.55 m apart and two small measured objects.
+  The first view in that scan anchors comparisons. Using the wider cross-scan floor here would merge the chairs.
 - Q: A Thing with a box is tested on its representative, the sighting that made it, so it does not follow an object that
   drifts, as a Thing with no box does (`a chair that drifts 0.6 m between four scans is one Thing`). — OPEN, as the ticket
   wrote it: the anchor is what keeps sightings from chaining across a room, and what lets a sofa seen from three sides merge
@@ -151,7 +148,7 @@ merges of small objects.
 ## Files impacted
 
 - Changed:
-  - `server/thing_match.ts`, `server/main.ts` (`detectionsFromMeta`);
+  - `server/thing_match.ts`, `server/main.ts` (`detectionsFromMeta`), `server/world/world_origin.ts` (box placement and review, covered by `world_origin.test.ts`);
   - `server/agent_mcp/place_facts.ts`, `server/agent_mcp/place_queries.ts`, `server/agent_mcp/answer_contract.ts` and
     `server/agent_mcp/tool_schemas.ts` (`mcp_server.ts` needed no change: the tools pass the objects on);
   - `src/world/types.ts` (`ThingObservation`, `Thing`, `ThingReview`);
@@ -222,9 +219,9 @@ npm run test:server   # on Windows: compare failures by name with main
 
 ## Acceptance Criteria
 
-- [ ] Given one scan in which a sofa was seen from three sides, with estimated 2 m boxes whose centres are up to 1.1 m
-  from the first sighting's, when `describe_place` counts objects, then it counts one sofa. (Met across scans, not within one:
-  see the open question on the same-scan radius.)
+- [x] Given one scan in which a sofa was seen from three sides, with estimated 2 m boxes whose centres are up to 1.1 m
+  from the first sighting's, when `describe_place` counts objects, then it counts one sofa. Tested in
+  `agent_mcp_server.test.ts` through the MCP client and in `agent_mcp_place_facts.test.ts` through the label counts.
 - [x] Given a world whose Things were stored before this ticket, when thing correspondence runs again, then no stored
   Thing changes its id, position or observations.
 
@@ -233,7 +230,7 @@ npm run test:server   # on Windows: compare failures by name with main
 - **Risk:** two sofas side by side merge into one. — **Mitigation:** openreality takes the same risk, and the review
   flag names a spread cluster. The measured-box floor keeps Space Setup furniture apart.
 - **Risk:** a Quest box guessed from the 2D box at an assumed distance is badly sized, so its reach is wrong.
-  — **Mitigation:** the 0.75 m floor for any estimated box, and the corpus measurement before merging.
+  — **Mitigation:** the 0.75 m cross-scan floor and 0.4 m within-scan floor. The proposed pre-merge corpus measurement remains open.
 - **Risk:** stored observations grow by a box each. — **Mitigation:** about 120 bytes of JSON per observation, under
   `MAX_THINGS_PER_WORLD`.
 - **Risk:** the new fields are ignored by the editor's Things list. — **Mitigation:** that is a non-goal. A later

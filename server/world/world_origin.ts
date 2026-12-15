@@ -61,10 +61,10 @@ import type {
   ProjectGeoreference,
   ScanManifest,
   ScanPlacementSource,
-  Vec3,
   WorldProject,
 } from '../../src/world/types.ts'
 import { asCalibrationMethod, calibrationFromMeta } from '../calibration_fields.ts'
+import { boxInPlaceFrame, settleReview } from '../thing_match.ts'
 
 // What the older importers of this file read from it: the matrix comparison, the frame test and the frame method now live in the browser-safe modules.
 export { inPlaceFrame, sameMatrix }
@@ -484,12 +484,6 @@ function supersedeMoves(world: WorldProject, scan: ScanManifest, live: readonly 
   }
 }
 
-/** Where a scan's `from` placement put a point, `to` puts it: the point carried with the scan. Null when `from` has no inverse. */
-function carried(point: Vec3, move: { from: number[]; to: number[] }): Vec3 | null {
-  const back = invertAffine(move.from)
-  return back ? transformPoint(move.to, transformPoint(back, point)) : null
-}
-
 /**
  * Things and their observations are positions in the world's frame, worked out at the moment a correspondence job ran, through the
  * scan's placement of that moment. A scan placed again takes them with it: an observation moves as its scan did, and a Thing moves as
@@ -500,15 +494,31 @@ function carried(point: Vec3, move: { from: number[]; to: number[] }): Vec3 | nu
  * scan's placement, so it goes where the scan goes.
  */
 function carryThings(world: WorldProject, moves: ReadonlyMap<string, { from: number[]; to: number[] }>): void {
-  for (const observation of world.thingObservations ?? []) {
-    const move = moves.get(observation.scanId)
-    const at = move ? carried(observation.worldPos, move) : null
-    if (at) observation.worldPos = at
+  if (!moves.size) return
+  // A point or a box already in the previous world frame needs the change of placement, not the new placement alone.
+  const changes = new Map<string, number[] | null>()
+  for (const [scanId, move] of moves) {
+    const back = invertAffine(move.from)
+    changes.set(scanId, back && multiplyColumnMajor(move.to, back))
   }
+  const affected = new Set<string>()
+  for (const observation of world.thingObservations ?? []) {
+    const change = changes.get(observation.scanId)
+    if (change === undefined) continue
+    if (change) observation.worldPos = transformPoint(change, observation.worldPos)
+    if (observation.box) {
+      const box = change && boxInPlaceFrame(change, observation.box)
+      if (box) observation.box = box
+      else delete observation.box
+    }
+    affected.add(observation.thingId)
+  }
+  // A hand-placed scan can stay put while another moves. Review all sightings of the affected Thing together.
+  const seen = Map.groupBy(world.thingObservations ?? [], observation => observation.thingId)
   for (const thing of world.things ?? []) {
-    const move = moves.get(thing.firstSeenScanId)
-    const at = move ? carried(thing.position, move) : null
-    if (at) thing.position = at
+    const change = changes.get(thing.firstSeenScanId)
+    if (change) thing.position = transformPoint(change, thing.position)
+    if (affected.has(thing.thingId)) settleReview(thing, seen.get(thing.thingId)!)
   }
 }
 

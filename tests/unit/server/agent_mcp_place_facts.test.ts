@@ -115,6 +115,13 @@ const sofaSeen = (x: number, withBox: boolean) => detection('sofa', x, 1, withBo
   ? { obb: { center: { x, y: 0.4, z: 1 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, size: { x: 2.0, y: 0.85, z: 0.9 }, basis: 'bbox-at-distance' }, placement: 'scene-plane' }
   : {})
 
+test('one scan of a sofa from three sides contributes one sofa to the Place count (ticket 0001)', () => {
+  const scan: ScanInput = { scan: placed('scan-a'), meta: { detections: [2, 3.1, 0.9].map(x => sofaSeen(x, true)) } }
+  const { objects } = placeObjects(world(), [scan])
+  assertEquals(labelCounts(objects).map(line => [line.label, line.count.value]), [['sofa', 1]])
+  assertEquals(objects[0]!.sightings, 3)
+})
+
 test('a sofa seen from two sides is one object when both sightings have a box, and two when they have none (ticket 0001)', () => {
   const scans = (withBox: boolean): ScanInput[] => [
     { scan: scanManifest({ ...placed('scan-a'), capturedAt: '2026-11-10T10:00:00.000Z' }), meta: { detections: [sofaSeen(2.0, withBox)] } },
@@ -177,6 +184,7 @@ test("the merge note states the rule by size, and the count's method says how ob
   const note = placeObjects(world(), [scan]).notes.find((n) => n.startsWith('Objects come from a small vision model'))
   assert(note !== undefined)
   assert(note.includes("within 0.6 of their boxes' mean longest side (at least 0.75 m for an estimated box) or their boxes overlap, and within 0.75 m when either has no box"), note)
+  assert(note.includes('Within one scan, the estimated floor and the fallback radius are 0.4 m'), note)
   assert(!note.includes('merge only within 0.75 m'), note)
   assertEquals(METHODS['thing-count'], 'objects after repeat sightings of one kind were merged, by size or overlapping boxes')
 })
@@ -657,6 +665,45 @@ function twoWalks() {
 
 const edit = (patchId: string, targetId: string, fields: Partial<EditPatch>): EditPatch => ({
   patchId, worldId: 'world-home', scope: 'object', scanId: targetId.split(':')[0]!, targetId, createdAt: '2026-12-10T08:00:00Z', ...fields,
+})
+
+test('only visible sightings contribute to review and count confidence in stored and in-memory answers', () => {
+  const chair = (id: string, x: number, side: number): ScanInput => ({
+    scan: placed(id),
+    meta: { detections: [detection('chair', x, 1, {
+      objectId: 'chair_001', placement: 'scene-plane',
+      obb: { center: { x, y: 0.4, z: 1 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, size: { x: side, y: side, z: side }, basis: 'bbox-at-distance' },
+    })] },
+  })
+  const stored = (scans: ScanInput[]) => {
+    const result = runThingCorrespondence(world(), scans.flatMap(({ scan, meta }) => thingLikesForScan(scan,
+      readSidecarDetections(meta['detections']).map((d) => ({ ...d, box: d.obb })))))
+    return world(result.things, result.observations)
+  }
+  const scans = [chair('walk-a', 0, 0.2), chair('walk-b', 0.6, 0.2)]
+  const hideB = edit('hide-b', 'walk-b:chair_001:lod', { visible: false })
+  for (const source of [world(), stored(scans)]) {
+    const answer = placeObjects({ ...source, editPatches: [hideB] }, scans)
+    assertEquals(answer.objects.map((o) => [o.sightings, o.needsReview]), [[1, false]])
+    assertEquals(countFigure(answer.objects).confidence, 'medium')
+    assertEquals(estimateSeating(answer.objects).seats.confidence, 'medium')
+    assert(!answer.notes.some((note) => note.includes('needs review')))
+    assertEquals(findObjects(answer.things, 'chair', placeIndex(scans, [])).map((o) => o.needsReview), [false])
+    assertEquals(placeObjects(source, scans).objects.map((o) => [o.sightings, o.needsReview]), [[2, true]], 'hiding does not mutate the stored flag')
+  }
+  // A sidecar now marks the outlier as a guess. Its old stored observation is omitted, just like a hidden one.
+  const guess = { scan: placed('walk-b'), meta: { detections: [detection('chair', 0.6, 1, { objectId: 'chair_001', placement: 'fallback' })] } }
+  assertEquals(placeObjects(stored(scans), [scans[0]!, guess]).objects.map((o) => [o.sightings, o.needsReview]), [[1, false]])
+
+  // Hiding the representative can also expose an over-merge. The first visible box is now the one that sets the limit.
+  const wider = [chair('walk-first', 0, 1), ...scans]
+  const hideFirst = edit('hide-first', 'walk-first:chair_001:lod', { visible: false })
+  for (const source of [world(), stored(wider)]) {
+    assertEquals(placeObjects(source, wider).objects.map((o) => [o.sightings, o.needsReview]), [[3, false]])
+    const shown = placeObjects({ ...source, editPatches: [hideFirst] }, wider)
+    assertEquals(shown.objects.map((o) => [o.sightings, o.needsReview]), [[2, true]])
+    assertEquals(countFigure(shown.objects).confidence, 'low')
+  }
 })
 
 test('an agent hears what a person did on any walk: the name and brand, the deletions, and where they moved it', () => {
