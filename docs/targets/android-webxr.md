@@ -116,6 +116,12 @@ signed with the same key. Replacing a package signed with another key requires u
 package first, which removes the scans it keeps on the device. The earlier Aura install does not
 verify the current `.webxr` package on hardware.
 
+The published [v0.2.1 headset prerelease](https://github.com/companionintelligence/Companion-Scan/releases/tag/v0.2.1-headsets.1)
+used `com.companionintelligence.scan`, the default package ID. A current `.webxr` build installs as
+a separate app, so it does not update that prerelease or carry its local scans across. Preserve any
+scans you need before uninstalling the old app. The current package suffix is checked by
+`mobile/tests/native-config.test.mjs`.
+
 ## Test
 
 - On a device: the first-run lists on [xreal-aura.md](xreal-aura.md#first-run-on-an-aura-what-to-record)
