@@ -289,6 +289,7 @@ test('index.html sets data-theme in its head before first paint, with the same c
   for (const [stored, prefersLight, refuse] of cases) {
     const p = phone(prefersLight, stored, { refuse })
     const context: Record<string, unknown> = {
+      URLSearchParams, location: { search: '' },
       localStorage: p.storage,
       matchMedia: (q: string) => ({ matches: q === '(prefers-color-scheme: light)' && prefersLight }),
       document: { documentElement: p.root },
@@ -299,10 +300,22 @@ test('index.html sets data-theme in its head before first paint, with the same c
     assert.equal(p.theme(), expected, `stored ${stored}, phone ${prefersLight ? 'light' : 'dark'}${refuse ? ', storage refused' : ''}`)
   }
   const noMedia = phone(true, null)
-  const context: Record<string, unknown> = { localStorage: noMedia.storage, document: { documentElement: noMedia.root } }
+  const context: Record<string, unknown> = { URLSearchParams, location: { search: '' }, localStorage: noMedia.storage, document: { documentElement: noMedia.root } }
   context.window = context
   vm.runInNewContext(scripts[0], context)
   assert.equal(noMedia.theme(), 'dark')
+
+  const classes = new Set<string>()
+  let reads = 0
+  const simulation = phone(true, 'light')
+  vm.runInNewContext(scripts[0], {
+    URLSearchParams, location: { search: '?mock=xr8&simulation=1' },
+    localStorage: { getItem() { reads++; return 'light' } },
+    document: { documentElement: { ...simulation.root, classList: classes } },
+  })
+  assert.ok(classes.has('scan-simulation'))
+  assert.equal(simulation.theme(), 'dark')
+  assert.equal(reads, 0)
 })
 
 test('main.ts follows the theme as it starts', () => {

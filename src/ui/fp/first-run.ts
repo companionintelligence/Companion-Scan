@@ -18,6 +18,7 @@
  * The words are the design's, in the *_COPY tables and firstRoomView(), which tests/unit/node/footprint_first_run.test.ts
  * and the startup word budget (tests/support/startup-budget.ts) read.
  */
+import { simulationLink } from './simulation-link.ts'
 import { apiBase, appHasNoServer, isNativeShell, parseServerAddress, saveServerAddress, type ServerAddress } from '../../shared/api-base.ts'
 import { pendingCode, portalAddress } from '../../shared/portal-device-sign-in.ts'
 import { serverBuilds3d, type Builds3d } from '../../shared/server-capabilities.ts'
@@ -469,6 +470,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
           h(doc, 'p', 'fp-t-secondary', {}, [WELCOME_COPY.signInNote]),
           type,
           noServer,
+          simulationLink(doc, 'onboard-simulation'),
         ]),
       ],
     }))
@@ -569,7 +571,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     if (view.primer) parts.push(fpPrimer(doc, { text: view.primer }))
     const otherWays = fpButton(doc, { label: view.otherWays, kind: 'text' })
     otherWays.classList.add('is-flush')
-    parts.push(otherWays)
+    parts.push(otherWays, simulationLink(doc, 'first-room-simulation'))
 
     let starting = false
     const start = (button: HTMLButtonElement, photos: boolean | null): void => {

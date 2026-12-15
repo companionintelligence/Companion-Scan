@@ -21,6 +21,7 @@
  * `#start-splat-card`, which src/ar/splat-solve.ts shows and wires on an iPhone that can. Each other row calls
  * `handlers.way`, and `update()` only orders them and marks the ones that can't run here.
  */
+import { simulationLink } from './simulation-link.ts'
 import { STATION_MIN } from '../../capture/station-capture.ts'
 import { SPLAT_CARD_ID, SPLAT_NOTE_ID } from '../../ar/splat-solve.ts'
 import type { HomeModel, HomeRoom } from '../../project/home-model.ts'
@@ -359,6 +360,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     waysHeading,
     waysOn,
     waysOff,
+    simulationLink(doc, 'start-simulation'),
     extras,
   ])
   body.addEventListener('scroll', () => setTopBarScrolled(topbar, body.scrollTop > 0), { passive: true })

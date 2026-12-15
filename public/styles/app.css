@@ -8177,3 +8177,200 @@ body.line-up-body :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-draw
 @media (prefers-reduced-motion: reduce) {
   .page-scan .fp-rec-ring::before { transition: none; }
 }
+
+.scan-simulation .page-scan > * { display: none !important; }
+.page-scan .fp-simulation-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  gap: 8px;
+  color: var(--primary);
+  font: var(--scan-type-body);
+  font-weight: 700;
+  text-decoration: none;
+}
+.page-scan .fp-simulation-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.page-scan .fp-simulation-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.page-scan .fp-home .fp-simulation-link { margin-top: 12px; }
+
+/* HDRI replay is an isolated page. Normal camera and onboarding styles are unchanged. */
+.page-simulation {
+  --studio-ink: #edf6f3;
+  --studio-muted: #a8bdbd;
+  --studio-sage: #c5e8dc;
+  --studio-bg: #061c25;
+  --studio-panel: #0e2b34;
+  --studio-raised: #173942;
+  --studio-rule: #28464e;
+  margin: 0;
+  height: 100%;
+  width: 100%;
+  position: static;
+  overflow: auto;
+  background: var(--studio-bg);
+  color: var(--studio-ink);
+  color-scheme: dark;
+  font: 550 15px/1.45 "Manrope", system-ui, sans-serif;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.page-simulation #sim-root, #sim-root * { box-sizing: border-box; }
+.page-simulation #sim-root {
+  display: grid;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  grid-template-columns: minmax(0, 1fr) clamp(322px, 26vw, 415px);
+  grid-template-rows: auto 1fr auto;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+#sim-root button, #sim-root select, #sim-root a {
+  appearance: auto;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  border: 0;
+  margin: 0;
+  background: transparent;
+  padding: 0;
+  text-transform: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#sim-root [hidden] { display: none; }
+#sim-root :focus-visible { outline: 3px solid var(--studio-sage); outline-offset: 2px; }
+#sim-root button:disabled { opacity: .5; cursor: default; }
+#sim-root svg { width: 22px; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+#sim-root header, #sim-root footer, #sim-root .sim-brand, #sim-exit, #sim-caption, #sim-controls, #sim-modes, #sim-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#sim-root header, #sim-root footer, #sim-caption { justify-content: space-between; }
+#sim-root header, #sim-root footer { grid-column: 1/-1; padding: 0 clamp(18px, 3vw, 46px); }
+#sim-root header { min-height: 70px; border-bottom: 1px solid var(--studio-rule); }
+#sim-root .sim-brand strong { letter-spacing: -.035em; font-size: 20px; }
+#sim-root .sim-brand svg { width: 30px; color: var(--studio-sage); }
+#sim-root .sim-brand span { padding-left: 14px; border-left: 1px solid var(--studio-rule); color: var(--studio-sage); }
+#sim-root #sim-exit { min-height: 44px; font-weight: 700; gap: 6px; }
+#sim-root footer { min-height: 48px; font-size: 13px; color: var(--studio-muted); border-top: 1px solid var(--studio-rule); }
+#sim-stage { position: relative; overflow: hidden; isolation: isolate; min-height: 440px; }
+#sim-camera, #sim-overlay, #sim-pins, #sim-status { position: absolute; display: block; inset: 0; width: 100%; height: 100%; }
+#sim-camera { cursor: grab; touch-action: none; }
+#sim-camera:active { cursor: grabbing; }
+#sim-overlay, #sim-pins { pointer-events: none; }
+#sim-root #sim-pins button {
+  pointer-events: auto;
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  left: var(--x);
+  top: var(--y);
+  transform: translate(-50%, -50%);
+}
+#sim-pins button::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: var(--studio-panel);
+  border: 2px solid var(--studio-ink);
+  box-shadow: 0 1px 3px var(--studio-bg);
+}
+#sim-pins button span {
+  background: var(--studio-bg);
+  display: block;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(var(--dx), var(--dy));
+  border-radius: 20px;
+  padding: 5px 11px;
+  border: 1px solid var(--studio-muted);
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 750;
+}
+#sim-pins button span::first-letter, #sim-inventory span:nth-child(2)::first-letter { text-transform: uppercase; }
+#sim-pins [aria-pressed=true] span, #sim-pins [aria-pressed=true]::before, #sim-root #sim-play, #sim-root #sim-actions button:first-child {
+  color: var(--studio-bg);
+  background: var(--studio-sage);
+  border-color: var(--studio-bg);
+}
+#sim-modes, #sim-heading, #sim-controls {
+  position: absolute;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--studio-bg) 94%, transparent);
+  border: 1px solid var(--studio-rule);
+  color: var(--studio-ink);
+  font-variant-numeric: tabular-nums;
+}
+#sim-heading { top: 19px; right: 19px; padding: 11px 13px; font-size: 14px; font-weight: 750; }
+#sim-modes { top: 19px; left: 19px; gap: 2px; padding: 3px; }
+#sim-modes button { padding: 0 13px; min-height: 36px; border-radius: 7px; font-size: 13px; font-weight: 700; }
+#sim-modes [aria-pressed=true] { background: var(--studio-raised); color: var(--studio-sage); }
+#sim-controls { bottom: 18px; left: 50%; transform: translateX(-50%); width: min(92%, 500px); padding: 7px; border-radius: 36px; }
+#sim-controls button { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
+#sim-root #sim-progress { flex: 1; min-width: 0; margin: 0; height: 32px; cursor: pointer; accent-color: var(--studio-sage); }
+#sim-offset { text-align: right; min-width: 44px; font-size: 13px; }
+#sim-status { display: grid; align-content: center; text-align: center; padding: 2rem; gap: 14px; background: var(--studio-panel); }
+#sim-status button { text-decoration: underline; min-height: 44px; }
+#sim-root aside {
+  padding: clamp(20px, 2vw, 34px);
+  height: calc(100vh - 118px);
+  height: calc(100dvh - 118px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  min-height: 440px;
+  overflow-y: auto;
+}
+#sim-caption { font-size: 11px; text-transform: uppercase; font-weight: 750; color: var(--studio-muted); letter-spacing: .13em; }
+#sim-root #sim-environment { display: block; width: 100%; min-height: 48px; margin: 4px 0 18px; font-size: clamp(20px, 1.7vw, 27px); letter-spacing: -.035em; font-weight: 770; }
+#sim-environment option { background: var(--studio-bg); color: var(--studio-ink); font-size: 16px; }
+#sim-actions:not(:empty) { flex-wrap: wrap; gap: 9px; margin-bottom: 20px; }
+#sim-root #sim-actions button { min-height: 45px; padding: 0 14px; font-weight: 730; border-radius: 9px; border: 1px solid var(--studio-rule); flex: 1; white-space: nowrap; }
+#sim-inventory button { display: flex; width: 100%; align-items: center; gap: 11px; padding: 0 12px; min-height: 51px; text-align: left; border-top: 1px solid var(--studio-rule); font-weight: 700; }
+#sim-inventory button[aria-pressed=true] { background: var(--studio-raised); color: var(--studio-sage); }
+#sim-inventory button:hover { background: var(--studio-panel); }
+#sim-inventory span:first-child { font-size: 11px; color: var(--studio-muted); }
+#sim-inventory span:last-child { margin-left: auto; font-size: 14px; color: var(--studio-muted); font-weight: 580; font-variant-numeric: tabular-nums; }
+#sim-details { border-top: 1px solid var(--studio-rule); font-size: 14px; }
+#sim-details summary { padding: 16px 0; cursor: pointer; font-weight: 700; color: var(--studio-sage); }
+#sim-details dl { margin: 0; }
+#sim-details dt { font-size: 12px; color: var(--studio-muted); }
+#sim-details dd { user-select: all; overflow-wrap: anywhere; margin: 2px 0 10px; }
+#sim-note { margin: 8px 0 0; color: var(--studio-muted); font-size: 14px; line-height: 1.6; }
+@media (max-width: 820px) {
+  .page-simulation #sim-root { display: flex; flex-direction: column; }
+  #sim-root header { min-height: 58px; padding: 0 15px; }
+  #sim-root .sim-brand { gap: 8px; }
+  #sim-root .sim-brand strong { font-size: clamp(14px, 4vw, 18px); }
+  #sim-root .sim-brand svg { width: 23px; }
+  #sim-root .sim-brand span { font-size: 12px; padding-left: 8px; }
+  #sim-root #sim-exit { gap: 3px; font-size: 14px; }
+  #sim-root #sim-exit svg { width: 17px; }
+  #sim-stage { min-height: 360px; height: 56vh; height: 56dvh; }
+  #sim-modes { top: 12px; left: 12px; }
+  #sim-modes button { padding: 0 9px; }
+  #sim-heading { top: 12px; right: 12px; padding: 11px 9px; }
+  #sim-controls { bottom: 12px; gap: 8px; }
+  #sim-root aside { padding: 19px; height: auto; min-height: 0; overflow: visible; }
+  #sim-root #sim-environment { margin: 0 0 10px; font-size: 22px; }
+  #sim-root footer { margin-top: auto; padding: 13px 18px; font-size: 12px; flex-wrap: wrap; gap: 4px 12px; }
+}
+@media (max-width: 370px) {
+  #sim-root .sim-brand svg { display: none; }
+  #sim-root header { padding: 0 11px; }
+}
+
+#sim-root #sim-open {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  color: var(--studio-sage);
+  font-weight: 700;
+  border-top: 1px solid var(--studio-rule);
+  width: 100%;
+}
+#sim-open svg { width: 18px; }
+#sim-import-error { font-size: 14px; color: var(--studio-ink); }

@@ -14,6 +14,12 @@
       // Light or dark for the redesign's pages, before first paint. src/ui/theme.ts makes the same choice and keeps it
       // in step; tests/unit/node/footprint_tokens.test.ts holds the two together. Today's screens stay dark either way.
       (function () {
+        // Decide before reading preferences or loading the camera runtime.
+        if (new URLSearchParams(location.search).get('simulation') === '1') {
+          document.documentElement.classList.add('scan-simulation')
+          document.documentElement.setAttribute('data-theme', 'dark')
+          return
+        }
         var choice = null
         try { choice = localStorage.getItem('vite-ui-theme') } catch (e) {}
         var light = choice === 'light' || (choice !== 'dark' && !!window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches)
@@ -106,7 +112,9 @@
       {
         const params = new URLSearchParams(location.search)
         const buildRuntime = document.querySelector('meta[name="scan-ar-runtime"]')?.getAttribute('content')
-        if (params.get('mock') === 'xr8') {
+        if (document.documentElement.classList.contains('scan-simulation')) {
+          // Only the simulator starts. Even a mock runtime would create a second camera.
+        } else if (params.get('mock') === 'xr8') {
           const mockScript = document.createElement('script')
           mockScript.src = '/test-fixtures/xr8-mock.js'
           document.head.appendChild(mockScript)
@@ -134,7 +142,7 @@
         // touch-action: none, so a pinch over it is the scanner's and the rest of the page zooms.
         // tests/unit/node/viewport_zoom.test.ts fails on any of those coming back.
         // A double-tap is not a zoom here (touch-action: manipulation); this only swallows the double-click.
-        document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false })
+        if (!document.documentElement.classList.contains('scan-simulation')) document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false })
       }
     </script>
 
@@ -270,7 +278,7 @@
       // Only while that first line is still showing: a boot failure inside the
       // 10 s writes its own reason to the same line (main.ts setStartButtonState),
       // and that reason must not be replaced by "Still loading".
-      setTimeout(function () {
+      if (!document.documentElement.classList.contains('scan-simulation')) setTimeout(function () {
         var button = document.getElementById('start-ar-btn')
         var line = button && button.querySelector('.start-path-status')
         var preparing = !!line && line.textContent.trim() === 'Preparing…'
@@ -280,10 +288,10 @@
     <script>
       // The iOS app with no saved server keeps scans on the phone: while the app module loads, what needs a server
       // (.needs-server) is not offered. src/ui/no-server.ts keeps it in step after.
-      if (location.protocol === 'capacitor:' && !localStorage.getItem('companion-scan-server')) {
+      if (!document.documentElement.classList.contains('scan-simulation') && location.protocol === 'capacitor:' && !localStorage.getItem('companion-scan-server')) {
         document.documentElement.classList.add('scan-no-server')
       }
     </script>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/scan-entry.ts"></script>
   </body>
 </html>

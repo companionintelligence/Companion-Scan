@@ -179,8 +179,53 @@ function sceneSnapshotOf(sceneGraph: SceneCapability | null | undefined): SceneG
   }
 }
 
+/** Replay-only evidence. A simulated observation never enters the upload outbox. */
+export interface SimulationTag {
+  thingId: string
+  simulatorAnchor?: { key: string; size: number[] }
+  mask?: { id: string; sha256: string; pixel: [number, number]; iou: number; rangeM: number; ray: [number, number, number] }
+}
+
+export interface SimulationExport {
+  provenance: {
+    environment: string
+    source: string
+    depth: 'estimated' | 'simulator-geometry'
+    origin: { lat: number; lon: number; altitude: number }
+    [key: string]: unknown
+  }
+  tags: ReadonlyMap<string, SimulationTag>
+  texture: { image: HTMLImageElement; uv: Float32Array }
+}
+
+function simulationFields(data: ExportData) {
+  return data.simulation ? {
+    simulated: true, simulation: data.simulation.provenance,
+    scaleKind: 'estimated-metric', calibration: { status: 'uncalibrated', scaleKind: 'estimated-metric' },
+  } : {}
+}
+
+/** Keep replay evidence in the portable files only. Normal scans retain their existing wire format. */
+function simulationTagFields(simulation: SimulationExport, det: StoredDetection, objectId: string) {
+  const tag = simulation.tags.get(objectId)
+  if (!tag) throw new Error('Missing simulation evidence for ' + objectId)
+  return {
+    ...tag,
+    // Compact supporting views, without JPEGs, local session identifiers or raw model responses.
+    observationCount: det.observations?.length ?? 0,
+    ...(det.observations?.length ? { captureObservations: det.observations.slice(-16).map(view => ({
+      captureIndex: view.captureIndex, captureTimestamp: view.captureTimestamp, label: view.label,
+      confidence: view.confidence, worldPos: view.worldPos, bbox: view.bbox,
+    })) } : {}),
+    ...(Number.isFinite(det.lastSeenAt) ? { lastSeenAt: det.lastSeenAt } : {}),
+    bboxFormat: 'normalized-xyxy',
+    positionFrame: 'scan',
+  }
+}
+
 export interface ExportData {
-  store: DetectionStore
+  store: Pick<DetectionStore, 'currentRunDetections' | 'sessionId' | 'serverSessionOfThisRun'>
+  simulation?: SimulationExport
   pointCloud: PointCloud
   poseHistory: Pose[]
   scanEntry?: ScanEntry   // project/floor/room assignment (optional)
@@ -249,6 +294,8 @@ export type UploadOutcome =
   | 'skipped'
 
 export interface ExportResult {
+  /** Sidecar for a local simulation download, serialized exactly as for an upload. */
+  metadata?: string
   filename: string
   size: number
   uploadedFilename?: string
@@ -336,7 +383,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   const floorY = floorYOfScene(roomScene) ?? (pointCloud.count > 0 ? (keptFloor?.y ?? pointCloud.estimateFloorY(floorEpoch)) : 0)
   const floorName  = scanEntry?.floorId  ? `Floor_${scanEntry.floorId.slice(-4)}`  : 'Floor_Ground'
   const roomName   = scanEntry?.roomId   ? `Room_${scanEntry.roomId.slice(-4)}`    : 'Room_Unknown'
-  const scanName   = scanEntry?.name     ?? `scan-${store.sessionId.slice(-6)}`
+  const scanName   = scanEntry?.name ?? data.simulation?.provenance.environment ?? `scan-${store.sessionId.slice(-6)}`
 
   // The server session id, or null. `store.sessionId` may be a `local-…` id
   // when keyframe streaming never started, and a local id names no directory —
@@ -363,7 +410,10 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
    * absent — the client cannot know it; the server adds it during the optimize
    * pass (ticket 0004).
    */
-  const nodeProvenance: ScanProvenance = { sessionId: serverSessionId, capturedAt }
+  const nodeProvenance: ScanProvenance = {
+    sessionId: serverSessionId, capturedAt,
+    ...(data.simulation ? { simulated: true, scaleKind: 'estimated-metric' } : {}),
+  }
 
   // One snapshot of the detections for the whole export, taken before anything is built. The
   // GLB's boxes and the upload's sidecar both read this list. GLTFExporter yields to the event
@@ -393,6 +443,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     qualitySummary:  qualitySummary ?? null,
     frameEpochs:     frameEpochs ?? null,
     calibration:     scanEntry?.calibration ?? null,
+    ...simulationFields(data),
     boundingBox:     bb,
     floorY,
     // ── Geo metadata ─────────────────────────────────────────────────────────
@@ -572,6 +623,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
       mesh.userData = {
         objectId:           objectId,
         objectType:         'detection',
+        ...(data.simulation ? simulationTagFields(data.simulation, det, objectId) : {}),
         class:              inferClass(det.label),
         label:              det.label,
         tag:                det.label.toLowerCase().replace(/\s+/g, '_'),
@@ -634,6 +686,20 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     const planes = scenePlanesGroup(roomScene.planes ?? [], nodeProvenance)
     if (planes) roomGroup.add(planes)
     const meshes = sceneMeshesGroup(roomScene.meshes ?? [], (id) => sceneGraph.meshGeometry(id), nodeProvenance)
+    if (data.simulation) {
+      // Preserve the colour of the estimated surface. The background used to
+      // fill the viewer's disocclusions has no depth and is never exported.
+      const node = meshes.group?.children[0]
+      const { image, uv } = data.simulation.texture
+      if (!(node instanceof THREE.Mesh) || node.geometry.attributes.position.count * 2 !== uv.length) {
+        throw new Error('Missing simulation mesh or texture coordinates')
+      }
+      node.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+      const map = new THREE.Texture(image)
+      map.colorSpace = THREE.SRGBColorSpace
+      map.userData.mimeType = 'image/jpeg'
+      node.material = new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide })
+    }
     if (meshes.group) roomGroup.add(meshes.group)
     sidecarScene = sceneGraphForSidecar(volumesStillInScan(roomScene, boxes), meshes.kept)
   }
@@ -666,7 +732,11 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   let uploadOutcome: UploadOutcome = 'skipped'
   let keptOnDevice = false
   let heldForSignIn = false
-  if (upload) {
+  let metadata: string | undefined
+  if (data.simulation) {
+    // Fail closed even if a caller leaves the live scanner's upload default on.
+    metadata = scanMetadata(filename, data, boxes, objectIds, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar)
+  } else if (upload) {
     const result = await uploadToServer(buffer, filename, data, boxes, objectIds, crops, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar)
     uploadedFilename = result.filename
     uploadOutcome = result.outcome
@@ -676,6 +746,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   }
   return {
     filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally, keptOnDevice, glb: buffer,
+    ...(metadata ? { metadata } : {}),
     ...(heldForSignIn ? { heldForSignIn } : {}),
   }
 }
@@ -691,6 +762,105 @@ export function jpegOfDataUrl(dataUrl: string): Uint8Array | null {
   } catch {
     return null
   }
+}
+
+/** Build both sidecars from the same snapshot as the binary, before any outbox or network access. */
+function scanMetadata(
+  filename: string,
+  data: ExportData,
+  boxes: StoredDetection[],
+  objectIds: string[],
+  sceneGraph: SceneGraphSummary | null,
+  autoSaved: boolean,
+  capturedAt: string,
+  serverSessionId: string | null,
+  lidar: LidarSnapshot | null,
+): string {
+  const { pointCloud, poseHistory, scanEntry, geoFix, geoSession, qualitySummary, frameEpochs } = data
+  // The generation of the Place's reference the scan was measured against (WP-08), when its calibration names one.
+  const calibrationFrameId = calibrationFrameIdOf(scanEntry?.calibration)
+  return JSON.stringify({
+    detectionCount: boxes.length,
+    labels: boxes.map(d => d.label),
+    // `labels` above stays a plain string[] for process-scan's text summary
+    // reader; this carries each detection's real world position/confidence
+    // alongside its label so server-side thing-correspondence can match on
+    // actual geometry instead of fabricating a position from array index.
+    // Each entry names the GLB node it describes (`objectId`) and carries the
+    // same facts, provenance, placement and box as that node's extras.
+    detections: boxes.map((d, i) => ({
+      objectId: objectIds[i],
+      label: d.label,
+      confidence: d.confidence,
+      ...(data.simulation ? {
+        ...simulationTagFields(data.simulation, d, objectIds[i]!),
+        bbox: d.bbox,
+        captureTimestamp: d.captureTimestamp,
+        reviewedByUser: reviewedByUser(d),
+      } : {}),
+      worldPos: d.worldPos,
+      worldRot: d.worldRot,
+      description: d.description,
+      ...(d.captureIndex !== undefined ? { captureIndex: d.captureIndex } : {}),
+      ...detectionWireFields(d, usableBox(d.obb)),
+    })),
+    // The runtime's room structure, without mesh vertices (those are in the GLB). Absent for a scan with none.
+    ...(sceneGraph ? { sceneGraph } : {}),
+    exportedAt: new Date().toISOString(),
+    capturedAt,
+    // Server session id or null — main.ts reads this straight into
+    // ScanManifest.sessionId, so a local id here would name a directory
+    // that does not exist. See scene.userData above.
+    sessionId:  serverSessionId,
+    scanName: filename.replace(/\.glb$/, ''),
+    projectId: scanEntry?.projectId ?? null,
+    areaId: scanEntry?.areaId ?? null,
+    floorId: scanEntry?.floorId ?? null,
+    roomId: scanEntry?.roomId ?? null,
+    projectTransform: scanEntry?.calibration?.sessionToProject ?? null,
+    calibrationMethod: scanEntry?.calibration?.method ?? null,
+    calibrationStatus: scanEntry?.calibration?.status ?? 'uncalibrated',
+    // The unit the AR session ran in (src/world/scale-mode.ts), flat beside the tier as the two above
+    // are. The whole record below carries both as well.
+    scaleMode: scanEntry?.calibration?.scaleMode ?? null,
+    scaleKind: scanEntry?.calibration?.scaleKind ?? null,
+    // Flat as well as in the record below: a later job replaces that record, and the generation has to outlive it.
+    // Left off when the calibration names none, so a sidecar for an unknown generation is what it always was.
+    ...(calibrationFrameId === null ? {} : { calibrationFrameId }),
+    calibration: scanEntry?.calibration ?? null,
+    ...simulationFields(data),
+    autoSaved,
+    pointCount: pointCloud.count,
+    poseCount: poseHistory.length,
+    qualityStatus: qualitySummary?.status ?? null,
+    qualityCoverageScore: qualitySummary?.coverageScore ?? null,
+    qualityMissingAreas: qualitySummary?.missingAreas ?? null,
+    qualityLowLightFrames: qualitySummary?.lowLightFrames ?? null,
+    qualityDriftEvents: qualitySummary?.driftEvents ?? null,
+    qualityReflectiveWarnings: qualitySummary?.reflectiveWarnings ?? null,
+    qualityRecommendations: qualitySummary?.recommendations ?? [],
+    qualitySummary: qualitySummary ?? null,
+    // Which stretches of tracking the scan was recorded in. null when the caller did not
+    // track them, which an old sidecar also lacks; the server reads neither as "no shifts".
+    frameEpochs: frameEpochs ?? null,
+    // Geo fields — written flat so the server can index them for /scan-locations
+    geoLat:     geoFix?.lat          ?? null,
+    geoLng:     geoFix?.lng          ?? null,
+    geoAltitudeM: geoFix?.altitudeM  ?? null,
+    geoAccuracy: geoFix?.accuracy    ?? null,
+    geoBearing: geoFix?.bearing      ?? null,
+    // Which north geoBearing counts from (G31): 'magnetic' or 'true', null without a bearing. A sidecar from before it is magnetic.
+    geoBearingReference: bearingReferenceOf(geoFix),
+    geoAddress: geoFix?.address      ?? null,
+    geoDisplayAddress: geoFix?.displayAddress ?? null,
+    geoFixedAt: geoFix?.fixedAt      ?? null,
+    // What the walk recorded: the bearing of the session's +Z (true north) with its spread, the declination, the camera at the fix.
+    // Absent when there is none, so a caller that records none sends the keys it always sent.
+    ...(geoSession ? { geoSession } : {}),
+    // The LiDAR layer, when the GLB holds one: the count (which the server's layer index reads) and what the layer is. Absent for a
+    // scan without it, so a scan made with the layer off sends the keys it always sent.
+    ...(lidar ? { lidarPointCount: lidar.count, lidar: lidar.record } : {}),
+  })
 }
 
 /**
@@ -727,85 +897,9 @@ async function uploadToServer(
   /** The LiDAR points the GLB's group was built from, or null for a scan without the layer: the sidecar names what the file holds. */
   lidar: LidarSnapshot | null,
 ): Promise<{ filename?: string; outcome: UploadOutcome; keptOnDevice?: boolean; heldForSignIn?: boolean }> {
-  const { pointCloud, poseHistory, scanEntry, geoFix, geoSession, qualitySummary, frameEpochs } = data
-  // The generation of the Place's reference the scan was measured against (WP-08), when its calibration names one.
-  const calibrationFrameId = calibrationFrameIdOf(scanEntry?.calibration)
+  const { scanEntry } = data
   try {
-    const metadata = JSON.stringify({
-      detectionCount: boxes.length,
-      labels: boxes.map(d => d.label),
-      // `labels` above stays a plain string[] for process-scan's text summary
-      // reader; this carries each detection's real world position/confidence
-      // alongside its label so server-side thing-correspondence can match on
-      // actual geometry instead of fabricating a position from array index.
-      // Each entry names the GLB node it describes (`objectId`) and carries the
-      // same facts, provenance, placement and box as that node's extras.
-      detections: boxes.map((d, i) => ({
-        objectId: objectIds[i],
-        label: d.label,
-        confidence: d.confidence,
-        worldPos: d.worldPos,
-        worldRot: d.worldRot,
-        description: d.description,
-        ...(d.captureIndex !== undefined ? { captureIndex: d.captureIndex } : {}),
-        ...detectionWireFields(d, usableBox(d.obb)),
-      })),
-      // The runtime's room structure, without mesh vertices (those are in the GLB). Absent for a scan with none.
-      ...(sceneGraph ? { sceneGraph } : {}),
-      exportedAt: new Date().toISOString(),
-      capturedAt,
-      // Server session id or null — main.ts reads this straight into
-      // ScanManifest.sessionId, so a local id here would name a directory
-      // that does not exist. See scene.userData above.
-      sessionId:  serverSessionId,
-      scanName: filename.replace(/\.glb$/, ''),
-      projectId: scanEntry?.projectId ?? null,
-      areaId: scanEntry?.areaId ?? null,
-      floorId: scanEntry?.floorId ?? null,
-      roomId: scanEntry?.roomId ?? null,
-      projectTransform: scanEntry?.calibration?.sessionToProject ?? null,
-      calibrationMethod: scanEntry?.calibration?.method ?? null,
-      calibrationStatus: scanEntry?.calibration?.status ?? 'uncalibrated',
-      // The unit the AR session ran in (src/world/scale-mode.ts), flat beside the tier as the two above
-      // are. The whole record below carries both as well.
-      scaleMode: scanEntry?.calibration?.scaleMode ?? null,
-      scaleKind: scanEntry?.calibration?.scaleKind ?? null,
-      // Flat as well as in the record below: a later job replaces that record, and the generation has to outlive it.
-      // Left off when the calibration names none, so a sidecar for an unknown generation is what it always was.
-      ...(calibrationFrameId === null ? {} : { calibrationFrameId }),
-      calibration: scanEntry?.calibration ?? null,
-      autoSaved,
-      pointCount: pointCloud.count,
-      poseCount: poseHistory.length,
-      qualityStatus: qualitySummary?.status ?? null,
-      qualityCoverageScore: qualitySummary?.coverageScore ?? null,
-      qualityMissingAreas: qualitySummary?.missingAreas ?? null,
-      qualityLowLightFrames: qualitySummary?.lowLightFrames ?? null,
-      qualityDriftEvents: qualitySummary?.driftEvents ?? null,
-      qualityReflectiveWarnings: qualitySummary?.reflectiveWarnings ?? null,
-      qualityRecommendations: qualitySummary?.recommendations ?? [],
-      qualitySummary: qualitySummary ?? null,
-      // Which stretches of tracking the scan was recorded in. null when the caller did not
-      // track them, which an old sidecar also lacks; the server reads neither as "no shifts".
-      frameEpochs: frameEpochs ?? null,
-      // Geo fields — written flat so the server can index them for /scan-locations
-      geoLat:     geoFix?.lat          ?? null,
-      geoLng:     geoFix?.lng          ?? null,
-      geoAltitudeM: geoFix?.altitudeM  ?? null,
-      geoAccuracy: geoFix?.accuracy    ?? null,
-      geoBearing: geoFix?.bearing      ?? null,
-      // Which north geoBearing counts from (G31): 'magnetic' or 'true', null without a bearing. A sidecar from before it is magnetic.
-      geoBearingReference: bearingReferenceOf(geoFix),
-      geoAddress: geoFix?.address      ?? null,
-      geoDisplayAddress: geoFix?.displayAddress ?? null,
-      geoFixedAt: geoFix?.fixedAt      ?? null,
-      // What the walk recorded: the bearing of the session's +Z (true north) with its spread, the declination, the camera at the fix.
-      // Absent when there is none, so a caller that records none sends the keys it always sent.
-      ...(geoSession ? { geoSession } : {}),
-      // The LiDAR layer, when the GLB holds one: the count (which the server's layer index reads) and what the layer is. Absent for a
-      // scan without it, so a scan made with the layer off sends the keys it always sent.
-      ...(lidar ? { lidarPointCount: lidar.count, lidar: lidar.record } : {}),
-    })
+    const metadata = scanMetadata(filename, data, boxes, objectIds, sceneGraph, autoSaved, capturedAt, serverSessionId, lidar)
     // Kept on the device before it is sent, and sent again until the server holds it (src/capture/scan-outbox.ts). Only the
     // writer page has an outbox: a read-only tab, or a page whose database would not open, keeps the one upload below.
     const outbox = scanOutboxForCapture()

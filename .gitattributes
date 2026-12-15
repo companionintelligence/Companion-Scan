@@ -20,3 +20,6 @@
 # (subsystems/vps-worker/scripts/prepare.mjs). A checkout that converts line endings rewrites every patch
 # line to CRLF, and then no patch applies. Keep them LF.
 /subsystems/vps-worker/patches/*.patch text eol=lf
+
+# Packed depth grids contain arbitrary bytes and must keep exact fixture hashes.
+public/simulation/*.bin binary
