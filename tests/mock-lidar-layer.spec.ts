@@ -481,23 +481,27 @@ test.describe('the LiDAR layer in a page', () => {
         })
         expect(clipped, 'nothing is clipped').toEqual([])
 
-        // No other visible control sits on top of the row.
-        const covered = await page.evaluate(() => {
-          const rowRect = document.getElementById('lidar-layer-row')!.getBoundingClientRect()
-          const out: string[] = []
-          for (const el of Array.from(document.querySelectorAll<HTMLElement>('button, a[href], [role="button"], [role="switch"]'))) {
-            if (el.closest('#lidar-layer-row')) continue
-            const style = getComputedStyle(el)
-            if (style.visibility === 'hidden' || style.display === 'none') continue
-            const r = el.getBoundingClientRect()
-            if (r.width === 0 || r.height === 0) continue
-            const overlapX = Math.min(rowRect.right, r.right) - Math.max(rowRect.left, r.left)
-            const overlapY = Math.min(rowRect.bottom, r.bottom) - Math.max(rowRect.top, r.top)
-            if (overlapX > 1 && overlapY > 1) out.push(el.id || el.className || el.tagName)
-          }
-          return out
-        })
-        expect(covered, 'no other control overlaps the switch').toEqual([])
+        // No other visible control sits on top of the row. Home's lists fill in above it once the place is read, so the row
+        // is brought into view again on each try.
+        const covered = async (): Promise<string[]> => {
+          await row.scrollIntoViewIfNeeded()
+          return await page.evaluate(() => {
+            const rowRect = document.getElementById('lidar-layer-row')!.getBoundingClientRect()
+            const out: string[] = []
+            for (const el of Array.from(document.querySelectorAll<HTMLElement>('button, a[href], [role="button"], [role="switch"]'))) {
+              if (el.closest('#lidar-layer-row')) continue
+              const style = getComputedStyle(el)
+              if (style.visibility === 'hidden' || style.display === 'none') continue
+              const r = el.getBoundingClientRect()
+              if (r.width === 0 || r.height === 0) continue
+              const overlapX = Math.min(rowRect.right, r.right) - Math.max(rowRect.left, r.left)
+              const overlapY = Math.min(rowRect.bottom, r.bottom) - Math.max(rowRect.top, r.top)
+              if (overlapX > 1 && overlapY > 1) out.push(el.id || el.className || el.tagName)
+            }
+            return out
+          })
+        }
+        await expect.poll(covered, { message: 'no other control overlaps the switch', timeout: 15_000 }).toEqual([])
       })
     })
   }
