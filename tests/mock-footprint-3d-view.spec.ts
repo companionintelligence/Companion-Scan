@@ -14,7 +14,7 @@ import { SHARE_COPY, shareTitle } from '../src/ui/fp/share-copy'
 import { openingRoom, VIEW_COPY } from '../src/ui/fp/view-copy'
 import { planObjectRevert } from '../src/world/object-revert'
 import { PIXEL, roomGlb, type GlbThing } from './support/room-glb'
-import { pageZoom, pinch } from './support/touch'
+import { moveFingers, pageZoom, pinch } from './support/touch'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -307,6 +307,44 @@ test.describe('The 3D view of a room', () => {
     await page.locator('#room-view-top').getByRole('radio', { name: VIEW_COPY.floorPlan }).click()
     await expect(page.locator('#room-view-plan-none')).toContainText(VIEW_COPY.planNotBuilt)
     await shot(page, 'A21c-not-built')
+  })
+
+  test('A21b: two fingers zoom the floor plan; the pinch picks no wall and a tap then picks one where it was zoomed', async ({ page }) => {
+    await scanServer(page)
+    // The floor-plan job's files for the room: four walls, 4 x 3 m, in the scan's own frame.
+    const wall = (x1: number, y1: number, x2: number, y2: number) => ({ x1, y1, x2, y2 })
+    await page.route(/\/scans\/s-living\.floor-plan\.manifest\.json(\?.*)?$/, (route: Route) => route.fulfill({
+      json: { schemaVersion: 1, tool: 'scene-planes', status: 'ok', createdAt: SCANNED, wallCount: 4, units: 'm', frame: 'scan' },
+    }))
+    await page.route(/\/scans\/s-living\.floor-plan\.json(\?.*)?$/, (route: Route) => route.fulfill({
+      json: { tool: 'scene-planes', frame: 'scan', units: 'm', floorZ: 0, rooms: [], walls: [wall(-2, -1.5, 2, -1.5), wall(2, -1.5, 2, 1.5), wall(2, 1.5, -2, 1.5), wall(-2, 1.5, -2, -1.5)] },
+    }))
+    await openView(page)
+    await page.locator('#room-view-tool-plan').click()
+    await page.locator('#room-view-top').getByRole('radio', { name: VIEW_COPY.floorPlan }).click()
+    const frame = page.locator('#room-view-plan-floor > .fp-footprint')
+    await expect(frame.locator('.fp-wall')).toHaveCount(4)
+    const box = (await frame.boundingBox())!
+    const longest = () => frame.locator('.fp-wall:not(.is-tapped)').evaluateAll((walls) => Math.max(...walls.map((line) => line.getBoundingClientRect().width)))
+    const whole = await longest()
+    await pinch(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 80, 130)
+    await expect(frame).toHaveClass(/is-zoomed/)
+    await expect.poll(longest).toBeGreaterThan(whole * 1.4)
+    expect(await pageZoom(page)).toBe(1)
+    await expect(page.locator('#room-view-wall')).toHaveCount(0)
+    await shot(page, 'A21b-floor-plan-zoomed')
+
+    // A finger moves the plan until its left wall is in view and a tap on the wall picks it with the plan left as it is.
+    await moveFingers(page, [{ x: box.x + 60, y: box.y + box.height / 2 }], [{ x: box.x + 260, y: box.y + box.height / 2 }])
+    await expect(page.locator('#room-view-wall')).toHaveCount(0)
+    const zoomed = await longest()
+    const left = await frame.locator('.fp-wall').evaluateAll((walls) => Math.min(...walls.map((line) => line.getBoundingClientRect().left)))
+    expect(left).toBeGreaterThan(box.x)
+    await page.touchscreen.tap(left + 2, box.y + box.height / 2)
+    await expect(page.locator('#room-view-wall')).toBeVisible()
+    await expect(frame).toHaveClass(/is-zoomed/)
+    expect(await longest()).toBeCloseTo(zoomed, 0)
+    await shot(page, 'A21b-floor-plan-wall')
   })
 
   test('A19c: Show switches the editor\'s layers; the 3D model not built is said so', async ({ page }) => {
