@@ -102,6 +102,8 @@
  */
 import type { Context, Hono } from 'hono'
 import { createRemoteJWKSet, decodeJwt, type JWTPayload, jwtVerify, type JWTVerifyGetKey } from 'jose'
+import { SCAN_DEVICE_CLIENT } from './browser_device_grant.ts'
+import { registerQrSignIn } from './qr_sign_in.ts'
 import { registerDeviceSignIn } from './device_sign_in.ts'
 import { defaultForwardedView, type ForwardedView } from './forwarded.ts'
 import { pairedAudienceFor, PORTAL_PAIRING_PATH, registerPortalPairing } from './portal_pairing.ts'
@@ -781,15 +783,36 @@ export function portalDeviceTokensLine(cfg: PortalAuthConfig): string {
 }
 
 /**
+ * A browser device grant carries the original Portal token sealed by this Scan
+ * server. Recheck issuer, audience, revocation and expiry on every use. A raw
+ * JWT cookie is never accepted. Neither this envelope nor the token inside it
+ * can approve another sign-in or become a seven-day Scan session.
+ */
+const PORTAL_COOKIE_PREFIX = 'device:'
+async function portalBrowserCookie(token: string, cfg: PortalAuthConfig) {
+  const payload = b64url(new TextEncoder().encode(JSON.stringify({ grant: token })))
+  const signature = await crypto.subtle.sign('HMAC', await hmacKey(cfg.sessionSecret), new TextEncoder().encode(payload))
+  return PORTAL_COOKIE_PREFIX + payload + '.' + b64url(new Uint8Array(signature))
+}
+
+async function portalBrowserGrant(value: string, cfg: PortalAuthConfig) {
+  if (!value.startsWith(PORTAL_COOKIE_PREFIX)) return null
+  const sealed = await signedPayload(value.slice(PORTAL_COOKIE_PREFIX.length), await hmacKey(cfg.sessionSecret))
+  if (typeof sealed?.grant !== 'string') return null
+  const claims = await portalDeviceClaimsFor(sealed.grant, cfg)
+  return claims ? { claims, token: sealed.grant } : null
+}
+
+/**
  * The Companion Account session a request carries in a header: the session cookie in a browser, or the Bearer token of an
  * app, which is this server's session or a Portal device token ({@link bearerClaimsFor}). Never one in the URL. The
- * cookie is only ever this server's session. The world routes ask it too, to give the account a role there
+ * cookie must be issued by this server. The world routes ask it too, to give the account a role there
  * (server/world/world_access.ts).
  */
 export async function headerSessionFor(c: HeaderReader, cfg: PortalAuthConfig): Promise<SessionClaims | null> {
   const sess = cookie(c, SESSION_COOKIE)
   if (sess) {
-    const claims = await sessionClaimsFor(sess, cfg)
+    const claims = sess.startsWith(PORTAL_COOKIE_PREFIX) ? (await portalBrowserGrant(sess, cfg))?.claims : await sessionClaimsFor(sess, cfg)
     if (claims) return claims
   }
   const auth = c.req.header('authorization')
@@ -1075,6 +1098,38 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   // same signed session a shell exchange hands out. The approval page reads the session cookie only, never a Bearer
   // header or `?token=`, so a link cannot carry someone's session into it, and a Portal token of an hour never becomes a
   // session of seven days.
+  registerQrSignIn(app, {
+    portalFetch,
+    portal: () => {
+      const audience = portalDeviceAudience(cfg)
+      if (!audience || !deviceClientsOf(cfg).includes(SCAN_DEVICE_CLIENT)) return undefined
+      try {
+        const issuer = new URL(cfg.issuerUrl)
+        if (issuer.protocol !== 'https:' || issuer.origin !== cfg.issuerUrl) return undefined
+        return { origin: issuer.origin, audience }
+      } catch { return undefined }
+    },
+    browserToken: async (mode, token) => {
+      if (mode === 'server') {
+        const claims = await sessionClaimsFor(token, cfg)
+        return claims ? { cookie: token, exp: claims.exp } : null
+      }
+      const claims = await portalDeviceClaimsFor(token, cfg)
+      if (!claims?.sid || decodeJwt(token).azp !== SCAN_DEVICE_CLIENT) return null
+      const value = await portalBrowserCookie(token, cfg)
+      return value.length < 3800 ? { cookie: value, exp: claims.exp } : null
+    },
+    baseUrl: (c) => resolveBaseUrl(c, cfg, forwarded),
+    clientAddress: (c) => forwarded.clientAddress(c),
+    webSession: async (c) => {
+      const token = cookie(c, SESSION_COOKIE)
+      return token ? await sessionClaimsFor(token, cfg) : null
+    },
+    issueToken: (claims) => signSession(withNewSessionId(claims), cfg.sessionSecret),
+    setBrowserSession: (c, token, ttl) => setCookie(c, SESSION_COOKIE, token, ttl, forwarded.isHttps(c)),
+    now: deps.now,
+  })
+
   registerDeviceSignIn(app, {
     baseUrl: (c) => resolveBaseUrl(c, cfg, forwarded),
     clientAddress: (c) => forwarded.clientAddress(c),
@@ -1321,7 +1376,13 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   // 3. Who am I — session cookie, the shell's Bearer token, or a Portal-issued Bearer JWT (resource-server path).
   app.get('/authenticate/whoami', async (c) => {
     const sess = cookie(c, SESSION_COOKIE)
-    if (sess) {
+    if (sess?.startsWith(PORTAL_COOKIE_PREFIX)) {
+      const grant = await portalBrowserGrant(sess, cfg)
+      if (grant) {
+        const { sub, email, name } = grant.claims
+        return c.json({ sub, email, name: name ?? null, via: 'portal-device' })
+      }
+    } else if (sess) {
       const claims = await verifySession(sess, cfg.sessionSecret)
       if (claims) {
         // The same allowlist as the shell token and the Portal JWT below: an email taken off PORTAL_OIDC_ALLOWED_EMAILS
@@ -1413,7 +1474,17 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   app.post('/authenticate/logout', async (c) => {
     const ended: SessionClaims[] = []
     const sess = cookie(c, SESSION_COOKIE)
-    if (sess) {
+    if (sess?.startsWith(PORTAL_COOKIE_PREFIX)) {
+      const grant = await portalBrowserGrant(sess, cfg)
+      if (grant) {
+        ended.push(grant.claims)
+        await portalFetch(cfg.issuerUrl + '/api/auth/oauth2/revoke', {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ token: grant.token, client_id: SCAN_DEVICE_CLIENT }),
+        }).catch(() => undefined)
+      }
+    } else if (sess) {
       const claims = await verifySession(sess, cfg.sessionSecret)
       if (claims) ended.push(claims)
     }

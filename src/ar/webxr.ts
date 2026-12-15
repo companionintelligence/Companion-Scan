@@ -34,7 +34,7 @@
  * A headset's captured image is the companion video's unless the session handed over its own, so its aspect is the
  * video's, and with a camera model a point on it is already where the capture camera's ray goes (no window cover-crop).
  *
- * Scene mode (`?xrscene=on`, which /quest.html sets; ./xr-session-features.ts) asks for the room the headset already
+ * Scene mode (headset probe or `?xrscene=on`, which /quest.html sets) asks for the room the headset already
  * knows: `plane-detection` and `mesh-detection` (Quest Space Setup), with nothing required. What the browser grants is
  * logged once as a `[webxr] session:` line, in either mode. The planes and meshes are read inside the XR frames (at most
  * every 100 ms) into `sceneGraph` (./xr-scene.ts), which outlives the session so an export after leaving AR still has
@@ -143,6 +143,8 @@ const MAX_RECENT_HIT_POINTS = Math.ceil(
 const SCENE_POINTS_PER_FRAME = 240
 
 export interface WebXRProviderOptions {
+  /** Pre-tap headset hint. Explicit xrscene in the address takes precedence. */
+  preferScene?: boolean
   /**
    * Asked at each start: whether another runtime can take the scan if this browser gives the page no camera picture in AR.
    * Where it can, a handheld session without `camera-access` is ended and start() throws, because the companion stream's
@@ -253,7 +255,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // "SecurityError: ... requires user activation". Request the XR session
     // first, and set up the companion camera stream after.
     //
-    // What is asked for depends on the mode the address chose (./xr-session-features.ts). In phone mode `hit-test` is
+    // What is asked for depends on the mode selected before this tap (./xr-session-features.ts). In phone mode `hit-test` is
     // required and `dom-overlay`, `local-floor`, `anchors` and `camera-access` are optional: local-floor isn't implicitly
     // granted on every runtime (ARCore-backed Chrome in particular), and requiring it made Three.js's own
     // reference-space request in renderer.xr.setSession() below throw NotSupportedError; optional, a runtime that
@@ -261,10 +263,15 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // browser that does not know it ignores it (WebXR Device API), and whether it was granted is read back in
     // createWebXRAnchors(). Without an explicit dom-overlay root the feature never activates and the entire HTML UI
     // is invisible inside the immersive session (HelloXR on iOS, Quest browser). Scene mode requires nothing.
-    const mode = xrSessionModeFrom(globalThis.location?.search ?? '')
+    const mode = xrSessionModeFrom(globalThis.location?.search ?? '', this.options.preferScene)
     const init = xrSessionInit(mode, document.body)
     const session = await navigator.xr.requestSession('immersive-ar', init as XRSessionInit)
     console.log(`[webxr] session: ${describeGrantedFeatures(mode, init, session)}`)
+    // An opaque display hides the room. End it before opening a companion camera or accepting tracked poses.
+    if (session.environmentBlendMode === 'opaque') {
+      await session.end().catch(() => {})
+      throw new DOMException('The immersive display cannot show the room', 'NotSupportedError')
+    }
     // Before anything is built on the session: a phone that will photograph through another runtime if it has to.
     if (isHandheldSession(session) && cameraImageRefused(session) && this.options.requireCameraImage?.()) {
       await session.end().catch(() => {})
@@ -1341,7 +1348,15 @@ export async function createWebXRProvider(options: WebXRProviderOptions = {}): P
   if (!navigator.xr) throw new Error('WebXR not supported on this device')
   const supported = await navigator.xr.isSessionSupported('immersive-ar')
   if (!supported) throw new Error('immersive-ar session not supported')
-  return new WebXRProvider(options)
+  // Headsets can expose both immersive modes while refusing required hit-test (PICO Browser).
+  // Probe before the tap. VR support is a feature hint only, never a substitute for a live AR session.
+  let preferScene = options.preferScene ?? false
+  if (options.preferScene === undefined && !new URLSearchParams(globalThis.location?.search).has('xrscene')) {
+    try {
+      preferScene = await navigator.xr.isSessionSupported('immersive-vr')
+    } catch { /* An optional probe failure keeps phone requirements intact. */ }
+  }
+  return new WebXRProvider({ ...options, preferScene })
 }
 
 /** True if this browser can run a native `immersive-ar` WebXR session. */

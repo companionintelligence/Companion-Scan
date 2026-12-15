@@ -240,6 +240,15 @@ async function writeWalk(
   dirs: SceneDirs, projectId: string, walk: WalkSpec, room: Rect, glb: Uint8Array,
   options: { geo: boolean; frames: boolean; floorPlan: boolean },
 ): Promise<void> {
+  // The synthetic camera has a gap at index 0, exactly as a retained session may have.
+  // Finalize records the same validated 2D labels on the session and the scan sidecar.
+  const quest = walk === OFFICE_WALK ? {
+    source: 'quest-passthrough',
+    frameTags: [0, 2, 5].map(index => ({
+      index,
+      detections: [{ label: 'clock', confidence: 0.8, bbox: [0.1, 0.1, 0.3, 0.4] }],
+    })),
+  } : {}
   await fs.writeFile(`${dirs.scansDir}/${walk.base}.glb`, glb)
   await fs.writeFile(`${dirs.scansDir}/${walk.base}.json`, JSON.stringify({
     projectId,
@@ -257,9 +266,13 @@ async function writeWalk(
     // Where the phone was and what the street is called: stored with the scan, and never in an answer.
     ...(options.geo ? { geoLat: GEO.lat, geoLng: GEO.lng, geoAccuracy: 5, geoAddress: ADDRESS, geoDisplayAddress: ADDRESS } : {}),
     detections: walk.detections,
+    ...quest,
   }))
   if (options.floorPlan) await fs.writeFile(`${dirs.scansDir}/${walk.base}.floor-plan.json`, JSON.stringify(floorPlanOf(room)))
   await fs.mkdir(`${dirs.sessionsDir}/${walk.session}`, { recursive: true })
+  if (walk === OFFICE_WALK) {
+    await fs.writeFile(`${dirs.sessionsDir}/${walk.session}/session.json`, JSON.stringify({ sessionId: walk.session, projectId, ...quest }))
+  }
   await fs.writeFile(
     `${dirs.sessionsDir}/${walk.session}/keyframes.jsonl`,
     pathAround(room).map((p, i) => JSON.stringify({ index: i, pose: { position: { x: p.x, y: 1.4, z: p.z } } })).join('\n') + '\n',
@@ -267,7 +280,7 @@ async function writeWalk(
   if (options.frames) {
     // Off-white walls over a brown floor, as the palette check expects to find them.
     for (let i = 1; i <= FRAMES_PER_WALK; i++) {
-      await fs.writeFile(`${dirs.sessionsDir}/${walk.session}/kf-${String(i).padStart(6, '0')}.jpg`, await frameJpeg([232, 226, 212], [120, 80, 50], i))
+      await fs.writeFile(`${dirs.sessionsDir}/${walk.session}/kf-${String(i).padStart(5, '0')}.jpg`, await frameJpeg([232, 226, 212], [120, 80, 50], i))
     }
   }
 }

@@ -201,7 +201,7 @@ test.describe('Tripod', () => {
     await shot(page, 'a27d1-distance')
     await page.locator('#tripod-distance').fill('2,4')
     await page.locator('#tripod-save-distance').click()
-    await expect(page.locator('#tripod-distance-line')).toHaveText('The room comes back at its true size. Spot 1 to spot 2 is 2.40 m.')
+    await expect(page.locator('#tripod-distance-line')).toHaveText('Distance saved for scaling. Spot 1 to spot 2 is 2.40 m.')
     await expect(page.locator('#tripod-spots .fp-row')).toHaveCount(2)
     await shot(page, 'a27d2-measured')
 

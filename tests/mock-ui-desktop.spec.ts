@@ -2,7 +2,7 @@
  * Desktop world-editor UI/UX flow screenshots (viewer.html).
  *
  * Drives the desktop editor through every structuring/processing surface and
- * writes documentation screenshots into ../docs/product/ui-flow/desktop/. These illustrate
+ * saves to Playwright output. Set SCAN_SCREENSHOT_DIR=docs/ui-flow to refresh desktop/. These illustrate
  * ../docs/product/UX_FLOW.md Phases 2-4 (Structure / Process / Export-Share).
  *
  * Runs under the chromium-mock project. Needs Vite + the mock-engine server up with a seeded
@@ -11,10 +11,7 @@
  *     npx playwright test --project=chromium-mock mock-ui-desktop
  */
 import { expect, test } from '@playwright/test'
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
-
-const SHOTS = join(process.cwd(), 'docs', 'ui-flow', 'desktop')
+import { uiFlowPath } from './support/pipeline-screenshot'
 
 test.use({ viewport: { width: 1440, height: 900 } })
 
@@ -43,32 +40,28 @@ test.describe('desktop editor flow screenshots', () => {
   test.describe.configure({ mode: 'serial' })
   test.setTimeout(120_000)
 
-  test.beforeAll(async () => {
-    await mkdir(SHOTS, { recursive: true })
-  })
-
   test('01 editor overview', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
     await openEditor(page)
-    await page.screenshot({ path: join(SHOTS, '01-editor-overview.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '01-editor-overview.png') })
   })
 
   test('02 Scans tab', async ({ page }) => {
     await openEditor(page)
     await tab(page, 'scans')
-    await page.screenshot({ path: join(SHOTS, '02-scans-tab.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '02-scans-tab.png') })
   })
 
   test('03 World tab (stats, share links, queue)', async ({ page }) => {
     await openEditor(page)
     await tab(page, 'world')
-    await page.screenshot({ path: join(SHOTS, '03-world-tab.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '03-world-tab.png') })
   })
 
   test('04 Layers tab', async ({ page }) => {
     await openEditor(page)
     await tab(page, 'layers')
-    await page.screenshot({ path: join(SHOTS, '04-layers-tab.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '04-layers-tab.png') })
   })
 
   test('05 Splat Toolbox', async ({ page }) => {
@@ -76,13 +69,13 @@ test.describe('desktop editor flow screenshots', () => {
     await tab(page, 'layers')
     await page.locator('#splat-toolbox-section').scrollIntoViewIfNeeded()
     await page.waitForTimeout(400)
-    await page.screenshot({ path: join(SHOTS, '05-splat-toolbox.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '05-splat-toolbox.png') })
   })
 
   test('06 Edit tab (empty + selected)', async ({ page }) => {
     await openEditor(page)
     await tab(page, 'edit')
-    await page.screenshot({ path: join(SHOTS, '06-edit-tab-empty.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '06-edit-tab-empty.png') })
     // Select the first scan → editor attaches the gizmo + shows transform/tag UI.
     await tab(page, 'scans')
     const first = page.locator('.scan-item').first()
@@ -90,7 +83,7 @@ test.describe('desktop editor flow screenshots', () => {
       await first.click()
       await page.waitForTimeout(1000)
       await tab(page, 'edit')
-      await page.screenshot({ path: join(SHOTS, '06-edit-tab-selected.png') })
+      await page.screenshot({ path: uiFlowPath('desktop', '06-edit-tab-selected.png') })
     }
   })
 
@@ -102,11 +95,11 @@ test.describe('desktop editor flow screenshots', () => {
     await page.selectOption('#view-mode-select', 'points')
     await expect(page.locator('#view-mode-select')).toHaveValue('points')
     await page.waitForTimeout(800)
-    await page.screenshot({ path: join(SHOTS, '07-render-points.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '07-render-points.png') })
     await page.selectOption('#view-mode-select', 'semantic')
     await expect(page.locator('#view-mode-select')).toHaveValue('semantic')
     await page.waitForTimeout(800)
-    await page.screenshot({ path: join(SHOTS, '08-render-semantic.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '08-render-semantic.png') })
     await page.selectOption('#view-mode-select', 'solid')
     await expect(page.locator('#view-mode-select')).toHaveValue('solid')
   })
@@ -116,7 +109,7 @@ test.describe('desktop editor flow screenshots', () => {
     await page.click('#btn-measure')
     await expect(page.locator('#btn-measure')).toHaveClass(/active/)
     await page.waitForTimeout(600)
-    await page.screenshot({ path: join(SHOTS, '09-measure.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '09-measure.png') })
   })
 
   // The map is the Views menu's "GIS map" toggle (#view-toggle-map), not the old #btn-geomap.
@@ -126,6 +119,6 @@ test.describe('desktop editor flow screenshots', () => {
     await page.check('#view-toggle-map')
     await expect(page.locator('#geomap-drawer')).toHaveClass(/geomap-open/)
     await page.waitForTimeout(1200)
-    await page.screenshot({ path: join(SHOTS, '10-geomap.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '10-geomap.png') })
   })
 })

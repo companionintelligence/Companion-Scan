@@ -1,0 +1,80 @@
+package com.companionintelligence.scan.quest.vision
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NanoDetTest {
+    // Zero logits give a uniform distribution, hence a known 3.5-stride distance to each edge.
+    private val layers = buildMap<Int, FloatArray> {
+        for (side in listOf(52, 26, 13)) {
+            for (channels in listOf(80, 32)) {
+                val size = side * side * channels
+                put(size, FloatArray(size))
+            }
+        }
+    }
+
+    private fun score(x: Int, y: Int, category: Int, value: Float, side: Int = 52) {
+        layers.getValue(side * side * 80)[(y * side + x) * 80 + category] = value
+    }
+
+    @Test
+    fun removesLetterboxingAndMapsBoxesToTheSourcePhoto() {
+        score(25, 25, 56, 0.9f)
+        score(20, 0, 39, 0.8f) // Entirely in the padding.
+        val tag = NanoDet.decode(NanoDet.Grid(1280, 640), layers).single()
+        assertEquals("chair", tag.label)
+        assertEquals(0.9f, tag.confidence, 0f)
+        val expected = listOf(175.5f / 416, 71.5f / 208, 231.5f / 416, 127.5f / 208)
+        expected.indices.forEach { assertEquals(expected[it], tag.bbox[it], 0.00001f) }
+    }
+
+    @Test
+    fun suppressionKeepsTheBestOverlappingBoxPerClassAndSeparateObjects() {
+        score(20, 20, 56, 0.6f)
+        score(21, 20, 56, 0.95f)
+        score(21, 21, 39, 0.8f)
+        score(43, 43, 56, 0.7f)
+        val tags = NanoDet.decode(NanoDet.Grid(416, 416), layers)
+        assertEquals(listOf("chair", "bottle", "chair"), tags.map { it.label })
+        assertEquals(listOf(0.95f, 0.8f, 0.7f), tags.map { it.confidence })
+    }
+
+    @Test
+    fun ignoresPeopleEvenWithARunnerUpAndSkipsInvalidScoresAndBoxes() {
+        score(5, 5, 0, 0.98f)
+        score(5, 5, 56, 0.8f)
+        score(20, 20, 56, 0.38f)
+        score(30, 30, 39, Float.NaN)
+        score(40, 40, 39, 1.1f)
+        score(9, 9, 39, 0.9f, side = 13)
+        layers.getValue(13 * 13 * 32)[(9 * 13 + 9) * 32] = Float.NaN
+        assertTrue(NanoDet.decode(NanoDet.Grid(416, 416), layers).isEmpty())
+    }
+
+    @Test
+    fun combinesScalesClipsEdgesAndKeepsOnlyEightStrongestObjects() {
+        score(0, 0, 56, 1f, side = 13)
+        score(25, 25, 39, 0.99f, side = 26)
+        repeat(8) { score(3 + it * 6, 24, 41, 0.9f - it * 0.05f) }
+        val tags = NanoDet.decode(NanoDet.Grid(416, 416), layers)
+        assertEquals(8, tags.size)
+        assertEquals(listOf(0f, 0f), tags.first().bbox.take(2))
+        assertEquals(listOf(1f, 1f), tags[1].bbox.takeLast(2))
+        assertEquals(0.65f, tags.last().confidence, 0.00001f)
+    }
+
+    @Test
+    fun rejectsInvalidTagsBeforeUpload() {
+        val tag = FrameTag("chair", 0.8f, listOf(0f, 0f, 1f, 1f))
+        assertThrows(IllegalArgumentException::class.java) { tag.copy(label = " ") }
+        assertThrows(IllegalArgumentException::class.java) { tag.copy(confidence = Float.NaN) }
+        assertThrows(IllegalArgumentException::class.java) { tag.copy(confidence = 1.5f) }
+        for (bad in listOf(listOf(0f), listOf(0f, 0f, 0f, 1f), listOf(0f, 1f, 1f, 0f),
+            listOf(-1f, 0f, 1f, 1f), listOf(0f, 0f, 1f, Float.NaN))) {
+            assertThrows(IllegalArgumentException::class.java) { tag.copy(bbox = bad) }
+        }
+    }
+}

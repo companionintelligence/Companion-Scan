@@ -27,7 +27,7 @@ object ServerAddress {
         } else {
             val scheme = text.substring(0, schemeEnd).lowercase()
             if (scheme == "http") {
-                return Parsed.Refused("http:// is refused. Camera frames are sent over HTTPS only; use https://")
+                return Parsed.Refused("Change http:// to https:// to protect camera frames.")
             }
             if (scheme != "https") return Parsed.Refused("Only https:// addresses are accepted")
             text

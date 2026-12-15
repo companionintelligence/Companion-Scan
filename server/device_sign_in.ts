@@ -68,7 +68,7 @@ export const MAX_PENDING_CODES = 32
  * true for the apps that exist and refuses ids nobody uses.
  */
 export const DEVICE_CLIENTS: Readonly<Record<string, string>> = {
-  'companion-unity-scan': 'Companion Scan (Unity app)',
+  'companion-unity-scan': 'Companion Scan',
   'companion-unity-compass': 'Companion Compass (Unity app)',
   'companion-unity-avatar': 'Companion Avatar (Unity app)',
 }

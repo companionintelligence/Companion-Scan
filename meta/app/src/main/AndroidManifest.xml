@@ -24,6 +24,19 @@
 
     <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" android:version="1" />
 
+    <!-- Optional one-shot local Scene questions. A missing speech service leaves the tap controls available. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
+    <!-- Load the current mapped space only after an explicit request in Scene. -->
+    <uses-permission android:name="com.oculus.permission.USE_ANCHOR_API" />
+    <uses-permission android:name="com.oculus.permission.USE_SCENE" />
+
     <!-- Tracked hands, from Meta's "Enable Hand Tracking" page (checked 2026-12-05): without these Horizon OS gives
          the app no hands, and on the owner's Quest 3 (2026-12-05) the panel could not be used with them at all. Not
          required, so controllers still work. The panel hovers over the left hand, or the right one while a stylus is set
@@ -83,6 +96,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="com.companionintelligence.scan.quest" android:host="auth" />
+            </intent-filter>
+            <!-- Only a configured server can receive this invitation, and only after confirmation in the app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.companionintelligence.scan.quest" android:host="pair" />
             </intent-filter>
         </activity>
     </application>

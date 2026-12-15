@@ -14,7 +14,7 @@ and easy to break.
 |---|---|---|---|
 | `tests/*.spec.ts` | Playwright | `npm test` | Browser and API end-to-end specs. |
 | `tests/unit/server/` | `node --test` | `npm run test:server` | Unit tests for server-side modules, and for the `src/` modules the server shares. Directory glob — adding a file needs no config change. `npm run typecheck:server` type-checks it, against Node's types. Until wave 18 this was `tests/unit/deno/`, on Deno. |
-| `tests/unit/node/` | `node --test` | the `npm run test:*` scripts | Unit tests for browser-side modules that need DOM lib types (IndexedDB, canvas, `document`), and for scripts. Each has its own npm script, named in `npm run verify`. |
+| `tests/unit/node/` | `node --test` | the `npm run test:*` scripts | Unit tests for browser-side modules that need DOM lib types (IndexedDB, canvas, `document`), and for scripts. `npm run verify` runs `npm run test:node`, which discovers every `tests/unit/node/*.test.ts` file. The other npm scripts select smaller sets for local runs. |
 
 Two things to know before moving a test between them:
 
@@ -29,6 +29,87 @@ Two things to know before moving a test between them:
   rather than a wrong base path.
 
 ## 1. Commands
+
+### Check device setup
+
+Use Node 26 from the repository root.
+
+- `npm run verify` runs the server and client unit suites, type checks, protocol and Python checks.
+- `npm run coverage:device` reports line, branch and function coverage for the server and client modules named in `scripts/coverage-device.mjs`. Use the two reports to inspect Hub access, Portal sign-in, the server picker and queued scans. Browser and native code outside these modules needs separate testing.
+- `npm run test:box` runs the API and Chromium mock suites against a local test server. Screenshots go to Playwright output by default. For a documentation refresh, run only the relevant specs with `SCAN_SCREENSHOT_DIR=docs/pipelines` for pipeline images or `SCAN_SCREENSHOT_DIR=docs/ui-flow` for mobile and desktop galleries. See `tests/support/pipeline-screenshot.ts`.
+- Run `npm run device:preflight` against the chosen host before a hardware session. See [Device testing](DEVICE_TESTING.md) for the separate signed-in and camera checks.
+
+### Reconstruct a room without a device
+
+Use Node 26, the repository dependencies and a local COLMAP installation.
+Choose a new directory in an existing parent. The first step refuses to overwrite a run.
+
+```sh
+run="$(mktemp -d)/room"
+node scripts/test-virtual-room.mjs capture "$run"
+node scripts/test-virtual-room.mjs depth "$run"
+```
+
+The first command renders 28 known views of a 5 × 4 × 2.6 m room, sends JPEGs to a temporary Scan server,
+retries an upload, finalizes the session and compares the saved frames byte for byte. The server uses mock
+semantic inference. COLMAP solves the photographs. The test uses the known camera centres to put the solve in
+metres and check the residual after alignment, so the residual measures relative camera recovery. It does
+not establish independently recovered scale or physical tracking accuracy.
+
+The second command simulates 16-bit depth, checks a malformed attachment and retry, fuses the maps into
+2 cm voxels and checks the distance from each point to the nearest known surface.
+Read `geometry.json` and `depth/measurement.json` beside the outputs. Open `room-metric.gltf` or
+`room-metric.glb` for the sparse solve and `room-depth.glb` for the combined point clouds.
+The level camera path has limited floor and ceiling coverage. Do not infer a complete enclosure from a low
+surface error.
+
+For the optional Gaussian test, set `BRUSH_BIN` to a working Brush CLI on a GPU host. Run the finish step
+where splat-transform can encode both SOG and compressed PLY. The run directory can be copied between
+machines with the same checkout and dependencies.
+
+```sh
+node scripts/test-virtual-room.mjs train "$run"
+node scripts/test-virtual-room.mjs finish "$run"
+```
+
+Training stages a copy with the simulated camera poses removed. Finishing checks both compressed files,
+reads back the Gaussian layer in `room-layered.glb` and checks that a deliberately tiny budget leaves it out.
+The exports contain points and Gaussian attributes. Use a compatible splat renderer to judge appearance.
+
+### Replay a furnished OpenXR scene
+
+Record a single simulator eye with stable poses. The input directory must contain one
+`keyframes.jsonl` row per image in walk order. Use `file` (a local `kf-0000.png` or `.jpg`),
+`pose.position` in stage metres, `pose.rotation` as an XYZW quaternion and `intrinsics`
+with width, height, fx, fy, cx and cy in pixels. Include `xrPoseSampleTimeNs` in nanoseconds
+or `timestamp` in milliseconds. The camera looks along local negative Z with Y up.
+Capture overlapping lateral views, including where walls meet the floor and ceiling.
+
+```sh
+run="$(mktemp -d)"
+node scripts/test-virtual-room.mjs capture-xr "$run/images" "$frames"
+node scripts/test-virtual-room.mjs tracked-xr "$run/tracked" "$run/images"
+node scripts/test-virtual-room.mjs train "$run/tracked"
+node scripts/test-virtual-room.mjs finish "$run/tracked"
+```
+
+The first step centres the asymmetric projection and corrects the pixel aspect ratio. It
+uploads the images to an isolated server, then tries image-only pose recovery. If the solve
+fails the quality checks, look for `rejected.json`. No aligned export is produced for that
+solve. A successful process exit alone does not certify a scan. Keep the COLMAP database
+and JPEGs for the second step. It uses the same matches with the recorded poses held fixed
+and writes an independent point cloud. Training and export use that fixed-pose control.
+
+For a single tracking epoch with at least eight matching poses and sufficient movement,
+the quality check fits the recovered camera positions to the recorded path by filename.
+It flags an RMS disagreement greater than both 0.25 capture units and 75% of the recorded
+path's RMS radius. This is a conservative check for a severely distorted path. The
+threshold is a heuristic, and a passing result says nothing about height or area accuracy.
+Compare the plan with an independent boundary. A tilt alone cannot establish a surface.
+
+Run `npm run coverage:device` for the room guidance and headset negotiation units.
+The Playwright specs `mock-webxr-room-sweep`, `mock-webxr-session-panel` and
+`mock-webxr-scene` exercise the simulated camera and controller interactions.
 
 ### Run Server and Dev Server
 The project runs Vite (frontend dev server) and the API server (backend/inference, on Node) concurrently. To launch both:

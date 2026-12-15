@@ -201,6 +201,7 @@ const COLMAP_CODES: Record<ColmapQualityReason, string> = {
   'low-registration-ratio': 'colmap-low-registration',
   'too-few-points': 'colmap-too-few-points',
   'no-station-baseline': 'colmap-no-station-baseline',
+  'tracking-path-mismatch': 'colmap-tracking-path-mismatch',
 }
 const LINGBOT_CODES: Record<LingBotQualityReason, string> = {
   'too-few-points': 'lingbot-too-few-points',

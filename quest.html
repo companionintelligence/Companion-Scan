@@ -41,6 +41,7 @@
       <div class="eyebrow">Companion Intelligence</div>
       <div class="title">Quest Scene Scanner</div>
       <p class="status" id="xr-status">Checking WebXR support…</p>
+      <div id="xr-account" hidden></div>
       <nav class="actions">
         <button class="btn primary" id="btn-start" type="button" disabled>Allow camera and start</button>
         <a class="btn subtle" id="btn-skip-camera" href="/?ar=webxr&amp;xrscene=on" hidden>Start without the camera</a>
@@ -122,5 +123,6 @@
       }
       detect()
     </script>
+    <script type="module" src="/src/ui/xr-account.ts"></script>
   </body>
 </html>

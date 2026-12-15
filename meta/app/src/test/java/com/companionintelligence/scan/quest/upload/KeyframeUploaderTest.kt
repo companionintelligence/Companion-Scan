@@ -40,9 +40,13 @@ class KeyframeUploaderTest {
     private fun json(code: Int, body: String = "{}") =
         MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json").setBody(body)
 
-    private fun awaitState(u: KeyframeUploader, vararg states: KeyframeUploader.State): KeyframeUploader.Status {
-        val deadline = System.currentTimeMillis() + 15_000
-        while (System.currentTimeMillis() < deadline) {
+    private fun awaitState(
+        u: KeyframeUploader,
+        vararg states: KeyframeUploader.State,
+        timeoutMs: Long = 15_000,
+    ): KeyframeUploader.Status {
+        val started = System.nanoTime()
+        while (System.nanoTime() - started < TimeUnit.MILLISECONDS.toNanos(timeoutMs)) {
             val s = u.status()
             if (s.state in states) return s
             Thread.sleep(10)
@@ -63,7 +67,7 @@ class KeyframeUploaderTest {
         https.server.enqueue(json(201, """{"sessionId":"sess-1"}"""))
         https.server.enqueue(json(200, """{"ok":true,"index":0}"""))
         https.server.enqueue(json(200, """{"ok":true,"index":1}"""))
-        https.server.enqueue(json(200, """{"sessionId":"sess-1","keyframeCount":2}"""))
+        https.server.enqueue(https.finalized("sess-1", 2))
         val u = newUploader()
         assertTrue(u.start(https.scanClient()))
         assertTrue(u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" })
@@ -84,12 +88,28 @@ class KeyframeUploaderTest {
     }
 
     @Test
+    fun aFinalizeThatLostAcknowledgedFramesCannotReportSaved() {
+        https.server.enqueue(json(201, """{"sessionId":"sess-1"}"""))
+        https.server.enqueue(json(200, """{"ok":true,"index":0}"""))
+        https.server.enqueue(https.finalized("sess-1", 0))
+        val u = newUploader()
+        u.start(https.scanClient())
+        assertTrue(u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" })
+        u.finish()
+        val result = awaitState(u, KeyframeUploader.State.FINISHED, KeyframeUploader.State.FAILED)
+        assertEquals(KeyframeUploader.State.FAILED, result.state)
+        assertFalse(result.finalized)
+        assertEquals("sess-1", result.sessionId)
+        assertTrue(result.lastError.orEmpty().contains("keyframe"))
+    }
+
+    @Test
     fun retriesWithExponentialBackoff() {
         https.server.enqueue(json(201, """{"sessionId":"sess-2"}"""))
         https.server.enqueue(json(503))
         https.server.enqueue(json(503))
         https.server.enqueue(json(200, """{"ok":true,"index":0}"""))
-        https.server.enqueue(json(200))
+        https.server.enqueue(https.finalized("sess-2", 1))
         val u = newUploader()
         u.start(https.scanClient())
         u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" }
@@ -131,7 +151,7 @@ class KeyframeUploaderTest {
         https.server.enqueue(json(201, """{"sessionId":"sess-8"}"""))
         https.server.enqueue(json(413, """{"error":"keyframe exceeds 1000 bytes","maxBytes":1000}"""))
         https.server.enqueue(json(200, """{"ok":true,"index":1}"""))
-        https.server.enqueue(json(200))
+        https.server.enqueue(https.finalized("sess-8", 1))
         val u = newUploader()
         u.start(https.scanClient())
         u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" }
@@ -151,7 +171,7 @@ class KeyframeUploaderTest {
     fun threeRefusedFramesInARowEndTheOffersEvenWithoutALimitNamed() {
         https.server.enqueue(json(201, """{"sessionId":"sess-9"}"""))
         repeat(3) { https.server.enqueue(json(413, """{"error":"too large"}""")) }
-        https.server.enqueue(json(200))
+        https.server.enqueue(https.finalized("sess-9", 0))
         val u = newUploader()
         u.start(https.scanClient())
         repeat(3) { assertTrue(u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" }) }
@@ -177,7 +197,7 @@ class KeyframeUploaderTest {
         // The session's byte budget names its own limit, which a one-byte frame is far under: nothing later would fit.
         https.server.enqueue(json(201, """{"sessionId":"sess-3"}"""))
         https.server.enqueue(json(413, """{"error":"session keyframes would exceed 2147483648 bytes","maxBytes":2147483648}"""))
-        https.server.enqueue(json(200))
+        https.server.enqueue(https.finalized("sess-3", 0))
         val u = newUploader()
         u.start(https.scanClient())
         u.offer(byteArrayOf(1)) { i -> """{"index":$i}""" }
@@ -195,11 +215,16 @@ class KeyframeUploaderTest {
     @Test
     fun theIndexStopsAt1999() {
         https.server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse =
-                if (request.path == "/sessions") json(201, """{"sessionId":"sess-4"}""") else json(200)
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/sessions" -> json(201, """{"sessionId":"sess-4"}""")
+                "/sessions/sess-4/keyframes" -> json(200, """{"ok":true,"index":${metaIndex(request)}}""")
+                "/sessions/sess-4/finalize" -> https.finalized("sess-4", 2000)
+                else -> json(404)
+            }
         }
         // 2000 frames queued at once drain for longer than a capture's 5 s: this test is of the index, so its drain is long.
-        val u = newUploader(maxQueued = 2_100, drainMs = 120_000)
+        val drainMs = 120_000L
+        val u = newUploader(maxQueued = 2_100, drainMs = drainMs)
         u.start(https.scanClient())
         val indexes = ArrayList<Int>()
         repeat(KeyframeMeta.MAX_INDEX + 1) {
@@ -209,8 +234,11 @@ class KeyframeUploaderTest {
         assertEquals((0..1999).toList(), indexes)
         assertTrue(u.status().lastError!!.contains("2000"))
         u.finish()
-        val status = awaitState(u, KeyframeUploader.State.FINISHED, KeyframeUploader.State.FAILED)
+        // Allow the configured drain period plus the final acknowledgement on slow CI hosts.
+        val status = awaitState(u, KeyframeUploader.State.FINISHED, KeyframeUploader.State.FAILED, timeoutMs = drainMs + 5_000)
+        assertEquals(KeyframeUploader.State.FINISHED, status.state)
         assertEquals(2000, status.sent)
+        assertEquals(0, status.failed)
     }
 
     // ── Withdraw ───────────────────────────────────────────────────────────────────────────────────────
@@ -230,9 +258,9 @@ class KeyframeUploaderTest {
                 }
                 request.path!!.endsWith("/keyframes") -> {
                     frames.await(15, TimeUnit.SECONDS)
-                    json(200, """{"ok":true}""")
+                    json(200, """{"ok":true,"index":${metaIndex(request)}}""")
                 }
-                else -> json(200)
+                else -> https.finalized(request.path!!.split('/')[2], 0)
             }
         }
     }
@@ -321,7 +349,7 @@ class KeyframeUploaderTest {
     fun aFinishedCaptureIsWithdrawnToo() {
         https.server.enqueue(json(201, """{"sessionId":"sess-10"}"""))
         https.server.enqueue(json(200, """{"ok":true,"index":0}"""))
-        https.server.enqueue(json(200, """{"sessionId":"sess-10","keyframeCount":1}"""))
+        https.server.enqueue(https.finalized("sess-10", 1))
         val u = newUploader()
         val withdrawn = recordWithdrawn(u)
         u.start(https.scanClient())
@@ -352,7 +380,7 @@ class KeyframeUploaderTest {
     @Test
     fun anotherCaptureCannotStartWhileOneIsOpen() {
         https.server.enqueue(json(201, """{"sessionId":"sess-5"}"""))
-        https.server.enqueue(json(200))
+        https.server.enqueue(https.finalized("sess-5", 0))
         val u = newUploader()
         assertTrue(u.start(https.scanClient()))
         assertFalse(u.start(https.scanClient()))
@@ -448,7 +476,7 @@ class KeyframeUploaderTest {
     @Test
     fun forgetEndsTheLastCapturesHoldOnItsSession() {
         https.server.enqueue(json(201, """{"sessionId":"sess-10"}"""))
-        https.server.enqueue(json(200, """{"sessionId":"sess-10","keyframeCount":0}"""))
+        https.server.enqueue(https.finalized("sess-10", 0))
         val u = newUploader()
         val withdrawn = recordWithdrawn(u)
         val client = https.scanClient()
@@ -509,9 +537,15 @@ class KeyframeUploaderTest {
         return ScanServerClient(https.server.url("/"), http)
     }
 
-    /** The badge the panel shows for [status], while a scan runs ([capturing]) or after it. */
+    /** The selected server is still the one this test sent to, so its badge reports this upload. */
     private fun badge(status: KeyframeUploader.Status, capturing: Boolean = false) =
-        PanelStatus.snapshot(PanelFixtures.inputs(capture = PanelFixtures.capture(capturing = capturing), upload = status)).badge.value
+        PanelStatus.snapshot(
+            PanelFixtures.inputs(
+                capture = PanelFixtures.capture(capturing = capturing),
+                upload = status,
+                serverAddress = https.server.url("/").toString(),
+            ),
+        ).badge.value
 
     /** [e] as Log.w writes it under its message: its first line, then its stack. */
     private fun printed(e: Throwable) = StringWriter().also { e.printStackTrace(PrintWriter(it)) }.toString()

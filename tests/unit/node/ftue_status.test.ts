@@ -354,3 +354,14 @@ test('shell: with no in-app browser the account link opens a tab that starts wit
   link.listeners.forEach((listener) => listener({ preventDefault: () => { prevented = true } }))
   assert.deepEqual([prevented, tab.opener, followed], [true, null, [ACCOUNT_MANAGEMENT_URL]])
 })
+
+test('sign-in choices preserve the five-word browser row and stay available on a new phone', () => {
+  const anonymous = { memory: null, engine: null, signIn: { enabled: true } }
+  const row = ftueRows(anonymous, undefined, true)[2]!
+  assert.equal(ftueRowText(row), 'Sign in Enter sign-in code')
+  assert.equal(row.link?.href, SIGN_IN_HREF)
+  assert.ok(ftueRows({ ...anonymous, signIn: { enabled: true, signedIn: true } }, undefined, true).every(row => !row.enterCode))
+  const phone = ftueRows({ ...anonymous, signIn: null }, { origin: null, phone: true })
+  assert.ok(phone.some(row => ftueRowText(row) === 'Scan sign-in QR'))
+  assert.ok(phone.every(row => !row.enterCode))
+})

@@ -4,31 +4,29 @@
  * What this covers end-to-end:
  *   1. Server serves the lingbot-map.{ply,poses,manifest} artifacts the
  *      worker writes — gated allowlist, correct mime types, 404 on bad names.
- *   2. The world job pipeline accepts `lingbot-map-reconstruct` and finishes
- *      with a structured artifact pointing at the manifest.
+ *   2. The world job pipeline queues `lingbot-map-reconstruct`.
  *   3. The viewer loads the fixture session, renders the point cloud overlay
  *      under the selected scan, and toggles visibility via the checkboxes.
  *
- * Fixture provenance: scripts/make-lingbot-fixture.mjs builds a session from
- * a Creative-Commons (CC-BY 3.0, Blender) reference clip. The real Python
+ * scripts/make-lingbot-fixture.mjs builds a session from a reference clip
+ * or the test box's synthetic keyframes. The real Python
  * worker needs torch+the LingBot-Map checkpoint and can't run in CI, so the
  * fixture's PLY+poses+manifest are synthesised — the data path remains the
  * same one the real worker produces.
  *
  * Run:
+ *   npm run test:box -- tests/mock-lingbot-map.spec.ts
+ * or with the reference clip on your own test servers:
  *   npm run test:lingbot:fetch-video      # one-time
  *   npm run test:lingbot:make-fixture     # one-time (re-run after edits)
  *   API_URL=http://localhost:8000 VITE_URL=http://localhost:5173 \
  *     npx playwright test --project=chromium-mock mock-lingbot-map
  */
 import { test, expect } from '@playwright/test'
-import { existsSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
+import { pipelineScreenshot } from './support/pipeline-screenshot'
 
 const SESSION_ID = 'sess-fixture-lingbot'
-const FIXTURE_DIR = join(process.cwd(), 'scans', 'sessions', SESSION_ID)
-const SCREENSHOT_DIR = join(process.cwd(), 'docs', 'lingbot-map', 'screenshots')
 
 /**
  * The chromium-mock Playwright project sets baseURL to the Vite dev server
@@ -39,22 +37,21 @@ const SCREENSHOT_DIR = join(process.cwd(), 'docs', 'lingbot-map', 'screenshots')
 const API_URL = process.env['API_URL'] ?? ''
 const apiPath = (p: string): string => (API_URL ? `${API_URL}${p}` : p)
 
-const fixtureReady = existsSync(join(FIXTURE_DIR, 'lingbot-map.manifest.json'))
+const manifestPath = apiPath(`/sessions/${SESSION_ID}/lingbot-map.manifest.json`)
 
 test.describe('LingBot-Map server processing + viewer overlay', () => {
-  test.skip(
-    !fixtureReady,
-    'Fixture missing — run: npm run test:lingbot:fetch-video && npm run test:lingbot:make-fixture',
-  )
+  test.use({ serviceWorkers: 'block' })
+  // The test API may serve an isolated scans directory. Ask it which fixtures it has.
+  test.beforeAll(async ({ request }) => {
+    const manifest = await request.get(manifestPath)
+    test.skip(manifest.status() === 404, 'Fixture missing — run: npm run test:lingbot:fetch-video && npm run test:lingbot:make-fixture')
+    expect(manifest.ok(), 'the fixture manifest can be read').toBeTruthy()
+  })
   test.describe.configure({ mode: 'serial' })
   test.setTimeout(120_000)
 
-  test.beforeAll(async () => {
-    await mkdir(SCREENSHOT_DIR, { recursive: true })
-  })
-
   test('server serves all three LingBot-Map artifacts', async ({ request }) => {
-    const manifest = await request.get(apiPath(`/sessions/${SESSION_ID}/lingbot-map.manifest.json`))
+    const manifest = await request.get(manifestPath)
     expect(manifest.ok(), 'manifest 200').toBeTruthy()
     expect(manifest.headers()['content-type']).toContain('application/json')
     const body = await manifest.json() as { status: string; pointCount?: number }
@@ -79,22 +76,24 @@ test.describe('LingBot-Map server processing + viewer overlay', () => {
     expect([400, 404]).toContain(traversal.status())
   })
 
-  test('queueing the world job emits a completed lingbot-map-reconstruct job', async ({ request }) => {
+  test('the server queues a lingbot-map-reconstruct job', async ({ request }) => {
     const resp = await request.post(apiPath('/worlds/default/jobs'), {
-      data: { type: 'lingbot-map-reconstruct' },
+      // A nonexistent scan keeps the job from replacing a fixture's artifacts.
+      data: { type: 'lingbot-map-reconstruct', scanId: 'missing-lingbot-test-scan' },
     })
-    // 202 = accepted/queued, 200/201 = created, 4xx = validated rejection.
-    expect([200, 201, 202, 400, 404, 422]).toContain(resp.status())
+    expect(resp.status()).toBe(202)
+    expect(await resp.json()).toMatchObject({ type: 'lingbot-map-reconstruct', status: 'queued' })
   })
 
   test('viewer shows LingBot-Map panel and toggle controls', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
-    await page.goto('/viewer.html?world=default')
+    await mockTinyPlace(page, [])
+    await openTinyPlace(page, 0)
     await page.click('.sidebar-tab[data-tab="layers"]')
-    await expect(page.locator('#lingbot-map-section')).toBeVisible()
+    await page.locator('#lingbot-map-section summary').click()
     await expect(page.locator('#lingbot-map-points-toggle')).toBeVisible()
     await expect(page.locator('#lingbot-map-path-toggle')).toBeVisible()
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'viewer-lingbot-panel.png'), fullPage: false })
+    await pipelineScreenshot(page, 'lingbot-map', 'viewer-lingbot-panel.png')
   })
 
   test('PLY parser handles the fixture artifact', async ({ request }) => {
@@ -111,70 +110,41 @@ test.describe('LingBot-Map server processing + viewer overlay', () => {
   })
 
   test('reconstruct option appears in the processing-queue dropdown', async ({ page }) => {
-    await page.goto('/viewer.html?world=default')
+    await mockTinyPlace(page, [])
+    await openTinyPlace(page, 0)
     await page.click('.sidebar-tab[data-tab="world"]')
+    await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
     const select = page.locator('#job-type')
     await expect(select).toBeVisible()
     const options = await select.locator('option').allTextContents()
     expect(options.some((o) => o.toLowerCase().includes('lingbot'))).toBeTruthy()
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'viewer-job-dropdown.png'), fullPage: false })
+    await pipelineScreenshot(page, 'lingbot-map', 'viewer-job-dropdown.png')
 
     // Select the LingBot-Map option so the dropdown rendering reflects it in
     // the closed state, then re-screenshot. This is the picture that goes
     // into the docs walkthrough.
     await select.selectOption('lingbot-map-reconstruct')
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'viewer-job-dropdown-selected.png'), fullPage: false })
+    await pipelineScreenshot(page, 'lingbot-map', 'viewer-job-dropdown-selected.png')
   })
 
   test('overlay loads under selected scan when artifacts are present', async ({ page }) => {
-    if (!API_URL) test.skip()
-    page.on('pageerror', (err) => console.error('[page]', err))
-    // Forward in-page /sessions and /scans fetches to the API_URL so the
-    // viewer's fetch goes to our test server, not Vite's hardcoded :8000.
-    await page.route('**/sessions/**', async (route) => {
+    // The tiny scan's session id matches the served fixture. Let the viewer load its
+    // reconstruction and draw the result, including the two real visibility controls.
+    await mockTinyPlace(page, [{ id: 'fixture-scan', sessionId: SESSION_ID, name: 'Test room', capturedAt: '2026-12-01T00:00:00.000Z' }])
+    await page.route(`**/sessions/${SESSION_ID}/lingbot-map.*`, async route => {
+      if (!API_URL) return route.continue()
       const url = new URL(route.request().url())
-      const res = await fetch(`${API_URL}${url.pathname}${url.search}`)
-      const buf = Buffer.from(await res.arrayBuffer())
-      await route.fulfill({ status: res.status, body: buf, headers: Object.fromEntries(res.headers.entries()) })
+      const response = await page.request.get(apiPath(url.pathname + url.search))
+      await route.fulfill({ response })
     })
-    await page.goto('/viewer.html?world=default')
+    await openTinyPlace(page, 1)
+    await tinyPlaceLoaded(page)
     await page.click('.sidebar-tab[data-tab="layers"]')
-
-    // Drive the overlay loader directly — the public scan list may be empty
-    // in this test environment, so we ask the panel to load the fixture by
-    // injecting a minimal scan record.
-    const result = await page.evaluate(async (sessionId) => {
-      // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-      const mod = await import('/src/viewer/lingbot-map.ts') as typeof import('../src/viewer/lingbot-map')
-      const stubScan = {
-        scanId: 'fixture-scan',
-        sessionId,
-        filename: 'fixture.glb',
-        name: 'Fixture scan',
-        glbUrl: '/scans/fixture.glb',
-        geoPose: { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null },
-        localToWorld: [],
-        accuracyM: null,
-        capturedAt: null,
-        pointCount: null,
-        detectionCount: null,
-        layerIndex: [],
-        status: 'ready',
-      } as unknown as Parameters<typeof mod.fetchLingBotMapArtifacts>[0]
-      const overlay = await mod.fetchLingBotMapArtifacts(stubScan)
-      const status = document.getElementById('lingbot-map-status')
-      const stats = document.getElementById('lingbot-map-stats')
-      if (overlay && overlay.manifest.status === 'ok') {
-        status!.textContent = `Reconstruction ready — ${overlay.pointCount.toLocaleString()} points, ${overlay.poseCount.toLocaleString()} poses.`
-        stats!.textContent = `Run took ${(overlay.manifest.elapsedMs ?? 0) / 1000}s on ${overlay.manifest.frameCount} frames.`
-      }
-      ;(document.getElementById('lingbot-map-points-toggle') as HTMLInputElement).checked = true
-      ;(document.getElementById('lingbot-map-path-toggle') as HTMLInputElement).checked = true
-      return overlay ? { pointCount: overlay.pointCount, poseCount: overlay.poseCount } : null
-    }, SESSION_ID)
-    expect(result).not.toBeNull()
-    expect(result!.pointCount).toBeGreaterThan(0)
-    expect(result!.poseCount).toBeGreaterThan(0)
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'viewer-lingbot-panel-loaded.png'), fullPage: false })
+    await page.locator('#lingbot-map-section summary').click()
+    await expect(page.locator('#lingbot-map-status')).toHaveText(
+      /^Reconstruction ready .+ [1-9][\d,. ]* points, [1-9][\d,. ]* poses\.$/, { timeout: 20_000 })
+    await page.locator('#lingbot-map-points-toggle').check()
+    await page.locator('#lingbot-map-path-toggle').check()
+    await pipelineScreenshot(page, 'lingbot-map', 'viewer-lingbot-panel-loaded.png')
   })
 })

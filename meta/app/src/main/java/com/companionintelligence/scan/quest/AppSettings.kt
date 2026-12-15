@@ -116,13 +116,6 @@ class AppSettings(
         )
         set(value) = prefs.edit().putString(KEY_STYLUS, value.stored).apply()
 
-    /** The Companion Account page has asked the Portal for a code by itself once: later launches wait for New code. */
-    var accountOffered: Boolean
-        get() = prefs.getBoolean(KEY_ACCOUNT_OFFERED, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_ACCOUNT_OFFERED, value).commit()
-        }
-
     override var pending: PendingSignIn?
         get() = sealed(KEY_SEALED_PENDING) { json ->
             val verifier = text(json, "verifier") ?: return@sealed null
@@ -434,7 +427,6 @@ class AppSettings(
         const val KEY_CODES = "signInCodesSeen"
         const val KEY_DELETES = "withdrawalDeletes"
         const val KEY_CONSENT = "scanConsent"
-        const val KEY_ACCOUNT_OFFERED = "accountOffered"
 
         /** How long a key whose Keystore failed reads as nothing before it is tried again: the first wait. */
         const val RETRY_OPEN_MS = 5_000L

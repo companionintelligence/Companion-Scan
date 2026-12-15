@@ -18,10 +18,11 @@
  * (tests/unit/node/startup_word_budget.test.ts), and that budget counts these
  * rows for every state they can show.
  */
-import { apiBase, apiCredentials, apiUrl, appHasNoServer, isNativeShell } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, appHasNoServer, isCapacitorShell, isNativeShell } from '../shared/api-base.ts'
 import { SIGN_IN_HREF, signInHref } from '../shared/sign-in-link.ts'
 import { shellSignedIn } from '../shared/shell-sign-in.ts'
 import { signOut } from '../shared/sign-out.ts'
+import { enterCodeLink, ENTER_CODE_LABEL, isGuestLink, pairLink, SCAN_QR_LABEL, scanPairButton } from './pair-entry.ts'
 import { mountServerForm } from './server-setting.ts'
 import { ACCOUNT_MANAGEMENT_URL, openInAppSheet, openLegalNotices } from './legal-notices.ts'
 import { keepRunInNewTab } from '../shared/app-launch.ts'
@@ -68,12 +69,14 @@ export interface FtueRow {
    * Account screen, which signs in at the Portal with a code (src/ui/portal-sign-in-dialog.ts).
    */
   link?: { href: string, text: string }
+  /** In a signed-out browser, pair this browser by typing the code from another screen. */
+  enterCode?: boolean
   /**
    * A control drawn as a button after the row's text. `server` opens a shell's Scan server form;
    * `legal` opens a shell's legal notices (src/ui/legal-notices.ts); `sign-out` signs out, in a
    * browser or a shell (src/shared/sign-out.ts).
    */
-  control?: { action: 'server' | 'legal' | 'sign-out', text: string }
+  control?: { action: 'server' | 'legal' | 'sign-out' | 'scan-qr', text: string }
   /** A signed-in shell's link, after the row's text, to the account's settings page, where the account is deleted. */
   account?: { href: string, text: string }
 }
@@ -85,6 +88,8 @@ export interface FtueRow {
  */
 export interface ShellServer {
   origin: string | null
+  /** Phone apps can read a QR code even before a first Scan server has been saved. */
+  phone?: boolean
 }
 
 export { SIGN_IN_HREF }
@@ -99,12 +104,17 @@ const NO_SERVER = 'None answered. Sign-in, saved projects and object labels need
 export const SERVER_NONE_SET = 'None set. Sign-in, saved projects and object labels need one.'
 const FETCH_TIMEOUT_MS = 8_000
 
-export function ftueRows(s: FtueSnapshot, shell?: ShellServer): FtueRow[] {
+export function ftueRows(s: FtueSnapshot, shell?: ShellServer, offerCode = false): FtueRow[] {
   if (shell) return shellRows(s, shell)
   // Nothing answered, which is what the static public site always sees. One plain
   // row says more than three that each read "Status unavailable."
   if (!s.memory && !s.engine && !s.signIn) return [{ label: 'Server', text: NO_SERVER }]
-  return [memoryRow(s.memory), modelRow(s.engine), signInRow(s.signIn)]
+  const signIn = signInRow(s.signIn)
+  if (offerCode && signIn.link && !s.signIn?.problem) {
+    signIn.link.text = 'Sign in'
+    signIn.enterCode = true
+  }
+  return [memoryRow(s.memory), modelRow(s.engine), signIn]
 }
 
 /**
@@ -116,7 +126,14 @@ export function ftueRows(s: FtueSnapshot, shell?: ShellServer): FtueRow[] {
  * person can find them; this overlay is reachable at any time through the help button.
  */
 function shellRows(s: FtueSnapshot, shell: ShellServer): FtueRow[] {
-  return [...serverRows(s, shell), { control: { action: 'legal', text: 'Legal notices' } }]
+  const rows = serverRows(s, shell)
+  if (shell.phone && !s.signIn?.signedIn && s.signIn?.enabled !== false) {
+    // Two ways to sign in. Keep both within the existing first-run copy budget.
+    const signIn = rows.find(row => row.link)?.link
+    if (signIn && !s.signIn?.problem) signIn.text = 'Use Companion Account'
+    rows.push({ control: { action: 'scan-qr', text: SCAN_QR_LABEL } })
+  }
+  return [...rows, { control: { action: 'legal', text: 'Legal notices' } }]
 }
 
 function serverRows(s: FtueSnapshot, shell: ShellServer): FtueRow[] {
@@ -165,7 +182,7 @@ function signInRow(s: SignInStatus | null): FtueRow {
 
 /** The words a row shows, as one string. The budget counts this, and the screen draws the same parts. */
 export function ftueRowText(row: FtueRow): string {
-  return [row.label, row.link ? row.link.text : row.text, row.account?.text, row.control?.text].filter(Boolean).join(' ')
+  return [row.label, row.link ? row.link.text : row.text, row.enterCode ? ENTER_CODE_LABEL : undefined, row.account?.text, row.control?.text].filter(Boolean).join(' ')
 }
 
 interface MemoryReply { enabled?: unknown, reachable?: unknown }
@@ -281,6 +298,10 @@ export function drawFtueRows(list: HTMLElement, rows: FtueRow[]): void {
       a.setAttribute('href', row.link.href)
       a.textContent = row.link.text
       li.append(a)
+      if (row.enterCode) {
+        a.setAttribute('aria-label', 'Sign in with Companion Account')
+        li.append(enterCodeLink(list.ownerDocument))
+      }
       return li
     }
     if (row.label) {
@@ -308,7 +329,9 @@ export function drawFtueRows(list: HTMLElement, rows: FtueRow[]): void {
       }
       li.append(text)
     }
-    if (row.control) {
+    if (row.control?.action === 'scan-qr') {
+      li.append(scanPairButton(list.ownerDocument))
+    } else if (row.control) {
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'cs-btn ftue-control'
@@ -336,10 +359,17 @@ export async function renderFtueStatus(
   problem?: string,
 ): Promise<void> {
   if (!list) return
-  const shell: ShellServer | undefined = isNativeShell() ? { origin: apiBase() || null } : undefined
+  const shell: ShellServer | undefined = isNativeShell()
+    ? { origin: apiBase() || null, phone: isCapacitorShell() && !isGuestLink(list.ownerDocument) }
+    : undefined
   const snapshot = shell && !shell.origin ? { ...NOTHING_ANSWERED } : await fetchFtueSnapshot(fetchFn)
   if (problem && snapshot.signIn?.enabled && !snapshot.signIn.signedIn) snapshot.signIn.problem = problem
-  drawFtueRows(list, ftueRows(snapshot, shell))
+  drawFtueRows(list, ftueRows(snapshot, shell, !shell && !isGuestLink(list.ownerDocument)))
+  if (snapshot.signIn?.enabled) {
+    const entry = pairLink(list.ownerDocument, true)
+    const action = list.querySelector('.ftue-signin, [data-action="sign-out"]')
+    if (entry && action) action.after(entry)
+  }
   const redraw = () => { void renderFtueStatus(list, fetchFn) }
   wireShellSignIn(list, redraw)
   wireServerControl(list, redraw)
@@ -360,8 +390,15 @@ function wireServerControl(list: HTMLElement, redraw: () => void): void {
     if (open) {
       open.remove()
       button.setAttribute('aria-expanded', 'false')
+      // A retry may have reached a server that was offline when these rows opened.
+      redraw()
       return
     }
+    // While testing, keep the saved host visible without repeating the earlier failure
+    // above a successful retry. The form reports the result for the address being edited.
+    const summary = row.querySelector<HTMLElement>('.ftue-text')
+    const current = apiBase()
+    if (summary && current) summary.textContent = new URL(current).host
     // A shell can also find its server by signing in at the Portal, which lists the person's servers.
     mountServerForm(row, { autofocus: true, onSaved: redraw, portalSignIn: () => { openPortalSignIn({ onChange: redraw }) } })
     button.setAttribute('aria-expanded', 'true')

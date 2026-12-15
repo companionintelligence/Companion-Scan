@@ -44,7 +44,7 @@ interface Recorded { url: string; body: Record<string, unknown> | undefined; hea
 type Respond = (url: string, body?: Record<string, unknown>) => Response
 
 /** A shell: an in-memory localStorage, a Browser plugin that records what it opens, and a fetch that answers with `respond`. */
-function installShell(respond: Respond) {
+function installShell(respond: Respond, platform: 'android' | 'ios' = 'android') {
   const storage = new Map<string, string>()
   const opened: string[] = []
   const requests: Recorded[] = []
@@ -57,6 +57,7 @@ function installShell(respond: Respond) {
     }),
     stubGlobal('Capacitor', {
       isNativePlatform: () => true,
+      getPlatform: () => platform,
       Plugins: {
         Browser: {
           open: async ({ url }: { url: string }) => { opened.push(url) },
@@ -638,7 +639,7 @@ test('desktop: without the opener plugin the sign-in says so instead of pretendi
   }
 })
 
-test('forced-runtime mobile builds use their own URL scheme and ?shell= parameter', async () => {
+test('forced-runtime Android builds use their own URL scheme and ?shell= parameter', async () => {
   const portal = readFileSync(new URL('../../../server/portal_auth.ts', import.meta.url), 'utf8')
   assert.ok(portal.includes(`export const SHELL_EIGHTHWALL_RETURN_URL = '${SHELL_EIGHTHWALL_RETURN_PREFIX}'`))
   assert.ok(portal.includes(`export const SHELL_WEBXR_RETURN_URL = '${SHELL_WEBXR_RETURN_PREFIX}'`))
@@ -663,5 +664,24 @@ test('forced-runtime mobile builds use their own URL scheme and ?shell= paramete
       restoreDoc()
       shell.restore()
     }
+  }
+})
+
+test('the iOS 8th Wall build still signs in through the single scheme registered by Info.plist', async () => {
+  const shell = installShell(exchangeOk, 'ios')
+  const restoreDoc = stubGlobal('document', {
+    querySelector: (selector: string) =>
+      selector === 'meta[name="scan-ar-runtime"]' ? { getAttribute: () => '8thwall' } : null,
+  })
+  try {
+    await beginShellSignIn()
+    const query = new URL(shell.opened[0]!, 'https://unused.invalid').searchParams
+    assert.equal(query.get('shell'), '1')
+    const params = `?code=${CODE}&state=${query.get('state')}`
+    assert.equal(await finishShellSignIn(SHELL_EIGHTHWALL_RETURN_PREFIX + params), null)
+    assert.equal(await finishShellSignIn(SHELL_RETURN_PREFIX + params), true)
+  } finally {
+    restoreDoc()
+    shell.restore()
   }
 })

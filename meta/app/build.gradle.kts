@@ -76,18 +76,44 @@ configurations.matching { it.name == "releaseRuntimeClasspath" }.configureEach {
     resolutionStrategy.activateDependencyLocking()
 }
 
+// Resolve the locked AARs before reading their licences, including on a clean release builder.
+// The generator also checks the SDK notices in every cached copy and the root npm licence text.
+val generateQuestNotices = tasks.register<Exec>("generateQuestNotices") {
+    inputs.files(configurations.named("releaseRuntimeClasspath"))
+    outputs.dir(rootProject.layout.buildDirectory.dir("third-party-notices"))
+    outputs.upToDateWhen { false }
+    workingDir(rootDir.parentFile)
+    environment("GRADLE_USER_HOME", gradle.gradleUserHomeDir.absolutePath)
+    commandLine("node", "scripts/native/third-party-notices.mjs", "--shell", "quest")
+}
+
+val legalAssetsDirectory = layout.buildDirectory.dir("generated/questLegalAssets")
+val collectQuestLegalAssets = tasks.register<Sync>("collectQuestLegalAssets") {
+    from(rootDir.parentFile.resolve("LICENSE")) { rename { "LICENSE.txt" } }
+    from(generateQuestNotices) {
+        include("THIRD-PARTY-NOTICES.txt", "META-SPATIAL-SDK-NOTICES.html")
+    }
+    into(legalAssetsDirectory)
+}
+android.sourceSets.getByName("release").assets.srcDir(legalAssetsDirectory)
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(collectQuestLegalAssets) }
+
 dependencies {
     implementation("com.meta.spatial:meta-spatial-sdk:0.15.0")
     implementation("com.meta.spatial:meta-spatial-sdk-toolkit:0.15.0")
     implementation("com.meta.spatial:meta-spatial-sdk-vr:0.15.0")
     implementation("com.meta.spatial:meta-spatial-sdk-splat:0.15.0")
+    implementation("com.meta.spatial:meta-spatial-sdk-mruk:0.15.0")
 
     // Both are already compile dependencies of meta-spatial-sdk 0.15.0 (its POM), declared here at the same
     // versions because this code calls them directly. Declaring them does not change the resolved versions.
     implementation("com.squareup.okhttp3:okhttp:4.9.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 
-    // On-device vision hook (vision/OnnxVisionModel.kt). No model weights are bundled.
+    // The headset reads sign-in QR codes locally from luma only. No Google Play services required.
+    implementation("com.google.zxing:core:3.5.3")
+
+    // On-device detection uses the bundled NanoDet model (vision/OnnxVisionModel.kt).
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 
     testImplementation("junit:junit:4.13.2")

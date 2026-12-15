@@ -22,6 +22,7 @@ import { ensureShellStyles, openShellDialog } from './shell-dialog.ts'
 export type ServerCheck = 'ok' | 'not-scan' | 'no-answer'
 
 const CHECK_TIMEOUT_MS = 8_000
+let formCount = 0
 
 /**
  * Asks `origin` for /health. A Scan server answers `{ status: 'ok', model }`. A
@@ -146,6 +147,8 @@ export function mountServerForm(container: HTMLElement, options: ServerFormOptio
 
   const result = doc.createElement('p')
   result.className = 'cs-result'
+  result.id = `cs-server-result-${++formCount}`
+  input.setAttribute('aria-describedby', result.id)
   result.setAttribute('role', 'status')
   result.setAttribute('aria-live', 'polite')
 
@@ -157,14 +160,20 @@ export function mountServerForm(container: HTMLElement, options: ServerFormOptio
     result.dataset['tone'] = tone
   }
   const busy = (on: boolean) => {
-    test.disabled = on
-    save.disabled = on
+    // A check and its answer refer to one address. Keep the form stable until it answers.
+    for (const button of actions.querySelectorAll('button')) button.disabled = on
+    input.readOnly = on
     input.setAttribute('aria-busy', String(on))
   }
+  input.addEventListener('input', () => {
+    input.removeAttribute('aria-invalid')
+    say('', 'neutral')
+  })
   /** The typed address, or null after saying why it cannot be used. */
   const address = (): string | null => {
     const parsed = formAddress(input.value, apiBase(), ownOrigin)
     if (!parsed.ok) {
+      input.setAttribute('aria-invalid', 'true')
       say(PROBLEM_TEXT[parsed.problem], 'bad')
       input.focus()
       return null

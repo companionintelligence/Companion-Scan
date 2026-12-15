@@ -484,7 +484,7 @@ test.describe('Tier 1: Feature Coverage', () => {
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
       const { SceneEditor } = await import('/src/viewer/editor.ts')
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-      const THREE = await import('/node_modules/.vite/deps/three.js')
+      const THREE = await import('/tests/support/browser-three.ts')
       const editor = new SceneEditor()
 
       const scene = new THREE.Scene()
@@ -513,7 +513,7 @@ test.describe('Tier 1: Feature Coverage', () => {
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
       const { SceneEditor } = await import('/src/viewer/editor.ts')
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-      const THREE = await import('/node_modules/.vite/deps/three.js')
+      const THREE = await import('/tests/support/browser-three.ts')
       const editor = new SceneEditor()
 
       const scene = new THREE.Scene()
@@ -543,7 +543,7 @@ test.describe('Tier 1: Feature Coverage', () => {
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
       const { SceneEditor } = await import('/src/viewer/editor.ts')
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-      const THREE = await import('/node_modules/.vite/deps/three.js')
+      const THREE = await import('/tests/support/browser-three.ts')
       const editor = new SceneEditor()
 
       const scene = new THREE.Scene()
@@ -569,7 +569,7 @@ test.describe('Tier 1: Feature Coverage', () => {
     await page.goto(`${BASE}/viewer.html`, { waitUntil: 'domcontentloaded' })
     const overlaysCount = await page.evaluate(async () => {
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-      const THREE = await import('/node_modules/.vite/deps/three.js')
+      const THREE = await import('/tests/support/browser-three.ts')
       const scene = new THREE.Scene()
       const box = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial())
       box.name = 'chair_001'
@@ -681,7 +681,7 @@ test.describe('Tier 2: Boundary & Corner Cases', () => {
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
       const { resolveDetections } = await import('/src/spatial/resolver.ts')
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-      const THREE = await import('/node_modules/.vite/deps/three.js')
+      const THREE = await import('/tests/support/browser-three.ts')
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
       const { PointCloud } = await import('/src/scene/pointcloud.ts')
 
@@ -906,7 +906,7 @@ test.describe('Tier 2: Boundary & Corner Cases', () => {
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
       const { SceneEditor } = await import('/src/viewer/editor.ts')
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-      const THREE = await import('/node_modules/.vite/deps/three.js')
+      const THREE = await import('/tests/support/browser-three.ts')
       const editor = new SceneEditor()
       const picked = editor.pick(0, 0, new THREE.PerspectiveCamera())
       return picked
@@ -920,7 +920,7 @@ test.describe('Tier 2: Boundary & Corner Cases', () => {
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
       const { SceneEditor } = await import('/src/viewer/editor.ts')
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-      const THREE = await import('/node_modules/.vite/deps/three.js')
+      const THREE = await import('/tests/support/browser-three.ts')
       const editor = new SceneEditor()
 
       const mesh = new THREE.Mesh()
@@ -953,7 +953,7 @@ test.describe('Tier 2: Boundary & Corner Cases', () => {
     await page.goto(`${BASE}/viewer.html`, { waitUntil: 'domcontentloaded' })
     const cameraPosChanged = await page.evaluate(async () => {
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-      const THREE = await import('/node_modules/.vite/deps/three.js')
+      const THREE = await import('/tests/support/browser-three.ts')
       const scene = new THREE.Scene()
       const box = new THREE.Mesh(new THREE.BoxGeometry(0.0001, 0.0001, 0.0001))
       scene.add(box)

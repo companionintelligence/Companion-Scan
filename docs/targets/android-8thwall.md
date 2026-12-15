@@ -17,8 +17,8 @@ starts on the 8th Wall engine and never on the phone's ARCore session.
   WebXR, which the Android WebView does not have.
 - The launcher shows it as **Scan 8W**, with a badged icon: `mobile/android/app/build.gradle` lays
   `src/runtime-8thwall/res` over `src/main` when the web bundle names this runtime.
-- The package ID is `com.companionintelligence.scan.eighthwall`; the Scan server setting, sign-in,
-  permissions and notices follow the default shell (`mobile/tests/native-config.test.mjs`).
+- Scan 8W uses `com.companionintelligence.scan.eighthwall` for its package and sign-in scheme.
+  `ExampleInstrumentedTest.onlyThisVariantsSignInReturnOpensTheApp` checks the return on Android.
 
 ## Old phones
 

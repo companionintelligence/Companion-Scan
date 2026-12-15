@@ -1,6 +1,7 @@
 package com.companionintelligence.scan.quest.upload
 
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
@@ -28,6 +29,11 @@ class HttpsTestServer {
     private var closed = false
 
     fun scanClient(path: String = "/") = ScanServerClient(server.url(path), client)
+
+    /** The required fields of tests/fixtures/scan-contract/session-finalize.json. */
+    fun finalized(sessionId: String, count: Int) = MockResponse().setHeader("Content-Type", "application/json").setBody(
+        """{"sessionId":"$sessionId","keyframeCount":$count,"finalizedAt":"2026-12-02T10:15:31.000Z","glbFilename":null}""",
+    )
 
     fun close() {
         if (closed) return

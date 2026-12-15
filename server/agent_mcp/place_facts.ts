@@ -21,6 +21,7 @@
  * Nothing here decides what may leave the server: ./mcp_server.ts passes every answer through the scan assist
  * redaction (server/assist/assist_redaction.ts) before an agent sees it.
  */
+import type { QuestFrameTags } from '../../src/shared/quest-frame-tags.ts'
 import { createHash } from 'node:crypto'
 import { pointInPolygon } from '../../src/ar/scene-geometry.ts'
 import { defaultCategoryForTag } from '../../src/shared/scene-labels.ts'
@@ -28,7 +29,7 @@ import { earliestSighting, objectKey, resolveEdits, type ResolvedObject, type Re
 import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
 import type { ScaleKind } from '../../src/world/scale-mode.ts'
 import type {
-  FloorPlanUnits, ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingObservation, WorldProject,
+  FloorPlanFile, FloorPlanUnits, ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingObservation, WorldProject,
 } from '../../src/world/types.ts'
 import { floorPlanUnitsFor, scenePlanSource } from '../floor_plan.ts'
 import { buildInventory, type InventoryCategorySource, type InventoryRow, type InventoryScan } from '../inventory.ts'
@@ -44,6 +45,8 @@ import {
   placementBasis, type PositionFigure, round, type SizeValue, weakestBasis,
 } from './answer_contract.ts'
 
+import type { ReviewedPhotoCandidate } from './spatial_candidates.ts'
+
 export { SQFT_PER_M2 } from './answer_contract.ts'
 
 /** One scan as the agent tools read it: the world's entry, its upload sidecar, and what else the server has on disk. */
@@ -55,11 +58,17 @@ export interface ScanInput {
    * The floor-plan job's headline numbers (`<base>.floor-plan.json`), when it has run, with the units the plan is in.
    * `outlines` are its rooms' floor outlines as (x, z) in the scan's frame, when the plan is drawn in that frame.
    */
-  floorPlan?: { areaM2: number; roomCount: number; disclaimer?: string; units?: FloorPlanUnits; outlines?: FloorOutlines } | null
+  floorPlan?: { areaM2: number; roomCount: number; disclaimer?: string; units?: FloorPlanUnits; outlines?: FloorOutlines; plan?: Partial<FloorPlanFile> } | null
   /** Where the camera went, on the floor plane (x, z), in the scan's own frame. */
   cameraPath?: ReadonlyArray<{ x: number; z: number }>
+  /** Lowest camera centre along a path in the same coordinate frame, when recorded. */
+  minimumCameraY?: number
   /** How many camera frames the scan's session keeps: get_scan_photo's `frame` runs from 0 to one less. */
   frameCount?: number
+  /** Only validated detections on retained photos, never the unfiltered sidecar. */
+  photoTags?: QuestFrameTags[]
+  /** Loaded only for a geometry grant's explicit request to include provisional 3D centres. */
+  loadPhotoCandidates?: () => Promise<ReviewedPhotoCandidate[]>
   /** What one unit of the scan's session is worth, resolved as its floor plan resolves it; absent: the manifest's. */
   scaleKind?: ScaleKind
 }
@@ -386,13 +395,14 @@ function inventoryScan(input: ScanInput, frame: PositionFrame): InventoryScan {
 }
 
 /**
- * An object a person placed by hand that no Thing holds (an inventory row with no Thing), where they put it. Nothing a
- * scan saw is its evidence, so it cites no sighting.
+ * An object a person added to the inventory. A reviewed photo proposal cites its
+ * revision-bound candidate and keeps low confidence until the person moves it.
  */
-function addedThing(row: InventoryRow, frame: PositionFrame, units: FrameUnits): PlaceThing | null {
+function addedThing(row: InventoryRow, frame: PositionFrame, units: FrameUnits, photoIds: ReadonlyMap<string,string>): PlaceThing | null {
   if (!row.position) return null
   const { fields, facts, factSources } = taggedAs(row)
-  const how = placementBasis('manual')
+  const proposal = !row.moved ? photoIds.get(row.id) : undefined
+  const how = proposal ? { basis: 'user', confidence: 'low', method: 'photo-triangulation' } as const : placementBasis('manual')
   const size = sizeFigure(facts, factSources, [])
   const { x, y, z } = row.position
   const object: PlaceObject = {
@@ -402,7 +412,7 @@ function addedThing(row: InventoryRow, frame: PositionFrame, units: FrameUnits):
     needsReview: false,
     observations: [],
     scanIds: [row.scanId],
-    position: { ...lengthFigure(units, { x: round(x), y: round(y), z: round(z) }, how.basis, how.method, how.confidence, []), frame },
+    position: { ...lengthFigure(units, { x: round(x), y: round(y), z: round(z) }, how.basis, how.method, how.confidence, proposal ? [proposal] : []), frame },
     ...(size ? { size } : {}),
   }
   return { object, sightings: [], ...(facts ? { facts } : {}), ...(factSources ? { factSources } : {}) }
@@ -471,6 +481,14 @@ export function placeObjects(
   }
   const scansNotMatched: string[] = []
   const editPatches = world.editPatches ?? []
+  const photoIds = new Map<string, string>()
+  for (const patch of editPatches) {
+    if (patch.scope !== 'object' || !patch.scanId || patch.create?.placedFrom !== 'editor-photo') continue
+    const prefix = patch.scanId + ':user-'
+    if (patch.targetId.startsWith(prefix) && /^pc-[a-f0-9]{32}$/.test(patch.targetId.slice(prefix.length))) {
+      photoIds.set(patch.targetId, patch.targetId.slice(prefix.length))
+    }
+  }
   const ends = walkEnds(scans)
   const walkOf = (scanId: string) => ends.get(scanId) ?? scanId
   // The saves of one walk hold the same sightings: one that is left out is counted for the first of them only.
@@ -501,7 +519,7 @@ export function placeObjects(
       if (row) things.push(toPlaceThing(row, edits.things.get(thing.thingId)!, frame, placements, units))
     }
     for (const row of rows) {
-      const added = row.thingId === null ? addedThing(row, frame, units) : null
+      const added = row.thingId === null ? addedThing(row, frame, units, photoIds) : null
       if (added) things.push(added)
     }
   }
@@ -575,6 +593,12 @@ export function placeObjects(
   if (leftOut > 0) {
     notes.push(`${leftOut} sighting${leftOut === 1 ? ' was' : 's were'} left out because the scan could not measure where ${leftOut === 1 ? 'it' : 'they'} stood.`)
   }
+  if (things.some(t => t.object.position.method === 'photo-triangulation')) {
+    notes.push('The inventory includes photo estimates approved by a person. Their position evidence identifies the proposal. No object size was inferred from it.')
+  }
+  if (scans.some(input => input.photoTags?.length)) {
+    notes.push('These counts cover positioned objects only. Search unreviewed 2D photo tags with search_sightings. Repeated sightings can show the same item. A zero count cannot establish absence.')
+  }
   if (people.count > 0) notes.push(`${people.count} sighting${people.count === 1 ? ' of a person or a hand was' : 's of people or hands were'} left out: they are not contents of the Place.`)
   if (things.length > 0) {
     notes.push(`Objects come from a small vision model run on the scan's frames: it sometimes names one object twice or sees one that is not there, so treat counts as approximate. Across scans, repeat sightings merge when their centres are within ${MERGE_CENTER_FRACTION} of their boxes' mean longest side (at least ${THING_MATCH_RADIUS_M} m for an estimated box) or their boxes overlap, and within ${THING_MATCH_RADIUS_M} m when either has no box. Within one scan, the estimated floor and the fallback radius are ${THING_SAME_SCAN_RADIUS_M} m.`)
@@ -615,8 +639,9 @@ const frameOf = (object: PlaceObject) =>
  */
 export function countFigure(objects: readonly PlaceObject[]): Figure {
   const frames = new Set(objects.map(frameOf))
-  const doubtful = frames.size > 1 || objects.some((object) => object.needsReview)
-  return figure(objects.length, 'objects', 'estimated', 'thing-count', doubtful ? 'low' : 'medium', objects.flatMap((o) => o.observations))
+  const doubtful = frames.size > 1 || objects.some((object) => object.needsReview || object.position.method === 'photo-triangulation')
+  const evidence = objects.flatMap((o) => o.position.method === 'photo-triangulation' ? o.position.evidence : o.observations)
+  return figure(objects.length, 'objects', 'estimated', 'thing-count', doubtful ? 'low' : 'medium', evidence)
 }
 
 // ── Floor area ─────────────────────────────────────────────────────────────────────────────────────────────────────

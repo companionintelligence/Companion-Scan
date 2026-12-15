@@ -255,6 +255,7 @@ const STAGES: Record<Stage['id'], Stage> = {
       'low-registration-ratio': { code: 'colmap-low-registration', suggestion: 'Too few photos could be placed in 3D. Light the room, aim at detailed surfaces and walk sideways while scanning.' },
       'too-few-points': { code: 'colmap-too-few-points', suggestion: 'The photos share too little detail. Light the room and keep patterned things in view rather than bare walls.' },
       'no-station-baseline': { code: 'colmap-no-station-baseline', suggestion: 'The photos were all taken from one point. Move the tripod to a second spot and capture again.' },
+      'tracking-path-mismatch': { code: 'colmap-tracking-path-mismatch', suggestion: 'The reconstructed path disagrees with tracking. Move sideways slowly and keep the same corners in view across photos. Scan the floor and ceiling along each wall.' },
     },
   },
   lingbot: {

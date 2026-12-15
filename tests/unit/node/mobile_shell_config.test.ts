@@ -336,6 +336,9 @@ const APPLE_DATA_TYPES: ReadonlyArray<readonly [string, string]> = [
   ['Photos or videos', 'NSPrivacyCollectedDataTypePhotosorVideos'],
   ['Audio data', 'NSPrivacyCollectedDataTypeAudioData'],
   ['Precise location', 'NSPrivacyCollectedDataTypePreciseLocation'],
+  ['Coarse location', 'NSPrivacyCollectedDataTypeCoarseLocation'],
+  ['Physical address', 'NSPrivacyCollectedDataTypePhysicalAddress'],
+  ['Other diagnostic data', 'NSPrivacyCollectedDataTypeOtherDiagnosticData'],
   ['Environment scanning', 'NSPrivacyCollectedDataTypeEnvironmentScanning'],
   ['Other user content', 'NSPrivacyCollectedDataTypeOtherUserContent'],
   ['Other data', 'NSPrivacyCollectedDataTypeOtherDataTypes'],
@@ -378,12 +381,13 @@ test('the iOS privacy manifest declares the data PRIVACY.md section 9 tells Appl
   assert.ok(answered.every((entry) => !entry.NSPrivacyCollectedDataTypeTracking), 'nothing is used for tracking')
 })
 
-// App Store Connect's App Privacy answers name these nine; the manifest and section 9's table give the same set.
-test('the iOS privacy manifest declares the nine data types that App Store Connect lists', () => {
+// Pin the operator-hosted release profile separately from the documentation comparison above.
+test('the iOS privacy manifest declares the twelve data types in the proposed operator-hosted profile', () => {
   const declared = (privacyManifest().NSPrivacyCollectedDataTypes as Array<{ NSPrivacyCollectedDataType: string }>)
     .map((entry) => entry.NSPrivacyCollectedDataType.replace('NSPrivacyCollectedDataType', ''))
   assert.deepEqual(declared.sort(), [
-    'AudioData', 'EmailAddress', 'EnvironmentScanning', 'Name', 'OtherDataTypes', 'OtherUserContent', 'PhotosorVideos', 'PreciseLocation', 'UserID',
+    'AudioData', 'CoarseLocation', 'EmailAddress', 'EnvironmentScanning', 'Name', 'OtherDataTypes', 'OtherDiagnosticData',
+    'OtherUserContent', 'PhotosorVideos', 'PhysicalAddress', 'PreciseLocation', 'UserID',
   ])
 })
 
@@ -395,6 +399,13 @@ test("the iOS privacy manifest's required-reason APIs are the splat solve's, as 
   ])
   const privacy = read('docs/operations/PRIVACY.md').replace(/\s+/g, ' ')
   assert.match(privacy, /system boot time 35F9\.1, file timestamps C617\.1, disk space E174\.1/)
+})
+
+test('the iOS prompts explain local QR reading, optional depth, geocoding and sound on upload', () => {
+  const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
+  assert.match(String(info.NSCameraUsageDescription), /QR.*on this device.*LiDAR.*depth points.*server/i)
+  assert.match(String(info.NSLocationWhenInUseUsageDescription), /server.*if you agree.*coordinates.*OpenStreetMap Nominatim/i)
+  assert.match(String(info.NSMicrophoneUsageDescription), /upload.*sound.*server/i)
 })
 
 // ── No motion prompt on iOS ──────────────────────────────────────────────────

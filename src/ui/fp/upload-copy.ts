@@ -37,7 +37,7 @@ export const UPLOAD_COPY = {
 export const UPLOAD_KIND_COPY = {
   video: {
     title: 'Video',
-    intro: 'Film the room on this phone, or choose a video you already have.',
+    intro: 'Film the room or choose a video. Include the floor, walls and ceiling.',
     choose: 'Choose a video',
     before: 'Before you send it',
     none: 'No video chosen.',
@@ -48,7 +48,7 @@ export const UPLOAD_KIND_COPY = {
   },
   photos: {
     title: 'Photos',
-    intro: 'Choose 20 or more photos from all round the room.',
+    intro: 'Choose 20 or more overlapping photos around the room, including the floor and ceiling.',
     choose: 'Choose photos',
     before: 'Before you send them',
     none: 'No photos chosen.',
@@ -61,7 +61,7 @@ export const UPLOAD_KIND_COPY = {
 export const FILM_COPY = {
   back: 'Video',
   title: 'Film now',
-  hint: 'Walk slowly round the room. Keep the phone level.',
+  hint: 'Walk slowly. Tilt down to the floor and up to the ceiling.',
   record: 'Record',
   stop: 'Stop',
   use: 'Use this video',

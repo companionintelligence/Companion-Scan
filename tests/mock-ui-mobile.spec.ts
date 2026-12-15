@@ -13,10 +13,11 @@
  *
  * Runs under the chromium-mock project and needs the Vite and API servers up (npm start):
  *   npx playwright test --project=chromium-mock mock-ui-mobile --workers=1
- * UI_FLOW_SHOTS writes the pictures somewhere else.
+ * Set SCAN_SCREENSHOT_DIR=docs/ui-flow to update the gallery. UI_FLOW_SHOTS points to a mobile-only directory.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { uiFlowPath } from './support/pipeline-screenshot'
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { PLACE_SELECTION_SESSION_KEY } from '../src/shared/storage-keys'
 import { openFinish, saveFrom } from './support/finish'
@@ -24,8 +25,11 @@ import { openYourPlaces } from './support/home'
 import { openScanMore } from './support/scan-more'
 import { startArScan } from './support/start-scan'
 
-// UI_FLOW_SHOTS writes the run somewhere else, so a run that only checks the flow leaves the documented shots alone.
-const SHOTS = process.env['UI_FLOW_SHOTS'] ?? join(process.cwd(), 'docs', 'ui-flow', 'mobile')
+// Ordinary test runs keep their output under Playwright. Both explicit gallery overrides remain supported.
+function mobilePath(filename: string): string {
+  const directory = process.env['UI_FLOW_SHOTS']?.trim()
+  return directory ? join(directory, filename) : uiFlowPath('mobile', filename)
+}
 
 const measurements: Record<string, unknown> = {}
 
@@ -42,7 +46,7 @@ test.use({ ...PHONE, serviceWorkers: 'block' })
 
 const shot = async (page: Page, name: string): Promise<void> => {
   await page.waitForTimeout(400)
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: 'disabled' })
+  await page.screenshot({ path: mobilePath(`${name}.png`), animations: 'disabled' })
 }
 
 // ── The made-up home ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -188,10 +192,6 @@ test.describe.configure({ mode: 'serial' })
 
 test.describe('the phone\'s screens in order', () => {
   test.setTimeout(150_000)
-
-  test.beforeAll(async () => {
-    await mkdir(SHOTS, { recursive: true })
-  })
 
   test('the first run', async ({ page }) => {
     await homeServer(page, { empty: true })
@@ -344,7 +344,9 @@ test.describe('New place on a small phone', () => {
   test.use({ viewport: { width: 375, height: 667 } })
 
   test.afterAll(async () => {
-    await writeFile(join(SHOTS, 'measurements.json'), JSON.stringify(measurements, null, 2) + '\n')
+    const file = mobilePath('measurements.json')
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, JSON.stringify(measurements, null, 2) + '\n')
   })
 
   test('New place at 375x667 and with the keyboard up', async ({ page }) => {

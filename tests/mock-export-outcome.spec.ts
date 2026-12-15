@@ -120,22 +120,24 @@ test.describe('export outcome reporting', () => {
     expect(keys).toEqual([keys[0], keys[0]])
   })
 
-  test('HTTP 400 keeps a local copy without retrying on reconnect', async ({ page }) => {
-    let uploads = 0
-    await routeManualExport(page, (route) => {
-      uploads++
-      return route.fulfill({ status: 400, body: 'invalid scan' })
-    })
-    await scanThenOpenPanel(page)
+  for (const status of [400, 413]) {
+    test(`HTTP ${status} keeps a local copy without retrying on reconnect`, async ({ page }) => {
+      let uploads = 0
+      await routeManualExport(page, (route) => {
+        uploads++
+        return route.fulfill({ status, body: status === 413 ? 'too large' : 'invalid scan' })
+      })
+      await scanThenOpenPanel(page)
 
-    expect(await exportAndReadLabel(page)).toBe('Saved on device')
-    const message = 'Server did not take the scan — it is kept on this phone'
-    await expect(page.locator('#status-text')).toContainText(message)
-    await expect(page.locator('#autosave-status')).toHaveText(message)
-    await expect(page.locator('#export-view-link')).toBeHidden()
-    expect(await reconnect(page)).toEqual([{ state: 'failed', serverFilename: null }])
-    expect(uploads).toBe(1)
-  })
+      expect(await exportAndReadLabel(page)).toBe('Saved on device')
+      const message = 'Server did not take the scan — it is kept on this phone'
+      await expect(page.locator('#status-text')).toContainText(message)
+      await expect(page.locator('#autosave-status')).toHaveText(message)
+      await expect(page.locator('#export-view-link')).toBeHidden()
+      expect(await reconnect(page)).toEqual([{ state: 'failed', serverFilename: null }])
+      expect(uploads).toBe(1)
+    })
+  }
 
   test('a queued-offline upload reads as queued, not failed', async ({ page }) => {
     await page.route('**/upload-scan', (route) => route.fulfill({

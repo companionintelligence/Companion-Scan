@@ -60,12 +60,12 @@ import { asDocument, FakeDocument, FakeEvent, FakeHistory } from '../../support/
 test("Tripod's words are the design's (A27 to A27f)", () => {
   assert.equal(TRIPOD_COPY.title, 'Tripod')
   assert.equal(TRIPOD_COPY.readyHead, 'Stand the tripod where it sees most of the room')
-  assert.equal(TRIPOD_COPY.readyBody, 'Spread the spots around the room and keep them off one straight line. Step out of view, then start.')
+  assert.equal(TRIPOD_COPY.readyBody, 'Spread the spots around the room, away from a straight line. Include the floor and ceiling at each spot. Step out of view.')
   assert.equal(TRIPOD_COPY.turningHead, 'Turning. Stay out of view.')
-  assert.equal(TRIPOD_COPY.turningBody, 'Turn the phone a little at a time, all the way round, or let a motorised head turn it. A photo is taken each time it stops.')
+  assert.equal(TRIPOD_COPY.turningBody, 'Turn in small steps, pausing for each photo. Tilt down to the floor and up to the ceiling. Keep wall edges in view.')
   assert.equal(TRIPOD_COPY.moveBody, 'Carry it a few steps to where it sees the room from another side.')
   assert.equal(TRIPOD_COPY.distanceTitle, 'How far apart are spot 1 and spot 2?')
-  assert.equal(TRIPOD_COPY.distanceBody, 'Measure the floor between them. That one length gives the room its true size.')
+  assert.equal(TRIPOD_COPY.distanceBody, 'Measure along the floor. This helps set the scale if the scan can tell the two spots apart.')
   assert.equal(TRIPOD_COPY.distanceUnits, 'Metres and centimetres. Feet would make the room about three times too big.')
   assert.equal(TRIPOD_COPY.distanceHow, 'A tape is best. A normal step is about three quarters of a metre.')
   assert.equal(TRIPOD_COPY.skipped, 'Right shape, size not known. Measuring spot 1 to spot 2 changes that.')
@@ -84,7 +84,7 @@ test("Tripod's words are the design's (A27 to A27f)", () => {
   assert.equal(spotsBeforeSend(2, 3), '2 of 3 spots. 1 more before you can send.')
   assert.equal(spotRow(1, 5), 'Spot 1. 5 photos.')
   assert.equal(startSpot(3), 'Start spot 3')
-  assert.equal(measuredLine(2.4), 'The room comes back at its true size. Spot 1 to spot 2 is 2.40 m.')
+  assert.equal(measuredLine(2.4), 'Distance saved for scaling. Spot 1 to spot 2 is 2.40 m.')
   assert.equal(spotsReady(3), '3 spots ready to send')
   assert.equal(photosFromSpots(17, 3), '17 photos from 3 spots.')
   assert.equal(sendTo('beta-red'), 'Send to beta-red')
@@ -158,7 +158,10 @@ test('a kept capture remembers its room and its place', () => {
 
 test("an ingest answer says what happened: sent, too big, busy, refused or not answering", () => {
   assert.deepEqual(readIngestAnswer(202, JSON.stringify({ sessionId: 's', scanId: 'c', jobId: 'j', frameCount: 17, droppedBlurry: 3 })), {
-    kind: 'sent', scanId: 'c', sessionId: 's', frameCount: 17, droppedBlurry: 3,
+    kind: 'sent', scanId: 'c', sessionId: 's', frameCount: 17, droppedBlurry: 3, warning: '3 blurry photos skipped.',
+  })
+  assert.deepEqual(readIngestAnswer(202, JSON.stringify({ droppedBlurry: 1, warnings: [null, '  ', '  Same view. ', 'Another warning'] })), {
+    kind: 'sent', scanId: null, sessionId: null, frameCount: null, droppedBlurry: 1, warning: '1 blurry photo skipped. Same view.',
   })
   assert.deepEqual(readIngestAnswer(413, JSON.stringify({ error: 'too big', maxBytes: 2_000_000_000 })), { kind: 'too-big', maxBytes: 2_000_000_000 })
   assert.deepEqual(readIngestAnswer(503, ''), { kind: 'busy' })

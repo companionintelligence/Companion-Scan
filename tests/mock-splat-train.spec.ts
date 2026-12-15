@@ -22,12 +22,10 @@
  *     npx playwright test --project=chromium-mock mock-splat-train
  */
 import { test, expect } from '@playwright/test'
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { pipelineScreenshot } from './support/pipeline-screenshot'
 import { openSplatTools, splatFixtureServed } from './support/splat-specs'
 
 const SCAN_BASE = 'splat-fixture'
-const SCREENSHOT_DIR = join(process.cwd(), 'docs', 'splat-train', 'screenshots')
 
 const API_URL = process.env['API_URL'] ?? ''
 const apiPath = (p: string): string => (API_URL ? `${API_URL}${p}` : p)
@@ -40,7 +38,6 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
 
   test.beforeAll(async () => {
     fixtureReady = await splatFixtureServed(`${SCAN_BASE}.splat-train.manifest.json`)
-    await mkdir(SCREENSHOT_DIR, { recursive: true })
   })
 
   test.beforeEach(() => {
@@ -114,7 +111,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
     await expect(page.locator('#splat-toolbox-section')).toBeVisible()
     await openSplatTools(page)
     await expect(page.locator('#splat-layer-toggle')).toBeVisible()
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'viewer-splat-panel.png'), fullPage: false })
+    await pipelineScreenshot(page, 'splat-train', 'viewer-splat-panel.png')
   })
 
   test('splat-train option appears in the processing-queue dropdown', async ({ page }) => {
@@ -127,7 +124,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
     const options = await select.locator('option').allTextContents()
     expect(options.some((o) => o.toLowerCase().includes('splat'))).toBeTruthy()
     await select.selectOption('splat-train')
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'viewer-job-dropdown-splat.png'), fullPage: false })
+    await pipelineScreenshot(page, 'splat-train', 'viewer-job-dropdown-splat.png')
   })
 
   test('splat layer loads the served .ply into a SplatMesh', async ({ page }) => {
@@ -181,7 +178,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
     expect(result!.status).toBe('ok')
     expect(result!.gaussianCount).toBeGreaterThan(0)
     expect(result!.numSplats).toBeGreaterThan(0)
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'viewer-splat-panel-loaded.png'), fullPage: false })
+    await pipelineScreenshot(page, 'splat-train', 'viewer-splat-panel-loaded.png')
   })
 
   test('splat layer prefers the finished compressed artifact and the toolbox shows finish output', async ({ page }) => {
@@ -253,7 +250,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
     await expect(page.locator('#splat-download-sog-link')).toBeVisible()
     await expect(page.locator('#splat-download-sog-link')).toHaveAttribute('href', /\.sog$/)
     await page.locator('#splat-toolbox-section').scrollIntoViewIfNeeded()
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'viewer-splat-finish.png'), fullPage: false })
+    await pipelineScreenshot(page, 'splat-train', 'viewer-splat-finish.png')
   })
 
   test('a failed train surfaces its error and never loads a mesh', async ({ page }) => {

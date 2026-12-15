@@ -264,10 +264,12 @@ export interface FloorPlanManifest extends PipelineManifestBase {
   areaM2?: number
   /** Wall segments the worker kept. */
   wallCount?: number
-  /** Closed room outlines: one at most today (a rectangle, or the convex hull of the wall cells). */
+  /** Closed room outlines. The cloud worker returns at most one supported rectangle or hull. */
   roomCount?: number
-  /** Floor to ceiling, from the height histogram, in `units`. */
+  /** Floor to ceiling in `units`. Omitted if either surface is unsupported. */
   ceilingHeightM?: number
+  /** Surfaces insufficiently observed, or walls insufficient to enclose a footprint. */
+  missingCoverage?: Array<'floor' | 'ceiling' | 'walls'>
   /** "derived, not survey-grade", and the units. Present when 'ok'. */
   disclaimer?: string
   /**
@@ -338,16 +340,16 @@ export interface FloorPlanFile {
   upAxis: 'x' | 'y' | 'z'
   /** The worker's occupancy-grid cell. A 'scene-planes' plan has no grid. */
   gridCellM?: number
-  /** Height of the floor on the up axis. */
-  floorZ: number
-  /** Height of the ceiling on the up axis. Null in a 'scene-planes' plan with no ceiling plane and no wall to read it from. */
+  /** Height of the floor on the up axis, or null without floor support. */
+  floorZ: number | null
+  /** Height of the ceiling on the up axis, or null without ceiling support. */
   ceilingZ: number | null
-  /** Floor to ceiling. Null when the ceiling is not known. */
+  /** Floor to ceiling. Null if either surface is unknown. */
   ceilingHeightM: number | null
-  /** Total area of `rooms`. */
-  areaM2: number
-  /** Total perimeter of `rooms`. */
-  perimeterM: number
+  /** Total area and perimeter of `rooms`, or null without a supported outline. */
+  areaM2: number | null
+  perimeterM: number | null
+  missingCoverage?: FloorPlanManifest['missingCoverage']
   wallCount: number
   walls: FloorPlanWall[]
   rooms: FloorPlanRoom[]

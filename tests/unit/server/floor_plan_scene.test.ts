@@ -227,6 +227,28 @@ test('no plan from a scene with no floor or wall plane, and a "wall" that lies f
   assertFalse('source' in plan, 'a scene that names no runtime is not said to be from one')
 })
 
+function partialWallSidecar() {
+  return { sessionId: 'sess-partial-wall', sceneGraph: { planes: [
+    verticalPlane('patch', 'wall', [-2, -1.5], [2, -1.5], 0.8, 1.6, [0, 1]),
+    horizontalPlane('top', 'ceiling', 2.5, ROOM_CORNERS, true),
+  ] } }
+}
+
+test('the lower edge of a partial wall is not the floor, even with a tracked ceiling', () => {
+  const scene = scenePlanSource(partialWallSidecar())!
+  const plan = buildScenePlan(scene)
+  assertEquals([plan.floorZ, plan.ceilingZ, plan.ceilingHeightM], [null, 2.5, null])
+  assertEquals([plan.areaM2, plan.perimeterM], [null, null])
+  assertEquals(plan.missingCoverage, ['floor', 'walls'])
+  const svg = renderFloorPlanSvg(plan)
+  assert(svg.includes('Height unavailable'))
+  assert(svg.includes('Area unavailable'))
+  assertFalse(svg.includes('>N</text>'))
+  assertEquals(summarizePlan(JSON.stringify(plan)), {
+    wallCount: 1, roomCount: 0, missingCoverage: ['floor', 'walls'], disclaimer: SCENE_PLAN_DISCLAIMER,
+  })
+})
+
 test('a value farther out than a room leaves out its plane, volume or detection, and the plan is the room\'s as before', () => {
   const room = buildScenePlan(scenePlanSource(roomSidecar())!)
   // review C1: one detection 1e18 m away (finite, so it reads as a position) stretched the plan and hung its drawing.
@@ -509,14 +531,18 @@ test('an upload whose sidecar puts a detection 1e18 m away gets the room\'s plan
 test('FLOORPLAN_AUTO=0 queues nothing on upload, and the Generate button still draws the plan from the planes', async () => {
   const server = await startServer({ FLOORPLAN_AUTO: '0' })
   try {
-    const filename = await upload(server, 'scene-room.glb', roomSidecar())
+    const filename = await upload(server, 'partial.glb', partialWallSidecar())
     const before = await settledJobs(server)
     assertEquals(before.filter((job) => job.type === 'floor-plan').length, 0, 'none queued by the upload')
     const queued = await server.post('/worlds/default/jobs', { type: 'floor-plan', scanId: scanIdFor(filename) })
     assertEquals(queued.status, 202, queued.text)
     const done = (await settledJobs(server)).find((job) => job.jobId === queued.json<WorldJob>().jobId)!
     assertEquals(done.status, 'completed', `${done.error ?? done.result}\n${server.log()}`)
-    assertEquals((done.artifacts?.find((a) => a.type === 'floor-plan')?.metadata as { tool?: string } | undefined)?.tool, 'scene-planes')
+    const metadata = done.artifacts?.find((a) => a.type === 'floor-plan')?.metadata
+    assertEquals(metadata?.['tool'], 'scene-planes')
+    assertEquals(metadata?.['missingCoverage'], ['floor', 'walls'])
+    assertEquals(metadata?.['ceilingHeightM'], null)
+    assertEquals(metadata?.['areaM2'], null)
   } finally {
     await server.stop()
   }

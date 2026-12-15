@@ -254,7 +254,11 @@
                   <div class="processing-step"><div><strong>1. Prepare</strong><span>Not built yet: indexing and layer extraction. Adds no-op notes to the job list.</span></div><button class="job-btn" data-workflow="prepare" aria-describedby="job-target-guided">Prepare</button></div>
                   <div class="processing-step"><div><strong>2. Understand</strong><span>Link durable Things. Semantic analysis is not built yet and adds a no-op note.</span></div><button class="job-btn" data-workflow="understand" aria-describedby="job-target-guided">Understand</button></div>
                   <div class="processing-step"><div><strong>3. Reconstruct</strong><span>Build a dense map or photoreal splat from keyframes.</span></div><button class="job-btn" data-workflow="reconstruct" aria-describedby="job-target-guided">Reconstruct</button></div>
-                  <div class="processing-step"><div><strong>4. Publish</strong><span>Sync Place and Thing context, then prepare an export.</span></div><button class="job-btn" data-workflow="publish" aria-describedby="job-target-guided">Publish</button></div>
+                  <div class="processing-step"><div><strong>4. Publish</strong><span>Send the original model, splat, tags, notes, custom fields and GPS address to Companion Memory. Prepare a world export.</span></div><button class="job-btn" data-workflow="publish" aria-describedby="job-target-guided">Publish</button></div>
+                </div>
+                <div class="processing-step vu-mt-8">
+                  <div><strong>Share counts only</strong><span id="summary-scope">Send common label counts and separate unreviewed photo sightings to Companion Memory. Repeated sightings may show one object. Media, locations and notes stay here.</span></div>
+                  <button type="button" class="job-btn" id="btn-memory-summary" aria-describedby="job-target-guided summary-scope">Send summary</button>
                 </div>
                 <div class="layer-meta" id="processing-flow-status" role="status" aria-live="polite" hidden></div>
               </div>
@@ -845,6 +849,18 @@
           <div id="details-panel-host">
             <div class="details-panel active" id="details-items" role="tabpanel" aria-labelledby="tab-btn-scans">
               <div id="items-panel-content">
+                <section id="frame-tags" class="edit-section" aria-label="Saved photo tags" hidden>
+                  <span class="items-eyebrow">Photo tags</span>
+                  <div class="frame-tags-summary"></div>
+                  <div class="frame-tags-nav">
+                    <button class="job-btn" type="button" data-frame="previous" aria-label="Previous tagged photo">Previous</button>
+                    <strong class="frame-tags-counter" aria-live="polite"></strong>
+                    <button class="job-btn" type="button" data-frame="next" aria-label="Next tagged photo">Next</button>
+                  </div>
+                  <div class="frame-tags-stage" hidden></div>
+                  <ol aria-label="Detected objects and confidence"></ol>
+                  <button class="job-btn" type="button" data-frame="toggle">Show photo</button>
+                </section>
                 <div class="items-intro">
                   <span class="items-eyebrow">Identified Things</span>
                 </div>

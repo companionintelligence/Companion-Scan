@@ -342,13 +342,6 @@ class AppSettingsTest {
     }
 
     @Test
-    fun theAccountPageAsksForACodeByItselfOnlyOnce() {
-        assertFalse("a first run", settings().accountOffered)
-        settings().accountOffered = true
-        assertTrue("later launches wait for New code", settings().accountOffered)
-    }
-
-    @Test
     fun theStylusIsOffUntilSetAndKeptForTheNextLaunch() {
         assertEquals("a first run", Stylus.OFF, settings().stylus)
         settings().stylus = Stylus.LEFT_HAND

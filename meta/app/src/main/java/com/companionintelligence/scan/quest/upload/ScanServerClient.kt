@@ -131,17 +131,37 @@ class ScanServerClient(
             .post(form)
             .tag(SentAs::class.java, sentAs)
             .build()
-        return call(request, watcher) { CallResult.Ok(Unit) }
+        // A proxy can return its sign-in page with HTTP 200. Only credit the frame the server acknowledged.
+        return call(request, watcher) { body ->
+            val reply = runCatching { Json.parseToJsonElement(body) }.getOrNull() as? JsonObject
+            if (reply?.get("ok") == JsonPrimitive(true) && reply["index"] == JsonPrimitive(index)) {
+                CallResult.Ok(Unit)
+            } else {
+                CallResult.Fail("The server did not confirm keyframe $index", null, FailKind.BAD_RESPONSE)
+            }
+        }
     }
 
-    fun finalizeSession(sessionId: String, watcher: CallWatcher? = null): CallResult<Unit> = call(
+    /** The server may have stored more frames than it acknowledged if an answer was lost, but never fewer. */
+    fun finalizeSession(sessionId: String, watcher: CallWatcher? = null, minimumKeyframes: Int = 0): CallResult<Unit> = call(
         Request.Builder()
             .url(ServerAddress.route(baseUrl, "sessions", sessionId, "finalize"))
             .post(FINALIZE_QUEST_JSON.toRequestBody(JSON))
             .tag(SentAs::class.java, sentAs)
             .build(),
         watcher,
-    ) { CallResult.Ok(Unit) }
+    ) { body ->
+        val record = runCatching { Json.parseToJsonElement(body) }.getOrNull() as? JsonObject
+        val count = (record?.get("keyframeCount") as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toIntOrNull()
+        val finalizedAt = (record?.get("finalizedAt") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        when {
+            record?.get("sessionId") != JsonPrimitive(sessionId) || finalizedAt.isNullOrBlank() || count == null || count < 0 ->
+                CallResult.Fail("The server did not confirm this session", null, FailKind.BAD_RESPONSE)
+            count < minimumKeyframes ->
+                CallResult.Fail("The server kept only $count of $minimumKeyframes confirmed keyframes", null, FailKind.BAD_RESPONSE)
+            else -> CallResult.Ok(Unit)
+        }
+    }
 
     /**
      * The status of a DELETE (0 when no answer came), what the server said, and whether the answer is the route's own

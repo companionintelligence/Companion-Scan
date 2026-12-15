@@ -44,6 +44,7 @@
       <div class="eyebrow">Companion Intelligence</div>
       <div class="title">WebXR Scanner</div>
       <p class="status" id="xr-status">Checking WebXR support…</p>
+      <div id="xr-account" hidden></div>
       <nav class="actions">
         <a class="btn primary" id="btn-start" href="/?ar=webxr">Start WebXR Scan</a>
         <a class="btn is-hidden" id="btn-helloxr" href="https://apps.apple.com/us/app/helloxr/id6757726359">Get HelloXR for iOS</a>
@@ -52,7 +53,8 @@
       </nav>
     </main>
 
-    <script>
+    <script type="module">
+      import { offersSignIn } from '/src/ui/xr-account.ts'
       // Detect WebXR immersive-ar.  When available (HelloXR on iOS, Quest
       // browser, Android Chrome), forward straight into the scanner in
       // forced-WebXR mode; otherwise explain how to get a WebXR browser.
@@ -80,6 +82,10 @@
           try {
             const supported = await navigator.xr.isSessionSupported('immersive-ar')
             if (supported) {
+              if (await offersSignIn) {
+                statusEl.textContent = 'WebXR AR is available. Sign in to save your scans or start without signing in.'
+                return
+              }
               statusEl.innerHTML = '<strong>WebXR AR is available.</strong> Opening scanner…'
               location.replace(scannerUrl())
               return

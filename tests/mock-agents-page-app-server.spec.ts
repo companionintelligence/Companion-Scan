@@ -12,11 +12,11 @@ import { test, expect, type Route } from '@playwright/test'
 
 const SERVER = 'https://scan.example.test'
 const SESSION = 'app-session-1'
-const VIEW_KEY = 'view-kitchen-1'
+const VIEW_KEY = 'viewer-facts-kitchen-1'
 
 interface Seen { method: string; path: string; authorization: string | null; protocol: string | null; rpc: string | null }
 
-async function answer(route: Route, seen: Seen[]): Promise<void> {
+async function answer(route: Route, seen: Seen[], place = 'kitchen'): Promise<void> {
   const request = route.request()
   const url = new URL(request.url())
   const cors = {
@@ -37,7 +37,10 @@ async function answer(route: Route, seen: Seen[]): Promise<void> {
   })
   const json = (value: unknown, status = 200) => route.fulfill({ status, headers: { ...cors, 'Content-Type': 'application/json' }, body: JSON.stringify(value) })
   if (url.pathname === '/worlds') return json([{ shareSlug: 'kitchen', name: 'Kitchen', scanCount: 2 }])
-  if (url.pathname === '/worlds/kitchen/share') return json({ links: { viewer: `${SERVER}/viewer?world=kitchen&token=${VIEW_KEY}` } })
+  if (url.pathname === '/worlds/kitchen/members') {
+    if (request.method() === 'POST') return json({ token: VIEW_KEY, member: { agentScope: 'facts', expiresAt: '2099-01-01' } }, 201)
+    return json({ assigned: true, scans: 2, enabled: true, members: [] })
+  }
   // As the Scan server answers a request with no key, agent access being on: its own 401, as a JSON-RPC error.
   if (url.pathname === '/api/mcp' && request.method() === 'GET') return json({ jsonrpc: '2.0', error: { code: -32001, message: 'Companion Scan needs a key.' }, id: null }, 401)
   if (url.pathname === '/api/mcp' && rpc) {
@@ -45,7 +48,7 @@ async function answer(route: Route, seen: Seen[]): Promise<void> {
     if (rpc.method === 'initialize') return reply({ protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'companion-scan', version: '0' } })
     if (rpc.method === 'tools/list') return reply({ tools: [{ name: 'describe_place' }] })
     if (rpc.method === 'tools/call') {
-      return reply({ structuredContent: { objectCount: { value: 3 }, floorArea: { area: null }, seating: { seats: { value: 4 } } } })
+      return reply({ structuredContent: { place, objectCount: { value: 3 }, floorArea: { area: null }, seating: { seats: { value: 4 } } } })
     }
   }
   return json({ error: 'not found' }, 404)
@@ -81,14 +84,16 @@ test.describe('the Connect an AI agent page in the Android app', () => {
     await expect(page.locator('#endpoint')).toHaveText(`${SERVER}/api/mcp`)
     await expect(page.locator('#places')).toContainText('Kitchen')
     await expect(page.locator('#places')).toContainText('2 scans')
-    await expect(page.locator('#places input[type=checkbox]')).toBeChecked()
+    await expect(page.locator('#places input[type=radio]')).toBeChecked()
+    await expect(page.locator('#copy-snippet')).toBeDisabled()
+    await page.click('#grant-create')
     await page.click('#reveal-snippet')
     await expect(page.locator('#client-snippet')).toContainText(`${SERVER}/api/mcp`)
     await expect(page.locator('#client-snippet')).toContainText(VIEW_KEY)
 
     // The reads carry the app's sign-in, as the editor's do.
     const reads = seen.filter((s) => s.path.startsWith('/worlds'))
-    expect(reads.map((s) => s.path)).toEqual(expect.arrayContaining(['/worlds', '/worlds/kitchen/share']))
+    expect(reads.map((s) => s.path)).toEqual(expect.arrayContaining(['/worlds', '/worlds/kitchen/members']))
     for (const read of reads) expect(read.authorization).toBe(`Bearer ${SESSION}`)
 
     // Back opens the editor's own file: the app's bundle has no /editor rewrite.
@@ -96,9 +101,12 @@ test.describe('the Connect an AI agent page in the Android app', () => {
 
     await page.click('#test-connection')
     await expect(page.locator('#test-result')).toContainText('Connected: 1 tools (describe_place).')
-    await expect(page.locator('#test-result')).toContainText('Kitchen: no floor area yet; 3 objects; seats 4.')
+    await expect(page.locator('#test-result')).toContainText('Kitchen · no floor area yet · 3 positioned objects · seats 4')
 
     // The test asks as an agent does: with the Place's key, and the protocol version after initialize.
+    const probes = seen.filter((s) => s.path === '/api/mcp' && s.method === 'GET')
+    expect(probes.length).toBeGreaterThan(0)
+    for (const probe of probes) expect(probe.authorization).toBeNull()
     const calls = seen.filter((s) => s.path === '/api/mcp' && s.method === 'POST')
     expect(calls.map((s) => s.rpc)).toEqual(['initialize', 'tools/list', 'tools/call'])
     for (const call of calls) expect(call.authorization).toBe(`Bearer ${VIEW_KEY}`)
@@ -106,4 +114,48 @@ test.describe('the Connect an AI agent page in the Android app', () => {
 
     expect(askedOwnOrigin).toEqual([])
   })
+
+  test('a reply about another Place cannot verify a connection', async ({ page }) => {
+    await page.route(`${SERVER}/**`, (route) => answer(route, [], 'office'))
+    await page.goto('/agents.html?world=kitchen')
+    await page.click('#grant-create')
+    await page.click('#test-connection')
+    await expect(page.locator('#test-result')).toContainText('Could not verify access to Kitchen.')
+    await expect(page.locator('#test-result .ok')).toHaveCount(0)
+  })
+})
+
+test('unassigned scans require explicit filing before granting, and a retry reuses the same Place', async ({ page }) => {
+  let created = 0
+  let moved = 0
+  let issued = 0
+  await page.route('**/worlds', r => r.fulfill({ json: [{ shareSlug: 'default', name: 'Unassigned', scanCount: 1 }] }))
+  await page.route('**/worlds/default/members', r => r.fulfill({ json: {
+    enabled: true, canFile: true, members: [], assigned: false, scans: 1,
+    inventory: [{ scanId: 's1', name: 'Quest Office', taggedPhotos: 15, capturedAt: null }],
+  } }))
+  await page.route('**/projects', r => {
+    created++
+    expect(r.request().postDataJSON()).toEqual({ name: 'Workshop' })
+    return r.fulfill({ status: 201, json: { projectId: 'proj-123' } })
+  })
+  await page.route('**/projects/proj-123/scans/s1', r => {
+    moved++
+    expect(r.request().method()).toBe('PATCH')
+    return r.fulfill({ status: moved === 1 ? 409 : 200, json: { ok: moved > 1 } })
+  })
+  await page.route('**/worlds/project-proj-123', r => r.fulfill({ json: { shareSlug: 'project-proj-123', name: 'Workshop', scans: [{}] } }))
+  await page.route('**/worlds/project-proj-123/members', r => {
+    if (r.request().method() === 'POST') issued++
+    return r.fulfill({ json: { enabled: true, assigned: true, members: [], scans: 1 } })
+  })
+  await page.goto('/agents.html?world=default')
+  await expect(page.locator('#grant-create')).toBeDisabled()
+  await expect(page.getByLabel('Unassigned scan')).toContainText('Quest Office · 15 tagged photos')
+  await page.getByLabel('New Place name').fill('Workshop')
+  await page.getByRole('button', { name: 'Create Place and move scan' }).click()
+  await page.getByRole('button', { name: 'Retry move' }).click()
+  await page.waitForURL('**/agents.html?world=project-proj-123')
+  await expect(page.locator('#grant-create')).toBeEnabled()
+  expect([created, moved, issued]).toEqual([1, 2, 0])
 })

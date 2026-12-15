@@ -3,27 +3,14 @@
 <plist version="1.0">
 <dict>
     <!--
-        DRAFT for the owner. NSPrivacyCollectedDataTypes gives the Apple App Privacy answers of
-        docs/operations/PRIVACY.md section 9, and tests/unit/node/mobile_shell_config.test.ts keeps the two the
-        same: photos or videos, audio data (the sound of a video the person uploads), precise location,
-        environment scanning (the room's planes and meshes a scan carries, and the LiDAR depth points of a scan
-        made with the start screen's LiDAR switch on, which is off by default), other user content, other data,
-        and the Companion Account's email address, name and user id (which sign-in hands the app, on a server
-        with sign-in on), each linked to the person, not used for tracking, and for app functionality.
+        The release disclosure includes sign-in and uploads to operator-managed Scan servers, including
+        reviewer environments. A self-hosted server can have different recipients. Keep these entries,
+        docs/operations/PRIVACY.md section 9 and App Store Connect in sync. The manifest is tested in
+        tests/unit/node/mobile_shell_config.test.ts.
 
-        Those are the answers for a Scan server the developer runs for other people. Who runs it is the owner's
-        decision (PRIVACY.md section 1). If each person runs their own, the developer collects none of it
-        (section 9), though the precise location still goes to a third party, OpenStreetMap Nominatim, for the
-        street-address lookup (section 7). Change this list, PRIVACY.md and App Store Connect's answers together.
-
-        Not declared, for the owner and counsel to settle (PRIVACY.md section 10): the map area a tile host
-        learns from its tiles (section 7), and whether a Place's address is Apple's "physical address" rather
-        than other data.
-
-        Before any App Store build:
-        - settle those, then make the App Privacy answers in App Store Connect match this list;
-        - run Xcode's privacy report on an archive, to see which required-reason APIs the app and its SDKs use,
-          and add their reasons to NSPrivacyAccessedAPITypes.
+        Location includes approximate fixes, and an address saved with a Place may be a home address.
+        Other diagnostic data covers the optional remote log sent to a configured Scan server.
+        Verify the Xcode privacy report and every embedded SDK against each distribution archive.
 
         The reasons below are for the on-device splat solve (mobile/ios/SplatKit) and the MLX it links
         statically, which ships no manifest of its own:
@@ -65,6 +52,42 @@
         <dict>
             <key>NSPrivacyCollectedDataType</key>
             <string>NSPrivacyCollectedDataTypePreciseLocation</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeCoarseLocation</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypePhysicalAddress</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
             <key>NSPrivacyCollectedDataTypeLinked</key>
             <true/>
             <key>NSPrivacyCollectedDataTypeTracking</key>

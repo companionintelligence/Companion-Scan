@@ -135,14 +135,14 @@ const scanRequests = new WeakMap<Page, string[]>()
 /**
  * Mocks the world API the page reads and writes. The POST answers like the server does: the saved
  * patch plus the world with it in its log. With `refuseSaves`, every POST is refused, to test the revert path;
- * with `refuseFirstAfterMs`, only the first, and that long after it was sent. With
+ * with `refuseFirstAfter`, only the first, once the test releases the response. With
  * `renamedElsewhere`, another editor renamed the chair after the page read the world: the first POST
  * is refused 409 with that patch as the conflict and the world as it is now, as the patches route
  * answers (TAM-7), and later POSTs are saved into that world.
  */
 async function mockWorldApi(
   page: Page,
-  options: { refuseSaves?: boolean; refuseFirstAfterMs?: number; renamedElsewhere?: boolean; world?: () => Record<string, unknown> } = {},
+  options: { refuseSaves?: boolean; refuseFirstAfter?: Promise<void>; renamedElsewhere?: boolean; world?: () => Record<string, unknown> } = {},
 ): Promise<CapturedPatch[]> {
   const fixture = options.world ?? worldFixture
   const saved: Array<Record<string, unknown>> = []
@@ -166,8 +166,8 @@ async function mockWorldApi(
     if (request.method() === 'POST') {
       const body = request.postDataJSON() as Record<string, unknown>
       captured.push({ url: request.url(), authorization: request.headers()['authorization'] ?? null, noQueue: request.headers()['x-companion-no-queue'] ?? null, body })
-      const late = captured.length === 1 ? options.refuseFirstAfterMs : undefined
-      if (late !== undefined) await new Promise((done) => setTimeout(done, late))
+      const late = captured.length === 1 ? options.refuseFirstAfter : undefined
+      if (late !== undefined) await late
       if (options.refuseSaves || late !== undefined) {
         await route.fulfill({ status: 403, contentType: 'text/plain', body: 'editor role required' })
         return
@@ -204,6 +204,8 @@ async function aim(page: Page, hand: Hand, at: Vector): Promise<void> {
     controller.position.set(x, y, z)
     controller.quaternion.set(0, 0, 0, 1)
   }, [hand, at] as const)
+  // Let the runtime publish the new ray before the trigger event, as for hands.
+  await frames(page)
 }
 
 async function pressButton(page: Page, hand: Hand, id: 'trigger' | 'squeeze', value: 0 | 1): Promise<void> {
@@ -524,7 +526,9 @@ test.describe('headset world editor on the emulated Quest', () => {
   })
 
   test('a save refused while a later one waits leaves the marker as the server has it', async ({ page }) => {
-    const captured = await mockWorldApi(page, { refuseFirstAfterMs: 1500 })
+    let refuse!: () => void
+    const refuseFirstAfter = new Promise<void>(resolve => { refuse = resolve })
+    const captured = await mockWorldApi(page, { refuseFirstAfter })
     await enterVr(page)
     await aim(page, 'right', AT_CHAIR)
     await frames(page)
@@ -537,6 +541,8 @@ test.describe('headset world editor on the emulated Quest', () => {
       await frames(page)
     }
     await expect.poll(async () => (await markers(page))[0].label).toBe('sofa')
+    await expect.poll(() => captured.length).toBe(1)
+    refuse()
     await expect.poll(() => captured.length).toBe(2)
     await expect.poll(async () => (await card(page)).status).toBe('Saved label sofa.')
     expect((await markers(page))[0].label, 'the refused change does not take the saved one with it').toBe('sofa')
@@ -620,7 +626,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     const captured = await mockWorldApi(page)
     await page.goto(`/xr-world.html?world=${SLUG}`)
     await expect(page.locator('#world-name')).toHaveText('Headset fixture', { timeout: 30_000 })
-    await expect(page.locator('#xr-status')).toContainText(/WebXR is not available|cannot start an immersive VR session/)
+    await expect(page.locator('#xr-status')).toContainText(/WebXR is not available|cannot start an immersive VR session/, { timeout: 30_000 })
     await expect(page.locator('#xr-status')).toHaveAttribute('data-tone', 'error')
     await expect(page.locator('#enter-vr')).toBeDisabled()
     expect(captured).toEqual([])

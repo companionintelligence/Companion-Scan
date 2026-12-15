@@ -25,6 +25,7 @@ val sharedQuestFiles = listOf(
     "capture/KeyframeSelector.kt",
     "capture/YuvFrame.kt",
     "upload/KeyframeMeta.kt",
+    "vision/FrameTag.kt",
 ).map { "com/companionintelligence/scan/quest/$it" }
 
 for (path in sharedQuestFiles) {

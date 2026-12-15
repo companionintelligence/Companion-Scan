@@ -34,7 +34,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { directApiTarget, directApiVerdict, ownTailscaleName } from './lib/preflight-api.mjs'
+import { directApiTarget, directApiVerdict, ownTailscaleName, projectsVerdict } from './lib/preflight-api.mjs'
 import { certificateRow, selectCertificate, servedCertificateRow } from './lib/tailscale-cert.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -69,6 +69,28 @@ async function checkHttp(name, url) {
   } catch (err) {
     record('FAIL', name, `${url}: ${err.cause?.code ?? err.message}`)
     return null
+  }
+}
+
+/** Only Scan's own challenge from a server with sign-in enabled is expected here. */
+async function checkProjects(base) {
+  const name = 'projects api (via proxy)'
+  const url = `${base}/projects`
+  const get = (target) => fetch(target, { redirect: 'error', signal: AbortSignal.timeout(8000) })
+  try {
+    const response = await get(url)
+    const body = await response.json().catch(() => null)
+    let enabled = false
+    if (response.status === 401 && body?.code === 'needs-session') {
+      const auth = await get(`${base}/authenticate/status`)
+      enabled = auth.ok && (await auth.json())?.enabled === true
+    }
+    const verdict = projectsVerdict(response.status, body, enabled)
+    const advice = verdict === 'WARN' ? ' — sign in and check that Places load' :
+      response.status === 200 && verdict === 'FAIL' ? ' — expected a list of Places' : ''
+    record(verdict, name, `${response.status}  ${url}${advice}`)
+  } catch (err) {
+    record('FAIL', name, `${url}: ${err.cause?.code ?? err.message}`)
   }
 }
 
@@ -151,7 +173,7 @@ async function main() {
   // ── Pages a phone or laptop opens ─────────────────────────────────────────
   await checkHttp('scanner page', `${base}/scanner.html?world=default`)
   await checkHttp('smoke page', `${base}/smoke.html`)
-  await checkHttp('editor', `${base}/editor?project=default`)
+  await checkHttp('editor', `${base}/editor?world=default`)
   await checkHttp('webxr page', `${base}/webxr.html`)
 
   // ── Server, through the Vite proxy (the path a phone takes) ───────────────
@@ -161,7 +183,7 @@ async function main() {
     const ready = body?.engineLoadState === 'ready'
     record(ready ? 'PASS' : 'FAIL', 'inference engine', ready ? `${body.model} ready` : `engineLoadState=${body?.engineLoadState ?? 'unknown'}`)
   }
-  await checkHttp('projects api (via proxy)', `${base}/projects`)
+  await checkProjects(base)
   await checkDirectApi(host, ts, health?.status === 200)
 
   // ── Native shells: CORS origins the server must allow ─────────────────────
@@ -178,7 +200,7 @@ async function main() {
       .some((f) => fs.readFileSync(path.join(www, f), 'utf8').includes(base))
     record(built ? 'PASS' : 'WARN', 'shell bundle host', built
       ? `built for ${base}`
-      : `mobile/www was built for another host; rebuild: (cd mobile && VITE_API_BASE=${base} npm run build:web)`)
+      : `No preset for this server found in mobile/www. Choose it in the app, or build with: (cd mobile && VITE_API_BASE=${base} npm run build:web)`)
   } else {
     record('WARN', 'shell bundle', `mobile/www missing; build: (cd mobile && VITE_API_BASE=${base} npm run build:web)`)
   }
@@ -250,7 +272,7 @@ if (host && fails === 0) {
   console.log('\nPhone and laptop URLs:')
   console.log(`  scanner   ${b}/scanner.html?world=default`)
   console.log(`  smoke     ${b}/smoke.html?debug=remote        (run this first: 60-second triage)`)
-  console.log(`  editor    ${b}/editor?project=default         (desktop Place Scan Editor)`)
+  console.log(`  editor    ${b}/editor?world=default         (desktop Place Scan Editor)`)
   console.log(`  webxr     ${b}/webxr.html                     (Android Chrome, Quest)`)
   console.log('\nQR for a phone: npm run qr -- "/smoke.html?debug=remote"')
 }

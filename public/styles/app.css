@@ -1692,9 +1692,9 @@ body.page-scan.is-recording-person #scan-more-btn::after {
 
 .page-scan #onboarding-overlay {
         position: fixed; inset: 0; z-index: 25;
-        display: none; flex-direction: column; align-items: center; justify-content: center;
-        background: rgba(4, 22, 32, 0.94); backdrop-filter: blur(16px);
-        padding: 24px; gap: 18px;
+        display: none; flex-direction: column; align-items: center;
+        background: #041620; overflow-y: auto; overscroll-behavior: contain;
+        padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom)); gap: 18px;
       }
 
 .page-scan #onboarding-overlay.visible { display: flex; }
@@ -1704,7 +1704,10 @@ body.page-scan.is-recording-person #scan-more-btn::after {
         gap: 14px; max-width: 320px; animation: onboard-fade-in 0.3s ease-out;
       }
 
-.page-scan .onboard-step.active { display: flex; }
+/* Auto margins center a short step and collapse when the setup form needs to scroll. */
+.page-scan #onboarding-overlay > * { flex-shrink: 0; }
+.page-scan .onboard-step.active { display: flex; margin-top: auto; width: 100%; overflow-wrap: anywhere; }
+.page-scan #onboard-next-btn { margin-bottom: auto; }
 
 @keyframes onboard-fade-in {
         from { opacity: 0; transform: translateY(12px); }
@@ -3197,7 +3200,7 @@ html:has(> body.page-viewer) {
       .page-viewer #scan-list-empty {
         padding: 32px 14px;
         text-align: center;
-        color: rgba(255,255,255,0.25);
+        color: var(--ci-muted);
         font-size: var(--ci-text-min);
         line-height: 1.6;
       }
@@ -3490,6 +3493,17 @@ html:has(> body.page-viewer) {
       .page-viewer .items-eyebrow { display:block; color:var(--ci-mint); font-size:var(--ci-text-min); font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
       .page-viewer .items-intro h2 { margin:4px 0 3px; color:var(--ci-paper); font-size:16px; letter-spacing:-.02em; }
       .page-viewer .items-intro p { margin:0; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.45; }
+      .page-viewer #frame-tags { font-size: var(--ci-text-min); overflow-wrap: anywhere; }
+      .page-viewer #frame-tags:not([hidden]) { display: grid; gap: 8px; }
+      .page-viewer .frame-tags-summary { color: var(--ci-muted); }
+      .page-viewer .frame-tags-nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+      .page-viewer #frame-tags ol { margin: 0; padding-inline-start: 1.5em; line-height: 1.6; }
+      .page-viewer .frame-tags-stage { position: relative; overflow: hidden; }
+      .page-viewer .frame-tags-stage img { display: block; width: 100%; height: auto; }
+      .page-viewer .frame-tags-stage span {
+        position: absolute; box-sizing: border-box; border: 2px solid #72ddd4; box-shadow: 0 0 0 1px #041620;
+        color: white; font-weight: 800; line-height: 1.2; text-shadow: 0 1px 2px #041620, 0 0 3px #041620;
+      }
       .page-viewer #items-list { display:flex; flex-direction:column; gap:7px; }
       .page-viewer .scene-tree-group { margin:0; border-left:1px solid rgba(114,221,212,.15); }
       .page-viewer .scene-tree-group > *:not(summary) { margin-left:12px; }
@@ -3626,53 +3640,39 @@ html:has(> body.page-viewer) {
         border-color: rgba(114,221,212,0.22);
         background: rgba(114,221,212,0.04);
       }
+      /* Keep every tier legible in the 280px rail, even with larger touch text. */
       .page-viewer .quality-stepper {
-        display: flex;
-        align-items: stretch;
-        gap: 6px;
+        display: grid;
+        gap: 2px;
       }
       .page-viewer .quality-step {
-        /* By the word's own length, so the long middle one is not cut in two. */
-        flex: 1 1 auto;
-        min-width: 0;
-        border: 1px solid rgba(255,255,255,0.1);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 5px;
+        border: 1px solid transparent;
         border-radius: 5px;
-        padding: 6px 5px;
-        background: rgba(255,255,255,0.03);
-        opacity: 0.45;
-        transition: all 0.15s;
+        color: var(--ci-muted);
       }
-      .page-viewer .quality-step.reached { opacity: 1; }
+      .page-viewer .quality-step.reached { color: var(--ci-paper); }
       .page-viewer .quality-step.current {
         border-color: rgba(114,221,212,0.6);
         background: rgba(114,221,212,0.14);
-        box-shadow: 0 0 0 1px rgba(114,221,212,0.25) inset;
+        color: var(--ci-mint);
       }
-      /* Three tiers share a 260 px sidebar, so each label gets about 72 px —
-         and "Reconstructed" is ~78 px at 10px/700. With `nowrap` + ellipsis the
-         middle tier rendered as "Reconstr…", which reads as the app failing to
-         fit its own vocabulary rather than as a deliberate abbreviation. Let it
-         wrap: two short lines cost 12 px of panel height and say the whole word.
-         `min-height` keeps the three steps the same height when only one wraps. */
       .page-viewer .quality-step-label {
         font-size: var(--ci-text-min);
         font-weight: 700;
-        letter-spacing: -0.01em;
-        color: #fff;
-        white-space: normal;
-        overflow-wrap: anywhere;
         line-height: 1.2;
-        min-height: 2.4em;
-        -webkit-hyphens: auto;
-        hyphens: auto;
       }
-      .page-viewer .quality-step.current .quality-step-label { color: #72ddd4; }
       .page-viewer .quality-step-tick {
+        flex: none;
+        width: 1em;
         font-size: var(--ci-text-min);
-        color: rgba(114,221,212,0.85);
-        height: 1.2em;
-        line-height: 1.2em;
+        color: var(--ci-mint);
+        line-height: 1.2;
       }
+      .page-viewer .quality-step-tick:empty::before { content: '○'; color: var(--ci-muted); }
       .page-viewer .quality-blurb {
         font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.55);
@@ -4087,9 +4087,23 @@ html:has(> body.page-viewer) {
         pointer-events: none;
       }
 
+      /* The axes cross the empty-state instructions at the centre of the scene. */
+      .page-viewer #viewer-placeholder:has(.placeholder-action),
+      .page-viewer #viewport:has(#viewer-placeholder:not(.is-hidden)) #loading-overlay {
+        background: var(--ci-deep);
+      }
+
       .page-viewer #viewer-placeholder .icon {
-        font-size: 48px;
-        opacity: 0.2;
+        display: flex;
+        color: var(--ci-mint);
+      }
+      /* Keep the empty Place action above the tools and clear of the compass and scale. */
+      @media (max-width: 720px) and (min-height: 501px) and (max-height: 780px) {
+        .page-viewer #viewer-placeholder { padding: 0 0 calc(244px + env(safe-area-inset-bottom)) 68px; gap: 8px; }
+      }
+      @media (max-height: 500px) {
+        .page-viewer #viewer-placeholder { padding: 68px 0 80px; gap: 6px; }
+        .page-viewer #viewer-placeholder .icon { display: none; }
       }
 
       /* What is wrong or missing has to be readable, and its one button has to be tappable. */
@@ -4552,8 +4566,9 @@ html:has(> body.page-viewer) {
         text-wrap: balance;
         color: rgba(255,255,255,0.8);
         text-align: right;
-        word-break: break-all;
-        font-family: 'SF Mono', 'Fira Code', monospace;
+        overflow-wrap: anywhere;
+        font-family: inherit;
+        font-variant-numeric: tabular-nums;
         font-size: var(--ci-text-min);
       }
 
@@ -4707,7 +4722,7 @@ html:has(> body.page-viewer) {
         }
 
         .page-viewer #inspector-panel {
-          width: min(230px, calc(100% - 16px));
+          width: min(280px, calc(100% - 84px));
           top: 8px;
           right: 8px;
         }
@@ -4778,19 +4793,17 @@ html:has(> body.page-viewer) {
       .page-viewer #workspace-menu #account-chip {
         display: inline-flex;
         align-items: center;
-        min-height: 36px;
-        padding: 0 9px;
+        min-height: 44px;
+        padding: 6px 9px;
         border: 1px solid rgba(255,255,255,.1);
         border-radius: 5px;
-        overflow: hidden;
+        overflow-wrap: anywhere;
         color: var(--ci-muted);
         font-size: var(--ci-text-min);
         font-weight: 700;
         text-decoration: none;
-        text-overflow: ellipsis;
-        white-space: nowrap;
       }
-      .page-viewer #workspace-menu #account-chip::before { content: 'CI'; margin-right: 6px; color: var(--ci-mint); font-size: var(--ci-text-min); letter-spacing: .08em; }
+      .page-viewer #workspace-menu #account-chip::before { content: 'CI'; white-space: nowrap; margin-right: 6px; color: var(--ci-mint); font-size: var(--ci-text-min); letter-spacing: .08em; }
       .page-viewer #workspace-menu #account-chip:hover { color: var(--ci-paper); border-color: rgba(114,221,212,.4); background:rgba(114,221,212,.06); }
 
       .page-viewer #toolbar-session-actions {
@@ -4846,6 +4859,10 @@ html:has(> body.page-viewer) {
         box-shadow: 0 16px 36px rgba(0,0,0,.34);
       }
       .page-viewer .workspace-menu-panel {
+        /* A tailnet hostname and a long account name must not widen the menu. */
+        overflow-wrap: anywhere;
+        max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px));
+        overflow-y: auto;
         position:absolute;
         top:calc(100% + 8px);
         right:0;
@@ -4937,7 +4954,9 @@ html:has(> body.page-viewer) {
         position: absolute;
         top: calc(100% + 8px);
         right: 0;
-        width: 230px;
+        width: 260px;
+        max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px));
+        overflow-y: auto;
         padding: 10px;
         border: 1px solid rgba(114,221,212,.26);
         border-radius: 5px;
@@ -4946,6 +4965,11 @@ html:has(> body.page-viewer) {
       }
       .page-viewer .view-menu-heading { display: block; margin: 1px 2px 7px; color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
       .page-viewer .view-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 4px 9px; border-bottom: 1px solid rgba(255,255,255,.08); color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 700; }
+      .page-viewer #view-filter-objects {
+        min-width: 0; width: 100%; padding: 8px; border-radius: 5px;
+        background: var(--ci-ink); color: var(--ci-paper); border: 1px solid var(--ci-line);
+      }
+      .page-viewer .view-mode-row:has(#view-filter-objects) { flex-direction: column; align-items: stretch; gap: 4px; }
       .page-viewer .view-toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; color: var(--ci-paper); font-size: var(--ci-text-min); cursor: pointer; }
       .page-viewer .view-toggle input { width: 16px; height: 16px; accent-color: var(--ci-mint); }
       /* Spatial Editor v1: job progress bar, View menu layers and actions, share entries, object fields. */
@@ -5070,14 +5094,26 @@ html:has(> body.page-viewer) {
       }
 
       .page-viewer #sidebar-tabs {
+        /* Six names need more than the default 280px sidebar. Wrap on tall screens,
+           and allow a sideways swipe where another row would crowd out the panel. */
         display: flex;
+        flex: none;
+        overflow-x: auto;
         gap: 4px;
         padding: 8px;
         border-bottom: 1px solid var(--ci-line);
       }
 
+      @media (min-height: 501px) {
+        .page-viewer #sidebar-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .page-viewer #sidebar-tabs:has(#tab-btn-places:not([hidden])) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      }
+      @media (min-height: 501px) and (min-width: 410px) and (max-width: 720px) {
+        .page-viewer #sidebar-tabs { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+      }
+
       .page-viewer .sidebar-tab {
-        flex: 1 1 0;
+        flex: 1 0 60px;
         min-width: 0;
         height: 46px;
         min-height: 46px;
@@ -5535,11 +5571,12 @@ html:has(> body.page-viewer) {
         .page-viewer #top-toolbar-title { min-width: 54px; font-size: var(--ci-text-min); }
         /* At that size "Companion" does not fit: the mark keeps to "Scan", and the label says both (viewer.html). */
         .page-viewer #top-toolbar-title > span:first-child { display: none; }
-        .page-viewer .toolbar-project { max-width: 116px; padding: 0 7px; }
-        .page-viewer #toolbar-project-name { max-width: 102px; font-size: var(--ci-text-min); }
+        .page-viewer .toolbar-project { flex: 1; min-width: 44px; min-height: 44px; padding: 0 7px; }
+        .page-viewer #toolbar-project-name { max-width: 100%; font-size: var(--ci-text-min); }
         .page-viewer .toolbar-metrics { display: none; }
         /* The menus keep their words on a phone, under a glyph: a bare glyph is a guess. */
         .page-viewer :is(#view-menu, #share-menu, #workspace-menu) > summary { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 44px; width: 44px; min-height: 44px; padding: 0; font-size: var(--ci-text-min); font-weight: 700; line-height: 1.1; }
+        .page-viewer #workspace-menu > summary { width: max-content; padding-inline: 5px; }
         .page-viewer :is(#view-menu, #share-menu, #workspace-menu) > summary::after { content: none; }
         .page-viewer #view-menu > summary::before { content: '◉'; font-size: max(13px, var(--ci-text-min)); }
         .page-viewer #share-menu > summary::before { content: '↗'; font-size: 14px; }
@@ -5571,6 +5608,8 @@ html:has(> body.page-viewer) {
           position: absolute;
           inset: auto 0 0;
           z-index: 40;
+          max-width: none;
+          background: var(--ci-deep);
           width: 100%;
           min-width: 0;
           height: min(58vh, 500px);
@@ -5639,11 +5678,11 @@ html:has(> body.page-viewer) {
         .page-viewer #sidebar-reopen-tab {
           top: auto;
           bottom: 16px;
-          left: 50%;
+          left: 16px;
           min-height: 44px;
           height: 44px;
           padding: 0 16px;
-          transform: translateX(-50%);
+          transform: none;
           border: 1px solid rgba(114, 221, 212, 0.42);
           border-radius: 999px;
           background: rgba(8, 28, 38, 0.96);
@@ -5749,7 +5788,7 @@ html:has(> body.page-viewer) {
         }
         .page-viewer #hud-controls .hud-btn svg { width: 17px; height: 17px; }
         .page-viewer #tool-dock { order: 1; flex: none; align-self: center; margin: 0; }
-        .page-viewer #tool-dock .hud-icon-btn { min-width: 52px; }
+        .page-viewer #tool-dock .hud-icon-btn { min-width: 48px; padding-inline: 4px; }
         .page-viewer #coord-readout { display: none; }
         /* The info card sits under the banner while there is one. */
         .page-viewer #viewport:has(#banner-slot > :not([hidden])) #inspector-panel { top: 112px; }
@@ -6521,7 +6560,7 @@ html:has(> body.page-viewer) {
   padding: 14px 16px; border-bottom: 1px solid rgba(239,240,240,.12);
 }
 .cs-dialog-head h2 { margin: 0; font-size: 17px; font-weight: 700; color: #eff0f0; }
-.cs-dialog-body { padding: 16px; overflow: auto; display: grid; gap: 14px; font-size: 14px; line-height: 1.55; }
+.cs-dialog-body { padding: 16px; overflow: auto; overflow-wrap: anywhere; display: grid; gap: 14px; font-size: 14px; line-height: 1.55; }
 .cs-dialog-body p { margin: 0; }
 .cs-dialog-body h3 { margin: 4px 0 0; font-size: 14px; font-weight: 700; color: #eff0f0; }
 .cs-dialog-body a { color: #72ddd4; }
@@ -6530,6 +6569,28 @@ html:has(> body.page-viewer) {
   border: 1px solid rgba(114,221,212,.7); background: transparent; color: #72ddd4;
   font: inherit; font-size: 14px; font-weight: 700; -webkit-tap-highlight-color: transparent;
 }
+.cs-pair {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  text-decoration: none; text-align: center; line-height: 1.25; padding-block: 6px;
+}
+.cs-pair > svg { flex: none; }
+.cs-pair-camera {
+  width: min(100%, 35dvh); aspect-ratio: 1; object-fit: cover; justify-self: center;
+  border-radius: 8px; background: #041620;
+}
+.cs-portal-code.cs-pair-code { font: 700 clamp(22px, 7.5vw, 42px)/1.3 ui-monospace, monospace; letter-spacing: .05em; }
+.cs-pair-icon { width: 44px; min-width: 44px; padding: 0; }
+.cs-pair-icon > span { display: none; }
+@media (min-width: 820px) {
+  .page-scan #start-pair { width: auto; border-radius: 24px; padding-inline: 14px; }
+  .page-scan #start-pair > span { display: inline; }
+}
+.cs-enter-code { display: flex; align-items: center; justify-content: center; min-height: 44px; color: var(--ci-accent); }
+.page-scan .ftue-row:has(.ftue-signin + .cs-pair) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-scan .ftue-row .cs-enter-code { flex-basis: 100%; }
+.page-scan .ftue-row .ftue-signin { flex: 1; }
+.page-scan .ftue-control + .cs-pair { margin-left: 8px; vertical-align: middle; }
+.page-viewer #editor-pair { border-radius: 5px; font-size: var(--ci-text-min); padding-inline: 8px; }
 .cs-btn:disabled { opacity: .55; cursor: default; }
 .cs-btn-primary { background: #72ddd4; color: #041620; }
 .cs-btn-quiet { border-color: rgba(239,240,240,.2); color: #eff0f0; }
@@ -6537,7 +6598,7 @@ html:has(> body.page-viewer) {
 .cs-server-form { display: grid; gap: 10px; width: 100%; text-align: left; }
 .cs-server-form label { display: grid; gap: 6px; font-weight: 700; color: #eff0f0; }
 .cs-server-form input {
-  min-height: 44px; padding: 0 12px; border-radius: 5px; font: inherit; font-size: 16px;
+  width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: 5px; font: inherit; font-size: 16px;
   border: 1px solid rgba(239,240,240,.24); background: rgba(4,22,32,.7); color: #eff0f0;
 }
 .cs-server-form input:focus-visible, .cs-btn:focus-visible, .cs-icon-btn:focus-visible { outline: 2px solid #72ddd4; outline-offset: 2px; }
@@ -6846,6 +6907,9 @@ html:has(:where(.page-agents)), .page-agents { background: var(--background); co
 .page-agents .questions li span { margin-right: 8px; }
 .page-agents .btn.copy-question { padding: 2px 10px; font-size: 12px; }
 @media (pointer: coarse) {
+  .page-agents input, .page-agents select, .page-agents textarea, .page-agents #grant-panel select {
+    font-size: 16px !important;
+  }
   .page-agents .tabs button, .page-agents .btn { min-height: 44px; }
   .page-agents .place { min-height: 48px; }
   .page-agents .place input { width: 22px; height: 22px; }
@@ -7456,6 +7520,17 @@ html:has(:where(.page-smoke)), .page-smoke {
 .page-smoke #summary.ok { border-color: rgba(102, 187, 106, 0.5);  background: rgba(102, 187, 106, 0.12); color: var(--ci-ok); }
 .page-smoke #summary.warn { border-color: rgba(255, 204, 128, 0.45); background: rgba(255, 204, 128, 0.1);  color: var(--ci-warning); }
 .page-smoke #summary.fail { border-color: rgba(239, 83, 80, 0.5);    background: rgba(239, 83, 80, 0.12);   color: var(--ci-fail); }
+.page-smoke #sign-in a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  color: var(--ci-accent);
+  font-size: 14px;
+  font-weight: 700;
+}
 .page-smoke #rows {
   border: 1px solid var(--ci-line);
   border-radius: 5px;
@@ -7608,7 +7683,7 @@ html:has(:where(.page-smoke)), .page-smoke {
 .page-viewer .share-menu-panel:popover-open { right: auto; bottom: auto; margin: 0; height: auto; }
 
 @media (max-width: 720px) {
-  .page-viewer #help-menu > summary { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 44px; min-width: 44px; min-height: 44px; padding: 0; font-size: 9px; font-weight: 700; line-height: 1.1; }
+  .page-viewer #help-menu > summary { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 44px; min-width: 44px; min-height: 44px; padding: 0; font-size: var(--ci-text-min); font-weight: 700; line-height: 1.1; }
   .page-viewer #help-menu > summary::after { content: none; }
   .page-viewer #help-menu > summary::before { content: '?'; font-size: 15px; }
   .page-viewer .help-menu-panel { position: fixed; top: calc(64px + env(safe-area-inset-top, 0px)); right: 10px; width: min(300px, calc(100vw - 20px)); }
@@ -7662,6 +7737,7 @@ html:has(:where(.page-smoke)), .page-smoke {
 
 /* Fingers need room: the Edit panel's controls, the scan rows and the inspector get full-size targets. */
 @media (pointer: coarse) {
+  .page-viewer :is(.view-menu-action, .view-toggle, #view-filter-objects, #view-mode-select, .copy-link-btn) { min-height: 44px; }
   .page-viewer .tag-chip { min-height: 40px; padding: 0 12px; font-size: 12px; }
   .page-viewer #catalogue-search { min-height: 40px; }
   .page-viewer #edit-panel-content :is(.job-btn, .transform-btn, .ci-input, .details-input) { min-height: 44px; }
@@ -7700,11 +7776,19 @@ html:has(:where(.page-smoke)), .page-smoke {
   }
 }
 
+/* Fit all five toggles above the compass on a short upright phone. */
+@media (min-height: 501px) and (max-height: 610px) and (max-width: 720px) {
+  .page-viewer #hud-controls { gap: 3px; }
+  .page-viewer #hud-controls .hud-btn { min-height: 44px; padding-block: 2px; gap: 1px; line-height: 1.1; }
+}
+
 /* A small phone held sideways: the two drawer buttons go to the corners and the tools sit between them. */
 @media (max-height: 500px) and (max-width: 720px) {
   .page-viewer #sidebar-reopen-tab { left: max(8px, env(safe-area-inset-left)); bottom: calc(10px + env(safe-area-inset-bottom)); transform: none; }
   .page-viewer #details-reopen-tab { right: max(8px, env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom)); }
   .page-viewer #view-dock { bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .page-viewer #tool-dock { grid-column: 1 / -1; max-width: calc(100% - 252px); flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; }
+  .page-viewer #tool-dock .hud-icon-btn { flex: none; }
   .page-viewer #hud-controls { margin-left: 0; }
   .page-viewer #world-hud { display: none; }
 }
@@ -7726,8 +7810,14 @@ html:has(:where(.page-smoke)), .page-smoke {
   .page-viewer #main-area:has(> #sidebar.collapsed) :is(#measure-area-panel, #photo-viewer) { left: 44px; max-width: calc(100% - 54px); }
 }
 
+/* On a narrow tablet the metrics and both lines of the mark crowd out the Place. */
+@media (min-width: 721px) and (max-width: 810px) {
+  .page-viewer #top-toolbar-title > span:first-child { display: none; }
+  .page-viewer #top-toolbar { gap: 6px; }
+}
+
 /* The narrowest phones give the Place's name the wordmark's room. */
-@media (max-width: 380px) {
+@media (max-width: 410px) {
   .page-viewer #top-toolbar-title { display: none; }
 }
 
@@ -8376,3 +8466,242 @@ body.line-up-body :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-draw
 }
 #sim-open svg { width: 18px; }
 #sim-import-error { font-size: 14px; color: var(--studio-ink); }
+
+/* ===== PAGE: pair (pair.html) ===== */
+.page-pair {
+  color-scheme: dark;
+  margin: 0;
+  background: #041620;
+  color: #f8fafc;
+  font: 1.08rem/1.55 'Manrope', system-ui, sans-serif;
+}
+:where(.page-pair), :where(.page-pair) *, :where(.page-pair) *::before { box-sizing: border-box; margin: 0; }
+.page-pair [hidden] { display: none; }
+.page-pair header, .page-pair main {
+  max-width: 65rem;
+  margin: auto;
+  padding-inline: clamp(1.25rem, 5vw, 4rem);
+}
+.page-pair header, .page-pair footer, .page-pair #actions, .page-pair form {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+  flex-wrap: wrap;
+}
+.page-pair header, .page-pair footer {
+  color: #b5cdd1;
+  justify-content: space-between;
+  font-size: .94rem;
+  padding-block: 1.15rem;
+  overflow-wrap: anywhere;
+}
+.page-pair header a {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  font-weight: 700;
+  font-size: 1.1rem;
+  color: #f8fafc;
+  text-decoration: none;
+}
+.page-pair main {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: clamp(1.5rem, 6vw, 5rem);
+  padding-block: clamp(2rem, 12vh, 8rem) 1.5rem;
+}
+.page-pair h1 {
+  margin: 0 0 1.3rem;
+  font-size: clamp(2rem, 4.7vw, 3.45rem);
+  letter-spacing: -.04em;
+  line-height: 1.1;
+  max-width: 18ch;
+  text-wrap: balance;
+  outline: none;
+}
+.page-pair p { max-width: 49ch; color: #c8dedd; overflow-wrap: anywhere; }
+.page-pair p:empty, .page-pair footer:has(#time:empty):has(#enter[hidden]) { display: none; }
+.page-pair #steps p { margin-top: 1rem; border-left: 3px solid #72ddd4; padding-left: .8rem; font-size: 1rem; }
+.page-pair ol { list-style: none; padding: 0; margin: 1rem 0 0; counter-reset: step; }
+.page-pair li {
+  position: relative;
+  counter-increment: step;
+  padding-left: 2.75rem;
+  margin-block: 1.15rem;
+  color: #c8dedd;
+}
+.page-pair li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  text-align: center;
+  width: 1.85rem;
+  line-height: 1.85rem;
+  border-radius: 50%;
+  font-size: .95rem;
+  background: #0c323c;
+  color: #72ddd4;
+  font-weight: 700;
+}
+.page-pair strong { color: #f8fafc; }
+/* Reserve more room for a distant camera while keeping the fallback and timer close. */
+.page-pair:has(#invitation:not([hidden])) :is(header, main) {
+  max-width: 90rem;
+  padding-inline: clamp(1rem, 3vw, 3rem);
+}
+.page-pair main:has(#invitation:not([hidden])) {
+  column-gap: 3vw;
+  padding-block: 1rem 0;
+}
+.page-pair #invitation:not([hidden]) + footer { margin-top: 1rem; padding-block: .6rem; }
+.page-pair aside {
+  text-align: center;
+  font-size: .94rem;
+  color: #c8dedd;
+  margin-inline: auto;
+  width: min(46vw, 46rem, max(21rem, 100dvh - 16rem), max(12rem, 100dvh - 7rem));
+  align-self: start;
+}
+.page-pair #qr-zoom {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  cursor: zoom-in;
+  color: #72ddd4;
+}
+.page-pair #qr svg { width: 100%; height: auto; display: block; }
+.page-pair #qr-size { display: block; padding-block: .45rem; text-decoration: underline; text-underline-offset: .2em; }
+.page-pair #alternative { text-wrap: balance; }
+.page-pair #fallback, .page-pair output, .page-pair input {
+  display: block;
+  font: 650 1.65rem/1.55 ui-monospace, monospace;
+  letter-spacing: .1em;
+}
+.page-pair output { font-size: clamp(2.25rem, 8vw, 4rem); color: #72ddd4; }
+.page-pair a { color: #72ddd4; text-underline-offset: .2em; }
+.page-pair form { margin-top: 1.5rem; }
+.page-pair label { width: 100%; }
+.page-pair input {
+  background: #0c323c;
+  border: 1px solid #82a4a9;
+  border-radius: .45rem;
+  text-transform: uppercase;
+  padding: .45rem .7rem;
+  max-width: 100%;
+  width: 14rem;
+}
+@media (pointer: coarse) {
+  .page-pair input { font-size: 24px; }
+}
+.page-pair #actions:not(:empty) { margin-top: 1.65rem; }
+.page-pair button, .page-pair #actions a {
+  padding: .75rem 1.2rem;
+  font: inherit;
+  font-weight: 650;
+  background: transparent;
+  color: #c5e8dc;
+  border: 1px solid #55797c;
+  border-radius: .55rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+.page-pair button:hover, .page-pair #actions a:hover { border-color: #c5e8dc; }
+.page-pair button.primary, .page-pair #actions a.primary, .page-pair form button {
+  color: #041620;
+  background: #72ddd4;
+  border-color: transparent;
+}
+.page-pair :is(button, a, input):focus-visible { outline: 3px solid #fbbf24; outline-offset: 4px; }
+.page-pair footer {
+  grid-column: 1 / -1;
+  border-top: 1px solid #32505a;
+  margin-top: 2rem;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 740px) {
+  .page-pair main { grid-template-columns: minmax(0, 1fr); padding-top: 1rem; }
+  .page-pair aside { width: min(100%, 32rem, max(12rem, 100dvh - 11rem)); grid-row: 1; margin-bottom: 1.5rem; }
+  .page-pair ol { margin-top: 1rem; font-size: 1rem; }
+  .page-pair li { margin-block: .85rem; }
+  .page-pair header { gap: .3rem 1rem; }
+  .page-pair #actions:not(:empty) { margin-top: 1rem; }
+}
+
+/* Expanded mode leaves the code, fallback and expiry visible. The page returns
+   to the regular layout whenever the server asks for approval or retires the QR. */
+.page-pair:has(#qr-zoom[aria-expanded="true"]) :is(header, main > section) { display: none; }
+.page-pair main:has(#qr-zoom[aria-expanded="true"]) {
+  max-width: none;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100dvh;
+  padding: .75rem;
+  align-content: center;
+}
+.page-pair #invitation:has(#qr-zoom[aria-expanded="true"]) {
+  width: min(100%, max(12rem, 100dvh - 12rem));
+  margin: auto;
+}
+.page-pair #qr-zoom[aria-expanded="true"] { cursor: zoom-out; }
+.page-pair #invitation:has(#qr-zoom[aria-expanded="true"]) + footer { justify-content: center; margin-top: .5rem; }
+@media (min-aspect-ratio: 4/3) and (min-width: 640px) {
+  .page-pair main:has(#qr-zoom[aria-expanded="true"]) {
+    grid-template-columns: min(100vw - 20rem, 100dvh - 4rem) 16rem;
+    justify-content: center;
+    column-gap: 1.5rem;
+  }
+  .page-pair #invitation:has(#qr-zoom[aria-expanded="true"]) { display: contents; }
+  .page-pair #qr-zoom[aria-expanded="true"] { grid-row: 1 / 3; }
+  .page-pair #qr-zoom[aria-expanded="true"] + #alternative { align-self: end; }
+  .page-pair #invitation:has(#qr-zoom[aria-expanded="true"]) + footer { grid-column: 2; align-self: start; }
+}
+
+/* Browser sign-in before a headset session, including browsers with no camera access. */
+#xr-account { margin-bottom: 12px; }
+#xr-account .cs-pair { width: 100%; border-radius: 8px; font-size: 16px; min-height: 52px; }
+.cs-browser-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; font-size: 16px; }
+.cs-browser-pair [role="alert"] { color: #ffb4a9; }
+.cs-browser-pair .cs-btn { font-size: 16px; min-height: 48px; }
+.cs-browser-pair .cs-server-form input { user-select: text; -webkit-user-select: text; text-transform: uppercase; }
+.cs-browser-pair h3 { border-top: 1px solid var(--ci-line); margin-top: 4px; padding-top: 14px; font-size: 16px; }
+.cs-browser-pair .cs-portal-code { text-align: center; }
+.cs-browser-address { font-size: 14px; line-height: 1.35; text-align: center; }
+.cs-browser-qr { width: min(240px, 100%, max(180px, 31dvh)); justify-self: center; }
+.cs-browser-qr svg { display: block; width: 100%; height: auto; }
+
+/* Approval choices on the computer. The QR stays visible beside them. */
+.page-pair #methods:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+  align-items: center;
+}
+.page-pair #methods a {
+  font-size: .94rem;
+  font-weight: 600;
+  padding: .72rem .78rem;
+  border-radius: .55rem;
+  text-decoration: none;
+  border: 1px solid #32505a;
+}
+.page-pair #methods a[aria-current] { color: #041620; background: #c5e8dc; border-color: #c5e8dc; }
+.page-pair #methods a[href]:hover { border-color: #72ddd4; }
+.page-pair #match { font-size: clamp(1.4rem, 7vw, 3.35rem); }
+.page-pair footer #server { font-size: .85rem; overflow-wrap: anywhere; }
+@media (max-width: 740px) {
+  .page-pair #methods a { padding-inline: .55rem; font-size: .87rem; }
+}
+
+/* Agent grants and revision-bound photo citations. */
+.page-agents #grant-panel { display:grid; gap:12px; padding:16px 0; border-bottom:1px solid var(--line); margin-bottom:16px; }
+.page-agents #grant-panel label { display:grid; gap:4px; font-size:13px; min-width:0; }
+.page-agents #grant-panel select { background:#0a222d; color:inherit; font:inherit; border:1px solid var(--line); border-radius:5px; padding:10px; max-width:100%; }
+.page-agents #grant-panel .row { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
+.page-agents #grant-list .row { padding:10px 0; border-bottom:1px solid var(--line); font-size:13px; align-items:center; }
+.page-agents #grant-panel summary { cursor:pointer; }
+.page-agents #grant-result, .page-viewer #frame-tags li[aria-current] { color:#ffd25e; font-weight:600; }
+.page-viewer #frame-tags .frame-tags-stage span.cited { border:3px solid #ffd25e; background:rgba(251,199,60,.17); color:#fff; }
+.photo-proposal { margin-block: 12px; padding-block: 12px; border-top: 1px solid currentColor; }
+.photo-proposal input { width: 100%; margin-block: 8px; padding: 8px; font: inherit; }
+.photo-proposal .btn { margin: 4px 4px 4px 0; }

@@ -8,6 +8,7 @@
  * Read-only: whoami is asked, never answered by dropping a token.
  */
 import { apiBase, apiCredentials, apiUrl, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from '../shared/api-base.ts'
+import { pairingEnabled, pairLink } from './pair-entry.ts'
 import { loadPortalSession, portalSession } from '../shared/portal-session.ts'
 
 /** The `<body>` data key the state is kept under: `data-account`. Help reads it as SCANNER_ACCOUNT_DATA (./help-page.ts). */
@@ -120,6 +121,28 @@ export async function refreshAccountState(doc: AccountDocument = document, fetch
   const chip = await readAccountState(fetchFn)
   if (mine !== refreshes) return
   keepAccountState(doc, chip)
+
+  // Home's shortcut belongs beside Settings. Keep it out of the walk, the static demo and guest links.
+  if (!('getElementById' in doc)) return
+  const page = doc as Document
+  const bar = page.getElementById('home-topbar')
+  page.getElementById('start-pair')?.remove()
+  if (!bar || chip.state === 'hidden') return
+  let pair: HTMLElement | null = null
+  if (chip.state === 'signed-out' && !isNativeShell()) {
+    // A signed-out browser can receive a grant before asking for XR or camera permissions.
+    const { browserPairOptions } = await import('./browser-pair.ts')
+    const options = await browserPairOptions()
+    if (options) {
+      const { browserPairButton } = await import('./browser-pair-dialog.ts')
+      pair = browserPairButton(options, true)
+    }
+  } else if (await pairingEnabled(page)) {
+    pair = pairLink(page, true)
+  }
+  if (mine !== refreshes || !pair || !bar.isConnected) return
+  pair.id = 'start-pair'
+  bar.insertBefore(pair, bar.lastElementChild)
 }
 
 /**

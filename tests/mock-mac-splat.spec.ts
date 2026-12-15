@@ -9,6 +9,7 @@
  */
 import { gzipSync } from 'node:zlib'
 import { test, expect, type Page } from '@playwright/test'
+import { tinyGlb, tinyPlaceLoaded } from './support/tiny-place'
 
 const SESSION = 'sess-mock-mac-splat'
 const SCAN = 'scan-mac-splat'
@@ -17,8 +18,8 @@ const FRAMES = 20
 /** An SPZ (version 2, no SH) of two large round splats: red above, blue below. */
 function spz(): Buffer {
   const splats: Array<{ position: [number, number, number], color: [number, number, number] }> = [
-    { position: [0, 0.45, 0], color: [0.95, 0.1, 0.1] },
-    { position: [0, -0.45, 0], color: [0.1, 0.2, 0.95] },
+    { position: [0, 1.45, 0], color: [0.95, 0.1, 0.1] },
+    { position: [0, 0.55, 0], color: [0.1, 0.2, 0.95] },
   ]
   const n = splats.length
   const header = Buffer.alloc(16)
@@ -48,7 +49,7 @@ function world() {
       accuracyM: null, geoDistanceM: null, capturedAt: null, pointCount: null, detectionCount: null, layerIndex: [],
       frameSetUrl: `/worlds/default/frames/${SCAN}`, status: 'ready',
     }],
-    things: [], thingObservations: [], members: [], patches: [], comments: [], jobs: [], createdAt: '2026-11-29T00:00:00Z',
+    things: [], thingObservations: [], members: [], editPatches: [], comments: [], jobs: [], createdAt: '2026-11-29T00:00:00Z',
     updatedAt: '2026-11-29T00:00:00Z',
   }
 }
@@ -110,6 +111,8 @@ async function standInServer(page: Page): Promise<{ requested: string[] }> {
   })
   await page.route(/\/projects(\?.*)?$/, (route) => route.fulfill(json([])))
   await page.route(/\/scans\/mac-splat\..*/, (route) => route.fulfill({ status: 404, body: '' }))
+  // A failed GLB load covers the canvas with the empty-state panel. Give both test splats a real floor below them.
+  await page.route(/\/scans\/mac-splat\.glb(\?.*)?$/, (route) => route.fulfill({ contentType: 'model/gltf-binary', body: tinyGlb() }))
   await page.route(`**/sessions/${SESSION}/keyframes/*`, (route) => {
     requested.push(new URL(route.request().url()).pathname)
     return route.fulfill({ contentType: 'image/jpeg', body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) })
@@ -130,6 +133,7 @@ async function openPanel(page: Page): Promise<void> {
   // A shell with no Scan server saved asks for one; this test's server is the page's own origin.
   const dialog = page.locator('dialog[open]')
   if (await dialog.waitFor({ timeout: 3_000 }).then(() => true, () => false)) await page.keyboard.press('Escape')
+  await tinyPlaceLoaded(page)
   await page.locator('.sidebar-tab[data-tab="scans"]').click()
   await page.locator('.scan-item').first().click()
   await page.locator('.sidebar-tab[data-tab="layers"]').click()
@@ -177,6 +181,8 @@ test('the Mac app solves a scan\'s session, draws the splat upright in the scan,
   const status = page.locator('#mac-splat-status')
   const solve = page.locator('#btn-mac-splat-solve')
   await expect(solve).toBeEnabled()
+  // Loading the scan also fetches the frames for its camera path. Check the requests made by Solve separately.
+  const beforeSolve = server.requested.length
   await solve.click()
   await expect(status).toHaveText('Training…')
   await expect(page.locator('#btn-mac-splat-cancel')).toBeVisible()
@@ -191,8 +197,9 @@ test('the Mac app solves a scan\'s session, draws the splat upright in the scan,
   await page.evaluate(() => (window as unknown as { __splatContinue: () => void }).__splatContinue())
   await expect(status).toHaveText('Solved on this Mac: 2 Gaussians from 20 frames in 3 s. Save it to keep it.')
 
-  expect(server.requested[0]).toBe(`/worlds/default/frames/${SCAN}?limit=2000`)
-  expect(server.requested.filter((path) => path.includes('/keyframes/'))).toHaveLength(FRAMES)
+  const requests = server.requested.slice(beforeSolve)
+  expect(requests[0]).toBe(`/worlds/default/frames/${SCAN}?limit=2000`)
+  expect(requests.filter((path) => path.includes('/keyframes/'))).toHaveLength(FRAMES)
   const calls = () => page.evaluate(() => (window as unknown as { __splatCalls: string[] }).__splatCalls)
   expect((await calls()).filter((c) => c === 'splat_solve_frame')).toHaveLength(FRAMES)
   expect(await calls()).not.toContain('splat_solve_discard')

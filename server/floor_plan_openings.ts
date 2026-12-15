@@ -235,7 +235,9 @@ async function roomNamesFor(plan: OpeningPlan, inputs: PlanEstimateInputs): Prom
 export async function readPlanEstimates(parsedPlan: unknown, inputs: PlanEstimateInputs): Promise<PlanEstimates> {
   const plan = openingPlanOf(parsedPlan)
   if (!plan) {
-    const reason = 'the plan has no walls, outlines and floor and ceiling heights to work from.'
+    const reason = isRecord(parsedPlan) && (parsedPlan['floorZ'] === null || parsedPlan['ceilingZ'] === null)
+      ? 'the floor and ceiling must both be visible to estimate openings and room names.'
+      : 'the plan has no walls, outlines and floor and ceiling heights to work from.'
     return { openings: [], openingsSkippedReason: reason, roomNames: [], roomNameSkippedReason: reason }
   }
   const failed = (error: unknown) => `could not be derived: ${error instanceof Error ? error.message : String(error)}`

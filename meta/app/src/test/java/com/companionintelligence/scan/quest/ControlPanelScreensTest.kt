@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.drawable.GradientDrawable
 import android.text.TextPaint
 import android.view.ContextThemeWrapper
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
@@ -14,7 +15,10 @@ import android.widget.EditText
 import android.widget.ScrollView
 import com.companionintelligence.scan.quest.auth.AesGcmBox
 import com.companionintelligence.scan.quest.auth.PortalSignIn
+import com.companionintelligence.scan.quest.auth.WebPairing
+import com.companionintelligence.scan.quest.capture.CaptureAngles
 import com.companionintelligence.scan.quest.qr.QrView
+import com.companionintelligence.scan.quest.scene.SceneQuestion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -48,7 +52,7 @@ class ControlPanelScreensTest {
     fun drawsEveryPage() {
         shows("01-main-ready", PanelFixtures.ready(), "Start scan")
         shows("01a-main-no-server", PanelFixtures.noServer(), "none saved: add one in Settings")
-        shows("01b-main-sign-in-needed", PanelFixtures.signInNeeded(), "the server asks for it: sign in in Settings")
+        shows("01b-main-sign-in-needed", PanelFixtures.signInNeeded(), "Open Settings to sign in")
         shows("01c-main-camera-error", PanelFixtures.cameraError(), "permission missing")
         shows("01d-main-message", PanelFixtures.withMessage(), "Saved ${PanelFixtures.SERVER}/")
         shows("01e-main-found-not-answering", PanelFixtures.signedInFoundSilent(), "scan.example.org:5173 · not answering")
@@ -66,6 +70,11 @@ class ControlPanelScreensTest {
         shows("04-details", PanelFixtures.recording(), "session ${PanelFixtures.SESSION_ID}", ControlPanel.Page.DETAILS)
         shows("04a-details-bottom", PanelFixtures.recording(), PanelFixtures.VISION, ControlPanel.Page.DETAILS, scrolled = true)
         shows("06-settings", PanelFixtures.ready(), PanelStatus.SIGNED_IN_TITLE, ControlPanel.Page.SETTINGS)
+        shows("06f-settings-invalid-address", PanelFixtures.ready(), "Not saved", ControlPanel.Page.SETTINGS) { root ->
+            shown<EditText>(root).first().setText("http://scan.example.org:5173")
+            press(root, "Save")
+            lay(root)
+        }
         shows("06a-settings-bottom", PanelFixtures.ready(), "kitchen.splat.ply", ControlPanel.Page.SETTINGS, scrolled = true)
         shows(
             "06b-settings-account-server",
@@ -101,6 +110,27 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun licenceReaderOpensFromSettingsAndReturnsWithoutSigningInOrCapturing() {
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val context = context()
+        val root = panel.build(context, settings(context))
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        panel.show(ControlPanel.Page.SETTINGS)
+        lay(root)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("hub.ci.computer/user-settings") })
+        press(root, "Read licences")
+        lay(root)
+        assertEquals(ControlPanel.Page.LICENCES, panel.shownPage)
+        for (label in listOf("App", "Libraries", "Meta SDK")) {
+            assertTrue(button(root, label).isEnabled)
+        }
+        press(root, "Back")
+        assertEquals(ControlPanel.Page.SETTINGS, panel.shownPage)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
     fun theSignInPageShowsTheCodeItsQrAndTheTimeLeft() {
         val panel = ControlPanel(Recorder(mutableListOf()))
         val context = context()
@@ -121,6 +151,131 @@ class ControlPanelScreensTest {
         val largest = shown<android.widget.TextView>(root).filter { it.text.isNotEmpty() }.maxOf { it.textSize }
         assertEquals(largest, code.textSize, 0.01f)
         assertTrue("the QR code is square", qr.height > 0 && kotlin.math.abs(qr.width - qr.height) <= 1)
+    }
+
+    @Test
+    fun signedOutMainOffersQrWithoutHidingWithdrawal() {
+        val context = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context))
+        panel.render(PanelStatus.snapshot(PanelFixtures.inputs(session = null)))
+        lay(root)
+        press(root, "Scan QR")
+        assertEquals(listOf("open pairing"), calls)
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording().copy(session = null)))
+        lay(root)
+        assertTrue(button(root, ControlPanel.WITHDRAW).isEnabled)
+    }
+
+    @Test
+    fun webPairingBeforePanelCreationKeepsTheEntryAndAllowsManualSignInWithoutScanning() {
+        val context = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val settings = settings(context).apply { serverAddress = "https://old.example.org" }
+        panel.openPairing(PanelFixtures.SERVER)
+        panel.renderPairing(WebPairing.View(WebPairing.Step.ENTRY, "Enter the code"))
+        val root = panel.build(context, settings)
+        panel.render(PanelStatus.snapshot(PanelFixtures.signInCode()))
+        lay(root)
+        assertEquals(ControlPanel.Page.PAIR, panel.shownPage)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.toString() == "Enter the code" })
+        val fields = shown<EditText>(root)
+        assertEquals(PanelFixtures.SERVER, fields.first().text.toString())
+        assertEquals("https://old.example.org", settings.serverAddress)
+        assertTrue(button(root, "Scan QR").isEnabled)
+        fields.last().setText("abcd-efjk")
+        assertEquals("ABCD-EFJK", fields.last().text.toString())
+        press(root, "Use code")
+        assertEquals(listOf("manual code"), calls)
+    }
+
+    @Test
+    fun verifiedPairingReturnsToStartAndWaitsForAnExplicitPress() {
+        val context = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context))
+        panel.openPairing(PanelFixtures.SERVER)
+        panel.renderPairing(WebPairing.View(WebPairing.Step.MATCH, "Compare the digits", "014523"))
+        assertEquals(ControlPanel.Page.PAIR, panel.shownPage)
+        panel.renderPairing(WebPairing.View(WebPairing.Step.DONE, "Signed in"))
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready().copy(message = PanelStatus.signedInPrompt(false))))
+        lay(root)
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Select Start scan") })
+        assertTrue(shown<android.widget.TextView>(root).none { it.text.contains("014523") })
+        assertTrue(calls.isEmpty())
+        press(root, "Start scan")
+        assertEquals(listOf("start"), calls)
+    }
+
+    @Test
+    fun coldManualPairingWaitsForCameraAccessThenAnExplicitStart() {
+        val context = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        panel.openPairing(PanelFixtures.SERVER)
+        panel.renderPairing(WebPairing.View(WebPairing.Step.DONE, "Signed in"))
+        val root = panel.build(context, settings(context))
+        val ready = PanelFixtures.ready()
+        val cold = PanelStatus.snapshot(ready.copy(cameraNeedsAction = true, message = PanelStatus.signedInPrompt(true)))
+        assertFalse(cold.canStart)
+        panel.render(cold)
+        lay(root)
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        assertTrue(calls.isEmpty())
+        press(root, "Enable camera")
+        assertEquals(listOf("enable camera"), calls)
+        panel.render(PanelStatus.snapshot(ready.copy(cameraSize = null, startRefusal = "Camera opening")))
+        lay(root)
+        assertFalse(button(root, "Start scan").isEnabled)
+        panel.render(PanelStatus.snapshot(ready))
+        lay(root)
+        assertEquals(listOf("enable camera"), calls)
+        press(root, "Start scan")
+        assertEquals(listOf("enable camera", "start"), calls)
+    }
+
+    @Test
+    fun webPairingShowsTheServerBeforeConnectingAndTheMatchBeforeApproval() {
+        val context = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(context, settings(context))
+        panel.render(PanelStatus.snapshot(PanelFixtures.signInCode()))
+        panel.openAccount(ControlPanel.Page.MAIN)
+        lay(root)
+        press(root, "Scan QR")
+        panel.openPairing(PanelFixtures.SERVER)
+        fun screen(name: String, state: WebPairing.View) {
+            panel.renderPairing(state)
+            val (width, height) = lay(root)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            dir.mkdirs()
+            File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        screen("10-web-qr", WebPairing.View(WebPairing.Step.ENTRY, "Keep the QR open on your computer. Choose Scan QR, or enter the server and eight letters here."))
+        assertEquals(2, shown<EditText>(root).size)
+        press(root, "Scan QR")
+        screen("10a-reading", WebPairing.View(WebPairing.Step.READING, "Look at the QR on your computer. Keep the code in view above this panel. Images stay on this headset and are never saved."))
+        assertTrue(shown<EditText>(root).isEmpty())
+        screen("10b-confirm", WebPairing.View(WebPairing.Step.CONFIRM, "Sign in to this Scan server?\n\nhttps://scan.example.ts.net:18443\n\nContinue only if this is the address on your computer. Approval saves it on this headset."))
+        press(root, "Connect")
+        screen("10c-match", WebPairing.View(WebPairing.Step.MATCH, "Compare all six digits with your computer. Approve there only if they match.", "014523"))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.toString() == "014523" })
+        val approval = "https://portal.example.org/device?user_code=ABCDEFJK"
+        screen("10d-device-grant", WebPairing.View(WebPairing.Step.MATCH,
+            "Open CI-Portal on the computer and choose this Scan server. Compare the code before approving. Or scan this QR with your phone.",
+            "ABCD-EFJK", approval))
+        assertEquals(approval, shown<QrView>(root).single().payload)
+        assertNotNull(shown<QrView>(root).single().code)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.toString() == "ABCD-EFJK" })
+        press(root, "Cancel")
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        assertEquals(listOf("open pairing", "scan qr", "confirm pairing", "cancel pairing"), calls)
     }
 
     @Test
@@ -483,6 +638,36 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun anInvalidAddressIsExplainedBesideTheFieldAndNeverSaved() {
+        val calls = mutableListOf<String>()
+        val context = context()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context))
+        val ready = PanelStatus.snapshot(PanelFixtures.ready())
+        panel.render(ready)
+        panel.show(ControlPanel.Page.SETTINGS)
+        lay(root)
+        val field = shown<EditText>(root).first()
+        fun errors() = shown<android.widget.TextView>(root).filter { it.text.startsWith("Not saved") }
+        for (value in listOf("http://scan.example.org:5173", "https://scan.example.org/?key=example")) {
+            field.setText(value)
+            press(root, "Save")
+            panel.render(ready)
+            lay(root)
+            val error = errors().single()
+            assertFalse(error.text.toString(), error.text.contains("key=example"))
+            assertTrue(error.text.toString(), error.text.contains(if (value.startsWith("http:")) "https://" else "query"))
+            assertEquals(0, error.layout.getEllipsisCount(error.layout.lineCount - 1))
+            assertTrue(shown<android.widget.TextView>(root).any { it.text.toString() == ready.serverInUse })
+            assertTrue(calls.toString(), calls.isEmpty())
+        }
+        field.setText(PanelFixtures.TYPED)
+        assertTrue(errors().isEmpty())
+        press(root, "Save")
+        assertEquals(listOf("save ${PanelFixtures.TYPED}"), calls)
+    }
+
+    @Test
     fun settingsSaysWhichServerIsInUseAndCanClearTheTypedAddress() {
         val calls = mutableListOf<String>()
         val context = context()
@@ -535,6 +720,244 @@ class ControlPanelScreensTest {
             val room = value.width - value.totalPaddingLeft - value.totalPaddingRight
             assertTrue("\"$text\" fits: ${paint.measureText(text)} of $room px", paint.measureText(text) <= room)
         }
+    }
+
+    @Test
+    fun liveTagsLeaveRoomForTheGuideAndDisappearAfterCapture() {
+        val scan = PanelFixtures.recording()
+        val labels = listOf("chair", "chair", "dining table", "cup")
+        val live = scan.copy(capture = scan.capture.copy(
+            liveTags = labels, tagState = "Looking for objects…",
+            angles = CaptureAngles(down = true), warnings = listOf("Tracking interrupted"),
+        ))
+        val (root, _) = draw("02d-main-live-tags", live)
+        val texts = shown<android.widget.TextView>(root)
+        val value = texts.single { it.text.toString() == "chair · dining table · cup" }
+        val guide = texts.single { it.text.contains("ceiling meets the wall") }
+        assertEquals(ControlPanel.Theme.ACCENT, value.currentTextColor)
+        assertTrue(listOf(value, guide).all { view ->
+            view.lineCount > 0 && (0 until view.lineCount).all { view.layout.getEllipsisCount(it) == 0 }
+        })
+        assertTrue(button(root, "Stop scan").isEnabled)
+        val idle = PanelFixtures.ready()
+        val saved = idle.copy(capture = idle.capture.copy(liveTags = labels, tagState = "3 tags saved"))
+        val (summary, _) = draw("02e-main-tags-saved", saved)
+        val summaryText = shown<android.widget.TextView>(summary)
+        assertTrue(summaryText.any { it.text.toString() == "3 tags saved" })
+        assertTrue(summaryText.none { it.text.contains("chair") })
+        assertTrue(button(summary, "Start scan").isEnabled)
+    }
+
+    @Test
+    fun sceneSupportsTouchSelectionFrozenFramesPlanesAndLiveHighlight() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(c, settings(c))
+        val chair = ControlPanel.SceneItem("chair-1", "Chair", "91% confidence", listOf(.1f, .1f, .9f, .9f))
+        val cup = ControlPanel.SceneItem("cup-2", "Cup", "89% confidence", listOf(.4f, .4f, .6f, .6f))
+        val floor = ControlPanel.SceneItem("floor-1", "Floor", "4.1 × 3.2 m")
+        val frame = ControlPanel.SceneFrame(7, listOf(chair, cup))
+        val scene = ControlPanel.Scene(
+            frames = listOf(frame.copy(index = 3, objects = listOf(chair)), frame),
+            planes = listOf(floor), status = "1 room plane", sessionId = "capture-a",
+        )
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(
+            scene = scene, tags = ControlPanel.Status("Chair · Cup", ControlPanel.Tone.OK),
+        )
+        fun screenshot(name: String) {
+            val (width, height) = lay(root)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            dir.mkdirs()
+            File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        fun says(text: String) = shown<android.widget.TextView>(root).any { it.text.contains(text) }
+        panel.render(live)
+        lay(root)
+        press(root, "Highlight Chair")
+        assertEquals(listOf("scene 7 chair-1"), calls)
+        press(root, "Scene")
+        lay(root)
+        assertTrue(says("91% confidence"))
+        val image = shown<SceneImage>(root).single()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(10, 30, action, image.width / 2f, image.height / 2f, 0)
+            try { assertTrue(image.dispatchTouchEvent(event)) } finally { event.recycle() }
+        }
+        assertEquals("scene 7 cup-2", calls.last())
+        assertTrue(says("89% confidence"))
+        screenshot("11-scene-selection")
+        press(root, "Ask")
+        lay(root)
+        assertTrue(says("Possible Cup"))
+        assertTrue(says("speech unavailable"))
+        press(root, "Where is it?")
+        assertTrue(says("middle center in frame 7"))
+        press(root, "How many?")
+        assertTrue(says("Frame 7 has 1 box labeled “Cup”"))
+        press(root, "Next view")
+        assertTrue(says("floor"))
+        press(root, "Back")
+        lay(root)
+        panel.render(live.copy(scene = scene.copy(frames = scene.frames + frame.copy(index = 9))))
+        assertTrue(says("Frozen · Frame 7"))
+        press(root, "Previous")
+        assertTrue(says("Frozen · Frame 3"))
+        press(root, "1 · Chair")
+        assertEquals("scene null null", calls.last())
+        press(root, "Next")
+        press(root, "Go live")
+        assertTrue(says("Live · Frame 9"))
+        press(root, "Planes 1")
+        press(root, "1 · Floor")
+        assertTrue(says("4.1 × 3.2 m"))
+        assertEquals("scene null floor-1", calls.last())
+        screenshot("11a-scene-plane")
+        press(root, "Ask")
+        lay(root)
+        assertTrue(says("Floor from Quest Space Setup"))
+        press(root, "Where is it?")
+        assertTrue(says("yellow Floor"))
+        assertTrue(shown<View>(root).none { it.contentDescription == "Save map" })
+        press(root, "Back")
+        press(root, "Back")
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        assertEquals("scene null floor-1", calls.last())
+        panel.setSceneSelectionFromGaze("cup-2")
+        press(root, "Scene")
+        assertTrue(says("89% confidence"))
+        assertEquals("scene null floor-1", calls.last())
+        press(root, "Clear")
+        assertEquals("scene null null", calls.last())
+        assertTrue(says("press A"))
+        press(root, "Freeze")
+        panel.render(live.copy(scene = ControlPanel.Scene(sessionId = "capture-b")))
+        assertFalse(says("Frame 9"))
+        press(root, "Stop scan")
+        assertEquals("stop", calls.last())
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+    }
+
+    @Test
+    fun voiceIsExplicitAndBoundToOneFrameAndExportRequiresIdleConfirmation() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        val chair = ControlPanel.SceneItem("1", "Chair", "91% · 2D camera box", listOf(.1f, .1f, .3f, .3f))
+        val floor = ControlPanel.SceneItem("-1", "Floor", "14 m perimeter")
+        val frame = ControlPanel.SceneFrame(7, listOf(chair, chair.copy(id = "2")))
+        val scene = ControlPanel.Scene(
+            frames = listOf(frame), planes = listOf(floor), roomAction = "Hide room",
+            sessionId = "capture-a", voiceAvailable = true,
+        )
+        val idle = PanelStatus.snapshot(PanelFixtures.ready()).copy(scene = scene)
+        fun says(text: String) = shown<android.widget.TextView>(root).any { it.text.contains(text) }
+        fun screenshot(name: String) {
+            val (width, height) = lay(root)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            dir.mkdirs()
+            File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            shown<android.widget.TextView>(root).forEach { view ->
+                if (view.text.isNotEmpty()) assertTrue("fits: ${view.text}",
+                    (0 until view.lineCount).all { view.layout.getEllipsisCount(it) == 0 })
+            }
+        }
+        panel.render(idle)
+        press(root, "Scene")
+        lay(root)
+        press(root, "1 · Chair")
+        press(root, "Ask")
+        assertTrue(says("Possible Chair"))
+        press(root, "Enable mic")
+        assertEquals("prepare mic", calls.last())
+        panel.voicePermissionChanged(true)
+        panel.render(idle.copy(scene = scene.copy(voicePermitted = true)))
+        assertFalse(calls.contains("listen"))
+        press(root, "Voice")
+        assertEquals("listen", calls.last())
+        assertTrue(says("Listening"))
+        recorder.done?.invoke(SceneQuestion.COUNT)
+        assertTrue(says("Frame 7 has 2 boxes labeled “Chair”"))
+        screenshot("11b-scene-answer")
+        press(root, "Voice")
+        val stale = recorder.done
+        press(root, "Cancel")
+        assertEquals("cancel mic", calls.last())
+        stale?.invoke(SceneQuestion.WHERE)
+        assertFalse(says("top left"))
+        press(root, "Save map")
+        screenshot("11c-scene-export")
+        assertFalse(calls.contains("save map"))
+        press(root, "Back")
+        assertFalse(calls.contains("save map"))
+        press(root, "Ask")
+        press(root, "Save map")
+        press(root, "Confirm")
+        assertEquals("save map", calls.last())
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene)
+        panel.render(live)
+        press(root, "Scene")
+        press(root, "Ask")
+        assertFalse(button(root, "Enable mic").isEnabled)
+        assertTrue(shown<View>(root).none { it.contentDescription == "Save map" })
+        panel.render(live.copy(scene = scene.copy(voicePermitted = true)))
+        press(root, "Voice")
+        panel.render(live.copy(scene = ControlPanel.Scene(sessionId = "capture-b")))
+        assertEquals(listOf("cancel mic", "scene null null"), calls.takeLast(2))
+        recorder.done?.invoke(SceneQuestion.COUNT)
+        assertFalse(says("Chair"))
+        press(root, "Stop scan")
+        assertEquals("stop", calls.last())
+    }
+
+    @Test
+    fun sceneAllowsRoomSetupWithoutFramesAndHidesItDuringCapture() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(c, settings(c))
+        val scene = ControlPanel.Scene(roomAction = "Load room")
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()).copy(scene = scene))
+        press(root, "Scene")
+        lay(root)
+        assertFalse(button(root, "Freeze").isEnabled)
+        assertFalse(button(root, "Previous").isEnabled)
+        assertFalse(button(root, "Next").isEnabled)
+        press(root, "Load room")
+        assertEquals(listOf("load room"), calls)
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene))
+        assertTrue(shown<View>(root).none { it.contentDescription == "Load room" })
+        assertTrue(button(root, "Stop scan").isEnabled)
+    }
+
+    @Test
+    fun captureGuideFitsAndUpdatesAsViewsAreRecorded() {
+        val context = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(context, settings(context))
+        val recording = PanelFixtures.recording()
+        fun check(angles: CaptureAngles, name: String, expected: String) {
+            val inputs = recording.copy(capture = recording.capture.copy(angles = angles))
+            panel.render(PanelStatus.snapshot(inputs))
+            lay(root)
+            val notice = shown<android.widget.TextView>(root).single { it.text.contains(expected) }
+            assertTrue("full cue visible", (0 until notice.lineCount).all { notice.layout.getEllipsisCount(it) == 0 })
+            assertTrue(button(root, "Stop scan").isEnabled)
+            if (name.isNotEmpty()) shows(name, inputs, expected)
+        }
+        check(CaptureAngles(), "", "the floor, then up at the ceiling")
+        check(CaptureAngles(up = true), "02a-main-floor", "floor meets the wall")
+        check(CaptureAngles(down = true), "02b-main-ceiling", "ceiling meets the wall")
+        check(CaptureAngles(down = true, up = true), "02c-main-walls", "every wall")
+        panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
+        lay(root)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.endsWith(ControlPanel.HELP) })
     }
 
     @Test
@@ -702,6 +1125,26 @@ class ControlPanelScreensTest {
 
         override fun onBrowserSignIn() {
             calls += "browser sign-in"
+        }
+
+        override fun onOpenPairing() { calls += "open pairing" }
+        override fun onScanPairQr() { calls += "scan qr" }
+        override fun onEnterPairCode(address: String, code: String) { calls += "manual code" }
+        override fun onConfirmPair() { calls += "confirm pairing" }
+        override fun onCancelPair() { calls += "cancel pairing" }
+        override fun onEnableCamera() { calls += "enable camera" }
+        override fun onSceneSelection(frameIndex: Int?, itemId: String?) { calls += "scene $frameIndex $itemId" }
+        override fun onLoadRoom() { calls += "load room" }
+        var done: ((SceneQuestion?) -> Unit)? = null
+        override fun onPrepareVoice() { calls += "prepare mic" }
+        override fun onAskVoice(done: (SceneQuestion?) -> Unit) {
+            this.done = done
+            calls += "listen"
+        }
+        override fun onCancelVoice() { calls += "cancel mic" }
+        override fun onExportRoom(confirmedPlanes: List<String>) {
+            assertEquals(listOf("-1"), confirmedPlanes)
+            calls += "save map"
         }
 
         override fun onConsent(allowed: Boolean) {

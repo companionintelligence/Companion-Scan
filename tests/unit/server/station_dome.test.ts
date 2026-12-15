@@ -148,8 +148,8 @@ test('thin stations, unpanned stations and unlabelled frames warn without blocki
   const assessment = assessStationCoverage(summarizeStationCoverage(jsonl(frames)))
   assertEquals(assessment.ok, true)
   const joined = assessment.warnings.join(' | ')
-  assertStringIncludes(joined, `Spot(s) 2 have fewer than ${MIN_FRAMES_PER_STATION} photos`)
-  assertStringIncludes(joined, 'Spot(s) 3 took every photo pointing the same way')
+  assertStringIncludes(joined, `Spot(s) 3 have fewer than ${MIN_FRAMES_PER_STATION} photos`)
+  assertStringIncludes(joined, 'Spot(s) 4 took every photo pointing the same way')
   assertStringIncludes(joined, 'without a station number')
 })
 
@@ -298,8 +298,8 @@ test('a suspected single spot warns loudly but does not refuse the capture', () 
   // accusation strands an operator who did move the tripod.
   assertEquals(assessment.ok, true)
   const joined = assessment.warnings.join(' | ')
-  assertStringIncludes(joined, 'Spots 0 and 1 photographed almost the same view')
-  assertStringIncludes(joined, '6.6 against 44.3')
+  assertStringIncludes(joined, 'Spots 1 and 2 photographed almost the same view')
+  assertStringIncludes(joined, 'Depth and size may be unreliable')
   // And the accepted verdict does not go on to claim the move happened — it
   // says the doubt out loud, in the one sentence a caller is most likely to
   // show the operator.
@@ -533,6 +533,7 @@ test('RUN A, the tripod that never moved, is caught from the photographs alone',
       assert(pair.ratio < SAME_SPOT_RATIO, `RUN A ratio was ${pair.ratio}`)
       const assessment = assessStationCoverage(coverage)
       assertStringIncludes(assessment.warnings.join(' | '), 'photographed almost the same view')
+      assert(!assessment.warnings.join(' | ').includes('manyx'))
       assertStringIncludes(assessment.reason, 'may never have been moved')
     } finally {
       await fs.rm(dir, { recursive: true })

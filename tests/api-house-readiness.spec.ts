@@ -57,38 +57,41 @@ test.describe.serial('house-readiness preflight', () => {
     expect(open.status(), 'POST /sessions').toBe(201)
     const opened = await open.json() as { sessionId: string }
     const sessionId = opened.sessionId
-    expect(sessionId, 'session id shape').toMatch(/^sess-/)
+    expect(sessionId, 'session id shape').toMatch(/^sess-[a-zA-Z0-9-]+$/)
 
-    // One keyframe
-    const kf = await request.post(`${API}/sessions/${sessionId}/keyframes`, {
-      multipart: {
-        image: { name: 'kf-00000.jpg', mimeType: 'image/jpeg', buffer: TINY_JPEG },
-        meta: JSON.stringify({ index: 0 }),
-      },
-    })
-    expect(kf.ok(), 'POST keyframe').toBeTruthy()
-    expect(await kf.json()).toMatchObject({ ok: true, index: 0 })
+    try {
+      // One keyframe
+      const kf = await request.post(`${API}/sessions/${sessionId}/keyframes`, {
+        multipart: {
+          image: { name: 'kf-00000.jpg', mimeType: 'image/jpeg', buffer: TINY_JPEG },
+          meta: JSON.stringify({ index: 0 }),
+        },
+      })
+      expect(kf.ok(), 'POST keyframe').toBeTruthy()
+      expect(await kf.json()).toMatchObject({ ok: true, index: 0 })
 
-    // Finalize (no glb — pose-less capture, like a video-ingest session)
-    const fin = await request.post(`${API}/sessions/${sessionId}/finalize`, {
-      data: {},
-      headers: { 'content-type': 'application/json' },
-    })
-    expect(fin.ok(), 'POST finalize').toBeTruthy()
-    const finalized = await fin.json() as { keyframeCount: number; finalizedAt: string }
-    expect(finalized.keyframeCount, 'one keyframe counted').toBe(1)
-    expect(finalized.finalizedAt).toBeTruthy()
+      // Finalize (no glb — pose-less capture, like a video-ingest session)
+      const fin = await request.post(`${API}/sessions/${sessionId}/finalize`, {
+        data: {},
+        headers: { 'content-type': 'application/json' },
+      })
+      expect(fin.ok(), 'POST finalize').toBeTruthy()
+      const finalized = await fin.json() as { keyframeCount: number; finalizedAt: string }
+      expect(finalized.keyframeCount, 'one keyframe counted').toBe(1)
+      expect(finalized.finalizedAt).toBeTruthy()
 
-    // Readback
-    const got = await request.get(`${API}/sessions/${sessionId}`)
-    expect(got.ok(), 'GET session record').toBeTruthy()
-    const record = await got.json() as { sessionId: string; keyframeCount: number }
-    expect(record.sessionId).toBe(sessionId)
-    expect(record.keyframeCount).toBe(1)
-
-    // Cleanup: the server exposes no DELETE /sessions route, so the record is
-    // left in the isolated test scans dir (torn down with the mock server).
-    // Documented rather than silently leaking against a shared server.
+      // Readback
+      const got = await request.get(`${API}/sessions/${sessionId}`)
+      expect(got.ok(), 'GET session record').toBeTruthy()
+      const record = await got.json() as { sessionId: string; keyframeCount: number }
+      expect(record.sessionId).toBe(sessionId)
+      expect(record.keyframeCount).toBe(1)
+    } finally {
+      // Only the server-minted session created by this test, even if an assertion above fails.
+      const removed = await request.delete(`${API}/sessions/${sessionId}`)
+      expect(removed.status(), 'remove the test keyframe and its session').toBe(200)
+      expect((await request.get(`${API}/sessions/${sessionId}`)).status()).toBe(404)
+    }
   })
 
   test('world default has scanner+editor members with tokens REDACTED', async ({ request }) => {

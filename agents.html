@@ -13,7 +13,7 @@
       <header>
         <a class="back" id="back-to-editor" href="/editor">← Back to the Spatial Editor</a>
         <h1>Connect an AI agent</h1>
-        <p>Let Claude, ChatGPT, Hermes or OpenClaw answer questions about your scanned Places: how big they are, what is in them, how many people they seat, what things are made of and what colour they are. The agent can read. It cannot change anything.</p>
+        <p>Ask Hermes, OpenClaw, Claude or OpenCode what your scan saw. Choose one Place and decide whether your agent can read its layout.</p>
       </header>
 
       <div class="server-status" id="server-status" role="status" data-tone="unknown"><strong>Checking this server…</strong></div>
@@ -21,12 +21,24 @@
       <section aria-labelledby="places-heading">
         <h2 id="places-heading"><span class="step">1</span> Places the agent may read</h2>
         <div class="places" id="places"><p class="hint">Loading Places…</p></div>
-        <p class="hint" id="places-hint">The key below is each chosen Place's view-only link token, so the agent sees what a view-only link shows. Changing a Place's view link cuts the agent off too. A Place made later is not included until you tick it here and copy the setup again.</p>
+        <p class="hint" id="places-hint">Access includes current and future scans in the selected Place. Answers may go to the model provider your agent uses. Select a private Place that you are comfortable sharing.</p>
+        <p id="place-preview" class="hint"></p>
+        <div id="scan-preview"></div>
       </section>
 
       <section aria-labelledby="agent-heading">
         <h2 id="agent-heading"><span class="step">2</span> Your agent</h2>
         <div class="tabs" role="tablist" id="client-tabs" aria-label="Agent"></div>
+        <div id="grant-panel">
+          <div class="row">
+            <label>Access <select id="grant-scope"><option value="facts">Facts and sightings</option><option value="spatial">Also share layout and 3D models</option></select></label>
+            <label>Expires in <select id="grant-days"><option value="1">1 day</option><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
+            <button type="button" class="btn" id="grant-create" disabled>Create private key</button>
+          </div>
+          <p class="hint">Each key is read-only. Photos and prices stay private. Spatial access also includes positions, room boundaries and 3D downloads.</p>
+          <p id="grant-result" role="status"></p>
+          <details><summary>Manage existing connections</summary><div id="grant-list"></div></details>
+        </div>
         <p class="where" id="client-where"></p>
         <ol class="steps" id="client-steps"></ol>
         <div class="snippet">
@@ -34,8 +46,9 @@
         </div>
         <div class="row">
           <button type="button" class="btn" id="copy-snippet" disabled>Copy</button>
+          <button type="button" class="btn secondary" id="copy-private-key" hidden disabled>Copy private key</button>
           <button type="button" class="btn secondary" id="reveal-snippet" aria-pressed="false">Show key</button>
-          <span class="hint" id="snippet-hint">The snippet holds your key: treat it like a password.</span>
+          <span class="hint" id="snippet-hint">Keep the key private. You can only copy it during this visit.</span>
         </div>
         <ul class="notes" id="client-notes"></ul>
       </section>
@@ -51,10 +64,10 @@
         <h2 id="ask-heading">Then ask your agent</h2>
         <ul class="questions" id="questions"></ul>
         <ul class="notes">
-          <li>Answers are estimates from AR scans and a vision model, and the agent is told to say how sure each one is. A floor area from a walk-through is rough: walls are not measured.</li>
-          <li>What the agent reads goes on to its model provider (Anthropic, OpenAI, or whoever runs your Hermes or OpenClaw model). Answers are cut the way scan assist cuts them: no stored street address, key, link or host name, and no free-text descriptions. Camera frames stay on this server unless it runs with <code>AGENT_MCP_PHOTOS=1</code>, and objects' values unless it runs with <code>AGENT_MCP_VALUES=1</code>.</li>
-          <li>Agent access is off until the server runs with <code>AGENT_MCP=1</code>; the test above says so when it is off.</li>
-          <li>Endpoint: <code id="endpoint"></code></li>
+          <li>Scan distinguishes sightings from positioned objects. A repeat sighting can show the same object. Room dimensions and clearance are estimates.</li>
+          <li>Your agent may send answers to its model provider. Private keys exclude camera images and prices. A photo reference opens separately in Scan with your own access.</li>
+          <li>To enable private keys, set <code>AGENT_MCP_PRIVATE=1</code> on the server and restart Scan.</li>
+          <li>Server endpoint <code id="endpoint"></code></li>
         </ul>
       </section>
     </main>

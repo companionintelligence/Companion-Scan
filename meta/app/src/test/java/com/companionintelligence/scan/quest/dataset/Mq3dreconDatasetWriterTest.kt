@@ -116,6 +116,46 @@ class Mq3dreconDatasetWriterTest {
     }
 
     @Test
+    fun delayedLastDrainDoesNotRepeatRowsOrAdvanceTheNextRecordingsCursor() {
+        val buffer = PoseRingBuffer()
+        fun sample(i: Int) {
+            val t = baseRealtime + i * ms
+            assertTrue(buffer.add(t, RigidPose.IDENTITY, t, PoseTimeSource.PREDICTED_DISPLAY_TIME))
+        }
+        fun writer(name: String, first: Long) =
+            Mq3dreconDatasetWriter(tmp.newFolder(name), calibration(), UnixMsMapper(baseRealtime, baseUnixMs), baseRealtime, first)
+        fun times(writer: Mq3dreconDatasetWriter) = File(writer.directory, "hmd_poses.csv")
+            .readLines().drop(1).map { it.substringBefore(',').toLong() - baseUnixMs }
+
+        val previous = writer("previous", 0)
+        (0..50).forEach(::sample)
+        previous.drainHeadPoses(buffer)
+        val next = writer("next", 20) // The next capture starts with 30 earlier pose samples.
+        sample(51)
+        previous.drainHeadPoses(buffer)
+        previous.close()
+        sample(52)
+        next.drainHeadPoses(buffer)
+        next.close()
+        assertEquals((0L..51L).toList(), times(previous))
+        assertEquals((20L..52L).toList(), times(next))
+    }
+
+    @Test
+    fun reusingARecordingFolderCannotTruncateItsPosesOrOverwriteCalibration() {
+        val dir = tmp.newFolder("same-time")
+        record(dir)
+        val poses = File(dir, "hmd_poses.csv").readBytes()
+        val metadata = File(dir, "left_camera_characteristics.json").readBytes()
+        val failed = runCatching {
+            Mq3dreconDatasetWriter(dir, calibration(lensPose = false), UnixMsMapper(baseRealtime, baseUnixMs), baseRealtime).close()
+        }
+        assertTrue(failed.exceptionOrNull() is IllegalStateException)
+        assertArrayEquals(poses, File(dir, "hmd_poses.csv").readBytes())
+        assertArrayEquals(metadata, File(dir, "left_camera_characteristics.json").readBytes())
+    }
+
+    @Test
     fun foldersAndFilesHaveTheNamesTheLegacyReaderLooksFor() {
         val dir = tmp.newFolder("20261123_101500")
         record(dir)

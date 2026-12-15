@@ -32,7 +32,7 @@ import {
   parseServerAddress,
   saveServerAddress,
 } from './api-base.ts'
-import { portalTransport, type PortalTransport } from './portal-http.ts'
+import { portalTransport, type PortalReply, type PortalTransport } from './portal-http.ts'
 import {
   deviceAudience,
   isLocalHttpOrigin,
@@ -164,14 +164,14 @@ function httpsUrl(value: unknown): string | null {
  */
 export async function requestDeviceCode(
   portal: string,
-  options: { transport?: PortalTransport; now?: () => number; labels?: { deviceName: string; devicePlatform: string } } = {},
+  options: { transport?: PortalTransport; now?: () => number; labels?: { deviceName: string; devicePlatform: string }; issuer?: 'scan' } = {},
 ): Promise<CodeRequest> {
   const transport = options.transport ?? portalTransport()
   const labels = options.labels ?? deviceLabels()
   let reply
   try {
     reply = await transport({
-      url: `${portal}/api/auth/device/code`,
+      url: portal + (options.issuer === 'scan' ? '/authenticate/device/code' : '/api/auth/device/code'),
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
@@ -225,8 +225,10 @@ export function formatUserCode(code: string): string {
 }
 
 /** What one poll of the token route said. */
-export type PollResult =
-  | { kind: 'approved'; tokens: TokenPair }
+export type PollResult = GrantPoll<TokenPair>
+
+type GrantPoll<T> =
+  | { kind: 'approved'; tokens: T }
   | { kind: 'pending' }
   | { kind: 'slow-down' }
   | { kind: 'denied' }
@@ -237,11 +239,26 @@ export type PollResult =
   | { kind: 'retry' }
 
 /** Polls the token route once for `code`. Never rejects. */
-export async function pollDeviceToken(code: DeviceCode, transport: PortalTransport): Promise<PollResult> {
+export function pollDeviceToken(code: DeviceCode, transport: PortalTransport): Promise<PollResult> {
+  return pollGrant(code, transport, '/api/auth/device/token', readTokenReply)
+}
+
+/** A direct Scan grant issues a single server session. The Portal always requires its refresh token as well. */
+export function pollScanDeviceToken(code: DeviceCode, transport: PortalTransport): Promise<GrantPoll<{ accessToken: string; refreshToken?: never }>> {
+  return pollGrant(code, transport, '/authenticate/device/token', ({ body }) => {
+    const token = body as { access_token?: unknown; token_type?: unknown } | null
+    return typeof token?.access_token === 'string' && token.access_token && String(token.token_type).toLowerCase() === 'bearer'
+      ? { accessToken: token.access_token } : null
+  })
+}
+
+async function pollGrant<T>(
+  code: DeviceCode, transport: PortalTransport, path: string, read: (reply: PortalReply) => T | null,
+): Promise<GrantPoll<T>> {
   let reply
   try {
     reply = await transport({
-      url: `${code.portal}/api/auth/device/token`,
+      url: code.portal + path,
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ grant_type: DEVICE_CODE_GRANT, device_code: code.deviceCode, client_id: PORTAL_CLIENT_ID }),
@@ -250,7 +267,7 @@ export async function pollDeviceToken(code: DeviceCode, transport: PortalTranspo
     return { kind: 'retry' }
   }
   if (reply.status === 200) {
-    const tokens = readTokenReply(reply)
+    const tokens = read(reply)
     // Approved, and the code is spent, but the answer cannot be used: a new code is the only way on.
     return tokens ? { kind: 'approved', tokens } : { kind: 'start-over', why: 'refused' }
   }
@@ -579,6 +596,7 @@ export async function checkScanServer(origin: string, accessToken: string, fetch
     const res = await fetchFn(`${origin}/authenticate/whoami`, {
       headers: { Authorization: `Bearer ${accessToken}` },
       credentials: 'omit',
+      redirect: 'error',
       cache: 'no-store',
       signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
     })

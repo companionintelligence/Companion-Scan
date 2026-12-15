@@ -5,8 +5,7 @@
  * section: the same background, 1-unit grid, mint room fill, dark wall strokes, dimension labels on the four longest
  * walls, scale bar and disclaimer. It adds what the worker cannot draw: doors and windows as gaps in their walls, and
  * every object of the scan, as its footprint when it has a box (solid when the box was measured, dashed when it was
- * estimated) or a dot, with its label beside it. It leaves out the worker's "N" arrow, which is a placeholder that
- * points along the plan's v axis and not north.
+ * estimated) or a dot, with its label beside it. Neither drawing assigns geographic north to the plan's v axis.
  *
  * Labels and names are a model's or a person's words, so every text is escaped, and characters XML 1.0 does not allow
  * are taken out: one would make the whole drawing unreadable. The drawing holds no script and no link; the artifact
@@ -103,8 +102,14 @@ export function renderFloorPlanSvg(plan: FloorPlanFile): string {
   const { u0, v0, u1, v1 } = planBounds(plan)
   const extent = Math.max(u1 - u0, v1 - v0, 1e-6)
   const scale = Math.min(UNIT_PX, MAX_DRAWING_PX / extent)
-  const width = (u1 - u0) * scale + 2 * PAD_PX
-  const height = (v1 - v0) * scale + 2 * PAD_PX
+  const notes: string[] = []
+  const missing = plan.missingCoverage ?? []
+  if (missing.includes('walls')) notes.push('Area unavailable. No floor outline was captured.')
+  const surfaces = (['floor', 'ceiling'] as const).filter(name => missing.includes(name)).join(' and ')
+  if (surfaces) notes.push(`Height unavailable. Scan more of the ${surfaces}.`)
+  const width = Math.max(520, (u1 - u0) * scale + 2 * PAD_PX)
+  const footer = (v1 - v0) * scale + 2 * PAD_PX
+  const height = footer + 16 * (notes.length + 1)
   const X = (u: number) => (u - u0) * scale + PAD_PX
   // Plan v grows up the page; SVG y grows down.
   const Y = (v: number) => (v1 - v) * scale + PAD_PX
@@ -173,14 +178,17 @@ export function renderFloorPlanSvg(plan: FloorPlanFile): string {
   }
   // Scale bar: one grid step of the plan.
   const sx = PAD_PX
-  const sy = height - 24
+  const sy = footer - 24
   const bar = scale * step
   parts.push(`<line x1="${sx}" y1="${fixed(sy)}" x2="${fixed(sx + bar)}" y2="${fixed(sy)}" stroke="#23262b" stroke-width="3"/>`)
   parts.push(`<line x1="${sx}" y1="${fixed(sy - 5)}" x2="${sx}" y2="${fixed(sy + 5)}" stroke="#23262b" stroke-width="2"/>`)
   parts.push(`<line x1="${fixed(sx + bar)}" y1="${fixed(sy - 5)}" x2="${fixed(sx + bar)}" y2="${fixed(sy + 5)}" stroke="#23262b" stroke-width="2"/>`)
   const barText = metric ? `${step} m` : `${step} unit${step === 1 ? '' : 's'}`
   parts.push(`<text x="${fixed(sx + bar / 2)}" y="${fixed(sy - 8)}" font-size="13" fill="#37414b" text-anchor="middle">${barText}</text>`)
-  parts.push(`<text x="${fixed(width - 12)}" y="${fixed(height - 12)}" font-size="11" fill="#9aa3ab" text-anchor="end">${escapeSvgText(plan.disclaimer)}</text>`)
+  notes.forEach((note, i) => parts.push(
+    `<text class="coverage-note" x="${fixed(width - 12)}" y="${fixed(footer + i * 16)}" font-size="12" fill="#6b4a2f" text-anchor="end">${note}</text>`,
+  ))
+  parts.push(`<text x="${fixed(width - 12)}" y="${fixed(height - 12)}" font-size="11" fill="#55616c" text-anchor="end">${escapeSvgText(plan.disclaimer)}</text>`)
   parts.push('</svg>')
   return parts.join('\n')
 }

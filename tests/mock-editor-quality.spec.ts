@@ -24,13 +24,12 @@
  */
 import { test, expect } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pipelineScreenshot } from './support/pipeline-screenshot'
 import { splatFixtureServed } from './support/splat-specs'
 
 const SCAN_BASE = 'splat-fixture'
 const HOMES_DIR = join(process.cwd(), 'test-data', 'homes')
-const SCREENSHOT_DIR = join(process.cwd(), 'docs', 'splat-train', 'screenshots')
 
 const API_URL = process.env['API_URL'] ?? ''
 const apiPath = (p: string): string => (API_URL ? `${API_URL}${p}` : p)
@@ -62,7 +61,6 @@ test.describe('map-quality headline', () => {
 
   test.beforeAll(async ({ request }) => {
     fixtureReady = await splatFixtureServed(`${SCAN_BASE}.splat-train.manifest.json`)
-    await mkdir(SCREENSHOT_DIR, { recursive: true })
     if (!homesAvailable) return
     const index = JSON.parse(readFileSync(join(HOMES_DIR, 'index.json'), 'utf8')) as
       Array<{ file: string; meta: string }>
@@ -128,7 +126,7 @@ test.describe('map-quality headline', () => {
     const current = page.locator('#quality-stepper .quality-step.current .quality-step-label')
     await expect(current).toHaveText('Preview', { timeout: 15_000 })
     await expect(page.locator('#quality-next')).toContainText('Reconstructed')
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'editor-quality-preview.png'), fullPage: false })
+    await pipelineScreenshot(page, 'splat-train', 'editor-quality-preview.png')
   })
 
   test('the splat-fixture scan reads Photoreal', async ({ page }) => {
@@ -146,7 +144,7 @@ test.describe('map-quality headline', () => {
     await expect(current).toHaveText('Photoreal', { timeout: 20_000 })
     // Photoreal is the top tier — no next-step nudge.
     await expect(page.locator('#quality-next')).toBeHidden()
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'editor-quality-photoreal.png'), fullPage: false })
+    await pipelineScreenshot(page, 'splat-train', 'editor-quality-photoreal.png')
   })
 
   test('the processing line appears when a quality job is queued', async ({ page }) => {
@@ -179,6 +177,6 @@ test.describe('map-quality headline', () => {
     expect(injected, 'window.__quality is installed (dev build, ?mock=editor)').toBe(true)
     await expect(page.locator('#quality-processing')).toBeVisible({ timeout: 10_000 })
     await expect(page.locator('#quality-processing-text')).toContainText('training splat')
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'editor-quality-processing.png'), fullPage: false })
+    await pipelineScreenshot(page, 'splat-train', 'editor-quality-processing.png')
   })
 })

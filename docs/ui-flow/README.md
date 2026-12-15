@@ -1,14 +1,14 @@
 # UI flow screenshots
 
-Generated, not hand-curated. Delete a folder and re-run its spec to rebuild it.
+Ordinary Playwright runs keep screenshots and mobile layout measurements in the test output directory. Use `SCAN_SCREENSHOT_DIR` to collect the galleries together. Point it at a scratch directory to review the images before updating the docs.
 
-| Folder | Spec | Command |
-| --- | --- | --- |
-| `mobile/` | `tests/mock-ui-mobile.spec.ts` | `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 npx playwright test --project=chromium-mock mock-ui-mobile --workers=1` |
-| `desktop/` | `tests/mock-ui-desktop.spec.ts` | same, with `mock-ui-desktop` |
+To refresh this gallery, start a mock API and Vite with a seeded world and a saved Place. From the repository root, run the following command against those test servers.
 
-`--workers=1` is not optional: these specs share server-side session state with
-every other `mock-*` spec, and a parallel run interleaves scans.
+```bash
+SCAN_SCREENSHOT_DIR=docs/ui-flow npx playwright test --project=chromium-mock mock-ui-mobile mock-ui-desktop --workers=1
+```
+
+The [mobile spec](../../tests/mock-ui-mobile.spec.ts) writes `mobile/`, including `measurements.json`. The [desktop spec](../../tests/mock-ui-desktop.spec.ts) writes `desktop/`. To refresh only one gallery, pass only its spec name. A single worker keeps the two specs from interleaving their scans.
 
 ## What produced these
 

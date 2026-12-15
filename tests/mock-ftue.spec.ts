@@ -158,6 +158,23 @@ test.describe('FTUE: Home\'s ways in', () => {
     await expect(page.locator('#room-page, #upload-refused, #upload-no-answer')).toBeVisible({ timeout: 20_000 })
   })
 
+  test('on a short phone both ends of setup are reachable and the scanner stays covered', async ({ page }) => {
+    await page.setViewportSize({ width: 568, height: 320 })
+    await page.goto('/?mock=xr8&onboarding=1')
+    const overlay = page.locator('#onboarding-overlay')
+    const next = overlay.getByRole('button', { name: 'Continue' })
+    await expect(next).toBeVisible({ timeout: 15_000 })
+    await expect(overlay).toHaveCSS('background-color', /^rgb\(/)
+    await next.click()
+    const title = overlay.getByText('Walk slowly', { exact: true })
+    await title.scrollIntoViewIfNeeded()
+    await expect(title).toBeInViewport({ ratio: 1 })
+    await next.scrollIntoViewIfNeeded()
+    await expect(next).toBeInViewport({ ratio: 1 })
+    await next.click()
+    await expect(overlay).toBeHidden()
+  })
+
   test('onboarding shows once, then not again', async ({ page }) => {
     const overlay = page.locator('#onboarding-overlay')
 

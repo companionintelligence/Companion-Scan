@@ -1675,6 +1675,8 @@ export interface ScanManifest {
  * (server/world/world_members.ts). A revoked or expired member opens nothing (`activeMemberForToken`).
  */
 export interface WorldMember {
+  /** Scoped, MCP-only grants store a digest in token. */
+  agentScope?: 'facts' | 'spatial'
   memberId: string
   role: MemberRole
   token: string

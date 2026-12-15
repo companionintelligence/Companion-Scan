@@ -13,6 +13,7 @@
  * Inputs (env or argv):
  *   --video <path>      defaults to tests/fixtures/lingbot-map/source.mp4
  *   --frames <n>        number of keyframes to extract (default 24)
+ *   --frames-from <dir> use an existing fixture's numbered JPEGs instead of a video
  *   --session-id <id>   defaults to sess-fixture-lingbot
  *
  * Outputs (under SCANS_DIR/sessions/<id>/):
@@ -24,7 +25,7 @@
  *   lingbot-map.manifest.json
  */
 import { execFileSync } from 'node:child_process'
-import { mkdir, readdir, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 const args = parseArgs(process.argv.slice(2))
@@ -46,7 +47,18 @@ async function ensureDirs() {
   await mkdir(SESSION_DIR, { recursive: true })
 }
 
+async function frameNames(directory) {
+  return (await readdir(directory)).filter((f) => /^kf-\d{5}\.jpg$/.test(f)).sort().slice(0, FRAMES)
+}
+
 async function extractFrames() {
+  const source = args['frames-from']
+  if (source) {
+    const frames = await frameNames(source)
+    if (!frames.length) throw new Error('The fixture has no numbered JPEGs')
+    for (const name of frames) await copyFile(path.join(source, name), path.join(SESSION_DIR, name))
+    return frames
+  }
   try {
     await stat(VIDEO)
   } catch {
@@ -59,14 +71,13 @@ async function extractFrames() {
     '-y',
     '-i', VIDEO,
     '-vf', `select='not(mod(n\\,30))',scale=640:-2`,
-    '-vsync', 'vfr',
+    '-fps_mode', 'vfr',
     '-frames:v', String(FRAMES),
     '-start_number', '0',
     '-q:v', '4',
     pattern,
   ], { stdio: ['ignore', 'inherit', 'inherit'] })
-  const entries = (await readdir(SESSION_DIR)).filter((f) => /^kf-\d{5}\.jpg$/.test(f)).sort()
-  return entries
+  return frameNames(SESSION_DIR)
 }
 
 function writeKeyframesJsonl(frames) {

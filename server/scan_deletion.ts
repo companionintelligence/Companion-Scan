@@ -90,6 +90,8 @@ const PANOPTIC_LIFT_SUFFIXES = ['.panoptic.detections.json', '.panoptic-lift.man
  * panoptic-lift's files are: it describes the scan's room. main.ts serves it too, so it is in `splatSuffixes` as well.
  */
 const ROOM_SUFFIXES = [ROOM_PLAN_SUFFIX] as const
+/** Revision receipts are local scan data. Deleting a scan does not recall previously sent Memory events. */
+const MEMORY_SUFFIXES = ['.memory-push.json', '.memory-summary.json'] as const
 
 /**
  * The scan's layers (src/shared/scan-layers.ts): the lidar and splat GLBs, their index, and the depth-reconstruct run
@@ -215,6 +217,7 @@ export async function removeScanFiles(opts: {
     LINGBOT_GLB_SUFFIX,
     ...PANOPTIC_LIFT_SUFFIXES,
     ...ROOM_SUFFIXES,
+    ...MEMORY_SUFFIXES,
     ...LAYER_SUFFIXES,
     ...opts.splatSuffixes,
   ])].map((suffix) => `${scansDir}/${base}${suffix}`)
@@ -389,7 +392,7 @@ export function isServedFileOfScanBeingDeleted(name: string, splatSuffixes: read
     const base = filename.replace(/\.glb$/, '')
     if (name === filename || name === base || name === `${base}.json`) return true
     if (name === `${base}.4d` || name === `${base}${INTERACTIVE_ASSET_DIR_SUFFIX}`) return true
-    const suffixes = [...OPTIMIZER_SUFFIXES, LINGBOT_GLB_SUFFIX, ...PANOPTIC_LIFT_SUFFIXES, ...ROOM_SUFFIXES, ...LAYER_SUFFIXES, ...splatSuffixes]
+    const suffixes = [...OPTIMIZER_SUFFIXES, LINGBOT_GLB_SUFFIX, ...PANOPTIC_LIFT_SUFFIXES, ...ROOM_SUFFIXES, ...MEMORY_SUFFIXES, ...LAYER_SUFFIXES, ...splatSuffixes]
     if (suffixes.some((suffix) => name === `${base}${suffix}`)) return true
   }
   return false

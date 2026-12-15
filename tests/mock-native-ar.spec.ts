@@ -12,7 +12,7 @@
  * Run: npx playwright test --project=chromium-mock mock-native-ar
  */
 import { test, expect, type Page } from '@playwright/test'
-import { AUTO_CAPTURE_KEY } from '../src/shared/storage-keys'
+import { AUTO_CAPTURE_KEY, SCAN_OUTBOX_DB_NAME } from '../src/shared/storage-keys'
 import { WALK_COPY } from '../src/ui/fp/walk-copy'
 import { openScanHistory, openScanMore } from './support/scan-more'
 import { openScanSheet } from './support/scan-sheet'
@@ -268,7 +268,8 @@ test.describe('native AR runtime', () => {
     })
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
     await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
-    await openFinish(page)
+    const firstFinish = await openFinish(page)
+    await expect(firstFinish.locator('.fp-sheet-title')).toContainText('include the floor and ceiling')
     await keepScanning(page)
     expect(uploads, 'Keep scanning sends nothing').toHaveLength(0)
     await saveWalk(page)
@@ -300,6 +301,47 @@ test.describe('native AR runtime', () => {
     // Back leaves for Home; the scan stays on the phone.
     await page.goBack()
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
+  })
+
+  test('a refused Save room retries from Scans on this phone with the same upload key after the walk ends', async ({ page }) => {
+    await installFakeScanAR(page, { failStart: null })
+    const keys: string[] = []
+    await page.route('**/upload-scan', (route) => {
+      if (route.request().postDataBuffer()?.includes('"autoSaved":true')) return route.fulfill({ json: { filename: 'auto.glb' } })
+      keys.push(route.request().headers()['idempotency-key'] ?? '')
+      return keys.length === 1
+        ? route.fulfill({ status: 400, json: { error: 'no' } })
+        : route.fulfill({ json: { filename: 'room-scan-retried.glb' } })
+    })
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    const sheet = await saveWalk(page)
+    await sheet.getByRole('button', { name: 'Scans on this phone' }).click({ timeout: 30_000 })
+    const row = page.locator('.fp-outbox-row')
+    await expect(row.getByRole('button', { name: 'Delete' })).toBeVisible()
+    expect(await page.evaluate(() => sessionStorage.getItem('fake-scanar-stopped'))).toBe('1')
+    expect(keys).toHaveLength(1)
+    expect(keys[0]).toBeTruthy()
+    await row.getByRole('button', { name: 'Try again' }).click()
+    await expect(row).toHaveCount(0)
+    expect(keys).toEqual([keys[0], keys[0]])
+  })
+
+  test('a refused upload and full outbox keep the native walk open', async ({ page }) => {
+    await installFakeScanAR(page, { failStart: null })
+    await page.addInitScript((outbox) => {
+      const transaction = IDBDatabase.prototype.transaction
+      IDBDatabase.prototype.transaction = function (...args) {
+        if (this.name === outbox && args[1] === 'readwrite') throw new DOMException('Out of space', 'QuotaExceededError')
+        return transaction.apply(this, args)
+      }
+    }, SCAN_OUTBOX_DB_NAME)
+    await page.route('**/upload-scan', (route) => route.fulfill({ status: 400, json: { error: 'no' } }))
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    const sheet = await saveWalk(page)
+    await sheet.getByRole('button', { name: 'Keep the scan open' }).click({ timeout: 30_000 })
+    await expect(page.locator('#stop-scan-btn')).toBeEnabled()
+    expect(await page.evaluate(() => sessionStorage.getItem('fake-scanar-stopped'))).toBeNull()
+    expect(await page.evaluate(() => localStorage.getItem('companion-scan-ended-at'))).toBeNull()
   })
 
   test('auto-capture is on by default, uploads nothing until Finish, and is remembered once Settings turns it off', async ({ page }) => {

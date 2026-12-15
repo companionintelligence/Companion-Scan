@@ -10,12 +10,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { crc32, gzipSync } from 'node:zlib'
-import { MAX_APK_BYTES, parseXmltree, questApkProblems } from '../../../scripts/native/check-quest-apk.mjs'
+import { MAX_APK_BYTES, parseXmltree, questApkProblems, questNoticeProblems } from '../../../scripts/native/check-quest-apk.mjs'
 import { elfLoadAlignment, nativeLibraries, pageSizeProblems, zipNames } from '../../../scripts/native/check-page-size.mjs'
 import { runStep, stepScript } from './support/workflow-steps.ts'
 
@@ -100,6 +100,58 @@ test('each thing Meta asks of a Quest release APK is checked', () => {
   assert.match(questApkProblems({ badging: BADGING, xmltree: XMLTREE, size: MAX_APK_BYTES }).join(), /under 1 GB/)
 })
 
+test('Quest packages one exact copy of the project licence and each generated notice', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'quest-legal-'))
+  try {
+    const files: Record<string, Buffer> = {
+      'assets/LICENSE.txt': readFileSync(join(ROOT, 'LICENSE')),
+      'assets/THIRD-PARTY-NOTICES.txt': Buffer.from('Quest notices\n'),
+      'assets/META-SPATIAL-SDK-NOTICES.html': Buffer.from('<p>SDK notices</p>\r\n'),
+    }
+    const apk = zipOf(files)
+    assert.match(questNoticeProblems(apk, dir).join(), /missing .*THIRD-PARTY-NOTICES.txt/, 'no unchecked APK when the build outputs are absent')
+    for (const [name, data] of Object.entries(files)) {
+      if (name !== 'assets/LICENSE.txt') writeFileSync(join(dir, name.slice('assets/'.length)), data)
+    }
+    assert.deepEqual(questNoticeProblems(apk, dir), [])
+    for (const [name, data] of Object.entries(files)) {
+      const wrongPath = { ...files, [name.slice('assets/'.length)]: data }
+      delete wrongPath[name]
+      assert.deepEqual(questNoticeProblems(zipOf(wrongPath), dir), [`expected one ${name} in the APK, found 0`])
+      const stale = zipOf({ ...files, [name]: Buffer.concat([data, Buffer.from('\n')]) })
+      assert.ok(questNoticeProblems(stale, dir)[0]?.startsWith(`${name} does not match `), 'even a changed line ending fails')
+    }
+    const duplicate = zipOf([...Object.entries(files), ['assets/LICENSE.txt', Buffer.from('a second licence')]])
+    assert.deepEqual(questNoticeProblems(duplicate, dir), ['expected one assets/LICENSE.txt in the APK, found 2'])
+    const empty = Buffer.from('  \n')
+    writeFileSync(join(dir, 'THIRD-PARTY-NOTICES.txt'), empty)
+    assert.match(questNoticeProblems(zipOf({ ...files, 'assets/THIRD-PARTY-NOTICES.txt': empty }), dir).join(), /is empty/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the Quest CLI rejects a valid manifest without the assets even through a symlink', needsBash, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'quest-cli-'))
+  try {
+    const cli = join(dir, 'check.mjs')
+    symlinkSync(script('check-quest-apk.mjs'), cli)
+    const apk = join(dir, 'empty.apk')
+    writeFileSync(apk, zipOf({ 'AndroidManifest.xml': Buffer.from('x') }))
+    const tool = join(dir, 'aapt2')
+    writeFileSync(join(dir, 'badging'), BADGING)
+    writeFileSync(join(dir, 'xmltree'), XMLTREE)
+    writeFileSync(tool, '#!/bin/sh\ncat "$2"\n', { mode: 0o755 })
+    const result = spawnSync(process.execPath, [cli, apk], { cwd: dir, env: { ...process.env, AAPT2: tool }, encoding: 'utf8' })
+    assert.equal(result.status, 1, result.stderr)
+    for (const file of ['LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'META-SPATIAL-SDK-NOTICES.html']) {
+      assert.ok(result.stderr.includes(`assets/${file} in the APK, found 0`), result.stderr)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 // ── 16 KB memory pages (Google Play) ──────────────────────────────────────────────────────────
 
 /** A little 64-bit little-endian ELF file with the segments given, each a [p_type, p_align] pair. */
@@ -119,11 +171,12 @@ function elf64(segments: Array<[number, number]>): Buffer {
 }
 
 /** A ZIP archive of stored (uncompressed) files. */
-function zipOf(files: Record<string, Buffer>): Buffer {
+function zipOf(files: Record<string, Buffer> | Array<[string, Buffer]>): Buffer {
+  const contents = Array.isArray(files) ? files : Object.entries(files)
   const locals: Buffer[] = []
   const entries: Buffer[] = []
   let offset = 0
-  for (const [name, data] of Object.entries(files)) {
+  for (const [name, data] of contents) {
     const local = Buffer.alloc(30)
     local.writeUInt32LE(0x04034b50, 0)
     local.writeUInt32LE(crc32(data) >>> 0, 14)
@@ -144,8 +197,8 @@ function zipOf(files: Record<string, Buffer>): Buffer {
   const directory = Buffer.concat(entries)
   const end = Buffer.alloc(22)
   end.writeUInt32LE(0x06054b50, 0)
-  end.writeUInt16LE(Object.keys(files).length, 8)
-  end.writeUInt16LE(Object.keys(files).length, 10)
+  end.writeUInt16LE(contents.length, 8)
+  end.writeUInt16LE(contents.length, 10)
   end.writeUInt32LE(directory.length, 12)
   end.writeUInt32LE(offset, 16)
   return Buffer.concat([...locals, directory, end])
@@ -682,6 +735,10 @@ test('the Quest release checks the APK as Meta asks, keeps one certificate, and 
   assert.match(build, /\.\/gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon\n/)
   assert.match(build, /node scripts\/native\/check-quest-apk\.mjs meta\/app\/build\/outputs\/apk\/release\/app-release-unsigned\.apk\n/)
   assert.match(build, /node scripts\/native\/third-party-notices\.mjs --shell quest\n/)
+  assert.match(build, /npm ci --ignore-scripts[\s\S]*?:app:assembleRelease[\s\S]*?third-party-notices\.mjs --shell quest[\s\S]*?check-quest-apk\.mjs[\s\S]*?sign-apk\.sh --throwaway/,
+    'compare the built APK against fresh references before signing')
+  assert.match(build, /cp LICENSE release\/notices\/LICENSE\.txt\n/)
+  assert.match(build, /cp meta\/build\/third-party-notices\/\* release\/notices\/\n/)
   const sign = jobs.sign ?? ''
   assert.match(sign, /^ {4}environment: quest-release\n/m)
   assert.match(sign, /scripts\/native\/sign-apk\.sh "\$\{unsigned\[0\]\}"/)

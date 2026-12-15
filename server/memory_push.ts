@@ -97,6 +97,8 @@ import { applyTagFieldsPatch } from '../src/shared/tag-fields.ts'
 import { multiplyQuat, tagMotion } from '../src/shared/object-move.ts'
 import { transformPoint } from '../src/world/geo.ts'
 import { readScanTagFrames, type ScanTagFrames } from './world/scan_tag_frames.ts'
+import { memoryLabelSummary } from './memory_summary.ts'
+import type { QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { memoryGeoPose, type ScanGeoPoseInput } from './memory_geo_pose.ts'
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -165,6 +167,8 @@ export interface MemoryPushResult {
   sourceId: string
   /** Whether Memory was asked to promote the scan's sightings now. Never fails the push. */
   observationPromotion: ObservationPromotion
+  /** False means Memory acknowledged this event but a later revision may need manual verification. */
+  revisionSaved: boolean
 }
 
 /** The outcome of asking Memory to promote a scan's sightings now. */
@@ -175,6 +179,9 @@ export interface ObservationPromotion {
 }
 
 export interface PushDeps {
+  /** Use the same reviewed snapshot for tag edits and for each outbound request. */
+  capture?: Record<string, unknown>
+  assertCurrent?: () => Promise<void>
   scansDir: string
   readFile?: (path: string) => Promise<Uint8Array>
   readTextFile?: (path: string) => Promise<string>
@@ -787,6 +794,8 @@ interface MemoryPushRecord {
   meshRevision: string
   /** Whether that push sent any Tags. */
   hadTags: boolean
+  /** Also distinguish changes to the scan's georeference, trained assets or resolved detector results. */
+  contextRevision?: string
 }
 
 /** The record as this scan wrote it, or null when the file is absent, malformed, or another scan's. */
@@ -807,6 +816,7 @@ function recordOf(value: unknown, scanId: string): MemoryPushRecord | null {
     ...(typeof record.version === 'string' ? { version: record.version } : {}),
     meshRevision: record.meshRevision,
     hadTags: record.hadTags,
+    ...(typeof record.contextRevision === 'string' ? { contextRevision: record.contextRevision } : {}),
   }
 }
 
@@ -824,10 +834,12 @@ function nextSourceId(
   version: string,
   previous: MemoryPushRecord | null,
   meshObjects: readonly unknown[],
+  contextRevision?: string,
 ): string {
   const revision = meshRevision(meshObjects)
   if (previous == null) return meshObjects.length ? `${version}:${revision}` : version
-  if (previous.meshRevision === revision && (previous.version ?? scanId) === version) return previous.sourceId
+  if (previous.meshRevision === revision && (previous.version ?? scanId) === version &&
+    (!previous.contextRevision || previous.contextRevision === contextRevision)) return previous.sourceId
   const chained = createHash('sha256').update(`${previous.sourceId}|${revision}`).digest('hex').slice(0, 12)
   return `${version}:${chained}`
 }
@@ -1131,12 +1143,7 @@ export async function pushScanToMemory(
 ): Promise<MemoryPushResult> {
   if (!cfg.enabled) throw new Error('Companion Memory is not configured (CI_SERVER_URL / CI_SERVER_TOKEN)')
 
-  const baseFetch = deps.fetch ?? fetch
-  const signal = deps.signal
-  // Each request keeps its own timeout and also ends with the pump's deadline.
-  const doFetch: typeof fetch = signal
-    ? (input, init) => baseFetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal })
-    : baseFetch
+  const doFetch = memoryFetch(deps)
   const readFile = deps.readFile ?? ((path: string) => readBytes(path))
   const readTextFile = deps.readTextFile ?? ((path: string) => fs.readFile(path, 'utf8'))
   const writeTextFile = deps.writeTextFile ?? ((path: string, text: string) => fs.writeFile(path, text, 'utf8'))
@@ -1226,7 +1233,7 @@ export async function pushScanToMemory(
   let meshDetections: Array<{ detection: SidecarDetection; edit: ObjectEdit; key: string }> = []
   let replacements = 0
   try {
-    const meta = JSON.parse(await readTextFile(`${deps.scansDir}/${base}.json`)) as Record<string, unknown>
+    const meta = deps.capture ?? JSON.parse(await readTextFile(`${deps.scansDir}/${base}.json`)) as Record<string, unknown>
     const count = meta?.['replacements']
     replacements = typeof count === 'number' && Number.isInteger(count) && count > 0 ? count : 0
     meshDetections = readSidecarDetections(meta?.['detections'])
@@ -1254,7 +1261,11 @@ export async function pushScanToMemory(
   const recordPath = `${deps.scansDir}/${base}.memory-push.json`
   const previous = recordOf(await readManifest<unknown>(readTextFile, recordPath), scan.scanId)
   const version = memorySourceId(scan.scanId, replacements, edits.scanRevision)
-  const sourceId = nextSourceId(scan.scanId, version, previous, meshObjects)
+  const contextRevision = meshRevision([
+    deps.place, geoPose, scan.geoPose, objects, alignManifest, trainManifest, finishManifest,
+    splatArtifacts.map(({ filename, bytes }) => [filename, bytes]),
+  ])
+  const sourceId = nextSourceId(scan.scanId, version, previous, meshObjects, contextRevision)
   const sendMesh = meshObjects.length > 0 || previous?.hadTags === true
 
   // 6. The event. CaptureEvent has no top-level geo column on this endpoint —
@@ -1353,36 +1364,15 @@ export async function pushScanToMemory(
     },
   }
 
-  const evResp = await doFetch(`${cfg.baseUrl}/v1/events`, {
-    method: 'POST',
-    headers: { ...authHeaders(cfg), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ events: [event] }),
-    signal: AbortSignal.timeout(cfg.timeoutMs),
+  const ingest = await sendMemoryEvent(cfg, doFetch, event)
+  const revisionSaved = await saveRevision(writeTextFile, recordPath, {
+    scanId: scan.scanId,
+    sourceId,
+    version,
+    meshRevision: meshRevision(meshObjects),
+    hadTags: meshObjects.length > 0,
+    contextRevision,
   })
-  if (!evResp.ok) {
-    const body = redact(await evResp.text().catch(() => ''), cfg).slice(0, 300)
-    throw new Error(`Companion Memory rejected the scan event (HTTP ${evResp.status}): ${body}`)
-  }
-  const ingest = await evResp.json().catch(() => null) as
-    | { ingested?: number; duplicate?: number; rejected?: Array<{ reason?: string }> }
-    | null
-  if (ingest?.rejected?.length) {
-    throw new Error(`Companion Memory rejected the scan event: ${ingest.rejected[0]?.reason ?? 'unknown reason'}`)
-  }
-
-  // The record of this push, for the next one. Written only now, with the event recorded (new or duplicate), so it
-  // never claims a state Memory lacks. A failed write does not fail the push, but the next push then cannot tell
-  // what Memory holds, and may name a revision Memory already has, which Memory drops as a duplicate.
-  try {
-    const record: MemoryPushRecord = {
-      scanId: scan.scanId,
-      sourceId,
-      version,
-      meshRevision: meshRevision(meshObjects),
-      hadTags: meshObjects.length > 0,
-    }
-    await writeTextFile(recordPath, JSON.stringify(record))
-  } catch { /* best effort, see above */ }
 
   // 7. Only now, with the event recorded (new or duplicate), ask for the sightings to be promoted.
   //    Never throws: a failure here leaves the scan in Memory and the promotion to its nightly run.
@@ -1391,8 +1381,8 @@ export async function pushScanToMemory(
   return {
     glbFileId,
     ...(glbSkippedReason ? { glbSkippedReason } : {}),
-    eventIngested: ingest?.ingested ?? 0,
-    eventDuplicate: ingest?.duplicate ?? 0,
+    ...ingest,
+    revisionSaved,
     detectionCount: detections.length,
     extentCount,
     splatArtifactCount: splatArtifacts.length,
@@ -1402,6 +1392,92 @@ export async function pushScanToMemory(
     sourceId,
     observationPromotion,
   }
+}
+
+/** A changed or withdrawn scan stops the next request, even if the first upload already finished. */
+function memoryFetch(deps: PushDeps): typeof fetch {
+  const base = deps.fetch ?? fetch
+  const signal = deps.signal
+  let stopped = false
+  return async (input, init) => {
+    if (stopped) throw new Error('Memory push stopped because the scan changed. Review it before sending again.')
+    try {
+      await deps.assertCurrent?.()
+    } catch (err) {
+      stopped = true
+      throw err
+    }
+    return base(input, signal ? { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal } : init)
+  }
+}
+
+/** A proxy's 2xx page, invalid JSON or a zero count cannot advance a revision or trigger promotion. */
+async function sendMemoryEvent(cfg: MemoryPushConfig, doFetch: typeof fetch, event: object) {
+  const response = await doFetch(`${cfg.baseUrl}/v1/events`, {
+    method: 'POST',
+    headers: { ...authHeaders(cfg), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ events: [event] }),
+    signal: AbortSignal.timeout(cfg.timeoutMs),
+  })
+  if (!response.ok) {
+    const body = redact(await response.text().catch(() => ''), cfg).slice(0, 300)
+    throw new Error(`Companion Memory rejected the scan event (HTTP ${response.status}): ${body}`)
+  }
+  const ingest = await response.json().catch(() => null) as
+    | { ingested?: number; duplicate?: number; rejected?: Array<{ reason?: string }> }
+    | null
+  if (ingest?.rejected?.length) {
+    const reason = redact(String(ingest.rejected[0]?.reason ?? 'unknown reason'), cfg).slice(0, 300)
+    throw new Error(`Companion Memory rejected the scan event: ${reason}`)
+  }
+  const eventIngested = ingest?.ingested ?? 0
+  const eventDuplicate = ingest?.duplicate ?? 0
+  if ((ingest?.rejected !== undefined && !Array.isArray(ingest.rejected)) ||
+    !((eventIngested === 1 && eventDuplicate === 0) || (eventIngested === 0 && eventDuplicate === 1))) {
+    throw new Error('Companion Memory did not acknowledge one scan event. Check Memory before retrying.')
+  }
+  return { eventIngested, eventDuplicate }
+}
+
+async function saveRevision(write: NonNullable<PushDeps['writeTextFile']>, path: string, record: MemoryPushRecord) {
+  try {
+    await write(path, JSON.stringify(record))
+    return true
+  } catch {
+    return false // The event was acknowledged. Report the local write failure separately.
+  }
+}
+
+/**
+ * Explicit opt-in label counts. Separate event and local revision chain so a summary cannot replace a full scan,
+ * clear existing Things, or be mistaken for a requested media export. No file uploads or observation promotion.
+ */
+export async function pushMemorySummary(
+  cfg: MemoryPushConfig,
+  scan: ScanManifest,
+  deps: PushDeps & { capture: Record<string, unknown>; edits: ScanObjectEdits; photos: QuestFrameTags[] },
+) {
+  if (!cfg.enabled) throw new Error('Companion Memory is not configured')
+  const read = deps.readTextFile ?? ((path: string) => fs.readFile(path, 'utf8'))
+  const write = deps.writeTextFile ?? ((path: string, text: string) => fs.writeFile(path, text, 'utf8'))
+  const path = `${deps.scansDir}/${scan.filename.replace(/\.glb$/i, '')}.memory-summary.json`
+  const id = 'summary-' + createHash('sha256').update(scan.scanId).digest('hex').slice(0, 32)
+  const receipt = recordOf(await readManifest<unknown>(read, path), id)
+  // Never echo a malformed on-disk id through a summary's free-text source field.
+  const previous = receipt && new RegExp(`^${id}(?::[a-f0-9]{12})?$`).test(receipt.sourceId) ? receipt : null
+  const { labels, description } = memoryLabelSummary(deps.capture, deps.edits, deps.photos)
+  const sourceId = nextSourceId(id, id, previous, labels)
+  const result = await sendMemoryEvent(cfg, memoryFetch(deps), {
+    source_system: cfg.sourceSystem,
+    source_id: sourceId,
+    kind: 'capture.scan',
+    occurred_at: new Date().toISOString(),
+    title: 'Scan label summary',
+    description,
+    payload: { scan_id: id, mode: 'summary', labels, unique_object_count: null, photo_review: 'unreviewed' },
+  })
+  const revisionSaved = await saveRevision(write, path, { scanId: id, sourceId, meshRevision: meshRevision(labels), hadTags: labels.length > 0 })
+  return { ...result, revisionSaved, sourceId, labelCount: labels.length }
 }
 
 // ── Routes ────────────────────────────────────────────────────────────────────
@@ -1432,6 +1508,7 @@ export function registerMemoryPush(app: Hono, cfg: MemoryPushConfig, deps: Memor
     if (deps.probe) reachable = await deps.probe(cfg).catch(() => false)
     return c.json({
       enabled: true,
+      labelSummary: true,
       baseUrl: cfg.baseUrl,
       sourceSystem: cfg.sourceSystem,
       ...(reachable === null ? {} : { reachable }),

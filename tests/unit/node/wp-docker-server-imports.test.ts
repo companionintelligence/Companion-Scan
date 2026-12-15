@@ -207,3 +207,19 @@ test('every file vite.config.ts imports is copied into the web stage, which runs
   assert.notEqual(without, web, 'the line to remove is there')
   assert.deepEqual(uncopiedImports(without, ['vite.config.ts'], readFromDisk), ['scripts/lib/tailscale-cert.mjs'], 'with that line gone, the guard names the file')
 })
+
+test('a clean web stage supplies the local ONNX runtime the browser requests from /ort/', () => {
+  const web = namedStage(readFileSync(join(ROOT, 'Dockerfile'), 'utf8'), 'web')
+  // npm ci --ignore-scripts skips postinstall, and public/ort is generated outside Git.
+  assert.match(web, /^COPY scripts\/copy-ort-wasm\.mjs .+$/m)
+  assert.match(web, /^RUN .*node scripts\/copy-ort-wasm\.mjs && npx vite build$/m)
+})
+
+test('the runtime install keeps the CLI used to finish a splat', () => {
+  const name = '@playcanvas/splat-transform'
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+  const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'))
+  assert.ok(pkg.dependencies[name], 'npm ci --omit=dev must install the converter')
+  assert.equal(lock.packages[''].dependencies[name], pkg.dependencies[name])
+  assert.ok(!lock.packages[`node_modules/${name}`].dev)
+})

@@ -132,7 +132,9 @@ test('the floor-plan job on the server: queued, run, skipped or drawn, served, a
       const artifact = done.artifacts?.find((a) => a.type === 'floor-plan')
       assert(artifact, `no floor-plan artifact: ${JSON.stringify(done.artifacts)}`)
       assertEquals(artifact.url, `/scans/${ROOM_BASE}.floor-plan.json`)
-      const metadata = artifact.metadata as { areaM2: number; units: string }
+      const metadata = artifact.metadata as { areaM2: number; ceilingHeightM: number; units: string }
+      assert(Math.abs(metadata.ceilingHeightM - ROOM.height) <= 0.1)
+      assertFalse('missingCoverage' in metadata)
       assert(Math.abs(metadata.areaM2 - ROOM.width * ROOM.depth) <= 1.2, `area ${metadata.areaM2}`)
       assertEquals(metadata.units, 'session', 'a scan that recorded no scale kind is not taken to be in metres')
 

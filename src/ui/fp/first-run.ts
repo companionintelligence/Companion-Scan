@@ -18,6 +18,8 @@
  * The words are the design's, in the *_COPY tables and firstRoomView(), which tests/unit/node/footprint_first_run.test.ts
  * and the startup word budget (tests/support/startup-budget.ts) read.
  */
+import { phonePairButton } from '../pair-entry.ts'
+import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
 import { simulationLink } from './simulation-link.ts'
 import { apiBase, appHasNoServer, isNativeShell, parseServerAddress, saveServerAddress, type ServerAddress } from '../../shared/api-base.ts'
 import { pendingCode, portalAddress } from '../../shared/portal-device-sign-in.ts'
@@ -426,6 +428,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
   const end = (how: FirstRunEnd): void => {
     if (ended) return
     ended = true
+    doc.removeEventListener?.(PHONE_PAIRED_EVENT, paired)
     const page = root
     root = null
     page?.close()
@@ -444,6 +447,13 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     if (!options.back) return openPage(doc, page)
     const opened: PageHandle = openPage(doc, { ...page, back: options.back, onClose: () => { if (root === opened) end('back') } })
     return opened
+  }
+
+  // A QR approval, including an invitation opened by the OS, returns to the consent screen.
+  // The camera used to read the QR is stopped. Starting the walk still requires a separate tap.
+  const paired = (): void => {
+    const origin = apiBase()
+    if (origin && !ended) void connected({ origin, name: serverName(origin) })
   }
 
   // ── A01 ──
@@ -468,6 +478,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
           h(doc, 'h2', 'fp-t-heading', {}, [WELCOME_COPY.heading]),
           signIn,
           h(doc, 'p', 'fp-t-secondary', {}, [WELCOME_COPY.signInNote]),
+          phonePairButton(doc),
           type,
           noServer,
           simulationLink(doc, 'onboard-simulation'),
@@ -599,6 +610,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     return openRoot({ heading, className: 'fp-first-room', body: parts })
   }
 
+  doc.addEventListener?.(PHONE_PAIRED_EVENT, paired)
   if (options.welcome || appHasNoServer()) {
     showWelcome()
     // The app was reloaded while its code was on screen (the person approving it in the browser): A02 takes it up.

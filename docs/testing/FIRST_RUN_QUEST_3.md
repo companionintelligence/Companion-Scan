@@ -1,8 +1,9 @@
 # First run on a Meta Quest 3
 
 One pass through the scanner's Quest paths: the native app (`meta/`) and the Quest Browser at `/webxr.html`. It merges
-[meta-quest.md](../targets/meta-quest.md), [web-webxr.md](../targets/web-webxr.md) and the device kit's order. Nothing
-from this repository has run on a Quest yet, so every line below is a first. Write the results back into
+[meta-quest.md](../targets/meta-quest.md), [web-webxr.md](../targets/web-webxr.md) and the device kit's order.
+A Quest 3 paired and uploaded a walk on 2026-12-14. Repeat this checklist on the build under test, including
+the Scene and photo tag checks. Write the results back into
 `meta-quest.md` and `web-webxr.md` (Status) and [AR_DEVICE_SUPPORT.md](../operations/AR_DEVICE_SUPPORT.md), with the
 date, the build and the headset's software version.
 
@@ -51,11 +52,32 @@ adb install -r scan-quest-debug.apk
 adb logcat -c
 ```
 
-1. Start **Scan for Quest** from the app library (Unknown Sources). Allow the headset camera.
-2. On its panel, enter the Scan server's `https://` address and save it. With sign-in on, press **Sign in with
-   Companion Account** first.
-3. Start a capture. Walk the room slowly for a minute, turning through a full circle. Stop it.
-4. Read the app's log:
+1. Start **Scan for Quest** from the app library (Unknown Sources). On your computer, open **Sign in another device**
+   on the Scan server and keep the QR page open. On the headset, follow [Sign in and scan](../targets/meta-quest.md#sign-in-and-scan).
+2. While idle, open [**Scene → Load room**](../targets/meta-quest.md#use-scene-on-quest). Check that
+   declining room access still allows camera capture. On a run with room access, complete **Space Setup**
+   if needed. Compare the loaded outlines with the visible floor, walls and ceiling.
+3. Select **Enable camera** if needed, then **Start scan**. Check the sharing prompt. With permission to record
+   the room, walk slowly for a minute. Pause at floor and ceiling edges and look at a chair from two positions.
+4. Look at a **2D** box and press **A**. Repeat with a mapped plane. Check that the selected outline turns yellow
+   and compare its alignment as you turn. Repeat with **Scene → Objects** and **Planes** using hand tracking.
+   Choose **Freeze** and browse with **Previous** and **Next**. Check that capture continues, then **Go live**.
+5. Check the **Tags** row, then choose **Stop scan**. Reopen **Scene** to check the last 20 samples or fewer.
+   Wait for the uploads. In the editor, select the scan, open **Items → Photo tags** and choose
+   **Show photo**. Compare the suggested labels and boxes with the
+   matching photo. Use **Next** to check another tagged frame if present.
+6. Repeat while selecting a box, then choose **Ask**. Compare the suggested name, image location and
+   number of boxes with this label against that sample. Switch to a room plane. Check that the answer
+   changes with the selection. Use **Next view** to check each missing tilt, the headings and the
+   sideways prompt. Walk only where clear. A second lap should keep eight sampled directions.
+7. While idle, check microphone denial and the tap controls. If **Enable mic** appears, allow it for a
+   separate run. Verify no listening starts until **Voice** is pressed. Test “What is it?”, **Cancel**,
+   backgrounding and returning. Repeat offline. If on-device speech is unavailable, record that outcome.
+8. With a non-sensitive room loaded and upload finished, choose **Ask → Save map**. Test **Back** first,
+   then **Confirm**. Check the file contains boundary data only and remove the test copy. Record a missing
+   picker separately. Verify that normal capture never creates a room file.
+9. Read the app's log. Check controller and panel selections against the selected box or plane type.
+   See the [Scene guide](../targets/meta-quest.md#use-scene-on-quest) and its linked tests.
 
 ```bash
 adb logcat -d -s CaptureController PassthroughCamera ImmersiveActivity > quest-native.txt
@@ -66,7 +88,11 @@ adb logcat -d -s CaptureController PassthroughCamera ImmersiveActivity > quest-n
 - The camera: the `PassthroughCamera` line `camera <id>: camera_source=… position=…`, and the `CaptureController`
   line `opened: …; timestamps …; lens pose reported=…`. That line gives the timestamp source. Note the size the panel
   says it chose, and any warning that 1280×960 was not offered.
-- The upload: the frame and upload counts on the panel, and whether the session appears on the server.
+- Record the frame and upload counts on the panel and whether the session appears on the server.
+- Note any missing, mirrored or drifting outlines and whether **A** and hand selection picked the same
+  item. Distinguish a projected 2D box from a mapped plane when reporting alignment.
+- Record how many photos have tags and whether each box matches its object. Report missing or inaccurate
+  suggestions separately from upload failures. Avoid saving private photos, labels or sign-in codes in logs.
 - The poses: open the session in the editor and check that the keyframe cameras line up with the room. If they turn
   the wrong way or sit mirrored, say which.
 - The splat viewer, once the server has built a splat: what it shows.

@@ -10,10 +10,10 @@ export const TRIPOD_COPY = {
   back: 'Home',
   howTitle: 'How this works',
   readyHead: 'Stand the tripod where it sees most of the room',
-  readyBody: 'Spread the spots around the room and keep them off one straight line. Step out of view, then start.',
+  readyBody: 'Spread the spots around the room, away from a straight line. Include the floor and ceiling at each spot. Step out of view.',
   start: 'Start turning',
   turningHead: 'Turning. Stay out of view.',
-  turningBody: 'Turn the phone a little at a time, all the way round, or let a motorised head turn it. A photo is taken each time it stops.',
+  turningBody: 'Turn in small steps, pausing for each photo. Tilt down to the floor and up to the ceiling. Keep wall edges in view.',
   gallery: 'Add photos from the gallery',
   spotDone: 'Spot done',
   later: 'Continue later',
@@ -24,7 +24,7 @@ export const TRIPOD_COPY = {
   moveBody: 'Carry it a few steps to where it sees the room from another side.',
   discard: 'Discard',
   distanceTitle: 'How far apart are spot 1 and spot 2?',
-  distanceBody: 'Measure the floor between them. That one length gives the room its true size.',
+  distanceBody: 'Measure along the floor. This helps set the scale if the scan can tell the two spots apart.',
   distanceLabel: 'Distance',
   distanceUnit: 'm',
   distanceUnits: 'Metres and centimetres. Feet would make the room about three times too big.',
@@ -103,7 +103,7 @@ export function metresText(metres: number): string {
 
 /** After Save distance (A27d2). */
 export function measuredLine(metres: number): string {
-  return `The room comes back at its true size. Spot 1 to spot 2 is ${metresText(metres)}.`
+  return `Distance saved for scaling. Spot 1 to spot 2 is ${metresText(metres)}.`
 }
 
 /** The send step's head (A27e1): 3 spots ready to send. */

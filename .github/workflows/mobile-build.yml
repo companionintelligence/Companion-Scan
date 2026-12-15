@@ -83,9 +83,7 @@ jobs:
         run: ./gradlew assembleDebug --no-daemon
       # The JVM tests: ScanARRules (tracking words, the ARCore install step, start options, the upright
       # frame turn) and the origin file. The instrumented tests need a phone or an emulator, which this
-      # job has not, so they are compiled and not run: a change that breaks them still fails here. Only
-      # the app's: the generated capacitor-cordova-android-plugins module's instrumented-test classpath
-      # holds two Kotlin standard libraries, which its duplicate-class check refuses.
+      # job has not, so a compile error still fails here. Only the app contributes Scan device tests.
       - name: Unit tests, and the instrumented tests compiled
         working-directory: mobile/android
         run: ./gradlew testDebugUnitTest :app:assembleDebugAndroidTest --no-daemon

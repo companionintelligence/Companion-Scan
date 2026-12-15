@@ -12,6 +12,8 @@ import { scanBuilt } from './home-model.ts'
 export interface PlaceShare {
   /** Older servers do not advertise URL keys. Only an explicit opt-in permits copying a token URL. */
   agentUrlKeys?: boolean
+  /** A private listener accepts only scoped bearer grants to named Places. */
+  agentPrivate?: boolean
   role: MemberRole | null
   links: Partial<Record<MemberRole, string>>
 }

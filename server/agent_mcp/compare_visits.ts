@@ -1,0 +1,137 @@
+/** Compare two dated, aligned walks. Repeated 2D labels are never object identifiers. */
+import { createHash } from 'node:crypto'
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import type { ThingObservation, WorldProject } from '../../src/world/types.ts'
+import { isFiniteVec3 } from '../../src/ar/scene-geometry.ts'
+import { scanTakesPartInThingMatching, THING_MOVED_MIN_M } from '../thing_match.ts'
+import { figureSchema, lowestConfidence, pageOf, round, weakestBasis } from './answer_contract.ts'
+import type { PlaceSource, SpatialToolHelpers } from './mcp_server.ts'
+import { frameUnits, lengthFigure, placeObjects, scanLabel, walkEnds, type ScanInput } from './place_facts.ts'
+
+const selector = z.string().trim().min(1).max(256).optional()
+const query = z.strictObject({
+  place: selector.describe('Place key from list_places.'),
+  earlierScan: selector.describe('Earlier scan ID from describe_place. Defaults to the prior visit in the same filed Area.'),
+  laterScan: selector.describe('Later scan ID from describe_place. Defaults to the newest dated visit in that Area.'),
+  area: selector.describe('Optional exact Area ID from describe_place.'),
+  limit: z.number().int().min(1).max(50).optional(),
+  offset: z.number().int().nonnegative().optional(),
+  revision: z.string().regex(/^[a-f0-9]{32}$/).optional().describe('Previous compare_visits revision, required for another page.'),
+})
+type Query = z.infer<typeof query>
+const visit = z.object({ scan: z.string(), name: z.string(), capturedAt: z.string(), area: z.string().nullable() })
+const sighting = z.object({ scan: z.string(), observation: z.string(), observedAt: z.string().nullable() })
+const result = z.object({
+  notice: z.string(), place: z.string(), status: z.enum(['available', 'unknown']), notes: z.array(z.string()),
+  earlier: visit.optional(), later: visit.optional(), revision: z.string().optional(),
+  total: z.number().int(), nextOffset: z.number().int().nullable(),
+  rows: z.array(z.object({
+    id: z.string(), label: z.string(),
+    comparison: z.enum(['unobserved-earlier', 'unobserved-later', 'observed-in-both', 'position-differs', 'needs-review']),
+    earlier: sighting.nullable(), later: sighting.nullable(), lastObserved: sighting, distance: figureSchema.nullable(),
+  })),
+})
+
+const time = (input: ScanInput) => Date.parse(input.scan.capturedAt ?? '')
+const areaOf = (input: ScanInput) => input.scan.areaId ?? null
+const ref = (input: ScanInput) => ({
+  scan: input.scan.scanId, name: scanLabel(input.scan), area: areaOf(input), capturedAt: new Date(time(input)).toISOString(),
+})
+const evidence = (observation: ThingObservation) => ({
+  scan: observation.scanId, observation: observation.observationId, observedAt: observation.observedAt,
+})
+
+function comparable(input: ScanInput) {
+  const scan = input.scan
+  const m = scan.localToWorld
+  return scanTakesPartInThingMatching(scan) && scan.calibrationStatus === 'verified' && !scan.projectTransformRejected &&
+    Array.isArray(m) && m.length === 16 && m.every(Number.isFinite) && m[15] === 1 &&
+    [1, 3, 4, 6, 7, 9, 11].every(i => Math.abs(m[i]!) < 0.001) &&
+    Math.abs(m[5]! - 1) < 0.001 && Math.abs(m[0]! - m[10]!) < 0.001 &&
+    Math.abs(m[2]! + m[8]!) < 0.001 && Math.abs(Math.hypot(m[0]!, m[2]!) - 1) < 0.001
+}
+
+function compare(world: WorldProject, inputs: ScanInput[], args: Query) {
+  const unavailable = (reason: string) => ({ status: 'unknown', total: 0, rows: [], nextOffset: null, notes: [reason] })
+  const ends = walkEnds(inputs)
+  const dated = inputs.filter(input => !ends.has(input.scan.scanId) && Number.isFinite(time(input)) &&
+    (!args.area || areaOf(input) === args.area)).sort((a, b) => time(b) - time(a))
+  const find = (id: string) => dated.find(input => input.scan.scanId === id)
+  const earlier = args.earlierScan ? find(args.earlierScan) : undefined
+  const b = args.laterScan ? find(args.laterScan) : dated.find(input => !earlier || areaOf(input) === areaOf(earlier))
+  const a = args.earlierScan ? earlier : b && dated.find(input => time(input) < time(b) && areaOf(input) === areaOf(b))
+  if (!a || !b || time(a) >= time(b) || areaOf(a) !== areaOf(b) || (a.scan.sessionId && a.scan.sessionId === b.scan.sessionId)) {
+    return unavailable('Choose two distinct, dated walks in the same filed Area, earlier first. Autosaves of the same walk do not count.')
+  }
+  if (!comparable(a) || !comparable(b) || frameUnits([a, b]) !== 'm' ||
+    (a.scan.calibrationFrameId && b.scan.calibrationFrameId && a.scan.calibrationFrameId !== b.scan.calibrationFrameId)) {
+    return unavailable('Both visits need verified metric placement in the same Place frame. Check alignment and calibration in the editor.')
+  }
+
+  // Resolve once against the complete authorized inventory so IDs agree with find_object and get_spatial_map.
+  const objects = placeObjects(world, inputs)
+  const pair = new Set([a.scan.scanId, b.scan.scanId])
+  if (objects.scansNotMatched.some(id => pair.has(id))) return unavailable('Run Understand in the editor to match the new visit before comparing it.')
+  const rows = []
+  for (const { object, sightings, hidden } of objects.things) {
+    if (object.position.frame !== 'place' || hidden?.some(s => pair.has(s.scanId))) continue
+    const left = sightings.filter(s => s.scanId === a.scan.scanId)
+    const right = sightings.filter(s => s.scanId === b.scan.scanId)
+    const first = left.at(-1), second = right.at(-1)
+    const last = second ?? first
+    if (!last) continue
+    let comparison = !first ? 'unobserved-earlier' : !second ? 'unobserved-later' : 'observed-in-both'
+    let distance = null
+    if (object.needsReview || left.length > 1 || right.length > 1 || object.position.method === 'manual') {
+      comparison = 'needs-review'
+    } else if (first && second) {
+      const from = objects.placementOf(first), to = objects.placementOf(second)
+      const p = first.worldPos, q = second.worldPos
+      if (from.basis !== 'measured' || to.basis !== 'measured' || !isFiniteVec3(p) || !isFiniteVec3(q)) {
+        comparison = 'needs-review'
+      } else {
+        const delta = Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z)
+        if (delta >= THING_MOVED_MIN_M) comparison = 'position-differs'
+        distance = lengthFigure('m', round(delta), weakestBasis([from.basis, to.basis]), 'between-sightings',
+          lowestConfidence([from.confidence, to.confidence]), [first.observationId, second.observationId])
+      }
+    }
+    rows.push({ id: object.id, label: object.label, comparison, distance, lastObserved: evidence(last),
+      earlier: first ? evidence(first) : null, later: second ? evidence(second) : null })
+  }
+  if (!rows.length) return unavailable('Neither visit has comparable positioned sightings. Check the original scans or search_sightings for unreviewed photo labels.')
+  rows.sort((x, y) => x.id < y.id ? -1 : x.id === y.id ? 0 : 1)
+  const revision = createHash('sha256').update(JSON.stringify([world.shareSlug, ref(a), ref(b), rows])).digest('hex').slice(0, 32)
+  const offset = args.offset ?? 0
+  if ((offset > 0 || args.revision) && args.revision !== revision) return unavailable('Comparison changed or the page lacks its revision. Restart at offset 0 without revision.')
+  const page = pageOf(rows, offset, args.limit ?? 25)
+  return {
+    status: 'available', earlier: ref(a), later: ref(b), revision, total: rows.length, rows: page,
+    nextOffset: offset + page.length < rows.length ? offset + page.length : null,
+    notes: [
+      'Last observed means within these two visits. A missed observation cannot establish removal, arrival or absence.',
+      'Distances compare measured sightings of one matched Thing. Position differences can reflect registration or matching error. Verify before concluding an object moved.',
+      ...(a.scan.calibrationFrameId && b.scan.calibrationFrameId ? [] : ['One or both scans predate a recorded frame generation. Confirm their shared reference in the editor.']),
+      ...(world.things.length ? [] : ['Matches were computed from the current scans. Run Understand in the editor to save them.']),
+    ],
+  }
+}
+
+export function registerCompareVisits(server: McpServer, source: PlaceSource, helpers: SpatialToolHelpers) {
+  server.registerTool('compare_visits', {
+    title: 'Compare two visits',
+    description: 'Compare aligned walks in one Area by matched Thing ID. Includes last observed evidence, measured displacements and items unobserved on one walk. Use describe_place for scan IDs.',
+    inputSchema: query, outputSchema: result, annotations: { title: 'Compare two visits', ...helpers.READ_ONLY },
+  }, async args => {
+    const world = await helpers.resolvePlace(source, args.place)
+    if (typeof world === 'string') return helpers.refusal(world)
+    const inputs = await source.scans(world)
+    const value = compare(world, inputs, args)
+    const response = await helpers.answer(source, [world], { place: world.shareSlug, ...value })
+    if (source.observationsCurrent && !await source.observationsCurrent(world, inputs)) {
+      return helpers.refusal('The shared scans changed during comparison. Start a new query.')
+    }
+    return response
+  })
+}

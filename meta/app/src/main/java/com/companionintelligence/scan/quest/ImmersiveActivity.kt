@@ -10,6 +10,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.companionintelligence.scan.quest.auth.PairInvite
+import com.companionintelligence.scan.quest.auth.WebPairing
+import com.companionintelligence.scan.quest.qr.PairQrReader
 import com.companionintelligence.scan.quest.auth.PortalSignIn
 import com.companionintelligence.scan.quest.auth.QuestSignIn
 import com.companionintelligence.scan.quest.auth.SessionBearer
@@ -30,6 +33,16 @@ import com.companionintelligence.scan.quest.upload.ScanServerClient
 import com.companionintelligence.scan.quest.upload.ServerAddress
 import com.companionintelligence.scan.quest.upload.Withdrawals
 import com.companionintelligence.scan.quest.vision.OnnxVisionModel
+import com.companionintelligence.scan.quest.scene.RoomMapper
+import com.companionintelligence.scan.quest.scene.RoomPlane
+import com.companionintelligence.scan.quest.scene.SceneOverlay
+import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.scene.SceneSpeech
+import com.companionintelligence.scan.quest.scene.roomJson
+import com.companionintelligence.scan.quest.scene.intersection
+import com.companionintelligence.scan.quest.scene.overlayMarks
+import com.meta.spatial.mruk.MRUKFeature
+import com.meta.spatial.runtime.ButtonBits
 import com.meta.spatial.core.Entity
 import com.meta.spatial.core.Pose
 import com.meta.spatial.core.Quaternion
@@ -75,10 +88,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Locomotion is switched off and the reference space is STAGE, so the scene stays fixed to the room and the
  * viewer pose is a physical head pose; thumbstick movement would otherwise shift every later pose.
  *
- * Sign-in, two kinds. The Companion Account (auth/PortalSignIn): a code from the CI Portal, approved on the person's phone,
- * whose token goes to the Scan server the Portal finds for the account; the panel opens its page at a first launch with no
- * sign-in and no address. The browser sign-in (auth/QuestSignIn), for a server the Portal's sign-in does not reach: the
- * panel opens the server's sign-in in the system browser, and the server's return,
+ * With no account or address, open WebPairing first. The computer shows a QR and approves the headset.
+ * The account page can instead request a Portal code to approve on a phone. The Portal token goes to the
+ * Scan server the account lists. QuestSignIn opens a selected server's own sign-in in the system browser.
+ * The server's return,
  * com.companionintelligence.scan.quest://auth?code=…&state=…, comes back here through the manifest's intent filter. The
  * activity is singleTask, so a return while it runs arrives in [onNewIntent], and one that starts the app from cold in the
  * intent [onCreate] sees.
@@ -127,6 +140,41 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      */
     private val http by lazy { ScanServerClient.httpsOnlyClientBuilder().addInterceptor(SessionBearer(settings, portal)).build() }
     private val signIn by lazy { QuestSignIn(settings, http) }
+    private val pairingIo = Executors.newSingleThreadExecutor { r -> Thread(r, "web-pairing") }
+    private val qrReader = PairQrReader(pairingIo) { main.post(it) }
+    private val pairing by lazy {
+        WebPairing(
+            http = portalHttp,
+            io = pairingIo,
+            post = { main.post(it) },
+            now = SystemClock::elapsedRealtime,
+            keep = { session ->
+                if (panel.shownPage != ControlPanel.Page.PAIR || !canPair()) {
+                    false
+                } else {
+                    settings.session = session
+                    if (settings.session == session) {
+                        settings.serverAddress = session.server
+                        withdrawals.resume()
+                        true
+                    } else false
+                }
+            },
+            render = { state ->
+                panel.renderPairing(state)
+                if (state.step == WebPairing.Step.DONE) promptForScan()
+            },
+            portal = portal,
+            keepPortal = { pair ->
+                if (panel.shownPage != ControlPanel.Page.PAIR || !canPair() || !portal.acceptPair(pair)) false
+                else {
+                    settings.serverAddress = pair.scan.url
+                    withdrawals.resume()
+                    true
+                }
+            },
+        )
+    }
     private val consent by lazy { ScanConsent(settings) }
     /** Start's consent gate and what Withdraw reaches: the current or last scan's session and consent. */
     private val starts by lazy { ScanStarts(consent, uploader) }
@@ -162,6 +210,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private lateinit var vision: OnnxVisionModel
     private lateinit var capture: CaptureController
     private lateinit var camera: PassthroughCamera
+    private var cameraEnabled = false
+    private var qrPermissionPending = false
     private lateinit var splats: SplatViewer
 
     private var panelEntity: Entity? = null
@@ -222,10 +272,23 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var poseSource: PoseTimeSource? = null
     private var displayLeadMs = 0.0
 
+    private val room by lazy { RoomMapper(this, roomFeature) }
+    private val roomFeature by lazy { MRUKFeature(this, systemManager) }
+    private var overlay: SceneOverlay? = null
+    private var selection: Long? = null
+    private var lastOverlayMs = -500L
+    private var lastOverlayLogMs = -2000L
+    private var aPressed = false
+    private var sceneGeneration = 0L
+    private val speech by lazy { SceneSpeech(this) }
+    private val roomIo = Executors.newSingleThreadExecutor { r -> Thread(r, "room-export") }
+    private var pendingRoom: List<RoomPlane>? = null
+
     @OptIn(SpatialSDKExperimentalSplatAPI::class)
     override fun registerFeatures(): List<SpatialFeature> = listOf(
         VRFeature(this, handMicrogestureLocomotion = false),
         SplatFeature(spatialContext, systemManager),
+        roomFeature,
     )
 
     /**
@@ -251,26 +314,22 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         settings = AppSettings(this)
         stylus = settings.stylus
         super.onCreate(savedInstanceState)
-        vision = OnnxVisionModel(File(filesDir, "models"))
-        capture = CaptureController(poses, epochs, uploader, vision)
+        vision = OnnxVisionModel(File(filesDir, "models")) { assets.open("nanodet.onnx").use { it.readBytes() } }
+        capture = CaptureController(poses, epochs, uploader, vision, qrReader::frame)
         camera = PassthroughCamera(this, capture)
         splats = SplatViewer(File(filesDir, "splats"), getExternalFilesDir("splats"), http, main)
         uploader.onWithdrawn = { client, sessionId ->
             if (sessionId != null) withdrawals.withdraw(client.baseUrl.toString(), sessionId) else withdrawals.nothingSent()
         }
         val portalSignedIn = settings.portalAccount != null
-        // No sign-in and no address: the Companion Account page. It asks the Portal for a code by itself only at the first
-        // such launch; later it waits for New code, so launches do not spend the Portal's ten codes in ten minutes.
-        if (!portalSignedIn && settings.session == null && settings.serverAddress.isBlank()) {
-            panel.openAccount(ControlPanel.Page.MAIN)
-            if (!settings.accountOffered) {
-                settings.accountOffered = true
-                portal.begin()
-            }
-        }
+        // Let the wearer choose when to scan. Issuing a Portal code at launch starts
+        // a different sign-in and can leave an expired code waiting in the headset.
+        if (!portalSignedIn && settings.session == null && settings.serverAddress.isBlank()) onOpenPairing()
         // A browser sign-in's return first: its one-time code lapses within a minute, and the one sign-in thread would
         // otherwise run the discovery before it.
-        finishSignIn(intent)
+        if (!openPairLink(intent)) finishSignIn(intent)
+        // A cold start into Web QR needs neither camera access nor passthrough to type or review a code.
+        if (panel.shownPage != ControlPanel.Page.PAIR) enableCamera()
         // The Scan server the account lists may have moved since the last launch. The deletes a withdrawal left go once
         // that discovery has ended (snapshot) when the Portal's token may be the one they need, at once otherwise. A Start
         // meanwhile waits for it (StartWait).
@@ -281,18 +340,41 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        finishSignIn(intent)
+        if (!openPairLink(intent)) finishSignIn(intent)
     }
 
     override fun onSceneReady() {
         super.onSceneReady()
         scene.setReferenceSpace(ReferenceSpace.STAGE)
-        scene.enablePassthrough(true)
+        overlay?.close()
+        overlay = SceneOverlay(scene)
         systemManager.tryFindSystem<LocomotionSystem>()?.enableLocomotion(false)
         showControllerModels()
         // Not grabbable: it follows a hand (updatePanel), and a grab would fight that.
         panelEntity = Entity.create(listOf(Panel(R.id.control_panel), Transform(Pose(Vector3(0f, 1.3f, 0.9f)))))
+        if (cameraEnabled) enableCamera()
+    }
+
+    private fun enableCamera() {
+        cameraEnabled = true
+        if (panelEntity == null) return // onSceneReady will do it once the scene exists.
+        scene.enablePassthrough(true)
         openCameraIfPermitted(askIfMissing = true)
+    }
+
+    private fun cameraNeedsAction() =
+        !cameraEnabled || checkSelfPermission(HEADSET_CAMERA) != PackageManager.PERMISSION_GRANTED
+
+    /** Show the newly saved account and the next action together, without starting a capture. */
+    private fun promptForScan() {
+        message = PanelStatus.signedInPrompt(cameraNeedsAction())
+        panel.render(snapshot())
+    }
+
+    override fun onEnableCamera() {
+        if (panel.shownPage != ControlPanel.Page.MAIN || scanBusy() || !cameraNeedsAction()) return
+        message = "Select Start scan when the camera is ready."
+        enableCamera()
     }
 
     override fun onSceneTick() {
@@ -302,6 +384,17 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         readMxInk()
         updatePanel()
         val now = SystemClock.uptimeMillis()
+        if (::capture.isInitialized && now - lastOverlayMs >= 100L) {
+            lastOverlayMs = now
+            val eye = lastPose
+            if (eye != null) room.update(now, eye.position)
+            val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
+            overlay?.update(frame, selection, room.planes)
+            if (frame != null && now - lastOverlayLogMs >= 2000L) {
+                lastOverlayLogMs = now
+                Log.i(TAG, "scene: ${frame.nodes.size} boxes, ${room.planes.size} planes")
+            }
+        }
         if (now - lastUiMs >= UI_PERIOD_MS) {
             lastUiMs = now
             // Held while a scan runs or is saved: a code approved meanwhile, or a browser sign-in that finished, would sign in
@@ -310,6 +403,13 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             val busy = scanBusy()
             portal.tick(hold = busy)
             if (!busy) keepHeldSignIn()
+            if (panel.shownPage == ControlPanel.Page.PAIR) {
+                if (pairing.step == WebPairing.Step.READING && capture.status().cameraError) {
+                    qrReader.stop()
+                    pairing.enter(CAMERA_UNAVAILABLE)
+                }
+                pairing.tick()
+            }
             startWait.tick()
             panel.render(snapshot())
         }
@@ -317,22 +417,35 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onResume() {
         super.onResume()
-        if (::camera.isInitialized) openCameraIfPermitted(askIfMissing = false)
+        if (cameraEnabled && ::camera.isInitialized) openCameraIfPermitted(askIfMissing = false)
     }
 
     override fun onPause() {
+        speech.cancel()
         // A Start that waits is forgotten: a pause ends a scan, so it must not start one on its own once the app is back.
         startWait.cancel()
+        if (panel.shownPage == ControlPanel.Page.PAIR && pairing.step == WebPairing.Step.READING) {
+            qrReader.stop()
+            pairing.enter("QR scanning paused. Tap Scan QR to start again.")
+        }
         // The camera is not available in the background; a running capture ends and is finalized.
         if (::capture.isInitialized) {
             capture.stop()
             uploader.finish()
             camera.close()
         }
+        overlay?.update(null, null, emptyList())
+        room.invalidate()
         super.onPause()
     }
 
     override fun onDestroy() {
+        speech.cancel()
+        pendingRoom = null
+        roomIo.shutdown()
+        qrReader.stop()
+        if (panel.shownPage == ControlPanel.Page.PAIR) pairing.cancel()
+        pairingIo.shutdown()
         if (::capture.isInitialized) {
             capture.shutdown()
             camera.shutdown()
@@ -344,6 +457,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         probes.shutdownNow()
         // The deletes not confirmed yet are kept (AppSettings) and asked for again at the next launch.
         deletes.shutdownNow()
+        overlay?.close()
+        overlay = null
+        room.clear()
         super.onDestroy()
     }
 
@@ -351,15 +467,29 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         super.onRecenter(isUserInitiated)
         epochs.bump(SystemClock.elapsedRealtimeNanos())
         panelFollower.reset()
+        room.invalidate()
+        selection = null
         Log.i(TAG, "recenter (user=$isUserInitiated); epoch is now ${epochs.current()}")
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == SceneSpeech.REQUEST_MIC) {
+            panel.voicePermissionChanged(speech.granted)
+            return // Listening always requires an additional button press.
+        }
+        if (requestCode == RoomMapper.REQUEST_ROOM) {
+            room.permissionResult()
+            return
+        }
         if (requestCode != REQUEST_CAMERA) return
+        val startQr = qrPermissionPending && panel.shownPage == ControlPanel.Page.PAIR && pairing.step == WebPairing.Step.ENTRY
+        qrPermissionPending = false
         if (checkSelfPermission(HEADSET_CAMERA) == PackageManager.PERMISSION_GRANTED) {
             camera.open()
+            if (startQr) readPairQr()
         } else {
+            if (startQr) pairing.enter(CAMERA_UNAVAILABLE)
             message = "Camera permission was not granted, so nothing can be captured. Grant it in Settings → Apps."
         }
     }
@@ -426,6 +556,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             return
         }
         val session = settings.session
+        forgetScene()
         portal.signOut()
         signIn.dropHeld()
         settings.session = null
@@ -438,6 +569,67 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             }
         }
         message = "Signed out"
+    }
+
+    private fun canPair() = !scanBusy() && !startWait.waiting && !signIn.exchanging() && !signIn.holding() &&
+        settings.portalAccount == null && settings.session == null
+
+    override fun onOpenPairing() {
+        if (!canPair()) return
+        portal.cancel()
+        panel.openPairing(settings.serverAddress)
+        pairing.enter()
+    }
+
+    /** Explicit confirmation on the pairing page is still required. An external link never sets a destination. */
+    private fun openPairLink(source: Intent?): Boolean {
+        val text = source?.dataString ?: return false
+        if (!text.startsWith("com.companionintelligence.scan.quest://pair#")) return false
+        source.data = null
+        if (!canPair() || qrPermissionPending) return true
+        if (panel.shownPage == ControlPanel.Page.PAIR && pairing.step != WebPairing.Step.ENTRY) return true
+        val invite = PairInvite.fromAppLink(text, choice().baseUrl)
+        onOpenPairing()
+        if (invite == null) pairing.enter("Save your Scan server in Settings first, or scan the QR on your computer here.")
+        else pairing.review(invite)
+        return true
+    }
+
+    override fun onScanPairQr() {
+        if (!canPair() || qrPermissionPending || pairing.step != WebPairing.Step.ENTRY) return
+        qrPermissionPending = CAMERA_PERMISSIONS.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (!cameraEnabled || qrPermissionPending) enableCamera()
+        if (!qrPermissionPending) readPairQr()
+    }
+
+    private fun readPairQr() {
+        if (capture.status().cameraError) {
+            pairing.enter(CAMERA_UNAVAILABLE)
+            return
+        }
+        pairing.reading()
+        qrReader.start { pairing.review(it) }
+    }
+
+    override fun onEnterPairCode(address: String, code: String) {
+        pairing.review(PairInvite.fromCode(address, code))
+    }
+
+    override fun onConfirmPair() {
+        if (!canPair()) {
+            pairing.enter("Finish your current scan or sign out of Companion Account before pairing.")
+            return
+        }
+        // A stale browser return must not replace the account just approved on the computer.
+        settings.pending = null
+        pairing.confirm()
+    }
+
+    override fun onCancelPair() {
+        qrPermissionPending = false
+        qrReader.stop()
+        pairing.cancel()
+        if (!cameraEnabled) enableCamera() // Back on the main capture screen.
     }
 
     /** Use browser: the chosen Scan server's own sign-in, in the system browser. */
@@ -478,7 +670,17 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             }
             // The deletes that waited for a sign-in may go through now.
             if (result is QuestSignIn.Finished.SignedIn) withdrawals.resume()
-            if (text != null) main.post { message = text }
+            if (text != null) main.post {
+                // A cold browser return can arrive on the signed-out QR page.
+                if (isFinishing || isDestroyed) return@post
+                if (result is QuestSignIn.Finished.SignedIn && panel.shownPage == ControlPanel.Page.PAIR) {
+                    qrPermissionPending = false
+                    qrReader.stop()
+                    pairing.cancel()
+                    panel.closePairing()
+                    promptForScan()
+                } else message = text
+            }
         }
     }
 
@@ -574,6 +776,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 return
             }
         }
+        selection = null
+        sceneGeneration++
         scanStartedMs = SystemClock.elapsedRealtime()
         message = buildString {
             append("Capturing")
@@ -585,7 +789,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onStopCapture() {
         capture.stop()
         uploader.finish()
-        message = "Stopped; sending the last keyframes and finalizing"
+        message = "Capture stopped."
     }
 
     /** The consent page's answer. Allow grants the server and account the page showed, then starts: Start asks again if either changed. */
@@ -606,6 +810,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      */
     override fun onWithdraw() {
         capture.stop()
+        forgetScene()
         // First, so a session the uploader hands over (now, or from the worker once it opens) is this withdrawal's.
         withdrawals.begin()
         val withdrawn = starts.withdraw()
@@ -799,6 +1004,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val rightHand = body?.rightHand
         val leftController = leftHand?.tryGetComponent<Controller>()
         val rightController = rightHand?.tryGetComponent<Controller>()
+        val aDown = rightController != null && rightController.isActive &&
+            (rightController.buttonState and ButtonBits.ButtonA) != 0
+        if (aDown && !aPressed && (panel.shownPage == ControlPanel.Page.MAIN ||
+                panel.shownPage == ControlPanel.Page.SCENE)) selectAtGaze(head)
+        aPressed = aDown
         val changes = directTouch.update(hands, held) { hand ->
             val e = hand.of(leftHand, rightHand)
             val c = hand.of(leftController, rightController)
@@ -816,6 +1026,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             now, dt, head,
             panelHand = hands.panel.of(left, right),
             pressingHand = hands.pressing.of(left, right),
+            pairing = panel.shownPage == ControlPanel.Page.PAIR,
         ) ?: return
         val q = next.rotation
         entity.setComponent(
@@ -948,8 +1159,144 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     private fun newDatasetDir(): File? {
         val root = getExternalFilesDir(null) ?: return null
-        val name = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
+        // Stop and Start can both be tapped within one second.
+        val name = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date())
         return File(File(root, "mq3drecon"), name)
+    }
+
+    private fun forgetScene() {
+        speech.cancel()
+        pendingRoom = null
+        capture.sceneGraph.clear()
+        room.clear()
+        selection = null
+        sceneGeneration++
+        overlay?.update(null, null, emptyList())
+    }
+
+    override fun onLoadRoom() {
+        if (scanBusy()) return
+        if ((selection ?: 0L) < 0) selection = null
+        room.request()
+    }
+
+    override fun onSceneSelection(frameIndex: Int?, itemId: String?) {
+        selection = itemId?.toLongOrNull()
+        if (selection != null) Log.i(TAG, if (frameIndex == null) "scene: selected plane (panel)" else "scene: selected box (panel)")
+    }
+
+    override fun onReviewBox() {
+        Log.i(TAG, "scene: reviewed box (panel)")
+    }
+
+    override fun onPrepareVoice() {
+        // A permission prompt can pause the activity and finalize a running scan.
+        if (!scanBusy()) speech.requestPermission()
+    }
+
+    override fun onAskVoice(done: (SceneQuestion?) -> Unit) = speech.listen(done)
+
+    override fun onCancelVoice() = speech.cancel()
+
+    override fun onExportRoom(confirmedPlanes: List<String>) {
+        if (scanBusy() || !room.permitted() || room.planes.isEmpty() || pendingRoom != null ||
+            room.planes.map { it.id.toString() } != confirmedPlanes
+        ) {
+            message = "Room unavailable. Load the room when idle."
+            return
+        }
+        // The system picker can pause the app and invalidate tracking. Save the confirmed snapshot only.
+        pendingRoom = room.planes.toList()
+        val picker = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "companion-room.json")
+            putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        }
+        try {
+            startActivityForResult(picker, REQUEST_ROOM_FILE)
+        } catch (_: RuntimeException) {
+            pendingRoom = null
+            message = "No file picker available on this headset."
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_ROOM_FILE) return
+        val snapshot = pendingRoom ?: return
+        pendingRoom = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri?.scheme != "content" || !room.permitted()) {
+            message = "Room export canceled."
+            return
+        }
+        val generation = sceneGeneration
+        message = "Saving room outlines…"
+        roomIo.execute {
+            val saved = runCatching {
+                val bytes = roomJson(snapshot).toByteArray()
+                check(room.permitted())
+                checkNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+            }.isSuccess
+            main.post {
+                if (!isDestroyed && generation == sceneGeneration) {
+                    message = if (saved) "Room outlines saved." else "Could not save room outlines."
+                }
+            }
+        }
+    }
+
+    /** A selects a camera outline first. Its display plane has no physical distance to compare with room geometry. */
+    private fun selectAtGaze(head: RigidPose) {
+        val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
+        val aim = head.rotation.rotate(Vec3.Z)
+        val hits = overlayMarks(frame, selection, room.planes).mapNotNull { mark ->
+            intersection(mark.path, head.position, aim)?.let { mark to it }
+        }
+        val boxes = hits.filter { it.first.id > 0 }
+        val picked = boxes.maxByOrNull { (mark, _) ->
+            val center = mark.path.take(4).fold(Vec3.ZERO) { sum, v -> sum + v } * 0.25 - head.position
+            center.dot(aim) / center.length().coerceAtLeast(0.001)
+        } ?: hits.minByOrNull { it.second }
+        selection = picked?.first?.id
+        panel.setSceneSelectionFromGaze(selection?.toString())
+        if (picked != null) Log.i(TAG, if (selection!! > 0) "scene: selected box" else "scene: selected plane")
+    }
+
+    private fun sceneForPanel(scanning: Boolean): ControlPanel.Scene {
+        val current = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
+        val history = capture.sceneGraph.history().asReversed()
+        val samples = if (scanning) history.filter { it.timestampNs != current?.timestampNs } + listOfNotNull(current)
+            else history
+        val frames = samples.map { sample ->
+            ControlPanel.SceneFrame(
+                index = ((sample.timestampNs / 1_000_000L - scanStartedMs).coerceAtLeast(0L) / 100L).toInt() + 1,
+                objects = sample.nodes.map { node ->
+                    ControlPanel.SceneItem(node.id.toString(), node.label,
+                        "${(node.confidence * 100).toInt()}% · 2D camera box", node.bbox)
+                },
+                aspect = sample.intrinsics.width.toFloat() / sample.intrinsics.height,
+            )
+        }.toMutableList()
+        // Do not call a previous detection live while tracking is stale or the room is empty.
+        if (scanning && current == null && frames.isNotEmpty()) {
+            frames.add(ControlPanel.SceneFrame(frames.last().index + 1, emptyList()))
+        }
+        return ControlPanel.Scene(
+            frames = frames,
+            planes = room.planes.map { plane ->
+                val path = plane.corners
+                val length = path.indices.sumOf { (path[it] - path[(it + 1) % path.size]).length() }
+                val perimeter = String.format(Locale.US, "%.2f m perimeter", length)
+                ControlPanel.SceneItem(plane.id.toString(), plane.label, "Quest Space Setup · $perimeter")
+            },
+            status = if (scanning && room.planes.isEmpty()) "2D outlines · no depth" else room.status,
+            sessionId = sceneGeneration.toString(),
+            roomAction = if (scanBusy()) null else room.action,
+            voiceAvailable = speech.available,
+            voicePermitted = speech.granted,
+        )
     }
 
     private fun snapshot(): ControlPanel.Snapshot {
@@ -980,6 +1327,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 session = settings.session,
                 signInWaiting = signIn.waiting(),
                 cameraSize = capture.calibration?.let { "${it.streamWidth}×${it.streamHeight}" },
+                cameraNeedsAction = cameraNeedsAction(),
                 startRefusal = capture.refusal(upload = choice().baseUrl != null),
                 scanSeconds = if (c.capturing) (SystemClock.elapsedRealtime() - scanStartedMs) / 1000 else 0,
                 message = when {
@@ -1001,12 +1349,13 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 stylus = stylus,
                 mxInk = mxInkFinding,
             ),
-        )
+        ).copy(scene = sceneForPanel(c.capturing))
     }
 
     internal companion object {
         private const val TAG = "ImmersiveActivity"
         private const val REQUEST_CAMERA = 1
+        private const val REQUEST_ROOM_FILE = 827
         private const val UI_PERIOD_MS = 250L
 
         /** Start with no server while signed in: the account's server is what is missing, and Settings says why. */
@@ -1023,6 +1372,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         const val PANEL_HEIGHT_DP = 520f
 
         /** Passthrough Camera API permission (Horizon OS v74+). */
+        private const val CAMERA_UNAVAILABLE =
+            "The camera is unavailable. Allow headset camera access in Settings or use the eight-letter code."
         private const val HEADSET_CAMERA = "horizonos.permission.HEADSET_CAMERA"
 
         /** Meta's pages disagree on whether android.permission.CAMERA is needed as well, so both are asked for. */

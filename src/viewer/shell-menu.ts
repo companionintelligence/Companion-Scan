@@ -29,6 +29,7 @@ const RELOAD_AFTER_MS = 900
  * uses it too.
  */
 export function changeServer(): void {
+  const previous = apiBase()
   let saved = false
   const dialog = openServerDialog({
     onSaved: (_origin, check) => {
@@ -45,7 +46,9 @@ export function changeServer(): void {
     },
   })
   dialog.addEventListener('close', () => {
-    if (saved) location.reload()
+    // Saving takes effect before /health answers. Closing during that check must not leave
+    // the previous server's Place open while further requests already go to the new one.
+    if (saved || apiBase() !== previous) location.reload()
   })
 }
 

@@ -1,9 +1,8 @@
 # Privacy: what Scan collects, keeps and deletes (store note, DRAFT)
 
-**Status: draft for the owner and for counsel. Not legal advice, not yet a published privacy policy.** It is written from
-the code as it stands, so each statement can be checked against the file named beside it. Anything the code does not
-settle is marked **Not verified** or **Decision**. The App Store and Google Play answers at the end follow from it and
-must wait for the decision in section 1.
+**Draft for owner and counsel review.** Section 9 describes a release that supports operator-managed servers, including
+review environments. Check the actual archive, deployment and third parties before entering store declarations.
+This is a source audit, separate from the [public privacy notice](https://ci.computer/privacy/companion-scan).
 
 This is the "privacy note for store labels" of WP-15b step 1 and the conditions decision D15 was approved on: consent
 with an easy way to withdraw (Apple 5.1.1(ii)), no feature held back for saying no (5.1.1(ii)), a retention and deletion
@@ -11,18 +10,19 @@ policy with a working deletion path (5.1.1(i)), minimisation (5.1.1(iii)), no ca
 disclosure (5.1.2(i)), no data mining of camera data (5.1.2(vi)), and a camera indication (2.5.14). Counsel's reading of
 the engine licence (D16) still gates any store listing and is not part of this note.
 
-## 1. Who runs the server (Decision)
+## 1. Who runs the server
 
-Scan is a client for a **Scan server** that its owner runs: the server in this repository (`server/main.ts`, run by Node), on a machine the owner
-controls (usually reached over Tailscale). Everything below that says "your Scan server" means that server.
+"Your Scan server" means the server you connect to. It can belong to you, an organization, or the publisher.
+A private network limits who can connect. It does not prevent the operator from reading data on that server.
 
-- If every person who uses the app runs their own Scan server, the developer receives none of this data, and the store
-  labels for what the app sends to the server are "data not collected by the developer".
-- If the developer or a publisher runs the server for other people, then the developer holds the photographs, the
-  point clouds and the locations below, and the labels must say it is collected, linked to the person and not used for
-  tracking.
-
-The code does not decide this. It changes the answers in section 9, and it changes who must publish this note to whom.
+- A self-hosted server receives the uploads described below. Companion Account sign-in, platform services and the
+  separate recipients in section 7 may still process data outside that server.
+- On a managed server, including one provided for store review, the operator can access uploaded media, room geometry,
+  coordinates, identity and logs. A signed-in scan or session can include its owner's account ID and email
+  (`server/scan_owner.ts`). A shared account or workspace can expose data to other users with access.
+  Use a clean, isolated review workspace with non-sensitive sample material. Describe who operates it and how to request
+  removal before anyone uploads. Confirm deletion of test content, copies and jobs after review (sections 4 and 5).
+- The same release supports both cases. The store draft includes the managed case. Reassess any expanded deployment.
 
 ## 2. What the app sends, and where
 
@@ -34,7 +34,7 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 | **Depth maps** with those frames: the distance to each point of a coarse grid over the same view, and the camera's intrinsics. **Off by default**: only from a native app built with `VITE_ENABLE_KEYFRAME_DEPTH=true`, on a device with depth | With a keyframe, so under the same stream and the same yes | The same request, stored as `kf-NNNNN.depth` beside the frame. A grid registered to its picture (ARKit's) is also fused into the scan's LiDAR layer, `<base>.lidar.glb`, by the server's `depth-reconstruct` job, queued when a capture is finalized unless `LIDAR_LAYER_AUTO=0` | `src/capture/keyframe-depth.ts`, `server/keyframe_depth.ts`, `server/layers/lidar_layer.ts`; off unless built on: `tests/unit/node/wp-keyframe-depth.test.ts` |
 | **Measured depth maps**: a depth image from a device's own depth camera (a Quest's environment depth, for one), with that camera's pose and intrinsics. **No app in this repository sends one yet**; the server accepts it | With a keyframe | The same request, stored as `kf-NNNNN.sensor-depth.png` beside the frame, and served like it; fused into the scan's LiDAR layer as the grid above is | `server/keyframe_sensor_depth.ts`, `tests/unit/server/keyframe_routes.test.ts` |
 | A scan: point cloud, camera path, floor height, detected objects (label, position, confidence, a small photo crop of each, sent beside the GLB and stored as `<scan>.crops/<objectId>.jpg`), the calibration, a quality summary, and where it was taken (latitude, longitude, accuracy, compass bearing, street address) | When the person exports. A scan that has to wait (no network, or the server wants a sign-in) is kept without the small photo of each object (below); the scan, its labels and positions are kept | `POST /upload-scan` | `src/export/gltf.ts`, `src/shared/queued-pictures.ts` |
-| **The room model** the AR runtime keeps of the room: the floor, walls, ceiling, doors, windows and furniture surfaces it found (WebXR plane and mesh detection with Space Setup on Quest, ARCore planes on Android, ARKit planes in the iOS app, the Unity Quest app's planes, bounding boxes and room mesh), each with its outline, size and position in the room and the runtime's label for it; the room mesh's triangles; the furniture boxes (a table, a couch, a bed) with their sizes; and which of these features the session was granted. From it the server draws the room's floor plan, with the objects on it (section 5 lists those files) | With the scan, when the person exports a scan made with scene capture on (Quest's scene mode, the Android app, the iOS app, the Unity Quest app). A session that was not granted plane or mesh detection sends none | `POST /upload-scan` (the GLB's `scene-planes` and `scene-meshes` groups, and the sidecar's `sceneGraph`) | `src/ar/xr-scene.ts`, `src/ar/native-scene.ts` (the Android and iOS apps' planes, `tests/unit/node/native_scene.test.ts`), `src/export/scene-gltf.ts`, `server/floor_plan.ts` |
+| **The room model** the AR runtime keeps of the room: the floor, walls, ceiling, doors, windows and furniture surfaces it found (WebXR plane and mesh detection with Space Setup on Quest, ARCore planes on Android, ARKit planes in the iOS app, the Unity Quest app's planes, bounding boxes and room mesh), each with its outline, size and position in the room and the runtime's label for it; the room mesh's triangles; the furniture boxes (a table, a couch, a bed) with their sizes; and which of these features the session was granted. From it the server draws the room's floor plan, with the objects on it (section 5 lists those files) | With the scan, when the person exports a scan made with scene capture on (Quest Browser's WebXR scene mode, the Android app, the iOS app, the Unity Quest app). The native Scan for Quest app excludes mapped planes from uploads and offers a separate manual file export. A session that was not granted plane or mesh detection sends none | `POST /upload-scan` (the GLB's `scene-planes` and `scene-meshes` groups, and the sidecar's `sceneGraph`) | `src/ar/xr-scene.ts`, `src/ar/native-scene.ts` (the Android and iOS apps' planes, `tests/unit/node/native_scene.test.ts`), `src/export/scene-gltf.ts`, `server/floor_plan.ts` |
 | **A RoomPlan room**, from the iOS app on an iPhone with LiDAR with Room turned on (a prototype, **off by default**): the room's walls, doors, windows, openings and floors as Apple's RoomPlan measured them, each with its size, position, orientation and RoomPlan's confidence, and RoomPlan's data version, the iOS version and the time. The same room geometry the scan's planes describe, measured another way; no furniture, no pictures | With the scan, when the person stops a scan with Room on and keeps the room on RoomPlan's screen | `POST /upload-scan`, as its `roomPlan` part, stored beside the scan as `<scan>.roomplan.json` and served with it | `src/ar/native.ts`, `src/export/gltf.ts`, `server/room_plan.ts`, `tests/unit/server/room_plan.test.ts` |
 | **LiDAR depth points**, from the iOS app on an iPhone or iPad with a LiDAR scanner, with "LiDAR depth points" turned on on the start screen (**off by default**; the switch is shown only on a device with the scanner): about twice a second while the scan tracks, the depth the scanner measured over the camera's view, as points in metres in the scan's own frame (every fourth depth pixel, 0.2 to 5 m away, only readings ARKit rates medium or high), each with the colour the camera saw at that point and ARKit's confidence in it. Points within 2 cm of one already kept are dropped, and the layer holds at most 1,000,000. They show the room's surfaces in colour, so they can show what the camera saw, people, screens and papers included, as a photograph can | While the walk runs they are held in the page's memory only, not in the session the phone saves. When the person stops, and in each autosave, they are written into the scan's GLB as nodes of their own (`lidar-points`, one for each tracking epoch), with a count in the scan's details. From there they go wherever the GLB goes: to your Scan server with the scan, into the optimizer's files and the editor, a Place's world export, a copy the person downloads or shares, and Companion Memory when the owner pushes there (section 7). A page that reloads in the middle of a walk loses them | `POST /upload-scan` (the GLB's `lidar-points` group, and the sidecar's `lidarPointCount` and `lidar`) | `src/ar/lidar-layer.ts`, `src/scene/lidar-cloud.ts`, `src/export/lidar-gltf.ts`, `src/shared/lidar-glb.ts`, `mobile/ios/App/App/ScanARPlugin+Lidar.swift`, `tests/unit/node/lidar_layer_setting.test.ts`, `tests/unit/node/lidar_layer_glb.test.ts` |
 | **Each object's facts**: its name, description, category, brand, model, condition, colours, materials, dimensions, mass, capacity and estimated value, as far as they are known, and for each whether the vision model estimated it, the AR runtime measured it (a furniture box) or a person typed it. Objects a person added by hand, with where they put them | With the scan, when the person exports; the editor's edits each time the person saves one | `POST /upload-scan`, `POST /worlds/:slug/patches` | `src/export/gltf.ts`, `src/viewer/` |
@@ -43,7 +43,7 @@ Only to your Scan server unless section 7 says otherwise. "When" is what the per
 | A Place: its name, address, notes, floors and areas, the frame a calibration made, and two **reference photos** (the landmark and the heading marker) | When the person creates or calibrates a Place. A photo the server cannot take yet (no network, or it wants a sign-in) stays on the phone and is sent only by a page of the run of the app that took it (below) | `POST /projects`, `PUT /projects/:id`, `POST /projects/:id/reference-photos` | `src/main.ts`, `src/project/frame-sync.ts`, `server/project_media.ts` |
 | Photos or a video the person chose to upload, and a person clip with its camera track | When the person chooses them | `POST /ingest-photos`, `POST /ingest-video` | `src/capture/clip-upload.ts`, `src/main.ts` |
 | A written summary of a session, with its address | When the person exports it | `POST /upload-summary` | `src/export/summary.ts` |
-| The phone's console log | Only with `?debug=remote`, a developer switch | `POST /client-logs` | `src/debug/remote-log.ts` |
+| The phone's console log | Only with `?debug=remote` or the `remote-log` storage switch | `POST /client-logs` | `src/debug/remote-log.ts` |
 
 On the phone itself the app keeps captures and detections (IndexedDB `ci-xr-scan`), Places and their reference photos, the
 list of scan sessions it streamed to (below), settings, and, for the offline queue, up to 24 requests (`public/sw.js`,
@@ -70,9 +70,19 @@ heading of one origin anchor in `scan-origin-anchor.json` in the app's files dir
 backup too; nothing in the scanner asks it to yet. With no Scan server saved, the iOS app also keeps each walk's 3D model
 (`Documents/scans/<name>.glb`, with its LiDAR depth points when the walk kept them, and the room RoomPlan took beside it as JSON), left out of iCloud and device backups. It
 sends neither anywhere: they leave the phone only when the person shares one, and are deleted from the start screen's list
-or with the app (`mobile/ios/App/App/ScanARPlugin+Models.swift`). The scanner has no analytics, advertising or crash-reporting library: none is in `package.json`, the
-Android build (`mobile/android/app/build.gradle`) or the iOS packages (`mobile/ios/App/CapApp-SPM/Package.swift`,
-`mobile/ios/SplatKit/Package.swift`).
+or with the app (`mobile/ios/App/App/ScanARPlugin+Models.swift`). The Scan app has no dedicated advertising SDK in the reviewed dependencies.
+Google Play Services for AR collects analytics on Android (section 7). Verify SDK behavior in release builds.
+
+**Sign in another device.** The in-app QR reader decodes the picture locally. The receiving device sends the invitation
+from the QR fragment or the manually entered code, its client type and a device label to the selected Scan server.
+Compare the codes before approving on the computer. The direct routes request a device grant from the Scan server or
+Companion Portal. Credentials are separate from camera frames. Keep QR codes, grants and sign-in links private
+(`src/ui/read-sign-in-qr.ts`, `src/ui/scan-pair.ts`, `server/qr_sign_in.ts`, `tests/unit/node/phone_pair.test.ts`).
+
+**Remote diagnostics.** A debug URL (`?debug=remote`) or the `remote-log` storage switch can send console messages,
+timestamps, errors, URLs, stack traces and user agent to `POST /client-logs`. The server writes logs including
+`client-logs.jsonl` and can relay them to event subscribers if `CLIENT_LOGS_BROADCAST=1`
+(`src/debug/remote-log.ts`, `server/main.ts`). Leave both off in review. Set access and deletion rules for logs separately.
 
 **The sign-in on the device.** A phone or desktop app signed in to a Companion Account keeps a session token, which
 lasts seven days (`sessionTtlSec` in `server/portal_auth.ts`). The iOS app keeps it in the Keychain, readable after the
@@ -323,13 +333,45 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   for a sign-in the row, the status line and a banner on the start screen and in the editor say so. When the device holds
   300 the status line says that no more are kept until some are sent.
 
+**Native Scan for Quest.** The headset asks for camera access to read a sign-in QR locally or capture a room.
+Agreeing to sign in does not start a scan. Connected capture requires consent for the selected server and account.
+It sends passthrough JPEGs and associated poses, camera calibration and timestamps. The bundled NanoDet model
+runs on the headset. When available, a saved frame includes suggested object labels, confidence scores and boxes
+in photo coordinates. The detector excludes the person category, but faces, screens and papers may still appear
+in the photos. People with access to the saved session can review [photo tags](../targets/meta-quest.md#review-photo-tags)
+in the editor and choose to display the matching photos. Optional local recording keeps a separate copy on the headset.
+
+[**Scene → Load room**](../targets/meta-quest.md#use-scene-on-quest) asks Quest separately for access to
+the room map (`com.oculus.permission.USE_SCENE`). You can decline and still scan. The app uses mapped planes
+for local outlines and selection. It keeps up to 20 recent detection samples in memory for review after
+you stop. The headset omits the mapped planes and review history from uploads. Starting another scan clears the
+history. Signing out or withdrawing also clears the planes loaded in the app. **Freeze** pauses the
+panel view only. Camera capture and keyframe uploads continue until you stop the scan.
+
+**Ask** answers fixed questions about the current selection locally. All question buttons work without
+microphone permission. On headsets with [Android on-device speech recognition](https://developer.android.com/reference/android/speech/SpeechRecognizer#createOnDeviceSpeechRecognizer(android.content.Context)),
+**Enable mic** requests microphone access while idle. **Voice** starts a single listening attempt. It
+ends on a result, error, cancellation, leaving the panel, pausing or a ten-second timeout. Scan never
+records audio files, saves transcripts or transmits the questions. There is no network recognition fallback.
+
+**Save map** is a separate export. If you confirm and select a destination in the system file picker,
+the file describes your mapped surfaces and their outlines in metres. It omits the camera images,
+tracking identifiers and scan path. Keep the destination private and delete exported copies separately.
+See [the Quest guide and linked tests](../targets/meta-quest.md#use-scene-on-quest).
+
+**Withdraw** stops sending and requests removal of the current or latest session
+and scans made from it (`DELETE /sessions/:id?withScans=1`). Unconfirmed requests stay on the headset for retry.
+Check **Details** for pending requests and ask the operator about earlier sessions, exports and older server versions.
+See `meta/app/src/main/java/com/companionintelligence/scan/quest/`, particularly `auth/WebPairing.kt`,
+`upload/ScanServerClient.kt` and `upload/Withdrawals.kt`. The WebXR scanner in the browser has separate controls.
+
 ## 4. Retention
 
 The setting is the server's `KEYFRAME_RETENTION_DAYS` (`.env.example`, `server/keyframe_retention.ts`).
 
-- **Unset, `off` or `keep`: keep.** The default, because how long a person's own server holds their own rooms is the
-  owner's call (Decision: the period). Frames then stay until their scan is deleted. `0` is not accepted: it reads as "no
-  limit" to one operator and "keep none" to another, so it keeps everything and the log says so. To keep everything, leave it unset.
+- **Unset, `off` or `keep` means no automatic expiry.** Sessions can remain until someone deletes the session or its
+  associated scan. The server treats `0` as invalid and keeps everything, with a warning. The optional purge below
+  applies to eligible sessions. It provides no general retention deadline for scans, logs, backups or exported copies.
 - **A number of days turns on a purge** of capture sessions whose last activity (the session's `startedAt` and
   `finalizedAt`, and the modification times of `session.json` and `keyframes.jsonl`) is older than that. A session
   being streamed to, or streamed or finalized this period, is not old. Work a job did on the session later does not
@@ -504,7 +546,7 @@ contact other services, and the brief for this note said there are none. That is
 | **OpenStreetMap Nominatim** (`nominatim.openstreetmap.org`) | The phone's latitude and longitude, to six decimal places (about 0.1 m), the page's origin as Referer, and a fixed User-Agent | Each address lookup, once a GPS fix exists and this device has answered yes to the one-time card that asks whether to look up the street address (the answer is kept under `companion-scan-geocode-consent`; a no sends nothing, and a different geocoder host is asked again). The iOS location prompt says the app "looks up its street address" | `src/geo/geo-tracker.ts` (documented there as F117) |
 | **A map tile host**, only one the Scan server names (`MAP_TILE_SOURCE`; none by default, and no provider is built in since #270 took CARTO out on 2026-11-17) | Which map tiles are requested, so roughly where the map is looking, the IP address, the User-Agent and the page's origin as Referer | When the history drawer's map or the editor's map is shown, and, for a host other than the Scan server, only after this device has said yes to the one-time question about it | `src/geo/tile-source.ts`, `src/geo/basemap-layer.ts` (`tests/unit/node/tile_source.test.ts`) |
 | **A map tile host the Scan server fetches from**, when `MAP_TILE_SOURCE` has `"proxy": true` | From the Scan server, not the device: which map tiles are requested, so roughly where a map is looking, the server's own IP address and its User-Agent (`Companion-Scan-tile-proxy/1.0`). No cookie, token, Referer or visitor address is forwarded. The server keeps the tiles it fetched in `TILE_CACHE_DIR` (64 MiB at most, for as long as the provider's Cache-Control allows, seven days when it says nothing), which records which tiles were looked at | When a map is shown and its tile is not in the server's cache. The device is not asked about the host, because none of its requests leaves the Scan server's origin. OpenStreetMap's own tile servers are refused for this | `server/gis/tile_proxy.ts`, `server/gis/tile_cache_store.ts` (`tests/unit/server/tile_proxy.test.ts`, `tests/unit/node/wp-geo-map-tiles.test.ts`) |
-| **Google Play Services for AR (ARCore)**, Android app only | Whatever Google's service collects, under Google's privacy policy | While AR runs | Disclosed in the app's Legal notices (`src/ui/legal-notices.ts`) |
+| **Google Play Services for AR (ARCore)**, Android app only | Google account ID when signed in to Google, otherwise a device ID. Google also retains app, SDK and device diagnostics, performance metrics and API activity for analytics and AR operation | Required when ARCore runs. Recheck against the shipped SDK. No Cloud Anchor or Geospatial calls identified in the default Android app | [Google’s SDK disclosure](https://developers.google.com/ar/develop/play-safety-label), `mobile/android/app/build.gradle`, `src/ui/legal-notices.ts` |
 | **Apple's ARKit geo tracking**, iOS app only | Whatever ARKit sends Apple, under Apple's privacy policy, to check its coverage at the phone's position and download its localization imagery there: both need a network connection (`ARConfiguration.h` in the iOS SDK). **Not verified** what the request carries | When the person opens the geo view (Places around you) on a phone that supports geo tracking, once location is allowed | `mobile/ios/App/App/GeoViewController.swift` (ADR 0017) |
 | **A STUN or TURN host**, only one the build names (`VITE_WEBRTC_ICE_SERVERS`; none by default, and none is built in) | A STUN host: the public address and port a device connects from, and when. A TURN host also relays the stream's packets, so it sees both devices' addresses and when and how much each sends; the packets are encrypted between the two devices, so it can read no picture, scan data or room name | Only in a build with `VITE_ENABLE_WEBRTC_LIVE=true` (off by default) that also names the host, while the live view connects and runs | `src/rtc/ice-servers.ts`, used by `src/rtc/broadcaster.ts` and `src/viewer/livefeed.ts` (`tests/unit/node/wp-ice-servers.test.ts`) |
 
@@ -633,35 +675,35 @@ tracking: there is no code that does either.
 - The operating system's own camera indicator (the iOS dot, Android's privacy indicator) is the platform's. **Not verified:**
   it has not been seen on a device with this build (see below).
 - The iOS splat capture shows the live camera full screen while it captures, with the number of frames it has.
-- The iOS camera prompt (`NSCameraUsageDescription`, `mobile/ios/App/App/Info.plist`) reads "Companion Scan uses the camera to
-  follow the phone's movement, take photos as you walk through a room, and build a 3D map or splat on this device. The
-  optional Room scan also uses LiDAR. If you add your own Scan server, Companion Scan can send photos and walkthrough videos
-  there to build 3D models and name objects." The same words show when the on-device splat capture and the file picker's Take Photo or Video ask for the
-  camera, so they cover all three, and they make the upload depend on a server the person adds. They claim no LiDAR depth:
-  keyframe depth is off unless a build sets `VITE_ENABLE_KEYFRAME_DEPTH=true` (`src/capture/keyframe-depth-feature.ts`), and the
-  splat capture turns it off. A build that turns it on must change these words and `KEYFRAME_CONSENT_COPY_VERSION` with it. The LiDAR depth
-  layer (section 2) is a switch of its own, off by default, and these words do not name it: with it on, the scanner's depth points are kept
-  in the 3D model, which goes to the Scan server the person added (section 10 has the open question).
+- The iOS camera prompt in `mobile/ios/App/App/Info.plist` covers on-device sign-in QR reading, room capture,
+  optional LiDAR geometry and colored depth points, and sending photos, room data and videos to a configured server.
+  The location prompt describes optional address lookup. The microphone prompt describes sound in uploaded videos.
+  These prompts do not replace consent in the app. The optional colored depth layer in the GLB is separate from
+  sending depth with each keyframe. The latter stays off unless `VITE_ENABLE_KEYFRAME_DEPTH=true`
+  (`src/capture/keyframe-depth-feature.ts`). Update consent copy and `KEYFRAME_CONSENT_COPY_VERSION` before enabling it.
 
 ## 9. Store answers (DRAFT, after section 1)
 
-**Apple App Privacy** (if each person runs their own server, the developer collects none of these through it, though the Companion
-Portal still holds the account a person signs in with; the rows say what is collected if the developer hosts):
+**Apple App Privacy** for an operator-managed server with sign-in, including a review workspace.
+Compare the archive and these proposed answers with [Apple's definitions](https://developer.apple.com/app-store/app-privacy-details/).
 
 | Data type | Collected | Linked to the person | Used for tracking | Purpose |
 |---|---|---|---|---|
 | Photos or videos (keyframes, reference photos, uploads) | Yes | Yes | No | App functionality |
 | Audio data (the sound of a video the person uploads) | Yes | Yes | No | App functionality |
 | Precise location | Yes | Yes | No | App functionality |
+| Coarse location (including reduced-accuracy fixes) | Yes | Yes | No | App functionality |
+| Physical address (street or home addresses saved on scans and Places) | Yes | Yes | No | App functionality |
+| Other diagnostic data (optional remote console logs) | Yes | Yes | No | App functionality |
 | Environment scanning (the room model of section 2: planes and meshes, with the AR runtime's name for each surface; and the LiDAR depth points of a scan made with that switch on) | Yes | Yes | No | App functionality |
-| Other user content (scans, detected objects, summaries) | Yes | Yes | No | App functionality |
-| Other data: the Place names, addresses and notes | Yes | Yes | No | App functionality |
+| Other user content (scans, detected objects, summaries, Place names and notes) | Yes | Yes | No | App functionality |
+| Other data (capture metadata and Place structure) | Yes | Yes | No | App functionality |
 | Email address (the Companion Account's, once the person signs in on a server with sign-in on) | Yes | Yes | No | App functionality |
 | Name (the Companion Account's, when it has one) | Yes | Yes | No | App functionality |
 | User ID (the Companion Account's id, its `sub`) | Yes | Yes | No | App functionality |
-| Usage data, diagnostics, contacts (the address book) | No | | | |
+| Contacts (address book) and advertising data | No | | | |
 
-The last three rows are what Companion Account sign-in hands the app, on a server with sign-in on, which a server others can
+The three account rows are what Companion Account sign-in hands the app, on a server with sign-in on, which a server others can
 reach needs (`docs/targets/server.md`). `POST /authenticate/shell/exchange` answers with the session token, the email and the
 name (`server/portal_auth.ts`). The token's payload, which the app can read, holds the id (`sub`), the email and the name
 (`SessionClaims`, `signSession`). The app keeps the token in the iOS Keychain and sends it as `Authorization: Bearer` on every
@@ -677,8 +719,9 @@ uploaded scan a signed-in request makes, in the session's record and the scan's 
 scans (`server/scan_owner.ts`; `tests/unit/server/scan_owner.test.ts`). The owner and counsel can still change these answers
 (section 10).
 
-Not answered yet, for either store: whether a Place's address is Apple's Physical address rather than other data, and the map
-area a tile host learns from its tiles (section 7). Section 10 lists them for the owner and counsel.
+The app accepts reduced-accuracy fixes (`mobile/ios/App/App/ScanARPlugin+Location.swift`, `src/geo/geo-tracker.ts`).
+A map request can reveal the area displayed even if the person is elsewhere. Assess the tile host separately.
+The draft treats retained addresses as Physical Address and debug logs sent to the server as potentially linked.
 
 The iOS splat capture adds no type to these answers: what it captures and makes stays on the phone unless the person shares it,
 or sends a finished splat to their Scan server as a scan's splat layer, content of the kinds the rows above already answer Yes
@@ -696,26 +739,33 @@ declarations are those of the on-device splat solve (system boot time 35F9.1, fi
 Xcode's privacy report on an archive may name more. Read again on 2026-12-03: the app's own Swift reads a file date
 (`PendingCapture.swift`) and free space (`SplatSolver.swift`), MLX calls `fstat` and binds `systemUptime`, and nothing in
 the app, Capacitor 8.6.0, mlx-swift 0.33.0 or spz-swift 2.1.0 reads `UserDefaults`, which would need CA92.1; Capacitor's own
-manifests declare no such API. The draft's
-comment lists what the owner must decide (`mobile/README.md`, Not done). What the iOS app sends, and to whom, is set out
-by Apple's data types at the end of section 10, for that decision.
+manifests declare no such API. Section 10 maps what leaves the phone to these data types.
 
-**Google Play Data safety:** the same rows (Play has no type for environment scanning, so the room model and the LiDAR depth points would go with the
-other user content). Data shared with third parties: precise location (Nominatim, to look up an address),
-and the approximate map area (a tile host the Scan server names, once the person allows it; section 7). Camera frames are not shared, except on a server whose owner has set up PhysAg3D: there a
-frame someone picks for a `thing-interactive-asset` job is shared with the owner's agent service and GPU host (section 7), and the
-answer must say so. Encryption in transit follows the server's HTTPS (Tailscale
-certificates); the app refuses a plain-http Scan server address (`src/ui/server-setting.ts`). Deletion: the routes in section 5
-for what the Scan server holds; the Companion Account is deleted on its settings page, which the app links
-(`ACCOUNT_MANAGEMENT_URL`, `src/ui/legal-notices.ts`).
+**Google Play Data safety:** use the default Android package, including ARCore and the bundled XR fallback.
+Check [Play's definitions and exceptions](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)
+and recheck all SDKs in the final bundle.
+
+- Include name, email, user IDs, addresses, approximate and precise location, photos, videos, audio in uploaded files,
+  other user-generated content (room models, Places and notes), and applicable files and documents. Consent to a
+  particular upload is separate from ordinary on-device camera tracking and QR decoding.
+- For ARCore include Google user IDs or device IDs, app activity, diagnostics and other performance data
+  (section 7). Count retained analytics even if no Companion Account is connected. Include remote diagnostics too.
+- Evaluate third-party sharing for Google, optional address lookup (Nominatim), map tiles, external processing,
+  sharing and exports. Document any exception under Play's definition. A recipient's own no-onward-sharing
+  statement alone does not establish an exception for the app's transfer to that recipient.
+- The server picker requires HTTPS (`src/ui/server-setting.ts`). Verify every destination including SDKs and
+  configured integrations before attesting that all transfers are encrypted.
+- Section 5 describes Scan data deletion. The app also links to [Companion Account settings](https://hub.ci.computer/user-settings)
+  (`ACCOUNT_MANAGEMENT_URL`, `src/ui/legal-notices.ts`). Verify the signed-out and signed-in deletion paths.
+  Separate servers and downloaded or forwarded copies need their own deletion requests.
 
 ## 10. Open items
 
 | Item | Who | Needs |
 |---|---|---|
-| Who runs the server, which sets the store labels (section 1) | Owner | Decision |
-| The App Privacy and Data safety answers for a Place's address (Physical address or other data) and a tile host's map area (sections 7 and 9, the comment in `PrivacyInfo.xcprivacy`), and a check of the Companion Account rows section 9 drafts as collected (email address, name, user ID) | Owner and Counsel | Decision, before App Store Connect's App Privacy answers or Google Play's Data safety answers are filled in |
-| What `PrivacyInfo.xcprivacy` declares as collected (`NSPrivacyCollectedDataTypes`). The draft at the end of this section sets out what the iOS app sends off the phone and to whom, with Apple's data type for each and what the manifest declares today. Besides the row above, it leaves open whether Nominatim's lookup, Apple's geo tracking and the Companion Portal's sign-in pages are the developer's to declare | Owner and Counsel | Decision; then the manifest, section 9's Apple table and App Store Connect's answers change together (`tests/unit/node/mobile_shell_config.test.ts`) |
+| Confirm server operators, effective access, workspace isolation and deletion contacts for each distribution, including review | Owner | Verify before distributing |
+| Confirm the proposed address, approximate location, diagnostics and account classifications. Check SDK and third-party purposes, sharing and retention against the shipped build | Owner and Counsel | Review before store declarations |
+| What `PrivacyInfo.xcprivacy` declares as collected (`NSPrivacyCollectedDataTypes`). The draft at the end of this section sets out what the iOS app sends off the phone and to whom, with Apple's data type for each and what the manifest declares today. Besides the row above, it leaves open whether Nominatim's lookup, Apple's geo tracking, Google Fonts and the Companion Portal's sign-in pages are the developer's to declare | Owner and Counsel | Decision; then the manifest, section 9's Apple table and App Store Connect's answers change together (`tests/unit/node/mobile_shell_config.test.ts`) |
 | The retention period (section 4), default today: keep | Owner | Decision |
 | A scan-delete control in the editor (section 5) | Owner | Decision |
 | One keyframe session per scan, so that a walk's frames are one thing to delete (audit W4-4, section 5) | Engineering | Before default-on ships widely |
@@ -729,10 +779,10 @@ for what the Scan server holds; the Companion Account is deleted on its settings
 | Should the iOS app delete a Place's ARKit world map, and when: with the Place, from a control in the app, or not at all? Today the maps stay on the phone and the app never deletes one; only removing the app does (section 2, `docs/adr/0010-ios-world-maps-stay-on-the-phone.md`, `tests/unit/node/mobile_shell_config.test.ts`) | Owner | Decision |
 
 **Draft: what the iOS app sends off the phone, and to whom** (for the decision on `PrivacyInfo.xcprivacy` above). Read
-from the code on 2026-12-03: the page the app shows (`src/`, in its web view) and the app's own Swift (`mobile/ios/App/App`,
+from the source: the page the app shows (`src/`, in its web view) and the app's own Swift (`mobile/ios/App/App`,
 `mobile/ios/SplatKit`). Each row gives Apple's App Privacy data type, with its key in a privacy manifest. "Linked" and
 "Tracking" are this draft's reading for a developer who hosts the Scan server with sign-in on (section 1), for the owner and
-counsel to settle. "Declared" says whether the manifest declares that type today. Nothing here changes the manifest. Every
+counsel to settle. "Declared" says whether the manifest declares that type today. Every
 request the page makes also carries the phone's IP address and, unless it sets its own (the Nominatim lookup), the web view's
 User-Agent, with `CompanionScan` added (`mobile/capacitor.config.ts`).
 
@@ -740,12 +790,12 @@ User-Agent, with `CompanionScan` added (`mobile/capacitor.config.ts`).
 |---|---|---|---|---|---|---|
 | Scan server | Camera frames (keyframes), a Place's two reference photos, the photos, videos and person clips the person picks, one photo per capture for detection, and an object's picture for the model to describe | As section 2 says; frames only after this device's yes (section 3) | Photos or Videos (`NSPrivacyCollectedDataTypePhotosorVideos`) | Yes | No | Yes |
 | Scan server | The sound in a video the person films or picks to upload; the file is sent as it is (`/ingest-video`, `src/main.ts`) | When the person uploads a video that has sound | Audio Data (`NSPrivacyCollectedDataTypeAudioData`) | Yes | No | Yes |
-| Scan server | Where each scan was taken (latitude, longitude, accuracy, compass bearing), the phone's fix when a Place is created (`POST /projects`, `geoPose`), the position in an exported summary, and a Place's position on the map (`PUT /projects/:id/georeference`, `src/world/georef-client.ts`) | When the person exports a scan or a summary, creates a Place, or sets the Place's position | Precise Location (`NSPrivacyCollectedDataTypePreciseLocation`) | Yes | No | Yes |
+| Scan server | Where each scan was taken (latitude, longitude, accuracy, compass bearing), the phone's fix when a Place is created (`POST /projects`, `geoPose`), the position in an exported summary, and a Place's position on the map (`PUT /projects/:id/georeference`, `src/world/georef-client.ts`) | When the person exports a scan or a summary, creates a Place, or sets the Place's position | Precise Location (`NSPrivacyCollectedDataTypePreciseLocation`) or Coarse Location (`NSPrivacyCollectedDataTypeCoarseLocation`) | Yes | No | Yes |
 | Scan server | The room model: planes, meshes and furniture boxes, with the AR runtime's label for each; with Room on (a prototype, off by default), RoomPlan's room: its walls, doors, windows, openings and floors (the upload's `roomPlan` part, section 2); with LiDAR depth points on (a start-screen switch on a device with the scanner, off by default), the scan's depth points in colour with ARKit's confidence, in the scan's GLB (section 2); in a build with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by default), a depth map with each keyframe | With an exported scan, RoomPlan's room and the LiDAR depth points with the scan they were kept for; depth with each keyframe | Environment Scanning (`NSPrivacyCollectedDataTypeEnvironmentScanning`) | Yes | No | Yes, though section 9's row names planes, meshes and the LiDAR depth points, not the keyframe depth maps |
 | Scan server | Scans (point cloud, camera path, floor height), detected objects with their crops, each object's facts, the editor's edits, review comments, session summaries; a splat made on the phone, as a scan's splat layer (`POST /scans/:filename/splat-layer`, section 2) | When the person exports, saves an edit or a review comment, exports a summary, or sends a splat (**Send to server**) | Other User Content (`NSPrivacyCollectedDataTypeOtherUserContent`); a splat can show what a photograph can, so counsel may read it as Photos or Videos | Yes | No | Yes |
-| Scan server | A Place's name, notes, floors and areas; a scan's street address and a Place's address | When the person creates or edits a Place; with an exported scan | Other Data Types (`NSPrivacyCollectedDataTypeOtherDataTypes`); the addresses may be Physical Address (`NSPrivacyCollectedDataTypePhysicalAddress`) instead, the open question above | Yes | No | As Other Data Types |
+| Scan server | A Place's name, notes, floors and areas; a scan's street address and a Place's address | When the person creates or edits a Place; with an exported scan | Other User Content for names and notes, Other Data Types (`NSPrivacyCollectedDataTypeOtherDataTypes`) for structure, Physical Address (`NSPrivacyCollectedDataTypePhysicalAddress`) for addresses | Yes | No | Yes |
 | Scan server | The Companion Account session token, or with the code sign-in the Portal's access token, as a Bearer header on every signed-in request; either carries the account's email address, name and id (`sub`), and the server logs the email at its own sign-in and at sign-out (section 9) | Once the person signs in, on a server with sign-in on | Email Address (`NSPrivacyCollectedDataTypeEmailAddress`), Name (`NSPrivacyCollectedDataTypeName`), User ID (`NSPrivacyCollectedDataTypeUserID`) | Yes | No | Yes |
-| Scan server | The phone's console log, with the User-Agent (`POST /client-logs`, `src/debug/remote-log.ts`) | Only with `?debug=remote` or the `remote-log` storage switch, which no screen of the app sets | Other Diagnostic Data (`NSPrivacyCollectedDataTypeOtherDiagnosticData`) | Yes | No | No |
+| Scan server | The phone's console log, with the User-Agent (`POST /client-logs`, `src/debug/remote-log.ts`) | Only with `?debug=remote` or the `remote-log` storage switch, which no screen of the app sets | Other Diagnostic Data (`NSPrivacyCollectedDataTypeOtherDiagnosticData`) | Yes | No | Yes |
 | Companion Portal | What the person enters on the Portal's sign-in pages, in the browser sheet the app opens for them; the app's page never sees it (`src/shared/shell-sign-in.ts`). With the code sign-in the app also calls the Portal itself, with the phone's IP address: it asks for a code, naming itself "Companion Scan app" on "iOS", polls for the tokens, and with the tokens, which name the account, asks for the person's Scan servers and Memories, renews the access token, and revokes the sign-in at sign-out (`src/shared/portal-device-sign-in.ts`, `src/shared/portal-session.ts`; `tests/unit/node/portal_device_sign_in.test.ts`) | When the person opens the account screen to sign in (the code is asked for at once); while signed in, to renew the token; at sign-out | The Portal's own account data (Email Address, Name, User ID); whether data entered in that sheet is the app's to declare is for counsel | Yes | No | The types are declared, for what the app receives |
 | OpenStreetMap Nominatim | The phone's latitude and longitude to six decimal places, the page's origin as Referer and a fixed User-Agent (section 7) | Each address lookup, after this device's one-time yes | Precise Location | No: no token, account or device identifier goes with it | No | The type is declared, for the Scan server's copy; the manifest's comment names Nominatim |
 | Apple, ARKit geo tracking | What ARKit sends to check its coverage and fetch localization imagery at the phone's position (section 7) | In the geo view, on a phone that supports geo tracking | Precise or Coarse Location, if Apple's own service is the developer's to declare at all | Not by the app | No | No |

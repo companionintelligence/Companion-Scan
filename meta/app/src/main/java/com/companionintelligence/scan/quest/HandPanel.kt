@@ -105,8 +105,18 @@ class HandPanelFollower(private val panelHeight: Double) {
      * over is, and [pressingHand] where the hand that presses it is (the stylus, when one is set); each is null when that
      * hand is not tracked. [dtS] is the time since the last frame, in seconds.
      */
-    fun update(nowMs: Long, dtS: Double, head: RigidPose, panelHand: Vec3?, pressingHand: Vec3?): RigidPose? {
+    fun update(nowMs: Long, dtS: Double, head: RigidPose, panelHand: Vec3?, pressingHand: Vec3?, pairing: Boolean = false): RigidPose? {
         val current = pose
+        // A resting controller can be on a desk or behind the wearer. Keep sign-in
+        // steady below the sight line, recentering only after a substantial move.
+        if (pairing) {
+            val next = HandPanelPlacement.inFront(head.position, head.rotation.rotate(Vec3.Z))
+            if (inFront && current != null && (next.position - current.position).length() < 0.38) return null
+            holdFrom = null
+            pose = next
+            inFront = true
+            return next
+        }
         if (panelHand != null) {
             lastTrackedMs = nowMs
             inFront = false

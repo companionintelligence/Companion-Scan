@@ -24,12 +24,10 @@
  *     npx playwright test --project=chromium-mock mock-splat-toolbox
  */
 import { test, expect } from '@playwright/test'
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { pipelineScreenshot } from './support/pipeline-screenshot'
 import { openSplatTools, splatFixtureServed } from './support/splat-specs'
 
 const SCAN_BASE = 'splat-fixture'
-const SCREENSHOT_DIR = join(process.cwd(), 'docs', 'splat-train', 'screenshots')
 
 const API_URL = process.env['API_URL'] ?? ''
 
@@ -72,7 +70,6 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
 
   test.beforeAll(async () => {
     fixtureReady = await splatFixtureServed(`${SCAN_BASE}.splat-detect.manifest.json`)
-    await mkdir(SCREENSHOT_DIR, { recursive: true })
   })
 
   test.beforeEach(() => {
@@ -104,7 +101,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
     await expect(page.locator('#splat-file-input')).toHaveCount(1)
 
     await page.locator('#splat-toolbox-section').scrollIntoViewIfNeeded()
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'toolbox-panel.png'), fullPage: false })
+    await pipelineScreenshot(page, 'splat-train', 'toolbox-panel.png')
   })
 
   test('Train splat POSTs a splat-train job for the selected scan', async ({ page }) => {
@@ -230,7 +227,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
     await expect(page.locator('#splat-detect-status')).toBeVisible()
     await expect(page.locator('#splat-detect-status')).toContainText('objects detected')
     await page.locator('#splat-toolbox-section').scrollIntoViewIfNeeded()
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'toolbox-detect.png'), fullPage: false })
+    await pipelineScreenshot(page, 'splat-train', 'toolbox-detect.png')
   })
 })
 
@@ -278,6 +275,6 @@ test.describe('Web scanner walkthrough-video upload', () => {
     await expect(page.locator('#upload')).toHaveCount(0, { timeout: 10_000 })
     await expect(page.getByText(/^Building the room's shape on /)).toBeVisible()
     await expect(page.locator('#start-ar-btn')).toBeVisible()
-    await page.screenshot({ path: join(SCREENSHOT_DIR, 'scanner-upload-video.png'), fullPage: false })
+    await pipelineScreenshot(page, 'splat-train', 'scanner-upload-video.png')
   })
 })

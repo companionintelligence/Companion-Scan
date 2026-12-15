@@ -119,7 +119,7 @@ class ScanStartsTest {
     @Test
     fun aScanThatSendsNothingMakesWithdrawForgetTheLastScan() {
         scanned()
-        https.server.enqueue(json(200, """{"sessionId":"sess-1","keyframeCount":0}"""))
+        https.server.enqueue(https.finalized("sess-1", 0))
         uploader.finish()
         awaitState(KeyframeUploader.State.FINISHED, KeyframeUploader.State.FAILED)
 
@@ -151,7 +151,7 @@ class ScanStartsTest {
     @Test
     fun aLocalScanTheCameraRefusesLeavesWithdrawOnTheLastScan() {
         scanned()
-        https.server.enqueue(json(200, """{"sessionId":"sess-1","keyframeCount":0}"""))
+        https.server.enqueue(https.finalized("sess-1", 0))
         uploader.finish()
         awaitState(KeyframeUploader.State.FINISHED, KeyframeUploader.State.FAILED)
 
@@ -175,7 +175,7 @@ class ScanStartsTest {
         https.server.enqueue(json(201, """{"sessionId":"sess-1"}"""))
         assertEquals(ScanStarts.Start.Started(ScanStarts.Grant(server, alice)), starts.start(ScanServerClient(https.server.url("/"), tagged), alice))
         awaitState(KeyframeUploader.State.ACTIVE)
-        https.server.enqueue(json(200, """{"sessionId":"sess-1","keyframeCount":0}"""))
+        https.server.enqueue(https.finalized("sess-1", 0))
         uploader.finish()
         awaitState(KeyframeUploader.State.FINISHED, KeyframeUploader.State.FAILED)
         // The open and the finalize: SessionBearer sends them with Ana's sign-in for this server, or none.

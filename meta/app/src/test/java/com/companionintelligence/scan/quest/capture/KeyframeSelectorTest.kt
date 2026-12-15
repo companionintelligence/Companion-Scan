@@ -30,6 +30,17 @@ class KeyframeSelectorTest {
     }
 
     @Test
+    fun aFailedEncodingAllowsAStationaryRetryAfterOneInterval() {
+        val selector = KeyframeSelector()
+        assertTrue(selector.take(0, still))
+        selector.retryAfterEncodingFailure(0)
+        assertFalse(selector.take(1_199 * ms, still))
+        assertTrue(selector.take(1_200 * ms, still))
+        selector.retryAfterEncodingFailure(0) // an older failure cannot discard a newer pose
+        assertFalse(selector.take(2_400 * ms, still))
+    }
+
+    @Test
     fun aCaptureOfAQuarterHourStaysUnderTheServersKeyframeCap() {
         // A head always moves, so every interval is taken: one keyframe per 1.2 s is 750 in 15 minutes, under the
         // server's 2000 (server/main.ts MAX_KEYFRAMES_PER_SESSION). At the old 500 ms it was 1800.

@@ -5,7 +5,7 @@ name: Quest Release
 # With sign off, the default, it is built unsigned, with a throwaway-signed copy for a sideload test, and nothing is
 # signed with the release key. The build runs the app's JVM tests, checks what Meta asks of a release APK
 # (scripts/native/check-quest-apk.mjs: the package and version, targetSdk 34, install location, head tracking, the
-# supported headsets, an icon, excludeFromRecents, not debuggable, under 1 GB) and makes its third-party notices.
+# supported headsets, an icon, excludeFromRecents, not debuggable, under 1 GB) and verifies the packaged licence and notices.
 #
 # sign (main only) signs it with APK Signature Scheme v2 and v3, with the key of the environment `quest-release`:
 #   secrets QUEST_KEYSTORE_BASE64 and QUEST_KEYSTORE_PASSWORD, and QUEST_KEY_PASSWORD when the key's password differs;
@@ -76,11 +76,11 @@ jobs:
       - name: Unit tests and the release APK
         working-directory: meta
         run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
-      - name: Check the APK as Meta asks
-        run: node scripts/native/check-quest-apk.mjs meta/app/build/outputs/apk/release/app-release-unsigned.apk
-      # After the build: the Meta Spatial SDK's notices are read from its AARs in the Gradle cache.
-      - name: Third-party notices
+      # Rebuild the references independently of Gradle's packaged assets, before comparing their bytes.
+      - name: Regenerate third-party notices from the locked dependencies
         run: node scripts/native/third-party-notices.mjs --shell quest
+      - name: Check the release manifest and packaged licence and notices
+        run: node scripts/native/check-quest-apk.mjs meta/app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Gather the unsigned release, with a throwaway-signed copy for a sideload test
         run: |
           set -euo pipefail
@@ -93,6 +93,7 @@ jobs:
           stem="release/companion-scan-quest_${version}-${code}"
           cp "$apk" "$stem-unsigned.apk"
           scripts/native/sign-apk.sh --throwaway "$apk" "$stem-throwaway-key.apk"
+          cp LICENSE release/notices/LICENSE.txt
           cp meta/build/third-party-notices/* release/notices/
           cd release
           sha256sum -- companion-scan-quest_* notices/* > SHA256SUMS.txt
@@ -191,7 +192,7 @@ jobs:
             exit 1
           fi
           echo "Signed with the certificate SHA-256 $digest." >> "$GITHUB_STEP_SUMMARY"
-          cp -r "$RUNNER_TEMP/unsigned/notices" signed/
+          cp -R "$RUNNER_TEMP/unsigned/notices" signed/
           cd signed
           sha256sum -- companion-scan-quest_* notices/* > SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

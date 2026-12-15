@@ -12,6 +12,8 @@ export interface TinyScan {
   id: string
   name: string
   capturedAt: string
+  /** A served or mocked session with artifacts for this scan. */
+  sessionId?: string
   /** Its GLB is answered only once `release` is called. */
   held?: boolean
   /** What its calibration recorded one unit of its AR session to be worth. Absent, as on most scans, when it recorded none. */
@@ -43,7 +45,7 @@ function box(x: number, y: number, z: number): { positions: number[]; indices: n
 }
 
 /** A binary glTF: `Floor_Ground` holds a floor mesh and, under `detections`, one labelled chair. */
-function tinyGlb(): Buffer {
+export function tinyGlb(): Buffer {
   const views: Array<Record<string, number>> = []
   const accessors: Array<Record<string, unknown>> = []
   const chunks: Buffer[] = []
@@ -134,7 +136,7 @@ export async function mockTinyPlace(page: Page, scans: TinyScan[], options: Tiny
     localFrame: { type: 'ENU_Y_UP', origin: NO_GEO, units: 'meters', axes: { x: 'east', y: 'up', z: 'north' } },
     // Side by side, 6 m apart, so no scan hides another.
     scans: scans.filter((scan) => !deleted.has(scan.id)).map((scan, index) => ({
-      scanId: scan.id, projectId: null, sessionId: null, filename: `${scan.id}.glb`, name: scan.name, glbUrl: `/scans/${scan.id}.glb`,
+      scanId: scan.id, projectId: null, sessionId: scan.sessionId ?? null, filename: `${scan.id}.glb`, name: scan.name, glbUrl: `/scans/${scan.id}.glb`,
       geoPose: NO_GEO, localToWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, index * 6, 0, 0, 1], accuracyM: null,
       status: 'ready', capturedAt: scan.capturedAt, detectionCount: 1, layerIndex: [],
       ...(scan.scaleKind ? { scaleKind: scan.scaleKind } : {}),

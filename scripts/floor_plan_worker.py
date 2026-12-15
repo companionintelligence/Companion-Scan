@@ -3,7 +3,7 @@
 
 Reads a LingBot-Map point cloud (binary_little_endian PLY with float x/y/z
 first: the layout src/shared/lingbot_map_ply.ts documents, which COLMAP's
-seed cloud shares), estimates floor/ceiling heights from a height histogram,
+seed cloud shares), checks floor and ceiling support across the room,
 rasterises the wall band into a 2D occupancy grid, fits dominant wall
 segments with a seeded RANSAC, snaps near-rectilinear walls to the dominant
 frame, closes a room polygon where possible, and emits a JSON plan, an SVG and,
@@ -15,7 +15,7 @@ driver tests can re-run it and diff. Output is derived, not survey-grade.
 Frame and units. A LingBot-Map cloud is in LingBot's own frame: not known to be
 metric, and not gravity-aligned. The thresholds below (the 2 cm grid, the
 0.4 m / 0.3 m band margins, `--min-wall-m`) are written in metres, and the
-height histogram needs to know which way is up. So the job driver
+surface check needs to know which way is up. So the job driver
 (server/floor_plan.ts) fits the cloud to the capture's own AR camera poses
 first and passes that similarity as `--transform`, with `--up-axis y` (the AR
 session's frame is Y-up) and `--units` saying what one AR unit is worth:
@@ -199,20 +199,69 @@ def to_plan(points, up):
     return np.stack([sa * points[:, ia], sb * points[:, ib]], axis=1)
 
 
-def estimate_floor_ceiling(heights, bin_m=0.02):
-    """Peak bins of the height histogram in the lower/upper thirds."""
-    lo, hi = np.percentile(heights, 0.5), np.percentile(heights, 99.5)
-    if hi - lo < 0.2:
-        return float(lo), float(hi)
-    bins = max(8, int(math.ceil((hi - lo) / bin_m)))
-    counts, edges = np.histogram(heights, bins=bins, range=(lo, hi))
-    centers = (edges[:-1] + edges[1:]) / 2
-    third = max(1, len(counts) // 3)
-    floor_z = float(centers[np.argmax(counts[:third])])
-    ceil_z = float(centers[2 * third + np.argmax(counts[2 * third:])])
-    if ceil_z - floor_z < 0.5:
-        return float(lo), float(hi)
-    return floor_z, ceil_z
+# A horizontal surface must be present across at least a quarter of the interior, with multiple
+# coplanar returns per patch. Each patch votes once, even if a nearby shelf fills it with points.
+SURFACE_GRID = 8
+SURFACE_TOL = 0.04  # two nominal grid cells either side of a horizontal plane
+
+
+def supported_height(heights, patches, end, reach):
+    """Find a broad horizontal peak near one end of the vertical extent, or decline to measure it."""
+    cells = SURFACE_GRID ** 2
+    best = (0, 0)
+    height = None
+    step = SURFACE_TOL / 2
+    steps = int(reach / step)
+    for shift in range(-steps, steps + 1):
+        delta = heights - (end + step * shift)
+        near = np.abs(delta) <= SURFACE_TOL
+        count = np.bincount(patches[near], minlength=cells)
+        # Compare with equal-width slices on both sides. A vertical surface spans those too.
+        below = np.bincount(patches[(delta < -SURFACE_TOL) & (delta >= -3 * SURFACE_TOL)], minlength=cells)
+        above = np.bincount(patches[(delta > SURFACE_TOL) & (delta <= 3 * SURFACE_TOL)], minlength=cells)
+        supported = (count >= 2) & (count > 2 * np.maximum(above, below))
+        votes = int(supported.sum())
+        if votes < cells * ENOUGH:
+            continue
+        grid = supported.reshape(SURFACE_GRID, SURFACE_GRID)
+        if min(grid.any(axis=0).sum(), grid.any(axis=1).sum()) <= SURFACE_GRID * ENOUGH:
+            continue  # a narrow strip, e.g. the top of a wall
+        score = (votes, int(count[supported].sum()))
+        if score > best:
+            best = score
+            height = float(np.median(heights[near & supported[patches]]))
+    return height
+
+
+def supported_surfaces(uv, heights, walls, theta, low, high):
+    """Require interior support independently of the vertical extent used to select the wall band."""
+    # Without a wall to establish a room, even broad horizontal patches may just be shelves or a tabletop.
+    if not walls or high - low <= 6 * SURFACE_TOL:
+        return None, None
+    # Bound the point x segment work on dense clouds without aliasing rows of a depth image.
+    if len(uv) > 200000:
+        sample = np.random.default_rng(RNG_SEED).choice(len(uv), 200000, replace=False)
+        uv, heights = uv[sample], heights[sample]
+    aligned = uv @ np.array([[math.cos(theta), -math.sin(theta)], [math.sin(theta), math.cos(theta)]])
+    start, stop = np.percentile(aligned, [1, 99], axis=0)
+    start += SAME_WALL_M
+    stop -= SAME_WALL_M
+    if np.any(stop <= start):
+        return None, None
+    reach = min(SAME_WALL_M, (high - low) / 4)
+    inside = ((aligned >= start) & (aligned < stop)).all(axis=1)
+    inside &= np.minimum(abs(heights - low), abs(heights - high)) <= reach + 3 * SURFACE_TOL
+    uv, aligned, heights = uv[inside], aligned[inside], heights[inside]
+    # Remove the wall perimeter and interior partitions, even in a rotated or irregular room.
+    interior = np.ones(len(uv), dtype=bool)
+    for wall in walls:
+        offset = uv - wall["a"]
+        along = wall["b"] - wall["a"]
+        t = np.clip(offset @ along / max(along @ along, 1e-12), 0, 1)
+        interior &= np.sum((offset - t[:, None] * along) ** 2, axis=1) > SAME_WALL_M ** 2
+    grid = ((aligned[interior] - start) * SURFACE_GRID / (stop - start)).astype(int)
+    patches = grid[:, 0] * SURFACE_GRID + grid[:, 1]
+    return tuple(supported_height(heights[interior], patches, end, reach) for end in (low, high))
 
 
 def occupancy_grid(uv, heights, cell):
@@ -391,7 +440,8 @@ def snap_rectilinear(walls, snap_deg=7.0):
             w["snapped"] = True
         else:
             w["snapped"] = False
-    return walls, theta0
+    # Snapping can bring a short, slightly angled duplicate entirely within the longer segment's tolerance.
+    return without_repeats(walls), theta0
 
 
 def convex_hull(points):
@@ -435,7 +485,42 @@ def polygon_perimeter(poly):
     ))
 
 
-def close_room(walls, theta0, cells_m):
+def supported_outline(polygon, walls):
+    """Every side needs observed segments, allowing breaks such as a doorway.
+
+    Project and merge their intervals. Both ends must have support in the outer quarters,
+    and at least half the side must be seen. Overlapping segments only count once.
+    """
+    if len(walls) < 3 or polygon_area(polygon) <= 0:
+        return False
+    for start, end in zip(polygon, polygon[1:] + polygon[:1]):
+        u = np.array(end) - start
+        length = float(np.linalg.norm(u))
+        if length <= SAME_WALL_M:
+            continue  # short corner join between fitted endpoints
+        u /= length
+        normal = np.array([-u[1], u[0]])
+        intervals = []
+        for wall in walls:
+            a, b = wall["a"] - start, wall["b"] - start
+            if max(abs(a @ normal), abs(b @ normal)) > SAME_WALL_M:
+                continue
+            first, last = sorted((a @ u, b @ u))
+            if first < length and last > 0:
+                intervals.append((max(0, first), min(length, last)))
+        intervals.sort()
+        if not intervals or intervals[0][0] > length / 4:
+            return False
+        covered = right = 0
+        for first, last in intervals:
+            covered += max(0, last - max(right, first))
+            right = max(right, last)
+        if right < 3 * length / 4 or covered < length / 2:
+            return False
+    return True
+
+
+def close_room(walls, theta0):
     """Rectilinear rectangle from the wall extremes; convex hull fallback."""
     rot = np.array([
         [math.cos(-theta0), -math.sin(-theta0)],
@@ -470,11 +555,15 @@ def close_room(walls, theta0, cells_m):
             inv @ np.array([xs[0], ys[1]]),
         ]
         poly = [[float(c[0]), float(c[1])] for c in corners]
-        return poly, "rectilinear"
-    if cells_m.shape[0] >= 3:
-        step = max(1, cells_m.shape[0] // 5000)
-        hull = convex_hull(cells_m[::step])
-        if polygon_area(hull) > 2.0:
+        # A short interior partition must not close a rectangle that the other walls extend beyond.
+        ends = np.array([rot @ w[k] for w in walls for k in ("a", "b")])
+        if (np.all(ends >= np.array([xs[0], ys[0]]) - SAME_WALL_M)
+                and np.all(ends <= np.array([xs[1], ys[1]]) + SAME_WALL_M)
+                and supported_outline(poly, walls)):
+            return poly, "rectilinear"
+    if len(walls) >= 3:
+        hull = convex_hull([w[k] for w in walls for k in ("a", "b")])
+        if polygon_area(hull) > 2.0 and supported_outline(hull, walls):
             return hull, "convex-hull"
     return None, None
 
@@ -555,13 +644,32 @@ def drawing_bounds(walls, rooms, openings=()):
 
 # ── SVG rendering ─────────────────────────────────────────────────────────────
 
-def render_svg(walls, rooms, bounds, units="cloud", openings=()):
+def coverage_notes(missing):
+    """Fixed labels only, including when redrawing a plan from disk."""
+    notes = []
+    if isinstance(missing, (tuple, list)):
+        if "walls" in missing:
+            notes.append("Area unavailable. Walls do not enclose a room.")
+        surfaces = " and ".join(name for name in ("floor", "ceiling") if name in missing)
+        if surfaces:
+            notes.append(f"Height unavailable. Scan more of the {surfaces}.")
+    return notes
+
+
+def render_svg(walls, rooms, bounds, units="cloud", openings=(), missing=()):
     metric = units in METRIC_UNITS
     scale = 100.0  # px per unit of the plan
     pad = 60.0
     (u0, v0), (u1, v1) = bounds
-    w_px = (u1 - u0) * scale + 2 * pad
+    notes = coverage_notes(missing)
+    openings = drawable_openings(openings)
+    if openings or any(room_name_text(room) for room in rooms):
+        notes.insert(0, ESTIMATES_NOTE)
+    # Keep the fixed disclaimer and coverage notes inside narrow plans, below the scale bar.
+    w_px = max(520, (u1 - u0) * scale + 2 * pad)
     h_px = (v1 - v0) * scale + 2 * pad
+    footer = h_px
+    h_px += 16 * (len(notes) + 1)
 
     def X(u):
         return (u - u0) * scale + pad
@@ -604,7 +712,6 @@ def render_svg(walls, rooms, bounds, units="cloud", openings=()):
                      f'text-anchor="middle" transform="rotate({ang:.1f} {mx:.1f} {my:.1f})">'
                      f'{dimension_text(w, units)}</text>')
     # Openings: the wall stroke is cleared, then a door is drawn dashed and a window as a double line.
-    openings = drawable_openings(openings)
     for o in openings:
         ends = f'x1="{X(o["x1"]):.1f}" y1="{Y(o["y1"]):.1f}" x2="{X(o["x2"]):.1f}" y2="{Y(o["y2"]):.1f}"'
         parts.append(f'<line {ends} stroke="#fbfbf8" stroke-width="8"/>')
@@ -620,32 +727,25 @@ def render_svg(walls, rooms, bounds, units="cloud", openings=()):
         parts.append(f'<text class="opening-label" x="{mx:.1f}" y="{my + 20:.1f}" font-size="12" fill="#6b4a2f" '
                      f'text-anchor="middle" transform="rotate({ang:.1f} {mx:.1f} {my:.1f})">'
                      f'{opening_text(o, units)}</text>')
-    named = False
     for room in rooms:
         text = room_name_text(room)
         if text is None:
             continue
-        named = True
         cx, cy = room_label_point(room)
         parts.append(f'<text class="room-name" x="{X(cx):.1f}" y="{Y(cy):.1f}" font-size="14" fill="#1f5c45" '
                      f'text-anchor="middle">{text}</text>')
-    if openings or named:
-        parts.append(f'<text class="estimates-note" x="{w_px - 12:.1f}" y="{h_px - 28:.1f}" font-size="11" '
-                     f'fill="#6b4a2f" text-anchor="end">{ESTIMATES_NOTE}</text>')
-    # North arrow placeholder (orientation is unreferenced until geo-aligned)
-    nx, ny = w_px - 34, 44
-    parts.append(f'<g stroke="#37414b" fill="#37414b">'
-                 f'<line x1="{nx}" y1="{ny + 16}" x2="{nx}" y2="{ny - 10}" stroke-width="2"/>'
-                 f'<polygon points="{nx - 5},{ny - 8} {nx + 5},{ny - 8} {nx},{ny - 20}"/>'
-                 f'<text x="{nx}" y="{ny + 32}" font-size="13" text-anchor="middle" stroke="none">N</text></g>')
+    for i, note in enumerate(notes):
+        kind = "estimates-note" if note == ESTIMATES_NOTE else "coverage-note"
+        parts.append(f'<text class="{kind}" x="{w_px - 12:.1f}" y="{footer + i * 16:.1f}" font-size="12" '
+                     f'fill="#6b4a2f" text-anchor="end">{note}</text>')
     # Scale bar: one unit of the plan
-    sx, sy = pad, h_px - 24
+    sx, sy = pad, footer - 24
     parts.append(f'<line x1="{sx}" y1="{sy}" x2="{sx + scale}" y2="{sy}" stroke="#23262b" stroke-width="3"/>')
     parts.append(f'<line x1="{sx}" y1="{sy - 5}" x2="{sx}" y2="{sy + 5}" stroke="#23262b" stroke-width="2"/>')
     parts.append(f'<line x1="{sx + scale}" y1="{sy - 5}" x2="{sx + scale}" y2="{sy + 5}" stroke="#23262b" stroke-width="2"/>')
     parts.append(f'<text x="{sx + scale / 2:.1f}" y="{sy - 8}" font-size="13" fill="#37414b" text-anchor="middle">'
                  f'{"1 m" if metric else "1 unit"}</text>')
-    parts.append(f'<text x="{w_px - 12:.1f}" y="{h_px - 12:.1f}" font-size="11" fill="#9aa3ab" '
+    parts.append(f'<text x="{w_px - 12:.1f}" y="{h_px - 12:.1f}" font-size="11" fill="#55616c" '
                  f'text-anchor="end">{DISCLAIMERS[units]}</text>')
     parts.append("</svg>")
     return "\n".join(parts)
@@ -692,7 +792,7 @@ def _dxf_text(layer, x, y, height, text, rotation=None):
     return pairs
 
 
-def render_dxf(walls, rooms, bounds, units="cloud", openings=()):
+def render_dxf(walls, rooms, bounds, units="cloud", openings=(), missing=()):
     """The plan as an ASCII R12 DXF (see the module docstring for its layers, axes and units).
 
     `walls`, `rooms`, `bounds` and `openings` are what render_svg takes. Only numbers and this module's fixed text are written,
@@ -754,6 +854,7 @@ def render_dxf(walls, rooms, bounds, units="cloud", openings=()):
     notes = ["Companion Scan floor plan", DISCLAIMERS[units], DXF_UNIT_NOTES[units], DXF_AXES_NOTE]
     if openings or named:
         notes.append(ESTIMATES_NOTE)
+    notes.extend(coverage_notes(missing))
     # The OPENINGS layer is in the table only when something is drawn on it.
     layers = DXF_LAYERS + ((("OPENINGS", 6),) if openings else ())
     for i, note in enumerate(notes):
@@ -796,7 +897,7 @@ def render_dxf(walls, rooms, bounds, units="cloud", openings=()):
     return "".join(f"{code:>3}\n{value}\n" for code, value in pairs)
 
 
-def write_dxf(path, walls, rooms, bounds, units, openings=()):
+def write_dxf(path, walls, rooms, bounds, units, openings=(), missing=()):
     """The plan's DXF at `path`, an extra beside the JSON and SVG.
 
     One that cannot be written is said on stderr, which server/floor_plan.ts puts in the manifest, and fails nothing.
@@ -804,7 +905,7 @@ def write_dxf(path, walls, rooms, bounds, units, openings=()):
     """
     opened = False
     try:
-        dxf = render_dxf(walls, rooms, bounds, units, openings)
+        dxf = render_dxf(walls, rooms, bounds, units, openings, missing)
         # ASCII, with the newlines as written on every platform.
         with open(path, "w", encoding="ascii", newline="") as f:
             opened = True
@@ -827,7 +928,8 @@ def draw_from_plan(plan_path, out_svg, out_dxf):
         walls, rooms = plan["walls"], plan["rooms"]
         openings = drawable_openings(plan.get("openings"))
         bounds = drawing_bounds(walls, rooms, openings)
-        svg = render_svg(walls, rooms, bounds, units, openings)
+        missing = plan.get("missingCoverage", ())
+        svg = render_svg(walls, rooms, bounds, units, openings, missing)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, ZeroDivisionError) as exc:
         print(f"floor-plan: cannot draw the plan: {exc!r}", file=sys.stderr)
         sys.exit(EXIT_BAD_INPUT)
@@ -835,7 +937,7 @@ def draw_from_plan(plan_path, out_svg, out_dxf):
         f.write(svg)
         f.write("\n")
     if out_dxf:
-        write_dxf(out_dxf, walls, rooms, bounds, units, openings)
+        write_dxf(out_dxf, walls, rooms, bounds, units, openings, missing)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -898,13 +1000,15 @@ def main():
 
     up = pick_up_axis(xyz, args.up_axis)
     heights = xyz[:, up]
-    floor_z, ceil_z = estimate_floor_ceiling(heights)
-    band_lo, band_hi = floor_z + 0.4, ceil_z - 0.3
+    # Trimming outliers gives a search band for walls, never evidence of a floor or ceiling.
+    low, high = np.percentile(heights, [0.5, 99.5])
+    band_lo, band_hi = low + 0.4, high - 0.3
     if band_hi <= band_lo:  # low-ceiling / degenerate scan: use the middle half
-        band_lo = floor_z + 0.25 * (ceil_z - floor_z)
-        band_hi = floor_z + 0.75 * (ceil_z - floor_z)
+        band_lo = low + 0.25 * (high - low)
+        band_hi = low + 0.75 * (high - low)
     band = xyz[(heights >= band_lo) & (heights <= band_hi)]
 
+    walls, theta0 = [], 0.0
     walls_out, rooms_out = [], []
     grid_cell = args.grid_cell_m
     if band.shape[0] >= 100:
@@ -927,7 +1031,7 @@ def main():
                     "y2": round(float(w["b"][1]), 3),
                     "lengthM": round(w["length"], 3),
                 })
-            poly, method = close_room(walls, theta0, cells_m)
+            poly, method = close_room(walls, theta0)
             if poly:
                 rooms_out.append({
                     "polygon": [[round(x, 3), round(y, 3)] for x, y in poly],
@@ -935,8 +1039,10 @@ def main():
                     "method": method,
                 })
 
-    area = round(sum(r["areaM2"] for r in rooms_out), 2)
-    perimeter = round(sum(polygon_perimeter(r["polygon"]) for r in rooms_out), 2)
+    floor_z, ceil_z = supported_surfaces(to_plan(xyz, up), heights, walls, theta0, low, high)
+    area = round(sum(r["areaM2"] for r in rooms_out), 2) if rooms_out else None
+    perimeter = round(sum(polygon_perimeter(r["polygon"]) for r in rooms_out), 2) if rooms_out else None
+    missing = [key for key, value in (("floor", floor_z), ("ceiling", ceil_z), ("walls", area)) if value is None]
     plan = {
         "schemaVersion": 1,
         "tool": "floor-plan-worker",
@@ -946,9 +1052,10 @@ def main():
         "frame": "scan" if args.transform is not None else "cloud",
         "upAxis": AXES[up],
         "gridCellM": round(grid_cell, 4),
-        "floorZ": round(floor_z, 3),
-        "ceilingZ": round(ceil_z, 3),
-        "ceilingHeightM": round(ceil_z - floor_z, 3),
+        "floorZ": round(floor_z, 3) if floor_z is not None else None,
+        "ceilingZ": round(ceil_z, 3) if ceil_z is not None else None,
+        "ceilingHeightM": round(ceil_z - floor_z, 3) if None not in (floor_z, ceil_z) else None,
+        **({"missingCoverage": missing} if missing else {}),
         "areaM2": area,
         "perimeterM": perimeter,
         "wallCount": len(walls_out),
@@ -960,7 +1067,7 @@ def main():
     }
 
     bounds = drawing_bounds(walls_out, rooms_out)
-    svg = render_svg(walls_out, rooms_out, bounds, args.units)
+    svg = render_svg(walls_out, rooms_out, bounds, args.units, missing=missing)
 
     with open(args.out_json, "w") as f:
         json.dump(plan, f, indent=2)
@@ -969,8 +1076,9 @@ def main():
         f.write(svg)
         f.write("\n")
     if args.out_dxf:
-        write_dxf(args.out_dxf, walls_out, rooms_out, bounds, args.units)
-    print(f"floor-plan: {len(walls_out)} walls, area {area}, ceiling {plan['ceilingHeightM']} (units: {args.units})")
+        write_dxf(args.out_dxf, walls_out, rooms_out, bounds, args.units, missing=missing)
+    print(f"floor-plan: {len(walls_out)} walls, area {area if area is not None else 'unavailable'}, "
+          f"height {plan['ceilingHeightM'] or 'unavailable'} (units: {args.units})")
 
 
 if __name__ == "__main__":

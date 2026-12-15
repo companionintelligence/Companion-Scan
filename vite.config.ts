@@ -394,6 +394,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: path.resolve(process.cwd(), 'index.html'),
+        ...(process.env.VITE_DISABLE_PWA ? {} : { pair: path.resolve(process.cwd(), 'pair.html') }),
         scanner: path.resolve(process.cwd(), 'scanner.html'),
         viewer: path.resolve(process.cwd(), 'viewer.html'),
         // "Connect an AI agent": setup for the agent MCP server (src/agents/), linked from the editor's Share menu.

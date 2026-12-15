@@ -11,7 +11,7 @@ import * as fs from 'node:fs/promises'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
-import { defaultWorldTokens, type RunningServer, startServer } from './server_core_harness.ts'
+import { defaultWorldTokens, worldTokens, type RunningServer, startServer } from './server_core_harness.ts'
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -129,4 +129,84 @@ test('with strict world auth, making a key needs an editor token', async () => {
   } finally {
     await server.stop()
   }
+})
+
+test('scoped keys are MCP-only, restricted across mixed requests, and revocable independently', async () => {
+  const server = await startServer({ AGENT_MCP: '1', AGENT_MCP_PHOTOS: '1', AGENT_MCP_VALUES: '1', AGENT_MCP_URL_KEYS: '1' })
+  try {
+    const access = await defaultWorldTokens(server)
+    const endpoint = '/worlds/default/members'
+    const admin = { bearer: access['owner'] }
+    const share = (await server.get('/worlds/default/share', admin)).json<{ agentUrlKeys: boolean, agentPrivate: boolean }>()
+    assertEquals([share.agentPrivate, share.agentUrlKeys], [false, true])
+    const make = async (scope: string) => server.post(endpoint, { scope, label: 'Hermes', days: 2 }, admin)
+    assertEquals((await make('invalid')).status, 400)
+    assertEquals((await server.post(endpoint, { scope: 'facts' })).status, 401)
+    const first = await make('facts')
+    assertEquals(first.status, 201)
+    const facts = first.json<KeyReply>()
+    const spatial = (await make('spatial')).json<KeyReply>()
+    assert(facts.token.startsWith('viewer-facts-') && spatial.token.startsWith('viewer-spatial-'))
+    const stored = (await members(server)).find(m => m.memberId === facts.member.memberId)!
+    assert(stored.token.startsWith('sha256-'))
+    assertEquals(await initializeStatus(server, stored.token), 401)
+    assertEquals(await initializeStatus(server, facts.token), 200)
+    for (const path of ['/worlds/default', '/sessions/sess-test/keyframes/kf-00000.jpg', '/scans/demo.glb', '/worlds/default/share']) {
+      assertEquals((await server.get(path, { bearer: facts.token })).status, 403, path)
+      assertEquals((await server.get(path, { bearer: spatial.token })).status, 403, path)
+    }
+    assertEquals((await server.get('/api/mcp/models/default/place.glb', { bearer: facts.token })).status, 403)
+    assertEquals((await server.get('/api/mcp', { token: facts.token })).status, 403)
+    const names = async (key: string) => {
+      const client = new Client({ name: 'scope-test', version: '1' })
+      try {
+        await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/api/mcp`),
+          { requestInit: { headers: { Authorization: 'Bearer ' + key } } }))
+        return (await client.listTools()).tools.map(t => t.name)
+      } finally { await client.close() }
+    }
+    for (const key of [facts.token, spatial.token+','+facts.token]) {
+      const tools = await names(key)
+      assert(tools.includes('search_sightings'))
+      for (const method of ['get_scan_photo','get_3d_model','get_spatial_map','route']) assert(!tools.includes(method),method)
+    }
+    const layout = await names(spatial.token)
+    assert(layout.includes('get_spatial_map') && layout.includes('get_3d_model') && !layout.includes('get_scan_photo'))
+    const list = await server.get(endpoint, admin)
+    assertEquals(list.status, 200)
+    assert(!list.text.includes(facts.token) && !list.text.includes(stored.token))
+    assertEquals((await server.post(endpoint+'/'+facts.member.memberId+'/revoke', {}, admin)).status, 200)
+    assertEquals(await initializeStatus(server, facts.token), 401)
+    assertEquals(await initializeStatus(server, spatial.token), 200)
+  } finally { await server.stop() }
+})
+
+test('private-only installations require explicit scoped access to one named Place', async () => {
+  const server = await startServer({ AGENT_MCP_PRIVATE: 'true', AGENT_MCP_URL_KEYS: '1' }, async ({ projectsFile }) => {
+    await fs.writeFile(projectsFile, JSON.stringify([{ projectId: 'home', name: 'Home', createdAt: 1, updatedAt: 1, floors: [] }]))
+  })
+  try {
+    const input = { scope: 'facts', days: 1, label: 'OpenCode' }
+    const defaults = await defaultWorldTokens(server)
+    assertEquals((await server.post('/worlds/default/members', input, { bearer: defaults['owner'] })).status, 409)
+    const slug = 'project-home'
+    const endpoint = '/worlds/' + slug + '/members'
+    assertEquals((await server.get('/worlds/' + slug)).status, 200)
+    const access = await worldTokens(server, slug)
+    const editor = { bearer: access['editor'] }
+    const share = (await server.get('/worlds/' + slug + '/share', editor)).json<{ agentUrlKeys: boolean, agentPrivate: boolean }>()
+    assertEquals([share.agentPrivate, share.agentUrlKeys], [true, false])
+    assertEquals((await server.post(endpoint, input)).status, 401)
+    assertEquals((await server.post(endpoint, {}, editor)).status, 400)
+    assertEquals(await initializeStatus(server, access['viewer']!), 401)
+    const made = await server.post(endpoint, input, editor)
+    assertEquals(made.status, 201)
+    const key = made.json<KeyReply>()
+    assertEquals((await listPlaces(server, key.token)).map(place => place.place), [slug])
+    const status = await server.get(endpoint, editor)
+    assert(!status.text.includes(key.token))
+    assert(status.json<{members: {lastUsedAt: string}[]}>().members[0]?.lastUsedAt)
+    assertEquals((await server.post(endpoint + '/' + key.member.memberId + '/revoke', {}, { bearer: access['owner'] })).status, 200)
+    assertEquals(await initializeStatus(server, key.token), 401)
+  } finally { await server.stop() }
 })

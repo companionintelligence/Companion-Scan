@@ -45,9 +45,10 @@
  *     app's does, each with the licence QUEST_LICENCES gives it. The Meta Spatial SDK gets the
  *     copyright notice its agreement asks for and the agreement's text, and its notices.html goes
  *     beside the notices: both files are read from the SDK's AARs, in the Gradle cache that the
- *     app's build filled (questNotices). The one component no lockfile pins, the OpenXR headers its
- *     MX Ink layer is compiled against, is listed as vendored code with the LICENSE kept beside the
- *     headers (QUEST_OPENXR_HEADERS).
+ *     app's build filled (questNotices). Vendored components outside the lockfile include the Kotlin
+ *     QR generator, with its MIT notice, and the OpenXR headers for the MX Ink layer, with the
+ *     LICENSE kept beside the headers (QUEST_OPENXR_HEADERS). The bundled NanoDet model has
+ *     its own licence and SHA-256 in the app's assets.
  *
  * Every component gets its licence text: the files it ships, or, for one that ships none, its
  * project's text kept in scripts/native/licence-texts/ (SUPPLIED_TEXTS). A proprietary SDK whose
@@ -467,14 +468,13 @@ function addVendored(notices, shell, targets, engineBundled) {
   }, apacheText())
   // No onnxruntime-web WebAssembly (public/ort): every app build leaves the on-device runtime out
   // (scripts/native/build-web.mjs, ON_DEVICE_RUNTIME), and its module list with it.
-  const qr = readFileSync(join(ROOT, 'src', 'third-party', 'qrcodegen', 'qrcodegen.ts'), 'utf8')
-  const qrHeader = qr.match(/^\/\*([\s\S]*?)\*\//)?.[1].split('\n').map((line) => line.replace(/^\s*\* ?/, '')).join('\n').trim()
+  const qrHeader = qrLicenceHeader('src/third-party/qrcodegen/qrcodegen.ts')
   notices.add({
     group: 'vendored',
     name: 'QR Code generator library (Project Nayuki), in src/third-party/qrcodegen',
     licence: 'MIT',
     source: 'https://www.nayuki.io/page/qr-code-generator-library',
-  }, qrHeader ? [qrHeader] : [])
+  }, [qrHeader])
   // The typeface every page sets its text in, served as fonts/ with its licence beside it, and the icons of the
   // redesigned screens, whose geometry src/ui/icons.ts copies from Lucide.
   notices.add({
@@ -651,8 +651,9 @@ export const META_SPATIAL_SDK_NOTICE = [
  * (questLicenceTexts). A `source` or `note` may be a function of the library, `{ group, artifact, version }`.
  */
 export const QUEST_LICENCES = [
+  { match: /^com\.google\.zxing:core$/, licence: 'Apache-2.0', source: 'https://github.com/zxing/zxing' },
   {
-    match: /^com\.meta\.spatial:meta-spatial-sdk(?:-isdk|-splat|-toolkit|-vr)?$/,
+    match: /^com\.meta\.spatial:meta-spatial-sdk(?:-isdk|-mruk|-physics|-splat|-toolkit|-vr)?$/,
     licence: 'Meta Platform Technologies SDK License Agreement (proprietary)',
     source: ({ group, artifact, version }) => `https://repo1.maven.org/maven2/${group.replaceAll('.', '/')}/${artifact}/${version}/`,
     note: `Its native libraries include third-party code, which ${META_SDK_NOTICES_FILE} lists with its licences `
@@ -684,6 +685,39 @@ export const QUEST_LICENCES = [
   },
   { match: /^org\.jetbrains:annotations$/, licence: 'Apache-2.0', source: 'https://github.com/JetBrains/java-annotations' },
 ]
+
+/** Use the MIT notice in the source actually shipped. The Kotlin port has its own header. */
+function qrLicenceHeader(path) {
+  const qr = readFileSync(join(ROOT, path), 'utf8').replace(/\r\n/g, '\n')
+  const qrHeader = qr.match(/^\/\*([\s\S]*?)\*\//)?.[1].split('\n').map((line) => line.replace(/^\s*\* ?/, '')).join('\n').trim()
+  if (!qrHeader?.includes('Copyright (c) Project Nayuki.') || !qrHeader.includes('Permission is hereby granted')
+      || !qrHeader.includes('this permission notice shall be included') || !qrHeader.includes('without warranty')) {
+    throw new Error('Missing Project Nayuki MIT licence in ' + path)
+  }
+  return qrHeader
+}
+
+export const QUEST_QR_SOURCE = 'meta/app/src/main/java/com/companionintelligence/scan/quest/qr/QrCode.kt'
+export const QUEST_QR_NAME = 'QR Code generator library (Project Nayuki), Kotlin port in qr/QrCode.kt'
+
+export const QUEST_NANODET_NAME = 'NanoDet-Plus (OpenCV Zoo), in assets/nanodet.onnx'
+
+/** The model and its licence ship together even in the debug APK. Check the same files for the offline reader. */
+function addQuestDetector(notices) {
+  const assets = join(ROOT, 'meta', 'app', 'src', 'main', 'assets')
+  const licence = readFileSync(join(assets, 'NANODET-LICENSE.txt'), 'utf8').replace(/\r\n/g, '\n').trim()
+  const sha = createHash('sha256').update(readFileSync(join(assets, 'nanodet.onnx'))).digest('hex')
+  if (!licence.includes(`Unmodified model SHA-256 ${sha}\n`)) {
+    throw new Error('The Quest nanodet.onnx weights do not match NANODET-LICENSE.txt. Check the model source and licence.')
+  }
+  notices.add({
+    group: 'vendored',
+    name: QUEST_NANODET_NAME,
+    version: '2022nov',
+    licence: 'Apache-2.0',
+    source: 'https://github.com/opencv/opencv_zoo/tree/25f423d0e04c31a17254620e58febd7386da523b/models/object_detection_nanodet',
+  }, [licence])
+}
 
 /** The OpenXR headers the Quest app's MX Ink layer is compiled against, with their LICENSE and a README naming each file. */
 export const QUEST_OPENXR_HEADERS_DIR = join(ROOT, 'meta', 'app', 'src', 'main', 'cpp', 'third_party', 'openxr')
@@ -862,6 +896,13 @@ export function questNotices({ lockfile, readMetaSdk = metaSpatialSdkFiles } = {
     throw new Error('meta/app/src/main/cpp/third_party/openxr/LICENSE is missing, and the OpenXR headers cannot be listed without it')
   }
   notices.add(QUEST_OPENXR_HEADERS, [readFileSync(openxrLicence, 'utf8').replace(/\r\n/g, '\n').trim()])
+  notices.add({
+    group: 'vendored',
+    name: QUEST_QR_NAME,
+    licence: 'MIT',
+    source: 'https://www.nayuki.io/page/qr-code-generator-library',
+  }, [qrLicenceHeader(QUEST_QR_SOURCE)])
+  addQuestDetector(notices)
   const json = notices.toJSON()
   const bare = componentsWithoutText(json)
   if (bare.length) {

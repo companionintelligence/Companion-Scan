@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="same-origin">
+  <meta name="theme-color" content="#041620">
+  <title>Sign in another device · Companion Scan</title>
+  <link rel="icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/styles/app.css">
+  <script type="module" src="/src/pair/main.ts"></script>
+</head>
+<body class="page-pair">
+  <header>
+    <a href="/"><img src="/brand-mark.svg" width="38" height="38" alt="">Companion Scan</a>
+    <span id="account"></span>
+  </header>
+  <main>
+    <section>
+      <h1 tabindex="-1" id="title">Checking sign-in…</h1>
+      <noscript>Enable JavaScript to sign in with a QR code.</noscript>
+      <p id="message" role="status"></p>
+      <nav id="methods" aria-label="Where to approve" hidden>
+        <a href="/pair.html" id="quick">Quick approval</a>
+        <a href="/pair.html?mode=server" id="server-mode">Scan server</a>
+        <a href="/pair.html?mode=portal" id="portal-mode" hidden>CI-Portal</a>
+      </nav>
+      <div id="steps" hidden>
+        <p><strong>Keep this tab open.</strong> Leaving this page, switching methods or getting a new code cancels this one.</p>
+        <ol>
+          <li>Open Scan on your phone or headset. Use <strong>Scan WebXR</strong> on PICO or Android XR.</li>
+          <li>Choose <strong>Scan sign-in QR</strong> (<strong>Scan QR</strong> on Quest). Scan this QR or type the eight letters there.</li>
+          <li id="confirmation">Compare the six digits on both screens. If they match, approve here.</li>
+        </ol>
+      </div>
+      <form id="manual" hidden>
+        <label for="code">Code shown under the QR</label>
+        <input id="code" placeholder="ABCD-EFGH" maxlength="9" autocapitalize="characters" autocomplete="off" spellcheck="false" required>
+        <button type="submit">Continue</button>
+      </form>
+      <output id="match" aria-label="Matching number" hidden></output>
+      <div id="actions"></div>
+    </section>
+    <aside id="invitation" hidden>
+      <button type="button" id="qr-zoom" aria-expanded="false" aria-controls="qr" aria-labelledby="qr-size">
+        <span id="qr"></span>
+        <span id="qr-size">Enlarge QR code</span>
+      </button>
+      <div id="alternative">
+        <span>Or type these letters on your phone or headset</span>
+        <strong id="fallback"></strong>
+      </div>
+    </aside>
+    <footer>
+      <span id="time"></span>
+      <span id="server"></span>
+      <a href="/pair.html?enter=1" id="enter" hidden>Enter a code on this device</a>
+    </footer>
+  </main>
+</body>
+</html>

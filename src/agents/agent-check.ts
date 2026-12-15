@@ -73,6 +73,12 @@ export async function mcpCall(
 /** `works`: the key read the Place. `refused`: the server answered and the key didn't. `no-answer`: it didn't answer. */
 export type KeyTest = 'works' | 'refused' | 'no-answer'
 
+export function readsPlace(answer: McpAnswer, slug: string): boolean {
+  const content = answer.result?.['structuredContent']
+  return !answer.error && answer.result?.['isError'] !== true && content !== null && typeof content === 'object'
+    && 'place' in content && content.place === slug
+}
+
 /** What an agent does first with a key: initialize, then read the Place `slug`. */
 export async function testAgentKey(endpoint: string, key: string, slug: string, fetchFn: typeof fetch = fetch): Promise<KeyTest> {
   try {
@@ -80,9 +86,7 @@ export async function testAgentKey(endpoint: string, key: string, slug: string, 
     if (init.error) return 'refused'
     if (!init.protocol) return 'no-answer'
     const place = await mcpCall(endpoint, key, 2, 'tools/call', { name: 'describe_place', arguments: { place: slug } }, init.protocol, fetchFn)
-    const content = place.result?.['structuredContent']
-    return !place.error && place.result?.['isError'] !== true && content !== null && typeof content === 'object'
-      && 'place' in content && content.place === slug ? 'works' : 'refused'
+    return readsPlace(place, slug) ? 'works' : 'refused'
   } catch (error) {
     // A page in front of the server (a proxy's 502, a sign-in) is not the key's doing, except a plain 401 or 403.
     return error instanceof McpCallError && (error.status === 401 || error.status === 403) ? 'refused' : 'no-answer'

@@ -2,6 +2,7 @@ package com.companionintelligence.scan.quest.upload
 
 import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.RigidPose
+import com.companionintelligence.scan.quest.vision.FrameTag
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -21,7 +22,7 @@ import kotlinx.serialization.json.putJsonObject
  * - `timestamp` is the frame's capture time in milliseconds on the headset's boot clock (the web client sends its
  *   own frame clock). Only ordering is meaningful across devices.
  *
- * Nothing from the on-device vision model goes in here.
+ * Optional object suggestions are normalized to the exact image. No inferred 3D position is sent.
  */
 data class KeyframeMeta(
     val index: Int,
@@ -38,7 +39,7 @@ data class KeyframeMeta(
     /** Camera2 LENS_DISTORTION coefficients when reported by the device. */
     val distortion: FloatArray? = null,
 ) {
-    fun toJson(): String {
+    fun toJson(tags: List<FrameTag> = emptyList()): String {
         require(index in 0..MAX_INDEX) { "index must be 0…$MAX_INDEX (server/main.ts MAX_KEYFRAMES_PER_SESSION)" }
         require(epoch >= 0) { "epoch must be non-negative" }
         require(pose.isFinite()) { "pose must be finite" }
@@ -63,6 +64,15 @@ data class KeyframeMeta(
                 }
             }
             put("epoch", epoch)
+            if (tags.isNotEmpty()) putJsonArray("frameTags") {
+                tags.take(8).forEach { tag ->
+                    add(buildJsonObject {
+                        put("label", tag.label)
+                        put("confidence", tag.confidence)
+                        putJsonArray("bbox") { tag.bbox.forEach { add(it) } }
+                    })
+                }
+            }
             putJsonObject("intrinsics") {
                 put("fovYDeg", intrinsics.fovYDeg)
                 put("aspect", intrinsics.aspect)

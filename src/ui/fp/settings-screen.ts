@@ -28,6 +28,7 @@ import { checkServer } from '../server-setting.ts'
 import { readThemeChoice, saveThemeChoice, type ThemeChoice } from '../theme.ts'
 import { confirmSheet } from './confirm.ts'
 import type { DeviceModelSource } from './device-model.ts'
+import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
 import { connectedText, openAddressSheet } from './first-run.ts'
 import { openSettings, type DeveloperTool, type SettingsAccount, type SettingsMemory, type SettingsPage, type SettingsServer, type SettingsView } from './settings.ts'
 import { DELETE_PHOTOS_COPY, deletePhotosBody, makesText } from './settings-copy.ts'
@@ -361,10 +362,12 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
       show(local())
     },
     closed: () => {
+      doc.removeEventListener?.(PHONE_PAIRED_EVENT, read)
       stopModel?.()
       options.closed?.()
     },
   })
+  doc.addEventListener?.(PHONE_PAIRED_EVENT, read)
   // The model's download goes on with Settings shut. Opened again, it is drawn where it has got to.
   const model = options.naming?.device ? options.naming.model : null
   const stopModel = model?.onChange(() => show(local()))

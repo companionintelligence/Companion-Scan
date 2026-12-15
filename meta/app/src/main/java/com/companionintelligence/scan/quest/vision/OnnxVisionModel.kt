@@ -13,17 +13,15 @@ import java.nio.FloatBuffer
 import java.util.Locale
 
 /**
- * [VisionModel] on ONNX Runtime (com.microsoft.onnxruntime:onnxruntime-android). The app ships no weights and
- * downloads none: it loads the first `*.onnx` file in [modelDir] (`models/` in the app's internal files
- * directory) if a person has put one there, and otherwise reports that no model is installed. adb cannot write
- * to internal storage directly; on a debug build, push the file to /data/local/tmp and copy it in with
- * `adb shell run-as <package> cp /data/local/tmp/<name>.onnx files/models/`.
- *
+ * On-device inference with two CPU threads. Custom models in internal storage retain the diagnostic path.
+ * Only the packaged NanoDet model uses the object decoder. There are no model downloads at runtime.
  * The hook handles the common image-model shape, one float input of [1, 3, H, W] (RGB, 0…1); a dynamic H or W
  * is read as [DEFAULT_SIDE]. Anything else is reported as unsupported rather than guessed at. The CPU execution
  * provider with two threads is used; ONNX Runtime's NNAPI and XNNPACK providers exist but are untried here.
  */
-class OnnxVisionModel(private val modelDir: File) : VisionModel {
+class OnnxVisionModel(private val modelDir: File, private val bundled: (() -> ByteArray)? = null) : VisionModel {
+    @Volatile override var tagsFrames = false
+        private set
     private var env: OrtEnvironment? = null
     private var session: OrtSession? = null
     private var inputName = ""
@@ -39,21 +37,26 @@ class OnnxVisionModel(private val modelDir: File) : VisionModel {
         if (session != null) return
         val file = modelDir.listFiles { f -> f.isFile && f.name.endsWith(".onnx", ignoreCase = true) }
             ?.minByOrNull { it.name }
-        if (file == null) {
+        if (file == null && bundled == null) {
             status = VisionStatus.NotInstalled(File(modelDir, "<name>.onnx").path)
             return
         }
+        val name = file?.name ?: "NanoDet"
         try {
             val environment = OrtEnvironment.getEnvironment()
             // 1.32.0 ships a telemetry client; the manifest removes its start-up provider and this turns the
-            // runtime's telemetry events off too. Frames and results stay on the headset.
+            // runtime's telemetry events off too. The detector runs locally. During an upload, a keyframe may include its tags.
             try {
                 environment.setTelemetry(false)
             } catch (e: OrtException) {
                 Log.w(TAG, "could not turn ONNX Runtime telemetry off", e)
             }
-            val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(2) }
-            val opened = environment.createSession(file.absolutePath, options)
+            val opened = OrtSession.SessionOptions().use { options ->
+                options.setIntraOpNumThreads(2)
+                options.setInterOpNumThreads(1)
+                if (file == null) environment.createSession(requireNotNull(bundled).invoke(), options)
+                else environment.createSession(file.absolutePath, options)
+            }
             val inputs = opened.inputInfo
             val outputs = opened.outputInfo
             val describe = { m: Map<String, ai.onnxruntime.NodeInfo> ->
@@ -70,7 +73,7 @@ class OnnxVisionModel(private val modelDir: File) : VisionModel {
             ) {
                 opened.close()
                 status = VisionStatus.Failed(
-                    "${file.name}: the hook needs one float input shaped [1, 3, H, W]; this model has ${describe(inputs)}",
+                    "$name: the hook needs one float input shaped [1, 3, H, W]; this model has ${describe(inputs)}",
                 )
                 return
             }
@@ -79,9 +82,10 @@ class OnnxVisionModel(private val modelDir: File) : VisionModel {
             inputName = single.key
             inputHeight = if (shape[2] > 0) shape[2].toInt() else DEFAULT_SIDE
             inputWidth = if (shape[3] > 0) shape[3].toInt() else DEFAULT_SIDE
-            status = VisionStatus.Ready(file.name, describe(inputs), describe(outputs))
+            tagsFrames = file == null
+            status = VisionStatus.Ready(name, describe(inputs), describe(outputs))
         } catch (e: Exception) {
-            status = VisionStatus.Failed("${file.name}: ${e.message ?: e.javaClass.simpleName}")
+            status = VisionStatus.Failed("$name: ${e.message ?: e.javaClass.simpleName}")
         } catch (e: UnsatisfiedLinkError) {
             status = VisionStatus.Failed("ONNX Runtime's native library did not load: ${e.message}")
         }
@@ -92,10 +96,19 @@ class OnnxVisionModel(private val modelDir: File) : VisionModel {
         val environment = env ?: return null
         val opened = session ?: return null
         val started = System.nanoTime()
-        val pixels = yuvToPlanarRgb(frame, inputWidth, inputHeight)
+        val pixels = if (tagsFrames) NanoDet.input(frame) else yuvToPlanarRgb(frame, inputWidth, inputHeight)
         val shape = longArrayOf(1, 3, inputHeight.toLong(), inputWidth.toLong())
         return OnnxTensor.createTensor(environment, FloatBuffer.wrap(pixels), shape).use { input ->
             opened.run(mapOf(inputName to input)).use { result ->
+                if (tagsFrames) {
+                    val layers = result.associate { (_, output) ->
+                        val floats = (output as OnnxTensor).floatBuffer
+                        val count = floats.remaining()
+                        count to FloatArray(count).also { floats.get(it) }
+                    }
+                    val tags = NanoDet.decode(NanoDet.Grid(frame.width, frame.height), layers)
+                    return VisionResult("${tags.size} tags", (System.nanoTime() - started) / 1_000_000, tags)
+                }
                 val parts = result.take(MAX_OUTPUTS_REPORTED).map { (name, value) ->
                     val out = value as? OnnxTensor
                     if (out == null) {

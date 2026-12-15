@@ -141,7 +141,8 @@ test('the document is in the docs index, the private data folder is git-ignored,
   const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> }).scripts
   assert.equal(scripts['eval:rooms'], 'node scripts/eval-rooms.mjs')
   assert.match(scripts['test:eval-rooms']!, /tests\/unit\/node\/eval_rooms_\*\.test\.ts/)
-  assert.ok(scripts['verify']!.split(' && ').includes('npm run test:eval-rooms'), 'npm run verify runs the harness tests')
+  assert.ok(scripts['verify']!.split(' && ').includes('npm run test:node'))
+  assert.ok(scripts['test:node'].includes('"tests/unit/node/*.test.ts"'), 'verify discovers eval_rooms_doc.test.ts')
   // The glob in `test:eval-rooms` runs every such file. These must be there, so deleting one is a failure and adding another is not.
   const tests = readdirSync(join(ROOT, 'tests/unit/node')).filter((name) => /^eval_rooms_.*\.test\.ts$/.test(name))
   for (const required of ['eval_rooms_adapters.test.ts', 'eval_rooms_cli.test.ts', 'eval_rooms_doc.test.ts', 'eval_rooms_geometry.test.ts', 'eval_rooms_metrics.test.ts', 'eval_rooms_registration.test.ts', 'eval_rooms_synthetic.test.ts']) {

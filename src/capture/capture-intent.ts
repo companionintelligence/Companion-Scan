@@ -197,12 +197,12 @@ const COPY: Record<CaptureMethod, Record<CaptureSubject, { title: string, action
   'live-native': {
     room: {
       title: 'Walk the room',
-      action: 'Hold your phone up and walk slowly round the room.',
+      action: 'Walk slowly. Scan where the walls meet the floor and ceiling.',
       result: 'A 3D map with things placed as you go.',
     },
     place: {
       title: 'Walk the building',
-      action: 'Hold your phone up and walk from room to room.',
+      action: 'In each room, scan the floor, walls and ceiling.',
       result: 'One 3D map of the whole building, things placed.',
     },
     object: {
@@ -222,12 +222,12 @@ const COPY: Record<CaptureMethod, Record<CaptureSubject, { title: string, action
   'live-browser': {
     room: {
       title: 'Walk the room',
-      action: 'Hold your phone up and walk slowly round the room.',
+      action: 'Walk slowly. Scan where the walls meet the floor and ceiling.',
       result: 'A 3D map with things placed as you go.',
     },
     place: {
       title: 'Walk the building',
-      action: 'Hold your phone up and walk from room to room.',
+      action: 'In each room, scan the floor, walls and ceiling.',
       result: 'One 3D map of the whole building, things placed.',
     },
     object: {
@@ -267,12 +267,12 @@ const COPY: Record<CaptureMethod, Record<CaptureSubject, { title: string, action
   video: {
     room: {
       title: 'Film a walkthrough',
-      action: 'Film as you walk round the room, then hand it over.',
+      action: 'Film the walls, floor and ceiling as you walk slowly.',
       result: '3D if your server can build it. Nothing catalogued, size is not measured.',
     },
     place: {
       title: 'Film a walkthrough',
-      action: 'Film as you walk from room to room, then hand it over.',
+      action: 'Film the floor, walls and ceiling in each room.',
       result: '3D if your server can build it. Nothing catalogued, size is not measured.',
     },
     object: {
@@ -406,7 +406,7 @@ function noteFor(best: MethodPlan, device: DeviceCapture): string | null {
   const liveRuledOut = availability('live-native', device) === 'no'
     && availability('live-browser', device) === 'no'
   if (!liveRuledOut) return null
-  return `This phone cannot capture live; “${best.title}” works here.`
+  return `Live tracking is unavailable. Try “${best.title}”.`
 }
 
 /**

@@ -504,8 +504,8 @@ library and numpy: no torch, no GPU) on the session's
    (`fitCloudToSession`). The rotation comes from the cameras' orientations,
    so a capture walked in a straight line still fixes it; the scale and the
    offset come from their centres,
-1. a height histogram along that frame's Y → floor and ceiling heights,
-2. the wall band (floor + 0.4 to ceiling − 0.3) rasterised into a 2 cm
+1. the central 99% of the points along Y sets the vertical search range,
+2. the wall band (0.4 above the lower bound to 0.3 below the upper bound) rasterised into a 2 cm
    occupancy grid (wider cells past 4096 a side),
 3. the cells of that grid that are wall: those with points at enough of the
    band's height, and at least a quarter of the points of the fullest cell
@@ -515,9 +515,15 @@ library and numpy: no torch, no GPU) on the session's
 4. a morphological clean-up, then seeded-RANSAC line fits → wall segments,
    snapped to the dominant frame when within about 7°; a line that stays within
    0.15 of a longer one is the same wall again and is dropped,
-5. an outline: a rectangle from the outermost snapped walls, else the convex
-   hull of the wall cells → area, perimeter, ceiling height. A room that is not
-   a rectangle gets the rectangle around it, so its area reads too large.
+5. an outline from the outermost snapped walls or the convex hull of the
+   fitted endpoints. Each side needs wall segments covering at least half its
+   length and reaching both outer quarters. Gaps such as doors are allowed.
+   Concave rooms may still be overestimated or left open.
+6. independent checks for the floor and ceiling. After finding a wall, the
+   worker excludes points along walls and divides the interior into an 8 × 8
+   grid. A horizontal surface needs a concentration of points at the same
+   height across at least a quarter of the grid. A dense shelf in one corner
+   gets no more votes than the patches it covers.
 
 A scan whose AR runtime reported wall planes is drawn from those instead, with
 no cloud and no worker (`floorPlanFromScenePlanes`). A floor plane with no wall
@@ -575,11 +581,15 @@ deleted:
 - `<base>.floor-plan.json`: `walls: [{x1, y1, x2, y2, lengthM}]`,
   `rooms: [{polygon, areaM2, method}]`, `floorZ`/`ceilingZ`/`ceilingHeightM`,
   `areaM2`, `perimeterM`, `wallCount`, `gridCellM`, `upAxis`, `units`,
-  `frame` (`scan`: the AR session frame) and `disclaimer`.
+  `frame` (`scan`: the AR session frame) and `disclaimer`. Unobserved surfaces
+  are `null`. Height needs both floor and ceiling. Area and perimeter need a
+  closed outline. Missing measurements are `null` and `missingCoverage` names
+  the gaps (`floor`, `ceiling` or `walls`).
 - `<base>.floor-plan.svg`: the plan drawn: walls, a mint room fill, the
   longest walls' lengths, a grid and a scale bar of one metre (or one unit),
-  a north-arrow placeholder (the plan is not geo-referenced) and the
-  disclaimer. Served under a policy that lets it run nothing.
+  coverage notes and the disclaimer. The scan has no geographic heading,
+  so both drawings omit the north arrow. Served under a policy that lets it
+  run nothing.
 - `<base>.floor-plan.dxf`: the same drawing for CAD tools
   (**The DXF**, below; optional). Served as `image/vnd.dxf` under the SVG's headers
   (`tests/unit/server/floor_plan_server.test.ts`).
@@ -588,7 +598,8 @@ deleted:
   `ceilingHeightM`, `disclaimer`, `units`, `frame`, `alignment` (paired keyframes, scale, the two residuals), the
   openings and room name or why there are none (above), params
   and timing (`FloorPlanManifest`, `src/world/manifests.ts`). This is what the
-  editor and report tooling read.
+  editor and report tooling read. It includes `missingCoverage` when present
+  and omits unavailable area and height fields.
 
 **Openings and a room name** are estimates added after the worker's run, from
 what the capture's detectors saw (`server/floor_plan_openings.ts` reads;
@@ -728,8 +739,8 @@ side can read wide; one outline per scan; a capture with no AR poses gets no pla
 units are metres only when the capture's AR runtime measured in metres, as
 its calibration or, with none, its keyframes record it; an uncalibrated
 capture from before the keyframe stamp, or from the Quest app, which sends
-none, stays in session units; the north arrow is a placeholder; the fit and
-the plan have run on synthetic captures only, not on a real LingBot-Map cloud.
+none, stays in session units. An incomplete cloud may yield a drawing with
+only wall segments. Verify dimensions independently before relying on them.
 
 ---
 

@@ -12,7 +12,7 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
 - **An immersive Spatial SDK app** (`meta/`, application id `com.companionintelligence.scan.quest`):
   - It turns passthrough on and uses the STAGE reference space.
   - It switches locomotion off, so the viewer pose is a physical head pose.
-  - Its one panel holds the server address, start and stop, frame and upload counts, and the splat viewer.
+  - Its hand panel holds sign-in, capture controls, [Scene](#use-scene-on-quest) and the splat viewer.
 - **Frames** come from the left passthrough camera through Camera2, after the runtime permission
   `horizonos.permission.HEADSET_CAMERA` (and `android.permission.CAMERA`) is granted.
   - The stream is YUV_420_888. The app asks for 1280×960; when the camera does not offer that
@@ -29,10 +29,10 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
   - The app sends at most one keyframe every 1.2 s, and only once the head has moved 0.30 m or turned 20° since
     the last one (`KeyframeSelector`).
   - HTTPS only; plain http is refused.
-- **Sign-in**: when the server has sign-in on, the app opens the CI-Portal sign-in in the system
-  browser with `shell=quest`, comes back on `com.companionintelligence.scan.quest://auth` with a
-  one-time code, trades it for the session token, and sends that token as a Bearer header on
-  every request (`auth/`). Not run on a headset.
+- **Sign-in** supports a QR displayed by your Scan server, manual entry of the eight letters beneath
+  it and approval on a phone. The browser sign-in route uses `shell=quest` and returns a one-time
+  code to `com.companionintelligence.scan.quest://auth`. The app exchanges it for a session token.
+  See [Sign in and scan](#sign-in-and-scan) and the [pairing tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/auth/WebPairingTest.kt).
 - **A local recording**, optional, in mq3drecon's legacy layout under the app's external files folder.
   It writes `left_camera_raw/*.yuv`, the camera characteristics and image-format JSON, and `hmd_poses.csv`.
 - **Splat viewer**: the Spatial SDK splat module draws a splat downloaded over HTTPS from the person's
@@ -41,26 +41,23 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
     (a bare name, or an https address under its `/scans/`); any `.ply` or `.spz` only from another
     https host or the local folder.
   - It refuses `.compressed.ply`, `.sog` and plain `http://` (`splat/SplatSource.kt`).
-- **On-device vision hook**: ONNX Runtime, CPU provider.
-  - It loads a model from the app's files folder if one is there, and says so if not.
-  - No weights are bundled, and its outputs stay on the headset. It runs only while a capture runs.
-  - ONNX Runtime's own telemetry is switched off: its start-up provider is removed from the manifest, and the app calls `setTelemetry(false)`.
+- **Photo tags** come from the NanoDet-Plus model bundled in the APK. ONNX Runtime runs the
+  detector on the headset CPU during capture. The app removes the telemetry provider from the
+  manifest and calls `setTelemetry(false)`. See [Review photo tags](#review-photo-tags).
 
 ## Status
 
-**Builds here, not run on a headset** (2026-11-23).
+On 2026-12-14 a Quest 3 test build paired with the Scan server and finalized a walk with 11
+uploaded photos and poses. The original server lacked COLMAP. After installing COLMAP, the live server
+registered all 11 frames and wrote a sparse GLB with 622 points. The server then had 23 detections
+on nine photos from an offline pass over the uploaded frames. The editor displayed them all.
+This walk predates on-device detection. Check the live boxes, mapped room outlines, room dimensions
+and splat rendering on a headset before relying on them.
 
-- `./gradlew testDebugUnitTest assembleDebug` in `meta/` passed then with 81 JVM unit tests in 13 classes, and a debug APK of about 101 MB. ONNX Runtime adds about 36 MB of that. It passed again on commit `81e437c`, the tree `main` merged as `e897380` (#282) ([Builds of the merged tree](README.md#builds-of-the-merged-tree)).
-- Since wave 14 (#289) the app has 108 JVM unit tests, in 16 test files, and the **Quest Build**
-  workflow (`.github/workflows/quest-build.yml`, started by hand) runs them and builds the debug
-  APK. Its run 45327834865 passed on `main` at `8deb264`, after the merge.
-- The unit tests cover:
-  - the pose conversions, against the server's `poseToMatrix` and the SDK's own pose classes;
-  - the uploader, against an HTTPS mock server;
-  - the local recording's names, keys, CSV header and byte layout.
-- **Not verified:** everything on a headset. That includes the camera, the timestamp pairing, the panel, the splat rendering, and whether a dialog pauses and finalizes a capture.
-- On 2026-12-07/08 the 108 JVM tests passed again (one timed out under load and passed on a rerun), and
-  the panel's views were drawn in a harness on a phone emulator ([the run](../testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08)).
+Check the current build on hardware with the [Quest checklist](../testing/FIRST_RUN_QUEST_3.md).
+The earlier [emulator run](../testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08)
+covered panel layout. The [Quest Build workflow](../../.github/workflows/quest-build.yml) runs
+the JVM tests and builds the debug APK.
 
 ## Entry points and files
 
@@ -70,19 +67,16 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
 - `upload/`: the HTTPS client for the three routes.
 - `dataset/`: the local recording.
 - `splat/`: the splat viewer.
-- `vision/`: the ONNX Runtime hook.
+- `scene/` tracks 2D detections, projects their outlines and tests selections against mapped room planes.
+- `vision/` contains the ONNX Runtime integration and NanoDet decoder. The model and licence live in `meta/app/src/main/assets/`.
 - `meta/app/src/main/cpp/`: the MX Ink stylus's OpenXR API layer, `libci_mxink_layer.so` (`mxink/`, built by
   `CMakeLists.txt`), and the OpenXR headers it is compiled against (`third_party/openxr/`). The OpenXR loader finds it
   by its manifest, `meta/app/src/main/assets/openxr/1/api_layers/implicit.d/ci_mxink_layer.json`, and `MxInk.kt` reads
   what it finds. Not run on a headset.
 - `meta/app/src/main/AndroidManifest.xml`: permissions and features.
-- Eight pure-Kotlin files are compiled into the Android XR probe as well, from here:
-  - `pose/` (all five);
-  - `capture/KeyframeSelector.kt` and `capture/YuvFrame.kt`;
-  - `upload/KeyframeMeta.kt`.
-
-  They are named in `android-xr/quest-shared/build.gradle.kts`. A change to one must keep both builds passing (wave 17
-  ticket 0003). Quest Build checks both: the probe's tests and APK run in its `android-xr` job.
+- [The Android XR probe](../../android-xr/quest-shared/build.gradle.kts) also compiles the
+  shared Kotlin pose, frame selection and keyframe metadata sources. Run both targets’ tests
+  when changing them.
 
 ## Build
 
@@ -101,13 +95,14 @@ headset only.
 
 ### Release build
 
-[**Quest Release**](../../.github/workflows/quest-release.yml), started by hand, runs the JVM tests,
-builds the release APK and checks it as Meta asks of a release
-(`node scripts/native/check-quest-apk.mjs <apk>`): the package and version, `targetSdkVersion` 34,
-`android:installLocation="auto"`, a required head tracking feature, the supported headsets
-(`com.oculus.supportedDevices`, `quest3|quest3s`), a launcher icon, `excludeFromRecents` on the
-launch activity, not debuggable, under 1 GB. It keeps it unsigned, with a throwaway-signed copy for a
-sideload test, beside its third-party notices. With `sign` on (main only) it signs with APK Signature
+Start [**Quest Release**](../../.github/workflows/quest-release.yml) manually. It runs the JVM tests,
+assembles the release APK and invokes `scripts/native/check-quest-apk.mjs`. The script checks the
+package, version, target SDK 34, automatic install location, required head tracking, supported
+devices, launcher icon and exclusion from Recents. It rejects debuggable APKs, files of 1 GB or
+more and incorrect [licence and notice assets](#third-party-notices). The release artifact includes
+the unsigned APK, a throwaway-signed copy for sideload testing and copies of the legal files.
+
+With `sign` on (main only) the workflow signs with APK Signature
 Scheme v2 and v3 using the environment `quest-release` (secrets `QUEST_KEYSTORE_BASE64`,
 `QUEST_KEYSTORE_PASSWORD`, and `QUEST_KEY_PASSWORD` if the key has its own; variables
 `QUEST_KEY_ALIAS` and `QUEST_CERT_SHA256`). Meta takes an update only from the certificate of the
@@ -116,8 +111,8 @@ nothing it signed, when the key's certificate is another one or the variable is 
 the job prints the key's digest first: if that is the release key, set the variable to it and run
 again. `keytool -list -v -keystore <file> -alias <alias>` shows the same digest, as `SHA256`, before
 any run. Nothing is uploaded to Meta (`tests/unit/node/store_builds.test.ts` holds the workflow to
-this). The workflow has not run; `check-quest-apk.mjs` passed on a release APK built on a Mac on
-2026-12-04.
+this). A passing local check covers the packaged files and manifest. The signing step checks
+the certificate separately.
 
 ### Third-party notices
 
@@ -132,43 +127,145 @@ not locked. After changing a dependency, run this in `meta/` and commit the lock
 The **Quest Build** workflow, when someone starts it, runs the same command and fails if the lockfile
 changes, so that a lockfile that no longer matches the build shows before a release build fails on it.
 
-After the app's build, and `npm ci` in the repo root, this command makes the notices that a release
-attaches beside the APK:
+For a release APK, install the pinned root packages before running Gradle. The notices use a licence
+text from those packages. With Node and the Android tools on hand, run from the repository root.
 
 ```bash
-node scripts/native/third-party-notices.mjs --shell quest
+npm ci --ignore-scripts
+(cd meta && ./gradlew :app:assembleRelease)
+node scripts/native/check-quest-apk.mjs meta/app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-It writes three files to `meta/build/third-party-notices/` (or the folder `--out-dir` names):
+The release build resolves the locked libraries before `:app:generateQuestNotices` runs
+`node scripts/native/third-party-notices.mjs --shell quest`. That command writes three files to
+`meta/build/third-party-notices/` (or the folder `--out-dir` names when run separately).
 
-- `THIRD-PARTY-NOTICES.txt`:
-  - every library the lockfile pins, with the licence `QUEST_LICENCES` gives it and that licence's
-    text; a library the table does not name stops it. A BOM is left out, as in the Android app's
-    notices: it only aligns versions, and puts nothing in the APK;
-  - for the Meta Spatial SDK, the copyright notice section 1.3 of its agreement asks for, then the
-    agreement as the SDK's AARs carry it (`LICENSE`);
-  - the OpenXR headers the MX Ink layer is compiled against (`QUEST_OPENXR_HEADERS`), vendored in
-    `meta/app/src/main/cpp/third_party/openxr/`, with the `LICENSE` kept beside them.
-- `META-SPATIAL-SDK-NOTICES.html`: the `notices.html` the SDK's AARs carry, unchanged, which lists the
+- `THIRD-PARTY-NOTICES.txt` includes the licence text for every locked library. The generator
+  stops on libraries missing from `QUEST_LICENCES` and skips BOMs, which only align versions.
+  It includes the SDK copyright notice and agreement from the AARs, the MIT notice for the Kotlin
+  port of Project Nayuki's QR Code generator in `qr/QrCode.kt`, and the licence for the vendored
+  OpenXR headers in `meta/app/src/main/cpp/third_party/openxr/` used by the MX Ink layer.
+  It also includes the [OpenCV Zoo NanoDet-Plus licence](../../meta/app/src/main/assets/NANODET-LICENSE.txt).
+  The generator checks the model bytes against the SHA-256 recorded in that file.
+- `META-SPATIAL-SDK-NOTICES.html` preserves the SDK's original `notices.html`, which lists the
   third-party code in its native libraries.
-- `third-party-notices.json`: the same notices, for `--merge`.
+- `third-party-notices.json` supplies the same notices to `--merge`.
 
-The SDK's two files are read from its AARs in the Gradle cache (`GRADLE_USER_HOME`, or `~/.gradle`),
-so the build runs first. The script stops unless every AAR carries the same two. The app itself
-neither carries nor shows the notices.
+The [release lockfile](../../meta/app/gradle.lockfile) pins seven Meta Spatial SDK modules at 0.15.0.
+These include the Mixed Reality Utility Kit (MRUK) for mapped rooms and its transitive physics dependency.
+The generator checks that the SDK AARs in the Gradle cache (`GRADLE_USER_HOME` or `~/.gradle`) all
+carry identical copies of the agreement and SDK notices. The release task `:app:collectQuestLegalAssets`
+packages the two human-readable files above and the repository's `LICENSE` as `assets/LICENSE.txt`.
+The JSON stays alongside the APK for merging. Both debug and release APKs include `assets/nanodet.onnx`
+and `assets/NANODET-LICENSE.txt`. The in-app licence reader uses the generated release notices.
+
+In a release build, open **Settings → Privacy & notices → Read licences**. Choose **App** for
+the project licence, **Libraries** for the generated notices or **Meta SDK** for the SDK notices.
+The reader works offline and displays the HTML as text. If a build lacks a document, the panel
+shows a support contact. The [panel test](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
+covers opening the reader and returning to Settings without starting a capture.
+
+The release workflow regenerates the notices after assembly. Before signing, `check-quest-apk.mjs`
+requires exactly one copy of each of the three files under `assets/` and compares their bytes with
+the repository licence and generated references. The unsigned and signed release artifacts also
+include a `notices/` directory. See [the packaging and workflow tests](../../tests/unit/node/store_builds.test.ts)
+and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
 
 ## Run
 
-1. Install it on a Quest 3 or 3S in developer mode: `adb install -r app-debug.apk`. It needs Horizon OS v74 or later.
-2. Start it from the app library and allow the headset camera.
-3. In the panel, enter the Scan server's address (`https://<host>:<port>`) and save it.
-4. Start a capture. Walk the room. Stop it.
-5. The walk then appears on the server as a scan, and finalizing it queues the camera solve (`colmap-poses`, on the
-   server, which needs COLMAP) that builds its first model, a sparse point cloud. A walk of fewer than eight keyframes is
-   not solved, and the scan asks for a rescan. A splat is trained when someone asks for one (`splat-train`, in the editor).
+### Sign in and scan
 
-With sign-in on, press **Sign in with Companion Account** on the panel first; the uploads then
-carry the session token.
+1. Install the APK on a Quest 3 or 3S in developer mode. Open **Scan for Quest** from the app library.
+2. On your computer, open **Sign in another device** in Scan or visit `/pair.html` on your Scan server.
+   Sign in there, select the approval method and keep the tab open. Leaving the page, switching methods
+   or generating another QR cancels the pending invitation. **Enlarge QR code** keeps the same
+   invitation. Use a fresh QR for each device.
+3. On the headset, open **Scan QR**. On **Sign in from web**, select **Scan QR** to allow the camera
+   and look at the computer. Alternatively enter the HTTPS server address and eight letters below the QR,
+   then select **Use code**. Check the server address before selecting **Connect**.
+4. With **Quick approval**, compare the six digits on both screens and approve on the computer.
+   With **Scan server** or **CI-Portal**, compare the new letters and follow the approval link.
+   Leave the original tab open until the device signs in.
+5. If you want mapped room outlines, [load the room](#use-scene-on-quest) before capture.
+   Select **Enable camera** if prompted, then **Start scan**. Review the sharing prompt.
+   Walk slowly around the room with overlapping views. Pause where the floor meets a wall and
+   again where the ceiling meets a wall. Move between viewpoints to give the solver parallax.
+6. Choose **Stop scan**. Check the upload count and wait for the server to finish saving.
+   A registered walk with at least eight keyframes queues the COLMAP camera solve. Check the
+   job result and the GLB, since a missing [COLMAP runtime](../operations/COLMAP_SETUP.md)
+   can leave the solve skipped. Request splat training separately in the editor.
+
+### Use Scene on Quest
+
+1. **Optional room outlines.** While idle, open **Scene → Load room** on the hand panel.
+   Allow spatial data access when Quest asks. If no map is available, choose **Space Setup**
+   and follow the headset prompts. You can skip room access and still scan and see object boxes.
+   Choose **Hide room** while idle to remove the mapped outlines.
+2. **Inspect a detection.** Start a scan and pause with a familiar object in view. Look at a
+   labeled **2D** box or a mapped plane and press **A** on the right controller. The selected
+   outline turns yellow. With hands, open **Scene** and tap a box or select an entry under
+   **Objects** or **Planes**. Choose **Clear** to remove the selection.
+3. **Review recent samples.** Choose **Freeze**, then **Previous** or **Next** to inspect
+   recent detections. Capture and uploads continue. Choose **Go live** to return.
+   After **Stop scan**, you can review up to 20 samples taken at most once per second.
+   These show numbered outlines. To see the underlying photos, [open the editor](#review-photo-tags).
+4. **Ask about a selection.** Choose **Ask**, then **What is it?**, **Where is it?** or **How many?**.
+   Answers use the selected sample or mapped room on this headset. A camera answer reports the
+   location within the image and the number of boxes with this label in one sample. A plane answer
+   uses the mapped outlines. Sample numbers are local to this review and differ from uploaded photo
+   indices. The headset never guesses a position in the room from a camera box. Choose **Back** to
+   return to Scene. If the camera view was frozen, choose **Go live** to resume following it.
+5. **Try voice if available.** While idle, choose **Scene → Ask → Enable mic** and allow the
+   microphone if you wish. Choose **Voice** to listen once. Say the English text of a question
+   button, such as “Where is it?” or “Next view”. **Cancel** stops listening. Buttons work without
+   a microphone and on headsets lacking an on-device speech recognition service. This local interaction
+   uses a fixed set of questions. It sends no audio, transcript or question to an agent.
+6. **Check the next view.** After floor and ceiling views the app tracks eight headings near level.
+   Turning in place can cover the headings while missing depth cues. If there is space to move, keep
+   an object in view from another position. A tracking reset clears the count. **Next view** repeats
+   the current guidance. These prompts track camera poses and cannot verify a complete wall or surface.
+   With the detector active, repeated very dark, bright or low-detail previews can also suggest a
+   change of view. Flat surfaces may trigger the same tip as blur. A tip never discards a photo.
+7. **Optional room file.** With planes loaded and capture and upload finished, **Scene → Ask → Save map**
+   describes the data. **Back** cancels. **Confirm** requests a local destination through Android's file
+   picker if available. The standalone JSON includes plane labels and corner coordinates in metres
+   in a right-handed, Y-up stage, with the SDK's Z sign reversed. A plane with only rectangular extents
+   is marked `extent`. The file has no alignment to a scan. Deleting a scan does not remove the file.
+
+Check the outlines against the room as you turn and change position. The camera boxes show
+directions and have no measured depth. A projected box may shift against a nearby object.
+Loading a Quest room never changes the server's floor plan. See the [wearer checks](../testing/FIRST_RUN_QUEST_3.md),
+[projection tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/SceneGraphTest.kt),
+[plane selection tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomPlaneTest.kt),
+[local question and export tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/SceneQuestionsTest.kt),
+[heading tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/CaptureSweepTest.kt),
+[quality tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/CaptureQualityTest.kt)
+and [panel tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt).
+
+### Review photo tags
+
+The **Tags** row shows recent object suggestions while you scan. Pause with a familiar object
+in view, then move to another viewpoint for a new keyframe. A live suggestion can disappear
+without being saved. After stopping, the count refers to tagged frames queued for upload.
+Check the server to see which ones arrived.
+
+In the editor, select the saved scan and open **Items → Photo tags**. Use **Previous** and
+**Next** to browse tagged frames. Choose **Show photo** to load the matching image and see
+numbered boxes, then **Hide photo** to conceal it. The section is hidden if no tagged frames are
+available to you. It works while the 3D model is still processing. Scores describe individual
+detections in one photo. Repeat sightings can describe the same object. These boxes have no
+measured depth and do not add objects to the 3D inventory.
+
+- The detector can supply up to eight suggestions per photo. It filters the person class, but
+  the photo can still show people. Review the [capture privacy notes](../operations/PRIVACY.md)
+  before sharing. The server stores labels, confidence scores and normalized rectangles with each
+  matching keyframe. A late detector result leaves that frame untagged.
+- A custom `.onnx` file in the app’s internal `files/models/` directory takes precedence over
+  the bundled model. Custom models provide local diagnostic summaries only. If you see
+  **Tags unavailable**, check **Details** for the vision status.
+- Check [decoder tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/vision/NanoDetTest.kt),
+  [keyframe validation](../../tests/unit/server/quest_frame_tags.test.ts) and the
+  [editor test](../../tests/mock-editor-frame-tags.spec.ts) when changing this path.
 
 ## Test
 
@@ -184,9 +281,8 @@ The Quest Browser checks for the web path stay in [web-webxr.md](web-webxr.md#te
 ## Known gaps
 
 - The display-time pose stamp is a heuristic. Frame times are start of exposure, with no rolling-shutter correction.
-- Frames upload as pinhole. Distortion is saved only in the local recording.
-- The vision hook's only output is a text summary on the panel: nothing maps it onto
-  `WorldDetection` or uploads it (wave 13 ticket 0009, the rest).
+- A camera pose and 2D photo boxes alone do not establish object depth. The capture guidance
+  tracks viewing angles and cannot verify floor or ceiling measurements.
 - mq3drecon was not run here, and only part of it can read the recording (read at mq3drecon `97d15f7` on
   2026-11-24).
   - Its reader takes the image size from the camera's active array, so the recording fits only if that is 1280×960.
@@ -197,5 +293,4 @@ The Quest Browser checks for the web path stay in [web-webxr.md](web-webxr.md#te
 - Licences:
   - The Meta Spatial SDK is under the Meta Platform Technologies SDK License Agreement, which must be reviewed before the app is distributed.
   - ONNX Runtime is MIT.
-  - Native Release does not build `meta/`. **Quest Release** does, with its notices
-    ([Release build](#release-build)), and has not run yet.
+  - [Quest Release](#release-build) packages the app and its notices separately from Native Release.

@@ -81,7 +81,10 @@ import { viewpointsFromKeyframes, type Viewpoint } from '../capture/known_distan
 import { type KeyframeRecord, openCvW2cToC2w, readJpegDimensions, readKeyframes } from '../splat/splat_train_dataset.ts'
 // The camera prior a joint solve gives each session, from its keyframe records.
 import { cameraParamsArg, deriveSessionCameraPrior, groupFramesBySize, type JointFrame } from './colmap_sessions.ts'
-import { sfmCentresFromPoses, type Vec3Tuple } from '../splat/splat_align.ts'
+import {
+  metricCentresFromKeyframes, pairByFilename, sfmCentresFromPoses, umeyamaSimilarity,
+  DEFAULT_MAX_RESIDUAL_M, type Vec3Tuple,
+} from '../splat/splat_align.ts'
 // A solve over several sessions keys its frames by `<sessionId>/kf-NNNNN.jpg`; `cameraCentres` and
 // `measureSessionBaseline` take an option for that layout and nothing else here knows about it.
 import { keyedRecords } from '../register/session_priors.ts'
@@ -145,6 +148,7 @@ export type ColmapQualityReason =
   | 'too-few-points'
   /** The spots the camera shot from did not come out apart — see {@link StationBaseline}. */
   | 'no-station-baseline'
+  | 'tracking-path-mismatch'
 
 /**
  * How far the camera actually travelled between the spots it shot from,
@@ -229,8 +233,39 @@ export interface ColmapReconstructionQuality {
    * "measured and fine". ADR 0005 rule 3: the verdict carries its measurement.
    */
   baseline?: StationBaseline
+  trackingPath?: TrackingPathFit
   /** What the verdict was measured against, so a manifest explains its own verdict. */
   thresholds: ColmapQualityThresholds
+}
+
+export interface TrackingPathFit {
+  pairs: number
+  /** Both distances use capture coordinates. A browser can have an unknown scale. */
+  rmsError: number
+  rmsRadius: number
+  errorLimit: number
+}
+
+/**
+ * Registration count alone can pass a visually plausible but collapsed room.
+ * Compare camera centres only after removing arbitrary rotation, origin and scale.
+ * Require a substantial walk in a single continuous tracking frame. A residual
+ * comparable to the walk itself means the two paths cannot describe the same
+ * geometry. Avoid rejecting short baselines on tracking noise alone.
+ */
+export function measureTrackingPath(records: KeyframeRecord[], solved: Map<string, Vec3Tuple>): TrackingPathFit | null {
+  const tracked = records.filter(r => r.pose && r.file && solved.has(r.file))
+  if (new Set(tracked.map(r => r.epoch ?? 0)).size !== 1) return null
+  const centres = metricCentresFromKeyframes(tracked, [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1])
+  const { source, target } = pairByFilename(solved, centres)
+  // More than twice the three positions needed for a similarity fit.
+  if (target.length < 8) return null
+  const mean = centroidOf(target)
+  const rmsRadius = Math.sqrt(target.reduce((sum, p) => sum + distanceBetween(p, mean) ** 2, 0) / target.length)
+  if (!(rmsRadius > DEFAULT_MAX_RESIDUAL_M)) return null
+  const { residualM: rmsError } = umeyamaSimilarity(source, target)
+  if (!Number.isFinite(rmsError)) return null
+  return { pairs: target.length, rmsError, rmsRadius, errorLimit: Math.max(DEFAULT_MAX_RESIDUAL_M, rmsRadius * 0.75) }
 }
 
 export interface ColmapQualityThresholds {
@@ -633,6 +668,7 @@ export function assessColmapQuality(
     frameCount: number
     pointCount: number
     /** From {@link measureSessionBaseline}. Null/absent = not a capture this can be asked of. */
+    trackingPath?: TrackingPathFit | null
     baseline?: StationBaseline | null
   },
   thresholds: ColmapQualityThresholds = resolveQualityThresholds(),
@@ -654,6 +690,10 @@ export function assessColmapQuality(
     reasons.push('no-station-baseline')
   }
 
+  const trackingPath = input.trackingPath
+  if (trackingPath && trackingPath.rmsError > trackingPath.errorLimit) {
+    reasons.push('tracking-path-mismatch')
+  }
   const degenerate = reasons.length > 0
   return {
     registrationRatio: Math.round(ratio * 1000) / 1000,
@@ -661,6 +701,7 @@ export function assessColmapQuality(
     status: degenerate ? 'needs-rescan' : 'ready',
     reasons,
     ...(baseline ? { baseline } : {}),
+    ...(trackingPath ? { trackingPath } : {}),
     thresholds,
   }
 }
@@ -694,6 +735,10 @@ export function degenerateRemediation(
   }
 
   const parts: string[] = []
+  if (quality.reasons.includes('tracking-path-mismatch')) {
+    parts.push('The reconstructed camera path disagrees with tracking. Scan again slowly, keeping the same ' +
+      'corners in several photos as you move sideways. Include the floor and ceiling along each wall.')
+  }
   if (thin.length > 0) {
     parts.push(
       `This scan came out too thin to use: ${thin.join(', and ')}. ` +
@@ -1308,6 +1353,7 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
     // Asked of the session, because the station labels live on the keyframes
     // and only the session knows them. Null for a walkthrough.
     baseline: await measureSessionBaseline(sessionDir, images),
+    trackingPath: measureTrackingPath(await readKeyframes(sessionDir).catch(() => []), cameraCentres(images)),
   }
   const quality = assessColmapQuality(counts)
 

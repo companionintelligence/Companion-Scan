@@ -631,7 +631,7 @@ test('Procedure 6 steps that name a constant give the value the build has, and t
   // Step 2 says the build asks for five features: they are the ones webxr.ts asks for in phone mode (the mode /webxr.html opens),
   // hit-test required and the rest optional, through the one init src/ar/xr-session-features.ts makes.
   const webxr = read('src/ar/webxr.ts')
-  assert.match(webxr, /const mode = xrSessionModeFrom\(globalThis\.location\?\.search \?\? ''\)\n\s+const init = xrSessionInit\(mode, document\.body\)\n\s+const session = await navigator\.xr\.requestSession\('immersive-ar', init as XRSessionInit\)/)
+  assert.match(webxr, /const mode = xrSessionModeFrom\(globalThis\.location\?\.search \?\? '', this\.options\.preferScene\)\n\s+const init = xrSessionInit\(mode, document\.body\)\n\s+const session = await navigator\.xr\.requestSession\('immersive-ar', init as XRSessionInit\)/)
   const phone = xrSessionInit(xrSessionModeFrom('?ar=webxr&debug=remote,pose,probe'), {} as Element)
   assert.deepEqual(phone.requiredFeatures, ['hit-test'])
   assert.deepEqual(phone.optionalFeatures, ['dom-overlay', 'local-floor', ANCHORS_FEATURE, CAMERA_ACCESS_FEATURE])

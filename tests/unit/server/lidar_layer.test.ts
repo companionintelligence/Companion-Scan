@@ -10,7 +10,7 @@ import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, assertAlmostEquals, assertEquals, assertFalse, assertThrows } from './assert.ts'
-import { decodeGray16Png, runLidarLayer, type DecodedImage } from '../../../server/layers/lidar_layer.ts'
+import { decodeGray16Png, lidarLayerRecord, runLidarLayer, writeLidarLayerGlb, type DecodedImage } from '../../../server/layers/lidar_layer.ts'
 import { srgbToLinear } from '../../../server/layers/splat_layer.ts'
 import { checkLayerContract, parseGlb, readAccessor } from '../../../server/layers/layer_contract.ts'
 import { readScanLayers } from '../../../server/layers/scan_layers.ts'
@@ -291,4 +291,28 @@ test('a scan with no GLB (one registered from its session) gets no layer: nothin
     assertFalse(await exists(`${scansDir}/sess-walk.lidar.glb`))
     assertFalse(await exists(`${scansDir}/sess-walk.layers.json`))
   })
+})
+
+test('a room-sized layer checks every point without spreading them onto the call stack', async () => {
+  // The synthetic 28-frame room fused to this many points at 2 cm resolution.
+  const count = 134156
+  const record = lidarLayerRecord({
+    file: 'scan.lidar.glb', count, createdAt: '2026-12-14T00:00:00Z', source: { job: 'depth-reconstruct' },
+  })
+  const positions = new Float32Array(3 * count)
+  positions.set([1, -2, 3], positions.length - 3)
+  const bytes = await writeLidarLayerGlb({
+    positions, colors: new Float32Array(3 * count), confidence: new Uint8Array(count),
+    keyframes: new Uint16Array(count), coloured: 0, truncated: false,
+  }, record)
+  assertEquals(checkLayerContract(bytes), [])
+
+  // Change just the last Z without updating its declared maximum.
+  const { json, bin } = parseGlb(bytes)
+  assert(bin)
+  const position = json.accessors[json.meshes[0].primitives[0].attributes.POSITION]
+  const view = json.bufferViews[position.bufferView]
+  const offset = (view.byteOffset ?? 0) + (position.byteOffset ?? 0) + (count - 1) * (view.byteStride ?? 12) + 8
+  new DataView(bin.buffer, bin.byteOffset, bin.byteLength).setFloat32(offset, 4, true)
+  assertEquals(checkLayerContract(bytes), ['POSITION min/max do not bound the data on axis 2'])
 })

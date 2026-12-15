@@ -3,7 +3,7 @@
  *
  * Ported from PR #273, which wrote it against the old root layout. Shaped like splat_detect.ts and splat_finish.ts:
  * the TS side stays thin. It finds the session's `lingbot-map.point-cloud.ply`, spawns scripts/floor_plan_worker.py
- * (stdlib + numpy: height histogram → wall-band occupancy grid → seeded-RANSAC wall segments → room polygon) into a
+ * (stdlib + numpy: wall-band occupancy grid → seeded-RANSAC wall segments → room and surface checks) into a
  * temp dir, lands the plan JSON and SVG next to the scan, with the DXF where the worker writes one, and writes the
  * `<base>.floor-plan.manifest.json` the world-job coordinator reports from.
  *
@@ -23,7 +23,7 @@
  *
  * Frame and units: a LingBot-Map cloud is in LingBot's own frame, neither metric (lingbot_map.ts measures it "in the
  * worker's own units") nor gravity-aligned (docs/pipelines/lingbot-map.md, Limitations). The worker's thresholds are in
- * metres and its height histogram needs the up axis, so the driver first fits the cloud to the capture's own AR camera
+ * metres and the surface check needs the up axis, so the driver first fits the cloud to the capture's own AR camera
  * poses (`fitCloudToSession`): the same keyframes, posed once by LingBot-Map and once by the AR runtime, paired by
  * file name as splat-align pairs them. The rotation comes from the cameras' orientations, which a capture walked in a
  * straight line (a hallway) still fixes; the scale and offset come from their centres. The worker gets that similarity
@@ -390,10 +390,11 @@ export interface FloorPlanResult {
 
 /** The headline numbers of a plan file. */
 export interface FloorPlanSummary {
-  areaM2: number
+  areaM2?: number
   wallCount: number
   roomCount: number
-  ceilingHeightM: number
+  ceilingHeightM?: number
+  missingCoverage?: FloorPlanManifest['missingCoverage']
   disclaimer?: string
 }
 
@@ -690,10 +691,11 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
       planPath: baseName(opts.outputJsonPath),
       svgPath: baseName(opts.outputSvgPath),
       ...(dxfText === undefined ? { dxfSkippedReason } : { dxfPath: baseName(outputDxfPath) }),
-      areaM2: summary.areaM2,
+      ...(summary.areaM2 !== undefined ? { areaM2: summary.areaM2 } : {}),
       wallCount: summary.wallCount,
       roomCount: summary.roomCount,
-      ceilingHeightM: summary.ceilingHeightM,
+      ...(summary.ceilingHeightM !== undefined ? { ceilingHeightM: summary.ceilingHeightM } : {}),
+      ...(summary.missingCoverage ? { missingCoverage: summary.missingCoverage } : {}),
       ...(summary.disclaimer ? { disclaimer: summary.disclaimer } : {}),
       units,
       frame: 'scan',
@@ -709,7 +711,7 @@ export async function runFloorPlan(opts: FloorPlanRunOptions): Promise<FloorPlan
       planJsonPath: opts.outputJsonPath,
       planSvgPath: opts.outputSvgPath,
       planDxfPath: dxfText === undefined ? undefined : outputDxfPath,
-      areaM2: summary.areaM2,
+      ...(summary.areaM2 !== undefined ? { areaM2: summary.areaM2 } : {}),
       wallCount: summary.wallCount,
       log: run.stderr,
       exitCode: run.code,
@@ -734,11 +736,17 @@ export function summarizePlan(text: string): FloorPlanSummary | null {
   const rooms = plan['rooms']
   if (!Array.isArray(walls) || !Array.isArray(rooms)) return null
   const disclaimer = plan['disclaimer']
+  const missing = plan['missingCoverage']
+  const missingCoverage = Array.isArray(missing)
+    ? (['floor', 'ceiling', 'walls'] as const).filter((name) => missing.includes(name))
+    : []
+  const hasHeight = !missingCoverage.includes('floor') && !missingCoverage.includes('ceiling')
   return {
-    areaM2: num(plan['areaM2']),
+    ...(plan['areaM2'] != null && !missingCoverage.includes('walls') ? { areaM2: num(plan['areaM2']) } : {}),
     wallCount: walls.length,
     roomCount: rooms.length,
-    ceilingHeightM: num(plan['ceilingHeightM']),
+    ...(hasHeight && num(plan['ceilingHeightM']) > 0 ? { ceilingHeightM: num(plan['ceilingHeightM']) } : {}),
+    ...(missingCoverage.length ? { missingCoverage } : {}),
     ...(typeof disclaimer === 'string' && disclaimer ? { disclaimer } : {}),
   }
 }
@@ -1126,8 +1134,13 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
 
   const floorHeights = scene.planes.filter((plane) => plane.label === 'floor').map((plane) => plane.position.y)
   const ceilingHeights = scene.planes.filter((plane) => plane.label === 'ceiling').map((plane) => plane.position.y)
-  const floorZ = scene.floorY ?? (floorHeights.length > 0 ? Math.min(...floorHeights) : walls.length > 0 ? Math.min(...walls.map((w) => w.bottomZ!)) : 0)
-  const ceilingZ = scene.ceilingY ?? (ceilingHeights.length > 0 ? ceilingHeights.reduce((s, y) => s + y, 0) / ceilingHeights.length : null)
+  const floorZ = scene.floorY ?? (floorHeights.length > 0 ? Math.min(...floorHeights) : null)
+  const top = scene.ceilingY ?? (ceilingHeights.length > 0 ? ceilingHeights.reduce((s, y) => s + y, 0) / ceilingHeights.length : null)
+  const ceilingZ = top !== null && floorZ !== null && top <= floorZ ? null : top
+  const missingCoverage: NonNullable<FloorPlanManifest['missingCoverage']> = []
+  if (floorZ === null) missingCoverage.push('floor')
+  if (ceilingZ === null) missingCoverage.push('ceiling')
+  if (!rooms.length) missingCoverage.push('walls')
 
   const objects: FloorPlanObject[] = []
   const adopted = new Set<string>()
@@ -1164,11 +1177,12 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
     units: 'm',
     frame: 'scan',
     upAxis: 'y',
-    floorZ: round3(floorZ),
+    floorZ: floorZ === null ? null : round3(floorZ),
     ceilingZ: ceilingZ === null ? null : round3(ceilingZ),
-    ceilingHeightM: ceilingZ === null ? null : round3(ceilingZ - floorZ),
-    areaM2,
-    perimeterM: round2(perimeter),
+    ceilingHeightM: ceilingZ === null || floorZ === null ? null : round3(ceilingZ - floorZ),
+    areaM2: rooms.length ? areaM2 : null,
+    perimeterM: rooms.length ? round2(perimeter) : null,
+    ...(missingCoverage.length ? { missingCoverage } : {}),
     wallCount: walls.length,
     walls,
     rooms,
@@ -1246,10 +1260,11 @@ export async function floorPlanFromScenePlanes(opts: ScenePlanRunOptions): Promi
     status: 'ok',
     planPath: baseName(opts.outputJsonPath),
     svgPath: baseName(opts.outputSvgPath),
-    areaM2: plan.areaM2,
+    ...(plan.areaM2 !== null ? { areaM2: plan.areaM2 } : {}),
     wallCount: plan.wallCount,
     roomCount: plan.rooms.length,
     ...(plan.ceilingHeightM !== null ? { ceilingHeightM: plan.ceilingHeightM } : {}),
+    ...(plan.missingCoverage ? { missingCoverage: plan.missingCoverage } : {}),
     disclaimer: plan.disclaimer,
     units: 'm',
     frame: 'scan',
@@ -1269,7 +1284,7 @@ export async function floorPlanFromScenePlanes(opts: ScenePlanRunOptions): Promi
     manifest,
     planJsonPath: opts.outputJsonPath,
     planSvgPath: opts.outputSvgPath,
-    areaM2: plan.areaM2,
+    ...(plan.areaM2 !== null ? { areaM2: plan.areaM2 } : {}),
     wallCount: plan.wallCount,
     log: '',
     exitCode: 0,

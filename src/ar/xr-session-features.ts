@@ -14,8 +14,8 @@
  * for: whether the browser grants it). Depth changes nothing the scanner does yet; it is there so a device run can read
  * what is granted.
  *
- * The mode is decided before the session is requested, from the address alone: no user-agent sniffing, and no second
- * request after a refusal, which would come after the tap's user activation is spent (src/ar/webxr.ts start()).
+ * The address can override the headset hint from the pre-tap capability probe. No user-agent sniffing and no
+ * second request after a refusal, which would come after the tap's user activation is spent (src/ar/webxr.ts start()).
  *
  * Sources, read 2026-11-28: WebXR Device API (a feature in optionalFeatures the browser does not know is ignored, and
  * XRSession.enabledFeatures lists what was granted); Plane Detection and Real World Meshing drafts (descriptors
@@ -52,12 +52,12 @@ export interface XrSessionInit {
 
 const on = (value: string | null): boolean => value === 'on' || value === '1' || value === 'true'
 
-/** The mode the address asks for. `?xrdepth` and `?xrcam` mean something only with `?xrscene=on`. */
-export function xrSessionModeFrom(search: string): XrSessionMode {
+/** An explicit address wins. The extra depth and camera probes still require an explicit scene survey. */
+export function xrSessionModeFrom(search: string, headset = false): XrSessionMode {
   const params = new URLSearchParams(search)
   const scene = on(params.get('xrscene'))
   return {
-    scene,
+    scene: params.has('xrscene') ? scene : headset,
     depth: scene && on(params.get('xrdepth')),
     cameraAccess: scene && on(params.get('xrcam')),
   }
@@ -117,7 +117,11 @@ export function isHandheldSession(session: Pick<XRSession, 'interactionMode' | '
 }
 
 /** The part of a session the log line reads. Depth getters can throw when depth sensing was not granted. */
-type GrantedSession = Pick<XRSession, 'enabledFeatures'> & { readonly depthUsage?: string; readonly depthDataFormat?: string }
+type GrantedSession = Pick<XRSession, 'enabledFeatures'> & {
+  readonly environmentBlendMode?: string
+  readonly depthUsage?: string
+  readonly depthDataFormat?: string
+}
 
 function readQuietly(read: () => unknown): string | null {
   try {
@@ -140,6 +144,7 @@ export function describeGrantedFeatures(mode: XrSessionMode, init: XrSessionInit
     `asked required [${init.requiredFeatures.join(', ')}] optional [${init.optionalFeatures.join(', ')}]`,
     `granted ${granted}`,
   ]
+  if (session.environmentBlendMode) parts.push(`blend ${session.environmentBlendMode}`)
   if (mode.depth) {
     const usage = readQuietly(() => session.depthUsage)
     const format = readQuietly(() => session.depthDataFormat)

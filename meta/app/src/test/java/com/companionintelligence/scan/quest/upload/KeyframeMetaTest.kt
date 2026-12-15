@@ -4,6 +4,7 @@ import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
+import com.companionintelligence.scan.quest.vision.FrameTag
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
@@ -33,6 +34,30 @@ class KeyframeMetaTest {
         )
 
     private fun parse(text: String) = Json.parseToJsonElement(text) as JsonObject
+
+    @Test
+    fun frameTagsAreOptionalBoundedAndContainOnlyNumericImageBoxesAndClassScores() {
+        val frame = meta()
+        val plain = parse(frame.toJson())
+        assertFalse("frameTags" in plain)
+        val detection = FrameTag("dining table", 0.875f, listOf(0f, 0.25f, 0.75f, 1f))
+        val tagged = parse(frame.toJson(List(8) { detection } + detection.copy(label = "chair")))
+        assertEquals(plain, JsonObject(tagged - "frameTags"))
+        val tags = tagged.getValue("frameTags").jsonArray
+        assertEquals(8, tags.size)
+        for (item in tags) {
+            val tag = item.jsonObject
+            assertEquals(setOf("label", "confidence", "bbox"), tag.keys)
+            assertEquals("dining table", tag.getValue("label").jsonPrimitive.content)
+            val score = tag.getValue("confidence").jsonPrimitive
+            assertFalse(score.isString)
+            assertEquals(0.875, score.double, 0.0)
+            val box = tag.getValue("bbox").jsonArray
+            assertFalse(box.any { it.jsonPrimitive.isString })
+            assertEquals(listOf(0.0, 0.25, 0.75, 1.0), box.map { it.jsonPrimitive.double })
+        }
+        assertEquals(plain, parse(frame.toJson()))
+    }
 
     @Test
     fun hasTheWebClientsFieldsPlusFxFyCxCy() {

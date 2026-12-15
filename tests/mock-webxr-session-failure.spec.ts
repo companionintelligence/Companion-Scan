@@ -70,7 +70,7 @@ test.describe('WebXR session-start failure', () => {
     await expect(why).toHaveAttribute('data-problem', 'no-live', { timeout: 15_000 })
     await expect(why, 'the page must point at the paths this device can still use').toContainText('from a tripod, a video or photos')
     await expect(why, 'this device never hit a permission prompt — do not claim one')
-      .not.toContainText(/permission|denied|blocked|session configuration/i)
+      .not.toContainText(/permission|denied|blocked|session configuration|Play Services|ARCore/i)
 
     // The shutter and Photos for 3D's switch must be disabled, not merely
     // present in the DOM, which the old bug's buttons always were. The switch

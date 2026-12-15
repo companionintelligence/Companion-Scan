@@ -6,6 +6,7 @@
  * The page decides everything here (src/main.ts): what the walk found, the room a name saves into, the save itself. The
  * sheet only shows it and hands the person's answers back.
  */
+import type { MissingSweep } from '../../capture/room-sweep.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonBusy, setButtonUnavailable } from './button.ts'
 import { h, iconEl } from './dom.ts'
@@ -32,6 +33,7 @@ import { startingName, type WalkKind } from './room-name.ts'
 export interface FinishFacts {
   /** Today's verdict is Ready. */
   ready: boolean
+  sweep?: MissingSweep | null
   things: number
   walkMs: number
   driftEvents: number
@@ -140,7 +142,10 @@ function growHero(doc: Document, hero: HTMLElement, from: DOMRect | null): void 
 export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishDeps, stack: BackStack = backStack()): FinishSheet {
   const hero = h(doc, 'div', 'fp-finish-hero')
   deps.drawHero(hero)
-  const verdict = verdictLine(facts.ready, facts.things, facts.walkMs)
+  const sweep = facts.kind === 'object' ? null : facts.sweep
+  const verdict = sweep
+    ? `Keep scanning to include the ${sweep === 'both' ? 'floor and ceiling' : sweep}, or save as it is.`
+    : verdictLine(facts.ready, facts.things, facts.walkMs)
   const trouble = troubleLines(facts.driftEvents, facts.lowLightFrames).map((line) => note(doc, line, 'fp-finish-trouble'))
 
   // While saving, and once the save has ended, the sheet is left only by its own buttons or by leave(). So it is while

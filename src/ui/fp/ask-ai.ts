@@ -1,8 +1,7 @@
 /**
  * Ask an AI about Home (A30, wave 29's 0015): connects an assistant on a computer to the place from the phone, in three
- * steps. The key is this assistant's own and ends by itself, where `/agents.html` copies the view-only link's, which
- * never does. It is held by this page alone, because the server shows it once: it is never stored, and Show setup draws
- * it as dots.
+ * steps. This assistant has its own expiring key. Private installations require a scoped, MCP-only grant for a named
+ * Place. Keep the secret in this page only. Show setup draws it as dots.
  */
 import { probeAgentAccess, testAgentKey, type KeyTest } from '../../agents/agent-check.ts'
 import {
@@ -18,6 +17,7 @@ import {
   type AgentSetup,
 } from '../../agents/agent-setup.ts'
 import { keysInForce, placeWorld, serverBase, type PlaceKey, type PlaceShare } from '../../project/share-model.ts'
+import { apiBase } from '../../shared/api-base.ts'
 import { shareText } from '../../shared/share-text.ts'
 import type { WorldMember, WorldProject } from '../../world/types.ts'
 import { backStack, type BackStack } from './back-stack.ts'
@@ -59,7 +59,7 @@ import { openSheet } from './sheet.ts'
 import { showToast } from './toast.ts'
 
 /** The assistants, in the design's order. */
-export const ASK_CLIENTS: readonly AgentClient[] = ['claude-code', 'claude-desktop', 'chatgpt', 'hermes', 'openclaw']
+export const ASK_CLIENTS: readonly AgentClient[] = ['claude-code', 'claude-desktop', 'chatgpt', 'hermes', 'openclaw', 'opencode']
 
 /** The key this page made, for as long as the page is open. */
 interface MadeKey {
@@ -79,7 +79,8 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   const { placeName, serverName } = host
   const now = options.now ?? (() => Date.now())
   const world = encodeURIComponent(placeWorld(host.projectId))
-  const testEndpoint = agentEndpoint(host.serverUrl.replace(/\/+$/, ''), host.serverUrl)
+  // Only the web deployment can nominate a private listener. A native shell keeps its selected server.
+  const testEndpoint = agentEndpoint(apiBase(), host.serverUrl)
 
   let share: PlaceShare | null = null
   let members: readonly WorldMember[] = []
@@ -114,12 +115,12 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   // ── The address an assistant is given ──────────────────────────────────────
   /** The server's address as another computer reaches it: its own name for itself where this page came from localhost. */
   const endpoint = (): string => {
-    const own = host.serverUrl.replace(/\/+$/, '')
     const named = share ? serverBase(share) : null
-    const base = named && addressReach(own) === 'this-computer' ? named : own
-    return agentEndpoint(base, base)
+    return named && addressReach(testEndpoint) === 'this-computer' ? agentEndpoint(named, named) : testEndpoint
   }
-  const setup = (): AgentSetup => agentSetup(client, { url: endpoint(), key: key?.token ?? AGENT_KEY_PLACEHOLDER })
+  const privateMode = (): boolean => share?.agentPrivate === true
+  const urlBlocked = (): boolean => client === 'chatgpt' && (privateMode() || share?.agentUrlKeys !== true || new URL(endpoint()).protocol !== 'https:')
+  const setup = (): AgentSetup => agentSetup(client, { url: endpoint(), key: urlBlocked() ? AGENT_KEY_PLACEHOLDER : key?.token ?? AGENT_KEY_PLACEHOLDER })
 
   // ── 1 Make a key ───────────────────────────────────────────────────────────
   const name = fpField(doc, { label: ASK_COPY.name, placeholder: ASK_COPY.namePlaceholder, autocomplete: 'off' })
@@ -129,10 +130,16 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   const lasts = selectField(doc, ASK_COPY.lasts, KEY_LASTS.map((choice) => ({ value: String(choice.days), label: choice.label })), String(KEY_DAYS_FIRST))
   lasts.select.id = 'ask-key-lasts'
   lasts.element.querySelector('label')?.setAttribute('for', lasts.select.id)
+  const scope = selectField(doc, 'What the assistant can read', [
+    { value: 'facts', label: 'Facts and sightings' },
+    { value: 'spatial', label: 'Also share layout and 3D models' },
+  ], 'facts')
+  scope.select.id = 'ask-key-scope'
+  scope.element.querySelector('label')?.setAttribute('for', scope.select.id)
   const makeButton = fpButton(doc, { label: ASK_COPY.makeKey, kind: 'primary', icon: 'key-round', block: true, onClick: () => { void makeKey() } })
   makeButton.id = 'ask-make-key'
   const keyProblem = h(doc, 'div', 'fp-ask-result', { 'aria-live': 'polite' })
-  const keyForm = h(doc, 'div', 'fp-ask-form', {}, [h(doc, 'div', 'fp-ask-fields', {}, [name.element, lasts.element]), makeButton, keyProblem])
+  const keyForm = h(doc, 'div', 'fp-ask-form', {}, [h(doc, 'div', 'fp-ask-fields', {}, [name.element, lasts.element]), scope.element, makeButton, keyProblem])
   const keyDone = h(doc, 'div', 'fp-ask-made', { id: 'ask-key-made', role: 'status' })
   name.input.addEventListener('input', () => setFieldError(doc, name, null))
 
@@ -145,11 +152,20 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     }
     keyProblem.replaceChildren()
     setButtonBusy(doc, makeButton, ASK_COPY.making)
-    const response = await host.request('POST', `/worlds/${world}/members`, { label, days: Number(lasts.select.value) })
+    const requested = privateMode() ? scope.select.value : undefined
+    scope.select.disabled = true
+    const response = await host.request('POST', `/worlds/${world}/members`, {
+      label, days: Number(lasts.select.value), ...(requested ? { scope: requested } : {}),
+    })
     const made = response?.ok ? await response.json().catch(() => null) as { member?: WorldMember, token?: string } | null : null
+    scope.select.disabled = false
     setButtonBusy(doc, makeButton, null)
     if (!page.open) return
-    if (!made?.member?.expiresAt || !made.token) {
+    if (requested && made && (made.member?.agentScope !== requested || !made.token?.startsWith(`viewer-${requested}-`))) {
+      keyProblem.replaceChildren(resultLine(doc, 'The server did not confirm this access level. Check the keys for this Place before trying again.', false))
+      return
+    }
+    if (!made?.member?.expiresAt || !made.token || !(Date.parse(made.member.expiresAt) > now())) {
       const full = response?.status === 409
       keyProblem.replaceChildren(resultLine(doc, full ? keysFull(placeName) : response ? keyNotMade(serverName) : cantReach(serverName), false))
       return
@@ -190,7 +206,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   const copyRow = h(doc, 'div', 'fp-ask-setup-row', {}, [copyButton, showButton])
 
   const hasKey = (): boolean => {
-    if (key) return true
+    if (key && !urlBlocked()) return true
     showToast(doc, { message: ASK_COPY.keyFirst, kind: 'info' })
     return false
   }
@@ -267,7 +283,9 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     keyDone.replaceChildren(...(key ? [fpPill(doc, { label: keyMade(key.name, key.endsAt, at), kind: 'success', icon: 'circle-check' })] : []))
     // This check uses Authorization. It cannot verify a URL key or reachability from ChatGPT.
     const urlKey = client === 'chatgpt'
-    const blocked = urlKey && (share?.agentUrlKeys !== true || new URL(endpoint()).protocol !== 'https:')
+    const blocked = urlBlocked()
+    scope.element.hidden = !privateMode()
+    chips.forEach((chip, index) => { chip.hidden = privateMode() && ASK_CLIENTS[index] === 'chatgpt' })
     chatGpt.hidden = !urlKey
     urlUnavailable.hidden = !blocked
     setButtonUnavailable(doc, copyButton, blocked ? undefined : null)
@@ -277,7 +295,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     showButton.setAttribute('aria-expanded', String(setupShown))
     const shown = setup()
     code.setAttribute('aria-label', `Setup for ${shown.title}, key hidden`)
-    code.replaceChildren(...maskKey(setupToCopy(shown), key?.token ?? AGENT_KEY_PLACEHOLDER).split('\n').map((line) => h(doc, 'span', 'fp-ask-code-line', {}, [line])))
+    code.replaceChildren(...maskKey(setupToCopy(shown), blocked ? AGENT_KEY_PLACEHOLDER : key?.token ?? AGENT_KEY_PLACEHOLDER).split('\n').map((line) => h(doc, 'span', 'fp-ask-code-line', {}, [line])))
     testResult.replaceChildren(...(result === null ? [] : [
       resultLine(doc, result === 'works' ? keyWorks(placeName, serverName) : result === 'refused' ? ASK_COPY.refused : noAnswer(serverName), result === 'works'),
     ]))
@@ -298,7 +316,11 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   const showAccess = (answer: AgentAccess): void => {
     steps.hidden = answer !== 'on'
     access.hidden = answer === 'on'
-    if (answer === 'off') {
+    if (answer === 'on' && privateMode() && host.projectId === 'proj-default') {
+      steps.hidden = true
+      access.hidden = false
+      access.replaceChildren(fpErrorCard(doc, { message: 'Move the scan to a named Place before making a private key.', tone: 'neutral' }))
+    } else if (answer === 'off') {
       const card = fpDetailsCard(doc, { message: accessOff(serverName), details: '', words: { tryAgain: SHARE_COPY.tryAgain, details: ASK_COPY.details }, tone: 'neutral' })
       card.text.replaceChildren('The setting is ', h(doc, 'span', 'fp-ask-setting', {}, [ASK_COPY.setting]), '.')
       card.element.id = 'ask-off'

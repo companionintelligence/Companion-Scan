@@ -1,0 +1,101 @@
+package com.companionintelligence.scan.quest.vision
+
+import com.companionintelligence.scan.quest.capture.YuvFrame
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+
+/** OpenCV Zoo NanoDet-Plus 416, November 2022. Only the packaged model uses this output layout. */
+internal object NanoDet {
+    const val SIDE = 416
+    const val LIMIT = 8
+    private const val MIN_SCORE = 0.38f
+    private val labels = (
+        "person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign," +
+        "parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella," +
+        "handbag,tie,suitcase,frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove," +
+        "skateboard,surfboard,tennis racket,bottle,wine glass,cup,fork,knife,spoon,bowl,banana,apple," +
+        "sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed," +
+        "dining table,toilet,TV,laptop,mouse,remote,keyboard,phone,microwave,oven,toaster,sink," +
+        "refrigerator,book,clock,vase,scissors,teddy bear,hair dryer,toothbrush"
+    ).split(',')
+    private val mean = floatArrayOf(103.53f, 116.28f, 123.675f)
+    private val std = floatArrayOf(57.375f, 57.12f, 58.395f)
+
+    class Grid(width: Int, height: Int) {
+        val w = max(1, width * SIDE / max(width, height))
+        val h = max(1, height * SIDE / max(width, height))
+        val x = (SIDE - w) / 2
+        val y = (SIDE - h) / 2
+    }
+
+    fun input(frame: YuvFrame): FloatArray {
+        val grid = Grid(frame.width, frame.height)
+        val rgb = yuvToPlanarRgb(frame, grid.w, grid.h)
+        val out = FloatArray(3 * SIDE * SIDE)
+        for (c in 0..2) {
+            val start = c * SIDE * SIDE
+            out.fill(-mean[c] / std[c], start, start + SIDE * SIDE)
+            for (y in 0 until grid.h) {
+                var i = (c * grid.h + y) * grid.w
+                var j = start + (y + grid.y) * SIDE + grid.x
+                repeat(grid.w) { out[j++] = (rgb[i++] * 255f - mean[c]) / std[c] }
+            }
+        }
+        return out
+    }
+
+    // The four edges are distributions over eight distances in grid units.
+    private fun edge(values: FloatArray, offset: Int, stride: Int): Float {
+        var high = values[offset]
+        for (bin in 1..7) high = max(high, values[offset + bin])
+        var sum = 0.0
+        var total = 0.0
+        for (bin in 0..7) {
+            val weight = exp((values[offset + bin] - high).toDouble())
+            sum += weight
+            total += bin * weight
+        }
+        return (stride * total / sum).toFloat()
+    }
+
+    fun decode(grid: Grid, layers: Map<Int, FloatArray>): List<FrameTag> {
+        val candidates = mutableListOf<FrameTag>()
+        for (stride in listOf(8, 16, 32)) {
+            val side = SIDE / stride
+            val n = side * side
+            val scores = layers.getValue(n * 80)
+            val distances = layers.getValue(n * 32)
+            for (i in 0 until n) {
+                var best = -1
+                var score = MIN_SCORE
+                for (k in labels.indices) {
+                    val s = scores[i * 80 + k]
+                    if (s > score && s <= 1f) { best = k; score = s }
+                }
+                // Avoid tagging bystanders.
+                if (best <= 0) continue
+                val x = (i % side) * stride + (stride - 1) / 2f - grid.x
+                val y = (i / side) * stride + (stride - 1) / 2f - grid.y
+                val left = ((x - edge(distances, 32*i, stride)) / grid.w).coerceIn(0f, 1f)
+                val top = ((y - edge(distances, 32*i+8, stride)) / grid.h).coerceIn(0f, 1f)
+                val right = ((x + edge(distances, 32*i+16, stride)) / grid.w).coerceIn(0f, 1f)
+                val bottom = ((y + edge(distances, 32*i+24, stride)) / grid.h).coerceIn(0f, 1f)
+                if (left < right && top < bottom)
+                    candidates += FrameTag(labels[best], score, listOf(left, top, right, bottom))
+            }
+        }
+        val kept = mutableListOf<FrameTag>()
+        for (tag in candidates.sortedByDescending { it.confidence }) {
+            if (kept.none { it.label == tag.label && overlaps(it.bbox, tag.bbox) }) kept += tag
+            if (kept.size == LIMIT) break
+        }
+        return kept
+    }
+
+    private fun overlaps(a: List<Float>, b: List<Float>): Boolean {
+        fun area(box: List<Float>) = (box[2] - box[0]) * (box[3] - box[1])
+        val intersection = max(0f, min(a[2], b[2]) - max(a[0], b[0])) * max(0f, min(a[3], b[3]) - max(a[1], b[1]))
+        return intersection > 0.5f * (area(a) + area(b) - intersection)
+    }
+}

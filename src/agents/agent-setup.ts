@@ -8,9 +8,9 @@
  * `url` ending in `/api/mcp` and an `Authorization: Bearer` header.
  */
 
-export type AgentClient = 'claude-code' | 'claude-desktop' | 'cursor' | 'vscode' | 'hermes' | 'openclaw' | 'chatgpt' | 'other'
+export type AgentClient = 'claude-code' | 'claude-desktop' | 'cursor' | 'vscode' | 'hermes' | 'openclaw' | 'opencode' | 'chatgpt' | 'other'
 
-export const AGENT_CLIENTS: readonly AgentClient[] = ['claude-code', 'claude-desktop', 'cursor', 'vscode', 'hermes', 'openclaw', 'chatgpt', 'other']
+export const AGENT_CLIENTS: readonly AgentClient[] = ['claude-code', 'claude-desktop', 'cursor', 'vscode', 'hermes', 'openclaw', 'opencode', 'chatgpt', 'other']
 
 /**
  * The stdio bridge Claude Desktop runs for a server on a private network. Pinned to the last release built from the
@@ -52,8 +52,23 @@ const DEFAULT_NAME = 'companion-scan'
  * which no agent can reach, so the server set in the app is the one to name. The path goes after `server` as
  * resolveApiUrl() puts it there, so the endpoint and the page's reads always name the same server.
  */
-export function agentEndpoint(server: string, page: string): string {
-  return new URL(server ? `${server}/api/mcp` : '/api/mcp', page).href
+export function agentEndpoint(
+  server: string, page: string,
+  webOrigin = import.meta.env?.VITE_SCAN_WEB_ORIGIN as string | undefined,
+  privateOrigin = import.meta.env?.VITE_SCAN_MCP_ORIGIN as string | undefined,
+): string {
+  const ordinary = new URL(server ? `${server}/api/mcp` : '/api/mcp', page)
+  // A Hub may put browser sign-in in front of the public editor. Only its own
+  // deployment can point the web setup at a separate private HTTPS listener.
+  // A URL parameter, another host or a native app's selected server cannot.
+  if (!server && ordinary.origin === webOrigin && ordinary.protocol === 'https:' &&
+      privateOrigin && URL.canParse(privateOrigin)) {
+    const target = new URL(privateOrigin)
+    if (target.protocol === 'https:' && target.origin === privateOrigin && addressReach(target.href) === 'tailnet') {
+      return new URL('/api/mcp', target).href
+    }
+  }
+  return ordinary.href
 }
 
 /** Who can open a server address: what a person needs to know before an agent on another machine is given it. */
@@ -241,6 +256,26 @@ export function agentSetup(client: AgentClient, input: AgentSetupInput): AgentSe
         worksOnTailnet: true,
       }
     }
+    case 'opencode': {
+      const env = `COMPANION_SCAN_KEY=${key}`
+      return {
+        client,
+        title: 'OpenCode',
+        env,
+        where: 'OpenCode v2 · opencode.json · mcp.servers',
+        steps: [
+          `Set ${env} in the environment that runs OpenCode.`,
+          'Merge this entry into mcp.servers. Keep any other providers and servers in place.',
+          'Open the project and run opencode mcp list. If the list is empty on first launch, wait for startup and check again.',
+        ],
+        snippet: JSON.stringify({ mcp: { servers: { [name]: {
+          type: 'remote', url, oauth: false, headers: { Authorization: 'Bearer {env:COMPANION_SCAN_KEY}' },
+        } } } }, null, 2),
+        language: 'json',
+        notes: ['Use a private configuration. On managed Hub installations, preserve the generated provider configuration.'],
+        worksOnTailnet: true,
+      }
+    }
     case 'openclaw': {
       const env = `COMPANION_SCAN_KEY=${key}`
       const config = {
@@ -294,6 +329,8 @@ export async function readAgentAccess(response: Response): Promise<AgentAccess> 
 export const EXAMPLE_QUESTIONS: readonly string[] = [
   'Approximately how many square feet is my home?',
   'I\'m throwing a party for 30. Do I have enough seating?',
-  'What in here is flammable?',
+  'What did the last scan see? Count sightings separately from objects and link to the clearest photo.',
+  'Where did you last see my chair? Give the scan date and explain what is uncertain.',
+  'What should I capture next to improve this room scan?',
   'What are the main colours of the furniture and walls in the room?',
 ]

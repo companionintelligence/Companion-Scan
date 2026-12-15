@@ -97,6 +97,8 @@ final class GeoViewController: UIViewController {
         locationManager.headingFilter = 1
 
         buildOverlay()
+        // Property observers don't run when the initial waitingForLocation value is set.
+        updateStatus()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -303,34 +305,43 @@ final class GeoViewController: UIViewController {
     // MARK: - Overlay
 
     private func buildOverlay() {
-        statusLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        statusLabel.font = .preferredFont(forTextStyle: .subheadline)
+        statusLabel.adjustsFontForContentSizeCategory = true
         statusLabel.textColor = .white
         statusLabel.textAlignment = .center
         statusLabel.numberOfLines = 0
-        statusLabel.backgroundColor = UIColor.black.withAlphaComponent(0.6)
-        statusLabel.layer.cornerRadius = 10
-        statusLabel.layer.masksToBounds = true
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        let statusPanel = UIStackView(arrangedSubviews: [statusLabel])
+        statusPanel.isLayoutMarginsRelativeArrangement = true
+        statusPanel.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+        statusPanel.backgroundColor = UIColor.black.withAlphaComponent(0.72)
+        statusPanel.layer.cornerRadius = 10
+        statusPanel.translatesAutoresizingMaskIntoConstraints = false
 
         var configuration = UIButton.Configuration.filled()
         configuration.title = "Close"
         configuration.baseForegroundColor = .white
-        configuration.baseBackgroundColor = UIColor.black.withAlphaComponent(0.6)
+        configuration.baseBackgroundColor = statusPanel.backgroundColor
         configuration.cornerStyle = .medium
         let close = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
         close.accessibilityLabel = "Close the geo view"
+        close.setContentCompressionResistancePriority(.required, for: .horizontal)
         close.translatesAutoresizingMaskIntoConstraints = false
 
-        selectionPanel.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        selectionPanel.backgroundColor = statusPanel.backgroundColor
         selectionPanel.layer.cornerRadius = 14
         selectionPanel.isHidden = true
         selectionPanel.translatesAutoresizingMaskIntoConstraints = false
-        selectionName.font = .systemFont(ofSize: 20, weight: .semibold)
+        selectionName.font = .preferredFont(forTextStyle: .headline)
+        selectionName.adjustsFontForContentSizeCategory = true
+        selectionName.numberOfLines = 2
+        selectionName.lineBreakMode = .byTruncatingTail
         selectionName.textColor = .white
-        selectionDistance.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular)
-        selectionDistance.textColor = UIColor.white.withAlphaComponent(0.85)
+        selectionDistance.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedDigitSystemFont(ofSize: 17, weight: .regular))
+        selectionDistance.adjustsFontForContentSizeCategory = true
+        selectionDistance.numberOfLines = 0
+        selectionDistance.textColor = .white
         arrow.tintColor = .systemYellow
         arrow.contentMode = .scaleAspectFit
         arrow.translatesAutoresizingMaskIntoConstraints = false
@@ -342,15 +353,17 @@ final class GeoViewController: UIViewController {
         row.translatesAutoresizingMaskIntoConstraints = false
         selectionPanel.addSubview(row)
 
-        for subview in [statusLabel, close, selectionPanel] {
+        for subview in [statusPanel, close, selectionPanel] {
             view.addSubview(subview)
         }
         NSLayoutConstraint.activate([
-            statusLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
-            statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: close.leadingAnchor, constant: -8),
+            statusPanel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            statusPanel.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            statusPanel.trailingAnchor.constraint(lessThanOrEqualTo: close.leadingAnchor, constant: -8),
             close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
             close.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            close.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            close.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
             selectionPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             selectionPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             selectionPanel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
