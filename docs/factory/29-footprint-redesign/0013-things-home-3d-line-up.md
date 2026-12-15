@@ -200,7 +200,7 @@ inventory rows as Home last read them. Nothing on the server changes.
 - [x] Browser at 411 x 960: Home's search (answers, none, offline) and Things; Home in 3D (opening, a room tapped, not
   lined up, Show's Rooms, Back); Line up (drag, Turn, Nudge, Done and Undo, Match with Accept, no match, Cancel).
 - [ ] The editor's specs at desktop size pass as they were.
-- [ ] `npm run verify`.
+- [x] `npm run verify`.
 
 ## Acceptance Criteria
 
@@ -226,4 +226,4 @@ inventory rows as Home last read them. Nothing on the server changes.
 2. [x] A23: the model, the phone copy, Home's search and Things, with their tests.
 3. [x] A24: Home in 3D on the room view, with its tests.
 4. [x] A26: the line-up page, with its tests.
-5. [ ] The browser specs; `verify`.
+5. [x] The browser specs; `verify`.
