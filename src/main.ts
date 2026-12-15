@@ -993,6 +993,8 @@ async function main() {
   let photosPaused = false
   // Set while Stop saves: no new capture, tag or autosave joins a scan that is being saved.
   let endingScan = false
+  /** The Finish sheet (A15, then A17 while it saves) while it is up. */
+  let finishSheet: FinishSheet | null = null
   // Stop waits only this long for a photo still being identified: a model can take half a minute, and the walk matters
   // more than the last photo's labels.
   const END_SCAN_CAPTURE_WAIT_MS = 3_000
@@ -1501,8 +1503,12 @@ async function main() {
   document.getElementById('start-screen')?.setAttribute('data-probe', 'settled')
 
   // ── 4. AR Overlay & Capture setup ──────────────────────────────────────────
-  // Held while the choice about the scan's frame is open, and while Pause photos is on (A14).
-  keyframes = new KeyframeStreamer(provider, { hold: () => reanchor.recordingHeld || photosPaused, runId: () => store.arRunId })
+  // Held while the choice about the scan's frame is open, while Pause photos is on (A14) and from the tap on Finish:
+  // the walk is over unless Keep scanning closes the sheet and the phone points at the floor by then.
+  keyframes = new KeyframeStreamer(provider, {
+    hold: () => reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null,
+    runId: () => store.arRunId,
+  })
   const arOverlay = new AROverlay(store, use8thWall, provider)
   const capture = new CaptureModule(provider)
   // The asynchronous hit test serves calibration exactly: WebXR asks its session, and native asks
@@ -1544,8 +1550,9 @@ async function main() {
       poseValid = await waitForTracking(provider, TRACKING_WAIT_MS)
     }
     // Neutral until the capture has run. "Saved, not placed" is only true once the frame
-    // is stored, so it is set below, after the capture succeeds.
-    overlay.setStatus('Capturing…', 'sticky')
+    // is stored, so it is set below, after the capture succeeds. Said on the camera only to the person who pressed the
+    // shutter: on auto it would come up again with every photo.
+    overlay.setStatus('Capturing…', 'sticky', { toast: !autoCapture.enabled })
     // Named before the try so the catch can reach them: the frame is stored by
     // then, and the failure path's job is to mark that record and decide whether
     // its image is worth holding — not to mourn it.
@@ -1624,8 +1631,9 @@ async function main() {
         overlay.setStatus('✕ Camera unavailable\n• Reopen the app, then retry', 'sticky')
         throw new Error('Camera frame is uniform; the live camera feed is not available')
       }
-      if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky')
-      if (quality.reflective) overlay.setStatus('⚠ Reflective surface\n• Shift the angle', 'sticky')
+      // No toast for these two: the coach line says them, once, for as long as they last (src/ui/fp/coach.ts).
+      if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky', { toast: false })
+      if (quality.reflective) overlay.setStatus('⚠ Reflective surface\n• Shift the angle', 'sticky', { toast: false })
 
       // The photo is taken and kept: the shutter and auto-capture are free while it is identified, in its turn.
       const photoId = pendingCaptureId
@@ -2472,8 +2480,6 @@ async function main() {
   // scanning leaves auto-capture paused.
   let arStopped = false
   const AR_STOPPED_TEXT = 'AR stopped. Tap Stop to save the scan.'
-  /** The Finish sheet (A15, then A17 while it saves) while it is up. */
-  let finishSheet: FinishSheet | null = null
   /** The bytes of Finish's own upload as they go, for the sheet's bar: exportScan hands it to the outbox. */
   let finishUploadProgress: UploadProgress | undefined
   /** Set while Wait, then save waits for the photos being read. Save now clears it. */
@@ -2485,7 +2491,8 @@ async function main() {
 
   /**
    * Finish (A15): one sheet over the running camera with the room's picture, what the walk found, its name and its
-   * place. AR, the coach and the photos keep running under it, so Keep scanning loses nothing.
+   * place. AR and the coach keep running under it, so Keep scanning loses nothing. No photo is taken under it, for
+   * naming or for 3D and Keep scanning starts both again.
    */
   async function stopScan(): Promise<void> {
     if (endingScan || finishSheet?.open) return
@@ -3935,12 +3942,14 @@ function setupStatusOverlay() {
      * ./ui/status-line.ts. Every writer of `#status-text` goes through here or
      * through writeStatus() itself (src/pwa.ts, the boot's own failure lines), so
      * the hold is the same whichever of them writes (FN-010).
+     *
+     * `toast: false` holds the line without the camera's toast, for what the camera already shows another way.
      */
-    setStatus(text: string, priority: StatusPriority = 'normal') {
+    setStatus(text: string, priority: StatusPriority = 'normal', { toast: wanted = true }: { toast?: boolean } = {}) {
       writeStatus(document.getElementById('status-text'), text, priority)
       // On the camera an event the person must read shows as a toast above the footprint, for as long as the line holds
       // it. Ordinary writes are state, which the coach and the pills say now (ticket 0007).
-      if (priority === 'sticky' && cameraHud) {
+      if (priority === 'sticky' && wanted && cameraHud) {
         const toast = eventToast(text)
         cameraHud.say(toast.message, toast.kind)
       }
