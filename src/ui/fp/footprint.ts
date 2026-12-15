@@ -863,4 +863,3 @@ export function fpFootprintLegend(doc: Document): HTMLElement {
     h(doc, 'p', 'fp-legend-up fp-t-secondary', {}, [FOOTPRINT_LEGEND.up]),
   ])
 }
-

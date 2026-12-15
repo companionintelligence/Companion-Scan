@@ -8439,6 +8439,7 @@ app.get('/worlds/:slug/share', async (c) => {
     worldId: world.worldId,
     shareSlug: world.shareSlug,
     role: effectiveRole(caller, WORLD_STRICT_AUTH),
+    agentUrlKeys: AGENT_MCP && AGENT_MCP_URL_KEYS,
     links: shareLinks(c, world, shareableRoles(caller, WORLD_STRICT_AUTH)),
   })
 })

@@ -10,6 +10,8 @@ import { phoneScanLink } from '../viewer/device-link.ts'
 import { scanBuilt } from './home-model.ts'
 
 export interface PlaceShare {
+  /** Older servers do not advertise URL keys. Only an explicit opt-in permits copying a token URL. */
+  agentUrlKeys?: boolean
   role: MemberRole | null
   links: Partial<Record<MemberRole, string>>
 }
@@ -103,6 +105,8 @@ export function downloadFiles(world: Pick<WorldProject, 'scans' | 'jobs'>, proje
   if (world.scans.length === 0) return []
   const slug = encodeURIComponent(placeWorld(projectId))
   const scan = scanId ? world.scans.find((candidate) => candidate.scanId === scanId) : undefined
+  // A stale room selection must never widen a summary to the whole Place.
+  if (scanId !== null && !scan) return []
   const files: DownloadFile[] = []
   if (scan && scanBuilt(scan, world.jobs)) files.push({ kind: 'room', path: `/scans/${encodeURIComponent(scan.filename)}` })
   if (canEdit) files.push({ kind: 'place', path: null })

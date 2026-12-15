@@ -778,4 +778,3 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     close: () => page.close(),
   }
 }
-

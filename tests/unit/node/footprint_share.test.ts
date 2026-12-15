@@ -46,7 +46,7 @@ test('A29: the sheet\'s words are the design\'s, with the place and the server n
   assert.equal(words.letAnotherPhone('Home'), 'Let another phone scan into Home')
   assert.equal(words.helperTitle('Home'), 'Scan into Home from another phone')
   assert.equal(words.scanInto('Home'), 'Scan into Home?')
-  assert.equal(words.scanIntoBody('Home', 'beta-red'), 'This link lets this phone add rooms to Home on beta-red. It can\'t look at what\'s already there.')
+  assert.equal(words.scanIntoBody('Home', 'beta-red'), 'This link opens the scanner for Home on beta-red. Your access depends on the server settings.')
   assert.equal(words.memoryLine('Home'), 'Sends Home\'s rooms and things to your Memory.')
 })
 
@@ -156,6 +156,9 @@ const world = (scans: WorldScan[], jobs: WorldJob[]): Pick<WorldProject, 'scans'
 
 test('Download lists the room\'s files from a room and the place\'s from a place', () => {
   const home = world([scan('s-living'), scan('s-hall')], [job('floor-plan', 's-living')])
+  for (const canEdit of [false, true]) {
+    assert.deepEqual(downloadFiles(home, 'home', 's-gone', canEdit), [], 'a missing room must not return a Place summary')
+  }
   assert.deepEqual(downloadFiles(home, 'home', 's-living', true), [
     { kind: 'room', path: '/scans/s-living.glb' },
     { kind: 'place', path: null },

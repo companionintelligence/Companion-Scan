@@ -18,7 +18,8 @@ export const SHARE_COPY = {
   turnOff: 'Turn off',
   keepOn: 'Keep it on',
   helperHow: 'Open Companion Scan on the other phone and scan this code.',
-  helperScope: 'It can add rooms. It can\'t look at what\'s already here.',
+  scanGone: 'This scan is no longer available. Open the room again to see its current scans.',
+  helperScope: 'Share only with someone you trust. Your server settings decide who can view or change existing rooms.',
   copyInstead: 'Copy link instead',
   startScanning: 'Start scanning',
   cancel: 'Cancel',
@@ -72,7 +73,7 @@ export function scanInto(place: string): string {
 }
 
 export function scanIntoBody(place: string, server: string): string {
-  return `This link lets this phone add rooms to ${place} on ${server}. It can't look at what's already there.`
+  return `This link opens the scanner for ${place} on ${server}. Your access depends on the server settings.`
 }
 
 export function memoryLine(place: string): string {
@@ -133,6 +134,7 @@ export const ASK_COPY = {
   turnOff: 'Turn off',
   details: 'Details',
   setting: 'AGENT_MCP=1',
+  urlUnavailable: 'This setup needs HTTPS and a server that accepts keys in links. Choose another assistant.',
 } as const
 
 /** How long a key lasts, in the order the field lists them. 30 days is the one it starts on. */
@@ -169,7 +171,7 @@ export function endsWhen(at: number, now: number): string {
 }
 
 export function chatGptReach(server: string): string {
-  return `ChatGPT connects from its own servers, so it reaches ${server} only if ${server} is on the public internet.`
+  return `ChatGPT needs a public HTTPS address for ${server}. The link contains your key and may appear in logs or history. Check the connection in ChatGPT.`
 }
 
 export function keyWorks(place: string, server: string): string {

@@ -15,6 +15,7 @@ const KEY = 'tok-laptop'
 interface Sent {
   method: string
   headers: Record<string, string>
+  redirect: RequestRedirect | undefined
   credentials: RequestCredentials | undefined
   body: { id: number, method: string, params: Record<string, unknown> } | null
 }
@@ -27,6 +28,7 @@ function server(...answers: Array<() => Response>): { fetchFn: typeof fetch, sen
       method: init.method ?? 'GET',
       headers: init.headers as Record<string, string>,
       credentials: init.credentials,
+      redirect: init.redirect,
       body: typeof init.body === 'string' ? JSON.parse(init.body) : null,
     })
     const answer = answers[sent.length - 1]
@@ -54,12 +56,13 @@ test('agents let in, and a server without the setting', async () => {
 })
 
 test('a key that reads the place works, and the place is asked for by its world', async () => {
-  const { fetchFn, sent } = server(ready, json({ jsonrpc: '2.0', id: 2, result: { structuredContent: { name: 'Home' } } }))
+  const { fetchFn, sent } = server(ready, json({ jsonrpc: '2.0', id: 2, result: { structuredContent: { name: 'Home', place: 'project-home' } } }))
   assert.equal(await testAgentKey(ENDPOINT, KEY, 'project-home', fetchFn), 'works')
   assert.deepEqual(sent.map((call) => call.body?.method), ['initialize', 'tools/call'])
   assert.deepEqual(sent[1]?.body?.params, { name: 'describe_place', arguments: { place: 'project-home' } })
   for (const call of sent) {
     assert.equal(call.credentials, 'omit')
+    assert.equal(call.redirect, 'error')
     assert.equal(call.headers['Authorization'], `Bearer ${KEY}`)
   }
   assert.equal(sent[0]?.headers['MCP-Protocol-Version'], undefined)
@@ -92,4 +95,22 @@ test('a server that fails, or a page in front of it, says nothing about the key'
 
 test('one call: an answer that is not JSON-RPC is thrown with its status', async () => {
   await assert.rejects(mcpCall(ENDPOINT, KEY, 1, 'initialize', {}, undefined, server(page(502)).fetchFn), (error) => error instanceof McpCallError && error.status === 502)
+})
+
+test('a valid answer about another Place cannot verify this key', async () => {
+  for (const structuredContent of [{ name: 'Home' }, { place: 'project-neighbour' }, []]) {
+    const { fetchFn } = server(ready, json({ jsonrpc: '2.0', id: 2, result: { structuredContent } }))
+    assert.equal(await testAgentKey(ENDPOINT, KEY, 'project-home', fetchFn), 'refused')
+  }
+})
+
+test('an unrelated or malformed RPC reply cannot verify the connection', async () => {
+  const result = { structuredContent: { place: 'project-home' } }
+  const answer = json({ jsonrpc: '2.0', id: 2, result })
+  for (const replies of [
+    [json({ jsonrpc: '2.0', id: 1, result: {} }), answer],
+    [ready, json({ jsonrpc: '2.0', id: 9, result })],
+    [ready, json({ id: 2, result })],
+    [ready, json(null)],
+  ]) assert.equal(await testAgentKey(ENDPOINT, KEY, 'project-home', server(...replies).fetchFn), 'no-answer')
 })

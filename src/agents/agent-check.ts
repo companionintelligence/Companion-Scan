@@ -45,6 +45,7 @@ export async function mcpCall(
 ): Promise<McpAnswer> {
   const response = await fetchFn(endpoint, {
     method: 'POST',
+    redirect: 'error',
     credentials: 'omit',
     headers: {
       'Content-Type': 'application/json',
@@ -55,11 +56,14 @@ export async function mcpCall(
     body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
   })
   const text = await response.text()
-  let parsed: McpAnswer
+  let parsed: McpAnswer & { jsonrpc?: string, id?: number }
   try {
     parsed = JSON.parse(text) as McpAnswer
   } catch {
-    throw new McpCallError(response.status, `HTTP ${response.status}: ${text.slice(0, 160)}`)
+    throw new McpCallError(response.status, `Invalid MCP reply (HTTP ${response.status})`)
+  }
+  if (parsed?.jsonrpc !== '2.0' || parsed.id !== id || ('result' in parsed) === ('error' in parsed)) {
+    throw new McpCallError(response.status, `Unexpected MCP reply (HTTP ${response.status})`)
   }
   // A server that failed has said nothing about the key, whatever its answer holds.
   if (!response.ok && (!parsed.error || response.status >= 500)) throw new McpCallError(response.status, parsed.error?.message ?? `HTTP ${response.status}`)
@@ -74,8 +78,11 @@ export async function testAgentKey(endpoint: string, key: string, slug: string, 
   try {
     const init = await mcpCall(endpoint, key, 1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'companion-scan-phone', version: '1' } }, undefined, fetchFn)
     if (init.error) return 'refused'
+    if (!init.protocol) return 'no-answer'
     const place = await mcpCall(endpoint, key, 2, 'tools/call', { name: 'describe_place', arguments: { place: slug } }, init.protocol, fetchFn)
-    return !place.error && place.result?.['structuredContent'] && place.result['isError'] !== true ? 'works' : 'refused'
+    const content = place.result?.['structuredContent']
+    return !place.error && place.result?.['isError'] !== true && content !== null && typeof content === 'object'
+      && 'place' in content && content.place === slug ? 'works' : 'refused'
   } catch (error) {
     // A page in front of the server (a proxy's 502, a sign-in) is not the key's doing, except a plain 401 or 403.
     return error instanceof McpCallError && (error.status === 401 || error.status === 403) ? 'refused' : 'no-answer'

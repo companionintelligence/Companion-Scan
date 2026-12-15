@@ -21,7 +21,7 @@ import { keysInForce, placeWorld, serverBase, type PlaceKey, type PlaceShare } f
 import { shareText } from '../../shared/share-text.ts'
 import type { WorldMember, WorldProject } from '../../world/types.ts'
 import { backStack, type BackStack } from './back-stack.ts'
-import { fpButton, setButtonBusy } from './button.ts'
+import { fpButton, setButtonBusy, setButtonUnavailable } from './button.ts'
 import { fpChip, fpChips, setChipSelected } from './chip.ts'
 import { confirmSheet } from './confirm.ts'
 import { copyAndSay } from './copy.ts'
@@ -173,6 +173,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     return chip
   })
   const chatGpt = fpCaution(doc, chatGptReach(serverName), 'globe')
+  const urlUnavailable = h(doc, 'p', 'fp-sheet-text', {}, [ASK_COPY.urlUnavailable])
   const sendButton = fpButton(doc, { label: ASK_COPY.send, icon: 'laptop', block: true, onClick: () => { if (hasKey()) askBeforeSending() } })
   sendButton.id = 'ask-send'
   const copyButton = fpButton(doc, { label: ASK_COPY.copy, icon: 'copy', onClick: () => { if (hasKey()) void copyAndSay(doc, setupToCopy(setup()), copyRow, ASK_COPY.copied) } })
@@ -251,10 +252,11 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     if (page.open) draw()
   }
 
+  const checkStep = step(doc, 3, ASK_COPY.check, [testButton, testResult])
   steps.append(
     step(doc, 1, ASK_COPY.makeAKey, [keyDone, keyForm]),
-    step(doc, 2, ASK_COPY.setUp, [fpChips(doc, chips, ASK_COPY.setUp), chatGpt, sendButton, copyRow, code]),
-    step(doc, 3, ASK_COPY.check, [testButton, testResult]),
+    step(doc, 2, ASK_COPY.setUp, [fpChips(doc, chips, ASK_COPY.setUp), chatGpt, urlUnavailable, sendButton, copyRow, code]),
+    checkStep,
   )
 
   const draw = (): void => {
@@ -263,7 +265,14 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     keyDone.hidden = key === null
     keyForm.hidden = key !== null && result !== 'refused'
     keyDone.replaceChildren(...(key ? [fpPill(doc, { label: keyMade(key.name, key.endsAt, at), kind: 'success', icon: 'circle-check' })] : []))
-    chatGpt.hidden = client !== 'chatgpt'
+    // This check uses Authorization. It cannot verify a URL key or reachability from ChatGPT.
+    const urlKey = client === 'chatgpt'
+    const blocked = urlKey && (share?.agentUrlKeys !== true || new URL(endpoint()).protocol !== 'https:')
+    chatGpt.hidden = !urlKey
+    urlUnavailable.hidden = !blocked
+    setButtonUnavailable(doc, copyButton, blocked ? undefined : null)
+    setButtonUnavailable(doc, sendButton, blocked ? undefined : null)
+    checkStep.hidden = urlKey
     code.hidden = !setupShown
     showButton.setAttribute('aria-expanded', String(setupShown))
     const shown = setup()
@@ -318,7 +327,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     if (links?.ok) share = await links.json().catch(() => null) as PlaceShare | null
     const read = at?.ok ? await at.json().catch(() => null) as WorldProject | null : null
     // A key made while this was on its way is kept.
-    if (read) members = key && !read.members.some((member) => member.memberId === key!.memberId) ? [...read.members, ...members.filter((member) => member.memberId === key!.memberId)] : read.members
+    if (read && Array.isArray(read.members)) members = key && !read.members.some((member) => member.memberId === key!.memberId) ? [...read.members, ...members.filter((member) => member.memberId === key!.memberId)] : read.members
   }
   const open = async (): Promise<void> => {
     const [answer] = await Promise.all([probeAgentAccess(testEndpoint), readPlace()])

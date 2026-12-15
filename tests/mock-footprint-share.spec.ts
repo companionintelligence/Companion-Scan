@@ -34,6 +34,7 @@ interface ServerState {
   links: Record<string, string>
   world: { scans: unknown[], things: unknown[], jobs: Record<string, unknown>[], editPatches: unknown[], comments: unknown[], members: Record<string, unknown>[] }
   memory: Record<string, unknown>
+  agentUrlKeys?: boolean
   agents: 'on' | 'off'
   mcp: 'works' | 'refused' | 'gone'
   keysFull: boolean
@@ -71,7 +72,7 @@ async function scanServer(page: Page): Promise<ServerState> {
   await page.route(/\/worlds\/project-home$/, (route: Route) => route.fulfill({ json: state.world }))
   await page.route('**/worlds/project-home/share', (route: Route) => (state.role === 'viewer'
     ? route.fulfill({ status: 403, json: { error: 'no' } })
-    : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links } })))
+    : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys } })))
   await page.route('**/memory/status', (route: Route) => route.fulfill({ json: state.memory }))
   await page.route(/\/worlds\/project-home\/jobs(\?.*)?$/, (route: Route) => {
     if (route.request().method() === 'GET') {
@@ -115,7 +116,7 @@ async function scanServer(page: Page): Promise<ServerState> {
     if (state.mcp === 'refused' || !(request.headers()['authorization'] ?? '').startsWith('Bearer viewer-secret-')) {
       return route.fulfill({ status: 401, json: { jsonrpc: '2.0', id, error: { code: -32001, message: 'This key opens nothing' } } })
     }
-    const result = method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: {} } : { structuredContent: { name: 'Home' }, content: [] }
+    const result = method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: {} } : { structuredContent: { name: 'Home', place: 'project-home' }, content: [] }
     return route.fulfill({ json: { jsonrpc: '2.0', id, result } })
   })
   await page.route('**/capabilities?versions=0', (route: Route) => route.fulfill({ json: { pipelines: [{ id: 'lingbot-map-reconstruct', status: 'ready' }] } }))
@@ -362,6 +363,9 @@ test.describe('Ask an AI about Home', () => {
 
     await ask.getByRole('button', { name: 'ChatGPT' }).click()
     await expect(ask.locator('.fp-ask-step-body .fp-caution')).toHaveText(chatGptReach(new URL(page.url()).hostname.split('.')[0]!))
+    await expect(page.locator('#ask-test')).toBeHidden()
+    await expect(page.locator('#ask-copy')).toBeDisabled()
+    await expect(page.locator('#ask-send')).toBeDisabled()
     await page.locator('#ask-show').click()
     await expect(page.locator('#ask-setup')).toHaveText(/\/api\/mcp\?token=••••••••$/)
     expect(await page.content()).not.toContain('viewer-secret')
@@ -380,6 +384,9 @@ test.describe('Ask an AI about Home', () => {
     await expect(page.locator('#ask-result')).toHaveText(keyWorks('Home', new URL(page.url()).hostname.split('.')[0]!))
     await page.locator('#ask-result').scrollIntoViewIfNeeded()
     await shot(page, 'ask-works')
+    await ask.getByRole('button', { name: 'ChatGPT' }).click()
+    await expect(page.locator('#ask-result')).toBeHidden()
+    await ask.getByRole('button', { name: 'Claude Code' }).click()
     state.mcp = 'gone'
     await page.locator('#ask-test').click()
     await expect(page.locator('#ask-result')).toHaveText(noAnswer(new URL(page.url()).hostname.split('.')[0]!))
@@ -394,6 +401,19 @@ test.describe('Ask an AI about Home', () => {
     await page.goBack()
     await expect(page.locator('#share-sheet')).toBeVisible()
     await expect(ask).toHaveCount(0)
+  })
+
+  test('A30: URL setup requires server opt-in and never claims a bearer test verified ChatGPT', async ({ page }) => {
+    const state = await scanServer(page)
+    state.agentUrlKeys = true
+    await openAsk(page)
+    await page.locator('#ask-key-name').fill('Laptop')
+    await page.locator('#ask-make-key').click()
+    await expect(page.locator('#ask-key-made')).toBeVisible()
+    await page.locator('#ask-page').getByRole('button', { name: 'ChatGPT' }).click()
+    await expect(page.locator('#ask-test')).toBeHidden()
+    await page.locator('#ask-copy').click()
+    await expect.poll(() => clipboard(page)).toBe(`${BASE}/api/mcp?token=viewer-secret-1`)
   })
 
   test('A30c2: the setup is sent through the phone\'s share sheet, after saying that it holds the key', async ({ page }) => {
