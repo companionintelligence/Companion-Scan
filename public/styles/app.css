@@ -8328,6 +8328,8 @@ body.line-up-body :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-draw
 #sim-environment option { background: var(--studio-bg); color: var(--studio-ink); font-size: 16px; }
 #sim-actions:not(:empty) { flex-wrap: wrap; gap: 9px; margin-bottom: 20px; }
 #sim-root #sim-actions button { min-height: 45px; padding: 0 14px; font-weight: 730; border-radius: 9px; border: 1px solid var(--studio-rule); flex: 1; white-space: nowrap; }
+#sim-actions [role=status] { flex-basis: 100%; font-size: 14px; }
+#sim-actions [role=status]:empty { display: none; }
 #sim-inventory button { display: flex; width: 100%; align-items: center; gap: 11px; padding: 0 12px; min-height: 51px; text-align: left; border-top: 1px solid var(--studio-rule); font-weight: 700; }
 #sim-inventory button[aria-pressed=true] { background: var(--studio-raised); color: var(--studio-sage); }
 #sim-inventory button:hover { background: var(--studio-panel); }

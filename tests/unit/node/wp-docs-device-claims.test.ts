@@ -391,10 +391,13 @@ const plugins = registeredPlugins()
 const arSessionRegistered = [...plugins.android, ...plugins.ios, ...plugins.xcodeTarget].includes('ArSessionPlugin')
 
 test('the shells register ScanAR, and ArSession only where this test says it is not', () => {
+  // ScanExport handles local files on both platforms and provides no AR runtime.
   // ScanKeystore keeps the Android app's Portal sign-in (G9, tests/unit/node/portal_keystore.test.ts): it runs no AR either.
-  assert.deepEqual(plugins.android, ['ScanKeystorePlugin', 'ScanARPlugin'], 'the Android shell registers ScanAR, and ScanKeystore for its Portal sign-in')
+  assert.deepEqual(plugins.android, ['ScanKeystorePlugin', 'ScanARPlugin', 'ScanExportPlugin'], 'Android registers the keystore, AR and export plugins')
   // ScanKeychain keeps the iOS app's session (A-03): it runs no AR, so the documents below need not name it.
-  assert.deepEqual(plugins.ios, ['ScanARPlugin', 'ScanKeychainPlugin'], 'the iOS shell registers ScanAR, and ScanKeychain for its session')
+  assert.deepEqual(plugins.ios, ['ScanARPlugin', 'ScanKeychainPlugin', 'ScanExportPlugin'], 'iOS registers the AR, keychain and export plugins')
+  assert.match(read('mobile/ios/App/App/ScanBridgeViewController.swift'), /class ScanExportPlugin: CAPPlugin/)
+  assert.ok(read('mobile/ios/App/App.xcodeproj/project.pbxproj').includes('ScanBridgeViewController.swift in Sources'))
   assert.ok(plugins.xcodeTarget.includes('ScanARPlugin'), 'the iOS target compiles ScanARPlugin.swift')
   assert.ok(plugins.xcodeTarget.includes('ScanKeychainPlugin'), 'the iOS target compiles ScanKeychainPlugin.swift')
   // If this fails, the owner has registered ArSession: every document below that says it is unregistered must change.

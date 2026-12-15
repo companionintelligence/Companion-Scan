@@ -3,6 +3,7 @@ import { exportToGLB, type SimulationTag } from '../export/gltf'
 import { sceneVolumeDetection } from '../scene/scene-objects'
 import { PointCloud } from '../scene/pointcloud'
 import type { StoredDetection } from '../scene/store'
+import { isCapacitorShell } from '../shared/api-base'
 import { isStableObjectId } from '../shared/object-id'
 import { MAX_DEPTH_M } from '../shared/panoptic_lift'
 import { resolveDetections } from '../spatial/resolver'
@@ -145,31 +146,77 @@ export async function buildScanSimulation({ env, positions, indices, texture }: 
   return { objects, filename: result.filename, glb: result.glb, metadata: result.metadata }
 }
 
+interface ExportPlugins {
+  ScanExport?: { prepare(file: { name: string, base64: string }): Promise<{ uri: string }> }
+  Share?: { share(options: { files: string[] }): Promise<unknown> }
+}
+
+// A WebView cannot hand a blob: link to a different app. The native bridge
+// writes only the selected file to private cache. Share grants access to it.
+async function shareExport(name: string, blob: Blob, signal: AbortSignal) {
+  const plugins = (globalThis as { Capacitor?: { Plugins?: ExportPlugins } }).Capacitor?.Plugins
+  if (!plugins?.ScanExport || !plugins.Share) throw new Error('Missing native share support')
+  if (blob.size > 32 * 1024 * 1024) throw new RangeError('Export too large')
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1])
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+  if (signal.aborted) return
+  const { uri } = await plugins.ScanExport.prepare({ name, base64 })
+  if (signal.aborted) return
+  if (!uri?.startsWith('file://')) throw new Error('Invalid file URL')
+  await plugins.Share.share({ files: [uri] })
+}
+
 export function startScanSimulation() {
   return startSimulation({
     app: 'Scan',
     async mount(context) {
       const { objects, filename, glb, metadata } = await buildScanSimulation(context)
-      // Create the blobs before a tap, so the download itself is synchronous
-      // and retains browser user activation. Revoke both when switching rooms.
+      const native = isCapacitorShell()
+      const controller = new AbortController()
+      const message = document.createElement('span')
+      message.setAttribute('role', 'status')
+      const buttons: HTMLButtonElement[] = []
       const download = (id: string, label: string, name: string, blob: Blob) => {
-        const url = URL.createObjectURL(blob)
+        // Keep browser downloads synchronous with the tap for user activation.
+        const url = native ? null : URL.createObjectURL(blob)
         const button = document.createElement('button')
+        buttons.push(button)
         button.id = id
         button.type = 'button'
         button.textContent = label
-        button.addEventListener('click', () => {
-          const link = document.createElement('a')
-          link.download = name
-          link.href = url
-          link.click()
+        button.addEventListener('click', async () => {
+          if (url !== null) {
+            const link = document.createElement('a')
+            link.download = name
+            link.href = url
+            link.click()
+            return
+          }
+          for (const action of buttons) action.disabled = true
+          message.textContent = 'Preparing file…'
+          try {
+            await shareExport(name, blob, controller.signal)
+            message.textContent = ''
+          } catch (error) {
+            const cancelled = error instanceof Error && (error.name === 'AbortError' || /cancel/i.test(error.message))
+            message.textContent = cancelled ? '' : error instanceof RangeError
+              ? 'This file is too large to share here. Export it in a browser.'
+              : 'Could not share the file. Try again or export it in a browser.'
+          } finally {
+            for (const action of buttons) action.disabled = false
+          }
         })
         context.actions.append(button)
-        return () => { URL.revokeObjectURL(url); button.remove() }
+        return () => { if (url !== null) URL.revokeObjectURL(url); button.remove() }
       }
       const clearGLB = download('sim-export', 'Export GLB', filename, new Blob([glb], { type: 'model/gltf-binary' }))
       const clearJSON = download('sim-metadata', 'Metadata', filename.replace(/\.glb$/, '.json'), new Blob([metadata], { type: 'application/json' }))
-      return { objects, dispose() { clearGLB(); clearJSON() } }
+      if (native) context.actions.append(message)
+      return { objects, dispose() { controller.abort(); clearGLB(); clearJSON(); message.remove() } }
     },
   })
 }

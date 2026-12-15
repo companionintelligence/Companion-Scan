@@ -330,8 +330,18 @@ function runLoader(search: string, buildRuntime: string | null, window: Record<s
   const start = html.indexOf('      // AR engine selection:')
   assert.notEqual(start, -1, 'index.html has the engine loader')
   const body = html.slice(start, html.indexOf('</script>', start))
+  // The first-paint script sets the simulation flag before the engine loader reads it.
+  // Run both scripts against the same document so the URL handling is tested too.
+  const before = [...html.slice(0, start).matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    .find((match) => match[1].includes('scan-simulation'))
+  assert.ok(before, 'simulation boot script precedes the engine loader')
   const added: LoaderScript[] = []
+  const classes = new Set<string>()
   const document = {
+    documentElement: {
+      classList: { add: (name: string) => classes.add(name), contains: (name: string) => classes.has(name) },
+      setAttribute: () => {},
+    },
     querySelector: (selector: string) => (selector === 'meta[name="scan-ar-runtime"]' && buildRuntime !== null
       ? { getAttribute: (name: string) => (name === 'content' ? buildRuntime : null) }
       : null),
@@ -339,6 +349,7 @@ function runLoader(search: string, buildRuntime: string | null, window: Record<s
     head: { appendChild: (element: LoaderScript) => { added.push(element) } },
     addEventListener: () => {},
   }
+  new Function('location', 'document', 'window', 'localStorage', before[1])({ search }, document, window, { getItem: () => null })
   new Function('location', 'document', 'window', 'navigator', body)({ search }, document, window, navigator)
   return added
 }
@@ -347,6 +358,17 @@ function runLoader(search: string, buildRuntime: string | null, window: Record<s
 function loaderRequests(search: string, buildRuntime: string | null, tauri: boolean): string[] {
   return runLoader(search, buildRuntime, tauri ? { __TAURI_INTERNALS__: {} } : {}).map((element) => String(element.src))
 }
+
+test('simulation never requests xr.js, a SLAM preload or a mock runtime, even when the engine is forced', () => {
+  for (const search of ['?simulation=1', '?mock=xr8&simulation=1', '?simulation=1&ar=8thwall']) {
+    for (const build of [null, '8thwall', 'webxr']) {
+      assert.deepEqual(runLoader(search, build, {}), [], `${search}, build ${build}`)
+    }
+  }
+  const [ordinary] = runLoader('?simulation=0', null, {})
+  assert.equal(ordinary.src, '/xr.js')
+  assert.equal(ordinary.dataset.preloadChunks, 'slam')
+})
 
 test('the iOS app loads the engine for its fallback but does not preload the SLAM chunk, which every other page that loads it does', () => {
   const ios = { Capacitor: { getPlatform: () => 'ios' } }
