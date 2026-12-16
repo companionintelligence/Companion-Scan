@@ -158,26 +158,32 @@ function canonicalizeLabel(label: string): string {
   return label
 }
 
-export function parseDetections(text: string): RawDetection[] {
+/**
+ * The order a model writes a box in when it answers in its own grounding format: x first ([x1, y1, x2, y2]) or y first
+ * ([y1, x1, y2, x2]). The prompt asks for x first in fractions and that form is read x first whatever the model.
+ */
+export type BoxOrder = 'x-first' | 'y-first'
+
+export function parseDetections(text: string, boxOrder: BoxOrder = 'x-first'): RawDetection[] {
   // 1. Try to parse a well-formed JSON array
   const full = tryParseArray(text)
   if (full !== null && full.length > 0) {
-    return normalizeDetections(full)
+    return normalizeDetections(full, boxOrder)
   }
 
   // 2. Salvage: model output may be truncated before the closing ']', or one item may not parse.
   //    Every item that is complete on its own is kept (completeArrayItems).
   const salvaged = completeArrayItems(text)
   if (salvaged.length > 0) {
-    return normalizeDetections(salvaged)
+    return normalizeDetections(salvaged, boxOrder)
   }
 
   return []
 }
 
-export function normalizeDetections(arr: unknown[]): RawDetection[] {
+export function normalizeDetections(arr: unknown[], boxOrder: BoxOrder = 'x-first'): RawDetection[] {
   const prepared = arr
-    .map(coerceDetection)
+    .map((item) => coerceDetection(item, boxOrder))
     .filter((det): det is RawDetection => det !== null)
   // Drop boxes that are degenerate (zero width/height) after clamping, or too
   // low-confidence to trust as a real, stable object — both would otherwise
@@ -349,24 +355,26 @@ function normalizeAllBboxes(dets: RawDetection[]): RawDetection[] {
 
 /**
  * One box in whichever form the model used. The prompt asks for "bbox" as 0–1 fractions,
- * but Qwen-VL models often answer in their grounding format: "bbox_2d" or "box_2d", on a
- * 0–1000 grid. An axis whose larger value is above 1.5 is read as that grid and divided by
- * 1000. The axes are read apart because qwen3.5 writes some boxes with x in fractions and y
- * on the grid ([0.38, 219, 1.0, 594]; on a Quest 3 frame, 2026-11-29, every box of one
- * reply, each on its object once read this way). An axis of whole numbers beside a grid
- * axis ([0, 0, 1, 500]) is on the grid too: only a fraction such as 0.38 marks an axis as
+ * but a model often answers in its own grounding format, on a 0–1000 grid: Qwen-VL with
+ * "bbox_2d", x first and Gemma with "box_2d", y first (`boxOrder`). An axis whose larger
+ * value is above 1.5 is read as that grid and divided by 1000. The axes are read apart
+ * because qwen3.5 writes some boxes with x in fractions and y on the grid
+ * ([0.38, 219, 1.0, 594]; on a Quest 3 frame, 2026-11-29, every box of one reply, each on
+ * its object once read this way). An axis of whole numbers beside a grid axis
+ * ([0, 0, 1, 500]) is on the grid too: only a fraction such as 0.38 marks an axis as
  * fractions. Values above 1000 stay in pixels for normalizeAllBboxes. A sliver under 1% of
  * the frame is a misread, so it is dropped.
  */
-function coerceBox(d: Record<string, unknown>): [number, number, number, number] | null {
-  const raw = Array.isArray(d['bbox']) ? d['bbox']
-    : Array.isArray(d['bbox_2d']) ? d['bbox_2d']
-    : Array.isArray(d['box_2d']) ? d['box_2d']
-    : null
+function coerceBox(d: Record<string, unknown>, boxOrder: BoxOrder): [number, number, number, number] | null {
+  const key = ['bbox', 'bbox_2d', 'box_2d'].find((k) => Array.isArray(d[k]))
+  const raw = key ? d[key] as unknown[] : null
   if (!raw || raw.length !== 4) return null
   const box = raw.map((v) => Number(v))
   if (box.some((v) => !Number.isFinite(v))) return null
-  let [x1, y1, x2, y2] = box as [number, number, number, number]
+  // A model that writes y first does so in its own format: the key "box_2d", or the grid under the key the prompt asks for.
+  const ownFormat = key === 'box_2d' || Math.max(...box) > 1.5
+  const [a1, b1, a2, b2] = box as [number, number, number, number]
+  let [x1, y1, x2, y2] = boxOrder === 'y-first' && ownFormat ? [b1, a1, b2, a2] : [a1, b1, a2, b2]
   if (Math.max(...box) <= 1000) {
     const xGrid = Math.max(x1, x2) > 1.5
     const yGrid = Math.max(y1, y2) > 1.5
@@ -390,11 +398,11 @@ function coerceConfidence(value: unknown): number {
   return Math.min(1, Math.max(0, confidence))
 }
 
-function coerceDetection(item: unknown): RawDetection | null {
+function coerceDetection(item: unknown, boxOrder: BoxOrder): RawDetection | null {
   if (typeof item !== 'object' || item === null) return null
   const d = item as Record<string, unknown>
   const label = typeof d['label'] === 'string' ? canonicalizeLabel(d['label'].trim().toLowerCase()) : ''
-  const bbox = coerceBox(d)
+  const bbox = coerceBox(d, boxOrder)
   if (!label || !bbox) return null
 
   const confidence = coerceConfidence(d['confidence'])

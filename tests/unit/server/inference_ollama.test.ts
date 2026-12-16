@@ -15,6 +15,7 @@
  */
 import { assert, assertEquals, assertFalse } from './assert.ts'
 import {
+  boxOrderFor,
   DEFAULT_NUM_PREDICT,
   honoursThinkFalse,
   InferenceEngine,
@@ -154,6 +155,21 @@ test('any other model is asked through /api/generate with think: false, as befor
   assertEquals(body.think, false)
   assertFalse('messages' in body)
   assertEquals(detections.length, 2)
+})
+
+test('Gemma\'s own boxes are read y first, by its tag or by the family Ollama reports; every other model\'s x first', async () => {
+  const grid = JSON.stringify([{ label: 'door', box_2d: [239, 781, 675, 961], confidence: 0.98, description: 'wooden door' }])
+  const boxFrom = async (name: string, family?: string): Promise<number[]> => {
+    const stub = stubOllama([{ name, ...(family ? { family } : {}) }], () => ({ response: grid, eval_count: 9, done_reason: 'stop' }), PROBE_ANSWERS)
+    const [door] = await (await ollamaEngine(name, stub)).infer(IMAGE)
+    return door!.bbox
+  }
+  assertEquals(await boxFrom('gemma4:e2b', 'gemma4'), [0.781, 0.239, 0.961, 0.675])
+  assertEquals(await boxFrom('gemma4:e4b'), [0.781, 0.239, 0.961, 0.675], 'a server that reports no family')
+  assertEquals(await boxFrom('room-vision:latest', 'gemma4'), [0.781, 0.239, 0.961, 0.675], 'a build under another name')
+  assertEquals(await boxFrom('qwen3.5:4b', 'qwen35'), [0.239, 0.781, 0.675, 0.961])
+  for (const name of ['gemma3:4b', 'gemma4:31b', 'hf.co/someone/gemma-4-e4b-it-GGUF:Q4_K_M']) assertEquals(boxOrderFor(name), 'y-first', name)
+  for (const name of ['qwen3-vl:4b', 'qwen2.5vl:7b', 'llava:7b', 'minicpm-v4.6', 'not-gemma:latest']) assertEquals(boxOrderFor(name), 'x-first', name)
 })
 
 test('a model whose family is Qwen3 is probed whatever its tag is called', async () => {

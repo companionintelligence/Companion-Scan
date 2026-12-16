@@ -3,7 +3,7 @@
  * becomes. The prompt asks for "bbox" as 0–1 fractions. The model sometimes answers in its
  * grounding format instead ("bbox_2d" or "box_2d", on a 0–1000 grid), and sometimes mixes
  * the two in one reply. Every form must come out on the same 0–1 scale, and a reply in
- * grid form must not come back empty.
+ * grid form must not come back empty. Gemma's own format is y first and only its own format is.
  *
  * Then the attributes (0.2.2): what of an object's `attributes` the parser keeps (the RawObjectFacts keys, text cut to
  * 200 characters, lists to 12 words, nothing empty or null), where a small model puts them, the truncation salvage that
@@ -42,6 +42,43 @@ test('box_2d is read the same way', () => {
     { label: 'sofa', box_2d: [120, 300, 640, 720], confidence: 0.97, description: 'red sofa' },
   ))
   assertEquals(out.map((d) => d.bbox), [[0.12, 0.3, 0.64, 0.72]])
+})
+
+// The same picture and the same two objects, as gemma4:e2b and qwen3.5:9b each wrote them on 2026-12-16: a door on the right of
+// a 720 x 1280 view (x 0.62 to 0.95, y 0.22 to 0.74) and a plant at the lower left (x 0.05 to 0.30, y 0.60 to 0.82).
+const GEMMA_VIEW = [
+  { label: 'door', box_2d: [239, 781, 675, 961], confidence: 0.98, description: 'brown wooden door' },
+  { label: 'plant', box_2d: [675, 221, 961, 375], confidence: 0.98, description: 'plant in white pot' },
+]
+
+test('Gemma\'s own format is y first: the door comes out on the right and the plant at the lower left', () => {
+  const [door, plant] = parseDetections(reply(...GEMMA_VIEW), 'y-first')
+  assertEquals(door!.bbox, [0.781, 0.239, 0.961, 0.675])
+  assertEquals(plant!.bbox, [0.221, 0.675, 0.375, 0.961])
+})
+
+test('a y-first model\'s grid box is y first under the prompt\'s key too and its fractions are x first as the prompt asks', () => {
+  const [tv, picture] = parseDetections(reply(
+    { label: 'tv', bbox: [474, 514, 675, 977], confidence: 0.97, description: 'tv' },
+    { label: 'picture', bbox: [0.6, 0.08, 0.92, 0.24], confidence: 0.97, description: 'framed picture' },
+  ), 'y-first')
+  assertEquals(tv!.bbox, [0.514, 0.474, 0.977, 0.675])
+  assertEquals(picture!.bbox, [0.6, 0.08, 0.92, 0.24])
+})
+
+test('a y-first box_2d in fractions, or with one axis in each scale, is still y first', () => {
+  const [wall, rug] = parseDetections(reply(
+    { label: 'wall', box_2d: [0.0, 0.1, 0.5, 1.0], confidence: 0.97, description: 'wall' },
+    { label: 'rug', box_2d: [0.7, 250, 0.9, 750], confidence: 0.97, description: 'rug' },
+  ), 'y-first')
+  assertEquals(wall!.bbox, [0.1, 0, 1, 0.5])
+  assertEquals(rug!.bbox, [0.25, 0.7, 0.75, 0.9])
+})
+
+test('a y-first reply cut short keeps its order for the objects that are whole', () => {
+  const text = reply(...GEMMA_VIEW)
+  const out = parseDetections(text.slice(0, text.indexOf('"plant"')), 'y-first')
+  assertEquals(out.map((d) => d.bbox), [[0.781, 0.239, 0.961, 0.675]])
 })
 
 test('a reply in grid form keeps every object instead of coming back empty', () => {

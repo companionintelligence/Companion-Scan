@@ -451,7 +451,9 @@ Measured on 2026-11-29 with `npm run bench:models` on a Hub node:
 - **`qwen3-vl:4b`:** it names objects almost as well, but about a quarter of its boxes land on their object, against
   three quarters for `qwen3.5:4b`. Tags are pinned at a box's centre, so its tags land off their objects. In each
   run two of its 20 replies gave no box the server could use. One of them, reproduced, held nine numbers per box.
-- **`gemma3:4b`:** its boxes are generic and it names things that are not there.
+- **`gemma3:4b`:** its boxes are generic and it names things that are not there. Until 2026-12-16 the server read the boxes a
+  Gemma model writes in its own format x first, though that format is y first, so its box figures here may be too low. They
+  have not been measured again.
 - **The 8–9B models:** they need about 6.5–7 GB and get 4 GB beside Grounding DINO. Ollama runs the rest on the CPU,
   and a capture takes about 1.5 minutes: past the server's 55 s limit (`OLLAMA_TIMEOUT_MS`), so their times were taken
   straight from Ollama with the same request. On this GPU they would need the Grounding DINO service stopped, and the
