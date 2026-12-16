@@ -1684,7 +1684,7 @@ test('source shape: what the server says about a frame reaches the Place the pag
 test('source shape: New place asks not to be queued, reads the answer as a Place, and refuses a queued one in words', () => {
   const main = mainSource()
   // POST /projects from New place (src/project/place-list.ts createPlace, src/ui/fp/home-screen.ts).
-  assert.match(main, /sendNewPlace: \(body\) => fetch\(apiUrl\('\/projects'\), \{\n\s+method: 'POST',\n\s+headers: \{ 'Content-Type': 'application\/json', \.\.\.noQueueHeaders\(\) \},\n\s+body,\n\s+\}\)\.catch\(\(\) => null\),/)
+  assert.match(main, /sendNewPlace: \(body, signal\) => fetch\(apiUrl\('\/projects'\), \{\n\s+method: 'POST',\n\s+headers: \{ 'Content-Type': 'application\/json', \.\.\.noQueueHeaders\(\) \},\n\s+body,\n\s+\.\.\.\(signal \? \{ signal \} : \{\}\),\n\s+\}\)\.catch\(\(\) => null\),/)
   const list = readFileSync(new URL('../../../src/project/place-list.ts', import.meta.url), 'utf8')
   assert.match(list, /const created = response \? await readCreatedPlace\(response\)/)
   const home = readFileSync(new URL('../../../src/ui/fp/home-screen.ts', import.meta.url), 'utf8')

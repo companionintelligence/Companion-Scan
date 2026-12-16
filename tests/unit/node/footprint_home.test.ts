@@ -396,6 +396,33 @@ test('offline, the list is the phone\'s copy, with the frame calibrated here', a
   assert.deepEqual(refused.failure, { status: 401 }, 'a status the server gave is kept, so Home can say it asks for a sign-in')
 })
 
+test('a room that goes to the server with a scan is in its place, online and offline and not in the phone\'s copy', async () => {
+  const study = { projectId: 'home', area: { areaId: 'area-study', name: 'Study', kind: 'room' as const, parentAreaId: null } }
+  const site = { areaId: 'home-site', name: 'Home', kind: 'site' as const, parentAreaId: null }
+  const home = { ...place('home', 'Home'), areas: [site] } as unknown as Project
+  const order: string[] = []
+  const store = memoryStore()
+  const online = await listPlaces(store as never, async () => {
+    order.push('list')
+    return { ok: true, places: [home, place('workshop', 'Workshop')] }
+  }, async () => {
+    order.push('rooms')
+    return [study]
+  })
+  const names = (project: Project | undefined) => (project?.areas ?? []).map((area) => area.name)
+  assert.deepEqual(names(online.places[0]), ['Home', 'Study'])
+  assert.ok(!names(online.places[1]).includes('Study'))
+  assert.ok(!store.written.some((written) => names(written).includes('Study')), 'a scan deleted before it is sent leaves no room behind')
+  assert.deepEqual(order, ['rooms', 'list'], 'a room sent between the two is in the list')
+
+  const offline = await listPlaces(memoryStore([home]) as never, async () => ({ ok: false, places: [] }), async () => [study])
+  assert.deepEqual(names(offline.places[0]), ['Home', 'Study'])
+  const waiting = [{ projectId: 'home', areaId: 'area-study', waits: true }]
+  assert.deepEqual(homeModel(offline.places[0]!, null, waiting).rooms.map((room) => [room.name, room.waiting]), [['Study', 1]])
+  const unread = await listPlaces(memoryStore([home]) as never, async () => ({ ok: false, places: [] }), async () => { throw new Error('no outbox') })
+  assert.deepEqual(names(unread.places[0]), ['Home'])
+})
+
 test('New place sends a name, what the place is used as and where the phone is, as a building, and is never queued', async () => {
   const bodies: string[] = []
   const store = memoryStore()

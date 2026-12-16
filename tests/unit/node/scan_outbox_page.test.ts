@@ -377,9 +377,12 @@ test('the page keeps the fetch from before the page queue, and only the writer p
   const pageQueue = main.indexOf('installPageUploadQueue({ flush: !readOnlyScanner')
   assert.ok(scanFetch > 0, 'the outbox takes the fetch the page had')
   assert.ok(scanFetch < pageQueue, 'before the page queue is put in front of it, so a native shell\'s queue never holds a scan')
-  assert.match(main, /const openOutbox = \(\): void => \{\n\s*if \(outboxOpening \|\| readOnlyScanner \|\| appHasNoServer\(\)\) return\n\s*outboxOpening = true\n\s*void openScanOutbox\(\{\n\s*fetch: scanFetch,\n\s*notify: showQueueNotice,\n\s*synced: \(filename, objectIds\) => \{\n\s*announceScanUploaded\(filename, objectIds\)\n\s*void clearWalks\(\)\n\s*\},\n\s*\}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
+  assert.match(main, /const openOutbox = \(\): void => \{\n\s*if \(outboxOpening \|\| readOnlyScanner \|\| appHasNoServer\(\)\) return\n\s*outboxOpening = true\n\s*const opening = openScanOutbox\(\{\n\s*fetch: scanFetch,\n\s*notify: showQueueNotice,\n\s*synced: \(filename, objectIds\) => \{\n\s*announceScanUploaded\(filename, objectIds\)\n\s*void clearWalks\(\)\n\s*\},\n\s*\}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
   // At boot and when a phone app connects its first server: that does not load the page again.
   assert.match(main, /\n  openOutbox\(\)\n(?:\s*\/\/.*\n)*\s*globalThis\.addEventListener\(SCAN_SERVER_CHANGE_EVENT, openOutbox\)/)
+  // Home's first read waits for it, so a room that is only on this phone is there when a save's reload opens it.
+  assert.match(main, /outboxOpened = Promise\.race\(\[opening, /)
+  assert.match(main, /waitingRooms: async \(\) => \{\n\s*await outboxOpened\n\s*return waitingRooms\(\)\n/)
   // Home's Waiting to send is the outbox's: read again whenever a row changes (src/ui/fp/home-screen.ts).
   assert.match(main, /scanOutbox = outbox\n\s*outbox\.subscribe\(\(\) => \{ void homeScreen\?\.refresh\(\) \}\)/)
 })
@@ -405,6 +408,8 @@ test('the export keeps the scan in the outbox when there is one, and keeps the o
   assert.ok(outbox > 0 && legacy > outbox, 'the outbox is asked first; the direct upload is the fallback')
   assert.match(gltf, /scanKey: scanEntry\?\.scanId \?\? null/)
   assert.match(gltf, /\.\.\.\(data\.walk \? \{ walk: data\.walk \} : \{\}\)/)
+  // Every export of the walk brings its new room, an autosave made after a save that kept nothing included.
+  assert.match(gltf, /\.\.\.\(scanEntry\?\.projectId && scanEntry\.newArea \? \{ newRoom: \{ projectId: scanEntry\.projectId, area: scanEntry\.newArea \} \} : \{\}\)/)
   assert.match(gltf, /if \(kept\.outcome === 'queued' && kept\.heldForSignIn\) return \{ outcome: 'queued-offline', keptOnDevice: true, heldForSignIn: true \}/)
   assert.match(gltf, /if \(kept\.outcome === 'queued'\) return \{ outcome: 'queued-offline', keptOnDevice: true \}/)
 })

@@ -96,7 +96,7 @@ import {
   whenFramesSettled,
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
-import type { CalibrationReferencePhoto, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
+import type { CalibrationReferencePhoto, PlaceArea, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
 import { writeStatus, type StatusPriority } from './ui/status-line'
@@ -110,12 +110,12 @@ import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/
 import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
 import { deviceModelSource } from './ui/fp/device-model.ts'
 import { openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
-import { roomNamed, type WalkKind } from './ui/fp/room-name.ts'
+import type { WalkKind } from './ui/fp/room-name.ts'
 import { openScansOnPhone, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
 import { fpFootprint, type FootprintRoom } from './ui/fp/footprint.ts'
 import { SETTINGS_COPY } from './ui/fp/settings-copy.ts'
 import { cantReach } from './ui/fp/share-copy.ts'
-import { SIGN_IN_WAIT, type ScanOutboxRecord, type UploadProgress } from './capture/scan-outbox.ts'
+import { ROOM_ANSWER_MS, rowRoom, SIGN_IN_WAIT, waitingRoomsOf, type ScanOutboxRecord, type UploadProgress } from './capture/scan-outbox.ts'
 import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn, systemBrowser } from './shared/shell-sign-in'
 import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
@@ -152,6 +152,7 @@ import { LOW_CONFIDENCE } from './viewer/scan-health.ts'
 import { segmentOfOutline } from './viewer/schematic-map.ts'
 import { serverBuilds3d, serverStages } from './shared/server-capabilities.ts'
 import type { WaitingScan } from './project/home-model.ts'
+import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
 import { apiBase, apiCredentials, apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
@@ -439,10 +440,12 @@ async function main() {
   // Only the writer page keeps and sends scans (src/shared/scanner-lock.ts), and only where there is a Scan server to send
   // them to: a phone app with no server keeps the model instead (src/ui/kept-models.ts). Elsewhere nothing here runs.
   let outboxOpening = false
+  /** Settles once the outbox is open, or after 3 s without it: Home's first read asks it for the scans and rooms it holds. */
+  let outboxOpened: Promise<unknown> = Promise.resolve()
   const openOutbox = (): void => {
     if (outboxOpening || readOnlyScanner || appHasNoServer()) return
     outboxOpening = true
-    void openScanOutbox({
+    const opening = openScanOutbox({
       fetch: scanFetch,
       notify: showQueueNotice,
       synced: (filename, objectIds) => {
@@ -457,6 +460,7 @@ async function main() {
       void homeScreen?.refresh()
       void clearWalks()
     })
+    outboxOpened = Promise.race([opening, new Promise((resolve) => setTimeout(resolve, 3_000))])
   }
   openOutbox()
   // A phone app connects its first server without loading the page again (the first run, Home's Connect, Settings). The
@@ -704,6 +708,7 @@ async function main() {
   void checkStorageQuota(store, overlay)
   const projectStore = new ProjectStore()
   outboxScanName = async (row) => {
+    if (row.newRoom) return row.newRoom.area.name
     const entry = row.scanKey ? await projectStore.getScan(row.scanKey) : null
     if (!entry?.projectId || !entry.areaId) return null
     const place = await projectStore.getProject(entry.projectId)
@@ -739,10 +744,15 @@ async function main() {
       rebuilds: () => (appHasNoServer() ? Promise.resolve('unknown' as const) : serverBuilds3d()),
       serverName: () => serverName(new URL(apiUrl('/'), location.href).href),
       waiting: () => unsentScans(projectStore),
-      sendNewPlace: (body) => fetch(apiUrl('/projects'), {
+      waitingRooms: async () => {
+        await outboxOpened
+        return waitingRooms()
+      },
+      sendNewPlace: (body, signal) => fetch(apiUrl('/projects'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
         body,
+        ...(signal ? { signal } : {}),
       }).catch(() => null),
       patch: (path) => fetch(apiUrl(path), {
         method: 'PATCH',
@@ -2642,8 +2652,9 @@ async function main() {
     const ended: WalkEnd = { sheet, name, server, areaId: null, placeOf, setPlace, closing: null }
     try {
       const place = await placeForSave(placeOf(), setPlace)
-      ended.areaId = await roomForSave(place, name, setPlace)
-      await fileWalk(place, ended.areaId, name)
+      const room = await roomForWalk(place, name, setPlace)
+      ended.areaId = room?.areaId ?? null
+      await fileWalk(place, room, name)
       // With Room on, RoomPlan takes the room first, and the save carries it.
       await captureRoomForScan()
     } catch (error) {
@@ -2661,7 +2672,7 @@ async function main() {
     sheet: FinishSheet
     name: string
     server: string | null
-    /** The room it saved into, whose page opens after it; null for none (a thing, or a room that couldn't be made offline). */
+    /** The room it saved into, whose page opens after it; null for none (a thing, or a room its place didn't take). */
     areaId: string | null
     placeOf: () => Project | null
     setPlace: (place: Project) => void
@@ -2672,30 +2683,43 @@ async function main() {
   /** The place a save goes into: the one shown or picked, or Home, made now on a first save (decision 2). */
   async function placeForSave(place: Project | null, setPlace: (place: Project) => void): Promise<Project | null> {
     if (place || appHasNoServer()) return place
-    // Offline, Home can't be made: the scan saves with no place and Home lists it under Not in a place.
-    const home = (await homeScreen?.createHome()) ?? null
+    // Offline, Home can't be made: the scan saves with no place and Home lists it under Not in a place. The server has 10 s
+    // to answer, because the walk is only in memory until then.
+    const home = (await homeScreen?.createHome(AbortSignal.timeout(ROOM_ANSWER_MS))) ?? null
     if (home) setPlace(home)
     return home
   }
 
-  /** The room a walk saves into: none for an Object walk, else roomInPlace's. */
-  async function roomForSave(place: Project | null, name: string, setPlace: (place: Project) => void): Promise<string | null> {
-    return walkKind === 'object' ? null : roomInPlace(place, name, setPlace)
+  /**
+   * The room a walk saves into: none for an Object walk, or with no name or place. A new one isn't asked of the server here.
+   * The scan is kept on the phone first and brings it (src/project/new-room.ts). With no outbox to bring it, the place is
+   * written now, as roomInPlace does.
+   */
+  async function roomForWalk(place: Project | null, name: string, setPlace: (place: Project) => void): Promise<{ areaId: string, area?: PlaceArea } | null> {
+    if (walkKind === 'object' || !place || !name) return null
+    if (!scanOutbox) {
+      const areaId = await roomInPlace(place, name, setPlace)
+      return areaId ? { areaId } : null
+    }
+    // A save that kept nothing left the walk with its new room: saved again under that name, it is the same room.
+    const entry = sessionScanEntry
+    const own = entry?.projectId && entry.newArea ? [{ projectId: entry.projectId, area: entry.newArea }] : []
+    return roomForSave(place, name, [...await waitingRooms(), ...own])
   }
 
   /**
    * The room a name saves into (ADR 0001: a room is an area of the place): the place's room of that name, or one added
-   * now. Null for none: no name, no place, or a place that couldn't be written. Finish, Tripod, Video and Photos share it
-   * (0014).
+   * now. Null for none: no name, no place, or a place that couldn't be written. Tripod, Video and Photos save with it
+   * (0014): the server refuses a capture that names a room its place doesn't have.
    */
   async function roomInPlace(place: Project | null, name: string, setPlace: (place: Project) => void): Promise<string | null> {
     if (!place || !name) return null
-    const known = roomNamed((place.areas ?? []).filter((area) => area.kind !== 'site'), name)
-    if (known) return known.areaId
-    const added = (await homeScreen?.addRoom(place, name)) ?? null
+    const room = roomForSave(place, name, await waitingRooms())
+    if (!room.area) return room.areaId
+    const added = (await homeScreen?.addRoom(place, room.area)) ?? null
     if (!added) return null
-    setPlace(added.place)
-    return added.areaId
+    setPlace(added)
+    return room.areaId
   }
 
   /**
@@ -2713,7 +2737,7 @@ async function main() {
   }
 
   /** The walk's scan entry names its place and room before the export reads it, so the scan is sent with them. */
-  async function fileWalk(place: Project | null, areaId: string | null, name: string): Promise<void> {
+  async function fileWalk(place: Project | null, room: { areaId: string, area?: PlaceArea } | null, name: string): Promise<void> {
     const entry = await ensureSessionScanEntry()
     const projectId = place?.projectId ?? null
     const moved = (entry.projectId ?? null) !== projectId
@@ -2732,8 +2756,10 @@ async function main() {
       if (moved) entry.areaId = null
       if (name) entry.name = name
     } else {
-      entry.areaId = areaId
+      entry.areaId = room?.areaId ?? null
     }
+    if (room?.area) entry.newArea = room.area
+    else delete entry.newArea
     await projectStore.updateScan(entry).catch((error: unknown) => console.warn('[finish] the scan entry keeps what it had:', error))
     // Home opens on the place the scan went into.
     if (place && helperProjectId === null) rememberPlaceSelection(place.projectId)
@@ -2836,6 +2862,9 @@ async function main() {
   async function showOutcome(end: WalkEnd, outcome: FinishOutcome): Promise<void> {
     const { sheet, name } = end
     const server = end.server ?? ''
+    // The place may have filed the scan in its own room of that name, or in none.
+    const row = await walkOutboxRow()
+    if (row?.newRoom) end.areaId = rowRoom(row) ?? null
     if (outcome === 'uploaded') {
       const remember = (): void => rememberSave(end, 'uploaded', true)
       remember()
@@ -2870,7 +2899,6 @@ async function main() {
       sheet.ended({ kind: 'kept-model', name: roomToOpen(end), open: () => { void goHome(end, remember) } })
       return
     }
-    const row = await walkOutboxRow()
     if (outcome === 'queued' && !(row && rowRefused(row))) {
       const remember = (): void => rememberSave(end, 'queued', true)
       remember()
@@ -2910,6 +2938,7 @@ async function main() {
     // retry() starts the send; the pass it starts is the one flush() waits for.
     await outbox.flush('retry')
     const after = (await outbox.list().catch(() => [] as ScanOutboxRecord[])).find((candidate) => candidate.localId === row.localId) ?? null
+    if (after?.newRoom) end.areaId = rowRoom(after) ?? null
     if (!after || after.state === 'synced') {
       const remember = (): void => rememberSave(end, 'uploaded', true)
       remember()
@@ -4504,13 +4533,19 @@ function scanServerOrigin(): string {
   return new URL(apiUrl('/'), location.href).origin
 }
 
-/** The place and room of each scan this phone keeps and hasn't sent, from its scan entry. */
+/** The rooms the scans on this phone bring to their places. None before the outbox is open. */
+async function waitingRooms(): Promise<NewRoom[]> {
+  return scanOutbox ? waitingRoomsOf(await scanOutbox.list().catch(() => [])) : []
+}
+
+/** The place and room of each scan this phone keeps and hasn't sent, from its scan entry and what its place answered. */
 async function unsentScans(projectStore: ProjectStore): Promise<WaitingScan[]> {
   if (!scanOutbox) return []
   const rows = (await scanOutbox.list()).filter((row) => row.state !== 'synced')
   return Promise.all(rows.map(async (row): Promise<WaitingScan> => {
     const entry = row.scanKey ? await projectStore.getScan(row.scanKey).catch(() => null) : null
-    return { projectId: entry?.projectId ?? null, areaId: entry?.areaId ?? null, ...(row.state === 'uploading' ? { sending: true } : {}), ...(scanWaits(row) ? { waits: true } : {}) }
+    const room = rowRoom(row)
+    return { projectId: entry?.projectId ?? null, areaId: room !== undefined ? room : entry?.areaId ?? null, ...(row.state === 'uploading' ? { sending: true } : {}), ...(scanWaits(row) ? { waits: true } : {}) }
   }))
 }
 

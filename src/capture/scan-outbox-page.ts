@@ -10,11 +10,13 @@ import { apiUrl } from '../shared/api-base.ts'
 import { CROP_FIELD_PREFIX } from '../shared/scan-crops.ts'
 import { SCAN_OUTBOX_DB_NAME } from '../shared/storage-keys.ts'
 import { ROOM_PLAN_PART } from '../world/room-plan.ts'
-import { noQueueHeaders } from '../project/frame-sync.ts'
+import { browserFrameSyncEnv, noQueueHeaders } from '../project/frame-sync.ts'
+import { addRoomToPlace } from '../project/new-room.ts'
 import { RETRY_HELD_EVENT, type QueueNotice } from '../page-upload-queue.ts'
 import {
   createScanOutbox,
   OUTBOX_RETRY_MS,
+  ROOM_ANSWER_MS,
   UPLOAD_KEY_HEADER,
   UPLOAD_PATH,
   UPLOAD_TIMEOUT_MS,
@@ -250,6 +252,8 @@ export async function openScanOutbox(options: ScanOutboxPageOptions): Promise<Sc
     store: askingForPersistence(store),
     send: (body, filename, uploadKey, onProgress) =>
       onProgress ? sendScanWithProgress(body, filename, uploadKey, onProgress) : sendScan(options.fetch, body, filename, uploadKey),
+    // With the fetch the scan is sent with, so no queue keeps the write of a room its scan has yet to follow.
+    addRoom: (room) => addRoomToPlace(room, { ...browserFrameSyncEnv(), fetchFn: options.fetch, requestTimeoutMs: ROOM_ANSWER_MS }),
     online: () => typeof navigator === 'undefined' || navigator.onLine !== false,
     now: () => Date.now(),
     random: () => Math.random(),

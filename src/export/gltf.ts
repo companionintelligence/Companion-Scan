@@ -907,6 +907,7 @@ async function uploadToServer(
         autoSaved,
         objectIds,
         ...(data.walk ? { walk: data.walk } : {}),
+        ...(scanEntry?.projectId && scanEntry.newArea ? { newRoom: { projectId: scanEntry.projectId, area: scanEntry.newArea } } : {}),
         body: {
           glb: new Uint8Array(buffer),
           metadata,

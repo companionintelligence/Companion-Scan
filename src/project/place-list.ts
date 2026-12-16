@@ -12,6 +12,7 @@
 import type { GeoPose, PlaceKind, Project } from '../world/types.ts'
 import { fetchPlaceList, type PlaceListFailure, preferHigherRevision, readCreatedPlace, withPendingFrame } from './frame-sync.ts'
 import { NEW_PLACE_DEFAULT_TYPE } from './new-place-type.ts'
+import { type NewRoom, withWaitingRooms } from './new-room.ts'
 import type { ProjectStore } from './project-store.ts'
 
 /** The place the server files scans under when none was chosen (`DEFAULT_PROJECT` in server/main.ts). */
@@ -31,12 +32,16 @@ type PlaceStore = Pick<ProjectStore, 'listProjects' | 'updateProject' | 'getProj
  * The places, newest change first, from the server when it answers and from the phone's copy when it doesn't. Each is
  * the place as the scanner works with it, as the place a visit starts on is (`resolveInitialPlace`, ./frame-sync.ts):
  * the frame of the higher revision of the server's copy and the phone's, and a frame calibrated here that hasn't reached
- * the server yet stands in for it (`withPendingFrame`).
+ * the server yet stands in for it (`withPendingFrame`). A room named here that goes to the server with its scan is in it
+ * too (`withWaitingRooms`). The phone's copy of the place has neither.
  */
 export async function listPlaces(
   store: PlaceStore | null,
   list: () => ReturnType<typeof fetchPlaceList> = fetchPlaceList,
+  waitingRooms: () => Promise<readonly NewRoom[]> = async () => [],
 ): Promise<PlaceListing> {
+  // Read before the server's list: the other way round, a room sent in between would be in neither.
+  const rooms = await waitingRooms().catch(() => [])
   const read = await list()
   const waiting = store ? await store.listPendingFrames().catch(() => []) : []
   if (read.ok) {
@@ -47,13 +52,13 @@ export async function listPlaces(
       // copy: the place keeps the server's updatedAt, which a later write names (TAM-7). A write that fails costs only
       // the offline list.
       await store?.updateProject({ ...place }).catch(() => undefined)
-      return withPendingFrame(preferHigherRevision(place, mirror), waiting)
+      return withWaitingRooms(withPendingFrame(preferHigherRevision(place, mirror), waiting), rooms)
     }))
     return { places, offline: false, failure: null }
   }
   const kept = store ? await store.listProjects().catch(() => [] as Project[]) : []
   return {
-    places: kept.filter((place) => place.projectId !== UNASSIGNED_PLACE_ID).map((place) => withPendingFrame(place, waiting)),
+    places: kept.filter((place) => place.projectId !== UNASSIGNED_PLACE_ID).map((place) => withWaitingRooms(withPendingFrame(place, waiting), rooms)),
     offline: true,
     failure: read.failure ?? { status: null },
   }

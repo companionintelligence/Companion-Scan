@@ -42,6 +42,12 @@ records why a large body does not go through that queue: it is held on the devic
   and the AR run. The record goes when every such row of it is on the server and no thing or photo in it is from another
   run. Delete in "Scans on this phone" takes the record too. A walk that was only autosaved, never saved or saved by a
   build that marked no rows stays.
+- A scan saved into a room its place doesn't have yet carries the room in its row (`newRoom`, added 2026-12-16,
+  `src/project/new-room.ts`). Just before the first send the outbox adds the room to the place under the id the phone gave
+  it. The sidecar then names the room the place answered with. No answer in 10 s, or a 401, leaves the scan waiting with
+  its room. A place that takes no room gets the scan without one, so a room never keeps a scan off the server. Before
+  this, the room was written before the export: offline its name was lost and a server that didn't answer kept the walk in
+  memory for about 50 s.
 - The server admits the `Idempotency-Key` header across origins, because a native shell's upload is cross-origin.
 - A phone app with no Scan server (the store reviewer's build) opens no outbox, and keeps its model on the phone as it
   did. Connecting the first server opens it without loading the page again, so the first walk after that is kept too.
