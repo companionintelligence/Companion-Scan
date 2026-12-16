@@ -5,6 +5,7 @@
  * Run: npm run test:native-ar
  */
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { PART_BYTES, canKeepModels, keepModel, listKeptModels, roomFileName, shareKeptModel } from '../../../src/ui/kept-models.ts'
 import type { RoomPlanRoom } from '../../../src/world/types.ts'
@@ -65,7 +66,7 @@ test('keepModel: without a room only the model is written, and a part that fails
   })
 })
 
-test('canKeepModels: a plugin without the method (Android) keeps nothing', async () => {
+test('canKeepModels: a plugin without the method (older builds) keeps nothing', async () => {
   await inApp({}, async () => {
     assert.equal(canKeepModels(), false)
     await assert.rejects(keepModel(new ArrayBuffer(3), 'a.glb', null))
@@ -90,4 +91,17 @@ test('shareKeptModel: the model and its room are offered together', async () => 
   await inApp({ shareKeptFiles: async ({ names }: { names: string[] }) => { shared.push(names) } }, () => shareKeptModel('a.glb'))
   assert.deepEqual(shared, [['a.glb', roomFileName('a.glb')]])
   assert.equal(roomFileName('a.glb'), 'a.roomplan.json')
+})
+
+test('the Android ScanAR plugin implements the complete kept-model bridge with read-only sharing', () => {
+  const plugin = readFileSync(new URL('../../../mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARPlugin.java', import.meta.url), 'utf8')
+  for (const method of ['writeKeptFile', 'listKeptFiles', 'shareKeptFiles', 'deleteKeptFiles']) {
+    assert.match(plugin, new RegExp('@PluginMethod\\s+public void ' + method + '\\(PluginCall call\\)'))
+  }
+  assert.match(plugin, /getFilesDir\(\)/)
+  assert.match(plugin, /FileProvider\.getUriForFile/)
+  assert.match(plugin, /FLAG_GRANT_READ_URI_PERMISSION/)
+  assert.doesNotMatch(plugin, /FLAG_GRANT_WRITE_URI_PERMISSION/)
+  const paths = readFileSync(new URL('../../../mobile/android/app/src/main/res/xml/file_paths.xml', import.meta.url), 'utf8')
+  assert.match(paths, /<files-path name="kept_models" path="scans\/"\s*\/>/)
 })

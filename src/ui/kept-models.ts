@@ -1,6 +1,6 @@
 /**
  * The 3D models a phone app keeps itself when it has no Scan server to send them to: the scan's GLB, and the room
- * RoomPlan took as JSON beside it, written and shared by the ScanAR plugin (ScanARPlugin+Models.swift, iOS only). The
+ * RoomPlan took as JSON beside it, written and shared by the ScanAR plugin (KeptModels.java and ScanARPlugin+Models.swift). The
  * start screen lists them, each with Share and Delete.
  */
 import { scanARPlugin, type NativeKeptFile } from '../ar/native-bridge.ts'
@@ -15,7 +15,7 @@ export const PART_BYTES = 768 * 1024
 /** Said where a kept model is shared: its GLB records the walk's position, in the scene's extras (src/export/gltf.ts). */
 export const MODEL_LOCATION_NOTE = 'If location was on, the model file includes where it was scanned.'
 
-/** Whether this app can keep a model on the phone: the iOS app. */
+/** Whether this app can keep a model on the phone, even without an AR session. */
 export function canKeepModels(): boolean {
   return typeof scanARPlugin()?.writeKeptFile === 'function'
 }
@@ -83,7 +83,7 @@ export function mountKeptModels(doc: Document = document): void {
 async function openKeptModels(changed: () => void, doc: Document): Promise<void> {
   const models = await listKeptModels()
   const intro = doc.createElement('p')
-  intro.textContent = `Saved by walks with no Scan server. Share one to keep a copy somewhere else. ${MODEL_LOCATION_NOTE}`
+  intro.textContent = `These models stay on this phone. Share a model to save a copy elsewhere. ${MODEL_LOCATION_NOTE}`
   const rows = models.map((model) => {
     const row = doc.createElement('div')
     row.className = 'cs-notice kept-model'
@@ -114,11 +114,12 @@ async function openKeptModels(changed: () => void, doc: Document): Promise<void>
         await deleteKeptModel(model.name)
         row.remove()
         changed()
+        if (!dialog.querySelector('.kept-model')) dialog.close()
       }).catch((error: unknown) => console.warn('[kept models] could not delete', error))
     })
     actions.append(share, remove)
     row.append(label, actions)
     return row
   })
-  openShellDialog('3D models on this phone', [intro, ...rows], doc)
+  const dialog = openShellDialog('3D models on this phone', [intro, ...rows], doc)
 }

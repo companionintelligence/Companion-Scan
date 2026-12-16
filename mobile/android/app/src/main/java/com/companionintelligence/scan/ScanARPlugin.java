@@ -2,6 +2,7 @@ package com.companionintelligence.scan;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -13,10 +14,13 @@ import android.opengl.GLSurfaceView;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Size;
 import android.view.ViewGroup;
 import android.webkit.WebView;
+
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -39,9 +43,14 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 
 /**
  * The ScanAR plugin on Android: ARCore, the native half of the web app's NativeARProvider
@@ -113,6 +122,105 @@ public class ScanARPlugin extends Plugin {
      * thread, so a start that a page reset overtook on its way there starts nothing. Written on the UI thread only.
      */
     private volatile int pageGeneration;
+
+    // Capacitor dispatches these calls on its plugin thread. Only opening the chooser needs the UI thread.
+    private KeptModels keptModels;
+
+    private KeptModels models() throws IOException {
+        if (keptModels == null) {
+            keptModels = new KeptModels(getContext().getFilesDir(), data -> Base64.decode(data, Base64.NO_WRAP));
+        }
+        return keptModels;
+    }
+
+    private static List<String> modelNames(PluginCall call) {
+        JSONArray names = call.getArray("names");
+        if (names == null || names.length() < 1 || names.length() > 2) throw new IllegalArgumentException();
+        List<String> result = new ArrayList<>();
+        for (int i = 0; i < names.length(); i++) {
+            if (!(names.opt(i) instanceof String)) throw new IllegalArgumentException();
+            result.add((String) names.opt(i));
+        }
+        return result;
+    }
+
+    @PluginMethod
+    public void writeKeptFile(PluginCall call) {
+        try {
+            models().write(call.getString("name"), call.getString("data"), call.getInt("index"), call.getBoolean("last"));
+            call.resolve();
+        } catch (IllegalArgumentException | IOException | SecurityException failure) {
+            call.reject("The model could not be written.");
+        }
+    }
+
+    @PluginMethod
+    public void listKeptFiles(PluginCall call) {
+        try {
+            SimpleDateFormat utc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            utc.setTimeZone(TimeZone.getTimeZone("UTC"));
+            JSONArray files = new JSONArray();
+            for (File file : models().list()) {
+                JSObject item = new JSObject();
+                item.put("name", file.getName());
+                item.put("bytes", file.length());
+                item.put("createdAt", utc.format(new Date(file.lastModified())));
+                files.put(item);
+            }
+            JSObject result = new JSObject();
+            result.put("files", files);
+            call.resolve(result);
+        } catch (IOException | SecurityException failure) {
+            call.reject("The models could not be listed.");
+        }
+    }
+
+    @PluginMethod
+    public void deleteKeptFiles(PluginCall call) {
+        try {
+            models().delete(modelNames(call));
+            call.resolve();
+        } catch (IllegalArgumentException | IOException | SecurityException failure) {
+            call.reject("The model could not be deleted.");
+        }
+    }
+
+    @PluginMethod
+    public void shareKeptFiles(PluginCall call) {
+        try {
+            Context context = getContext();
+            ArrayList<Uri> uris = new ArrayList<>();
+            for (File file : models().existing(modelNames(call))) {
+                uris.add(FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", file));
+            }
+            if (uris.isEmpty()) {
+                call.reject("No such model.");
+                return;
+            }
+            Intent send = new Intent();
+            if (uris.size() == 1) {
+                send.setAction(Intent.ACTION_SEND).setType("model/gltf-binary");
+                send.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+            } else {
+                send.setAction(Intent.ACTION_SEND_MULTIPLE).setType("*/*");
+                send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            }
+            ClipData clip = ClipData.newRawUri("Model", uris.get(0));
+            for (int i = 1; i < uris.size(); i++) clip.addItem(new ClipData.Item(uris.get(i)));
+            send.setClipData(clip);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            getActivity().runOnUiThread(() -> {
+                try {
+                    getActivity().startActivity(Intent.createChooser(send, "Share model"));
+                    call.resolve();
+                } catch (ActivityNotFoundException | SecurityException failure) {
+                    call.reject("The share sheet could not open.");
+                }
+            });
+        } catch (IllegalArgumentException | IOException | SecurityException failure) {
+            call.reject("The model could not be shared.");
+        }
+    }
 
     // ── Lifecycle ────────────────────────────────────────────────────────────
 

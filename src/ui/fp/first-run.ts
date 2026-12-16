@@ -21,6 +21,7 @@
  */
 import { phoneCodeButton, phonePairButton } from '../pair-entry.ts'
 import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
+import { canKeepModels } from '../kept-models.ts'
 import { simulationLink } from './simulation-link.ts'
 import { apiBase, appHasNoServer, isNativeShell, parseServerAddress, saveServerAddress, type ServerAddress } from '../../shared/api-base.ts'
 import { pendingCode, portalAddress } from '../../shared/portal-device-sign-in.ts'
@@ -548,11 +549,16 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
   const openNoServer = (): SheetHandle => {
     const setUp = fpButton(doc, { label: NO_SERVER_COPY.setUp, kind: 'primary', block: true })
     const without = fpButton(doc, { label: NO_SERVER_COPY.without, kind: 'secondary', block: true })
-    const body = h(doc, 'p', 'fp-t-body fp-sheet-text', {}, [NO_SERVER_COPY.body])
+    const local = !headset && canKeepModels()
+    const body = h(doc, 'p', 'fp-t-body fp-sheet-text', {}, [local
+      ? 'You can save a walk on this phone. Connect a Scan server for object names and 3D reconstruction.'
+      : NO_SERVER_COPY.body])
     const sheet = openSheet(doc, {
-      title: NO_SERVER_COPY.title,
+      title: local ? 'Scan without a server' : NO_SERVER_COPY.title,
       body: [body],
-      actions: [setUp, without, fpSheetNote(doc, headset ? HEADSET_WELCOME.note : NO_SERVER_COPY.note)],
+      actions: [setUp, without, fpSheetNote(doc, local
+        ? 'Your saved models stay on this phone until you share or delete them.'
+        : headset ? HEADSET_WELCOME.note : NO_SERVER_COPY.note)],
       className: 'fp-no-server',
       describedBy: body,
     })

@@ -258,6 +258,57 @@ test.describe('the first run', () => {
     await expect.poll(() => opened.length, { timeout: 15_000, message: 'a keyframe session opened on the server' }).toBeGreaterThan(0)
   })
 
+  test('Android private models survive relaunch, share only by request and delete only after confirmation', async ({ page, baseURL }) => {
+    await page.addInitScript(() => {
+      const files = [{ name: 'walk.glb', bytes: 1024, createdAt: '2026-12-16T08:00:00Z' }]
+      const calls: string[][] = []
+      Object.assign(window, { modelActions: calls, Capacitor: {
+        isNativePlatform: () => true, getPlatform: () => 'android',
+        Plugins: { ScanAR: {
+          writeKeptFile: async () => { throw new Error('No new scan in this test') },
+          listKeptFiles: async () => ({ files: [...files] }),
+          shareKeptFiles: async ({ names }: { names: string[] }) => { calls.push(['share', ...names]) },
+          deleteKeptFiles: async ({ names }: { names: string[] }) => { calls.push(['delete', ...names]); files.length = 0 },
+        } },
+      } })
+    })
+    const uploads: string[] = []
+    await page.route('https://localhost/**', async (route) => {
+      const url = new URL(route.request().url())
+      if (route.request().method() === 'POST') {
+        uploads.push(url.pathname)
+        await route.abort()
+        return
+      }
+      await route.fulfill({ response: await route.fetch({ url: `${new URL(baseURL!).origin}${url.pathname}${url.search}` }) })
+    })
+    const actions = () => page.evaluate(() => (window as unknown as { modelActions: string[][] }).modelActions)
+    await page.goto('https://localhost/?mock=xr8&firstrun=welcome')
+    await bootReady(page)
+    await page.getByRole('button', { name: 'No server yet?' }).click()
+    await expect(page.getByText('Scan without a server', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Try it without a server' }).click()
+    const models = page.getByRole('button', { name: '3D models on this phone (1)' })
+    await expect(models).toBeVisible()
+    await page.goto('https://localhost/?mock=xr8')
+    await bootReady(page)
+    await models.click()
+    const row = page.locator('.kept-model')
+    await expect(row).toHaveCount(1)
+    expect(await actions()).toEqual([])
+    await row.getByRole('button', { name: 'Share' }).click()
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await page.getByRole('button', { name: 'Keep it' }).click()
+    await expect(row).toBeVisible()
+    expect(await actions()).toEqual([['share', 'walk.glb', 'walk.roomplan.json']])
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await page.locator('#sheet-confirm').click()
+    await expect(models).toBeHidden()
+    await expect(row).toHaveCount(0)
+    expect(await actions()).toEqual([['share', 'walk.glb', 'walk.roomplan.json'], ['delete', 'walk.glb', 'walk.roomplan.json']])
+    expect(uploads).toEqual([])
+  })
+
   test('the first server opens the outbox without loading the page again, so the first walk is kept until it is sent', async ({ page, baseURL }) => {
     // The app's own bundle is https://localhost with no port. Only there does a page have no server at all, so the dev
     // page is served at that address, file by file.
