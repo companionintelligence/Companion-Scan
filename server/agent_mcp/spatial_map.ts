@@ -3,7 +3,7 @@ import { frameTagRevision } from '../../src/shared/quest-frame-tags.ts'
 import { cleanPolygon, isFiniteVec3, polygonArea } from '../../src/ar/scene-geometry.ts'
 import { identityMatrix, transformPoint } from '../../src/world/geo.ts'
 import type { FloorPlanFile, PlaceArea, WorldProject } from '../../src/world/types.ts'
-import { buildScenePlan, scenePlanSource } from '../floor_plan.ts'
+import { buildScenePlan, hasQuestFloorExtent, scenePlanSource } from '../floor_plan.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { areaFigure, figure, newestIds, round, type Basis, type Figure } from './answer_contract.ts'
 import {
@@ -87,6 +87,7 @@ function yScale(m: number[]): number | null {
 function addRooms(frame: SpatialFrame, input: ScanInput, areas: readonly PlaceArea[]) {
   const { scan, floorPlan } = input
   let plan: Partial<FloorPlanFile> | undefined = floorPlan?.plan
+  if (plan?.tool === 'scene-planes' && hasQuestFloorExtent(input.meta)) plan = undefined
   if (!plan?.rooms?.length) {
     const scene = scenePlanSource(input.meta)
     if (scene) plan = buildScenePlan(scene)

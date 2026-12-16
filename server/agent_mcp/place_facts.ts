@@ -31,7 +31,7 @@ import type { ScaleKind } from '../../src/world/scale-mode.ts'
 import type {
   FloorPlanFile, FloorPlanUnits, ObjectFacts, ObjectFactSources, ObjectPlacement, ScanManifest, Thing, ThingObservation, WorldProject,
 } from '../../src/world/types.ts'
-import { floorPlanUnitsFor, scenePlanSource } from '../floor_plan.ts'
+import { buildScenePlan, floorPlanUnitsFor, hasQuestFloorExtent, scenePlanSource } from '../floor_plan.ts'
 import { buildInventory, type InventoryCategorySource, type InventoryRow, type InventoryScan } from '../inventory.ts'
 import { legacyScanId } from '../scan_id.ts'
 import { CORE_LABELS } from '../prompt.ts'
@@ -831,10 +831,22 @@ export function estimateFloorArea(scans: readonly ScanInput[]): FloorAreaEstimat
   for (const input of scans) {
     const name = scanLabel(input.scan)
     const scan = input.scan.scanId
-    const fromPlan = floorPlanFigure(input, notes)
+    // A stored scene plan may predate the extent guard. Only use an independent, usable
+    // cloud measurement in preference to a fresh outline from the walls.
+    const extent = hasQuestFloorExtent(input.meta)
+    const fromPlan = !extent || input.floorPlan?.plan?.tool === 'floor-plan-worker' ? floorPlanFigure(input, notes) : null
     if (fromPlan) {
       perScan.push({ scan, name, area: fromPlan })
       if (input.floorPlan?.disclaimer) notes.push(input.floorPlan.disclaimer)
+      continue
+    }
+    if (extent) {
+      const scene = scenePlanSource(input.meta)
+      if (scene) {
+        const plan = buildScenePlan(scene)
+        notes.push(plan.disclaimer)
+        if (plan.areaM2) perScan.push({ scan, name, area: areaFigure(plan.areaM2, 'estimated', 'room-planes', 'low', [scan]) })
+      }
       continue
     }
     const planes = roomPlaneArea(input.meta)
