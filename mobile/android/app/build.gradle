@@ -49,7 +49,8 @@ android {
         if (forcedRuntimeSuffix) {
             applicationIdSuffix forcedRuntimeSuffix
         }
-        manifestPlaceholders = [authScheme: authScheme]
+        // ScanAR projects a portrait camera on phones. The WebXR shell instead follows the headset window.
+        manifestPlaceholders = [authScheme: authScheme, scanOrientation: forcedRuntime == 'webxr' ? 'unspecified' : 'portrait']
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // In step with the desktop app's version (scripts/native/check-versions.mjs). versionCode

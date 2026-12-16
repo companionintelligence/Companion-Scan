@@ -44,7 +44,9 @@ test('a build with a forced AR runtime takes that runtime\'s own name, icon, pac
   assert.match(gradle, /applicationIdSuffix forcedRuntimeSuffix/);
   assert.match(gradle, /forcedRuntime == '8thwall' \? '\.eighthwall'/);
   assert.match(gradle, /forcedRuntime == 'webxr' \? '\.webxr'/);
-  assert.match(gradle, /manifestPlaceholders = \[authScheme: authScheme\]/);
+  assert.match(gradle, /manifestPlaceholders = \[authScheme: authScheme, scanOrientation: forcedRuntime == 'webxr' \? 'unspecified' : 'portrait'\]/);
+  const appManifest = await readFile(path.join(here, '../android/app/src/main/AndroidManifest.xml'), 'utf8');
+  assert.ok(appManifest.includes('android:screenOrientation="${scanOrientation}"'), 'only WebXR follows the headset display');
   assert.match(gradle, /debug\.res\.srcDir "src\/runtime-\$\{forcedRuntime\}\/res"/);
   assert.match(gradle, /release\.res\.srcDir "src\/runtime-\$\{forcedRuntime\}\/res"/);
   const { AR_RUNTIMES } = await import('../../scripts/native/build-web.mjs');

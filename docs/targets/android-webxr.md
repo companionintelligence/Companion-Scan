@@ -132,13 +132,13 @@ scans you need before uninstalling the old app. The current package suffix is ch
 
 - **Not captured on any device.**
   - On the one Aura it was installed on, the WebView had no WebXR.
-  - It has not run on a PICO headset or an XR emulator.
+  - The [PICO emulator](pico.md#status) provided browser tracking without camera images or planes. Physical capture remains unverified.
 - **The ARCore notice shows** in Legal notices, though this build never starts ARCore, because the
   library is in the APK. Taking it out means the Android project must differ per build.
-- **The portrait lock** stays, as in every Android build. Changing it for this build alone needs a
-  manifest change behind a Gradle switch, kept in step with the web flag.
+- **Window sizing.** The WebXR package follows the host orientation. The phone and 8th Wall
+  packages retain their portrait camera layout. Check the headset panel and controller targets after resizing.
 - **Google Play.** The build is not published there. The manifest implies features, which
   `aapt2 dump badging` lists: `android.hardware.camera` (from `CAMERA`), `android.hardware.location`,
-  `android.hardware.screen.portrait` and `android.hardware.faketouch`. A store uses them to filter
+  and `android.hardware.faketouch`. A store uses them to filter
   devices. An `adb install` ignores them: the system does not check `uses-feature` at install.
 - **The identifiers are provisional**, as in [android-arcore.md](android-arcore.md#known-gaps).

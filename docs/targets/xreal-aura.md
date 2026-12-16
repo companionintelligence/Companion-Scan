@@ -156,7 +156,7 @@ the date, back into [Status](#status) and into
    - `adb shell getprop ro.build.version.release`, `ro.build.version.sdk` and `ro.product.model`;
    - `adb shell pm list features`, all of it: the XR feature names Android XR reports.
 2. **The panel.**
-   - Does the APK open as a panel in Home Space, and does the portrait panel fit the central part
+   - Does the APK open as a panel in Home Space, and does the panel fit the central part
      of the view?
    - Is its text readable at the clearest and the darkest dimming levels?
    - Does a pinch act as a tap?
@@ -193,9 +193,8 @@ the date, back into [Status](#status) and into
   - Still to do: a worn run, the camera's calibration, and the runtime.
 - **Not run:** no XR emulator has run here. Linux is not a listed host for the XR glasses emulator, which also needs a
   download of its own. On an Aura itself, the WebXR-only APK and 0003's probe have been installed (Status).
-- **The portrait panel:** whether it suits the glasses' view is check 2, and the build's portrait
-  lock stays until then.
-- **The build's own gaps** (the ARCore notice, the portrait lock, Google Play's implied features,
+- **Window sizing.** The WebXR package follows the host orientation. Check the panel on the glasses in step 2.
+- **The build's own gaps** (the ARCore notice, Google Play's implied features,
   the provisional identifiers) are on [android-webxr.md](android-webxr.md#known-gaps).
 
 ## Sources
