@@ -185,7 +185,7 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
     const message = handlers.picoOptions ? 'No server yet. Scans stay on this headset and nothing gets named.' : HOME_COPY.noServer
     return fpErrorCard(doc, { message, actions: [action('home-connect', HOME_COPY.connect, () => handlers.connect())], icon: 'info', banner: true, tone: 'neutral' })
   }
-  const message = serverProblemText(problem, state.serverName)
+  const message = serverProblemText(problem, state.serverName, handlers.picoOptions ? 'headset' : 'phone')
   switch (problem.kind) {
     case 'site-without-server':
       return fpErrorCard(doc, { message, actions: [action('home-set-up-server', SERVER_PROBLEM_COPY.setUpServer, () => handlers.setUpServer())], icon: 'info', banner: true, tone: 'neutral' })

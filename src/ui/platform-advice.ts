@@ -22,10 +22,7 @@ export function appShell(): AppShell {
   return null
 }
 
-/** A copy and recovery hint only. The WebXR probes still decide whether to try a live session. */
-export function isPicoHeadset(ua: string): boolean {
-  return /\bPICO(?:\b|\d|Browser|Neo)/i.test(ua)
-}
+export { isPicoHeadset } from '../shared/pico.ts'
 
 /**
  * Start a separate browser session with the headset's optional scene features.

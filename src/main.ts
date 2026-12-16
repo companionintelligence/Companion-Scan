@@ -3735,10 +3735,13 @@ async function main() {
   overlay.setStatus('Move the camera to start tracking…')
 
   // A scan streams camera frames by default (D15), in a Place or not, but only on a device that has agreed to it.
-  cameraFrames.autoStart()
-
-  // Photos are taken as the person walks unless they have turned that off.
-  if (!readOnlyScanner && autoCaptureWanted()) autoCapture.enable()
+  if (provider instanceof WebXRProvider && provider.trackingOnly) {
+    disableCaptureControls('Camera images unavailable in headset preview')
+  } else {
+    cameraFrames.autoStart()
+    // Photos are taken as the person walks unless they have turned that off.
+    if (!readOnlyScanner && autoCaptureWanted()) autoCapture.enable()
+  }
 
   overlay.setProgress(null)
 
