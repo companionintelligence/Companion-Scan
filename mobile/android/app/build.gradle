@@ -55,7 +55,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         // In step with the desktop app's version (scripts/native/check-versions.mjs). versionCode
         // goes up by one with every release.
-        versionCode 10
+        versionCode 11
         versionName "0.2.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
