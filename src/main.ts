@@ -117,7 +117,7 @@ import { SETTINGS_COPY } from './ui/fp/settings-copy.ts'
 import { cantReach } from './ui/fp/share-copy.ts'
 import { SIGN_IN_WAIT, type ScanOutboxRecord, type UploadProgress } from './capture/scan-outbox.ts'
 import { nativePositions } from './geo/native-position.ts'
-import { initShellSignIn } from './shared/shell-sign-in'
+import { initShellSignIn, systemBrowser } from './shared/shell-sign-in'
 import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
 import { openFirstRun, openServerSetUp, type FirstRunEnd } from './ui/fp/first-run.ts'
 import { openCantStart } from './ui/fp/cant-start.ts'
@@ -154,7 +154,7 @@ import { serverBuilds3d, serverStages } from './shared/server-capabilities.ts'
 import type { WaitingScan } from './project/home-model.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { openHelp } from './ui/help-page.ts'
-import { apiCredentials, apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { downloadFile } from './shared/download-file.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
@@ -191,7 +191,7 @@ import { helperPlace } from './shared/place-link.ts'
 import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { checkServer } from './ui/server-setting.ts'
-import { appShell } from './ui/platform-advice.ts'
+import { appShell, isPicoHeadset, picoBrowserUrl } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
 import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
 import { hasDebugFlag } from './shared/debug-flags'
@@ -263,7 +263,7 @@ const helperProjectId = helperPlace(location.search)
  * What Home's ways to scan run, set at the top of main(): the Video and Photos pages (openUpload) and the Tripod page
  * (openTripod). A walk is Scan a room's own handler (section 0 of main()).
  */
-const homeWays: { upload?: (kind: UploadKind) => void, tripod?: () => void, walk?: (tapped?: boolean) => void } = {}
+const homeWays: { connect?: () => void, upload?: (kind: UploadKind) => void, tripod?: () => void, walk?: (tapped?: boolean) => void } = {}
 /** Tripod's page while it is open (A27). */
 let tripodPage: TripodPage | null = null
 /** Whether the server builds rooms from a tripod: its report's colmap-poses stage, null until it answers (0014). */
@@ -3326,7 +3326,11 @@ async function main() {
     // AR. A phone that can't scan as you walk is remembered as one, so Home offers Tripod first from here on. Any other
     // failure may go on a second try, so Scan a room stays and starts on a page loaded again.
     startSpent = true
-    if (verdict.problem === 'no-live') setStartButtonState('unavailable', verdict.headline)
+    if (verdict.problem === 'no-live') {
+      // Replace the tentative support probe with what happened on the headset.
+      if (isPicoHeadset(navigator.userAgent)) applyPreflightToStartScreen(verdict)
+      else setStartButtonState('unavailable', verdict.headline)
+    }
     // Caught live 2026-08-26 on an XREAL companion device: navigator.xr
     // reported immersive-ar supported, but requestSession() rejected with
     // "The specified session configuration is not supported" because the
@@ -4263,6 +4267,8 @@ function showArHelp(reason: string, buildRuntime: string | null = null): void {
 
   if (nextStep) {
     el.textContent = nextStep
+  } else if (isPicoHeadset(ua)) {
+    el.textContent = 'Live tracking unavailable. Choose Other ways to scan for options on this headset.'
   } else if (isIOS) {
     el.innerHTML = 'To capture live in Safari, use the main scanner, or install '
       + '<a href="https://apps.apple.com/us/app/helloxr/id6757726359" class="scan-link-accent">HelloXR</a>.'
@@ -4713,7 +4719,9 @@ function mountHomePage(): void {
         return
     }
   }
+  homeWays.connect = connect
   home = mountHome(document, container, startButton, {
+    ...(isPicoHeadset(navigator.userAgent) ? { picoOptions: () => showCantStart('no-live') } : {}),
     // Settings (A31, 0005). Help and tips there opens today's overlay.
     settings: () => { openHomeSettings() },
     connect,
@@ -4920,9 +4928,16 @@ function showCantStart(problem: StartProblem): void {
       page.close()
       run()
     }
+    const shell = appShell()
+    const pico = problem === 'no-live' && isPicoHeadset(navigator.userAgent)
     const page = openCantStart(document, {
       problem,
-      shell: appShell(),
+      shell,
+      ...(pico ? { pico: {
+        url: picoBrowserUrl(shell, apiBase()),
+        open: shell === 'android' ? systemBrowser() : null,
+        connect: () => { page.close(); homeWays.connect?.() },
+      } } : {}),
       tried: triedLines(startTried),
       openSettings,
       tryAgain,

@@ -1,0 +1,82 @@
+import { test, expect, type Page } from '@playwright/test'
+import { SCAN_SERVER_KEY } from '../src/shared/storage-keys'
+
+// PICO OS 6.3 advertises immersive AR and VR even on an emulator that rejects both.
+test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 16; Pico-emulator OS6.3.0; wv) Mobile VR', serviceWorkers: 'block' })
+
+async function openScanner(page: Page, shell: boolean, server = '', advertised = true) {
+  await page.addInitScript(({ shell, server, key, advertised }) => {
+    const opened: string[] = []
+    Object.assign(window, { opened })
+    if (shell) {
+      if (server) localStorage.setItem(key, server)
+      Object.assign(window, { Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: { Browser: { open: async ({ url }: { url: string }) => {
+          opened.push(url)
+          throw new Error('No browser installed')
+        } } },
+      } })
+    }
+    Object.defineProperty(navigator, 'xr', { value: {
+      isSessionSupported: async () => advertised,
+      requestSession: async () => { throw new DOMException('Unsupported configuration', 'NotSupportedError') },
+    } })
+  }, { shell, server, key: SCAN_SERVER_KEY, advertised })
+  await page.route('https://scan.example/**', route => route.abort())
+  await page.goto('/?ar=webxr&onboarding=0&debug=pose#private')
+  await page.locator(advertised ? '#start-ar-btn' : '#home-pico-options').click()
+  await expect(page.locator('#cant-start')).toHaveAttribute('data-problem', 'no-live')
+  await expect(page.locator('#cant-start h1')).toHaveText('Live tracking unavailable')
+  await expect(page.locator('#ar-help')).not.toContainText('unproven')
+  await expect(page.locator('#home-ways-off-why')).not.toContainText('phone')
+  await expect(page.locator('#cant-start-tripod')).toHaveCount(0)
+}
+
+test('an explicit browser attempt uses only the configured origin and the headset entry point', async ({ page }) => {
+  await openScanner(page, true, 'https://scan.example')
+  const opened = () => page.evaluate(() => (window as Window & { opened?: string[] }).opened)
+  expect(await opened()).toEqual([])
+  await page.locator('#cant-start-browser').click()
+  expect(await opened()).toEqual(['https://scan.example/webxr.html?xrscene=on'])
+  await expect(page.locator('#cant-start [role="status"]')).toHaveText('Open this address in PICO Browser: https://scan.example/webxr.html?xrscene=on')
+  await expect(page.locator('#cant-start-simulation')).toBeVisible()
+})
+
+test('no server on the headset still allows a simulated room without live parameters', async ({ page }) => {
+  await openScanner(page, true)
+  await expect(page.locator('#cant-start-browser')).toHaveCount(0)
+  await expect(page.locator('#cant-start')).toContainText('PICO Browser')
+  await page.locator('#cant-start-simulation').click()
+  await expect(page.locator('body')).toHaveAttribute('data-sim-ready', /.+/, { timeout: 30_000 })
+  const practice = new URL(page.url())
+  expect(practice.hash).toBe('')
+  expect(practice.searchParams.get('simulation')).toBe('1')
+  expect([...practice.searchParams.keys()].filter(key => key !== 'scene')).toEqual(['simulation'])
+  await expect(page.locator('#sim-export')).toBeEnabled()
+})
+
+test('a headset browser never offers a recursive handoff', async ({ page }) => {
+  await openScanner(page, false)
+  await expect(page.locator('#cant-start-browser')).toHaveCount(0)
+  await expect(page.locator('#cant-start')).not.toContainText('PICO Browser')
+  await expect(page.locator('#cant-start-video')).toBeVisible()
+})
+
+test('a WebView without AR at boot also offers headset recovery', async ({ page }) => {
+  await openScanner(page, true, 'https://scan.example', false)
+  await expect(page.locator('#cant-start-browser')).toBeVisible()
+})
+
+test('the browser entry offers its own sign-in and keeps headset mode without promising tracking', async ({ page }) => {
+  await page.route('**/authenticate/pair/status', route => route.fulfill({ json: { enabled: true } }))
+  await page.route('**/authenticate/whoami', route => route.fulfill({ status: 401 }))
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'xr', { value: { isSessionSupported: async () => true } })
+  })
+  await page.goto('/webxr.html?xrscene=on')
+  await expect(page.locator('#xr-account')).toBeVisible()
+  await expect(page.locator('#xr-status')).toContainText('check live tracking')
+  await expect(page.locator('#btn-start')).toHaveAttribute('href', '/?xrscene=on&ar=webxr')
+})
