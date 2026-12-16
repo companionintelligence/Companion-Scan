@@ -7,6 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   Coach,
+  COACH_CATCHING_UP_EVERY_MS,
   COACH_CATCHING_UP_MS,
   COACH_COPY,
   COACH_HOLD_MS,
@@ -193,6 +194,26 @@ test('the server is said to be behind only after Auto held at its cap for 10 s',
   assert.equal(coach.update(signals({ unreadAtCap: true }), 10_000 + COACH_CATCHING_UP_MS).text, COACH_COPY.catchingUp)
   coach.update(signals(), 30_000)
   assert.equal(coach.update(signals({ unreadAtCap: true }), 40_000).text, COACH_COPY.keepGoing, 'the 10 s start again')
+})
+
+test('a server that stays behind is said for one hold, then not again for a minute, so the progress line is read', () => {
+  const coach = new Coach()
+  coach.update(signals({ walkMs: 0 }), 0)
+  const behind = signals({ unreadAtCap: true, verdict: 'ready' })
+  coach.update(behind, 10_000)
+  const said = 10_000 + COACH_CATCHING_UP_MS
+  assert.equal(coach.update(behind, said).text, COACH_COPY.catchingUp)
+  assert.equal(coach.update(behind, said + COACH_HOLD_MS - 1).text, COACH_COPY.catchingUp)
+  assert.equal(coach.update(behind, said + COACH_HOLD_MS).text, COACH_COPY.complete, 'the line under it has the plate again')
+  assert.equal(coach.update(behind, said + COACH_CATCHING_UP_EVERY_MS - 1).text, COACH_COPY.complete)
+  assert.equal(coach.update(behind, said + COACH_CATCHING_UP_EVERY_MS).text, COACH_COPY.catchingUp)
+  // The server caught up and fell behind again inside the minute: the line still waits its turn.
+  const again = said + COACH_CATCHING_UP_EVERY_MS
+  coach.update(signals(), again + COACH_HOLD_MS)
+  coach.update(behind, again + 10_000)
+  assert.equal(coach.update(behind, again + 10_000 + COACH_CATCHING_UP_MS).text, COACH_COPY.complete)
+  // Another line that takes its place early doesn't give the turn back.
+  assert.equal(coach.update(signals({ ...behind, notReaching: true }), again + 30_000).id, 'not-reaching')
 })
 
 test('Tracking slipped is said once, after the phone finds its place again', () => {
