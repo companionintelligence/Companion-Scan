@@ -13,8 +13,8 @@
  *    `local-floor` space, the frame of getPose() and of every detection);
  *  - copies the polygon (plane-local x, z) or the vertices and indices only when `lastChangedTime` changes;
  *  - folds `semanticLabel` onto the editor's tags (normalizeSceneLabel), keeping the raw string;
- *  - keeps a record the browser stops reporting: the scan keeps what was seen. The one exception is a room setup started
- *    from this session: once it has finished, what the next populated frame does not list was replaced, and goes.
+ *  - keeps temporarily missing geometry within one tracking epoch, except for replaced structural planes.
+ *    After room setup only the next populated frame's records survive. A frame shift requires fresh poses.
  * A labelled mesh that is neither the room mesh nor structure (a Space Setup table, couch, bed, screen...) is also a
  * SceneVolume: the upright box around its local bounds, with the mesh's id, so a detection adopted onto either names
  * the same scene object.
@@ -191,6 +191,22 @@ function movedEnough(from: ScenePose, to: ScenePose): boolean {
   return moveM > MOVED_M || turnDeg > TURNED_DEG
 }
 
+// Runtimes can reissue a surface under a new XRPlane identity. Compare its entire boundary in scan space,
+// allowing a different first vertex and winding. Equal-size patches elsewhere are separate observations.
+type Boundary = ReturnType<typeof planeOutline>
+function sameBoundary(left: Boundary, right: Boundary): boolean {
+  const n = left.length
+  if (n < 3 || right.length !== n) return false
+  const near = (i: number, j: number) => {
+    const [x, y, z] = left[i]!
+    const [u, v, w] = right[j]!
+    return Math.hypot(x - u, y - v, z - w) <= MOVED_M
+  }
+  return right.some((_, start) => near(0, start) && (
+    left.every((_, i) => near(i, (start + i) % n)) || left.every((_, i) => near(i, (start - i + n) % n))
+  ))
+}
+
 export class WebXRScene implements SceneCapability {
   private readonly session: XRSession
   private readonly prefix: string
@@ -203,6 +219,7 @@ export class WebXRScene implements SceneCapability {
   private readonly planeIds = new WeakMap<object, PlaneRecord>()
   private readonly meshIds = new WeakMap<object, MeshRecord>()
   private readonly planes = new Map<string, PlaneRecord>()
+  private distinctPlanes: PlaneRecord[] = []
   private readonly meshes = new Map<string, MeshRecord>()
   private readonly listeners = new Set<() => void>()
   private readonly rawLabelsSeen = new Set<string>()
@@ -210,6 +227,7 @@ export class WebXRScene implements SceneCapability {
   private nextPlane = 1
   private nextMesh = 1
   private keptVertices = 0
+  private epoch: number | null = null
   private lastReadMs: number | null = null
   private ended = false
   private disposed = false
@@ -248,7 +266,9 @@ export class WebXRScene implements SceneCapability {
    * provider's frame epoch now, which a record that changes is stamped with.
    */
   onFrame(frame: XRFrame, refSpace: XRSpace | null, timeMs: number, epoch: number): void {
-    if (this.ended || this.disposed || this.apiMissing || !refSpace) return
+    if (this.ended || this.disposed || this.apiMissing) return
+    if (epoch !== this.epoch) this.resample(epoch)
+    if (!refSpace) return
     if (this.lastReadMs !== null && timeMs - this.lastReadMs < this.readEveryMs) return
     this.lastReadMs = timeMs
     this.referenceSpaceName = this.referenceSpace() ?? this.referenceSpaceName
@@ -256,7 +276,7 @@ export class WebXRScene implements SceneCapability {
     const meshes = detected<XRMesh>(frame, 'detectedMeshes')
     if (!planes && !meshes) {
       // Planes and meshes may arrive later than the first frames, but a runtime with the API always has the sets.
-      if (this.planes.size === 0 && this.meshes.size === 0) {
+      if (this.nextPlane === 1 && this.nextMesh === 1) {
         this.apiMissing = true
         this.log('scene: the frames have neither detectedPlanes nor detectedMeshes, so this runtime gives no room structure')
       }
@@ -287,22 +307,53 @@ export class WebXRScene implements SceneCapability {
         }
       }
     }
-    for (const record of this.planes.values()) record.present = seenPlanes.has(record)
+    for (const record of this.planes.values()) {
+      const present = seenPlanes.has(record)
+      if (present !== record.present) changed = true
+      record.present = present
+    }
     for (const record of this.meshes.values()) record.present = seenMeshes.has(record)
     if (this.pruneMissing && (seenPlanes.size > 0 || seenMeshes.size > 0)) {
       this.pruneMissing = false
       if (this.prune()) changed = true
     }
     if (changed) {
+      this.refreshPlanes()
       this.logCounts()
       this.scheduleNotify(timeMs)
     }
   }
 
+  // Prefer current observations to missing ones. During a handover both identities can be live:
+  // track each until it disappears or moves, but expose the structure only once, even on that frame.
+  private refreshPlanes(): void {
+    const boundaries = new Map<string, Boundary[]>()
+    const duplicates = new Set<PlaneRecord>()
+    for (const present of [true, false]) {
+      for (const plane of this.planes.values()) {
+        if (plane.present !== present) continue
+        const label = plane.semanticLabel
+        if (plane.pose && label && isStructuralTag(label)) {
+          const outline = planeOutline(plane.pose, plane.polygon)
+          const prior = boundaries.get(label) ?? []
+          if (prior.some(other => sameBoundary(other, outline))) {
+            if (present) duplicates.add(plane)
+            else this.planes.delete(plane.id)
+            continue
+          }
+          prior.push(outline)
+          boundaries.set(label, prior)
+        }
+      }
+    }
+    // Preserve discovery order for selections and snapshots.
+    this.distinctPlanes = Array.from(this.planes.values()).filter(plane => !duplicates.has(plane))
+  }
+
   private readPlane(frame: XRFrame, plane: XRPlane, refSpace: XRSpace, epoch: number): { record: PlaneRecord; changed: boolean } {
     let record = this.planeIds.get(plane)
     let changed = false
-    if (!record) {
+    if (!record || !this.planes.has(record.id)) {
       record = {
         id: `plane-${this.prefix}-${this.nextPlane++}`,
         semanticLabel: null,
@@ -359,7 +410,7 @@ export class WebXRScene implements SceneCapability {
   private readMesh(frame: XRFrame, mesh: XRMesh, refSpace: XRSpace, epoch: number): { record: MeshRecord; changed: boolean } {
     let record = this.meshIds.get(mesh)
     let changed = false
-    if (!record) {
+    if (!record || !this.meshes.has(record.id)) {
       record = {
         id: `mesh-${this.prefix}-${this.nextMesh++}`,
         semanticLabel: null,
@@ -536,7 +587,7 @@ export class WebXRScene implements SceneCapability {
     let planes = 0
     let meshes = 0
     let volumes = 0
-    for (const record of this.planes.values()) if (record.pose && record.polygon.length >= 3) planes++
+    for (const record of this.distinctPlanes) if (record.pose && record.polygon.length >= 3) planes++
     for (const record of this.meshes.values()) {
       if (!record.pose || !record.boundsLocal) continue
       meshes++
@@ -601,7 +652,7 @@ export class WebXRScene implements SceneCapability {
     if (max <= 0) return []
     const out = this.overflow.splice(0, max)
     if (out.length >= max) return out
-    for (const record of this.planes.values()) {
+    for (const record of this.distinctPlanes) {
       if (out.length >= max) break
       if (record.sampled || !record.pose || record.polygon.length < 3) continue
       record.sampled = true
@@ -627,9 +678,19 @@ export class WebXRScene implements SceneCapability {
     if (points.length > room) this.overflow.push(...points.slice(room))
   }
 
-  /** A frame shift: the point cloud of the new epoch is given every record's points again. */
-  resample(): void {
+  /** Resampling within a frame can reuse poses. A new origin invalidates them before even the next XR frame. */
+  resample(epoch = this.epoch): void {
     this.overflow = []
+    if (epoch !== this.epoch) {
+      this.epoch = epoch
+      if (this.planes.size || this.meshes.size) this.scheduleNotify(this.lastReadMs ?? 0)
+      this.lastReadMs = null
+      this.planes.clear()
+      this.distinctPlanes = []
+      this.meshes.clear()
+      this.keptVertices = 0
+      return
+    }
     for (const record of this.planes.values()) record.sampled = false
     for (const record of this.meshes.values()) record.sampled = false
   }
@@ -652,7 +713,7 @@ export class WebXRScene implements SceneCapability {
 
   private scenePlanes(): ScenePlane[] {
     const out: ScenePlane[] = []
-    for (const record of this.planes.values()) {
+    for (const record of this.distinctPlanes) {
       if (!record.pose || record.polygon.length < 3) continue
       out.push({
         id: record.id,

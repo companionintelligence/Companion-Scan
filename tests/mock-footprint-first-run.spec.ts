@@ -233,6 +233,7 @@ test.describe('the first run', () => {
   })
 
   test('the typed path: an address, Connect, then Start with photos for 3D opens the camera', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 })
     await androidApp(page)
     await scanServer(page, { builds: 'yes' })
     const opened = sessionsOpened(page)
@@ -246,8 +247,13 @@ test.describe('the first run', () => {
     const room = page.locator('.fp-page.fp-first-room')
     await expect(room).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('.fp-welcome')).toHaveCount(0)
-    await expect(page.locator('.fp-toast-host').getByText('Connected to beta-red')).toBeVisible()
+    // Check immediately. Waiting for the toast to time out would miss it covering the consent copy.
+    expect(await page.locator('.fp-toast-host').getByText('Connected to beta-red').count()).toBe(0)
+    await expect(room.getByRole('status')).toHaveText('Connected to beta-red')
     await expect(room.getByText('beta-red can build 3D now.')).toBeVisible()
+    for (const label of ['Start with photos for 3D', 'Start without them']) {
+      await expect(room.getByRole('button', { name: label })).toBeInViewport({ ratio: 1 })
+    }
     await expect(room.getByText(`They go only to ${HOST}.`, { exact: false })).toBeVisible()
     expect(await stored(page, SCAN_SERVER_KEY)).toBe(ORIGIN)
 
@@ -522,7 +528,7 @@ test.describe('the first run', () => {
       await expect(room.getByRole('status')).toHaveText('Connected to beta-red')
       await expect(room.getByRole('heading', { level: 1 })).toHaveText('Your first room')
       await expect(room.locator('.fp-tips li')).toHaveText([
-        'Hold the phone up, like taking a photo', 'Walk slowly along the walls', 'Finish when the floor fills in',
+        'Hold your phone up', 'Walk slowly along the walls', 'Tilt down to the floor, then up to the ceiling',
       ])
       await expect(room.getByRole('heading', { name: 'You\'ll get' })).toBeVisible()
       await expect(room.getByText(get)).toBeVisible()

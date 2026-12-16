@@ -298,3 +298,21 @@ test('the panel\'s camera line reads the companion stream: live while it moves, 
   provider.stop()
   assert.equal(state(world.time), 'off')
 })
+
+test('a reference space reset immediately clears the exported scene until a fresh frame locates it', async (t) => {
+  const world = new ChromeWorld({ features: SCENE_FEATURES })
+  withFloor(world)
+  const { provider } = await started(t, world, '?xrscene=on')
+  try {
+    const scene = provider.sceneGraph!
+    world.tick({ dtMs: 120 })
+    const epoch = scene.snapshot().planes[0]!.epoch
+    world.reset({ position: { x: 5, y: 0, z: 0 }, orientation: IDENTITY })
+    assert.deepEqual(scene.snapshot().planes, [], 'an immediate export cannot use the old origin')
+    world.tick({ dtMs: 10 })
+    assert.equal(scene.snapshot().planes.length, 1)
+    assert.notEqual(scene.snapshot().planes[0]!.epoch, epoch)
+  } finally {
+    provider.stop()
+  }
+})

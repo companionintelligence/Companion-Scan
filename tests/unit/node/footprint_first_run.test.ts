@@ -232,7 +232,7 @@ test('A04 says what the design says, for a server that builds 3D', () => {
   assert.deepEqual(view, {
     status: 'Connected to beta-red',
     title: 'Your first room',
-    tips: ['Hold the phone up, like taking a photo', 'Walk slowly along the walls', 'Finish when the floor fills in'],
+    tips: ['Hold your phone up', 'Walk slowly along the walls', 'Tilt down to the floor, then up to the ceiling'],
     getHeading: 'You\'ll get',
     get: 'The room as a 3D model, the things in it with a photo of each and a plan of the floor.',
     ask: {
