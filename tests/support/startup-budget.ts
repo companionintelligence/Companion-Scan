@@ -61,6 +61,8 @@ import { SERVER_PROBLEM_COPY, serverProblemText } from '../../src/ui/fp/problem-
 import type { ServerProblem } from '../../src/project/server-problem.ts'
 import { FIRST_PLACE_NAME } from '../../src/ui/fp/home-screen.ts'
 import { ROOM_ART_THINGS } from '../../src/ui/fp/room-art.ts'
+import { SIMULATION_LINK_LABEL } from '../../src/ui/fp/simulation-link.ts'
+import { PHONE_CODE_LABEL, SCAN_QR_LABEL } from '../../src/ui/pair-entry.ts'
 
 // ── The budget ──────────────────────────────────────────────────────────────
 
@@ -142,8 +144,23 @@ import { ROOM_ART_THINGS } from '../../src/ui/fp/room-art.ts'
  *
  * The server's cards (0016, the design's A33) took Home's worst from 101 to 116
  * with the boot line in a browser and from 131 to 143 in the apps.
+ *
+ * Raised to 197 on 2026-12-16 by the owner's decision. "Try a simulated room" (src/ui/fp/simulation-link.ts) is four
+ * words on Welcome and connect, on Your first room and on Home. It came in on 2026-12-15 without being counted here, so
+ * only the Playwright spec's parity saw it. Counted, the first run is 197 at worst and Home is 120 in a browser and 147
+ * in the apps. Nothing is left over on the first run: a new line of copy there has to replace one.
+ *
+ * The phone apps' first run has its own ceiling, APP_FIRST_RUN_WORDS_MAX.
  */
-export const WORDS_BEFORE_CAMERA_MAX = 190
+export const WORDS_BEFORE_CAMERA_MAX = 197
+
+/**
+ * The first run's ceiling in the phone apps, five words over the browser's. Only the apps have "Scan sign-in QR" on
+ * Welcome and connect, and "Enter code" on Your first room when the server asks for a sign-in. People need both to sign
+ * in, so the owner allowed them on 2026-12-16. It covers those two buttons and nothing else: Home in the apps is held to
+ * WORDS_BEFORE_CAMERA_MAX.
+ */
+export const APP_FIRST_RUN_WORDS_MAX = 202
 
 /**
  * Onboarding bodies. Measured: 40. Same ceiling the Playwright spec holds. The overlay is Settings' stand-in now
@@ -483,7 +500,8 @@ const HOME_SERVER_NAME = 'beta-red'
 
 /**
  * Everything Home says in one state, in reading order: the top bar, the banner, the place and its line, the empty plan,
- * Ways to scan (the ones that can't run here as titles under one reason), the kept extras and the pinned button.
+ * Ways to scan (the ones that can't run here as titles under one reason), the simulated room's link, the kept extras
+ * and the pinned button.
  * The rows' second lines in the set-apart group are not shown (app.css `.fp-ways-off`), so only their titles count.
  */
 export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCopy()): string[] {
@@ -504,6 +522,7 @@ export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCo
       ...(way.id === 'photos' && state.rebuilds === 'no' ? [cantRebuildLine(HOME_SERVER_NAME)] : []),
     ]),
     ...(off.length ? [...off.map((way) => way.title), HOME_COPY.noLiveScanning] : []),
+    SIMULATION_LINK_LABEL,
     ...(state.lidar === 'hidden' ? [] : [
       extras.lidarLabel,
       state.lidar === 'on' ? HOME_MIRRORS.lidarOn.words : 'Off',
@@ -728,7 +747,7 @@ export function firstRoomText(view: FirstRoomView): string[] {
     ...(view.noServer ? [view.noServer.body, view.noServer.setUp] : []),
     ...view.starts,
     ...(view.primer ? [view.primer] : []),
-    view.otherWays,
+    view.otherWays, SIMULATION_LINK_LABEL,
   ]
 }
 
@@ -738,6 +757,7 @@ export function welcomeText(): string[] {
     WELCOME_COPY.title, WELCOME_COPY.body,
     ...ROOM_ART_THINGS.map((thing) => thing.name),
     WELCOME_COPY.heading, WELCOME_COPY.signIn, WELCOME_COPY.signInNote, WELCOME_COPY.typeAddress, WELCOME_COPY.noServer,
+    SIMULATION_LINK_LABEL,
   ]
 }
 
@@ -746,6 +766,11 @@ export interface FirstRunWords {
   welcome: number
   /** Your first room (A04) in every state it can be drawn in, the most words first. */
   firstRoom: Array<{ state: FirstRoomInput, words: number }>
+  /**
+   * Both pages at their worst in a phone app, with the pairing buttons only the apps draw (src/ui/pair-entry.ts): Scan
+   * sign-in QR on Welcome and connect, and Enter code on Your first room when the server asks for a sign-in.
+   */
+  appWorst: number
 }
 
 /**
@@ -767,5 +792,7 @@ export function firstRunWords(): FirstRunWords {
     count({ builds: 'unknown', consentGiven: false, ios, noServer: true })
   }
   firstRoom.sort((a, b) => b.words - a.words)
-  return { welcome: welcomeText().reduce((a, t) => a + countWords(t), 0), firstRoom }
+  const welcome = welcomeText().reduce((a, t) => a + countWords(t), 0)
+  const appWorst = welcome + countWords(SCAN_QR_LABEL) + firstRoom[0]!.words + countWords(PHONE_CODE_LABEL)
+  return { welcome, firstRoom, appWorst }
 }

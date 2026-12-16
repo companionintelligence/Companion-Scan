@@ -95,11 +95,14 @@ None.
   opened from a link that carries the address (no link reaches the app with one today and the ticket adds no
   connection) and A05's iOS camera and motion reasons, which are Info.plist's and stay as they are. A02's later banner
   is Home's server card (0016).
-- [x] The startup word budget counts A01 and A04 and stays inside 190 words. It counts both (`firstRunWords()`).
-  With the design's first words A01 then A04 was 203 at worst. The owner kept the ceiling on 2026-12-14 and A04's
-  can't-build and can't-tell lines were cut (the design's decision 24): A04 alone is 120 to 139 words in every
-  state and A01 then A04 is 189 at worst (a server that can't build 3D or didn't say, on an iPhone), pinned in
-  `startup_word_budget.test.ts` so it can only shrink. The common path (a server that builds 3D, on Android) is 183.
+- [x] The startup word budget counts A01 and A04 and stays inside 197 words. It counts both (`firstRunWords()`).
+  With the design's first words A01 then A04 was 203 at worst. The owner kept the ceiling at 190 on 2026-12-14 and A04's
+  can't-build and can't-tell lines were cut (the design's decision 24). "Try a simulated room" then came in on both
+  pages at four words each and on 2026-12-16 the owner raised the ceiling to 197 for it: A04 alone is 143 words at
+  worst and A01 then A04 is 197 (a server that can't build 3D or didn't say, on an iPhone), pinned in
+  `startup_word_budget.test.ts` so it can only shrink. The common path (a server that builds 3D, on Android) is 191.
+  The phone apps add Scan sign-in QR and Enter code, which people need to sign in. The owner allowed their five words on
+  2026-12-16, so the apps' first run has its own ceiling of 202.
 
 ## Tests
 

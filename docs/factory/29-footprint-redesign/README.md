@@ -81,7 +81,7 @@ names it.
 | 12 | Strings that tests pin change with those tests | Every ticket |
 | 13 | The app's mark | The room the app's icon has been since #468 and #469, on Home and the welcome page too. The design draws the reticle; the owner chose the room on 2026-12-15 |
 | 14 to 23 | New marks, one-mark line-up, recording a person, map pictures, a place's heading, a scan's Photos list, adding a thing in 3D, a tripod plan, the old-WebView page, merging places | Named in the ticket each one touches, built as the design draws it |
-| 24 | The words before the camera stay inside 190 | 0003: A04's can't-build and can't-tell lines are shorter; 189 at worst |
+| 24 | The words before the camera stay inside 190 | 0003: A04's can't-build and can't-tell lines are shorter. The owner raised the limit to 197 on 2026-12-16 for "Try a simulated room"; 197 at worst. The phone apps' first run may be 202, for their two sign-in buttons |
 | 25 | An account with no Hub gets None on the account | 0003: a token with no Hub looks up the account's Scan servers |
 | 26 | Things on the footprint are the kit's dot | 0006, as built |
 | 27 | Names on drawings follow the rule | 0006, as built: 4 on the hero, up to 8 on plans |
