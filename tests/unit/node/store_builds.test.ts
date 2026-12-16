@@ -53,12 +53,18 @@ const XMLTREE = `N: android=http://schemas.android.com/apk/res/android (line=2)
         A: http://schemas.android.com/apk/res/android:icon(0x01010002)=@0x7f040000
           E: activity (line=66)
             A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.companionintelligence.scan.quest.ImmersiveActivity" (Raw: "com.companionintelligence.scan.quest.ImmersiveActivity")
+            A: http://schemas.android.com/apk/res/android:screenOrientation(0x0101001e)=0
             A: http://schemas.android.com/apk/res/android:excludeFromRecents(0x01010017)=true
               E: intent-filter (line=70)
                   E: action (line=71)
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")
           E: activity (line=90)
             A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.example.Other" (Raw: "com.example.Other")
+          E: meta-data (line=92)
+            A: android:name="com.oculus.vr.focusaware"
+            A: android:value=true
+      E: uses-feature (line=94)
+        A: android:glEsVersion=0x00030000
 `
 
 test('the xmltree of a manifest is read as elements with their attributes', () => {
@@ -67,7 +73,7 @@ test('the xmltree of a manifest is read as elements with their attributes', () =
   assert.equal(manifest?.attributes.installLocation, '0')
   assert.equal(manifest?.attributes.package, 'com.companionintelligence.scan.quest')
   const [application] = manifest?.children ?? []
-  assert.deepEqual(application?.children.map((child: { name: string }) => child.name), ['activity', 'activity'])
+  assert.deepEqual(application?.children.map((child: { name: string }) => child.name), ['activity', 'activity', 'meta-data'])
   assert.equal(application?.children[0]?.attributes.excludeFromRecents, 'true')
 })
 
@@ -90,6 +96,9 @@ test('each thing Meta asks of a Quest release APK is checked', () => {
     ['unknown device', BADGING.replace('quest3|quest3s', 'quest3|pico4'), XMLTREE, /unknown devices: pico4/],
     ['icon', BADGING.replace("icon='res/BW.xml'", "icon=''"), XMLTREE, /launcher icon/],
     ['excludeFromRecents', BADGING, XMLTREE.replace('excludeFromRecents(0x01010017)=true', 'excludeFromRecents(0x01010017)=false'), /ImmersiveActivity does not set android:excludeFromRecents/],
+    ['orientation', BADGING, XMLTREE.replace('screenOrientation(0x0101001e)=0', 'screenOrientation(0x0101001e)=1'), /screenOrientation/],
+    ['focus', BADGING, XMLTREE.replace('android:value=true', 'android:value=false'), /focusaware/],
+    ['graphics', BADGING, XMLTREE.replace('android:glEsVersion=0x00030000', ''), /GLES or Vulkan/],
     ['no launcher', BADGING, XMLTREE.replace('android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")', 'android.intent.action.VIEW" (Raw: "android.intent.action.VIEW")'), /no activity answers/],
   ]
   for (const [what, badging, xmltree, expected] of cases) {

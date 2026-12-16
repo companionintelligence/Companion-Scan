@@ -83,10 +83,25 @@ export function questApkProblems({ badging, xmltree, size }) {
     if (unknown.length) problems.push(`com.oculus.supportedDevices names unknown devices: ${unknown.join(', ')}`)
   }
   if (!value(/^application: label='[^']+' icon='([^']+)'/m)) problems.push('the application has no label and launcher icon')
-  const launchers = elements(parseXmltree(xmltree), 'activity').filter((activity) =>
+  const tree = parseXmltree(xmltree)
+  const features = elements(tree, 'uses-feature')
+  if (!features.some(({ attributes }) => Number(attributes.glEsVersion) >= 0x30000 ||
+    (attributes.name === 'android.hardware.vulkan.version' && Number(attributes.version) >= 0x400000))) {
+    problems.push('the Quest manifest must declare a GLES or Vulkan version')
+  }
+  const app = elements(tree, 'application')[0]
+  if (!app?.children.some(({ name, attributes }) => name === 'meta-data' &&
+    attributes.name === 'com.oculus.vr.focusaware' && attributes.value === 'true')) {
+    problems.push('the application must set com.oculus.vr.focusaware to true')
+  }
+  const launchers = elements(tree, 'activity').filter((activity) =>
     elements(activity, 'action').some((action) => action.attributes.name === 'android.intent.action.MAIN'))
   if (!launchers.length) problems.push('no activity answers android.intent.action.MAIN')
   for (const activity of launchers) {
+    // aapt2 prints Android's SCREEN_ORIENTATION_LANDSCAPE enum as 0.
+    if (activity.attributes.screenOrientation !== '0') {
+      problems.push(`the launch activity ${activity.attributes.name ?? ''} must set android:screenOrientation="landscape"`)
+    }
     if (activity.attributes.excludeFromRecents !== 'true') {
       problems.push(`the launch activity ${activity.attributes.name ?? ''} does not set android:excludeFromRecents="true"`)
     }

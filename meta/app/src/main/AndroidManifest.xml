@@ -22,6 +22,7 @@
          reports that implied feature otherwise); the passthrough cameras are covered by camera2.any above. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" android:version="1" />
 
     <!-- Optional one-shot local Scene questions. A missing speech service leaves the tap controls available. -->
@@ -62,6 +63,8 @@
             android:name="com.oculus.supportedDevices"
             android:value="quest3|quest3s" />
 
+        <meta-data android:name="com.oculus.vr.focusaware" android:value="true" />
+
         <!-- Hand tracking at the higher rate Meta's hand tracking page offers: the panel follows a hand. -->
         <meta-data
             android:name="com.oculus.handtracking.frequency"
@@ -80,6 +83,7 @@
             android:name=".ImmersiveActivity"
             android:excludeFromRecents="true"
             android:exported="true"
+            android:screenOrientation="landscape"
             android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
