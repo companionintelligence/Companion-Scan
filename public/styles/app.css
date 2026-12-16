@@ -2376,7 +2376,7 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-first-room .fp-pill { align-self: flex-start; }
 .page-scan .fp-first-room-title { margin-top: 20px; }
 .page-scan .fp-tips { margin-top: 20px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
-.page-scan .fp-tips li { display: flex; align-items: flex-start; gap: 12px; font: var(--scan-type-body); letter-spacing: 0.2pt; }
+.page-scan .fp-tips li { text-wrap: balance; display: flex; align-items: flex-start; gap: 12px; font: var(--scan-type-body); letter-spacing: 0.2pt; }
 .page-scan .fp-tips .fp-icon { margin-top: 2px; color: var(--foreground); }
 .page-scan .fp-get { margin-top: 28px; }
 .page-scan .fp-get p { margin-top: 4px; text-wrap: pretty; }
@@ -2391,6 +2391,16 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-starts { margin-top: auto; padding-top: 16px; display: flex; flex-direction: column; gap: 8px; }
 .page-scan .fp-first-room .fp-primer { margin-top: 12px; }
 .page-scan .fp-first-room .fp-page-body > .fp-btn.is-text { align-self: flex-start; margin-top: 2px; }
+
+/* Keep both photo choices close to the explanation on shorter screens without shrinking text or tap targets. */
+@media (max-height: 820px) {
+  .page-scan .fp-first-room .fp-page-body { padding-top: 12px; }
+  .page-scan .fp-first-room-title, .page-scan .fp-tips, .page-scan .fp-get, .page-scan .fp-ask { margin-top: 10px; }
+  .page-scan .fp-tips { gap: 6px; }
+  .page-scan .fp-ask { padding: 12px; }
+  .page-scan .fp-ask .fp-ask-server, .page-scan .fp-ask .fp-ask-where { margin-top: 6px; }
+  .page-scan .fp-starts { padding-top: 12px; }
+}
 
 /* ===== REDESIGN (wave 29): Home and the place switcher (src/ui/fp/home.ts, places.ts) ===== */
 /* Home is a page drawn in #start-screen. It stays at the start screen's height (20), under the scanner layers that open

@@ -100,9 +100,9 @@ export function connectedText(name: string): string {
 export const FIRST_ROOM_COPY = {
   title: 'Your first room',
   tips: [
-    { icon: 'smartphone', text: 'Hold the phone up, like taking a photo' },
+    { icon: 'smartphone', text: 'Hold your phone up' },
     { icon: 'footprints', text: 'Walk slowly along the walls' },
-    { icon: 'grid-2x2-check', text: 'Finish when the floor fills in' },
+    { icon: 'grid-2x2-check', text: 'Tilt down to the floor, then up to the ceiling' },
   ] as ReadonlyArray<{ icon: LucideName, text: string }>,
   getHeading: 'You\'ll get',
   get: {
@@ -500,7 +500,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
   // The camera used to read the QR is stopped. Starting the walk still requires a separate tap.
   const paired = (): void => {
     const origin = apiBase()
-    if (origin && !ended) void connected({ origin, name: serverName(origin) })
+    if (origin && !ended) void showFirstRoom({ origin, name: serverName(origin) })
   }
 
   // ── A01 ──
@@ -539,7 +539,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
   const openSignIn = (): void => {
     const page: PageHandle = openSignInPage({
       doc,
-      onConnected: (server) => connected(server, page),
+      onConnected: (server) => showFirstRoom(server, page),
       onTypeAddress: () => openAddress(),
       onNoServer: () => openNoServer(),
     })
@@ -574,25 +574,17 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
   // ── A03 and A02b ──
   const openAddress = (): SheetHandle => openAddressSheet({
     doc,
-    onConnected: (server, above) => connected(server, above),
+    onConnected: (server, above) => showFirstRoom(server, above),
     onCompanion: () => openSignIn(),
   })
 
   // ── A04 ──
-  /**
-   * A server is this device's now. Once what it can build is known (the busy Connect covers the wait), the page or
-   * sheet over the welcome page goes, Your first room takes the welcome page's place and the toast says so.
-   */
-  const connected = async (server: FoundServer, above?: PageHandle | SheetHandle): Promise<void> => {
-    if (!(await showFirstRoom(server, above))) return
-    showToast(doc, { message: connectedText(server.name), kind: 'ok' })
-  }
-
-  const showFirstRoom = async (server: FoundServer, above?: PageHandle | SheetHandle): Promise<boolean> => {
+  // The persistent connection status on this page replaces a toast that obscured the photo consent details.
+  const showFirstRoom = async (server: FoundServer, above?: PageHandle | SheetHandle): Promise<void> => {
     // A browser's server is the site the page came from, which may not run one.
     const ownSite = server.origin === doc.defaultView?.location.origin
     const [builds, allowed, noServer] = await Promise.all([serverBuilds3d(server.origin), cameraAllowed(), ownSite ? siteHasNoServer() : false])
-    if (ended) return false
+    if (ended) return
     const view = firstRoomView({
       headset,
       name: server.name,
@@ -606,7 +598,6 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     })
     above?.close()
     replaceRoot(() => drawFirstRoom(view, builds))
-    return true
   }
 
   const drawFirstRoom = (view: FirstRoomView, builds: Builds3d): PageHandle => {
