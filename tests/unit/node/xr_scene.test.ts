@@ -534,6 +534,8 @@ test('a replacement floor may overlap the old identity for a frame before it dis
   world.plane('floor', { position: { x: 0, y: 0.003, z: 0 }, rotation: IDENTITY },
     [[-2, -2.5], [2, -2.5], [2, 2.5], [-2, 2.5]])
   world.tick(scene)
+  assert.equal(scene.counts().planes, 2, 'the panel counts one floor and one wall during the overlap')
+  assert.deepEqual(scene.snapshot().planes.map(p => p.semanticLabel).sort(), ['floor', 'wall'])
   world.planes = world.planes.filter(plane => plane !== floor)
   world.tick(scene)
   assert.deepEqual(scene.snapshot().planes.map(p => p.semanticLabel).sort(), ['floor', 'wall'])
