@@ -447,7 +447,10 @@ test('one mandatory simulation precedes every release build, including every mat
     assert.equal(wf.match(/run: npm run test:simulation\n/g)?.length, 1, file)
     assert.doesNotMatch(job, /^ {4}(?:if|continue-on-error|strategy):/m, file)
     assert.ok(job.includes('run: python3 -m pip install -r scripts/requirements-vps-cpu.txt'), file)
-    assert.match(job, /node-version-file: \.node-version\n[\s\S]*?npm ci [^\n]*--include=dev[^\n]*\n[\s\S]*?run: npx playwright install --with-deps chromium\n {6}- name: Run release simulations\n {8}run: npm run test:simulation\n/, file)
+    assert.match(job, /node-version-file: \.node-version\n[\s\S]*?npm ci [^\n]*--include=dev[^\n]*\n[\s\S]*?- name: Install Playwright Chromium\n/, file)
+    // Playwright 1.59.0 hangs unpacking the browser under Node 26: Node 24 installs it, within a time limit, and the app's own
+    // Node is back before the simulations.
+    assert.match(job, /node-version: '24'\n {6}- name: Install Playwright Chromium\n {8}timeout-minutes: \d+\n {8}run: npx playwright install --with-deps chromium\n {6}- uses: actions\/setup-node@[^\n]+\n {8}with:\n {10}node-version-file: \.node-version\n {6}- name: Run release simulations\n {8}run: npm run test:simulation\n/, file)
     assert.doesNotMatch(job.split('      - name: Run release simulations')[1]?.split('\n      - ')[0] ?? '', /continue-on-error|if:/, file)
     for (const [id, needed] of Object.entries(dependencies)) {
       const downstream = jobs[id] ?? ''
