@@ -97,9 +97,13 @@ export const KEYFRAME_CONSENT_COPY = {
   },
 } as const
 
+/** Same consent as firstRun.body when the headset supplies images. Tracking alone has no photos to send. */
+export const HEADSET_PHOTO_CONSENT = 'If your headset provides camera images, it sends photos and its position to your server to build a 3D model. Photos can show people, screens and papers.'
+
 /** Where the first run's photos go and how to stop them, naming the server's host. */
-export function firstRunWhere(host: string): string {
-  return `They go only to ${host}. To stop at any time, tap Sending on the camera. Photos already sent stay on your server until you delete them.`
+export function firstRunWhere(host: string, headset = false): string {
+  const stop = headset ? 'To stop at any time, choose Stop scan in the headset.' : 'To stop at any time, tap Sending on the camera.'
+  return `They go only to ${host}. ${stop} Photos already sent stay on your server until you delete them.`
 }
 
 /**

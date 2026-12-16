@@ -30,6 +30,7 @@ import {
 } from '../../shared/portal-device-sign-in.ts'
 import { loadPortalSession, portalSession, type TokenPair } from '../../shared/portal-session.ts'
 import { closeBrowserSheet, systemBrowser } from '../../shared/shell-sign-in.ts'
+import { headsetGuidance } from '../platform-advice.ts'
 import { phoneCodeButton, phonePairButton } from '../pair-entry.ts'
 import { checkServer } from '../server-setting.ts'
 import { approvalAddress, CODE_PROBLEM_TEXT, countdownText, ENDED_TEXT, SCAN_CHECK_TEXT, SCAN_PROBLEM_TEXT } from '../portal-sign-in-dialog.ts'
@@ -96,7 +97,8 @@ export type SignInError =
   | { kind: 'denied-server'; host: string; check: 'refused' | 'not-allowed' }
 
 /** The error card's words and its fixes, primary first. */
-export function signInErrorView(error: SignInError, portal: string): { message: string; fixes: SignInFix[] } {
+export function signInErrorView(error: SignInError, portal: string, headset = false): { message: string; fixes: SignInFix[] } {
+  const notAnswering = headset ? 'Your server did not answer. Check that your headset can reach your Hub.' : SIGN_IN_ERRORS.notAnswering
   switch (error.kind) {
     case 'code':
       return error.problem === 'unreachable'
@@ -111,14 +113,14 @@ export function signInErrorView(error: SignInError, portal: string): { message: 
     case 'denied-server':
       return { message: `Found ${error.host}.${SCAN_CHECK_TEXT[error.check]}`, fixes: ['new-code', 'type-address'] }
     case 'not-answering':
-      return { message: SIGN_IN_ERRORS.notAnswering, fixes: ['try-again', 'type-address'] }
+      return { message: notAnswering, fixes: ['try-again', 'type-address'] }
     case 'scan':
       switch (error.problem) {
         case 'no-device': return { message: SIGN_IN_ERRORS.noHubPicked, fixes: ['new-code'] }
         case 'none-listed': return { message: SIGN_IN_ERRORS.noneOnAccount, fixes: ['type-address', 'no-server'] }
         case 'no-answer':
         case 'unusable':
-          return { message: SIGN_IN_ERRORS.notAnswering, fixes: ['try-again', 'type-address'] }
+          return { message: notAnswering, fixes: ['try-again', 'type-address'] }
         case 'lookup-failed': return { message: SIGN_IN_ERRORS.portalNotAnswering(portal), fixes: ['try-again', 'type-address'] }
         case 'not-kept': return { message: SCAN_PROBLEM_TEXT['not-kept'], fixes: ['try-again', 'type-address'] }
       }
@@ -126,7 +128,8 @@ export function signInErrorView(error: SignInError, portal: string): { message: 
 }
 
 /** The found sheet's line: with a Memory on the account, or without one. */
-export function foundLine(memory: string | null): string {
+export function foundLine(memory: string | null, headset = false): string {
+  if (headset && memory) return 'Found on your account, with Companion Memory. This headset sends its scans here.'
   return memory ? SIGN_IN_COPY.foundWithMemory : SIGN_IN_COPY.foundWithoutMemory
 }
 
@@ -169,6 +172,7 @@ interface ReturnPlugins {
 /** Opens A02 over the welcome page. Goes on with a code an earlier page was showing, or with the sign-in already held. */
 export function openSignInPage(options: SignInPageOptions): PageHandle {
   const doc = options.doc ?? document
+  const headset = headsetGuidance(doc)
   const portal = hostOf(portalAddress())
   const heading = h(doc, 'h1', 'fp-t-title fp-signin-title', {}, [SIGN_IN_COPY.title])
   const lede = h(doc, 'p', 'fp-t-body fp-signin-lede', {}, [])
@@ -232,13 +236,14 @@ export function openSignInPage(options: SignInPageOptions): PageHandle {
   }
 
   const setLede = (address: string): void => {
-    lede.replaceChildren(`${SIGN_IN_COPY.body} `, h(doc, 'span', 'fp-nowrap', {}, [`${address}.`]))
+    const body = headset ? 'To approve this headset, open the sign-in page or enter the code on another device at' : SIGN_IN_COPY.body
+    lede.replaceChildren(`${body} `, h(doc, 'span', 'fp-nowrap', {}, [`${address}.`]))
   }
 
   const showError = (error: SignInError): void => {
     if (stopped) return
     stopTicker()
-    const view = signInErrorView(error, portal)
+    const view = signInErrorView(error, portal, headset)
     const actions = view.fixes.map((fix, index) => {
       const button = fpButton(doc, { label: fixLabel(fix), kind: index === 0 ? 'secondary' : 'text' })
       button.addEventListener('click', () => { void fixWith(fix) })
@@ -360,7 +365,7 @@ export function openSignInPage(options: SignInPageOptions): PageHandle {
     }
     const server: FoundServer = { origin, name }
     const host = h(doc, 'p', 'fp-t-secondary fp-found-host', {}, [serverHost(server.origin)])
-    const what = h(doc, 'p', 'fp-t-body fp-found-what', {}, [foundLine(result.memory)])
+    const what = h(doc, 'p', 'fp-t-body fp-found-what', {}, [foundLine(result.memory, headset)])
     const connect = fpButton(doc, { label: SIGN_IN_COPY.connect, kind: 'primary', block: true })
     const cancel = fpButton(doc, { label: SIGN_IN_COPY.cancel, kind: 'secondary', block: true })
     let connecting = false

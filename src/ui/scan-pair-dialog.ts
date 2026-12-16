@@ -2,6 +2,7 @@
 import { apiBase, isAndroidShell, isCapacitorShell, saveServerAddress, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
 import { keepPhonePairSession, keepPhonePortalSession } from '../shared/shell-sign-in.ts'
 import { manualPairInvite, pairPhone, scannedPairInvite, type PairResult } from './scan-pair.ts'
+import { headsetGuidance } from './platform-advice.ts'
 import { readCamera } from './read-sign-in-qr.ts'
 import { openServerDialog } from './server-setting.ts'
 import { openShellDialog } from './shell-dialog.ts'
@@ -197,7 +198,7 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
       if (!entry) { choose('Use a sign-in QR code from ' + (expected ? new URL(expected).host : 'Companion Scan') + '.'); return }
       if (current) { void join(entry.invite); return }
       const host = new URL(entry.origin).host
-      show(text('Use this Scan server on this phone?'), text(host, 'cs-portal-address'),
+      show(text(headsetGuidance() ? 'Use this Scan server on this headset?' : 'Use this Scan server on this phone?'), text(host, 'cs-portal-address'),
         text('Continue only if this is the address you opened on your computer.'),
         button('Continue', () => { void join(entry.invite, entry.origin) }, true), cancel())
     }).catch(() => {
@@ -212,7 +213,7 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     if (active === dialog) active = undefined
   }, { once: true })
   if (!isCapacitorShell()) {
-    show(text('Open this invitation in the Scan app on your phone.'), cancel())
+    show(text(headsetGuidance() ? 'Open this invitation in the Scan app on your headset.' : 'Open this invitation in the Scan app on your phone.'), cancel())
   } else if (options.invite) {
     const server = apiBase()
     if (server) {

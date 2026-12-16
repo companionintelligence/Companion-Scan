@@ -9,6 +9,7 @@
  * pointing at a control that is not there ({@link signInOffered}).
  */
 import { appHasNoServer, isCapacitorShell, isDesktopShell } from '../shared/api-base.ts'
+import { headsetGuidance } from './platform-advice.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 /** The page Help is opened from. */
@@ -33,10 +34,15 @@ export const ONBOARDING_STEPS = [
   { title: 'Walk slowly', points: ['Move steadily, camera up', 'Moving fast loses tracking', 'Coverage fills in as you go'] },
 ] as const
 
-function scanningSection(): HelpSection {
+export const HEADSET_STEPS = [
+  { title: 'Before you scan', points: ['Check for a clear space', 'Live tracking depends on your headset', 'Tracking may work without camera images'] },
+  { title: 'Look around slowly', points: ['Turn slowly to follow the walls', 'Pause to look down at the floor', 'Look up along the ceiling edges'] },
+] as const
+
+function scanningSection(headset: boolean): HelpSection {
   return {
     heading: 'Scanning',
-    lines: ONBOARDING_STEPS.map((step) => ({ name: `${step.title}.`, text: step.points.map((point) => `${point}.`).join(' ') })),
+    lines: (headset ? HEADSET_STEPS : ONBOARDING_STEPS).map((step) => ({ name: `${step.title}.`, text: step.points.map((point) => `${point}.`).join(' ') })),
   }
 }
 
@@ -124,9 +130,9 @@ const EDITOR_CONTROLS: HelpLine[] = [
  * The page's words, in order: scanning, signing in, then the controls of `surface`. `signIn` is whether the page offers
  * sign-in ({@link signInOffered}), and `server` is false in a phone app with no Scan server.
  */
-export function helpSections(surface: HelpSurface, place: HelpPlace, signIn = true, server = true): HelpSection[] {
+export function helpSections(surface: HelpSurface, place: HelpPlace, signIn = true, server = true, headset = false): HelpSection[] {
   return [
-    scanningSection(),
+    scanningSection(headset),
     signInSection(surface, place, signIn),
     { heading: surface === 'scanner' ? 'The controls' : 'The editor', lines: controlLines(surface, place, signIn, server) },
   ]
@@ -180,7 +186,7 @@ export function signInOffered(
 /** Opens the help page over `surface`. */
 export function openHelp(surface: HelpSurface, doc: Document = document): HTMLDialogElement {
   const nodes: Node[] = []
-  for (const section of helpSections(surface, helpPlace(), signInOffered(surface, doc), !appHasNoServer())) {
+  for (const section of helpSections(surface, helpPlace(), signInOffered(surface, doc), !appHasNoServer(), headsetGuidance(doc))) {
     const heading = doc.createElement('h3')
     heading.textContent = section.heading
     nodes.push(heading)

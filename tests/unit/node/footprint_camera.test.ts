@@ -592,3 +592,18 @@ test('the footprint panel draws the walk; a tap opens the Floor map sheet with i
   history.flush()
   assert.ok(sheet.classList.contains('is-closing'), 'hiding the camera closes the map')
 })
+
+test('headset coaching respects preview limits, tracking loss and the original phone instructions', () => {
+  assert.equal(said({ sinceFirstPoseMs: null }), 'Move the phone slowly from side to side.')
+  assert.equal(said({ headset: true, sinceFirstPoseMs: null }), 'Look slowly from side to side.')
+  assert.match(said({ headset: true, lostSustained: true }), /Headset tracking lost/)
+  assert.match(said({ headset: true, sweep: 'floor' }), /floor/)
+  assert.match(said({ headset: true, sweep: 'ceiling' }), /ceiling/)
+
+  const coach = new Coach()
+  coach.update(signals({ headset: true, walkMs: 0 }), 0)
+  const preview = signals({ headset: true, trackingOnly: true, verdict: 'ready', lighting: 'too-dark' })
+  assert.equal(coach.update(preview, 100).text, 'Preview only. Camera images unavailable.')
+  assert.equal(coach.update({ ...preview, lostSustained: true }, 200).id, 'lost-place')
+  assert.equal(coach.update(preview, 10_000).id, 'headset-preview')
+})
