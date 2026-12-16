@@ -450,6 +450,11 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
   let selected: MarkerId | null = null
   /** Residual that triggered the mismatch stage, in metres. */
   let mismatchResidualM = 0
+  /**
+   * Adjust a point was pressed on the mismatch: the marks are moved one at a time with their readouts on the card, so a move is
+   * not checked by itself and Start the walk asks for the check. Try again ends it.
+   */
+  let adjustingPoints = false
   /** The comparison that sent the flow to the mismatch stage: how many points it compared and what it found. */
   let mismatchComparison: VisitComparison | null = null
   /** The live comparison of the markers placed so far with the stored ones, as the last redraw made it (null when there is nothing to compare by position). */
@@ -1102,7 +1107,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       ?? baselineGuidance(sep, storedTwoPoint?.separationM, commitOptions.sigmaHatM, stage === 'check' ? comparedPoints(storedTwoPoint) : null)
     separationEl.dataset.state = guidance.state
     separationEl.textContent = guidance.text
-    show(separationEl, true)
+    // The mismatch says what to do and shows both photos (A25b3). The figures come back with Adjust a point.
+    show(separationEl, stage !== 'mismatch')
   }
 
   /** The marker this stage is asking the user to place, if any. */
@@ -1394,7 +1400,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
           : null
     setText(fitEl, readout?.text ?? '')
     fitEl.dataset.state = readout?.state ?? 'ok'
-    show(fitEl, readout !== null)
+    show(fitEl, readout !== null && stage !== 'mismatch')
     // Beside a readout of how the points compare, the placement guidance (where C is, what the shape is worth) is advice for
     // choosing points and these are chosen; it goes, so the card keeps the camera view. A line that says the points are unusable stays.
     if (readout !== null && separationEl.dataset['state'] !== 'short') show(separationEl, false)
@@ -1721,7 +1727,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
      * photos, the markers in the scene, and the moment the compass is read.
      */
     async function commitTwoPoint(override: boolean): Promise<void> {
-      if (commitInFlight || !mapIsSteady()) return
+      if (closed || commitInFlight || !mapIsSteady()) return
       // Leaving marks, Start the walk is on the card only once both marks are named (A16b4): a script's press before then is
       // the button a person cannot reach.
       if (marksMode() === 'marks' && !marksDone()) return
@@ -1942,6 +1948,9 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       // that was already confirmed is photographed again below.
       tapPoints[target] = tapPoint
       photoTasks[target] = null
+      // A later room's mark keeps the name it was stored with, whether or not the card drew its field: the tap on the last mark is
+      // checked at once and Replace the reference saves the names it finds here.
+      if (!labels[target]) labels[target] = storedLabelFor(target)
       // A mark moved keeps its name: the name says which feature it is, and it was given at the mark's Next. (Asking again would
       // turn the next tap, meant for mark 3, into a move of mark 2.)
       // The height it was tapped at, before it is drawn at the landmark's: a fit compares heights (./constellation-flow.ts).
@@ -2074,7 +2083,10 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
           if (taps.isDisturbed()) restartAfterDisturbance()
           // A later room goes from the tap on mark 1 to "Mark 1 found." (A25): there is no name to give and a card that asked
           // for the same tap again read as a tap not heard (a Fold7, 2026-12-15). Next shows only if the map is not steady yet.
-          else if (marksMode() === 'find' && !selected) confirmLandmark()
+          else if (marksMode() === 'find' && !selected) {
+            confirmLandmark()
+            lineUpWhenFound()
+          }
         } finally {
           tapInFlight = false
           if (!closed) renderStage()
@@ -2130,6 +2142,16 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       stage = 'heading'
       renderStage()
     }
+    /**
+     * The tap that finds the last mark checks the marks (A25): the walk is lined up and starts, or the card says they don't match.
+     * Start the walk is left for what a person should read or wait out first: a mark measured off the floor, a map that is not
+     * steady yet, a third mark skipped or in a place it can't be used and Adjust a point.
+     */
+    function lineUpWhenFound(): void {
+      if (stage !== 'review' || adjustingPoints || transientStatus !== null || checkBlocked()) return
+      if ((separation() ?? 0) < MIN_POINT_SEPARATION_M) return
+      void commitTwoPoint(false)
+    }
     confirmBtn.addEventListener('click', confirmLandmark)
     replaceBtn.addEventListener('click', () => {
       taps.clearNote()
@@ -2152,6 +2174,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       selected = null
       transientStatus = null
       mismatchComparison = null
+      adjustingPoints = false
       stage = 'landmark'
       renderStage()
     })
@@ -2187,6 +2210,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     adjustBtn.addEventListener('click', () => {
       // Back to the markers, which can be selected and moved: the readout and the ghosts follow each move.
       mismatchComparison = null
+      adjustingPoints = true
       transientStatus = null
       stage = 'review'
       renderStage()

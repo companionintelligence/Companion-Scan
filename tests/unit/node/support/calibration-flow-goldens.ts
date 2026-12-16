@@ -93,6 +93,16 @@
  * To change one on purpose: run the scenario, read the outcome in the failure, replace the entry with it, and say why.
  *
  * Not a test file: it has no `.test.ts` name, so no runner collects it.
+ *
+ * Lining a later room up at the tap on its last mark (docs/factory/29-footprint-redesign/0010, 2026-12-16) moved these, on purpose,
+ * and nothing else:
+ *
+ *  - A return visit that matches ends at that tap, so its scenarios press no commit after it and the look at the review that came
+ *    before the press is gone. No record moved.
+ *  - The mismatch screen shows no distance line and no readout of the fit: the design draws its one sentence and the two photos.
+ *    'adjusting', after Adjust a point, shows both as review did.
+ *  - 'Use anyway clicked with no mismatch' reaches its review by Adjust a point, two taps more and the stored check point on the line is
+ *    read there too.
  */
 import type { Outcome } from './calibration-flow-driver.ts'
 
@@ -563,7 +573,7 @@ export const GOLDEN: Record<string, Outcome> = {
         copy: '',
         status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
-          hidden: false,
+          hidden: true,
           state: 'ok',
           text: '2.25 m apart. Stored pair: 2.00 m. Estimate: two scans would place a spot 5 m away up to about 30.1 cm apart (95 of 100 times).',
         },
@@ -584,7 +594,7 @@ export const GOLDEN: Record<string, Outcome> = {
         copy: '',
         status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
-          hidden: false,
+          hidden: true,
           state: 'ok',
           text: '2.25 m apart. Stored pair: 2.00 m. Estimate: two scans would place a spot 5 m away up to about 30.1 cm apart (95 of 100 times).',
         },
@@ -654,7 +664,7 @@ export const GOLDEN: Record<string, Outcome> = {
         copy: '',
         status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
-          hidden: false,
+          hidden: true,
           state: 'ok',
           text: '2.17 m apart. Stored pair: 2.00 m. Estimate: two scans would place a spot 5 m away up to about 30.1 cm apart (95 of 100 times).',
         },
@@ -675,7 +685,7 @@ export const GOLDEN: Record<string, Outcome> = {
         copy: '',
         status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
-          hidden: false,
+          hidden: true,
           state: 'ok',
           text: '3.40 m apart. Stored pair: 3.00 m. Estimate: two scans would place a spot 5 m away up to about 20.7 cm apart (95 of 100 times).',
         },
@@ -696,7 +706,7 @@ export const GOLDEN: Record<string, Outcome> = {
         copy: '',
         status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
-          hidden: false,
+          hidden: true,
           state: 'ok',
           text: '2.70 m apart. Stored pair: 3.00 m. Estimate: two scans would place a spot 5 m away up to about 20.7 cm apart (95 of 100 times).',
         },
@@ -861,7 +871,7 @@ export const GOLDEN: Record<string, Outcome> = {
         copy: '',
         status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
         separation: {
-          hidden: false,
+          hidden: true,
           state: 'ok',
           text: '3.30 m apart. Stored pair: 3.00 m. Estimate: two scans would place a spot 5 m away up to about 20.7 cm apart (95 of 100 times).',
         },
@@ -1072,7 +1082,7 @@ export const GOLDEN: Record<string, Outcome> = {
           role: 'headingMarker',
           blob: 5,
           thumbDataUrl: 'data:image/jpeg;base64,AAAA',
-          tapPoint: { x: 0.35, y: 0.5 },
+          tapPoint: { x: 0.55, y: 0.5 },
           pose: {
             position: { x: 0, y: 1.5, z: 0 },
             rotation: { x: 0, y: 0.3826834323650898, z: 0, w: 0.9238795325112867 },
@@ -1091,7 +1101,7 @@ export const GOLDEN: Record<string, Outcome> = {
         arrowTip: [4.049999952316284, -1.2, 2.000000000000001],
       },
     ],
-    counts: { hitTests: 2, compass: 2, pose: 2, captures: 2 },
+    counts: { hitTests: 4, compass: 2, pose: 2, captures: 2 },
   },
   'one point, compass reading': {
     closed: true,
@@ -1887,23 +1897,6 @@ export const GOLDEN: Record<string, Outcome> = {
         shown: ['check', 'skip'],
         disabled: [],
       },
-      review: {
-        title: 'Find the marks first.',
-        copy: '',
-        status: 'Mark 3 found.',
-        separation: {
-          hidden: true,
-          state: 'ok',
-          text: 'Point C: 2.8 m from A, 2.6 m off the A–B line. Estimate: two scans would place a spot 5 m away up to about 13.7 cm apart (95 of 100 times).',
-        },
-        fit: {
-          state: 'ok',
-          text: '3 points are 0.0 cm off the stored ones on average (limit 8.4 cm).\nA 0.0 cm · B 0.0 cm · C 0.0 cm\nNot checked: that these are the same physical spots. Compare with the photos.',
-        },
-        label: { hidden: false, caption: 'Name mark 3 (optional)', value: 'by the radiator' },
-        shown: ['commit', 'check', 'replace', 'skip'],
-        disabled: [],
-      },
     },
     scene: [
       {
@@ -1975,23 +1968,6 @@ export const GOLDEN: Record<string, Outcome> = {
       originBearingDeg: 235,
     },
     looks: {
-      'review, off': {
-        title: 'Find the marks first.',
-        copy: '',
-        status: 'These points do not match the stored ones yet.',
-        separation: {
-          hidden: true,
-          state: 'ok',
-          text: 'Point C: 3.3 m from A, 2.6 m off the A–B line. Estimate: two scans would place a spot 5 m away up to about 13.7 cm apart (95 of 100 times).',
-        },
-        fit: {
-          state: 'mismatch',
-          text: '3 points are 35.7 cm off the stored ones on average (limit 8.4 cm).\nThe worst point is 38.2 cm off (limit 21.0 cm).\nSizes differ by less than 1%.\nThe direction of the first two points is 9.4° off the stored direction.\nA 33.2 cm · B 35.5 cm · C 38.2 cm',
-        },
-        label: { hidden: false, caption: 'Name mark 3 (optional)', value: 'by the radiator' },
-        shown: ['commit', 'check', 'replace', 'skip'],
-        disabled: [],
-      },
       mismatch: {
         title: 'Find the marks first.',
         copy: '',
@@ -2001,11 +1977,7 @@ export const GOLDEN: Record<string, Outcome> = {
           state: 'ok',
           text: 'Point C: 3.3 m from A, 2.6 m off the A–B line. Estimate: two scans would place a spot 5 m away up to about 13.7 cm apart (95 of 100 times).',
         },
-        fit: {
-          state: 'mismatch',
-          text: '3 points are 35.7 cm off the stored ones on average (limit 8.4 cm).\nThe worst point is 38.2 cm off (limit 21.0 cm).\nSizes differ by less than 1%.\nThe direction of the first two points is 9.4° off the stored direction.\nA 33.2 cm · B 35.5 cm · C 38.2 cm',
-        },
-        label: { hidden: true, caption: 'Name mark 3 (optional)', value: 'by the radiator' },
+        label: { hidden: true, caption: 'Name mark 2 (optional)', value: '' },
         shown: ['replace', 'adjust', 'override', 'skip'],
         disabled: [],
       },
@@ -2087,9 +2059,22 @@ export const GOLDEN: Record<string, Outcome> = {
           state: 'ok',
           text: 'Point C: 3.6 m from A, 2.6 m off the A–B line. Estimate: two scans would place a spot 5 m away up to about 13.7 cm apart (95 of 100 times).',
         },
-        fit: { state: 'mismatch', text: 'The first two points may be swapped.' },
-        label: { hidden: true, caption: 'Name mark 3 (optional)', value: 'by the radiator' },
+        label: { hidden: true, caption: 'Name mark 2 (optional)', value: '' },
         shown: ['replace', 'adjust', 'override', 'skip'],
+        disabled: [],
+      },
+      adjusting: {
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'These points do not match the stored ones yet.',
+        separation: {
+          hidden: true,
+          state: 'ok',
+          text: 'Point C: 3.6 m from A, 2.6 m off the A–B line. Estimate: two scans would place a spot 5 m away up to about 13.7 cm apart (95 of 100 times).',
+        },
+        fit: { state: 'mismatch', text: 'The first two points may be swapped.' },
+        label: { hidden: false, caption: 'Name mark 3 (optional)', value: 'by the radiator' },
+        shown: ['commit', 'check', 'replace', 'skip'],
         disabled: [],
       },
     },
@@ -2380,10 +2365,23 @@ export const GOLDEN: Record<string, Outcome> = {
       originBearingDeg: 235,
     },
     looks: {
-      review: {
+      mismatch: {
         title: 'Find the marks first.',
         copy: '',
-        status: 'Mark 3 found.',
+        status: 'These marks don\'t match last time\'s. Check you tapped the same spots.',
+        separation: {
+          hidden: true,
+          state: 'ok',
+          text: 'Point C: 2.2 m from A, 2.0 m off the A–B line. Estimate: two scans would place a spot 5 m away up to about 17.7 cm apart (95 of 100 times).',
+        },
+        label: { hidden: true, caption: 'Name mark 2 (optional)', value: '' },
+        shown: ['replace', 'adjust', 'override', 'skip'],
+        disabled: [],
+      },
+      adjusting: {
+        title: 'Find the marks first.',
+        copy: '',
+        status: 'Not the stored distance yet.',
         separation: {
           hidden: true,
           state: 'ok',
@@ -2422,6 +2420,6 @@ export const GOLDEN: Record<string, Outcome> = {
         arrowTip: [7.5, -1.2, 1.0000000000000009],
       },
     ],
-    counts: { hitTests: 3, compass: 2, pose: 2, captures: 0 },
+    counts: { hitTests: 5, compass: 2, pose: 2, captures: 0 },
   },
 }

@@ -521,8 +521,7 @@ test('a Place frame written before bearings were stamped still loads, and the vi
     anchorBearingDeg: 77,
   })) as ProjectSpatialFrame
   const flow = await startFlow(t, { ...setup, project: { spatialFrame: stored } })
-  await flow.placeBoth()
-  flow.press('project-calibration-commit')
+  await flow.placeBoth() // the tap on mark 2 lines a later room up (A25)
   const result = (await flow.result) as CalibrationResult
   assert.equal(result.calibration.status, 'provisional', 'two points compare a distance and nothing else: never verified')
   assert.equal(result.calibration.method === 'two-point-ground' && result.calibration.checkedBy, 'separation')

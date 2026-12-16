@@ -359,8 +359,7 @@ test('three points fitted to the stored ones: the needle is the arrow on the flo
   }
   await visit.placeLandmark(visit.physical(tapped.landmark))
   await visit.tap(visit.physical(tapped.marker))
-  await visit.tap(visit.physical(tapped.check))
-  visit.press('project-calibration-commit')
+  await visit.tap(visit.physical(tapped.check)) // the last mark lines the walk up (A25)
   const result = await visit.finish()
   assert.ok(result, 'the visit committed')
   const calibration = result.calibration as { fit?: { headingResidualDeg: number | null }; projectBearingDeg: number | null }

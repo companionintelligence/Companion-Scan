@@ -36,7 +36,7 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 import { AUTO_CAPTURE_KEY, GEOCODE_CONSENT_KEY, ONBOARDING_KEY } from '../src/shared/storage-keys'
 import { GEOCODER_HOST } from '../src/geo/geocode-consent'
-import { MARKS_COPY, bothSet, checkAnswer, findMark, lastFound, markFound, markSet } from '../src/ui/fp/marks-copy'
+import { MARKS_COPY, bothSet, checkAnswer, findMark, markFound, markSet } from '../src/ui/fp/marks-copy'
 import {
   CAPTURE_HELD_TEXT,
   FRAME_SET_ACROSS_SHIFT_WARNING,
@@ -310,19 +310,15 @@ async function leaveBothMarks(page: Page, placeName: string): Promise<void> {
 }
 
 /**
- * Find both of a place's marks (A25) and Start the walk. The marks here were never named, so they are asked for by number.
- * A place that stores no check point (every one here) is not asked for one: the card is in review once mark 2 is read.
+ * Find both of a place's marks (A25). The marks here were never named, so they are asked for by number. A place that stores no
+ * check point (every one here) is not asked for one: the tap on mark 2 lines the walk up and the card goes.
  */
 async function findBothMarks(page: Page): Promise<void> {
   await expect(page.locator(CALIB)).toHaveAttribute('data-mode', 'find')
   await tapCanvas(page, MARK_1_AT.x, MARK_1_AT.y)
   await expect(status(page)).toHaveText(markFound(1, null), { timeout: 15_000 })
   await tapCanvas(page, MARK_2_AT.x, MARK_2_AT.y)
-  await expect(status(page)).toHaveText(lastFound(2), { timeout: 15_000 })
-  await expect(commit(page)).toBeVisible()
-  await expect(commit(page)).toBeEnabled()
-  await commit(page).click()
-  await expect(page.locator(CALIB)).toHaveCount(0)
+  await expect(page.locator(CALIB)).toHaveCount(0, { timeout: 15_000 })
 }
 
 // ── What the page sends the server ──────────────────────────────────────────────────────────────────

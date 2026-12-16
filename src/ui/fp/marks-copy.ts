@@ -82,7 +82,7 @@ export function tooClose(separationM: number): string {
   return `That's ${(Math.floor(Math.max(0, separationM) * 10 + 1e-9) / 10).toFixed(1)} m from mark 1. Walk a bit further.`
 }
 
-/** A later room's last mark, before Start the walk: Mark 2 found. Our words: the design lines up without a press. */
+/** A later room's last mark, where Start the walk waits for a press: Mark 2 found. Our words: the design has no such step. */
 export function lastFound(n: 2 | 3): string {
   return `Mark ${n} found.`
 }
