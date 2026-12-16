@@ -47,6 +47,7 @@ import {
   TAP_MARK_1_TEXT,
   TAP_MARK_2_TEXT,
 } from '../src/ar/reanchor-copy'
+import { keepScanning, openFinish } from './support/finish'
 import { openScanMore } from './support/scan-more'
 
 const CALIB = '#project-calibration'
@@ -598,6 +599,74 @@ test.describe('one scan, one frame', () => {
       await expectCheckOffered(page, true)
       await expect(page.locator('#camera-hud')).not.toHaveAttribute('data-verdict', 'ready', { timeout: 10_000 })
       await expectShiftRecorded(page)
+      expect(pageErrors, 'the page threw nothing').toEqual([])
+    } finally {
+      await deletePlace(request, place.id)
+    }
+  })
+
+  test('a shift under the Finish sheet: nothing after it is saved, and Keep scanning puts the choice to the person', async ({ page, request }) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    const place = await createPlace(request, 'finish')
+    try {
+      await storeFrame(request, place.id)
+      await page.addInitScript((key) => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
+      // Photos stay with the server until the test lets them go, so Finish has one still being read.
+      let answerPhotos = (): void => {}
+      const answered = new Promise<void>((resolve) => { answerPhotos = resolve })
+      await page.route('**/infer*', async (route) => { await answered; await route.continue() })
+      await startArWithPlace(page, place.id, '&mockFreeze=300')
+      await reachMark1(page)
+      await findBothMarks(page)
+      await page.click('#capture-btn')
+
+      // The sheet is up and the frame moves: the choice isn't put over it. Keep scanning goes on with the walk, so it is put then.
+      const sheet = await openFinish(page)
+      await expect(sheet).toContainText('1 photo is still being read.', { timeout: 10_000 })
+      await jumpAt(page, 0)
+      await expect(page.locator(BANNER)).toHaveAttribute('data-kind', 'interruption', { timeout: 20_000 })
+      await expect(sheet).toBeVisible()
+      await keepScanning(page)
+      await expectShiftSheet(page)
+      await button(page, 'keep').click()
+      await expect(page.locator(BANNER)).toBeHidden()
+
+      answerPhotos()
+      expect(pageErrors, 'the page threw nothing').toEqual([])
+    } finally {
+      await deletePlace(request, place.id)
+    }
+  })
+
+  test('a shift while Wait, then save waits: the save goes on, and its scan holds nothing from after the shift', async ({ page, request }) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', (error) => pageErrors.push(error.message))
+    const place = await createPlace(request, 'finish-wait')
+    try {
+      await storeFrame(request, place.id)
+      const uploads = await captureUploads(page)
+      await page.addInitScript((key) => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
+      let answerPhotos = (): void => {}
+      const answered = new Promise<void>((resolve) => { answerPhotos = resolve })
+      await page.route('**/infer*', async (route) => { await answered; await route.continue() })
+      await startArWithPlace(page, place.id, '&mockFreeze=300')
+      await reachMark1(page)
+      await findBothMarks(page)
+      await page.click('#capture-btn')
+      const sheet = await openFinish(page)
+      await sheet.getByRole('button', { name: 'Wait, then save', exact: true }).click({ timeout: 10_000 })
+      await jumpAt(page, 0)
+      await expect(page.locator(BANNER)).toHaveAttribute('data-kind', 'interruption', { timeout: 20_000 })
+
+      // The walk is over, so there is nothing to keep going with: the photo is read and the scan is saved, unasked.
+      answerPhotos()
+      await expect.poll(() => uploads.length, { timeout: 30_000 }).toBe(1)
+      const saved = uploads[0]!
+      expect(saved['frameEpochs']).toMatchObject({ currentEpoch: 1, mixedEpochs: false, jumpCount: 1 })
+      expect(saved['frameEpochs'].epochs.map((epoch: Sidecar) => epoch['pointCount'] > 0), 'points from before the shift only').toEqual([true, false])
+      expect(saved['qualitySummary'].frameShifts, 'not marked as moved').toBe(0)
+      expect(saved['qualitySummary'].detectionCount, 'with the things in the photo it waited for').toBeGreaterThan(0)
       expect(pageErrors, 'the page threw nothing').toEqual([])
     } finally {
       await deletePlace(request, place.id)
