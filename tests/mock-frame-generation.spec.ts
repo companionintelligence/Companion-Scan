@@ -17,8 +17,8 @@
  * tapped a second time (src/ar/tap-sampling.ts), whether the tap is read as a burst of hits or as one (`?tap=single` has the same
  * range gate), so the helpers below tap two spots inside it (TAP_A and TAP_B). Every Place here has a stored frame, so its walk opens
  * on finding the marks (A25, docs/factory/29-footprint-redesign/0010) and not on the offer to leave them. The Places store a pair and
- * no check point. A return visit is not offered one (`planCheckPoint`, src/ar/constellation-flow.ts), so mark 2 leads to the
- * review step, which has Start the walk (the commit button). A mismatch says MARKS_COPY.mismatch, with Try again (today's Re-place
+ * no check point. A return visit is not offered one (`planCheckPoint`, src/ar/constellation-flow.ts), so the tap on mark 2 checks
+ * the pair and nothing is pressed for it. A mismatch says MARKS_COPY.mismatch, with Try again (today's Re-place
  * points) beside the way to keep the pair.
  *
  * Not covered here:
@@ -205,21 +205,15 @@ async function freezeMock(page: Page): Promise<void> {
 }
 
 /**
- * Freeze the mock's pose, then find both marks 1.76 m apart and Start the walk: a return visit to a 6 m reference lands on the
- * mismatch screen. The Place stores a pair and no check point, so mark 2 leads to the review step, with the commit button on it.
+ * Freeze the mock's pose, then find both marks 1.76 m apart: a return visit to a 6 m reference lands on the mismatch screen at the
+ * tap on mark 2. The Place stores a pair and no check point, so no third mark is asked for on the way.
  */
-async function placePairAndCommit(page: Page): Promise<void> {
+async function placePair(page: Page): Promise<void> {
   await freezeMock(page)
   await tapCanvas(page, TAP_A, TAP_ROW)
   await expect(page.locator('#project-calibration-status')).toHaveText(markFound(1, null))
   await tapCanvas(page, TAP_B, TAP_ROW)
-  // A pair with no check point is not offered one: the step after the heading marker is the review, and the button that skips the
-  // check-point step is not there to press. `toBeEnabled` alone would pass for a button that is still hidden.
-  const commit = page.locator('#project-calibration-commit')
-  await expect(commit).toBeVisible()
   await expect(page.locator('#project-calibration-check')).toBeHidden()
-  await expect(commit).toBeEnabled()
-  await commit.click()
 }
 
 /** The mismatch screen of a return visit (A25): its stage and the sentence that says the marks don't match last time's. */
@@ -230,7 +224,7 @@ async function expectMismatch(page: Page): Promise<void> {
 
 async function reachMismatch(page: Page): Promise<void> {
   await reachLandmarkStage(page)
-  await placePairAndCommit(page)
+  await placePair(page)
   await expectMismatch(page)
 }
 
@@ -415,7 +409,7 @@ test.describe('replacing a Place\'s reference', () => {
       await startArWithPlace(page, place.id)
       await reachLandmarkStage(page)
       await context.setOffline(true)
-      await placePairAndCommit(page)
+      await placePair(page)
       await expectMismatch(page)
       await page.locator('#project-calibration-override').click()
 

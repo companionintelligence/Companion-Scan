@@ -73,9 +73,10 @@ const onePointFrame = { version: 1, createdAt: '2026-11-01T00:00:00.000Z', metho
 
 /**
  * A return visit: the landmark at (1, 2) and the heading marker `apart` metres from it along +x, so the separation
- * is the difference of two sums and nothing a square root could round. `after` is what happens once both are placed.
+ * is the difference of two sums and nothing a square root could round. The tap on the heading marker checks the pair (A25), so
+ * nothing is pressed for it. `after` is what happens next.
  */
-const returnVisit = (name: string, about: string, stored: unknown, apart: number, after: Step[] = [{ press: 'commit' }]): Scenario => ({
+const returnVisit = (name: string, about: string, stored: unknown, apart: number, after: Step[] = []): Scenario => ({
   name,
   about,
   stored,
@@ -135,7 +136,6 @@ export const SCENARIOS: Scenario[] = [
   returnVisit('return visit, 10 cm further apart', 'Inside the 16.8 cm spacing tolerance (twice the rms gate at 3 cm of tap noise): provisional, with the residual as measured.', twoPointFrame(3), 3.1),
   returnVisit('return visit, 12 cm closer together', 'Inside the tolerance on the other side: the residual is negative.', twoPointFrame(3), 2.88),
   returnVisit('return visit, exactly at the tolerance', 'The stored frame\'s own tolerance (0.25 here) is no longer read: a gap of 0.25 m is past the 16.8 cm the tap noise allows, so this is the mismatch screen.', twoPointFrame(2, { toleranceM: 0.25 }), 2.25, [
-    { press: 'commit' },
     { look: 'mismatch' },
   ]),
   returnVisit(
@@ -143,7 +143,7 @@ export const SCENARIOS: Scenario[] = [
     'A hair past the stored tolerance is the mismatch screen too, as it is for any gap past the spacing tolerance.',
     twoPointFrame(2, { toleranceM: 0.25 }),
     2.2500001,
-    [{ press: 'commit' }, { look: 'mismatch' }],
+    [{ look: 'mismatch' }],
   ),
   returnVisit('return visit, a hair inside the spacing tolerance', 'The comparison is strict: a gap of 16.5 cm, a little inside the 16.8 cm the tap noise allows, commits.', twoPointFrame(2), 2.165),
   returnVisit(
@@ -151,44 +151,46 @@ export const SCENARIOS: Scenario[] = [
     'And one of 17 cm, a little past it, is the mismatch screen.',
     twoPointFrame(2),
     2.17,
-    [{ press: 'commit' }, { look: 'mismatch' }],
+    [{ look: 'mismatch' }],
   ),
   returnVisit(
     'return visit, 40 cm further apart',
     'Outside the tolerance: the mismatch screen, what it says, and which buttons it offers. Nothing is committed and no photo is taken for the heading marker.',
     twoPointFrame(3),
     3.4,
-    [{ press: 'commit' }, { look: 'mismatch' }],
+    [{ look: 'mismatch' }],
   ),
   returnVisit(
     'return visit, 30 cm closer together',
     'The same screen the other way: "closer together".',
     twoPointFrame(3),
     2.7,
-    [{ press: 'commit' }, { look: 'mismatch' }],
+    [{ look: 'mismatch' }],
   ),
   {
     name: 'return visit, mismatch, then Use anyway',
     about: 'The way out of a mismatch replaces the Place frame: a new frame, provisional, the residual that failed, the stored tolerance carried over, photos taken, and no stored pair drawn.',
     stored: twoPointFrame(3),
     capture: 'immediate',
-    steps: [{ tap: floor(1, 2) }, { press: 'confirm' }, { tap: floor(4.4, 2) }, { press: 'commit' }, { press: 'override' }],
+    steps: [{ tap: floor(1, 2) }, { press: 'confirm' }, { tap: floor(4.4, 2) }, { press: 'override' }],
   },
   {
     name: 'return visit, mismatch, then Re-place points',
     about: 'The other way out: back to the landmark, nothing committed.',
     stored: twoPointFrame(3),
-    steps: [{ tap: floor(1, 2) }, { press: 'confirm' }, { tap: floor(4.4, 2) }, { press: 'commit' }, { press: 'replace' }, { look: 'after re-place' }],
+    steps: [{ tap: floor(1, 2) }, { press: 'confirm' }, { tap: floor(4.4, 2) }, { press: 'replace' }, { look: 'after re-place' }],
   },
   returnVisit('return visit, stored tolerance 0.05, 6 cm off', 'The stored tolerance is no longer read: 6 cm is inside the spacing tolerance the tap noise gives, so it commits, and the record carries that tolerance.', twoPointFrame(3, { toleranceM: 0.05 }), 3.06),
   returnVisit('return visit, stored tolerance 0.4, 30 cm off', 'And 30 cm is past it whatever a stored 0.4 says: the mismatch screen.', twoPointFrame(3, { toleranceM: 0.4 }), 3.3, [
-    { press: 'commit' },
     { look: 'mismatch' },
   ]),
   returnVisit('return visit, stored frame without a tolerance, 14 cm off', 'A frame with no tolerance is judged as every other is, and the record carries the spacing tolerance.', twoPointFrame(3, { toleranceM: undefined }), 3.14),
   returnVisit('return visit, stored tolerance null, 16 cm off', 'A null tolerance is the same, and 16 cm is inside the 16.8 cm the tap noise allows (it was past the 15 cm of the build before).', twoPointFrame(3, { toleranceM: null }), 3.16),
   returnVisit('return visit, stored frame with no usable separation', 'A stored separation that is not a number compares nothing: the visit is provisional, never verified, with a residual that is not a figure (the status line prints no figure for it).', twoPointFrame(3, { separationM: Number.NaN }), 3.4),
-  returnVisit('return visit, Use anyway clicked with no mismatch', 'A scripted click on the hidden override button: provisional, the Place frame replaced, the residual as measured.', twoPointFrame(3), 3.05, [
+  returnVisit('return visit, Use anyway clicked with no mismatch', 'A pair a metre too long, put right with Adjust a point and a scripted click on the override button, which is hidden then: provisional, the Place frame replaced, the residual as measured.', twoPointFrame(3), 4, [
+    { press: 'adjust' },
+    { tap: floor(5, 2) },
+    { tap: floor(4.05, 2) },
     { press: 'override' },
   ]),
 
@@ -354,21 +356,17 @@ export const SCENARIOS: Scenario[] = [
       { tap: inVisit(PLACE_H) },
       { look: 'check step' },
       { tap: inVisit(PLACE_C) },
-      { look: 'review' },
-      { press: 'commit' },
     ],
   },
   {
     name: 'return visit with a check point, one metre off, then adjusted',
-    about: 'A check point a metre along the baseline from where it was stored, with the pair exactly right, is a mismatch the distance check could not have seen: the screen lists what the verdict found and the points one by one, "Adjust a point" goes back to the markers, and moving the point redoes the comparison until it is verified.',
+    about: 'A check point a metre along the baseline from where it was stored, with the pair exactly right, is a mismatch the distance check could not have seen: the screen says so in one line, "Adjust a point" goes back to the markers with what the verdict found and the points one by one and moving the point redoes the comparison until it is verified.',
     stored: threePointFrame(),
     steps: [
       { tap: inVisit(PLACE_L) },
       { press: 'confirm' },
       { tap: inVisit(PLACE_H) },
       { tap: inVisit({ x: PLACE_C.x, z: PLACE_C.z + 1 }) },
-      { look: 'review, off' },
-      { press: 'commit' },
       { look: 'mismatch' },
       { press: 'adjust' },
       { look: 'adjusting' },
@@ -387,8 +385,9 @@ export const SCENARIOS: Scenario[] = [
       { press: 'confirm' },
       { tap: inVisit(PLACE_L) },
       { tap: inVisit(PLACE_C) },
-      { press: 'commit' },
       { look: 'mismatch' },
+      { press: 'adjust' },
+      { look: 'adjusting' },
     ],
   },
   {
@@ -414,7 +413,6 @@ export const SCENARIOS: Scenario[] = [
       { press: 'confirm' },
       { tap: inVisit(PLACE_H) },
       { tap: inVisit({ x: PLACE_C.x, z: PLACE_C.z + 1 }) },
-      { press: 'commit' },
       { press: 'override' },
     ],
   },
@@ -434,14 +432,18 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     name: 'return visit, stored check point on the line',
-    about: 'A stored check point on the line between the pair cannot serve as a reference: the visit is compared by distance, and the readout says why the check point was not compared.',
+    about: 'A stored check point on the line between the pair cannot serve as a reference: the visit is compared by distance. The heading marker is a metre off first, so the card is the mismatch and the readout Adjust a point brings says why the check point was not compared.',
     stored: threePointFrame({ checkPoints: [{ x: 0, y: 0, z: 1.75 }] }),
     steps: [
       { tap: inVisit(PLACE_L) },
       { press: 'confirm' },
-      { tap: inVisit(PLACE_H) },
+      { tap: inVisit({ x: PLACE_H.x, z: PLACE_H.z + 1 }) },
       { tap: inVisit({ x: -2, z: 1 }) },
-      { look: 'review' },
+      { look: 'mismatch' },
+      { press: 'adjust' },
+      { look: 'adjusting' },
+      { tap: inVisit({ x: PLACE_H.x, z: PLACE_H.z + 1 }) },
+      { tap: inVisit(PLACE_H) },
       { press: 'commit' },
     ],
   },

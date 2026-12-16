@@ -794,12 +794,12 @@ test('and a millisecond past them it is turned away, back to the landmark, with 
 
 test('a return visit goes back to the landmark with the stored photo of the landmark showing again', async () => {
   const flow = await openFlow({ stored: TWO_POINT_2_4 })
-  await placePair(flow)
+  await flow.tapAt(-1.2, 1)
   const reference = flow.el('project-calibration-reference')
   const title = flow.el('project-calibration-reference-title')
   assert.equal(title.textContent, 'Last time — Point B — the heading marker', 'while the heading marker was placed, the heading marker\'s photo')
   flow.counters.poseJumps += 1
-  await flow.press(COMMIT)
+  await flow.tapAt(1.2, 1) // the stored 2.4 m, but the map moved under mark 1: not checked against last time's
   assert.equal(flow.isOpen(), true)
   assert.equal(flow.status(), SHIFT_TEXT)
   assert.equal(reference.hidden, false, 'the stored photos are still there to be matched')
@@ -825,7 +825,6 @@ test('a return visit that shifted after its mismatch screen does not let "Use an
   await flow.tapAt(-1.8, 1)
   await flow.press(CONFIRM)
   await flow.tapAt(1.8, 1) // 3.6 m against a stored 2.4 m
-  await flow.press(COMMIT)
   assert.equal(flow.stage(), 'mismatch')
   assert.equal(flow.status(), MARKS_COPY.mismatch)
   flow.counters.poseJumps += 1
@@ -1176,6 +1175,23 @@ test('Next on mark 1 pressed while the map is not steady is turned away with the
   assert.equal(flow.step(), 'heading')
 })
 
+test('a map that loses its footing while the last mark is read leaves the walk to Start the walk, which lines it up once it is steady', async () => {
+  const flow = await openFlow({ stored: TWO_POINT_2_4 })
+  await flow.tapAt(-1.2, 1)
+  flow.holdBursts()
+  flow.tapStart(1.2, 1)
+  await settle()
+  flow.provider.status = 'LIMITED'
+  await flow.releaseBursts()
+  assert.equal(flow.isOpen(), true, 'a map that is not steady fixes no mark')
+  assert.equal(flow.stage(), 'review')
+  assert.equal(flow.status(), TRACKING_RECOVERING_TEXT)
+  assert.equal(flow.el(COMMIT).hidden, false)
+  flow.provider.status = 'NORMAL'
+  await flow.press(COMMIT)
+  assert.equal(flow.isOpen(), false)
+})
+
 test('"Start the walk" pressed while the map is not steady is turned away with the sentence and commits when it is', async () => {
   const flow = await openFlow({ sigma: 0, capture: 'deferred' })
   await placePair(flow)
@@ -1283,12 +1299,13 @@ test('a read that is discarded because the flow moved on leaves no "reading" wor
   const flow = await openFlow({ stored: TWO_POINT_2_4, sigma: 0 })
   await flow.tapAt(-1.8, 1)
   await flow.press(CONFIRM)
-  await flow.tapAt(1.8, 1) // 3.6 m against a stored 2.4 m
+  await flow.tapAt(1.8, 1) // 3.6 m against a stored 2.4 m: the mismatch screen
+  await flow.press('project-calibration-adjust')
   flow.holdBursts()
   flow.tapStart(0.3, 2.5)
   await settle()
   assert.equal(flow.status(), 'Hold still, reading the surface…')
-  await flow.press(COMMIT) // the pair does not match: the mismatch screen
+  await flow.press(COMMIT) // the pair still does not match: the mismatch screen again
   assert.equal(flow.stage(), 'mismatch')
   await flow.releaseBursts()
   assert.equal(flow.status(), MARKS_COPY.mismatch)

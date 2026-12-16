@@ -214,7 +214,7 @@ None.
   two faults, both fixed: the app went on taking photos under the open Finish sheet and one photo still to read was "1
   photos". A second walk that day took no photo under the open Finish sheet and went on taking them after Keep
   scanning. Its scan was saved as a new room and sent, the server confirmed it and the phone deleted its own copy of the
-  walk. The saved toast showed on two more walks. "1 photo" has not come up on the phone; the unit test holds it.
+  walk. The saved toast showed on three more walks. "1 photo" has not come up on the phone; the unit test holds it.
 
 ## Tests
 
@@ -257,4 +257,4 @@ None.
 5. [x] Saving (A17): the progress callback and XHR send, the endings.
 6. [x] Scans on this phone (A17f) and Home's pills.
 7. [x] Wiring in `src/main.ts`; Stop's question and End anyway out; the old tests changed; the browser spec; `verify`.
-8. [ ] The Fold7 run.
+8. [x] The Fold7 run.

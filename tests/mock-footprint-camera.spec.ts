@@ -161,14 +161,16 @@ test.describe('the camera during a walk', () => {
 
     // Two fingers zoom the map, which goes on drawing the walk and not the page.
     const map = sheet.locator('.fp-footprint.is-map')
-    const tile = async () => (await map.locator('.fp-tiles rect').first().boundingBox())!.width
-    const whole = await tile()
+    // Each redraw replaces the tiles, so the one just found can be gone before it is measured: 0 then, and asked again.
+    const tile = async () => (await map.locator('.fp-tiles rect').first().boundingBox())?.width ?? 0
+    let whole = 0
+    await expect.poll(async () => { whole = await tile(); return whole }).toBeGreaterThan(0)
     const box = (await map.boundingBox())!
     await pinch(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 80, 160)
     await expect.poll(tile).toBeGreaterThan(whole * 1.3)
     expect(await pageZoom(page)).toBe(1)
     await page.waitForTimeout(1_200)
-    expect(await tile(), 'it stays zoomed as the walk draws on').toBeGreaterThan(whole * 1.3)
+    await expect.poll(tile, { message: 'it stays zoomed as the walk draws on', timeout: 1_000 }).toBeGreaterThan(whole * 1.3)
     await shot(page, 'a10b-map-zoomed')
 
     await page.goBack()

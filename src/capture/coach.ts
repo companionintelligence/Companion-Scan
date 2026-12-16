@@ -33,6 +33,12 @@ export const COACH_SLIPPED_MERGE_MS = 8_000
  * for 46% of the second walk over the floor's progress.
  */
 export const COACH_MIRRORS_EVERY_MS = 60_000
+/**
+ * The same for Your server is catching up: a server that reads photos slower than the walk takes them is behind for the
+ * rest of the walk and the line asks for nothing but to keep walking. Said without a pause it hides the lines under it
+ * (the gaps, the floor's progress, Looks complete).
+ */
+export const COACH_CATCHING_UP_EVERY_MS = 60_000
 /** A frame failed and none has been sent since, for this long: photos for 3D aren't reaching the server. */
 export const SENDING_STALL_MS = 10_000
 
@@ -92,7 +98,7 @@ export interface CoachInput {
   driftRisk: DriftRisk
   /** The last frame looked reflective. */
   reflective: boolean
-  /** Auto has held at its cap of unread photos for `COACH_CATCHING_UP_MS`. */
+  /** Auto has held at its cap of unread photos for `COACH_CATCHING_UP_MS` and it is this line's turn to be said. */
   catchingUp: boolean
   /** The Sending pill reads Not sending. */
   notReaching: boolean
@@ -193,6 +199,7 @@ export class Coach {
   private slippedOwed = false
   private slippedAt: number | null = null
   private mirrorsAt: number | null = null
+  private catchingUpAt: number | null = null
   private shifts = 0
 
   update(signals: CoachSignals, now: number): CoachLine {
@@ -214,12 +221,15 @@ export class Coach {
       this.lostSeen = false
       recovered()
     }
-    const mirrorsFor = this.mirrorsAt === null ? null : now - this.mirrorsAt
+    // A line that is said for one hold and then not again for `everyMs`.
+    const itsTurn = (saidAt: number | null, everyMs: number): boolean =>
+      saidAt === null || now - saidAt < COACH_HOLD_MS || now - saidAt >= everyMs
     const input: CoachInput = {
       ...signals,
-      reflective: signals.reflective && (mirrorsFor === null || mirrorsFor < COACH_HOLD_MS || mirrorsFor >= COACH_MIRRORS_EVERY_MS),
+      reflective: signals.reflective && itsTurn(this.mirrorsAt, COACH_MIRRORS_EVERY_MS),
       sinceFirstPoseMs,
-      catchingUp: this.unreadSince !== null && now - this.unreadSince >= COACH_CATCHING_UP_MS,
+      catchingUp: this.unreadSince !== null && now - this.unreadSince >= COACH_CATCHING_UP_MS
+        && itsTurn(this.catchingUpAt, COACH_CATCHING_UP_EVERY_MS),
       slipped: this.slippedOwed,
     }
     let next = coachLine(input)
@@ -242,6 +252,7 @@ export class Coach {
       this.slippedAt = now
     }
     if (next.id === 'mirrors') this.mirrorsAt = now
+    if (next.id === 'catching-up') this.catchingUpAt = now
     this.shown = next
     this.shownAt = now
     return next

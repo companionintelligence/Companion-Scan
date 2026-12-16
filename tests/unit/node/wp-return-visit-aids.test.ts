@@ -100,20 +100,45 @@ function assertMismatchScreen(visit: Visit, by: 'distance' | 'fit'): void {
   assert.equal(visit.closed(), false, 'nothing is committed')
   assert.equal(visit.part('project-calibration-title').textContent, MARKS_COPY.findFirst)
   assert.equal(visit.status(), MARKS_COPY.mismatch)
-  const fit = visit.part('project-calibration-fit')
-  if (by === 'fit') {
-    assert.equal(fit.hidden, false, 'the fit says how the points are off')
-    assert.equal(fit.dataset['state'], 'mismatch')
-  } else {
-    assert.equal(fit.hidden, true, 'a pair is judged by its distance: there is no fit to read out')
+  for (const id of ['separation', 'fit', 'chip']) {
+    assert.equal(visit.part(`project-calibration-${id}`).hidden, true, `no figures beside the design's line: ${id}`)
   }
+  // Which check refused the marks is read out once Adjust a point is pressed and not here.
+  assert.equal(visit.part('project-calibration-fit').dataset['state'], by === 'fit' ? 'mismatch' : 'ok')
+}
+
+/** Adjust a point, on the mismatch: the one way back to the markers with their figures and with Start the walk. */
+async function adjust(visit: Visit): Promise<void> {
+  const button = visit.part('project-calibration-adjust')
+  assert.equal(button.hidden, false, 'Adjust a point is on the mismatch')
+  button.click()
+  await visit.settle()
+  assert.ok(visit.shown().includes('commit'), 'the marks are moved by hand now, so Start the walk asks for the check')
+}
+
+/** Picks mark 2 up where the phone stands over it and puts it `apart` metres from mark 1. */
+async function moveB(visit: Visit, apart: number): Promise<void> {
+  await visit.tap(0.5, 0.6)
+  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -apart }, -35, 0)
+  await visit.tap(0.5, 0.6)
+}
+
+/**
+ * A later room's pair at `apart` metres with its figures on the card. The tap that completes a pair checks it (A25), so it is
+ * first tapped a metre too long, which is a mismatch and then moved with Adjust a point.
+ */
+async function adjustPair(visit: Visit, apart: number, stored = 3.2): Promise<void> {
+  await placePair(visit, stored + 1)
+  assertMismatchScreen(visit, 'distance')
+  await adjust(visit)
+  await moveB(visit, apart)
 }
 
 /**
  * A pair `apart` metres apart on the floor: A tapped at a pixel from where the phone starts, Confirm pressed, the phone
  * carried `apart` metres ahead with its orientation unchanged, and B tapped at the same pixel, which lands exactly
- * `apart` from A. The card is in review: on a first visit Next is pressed for mark 2, so it is the done card with Start
- * the walk on it.
+ * `apart` from A. On a first visit Next is pressed for mark 2, so it is the done card with Start the walk on it. On a later
+ * room B's tap has checked the pair: the flow has ended lined up, or the card is the mismatch.
  *
  * `whileB`: the camera is that from before B is tapped, and stays so until the test sets `visit.capture.mode` again. A first visit
  * asks for B's frame at its tap (a visit to a stored pair does not), so `'hold'` is a camera that is slow to answer it, and its
@@ -200,8 +225,10 @@ withVisit('?returnaids=off draws none of the aids: the card asks for the marks i
   await visit.press('confirm')
   assert.equal(visit.status(), markFound(1, null))
   assert.deepEqual(visit.rings(), [], 'no ring')
-  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3.2 }, -35, 0)
+  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3.7 }, -35, 0)
   await visit.tap(0.5, 0.6)
+  assert.equal(visit.status(), MARKS_COPY.mismatch)
+  await adjust(visit)
   assert.equal(visit.part('project-calibration-chip').hidden, true, 'no chip')
   assert.equal(visit.part('project-calibration-compare').hidden, true, 'no side-by-side photos')
   assert.match(visit.part('project-calibration-separation').textContent, /Stored pair: 3\.20 m/, 'the separation line is not an aid, and is as it was')
@@ -209,45 +236,43 @@ withVisit('?returnaids=off draws none of the aids: the card asks for the marks i
 
 // ── The chip ─────────────────────────────────────────────────────────────────────────────────────
 
-withVisit('the chip is live: it passes inside the tolerance and fails outside it, as the pair is moved', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
+withVisit('the chip is live while a point is adjusted: it passes inside the tolerance and fails outside it, as the pair is moved', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
   const chip = visit.part('project-calibration-chip')
   assert.equal(chip.hidden, true, 'nothing to compare before the second marker')
   await visit.tap(0.5, 0.6)
   await visit.press('confirm')
   assert.equal(chip.hidden, true)
-
-  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3.25 }, -35, 0)
+  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -4.2 }, -35, 0)
   await visit.tap(0.5, 0.6)
+  assertMismatchScreen(visit, 'distance')
+
+  await adjust(visit)
+  await moveB(visit, 3.25)
   assert.equal(chip.hidden, false)
   assert.equal(chip.dataset['state'], 'pass')
+  assert.equal(visit.closed(), false, 'a move made with Adjust a point waits for Start the walk')
   assert.equal(chip.textContent, '✓ About as far apart as stored: 5\u00A0cm off. Direction is not checked.')
 
-  // Select B where it is, then tap it 40 cm too far.
-  await visit.tap(0.5, 0.6)
-  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3.6 }, -35, 0)
-  await visit.tap(0.5, 0.6)
+  await moveB(visit, 3.6)
   assert.equal(chip.dataset['state'], 'fail')
   assert.equal(chip.textContent, '⚠ 40\u00A0cm further apart than stored. Allowed: ±17\u00A0cm.')
 
-  await visit.tap(0.5, 0.6)
-  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -2.9 }, -35, 0)
-  await visit.tap(0.5, 0.6)
+  await moveB(visit, 2.9)
   assert.equal(chip.textContent, '⚠ 30\u00A0cm closer together than stored. Allowed: ±17\u00A0cm.')
   assert.equal(chip.dataset['state'], 'fail')
 })
 
-withVisit('the chip is the commit\'s verdict early: where it says fail, Commit goes to the mismatch screen, and where it says pass, it commits', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
-  await placePair(visit, 3.6)
+withVisit('the chip is the commit\'s verdict early: where it says fail, Start the walk goes to the mismatch screen and where it says pass, it commits', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
+  await adjustPair(visit, 3.6)
   assert.equal(visit.part('project-calibration-chip').dataset['state'], 'fail')
   await visit.press('commit')
   assertMismatchScreen(visit, 'distance')
   assert.equal(visit.part('project-calibration-chip').hidden, true, 'the mismatch screen says it in words: the chip is for placing the pair')
 })
 
-withVisit('a pair that matches commits provisional by distance, and the chip said pass: only a fit of three points can be verified', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
+withVisit('a pair that matches lines the walk up at the tap on mark 2, provisional by distance: only a fit of three points can be verified', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
   await placePair(visit, 3.2)
-  assert.equal(visit.part('project-calibration-chip').dataset['state'], 'pass')
-  await visit.press('commit')
+  assert.equal(visit.closed(), true, 'nothing is pressed after mark 2 (A25)')
   const result = await visit.result()
   assert.equal(result?.calibration.status, 'provisional')
   assert.equal((result?.calibration as { checkedBy?: string }).checkedBy, 'separation')
@@ -258,18 +283,13 @@ withVisit('a pair that matches commits provisional by distance, and the chip sai
 withVisit('the chip judges by the tolerance the commit applies, not the one the record carries: 16 cm off passes in both, 18 cm fails in both', { stored: storedPair({ separationM: 3.2, toleranceM: 0.15 }) }, async (visit) => {
   const chip = visit.part('project-calibration-chip')
   await placePair(visit, 3.2 + 0.18)
+  assertMismatchScreen(visit, 'distance')
+  await adjust(visit)
   assert.equal(chip.dataset['state'], 'fail')
   assert.equal(chip.textContent, '⚠ 18\u00A0cm further apart than stored. Allowed: ±17\u00A0cm.')
-  await visit.press('commit')
-  assertMismatchScreen(visit, 'distance')
 
-  // Back to the markers ("Adjust a point"), select B where it is and bring it to 16 cm over: past the record's 15 cm, inside the commit's 16.8.
-  visit.part('project-calibration-adjust').click()
-  await visit.settle()
-  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3.2 - 0.18 }, -35, 0)
-  await visit.tap(0.5, 0.6)
-  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3.2 - 0.16 }, -35, 0)
-  await visit.tap(0.5, 0.6)
+  // Bring B to 16 cm over: past the record's 15 cm, inside the commit's 16.8.
+  await moveB(visit, 3.2 + 0.16)
   assert.equal(chip.dataset['state'], 'pass')
   assert.equal(chip.textContent, '✓ About as far apart as stored: 16\u00A0cm off. Direction is not checked.')
   await visit.press('commit')
@@ -285,7 +305,7 @@ const storedWithCheck = (options: Parameters<typeof storedPair>[0] = {}) => stor
 
 /**
  * A visit to a Place that stores a check point, re-tapping all three: A from where the phone starts, B `apart` metres on, and C where the
- * phone stands `offset` from where A was tapped (the same pixel from there lands that far from A). The card is in review.
+ * phone stands `offset` from where A was tapped (the same pixel from there lands that far from A). C's tap checks all three.
  */
 async function retapThree(visit: Visit, apart: number, offset: { x: number; z: number }): Promise<void> {
   await visit.tap(0.5, 0.6)
@@ -296,16 +316,14 @@ async function retapThree(visit: Visit, apart: number, offset: { x: number; z: n
   assert.ok(!visit.shown().includes('commit'), 'no commit until the step is answered')
   visit.camera.pose = poseFrom({ x: offset.x, y: 1.5, z: offset.z }, -35, 0)
   await visit.tap(0.5, 0.6)
-  assert.ok(visit.shown().includes('commit'), 'review: all three are down')
 }
 
 // With three points the commit compares positions by a fit and not the distance between two, so a chip about the distance could say the
 // opposite of the commit: fail where the fit accepts (a pair a little long, a check point that sits right), or pass where it does not.
-withVisit('a pair 20 cm too long with a check point that sits right is judged by the fit, which accepts it: no distance chip says fail and the card says the last mark is found', { stored: storedWithCheck() }, async (visit) => {
+withVisit('a pair 20 cm too long with a check point that sits right is judged by the fit, which accepts it: no distance chip says fail and the tap on mark 3 lines the walk up', { stored: storedWithCheck() }, async (visit) => {
   await retapThree(visit, 3.4, { x: 2, z: -1.7 })
   assert.equal(visit.part('project-calibration-chip').hidden, true, 'the commit is not judging the distance')
-  assert.equal(visit.status(), lastFound(3))
-  await visit.press('commit')
+  assert.equal(visit.closed(), true)
   const result = await visit.result()
   assert.equal(result?.calibration.status, 'verified')
   assert.equal((result?.calibration as { checkedBy?: string }).checkedBy, 'constellation')
@@ -313,10 +331,11 @@ withVisit('a pair 20 cm too long with a check point that sits right is judged by
 
 withVisit('a pair at the stored distance with a check point 50 cm off is judged by the fit, which refuses it: no distance chip says pass', { stored: storedWithCheck() }, async (visit) => {
   await retapThree(visit, 3.2, { x: 2, z: -2.1 })
-  assert.equal(visit.part('project-calibration-chip').hidden, true)
-  assert.equal(visit.status(), 'These points do not match the stored ones yet.')
-  await visit.press('commit')
   assertMismatchScreen(visit, 'fit')
+  await adjust(visit)
+  assert.equal(visit.part('project-calibration-chip').hidden, true)
+  assert.equal(visit.part('project-calibration-fit').hidden, false, 'the fit says how the points are off')
+  assert.equal(visit.status(), 'These points do not match the stored ones yet.')
 })
 
 withVisit('a visit that skips the stored check point is judged by the distance again, and the chip is back with the commit\'s own verdict', { stored: storedWithCheck() }, async (visit) => {
@@ -346,13 +365,16 @@ withVisit('a ring at the stored distance is drawn round the landmark once it is 
   assert.equal(ring.centre.y, FLOOR_Y)
 })
 
-withVisit('the ring follows a landmark that is moved after Confirm, and stays through review and the mismatch screen', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
+withVisit('the ring follows a landmark that is moved after Confirm and stays through the mismatch screen and Adjust a point', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
   const a = await visit.tap(0.5, 0.6)
   await visit.press('confirm')
   assert.deepEqual(visit.rings()[0]!.centre, a)
   visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3.6 }, -35, 0)
   await visit.tap(0.5, 0.6)
-  assert.equal(visit.rings().length, 1, 'review: still there')
+  assertMismatchScreen(visit, 'distance')
+  assert.equal(visit.rings().length, 1, 'the mismatch screen keeps it')
+  await adjust(visit)
+  assert.equal(visit.rings().length, 1, 'and so does Adjust a point')
 
   // Select the landmark by tapping where it is, and put it somewhere else: the ring goes with it.
   visit.camera.pose = START_POSE
@@ -411,7 +433,7 @@ test('the aids let go of what they hold when the flow ends: the ring\'s geometry
     },
   })
   try {
-    await placePair(visit, 3.2)
+    await placePair(visit, 3.7)
     const ring = visit.scene.getObjectByName('calibration distance ring') as THREE.LineSegments
     assert.ok(ring)
     const disposed: string[] = []
@@ -429,7 +451,7 @@ test('the aids let go of what they hold when the flow ends: the ring\'s geometry
 })
 
 withVisit('the rings go with the flow: none is left on the scene after a commit', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
-  await placePair(visit, 3.2)
+  await adjustPair(visit, 3.2)
   assert.equal(visit.rings().length, 1)
   await visit.press('commit')
   await visit.result()
@@ -440,7 +462,7 @@ withVisit('the rings go with the flow: none is left on the scene after a commit'
 // A later room (A25) shows the mark being found in the card and, on a mismatch, both marks in it (A25b3). The panel of both
 // photos above the card, from before wave 29, is not drawn.
 
-withVisit('a later room draws no panel above the card: the card shows each mark\'s photo in turn, and review adds none', { stored: storedPair({ photos: true, labels: ['north door frame', 'radiator corner'] }) }, async (visit) => {
+withVisit('a later room draws no panel above the card: the card shows each mark\'s photo in turn and a pair that matches adds none', { stored: storedPair({ photos: true, labels: ['north door frame', 'radiator corner'] }) }, async (visit) => {
   const compare = visit.part('project-calibration-compare')
   await visit.settle()
   assert.equal(compare.hidden, true)
@@ -451,7 +473,7 @@ withVisit('a later room draws no panel above the card: the card shows each mark\
   visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3.2 }, -35, 0)
   await visit.tap(0.5, 0.6)
   await visit.settle()
-  assert.equal(compare.hidden, true, 'not in review either')
+  assert.equal(compare.hidden, true, 'not at the end either')
   assert.equal(visit.part('project-calibration-mark-photos').hidden, true, 'the pair matches: no mismatch photos')
   // The card loaded mark 1's photo for its step and mark 2's for its own, once each.
   assert.deepEqual(visit.loads.map((photo) => photo.localKey).sort(), ['p1:headingMarker', 'p1:landmark'])
@@ -459,7 +481,6 @@ withVisit('a later room draws no panel above the card: the card shows each mark\
 
 withVisit('a mismatch shows both marks\' photos in the card with their names (A25b3), and Try again takes them down', { stored: storedPair({ photos: true, labels: ['north door frame', 'radiator corner'] }) }, async (visit) => {
   await placePair(visit, 3.7)
-  await visit.press('commit')
   assertMismatchScreen(visit, 'distance')
   await visit.settle()
   assert.equal(visit.part('project-calibration-compare').hidden, true)
@@ -497,9 +518,10 @@ withVisit('a host with no way to load a photo shows no picture and no crash', { 
 
 withVisit('the wrong-place exit is on the mismatch screen where the host supplies it, and pressing it calls the host and closes with no calibration', { stored: storedPair({ separationM: 3.2 }), onWrongPlace: () => {} }, async (visit) => {
   await placePair(visit, 3.7)
-  assert.ok(!visit.shown().includes('wrongPlace'), 'not in review')
+  await adjust(visit)
+  assert.ok(!visit.shown().includes('wrongPlace'), 'not while a point is adjusted')
   await visit.press('wrongPlace')
-  assert.equal(visit.wrongPlaceCalls, 0, 'a click that reaches the hidden button in review is refused')
+  assert.equal(visit.wrongPlaceCalls, 0, 'a click that reaches the hidden button then is refused')
   assert.equal(visit.closed(), false)
 
   await visit.press('commit')
@@ -1205,19 +1227,18 @@ withVisit('a record whose points and length disagree gets a ring for its points 
 
 withVisit('while the chip fails the status line does not say mark 2 is found; when the pair is the stored distance it does', { stored: storedPair({ separationM: 3.2 }) }, async (visit) => {
   await placePair(visit, 3.7)
+  await adjust(visit)
   assert.equal(visit.part('project-calibration-chip').dataset['state'], 'fail')
   assert.equal(visit.status(), 'Not the stored distance yet.')
 
-  // Select B where it is, and put it where it was stored.
-  await visit.tap(0.5, 0.6)
-  visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3.2 }, -35, 0)
-  await visit.tap(0.5, 0.6)
+  await moveB(visit, 3.2)
   assert.equal(visit.part('project-calibration-chip').dataset['state'], 'pass')
   assert.equal(visit.status(), lastFound(2))
 })
 
 withVisit('without the aids there is no chip to contradict: the status line says mark 2 is found', { stored: storedPair({ separationM: 3.2 }), search: '?returnaids=off' }, async (visit) => {
   await placePair(visit, 3.7)
+  await adjust(visit)
   assert.equal(visit.status(), lastFound(2), 'no chip, so nothing to contradict')
 })
 
@@ -1256,10 +1277,12 @@ for (const { name, make, rings } of damaged) {
     await visit.press('confirm')
     assert.equal(visit.rings().length, rings)
     assert.equal(visit.status(), markFound(1, named ? 'radiator corner' : null), 'then mark 2')
-    visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -3.2 }, -35, 0)
+    visit.camera.pose = poseFrom({ x: 0, y: 1.5, z: -4.2 }, -35, 0)
     await visit.tap(0.5, 0.6)
+    assertMismatchScreen(visit, 'distance')
+    await adjust(visit)
+    await moveB(visit, 3.2)
     assert.equal(visit.part('project-calibration-chip').dataset['state'], 'pass', 'the chip needs only the stored length')
-    assert.ok(visit.shown().includes('commit'))
     await visit.press('commit')
     assert.equal((await visit.result())?.calibration.status, 'provisional', 'a pair compares a distance: only three points can be verified')
   })

@@ -242,4 +242,4 @@ VITE_URL=https://localhost:5193 npx playwright test --project=chromium-mock mock
 5. [x] More, Sending, Pause photos, Discard and Leave this scan?.
 6. [x] Wiring in `src/main.ts`; the rail, tag sheet and Objects tab out.
 7. [x] The old tests changed; the browser spec; `verify`.
-8. [ ] The Fold7 run.
+8. [x] The Fold7 run.

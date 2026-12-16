@@ -67,7 +67,7 @@ was interrupted" and "Re-anchor here" words: a frame shift asks in a sheet. Chec
   Skip lining up and "Skipped rooms save as Not lined up. You can line them up by hand later." The footprint panel and
   the well stay.
   - After mark 1: "Mark 1 found. Now find mark 2: Corner of the hall cupboard." The tap is enough; there is no Next.
-  - Both found and matching: a success pill "Lined up with Home" with circle-check for 4 s, then the coach "Now walk
+  - The tap on the last mark checks the marks; there is no Start the walk between. Both found and matching: a success pill "Lined up with Home" with circle-check for 4 s, then the coach "Now walk
     slowly along the walls." Matching is `linedUpWithStoredMarks` (`src/ar/alignment-status.ts`): verified, or two marks
     inside the spacing tolerance, since two marks are never verified. A floor-check bypass, a mismatch kept or a fit
     the check could not rely on is not lined up, and says so on the status line as today.
@@ -111,14 +111,15 @@ was interrupted" and "Re-anchor here" words: a frame shift asks in a sheet. Chec
 - Q: Out of reach today takes the same spot on a second tap. A: It still does; the design's line is the first
   refusal's. Decided here, 2026-12-15.
 - Q: The design has no place for today's readouts: the separation and its estimate, the fit's lines, the floor and
-  tracking diagnostics. A: The separation and fit readouts stay in small type under the card. A later room hides the
-  floor and tracking lines and the name field. OPEN for the owner.
+  tracking diagnostics. A: The separation and fit readouts stay in small type under the card, except on the mismatch,
+  which shows the sentence and the photos alone. A later room hides the floor and tracking lines and the name field. OPEN
+  for the owner.
 - Q: "Lined up with Home" was to follow a verified commit, and two marks are never verified (`src/world/frame-fit.ts`).
   A: The pill follows `linedUpWithStoredMarks`: verified, or two marks matched inside the spacing tolerance. Decided
   here, 2026-12-15.
 - Q: The mismatch sentence ("Measured 40 cm further apart than the recorded pair...") and the closure's figures are
-  not in the design. A: Both go from the card. The gap stays in the small readout, and the closure's figures in its
-  record and the probe line. Decided here, 2026-12-15.
+  not in the design. A: Both go from the card. The gap is in the small readout under Adjust a point and the closure's
+  figures are in its record and the probe line. Decided here, 2026-12-15.
 - Q: Words the design does not have. A: Ours, in its voice: picking a mark up ("Mark 1 selected. Tap where it should
   go."), the last mark found ("Mark 2 found."), mark 2 in the check ("Tap the floor at mark 2 again." with "It's about
   3.0 m from mark 1. Skip it to check mark 1 alone: the turn is then not measured."), the re-anchor's saving lines
@@ -128,8 +129,16 @@ was interrupted" and "Re-anchor here" words: a frame shift asks in a sheet. Chec
 - Q: A later room's mark 1: the design goes from the tap straight to "Mark 1 found." A: So does the card. Next stood
   there until a Fold7 run on 2026-12-15: after the tap the card still read "Find mark 1" and a second tap only picked the
   mark up, ten taps went by and the walk was saved as not lined up. Next shows there only while the map is not steady.
-- Q: After mark 2 the design goes straight to "Lined up with Home"; ours says "Mark 2 found." and waits for Start the
-  walk. A: Kept, so a wrong tap can be corrected before it counts. OPEN for the owner.
+- Q: After mark 2 the design goes straight to "Lined up with Home". Ours said "Mark 2 found." and waited for Start the
+  walk and on the Fold7 a mark 2 that did not match read "Not the stored distance yet. 2.19 m apart. Stored pair: 1.83 m.
+  Estimate: two scans would place a spot 5 m away up to about 32.9 cm apart (95 of 100 times)." A: As the design. The tap
+  on the last mark checks the marks: the walk is lined up and starts, or the card says "These marks don't match last
+  time's. Check you tapped the same spots." with both photos. A wrong tap is put right with Try again. The owner's
+  decision, 2026-12-16.
+- Q: When does a later room still show Start the walk? A: When there is something to read or wait for first: a mark
+  measured above or below the other, a map that is not steady yet, marks under 1 m apart, a third mark skipped or in a
+  place it can't be used and Adjust a point, where marks are moved one at a time with the figures on the card. Decided
+  here, 2026-12-16.
 - Q: When is mark 1 photographed? A: At its tap, as mark 2 is. It was at Next, after the name: on the Fold7 the phone had
   been lowered to type for 18 s, the photo did not show the mark and Start the walk asked for it again in old words ("Point
   A is not in the camera view."). Those lines now say "Mark 1 isn't in view. Point the phone at it, then tap Start the
@@ -175,10 +184,12 @@ None.
 - [x] A later walk finds the marks with their photos. It says Lined up with Home or the mismatch, with Skip lining up.
 - [x] The frame-shift sheet and Check it lines up's card replace the banner's words.
 - [x] Today's card and banner words are gone; the tests that pinned them change with them.
-- [ ] Run on the Fold7 (the wave's rule for 0007 to 0010). Tried on 2026-12-15. The first try stopped at mark 1 on
+- [x] Run on the Fold7 (the wave's rule for 0007 to 0010). Done on 2026-12-15. The first try stopped at mark 1 on
   the two faults above. The second left two marks 1.83 m apart, named "Cupboard" and "Door frame", with both photos and
-  saved the walk in the place's frame. The later walk was not lined up (mark 1's Next, above). Still to see: a later walk
-  lined up.
+  saved the walk in the place's frame. The next walk was not lined up (mark 1's Next, above). With that fixed a later walk
+  said "Lined up with Home" and was saved in the same frame: 1.86 m between the marks, 4 cm off where 17 cm is allowed. It
+  took three tries at mark 2 (36 cm, 29 cm and 34 cm off) and 1 min 33 s from the start of the walk. The mismatch screen
+  and the frame-shift sheet have not been seen on the phone.
 
 ## Tests
 
@@ -216,4 +227,4 @@ None.
 4. [x] A later room (A25) and the lined-up pill.
 5. [x] The frame-shift sheet and Check it lines up's card.
 6. [x] The old tests changed; the browser spec; `verify`.
-7. [ ] The Fold7 run.
+7. [x] The Fold7 run.

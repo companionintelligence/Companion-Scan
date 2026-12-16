@@ -378,9 +378,12 @@ async function placeBothMarkers(page: Page, labels?: { a?: string; b?: string })
   } else if (labels?.b) {
     throw new Error('a Place that has marks finds them by their stored names: point B is not named again')
   }
-  const commit = page.locator('#project-calibration-commit')
-  await expect(commit).toBeEnabled()
-  await commit.click()
+  if (leaving) {
+    const commit = page.locator('#project-calibration-commit')
+    await expect(commit).toBeEnabled()
+    await commit.click()
+  }
+  // On a later room the tap on mark 2 lines the walk up, with nothing to press (A25).
   await expect(page.locator(CALIB)).toHaveCount(0)
 }
 
@@ -685,13 +688,6 @@ test.describe('two-point calibration', () => {
       await expect(status).not.toContainText(/walk/i)
 
       await tapCanvas(page, TAP_B, ROW)
-      const returnSeparation = page.locator('#project-calibration-separation')
-      await expect(returnSeparation).toContainText(/Stored pair: \d+\.\d\d m\./)
-      await expect(returnSeparation).not.toContainText(/or more is better/i)
-      await expect(status).toHaveText(lastFound(2))
-      const commit = page.locator('#project-calibration-commit')
-      await expect(commit).toBeEnabled()
-      await commit.click()
       await expect(page.locator(CALIB)).toHaveCount(0)
 
       // Step 4 of the return-visit flow, and the only moment it is possible:
@@ -1064,10 +1060,10 @@ test.describe('two-point calibration', () => {
 
   /**
    * WP-07. A return visit is finding the same two spots again. It is given what helps: words that name the spot, a ring
-   * on the floor at the stored distance round the landmark, a chip that says whether the pair is the stored distance apart
-   * and both stored photos while it is checked.
+   * on the floor at the stored distance round the landmark, both stored photos when the pair does not match and a chip that says
+   * whether it is the stored distance apart while a point is adjusted.
    */
-  test('a return visit asks for Point A and Point B again, with the stored distance, a ring on the floor at it, and a chip that says whether the pair matches', async ({ page, request }) => {
+  test('a return visit asks for Point A and Point B again, with a ring on the floor at the stored distance, both photos on a mismatch and a chip that says whether the pair matches while a point is adjusted', async ({ page, request }) => {
     const place = await createPlace(request, 'aids')
     try {
       // Visit 1 sets the frame, with both photos and both labels.
@@ -1107,24 +1103,31 @@ test.describe('two-point calibration', () => {
       expect(decals.length, 'the landmark decal').toBeGreaterThan(0)
       expect([rings[0]!.x, rings[0]!.y, rings[0]!.z]).toEqual([decals[0]!.x, decals[0]!.y, decals[0]!.z])
 
-      // Point B at the same pixel is the same distance from A: the chip passes, and says what it did not check.
-      await tapCanvas(page, TAP_B, ROW)
+      // Point B about 48 cm closer to A than it was: the tap says the marks don't match. A later room's card is at the top, so the
+      // floor between the two is camera view.
+      await tapCanvas(page, 0.60, ROW)
+      await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'mismatch')
+      await expect(status).toHaveText(MARKS_COPY.mismatch)
       const chip = page.locator('#project-calibration-chip')
-      await expect(chip).toBeVisible()
+      await expect(chip).toBeHidden()
+
+      // Adjust a point: the chip says how far off the pair is and follows B as it is moved. At visit 1's pixel it is the same
+      // distance from A, so the chip passes and says what it did not check.
+      await page.locator('#project-calibration-adjust').click()
+      await expect(chip).toHaveAttribute('data-state', 'fail')
+      await expect(chip).toContainText(/closer together than stored/i)
+      await tapCanvas(page, 0.60, ROW)
+      await tapCanvas(page, TAP_B, ROW)
       await expect(chip).toHaveAttribute('data-state', 'pass')
       await expect(chip).toContainText(/about as far apart as stored/i)
       await expect(chip).toContainText(/direction is not checked/i)
-
-      // A later room draws no panel of both photos over the card in review (A25 shows each mark's photo in the card instead).
+      // A later room draws no panel of both photos over the card meanwhile (A25 shows the marks' photos in the card instead).
       await expect(page.locator('#project-calibration-compare')).toBeHidden()
 
-      // Select B where it is, and put it about 48 cm closer to A: the chip fails, which is what Commit would say. A later room's
-      // card is at the top, so the floor between the two is camera view.
+      // Back to the spot that was wrong: a move made with Adjust a point is checked when Start the walk is pressed.
       await tapCanvas(page, TAP_B, ROW)
       await tapCanvas(page, 0.60, ROW)
       await expect(chip).toHaveAttribute('data-state', 'fail')
-      await expect(chip).toContainText(/closer together than stored/i)
-
       await page.locator('#project-calibration-commit').click()
       await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'mismatch')
       await expect(status).toHaveText(MARKS_COPY.mismatch)
@@ -1247,13 +1250,13 @@ test.describe('two-point calibration', () => {
   test('on a phone screen a later room\'s card holds the mark\'s photo inside it, and no panel of photos is drawn over or under it', async ({ page, request }) => {
     const place = await createPlace(request, 'phone')
     try {
-      const tapPairOnPhone = async (): Promise<void> => {
+      const tapPairOnPhone = async (markTwo = TAP_B): Promise<void> => {
         await freezeMock(page)
         await tapCanvas(page, TAP_A, PHONE_ROW)
         // Leaving marks, mark 1 has its Next. A later room has none (A25).
         if (await page.locator(CALIB).getAttribute('data-mode') === 'marks') await page.locator('#project-calibration-confirm').click()
         await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'heading')
-        await tapCanvas(page, TAP_B, PHONE_ROW)
+        await tapCanvas(page, markTwo, PHONE_ROW)
       }
 
       // Visit 1 sets the frame at a small phone's size, with both photos.
@@ -1272,7 +1275,7 @@ test.describe('two-point calibration', () => {
       }).toPass({ timeout: 20_000 })
 
       // Visit 2 is checked at three screen heights, one after another in the one session: the mark's photo sits inside the card
-      // (A25's 96 px photo), and no panel of both photos is drawn, in the find steps or in review.
+      // (A25's 96 px photo) and no panel of both photos is drawn, in the find steps or on a mismatch.
       await startArWithPlace(page, place)
       await reachLandmarkStage(page)
       const panel = page.locator('#project-calibration-compare')
@@ -1291,10 +1294,11 @@ test.describe('two-point calibration', () => {
       await photoInCard({ width: 375, height: 667 })
       await photoInCard({ width: 360, height: 640 })
       await photoInCard({ width: 375, height: 667 })
-      await tapPairOnPhone()
-      await expect(page.locator('#project-calibration-chip')).toBeVisible()
+      await tapPairOnPhone(0.60)
+      await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'mismatch')
+      await expect(page.locator('#project-calibration-mark-photo-heading')).toBeVisible({ timeout: 15_000 })
       await page.waitForTimeout(700)
-      await expect(panel, 'none in review').toBeHidden()
+      await expect(panel, 'none on a mismatch').toBeHidden()
     } finally {
       await deletePlace(request, place.id)
     }
@@ -1562,7 +1566,7 @@ test.describe('check point', () => {
     }
   })
 
-  test('a return visit re-taps the check point, reads the residuals in cm, draws the stored points beside the markers, and is verified when they agree', async ({ page, request }) => {
+  test('a return visit that re-taps the check point is lined up by that tap and draws the stored points beside the markers', async ({ page, request }) => {
     const place = await createPlace(request, 'checkreturn')
     try {
       await openAtLandmark(page, place)
@@ -1585,29 +1589,9 @@ test.describe('check point', () => {
       await expect(page.locator('#project-calibration-commit')).toBeHidden()
       await expect(page.locator('#project-calibration-check')).toHaveText('Skip the check point')
 
+      // The tap on the last mark checks all three (A25): they agree, so the card goes.
       await walkToCheckPoint(page)
       await tapCanvas(page, 0.30, ROW)
-
-      // The residuals, in the verdict's words: how many points, how far off on average and the limit, then the points one by one,
-      // then what taps cannot see. The mock is exact, so every residual is a rounding.
-      const readout = page.locator('#project-calibration-fit')
-      await expect(readout).toBeVisible()
-      await expect(readout).toContainText(/3 points are \d+\.\d cm off the stored ones on average \(limit 8\.4 cm\)\./)
-      await expect(readout).toContainText(/A \d+\.\d cm · B \d+\.\d cm · C \d+\.\d cm/)
-      await expect(readout).toContainText('Not checked: that these are the same physical spots. Compare with the photos.')
-      await expect(readout).toHaveAttribute('data-state', /ok|warn/)
-      await expect(page.locator('#project-calibration-status')).toHaveText(lastFound(3))
-      // Styled as the card styles its other small lines (0010): one sentence to a line (the limit taps cannot see stays a line of its
-      // own) in the type of the line under Skip lining up. Its colour is that line's inside the limits and verifiable, else the warning colour.
-      await expect(readout).toHaveCSS('white-space', 'pre-line')
-      const smallLine = await smallLineStyle(page)
-      await expect(readout).toHaveCSS('font-size', smallLine.fontSize)
-      const state = await readout.getAttribute('data-state')
-      await expect(readout).toHaveCSS('color', state === 'ok' ? smallLine.color : smallLine.warning)
-
-      const commit = page.locator('#project-calibration-commit')
-      await expect(commit).toBeEnabled()
-      await commit.click()
       await expect(page.locator(CALIB)).toHaveCount(0)
 
       // What the commit leaves in the scene (dropCommittedOrigin, drawStoredConstellation and drawStoredPair in
@@ -1633,7 +1617,7 @@ test.describe('check point', () => {
     }
   })
 
-  test('a check point tapped a metre and more from where it was is a mismatch the card explains, and "Adjust a point" goes back to fix it', async ({ page, request }) => {
+  test('a check point tapped a metre and more from where it was is a mismatch and "Adjust a point" reads the residuals in cm and goes back to fix it', async ({ page, request }) => {
     const place = await createPlace(request, 'checkoff')
     try {
       await openAtLandmark(page, place)
@@ -1646,26 +1630,14 @@ test.describe('check point', () => {
       // The check point 0.4 m along the baseline from where it was: the pair is exactly right, so the distance between the two is as
       // stored, and only the third point can say so. (0.20 across, the other way, is past the 3 m a tap is read from on ROW.)
       await placeAbAndC(page, CHECK_OFF)
-      const live = page.locator('#project-calibration-fit')
-      await expect(live).toBeVisible()
-      await expect(live).toHaveAttribute('data-state', 'mismatch')
-      // In the warning colour, as a pair too short or too far from the stored one is: a readout that says the points do not match
-      // must not read as calm as one that says they do. (Soft, so the rest of the flow is still checked when this fails.)
-      expect.soft(await live.evaluate((el) => getComputedStyle(el).color), 'the mismatch readout is in the warning colour')
-        .toBe((await smallLineStyle(page)).warning)
-      // And the card does not call itself ready beside a readout that says the points do not match.
-      await expect(page.locator('#project-calibration-status')).toHaveText(REVIEW_MISMATCH_STATUS)
-      await expect(page.locator('#project-calibration-status')).toHaveText('These points do not match the stored ones yet.')
-      await page.locator('#project-calibration-commit').click()
 
       // The mismatch, in the marks' words (A25b3): the plate still says to find the marks. The card says what went wrong.
       await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'mismatch')
       await expect(page.locator('#project-calibration-status')).toHaveText(MARKS_COPY.mismatch)
       await expect(page.locator('#project-calibration-title')).toHaveText(MARKS_COPY.findFirst)
       await expect(page.locator('#project-calibration-copy')).toBeHidden()
-      await expect(live).toContainText(/3 points are \d+\.\d cm off the stored ones on average \(limit 8\.4 cm\)\./)
-      await expect(live).toContainText(/The worst point is \d+\.\d cm off/)
-      await expect(live).toContainText(/A \d+\.\d cm · B \d+\.\d cm · C \d+\.\d cm/)
+      const live = page.locator('#project-calibration-fit')
+      await expect(live, 'no figures beside the sentence').toBeHidden()
       // The ways out: adjust a point, try again (re-place them), replace the Place's reference with them (which asks first: WP-08)
       // and skip lining up. A mismatch can be a visit to the wrong Place, so the last is to choose another, which the host supplies
       // (`onWrongPlace`, src/ar/calibration-run.ts).
@@ -1679,11 +1651,36 @@ test.describe('check point', () => {
       // Back to the markers: select the check point by tapping it, tap where it was, and the readout follows.
       await page.locator('#project-calibration-adjust').click()
       await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'review')
+      await expect(live).toBeVisible()
+      await expect(live).toHaveAttribute('data-state', 'mismatch')
+      await expect(live).toContainText(/3 points are \d+\.\d cm off the stored ones on average \(limit 8\.4 cm\)\./)
+      await expect(live).toContainText(/The worst point is \d+\.\d cm off/)
+      await expect(live).toContainText(/A \d+\.\d cm · B \d+\.\d cm · C \d+\.\d cm/)
+      // In the warning colour, as a pair too short or too far from the stored one is: a readout that says the points do not match
+      // must not read as calm as one that says they do. (Soft, so the rest of the flow is still checked when this fails.)
+      expect.soft(await live.evaluate((el) => getComputedStyle(el).color), 'the mismatch readout is in the warning colour')
+        .toBe((await smallLineStyle(page)).warning)
+      // And the card does not say the last mark is found beside a readout that says the points do not match.
+      await expect(page.locator('#project-calibration-status')).toHaveText(REVIEW_MISMATCH_STATUS)
+      await expect(page.locator('#project-calibration-status')).toHaveText('These points do not match the stored ones yet.')
       await tapCanvas(page, CHECK_OFF, ROW)
       await expect(page.locator('#project-calibration-status')).toHaveText(markSelected(3))
       await tapCanvas(page, 0.30, ROW)
-      await expect(live).not.toHaveAttribute('data-state', 'mismatch')
-      await expect(live).toContainText(/3 points are \d+\.\d cm off the stored ones on average/)
+
+      // The residuals, in the verdict's words: how many points, how far off on average and the limit, then the points one by one,
+      // then what taps cannot see. The mock is exact, so every residual is a rounding.
+      await expect(live).toHaveAttribute('data-state', /ok|warn/)
+      await expect(live).toContainText(/3 points are \d+\.\d cm off the stored ones on average \(limit 8\.4 cm\)\./)
+      await expect(live).toContainText(/A \d+\.\d cm · B \d+\.\d cm · C \d+\.\d cm/)
+      await expect(live).toContainText('Not checked: that these are the same physical spots. Compare with the photos.')
+      await expect(page.locator('#project-calibration-status')).toHaveText(lastFound(3))
+      // Styled as the card styles its other small lines (0010): one sentence to a line (the limit taps cannot see stays a line of its
+      // own) in the type of the line under Skip lining up. Its colour is that line's inside the limits and verifiable, else the warning colour.
+      await expect(live).toHaveCSS('white-space', 'pre-line')
+      const smallLine = await smallLineStyle(page)
+      await expect(live).toHaveCSS('font-size', smallLine.fontSize)
+      const state = await live.getAttribute('data-state')
+      await expect(live).toHaveCSS('color', state === 'ok' ? smallLine.color : smallLine.warning)
 
       await page.locator('#project-calibration-commit').click()
       await expect(page.locator(CALIB)).toHaveCount(0)
@@ -1802,13 +1799,12 @@ test.describe('check point', () => {
       // is at the top, under its plate.
       await openAtLandmark(page, place)
       await placeAbAndC(page, CHECK_OFF)
-      const live = page.locator('#project-calibration-fit')
-      await expect(live).toHaveAttribute('data-state', 'mismatch')
-      await expectRoomOnPhones(page, 'the readout in review')
-      await page.locator('#project-calibration-commit').click()
       await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'mismatch')
       await expect(page.locator('#project-calibration-status')).toHaveText(MARKS_COPY.mismatch)
       await expectRoomOnPhones(page, 'the mismatch screen')
+      await page.locator('#project-calibration-adjust').click()
+      await expect(page.locator('#project-calibration-fit')).toHaveAttribute('data-state', 'mismatch')
+      await expectRoomOnPhones(page, 'the readout while a point is adjusted')
     } finally {
       await page.setViewportSize(desktop).catch(() => {})
       await deletePlace(request, place.id)
@@ -1822,11 +1818,9 @@ test.describe('check point', () => {
       await openAtLandmark(page, place)
       await expect(page.locator(CALIB)).toHaveAttribute('data-mode', 'find')
       await tapPair(page)
-      // Straight to review: nothing is added to an existing frame, because a check point would be taken through this visit's own pair.
-      await expect(page.locator(CALIB)).toHaveAttribute('data-stage', 'review')
-      await expect(page.locator('#project-calibration-status')).toHaveText(lastFound(2))
-      await expect(page.locator('#project-calibration-check')).toBeHidden()
-      await expect(page.locator('#project-calibration-commit')).toBeEnabled()
+      // Lined up by the pair alone: nothing is added to an existing frame, because a check point would be taken through this visit's
+      // own pair.
+      await expect(page.locator(CALIB)).toHaveCount(0)
     } finally {
       await deletePlace(request, place.id)
     }

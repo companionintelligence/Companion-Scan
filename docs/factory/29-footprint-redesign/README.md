@@ -40,8 +40,8 @@ Each ticket changes the tests that pin what it replaces, and says which in its T
 | 0006 | [The footprint: tiles from the walk, drawn at every size](0006-footprint.md) | used by A07, A10, A15, A18, A21 | 0001 | built; Home draws its empty plan with it, 0007 and 0009 the rest |
 | 0007 | [The camera: coach line, footprint panel, bottom well, names with distance and sureness](0007-camera.md) | A09 to A12 | 0002, 0006 | built; two real walks run on a Fold7 |
 | 0008 | [Things and More during the walk](0008-things-and-more.md) | A13, A14 | 0007 | built; run on a Fold7 |
-| 0009 | [Finish, saving and sending](0009-finish-and-saving.md) | A15, A17 | 0007 | built; four real walks saved on a Fold7 |
-| 0010 | [Marks as a walk begins](0010-marks-as-a-walk-begins.md) | A16, A25 | 0007 | built; marks left on a Fold7, a later walk lined up not seen yet |
+| 0009 | [Finish, saving and sending](0009-finish-and-saving.md) | A15, A17 | 0007 | built; five real walks saved on a Fold7 |
+| 0010 | [Marks as a walk begins](0010-marks-as-a-walk-begins.md) | A16, A25 | 0007 | built; marks left on a Fold7 and a later walk lined up with them |
 | 0011 | [The Room page](0011-room-page.md) | A18 | 0009 | built; a real room opened on a Fold7 with its plan |
 | 0012 | [The 3D view: Show, Measure, Plan and the Thing sheet](0012-3d-view.md) | A19 to A22 | 0011 | built; a real room run on a Fold7, Measure and Place it not yet |
 | 0013 | [Things in Home, Home in 3D and lining up by hand](0013-things-home-3d-line-up.md) | A23, A24, A26 | 0012 | built; not yet run on a phone |

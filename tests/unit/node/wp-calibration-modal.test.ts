@@ -222,6 +222,18 @@ const ONE_POINT_LABEL = 'Continue with one point (this scan will not line up wit
 /** The flow's stage, which the overlay carries for a test to read now that the words no longer name it. */
 const stageOf = (session: Session): string | undefined => session.section.dataset['stage']
 
+/**
+ * A later room's markers with their figures on the card. The tap that finds the last mark checks the marks (A25), so the figures
+ * show only after Adjust a point on the mismatch: that is pressed here, then the mark at `from` is picked up and put at `to`.
+ */
+async function adjust(session: Session, from?: [number, number], to?: [number, number]): Promise<void> {
+  assert.equal(stageOf(session), 'mismatch', 'Adjust a point is on the mismatch')
+  await session.press('project-calibration-adjust')
+  assert.equal(stageOf(session), 'review')
+  if (from) await session.tapAt(...from)
+  if (to) await session.tapAt(...to)
+}
+
 test.beforeEach(() => { cameraYawDeg = 0; tracking = true; mock.timers.enable({ apis: ['setInterval', 'Date'] }) })
 test.afterEach(() => { mock.timers.reset(); Reflect.deleteProperty(globalThis, 'document') })
 
@@ -241,13 +253,16 @@ test('a first visit is offered the one-point tier from the landmark on, under th
 })
 
 test('a Place with a two-point frame is never offered it, at the landmark, the heading step or the review', async () => {
-  const { el, tapAt, press } = await openModal(placeWith(TWO_POINT))
+  const session = await openModal(placeWith(TWO_POINT))
+  const { el, tapAt } = session
   await tapAt(-1.2, 1)
   assert.equal(el('project-calibration-status').textContent, markFound(1, null), 'the landmark is placed, so the button would have shown')
   assert.equal(el('project-calibration-confirm').hidden, true, 'a later room has no Next after mark 1 (A25)')
   assert.equal(el(FALLBACK).hidden, true, 'landmark and heading step')
 
-  await tapAt(1.2, 1)
+  await tapAt(1.2, 1)                       // 2.4 m against a stored 1.0 m
+  assert.equal(el(FALLBACK).hidden, true, 'the mismatch')
+  await adjust(session)
   assert.equal(el('project-calibration-commit').hidden, false, 'both markers are placed: the review')
   assert.equal(el(FALLBACK).hidden, true, 'review step')
   assert.equal(el('project-calibration-skip').hidden, false, 'a person with no second point can still skip lining up')
@@ -339,10 +354,14 @@ test('under the hard minimum the pair cannot be committed, and the line says why
 })
 
 test('on a return visit the estimate is for the stored pair: a short stored pair is not hidden behind a long walk', async () => {
-  const { el, tapAt, press } = await openModal(placeWith(TWO_POINT))   // stored baseline 1.0 m
+  const session = await openModal(placeWith(TWO_POINT))   // stored baseline 1.0 m
+  const { el, tapAt, press } = session
   await tapAt(-1.8, 1)
   await press('project-calibration-confirm')
   await tapAt(1.2, 1)                       // 3.0 m this visit
+  assert.equal(el('project-calibration-separation').hidden, true, 'the mismatch shows no figures (A25b3)')
+  await adjust(session)
+  assert.equal(el('project-calibration-separation').hidden, false)
   assert.equal(
     el('project-calibration-separation').textContent,
     '3.00 m apart. Stored pair: 1.00 m. Estimate: two scans would place a spot 5 m away up to about 59.2 cm apart (95 of 100 times).',
@@ -355,8 +374,9 @@ test('on a return visit the estimate is for the stored pair: a short stored pair
 // (the mismatch screen), whose way out, "Use anyway", replaces the Place's frame. So on a Place with a stored pair
 // the copy has to ask for that pair. These tests run the modal as a person would on a return visit, both ways.
 
-test('a return visit is told to find mark 2 instead of walking 3 m, with the stored length in the line under the pair', async () => {
-  const { el, tapAt, press } = await openModal(placeWith(TWO_POINT_1_5))
+test('a return visit is told to find mark 2 instead of walking 3 m, with the stored length in the line under a pair being adjusted', async () => {
+  const session = await openModal(placeWith(TWO_POINT_1_5))
+  const { el, tapAt, press } = session
   assert.equal(el('project-calibration-status').textContent, findMark(1, null), 'A25: a mark with no stored name is found by its number')
   await tapAt(-0.75, 1)
   await press('project-calibration-confirm')
@@ -368,7 +388,8 @@ test('a return visit is told to find mark 2 instead of walking 3 m, with the sto
   for (const id of ['project-calibration-title', 'project-calibration-copy', 'project-calibration-status']) {
     assert.doesNotMatch(el(id).textContent, /walk|or more/i, `#${id} does not ask for a longer walk`)
   }
-  await tapAt(0.75, 1)                      // 1.50 m: the stored pair again
+  await tapAt(1.75, 1)                      // a metre too far
+  await adjust(session, [1.75, 1], [0.75, 1]) // 1.50 m: the stored pair again
   assert.equal(el('project-calibration-status').textContent, lastFound(2))
   const line = el('project-calibration-separation')
   assert.equal(line.dataset['state'], 'ok')
@@ -376,14 +397,13 @@ test('a return visit is told to find mark 2 instead of walking 3 m, with the sto
   assert.doesNotMatch(line.textContent, /better|or more|walk/i)
 })
 
-test('a return visit that taps the stored pair again commits, provisional by distance, with no mismatch screen on the way', async () => {
-  const { el, tapAt, press, result, isOpen } = await openModal(placeWith(TWO_POINT_1_5))
+test('a return visit that taps the stored pair again is lined up by the tap on mark 2, provisional by distance, with no mismatch screen on the way', async () => {
+  const { tapAt, press, result, isOpen } = await openModal(placeWith(TWO_POINT_1_5))
   await tapAt(-0.75, 1)
   await press('project-calibration-confirm')
+  assert.equal(isOpen(), true)
   await tapAt(0.75, 1)
-  assert.equal(el('project-calibration-commit').disabled, false)
-  await press('project-calibration-commit')
-  assert.equal(isOpen(), false, 'the modal resolved')
+  assert.equal(isOpen(), false, 'the modal resolved, with nothing pressed (A25)')
   const outcome = await result as { calibration: { status: string, method: string, residualM: number, checkedBy?: string }, spatialFrame?: unknown }
   assert.equal(outcome.calibration.status, 'provisional', 'two points compare a distance and nothing else: never verified')
   assert.equal(outcome.calibration.checkedBy, 'separation')
@@ -398,7 +418,6 @@ test('what the first-visit copy asks for, a walk of 3 m, is a mismatch on a retu
   await tapAt(-1.5, 1)
   await press('project-calibration-confirm')
   await tapAt(1.5, 1)                       // 3.0 m against a stored 1.5 m
-  await press('project-calibration-commit')
   assert.equal(isOpen(), true, 'not committed')
   assert.equal(stageOf(session), 'mismatch')
   assert.equal(el('project-calibration-title').textContent, MARKS_COPY.findFirst)
@@ -507,8 +526,10 @@ test('a Place whose pair is stored with no check point is never offered one: no 
   assert.equal(dotsHidden(session)['check'], true, 'the check dot is not shown')
   await session.tapAt(-0.75, 1)
   await session.press('project-calibration-confirm')
-  await session.tapAt(0.75, 1)                             // the stored 1.5 m pair again
-  assert.equal(session.el('project-calibration-commit').hidden, false, 'straight to review: nothing is added to an existing frame')
+  await session.tapAt(1.75, 1)                             // a metre too far: the mismatch
+  assert.equal(session.el('project-calibration-check').hidden, true)
+  await adjust(session, [1.75, 1], [0.75, 1])              // the stored 1.5 m pair again
+  assert.equal(session.el('project-calibration-commit').hidden, false, 'nothing is added to an existing frame')
   assert.equal(session.el('project-calibration-check').hidden, true)
   session.el('project-calibration-check').click()          // what a script can do
   await settle()
@@ -846,8 +867,8 @@ async function readoutOfRetap(scaleKind: (() => string) | undefined): Promise<st
   assert.equal(stageOf(session), 'check')
   assert.equal(session.el('project-calibration-title').textContent, MARKS_COPY.findFirst)
   assert.equal(session.el('project-calibration-status').textContent, markFound(2, null))
-  await session.tapAt(0, 3)
-  assert.equal(stageOf(session), 'review')
+  await session.tapAt(0, 2)                                // a metre off: the mismatch and its way to the readout
+  await adjust(session, [0, 2], [0, 3])
   assert.equal(session.el('project-calibration-status').textContent, lastFound(3))
   return session.el('project-calibration-fit').textContent
 }
@@ -898,7 +919,7 @@ test('the words count the marks the visit asks for: three where the check point 
   await pair.press('project-calibration-confirm')
   assert.equal(pair.el('project-calibration-status').textContent, markFound(1, null))
   await pair.tapAt(0.75, 1)
-  assert.equal(pair.el('project-calibration-status').textContent, lastFound(2), 'the last mark: no third is asked for')
+  assert.equal(pair.isOpen(), false, 'the last mark: no third is asked for and the walk is lined up')
 })
 
 test('a return visit is never advised to move the check point it re-taps: the line keeps where it is and the estimate for the stored shape, and the readout takes the placement advice\'s place', async () => {
@@ -919,8 +940,8 @@ test('a return visit is never advised to move the check point it re-taps: the li
   await session.press('project-calibration-confirm')
   await session.tapAt(1, 1)                                // the stored 2 m pair
   assert.doesNotMatch(session.el('project-calibration-separation').textContent, /is better|Move point C|another order/, 'the step before the check point')
-  await session.tapAt(-0.2, 2.2)                           // roughly the stored point, in this session
-  assert.equal(stageOf(session), 'review')
+  await session.tapAt(-0.2, 3)                             // too far from the line...
+  await adjust(session, [-0.2, 3], [-0.2, 2.2])            // ...and then roughly the stored point, in this session
   assert.equal(session.el('project-calibration-title').textContent, MARKS_COPY.findFirst)
   assert.equal(session.el('project-calibration-fit').hidden, false, 'the readout of how the points sit is what the card shows now')
   assert.equal(session.el('project-calibration-separation').hidden, true, 'and the placement advice is not shown beside it')
@@ -952,6 +973,7 @@ test('points that could not be fitted at all (a check point on the wrong side) s
   await session.press('project-calibration-confirm')
   await session.tapAt(1.8, 2)
   await session.tapAt(0, 0)                                // ...and the check point on the other side of the line from where it is stored
+  await adjust(session)
   assert.equal(session.el('project-calibration-fit').dataset['state'], 'mismatch')
   assert.doesNotMatch(session.el('project-calibration-fit').textContent, /A \d+\.\d cm/, 'no fit exists, so there are no points to list one by one')
   const rings: THREE.Object3D[] = []
@@ -994,7 +1016,8 @@ test('the stored points drawn while the markers are adjusted are released when t
   await session.tapAt(-1.8, 1)
   await session.press('project-calibration-confirm')
   await session.tapAt(1.8, 1)
-  await session.tapAt(0, 3)
+  await session.tapAt(0, 2)
+  await adjust(session, [0, 2], [0, 3])
   const rings: THREE.Object3D[] = []
   scene.traverse((object) => { if (object.name === 'calibration stored reference') rings.push(object) })
   assert.equal(rings.length, 3, 'a ring where each stored point is, drawn once the three points are down')
@@ -1021,7 +1044,6 @@ test('a committed return visit leaves the stored points in the scene for the res
   await session.press('project-calibration-confirm')
   await session.tapAt(1.8, 1)
   await session.tapAt(0, 3)
-  await session.press('project-calibration-commit')
   assert.equal(session.isOpen(), false)
   const result = await session.result as { calibration: { status: string; checkedBy?: string }; spatialFrame?: unknown }
   assert.equal(result.calibration.status, 'verified')
@@ -1097,17 +1119,11 @@ test('a check point a metre off is a mismatch the card explains in the verdict\'
   await session.press('project-calibration-confirm')
   await session.tapAt(1.8, 1)
   await session.tapAt(0, 2)                                // 1 m from the line, where the stored point is 2 m
-  // The readout is live: it is already saying so in review, before anything is committed.
-  assert.equal(session.el('project-calibration-fit').dataset['state'], 'mismatch')
-  assert.match(session.el('project-calibration-fit').textContent, /^3 points are \d+\.\d cm off the stored ones on average \(limit 8\.4 cm\)\./)
-  // And the card does not say the last mark is found beside it: committing would turn the points back to the mismatch screen.
-  assert.equal(session.el('project-calibration-status').textContent, 'These points do not match the stored ones yet.')
-
-  await session.press('project-calibration-commit')
   assert.equal(stageOf(session), 'mismatch')
   assert.equal(session.el('project-calibration-title').textContent, MARKS_COPY.findFirst)
-  assert.equal(session.el('project-calibration-copy').textContent, '', 'A25: one line, with the verdict\'s words in the readout under it')
+  assert.equal(session.el('project-calibration-copy').textContent, '')
   assert.equal(session.el('project-calibration-status').textContent, MARKS_COPY.mismatch)
+  assert.equal(session.el('project-calibration-fit').hidden, true, 'A25b3: one line and the photos. The verdict\'s words come with Adjust a point')
   const lines = session.el('project-calibration-fit').textContent.split('\n')
   assert.ok(lines.length >= 3 && /^A \d+\.\d cm · B \d+\.\d cm · C \d+\.\d cm$/.test(lines.at(-1)!), `the points one by one close the list: ${lines.join(' | ')}`)
   assert.ok(!lines.includes('Not checked: that these are the same physical spots. Compare with the photos.'), 'a mismatch claims no limit it did not test')
@@ -1119,6 +1135,12 @@ test('a check point a metre off is a mismatch the card explains in the verdict\'
   await session.press('project-calibration-adjust')
   assert.equal(stageOf(session), 'review')
   assert.equal(session.el('project-calibration-title').textContent, MARKS_COPY.findFirst)
+  // The readout is live: it says how far off the points are before they are checked again and the card does not say the last
+  // mark is found beside it.
+  assert.equal(session.el('project-calibration-fit').hidden, false)
+  assert.equal(session.el('project-calibration-fit').dataset['state'], 'mismatch')
+  assert.match(session.el('project-calibration-fit').textContent, /^3 points are \d+\.\d cm off the stored ones on average \(limit 8\.4 cm\)\./)
+  assert.equal(session.el('project-calibration-status').textContent, 'These points do not match the stored ones yet.')
   await session.tapAt(0, 2)                                // select the check point...
   await session.tapAt(0, 3)                                // ...and move it onto the stored spot
   assert.equal(session.el('project-calibration-fit').dataset['state'], 'ok', 'the readout followed the move')
@@ -1134,7 +1156,6 @@ test('"Wrong Place? Choose another" is a hook: not shown unless the host gives t
   await without.tapAt(-1.5, 1)
   await without.press('project-calibration-confirm')
   await without.tapAt(1.5, 1)                              // 3.0 m against a stored 1.5 m: the mismatch screen
-  await without.press('project-calibration-commit')
   assert.equal(stageOf(without), 'mismatch')
   assert.equal(without.el('project-calibration-status').textContent, MARKS_COPY.mismatch)
   assert.equal(without.el('project-calibration-wrong-place').hidden, true)
@@ -1148,6 +1169,7 @@ test('"Wrong Place? Choose another" is a hook: not shown unless the host gives t
   await withHost.tapAt(-1.5, 1)
   await withHost.press('project-calibration-confirm')
   await withHost.tapAt(1.5, 1)
+  await adjust(withHost)
   withHost.el('project-calibration-wrong-place').click()   // review is not the mismatch screen: a script's click is refused as a person's is
   await settle()
   assert.equal(called, 0)
@@ -1166,7 +1188,6 @@ test('"Adjust a point" goes back to the markers from the mismatch screen and doe
   await session.tapAt(-1.5, 1)
   await session.press('project-calibration-confirm')
   await session.tapAt(1.5, 1)
-  await session.press('project-calibration-commit')
   await session.press('project-calibration-adjust')
   assert.equal(stageOf(session), 'review')
   assert.equal(session.el('project-calibration-title').textContent, MARKS_COPY.findFirst)

@@ -246,7 +246,8 @@ export async function runRealCalibration(scenario: FlowScenario = {}): Promise<C
       if (!card.parts.get('project-calibration-check')!.hidden) press('project-calibration-check')
       name(scenario.labels?.heading)
       if (!card.parts.get('project-calibration-named')!.hidden) press('project-calibration-named')
-      press('project-calibration-commit')
+      // The tap that finds a later room's last mark checks the marks by itself (0010): Start the walk is pressed where it is shown.
+      if (!card.parts.get('project-calibration-commit')!.hidden) press('project-calibration-commit')
       if (scenario.override) {
         await settle()
         press('project-calibration-override')

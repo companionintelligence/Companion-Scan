@@ -291,7 +291,8 @@ export async function revisit(t: TestContext, setup: FlowSetup, frame: unknown, 
   await flow.tap(flow.physical(spots.marker))
   if (options.skipCheck) flow.press('project-calibration-check')
   else await flow.tap(flow.physical(spots.check))
-  flow.press('project-calibration-commit')
+  // The tap that finds the last mark lines the walk up (A25). Skipping the third leaves Start the walk to press.
+  if (options.skipCheck) flow.press('project-calibration-commit')
   const result = await flow.finish()
   assert.ok(result, 'the return visit committed')
   return { flow, result }

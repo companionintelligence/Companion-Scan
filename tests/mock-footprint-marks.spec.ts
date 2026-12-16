@@ -269,9 +269,8 @@ test.describe('Marks as a walk begins', () => {
       await expect(page.locator('#project-calibration-confirm')).toBeHidden()
       await expect(page.locator('#project-calibration-reference-figure img')).toBeVisible({ timeout: 15_000 })
       await shot(page, 'A25b1-mark-1-found')
+      // And one on mark 2 lines the walk up: there is no Start the walk on a later room (A25b2).
       await tap(page, MARK_2)
-      await expect(page.locator('#project-calibration-commit')).toBeVisible()
-      await page.locator('#project-calibration-commit').click()
       await expect(page.locator(CALIB)).toHaveCount(0)
       await expect(page.locator('#camera-hud .fp-cam-lined')).toHaveText(`Lined up with ${place.name}`)
       // Two marks matched by their distance apart: lined up, and nothing read as a shift.
@@ -359,7 +358,6 @@ test.describe('Marks as a walk begins', () => {
       await tap(page, MARK_1)
       await expect(page.locator('#project-calibration-status')).toHaveText('Mark 1 found. Now find mark 2: Corner of the hall cupboard.')
       await tap(page, FOUND_2)
-      await page.locator('#project-calibration-commit').click()
       await expect(card).toHaveAttribute('data-stage', 'mismatch')
       await expect(plate(page).line).toHaveText(MARKS_COPY.findFirst)
       await expect(page.locator('#project-calibration-status')).toHaveText(MARKS_COPY.mismatch)
@@ -367,6 +365,8 @@ test.describe('Marks as a walk begins', () => {
       await expect(photos.locator('figcaption')).toHaveText(['Door frame by the hall', 'Corner of the hall cupboard'])
       await expect(photos.locator('img').nth(0)).toBeVisible({ timeout: 15_000 })
       await expect(photos.locator('img').nth(1)).toBeVisible({ timeout: 15_000 })
+      // The sentence and the photos say what to do: no distances and no Start the walk beside them.
+      for (const id of ['separation', 'fit', 'chip', 'commit']) await expect(page.locator(`#project-calibration-${id}`)).toBeHidden()
       await expect(page.locator('#project-calibration-replace')).toHaveText(MARKS_COPY.tryAgain)
       await expect(page.locator('#project-calibration-skip')).toHaveText(MARKS_COPY.skip)
       await expect(page.locator('#project-calibration-cost')).toHaveText(MARKS_COPY.skipCost)

@@ -47,7 +47,8 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
      session has started.
   4. Move the phone slowly from side to side: no pose yet.
   5. Slow down a little: drift risk `high`.
-  6. Your server is catching up. Keep walking: Auto has held at `MAX_UNREAD_PHOTOS` unread photos for 10 s.
+  6. Your server is catching up. Keep walking: Auto has held at `MAX_UNREAD_PHOTOS` unread photos for 10 s. Said for one
+     4 s hold and then not again for a minute (the question below).
   7. Photos for 3D aren't reaching beta-red. Check the connection.: the Sending pill reads Not sending (below).
   8. Long walk. Finish soon so it stays accurate.: after 8 minutes of walking.
   9. The floor to your left isn't covered yet. (left, right, ahead, behind) or Walk to the outlined tiles on the map.
@@ -168,6 +169,10 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
   office on 2026-12-15 set it off on 115 of 155 photos and the line covered the progress lines for 46% of the second
   walk. The sign itself is as `main` has it: it also keeps a photo that couldn't be named from being tried again and
   puts "Review reflective surfaces" in the summary. Making it mean mirrors is OPEN.
+- Q: How long does "Your server is catching up" stay? A: As the mirrors line: one hold, then not for a minute
+  (`COACH_CATCHING_UP_EVERY_MS`). A server that reads photos slower than the walk takes them stays behind to the end. On
+  the second of those walks the line was up for 36% of the time, over the gaps and the progress lines. The owner's
+  decision, 2026-12-16.
 - Q: Frame heading is known only during the walk that committed the origin, and Settings can't be opened during a
   walk: the design's More (A14) has no Settings row. Where is the row read? A: Nowhere yet, so DEVICE_TESTING's O13
   can't be run. Keeping the bearing with the place, or a Developer tools row in More, would let it. OPEN for the
@@ -257,4 +262,4 @@ VITE_URL=https://localhost:5193 npx playwright test --project=chromium-mock mock
 4. [x] The names' layout and the overlay.
 5. [x] Wiring in `src/main.ts`; the old HUD out; Frame heading to Developer tools.
 6. [x] The old HUD's tests changed; the browser spec; `verify`.
-7. [ ] The Fold7 run.
+7. [x] The Fold7 run.
