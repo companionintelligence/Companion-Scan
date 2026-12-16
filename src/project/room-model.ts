@@ -14,6 +14,7 @@ import { jobProblem, type JobProblem } from './job-problem.ts'
 import { isHandPlaced } from '../world/scan-hand-placement.ts'
 import { invertAffine } from '../world/anchor-placement.ts'
 import { identityMatrix, transformPoint } from '../world/geo.ts'
+import { multiplyMat4 } from '../world/mat4.ts'
 import type { Project, ReviewComment, ScanManifest, Vec3, WorldJob, WorldJobType, WorldProject } from '../world/types.ts'
 import { fromPictures, homeModel, leadScan, NO_ROOM_ID, scanBuilding, scanBuilt, scansInRoom, sizeKnown, type HomeRoom, type WaitingScan } from './home-model.ts'
 
@@ -248,13 +249,17 @@ function sizeOf(facts: unknown): number {
   return Math.hypot(...['lengthMm', 'widthMm', 'heightMm'].map((side) => num((facts as Record<string, unknown>)[side]) ?? 0)) / 1000
 }
 
-/** The things `scan` saw, where they stand in its own frame: a place's positions taken back through where the scan stands. */
-function thingsOnPlan(scan: ScanManifest | undefined, things: readonly InventoryThing[]): PlanThing[] {
+/**
+ * The things `scan` saw, where they stand in its own frame: a place's positions taken back through where the scan stands.
+ * With `placement`, where they stand once the scan is put there, which is how Home's plan draws it.
+ */
+export function thingsOnPlan(scan: ScanManifest | undefined, things: readonly InventoryThing[], placement: readonly number[] | null = null): PlanThing[] {
   const back = scan ? invertAffine(scan.localToWorld?.length === 16 ? scan.localToWorld : identityMatrix()) : null
   if (!scan || !back) return []
+  const onto = placement ? multiplyMat4(placement, back) : back
   return things.flatMap((thing) => {
     if (!thing.position || !thing.scanIds.includes(scan.scanId)) return []
-    const { x, z } = transformPoint(back, thing.position)
+    const { x, z } = transformPoint(onto, thing.position)
     return [{ id: thing.id, label: thing.label, x, z, size: thing.size, confidence: thing.confidence, unsure: thingIsUnsure(thing) }]
   })
 }

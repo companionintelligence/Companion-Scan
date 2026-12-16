@@ -790,7 +790,7 @@ async function main() {
       share: (place, scanId, canEdit) => openShareSheet(place, scanId, canEdit),
       loadPhoto: loadServerPhoto,
       firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),
-      roomTiles: (filename) => readScanTiles(filename),
+      roomTiles: (filename, placement) => readScanTiles(filename, placement),
       // A27f: a tripod capture kept on this phone shows as Carry on under Look around in 3D.
       tripodKept: async () => {
         const kept = await loadTripodCapture()

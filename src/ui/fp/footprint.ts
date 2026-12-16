@@ -875,7 +875,7 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
       }
       if (!best) continue
       placed.push(best)
-      const lg = svgEl(doc, 'g', { opacity: options.highlight && options.highlight !== lb.roomId ? 0.6 : null }, g2)
+      const lg = svgEl(doc, 'g', { 'data-room': lb.roomId, opacity: options.highlight && options.highlight !== lb.roomId ? 0.6 : null }, g2)
       svgEl(doc, 'rect', { x: r2(best.x), y: r2(best.y), width: w, height: hgt, rx: 5, class: 'fp-plate' }, lg)
       svgText(doc, { x: r2(best.x + w / 2), y: r2(best.y + 15.5), 'text-anchor': 'middle', class: 'fp-room' }, lb.text, lg)
     }

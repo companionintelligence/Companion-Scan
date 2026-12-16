@@ -8,10 +8,11 @@
  * screen. `#start-ar-btn` is the pinned Scan a room and keeps its id and its boot state (`disabled aria-busy` in
  * index.html until the boot wires it). Home is a root page: no layer on the back stack.
  *
- * The plan of lined-up rooms and the rooms' 48 px footprints are drawn by the footprint (0006) from what the walk saves
- * (0009); until then the plan frame shows the empty plan's dots and the thumbnails are empty tiles. More, beside the
- * place's name, opens a menu with Place settings and Delete place (0005) once the place is on the server. Share arrives
- * with its page (0015) and is left off until then.
+ * The plan of the lined-up rooms and the rooms' 48 px footprints are drawn by the footprint (0006) from the floors
+ * src/project/home-plan.ts reads out of the walks' models (0009). They come after the rest of Home, so `drawFloors` puts
+ * them in without drawing the rows again under a finger. Two fingers zoom the plan (./plan-zoom.ts) and a tap on a room
+ * opens its page, as its row does: the rows are the way in for a keyboard or a screen reader. More, beside the place's
+ * name, opens a menu with Place settings and Delete place (0005) once the place is on the server.
  *
  * The search answers as you type from the things Home holds (the server's, or the phone's copy offline, A23d). While
  * something is typed the page shows the place's head, the field and the answers: `is-searching` on the container sets
@@ -26,11 +27,12 @@ import { STATION_MIN } from '../../capture/station-capture.ts'
 import { SPLAT_CARD_ID, SPLAT_NOTE_ID } from '../../ar/splat-solve.ts'
 import type { HomeModel, HomeRoom } from '../../project/home-model.ts'
 import { NO_ROOM_ID } from '../../project/home-model.ts'
+import { HOME_PLAN_PAD, homePlanHeight, roomAt, type HomeFloors } from '../../project/home-plan.ts'
 import { searchThings, searchWords, thingsByRoom, typedWords, type HomeThing } from '../../project/home-things.ts'
 import type { RoomPhoto } from '../../project/room-model.ts'
 import type { ServerProblem } from '../../project/server-problem.ts'
 import { fpButton, setButtonBusy } from './button.ts'
-import { fpEmptyPlan } from './footprint.ts'
+import { drawFootprint, drawPlacePlan, fpEmptyPlan } from './footprint.ts'
 import { h, iconEl } from './dom.ts'
 import {
   cantRebuildLine,
@@ -51,6 +53,7 @@ import {
   type WayId,
 } from './home-copy.ts'
 import { openMenu, type MenuHandle } from './menu.ts'
+import { PlanZoom } from './plan-zoom.ts'
 import { fpDetailsCard, fpErrorCard } from './notices.ts'
 import { fpPill } from './pill.ts'
 import { notAnsweringDetails, SERVER_PROBLEM_COPY, serverProblemText } from './problem-copy.ts'
@@ -124,6 +127,8 @@ export interface HomeState {
   canDelete?: boolean
   /** The place's things; null or absent while neither the server nor the phone's copy has them. */
   things?: HomeThingsState | null
+  /** The rooms' floors, for the plan and the 48 px footprints; null or absent with none to draw. */
+  floors?: HomeFloors | null
   /** The spots of a tripod capture kept on this phone (A27f): its Carry on row shows while there are any. */
   tripodKept?: number
   now?: number
@@ -134,17 +139,14 @@ export interface Home {
   /** Where the start screen's controls that have no place on Home yet are kept, under the ways to scan. */
   readonly extras: HTMLElement
   update(state: HomeState): void
+  /** The rooms' floors as they are read: the plan and the footprints alone, with the rows left as they are. */
+  drawFloors(floors: HomeFloors | null): void
 }
 
 /** The ways that need a phone that scans as you walk. Person stays: it can be filmed (A06b1). */
 const LIVE_WAYS: ReadonlySet<WayId> = new Set<WayId>(['whole-home', 'object'])
 /** The order with no live scanning (A06b1): Tripod first, then what still works. */
 const NO_LIVE_ORDER: readonly WayId[] = ['tripod', 'video', 'photos', 'person', 'iphone']
-
-/** A room's 48 px thumbnail: its footprint once the walk saves one (0009), an empty tile until then. */
-function roomThumb(doc: Document): HTMLElement {
-  return h(doc, 'span', 'fp-thumb-empty')
-}
 
 /** A way's row, as a button with an id the specs and src/ar/splat-solve.ts find it by. */
 function wayRow(doc: Document, way: Way, onClick: () => void): HTMLButtonElement {
@@ -217,6 +219,7 @@ async function busyWhile(doc: Document, button: HTMLButtonElement, label: string
 
 export function mountHome(doc: Document, container: HTMLElement, startButton: HTMLButtonElement, handlers: HomeHandlers): Home {
   container.classList.add('fp-page', 'fp-home')
+  let lastState: HomeState | null = null
   container.setAttribute('aria-labelledby', 'home-place-name')
 
   const topbar = fpTopBar(doc, { kind: 'home', actions: [{ icon: 'settings', label: HOME_COPY.settings, onClick: () => handlers.settings() }] })
@@ -260,18 +263,87 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const plan = h(doc, 'div', 'fp-plan is-empty', { role: 'img', id: 'home-plan', hidden: '' })
   const planDots = h(doc, 'div', 'fp-plan-dots')
   const planSay = h(doc, 'p', 'fp-plan-say', {}, [HOME_COPY.emptyPlan])
-  plan.append(planDots, planSay)
-  // The dots are laid out for the frame's size, as the kit lays them out, so they are drawn again when its width changes.
+  const planDrawing = h(doc, 'div', 'fp-footprint is-place', { hidden: '' })
+  plan.append(planDots, planSay, planDrawing)
+  // Both drawings are laid out for the frame's size, as the kit lays them out, so they are drawn again when its width
+  // changes.
   let dotsDrawn = ''
   const drawDots = (): void => {
     const width = planDots.clientWidth
     const height = planDots.clientHeight
-    if (plan.hidden || !width || !height || dotsDrawn === `${width}x${height}`) return
+    if (plan.hidden || planDots.hidden || !width || !height || dotsDrawn === `${width}x${height}`) return
     dotsDrawn = `${width}x${height}`
     planDots.replaceChildren(fpEmptyPlan(doc, { width, height }))
   }
+  const zoom = new PlanZoom()
+  /** The rooms as last drawn, for a tap: where the plan's corner is in the drawing and how big a tile is. */
+  let drawn: Pick<ReturnType<typeof drawPlacePlan>, 'tile' | 'offX' | 'offY'> | null = null
+  let drawnFor = ''
+  let drawnWidth = 0
+  const drawRoomsPlan = (): void => {
+    const state = lastState
+    const rooms = state?.floors?.plan ?? []
+    const width = plan.clientWidth
+    drawnWidth = width
+    if (!state || planDrawing.hidden || rooms.length === 0 || !width) return
+    const height = homePlanHeight(rooms, width)
+    // Another place, another room on the plan or a turned phone is another drawing, looked at whole.
+    const of = [state.model?.projectId, width, height, ...rooms.map((placed) => `${placed.room.id} ${placed.x} ${placed.y}`)].join('|')
+    if (of !== drawnFor) zoom.reset()
+    drawnFor = of
+    const { svg, ...at } = drawPlacePlan(doc, rooms, { place: state.placeName, width, height, pad: HOME_PLAN_PAD, view: zoom.view })
+    drawn = at
+    planDrawing.replaceChildren(svg)
+    zoom.drawn(at.tile)
+    zoom.attach(planDrawing, drawRoomsPlan)
+  }
+  planDrawing.addEventListener('click', (event) => {
+    const at = drawn
+    if (!at || !(at.tile > 0)) return
+    const { clientX: x, clientY: y } = event
+    const box = planDrawing.getBoundingClientRect()
+    // A name is its own room's, wherever it was put to keep clear of the dots.
+    const named = Array.from(planDrawing.querySelectorAll<SVGGElement>('.fp-labels > [data-room]')).find((name) => {
+      const plate = name.getBoundingClientRect()
+      return x >= plate.left && x <= plate.right && y >= plate.top && y <= plate.bottom
+    })
+    const id = named?.dataset['room'] ?? roomAt(lastState?.floors?.plan ?? [], (x - box.left - at.offX) / at.tile, (y - box.top - at.offY) / at.tile)
+    const room = lastState?.model?.rooms.find((candidate) => candidate.id === id)
+    if (room) handlers.openRoom(room)
+  })
+  /**
+   * The plan: the empty one's dots and sentence for a place with no rooms, the dots alone while its rooms' floors are
+   * read and then the rooms. With rooms and no floor to draw it gives way to them, as while the place itself is read.
+   */
+  const drawPlan = (state: HomeState): void => {
+    const empty = state.model !== null && state.model.rooms.length === 0
+    const rooms = !empty && (state.floors?.plan.length ?? 0) > 0
+    const reading = !empty && !rooms && (state.floors?.reading ?? false)
+    plan.hidden = !empty && !rooms && !reading
+    plan.classList.toggle('is-empty', !rooms)
+    planDots.hidden = rooms
+    planSay.hidden = !empty
+    planDrawing.hidden = !rooms
+    if (!rooms) drawnFor = ''
+    // The drawing of the rooms names itself.
+    if (empty) {
+      plan.setAttribute('role', 'img')
+      plan.setAttribute('aria-label', emptyPlanLabel(state.placeName))
+    } else {
+      plan.removeAttribute('role')
+      plan.removeAttribute('aria-label')
+    }
+    drawDots()
+    drawRoomsPlan()
+  }
   const view = doc.defaultView
-  if (view && 'ResizeObserver' in view) new view.ResizeObserver(drawDots).observe(planDots)
+  if (view && 'ResizeObserver' in view) {
+    new view.ResizeObserver(() => {
+      drawDots()
+      // Its height is the drawing's own, so only a new width is drawn again.
+      if (plan.clientWidth !== drawnWidth) drawRoomsPlan()
+    }).observe(plan)
+  }
 
   const look = fpButton(doc, { label: HOME_COPY.lookAround, kind: 'secondary', block: true, onClick: () => handlers.lookAround() })
   look.id = 'home-look-around'
@@ -374,7 +446,6 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   container.replaceChildren(topbar, body, pinned)
 
   let lastLive: boolean | null = null
-  let lastState: HomeState | null = null
 
   const roomName = (state: HomeState, id: string): string =>
     state.model?.rooms.find((room) => room.id === id)?.name ?? HOME_COPY.noRoom
@@ -467,7 +538,22 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     searchInput.focus()
   })
 
+  /** The rows' footprints, one or two a room (its row and the tray's), filled in as the floors are read. */
+  let roomThumbs: Array<{ room: HomeRoom, tile: HTMLElement }> = []
+  const roomThumb = (room: HomeRoom): HTMLElement => {
+    const tile = h(doc, 'span', 'fp-thumb-room', { 'aria-hidden': 'true' })
+    roomThumbs.push({ room, tile })
+    return tile
+  }
+  const drawThumbs = (floors: HomeFloors | null | undefined): void => {
+    for (const { room, tile } of roomThumbs) {
+      const floor = floors?.rooms.get(room.id)
+      tile.replaceChildren(...(floor ? [drawFootprint(doc, floor, { preset: 'thumb', state: room.linedUp ? 'finished' : 'notLinedUp' }).svg] : []))
+    }
+  }
+
   const drawRooms = (state: HomeState): void => {
+    roomThumbs = []
     const model = state.model
     const rooms = model?.rooms ?? []
     const now = state.now ?? Date.now()
@@ -494,7 +580,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
           return fpRow(doc, {
             title: name(room),
             secondary: HOME_COPY.trayLine,
-            thumb: roomThumb(doc),
+            thumb: roomThumb(room),
             trailing: { kind: 'control', element: lineUp },
           })
         })),
@@ -511,7 +597,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
         const row = fpRow(doc, {
           title: name(room),
           secondary: line || undefined,
-          thumb: roomThumb(doc),
+          thumb: roomThumb(room),
           pills: pillsOf(room),
           trailing: { kind: 'chevron' },
           onClick: () => handlers.openRoom(room),
@@ -520,6 +606,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
         return row
       }), HOME_COPY.rooms))
     }
+    drawThumbs(state.floors)
   }
 
   const drawWays = (state: HomeState): void => {
@@ -584,24 +671,25 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     meta.textContent = model ? placeMeta(rooms, model.things) : ''
     meta.hidden = !model
 
-    // The empty plan, for a place with no rooms. With rooms the plan is the footprint's drawing of the lined-up ones
-    // (0006, 0009); until the walk saves footprints there is nothing to draw, so it gives way to the rooms rather than
-    // saying the place is empty. Nothing shows while the place is read.
-    const empty = model !== null && rooms === 0
-    plan.setAttribute('aria-label', emptyPlanLabel(state.placeName))
-    plan.hidden = !empty
-    drawDots()
+    lastState = state
+    drawPlan(state)
     look.hidden = rooms === 0 || state.offline || state.noServer
     drawPaused(state.noServer ? 0 : state.tripodKept ?? 0)
 
     drawRooms(state)
     drawWays(state)
-    lastState = state
     searchInput.placeholder = findThingIn(state.placeName)
     searchInput.setAttribute('aria-label', findThingIn(state.placeName))
     drawLists(state)
     drawAnswers()
   }
 
-  return { element: container, extras, update }
+  const drawFloors = (floors: HomeFloors | null): void => {
+    if (!lastState) return
+    lastState = { ...lastState, floors }
+    drawPlan(lastState)
+    drawThumbs(floors)
+  }
+
+  return { element: container, extras, update, drawFloors }
 }

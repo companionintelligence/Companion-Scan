@@ -102,7 +102,8 @@ export function openScansOnPhone(doc: Document, deps: ScansOnPhoneDeps, stack: B
           }).catch(failed)
         }, true))
       }
-      // The 48 px thumbnail is the room's footprint once a walk saves one; an empty tile until then, as on Home.
+      // The 48 px thumbnail is an empty tile: Home reads a room's footprint from its model on the server (0009), which a
+      // scan still on this phone hasn't reached.
       return h(doc, 'div', 'fp-row is-top has-thumb fp-outbox-row', { role: 'listitem' }, [
         h(doc, 'span', 'fp-row-thumb', {}, [h(doc, 'span', 'fp-thumb-empty')]),
         h(doc, 'div', 'fp-row-main', {}, [

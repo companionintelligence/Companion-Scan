@@ -34,6 +34,7 @@ import {
   WAYS,
   type WayId,
 } from '../../../src/ui/fp/home-copy.ts'
+import type { HomeFloors } from '../../../src/project/home-plan.ts'
 import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlacesView } from '../../../src/ui/fp/places.ts'
 import { QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { PLACE_KINDS, type Project, type ScanManifest, type WorldJob, type WorldProject } from '../../../src/world/types.ts'
@@ -599,7 +600,7 @@ test('A07: a place with rooms lists them with their lines and pills, and the tra
   })
   home.update(state({ model: A07 }))
   assert.equal(text(byId('home-place-meta')), '5 rooms. 44 things.')
-  assert.equal(shown(byId('home-plan')), false, 'no empty dots once there are rooms')
+  assert.equal(shown(byId('home-plan')), false, 'no empty dots once there are rooms and no plan with no floor read')
   assert.ok(shown(byId('home-look-around')))
   assert.equal(text(byId('home-look-around')), 'Look around in 3D')
   byId('home-look-around').click()
@@ -632,6 +633,64 @@ test('A07: a place with rooms lists them with their lines and pills, and the tra
   assert.ok(rows[3]!.querySelector('.fp-pill.is-warning'))
   rows[2]!.click()
   assert.deepEqual(opened, ['hall'])
+})
+
+/** Floors as src/project/home-plan.ts gives them, with these rooms side by side on the plan. */
+function floors(onPlan: string[], alone: string[] = [], reading = false): HomeFloors {
+  const floorOf = (id: string, i: number) => ({ id, name: id, cols: 4, rows: 3, tiles: new Array(12).fill('seen'), things: [{ id: `${id}-tv`, name: 'TV', x: 1, y: 1 + i / 10, size: 1 }] })
+  return {
+    plan: reading ? [] : onPlan.map((id, i) => ({ x: i * 5, y: 0, room: floorOf(id, i) })),
+    reading,
+    rooms: new Map([...onPlan, ...alone].map((id, i) => [id, floorOf(id, i)])),
+  }
+}
+
+test('A07: the plan draws the lined-up rooms with their names and dots and each row has its footprint', () => {
+  const opened: string[] = []
+  const { home, byId, shown } = drawHome({ openRoom: (r) => opened.push(r.id) })
+  const plan = byId('home-plan')
+  ;(plan as unknown as { clientWidth: number }).clientWidth = 377
+  const drawing = () => plan.querySelector('.fp-footprint')!
+  const thumbOf = (row: FakeElement) => row.querySelector('.fp-thumb-room')!
+  const rowOf = (id: string) => byId('home-rooms').querySelectorAll('.fp-row').find((row) => row.dataset['room'] === id)!
+
+  // While the floors are read the frame holds its place: dots, without the sentence that says the place is empty.
+  home.update(state({ model: A07, floors: floors(['living'], [], true) }))
+  assert.equal(shown(plan), true)
+  assert.equal(shown(plan.querySelector('.fp-plan-say')), false)
+  assert.equal(shown(drawing()), false)
+  assert.equal(plan.getAttribute('aria-label'), null)
+  assert.equal(thumbOf(rowOf('living')).querySelectorAll('.fp-seen').length, 12, 'a footprint shows as it is read')
+  assert.equal(thumbOf(rowOf('hall')).children.length, 0)
+
+  const living = rowOf('living')
+  home.drawFloors(floors(['living', 'kitchen', 'hall'], ['bedroom']))
+  assert.equal(rowOf('living'), living, 'the rows are not drawn again')
+  assert.equal(shown(drawing()), true)
+  assert.equal(shown(plan.querySelector('.fp-plan-dots')), false)
+  assert.equal(plan.classList.contains('is-empty'), false)
+  const svg = drawing().querySelector('svg')!
+  assert.equal(svg.getAttribute('aria-label'), 'Plan of Home: living, kitchen and hall.')
+  assert.equal(svg.querySelectorAll('.fp-seen').length, 36)
+  assert.equal(svg.querySelectorAll('.fp-dot').length, 3)
+  assert.deepEqual(svg.querySelectorAll('.fp-room').map((name) => name.textContent), ['living', 'kitchen', 'hall'], 'rooms are named and things are not')
+  // The bedroom isn't lined up: its footprint has the dashed edge, on its row and in the tray.
+  assert.equal(thumbOf(rowOf('hall')).querySelectorAll('.fp-dash').length, 0)
+  assert.equal(thumbOf(rowOf('bedroom')).querySelectorAll('.fp-dash').length, 1)
+  const tray = fake(byId('home-tray-heading')).closest('.fp-home-tray')!
+  assert.equal(thumbOf(tray).querySelectorAll('.fp-dash').length, 1)
+  assert.equal(thumbOf(tray).getAttribute('aria-hidden'), 'true')
+
+  // Another place with nothing to draw: the plan gives way to its rooms.
+  home.update(state({ model: A07, floors: floors([], ['bedroom']) }))
+  assert.equal(shown(plan), false)
+  // An emptied place is back to the empty plan, named as one.
+  home.update(state({ floors: null }))
+  assert.equal(shown(plan), true)
+  assert.equal(shown(plan.querySelector('.fp-plan-say')), true)
+  assert.equal(plan.getAttribute('role'), 'img')
+  assert.equal(plan.getAttribute('aria-label'), emptyPlanLabel('Home'))
+  assert.deepEqual(opened, [])
 })
 
 test('a room whose scan is being sent shows Sending (info), and Waiting to send only for another still waiting (0009)', () => {

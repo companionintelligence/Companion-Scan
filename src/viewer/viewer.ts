@@ -69,6 +69,7 @@ import {
   onTiles,
   percentileBox,
   placePlanRooms,
+  roomsApart,
   planNeedleDeg,
   roomPageHref,
   roomViewIntent,
@@ -10049,7 +10050,7 @@ function homePlanView(): { rooms: PlacedRoom[] } | null {
     inputs.push({ id: room.id, name: room.name, tiles, things: planThings(tiles, new Set(scanIds)) })
   }
   if (inputs.length === 0) return null
-  return { rooms: placePlanRooms(inputs) }
+  return { rooms: roomsApart(placePlanRooms(inputs)) }
 }
 
 function homeViewHost(): HomeViewHost {

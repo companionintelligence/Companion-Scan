@@ -34,9 +34,10 @@ interface GlbNode {
 
 /**
  * The scan's feature points in its own frame, as x, y, z triples: the 3D view's Points layer. The LiDAR depth and the
- * layers the server makes (`extras.layer`) are left out, as there.
+ * layers the server makes (`extras.layer`) are left out, as there. With `placement` they come out where that puts the
+ * scan, in the place's frame.
  */
-export function modelPoints(bytes: Uint8Array): number[] {
+export function modelPoints(bytes: Uint8Array, placement: readonly number[] | null = null): number[] {
   const glb = parseGlb(bytes)
   const nodes: GlbNode[] = glb.json.nodes ?? []
   const out: number[] = []
@@ -54,7 +55,7 @@ export function modelPoints(bytes: Uint8Array): number[] {
     }
     for (const child of node.children ?? []) visit(child, m)
   }
-  for (const root of glb.json.scenes?.[glb.json.scene ?? 0]?.nodes ?? []) visit(root, identityMatrix())
+  for (const root of glb.json.scenes?.[glb.json.scene ?? 0]?.nodes ?? []) visit(root, placement ?? identityMatrix())
   return out
 }
 
@@ -69,8 +70,13 @@ export function planFile(filename: string, manifest: OptimizationManifest | null
   return [optimized, ...[...(lods ?? [])].reverse()].find((file) => file.bytes <= ROOM_PLAN_MAX_BYTES)?.filename ?? null
 }
 
-/** The floor a scan saw, or null when its model can't be read, is too big to fetch for this or has too few points. */
-export async function readRoomTiles(filename: string, request: (path: string) => Promise<Response>): Promise<RoomTiles | null> {
+/**
+ * The floor a scan saw, or null when its model can't be read, is too big to fetch for this or has too few points. It is in
+ * the scan's own frame, or in the place's with `placement`, where the scan stands there (Home's plan, ./home-plan.ts).
+ */
+export async function readRoomTiles(
+  filename: string, request: (path: string) => Promise<Response>, placement: readonly number[] | null = null,
+): Promise<RoomTiles | null> {
   try {
     const file = planFile(filename, await fetchOptimizationManifest(filename, request))
     if (!file) return null
@@ -80,7 +86,7 @@ export async function readRoomTiles(filename: string, request: (path: string) =>
       await response.body?.cancel()
       return null
     }
-    return tilesFromPoints(modelPoints(new Uint8Array(await response.arrayBuffer())))
+    return tilesFromPoints(modelPoints(new Uint8Array(await response.arrayBuffer()), placement))
   } catch {
     return null
   }

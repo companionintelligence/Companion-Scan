@@ -8,7 +8,8 @@
  * Everything that reads the network goes through src/project/place-list.ts and src/ui/server-library.ts.
  */
 import type { GeoPose, PlaceArea, Project, WorldProject } from '../../world/types.ts'
-import { homeModel, NO_ROOM_ID, placeMarks, suggestedFixes, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
+import { homeModel, NO_ROOM_ID, placeMarks, suggestedFixes, type HomeModel, type HomeRoom, type WaitingScan } from '../../project/home-model.ts'
+import { FloorReader, floorScans, homeFloors, type FloorScan, type HomeFloors } from '../../project/home-plan.ts'
 import { roomModel, type InventoryThing, type RoomThing } from '../../project/room-model.ts'
 import type { RoomTiles } from '../../project/room-plan.ts'
 import { homeThings, thingToCheck, type HomeThing } from '../../project/home-things.ts'
@@ -29,6 +30,7 @@ import { fpList } from './row.ts'
 import { openSheet, type SheetHandle } from './sheet.ts'
 import { thingRows, type ThingAnswer } from './thing-rows.ts'
 import { openPlaceSettings, type PlaceSettingsPage, type PlaceSettingsView } from './place-settings.ts'
+import type { PlacedRoom } from './footprint.ts'
 import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlaceCard, type PlaceSwitcher, type PlacesView } from './places.ts'
 import { openRoomPage, type RoomPage, type RoomPageHandlers, type RoomPageView } from './room-page.ts'
 import { notChanged, ROOM_COPY, roomRemoved } from './room-copy.ts'
@@ -113,8 +115,11 @@ export interface HomeScreenOptions {
   loadPhoto?(url: string): Promise<string | null>
   /** The address of a scan's first picture (`GET /worlds/:slug/frames/:scanId`), or null when it has none (0014). */
   firstFrame?(projectId: string, scanId: string): Promise<string | null>
-  /** The floor a scan saw, from its model, for the Room page's rough plan, or null when there is none to draw. */
-  roomTiles?(filename: string): Promise<RoomTiles | null>
+  /**
+   * The floor a scan saw, from its model, for the Room page's rough plan, or null when there is none to draw. With
+   * `placement` it is where the scan stands in the place, for Home's plan.
+   */
+  roomTiles?(filename: string, placement?: readonly number[] | null): Promise<RoomTiles | null>
   /** The spots of a tripod capture kept on this phone (A27f, 0014): 0 for none. */
   tripodKept?(): Promise<number>
 }
@@ -218,17 +223,67 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   const things = new Map<string, HomeThingsState>()
   /** The place's things with their rooms, which Home, the Room page and Your places count. Null until they are read. */
   const filed = (place: Project | null): readonly { roomId: string }[] | null => (place ? things.get(place.projectId)?.things ?? null : null)
+  /** The rooms' floors, read from their walks' models for Home's plan and footprints (0009). */
+  const floors = options.roomTiles
+    ? new FloorReader((filename, placement) => options.roomTiles!(filename, placement), () => {
+        options.home.drawFloors(floorsNow())
+        switcher?.drawPlans((id) => cardPlan(places.find((place) => place.projectId === id) ?? options.selected()))
+      })
+    : null
+  /** The places whose plan has been drawn: a room added to one joins it without the rest going away first. */
+  const planned = new Set<string>()
   let checkSheet: { sheet: SheetHandle, draw(): void } | null = null
   let thingsLoading = false
   let stages: ServerStages | null = null
   let tripodSpots = 0
 
+  /** What Home knows of a place. One whose world is still being read has none yet; offline or unreadable, its rooms by name. */
+  const modelOf = (place: Project | null): HomeModel | null => {
+    const world = place ? worlds.get(place.projectId) : null
+    return place && world === undefined && !offline ? null : homeModel(place, world ?? null, waiting, filed(place))
+  }
+
+  /** The walks a place's rooms stand on. */
+  const walksOf = (place: Project | null): FloorScan[] => {
+    const world = place ? worlds.get(place.projectId) : null
+    const model = modelOf(place)
+    return model && world ? floorScans(model, world) : []
+  }
+
+  /** The floors to read: the shown place's. With Your places open, the ones on the other places' plans too (A08). */
+  const walksWanted = (): FloorScan[] => [
+    ...walksOf(options.selected()),
+    ...(switcher?.sheet.open ? places.flatMap((place) => walksOf(place).filter((walk) => walk.onPlan)) : []),
+  ]
+
+  const readFloors = (again = false): void => {
+    if (!offline && !options.noServer()) floors?.want(walksWanted(), again)
+  }
+
+  /** A place's plan on its card in Your places, once its floors are read. */
+  const cardPlan = (place: Project | null): PlacedRoom[] => {
+    const walks = floors ? walksOf(place).filter((walk) => walk.onPlan) : []
+    if (!floors || walks.some((walk) => floors.of(walk) === undefined)) return []
+    return homeFloors(walks, (walk) => floors.of(walk), [], false).plan
+  }
+
+  /**
+   * The shown place's floors, as far as they are read. The plan is drawn once they all are, so it doesn't change its
+   * size under the reader with each room; the footprints come as they are read.
+   */
+  const floorsNow = (): HomeFloors | null => {
+    const place = options.selected()
+    const walks = floors ? walksOf(place) : []
+    if (!floors || !place || walks.length === 0) return null
+    const reading = !offline && walks.some((walk) => walk.onPlan && floors.of(walk) === undefined)
+    if (!reading && !offline) planned.add(place.projectId)
+    return homeFloors(walks, (walk) => floors.of(walk), things.get(place.projectId)?.things ?? [], reading && !planned.has(place.projectId))
+  }
+
   const state = (): HomeState => {
     const place = options.selected()
     const server = options.server()
-    const world = place ? worlds.get(place.projectId) : null
-    // A place whose world is still being read shows no model yet; offline or unreadable, it shows its rooms by name.
-    const model = place && world === undefined && !offline ? null : homeModel(place, world ?? null, waiting, filed(place))
+    const model = modelOf(place)
     return {
       placeName: place?.name ?? FIRST_PLACE_NAME,
       model,
@@ -251,6 +306,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       canShare: place !== null && options.share !== undefined && (canEditPlace(place) || (model?.rooms.length ?? 0) > 0),
       canDelete: place !== null && canDeletePlace(place),
       things: place ? things.get(place.projectId) ?? null : null,
+      floors: floorsNow(),
       tripodKept: tripodSpots,
     }
   }
@@ -297,6 +353,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
 
   const render = (): void => {
     options.home.update(state())
+    readFloors()
     switcher?.update(view())
     const place = options.selected()
     if (settings?.open && place) settings.update(settingsView(place))
@@ -316,7 +373,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     // A place the signed-in account doesn't own is shared with it: its role's words, and its rooms alone (A08).
     const role = place.access && !place.access.owned ? SHARED_ROLE_WORDS[place.access.role] : undefined
     const meta = placeMeta(rooms, role ? null : model.things)
-    return { projectId: place.projectId, name: place.name, meta, waiting: unsent, empty: rooms === 0, ...(role ? { role } : {}) }
+    return { projectId: place.projectId, name: place.name, meta, waiting: unsent, empty: rooms === 0, plan: cardPlan(place), ...(role ? { role } : {}) }
   }
 
   const view = (): PlacesView => {
@@ -372,6 +429,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     if (older) olderIds = older.ok ? older.value.scans.map((scan) => scan.scanId) : olderIds
     rebuilds = builds
     render()
+    readFloors(true)
     openRoomFirst()
     saySaved()
     sayPlacedFirst()
@@ -503,8 +561,11 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
         switcher = null
         if (chosen) opened.onChosen?.()
         else opened.onDismiss?.()
+        // The other places' plans are for these cards alone.
+        readFloors()
       },
     })
+    readFloors()
     // What each place holds, read for the ones not read yet, so their cards fill in.
     if (!offline) {
       const unread = places.filter((place) => !worlds.has(place.projectId)).slice(0, 12)

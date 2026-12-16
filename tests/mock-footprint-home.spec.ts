@@ -1,6 +1,6 @@
 /**
  * Home and the place switcher (wave 29, docs/factory/29-footprint-redesign/0004) in Chromium at 411 x 960: A06 for an
- * empty place, A06b1 on a phone that can't scan as you walk, A07 with its rooms, pills and the Not lined up yet tray, and
+ * empty place, A06b1 on a phone that can't scan as you walk, A07 with its plan, rooms, pills and the Not lined up yet tray, and
  * A08: Your places, New place with its one error, and Move for the older scans. Scan a room starts the walk in the
  * place Home shows, with no sheet first. Each screen is drawn in the dark and the light theme. The words and the model
  * are unit-tested in tests/unit/node/footprint_home.test.ts.
@@ -14,6 +14,8 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { PLACE_SELECTION_SESSION_KEY } from '../src/shared/storage-keys'
 import { scannedWhen } from '../src/ui/fp/home-copy'
+import { roomGlb } from './support/room-glb'
+import { pageZoom, pinch } from './support/touch'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -46,8 +48,9 @@ function place(projectId: string, name: string, rooms: [string, string][]): Plac
   }
 }
 
-function scan(scanId: string, areaId: string | null, capturedAt: string, calibrationStatus = 'verified') {
-  const matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+/** `x` and `z` are where the middle of the scan's room stands in the place, in metres. */
+function scan(scanId: string, areaId: string | null, capturedAt: string, calibrationStatus = 'verified', x = 0, z = 0) {
+  const matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, z, 1]
   return { scanId, filename: `${scanId}.glb`, areaId, capturedAt, calibrationStatus, localToWorld: matrix, calibratedLocalToWorld: matrix }
 }
 
@@ -57,15 +60,26 @@ const things = (areaId: string, n: number) => Array.from({ length: n }, (_, i) =
 const HOME = place('home', 'Home', [['living', 'Living room'], ['kitchen', 'Kitchen'], ['hall', 'Hall'], ['bedroom', 'Bedroom']])
 const HOME_WORLD = {
   scans: [
-    scan('s-living', 'living', at(0)),
-    scan('s-kitchen', 'kitchen', at(1)),
-    scan('s-hall', 'hall', at(5)),
+    scan('s-living', 'living', at(0), 'verified', 2.5, 2),
+    scan('s-kitchen', 'kitchen', at(1), 'verified', 6.9, 1.5),
+    scan('s-hall', 'hall', at(5), 'verified', 6.65, 3.85),
     scan('s-bedroom', 'bedroom', at(2), 'uncalibrated'),
   ],
   things: [...things('living', 18), ...things('kitchen', 13), ...things('hall', 4), ...things('bedroom', 9)],
   jobs: [{ jobId: 'j1', type: 'splat-train', scanId: 's-kitchen', status: 'processing' }],
   editPatches: [],
 }
+/** The design's rooms, across and deep in metres: half metre tiles make the living room 10 by 8 and the hall 6 by 3. */
+const HOME_MODELS: Record<string, [number, number]> = { 's-living': [5, 4], 's-kitchen': [3.5, 3], 's-hall': [3, 1.4], 's-bedroom': [5, 4] }
+const PLACE_MODELS: Record<string, [number, number]> = { ...HOME_MODELS, 's-bench': [4, 3] }
+/** The design's 44 things, spread over each room's floor from its corner in the place. */
+const HOME_INVENTORY = ([['living', 18, 0, 0], ['kitchen', 13, 5.15, 0], ['hall', 4, 5.15, 3.15], ['bedroom', 9, 0, 0]] as const).flatMap(([room, n, left, top]) => {
+  const [across, deep] = HOME_MODELS[`s-${room}`]!
+  return Array.from({ length: n }, (_, i) => ({
+    id: `s-${room}:t${i}:lod`, thingId: null, label: `thing ${i}`, labelSource: 'scan', description: null, confidence: 0.9,
+    position: { x: left + across * ((i * 0.37 + 0.12) % 1), y: 0.5, z: top + deep * ((i + 0.5) / n) }, scanId: `s-${room}`, scanIds: [`s-${room}`], facts: null, photos: [],
+  }))
+})
 const WORKSHOP = place('workshop', 'Workshop', [['bench', 'Workbench']])
 const WORKSHOP_WORLD = { scans: [scan('s-bench', 'bench', at(4))], things: things('bench', 40), jobs: [], editPatches: [] }
 
@@ -77,6 +91,10 @@ interface ServerState {
   created: unknown[]
   moved: string[]
   builds: boolean
+  /** Each scan's model by its id: how big its room is. A scan that isn't here has none. */
+  models: Record<string, [number, number]>
+  /** Each place's inventory. */
+  inventories: Record<string, unknown[]>
 }
 
 /** The Scan server, on the page's own origin. Each place's world, the scans with no place, New place and Move. */
@@ -88,8 +106,21 @@ async function scanServer(page: Page, options: Partial<ServerState> = {}): Promi
     created: [],
     moved: [],
     builds: true,
+    models: {},
+    inventories: {},
     ...options,
   }
+  await page.route(/\/scans\/[^/]+\.glb$/, (route: Route) => {
+    const size = state.models[new URL(route.request().url()).pathname.split('/').at(-1)!.replace(/\.glb$/, '')]
+    if (route.request().method() !== 'GET') return route.fallback()
+    return size
+      ? route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb([], ...size) })
+      : route.fulfill({ status: 404, json: {} })
+  })
+  await page.route(/\/worlds\/project-[^/]+\/inventory$/, (route: Route) => {
+    const rows = state.inventories[new URL(route.request().url()).pathname.split('/')[2]!.replace(/^project-/, '')]
+    return rows ? route.fulfill({ json: rows }) : route.fallback()
+  })
   await page.route('**/projects', (route: Route) => {
     const request = route.request()
     if (request.method() === 'GET') return route.fulfill({ json: state.places })
@@ -242,13 +273,72 @@ test.describe('Home', () => {
     await expect(page.locator('#home-rooms .fp-pill')).toHaveCount(1)
   })
 
-  test('A08: Your places, with the open place marked and the older scans to move', async ({ page }) => {
-    const server = await scanServer(page, { older: ['old-1', 'old-2', 'old-3'] })
+  test('A07: the plan draws the lined-up rooms, two fingers zoom it and a tap on a room opens its page', async ({ page }) => {
+    await scanServer(page, { models: HOME_MODELS, inventories: { home: HOME_INVENTORY } })
     await openHome(page, { projectId: 'home' })
+    const plan = page.locator('#home-plan')
+    const drawing = plan.getByRole('img', { name: 'Plan of Home: Living room, Kitchen and Hall.' })
+    await expect(drawing).toBeVisible({ timeout: 15_000 })
+    await expect(drawing.locator('.fp-room')).toHaveText(['Living room', 'Kitchen', 'Hall'])
+    await expect(drawing.locator('.fp-dot')).toHaveCount(18 + 13 + 4)
+    await expect(drawing.locator('.fp-seen')).toHaveCount(80 + 42 + 18)
+    // As A07 draws it: the page's width and as tall as the rooms need, about 20 px a tile.
+    const box = (await plan.boundingBox())!
+    expect(Math.round(box.width)).toBe(379)
+    expect(Math.abs(box.height - 218)).toBeLessThan(4)
+
+    // Each row has its room's footprint. The bedroom's has the dashed edge, on its row and in the tray.
+    const rows = page.getByRole('list', { name: 'Rooms' }).locator('.fp-row')
+    await expect(rows.locator('.fp-thumb-room svg')).toHaveCount(4)
+    await expect(rows.nth(3).locator('.fp-dash')).toHaveCount(1)
+    await expect(page.locator('#home-rooms .fp-dash')).toHaveCount(1)
+    await expect(page.locator('.fp-home-tray .fp-dash')).toHaveCount(1)
+
+    const tile = drawing.locator('.fp-seen').first()
+    const whole = (await tile.boundingBox())!.width
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    await pinch(page, middle, 80, 150)
+    await expect.poll(async () => (await tile.boundingBox())!.width).toBeGreaterThan(whole * 1.5)
+    expect(await pageZoom(page), 'the page keeps its size').toBe(1)
+    await expect(page.locator('#room-page-title'), 'a pinch that ends on a room is not a tap on it').toHaveCount(0)
+    await pinch(page, middle, 150, 60)
+    await expect.poll(async () => Math.round((await tile.boundingBox())!.width)).toBe(Math.round(whole))
+
+    const hall = (await drawing.locator('.fp-room', { hasText: 'Hall' }).boundingBox())!
+    await page.touchscreen.tap(hall.x + hall.width / 2, hall.y + hall.height / 2)
+    await expect(page.locator('#room-page-title')).toHaveText('Hall')
+  })
+
+  test('A07: a place whose one room isn\'t lined up draws that room', async ({ page }) => {
+    await scanServer(page, {
+      worlds: { home: HOME_WORLD, workshop: { ...WORKSHOP_WORLD, scans: [scan('s-bench', 'bench', at(4), 'uncalibrated', 80, 90)] } },
+      models: { 's-bench': [4, 3] },
+    })
+    await openHome(page, { projectId: 'workshop' })
+    const drawing = page.locator('#home-plan').getByRole('img', { name: 'Plan of Workshop: Workbench.' })
+    await expect(drawing).toBeVisible({ timeout: 15_000 })
+    await expect(drawing.locator('.fp-seen')).toHaveCount(48)
+    await expect(page.locator('.fp-home-tray')).toBeHidden()
+    // 28 px a tile and no more: one small room isn't blown up to the page's width.
+    expect((await drawing.locator('.fp-seen').first().boundingBox())!.width).toBeLessThanOrEqual(28)
+  })
+
+  test('A08: Your places, with the open place marked and the older scans to move', async ({ page }) => {
+    const server = await scanServer(page, { older: ['old-1', 'old-2', 'old-3'], models: PLACE_MODELS })
+    const asked: string[] = []
+    page.on('request', (request) => { if (request.url().endsWith('/scans/s-bench.glb')) asked.push(request.method()) })
+    await openHome(page, { projectId: 'home' })
+    await expect(page.locator('#home-plan').getByRole('img')).toBeVisible({ timeout: 15_000 })
+    expect(asked, 'another place\'s rooms are read only for its card').toEqual([])
     await page.getByRole('button', { name: 'Home' }).first().click()
     const sheet = page.getByRole('dialog', { name: 'Your places' })
     await expect(sheet).toBeVisible()
     const cards = sheet.locator('.fp-place')
+    // Each card has its place's plan at 64 px: Home's three lined-up rooms and the Workshop's one.
+    await expect(cards.nth(0).locator('.fp-place-plan .fp-place-room')).toHaveCount(3)
+    await expect(cards.nth(1).locator('.fp-place-plan .fp-seen')).toHaveCount(48, { timeout: 15_000 })
+    await expect(cards.locator('.fp-place-plan :is(.fp-dot, .fp-room)')).toHaveCount(0)
+    expect(asked).toEqual(['GET'])
     await expect(cards.locator('.fp-place-name')).toHaveText(['Home', 'Workshop'])
     await expect(cards.locator('.fp-place-meta')).toHaveText(['4 rooms. 44 things.', '1 room. 40 things.'], { timeout: 15_000 })
     await expect(cards.first()).toHaveAttribute('aria-current', 'true')
@@ -375,12 +465,13 @@ for (const theme of ['dark', 'light'] as const) {
 
 
       await page.unrouteAll({ behavior: 'ignoreErrors' })
-      await scanServer(page, { older: ['old-1', 'old-2', 'old-3'] })
+      await scanServer(page, { older: ['old-1', 'old-2', 'old-3'], models: PLACE_MODELS, inventories: { home: HOME_INVENTORY } })
       await openHome(page, { projectId: 'home' })
-      await expect(page.locator('#home-place-meta')).toHaveText('4 rooms. 44 things.', { timeout: 15_000 })
+      await expect(page.locator('#home-plan').getByRole('img')).toBeVisible({ timeout: 15_000 })
       await shot('a07')
       await page.getByRole('button', { name: 'Home' }).first().click()
       await expect(page.getByRole('dialog', { name: 'Your places' }).locator('.fp-place-meta').nth(1)).toHaveText('1 room. 40 things.', { timeout: 15_000 })
+      await expect(page.locator('.fp-place-plan svg')).toHaveCount(2, { timeout: 15_000 })
       await shot('a08')
     })
   })

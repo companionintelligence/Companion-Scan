@@ -2474,8 +2474,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-home-answers-list:empty { display: none; }
 /* While a search is typed, Home is its head, the field and the answers; each part keeps its own hidden for afterwards. */
 .page-scan .fp-home.is-searching :is(#home-place-meta, #home-plan, .fp-home-look, .fp-home-tray, #home-switch, #home-rooms, #home-things, #home-ways-heading, #home-ways, #home-ways-off, #home-extras) { display: none !important; }
-/* A room with no footprint yet: an empty tile where the 48 px footprint goes. */
-.page-scan .fp-thumb-empty { display: block; width: 100%; height: 100%; background: var(--card); }
+/* A room's 48 px footprint. A scan with none has the empty tile. */
+.page-scan :is(.fp-thumb-room, .fp-thumb-empty) { display: block; width: 100%; height: 100%; background: var(--card); }
 .page-scan .fp-btn.is-small { min-height: 40px; padding: 0 14px; font: 600 15px/20px var(--font-sans); }
 .page-scan .fp-btn.is-small::after { content: ""; position: absolute; inset: -4px 0; }
 /* The ways this phone can't run: one group with a dashed edge, Muted words, no second lines and one reason under both. */
