@@ -122,8 +122,16 @@ jobs:
           python-version: '3.12'
       - name: Install CPU pose solver
         run: python3 -m pip install -r scripts/requirements-vps-cpu.txt
+      # Playwright 1.59.0 downloads the browser and then hangs while unpacking it under Node 26, so Node 24 runs this one step.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
       - name: Install Playwright Chromium
+        timeout-minutes: 10
         run: npx playwright install --with-deps chromium
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
       - name: Run release simulations
         run: npm run test:simulation
       - name: Check shell config and app versions
