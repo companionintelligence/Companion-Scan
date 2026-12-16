@@ -57,7 +57,7 @@ public class ExampleInstrumentedTest {
     @Test
     public void thePackageAndLauncherMatchTheBundledRuntime() throws IOException {
         String suffix = runtimeSuffix();
-        String label = suffix.equals(".eighthwall") ? "Scan 8W" : suffix.equals(".webxr") ? "Scan WebXR" : "Scan";
+        String label = suffix.equals(".eighthwall") ? "Scan 8W" : suffix.equals(".webxr") ? "Scan WebXR" : "Companion Scan";
         assertEquals(BASE + suffix, context.getPackageName());
         assertEquals(label, context.getApplicationInfo().loadLabel(context.getPackageManager()).toString());
         assertEquals(label, context.getString(R.string.title_activity_main));

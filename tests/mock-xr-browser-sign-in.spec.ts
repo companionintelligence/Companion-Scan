@@ -69,7 +69,18 @@ async function camera(page: Page, wrong = false): Promise<void> {
       const track = stream.getVideoTracks()[0]!
       const stop = track.stop.bind(track)
       track.stop = () => { stop(); document.body.dataset['camera'] = track.readyState }
-      canvas.getContext('2d')!.drawImage(image, 0, 0)
+      // WebKit can attach after the first frame. Keep the test camera active until Scan stops the track.
+      const ctx = canvas.getContext('2d')!
+      const draw = () => {
+        ctx.fillStyle = '#fff'
+        ctx.fillRect(0, 0, 500, 500)
+        ctx.drawImage(image, 0, 0)
+      }
+      draw()
+      const repeat = setInterval(() => {
+        if (track.readyState === 'ended') clearInterval(repeat)
+        else draw()
+      }, 100)
       return stream
     }
   }, qrCodeSvg(origin + '/pair.html#' + INVITE, { size: 500 }))
