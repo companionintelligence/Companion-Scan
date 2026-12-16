@@ -189,7 +189,8 @@ None.
   saved the walk in the place's frame. The next walk was not lined up (mark 1's Next, above). With that fixed a later walk
   said "Lined up with Home" and was saved in the same frame: 1.86 m between the marks, 4 cm off where 17 cm is allowed. It
   took three tries at mark 2 (36 cm, 29 cm and 34 cm off) and 1 min 33 s from the start of the walk. The mismatch screen
-  and the frame-shift sheet have not been seen on the phone.
+  was seen on 2026-12-16 in a second home: a wrong spot for mark 2 brought it up with both photos and after Try again
+  the walk was lined up, 6 cm off. The frame-shift sheet has not been seen on the phone.
 
 ## Tests
 

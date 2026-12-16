@@ -68,8 +68,9 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
 
 ## Status
 
-- **Not run on a device.** AR capture, the pause, resume and destroy hooks, the origin anchor and
-  the sign-in return (its intent filter and Custom Tabs) have not run on a phone
+- **Run on one phone.** Rooms were scanned, lined up and saved on a Galaxy Z Fold7 on 2026-12-15
+  and 2026-12-16. The pause, resume and destroy hooks, the origin anchor and the sign-in return (its
+  intent filter and Custom Tabs) have not been checked on a phone one by one
   ([mobile/README.md](../../mobile/README.md#native-ar-capture)).
 - **Build: the merged tree builds.** At commit `81e437c`, the tree `main` merged as `e897380`
   (#282), a local `./gradlew assembleDebug` made a debug APK of about 41 MB, and the Mobile Build
@@ -158,13 +159,13 @@ shows that the shell starts, not that AR works
 
 From [mobile/README.md](../../mobile/README.md#not-done) and [Not done yet](README.md#not-done-yet):
 
-- AR capture on a real phone: the prompts, the native session, the 8th Wall fallback in the shell,
-  GLB export, and the sign-in return on Android.
+- AR capture on a phone other than the Galaxy Z Fold7. On any phone: the 8th Wall fallback in the
+  shell, GLB export and the sign-in return on Android.
 - The identifier `com.companionintelligence.scan` is provisional, and permanent once on Google
   Play.
 - The session token is in the WebView's `localStorage`; it should move to the Keystore before a
-  store build. `ScanKeystore`, which seals the Portal sign-in there, has not been built by Gradle
-  or run on a phone. Capacitor's log of each plugin call's data, tokens included, is off in every
+  store build. `ScanKeystore`, which seals the Portal sign-in there, has run on one phone, a Galaxy
+  Z Fold7 (2026-12-14). Capacitor's log of each plugin call's data, tokens included, is off in every
   Android build (`android.loggingBehavior: 'none'`, `tests/unit/node/mobile_shell_config.test.ts`);
   [mobile/README.md](../../mobile/README.md#companion-account-sign-in) says how to turn it on for
   a build that stays on your own phone.

@@ -22,8 +22,8 @@ test('the desktop, Android and iOS apps are all 0.2.2, written the same in all s
   const versions = appVersions()
   assert.equal(Object.keys(versions).length, 7)
   for (const [file, version] of Object.entries(versions)) assert.equal(version, '0.2.2', file)
-  assert.equal(androidVersionCode(), 9, 'build 9 follows the 0.2.2 device builds')
-  assert.equal(iosBuildNumber(), 9, 'the iOS build number is the Android versionCode, so one bump raises both')
+  assert.equal(androidVersionCode(), 10, 'build 10 follows the 0.2.2 device builds')
+  assert.equal(iosBuildNumber(), 10, 'the iOS build number is the Android versionCode, so one bump raises both')
   assert.deepEqual(versionProblems(), [])
 })
 
@@ -82,7 +82,7 @@ test('the notes say everything the release policy asks, whatever signed the APK'
       [/allow installs from the browser or file manager/, 'Android sideloading'],
       [/signed with a different key, uninstall this one first/, 'a differently signed build needs an uninstall'],
       [/need your own Scan server[\s\S]*docs\/operations\/COMPANION_HUB\.md/, 'the user\'s own Scan server, with the Hub docs'],
-      [/AR capture in the Android app has not been tried on a phone yet/, 'AR untried on phones'],
+      [/AR capture in the Android app has been tried on one phone/, 'AR tried on one phone only'],
       [/desktop app is the editor and viewer only/, 'desktop is the editor and viewer'],
     ]
     for (const [pattern, what] of policy) assert.match(notes, pattern, `${signing}: ${what}`)
