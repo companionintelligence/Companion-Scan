@@ -10,6 +10,8 @@ const PAIR_PAGE = '/pair.html'
 const LABEL = 'Sign in another device'
 export const ENTER_CODE_LABEL = 'Enter sign-in code'
 export const SCAN_QR_LABEL = 'Scan sign-in QR'
+/** A phone app's button for the short code (phoneCodeButton). */
+export const PHONE_CODE_LABEL = 'Enter code'
 
 /** Never offer an account handoff from a guest link, even if this browser also has a cookie. */
 export function isGuestLink(doc: Document): boolean {
@@ -135,7 +137,7 @@ export function phonePairButton(doc: Document, expectedServer?: string, beforeSc
 export function phoneCodeButton(doc: Document, beforeOpen?: () => void): HTMLButtonElement | null {
   const expectedServer = apiBase()
   if (!expectedServer || !isCapacitorShell() || isGuestLink(doc)) return null
-  const entry = fpButton(doc, { label: 'Enter code', icon: 'keyboard', kind: 'text', block: true, onClick: () => {
+  const entry = fpButton(doc, { label: PHONE_CODE_LABEL, icon: 'keyboard', kind: 'text', block: true, onClick: () => {
     if (apiBase() !== expectedServer) return
     beforeOpen?.()
     openScanPairDialog({ expectedServer })

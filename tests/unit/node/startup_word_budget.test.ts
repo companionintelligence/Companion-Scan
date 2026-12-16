@@ -26,6 +26,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { HOME_COPY, WAYS } from '../../../src/ui/fp/home-copy.ts'
 import {
+  APP_FIRST_RUN_WORDS_MAX,
   HOME_MOCK,
   ONBOARDING_WORDS_MAX,
   WORDS_BEFORE_CAMERA_MAX,
@@ -66,11 +67,11 @@ test('every Home screen stays under the word budget, with the boot line counted'
   // copy changed on purpose, re-measure and update these literals, and say in
   // WORDS_BEFORE_CAMERA_MAX why the ceiling is still right.
   const browser = cases.find((c) => !c.shell)!
-  assert.equal(browser.words.total, 104, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 104`)
-  assert.equal(browser.words.withBootHelp, 116, 'with the twelve-word no-runtime line')
+  assert.equal(browser.words.total, 108, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 108`)
+  assert.equal(browser.words.withBootHelp, 120, 'with the twelve-word no-runtime line')
   const app = cases.find((c) => c.shell)!
-  assert.equal(app.words.total, 131, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 131`)
-  assert.equal(app.words.withBootHelp, 143, 'with the twelve-word no-runtime line')
+  assert.equal(app.words.total, 135, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 135`)
+  assert.equal(app.words.withBootHelp, 147, 'with the twelve-word no-runtime line')
   // The worst app screen is the iOS app whose address leads to something else: the Wrong server card, a scan waiting to
   // be sent, Photo-real on this iPhone, the LiDAR switch on and the privacy link.
   assert.deepEqual(
@@ -181,28 +182,40 @@ test('the first run stays under the ceiling on Your first room, the screen the c
     assert.ok(words <= WORDS_BEFORE_CAMERA_MAX, `Your first room (${label}) is ${words} words, budget ${WORDS_BEFORE_CAMERA_MAX}`)
   }
   const worst = firstRoom[0]!
-  assert.equal(worst.words, 139, `Your first room now reads ${worst.words} words at worst, not 139`)
+  assert.equal(worst.words, 143, `Your first room now reads ${worst.words} words at worst, not 143`)
   const atWorst = firstRoom.filter(({ words }) => words === worst.words).map(({ state }) => [state.builds, state.consentGiven, state.ios])
   assert.deepEqual(atWorst, [['no', false, true], ['unknown', false, true]],
     'the worst states are a server that can\'t build 3D or didn\'t say, asked on an iPhone')
   const given = firstRoom.filter(({ state }) => state.consentGiven)
-  assert.ok(Math.max(...given.map(({ words }) => words)) <= 81, 'with photos already answered the question is one line')
+  assert.ok(Math.max(...given.map(({ words }) => words)) <= 85, 'with photos already answered the question is one line')
 })
 
 test('Welcome and connect then Your first room stays inside the ceiling', () => {
-  // Welcome and connect (A01) is 50 words, the drawing's four names with it. A phone with no server reads it, signs in
+  // Welcome and connect (A01) is 54 words, the drawing's four names with it. A phone with no server reads it, signs in
   // or types an address, then reads Your first room. The sign-in page and the sheets between them are steps read for
   // one action each and are not on this sum. With the design's first words the two came to 203; the owner chose on
-  // 2026-12-14 to keep the ceiling and cut A04's can't-build and can't-tell lines (the design's decision 24). The worst
-  // is pinned so it can only shrink.
+  // 2026-12-14 to keep the ceiling and cut A04's can't-build and can't-tell lines (the design's decision 24). The link to a simulated room then came in on
+  // both pages at four words each, and on 2026-12-16 the owner raised the ceiling to 197 for it. The worst is pinned so
+  // it can only shrink.
   const { welcome, firstRoom } = firstRunWords()
-  assert.equal(welcome, 50, `Welcome and connect now reads ${welcome} words, not 50`)
+  assert.equal(welcome, 54, `Welcome and connect now reads ${welcome} words, not 54`)
   const worst = welcome + firstRoom[0]!.words
-  assert.equal(worst, 189, `Welcome then Your first room now reads ${worst} words at worst, not 189: it may shrink, never grow`)
+  assert.equal(worst, 197, `Welcome then Your first room now reads ${worst} words at worst, not 197: it may shrink, never grow`)
   assert.ok(worst <= WORDS_BEFORE_CAMERA_MAX, `the first run is ${worst} words, budget ${WORDS_BEFORE_CAMERA_MAX}`)
   // A server that builds 3D, on Android, with the question still to answer: the path most phones take.
   const common = firstRoom.find(({ state }) => state.builds === 'yes' && !state.consentGiven && !state.ios)!
-  assert.equal(welcome + common.words, 183, 'the common path fits the ceiling')
+  assert.equal(welcome + common.words, 191, 'the common path fits the ceiling')
+})
+
+test('a phone app\'s first run has its own ceiling, for its two pairing buttons and nothing else', () => {
+  // Only the apps draw Scan sign-in QR (Welcome and connect) and Enter code (Your first room, when the server asks for a
+  // sign-in), so a browser run never sees them. The owner allowed their five words on 2026-12-16. Pinned so that they
+  // can't grow unseen.
+  const { appWorst, welcome, firstRoom } = firstRunWords()
+  assert.equal(appWorst - welcome - firstRoom[0]!.words, 5, 'the two buttons are five words')
+  assert.equal(appWorst, 202, `a phone app's first run now reads ${appWorst} words at worst, not 202: it may shrink, never grow`)
+  assert.ok(appWorst <= APP_FIRST_RUN_WORDS_MAX, `a phone app's first run is ${appWorst} words, budget ${APP_FIRST_RUN_WORDS_MAX}`)
+  assert.equal(APP_FIRST_RUN_WORDS_MAX - WORDS_BEFORE_CAMERA_MAX, 5, 'the apps get the two buttons and no more')
 })
 
 test('index.html\'s start screen paints only Scan a room: every other word on Home comes from its copy module', () => {
@@ -265,5 +278,5 @@ test('the mock screen is the one the Playwright spec measures', () => {
   const mock = homeWords(HOME_MOCK.state, HOME_MOCK.device)
   assert.equal(mock.bootHelp, 0, 'a loaded engine gets no boot line')
   // Pinned so it cannot go stale in silence. If the copy changed on purpose, update it.
-  assert.equal(mock.total, 76, `the model now says ${mock.total} for the mock's Home, not 76`)
+  assert.equal(mock.total, 80, `the model now says ${mock.total} for the mock's Home, not 80`)
 })
