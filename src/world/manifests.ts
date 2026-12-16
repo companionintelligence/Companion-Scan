@@ -382,7 +382,7 @@ export interface FloorPlanWall {
 export interface FloorPlanRoom {
   polygon: Array<[number, number]>
   areaM2: number
-  method: 'rectilinear' | 'convex-hull' | 'scene-plane'
+  method: 'rectilinear' | 'convex-hull' | 'scene-plane' | 'wall-loop'
   planeId?: string
 }
 

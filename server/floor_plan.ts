@@ -58,6 +58,7 @@
  */
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { distance, edges, inside, pointSegmentDistance, validOutline, type Point } from './agent_mcp/spatial_geometry.ts'
 
 import type {
   FloorPlanAlignment, FloorPlanFile, FloorPlanManifest, FloorPlanObject, FloorPlanOpening, FloorPlanRoom, FloorPlanUnits,
@@ -860,6 +861,7 @@ export interface ScenePlaneInput {
   rotation: Quat
   /** The outline in the scan frame: the plane's own `outline`, else its `polygon` carried through its pose. */
   outline: Vec3[]
+  questExtent?: true
 }
 
 export interface SceneVolumeInput {
@@ -983,9 +985,17 @@ export function scenePlanSource(sidecar: Record<string, unknown>): ScenePlanSour
     if (outline.length < 3 || outlinePoints + outline.length > MAX_SCENE_OUTLINE_POINTS) continue
     outlinePoints += outline.length
     const id = typeof record['id'] === 'string' && record['id'] ? record['id'].slice(0, 128) : `plane-${planes.length + 1}`
-    planes.push({ id, label: sceneLabelOf(record), position, rotation, outline })
+    const label = sceneLabelOf(record)
+    const extent = g['source'] === 'meta-openxr' && label === 'floor' && record['boundary'] === 'extent'
+    planes.push({ id, label, position, rotation, outline, ...(extent ? { questExtent: true as const } : {}) })
   }
   if (!planes.some((plane) => plane.label === 'floor' || plane.label === 'wall')) return null
+  const floors = planes.filter(p => p.label === 'floor')
+  for (const floor of floors) {
+    if (!floor.questExtent) continue
+    // Preserve the height and provenance even if no footprint can be verified.
+    floor.outline = floors.length === 1 ? closedWallLoop(planes, floor) ?? [] : []
+  }
   const volumes: SceneVolumeInput[] = []
   for (const item of Array.isArray(g['volumes']) ? (g['volumes'] as unknown[]).slice(0, MAX_SCENE_VOLUMES) : []) {
     if (!item || typeof item !== 'object') continue
@@ -1049,6 +1059,53 @@ function verticalSegment(plane: ScenePlaneInput): { a: [number, number]; b: [num
   return { a: end(tMin), b: end(tMax), length, bottom, top }
 }
 
+/** MRUK's min/max rectangle bounds the floor. It cannot describe a recess or a concave corner. */
+export function hasQuestFloorExtent(meta: Record<string, unknown>): boolean {
+  const g = meta['sceneGraph'] as { source?: unknown; planes?: unknown } | undefined
+  return g?.source === 'meta-openxr' && Array.isArray(g.planes) &&
+    g.planes.slice(0, MAX_SCENE_PLANES).some(p => p?.semanticLabel === 'floor' && p.boundary === 'extent')
+}
+
+/** Require one simple loop using every wall once. Do not bridge a doorway, guess the largest loop,
+ * or turn the extent into a room. Eight centimetres covers small endpoint gaps in the simulator
+ * recording. Both observed endpoints must also be within that distance of their line intersection. */
+function closedWallLoop(planes: ScenePlaneInput[], floor: ScenePlaneInput): Vec3[] | null {
+  const tolerance = 0.08
+  const bounds = floor.outline.map(planPointOf)
+  const walls = planes.filter(p => p.label === 'wall')
+  if (bounds.length !== 4 || !validOutline(bounds) || walls.length < 3 || walls.length > 96) return null
+  const ends: Point[] = []
+  for (const wall of walls) {
+    const w = verticalSegment(wall)
+    if (!w || w.length <= 2 * tolerance || w.bottom > floor.position.y + tolerance ||
+        w.top < floor.position.y + 0.5) return null
+    ends.push(w.a, w.b)
+  }
+  const partners: number[] = []
+  for (const [i, p] of ends.entries()) {
+    const adjacent = ends.flatMap((q, j) => (i >> 1) !== (j >> 1) && distance(p, q) <= tolerance ? [j] : [])
+    if (adjacent.length !== 1) return null
+    partners.push(adjacent[0]!)
+  }
+  const polygon: Point[] = []
+  let i = 0
+  do {
+    const j = partners[i]!
+    const a = ends[i]!, b = ends[i ^ 1]!, c = ends[j]!, d = ends[j ^ 1]!
+    const dx = b[0] - a[0], dy = b[1] - a[1], ex = d[0] - c[0], ey = d[1] - c[1]
+    const det = dx * ey - dy * ex
+    if (Math.abs(det) < 0.1 * distance(a, b) * distance(c, d)) return null
+    const t = ((c[0] - a[0]) * ey - (c[1] - a[1]) * ex) / det
+    const corner: Point = [a[0] + t * dx, a[1] + t * dy]
+    if (distance(corner, a) > tolerance || distance(corner, c) > tolerance ||
+        (!inside(corner, bounds) && !edges(bounds).some(edge => pointSegmentDistance(corner, edge) <= tolerance))) return null
+    polygon.push(corner)
+    i = j ^ 1
+  } while (i !== 0 && polygon.length < walls.length)
+  if (i !== 0 || polygon.length !== walls.length || !validOutline(polygon)) return null
+  return polygon.map(([x, v]) => ({ x, y: floor.position.y, z: -v }))
+}
+
 /** Whether a scene's planes have a wall to draw. A floor plane alone is only the part of the floor that was tracked. */
 export function scenePlanHasWall(scene: ScenePlanSource): boolean {
   return scene.planes.some((plane) => plane.label === 'wall' && verticalSegment(plane) !== null)
@@ -1107,7 +1164,7 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
       const polygon = plane.outline.map(planPointOf)
       const measures = polygonMeasures(polygon)
       if (measures.area < MIN_ROOM_AREA_M2) continue
-      rooms.push({ polygon, areaM2: round2(measures.area), method: 'scene-plane', planeId: plane.id })
+      rooms.push({ polygon, areaM2: round2(measures.area), method: plane.questExtent ? 'wall-loop' : 'scene-plane', planeId: plane.id })
       perimeter += measures.perimeter
     } else if (plane.label === 'wall') {
       const segment = verticalSegment(plane)
@@ -1169,11 +1226,15 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
     })
   }
 
+  const extent = scene.planes.find(p => p.questExtent)
+  const notice = !extent ? '' : extent.outline.length
+    ? '. Estimated floor outline from a closed wall loop. Quest supplied only the floor bounds.'
+    : '. Quest supplied only the floor bounds and the walls did not establish a single room. Rescan the floor and walls.'
   const areaM2 = round2(rooms.reduce((sum, room) => sum + room.areaM2, 0))
   return {
     schemaVersion: 1,
     tool: 'scene-planes',
-    disclaimer: SCENE_PLAN_DISCLAIMER,
+    disclaimer: SCENE_PLAN_DISCLAIMER + notice,
     units: 'm',
     frame: 'scan',
     upAxis: 'y',
