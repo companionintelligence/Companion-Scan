@@ -29,8 +29,9 @@ test('the atomic writer writes a temporary file beside the target and renames it
 })
 
 test('every place that rewrites a scan sidecar goes through it', () => {
-  // The four writers: the ingest metadata, the splat alignment's calibration, a scan reassigned to another Place, and a merge.
-  assert.equal(main.split('writeJsonAtomic(').length - 1, 9, 'the definition, four scan writers and four Quest session or frame writers')
+  // The five scan writers cover ingest, calibration, reassignment, merging and the consented Quest room.
+  assert.equal(main.split('writeJsonAtomic(').length - 1, 10, 'the definition, five scan writers and four Quest session or frame writers')
+  assert.match(main, /writeJsonAtomic\(scanMetaPath\(scan\.filename\), \{ \.\.\.previous, sceneGraph: room \}\)/, 'attaching a room preserves the existing sidecar and replaces it atomically')
   assert.equal(main.split('writeJsonAtomic(path, meta)').length - 1, 2, 'reassignment and merge stay atomic')
   assert.match(main, /writeJsonAtomic\(scanMetaPath\(filename\), meta\)/)
   assert.match(main, /writeJsonAtomic\(metaPath, withReplacedCalibration/)

@@ -275,3 +275,24 @@ test('CAR-6: stop() fails a capture that is still waiting, without waiting out i
   await assert.rejects(settledWithin(waiting, 'the capture waiting on stop()'), /AR session ended/)
   assert.equal(internals(provider).captureQueue.length, 0)
 })
+
+test('PICO world-space sessions reach the renderer without waiting for a second camera prompt', async () => {
+  reset()
+  Object.assign(navigator, { userAgent: 'Mozilla/5.0 PicoBrowser/5.0.0 VR' })
+  Object.assign(world.session, { interactionMode: 'world-space', enabledFeatures: ['local', 'viewer', 'local-floor', 'anchors'] })
+  const provider = new WebXRProvider()
+  let rendered = false
+  world.session.updateRenderState = () => { rendered = true }
+  try {
+    await settledWithin(provider.start(canvasWithGl()), 'PICO renderer')
+    assert.equal(world.cameraAsked, 0)
+    assert.equal(rendered, true)
+    assert.equal(provider.trackingOnly, true)
+    await assert.rejects(provider.captureFrame(), /Camera images unavailable/)
+    assert.equal(internals(provider).captureQueue.length, 0)
+  } finally {
+    provider.stop()
+    Reflect.deleteProperty(navigator, 'userAgent')
+  }
+  assert.equal(provider.trackingOnly, false)
+})

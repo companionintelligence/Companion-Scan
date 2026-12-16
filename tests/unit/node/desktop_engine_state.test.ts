@@ -32,6 +32,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isPicoHeadset } from '../../../src/ui/platform-advice.ts'
 import { engineExpected } from '../../../src/ar/engine-state.ts'
 import { FallbackARProvider } from '../../../src/ar/fallback-provider.ts'
 import { NativeARProvider } from '../../../src/ar/native.ts'
@@ -146,7 +147,7 @@ function showArHelp(reason: string, userAgent: string, origin: string, desktopSh
   // showArHelp() asks src/ui/platform-advice.ts's appShell() which app it runs in (FN-009). These pages are
   // the desktop app or a browser, never a phone app.
   const run = new Function(
-    'reason', 'setStartButtonState', 'navigator', 'location', 'document', 'isDesktopShell', 'appShell',
+    'reason', 'setStartButtonState', 'navigator', 'location', 'document', 'isDesktopShell', 'appShell', 'isPicoHeadset',
     stripTypeScriptTypes(`${topLevelFunction(main, 'showArHelp')}\nshowArHelp(reason)`),
   )
   run(
@@ -157,6 +158,7 @@ function showArHelp(reason: string, userAgent: string, origin: string, desktopSh
     { getElementById: (id: string) => (id === 'ar-help' ? help : null) },
     () => desktopShell,
     () => (desktopShell ? 'desktop' : null),
+    isPicoHeadset,
   )
   return { ...screen, helpText: help.textContent || help.innerHTML, helpShown: !help.hidden }
 }
@@ -251,6 +253,13 @@ test('a page that never loads the engine is never told the engine did not load, 
       assert.ok(!reason.includes('\n'), `${mode.name}: one line, so showArHelp has no next step to print into #ar-help`)
     }
   }
+})
+
+test('the PICO headset points to capture alternatives instead of phone setup', () => {
+  const screen = showArHelp('Live tracking unavailable', 'Mozilla/5.0 (Linux; Android 16; Pico-emulator OS6.3.0; wv)', 'https://localhost')
+  assert.ok(screen.helpShown)
+  assert.match(screen.helpText, /Other ways to scan/)
+  assert.doesNotMatch(screen.helpText, /phone|Google Play/i)
 })
 
 test('the desktop app: the start screen is given the device line, with no reload hint and no server to blame', async () => {

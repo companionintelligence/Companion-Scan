@@ -26,6 +26,8 @@ import { webRuntimeOrder } from '../../../src/ar/runtime-select.ts'
 import { isClientId, isTakeId, newClientId, newTakeId } from '../../../src/shared/take-id.ts'
 import {
   appShell,
+  isPicoHeadset,
+  picoBrowserUrl,
 } from '../../../src/ui/platform-advice.ts'
 import { showArHelpWordsMax } from '../../support/startup-budget.ts'
 
@@ -253,7 +255,7 @@ function showArHelp(reason: string, shell: string | null, userAgent = 'Mozilla/5
   const help = { textContent: '', innerHTML: '', hidden: true }
   const labels: Array<string | undefined> = []
   new Function(
-    'reason', 'buildRuntime', 'setStartButtonState', 'navigator', 'location', 'document', 'appShell',
+    'reason', 'buildRuntime', 'setStartButtonState', 'navigator', 'location', 'document', 'appShell', 'isPicoHeadset',
     stripTypeScriptTypes(`${topLevelFunction('showArHelp')}\nshowArHelp(reason, buildRuntime)`),
   )(
     reason,
@@ -263,12 +265,30 @@ function showArHelp(reason: string, shell: string | null, userAgent = 'Mozilla/5
     { origin: 'https://scanner.invalid' },
     { getElementById: (id: string) => (id === 'ar-help' ? help : null) },
     () => shell,
+    isPicoHeadset,
   )
   return { labels, text: help.textContent || help.innerHTML, shown: !help.hidden }
 }
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
 const ANDROID = 'Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36'
+
+test('PICO recovery recognises the headset without asking it to install ARCore', () => {
+  for (const ua of ['Pico-emulator OS6.3.0', 'PICO 4 Ultra', 'PicoBrowser/3']) {
+    assert.match(showArHelp('WebXR is not available here', 'android', ua, 'webxr').text, /Other ways to scan/)
+  }
+  assert.equal(isPicoHeadset(ANDROID), false)
+  assert.equal(isPicoHeadset(IPHONE), false)
+})
+
+test('the PICO browser opens a new session on a bare HTTPS server origin, only from Android', () => {
+  for (const shell of [null, 'ios', 'desktop'] as const) assert.equal(picoBrowserUrl(shell, 'https://scan.example'), null)
+  for (const base of ['', 'https://localhost', 'http://scan.example', 'https://user:password@scan.example',
+    'https://scan.example/path', 'https://scan.example?token=private', 'https://scan.example#secret']) {
+    assert.equal(picoBrowserUrl('android', base), null)
+  }
+  assert.equal(picoBrowserUrl('android', 'https://scan.example:444/'), 'https://scan.example:444/webxr.html?xrscene=on')
+})
 
 test('FN-009: a phone app is told about its own AR, not about a browser to switch to', () => {
   const ios = showArHelp('AR not available on this device', 'ios', IPHONE)

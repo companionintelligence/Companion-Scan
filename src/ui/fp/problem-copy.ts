@@ -104,18 +104,18 @@ export const SERVER_PROBLEM_COPY = {
 } as const
 
 /** The card's words. No server is HOME_COPY.noServer (A06). */
-export function serverProblemText(problem: Exclude<ServerProblem, { kind: 'no-server' }>, server: string): string {
+export function serverProblemText(problem: Exclude<ServerProblem, { kind: 'no-server' }>, server: string, device: 'phone' | 'headset' = 'phone'): string {
   switch (problem.kind) {
     case 'site-without-server':
-      return 'No server here. Scans stay on this phone and nothing gets named.'
+      return `No server here. Scans stay on this ${device} and nothing gets named.`
     case 'sign-in':
       return `${server} asks you to sign in again.`
     case 'wrong-server':
       return `Something answered at ${server}'s address, but it isn't a Companion Scan server. Check the address in Settings.`
     case 'not-answering':
-      return `${server} isn't answering. Scans save on this phone and send when it's back.`
+      return `${server} isn't answering. Scans save on this ${device} and send when it's back.`
     case 'offline':
-      return 'You\'re offline. Scans save on this phone and send when you\'re back online.'
+      return `You're offline. Scans save on this ${device} and send when you're back online.`
     case 'waiting':
       return problem.scans === 1
         ? `1 scan is waiting to send. It goes when ${server} answers.`

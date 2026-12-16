@@ -52,7 +52,7 @@ export interface PanelButton {
 }
 
 /** The companion camera stream, for the card's REC line. */
-export type PanelCameraState = 'live' | 'stalled' | 'off'
+export type PanelCameraState = 'live' | 'stalled' | 'off' | 'no-images'
 
 /** The room the session knows, as the card counts it. */
 export interface PanelScene {
@@ -154,6 +154,10 @@ export function panelButtons(state: PanelState): PanelButton[] {
       { action: 'tag-done', label: 'Done' },
     ])
   }
+  if (state.camera === 'no-images' && !state.streaming) {
+    const available = extraButtons(state).filter(button => button.enabled !== false)
+    return available.length ? row(y, BUTTON_H, available) : []
+  }
   const scan: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = [
     { action: 'toggle-scan', label: state.streaming ? 'Stop scan' : 'Start scan' },
     { action: 'capture', label: state.captureBusy ? 'Capturing…' : 'Capture' },
@@ -203,6 +207,14 @@ export function panelLines(state: PanelState): string[] {
       `In ${tag.group}`,
       tag.aim ? `Aiming at: ${tag.aim}` : 'Aim at the floor, a wall or a piece of furniture',
       'Pull the trigger or pinch to place it there',
+      ...note,
+    ]
+  }
+  if (state.camera === 'no-images' && !state.streaming) {
+    return [
+      'Headset preview',
+      'Camera images unavailable',
+      ...(state.scene ? [sceneLine(state.scene)] : ['Leave AR to import a video or photos.']),
       ...note,
     ]
   }

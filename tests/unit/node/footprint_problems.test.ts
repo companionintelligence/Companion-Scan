@@ -312,3 +312,15 @@ test('a walk that could not follow the phone does not open the camera', () => {
   assert.ok(refused > 0 && refused < body.indexOf('resolveStartAr()'), 'the check comes before the camera opens')
   assert.match(body.slice(refused, refused + 220), /startPressed = false[\s\S]*showCantStart\('motion'\)[\s\S]*return/)
 })
+
+test('PICO server messages say where the headset keeps scans', () => {
+  for (const problem of [
+    { kind: 'site-without-server' },
+    { kind: 'offline' },
+    { kind: 'not-answering', status: null, lastAnswerAt: null },
+  ] as const) {
+    const line = serverProblemText(problem, 'studio', 'headset')
+    assert.match(line, /this headset/)
+    assert.doesNotMatch(line, /phone/)
+  }
+})

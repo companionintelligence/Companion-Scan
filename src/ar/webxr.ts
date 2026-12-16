@@ -68,6 +68,7 @@ import {
   type PendingCapture,
 } from './provider-plumbing.ts'
 import { CameraFrameFeed, unsupportedCameraFeed, type CameraFrame, type CameraFrameOptions, type CameraFrameSubscription } from './camera-frame-feed.ts'
+import { isPicoHeadset } from '../shared/pico.ts'
 import { CameraImageReader } from './webxr-camera-image.ts'
 import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
 import { XrSessionPanel, shouldShowSessionPanel } from './xr-session-panel.ts'
@@ -160,6 +161,10 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   private readonly options: WebXRProviderOptions
   /** Set while a session granted `camera-access` runs: it reads that session's own camera picture. */
   private cameraReader: CameraImageReader | null = null
+  private _trackingOnly = false
+
+  /** The headset can track poses and any granted scene data, but has no image source. */
+  get trackingOnly(): boolean { return this._trackingOnly }
   /** The frame feed over those pictures. Costs nothing with nobody subscribed. */
   private readonly cameraFeed = new CameraFrameFeed()
   private session: XRSession | null = null
@@ -309,8 +314,12 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   private async setUpSession(canvas: HTMLCanvasElement): Promise<void> {
     // The session's own camera picture where it was granted. The companion stream is not opened beside it: the two can
     // contend for the camera.
-    const ownPicture = cameraImageGranted(this.liveSession())
-    if (!ownPicture) await this.openCompanionCamera()
+    const granted = this.liveSession()
+    const ownPicture = cameraImageGranted(granted)
+    // PICO Browser can leave a second getUserMedia prompt behind the immersive display indefinitely.
+    // Render the session immediately. Keep its own camera when granted and any scene features it supplies.
+    this._trackingOnly = !ownPicture && granted.interactionMode === 'world-space' && isPicoHeadset(navigator.userAgent)
+    if (!ownPicture && !this._trackingOnly) await this.openCompanionCamera()
     // The session can end while the camera prompt is open. See liveSession().
     this.liveSession()
 
@@ -351,7 +360,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
           refSpace: () => this.refSpace,
           describePose: () => describeCameraModel(this.cameraModel, this._headMounted),
           sceneGraph: () => this.sceneGraph ?? null,
-          camera: (timeMs) => this.companionCameraState(timeMs),
+          camera: (timeMs) => this._trackingOnly ? 'no-images' : this.companionCameraState(timeMs),
         })
         console.log('[webxr] no dom-overlay: the in-session panel takes the HUD\'s place')
       } catch (e) {
@@ -697,6 +706,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     else renderer?.dispose()
     this.videoStream?.getTracks().forEach((t) => t.stop())
     this.session = null
+    this._trackingOnly = false
     this.hitTestSources = []
     this.hitTestGridState = 'idle'
     this._haveRealProjection = false
@@ -836,6 +846,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     if (this.captureQueue.length === 0 && !this.session) {
       return Promise.reject(new Error('No AR session. Start the scan first.'))
     }
+    if (this._trackingOnly) return Promise.reject(new Error('Camera images unavailable in headset preview.'))
     return queueCapture(this.captureQueue, timeoutMs)
   }
 

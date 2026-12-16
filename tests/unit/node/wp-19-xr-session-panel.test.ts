@@ -177,3 +177,13 @@ test('tag mode: the group being chosen, then the label a press places, what the 
   // The consent question wins over everything.
   assert.deepEqual(panelButtons({ ...ROOM, mode: 'consent' }).map((b) => b.action), ['consent-allow', 'consent-decline'])
 })
+
+test('a headset preview without images offers only supported room actions', () => {
+  const state: PanelState = { ...SCAN, camera: 'no-images', status: 'Capturing…', captureBusy: true }
+  assert.deepEqual(panelButtons(state), [])
+  assert.deepEqual(panelLines(state), ['Headset preview', 'Camera images unavailable', 'Leave AR to import a video or photos.'])
+  const room: PanelState = { ...ROOM, camera: 'no-images' }
+  assert.ok(panelButtons(room).some(b => b.action === 'add-tag'))
+  assert.ok(!panelButtons(room).some(b => b.action === 'toggle-scan' || b.action === 'capture'))
+  assert.ok(panelLines(room).some(line => line.startsWith('Room:')))
+})

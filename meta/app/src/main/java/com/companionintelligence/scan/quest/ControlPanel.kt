@@ -104,6 +104,7 @@ class ControlPanel(
         fun onAskVoice(done: (SceneQuestion?) -> Unit) = done(null)
         fun onCancelVoice() {}
         fun onExportRoom(confirmedPlanes: List<String>) {}
+        fun onRoomDecision(add: Boolean) {}
 
         /** The consent page's answer: Allow (true) starts the scan, Not now (false) does not. */
         fun onConsent(allowed: Boolean)
@@ -250,7 +251,7 @@ class ControlPanel(
     data class Consent(val title: String, val body: String)
 
     /** The panel's pages; internal so that the screenshot test can open each. */
-    internal enum class Page { MAIN, SETTINGS, DETAILS, SCENE, ACCOUNT, PAIR, CONSENT, LICENCES }
+    internal enum class Page { MAIN, SETTINGS, DETAILS, SCENE, ACCOUNT, PAIR, CONSENT, ROOM, LICENCES }
 
     /**
      * The account page's views that change with the sign-in. Each button keeps its own column, so no column changes what
@@ -296,6 +297,8 @@ class ControlPanel(
     private var pairViews: PairViews? = null
     private var pairState: WebPairing.View? = null
     private var consentBody: TextView? = null
+    private var roomBody: TextView? = null
+    private var roomQuestion = ""
     private val browserButtons = mutableListOf<PanelButton>()
     private var signInLine: TextView? = null
     private var serverInUseLine: TextView? = null
@@ -351,6 +354,7 @@ class ControlPanel(
             Page.ACCOUNT to accountPage(ui),
             Page.PAIR to pairingPage(ui, settings),
             Page.CONSENT to consentPage(ui),
+            Page.ROOM to roomPage(ui),
         )
         pages.values.forEach { stack.addView(it, FrameLayout.LayoutParams(MATCH, MATCH)) }
         root.addView(stack, LinearLayout.LayoutParams(MATCH, 0, 1f))
@@ -387,7 +391,6 @@ class ControlPanel(
             val ink = if (tags?.tone == Tone.OK) Theme.ACCENT else Theme.BODY
             if (row.value.currentTextColor != ink) row.value.setTextColor(ink)
         }
-        renderBadge(if (page == Page.PAIR) Status("SIGN IN", Tone.BUSY) else s.badge)
         renderNotice(s)
         startStop?.let { button ->
             when {
@@ -446,6 +449,11 @@ class ControlPanel(
 
     private fun renderTitle() {
         val s = last
+        if (s != null) renderBadge(when (page) {
+            Page.PAIR -> Status("SIGN IN", Tone.BUSY)
+            Page.ROOM -> Status("REVIEW", Tone.BUSY)
+            else -> s.badge
+        })
         val text = when (page) {
             Page.MAIN -> "Scan for Quest"
             Page.SETTINGS -> "Settings"
@@ -455,6 +463,7 @@ class ControlPanel(
             Page.ACCOUNT -> s?.account?.title ?: PanelStatus.SIGN_IN_TITLE
             Page.PAIR -> "Sign in from web"
             Page.CONSENT -> s?.consent?.title ?: ScanConsent.WORDS.title
+            Page.ROOM -> "Add room to scan?"
         }
         set(title, text)
         titleIcon?.icon = when (page) {
@@ -463,7 +472,7 @@ class ControlPanel(
             Page.DETAILS, Page.LICENCES -> PanelIcon.DETAILS
             Page.ACCOUNT, Page.PAIR -> PanelIcon.ACCOUNT
             // Unity's consent page has the keyframes icon: it asks about the frames.
-            Page.CONSENT -> PanelIcon.KEYFRAMES
+            Page.CONSENT, Page.ROOM -> PanelIcon.KEYFRAMES
         }
     }
 
@@ -553,8 +562,8 @@ class ControlPanel(
         }
         private val stop = ui.button("Stop scan", PanelIcon.STOP, ButtonFill.DANGER) {
             if (last?.scanning == true) {
-                actions.onStopCapture()
                 show(Page.MAIN)
+                actions.onStopCapture()
             }
         }
         private val objectsTab = ui.button("Objects", PanelIcon.KEYFRAMES) { tab(false) }
@@ -1344,6 +1353,30 @@ class ControlPanel(
             columns = 2,
         )
         return ui.scrollPage(body, row)
+    }
+
+    internal fun askAboutRoom(count: Int, server: String) {
+        val surfaces = if (count == 1) "one mapped surface" else "$count mapped surfaces"
+        roomQuestion = "Capture stopped. Add $surfaces to this scan for a floor plan?\n\n" +
+            "Floor, wall, ceiling and opening outlines can reveal your layout to anyone with access to the scan.\n\n" +
+            "Server: $server\n\nChoose Skip room or wait 45 seconds to save the scan without these outlines."
+        set(roomBody, roomQuestion)
+        show(Page.ROOM)
+    }
+
+    private fun roomPage(ui: Ui): View {
+        val body = ui.text(roomQuestion, Type.SMALL, Theme.BODY).also { roomBody = it }
+        fun choose(add: Boolean) {
+            if (page != Page.ROOM) return
+            show(Page.MAIN)
+            actions.onRoomDecision(add)
+        }
+        // Stop is on the left. A second tap there must never share a layout.
+        return ui.scrollPage(body, ui.grid(
+            ui.button("Skip room", PanelIcon.CLOSE) { choose(false) } to GridRow.Cell(0),
+            ui.button("Add room", PanelIcon.UPLOAD, ButtonFill.PRIMARY) { choose(true) } to GridRow.Cell(1),
+            columns = 2,
+        ))
     }
 
     private class PairViews(

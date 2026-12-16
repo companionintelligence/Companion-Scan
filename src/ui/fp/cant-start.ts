@@ -11,11 +11,17 @@ import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton } from './button.ts'
 import { h, iconEl, uid, type Child } from './dom.ts'
 import { openPage, type PageHandle } from './page.ts'
+import { simulationLink } from './simulation-link.ts'
 import { CANT_START_COPY, cantStartWords } from './problem-copy.ts'
 
 export interface CantStartOptions {
   problem: StartProblem
   shell: AppShell
+  pico?: {
+    url: string | null
+    open: ((url: string) => Promise<void>) | null
+    connect(): void
+  }
   /** What was tried, for Details on This phone can't scan as you walk. */
   tried: readonly string[]
   /** Opens the app's page in the phone's settings; null in a browser, which has none and then Try again is offered. */
@@ -31,8 +37,16 @@ export interface CantStartOptions {
 }
 
 export function openCantStart(doc: Document, options: CantStartOptions, stack: BackStack = backStack()): PageHandle {
-  const { problem } = options
+  const { problem, pico } = options
   const words = cantStartWords(problem, options.shell, doc.defaultView?.navigator?.platform ?? '')
+  if (pico) {
+    words.title = 'Live tracking unavailable'
+    words.body = options.shell !== 'android'
+      ? 'This browser couldn’t start AR. Choose a recording or explore a simulated room without the camera.'
+      : pico.url
+        ? 'The app couldn’t start AR. Try this server in PICO Browser and sign in there to save scans.'
+        : 'The app couldn’t start AR. Connect a Scan server to try PICO Browser, or explore a simulated room without the camera.'
+  }
   const heading = h(doc, 'h1', 'fp-t-title', {}, [words.title])
   const button = (id: string, label: string, onClick: () => void, primary = false, icon?: 'rotate-3d' | 'video' | 'images'): HTMLButtonElement => {
     const made = fpButton(doc, { label, kind: primary ? 'primary' : 'secondary', block: true, onClick, ...(icon ? { icon } : {}) })
@@ -54,11 +68,31 @@ export function openCantStart(doc: Document, options: CantStartOptions, stack: B
       button('tripod', CANT_START_COPY.tripodInstead, options.tripod, false, 'rotate-3d'),
     )
   } else {
-    foot.push(
-      button('tripod', CANT_START_COPY.tripod, options.tripod, true, 'rotate-3d'),
-      button('video', CANT_START_COPY.video, options.video, false, 'video'),
-      button('photos', CANT_START_COPY.photos, options.photos, false, 'images'),
-    )
+    if (pico) {
+      const { url, open } = pico
+      if (url) {
+        const manual = 'Open this address in PICO Browser: ' + url
+        const address = h(doc, 'p', 'fp-t-body', { role: 'status' }, [open ? url : manual])
+        address.style.overflowWrap = 'anywhere'
+        foot.push(address)
+        if (open) {
+          foot.push(button('browser', 'Try headset browser', () => {
+            void open(url).catch(() => { address.textContent = manual })
+          }, true))
+        }
+      } else if (options.shell === 'android') {
+        foot.push(button('connect', 'Connect a server', pico.connect, true))
+      }
+      foot.push(simulationLink(doc, 'cant-start-simulation'))
+    } else {
+      foot.push(button('tripod', CANT_START_COPY.tripod, options.tripod, true, 'rotate-3d'))
+    }
+    if (!pico || pico.url || options.shell !== 'android') {
+      foot.push(
+        button('video', pico ? 'Choose a video' : CANT_START_COPY.video, options.video, false, 'video'),
+        button('photos', CANT_START_COPY.photos, options.photos, false, 'images'),
+      )
+    }
     if (options.tried.length > 0) {
       const tried = h(doc, 'p', 'fp-cant-start-tried', { id: uid('fp-tried') }, options.tried.map((line) => h(doc, 'span', '', {}, [line])))
       tried.hidden = true

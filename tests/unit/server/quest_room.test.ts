@@ -1,0 +1,78 @@
+import { test } from 'node:test'
+import { deepStrictEqual as equal, ok } from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { questCamera, questRoom } from '../../../server/quest_room.ts'
+import { buildScenePlan, scenePlanSource } from '../../../server/floor_plan.ts'
+import { planeOutline } from '../../../src/ar/scene-geometry.ts'
+
+const fixture = JSON.parse(readFileSync(new URL('../../fixtures/quest-room.json', import.meta.url), 'utf8'))
+const camera = questCamera(fixture.meta)!
+const original = fixture.finalize.room
+const parse = (raw: unknown) => questRoom(raw, [camera])
+
+test('Kotlin room: retain metric outlines, plane poses and opening orientation, never IDs or extra metadata', () => {
+  const room = structuredClone(original)
+  room.planes[0].uuid = 'device-local'
+  room.planes[0].extra = { email: 'sensitive' }
+  const sceneGraph = parse(room)
+  ok(typeof sceneGraph !== 'string')
+  ok(!JSON.stringify(sceneGraph).includes('sensitive') && !JSON.stringify(sceneGraph).includes('device-local'))
+  for (const p of sceneGraph.planes) {
+    const back = planeOutline(p.pose, p.polygon).flat()
+    p.outline.flat().forEach((v, i) => ok(Math.abs(back[i]! - v) < 1e-6))
+  }
+  equal(sceneGraph.planes.at(-1)?.boundary, 'extent')
+  equal(sceneGraph.planes.at(-1)?.semanticLabel, 'door')
+  const plan = buildScenePlan(scenePlanSource({ sceneGraph })!)
+  equal([plan.areaM2, plan.perimeterM, plan.ceilingHeightM, plan.wallCount], [12, 14, 2.5, 4])
+  equal(plan.walls.map(w => w.lengthM), [4, 3, 4, 3])
+})
+
+test('Kotlin room: camera epoch, pose, origin, units and coordinate convention are required', () => {
+  for (const change of [{ alignedToScan: false }, { source: 'manual' }, { coordinates: 'local' }, { units: 'ft' }, { epoch: -1 }]) {
+    equal(parse({ ...original, ...change }), 'invalid')
+  }
+  for (const change of [{ epoch: 0.5 }, { pose: null }, { pose: { ...fixture.meta.pose, position: { x: Infinity, y: 1, z: 1 } } }]) {
+    equal(questCamera({ ...fixture.meta, ...change }), null)
+  }
+  for (const cameras of [[], undefined, [camera, null], [{ ...camera, epoch: 4 }],
+    [{ ...camera, position: { x: 1, y: 1.6, z: 1 } }]]) {
+    equal(questRoom(original, cameras), 'epoch-mismatch')
+  }
+})
+
+test('Kotlin room: decline nonstructural, malformed, out-of-scale and self-crossing polygons', () => {
+  const floor = original.planes[0]
+  for (const invalid of [null, { label: 'Desk' }, { boundary: 'raw' }, { corners: [[1, 1, 1]] },
+    { label: 'Wall' }, { corners: [[0, 0, 0], [0, 0, 1], [1000, 0, 1]] },
+    { corners: [[0, 0, 0], [0, 0, 1], [1, 0, 2], [1, 1, 0]] },
+    { corners: [[0, 0, 0], [3, 0, 2], [0, 0, 3], [4, 0, 0]] },
+    { corners: Array(129).fill([0, 0, 0]) }]) {
+    equal(parse({ ...original, planes: [invalid && { ...floor, ...invalid }, original.planes[2]] }), 'invalid')
+  }
+  equal(parse({ ...original, planes: Array(97).fill(original.planes[2]) }), 'invalid')
+  equal(parse({ ...original, planes: [original.planes[1]] }), 'invalid')
+})
+
+test('Kotlin room: disjoint and adjacent floor patches stay metric, overlapping or repeated ones cannot inflate area', () => {
+  const floor = original.planes[0]
+  const second = (offset: number) => ({ ...original, planes: [floor, {
+    ...floor, corners: floor.corners.map(([x, y, z]: number[]) => [x! + offset, y, z]),
+  }] })
+  for (const offset of [0, 1, -2, 3.9]) equal(parse(second(offset)), 'invalid')
+  for (const offset of [4, 5]) {
+    const sceneGraph = parse(second(offset))
+    ok(typeof sceneGraph !== 'string')
+    equal(buildScenePlan(scenePlanSource({ sceneGraph })!).areaM2, 24)
+  }
+})
+
+test('Kotlin room: a concave room and reversed winding preserve the same footprint', () => {
+  const corners = [[0, 0, 0], [4, 0, 0], [4, 0, -2], [2, 0, -2], [2, 0, -3], [0, 0, -3]]
+  for (const outline of [corners, [...corners].reverse()]) {
+    const sceneGraph = parse({ ...original, planes: [{ ...original.planes[0], corners: outline }] })
+    ok(typeof sceneGraph !== 'string')
+    const plan = buildScenePlan(scenePlanSource({ sceneGraph })!)
+    equal([plan.areaM2, plan.perimeterM, plan.ceilingHeightM], [10, 14, null])
+  }
+})

@@ -441,6 +441,93 @@ async function keyframeLines(server: RunningServer, sessionId: string): Promise<
   return text.split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)
 }
 
+// Emitted by the native Kotlin uploader, including the camera-to-world pose and a single Z reflection.
+async function questFixture() {
+  return JSON.parse(await fs.readFile(new URL('../../fixtures/quest-room.json', import.meta.url), 'utf8'))
+}
+async function postQuestCamera(server: RunningServer, base: string, meta: unknown) {
+  const form = new FormData()
+  form.append('image', new Blob([new Uint8Array(600)], { type: 'image/jpeg' }), 'frame.jpg')
+  form.append('meta', JSON.stringify(meta))
+  return server.form(`${base}/keyframes`, form)
+}
+
+test('Quest room: the native payload draws an aligned metric plan even with one frame, survives retries and withdraws', async () => {
+  const server = await startServer()
+  try {
+    const { meta, finalize } = await questFixture()
+    const id = await openSession(server)
+    const base = `/sessions/${id}`
+    const name = `${server.dirs.scans}/${id}`
+    const tag = { label: 'chair', confidence: 0.84, bbox: [0.1, 0, 0.6, 1] }
+    const upload = await postQuestCamera(server, base, { ...meta, frameTags: [tag] })
+    assertEquals(upload.status, 200, upload.text)
+    const send = (body = finalize) => server.request('POST', base + '/finalize', body)
+    for (let i = 0; i < 2; i++) {
+      const saved = await send()
+      assertEquals(saved.status, 200, saved.text)
+      assertEquals(saved.json().roomPlaneStatus, 'saved')
+      assertEquals(saved.json().roomPlaneCount, 7)
+      assertFalse('room' in saved.json())
+      assertEquals(saved.json().frameTags, [{ index: 0, detections: [tag] }])
+    }
+    const planJobs = async () => (await jobs(server)).filter(j => j.type === 'floor-plan')
+    const end = Date.now() + JOB_TIMEOUT_MS
+    while (Date.now() < end && ['processing', 'queued'].includes((await planJobs())[0]?.status ?? '')) {
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    assertEquals((await planJobs()).map(j => j.status), ['completed'], server.log())
+    const get = await server.request('GET', `/scans/${id}.floor-plan.json`)
+    assertEquals(get.status, 200, get.text)
+    const plan = JSON.parse(get.text)
+    assertEquals([plan.source, plan.frame, plan.units, plan.areaM2, plan.ceilingHeightM, plan.wallCount],
+      ['meta-openxr', 'scan', 'm', 12, 2.5, 4])
+    assertEquals(plan.rooms[0].polygon, [[0, 0], [4, 0], [4, 3], [0, 3]])
+    assertEquals([plan.openings[0].wallIndex, plan.openings[0].widthM, plan.openings[0].y1], [2, 0.9, 3])
+    assertEquals((await server.get(`/scans/${id}.floor-plan.svg`)).status, 200)
+    assertEquals((await send()).json().roomPlaneCount, 7)
+    assertEquals((await planJobs()).length, 1)
+    assertEquals((await postQuestCamera(server, base, { ...meta, epoch: 8 })).status, 409)
+    const other = structuredClone(finalize)
+    other.room.planes.pop()
+    assertEquals((await send(other)).json().roomPlaneStatus, 'conflict')
+    const sidecar = JSON.parse(await fs.readFile(name + '.json', 'utf8'))
+    assertEquals(sidecar.sceneGraph.planes.length, 7)
+    assertEquals(sidecar.sceneGraph.epoch, 7)
+    assertEquals(sidecar.frameTags[0].detections, [tag])
+    assertEquals((await server.request('DELETE', base + '?withScans=1')).status, 200)
+    for (const suffix of ['.json', '.floor-plan.json', '.floor-plan.svg', '.floor-plan.manifest.json']) {
+      assertFalse(await exists(name + suffix), suffix)
+    }
+  } finally { await server.stop() }
+})
+
+test('Quest room: refuse detached or mixed-epoch maps while retaining the walk, and honor FLOORPLAN_AUTO=0', async () => {
+  const server = await startServer({ env: { FLOORPLAN_AUTO: '0' } })
+  try {
+    const { meta, finalize } = await questFixture()
+    for (const reason of ['invalid', 'epoch-mismatch', 'saved', 'no-scan']) {
+      const id = await openSession(server)
+      const base = `/sessions/${id}`
+      const body = structuredClone(finalize)
+      if (reason !== 'no-scan') assertEquals((await postQuestCamera(server, base, meta)).status, 200)
+      if (reason === 'invalid') body.room.alignedToScan = false
+      if (reason === 'epoch-mismatch') {
+        assertEquals((await postQuestCamera(server, base, { ...meta, epoch: 8, index: 1 })).status, 200)
+      }
+      const result = (await server.request('POST', base + '/finalize', body)).json()
+      assertEquals(result.roomPlaneStatus, reason)
+      assertEquals(result.roomPlaneCount, reason === 'saved' ? 7 : 0)
+      if (reason !== 'no-scan') {
+        const saved = JSON.parse(await fs.readFile(`${server.dirs.scans}/${id}.json`, 'utf8'))
+        assertEquals(saved.sessionId, id)
+        assertEquals(!!saved.sceneGraph, reason === 'saved')
+      }
+    }
+    assertEquals((await jobs(server)).filter(j => j.type === 'floor-plan').length, 0)
+  } finally { await server.stop() }
+})
+
 test('Quest frame tags survive registration, a backfill and retry, and disappear on withdrawal', async () => {
   const server = await startServer()
   try {

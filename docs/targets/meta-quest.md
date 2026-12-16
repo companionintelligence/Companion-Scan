@@ -226,7 +226,12 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    the current guidance. These prompts track camera poses and cannot verify a complete wall or surface.
    With the detector active, repeated very dark, bright or low-detail previews can also suggest a
    change of view. Flat surfaces may trigger the same tip as blur. A tip never discards a photo.
-7. **Optional room file.** With planes loaded and capture and upload finished, **Scene → Ask → Save map**
+7. **Include a floor plan.** Load the room before starting a connected walk. Stay in the same room.
+   Choose **Stop scan → Add room** within 45 seconds. Check the server name and the surface count first.
+   Look for **room planes saved** after upload. **Skip room**, leaving the app or waiting keeps the map
+   on the headset. A changed room or a tracking reset can also skip it. If this happens, reload the room
+   and start a new walk. Permission to see the room does not authorize sending it.
+8. **Optional room file.** With planes loaded and capture and upload finished, **Scene → Ask → Save map**
    describes the data. **Back** cancels. **Confirm** requests a local destination through Android's file
    picker if available. The standalone JSON includes plane labels and corner coordinates in metres
    in a right-handed, Y-up stage, with the SDK's Z sign reversed. A plane with only rectangular extents
@@ -234,7 +239,15 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
 
 Check the outlines against the room as you turn and change position. The camera boxes show
 directions and have no measured depth. A projected box may shift against a nearby object.
-Loading a Quest room never changes the server's floor plan. See the [wearer checks](../testing/FIRST_RUN_QUEST_3.md),
+The [Quest uploader](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt)
+and [server](../../tests/unit/server/keyframe_routes.test.ts) share a [test room](../../tests/fixtures/quest-room.json).
+The headset converts both camera poses and corners into the same right-handed, Y-up tracking space in metres.
+On finalize the server checks the tracking epoch and camera positions. It keeps accepted structural planes in
+the scan's scene graph. The floor plan projects each point to (x, −z). It can run before the camera solve,
+even for a short walk. Setting `FLOORPLAN_AUTO=0` disables automatic drawing. A surface count confirms storage.
+Check the completed floor-plan job for the drawing. Rectangular extents are estimates of the boundary.
+The scan has its own origin. Two visits still need a shared alignment to compare positions.
+See the [geometry tests](../../tests/unit/server/quest_room.test.ts) and [wearer checks](../testing/FIRST_RUN_QUEST_3.md),
 [projection tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/SceneGraphTest.kt),
 [plane selection tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomPlaneTest.kt),
 [local question and export tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/SceneQuestionsTest.kt),

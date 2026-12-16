@@ -62,7 +62,13 @@ adb logcat -c
 4. Look at a **2D** box and press **A**. Repeat with a mapped plane. Check that the selected outline turns yellow
    and compare its alignment as you turn. Repeat with **Scene → Objects** and **Planes** using hand tracking.
    Choose **Freeze** and browse with **Previous** and **Next**. Check that capture continues, then **Go live**.
-5. Check the **Tags** row, then choose **Stop scan**. Reopen **Scene** to check the last 20 samples or fewer.
+5. Check the **Tags** row, then choose **Stop scan**. For a non-sensitive mapped room, check the server and
+   surface count. Choose **Add room** within 45 seconds. Confirm the saved count, then open the floor-plan
+   job in that scan. Compare the outline, ceiling height and door position with tape measurements. Check an
+   asymmetric feature to catch a mirrored plan. Record the measurements and plan separately. Repeat with
+   **Skip room** and confirm the new scan omits the boundaries. A tracking reset should also omit them.
+   See the [upload test](../../tests/unit/server/keyframe_routes.test.ts) and
+   [coordinate checks](../../tests/unit/server/quest_room.test.ts). Reopen **Scene** to check up to 20 recent samples.
    Wait for the uploads. In the editor, select the scan, open **Items → Photo tags** and choose
    **Show photo**. Compare the suggested labels and boxes with the
    matching photo. Use **Next** to check another tagged frame if present.

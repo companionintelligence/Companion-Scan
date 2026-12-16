@@ -53,10 +53,12 @@
     </main>
 
     <script type="module">
+      import { isPicoHeadset } from '/src/ui/platform-advice.ts'
       import { offersSignIn } from '/src/ui/xr-account.ts'
       // Detect WebXR immersive-ar.  When available (HelloXR on iOS, Quest
       // browser, Android Chrome), forward straight into the scanner in
       // forced-WebXR mode; otherwise explain how to get a WebXR browser.
+      const pico = isPicoHeadset(navigator.userAgent)
       const statusEl = document.getElementById('xr-status')
       const helloxrBtn = document.getElementById('btn-helloxr')
       const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
@@ -82,10 +84,12 @@
             const supported = await navigator.xr.isSessionSupported('immersive-ar')
             if (supported) {
               if (await offersSignIn) {
-                statusEl.textContent = 'WebXR AR is available. Sign in to save your scans or start without signing in.'
+                statusEl.textContent = pico
+                  ? 'Start a scan to check live tracking. Sign in here to save scans.'
+                  : 'WebXR AR is available. Sign in to save your scans or start without signing in.'
                 return
               }
-              statusEl.innerHTML = '<strong>WebXR AR is available.</strong> Opening scanner…'
+              statusEl.innerHTML = pico ? 'Opening scanner…' : '<strong>WebXR AR is available.</strong> Opening scanner…'
               location.replace(scannerUrl())
               return
             }

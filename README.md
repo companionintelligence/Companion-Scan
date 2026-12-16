@@ -441,7 +441,9 @@ On your computer, open **Sign in another device** and keep the QR page open. On 
 choose **Scan QR** and compare the confirmation on both screens. For optional room outlines,
 open [**Scene → Load room**](docs/targets/meta-quest.md#use-scene-on-quest) before starting a scan.
 While capturing, look at a labeled 2D box or mapped plane and press **A** to highlight it
-in yellow, or select it from **Scene** on the hand panel. In the editor, select the scan and
+in yellow, or select it from **Scene** on the hand panel. Use **Stop scan → Add room** to share
+the measured outlines with this scan for a [floor plan](tests/unit/server/keyframe_routes.test.ts).
+Choose **Skip room** to keep the map on your headset. In the editor, select the scan and
 open **Items → Photo tags** to review detections on saved photos. See the
 [Quest walkthrough](docs/targets/meta-quest.md#sign-in-and-scan) for manual sign-in and capture tips.
 

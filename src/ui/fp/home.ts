@@ -70,6 +70,8 @@ export interface HomeHandlers {
   settings(): void
   /** The banner's Connect: the first run's Welcome and connect. */
   connect(): void
+  /** On a headset, offer the browser and practice room instead of pinning a phone tripod. */
+  picoOptions?: () => void
   /** How to set one up, on a site without a server: the page that says how to get one. */
   setUpServer(): void
   /** The server's other cards (A33): Sign in, Try again (which resolves once the server was asked) and Send now. */
@@ -180,9 +182,10 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
     return made
   }
   if (problem.kind === 'no-server') {
-    return fpErrorCard(doc, { message: HOME_COPY.noServer, actions: [action('home-connect', HOME_COPY.connect, () => handlers.connect())], icon: 'info', banner: true, tone: 'neutral' })
+    const message = handlers.picoOptions ? 'No server yet. Scans stay on this headset and nothing gets named.' : HOME_COPY.noServer
+    return fpErrorCard(doc, { message, actions: [action('home-connect', HOME_COPY.connect, () => handlers.connect())], icon: 'info', banner: true, tone: 'neutral' })
   }
-  const message = serverProblemText(problem, state.serverName)
+  const message = serverProblemText(problem, state.serverName, handlers.picoOptions ? 'headset' : 'phone')
   switch (problem.kind) {
     case 'site-without-server':
       return fpErrorCard(doc, { message, actions: [action('home-set-up-server', SERVER_PROBLEM_COPY.setUpServer, () => handlers.setUpServer())], icon: 'info', banner: true, tone: 'neutral' })
@@ -442,10 +445,12 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   body.addEventListener('scroll', () => setTopBarScrolled(topbar, body.scrollTop > 0), { passive: true })
 
   // The pinned block: Scan a room (#start-ar-btn, from index.html), or Use a tripod on a phone that can't walk.
-  const useTripod = fpButton(doc, { label: HOME_COPY.useTripod, kind: 'primary', icon: 'rotate-3d', block: true, onClick: () => handlers.way('tripod') })
-  useTripod.id = 'home-use-tripod'
-  useTripod.hidden = true
-  const pinned = h(doc, 'div', 'fp-pinned', {}, [startButton, useTripod])
+  const alternative = handlers.picoOptions
+    ? fpButton(doc, { label: 'Other ways to scan', kind: 'primary', block: true, onClick: handlers.picoOptions })
+    : fpButton(doc, { label: HOME_COPY.useTripod, kind: 'primary', icon: 'rotate-3d', block: true, onClick: () => handlers.way('tripod') })
+  alternative.id = handlers.picoOptions ? 'home-pico-options' : 'home-use-tripod'
+  alternative.hidden = true
+  const pinned = h(doc, 'div', 'fp-pinned', {}, [startButton, alternative])
 
   container.replaceChildren(topbar, body, pinned)
 
@@ -630,7 +635,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
       if (off) waysOffList.append(h(doc, 'li', 'fp-list-item', {}, [row]))
     }
     waysOff.hidden = live
-    offReason.textContent = live ? '' : HOME_COPY.noLiveScanning
+    offReason.textContent = live ? '' : handlers.picoOptions ? 'Live tracking unavailable' : HOME_COPY.noLiveScanning
     // A server that can't build rooms from Tripod, Video and Photos says so under Photos.
     const rebuildNote = rows.get('photos')?.querySelector<HTMLElement>('.fp-way-rebuild')
     const photos = rows.get('photos')
@@ -644,7 +649,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     // The pinned button: Scan a room, or Use a tripod when this phone can't scan as you walk.
     if (lastLive !== live) {
       startButton.hidden = !live
-      useTripod.hidden = live
+      alternative.hidden = live
       lastLive = live
     }
   }

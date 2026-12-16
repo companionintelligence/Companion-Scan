@@ -16,7 +16,7 @@ import com.meta.spatial.toolkit.Transform
 import com.meta.spatial.toolkit.getAbsoluteTransform
 import java.util.UUID
 
-/** Opt-in local Space Setup data. It is never part of KeyframeMeta or a network request. */
+/** Local Space Setup data. Sharing structural outlines at Stop requires a separate decision for each scan. */
 internal class RoomMapper(private val activity: Activity, private val feature: MRUKFeature) {
     companion object {
         const val REQUEST_ROOM = 823
@@ -112,8 +112,8 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
     }
 
     /** getCurrentRoom can fall back to the first known room, so check containment explicitly. */
-    fun update(nowMs: Long, head: Vec3) {
-        if (state != State.READY || nowMs - lastRead < 750L) return
+    fun update(nowMs: Long, head: Vec3, force: Boolean = false) {
+        if (state != State.READY || (!force && nowMs - lastRead < 750L)) return
         lastRead = nowMs
         if (!permitted()) return fail("Spatial data access was removed.")
         try {
@@ -129,7 +129,7 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
                 try { plane(entity) } catch (_: RuntimeException) { null }
             }.take(96)
             status = if (planes.isEmpty()) "No tracked planes. Look around." else
-                "${planes.size} mapped planes · local only"
+                "${planes.size} mapped planes · private until shared"
         } catch (_: RuntimeException) {
             fail("Room changed. Load it again.")
         }
