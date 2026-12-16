@@ -13,7 +13,7 @@ const labels = new Map([
 ])
 type Point = [number, number]
 type Boundary = ScenePlane & { boundary: 'extent' | 'contour' }
-export type QuestRoom = SceneGraphSummary & { epoch: number; planes: Boundary[] }
+export interface QuestRoom extends SceneGraphSummary { epoch: number; planes: Boundary[] }
 export type RoomStatus = 'invalid' | 'epoch-mismatch' | 'no-scan' | 'conflict' | 'saved'
 
 function object(value: unknown): value is Record<string, unknown> {
