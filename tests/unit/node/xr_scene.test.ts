@@ -463,3 +463,78 @@ test('after the session ends nothing is read and room setup is gone, and what wa
   scene.dispose()
   assert.equal(scene.usable, false)
 })
+
+test('a replacement XRPlane removes only its absent structural duplicate in the same epoch', () => {
+  const world = new World()
+  const { floor } = room(world)
+  const scene = new WebXRScene(session(), quiet)
+  world.tick(scene)
+  world.planes = []
+  world.tick(scene)
+  assert.equal(scene.counts().planes, 2, 'temporary loss retains both surfaces')
+  const replacement = world.plane('floor', { position: { x: 0, y: 0, z: 0 }, rotation: IDENTITY },
+    [[2, -2.5], [-2, -2.5], [-2, 2.5], [2, 2.5]])
+  world.tick(scene)
+  assert.deepEqual(scene.snapshot().planes.map(p => p.semanticLabel).sort(), ['floor', 'wall'])
+  world.planes = [floor]
+  world.tick(scene)
+  assert.equal(scene.counts().planes, 2, 'a retired object can return in place of its successor')
+  world.planes = []
+  world.poses.set(replacement.planeSpace, { position: { x: 4, y: 0, z: 0 }, rotation: IDENTITY })
+  world.planes.push(replacement)
+  world.tick(scene)
+  assert.equal(scene.counts().planes, 3, 'a neighbouring floor of identical size survives')
+  assert.equal(scene.snapshot().planes.reduce((sum, p) => sum + (p.semanticLabel === 'floor' ? p.areaM2 : 0), 0), 40)
+})
+
+test('a frame shift immediately retires stale geometry and overflow, even with reused objects and no pose', () => {
+  const world = new World()
+  const { floor } = room(world)
+  const mesh = world.box('chair', { position: { x: 1, y: 1, z: 0 }, rotation: IDENTITY }, { x: 1, y: 1, z: 1 })
+  const scene = new WebXRScene(session(), { ...quiet, maxKeptVertices: 8 })
+  world.tick(scene, 2)
+  const oldId = scene.snapshot().meshes[0]!.id
+  assert.equal(scene.samplePoints(1).length, 1)
+  scene.resample(3)
+  assert.deepEqual(scene.counts(), { planes: 0, meshes: 0, volumes: 0 })
+  assert.equal(scene.meshGeometry(oldId), null)
+  assert.deepEqual(scene.samplePoints(100), [])
+  world.planes = [floor]
+  world.poses.set(floor.planeSpace, null)
+  world.poses.set(mesh.meshSpace, null)
+  world.tick(scene, 3, 1)
+  assert.equal(scene.counts().planes + scene.counts().meshes, 0)
+  for (const space of [floor.planeSpace, mesh.meshSpace]) {
+    world.poses.set(space, { position: { x: 10, y: 0, z: 0 }, rotation: IDENTITY })
+  }
+  world.tick(scene, 3)
+  const snapshot = scene.snapshot()
+  assert.deepEqual(snapshot.planes.map(p => p.epoch), [3])
+  assert.deepEqual(snapshot.meshes.map(m => m.epoch), [3])
+  assert.ok(scene.meshGeometry(snapshot.meshes[0]!.id), 'mesh budget is recovered')
+  assert.ok(scene.samplePoints(100).every(p => p.x >= 8))
+})
+
+test('a new frame epoch is read immediately and never includes absent planes from the preceding epoch', () => {
+  const world = new World()
+  room(world)
+  const scene = new WebXRScene(session(), quiet)
+  world.tick(scene, 7)
+  world.planes = []
+  room(world)
+  world.tick(scene, 8, 1)
+  assert.deepEqual(scene.snapshot().planes.map(p => p.epoch), [8, 8])
+})
+
+test('a replacement floor may overlap the old identity for a frame before it disappears', () => {
+  const world = new World()
+  const { floor } = room(world)
+  const scene = new WebXRScene(session(), quiet)
+  world.tick(scene)
+  world.plane('floor', { position: { x: 0, y: 0.003, z: 0 }, rotation: IDENTITY },
+    [[-2, -2.5], [2, -2.5], [2, 2.5], [-2, 2.5]])
+  world.tick(scene)
+  world.planes = world.planes.filter(plane => plane !== floor)
+  world.tick(scene)
+  assert.deepEqual(scene.snapshot().planes.map(p => p.semanticLabel).sort(), ['floor', 'wall'])
+})

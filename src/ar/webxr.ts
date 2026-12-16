@@ -1097,8 +1097,8 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     this._hitCount = 0
     this._hitWrite = 0
     this.anchorTracker?.rebaseLocated()
-    // The scene's points that were dropped with the hits belong to the new epoch's cloud too.
-    this.sceneTracker?.resample()
+    // Invalidate old poses before an export or a throttled frame can reuse them.
+    this.sceneTracker?.resample(shift.epoch)
     console.warn(`[webxr] frame discontinuity ${shift.epoch}: ${shift.cause}`, JSON.stringify(shift))
   }
 
