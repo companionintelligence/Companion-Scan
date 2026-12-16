@@ -10,7 +10,7 @@
  *
  * Run: npx playwright test --project=chromium-mock mock-footprint-camera
  */
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { COACH_COPY } from '../src/capture/coach'
 import { AR_NAME_MS, AR_ZONE_BOTTOM_PX, AR_ZONE_TOP_PX } from '../src/ui/ar-marks'
 import { CAMERA_COPY } from '../src/ui/fp/camera-copy'
@@ -58,11 +58,15 @@ async function seconds(page: Page): Promise<number> {
 type Box = { x: number, y: number, width: number, height: number }
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
-async function boxesOf(locator: Locator): Promise<Box[]> {
-  return locator.evaluateAll((els) => els.map((el) => {
+/**
+ * Where everything `selector` matches is drawn, found and measured in one go. A locator finds the elements first and
+ * measures them in a second call. The camera redraws its marks in between, and one that has gone measures as a box at 0, 0.
+ */
+async function boxesOf(page: Page, selector: string): Promise<Box[]> {
+  return page.evaluate((wanted) => [...document.querySelectorAll(wanted)].map((el) => {
     const r = el.getBoundingClientRect()
     return { x: r.x, y: r.y, width: r.width, height: r.height }
-  }))
+  }), selector)
 }
 
 test.describe('the camera during a walk', () => {
@@ -197,13 +201,13 @@ test.describe('the camera during a walk', () => {
     await expect(marks.first()).toBeAttached({ timeout: 5_000 })
     await expect(page.locator('#camera-hud .fp-ar-count').first()).toBeAttached()
 
-    const glass = await boxesOf(page.locator('#camera-hud .fp-cam-top, #camera-hud .fp-coach, #camera-hud .fp-cam-panel, #camera-hud .fp-cam-well, #camera-hud .fp-cam-shutter:not([hidden])'))
+    const glass = await boxesOf(page, '#camera-hud .fp-cam-top, #camera-hud .fp-coach, #camera-hud .fp-cam-panel, #camera-hud .fp-cam-well, #camera-hud .fp-cam-shutter:not([hidden])')
     for (let i = 0; i < 6; i++) {
-      const names = page.locator('#camera-hud .fp-ar-name')
-      expect(await names.count(), 'three names at most').toBeLessThanOrEqual(3)
+      const names = await boxesOf(page, '#camera-hud .fp-ar-name')
+      expect(names.length, 'three names at most').toBeLessThanOrEqual(3)
       const drawn = [
-        ...await boxesOf(page.locator('#camera-hud .fp-ar-dot, #camera-hud .fp-ar-count')),
-        ...await boxesOf(names),
+        ...await boxesOf(page, '#camera-hud .fp-ar-dot, #camera-hud .fp-ar-count'),
+        ...names,
       ]
       for (const box of drawn) {
         expect(box.y, 'nothing in the top 150 px').toBeGreaterThanOrEqual(AR_ZONE_TOP_PX - 0.5)
