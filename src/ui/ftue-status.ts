@@ -22,6 +22,7 @@ import { apiBase, apiCredentials, apiUrl, appHasNoServer, isCapacitorShell, isNa
 import { SIGN_IN_HREF, signInHref } from '../shared/sign-in-link.ts'
 import { shellSignedIn } from '../shared/shell-sign-in.ts'
 import { signOut } from '../shared/sign-out.ts'
+import { serverAnsweredAt } from '../project/server-problem.ts'
 import { openScanPairDialog } from './scan-pair-dialog.ts'
 import { enterCodeLink, ENTER_CODE_LABEL, isGuestLink, pairLink, SCAN_QR_LABEL, scanPairButton } from './pair-entry.ts'
 import { mountServerForm } from './server-setting.ts'
@@ -106,6 +107,8 @@ const NO_SERVER = 'None answered. Sign-in, saved projects and object labels need
 /** A shell with no Scan server address yet. */
 export const SERVER_NONE_SET = 'None set. Sign-in, saved projects and object labels need one.'
 const FETCH_TIMEOUT_MS = 8_000
+/** The first run waits for this answer, as long as it waits for the capability report (src/shared/server-capabilities.ts). */
+const SITE_CHECK_TIMEOUT_MS = 5_000
 
 export function ftueRows(s: FtueSnapshot, shell?: ShellServer, offerCode = false): FtueRow[] {
   if (shell) return shellRows(s, shell)
@@ -208,12 +211,35 @@ async function getJson<T extends object>(fetchFn: typeof fetch, path: string): P
 }
 
 /**
+ * Whether there is no Scan server at the address in use: only a 404 from /health says so, as the static public site
+ * answers every server path with one. Null when nothing answered, which can't tell us the server is missing.
+ */
+async function serverMissing(fetchFn: typeof fetch, timeoutMs: number): Promise<boolean | null> {
+  try {
+    const res = await fetchFn(apiUrl('/health'), { credentials: 'same-origin', signal: AbortSignal.timeout(timeoutMs) })
+    return res.status === 404
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether the site this page is on runs no Scan server: its /health is a 404 and no Scan server ever answered this
+ * phone there (`SERVER_ANSWERED_KEY`). Without the second half, a server whose proxy says 404 while it restarts would
+ * read as no server at all. False with no answer. A phone app's server is never the page's own site.
+ */
+export async function siteHasNoServer(fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<boolean> {
+  if (apiBase() || isNativeShell()) return false
+  const origin = globalThis.location?.origin ?? ''
+  return serverAnsweredAt(origin) === null && await serverMissing(fetchFn, SITE_CHECK_TIMEOUT_MS) === true
+}
+
+/**
  * Hides a control that needs the Scan server when this host has none. A phone app
  * with no server saved says so itself, and is never asked: its own bundle answers
- * /health with index.html. Otherwise only a 404 says there is none: the static
- * public site answers every server path with one. Any other answer shows the
- * control again, for a shell whose server the person has just changed. A network
- * failure leaves the control alone, because it can't tell us the server is missing.
+ * /health with index.html. Any answer but a 404 shows the control again, for a
+ * shell whose server the person has just changed. A network failure leaves the
+ * control alone.
  */
 export async function hideWithoutServer(el: Pick<HTMLElement, 'hidden'> | null, fetchFn: typeof fetch = fetch): Promise<void> {
   if (!el) return
@@ -221,12 +247,8 @@ export async function hideWithoutServer(el: Pick<HTMLElement, 'hidden'> | null, 
     el.hidden = true
     return
   }
-  try {
-    const res = await fetchFn(apiUrl('/health'), { credentials: 'same-origin', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
-    el.hidden = res.status === 404
-  } catch {
-    // Offline or timed out, which says nothing about whether a server exists.
-  }
+  const missing = await serverMissing(fetchFn, FETCH_TIMEOUT_MS)
+  if (missing !== null) el.hidden = missing
 }
 
 /**

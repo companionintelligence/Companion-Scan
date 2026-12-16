@@ -20,7 +20,7 @@ import { signInHref } from '../../shared/sign-in-link.ts'
 import { signOut } from '../../shared/sign-out.ts'
 import { SUGGEST_NEAREST_KEY, THEME_KEY } from '../../shared/storage-keys.ts'
 import { readAccountState } from '../account-chip.ts'
-import { fetchFtueSnapshot, SIGNED_OUT, type FtueSnapshot } from '../ftue-status.ts'
+import { fetchFtueSnapshot, SIGNED_OUT, siteHasNoServer, type FtueSnapshot } from '../ftue-status.ts'
 import { settingsPhotos } from '../keyframe-consent-ui.ts'
 import { ACCOUNT_MANAGEMENT_URL, openLegalNotices, PRIVACY_POLICY_URL } from '../legal-notices.ts'
 import { openSignOutResult } from '../portal-sign-in-dialog.ts'
@@ -248,7 +248,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     const round = ++reads
     const current = (): boolean => round === reads && page.open
     const origin = serverOrigin()
-    show({ ...local(), server: serverNow(), memory: null })
+    show({ ...local(), server: view.siteWithoutServer ? null : serverNow(), memory: null })
     void options.waiting().then((waiting) => { if (current()) show({ waiting }) }).catch(() => undefined)
     void appVersion().then((version) => { if (current()) show({ version }) })
     void readAccount().then((account) => { if (current()) show({ account }) })
@@ -259,10 +259,16 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
         fetchFtueSnapshot(fetchFn),
         serverStages(origin, fetchFn),
       ])
+      const siteWithoutServer = answer !== 'ok' && await siteHasNoServer(fetchFn)
       if (!current()) return
+      if (siteWithoutServer) {
+        show({ server: null, siteWithoutServer })
+        return
+      }
       const base = serverNow(answer === 'ok' ? 'connected' : 'not-answering')
       if (!base) return
       show({
+        siteWithoutServer,
         server: {
           ...base,
           naming: namingState(snapshot.engine),
@@ -294,6 +300,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
   const page = openSettings(doc, view, {
     retry: read,
     changeServer,
+    setUpServer: () => openExternal(doc, portalAddress()),
     signIn: () => {
       // A phone app signs in at the Portal with a code (A02). A browser signs in at its own server, which comes back here.
       if (isNativeShell()) signInWithAccount()

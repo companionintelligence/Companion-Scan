@@ -67,6 +67,8 @@ export interface HomeHandlers {
   settings(): void
   /** The banner's Connect: the first run's Welcome and connect. */
   connect(): void
+  /** How to set one up, on a site without a server: the page that says how to get one. */
+  setUpServer(): void
   /** The server's other cards (A33): Sign in, Try again (which resolves once the server was asked) and Send now. */
   signIn(): void
   tryServer(): Promise<void>
@@ -180,6 +182,8 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
   }
   const message = serverProblemText(problem, state.serverName)
   switch (problem.kind) {
+    case 'site-without-server':
+      return fpErrorCard(doc, { message, actions: [action('home-set-up-server', SERVER_PROBLEM_COPY.setUpServer, () => handlers.setUpServer())], icon: 'info', banner: true, tone: 'neutral' })
     case 'sign-in':
       return fpErrorCard(doc, { message, actions: [action('home-sign-in', SERVER_PROBLEM_COPY.signIn, () => handlers.signIn())], banner: true })
     case 'wrong-server':

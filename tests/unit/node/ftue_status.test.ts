@@ -14,10 +14,12 @@ import {
   fetchFtueSnapshot,
   ftueRowText,
   hideWithoutServer,
+  siteHasNoServer,
   ftueRows,
   type FtueSnapshot,
 } from '../../../src/ui/ftue-status.ts'
 import { ACCOUNT_MANAGEMENT_URL } from '../../../src/ui/legal-notices.ts'
+import { SERVER_ANSWERED_KEY } from '../../../src/shared/storage-keys.ts'
 
 const MODEL = 'Ollama/qwen3-vl:4b'
 
@@ -159,27 +161,64 @@ test('hideWithoutServer: only a 404 hides the control, since a static host has n
   await hideWithoutServer(null, fakeFetch({}).fetchFn)
 })
 
-test('hideWithoutServer: a phone app with no server hides the control without asking its own bundle', async () => {
-  const names = ['Capacitor', 'location', 'localStorage'] as const
-  const saved = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
-  const put = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
-  put('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'ios' })
-  put('location', { protocol: 'capacitor:', hostname: 'localhost', port: '' })
-  put('localStorage', { getItem: () => null })
+/** Runs `run` with these globals in place and puts back what was there. */
+async function withGlobals(values: Record<string, unknown>, run: () => Promise<void>): Promise<void> {
+  const saved = Object.keys(values).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  for (const [name, value] of Object.entries(values)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
   try {
+    await run()
+  } finally {
+    for (const [name, had] of saved) {
+      if (had) Object.defineProperty(globalThis, name, had)
+      else delete (globalThis as unknown as Record<string, unknown>)[name]
+    }
+  }
+}
+
+test('siteHasNoServer: a site whose /health is a 404 has none, unless a Scan server answered this phone there before', async () => {
+  const location = { origin: 'https://scan.ci.computer', protocol: 'https:', hostname: 'scan.ci.computer', port: '' }
+  const answered = (origin: string) => ({ getItem: (key: string) => key === SERVER_ANSWERED_KEY ? JSON.stringify({ origin, at: 5 }) : null })
+  const missing = (routes: Parameters<typeof fakeFetch>[0]) => siteHasNoServer(fakeFetch(routes).fetchFn)
+  const notFound = { '/health': { status: 404, body: '<!doctype html>' } }
+  await withGlobals({ location, localStorage: { getItem: () => null } }, async () => {
+    assert.equal(await missing(notFound), true)
+    assert.equal(await missing({ '/health': { body: { status: 'ok' } } }), false)
+    assert.equal(await missing({ '/health': { status: 502, body: {} } }), false, 'a proxy that can\'t reach the server')
+    assert.equal(await missing({ '/health': 'throw' }), false, 'no answer says nothing')
+  })
+  await withGlobals({ location, localStorage: answered(location.origin) }, async () => {
+    assert.equal(await missing(notFound), false, 'the server is away, as a Hub\'s is while the app restarts')
+  })
+  await withGlobals({ location, localStorage: answered('https://scan.example.ts.net') }, async () => {
+    assert.equal(await missing(notFound), true, 'another server\'s answer doesn\'t count')
+  })
+})
+
+test('siteHasNoServer: a phone app\'s server is never the page it runs from', async () => {
+  await withGlobals({
+    Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios' },
+    location: { origin: 'capacitor://localhost', protocol: 'capacitor:', hostname: 'localhost', port: '' },
+    localStorage: { getItem: () => null },
+  }, async () => {
+    const { fetchFn, asked } = fakeFetch({ '/health': { status: 404, body: '' } })
+    assert.equal(await siteHasNoServer(fetchFn), false)
+    assert.deepEqual(asked, [])
+  })
+})
+
+test('hideWithoutServer: a phone app with no server hides the control without asking its own bundle', async () => {
+  await withGlobals({
+    Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios' },
+    location: { protocol: 'capacitor:', hostname: 'localhost', port: '' },
+    localStorage: { getItem: () => null },
+  }, async () => {
     let asked = 0
     const el = { hidden: false }
     // What Capacitor's own bundle answers for /health: index.html with a 200.
     await hideWithoutServer(el, (async () => { asked += 1; return new Response('<!doctype html>', { status: 200 }) }) as typeof fetch)
     assert.equal(el.hidden, true)
     assert.equal(asked, 0)
-  } finally {
-    names.forEach((name, i) => {
-      const had = saved[i]
-      if (had) Object.defineProperty(globalThis, name, had)
-      else delete (globalThis as unknown as Record<string, unknown>)[name]
-    })
-  }
+  })
 })
 
 test('hideWithoutServer: a control hidden for a missing server comes back once one answers', async () => {

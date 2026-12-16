@@ -15,6 +15,10 @@ export const SETTINGS_COPY = {
   namingReady: 'Naming things: Ready',
   namingNotWorking: 'Naming things: Not working',
   noServer: 'No server yet',
+  /** A browser on a site that runs no server, in Home's card's words. */
+  siteWithoutServer: 'No server here',
+  siteWithoutServerLine: 'Scans stay on this phone and nothing gets named.',
+  setUpServer: 'How to set one up',
   account: 'Account',
   memory: 'Companion Memory',
   memoryConnected: 'Connected',

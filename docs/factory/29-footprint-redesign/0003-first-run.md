@@ -54,6 +54,11 @@ for a phone that hasn't finished onboarding.
 
 ## Open questions & answers
 
+- Q: A browser's server is the site the page came from. The public site runs none. A04 said "Connected to scan" there
+  and asked to send photos to `scan.ci.computer`. What should it say? A: The design has no words for it. The status reads
+  "No server here" and You'll get reads "A rough plan of the floor. The scan stays on this phone." A card with How to set
+  one up takes the photos question's place. The one button, Start scanning, records a no to photos. The site counts as one
+  without a server on a 404 from `/health` when no Scan server ever answered the phone there. OPEN: the words.
 - Q: Should sign-in lead A01 before it has run on a phone (decision 9)? A: The design leads with it. It ran on a
   Galaxy Z Fold7 against the real Portal on 2026-12-14: the code was approved and the phone signed in, and the
   sign-in was sealed in the Android Keystore. An iPhone hasn't been tried. OPEN for the owner.

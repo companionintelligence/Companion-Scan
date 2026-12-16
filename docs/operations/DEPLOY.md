@@ -355,8 +355,14 @@ apps leave out too: the test fixtures, the device-test screenshots and any model
 built with `npm run build` alone, and served both folders.
 
 So the page runs there. Everything that needs the API server does not: sign-in,
-saved projects, Companion Memory and the vision model. The first-run screen says
-so with its Server row.
+saved projects, Companion Memory and the vision model. The first screen says so: No
+server here, with one Start and no question about photos. Home's card and Settings
+say it too, with How to set one up. A walk's scan stays on the phone. The app reads
+this from the 404s: `/health` and `/projects` answer one and no Scan server has ever
+answered that phone at this address (`siteHasNoServer` in `src/ui/ftue-status.ts`,
+`serverProblem` in `src/project/server-problem.ts`). A server that has answered before
+reads as one that isn't answering, because a Hub's proxy also says 404 while the app
+restarts.
 
 `public/404.html` is what makes Pages answer an unknown path with a 404. Without
 that file Pages serves `index.html` with a 200 for every path it has no file for,

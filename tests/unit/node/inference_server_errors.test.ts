@@ -52,6 +52,16 @@ test('other failure statuses keep their own code and are not retried', async () 
   }
 })
 
+test('a 404 is a site that runs no Scan server, as the public site is: said once and not retried', async () => {
+  const stub = stubFetch(404, '<!doctype html><title>Not found</title>')
+  try {
+    await assert.rejects(inferViaServer(new Blob(['frame'], { type: 'image/jpeg' })), { code: 'no-server', status: 404 })
+    assert.equal(stub.calls(), 1)
+  } finally {
+    stub.restore()
+  }
+})
+
 /** The page as a native shell has it: Capacitor's bridge, and what the person saved on the device. */
 function asShell(t: TestContext, saved: string | null): void {
   for (const [name, value] of [

@@ -1,0 +1,114 @@
+/**
+ * The scanner on a site that runs no Scan server, as the public site scan.ci.computer is (docs/operations/DEPLOY.md): a
+ * static host that answers every server path with a 404. Nothing on the way from the first screen to a kept scan may
+ * say a server is connected, ask to send photos to the site or promise to send later. And a Hub whose proxy answers 404
+ * while the app restarts is a server that is away, not a missing one.
+ *
+ * The words are unit-tested in tests/unit/node/footprint_first_run.test.ts and footprint_problems.test.ts.
+ *
+ * Run: npx playwright test --project=chromium-mock mock-footprint-no-server-site
+ */
+import { test, expect, type Page } from '@playwright/test'
+import { FIRST_ROOM_COPY } from '../src/ui/fp/first-run'
+import { SERVER_PROBLEM_COPY, serverProblemText } from '../src/ui/fp/problem-copy'
+import { SETTINGS_COPY } from '../src/ui/fp/settings-copy'
+import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, SERVER_ANSWERED_KEY } from '../src/shared/storage-keys'
+import { saveWalk } from './support/finish.ts'
+
+test.use({
+  viewport: { width: 411, height: 960 },
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+  // The worker would answer the requests page.route stands in for.
+  serviceWorkers: 'block',
+})
+
+/** The dev server's origin is https://localhost:<port>, so a server there would be called localhost. */
+const SITE = 'localhost'
+/** The server's routes the scanner asks for, as vite.config.ts proxies them. */
+const SERVER_PATHS = /^\/(infer|health|capabilities|memory|upload-scan|ingest-video|ingest-photos|scans|process-scan|projects|worlds|scan-locations|project-locations|map-tiles|sessions|jobs|client-logs|authenticate)(\/|$)/
+
+/** Every server path is a 404 page, as a static host answers. Returns the paths asked, with their method. */
+async function staticSite(page: Page): Promise<string[]> {
+  const asked: string[] = []
+  await page.route((url) => url.hostname === SITE && SERVER_PATHS.test(url.pathname), (route) => {
+    asked.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`)
+    return route.fulfill({ status: 404, contentType: 'text/html', body: '<!doctype html><title>Not found</title>' })
+  })
+  return asked
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  if (!process.env['SHOTS']) return
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: `${process.env['SHOTS']}/${name}.png` })
+}
+
+const card = (page: Page) => page.locator('.fp-home-banner')
+
+test.describe('a site without a server', () => {
+  test.setTimeout(120_000)
+
+  test('the first run says so, asks for no photos and the scan is kept on the phone', async ({ page }) => {
+    const asked = await staticSite(page)
+    await page.goto('/?mock=xr8&firstrun=1')
+    const room = page.locator('.fp-page.fp-first-room')
+    await expect(room.getByRole('status')).toHaveText('No server here', { timeout: 20_000 })
+    await expect(room).not.toContainText(/Connected|localhost|photos/i)
+    await expect(room.locator('.fp-get p')).toHaveText(FIRST_ROOM_COPY.noServer.get)
+    await expect(room.locator('.fp-ask p')).toHaveText(FIRST_ROOM_COPY.noServer.body)
+    await expect(room.locator('.fp-ask').getByRole('button')).toHaveText(['How to set one up'])
+    await expect(room.locator('.fp-starts').getByRole('button')).toHaveText(['Start scanning'])
+    await shot(page, 'first-room')
+
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+    await room.getByRole('button', { name: 'Start scanning' }).click()
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
+    const kept = await page.evaluate(([consent, onboarded]) => [
+      (JSON.parse(localStorage.getItem(consent!) ?? 'null') as { state?: string } | null)?.state, localStorage.getItem(onboarded!),
+    ], [KEYFRAME_CONSENT_KEY, ONBOARDING_KEY])
+    expect(kept, 'photos for 3D are a no, so the walk does not ask either').toEqual(['withdrawn', '1'])
+    // Each photo stays on the phone: there is nothing to try again.
+    await expect(page.locator('.fp-toast-msg', { hasText: 'Photo kept on this phone' })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText('Capture failed')).toHaveCount(0)
+    await shot(page, 'camera')
+
+    const sheet = await saveWalk(page, { name: 'Office' })
+    await expect(sheet).toContainText('It\'s kept on this phone', { timeout: 30_000 })
+    expect(asked.filter((path) => path.includes('/sessions')), 'no photo session was opened').toEqual([])
+  })
+
+  test('Home and Settings say there is no server here and how to get one', async ({ page, context }) => {
+    await staticSite(page)
+    await context.route('https://hub.ci.computer/**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Hub</title>' }))
+    await page.goto('/?mock=xr8')
+    await expect(card(page)).toContainText(serverProblemText({ kind: 'site-without-server' }, SITE), { timeout: 30_000 })
+    await expect(card(page).getByRole('button')).toHaveText([SERVER_PROBLEM_COPY.setUpServer])
+    await expect(page.locator('.fp-topbar-offline')).toHaveCount(0)
+    await expect(page.locator('#start-ar-btn'), 'a walk works with no server').toBeEnabled({ timeout: 30_000 })
+    await shot(page, 'home')
+    const popup = page.waitForEvent('popup')
+    await page.locator('#home-set-up-server').click()
+    await (await popup).waitForURL('https://hub.ci.computer/**')
+
+    // Read again: the first read is not taken for a server's own answer.
+    await page.reload()
+    await expect(card(page)).toContainText('No server here', { timeout: 30_000 })
+
+    await page.getByRole('button', { name: 'Settings' }).first().click()
+    const settings = page.locator('.fp-page:not(.fp-home)').last()
+    await expect(settings.locator('.fp-list').first()).toContainText(SETTINGS_COPY.siteWithoutServer, { timeout: 15_000 })
+    await expect(settings).not.toContainText(/localhost|Not answering|Photos for 3D|Where things get named/)
+    await expect(settings.getByRole('button', { name: SETTINGS_COPY.setUpServer })).toBeVisible()
+    await shot(page, 'settings')
+  })
+
+  test('a server that answered here before is away, whatever its proxy says', async ({ page }) => {
+    await staticSite(page)
+    await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ origin: location.origin, at: Date.now() - 60_000 })), SERVER_ANSWERED_KEY)
+    await page.goto('/?mock=xr8')
+    await expect(card(page)).toContainText(serverProblemText({ kind: 'not-answering', status: 404, lastAnswerAt: null }, SITE), { timeout: 30_000 })
+    await expect(card(page).getByRole('button')).toHaveText([SERVER_PROBLEM_COPY.tryAgain, SERVER_PROBLEM_COPY.details])
+  })
+})

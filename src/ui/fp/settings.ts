@@ -74,8 +74,10 @@ export type SettingsAccount =
 export type SettingsMemory = 'connected' | 'not-reachable' | 'not-connected' | null
 
 export interface SettingsView {
-  /** Null with no server set (a phone app before its first server). */
+  /** Null with no server set (a phone app before its first server) and on a site that runs none. */
   server: SettingsServer | null
+  /** The page's own site runs no server (siteHasNoServer, src/ui/ftue-status.ts). A browser has no address to change. */
+  siteWithoutServer?: boolean
   account: SettingsAccount
   memory: SettingsMemory
   /** Photos for 3D's switch. */
@@ -96,6 +98,8 @@ export interface SettingsView {
 export interface SettingsHandlers {
   retry(): void
   changeServer(): void
+  /** How to set one up, on a site without a server. */
+  setUpServer(): void
   signIn(): void
   signOut(): void
   setPhotos(on: boolean): void
@@ -466,6 +470,11 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
         first.push(keyed(fpButton(doc, { label: SETTINGS_COPY.tryAgain, kind: 'text', onClick: () => handlers.retry() }), 'retry'))
       }
     }
+    else if (view.siteWithoutServer) {
+      first.push(fpRow(doc, { title: SETTINGS_COPY.siteWithoutServer, secondary: SETTINGS_COPY.siteWithoutServerLine, icon: 'server' }))
+      first.push(keyed(fpButton(doc, { label: SETTINGS_COPY.setUpServer, kind: 'text', onClick: () => handlers.setUpServer() }), 'set-up-server'))
+      if (view.waiting > 0) first.push(fpRow(doc, { title: scansOnPhone(view.waiting), trailing: { kind: 'chevron' }, onClick: () => handlers.openWaiting() }))
+    }
     else first.push(fpRow(doc, { title: SETTINGS_COPY.noServer, icon: 'server', trailing: { kind: 'chevron' }, onClick: () => handlers.changeServer() }))
     if (view.account.state !== 'hidden') first.push(fpRow(doc, { title: SETTINGS_COPY.account, trailing: { kind: 'chevron' }, onClick: openAccount }))
     if (view.server && view.memory) first.push(memoryRow(doc, view.memory, serverName))
@@ -487,7 +496,8 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       fpRow(doc, { title: SETTINGS_COPY.location, trailing: { kind: 'chevron' }, onClick: openLocation }),
       fpRow(doc, { title: SETTINGS_COPY.appearance, trailing: { kind: 'value', text: THEME_WORDS[view.theme], opens: true }, onClick: openAppearance }),
     ]
-    if (view.naming) {
+    // The model that names things on a device comes from the server too (src/inference/model-provisioning.ts).
+    if (view.naming && !view.siteWithoutServer) {
       const where = view.naming.where === 'device' ? NAMING_COPY.device : namingOnServer(serverName)
       app.push(fpRow(doc, { title: NAMING_COPY.title, trailing: { kind: 'value', text: where, opens: true }, onClick: openNaming }))
     }
