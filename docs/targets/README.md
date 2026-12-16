@@ -204,8 +204,8 @@ debuggable, and loads on 16 KB memory pages, which Google Play requires of updat
 
 - The identifiers are provisional: `computer.ci.scan.desktop` and `com.companionintelligence.scan`.
   They name where each app keeps its local data, so change them before people rely on a build.
-- AR capture in the Android app has not run on a phone, and Companion Account sign-in has not run
-  against a real Portal on either app.
+- AR capture in the Android app has run on one phone, a Galaxy Z Fold7. Companion Account sign-in ran
+  there against the real Portal on 2026-12-14. Neither has run on an iPhone.
 - The published installers are not code-signed or notarized, so Windows and macOS warn on first
   open. Desktop Build can sign them once the owner's certificates are in place.
 - Nothing has been uploaded to Google Play or the App Store: that needs the owner's Apple and

@@ -49,9 +49,8 @@ The session is a cookie on the server's own origin, so a browser keeps it. A nat
 runs on another origin and cannot send that cookie, so it signs in at the Companion Portal
 with a code, or through the system browser sheet, and holds a Bearer token instead. The flow
 is in [mobile/README.md](../../mobile/README.md#companion-account-sign-in). The browser-sheet
-sign-in has run on the iOS simulator against a stand-in Portal; the code sign-in has run only
-against stand-ins in unit tests (`tests/unit/node/portal_device_sign_in.test.ts`). A real
-Portal account, and Android, are not verified.
+sign-in has run on the iOS simulator against a stand-in Portal. The code sign-in has run
+against the real Portal on one Android phone (a Galaxy Z Fold7, 2026-12-14) and on no iPhone.
 
 The desktop app signs in the same way through the person's default browser, and the
 server returns its one-time code to `computer.ci.scan.desktop://auth`
