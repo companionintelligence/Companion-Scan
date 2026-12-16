@@ -27,7 +27,7 @@
  * Grounding DINO and the ONNX driver give no attributes: their detections come back without the key.
  */
 import { SPATIAL_DETECTION_PROMPT, describePrompt, parseDescription, parseDetections } from './prompt.ts'
-import type { RawDetection, RawObjectFacts } from './prompt.ts'
+import type { BoxOrder, RawDetection, RawObjectFacts } from './prompt.ts'
 import { CV_PALETTE, classifyPixel, paletteColorNameFor } from '../src/shared/cv-palette.ts'
 import { defaultCategoryForTag } from '../src/shared/scene-labels.ts'
 import { DEFAULT_MODEL_TAG } from '../src/shared/model-catalog.ts'
@@ -194,6 +194,16 @@ export function isQwen3Model(name: string, family?: string | null): boolean {
  */
 export function isQwen4Model(name: string, family?: string | null): boolean {
   return isModelOfFamily('qwen4', name, family)
+}
+
+/**
+ * The order a model writes its own boxes in (BoxOrder in ./prompt.ts). Gemma's grounding format is
+ * `"box_2d": [y1, x1, y2, x2]` on a 0–1000 grid and gemma4 often answers in it although the prompt asks for x first in
+ * fractions. Read x first, left and right traded places with top and bottom: things landed in the wrong place on the plan
+ * with a photo of something else. Every other model is read x first, as Qwen-VL writes.
+ */
+export function boxOrderFor(name: string, family?: string | null): BoxOrder {
+  return isModelOfFamily('gemma', name, family) ? 'y-first' : 'x-first'
 }
 
 /**
@@ -821,7 +831,7 @@ export class InferenceEngine {
         .jpeg({ quality: 80 }).toBuffer()
     }
     const reply = await this._ollamaGenerate(this.compact ? COMPACT_PROMPT : SPATIAL_DETECTION_PROMPT, imageBytes, 'inference')
-    const detections = parseDetections(reply.text)
+    const detections = parseDetections(reply.text, boxOrderFor(this.ollamaModel, this.ollamaFamily))
     if (!detections.length && !/^(?:```(?:json)?\s*)?\[\s*\](?:\s*```)?$/i.test(reply.text.trim())) {
       throw new InvalidDetectionReply('The detector did not return valid objects or an empty array')
     }
