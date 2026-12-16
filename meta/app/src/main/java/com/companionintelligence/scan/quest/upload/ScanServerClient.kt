@@ -2,10 +2,13 @@ package com.companionintelligence.scan.quest.upload
 
 import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.auth.SessionBearer
+import com.companionintelligence.scan.quest.scene.ApprovedRoom
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.ConnectionSpec
 import okhttp3.HttpUrl
@@ -48,12 +51,15 @@ enum class FailKind {
     BAD_RESPONSE,
 }
 
+/** Independent confirmation of the optional room attachment. A saved session alone cannot prove that it was accepted. */
+data class RoomResult(val count: Int, val message: String)
+
 /**
  * The existing routes the capture uses, and nothing else (server/main.ts, server/portal_auth.ts):
  *
  *     POST   /sessions                  {}                      → 201 { sessionId, … }
  *     POST   /sessions/:id/keyframes    multipart image + meta  → { ok, index }
- *     POST   /sessions/:id/finalize     {registerScan, source}  → the session record
+ *     POST   /sessions/:id/finalize     {registerScan, source, room?} → the session record
  *     DELETE /sessions/:id?withScans=1                          → 200 {ok, sessionId, scans}, 202 while a job using the
  *                                                                  frames stops, 404 {error: "Session not found"} once
  *                                                                  gone, 409 for a session an upload is made from: a
@@ -143,10 +149,58 @@ class ScanServerClient(
     }
 
     /** The server may have stored more frames than it acknowledged if an answer was lost, but never fewer. */
-    fun finalizeSession(sessionId: String, watcher: CallWatcher? = null, minimumKeyframes: Int = 0): CallResult<Unit> = call(
+    fun finalizeSession(sessionId: String, watcher: CallWatcher? = null, minimumKeyframes: Int = 0): CallResult<Unit> =
+        when (val result = finalizeCapture(sessionId, watcher, minimumKeyframes, null, null)) {
+            is CallResult.Ok -> CallResult.Ok(Unit)
+            is CallResult.Fail -> result
+            is CallResult.Retry -> result
+        }
+
+    internal fun finalizeCapture(
+        sessionId: String,
+        watcher: CallWatcher?,
+        minimumKeyframes: Int,
+        room: ApprovedRoom?,
+        frameEpoch: Int?,
+    ): CallResult<RoomResult?> {
+        // Keep the walk even when its optional map is invalid, too large or not in its camera frame.
+        val withRoom = if (room != null && minimumKeyframes > 0 && room.epoch == frameEpoch) {
+            try {
+                buildJsonObject {
+                    put("registerScan", true)
+                    put("source", "quest-passthrough")
+                    put("room", room.document())
+                }.toString().takeIf { it.toByteArray().size < 1_000_000 }
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        } else null
+        return sendFinalize(sessionId, watcher, minimumKeyframes, withRoom ?: FINALIZE_QUEST_JSON) { record ->
+            when {
+                room == null -> null
+                minimumKeyframes == 0 -> RoomResult(0, "Room skipped. No confirmed frames.")
+                room.epoch != frameEpoch -> RoomResult(0, "Room skipped. Tracking changed.")
+                withRoom == null -> RoomResult(0, "Room skipped. Check Space Setup.")
+                record["roomPlaneCount"] == JsonPrimitive(room.count) &&
+                    record["roomPlaneStatus"] == JsonPrimitive("saved") ->
+                    RoomResult(room.count, if (room.count == 1) "1 room plane saved" else "${room.count} room planes saved")
+                record["roomPlaneStatus"] == JsonPrimitive("epoch-mismatch") ->
+                    RoomResult(0, "Room skipped. Tracking changed.")
+                else -> RoomResult(0, "Room save unconfirmed. Check the scan.")
+            }
+        }
+    }
+
+    private fun sendFinalize(
+        sessionId: String,
+        watcher: CallWatcher?,
+        minimumKeyframes: Int,
+        json: String,
+        receipt: (JsonObject) -> RoomResult?,
+    ): CallResult<RoomResult?> = call(
         Request.Builder()
             .url(ServerAddress.route(baseUrl, "sessions", sessionId, "finalize"))
-            .post(FINALIZE_QUEST_JSON.toRequestBody(JSON))
+            .post(json.toRequestBody(JSON))
             .tag(SentAs::class.java, sentAs)
             .build(),
         watcher,
@@ -159,7 +213,7 @@ class ScanServerClient(
                 CallResult.Fail("The server did not confirm this session", null, FailKind.BAD_RESPONSE)
             count < minimumKeyframes ->
                 CallResult.Fail("The server kept only $count of $minimumKeyframes confirmed keyframes", null, FailKind.BAD_RESPONSE)
-            else -> CallResult.Ok(Unit)
+            else -> CallResult.Ok(receipt(record))
         }
     }
 

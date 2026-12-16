@@ -840,6 +840,36 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun roomUploadIdentifiesItsServerAndRequiresAFreshDecisionEachTime() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(c, settings(c))
+        panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
+        panel.askAboutRoom(7, "https://scan.example.org:5173/")
+        val (width, height) = lay(root)
+        val text = shown<android.widget.TextView>(root).joinToString { it.text }
+        assertTrue(text.contains("REVIEW"))
+        assertTrue(text.contains("7 mapped surfaces"))
+        assertTrue(text.contains("https://scan.example.org:5173/"))
+        assertTrue(text.contains("45 seconds"))
+        assertTrue(calls.isEmpty())
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        dir.mkdirs()
+        File(dir, "08a-add-room.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        press(root, "Skip room")
+        assertEquals(listOf("room false"), calls)
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        panel.askAboutRoom(8, "https://other.example.org/")
+        lay(root)
+        assertTrue(shown<android.widget.TextView>(root).none { it.text.contains("scan.example.org") })
+        press(root, "Add room")
+        assertEquals(listOf("room false", "room true"), calls)
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+    }
+
+    @Test
     fun voiceIsExplicitAndBoundToOneFrameAndExportRequiresIdleConfirmation() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -1145,6 +1175,10 @@ class ControlPanelScreensTest {
         override fun onExportRoom(confirmedPlanes: List<String>) {
             assertEquals(listOf("-1"), confirmedPlanes)
             calls += "save map"
+        }
+
+        override fun onRoomDecision(add: Boolean) {
+            calls += "room $add"
         }
 
         override fun onConsent(allowed: Boolean) {

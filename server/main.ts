@@ -158,6 +158,7 @@ import {
 } from './wp-a-client-logs.ts'
 import { degenerateCloudRefusal, lingBotManifestForViewer } from './wp-a-cloud-verdict.ts'
 import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, storedKeyframeIndices, writeKeyframe } from './wp-a-keyframes.ts'
+import { questRoom, type RoomStatus } from './quest_room.ts'
 import { frameDetections, questFrameSnapshot, sessionFrameTags, savedFrameTags, type QuestFrameTags } from './quest_frame_tags.ts'
 import { SENSOR_DEPTH_FILE_RE } from './keyframe_sensor_depth.ts'
 import {
@@ -2422,16 +2423,23 @@ app.post('/sessions/:id/keyframes', async (c) => {
     let depthOutcome: KeyframeDepthOutcome | undefined
     // The budget check, the frame write and the keyframes.jsonl line are one step, queued per session, so
     // overlapping POSTs for one index cannot both pass the budget or both append a line (wp-a-keyframes.ts).
-    const outcome = await writeKeyframe(dir, {
-      name,
-      bytes,
-      meta,
-      maxBytes: KEYFRAME_SESSION_MAX_BYTES,
-      fileName: KEYFRAME_FILE_RE,
-      // The phone's grid (`depth` and `depthMeta`) or a measured PNG (`depth` and `meta.depth`).
-      depth: { part: form.get('depth'), meta: form.get('depthMeta'), descriptor: meta['depth'] },
-      onDepth: (result) => { depthOutcome = result },
+    // The room was approved against a finished camera track. Serialize admission with
+    // finalize so a late write cannot replace a pose after its tracking epoch was checked.
+    const outcome = await withSessionRecordLock(c.req.param('id'), async () => {
+      const session = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8'))
+      if (session.roomPlaneCount > 0) return 'room-finalized' as const
+      return writeKeyframe(dir, {
+        name,
+        bytes,
+        meta,
+        maxBytes: KEYFRAME_SESSION_MAX_BYTES,
+        fileName: KEYFRAME_FILE_RE,
+        // The phone's grid (`depth` and `depthMeta`) or a measured PNG (`depth` and `meta.depth`).
+        depth: { part: form.get('depth'), meta: form.get('depthMeta'), descriptor: meta['depth'] },
+        onDepth: (result) => { depthOutcome = result },
+      })
     })
+    if (outcome === 'room-finalized') return c.json({ error: 'The camera track for this room is finalized.' }, 409)
     if (outcome === 'over-budget') {
       return c.json({
         error: `session keyframes would exceed ${KEYFRAME_SESSION_MAX_BYTES} bytes`,
@@ -2784,6 +2792,7 @@ app.post('/sessions/:id/finalize', async (c) => {
     /** The scan the stream last exported before this session opened: this session holds the frames taken after it. */
     followsGlbFilename?: string
     registerScan?: boolean
+    room?: unknown
     scanName?: string
     projectId?: string
     areaId?: string
@@ -2809,7 +2818,12 @@ app.post('/sessions/:id/finalize', async (c) => {
     const source = body.source === 'quest-passthrough' || record['source'] === 'quest-passthrough'
       ? 'quest-passthrough' : 'session-stream'
     const quest = source === 'quest-passthrough'
-    const snapshot = quest ? await questFrameSnapshot(dir, MAX_KEYFRAMES_PER_SESSION) : null
+    const wantsRoom = body.room !== undefined
+    const owner = ownerFromRecord(record)
+    if (wantsRoom && owner && !isOwnedBy(owner, await requestOwner(c))) {
+      return c.json({ error: 'Only the owner of this walk can attach its room.' }, 403)
+    }
+    const snapshot = quest ? await questFrameSnapshot(dir, MAX_KEYFRAMES_PER_SESSION, wantsRoom) : null
     const keyframeCount = quest ? snapshot?.keyframeCount ?? (await storedKeyframeIndices(dir)).length : await countKeyframeLines(dir)
     const frameTags = quest ? snapshot?.frameTags ?? savedFrameTags(record['frameTags'], MAX_KEYFRAMES_PER_SESSION) : undefined
     if (frameTags?.length) record['frameTags'] = frameTags
@@ -2846,19 +2860,46 @@ app.post('/sessions/:id/finalize', async (c) => {
     let registeredWorld: WorldProject | null = null
     let registeredScan: ScanManifest | null = null
     let walkSolve: WorldJob | null = null
+    let planJob: WorldJob | null = null
+    let roomPlaneStatus: RoomStatus = 'no-scan'
+    let roomPlaneCount = 0
     if (wantsSessionScan) {
       const targetSlug = projectId ? projectWorldSlug(projectId) : 'default'
       if (projectId) await loadProjectWorld(projectId)
       let sidecar: Promise<void> | undefined
-      const updated = await updateWorld(targetSlug, (world) => {
+      const room = quest && wantsRoom ? questRoom(body.room, snapshot?.cameras) : null
+      const updated = await updateWorld(targetSlug, async (world) => {
         const scan = registerSessionScan(world, sessionId, scanName, keyframeCount, source, projectId, areaId, {}, (write) => {
           sidecar = write
         }, frameTags, ownerFromRecord(record))
+        // Keep the world and session locked through both sidecar writes. Registration
+        // persists tags first. A room retry can never replace another scene or its edits.
+        await sidecar
+        let plan: WorldJob | null = null
+        if (typeof room === 'string') roomPlaneStatus = room
+        else if (room) {
+          roomPlaneStatus = 'conflict'
+          const previous = await readScanSidecar(scan.filename)
+          if (scan.filename === `${sessionId}.glb` && previous?.sessionId === sessionId &&
+              previous.source === 'quest-passthrough' && !scanIsBeingDeleted(scan.filename) &&
+              (previous.sceneGraph === undefined || JSON.stringify(previous.sceneGraph) === JSON.stringify(room))) {
+            if (previous.sceneGraph === undefined) {
+              await writeJsonAtomic(scanMetaPath(scan.filename), { ...previous, sceneGraph: room })
+            }
+            roomPlaneCount = room.planes.length
+            roomPlaneStatus = 'saved'
+            // The plan is in metres already. It must also run for a short or unsolved walk.
+            if (FLOORPLAN_AUTO && !world.jobs.some(j => j.type === 'floor-plan' && j.scanId === scan.scanId &&
+                j.payload?.source === 'quest-room' && j.status === 'completed')) {
+              const queued = findOrCreateWorldJob(world, 'floor-plan', scan.scanId, { source: 'quest-room' })
+              if (queued.created) plan = queued.job
+            }
+          }
+        }
         const solve = queueWalkSolve(world, scan, { source, sessionId, frameCount: keyframeCount, projectId, areaId })
-        return { scan, solve }
+        return { scan, solve, plan }
       })
-      // Waited for, so that no sidecar is written after the withdrawal that waits for this has removed it.
-      await sidecar
+      planJob = updated.value.plan
       registeredWorld = updated.world
       registeredScan = updated.value.scan
       walkSolve = updated.value.solve
@@ -2867,6 +2908,7 @@ app.post('/sessions/:id/finalize', async (c) => {
 
     record = {
       ...record,
+      ...(roomPlaneCount ? { roomPlaneCount } : {}),
       keyframeCount,
       finalizedAt: new Date().toISOString(),
       glbFilename,
@@ -2885,6 +2927,7 @@ app.post('/sessions/:id/finalize', async (c) => {
     console.log(`[session] finalized ${sessionId} — ${keyframeCount} keyframes` +
       (glbFilename ? ` → ${glbFilename}` : ''))
     // Started only now, with the record written: the job reads the session.
+    if (planJob) await completeJobSoon(registeredWorld!.shareSlug, planJob.jobId)
     if (walkSolve?.status === 'queued') await completeJobSoon(registeredWorld!.shareSlug, walkSolve.jobId)
     else if (walkSolve) broadcast({ type: EVENT.WORLD_JOB_UPDATE, worldId: registeredWorld!.worldId, job: walkSolve }, scopeOfWorld(registeredWorld!))
 
@@ -2906,7 +2949,7 @@ app.post('/sessions/:id/finalize', async (c) => {
     // cast per src/shared/events.ts's EventPayload doc comment, not a type change.
     const broadcastScope = registeredWorld ? scopeOfWorld(registeredWorld) : undefined
     broadcast({ type: EVENT.SESSION_FINALIZED, sessionId, keyframeCount, glbFilename }, broadcastScope)
-    return c.json(record)
+    return c.json(wantsRoom ? { ...record, roomPlaneCount, roomPlaneStatus } : record)
   })
 })
 

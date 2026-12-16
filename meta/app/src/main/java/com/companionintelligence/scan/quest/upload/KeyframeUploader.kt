@@ -1,5 +1,9 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.scene.ApprovedRoom
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Call
 import okhttp3.HttpUrl
 import java.io.Closeable
@@ -67,6 +71,7 @@ class KeyframeUploader(
         val withdrawOpening: Boolean = false,
         /** The server the capture sends to (or sent to), from [start] until [forget]; null with no capture. */
         val server: HttpUrl? = null,
+        val room: RoomResult? = null,
     )
 
     /** What [withdraw] found to delete. */
@@ -94,7 +99,7 @@ class KeyframeUploader(
 
     private data class Open(override val generation: Int, val client: ScanServerClient) : Job
     private class Frame(override val generation: Int, val index: Int, val jpeg: ByteArray, val meta: String) : Job
-    private data class Finalize(override val generation: Int) : Job
+    private data class Finalize(override val generation: Int, val room: ApprovedRoom?) : Job
     private object Stop : Job {
         override val generation = -1
     }
@@ -115,6 +120,8 @@ class KeyframeUploader(
     private var lastError: String? = null
     private var signInRequired = false
     private var finalized = false
+    private var roomResult: RoomResult? = null
+    private var frameEpoch: Int? = null
     private var sessionFull = false
     private var tooLargeInARow = 0
     private var pausedUntilMs = 0L
@@ -150,6 +157,7 @@ class KeyframeUploader(
             // a retry of one under way is not sent (withRetries).
             generation++
             state = State.WITHDRAWN
+            roomResult = null
             sessionId = null
             queuedFrames = 0
             finalized = false
@@ -201,6 +209,8 @@ class KeyframeUploader(
         generation++
         sessionId = null
         nextIndex = 0
+        roomResult = null
+        frameEpoch = null
         queuedFrames = 0
         sent = 0
         skipped = 0
@@ -255,19 +265,21 @@ class KeyframeUploader(
     }
 
     /** Ends the capture: frames already queued are sent (within [drainTimeoutMs]), then the session is finalized. */
-    fun finish() {
+    fun finish() = finish(null)
+
+    internal fun finish(room: ApprovedRoom?) {
         synchronized(lock) {
             if (state != State.OPENING && state != State.ACTIVE) return
             state = State.FINALIZING
             drainDeadlineMs = clockMs() + drainTimeoutMs
-            jobs.add(Finalize(generation))
+            jobs.add(Finalize(generation, room))
         }
     }
 
     fun status(): Status = synchronized(lock) {
         Status(
             state, sessionId, sent, queuedFrames, skipped, failed, lastError, signInRequired, finalized, withdrawnOpening.isNotEmpty(),
-            client?.baseUrl,
+            client?.baseUrl, roomResult,
         )
     }
 
@@ -387,6 +399,9 @@ class KeyframeUploader(
     }
 
     private fun handleFrame(job: Frame) {
+        // Check the actual outgoing metadata on the worker, outside the lock used by capture and rendering.
+        val value = runCatching { (Json.parseToJsonElement(job.meta) as? JsonObject)?.get("epoch") }.getOrNull()
+        val epoch = (value as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toIntOrNull()
         val (id, target) = synchronized(lock) {
             val current = job.generation == generation
             // A frame of an earlier capture was already left out of the count when that capture ended (start, withdraw).
@@ -401,6 +416,8 @@ class KeyframeUploader(
                 lastError = "Stopped before every keyframe was sent"
                 return
             }
+            // Retain only the epoch, even if the acknowledgement is lost. The server may still have this frame.
+            frameEpoch = if (epoch != null && (frameEpoch == null || frameEpoch == epoch)) epoch else -1
             sessionId!! to client!!
         }
         val result = withRetries(job.generation) { watcher -> target.postKeyframe(id, job.index, job.jpeg, job.meta, watcher) }
@@ -436,6 +453,7 @@ class KeyframeUploader(
     }
 
     private fun handleFinalize(job: Finalize) {
+        val epoch: Int?
         val (id, target, confirmed) = synchronized(lock) {
             if (job.generation != generation || state != State.FINALIZING) return
             val id = sessionId
@@ -443,13 +461,17 @@ class KeyframeUploader(
                 state = State.FAILED
                 return
             }
+            epoch = frameEpoch
             Triple(id, client!!, sent)
         }
-        val result = withRetries(job.generation) { watcher -> target.finalizeSession(id, watcher, minimumKeyframes = confirmed) }
+        val result = withRetries(job.generation) { watcher ->
+            target.finalizeCapture(id, watcher, confirmed, job.room, epoch)
+        }
         synchronized(lock) {
             if (job.generation != generation) return
             when (result) {
                 is CallResult.Ok -> {
+                    roomResult = result.value
                     finalized = true
                     state = State.FINISHED
                 }
