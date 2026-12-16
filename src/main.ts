@@ -146,14 +146,14 @@ import { TRIPOD_COPY } from './ui/fp/tripod-copy.ts'
 import { sendIngest, type IngestProgress, type IngestRequest, type SaveTarget } from './capture/ingest-send.ts'
 import { contextText } from './ui/fp/camera-copy.ts'
 import { linedUpWith } from './ui/fp/marks-copy.ts'
-import { COACH_COPY, Coach, SendingWatch, type CoachLine } from './capture/coach.ts'
+import { COACH_COPY, HEADSET_COACH, Coach, SendingWatch, type CoachLine } from './capture/coach.ts'
 import { FootprintTiles, footprintFloorY, gapDirection, toPlan, type GapDirection, type WallSegment } from './capture/footprint-tiles.ts'
 import { LOW_CONFIDENCE } from './viewer/scan-health.ts'
 import { segmentOfOutline } from './viewer/schematic-map.ts'
 import { serverBuilds3d, serverStages } from './shared/server-capabilities.ts'
 import type { WaitingScan } from './project/home-model.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
-import { openHelp } from './ui/help-page.ts'
+import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
 import { apiBase, apiCredentials, apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { downloadFile } from './shared/download-file.ts'
@@ -191,7 +191,7 @@ import { helperPlace } from './shared/place-link.ts'
 import { signInHref } from './shared/sign-in-link.ts'
 import { installKeyboardAvoidance } from './ui/keyboard'
 import { checkServer } from './ui/server-setting.ts'
-import { appShell, isPicoHeadset, picoBrowserUrl } from './ui/platform-advice.ts'
+import { appShell, headsetGuidance, isPicoHeadset, picoBrowserUrl } from './ui/platform-advice.ts'
 import { AUTO_CAPTURE_KEY, ONBOARDING_KEY, PLACE_SELECTION_SESSION_KEY, SCAN_ENDED_AT_KEY, TRIPOD_SEEN_KEY, UPLOADED_TAGS_KEY } from './shared/storage-keys'
 import { foldedTagScans, keptFactsLine, sendTagEdit, tagEditOf, UploadedTags, type TagChange, type TagEditSender } from './scene/uploaded-tags.ts'
 import { hasDebugFlag } from './shared/debug-flags'
@@ -633,6 +633,7 @@ async function main() {
   const store = readOnlyScanner ? new DetectionStore({ readOnly: true }) : new DetectionStore()
   // The camera's coach line and Sending pill (src/capture/coach.ts), and the walk's footprint (0006's tiles), fed from
   // the scanner tick and the frame loop once AR runs. Declared here, before anything that reports to them is wired.
+  const headset = headsetGuidance()
   const coach = new Coach()
   const sendingWatch = new SendingWatch()
   const footprintTiles = new FootprintTiles()
@@ -3857,6 +3858,8 @@ async function main() {
     const sending = sendingWatch.state(now, navigator.onLine)
     const sweep = cameraHeld?.verdict ? null : roomSweep.missing
     const line = coach.update({
+      headset,
+      trackingOnly: provider instanceof WebXRProvider && provider.trackingOnly,
       sweep,
       loading: walkStartedAt === null,
       walkMs,
@@ -3971,7 +3974,7 @@ function showCameraLoading(place: string | null): void {
     loading: true,
     walkMs: 0,
     sending: 'none',
-    coach: { id: 'loading', text: COACH_COPY.loading, kind: 'start', icon: 'spinner' },
+    coach: { id: 'loading', text: headsetGuidance() ? HEADSET_COACH.loading : COACH_COPY.loading, kind: 'start', icon: 'spinner' },
     hint: null,
     context: contextText(place, helperProjectId !== null),
     things: 0,
@@ -4373,6 +4376,14 @@ function runOnboarding(): Promise<void> {
     void renderFtueStatus(document.getElementById('ftue-status'))
 
     const steps = ob.querySelectorAll<HTMLElement>('.onboard-step')
+    if (headsetGuidance()) {
+      HEADSET_STEPS.forEach(({ title, points }, i) => {
+        const heading = steps[i]?.querySelector('.onboard-title')
+        const description = steps[i]?.querySelector('.onboard-desc')
+        if (heading) heading.textContent = title
+        if (description) description.textContent = points.map(point => `• ${point}`).join('\n')
+      })
+    }
     const dots = ob.querySelectorAll<HTMLElement>('.onboard-dot')
     // Its one button says Continue on every step (index.html): the permission prompts follow it, and it has no Skip.
     const nextBtn = document.getElementById('onboard-next-btn') as HTMLButtonElement

@@ -28,9 +28,9 @@ import { serverBuilds3d, type Builds3d } from '../../shared/server-capabilities.
 import { beginShellSignIn, systemBrowser } from '../../shared/shell-sign-in.ts'
 import { ONBOARDING_KEY } from '../../shared/storage-keys.ts'
 import { cameraAllowed } from '../../ar/camera-access.ts'
-import { firstRunWhere, KEYFRAME_CONSENT_COPY, KeyframeConsent, serverHost } from '../../capture/keyframe-consent.ts'
+import { firstRunWhere, HEADSET_PHOTO_CONSENT, KEYFRAME_CONSENT_COPY, KeyframeConsent, serverHost } from '../../capture/keyframe-consent.ts'
 import { recordFirstRunAnswer } from '../keyframe-consent-ui.ts'
-import { appShell, type AppShell } from '../platform-advice.ts'
+import { appShell, headsetGuidance, type AppShell } from '../platform-advice.ts'
 import { SIGN_IN_FAILED, siteHasNoServer } from '../ftue-status.ts'
 import { checkServer, PROBLEM_TEXT, STORAGE_BLOCKED } from '../server-setting.ts'
 import type { LucideName } from '../icons.ts'
@@ -57,6 +57,13 @@ export const WELCOME_COPY = {
   signInNote: 'Finds your server and Companion Memory on your account.',
   typeAddress: 'Type the address',
   noServer: 'No server yet?',
+} as const
+
+const HEADSET_WELCOME = {
+  title: 'Scan with your headset',
+  body: 'Live tracking depends on your headset. Connect your server, then check whether the headset can share camera images.',
+  note: 'Without a server, scans stay on this headset. Object labels and 3D reconstruction need a server.',
+  noAnswer: 'No answer from that address. Check for a typo and make sure your headset can reach the server.',
 } as const
 
 /** A03, Type the address. The http error is today's, from server-setting.ts. */
@@ -121,7 +128,15 @@ export const FIRST_ROOM_COPY = {
 
 // ── A04's words for one state ────────────────────────────────────────────────────────────────────────────────────────
 
+const HEADSET_TIPS: typeof FIRST_ROOM_COPY.tips = [
+  { icon: 'footprints', text: 'Make sure you have room to move' },
+  { icon: 'move-3d', text: 'Look slowly along the walls' },
+  { icon: 'grid-2x2-check', text: 'Pause to look down at the floor and up at the ceiling' },
+]
+
 export interface FirstRoomInput {
+  /** A presentation hint only. The session decides whether tracking and camera images are available. */
+  headset?: boolean
   /** The server's name (beta-red) and host (beta-red.capybara-ulmer.ts.net:18443). */
   name: string
   host: string
@@ -158,24 +173,28 @@ export function firstRoomView(input: FirstRoomInput): FirstRoomView {
   const consent = KEYFRAME_CONSENT_COPY.firstRun
   const same = {
     title: FIRST_ROOM_COPY.title,
-    tips: FIRST_ROOM_COPY.tips.map((tip) => tip.text),
-    getHeading: FIRST_ROOM_COPY.getHeading,
-    primer: input.cameraAllowed ? null : input.ios ? FIRST_ROOM_COPY.primerIos : FIRST_ROOM_COPY.primer,
+    tips: (input.headset ? HEADSET_TIPS : FIRST_ROOM_COPY.tips).map((tip) => tip.text),
+    getHeading: input.headset ? 'What to expect' : FIRST_ROOM_COPY.getHeading,
+    primer: input.cameraAllowed ? null : input.headset ? 'Your headset may ask for access when you start.'
+      : input.ios ? FIRST_ROOM_COPY.primerIos : FIRST_ROOM_COPY.primer,
     otherWays: FIRST_ROOM_COPY.otherWays,
   }
   if (input.noServer) {
     const words = FIRST_ROOM_COPY.noServer
-    return { ...same, status: words.status, get: words.get, ask: null, given: null, noServer: { body: words.body, setUp: NO_SERVER_COPY.setUp }, starts: [words.start] }
+    const get = input.headset ? 'Tracking may be available in preview only. Any saved scan stays on this headset.' : words.get
+    return { ...same, status: words.status, get, ask: null, given: null, noServer: { body: words.body, setUp: NO_SERVER_COPY.setUp }, starts: [words.start] }
   }
   return {
     ...same,
     status: connectedText(input.name),
-    get: FIRST_ROOM_COPY.get[input.builds](),
+    get: input.headset
+      ? 'Without camera images, tracking is a preview only. You can import photos or video later.'
+      : FIRST_ROOM_COPY.get[input.builds](),
     ask: input.consentGiven ? null : {
       title: consent.title,
-      body: consent.body,
+      body: input.headset ? HEADSET_PHOTO_CONSENT : consent.body,
       server: FIRST_ROOM_COPY.server[input.builds](input.name),
-      where: firstRunWhere(input.host),
+      where: firstRunWhere(input.host, input.headset),
       host: input.host,
     },
     given: input.consentGiven ? consent.given : null,
@@ -415,7 +434,7 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
     if (!sheet.open) return
     if (need === 'unknown') {
       lock(false)
-      showError(answered === 'not-scan' ? ADDRESS_COPY.wrongServer : ADDRESS_COPY.noAnswer)
+      showError(answered === 'not-scan' ? ADDRESS_COPY.wrongServer : headsetGuidance(doc) ? HEADSET_WELCOME.noAnswer : ADDRESS_COPY.noAnswer)
       return
     }
     const server: FoundServer = { origin: address.origin, name: serverName(address.origin) }
@@ -447,6 +466,8 @@ export function openAddressSheet(options: AddressSheetOptions): SheetHandle {
 /** Opens the first run: Welcome and connect on a phone with no server, else Your first room with the server in use. */
 export function openFirstRun(options: FirstRunOptions): FirstRun {
   const doc = options.doc ?? document
+  const headset = headsetGuidance(doc)
+  const welcome = headset ? HEADSET_WELCOME : WELCOME_COPY
   let root: PageHandle | null = null
   let ended = false
 
@@ -483,7 +504,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
 
   // ── A01 ──
   const showWelcome = (): void => {
-    const heading = h(doc, 'h1', 'fp-t-display fp-welcome-title', {}, [WELCOME_COPY.title])
+    const heading = h(doc, 'h1', 'fp-t-display fp-welcome-title', {}, [welcome.title])
     const signIn = fpButton(doc, { label: WELCOME_COPY.signIn, kind: 'primary', icon: 'log-in', block: true })
     const type = fpButton(doc, { label: WELCOME_COPY.typeAddress, kind: 'secondary', icon: 'keyboard', block: true })
     const noServer = fpButton(doc, { label: WELCOME_COPY.noServer, kind: 'text' })
@@ -497,7 +518,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
       body: [
         fpMark(doc, 32),
         heading,
-        h(doc, 'p', 'fp-t-body fp-welcome-lede', {}, [WELCOME_COPY.body]),
+        h(doc, 'p', 'fp-t-body fp-welcome-lede', {}, [welcome.body]),
         fpRoomArt(doc),
         h(doc, 'section', 'fp-welcome-connect', {}, [
           h(doc, 'h2', 'fp-t-heading', {}, [WELCOME_COPY.heading]),
@@ -531,7 +552,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     const sheet = openSheet(doc, {
       title: NO_SERVER_COPY.title,
       body: [body],
-      actions: [setUp, without, fpSheetNote(doc, NO_SERVER_COPY.note)],
+      actions: [setUp, without, fpSheetNote(doc, headset ? HEADSET_WELCOME.note : NO_SERVER_COPY.note)],
       className: 'fp-no-server',
       describedBy: body,
     })
@@ -567,6 +588,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     const [builds, allowed, noServer] = await Promise.all([serverBuilds3d(server.origin), cameraAllowed(), ownSite ? siteHasNoServer() : false])
     if (ended) return false
     const view = firstRoomView({
+      headset,
       name: server.name,
       host: serverHost(server.origin),
       builds,
@@ -585,7 +607,8 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     const heading = h(doc, 'h1', 'fp-t-display fp-first-room-title', {}, [view.title])
     const status = fpPill(doc, { label: view.status, ...(view.noServer ? { kind: 'neutral', icon: 'info' } : { kind: 'success', icon: 'circle-check' }) })
     status.setAttribute('role', 'status')
-    const tips = h(doc, 'ul', 'fp-tips', {}, FIRST_ROOM_COPY.tips.map((tip) => h(doc, 'li', '', {}, [iconEl(doc, tip.icon), tip.text])))
+    const icons = headset ? HEADSET_TIPS : FIRST_ROOM_COPY.tips
+    const tips = h(doc, 'ul', 'fp-tips', {}, view.tips.map((text, i) => h(doc, 'li', '', {}, [iconEl(doc, icons[i]!.icon), text])))
     const getHeading = h(doc, 'h2', 'fp-t-heading', {}, [view.getHeading])
     const get = h(doc, 'section', 'fp-get', {}, [getHeading, h(doc, 'p', 'fp-t-body', {}, [view.get])])
     const parts: Array<Node | null> = [status, heading, tips, get]

@@ -106,9 +106,11 @@ The scanner asks for an `immersive-ar` session with `hit-test` required, and `do
 
 ## Status
 
-**Not run on a PICO headset or on the PICO Emulator** (2026-12-08). The emulator runs on Windows
-and on Apple-silicon Macs, and has not been downloaded here. The build's own status is on
-[android-webxr.md](android-webxr.md#status).
+The PICO OS 6.3 emulator launched the signed WebXR package (0.2.2, build 10) on 2026-12-16.
+Its embedded WebView declined immersive AR. The headset browser ran the matching WebXR code
+with 1,800 tracked poses in 1,800 stereo frames. It supplied no camera images, planes, meshes or
+hit tests. This verifies preview and tracking only. Verify capture, alignment and export on a worn
+headset using the checks below. See [the Android build status](android-webxr.md#status).
 
 ## Run
 
@@ -132,7 +134,7 @@ with the date, the device and its PICO OS version, back into [Status](#status) a
    - `adb shell getprop ro.build.version.release`, `ro.build.version.sdk` and `ro.product.model`;
    - `adb shell pm list features`, all of it.
 2. **The window.**
-   - How does the APK open, and does the portrait window suit the headset?
+   - How does the APK open, and are the controls accessible in both wide and narrow panels?
    - Do the controller's ray and a pinch act as taps?
    - The headset has no Back button: can every screen of Scan be left from Scan's own controls?
 3. **Sign-in.** The shell signs in through a browser sheet and comes back on

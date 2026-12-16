@@ -6,10 +6,11 @@
  * Play Services for AR. An app runs its own AR (ARKit or ARCore through its ScanAR plugin) and a browser
  * to switch to is no remedy there. The user agent is still the right reading in a browser, where it says which browser this is.
  *
- * Imports only src/shared/api-base.ts, whose shell checks read what each shell injects before any page
+ * The shell checks read what each shell injects before any page
  * script runs, so plain node can test it.
  */
 import { isAndroidShell, isCapacitorShell, isDesktopShell, parseServerAddress } from '../shared/api-base.ts'
+import { isPicoHeadset } from '../shared/pico.ts'
 
 /** The app this page runs in, or null for a browser. */
 export type AppShell = 'desktop' | 'ios' | 'android' | null
@@ -22,7 +23,17 @@ export function appShell(): AppShell {
   return null
 }
 
-export { isPicoHeadset } from '../shared/pico.ts'
+export { isPicoHeadset }
+
+/**
+ * Choose wording only. The dedicated Android WebXR bundle can have a generic WebView UA.
+ * A phone browser also supports WebXR, so neither navigator.xr nor ?ar=webxr identifies a headset.
+ */
+export function headsetGuidance(doc: Document = globalThis.document): boolean {
+  const ua = doc?.defaultView?.navigator?.userAgent ?? globalThis.navigator?.userAgent ?? ''
+  if (isPicoHeadset(ua) || /\b(?:OculusBrowser|Quest[ _-]?[23]S?|XREAL|(?:Android|Galaxy)[ _-]XR)\b/i.test(ua)) return true
+  return isAndroidShell() && doc?.querySelector?.('meta[name="scan-ar-runtime"]')?.getAttribute('content') === 'webxr'
+}
 
 /**
  * Start a separate browser session with the headset's optional scene features.

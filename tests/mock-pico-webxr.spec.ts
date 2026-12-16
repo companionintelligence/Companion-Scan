@@ -80,3 +80,60 @@ test('the browser entry offers its own sign-in and keeps headset mode without pr
   await expect(page.locator('#xr-status')).toContainText('check live tracking')
   await expect(page.locator('#btn-start')).toHaveAttribute('href', '/?xrscene=on&ar=webxr')
 })
+
+test('headset welcome and guide describe an optional preview without promising photos', async ({ page }) => {
+  await page.goto('/?ar=webxr&firstrun=welcome')
+  const welcome = page.locator('.fp-welcome')
+  await expect(welcome).toContainText('Scan with your headset')
+  await expect(welcome).toContainText('Live tracking depends on your headset')
+  await expect(welcome).not.toContainText(/phone/i)
+  await welcome.getByRole('button', { name: 'No server yet?' }).click()
+  await expect(page.locator('.fp-sheet')).toContainText('this headset')
+  await page.goto('/?ar=webxr&onboarding=1')
+  const step = page.locator('#onboarding-overlay .onboard-step.active')
+  await expect(step).toContainText('Tracking may work without camera images')
+  await page.locator('#onboard-next-btn').click()
+  await expect(step).toContainText('floor')
+  await expect(step).toContainText('ceiling')
+  await expect(page.locator('#onboarding-overlay')).not.toContainText(/phone/i)
+})
+
+test('the headset first-room screen keeps the photo decision and explains tracking-only mode', async ({ page }) => {
+  await page.addInitScript(({ key }) => {
+    localStorage.setItem(key, 'https://scan.example')
+    Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: {} } })
+  }, { key: SCAN_SERVER_KEY })
+  await page.route('https://scan.example/**', route => route.abort())
+  await page.goto('/?ar=webxr&firstrun=1')
+  const room = page.locator('.fp-first-room')
+  await expect(room).not.toContainText(/phone/i)
+  await expect(room).toContainText('preview only')
+  await expect(room).toContainText('floor')
+  await expect(room).toContainText('ceiling')
+  await expect(room).toContainText('scan.example')
+  await expect(room.getByRole('button', { name: 'Start with photos for 3D' })).toBeVisible()
+  await expect(room.getByRole('button', { name: 'Start without them' })).toBeVisible()
+})
+
+test.describe('generic Android WebView', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 14; wv) Mobile Safari/537.36 CompanionScan' })
+
+  for (const headset of [false, true]) {
+    test(`the WebXR query alone keeps phone guidance, dedicated headset bundle = ${headset}`, async ({ page }) => {
+      await page.addInitScript(() => {
+        Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: {} } })
+      })
+      if (headset) {
+        await page.route('**/?ar=webxr&firstrun=welcome', async route => {
+          const response = await route.fetch()
+          const body = (await response.text()).replace('<head>', '<head><meta name="scan-ar-runtime" content="webxr">')
+          await route.fulfill({ response, body })
+        })
+      }
+      await page.goto('/?ar=webxr&firstrun=welcome')
+      const welcome = page.locator('.fp-welcome')
+      await expect(welcome).toContainText(headset ? 'Scan with your headset' : 'Walk around a room with your phone.')
+      await expect(welcome).not.toContainText(headset ? /phone/i : /headset/i)
+    })
+  }
+})

@@ -65,6 +65,14 @@ export const COACH_COPY = {
   complete: "Looks complete. Finish when you're ready.",
 } as const
 
+export const HEADSET_COACH = {
+  loading: 'Checking live tracking on your headset.',
+  sideToSide: 'Look slowly from side to side.',
+  lostPlace: 'Headset tracking lost. Hold still for a moment.',
+  walls: 'Look along the walls. Move only where it’s clear.',
+  preview: 'Preview only. Camera images unavailable.',
+} as const
+
 /** Line 7, with the server's name: Photos for 3D aren't reaching beta-red. Check the connection. */
 export function notReachingText(server: string): string {
   return `Photos for 3D aren't reaching ${server || 'your server'}. Check the connection.`
@@ -86,6 +94,9 @@ export interface CoachLine {
 }
 
 export interface CoachInput {
+  /** Guidance can be chosen before a session starts. Only the provider can confirm a tracking-only preview. */
+  headset?: boolean
+  trackingOnly?: boolean
   /** From the Scan a room tap until the AR session has started. */
   loading: boolean
   /** The Recording timer, in ms. */
@@ -122,9 +133,10 @@ const line = (id: string, text: string, kind: CoachKind, icon: CoachIcon | null 
 
 /** The start lines: before the camera is ready, before the first pose and the first seconds after it. */
 function startLine(input: CoachInput): CoachLine {
-  if (input.loading) return line('loading', COACH_COPY.loading, 'start', 'spinner')
-  if (input.sinceFirstPoseMs === null) return line('side-to-side', COACH_COPY.sideToSide, 'start')
-  return line('walls', COACH_COPY.walls, 'start')
+  const words = input.headset ? HEADSET_COACH : COACH_COPY
+  if (input.loading) return line('loading', words.loading, 'start', 'spinner')
+  if (input.sinceFirstPoseMs === null) return line('side-to-side', words.sideToSide, 'start')
+  return line('walls', words.walls, 'start')
 }
 
 /** Today's verdict in words, one for one: Sparse is Keep going, Review is Nearly there and Ready is Looks complete. */
@@ -137,8 +149,8 @@ export function verdictLine(verdict: CoachVerdict): CoachLine {
 /** A blocking line, or null. These take the line at once, whatever the pace. */
 export function blockingLine(input: CoachInput): CoachLine | null {
   if (input.loading) return null
-  if (input.lighting === 'too-dark') return line('too-dark', COACH_COPY.tooDark, 'block', 'moon')
-  if (input.lostSustained && input.sinceFirstPoseMs !== null) return line('lost-place', COACH_COPY.lostPlace, 'block', 'locate-off')
+  if (!input.trackingOnly && input.lighting === 'too-dark') return line('too-dark', COACH_COPY.tooDark, 'block', 'moon')
+  if (input.lostSustained && input.sinceFirstPoseMs !== null) return line('lost-place', input.headset || input.trackingOnly ? HEADSET_COACH.lostPlace : COACH_COPY.lostPlace, 'block', 'locate-off')
   return null
 }
 
@@ -148,11 +160,13 @@ export function blockingLine(input: CoachInput): CoachLine | null {
  * it isn't named.
  */
 export function coachLine(input: CoachInput): CoachLine {
+  // No camera images means no photo quality or completion verdict, even if pose tracking is excellent.
+  if (input.trackingOnly) return blockingLine(input) ?? line('headset-preview', HEADSET_COACH.preview, 'guide')
   if (input.loading) return startLine(input)
   if (input.walkMs < COACH_START_MS) return startLine(input)
   const blocking = blockingLine(input)
   if (blocking) return blocking
-  if (input.sinceFirstPoseMs === null) return line('side-to-side', COACH_COPY.sideToSide, 'start')
+  if (input.sinceFirstPoseMs === null) return startLine(input)
   if (input.driftRisk === 'high') return line('slow-down', COACH_COPY.slowDown, 'guide')
   if (input.catchingUp) return line('catching-up', COACH_COPY.catchingUp, 'guide')
   if (input.notReaching) return line('not-reaching', notReachingText(input.serverName), 'guide')
@@ -169,7 +183,7 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.reflective) return line('mirrors', COACH_COPY.mirrors, 'guide')
   if (input.lighting === 'dim') return line('bit-dark', COACH_COPY.bitDark, 'guide')
   if (input.slipped) return line('slipped', COACH_COPY.slipped, 'guide')
-  if (input.sinceFirstPoseMs < COACH_WALLS_MS) return line('walls', COACH_COPY.walls, 'start')
+  if (input.sinceFirstPoseMs < COACH_WALLS_MS) return startLine(input)
   return verdictLine(input.sweep && input.verdict === 'ready' ? 'needs-review' : input.verdict)
 }
 
@@ -246,7 +260,7 @@ export class Coach {
     }
     const blocks = next.kind === 'block'
     const held = current !== null && current.kind !== 'block' && current.id !== 'loading' && now - this.shownAt < COACH_HOLD_MS
-    if (held && !blocks) return current
+    if (held && !blocks && !input.trackingOnly) return current
     if (next.id === 'slipped') {
       this.slippedOwed = false
       this.slippedAt = now
