@@ -4688,7 +4688,9 @@ function mountHomePage(): void {
   const container = document.getElementById('start-screen')
   const startButton = document.getElementById('start-ar-btn')
   if (!container || !(startButton instanceof HTMLButtonElement)) return
-  const kept = [...container.children].filter((child) => child !== startButton)
+  // Keep private models reachable after relaunch, ahead of the server-backed plan.
+  const models = document.getElementById('kept-models-btn')
+  const kept = [...container.children].filter((child) => child !== startButton && child !== models)
   const connect = (): void => {
     openFirstRun({
       welcome: true,
@@ -4772,6 +4774,7 @@ function mountHomePage(): void {
     checkThese: () => homeScreen?.openCheckThese(),
     thingPhoto: (photo) => loadServerPhoto(photo.url),
   })
+  if (models) home.element.querySelector('#home-body')?.prepend(models)
   home.extras.append(...kept)
   renderHome()
 }

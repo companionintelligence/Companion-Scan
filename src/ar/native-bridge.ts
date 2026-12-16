@@ -360,7 +360,7 @@ export interface NativePositionError {
   message: string
 }
 
-/** A file the app keeps on the phone (ScanARPlugin+Models.swift): a scan's model, or the room beside it. */
+/** A file the app keeps on the phone (KeptModels.java or ScanARPlugin+Models.swift): a scan's model, or the room beside it. */
 export interface NativeKeptFile {
   name: string
   bytes: number
@@ -444,7 +444,7 @@ export interface ScanARPlugin {
   heading?(options?: { stop?: boolean }): Promise<NativeHeadingAnswer>
   /**
    * Keeps a model on the phone, one base64 part at a time, `index` from 0; the file is there under `name` once the `last`
-   * part is in (src/ui/kept-models.ts). iOS only, as the three below are.
+   * part is in (src/ui/kept-models.ts). Supported by iOS and Android.
    */
   writeKeptFile?(options: { name: string; data: string; index: number; last: boolean }): Promise<void>
   /** The files kept on this phone. */

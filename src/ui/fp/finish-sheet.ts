@@ -360,7 +360,9 @@ function handle(
         case 'offline':
         case 'kept-model': {
           title.textContent = FINISH_COPY.savedOnPhone
-          show(...(ending.kind === 'offline' ? [note(doc, goesLater(ending.server, ending.signIn), 'fp-finish-state-line')] : []))
+          show(note(doc, ending.kind === 'offline'
+            ? goesLater(ending.server, ending.signIn)
+            : 'Find your saved model on Home under “3D models on this phone”.', 'fp-finish-state-line'))
           title.prepend(iconEl(doc, 'cloud-off', 20))
           setPinned([fpButton(doc, { label: openRoom(ending.name), kind: 'primary', block: true, onClick: ending.open })])
           setLeave(ending.open)

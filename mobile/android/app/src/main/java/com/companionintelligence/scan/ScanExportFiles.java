@@ -20,17 +20,8 @@ final class ScanExportFiles {
     private ScanExportFiles() {}
 
     static File prepare(File cache, String name, String base64, Function<String, byte[]> decode) throws IOException {
-        if (name == null || !NAME.matcher(name).matches() || base64 == null || base64.isEmpty()
-            || base64.length() % 4 != 0 || base64.length() > (MAX_BYTES + 2) / 3 * 4) {
-            throw new IllegalArgumentException();
-        }
-        int padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
-        int length = base64.length() / 4 * 3 - padding;
-        // Android's decoder skips arbitrary non-alphabet characters. Require canonical padded Base64 instead.
-        if (length > MAX_BYTES || !DATA.matcher(base64).matches() || (padding > 0
-            && (ALPHABET.indexOf(base64.charAt(base64.length() - padding - 1)) & (padding == 2 ? 15 : 3)) != 0)) {
-            throw new IllegalArgumentException();
-        }
+        if (name == null || !NAME.matcher(name).matches()) throw new IllegalArgumentException();
+        validateBase64(base64, MAX_BYTES);
         if (cache == null) throw new IOException();
         File root = new File(cache.getCanonicalFile(), "ScanSimulationExports");
         if ((!root.mkdir() && !root.isDirectory()) || !root.equals(root.getCanonicalFile())) throw new IOException();
@@ -51,6 +42,20 @@ final class ScanExportFiles {
             throw failure;
         }
         return file;
+    }
+
+    static void validateBase64(String base64, int maximumBytes) {
+        if (base64 == null || base64.isEmpty()
+            || base64.length() % 4 != 0 || base64.length() > (maximumBytes + 2) / 3 * 4) {
+            throw new IllegalArgumentException();
+        }
+        int padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+        int length = base64.length() / 4 * 3 - padding;
+        // Android's decoder skips arbitrary non-alphabet characters. Require canonical padded Base64 instead.
+        if (length > maximumBytes || !DATA.matcher(base64).matches() || (padding > 0
+            && (ALPHABET.indexOf(base64.charAt(base64.length() - padding - 1)) & (padding == 2 ? 15 : 3)) != 0)) {
+            throw new IllegalArgumentException();
+        }
     }
 
     private static void cleanExpired(File root) throws IOException {
