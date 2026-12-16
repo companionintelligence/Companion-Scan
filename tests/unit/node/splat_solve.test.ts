@@ -331,7 +331,7 @@ test('Home builds the card hidden, as Photo-real on this iPhone, and the scanner
   doc.body.appendChild(container)
   const ignore = () => {}
   const home = mountHome(asDocument(doc), container as unknown as HTMLElement, start as unknown as HTMLButtonElement, {
-    settings: ignore, connect: ignore, switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
+    settings: ignore, connect: ignore, setUpServer: ignore, switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
   })
   home.update({ placeName: 'Home', model: null, offline: false, noServer: true, problem: { kind: 'no-server' }, serverAddress: '', live: true, rebuilds: 'unknown', serverName: '' })
   const card = doc.getElementById(SPLAT_CARD_ID)!

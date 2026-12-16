@@ -6,7 +6,8 @@
  * request, come from that tap.
  *
  * A phone with no server opens on A01; one with a server opens on A04. A01 and A04 are root pages: the screen itself,
- * with no layer on the back stack. Opened from Home (Connect, or a way that needs a server) they name Home and Back goes
+ * with no layer on the back stack. In a browser the server is the page's own site. One without a server (the static
+ * public site) says so on A04: no Connected, no photos question, one Start. Opened from Home (Connect, or a way that needs a server) they name Home and Back goes
  * there: without it a phone's Back did nothing and No server yet? was the only way out. A02 is a layer page and A03, A02b, the found server and No server yet? are sheets.
  *
  * The server address is api-base.ts's, checked by server-setting.ts's checkServer; the answer to the photos question
@@ -30,7 +31,7 @@ import { cameraAllowed } from '../../ar/camera-access.ts'
 import { firstRunWhere, KEYFRAME_CONSENT_COPY, KeyframeConsent, serverHost } from '../../capture/keyframe-consent.ts'
 import { recordFirstRunAnswer } from '../keyframe-consent-ui.ts'
 import { appShell, type AppShell } from '../platform-advice.ts'
-import { SIGN_IN_FAILED } from '../ftue-status.ts'
+import { SIGN_IN_FAILED, siteHasNoServer } from '../ftue-status.ts'
 import { checkServer, PROBLEM_TEXT, STORAGE_BLOCKED } from '../server-setting.ts'
 import type { LucideName } from '../icons.ts'
 import { fpButton, setButtonBusy } from './button.ts'
@@ -106,6 +107,13 @@ export const FIRST_ROOM_COPY = {
     no: (name: string) => `${name} can't build 3D yet. It keeps the photos for later.`,
     unknown: (name: string) => `${name} didn't say if it builds 3D. It keeps the photos for later.`,
   },
+  /** On a site without a server, in place of the status, what you'll get, the photos question and the two Starts. */
+  noServer: {
+    status: 'No server here',
+    get: 'A rough plan of the floor. The scan stays on this phone.',
+    body: 'Without a server, nothing gets named and nothing is built in 3D. If you have one, open Companion Scan from your Companion Hub instead.',
+    start: 'Start scanning',
+  },
   primer: 'Your phone asks to use the camera next.',
   primerIos: 'Your phone asks to use the camera and motion next.',
   otherWays: 'Other ways to scan',
@@ -124,6 +132,8 @@ export interface FirstRoomInput {
   ios: boolean
   /** The camera is allowed already, so no prompt follows and the primer goes. */
   cameraAllowed: boolean
+  /** The page's own site runs no server (siteHasNoServer, src/ui/ftue-status.ts): the server's fields say nothing then. */
+  noServer?: boolean
 }
 
 export interface FirstRoomView {
@@ -136,6 +146,8 @@ export interface FirstRoomView {
   ask: { title: string, body: string, server: string, where: string, host: string } | null
   /** The line that replaces the question once it has been answered yes. */
   given: string | null
+  /** What replaces the question on a site without a server. */
+  noServer: { body: string, setUp: string } | null
   /** The Start buttons, the yes first. */
   starts: readonly string[]
   primer: string | null
@@ -144,11 +156,20 @@ export interface FirstRoomView {
 
 export function firstRoomView(input: FirstRoomInput): FirstRoomView {
   const consent = KEYFRAME_CONSENT_COPY.firstRun
-  return {
-    status: connectedText(input.name),
+  const same = {
     title: FIRST_ROOM_COPY.title,
     tips: FIRST_ROOM_COPY.tips.map((tip) => tip.text),
     getHeading: FIRST_ROOM_COPY.getHeading,
+    primer: input.cameraAllowed ? null : input.ios ? FIRST_ROOM_COPY.primerIos : FIRST_ROOM_COPY.primer,
+    otherWays: FIRST_ROOM_COPY.otherWays,
+  }
+  if (input.noServer) {
+    const words = FIRST_ROOM_COPY.noServer
+    return { ...same, status: words.status, get: words.get, ask: null, given: null, noServer: { body: words.body, setUp: NO_SERVER_COPY.setUp }, starts: [words.start] }
+  }
+  return {
+    ...same,
+    status: connectedText(input.name),
     get: FIRST_ROOM_COPY.get[input.builds](),
     ask: input.consentGiven ? null : {
       title: consent.title,
@@ -158,9 +179,8 @@ export function firstRoomView(input: FirstRoomInput): FirstRoomView {
       host: input.host,
     },
     given: input.consentGiven ? consent.given : null,
+    noServer: null,
     starts: input.consentGiven ? [consent.allow] : [consent.allow, consent.decline],
-    primer: input.cameraAllowed ? null : input.ios ? FIRST_ROOM_COPY.primerIos : FIRST_ROOM_COPY.primer,
-    otherWays: FIRST_ROOM_COPY.otherWays,
   }
 }
 
@@ -281,6 +301,11 @@ function openExternal(doc: Document, url: string): void {
   const opener = systemBrowser()
   if (opener) void opener(url).catch(() => undefined)
   else doc.defaultView?.open(url, '_blank', 'noopener')
+}
+
+/** The page that says how to get a server: How to set one up, here and on Home's card. */
+export function openServerSetUp(doc: Document = document): void {
+  openExternal(doc, portalAddress())
 }
 
 export interface AddressSheetOptions {
@@ -510,7 +535,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
       className: 'fp-no-server',
       describedBy: body,
     })
-    setUp.addEventListener('click', () => openExternal(doc, portalAddress()))
+    setUp.addEventListener('click', () => openServerSetUp(doc))
     without.addEventListener('click', () => {
       markOnboarded()
       sheet.close()
@@ -537,7 +562,9 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
   }
 
   const showFirstRoom = async (server: FoundServer, above?: PageHandle | SheetHandle): Promise<boolean> => {
-    const [builds, allowed] = await Promise.all([serverBuilds3d(server.origin), cameraAllowed()])
+    // A browser's server is the site the page came from, which may not run one.
+    const ownSite = server.origin === doc.defaultView?.location.origin
+    const [builds, allowed, noServer] = await Promise.all([serverBuilds3d(server.origin), cameraAllowed(), ownSite ? siteHasNoServer() : false])
     if (ended) return false
     const view = firstRoomView({
       name: server.name,
@@ -547,6 +574,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
       consentGiven: new KeyframeConsent().granted,
       ios: motionAsked(),
       cameraAllowed: allowed,
+      noServer,
     })
     above?.close()
     replaceRoot(() => drawFirstRoom(view, builds))
@@ -555,7 +583,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
 
   const drawFirstRoom = (view: FirstRoomView, builds: Builds3d): PageHandle => {
     const heading = h(doc, 'h1', 'fp-t-display fp-first-room-title', {}, [view.title])
-    const status = fpPill(doc, { label: view.status, kind: 'success', icon: 'circle-check' })
+    const status = fpPill(doc, { label: view.status, ...(view.noServer ? { kind: 'neutral', icon: 'info' } : { kind: 'success', icon: 'circle-check' }) })
     status.setAttribute('role', 'status')
     const tips = h(doc, 'ul', 'fp-tips', {}, FIRST_ROOM_COPY.tips.map((tip) => h(doc, 'li', '', {}, [iconEl(doc, tip.icon), tip.text])))
     const getHeading = h(doc, 'h2', 'fp-t-heading', {}, [view.getHeading])
@@ -579,6 +607,10 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
         h(doc, 'p', `fp-ask-server is-${builds}`, {}, [h(doc, 'span', 'fp-ask-dot', { 'aria-hidden': 'true' }), view.ask.server]),
         h(doc, 'p', 'fp-ask-where', {}, hostKeptWhole(doc, view.ask.where, view.ask.host)),
       ]))
+    } else if (view.noServer) {
+      const setUp = fpButton(doc, { label: view.noServer.setUp, kind: 'text', onClick: () => openServerSetUp(doc) })
+      setUp.classList.add('is-flush')
+      parts.push(h(doc, 'section', 'fp-ask', {}, [h(doc, 'p', '', {}, [view.noServer.body]), setUp]))
     } else if (view.given) {
       parts.push(h(doc, 'p', 'fp-t-secondary fp-ask-given', {}, [view.given]))
     }
@@ -612,7 +644,8 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
       void started.then((ok) => end(ok ? 'walk' : 'no-walk'), () => end('no-walk'))
     }
     startButtons.forEach((button, index) => {
-      const photos = view.ask ? index === 0 : null
+      // With no server there is nothing to send photos to: a no, so the walk doesn't ask.
+      const photos = view.ask ? index === 0 : view.noServer ? false : null
       button.addEventListener('click', () => start(button, photos))
     })
     otherWays.addEventListener('click', () => end('other-ways'))

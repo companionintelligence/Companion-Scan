@@ -397,13 +397,23 @@ test('an id that is no session id is answered as before, in a folder the server 
   })
 })
 
-/** A scan sent through the upload route, as it was stored. */
+/**
+ * A scan sent through the upload route, as it was stored, once the optimize job every upload starts has stopped: delete-all
+ * refuses while a job runs.
+ */
 async function uploaded(server: RunningServer): Promise<string> {
   const form = new FormData()
   form.append('file', new Blob(['a model'], { type: 'model/gltf-binary' }), 'walk.glb')
   const reply = await server.request('POST', '/upload-scan', { body: form })
   assertEquals(reply.status, 200, reply.text)
-  return reply.json<{ filename: string }>().filename
+  const { filename, job } = reply.json<{ filename: string; job: string }>()
+  const deadline = Date.now() + 30_000
+  for (;;) {
+    const { status } = (await server.get(`/jobs/${job}`)).json<{ status: string }>()
+    if (status === 'done' || status === 'error') return filename
+    assert(Date.now() < deadline, `the upload's job is still ${status}`)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
 }
 
 /** Whether something is at `path`. */

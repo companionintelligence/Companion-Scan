@@ -99,11 +99,15 @@ export const SERVER_PROBLEM_COPY = {
   sendNow: 'Send now',
   sending: 'Sending',
   details: 'Details',
+  /** On a site without a server, as No server yet? has it (./first-run.ts). */
+  setUpServer: 'How to set one up',
 } as const
 
 /** The card's words. No server is HOME_COPY.noServer (A06). */
 export function serverProblemText(problem: Exclude<ServerProblem, { kind: 'no-server' }>, server: string): string {
   switch (problem.kind) {
+    case 'site-without-server':
+      return 'No server here. Scans stay on this phone and nothing gets named.'
     case 'sign-in':
       return `${server} asks you to sign in again.`
     case 'wrong-server':

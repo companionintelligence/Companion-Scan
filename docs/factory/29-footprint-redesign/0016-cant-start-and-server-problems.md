@@ -81,6 +81,11 @@ if it was never asked for.
 
 ## Open questions & answers
 
+- Q: On the public site, which runs no server, Home read "scan isn't answering. Scans save on this phone and send when
+  it's back." A: The card reads "No server here. Scans stay on this phone and nothing gets named." with How to set one up,
+  because a browser has no address to connect. Settings says the same and leaves out what needs a server. A server that
+  has answered the phone at that address still reads as not answering when its proxy says 404, as a Hub's does while the
+  app restarts. OPEN: the words.
 - Q: Camera refused in a browser. A: The design has no words for it. It reads "Allow it for this site in your browser's
   settings, then try again." with Try again where the apps have Open Settings. OPEN: the words.
 - Q: Motion refused in Safari, not the app. A: "Turn it on in Settings > Safari > Motion & Orientation Access, then try

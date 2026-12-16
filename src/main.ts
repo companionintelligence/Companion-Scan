@@ -119,7 +119,7 @@ import { SIGN_IN_WAIT, type ScanOutboxRecord, type UploadProgress } from './capt
 import { nativePositions } from './geo/native-position.ts'
 import { initShellSignIn } from './shared/shell-sign-in'
 import { resumePortalSignIn } from './ui/portal-sign-in-dialog.ts'
-import { openFirstRun, type FirstRunEnd } from './ui/fp/first-run.ts'
+import { openFirstRun, openServerSetUp, type FirstRunEnd } from './ui/fp/first-run.ts'
 import { openCantStart } from './ui/fp/cant-start.ts'
 import { openHelperAsk, openHelperProblem } from './ui/fp/helper-ask.ts'
 import type { PageHandle } from './ui/fp/page.ts'
@@ -1782,9 +1782,9 @@ async function main() {
         // actionable HUD guidance instead of a generic "failed" message.
         switch (e.code) {
           case 'no-server':
-            // In a phone app with no server this is expected: the photo is kept, and nothing is wrong. Sticky, because the
-            // refusal comes at once, inside the hold of this capture's own "Capturing…".
-            if (appHasNoServer()) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
+            // In a phone app with no server, or on a site that runs none (a 404), this is expected: the photo is kept, and
+            // nothing is wrong. Sticky, because the refusal comes at once, inside the hold of this capture's own "Capturing…".
+            if (appHasNoServer() || e.status === 404) overlay.setStatus('✓ Photo kept on this phone\n• Naming objects needs a Scan server', 'sticky')
             else overlay.setStatus('✕ No Scan server set\n• Add it in the Place Scan Editor', 'sticky')
             break
           case 'timeout':
@@ -4717,6 +4717,7 @@ function mountHomePage(): void {
     // Settings (A31, 0005). Help and tips there opens today's overlay.
     settings: () => { openHomeSettings() },
     connect,
+    setUpServer: () => openServerSetUp(),
     // The server's other cards (A33, 0016). A refused or too large scan stays in Scans on this phone, which says why.
     signIn: () => signInAgain(document, () => {
       void refreshAccountState()

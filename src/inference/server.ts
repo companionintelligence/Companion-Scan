@@ -67,6 +67,10 @@ function classifyHttpError(status: number, bodyText: string): { error: InferServ
   if (status === 504) {
     return { error: new InferServerError(`Inference server 504: ${message}`, 'timeout', status), retry: false }
   }
+  // 404: a Scan server always has this route, so nothing here is one. The static public site answers every path so.
+  if (status === 404) {
+    return { error: new InferServerError('No Scan server answers at this address', 'no-server', status), retry: false }
+  }
   // 502: the Vite proxy could not reach the server (restarting, or Tailscale is down).
   // To the person that is a network failure, so it gets the network message and a retry.
   if (status === 502) {

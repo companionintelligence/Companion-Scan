@@ -243,6 +243,7 @@ test('A04 says what the design says, for a server that builds 3D', () => {
       host: HOST,
     },
     given: null,
+    noServer: null,
     starts: ['Start with photos for 3D', 'Start without them'],
     primer: 'Your phone asks to use the camera next.',
     otherWays: 'Other ways to scan',
@@ -269,6 +270,25 @@ test('A04 with photos already answered yes for this server: one line and one Sta
   assert.equal(view.ask, null)
   assert.equal(view.given, 'Photos for 3D are on. Change it in Settings.')
   assert.deepEqual(view.starts, ['Start with photos for 3D'])
+})
+
+test('A04 on a site without a server: nothing connected, no photos asked for and one Start', () => {
+  // The public site, scan.ci.computer, has no API behind it and its host goes by the name "scan".
+  const view = firstRoomView(state({ name: 'scan', host: 'scan.ci.computer', builds: 'unknown', noServer: true }))
+  assert.deepEqual(view, {
+    ...firstRoomView(state()),
+    status: 'No server here',
+    get: 'A rough plan of the floor. The scan stays on this phone.',
+    ask: null,
+    noServer: {
+      body: 'Without a server, nothing gets named and nothing is built in 3D. If you have one, open Companion Scan from your Companion Hub instead.',
+      setUp: 'How to set one up',
+    },
+    starts: ['Start scanning'],
+  })
+  assert.doesNotMatch(JSON.stringify(view), /scan\.ci\.computer|Connected|photos/i, 'the site is never named as a server')
+  // A yes once given to a server at this address doesn't bring photos back.
+  assert.deepEqual(firstRoomView(state({ builds: 'unknown', consentGiven: true, noServer: true })), { ...view })
 })
 
 test('A04\'s primer: the camera, the camera and motion where a motion prompt follows, none once the camera is allowed', () => {

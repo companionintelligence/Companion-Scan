@@ -12,6 +12,8 @@ import { SERVER_ANSWERED_KEY } from '../shared/storage-keys.ts'
 
 export type ServerProblem =
   | { kind: 'no-server' }
+  /** The page's own site runs no Scan server (the static public site). A browser has no address to change. */
+  | { kind: 'site-without-server' }
   | { kind: 'sign-in' }
   | { kind: 'wrong-server' }
   /** `status` is what the server answered when it did answer and couldn't give the places. */
@@ -30,6 +32,7 @@ export interface ServerReading {
   check: ServerCheck | null
   /** Settings can change the address: a phone app. A browser's server is the page's own. */
   addressCanChange: boolean
+  /** When a Scan server last answered at this address, or null when none ever did. */
   lastAnswerAt: number | null
   /** Scans the server didn't answer for, with none being sent now. */
   waiting: number
@@ -45,6 +48,8 @@ export function serverProblem(read: ServerReading): ServerProblem | null {
     if (!read.online) return { kind: 'offline' }
     if (read.check === null) return null
     if (read.check === 'not-scan' && read.addressCanChange) return { kind: 'wrong-server' }
+    // A server that has answered here before is away, whatever its proxy says: a Hub's answers 404 while the app restarts.
+    if (read.check === 'not-scan' && read.failure.status === 404 && read.lastAnswerAt === null) return { kind: 'site-without-server' }
     return { kind: 'not-answering', status: read.failure.status, lastAnswerAt: read.lastAnswerAt }
   }
   if (!read.online) return { kind: 'offline' }
@@ -52,6 +57,14 @@ export function serverProblem(read: ServerReading): ServerProblem | null {
 }
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>
+
+/**
+ * Whether what came back for the places is a Scan server's own answer, a refused sign-in's too. No answer isn't, nor is
+ * a 404: a Scan server always has the places, so that one is a site with no server or a proxy in front of one.
+ */
+export function serverAnswered(failure: PlaceListFailure | null): boolean {
+  return !failure || (failure.status !== null && failure.status !== 404)
+}
 
 /** Keeps when this phone's server last answered, for that server alone. */
 export function noteServerAnswered(origin: string, at: number, storage: Store | undefined = globalThis.localStorage): void {

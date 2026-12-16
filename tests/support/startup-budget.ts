@@ -435,6 +435,7 @@ export type ServerCard = Exclude<ServerProblem['kind'], 'no-server'>
 
 /** Each card as it is counted: what it says, then its buttons. Details is closed, so the address it holds is not read. */
 const SERVER_CARDS: Record<ServerCard, { problem: Exclude<ServerProblem, { kind: 'no-server' }>, buttons: string[] }> = {
+  'site-without-server': { problem: { kind: 'site-without-server' }, buttons: [SERVER_PROBLEM_COPY.setUpServer] },
   'sign-in': { problem: { kind: 'sign-in' }, buttons: [SERVER_PROBLEM_COPY.signIn] },
   'wrong-server': { problem: { kind: 'wrong-server' }, buttons: [SERVER_PROBLEM_COPY.openSettings] },
   'not-answering': { problem: { kind: 'not-answering', status: null, lastAnswerAt: null }, buttons: [SERVER_PROBLEM_COPY.tryAgain, SERVER_PROBLEM_COPY.details] },
@@ -724,6 +725,7 @@ export function firstRoomText(view: FirstRoomView): string[] {
     view.status, view.title, ...view.tips, view.getHeading, view.get,
     ...(view.ask ? [view.ask.title, view.ask.body, view.ask.server, view.ask.where] : []),
     ...(view.given ? [view.given] : []),
+    ...(view.noServer ? [view.noServer.body, view.noServer.setUp] : []),
     ...view.starts,
     ...(view.primer ? [view.primer] : []),
     view.otherWays,
@@ -749,17 +751,20 @@ export interface FirstRunWords {
 /**
  * The first run's pages before the camera. The sign-in page and the sheets on the way are steps, each read for its
  * one action, as the design counts them; A04 is the screen the camera opens from. A04's states are every capability
- * answer, with and without the photos question already answered, on iOS and elsewhere, with the camera primer shown.
+ * answer, with and without the photos question already answered and on a site without a server, on iOS and elsewhere, with
+ * the camera primer shown.
  */
 export function firstRunWords(): FirstRunWords {
   const firstRoom: FirstRunWords['firstRoom'] = []
-  for (const builds of ['yes', 'no', 'unknown'] as const) {
-    for (const consentGiven of [false, true]) {
-      for (const ios of [false, true]) {
-        const state: FirstRoomInput = { ...FIRST_RUN_SERVER, builds, consentGiven, ios, cameraAllowed: false }
-        firstRoom.push({ state, words: firstRoomText(firstRoomView(state)).reduce((a, t) => a + countWords(t), 0) })
-      }
+  const count = (over: Pick<FirstRoomInput, 'builds' | 'consentGiven' | 'ios' | 'noServer'>): void => {
+    const state: FirstRoomInput = { ...FIRST_RUN_SERVER, cameraAllowed: false, ...over }
+    firstRoom.push({ state, words: firstRoomText(firstRoomView(state)).reduce((a, t) => a + countWords(t), 0) })
+  }
+  for (const ios of [false, true]) {
+    for (const builds of ['yes', 'no', 'unknown'] as const) {
+      for (const consentGiven of [false, true]) count({ builds, consentGiven, ios })
     }
+    count({ builds: 'unknown', consentGiven: false, ios, noServer: true })
   }
   firstRoom.sort((a, b) => b.words - a.words)
   return { welcome: welcomeText().reduce((a, t) => a + countWords(t), 0), firstRoom }

@@ -14,10 +14,11 @@ import { fileURLToPath } from 'node:url'
 import { cameraAllowed } from '../../../src/ar/camera-access.ts'
 import { firstFrameVerdict, FIRST_POSE_TIMEOUT_MS, startFailureVerdict, startProblem } from '../../../src/ar/preflight.ts'
 import { jobProblem } from '../../../src/project/job-problem.ts'
-import { noteServerAnswered, serverAnsweredAt, serverProblem, type ServerProblem, type ServerReading } from '../../../src/project/server-problem.ts'
+import { noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem, type ServerProblem, type ServerReading } from '../../../src/project/server-problem.ts'
 import { openFirstHref, readOpenFirst } from '../../../src/shared/open-first.ts'
 import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { openCantStart, type CantStartOptions } from '../../../src/ui/fp/cant-start.ts'
+import { NO_SERVER_COPY } from '../../../src/ui/fp/first-run.ts'
 import {
   CANT_START_COPY, cantStartWords, jobProblemText, notAnsweringDetails, SERVER_PROBLEM_COPY, serverProblemText, triedLines,
 } from '../../../src/ui/fp/problem-copy.ts'
@@ -202,12 +203,34 @@ test('A33: one card at a time, the first that is true', () => {
   assert.equal(problem({ failure: down }), null, 'nothing is said until the server\'s health has been asked')
 })
 
+test('A33: a site that answers 404 and never had a server has none. A server that is away is only away', () => {
+  const site: Partial<ServerReading> = { failure: { status: 404 }, check: 'not-scan', addressCanChange: false }
+  assert.deepEqual(problem(site), { kind: 'site-without-server' })
+  assert.deepEqual(problem({ ...site, waiting: 2 }), { kind: 'site-without-server' }, 'nothing sends from here')
+  // A Hub's proxy answers 404 for the app while it restarts. Its page is still open, or kept by the service worker.
+  assert.deepEqual(problem({ ...site, lastAnswerAt: 5 }), { kind: 'not-answering', status: 404, lastAnswerAt: 5 })
+  assert.deepEqual(problem({ ...site, check: 'ok' }), { kind: 'not-answering', status: 404, lastAnswerAt: null }, 'its /health is a Scan server\'s')
+  assert.deepEqual(problem({ ...site, failure: { status: 502 } }), { kind: 'not-answering', status: 502, lastAnswerAt: null }, 'a proxy that can\'t reach it')
+  assert.deepEqual(problem({ ...site, addressCanChange: true }), { kind: 'wrong-server' }, 'a phone app has an address to check')
+  assert.deepEqual(problem({ ...site, online: false }), { kind: 'offline' })
+})
+
+test('A33: a 404 for the places is not the server\'s own answer. Every other one is', () => {
+  assert.equal(serverAnswered(null), true)
+  assert.equal(serverAnswered({ status: 401 }), true)
+  assert.equal(serverAnswered({ status: 503 }), true)
+  assert.equal(serverAnswered({ status: 404 }), false)
+  assert.equal(serverAnswered({ status: null }), false)
+})
+
 test('A33: the cards\' words are the design\'s', () => {
   const say = (each: Exclude<ServerProblem, { kind: 'no-server' }>) => serverProblemText(each, 'beta-red')
   assert.equal(say({ kind: 'not-answering', status: null, lastAnswerAt: null }), 'beta-red isn\'t answering. Scans save on this phone and send when it\'s back.')
   assert.equal(say({ kind: 'offline' }), 'You\'re offline. Scans save on this phone and send when you\'re back online.')
   assert.equal(say({ kind: 'sign-in' }), 'beta-red asks you to sign in again.')
   assert.equal(say({ kind: 'wrong-server' }), 'Something answered at beta-red\'s address, but it isn\'t a Companion Scan server. Check the address in Settings.')
+  assert.equal(say({ kind: 'site-without-server' }), 'No server here. Scans stay on this phone and nothing gets named.')
+  assert.equal(SERVER_PROBLEM_COPY.setUpServer, NO_SERVER_COPY.setUp, 'the same button as on No server yet?')
   assert.equal(say({ kind: 'waiting', scans: 3 }), '3 scans are waiting to send. They go when beta-red answers.')
   assert.equal(say({ kind: 'waiting', scans: 1 }), '1 scan is waiting to send. It goes when beta-red answers.')
   assert.deepEqual(

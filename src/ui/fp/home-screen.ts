@@ -14,7 +14,7 @@ import type { RoomTiles } from '../../project/room-plan.ts'
 import { homeThings, thingToCheck, type HomeThing } from '../../project/home-things.ts'
 import type { ServerStages } from '../../shared/server-capabilities.ts'
 import type { PlaceListFailure } from '../../project/frame-sync.ts'
-import { noteServerAnswered, serverAnsweredAt, serverProblem } from '../../project/server-problem.ts'
+import { noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem } from '../../project/server-problem.ts'
 import type { ServerCheck } from '../server-setting.ts'
 import { createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
@@ -347,9 +347,9 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     places = listing.places
     offline = listing.offline
     failure = listing.failure
-    // Any answer counts, a refused sign-in's too: the card says when the server last gave one.
+    // The card says when the server last answered.
     const server = options.server()
-    if (!failure || failure.status !== null) noteServerAnswered(server.address, Date.now())
+    if (serverAnswered(failure)) noteServerAnswered(server.address, Date.now())
     if (!failure || failure.status === 401 || !server.online) check = null
     else if (check === null) render()
     const checked = failure && failure.status !== 401 && server.online ? options.checkServer() : Promise.resolve(null)

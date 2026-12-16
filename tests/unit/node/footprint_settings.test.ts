@@ -160,6 +160,7 @@ function handlers(): { calls: string[], handlers: SettingsHandlers } {
     handlers: {
       retry: note('retry'),
       changeServer: note('changeServer'),
+      setUpServer: note('setUpServer'),
       signIn: note('signIn'),
       signOut: note('signOut'),
       setPhotos: note('setPhotos'),
@@ -238,6 +239,27 @@ test('the server\'s other states: not answering with Try again, Not working and 
   assert.deepEqual(page.querySelectorAll('.fp-list')[0]!.querySelectorAll('.fp-row-title').map(text), ['No server yet', 'Account'])
   rowTitled(page, 'No server yet')!.click()
   assert.deepEqual(calls, ['retry', 'changeServer'])
+})
+
+test('a site without a server: No server here, how to set one up and nothing that needs one', () => {
+  const doc = pageWithHistory()
+  const { calls, handlers: h } = handlers()
+  const naming = { where: 'server', device: true } as const
+  const settings = openSettings(asDocument(doc), { ...VIEW, server: null, siteWithoutServer: true, memory: null, account: { state: 'hidden' }, naming, waiting: 0 }, h)
+  let page = top(doc)
+  const titles = () => page.querySelectorAll('.fp-list')[0]!.querySelectorAll('.fp-row-title').map(text)
+  assert.deepEqual(titles(), ['No server here'], 'no Photos for 3D and no Delete photos: none went anywhere')
+  assert.equal(text(rowTitled(page, 'No server here')?.querySelector('.fp-row-meta')), 'Scans stay on this phone and nothing gets named.')
+  assert.equal(rowTitled(page, 'Where things get named'), undefined, 'a device\'s model comes from the server too')
+  page.querySelectorAll('button').find((button) => text(button) === 'How to set one up')!.click()
+  assert.deepEqual(calls, ['setUpServer'])
+
+  settings.update({ ...VIEW, server: null, siteWithoutServer: true, memory: null, account: { state: 'hidden' }, naming, waiting: 2 })
+  page = top(doc)
+  assert.deepEqual(titles(), ['No server here', 'Scans on this phone (2)'])
+  assert.doesNotMatch(text(rowTitled(page, 'Scans on this phone (2)')), /Waiting to send/, 'they are not going anywhere')
+  rowTitled(page, 'Scans on this phone (2)')!.click()
+  assert.deepEqual(calls, ['setUpServer', 'openWaiting'])
 })
 
 test('Memory not reachable takes a warning pill and says what waits; a waiting scan gets its row', () => {
