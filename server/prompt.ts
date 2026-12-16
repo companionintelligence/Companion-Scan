@@ -17,14 +17,22 @@ export const CORE_LABELS: readonly string[] = [
   'pillow', 'tree', 'bush',
 ]
 
+/**
+ * The boxes the detection prompt shows as examples. A small model copies them word for word: about one in five of
+ * gemma4:e2b's boxes was one of these on 2026-12-16, in drawn rooms and in photos of a real one. parseDetections drops
+ * an object with one, because it says nothing about where the object is.
+ */
+const EXAMPLE_GRID_BOX = [239, 221, 675, 781] as const
+const EXAMPLE_BOX = [0.22, 0.24, 0.78, 0.68] as const
+
 // The attributes ask for what Companion Memory keeps on a physical Thing (src/shared/object-facts.ts normalises the
 // reply into its names and units). One RIGHT example carries all five, because a 4B model copies the example's
 // shape far more reliably than it follows a list of rules; "null" is spelled out so it does not invent a brand or a
 // weight it cannot see.
 export const SPATIAL_DETECTION_PROMPT = `Look at this image and list up to 8 distinct visible objects as a JSON array, most prominent object first. Output ONLY the JSON array, no other text.
 Each item must have these five keys: "label", "bbox", "confidence", "description", "attributes".
-WRONG: {"box_2d": [239, 221, 675, 781], ...} - never output the key "box_2d" or 0-1000 coordinates.
-RIGHT: {"label": "plant", "bbox": [0.22, 0.24, 0.78, 0.68], "confidence": 0.92, "description": "small fern, white pot", "attributes": {"name": "fern in white pot", "colors": ["green", "white"], "materials": ["ceramic"], "dimensions": "30 x 30 x 45 cm", "mass": "3 kg"}}
+WRONG: {"box_2d": [${EXAMPLE_GRID_BOX.join(', ')}], ...} - never output the key "box_2d" or 0-1000 coordinates.
+RIGHT: {"label": "plant", "bbox": [${EXAMPLE_BOX.join(', ')}], "confidence": 0.92, "description": "small fern, white pot", "attributes": {"name": "fern in white pot", "colors": ["green", "white"], "materials": ["ceramic"], "dimensions": "30 x 30 x 45 cm", "mass": "3 kg"}}
 "bbox" is [x_min, y_min, x_max, y_max] as decimal fractions 0-1 of image width and height.
 "label" is a general category noun, reused for every object of that kind — put distinguishing detail (colour, material, brand, style) in "description" instead, e.g. "chair" not "office chair", "sofa" not "couch". Prefer one of: ${CORE_LABELS.join(', ')} — or another single general noun if none of those fit. Keep "description" under 7 words.
 "attributes": "name" is a short specific name; "colors" and "materials" are lists of short lowercase words, main one first; "dimensions" is your estimate of length x width x height with a unit; "mass" is your estimate of its weight with a unit. Use null for anything you cannot tell.`
@@ -165,20 +173,28 @@ function canonicalizeLabel(label: string): string {
 export type BoxOrder = 'x-first' | 'y-first'
 
 export function parseDetections(text: string, boxOrder: BoxOrder = 'x-first'): RawDetection[] {
+  return normalizeDetections(replyItems(text).filter((item) => !hasExampleBox(item)), boxOrder)
+}
+
+/** Whether a reply holds an object whose box was copied from the prompt: a reply of nothing else is an answer with nothing in it. */
+export function copiesExampleBox(text: string): boolean {
+  return replyItems(text).some(hasExampleBox)
+}
+
+/** The items of the reply's JSON array, as the model wrote them. */
+function replyItems(text: string): unknown[] {
   // 1. Try to parse a well-formed JSON array
   const full = tryParseArray(text)
-  if (full !== null && full.length > 0) {
-    return normalizeDetections(full, boxOrder)
-  }
-
+  if (full !== null && full.length > 0) return full
   // 2. Salvage: model output may be truncated before the closing ']', or one item may not parse.
   //    Every item that is complete on its own is kept (completeArrayItems).
-  const salvaged = completeArrayItems(text)
-  if (salvaged.length > 0) {
-    return normalizeDetections(salvaged, boxOrder)
-  }
+  return completeArrayItems(text)
+}
 
-  return []
+function hasExampleBox(item: unknown): boolean {
+  if (typeof item !== 'object' || item === null) return false
+  const box = modelBox(item as Record<string, unknown>)?.box
+  return box !== undefined && [EXAMPLE_GRID_BOX, EXAMPLE_BOX].some((example) => example.every((value, i) => box[i] === value))
 }
 
 export function normalizeDetections(arr: unknown[], boxOrder: BoxOrder = 'x-first'): RawDetection[] {
@@ -353,6 +369,14 @@ function normalizeAllBboxes(dets: RawDetection[]): RawDetection[] {
   })
 }
 
+/** An object's four box numbers as the model wrote them and the key it wrote them under, or null without four numbers. */
+function modelBox(d: Record<string, unknown>): { key: string, box: number[] } | null {
+  const key = ['bbox', 'bbox_2d', 'box_2d'].find((k) => Array.isArray(d[k]))
+  if (!key) return null
+  const box = (d[key] as unknown[]).map((v) => Number(v))
+  return box.length === 4 && box.every((v) => Number.isFinite(v)) ? { key, box } : null
+}
+
 /**
  * One box in whichever form the model used. The prompt asks for "bbox" as 0–1 fractions,
  * but a model often answers in its own grounding format, on a 0–1000 grid: Qwen-VL with
@@ -366,11 +390,9 @@ function normalizeAllBboxes(dets: RawDetection[]): RawDetection[] {
  * the frame is a misread, so it is dropped.
  */
 function coerceBox(d: Record<string, unknown>, boxOrder: BoxOrder): [number, number, number, number] | null {
-  const key = ['bbox', 'bbox_2d', 'box_2d'].find((k) => Array.isArray(d[k]))
-  const raw = key ? d[key] as unknown[] : null
-  if (!raw || raw.length !== 4) return null
-  const box = raw.map((v) => Number(v))
-  if (box.some((v) => !Number.isFinite(v))) return null
+  const found = modelBox(d)
+  if (!found) return null
+  const { key, box } = found
   // A model that writes y first does so in its own format: the key "box_2d", or the grid under the key the prompt asks for.
   const ownFormat = key === 'box_2d' || Math.max(...box) > 1.5
   const [a1, b1, a2, b2] = box as [number, number, number, number]

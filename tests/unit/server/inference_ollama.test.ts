@@ -13,12 +13,13 @@
  *
  *   node --test inference_ollama.test.ts
  */
-import { assert, assertEquals, assertFalse } from './assert.ts'
+import { assert, assertEquals, assertFalse, assertRejects } from './assert.ts'
 import {
   boxOrderFor,
   DEFAULT_NUM_PREDICT,
   honoursThinkFalse,
   InferenceEngine,
+  InvalidDetectionReply,
   inferRequestFrom,
   isQwen3Model,
   isQwen4Model,
@@ -170,6 +171,15 @@ test('Gemma\'s own boxes are read y first, by its tag or by the family Ollama re
   assertEquals(await boxFrom('qwen3.5:4b', 'qwen35'), [0.239, 0.781, 0.675, 0.961])
   for (const name of ['gemma3:4b', 'gemma4:31b', 'hf.co/someone/gemma-4-e4b-it-GGUF:Q4_K_M']) assertEquals(boxOrderFor(name), 'y-first', name)
   for (const name of ['qwen3-vl:4b', 'qwen2.5vl:7b', 'llava:7b', 'minicpm-v4.6', 'not-gemma:latest']) assertEquals(boxOrderFor(name), 'x-first', name)
+})
+
+test('a reply with nothing but a box copied from the prompt found nothing; one with no usable object still fails', async () => {
+  const answer = async (item: Record<string, unknown>) => {
+    const stub = stubOllama([{ name: 'gemma4:e2b', family: 'gemma4' }], () => ({ response: JSON.stringify([item]), eval_count: 9, done_reason: 'stop' }), PROBE_ANSWERS)
+    return await (await ollamaEngine('gemma4:e2b', stub)).infer(IMAGE)
+  }
+  assertEquals(await answer({ label: 'picture', box_2d: [239, 221, 675, 781], confidence: 0.95 }), [])
+  await assertRejects(() => answer({ label: 'picture', confidence: 0.95 }), InvalidDetectionReply)
 })
 
 test('a model whose family is Qwen3 is probed whatever its tag is called', async () => {

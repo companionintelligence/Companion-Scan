@@ -26,7 +26,7 @@
  *   engines can describe; the others throw DescribeUnsupportedError, which /infer answers with 501.
  * Grounding DINO and the ONNX driver give no attributes: their detections come back without the key.
  */
-import { SPATIAL_DETECTION_PROMPT, describePrompt, parseDescription, parseDetections } from './prompt.ts'
+import { SPATIAL_DETECTION_PROMPT, copiesExampleBox, describePrompt, parseDescription, parseDetections } from './prompt.ts'
 import type { BoxOrder, RawDetection, RawObjectFacts } from './prompt.ts'
 import { CV_PALETTE, classifyPixel, paletteColorNameFor } from '../src/shared/cv-palette.ts'
 import { defaultCategoryForTag } from '../src/shared/scene-labels.ts'
@@ -832,7 +832,9 @@ export class InferenceEngine {
     }
     const reply = await this._ollamaGenerate(this.compact ? COMPACT_PROMPT : SPATIAL_DETECTION_PROMPT, imageBytes, 'inference')
     const detections = parseDetections(reply.text, boxOrderFor(this.ollamaModel, this.ollamaFamily))
-    if (!detections.length && !/^(?:```(?:json)?\s*)?\[\s*\](?:\s*```)?$/i.test(reply.text.trim())) {
+    // Asked about the same photo again, a model that copied the prompt's box copies it again, so that isn't a failed reply.
+    const nothingFound = /^(?:```(?:json)?\s*)?\[\s*\](?:\s*```)?$/i.test(reply.text.trim()) || copiesExampleBox(reply.text)
+    if (!detections.length && !nothingFound) {
       throw new InvalidDetectionReply('The detector did not return valid objects or an empty array')
     }
     const withAttributes = detections.filter((det) => det.attributes !== undefined).length

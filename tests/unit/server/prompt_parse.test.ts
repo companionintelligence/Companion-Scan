@@ -3,7 +3,8 @@
  * becomes. The prompt asks for "bbox" as 0–1 fractions. The model sometimes answers in its
  * grounding format instead ("bbox_2d" or "box_2d", on a 0–1000 grid), and sometimes mixes
  * the two in one reply. Every form must come out on the same 0–1 scale, and a reply in
- * grid form must not come back empty. Gemma's own format is y first and only its own format is.
+ * grid form must not come back empty. Gemma's own format is y first and only its own format is. A box copied from the
+ * prompt's examples is dropped.
  *
  * Then the attributes (0.2.2): what of an object's `attributes` the parser keeps (the RawObjectFacts keys, text cut to
  * 200 characters, lists to 12 words, nothing empty or null), where a small model puts them, the truncation salvage that
@@ -12,6 +13,7 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from './assert.ts'
 import {
   cleanLabelHint,
+  copiesExampleBox,
   DESCRIBE_PROMPT,
   describePrompt,
   parseDescription,
@@ -73,6 +75,22 @@ test('a y-first box_2d in fractions, or with one axis in each scale, is still y 
   ), 'y-first')
   assertEquals(wall!.bbox, [0.1, 0, 1, 0.5])
   assertEquals(rug!.bbox, [0.25, 0.7, 0.75, 0.9])
+})
+
+test('an object with a box copied from the prompt is dropped and the others are kept, in either order', () => {
+  const examples = [...SPATIAL_DETECTION_PROMPT.matchAll(/\[(\d[\d., ]+)\]/g)].map((m) => m[1]!.split(',').map(Number))
+  assertEquals(examples, [[239, 221, 675, 781], [0.22, 0.24, 0.78, 0.68]], 'the boxes the prompt shows')
+  const lamp = { label: 'lamp', box_2d: [100, 100, 300, 200], confidence: 0.9, description: 'floor lamp' }
+  for (const box of examples) {
+    for (const key of ['bbox', 'box_2d']) {
+      const text = reply({ label: 'picture', [key]: box, confidence: 0.95, description: 'framed picture' }, lamp)
+      for (const order of ['x-first', 'y-first'] as const) assertEquals(parseDetections(text, order).map((d) => d.label), ['lamp'], `${key} ${box}`)
+      assert(copiesExampleBox(text))
+    }
+  }
+  const near = reply({ label: 'picture', box_2d: [239, 221, 675, 780], confidence: 0.95 }, { label: 'plant', bbox: [0.22, 0.24, 0.4, 0.68], confidence: 0.9 })
+  assertEquals(parseDetections(near, 'y-first').map((d) => d.label), ['picture', 'plant'], 'a box that shares some of the numbers is the model\'s own')
+  assertFalse(copiesExampleBox(near))
 })
 
 test('a y-first reply cut short keeps its order for the objects that are whole', () => {
@@ -243,7 +261,9 @@ test('braces and brackets inside a text do not end an object', () => {
 
 test('the detection prompt\'s RIGHT example is valid JSON that parses to an object with all five attributes', () => {
   const right = SPATIAL_DETECTION_PROMPT.split('\n').find((line) => line.startsWith('RIGHT: '))!
-  const [plant] = parseDetections(`[${right.slice('RIGHT: '.length)}]`)
+  const example = JSON.parse(right.slice('RIGHT: '.length))
+  assertEquals(parseDetections(JSON.stringify([example])), [], 'copied whole, it is no object in the photo')
+  const [plant] = parseDetections(JSON.stringify([{ ...example, bbox: [0.1, 0.2, 0.5, 0.6] }]))
   assertEquals(plant!.label, 'plant')
   assertEquals(Object.keys(plant!.attributes!).sort(), ['colors', 'dimensions', 'mass', 'materials', 'name'])
   const facts = normalizeFacts(plant!.attributes).facts
