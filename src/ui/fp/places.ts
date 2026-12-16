@@ -13,6 +13,7 @@ import { fpButton, setButtonBusy } from './button.ts'
 import { fpChip, fpChips, setChipSelected } from './chip.ts'
 import { h, iconEl } from './dom.ts'
 import { fpField, setFieldError } from './field.ts'
+import { drawPlacePlan, type PlacedRoom } from './footprint.ts'
 import { MOVE_COPY, moveTitle, NEW_PLACE_COPY, NEW_PLACE_FIRST_TYPE, olderScans, PLACES_COPY, placeMeta, scansWaiting } from './home-copy.ts'
 import { fpPill } from './pill.ts'
 import { openSheet, setSheetBusy, type SheetHandle } from './sheet.ts'
@@ -29,6 +30,8 @@ export interface PlaceCard {
   empty: boolean
   /** Shared with this account by someone else: its role's words (Can look). Listed under Shared with you. */
   role?: string
+  /** Its rooms as Home's plan has them (src/project/home-plan.ts). Left out until they are read. */
+  plan?: readonly PlacedRoom[]
 }
 
 export interface PlacesView {
@@ -47,6 +50,8 @@ export interface PlacesView {
 export interface PlaceSwitcher {
   readonly sheet: SheetHandle
   update(view: PlacesView): void
+  /** The places' plans as their floors are read, by project id, with the cards left as they are. */
+  drawPlans(planOf: (projectId: string) => readonly PlacedRoom[]): void
 }
 
 export interface PlaceSwitcherOptions {
@@ -56,6 +61,14 @@ export interface PlaceSwitcherOptions {
   onNewPlace(): void
   onMove(): void
   onClose?: () => void
+}
+
+/**
+ * A place's plan at 64 px, with no names and no dots, or the blank tile when there is nothing to draw. The tile is hidden
+ * from a screen reader, so the drawing isn't named: the card says its place.
+ */
+function drawCardPlan(doc: Document, tile: Element, plan: readonly PlacedRoom[]): void {
+  tile.replaceChildren(...(plan.length ? [drawPlacePlan(doc, plan, { place: '', alt: '', width: 64, height: 64, thumb: true }).svg] : []))
 }
 
 function placeCard(doc: Document, card: PlaceCard, current: boolean, onOpen: () => void): HTMLButtonElement {
@@ -74,6 +87,7 @@ function placeCard(doc: Document, card: PlaceCard, current: boolean, onOpen: () 
     current ? h(doc, 'span', 'fp-row-check', {}, [iconEl(doc, 'check', 16), PLACES_COPY.open]) : null,
   ])
   button.dataset.place = card.projectId
+  drawCardPlan(doc, button.querySelector('.fp-place-plan')!, card.plan ?? [])
   if (current) button.setAttribute('aria-current', 'true')
   button.addEventListener('click', onOpen)
   return button
@@ -129,6 +143,12 @@ export function openPlaceSwitcher(options: PlaceSwitcherOptions): PlaceSwitcher 
     sheet,
     update: (view) => {
       if (sheet.open) draw(view)
+    },
+    drawPlans: (planOf) => {
+      for (const card of Array.from(content.querySelectorAll<HTMLElement>('.fp-place[data-place]'))) {
+        const tile = card.querySelector('.fp-place-plan')
+        if (tile) drawCardPlan(doc, tile, planOf(card.dataset['place'] ?? ''))
+      }
     },
   }
 }

@@ -356,9 +356,12 @@ export async function readFirstFrame(projectId: string, scanId: string, fetchFn:
   return typeof url === 'string' ? url : null
 }
 
-/** The floor a scan saw, from its model on the server, for the Room page's rough plan (src/project/room-plan.ts). */
-export function readScanTiles(filename: string, fetchFn: typeof fetch = fetch): Promise<RoomTiles | null> {
-  return readRoomTiles(filename, (path) => fetchFn(apiUrl(path), { credentials: apiCredentials() }))
+/**
+ * The floor a scan saw, from its model on the server, for the Room page's rough plan (src/project/room-plan.ts). With
+ * `placement` it is where the scan stands in the place, for Home's plan (src/project/home-plan.ts).
+ */
+export function readScanTiles(filename: string, placement: readonly number[] | null = null, fetchFn: typeof fetch = fetch): Promise<RoomTiles | null> {
+  return readRoomTiles(filename, (path) => fetchFn(apiUrl(path), { credentials: apiCredentials() }), placement)
 }
 
 /** A Place's world as the server lists it (`GET /projects/:id/world`): its scans, things and jobs, for Home (wave 29). */

@@ -10,14 +10,18 @@ export interface GlbThing { id: string, label: string, confidence: number, size:
 /** A one-pixel PNG, for keyframes. */
 export const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVQI12P4z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==', 'base64')
 
-/** A binary glTF: the room's walls and floor as dots, with each thing a labelled box the editor names. */
-export function roomGlb(things: readonly GlbThing[]): Buffer {
+/**
+ * A binary glTF: the room's walls and floor as dots, with each thing a labelled box the editor names. `across` and `deep`
+ * are the room's sides in metres.
+ */
+export function roomGlb(things: readonly GlbThing[], across = 4, deep = 3): Buffer {
   const dots: number[] = []
   const step = 0.08
-  for (let x = -2; x <= 2.0001; x += step) for (let z = -1.5; z <= 1.5001; z += step) dots.push(x, 0, z)
+  const [w, d] = [across / 2, deep / 2]
+  for (let x = -w; x <= w + 0.0001; x += step) for (let z = -d; z <= d + 0.0001; z += step) dots.push(x, 0, z)
   for (let y = 0; y <= 2.4001; y += step) {
-    for (let x = -2; x <= 2.0001; x += step) dots.push(x, y, -1.5, x, y, 1.5)
-    for (let z = -1.5; z <= 1.5001; z += step) dots.push(-2, y, z, 2, y, z)
+    for (let x = -w; x <= w + 0.0001; x += step) dots.push(x, y, -d, x, y, d)
+    for (let z = -d; z <= d + 0.0001; z += step) dots.push(-w, y, z, w, y, z)
   }
   const box = [-0.5, -0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, -0.5, -0.5, 0.5, -0.5, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, 0.5, 0.5, -0.5, 0.5, 0.5]
   const faces = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2]
@@ -47,7 +51,7 @@ export function roomGlb(things: readonly GlbThing[]): Buffer {
       { buffer: 0, byteOffset: dotBytes.length + boxBytes.length, byteLength: faceBytes.length },
     ],
     accessors: [
-      { bufferView: 0, componentType: 5126, count: dots.length / 3, type: 'VEC3', min: [-2, 0, -1.5], max: [2, 2.4, 1.5] },
+      { bufferView: 0, componentType: 5126, count: dots.length / 3, type: 'VEC3', min: [-w, 0, -d], max: [w, 2.4, d] },
       { bufferView: 1, componentType: 5126, count: 8, type: 'VEC3', min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] },
       { bufferView: 2, componentType: 5123, count: faces.length, type: 'SCALAR' },
     ],

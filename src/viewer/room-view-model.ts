@@ -119,6 +119,47 @@ export function placePlanRooms(rooms: readonly PlanRoomInput[], origin?: { x: nu
   }))
 }
 
+/** Tiles of two rooms that run into each other by no more than this, in tiles, are side by side. */
+const TILE_TOUCH = 0.1
+
+/** Gives each bit of floor to one room and says which rooms had to share. The rooms as given are left alone. */
+function claimFloor(rooms: readonly PlacedRoom[]): { tiles: Array<Array<TileState | null>>, shared: Set<number> } {
+  const all = rooms.flatMap(({ room, x, y }, index) => room.tiles.flatMap((state, i) =>
+    (state ? [{ index, i, state, x: x + (i % room.cols), y: y + Math.floor(i / room.cols) }] : [])))
+  const tiles = rooms.map(({ room }) => new Array<TileState | null>(room.tiles.length).fill(null))
+  const shared = new Set<number>()
+  const taken = new Map<string, typeof all>()
+  for (const tile of [...all.filter((t) => t.state === 'seen'), ...all.filter((t) => t.state !== 'seen')]) {
+    const [col, row] = [Math.floor(tile.x), Math.floor(tile.y)]
+    const near = [-1, 0, 1].flatMap((dx) => [-1, 0, 1].flatMap((dy) => taken.get(`${col + dx} ${row + dy}`) ?? []))
+    const under = near.find((other) => other.index !== tile.index && Math.abs(other.x - tile.x) < 1 - TILE_TOUCH && Math.abs(other.y - tile.y) < 1 - TILE_TOUCH)
+    if (under) {
+      shared.add(tile.index).add(under.index)
+      continue
+    }
+    tiles[tile.index]![tile.i] = tile.state
+    const cell = taken.get(`${col} ${row}`)
+    if (cell) cell.push(tile)
+    else taken.set(`${col} ${row}`, [tile])
+  }
+  return { tiles, shared }
+}
+
+/**
+ * The rooms with each bit of floor drawn once. A walk sees through doorways and a room can be walked twice under two
+ * names, so two rooms' tiles can cover the same floor, each on its own grid. Drawn as they are, they smear. Rooms that share
+ * floor are put on one grid, which moves each by a quarter of a metre at most. Then the room that saw a spot well has it,
+ * or the one listed first. The things stay with their rooms.
+ */
+export function roomsApart(rooms: readonly PlacedRoom[]): PlacedRoom[] {
+  const { shared } = claimFloor(rooms)
+  const first = rooms.find((_, index) => shared.has(index))
+  const onGrid = (at: number, from: number): number => from + Math.round(at - from)
+  const placed = rooms.map((room, index) => (first && shared.has(index) ? { ...room, x: onGrid(room.x, first.x), y: onGrid(room.y, first.y) } : room))
+  const { tiles } = claimFloor(placed)
+  return placed.map((room, index) => ({ ...room, room: { ...room.room, tiles: tiles[index]! } }))
+}
+
 /** `thing` is a thing to open the sheet of, from Home's Things and search (A23, 0013): its tag id in the scan. */
 export type RoomViewIntent =
   | { kind: 'look' }

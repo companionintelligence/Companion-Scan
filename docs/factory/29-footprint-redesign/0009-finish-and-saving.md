@@ -174,11 +174,14 @@ Today's "Stop scanning?" question, its "Still saving" and "The server did not ta
   earlier builds stay, since nothing on the phone says the server has them. The drawer's code can go with the old scan
   sheet's, in a PR of its own.
 - Q: 0004 says the walk saves each room's footprint with the room here, for Home's 48 px thumbnails, the place's plan
-  and the Room page's plan. A: Not done in this ticket. No type holds a footprint today, and the wave's rule keeps a
-  walk's upload as it is, so where it lives is the owner's call: on this phone with the walk's session, or sent with
-  the scan's details so every device draws it. The Room page no longer waits for it: it works its plan out from the
-  scan's model (0011). Home's 48 px thumbnails and the place's plan on Home still show the empty tile. OPEN for the
-  owner.
+  and the Room page's plan. A: Nothing is saved. Each is worked out from the scan's own model, so a walk's upload stays
+  as it is, rooms scanned before this have a plan too and every device draws the same one. The Room page came first
+  (0011). Home's plan, its rows' footprints and the plans on Your places' cards followed on 2026-12-16
+  (`src/project/home-plan.ts`). Home reads one model a room each time it is opened, about 100 to 500 KB each on the
+  rooms tried. A scan still on the phone (Scans on this phone) keeps its empty tile.
+- Q: Two rooms' walks saw the same floor, through a doorway or because one room was walked twice. How is it drawn? A:
+  Once. Rooms that share floor are put on one grid, which moves each by a quarter of a metre at most. The room that saw
+  a spot well has it, or the one listed first (`roomsApart`, also on Home in 3D's Plan). Decided here, 2026-12-16.
 - Q: Do photos go on while the Finish sheet is open? A: No. They stop at the tap on Finish, so the count of photos still
   being read can only fall and Keep scanning starts them again. Decided here, 2026-12-15.
 - Q: A walk in a place moved by the switcher. A: The place's calibration was for the other place, so it is dropped
