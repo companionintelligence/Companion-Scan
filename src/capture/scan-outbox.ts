@@ -25,10 +25,15 @@
  * function the queue runs. Only the writer page runs an outbox (src/shared/scanner-lock.ts): its rows are kept in
  * memory and written in order, so one page writes them.
  *
- * Imports only the upload contract and the notice type, so plain node tests run the queue against fakes.
+ * A scan saved into a room its place doesn't have yet brings the room with it (`newRoom`, src/project/new-room.ts). The
+ * place is asked for the room just before the scan's first send, so a walk is on the phone before anything waits for the
+ * server and the name typed offline goes with it.
+ *
+ * Imports only the upload contract and types, so plain node tests run the queue against fakes.
  */
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { HELD_RETRY_MS, RETRIABLE_FLUSH_STATUSES, SIGN_IN_STATUSES, type QueueNotice } from '../page-upload-queue.ts'
+import type { NewRoom, RoomAnswer } from '../project/new-room.ts'
 
 /** The header an upload is named with. Must match UPLOAD_KEY_HEADER in server/scan_upload_replay.ts (a test holds them equal). */
 export const UPLOAD_KEY_HEADER = 'Idempotency-Key'
@@ -51,6 +56,14 @@ export const MAX_SYNC_TRIES = 24
 export const SYNCED_KEPT = 20
 /** How often a writer page tries what is due, besides the `online` event, the page load and its return to view. */
 export const OUTBOX_RETRY_MS = 60_000
+
+/** How long the place has to take a scan's new room. With no answer by then the scan waits, as for a server it can't reach. */
+export const ROOM_ANSWER_MS = 10_000
+/**
+ * How many times a server that reads the place and fails to write it is asked for the room. The scan then goes without
+ * one, so a place that can't be written never holds a scan back.
+ */
+export const MAX_ROOM_TRIES = 3
 
 /** How long a capture waits for the outbox to be read before it sends the scan without keeping it. */
 const READ_WAIT_MS = 15_000
@@ -79,6 +92,15 @@ export interface ScanOutboxRecord {
   autoSaved: boolean
   /** The walk this scan is the whole of (CapturedScan.walk). Absent on any other scan and on a row an older build wrote. */
   walk?: FinishedWalk
+  /** The room this scan brings (CapturedScan.newRoom). Absent on a scan with none to add and on a row an older build wrote. */
+  newRoom?: NewRoom
+  /**
+   * The room the scan is filed in, once the place has answered for `newRoom`: that one, the place's own room of the same
+   * name, or null for none. Absent until then. Set before the scan is first sent, so every try sends the same bytes.
+   */
+  filedIn?: string | null
+  /** Times the server read the place and failed to write the room (MAX_ROOM_TRIES). */
+  roomTries?: number
   /** The Idempotency-Key every try of this scan sends (uploadKeyOf). Fixed at capture. */
   uploadKey: string
   state: ScanOutboxState
@@ -114,9 +136,10 @@ export interface ScanBody {
 
 export type ScanOutboxEvent =
   | { type: 'sending'; at: number }
+  | { type: 'filed'; areaId: string | null; at: number }
   | { type: 'synced'; filename: string; at: number }
   | { type: 'waiting'; at: number }
-  | { type: 'tried-again'; reason: string; delayMs: number; at: number }
+  | { type: 'tried-again'; reason: string; delayMs: number; room?: boolean; at: number }
   | { type: 'held'; at: number }
   | { type: 'refused'; reason: string; at: number }
   | { type: 'retry'; at: number }
@@ -143,6 +166,10 @@ export function nextRecord(row: ScanOutboxRecord, event: ScanOutboxEvent): ScanO
     case 'sending':
       if (row.state !== 'local' && row.state !== 'queued') throw illegal(row, event)
       return { ...row, state: 'uploading', updatedAt: at }
+    case 'filed':
+      // Once: the room a scan was first sent with is the one every later try sends.
+      if (row.state !== 'uploading' || !row.newRoom || row.filedIn !== undefined) throw illegal(row, event)
+      return { ...row, filedIn: event.areaId, updatedAt: at }
     case 'synced':
       if (row.state !== 'uploading') throw illegal(row, event)
       return { ...row, state: 'synced', attempts: 0, nextAttemptAt: 0, reason: null, serverFilename: event.filename, syncedAt: at, updatedAt: at }
@@ -152,10 +179,11 @@ export function nextRecord(row: ScanOutboxRecord, event: ScanOutboxEvent): ScanO
     case 'tried-again': {
       if (row.state !== 'uploading') throw illegal(row, event)
       const attempts = row.attempts + 1
+      const tried = event.room ? { ...row, roomTries: (row.roomTries ?? 0) + 1 } : row
       if (attempts >= MAX_SYNC_TRIES) {
-        return { ...row, state: 'failed', attempts, nextAttemptAt: 0, reason: `gave up after ${attempts} tries: ${event.reason}`, updatedAt: at }
+        return { ...tried, state: 'failed', attempts, nextAttemptAt: 0, reason: `gave up after ${attempts} tries: ${event.reason}`, updatedAt: at }
       }
-      return { ...row, state: 'queued', attempts, nextAttemptAt: at + event.delayMs, reason: event.reason, updatedAt: at }
+      return { ...tried, state: 'queued', attempts, nextAttemptAt: at + event.delayMs, reason: event.reason, updatedAt: at }
     }
     case 'held':
       // A sign-in is not a failed try: the scan waits for the person, and is not counted (the page queue's rule, src/page-upload-queue.ts).
@@ -237,6 +265,25 @@ export async function verdictOf(response: Response): Promise<SendVerdict> {
   return { kind: 'refused', reason: `the server refused it (${status})`, status }
 }
 
+/**
+ * The room a scan on this phone is in: the one its place answered with, else the one it brings. Undefined when it brings
+ * none: its scan entry says then.
+ */
+export function rowRoom(row: Pick<ScanOutboxRecord, 'newRoom' | 'filedIn'>): string | null | undefined {
+  return row.filedIn !== undefined ? row.filedIn : row.newRoom?.area.areaId
+}
+
+/** The rooms that go to the server with a scan this phone still holds. */
+export function waitingRoomsOf(rows: readonly ScanOutboxRecord[]): NewRoom[] {
+  return rows.flatMap((row) => (row.newRoom && row.state !== 'synced' && rowRoom(row) === row.newRoom.area.areaId ? [row.newRoom] : []))
+}
+
+/** The body as it is sent for a scan that brought a room: its sidecar names the room the place answered with. */
+function bodyFiledIn(body: ScanBody, areaId: string | null): ScanBody {
+  const metadata = JSON.parse(body.metadata) as Record<string, unknown>
+  return metadata['areaId'] === areaId ? body : { ...body, metadata: JSON.stringify({ ...metadata, areaId }) }
+}
+
 /** What the list says of a row, in plain words. */
 export function scanOutboxStateText(row: ScanOutboxRecord): string {
   switch (row.state) {
@@ -267,6 +314,8 @@ export interface CapturedScan {
   objectIds: readonly string[]
   /** Set by the save that ends a walk, never by an autosave or an export the walk goes on after. */
   walk?: FinishedWalk
+  /** The room the scan is saved into, when its place may not have it yet. The sidecar names its id. */
+  newRoom?: NewRoom
   body: ScanBody
   /**
    * The bytes of this capture's own upload as they go (Finish's progress bar, src/ui/fp/finish-sheet.ts): only the try
@@ -305,6 +354,8 @@ export interface ScanOutboxEnv {
    * `onProgress`, the same request reports its bytes as they go.
    */
   send(body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress): Promise<Response>
+  /** Adds a scan's room to its place, or finds it there. Asking twice adds one room. */
+  addRoom(room: NewRoom): Promise<RoomAnswer>
   online(): boolean
   now(): number
   /** A number in [0, 1): for the jitter of a wait, and for the row ids unless `newId` gives them. */
@@ -481,6 +532,28 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     }
   }
 
+  /** Asks the place for the room a scan brings. An answer that takes longer than ROOM_ANSWER_MS is none. */
+  const askForRoom = (room: NewRoom): Promise<RoomAnswer> =>
+    withinTime(env.addRoom(room), ROOM_ANSWER_MS).catch((): RoomAnswer => ({ kind: 'not-now', status: 0 }))
+
+  /** Why a scan waits for its room, as a try's verdict. */
+  const roomVerdict = (status: number): SendVerdict => {
+    if (status > 0) return { kind: 'tried-again', reason: `the server could not add its room (${status})`, status }
+    return env.online() ? { kind: 'tried-again', reason: 'could not reach the server', status } : { kind: 'waiting' }
+  }
+
+  /** The row after a try that didn't hand the scan over, or did. `room` counts a failed write of the room. */
+  const settle = (localId: string, verdict: SendVerdict, background: boolean, room = false): ScanOutboxRecord | null => {
+    if (verdict.kind === 'synced') return apply(localId, { type: 'synced', filename: verdict.filename, at: env.now() }, background)
+    if (verdict.kind === 'waiting') return apply(localId, { type: 'waiting', at: env.now() }, background)
+    if (verdict.kind === 'tried-again') {
+      if (SIGN_IN_STATUSES.includes(verdict.status)) return apply(localId, { type: 'held', at: env.now() }, background)
+      const delayMs = backoffMs((rows.get(localId)?.attempts ?? 0) + 1, env.random())
+      return apply(localId, { type: 'tried-again', reason: verdict.reason, delayMs, ...(room ? { room } : {}), at: env.now() }, background, verdict.status)
+    }
+    return apply(localId, { type: 'refused', reason: verdict.reason, at: env.now() }, background, verdict.status)
+  }
+
   /** One try for a row. Runs in the lane. Returns the row as the try left it, or null when the row is gone. */
   const sendOne = async (localId: string, background: boolean, force: boolean, onProgress?: UploadProgress): Promise<ScanOutboxRecord | null> => {
     inFlight.add(localId)
@@ -497,17 +570,20 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       apply(localId, { type: 'sending', at: env.now() }, background)
       const body = await env.store.body(localId).catch(() => null)
       if (discarded(row)) return null
-      const verdict: SendVerdict = body === null
-        ? { kind: 'tried-again', reason: 'its copy on this phone could not be read', status: 0 }
-        : await attempt(body, row.filename, row.uploadKey, onProgress)
-      if (verdict.kind === 'synced') return apply(localId, { type: 'synced', filename: verdict.filename, at: env.now() }, background)
-      if (verdict.kind === 'waiting') return apply(localId, { type: 'waiting', at: env.now() }, background)
-      if (verdict.kind === 'tried-again') {
-        if (SIGN_IN_STATUSES.includes(verdict.status)) return apply(localId, { type: 'held', at: env.now() }, background)
-        const delayMs = backoffMs((rows.get(localId)?.attempts ?? 0) + 1, env.random())
-        return apply(localId, { type: 'tried-again', reason: verdict.reason, delayMs, at: env.now() }, background, verdict.status)
+      if (body === null) return settle(localId, { kind: 'tried-again', reason: 'its copy on this phone could not be read', status: 0 }, background)
+      if (!row.newRoom) return settle(localId, await attempt(body, row.filename, row.uploadKey, onProgress), background)
+      let areaId = row.filedIn
+      if (areaId === undefined) {
+        const answer = await askForRoom(row.newRoom)
+        if (discarded(row)) return null
+        if (answer.kind === 'not-now') return settle(localId, roomVerdict(answer.status), background)
+        if (answer.kind === 'not-written' && (row.roomTries ?? 0) + 1 < MAX_ROOM_TRIES) {
+          return settle(localId, roomVerdict(answer.status), background, true)
+        }
+        areaId = answer.kind === 'room' ? answer.areaId : null
+        apply(localId, { type: 'filed', areaId, at: env.now() }, background)
       }
-      return apply(localId, { type: 'refused', reason: verdict.reason, at: env.now() }, background, verdict.status)
+      return settle(localId, await attempt(bodyFiledIn(body, areaId), row.filename, row.uploadKey, onProgress), background)
     } finally {
       inFlight.delete(localId)
     }
@@ -532,8 +608,19 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
   const sendUnkept = async (scan: CapturedScan, uploadKey: string): Promise<CaptureResult> => {
     if (!env.online()) return { outcome: 'failed', reason: 'it could not be kept on this phone, and the phone is offline', localId: null }
     if (discarded(scan)) return cancelled
+    let { body } = scan
+    if (scan.newRoom) {
+      const answer = await askForRoom(scan.newRoom)
+      if (discarded(scan)) return cancelled
+      // No answer, or a sign-in first: the upload would end the same way. The walk is still open, so it can be saved again.
+      if (answer.kind === 'not-now') {
+        const wait = roomVerdict(answer.status)
+        return { outcome: 'failed', reason: wait.kind === 'tried-again' ? wait.reason : 'the phone lost its connection', localId: null }
+      }
+      body = bodyFiledIn(body, answer.kind === 'room' ? answer.areaId : null)
+    }
     // This is the only copy. Finish must wait for the result, even if the upload takes more than 20 seconds.
-    const verdict = await attempt(scan.body, scan.filename, uploadKey)
+    const verdict = await attempt(body, scan.filename, uploadKey)
     if (verdict.kind === 'synced') return { outcome: 'uploaded', filename: verdict.filename }
     return { outcome: 'failed', reason: verdict.kind === 'waiting' ? 'the phone lost its connection' : verdict.reason, localId: null }
   }
@@ -558,6 +645,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       scanKey: scan.scanKey,
       autoSaved: scan.autoSaved,
       ...(scan.walk ? { walk: { ...scan.walk } } : {}),
+      ...(scan.newRoom ? { newRoom: { projectId: scan.newRoom.projectId, area: { ...scan.newRoom.area } } } : {}),
       uploadKey,
       state: online ? 'queued' : 'local',
       attempts: 0,

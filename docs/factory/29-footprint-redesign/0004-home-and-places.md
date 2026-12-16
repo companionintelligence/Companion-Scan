@@ -64,7 +64,8 @@ Move for older scans that have no place. Scan a room starts the walk in the plac
   - A room is Not lined up when its latest scan's `calibrationStatus` is `'uncalibrated'` or missing and no person
     placed it by hand (`isHandPlaced`, `src/world/scan-hand-placement.ts`, from the world's `editPatches`).
   - Waiting to send counts the outbox rows (`ScanOutbox.list()`, state not `'synced'`) whose scan entry
-    (`ProjectStore.getScan(scanKey)`) names the place.
+    (`ProjectStore.getScan(scanKey)`) names the place. A room named on this phone that its place doesn't have yet is
+    listed from its scan's row until the scan is sent (0009).
 
   Offline, Home reads the place from the store and lists its rooms by name, with the Offline pill.
 - Not in a place: the scans of `proj-default` and the `default` world, read as `src/ui/server-library.ts` reads

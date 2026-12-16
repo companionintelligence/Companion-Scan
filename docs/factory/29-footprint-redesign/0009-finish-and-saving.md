@@ -79,11 +79,22 @@ Today's "Stop scanning?" question, its "Still saving" and "The server did not ta
     today's question did. Stop ends the scan.
 - **Naming the room (ADR 0001).** A room is an area of the place (`PlaceArea`, `src/world/types.ts`), as Home reads it
   (0004). Saving a room name that matches a room the place already has (trimmed, case ignored) saves into that room
-  (`areaId`). Any other name adds a room: `{ areaId: area-<uuid>, name, kind: 'room', parentAreaId: <the place's site
-  area> }` written with the place through `putPlaceChange` (0005's write), before the export, so the scan entry's
-  `areaId` (`ensureSessionScanEntry`, `ProjectStore.updateScan`) names it when the scan is sent. No new field, type or
-  route. If the place can't be written (offline, refused), the scan saves into the place with no room, as a walk did
-  before this ticket. A17 says nothing extra: Home lists it under No room set.
+  (`areaId`). Any other name is a new room: `{ areaId: area-<uuid>, name, kind: 'room' }`, made on the phone with no
+  request (`roomForSave`, `src/project/new-room.ts`). The scan entry names it (`areaId`) and carries it (`newArea`), so
+  the scan is kept on the phone in its room before anything waits for the server.
+- **Sending the room.** The scan's outbox row carries the room (`newRoom`). Just before the scan's first send, the outbox
+  adds it to the place: it reads the place, then writes it through `putPlaceChange` (0005's write) with the room under
+  the place's site area. No new route or queue.
+  - The phone made the room's id, so a write whose reply was lost isn't made twice. When the place already has a room of
+    that name, from another phone or the editor, the scan goes into that one and no second room is added.
+  - The server has 10 s to answer (`ROOM_ANSWER_MS`). With no answer the scan waits with its room, as any scan waits for
+    a server it can't reach. A 401 waits for the sign-in.
+  - A place that is gone, or that refuses the write, still gets the scan, with no room. So does one the server can read
+    and fails to write, on the third try (`MAX_ROOM_TRIES`). Home lists that scan under No room set.
+  - Until it is sent, Home draws the room in its place with Waiting to send (`withWaitingRooms`, in `listPlaces`). A
+    second walk saved under the same name goes into the same room.
+  - Tripod, Video and Photos (0014) still add their room first: the server refuses a capture that names a room its place
+    doesn't have.
 - **Saving (A17)** happens on the Finish sheet, which keeps the footprint and swaps its body:
   - "Saving Living room" (the room's name, or the thing's, or "Saving the scan" with no name), a 6 px bar in sage on
     `--card`, radius full, with "Sending to beta-red. 3 of 5 MB". The bar follows the upload's bytes; it is never a bare
@@ -141,7 +152,11 @@ Today's "Stop scanning?" question, its "Still saving" and "The server did not ta
 - Q: A queued save waiting for a sign-in has no words in the design. A: "It goes to beta-red once you sign in.", ours.
   OPEN for the owner.
 - Q: Offline with no place, Home (new) can't be created. A: The scan saves with no place, as a walk with no place does
-  today. It is listed under Not in a place. OPEN for the owner: create Home when the phone is back online.
+  today. It is listed under Not in a place. A server that doesn't answer is given 10 s to create it, because the walk is
+  only in memory until then. OPEN for the owner: create Home when the phone is back online.
+- Q: On the Fold7 (2026-12-16) a walk saved offline into a new room lost the name typed for it and took about 50 s to
+  reach the outbox. A: The room was written to the server before the export, so a failed write gave the scan no room and
+  one with no answer held the save. The room now goes with the scan (Sending the room, above). Fixed 2026-12-16.
 - Q: Upload bytes need `XMLHttpRequest` (fetch has no upload progress). A: Only for the send a Finish starts, with the
   same request. Decided here, 2026-12-15.
 - Q: The chips under Room name: the design draws Office, Bedroom and Other under Living room. A: Two names from Office,
@@ -160,8 +175,8 @@ Today's "Stop scanning?" question, its "Still saving" and "The server did not ta
 - Q: Saved (`uploaded`) goes to Home with the toast, but Home still shows the card a save leaves ("Scan saved to your
   server" with Past scans and View in 3D). A: The design cuts the card ("Saving lands on the Room page"), so it went once
   the Room page was there. A saved room opens its page with "Living room saved" (A17c) and Open Living room on a scan
-  kept on the phone opens the page too (A17d). An Object walk's scan is in no room, so it lands on Home with the toast.
-  So does a room that couldn't be made offline, whose button reads Open Home. Decided here, 2026-12-15.
+  kept on the phone opens the page too (A17d), a room the server doesn't have yet included. An Object walk's scan is in
+  no room, so it lands on Home with the toast. So does one whose place took no room. Decided here, 2026-12-15.
 - Q: The card also said how many photos for 3D were still on the phone and that closing the app deletes them. A: The toast
   says it, as a warning: "Living room saved. 3 photos for 3D are waiting to send. They're deleted if you close the app
   first." Our words: the design has none for it. OPEN for the owner.
@@ -200,7 +215,10 @@ Today's "Stop scanning?" question, its "Still saving" and "The server did not ta
 
 ## Schema required
 
-None.
+On the phone only. `ScanEntry.newArea?: PlaceArea` (`src/world/types.ts`) is the area `areaId` names while its place may
+not have it yet. The scan's outbox row gets `newRoom`, `filedIn` and `roomTries` (`src/capture/scan-outbox.ts`). ADR 0001:
+a room stays an area of its place and waits in the outbox its scan is in. Both stores take the fields with no version
+bump. A row an older build wrote has none and is sent as before. The `/upload-scan` request keeps its shape.
 
 ## Definition of Done
 
@@ -226,10 +244,12 @@ None.
   case); the place row with and without a place and after lining up; the 3D line's three cases; the pinned states; the
   saving line in bytes; each ending's words and buttons; Scans on this phone's rows and dates; the XHR send's request
   matches the fetch's.
+- [x] Unit (`tests/unit/node/new_room.test.ts`, `scan_outbox.test.ts`, `footprint_home.test.ts`): the room a name saves into
+  with no request, adding it to the place once, what each answer does to the scan and the places Home lists.
 - [x] Browser (`tests/mock-footprint-finish.spec.ts`) at 411 x 960: Finish with things (suggested name), Keep scanning,
   nothing scanned yet, photos being read, a new room saved (the place gets the area and Home shows it with the toast),
-  offline (Saved on this phone), refused (500, Details, Scans on this phone, Delete with its confirm); screenshots of
-  each state.
+  offline (Saved on this phone, in a new room and in one the place has), a server that doesn't answer, refused (500,
+  Details, Scans on this phone, Delete with its confirm); screenshots of each state.
 - [x] The specs and unit tests that pinned "Stop scanning?", End anyway and the save's status lines, changed.
 - [x] `npm run verify`.
 
@@ -240,6 +260,11 @@ None.
 - [x] Given a server that answers 500, the scan is kept on the phone and A17e says so; Scans on this phone lists it
   with "Waiting to send. beta-red refused it (500)." and Try again.
 - [x] Given no connection, Save room ends on "Saved on this phone" and the scan sends when the connection is back.
+- [x] Given no connection and a name the place doesn't have, the sheet's button opens that room, Home lists it with Waiting
+  to send and the server gets the room and then the scan in it.
+- [x] Given a server that doesn't answer, the scan is in the outbox before the server is asked anything and the sheet says
+  "Saved on this phone" in about 10 s.
+- [ ] Both of those on the Fold7.
 - [x] Given a walk six seconds old with nothing in it, Save room is unavailable and says why.
 
 ## Risks / potential issues

@@ -993,6 +993,8 @@ export interface ScanEntry {
   roomId?: string
   /** User-facing area assignment, independent of legacy floor/room fields. */
   areaId?: string | null
+  /** The area `areaId` names, while its place may not have it yet: it goes to the server with the scan (src/project/new-room.ts). */
+  newArea?: PlaceArea
   name: string
   status: ScanStatus
   capturedAt: number

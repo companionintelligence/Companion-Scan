@@ -6,8 +6,8 @@
  * folder, to set beside the mockups.
  *
  * The places are this spec's own: `GET /projects` answers what each test says, and the writes Save room makes (`POST
- * /projects` for Home, `PUT /projects/:id` for a new room) are answered here and kept, so the shared mock server's
- * places are not touched. The upload goes to the mock server unless a test answers it. The words, the room rule and the
+ * /projects` for Home, `PUT /projects/:id` for a new room, which the scan brings) are answered here and kept, so the
+ * shared mock server's places are not touched. The upload goes to the mock server unless a test answers it. The words, the room rule and the
  * sheet's states are unit-tested in tests/unit/node/footprint_finish.test.ts.
  *
  * Run: npx playwright test --project=chromium-mock mock-footprint-finish
@@ -60,7 +60,7 @@ type Place = ReturnType<typeof placeOf>
 
 /** The server's places for this test, and the writes Save room makes to them. */
 async function places(page: Page, start: Place[]) {
-  const state = { places: [...start], created: [] as unknown[], written: [] as Place[], refuseWrites: false }
+  const state = { places: [...start], created: [] as unknown[], written: [] as Place[], refuseWrites: false, silent: false, asked: 0 }
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
   await page.route(/\/projects(\?[^/]*)?$/, async (route) => {
     const request = route.request()
@@ -76,6 +76,13 @@ async function places(page: Page, start: Place[]) {
   })
   await page.route(/\/projects\/[^/?]+$/, async (route) => {
     const request = route.request()
+    if (request.method() === 'GET') {
+      state.asked += 1
+      // A phone with a connection whose server doesn't answer: the request stays open.
+      if (state.silent) return
+      const one = state.places.find((candidate) => request.url().endsWith(`/projects/${candidate.projectId}`))
+      return one ? json(route, 200, one) : json(route, 404, { error: 'Not found' })
+    }
     if (request.method() !== 'PUT') return route.fallback()
     if (state.refuseWrites) return route.abort('internetdisconnected')
     const body = request.postDataJSON() as Place & { expectedUpdatedAt?: number }
@@ -107,6 +114,15 @@ async function walksKept(page: Page): Promise<number> {
       }
     }
   }), SCAN_DB_NAME)
+}
+
+/** The scans this phone keeps, as a page opened now would find them: each one's state and the name of the room it brings. */
+async function scansKept(page: Page): Promise<Array<{ state: string, room: string | null }>> {
+  return page.evaluate(async (module) => {
+    const { indexedDbOutboxStore } = await import(/* @vite-ignore */ module) as typeof import('../src/capture/scan-outbox-page.ts')
+    const rows = await indexedDbOutboxStore(indexedDB).list()
+    return rows.filter((row) => !row.autoSaved).map((row) => ({ state: row.state, room: row.newRoom?.area.name ?? null }))
+  }, '/src/capture/scan-outbox-page.ts')
 }
 
 /** A walk in a remembered place opens with the place's calibration card over the camera; these tests go on without it. */
@@ -265,7 +281,7 @@ test.describe('Finish, saving and sending', () => {
     expect(uploads).toEqual([])
   })
 
-  test('A17d: with no connection the scan is saved on this phone, with no room the place could not take', async ({ page }) => {
+  test('A17d: with no connection the scan is saved on this phone in the room it was named and the room goes to the server with it', async ({ page }) => {
     const server = await places(page, [placeOf('home', 'Home')])
     await remember(page, 'home')
     await startArScan(page)
@@ -273,18 +289,66 @@ test.describe('Finish, saving and sending', () => {
     await place(page, [{ label: 'desk', x: -0.6, y: 0.8, z: -8 }, { label: 'monitor', x: 0.6, y: 1.2, z: -8 }])
     const sheet = await openFinish(page)
     await expect(sheet.getByLabel('Room name')).toHaveValue('Office')
-    server.refuseWrites = true
+    await sheet.getByLabel('Room name').fill('Study')
     await page.context().setOffline(true)
     await saveFrom(sheet)
     await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this phone', { timeout: 30_000 })
     await expect(sheet.locator('.fp-finish-state-line')).toHaveText('It goes to localhost when you\'re back online.')
-    await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Open Home'])
+    await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Open Study'])
     expect(server.written, 'the place could not be written offline').toHaveLength(0)
     await shot(page, 'A17d-on-this-phone')
+
+    // The dev server's page can't load offline, so the connection is back for the reload and the place stays out of reach.
+    const uploads: Buffer[] = []
+    await page.route('**/upload-scan', (route) => {
+      uploads.push(route.request().postDataBuffer()!)
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-study.glb' }) })
+    })
+    server.refuseWrites = true
     await page.context().setOffline(false)
     await sheet.locator('.fp-sheet-actions button').click()
-    await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 30_000 })
-    await expect(page.locator('#room-page')).toHaveCount(0)
+    await expect(page.locator('#room-page-title')).toHaveText('Study', { timeout: 30_000 })
+    await shot(page, 'A17d-new-room-page')
+    await page.goBack()
+    await expect(page.locator('#home-rooms .fp-row-title', { hasText: /^Study$/ })).toBeVisible()
+    await shot(page, 'A17d-new-room-home')
+    expect(uploads, 'the scan waits for its room').toHaveLength(0)
+
+    // The place can be written again: the room goes first, under the id Home has been drawing and the scan is filed in it.
+    server.refuseWrites = false
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect.poll(() => uploads.length, { timeout: 15_000 }).toBe(1)
+    expect(server.written).toHaveLength(1)
+    const study = server.written[0]!.areas.find((area) => area.name === 'Study')
+    expect(study).toMatchObject({ kind: 'room', parentAreaId: 'home-site' })
+    expect(metadataOf(uploads[0]!)['areaId']).toBe(study!.areaId)
+    await expect.poll(() => scansKept(page)).toEqual([{ state: 'synced', room: 'Study' }])
+  })
+
+  test('A17d: a server that doesn\'t answer never holds the scan in memory and the sheet says so in about 10 s', async ({ page }) => {
+    const server = await places(page, [placeOf('home', 'Home')])
+    await remember(page, 'home')
+    let uploads = 0
+    await page.route('**/upload-scan', (route) => {
+      uploads += 1
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-study.glb' }) })
+    })
+    await startArScan(page)
+    await skipCalibration(page)
+    await place(page, [{ label: 'desk', x: -0.6, y: 0.8, z: -8 }, { label: 'monitor', x: 0.6, y: 1.2, z: -8 }])
+    const sheet = await openFinish(page)
+    await sheet.getByLabel('Room name').fill('Study')
+    server.silent = true
+    await saveFrom(sheet)
+    await expect.poll(() => server.asked, { timeout: 20_000 }).toBe(1)
+    const asked = Date.now()
+    // On the phone already, with its room, while the server is still being asked.
+    expect(await scansKept(page)).toEqual([{ state: 'uploading', room: 'Study' }])
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saving Study')
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this phone', { timeout: 15_000 })
+    expect(Date.now() - asked).toBeLessThan(13_000)
+    await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Open Study'])
+    expect(uploads).toBe(0)
   })
 
   test('A17d: saved with no connection into a room the place has, Open Kitchen opens the room\'s page', async ({ page }) => {

@@ -15,15 +15,18 @@ import { fileURLToPath } from 'node:url'
 import {
   BACKOFF_FIRST_MS,
   BACKOFF_MAX_MS,
+  MAX_ROOM_TRIES,
   MAX_SYNC_TRIES,
   SYNCED_KEPT,
   UPLOAD_MAX_GLB_BYTES,
   backoffMs,
   createScanOutbox,
   nextRecord,
+  rowRoom,
   scanOutboxStateText,
   uploadKeyOf,
   verdictOf,
+  waitingRoomsOf,
   type CapturedScan,
   type ScanBody,
   type ScanOutboxEnv,
@@ -31,6 +34,7 @@ import {
   type ScanOutboxStore,
 } from '../../../src/capture/scan-outbox.ts'
 import { HELD_RETRY_MS, type QueueNotice } from '../../../src/page-upload-queue.ts'
+import type { NewRoom, RoomAnswer } from '../../../src/project/new-room.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -130,6 +134,8 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
   let now = T0
   let online = options.online ?? true
   const sent: Sent[] = []
+  const asked: NewRoom[] = []
+  let place: (room: NewRoom, call: number) => Promise<RoomAnswer> = async (room) => ({ kind: 'room', areaId: room.area.areaId })
   const notices: QueueNotice[] = []
   const synced: ScanOutboxRecord[] = []
   let answer: (sent: Sent, call: number) => Promise<Response> = async () => json(200, { filename: 'server-1.glb', size: 16, job: 'job-1' })
@@ -141,6 +147,10 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
       const attempt: Sent = { filename, uploadKey, body: scanBody, progress: onProgress !== undefined }
       sent.push(attempt)
       return answer(attempt, sent.length)
+    },
+    addRoom: async (room) => {
+      asked.push(room)
+      return place(room, asked.length)
     },
     online: () => online,
     now: () => now,
@@ -158,6 +168,7 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
     outbox,
     memory,
     sent,
+    asked,
     notices,
     synced,
     setOnline: (value: boolean) => {
@@ -168,6 +179,9 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
     },
     answerWith: (fn: (sent: Sent, call: number) => Promise<Response>) => {
       answer = fn
+    },
+    placeAnswers: (fn: (room: NewRoom, call: number) => Promise<RoomAnswer>) => {
+      place = fn
     },
   }
 }
@@ -805,4 +819,162 @@ test('Discard reports a failed deletion and keeps the walk from uploading while 
   await h.outbox.discardAutosaves('entry-1')
   assert.equal(h.memory.rows.size, 0)
   assert.equal(h.memory.bodies.size, 0)
+})
+
+// ── A scan that brings its room (wave 29, 0009) ───────────────────────────────────────────────────
+
+const STUDY: NewRoom = { projectId: 'home', area: { areaId: 'area-study', name: 'Study', kind: 'room', parentAreaId: null } }
+
+/** A walk saved into a room its place doesn't have: its sidecar names the room's id and it brings the room. */
+const roomScan = (overrides: Partial<CapturedScan> = {}): CapturedScan => ({
+  ...scan('a'),
+  newRoom: STUDY,
+  body: { ...body(16, 'a'), metadata: JSON.stringify({ scanName: 'room-scan-a', projectId: 'home', areaId: 'area-study' }) },
+  ...overrides,
+})
+
+const sentRoom = (sent: Sent): unknown => (JSON.parse(sent.body.metadata) as { areaId: unknown }).areaId
+
+test('a scan is on the phone before its place is asked for the room and is sent once the place has it', async () => {
+  const h = harness()
+  let keptWhenAsked = -1
+  h.placeAnswers(async (room) => {
+    keptWhenAsked = h.memory.bodies.size
+    assert.equal(h.sent.length, 0, 'the room comes first')
+    return { kind: 'room', areaId: room.area.areaId }
+  })
+  const scanned = roomScan()
+  assert.deepEqual(await h.outbox.capture(scanned), { outcome: 'uploaded', filename: 'server-1.glb' })
+  assert.equal(keptWhenAsked, 1)
+  assert.deepEqual(h.asked, [STUDY])
+  assert.equal(h.sent[0]!.body.metadata, scanned.body.metadata, 'the bytes are the ones captured')
+})
+
+test('saved offline, the room waits with its scan, through a restart and both go when the phone is back', async () => {
+  const first = harness({ online: false })
+  assert.equal((await first.outbox.capture(roomScan())).outcome, 'queued')
+  assert.equal(first.asked.length, 0)
+  const second = harness({ store: first.memory })
+  assert.deepEqual(waitingRoomsOf(await second.outbox.list()), [STUDY], 'Home can draw it and the list can name it')
+  await second.outbox.start()
+  await settle()
+  assert.deepEqual(second.asked, [STUDY])
+  assert.equal(sentRoom(second.sent[0]!), 'area-study')
+  const rows = await second.outbox.list()
+  assert.equal(rows[0]!.state, 'synced')
+  assert.deepEqual(waitingRoomsOf(rows), [], 'the place has the room now')
+})
+
+test('a place that does not answer keeps the scan and its room, however many tries it takes and nothing is sent', async () => {
+  const h = harness()
+  h.placeAnswers(async () => ({ kind: 'not-now', status: 0 }))
+  assert.equal((await h.outbox.capture(roomScan())).outcome, 'queued')
+  for (let i = 0; i < 6; i += 1) {
+    h.advance(60 * 60_000)
+    await h.outbox.flush('timer')
+  }
+  const [row] = await h.outbox.list()
+  assert.equal(h.asked.length, 7)
+  assert.equal(h.sent.length, 0)
+  assert.equal(row!.reason, 'could not reach the server')
+  assert.equal(rowRoom(row!), 'area-study')
+  h.placeAnswers(async () => { throw new TypeError('Failed to fetch') })
+  await h.outbox.flush('online')
+  assert.equal((await h.outbox.list())[0]!.state, 'queued', 'a request that throws is no answer')
+})
+
+test('a place that takes longer than 10 s to answer is not waited for', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = harness()
+  h.placeAnswers(() => new Promise(() => {}))
+  let result: Awaited<ReturnType<typeof h.outbox.capture>> | null = null
+  const saving = h.outbox.capture(roomScan()).then((value) => { result = value })
+  for (let i = 0; i < 50; i += 1) await Promise.resolve()
+  assert.equal(h.memory.bodies.size, 1, 'the scan is on the phone all the while')
+  assert.equal(h.asked.length, 1)
+  t.mock.timers.tick(9_999)
+  for (let i = 0; i < 50; i += 1) await Promise.resolve()
+  assert.equal(result, null)
+  t.mock.timers.tick(1)
+  await saving
+  assert.deepEqual(result, { outcome: 'queued', localId: `scan-${T0}-1` })
+  assert.equal(h.sent.length, 0)
+})
+
+test('a place that wants a sign-in holds the scan for it, uncounted, with its room', async () => {
+  const h = harness()
+  h.placeAnswers(async () => ({ kind: 'not-now', status: 401 }))
+  const result = await h.outbox.capture(roomScan())
+  assert.equal(result.outcome === 'queued' && result.heldForSignIn, true)
+  assert.equal((await h.outbox.list())[0]!.attempts, 0)
+  h.placeAnswers(async (room) => ({ kind: 'room', areaId: room.area.areaId }))
+  await h.outbox.flush('retry')
+  assert.equal(sentRoom(h.sent[0]!), 'area-study')
+})
+
+test('the place\'s own room of that name takes the scan and every try of it sends the same bytes', async () => {
+  const h = harness()
+  h.placeAnswers(async () => ({ kind: 'room', areaId: 'area-theirs' }))
+  h.answerWith(async () => json(503, {}))
+  await h.outbox.capture(roomScan())
+  assert.equal(rowRoom((await h.outbox.list())[0]!), 'area-theirs')
+  assert.deepEqual(waitingRoomsOf(await h.outbox.list()), [], 'no second Study is drawn')
+  h.answerWith(async () => json(200, { filename: 'server-1.glb' }))
+  h.advance(60 * 60_000)
+  await h.outbox.flush('timer')
+  assert.equal(h.asked.length, 1, 'the place is asked once')
+  assert.deepEqual(h.sent.map(sentRoom), ['area-theirs', 'area-theirs'])
+  assert.equal(h.sent[0]!.body.metadata, h.sent[1]!.body.metadata, 'so the server knows the second for a repeat')
+})
+
+test('a place that is gone, or takes no rooms from this account, still gets the scan, with no room', async () => {
+  const h = harness()
+  h.placeAnswers(async () => ({ kind: 'none' }))
+  assert.equal((await h.outbox.capture(roomScan())).outcome, 'uploaded')
+  assert.equal(sentRoom(h.sent[0]!), null)
+  assert.equal(rowRoom((await h.outbox.list())[0]!), null)
+})
+
+test('a server that can read the place and not write it gets the scan with no room on the third try', async () => {
+  const h = harness()
+  h.placeAnswers(async () => ({ kind: 'not-written', status: 500 }))
+  assert.equal((await h.outbox.capture(roomScan())).outcome, 'queued')
+  assert.equal((await h.outbox.list())[0]!.reason, 'the server could not add its room (500)')
+  for (let i = 1; i < MAX_ROOM_TRIES; i += 1) {
+    assert.equal(h.sent.length, 0)
+    h.advance(60 * 60_000)
+    await h.outbox.flush('timer')
+  }
+  assert.equal(h.asked.length, MAX_ROOM_TRIES)
+  assert.equal(sentRoom(h.sent[0]!), null)
+  assert.equal((await h.outbox.list())[0]!.state, 'synced')
+})
+
+test('with no copy on the phone, the room is asked for and the one upload follows, or the save fails and the walk stays open', async () => {
+  const full = () => {
+    const h = harness()
+    h.memory.store.add = async () => { throw new Error('QuotaExceededError') }
+    return h
+  }
+  const taken = full()
+  assert.equal((await taken.outbox.capture(roomScan())).outcome, 'uploaded')
+  assert.deepEqual([taken.asked.length, sentRoom(taken.sent[0]!)], [1, 'area-study'])
+  const silent = full()
+  silent.placeAnswers(async () => ({ kind: 'not-now', status: 0 }))
+  assert.deepEqual(await silent.outbox.capture(roomScan()), { outcome: 'failed', reason: 'could not reach the server', localId: null })
+  assert.equal(silent.sent.length, 0)
+  const broken = full()
+  broken.placeAnswers(async () => ({ kind: 'not-written', status: 500 }))
+  assert.equal((await broken.outbox.capture(roomScan())).outcome, 'uploaded', 'the only copy is never held back for a room')
+  assert.equal(sentRoom(broken.sent[0]!), null)
+})
+
+test('a row is filed once, while it is being sent and only when it brings a room', () => {
+  const sending = row({ state: 'uploading', newRoom: STUDY })
+  const filed = nextRecord(sending, { type: 'filed', areaId: 'area-study', at: T0 + 1 })
+  assert.equal(filed.filedIn, 'area-study')
+  assert.throws(() => nextRecord(filed, { type: 'filed', areaId: null, at: T0 + 2 }), /filed is not a change/)
+  assert.throws(() => nextRecord(row({ state: 'queued', newRoom: STUDY }), { type: 'filed', areaId: null, at: T0 }), /filed is not a change/)
+  assert.throws(() => nextRecord(row({ state: 'uploading' }), { type: 'filed', areaId: null, at: T0 }), /filed is not a change/)
+  assert.equal(rowRoom(row()), undefined, 'a scan that brings none is where its entry says')
 })

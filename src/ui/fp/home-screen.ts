@@ -20,6 +20,7 @@ import type { ServerCheck } from '../server-setting.ts'
 import { createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
 import type { ProjectStore } from '../../project/project-store.ts'
+import { type NewRoom, withRoom } from '../../project/new-room.ts'
 import { putPlaceChange, type PlaceSend } from '../../project/place-write.ts'
 import { readPlaceScans, readPlaceWorld } from '../server-library.ts'
 import { confirmSheet } from './confirm.ts'
@@ -67,8 +68,10 @@ export interface HomeScreenOptions {
   serverName(): string
   /** The scans this phone keeps and hasn't sent, by place and room. */
   waiting(): Promise<WaitingScan[]>
-  /** `POST /projects` with this body, never queued; null when it couldn't be sent. */
-  sendNewPlace(body: string): Promise<Response | null>
+  /** The rooms those scans bring, which their places may not have yet. */
+  waitingRooms?: () => Promise<readonly NewRoom[]>
+  /** `POST /projects` with this body, never queued; null when it couldn't be sent or `signal` gave up on it. */
+  sendNewPlace(body: string, signal?: AbortSignal): Promise<Response | null>
   /** A PATCH to this path with an empty body; null when it couldn't be sent. */
   patch(path: string): Promise<Response | null>
   /** Runs each time the switcher opens. */
@@ -157,13 +160,14 @@ export interface HomeScreen {
    * this walk, or null when none was. Home's place stays as it is.
    */
   pickPlace(current: Project | null): Promise<Project | null>
-  /** The place a first save makes (0009): Home, of the type Home. Null when it couldn't be made. */
-  createHome(): Promise<Project | null>
+  /** The place a first save makes (0009): Home, of the type Home. Null when it couldn't be made, or `signal` gave up on it. */
+  createHome(signal?: AbortSignal): Promise<Project | null>
   /**
-   * A new room in a place (0009): the place with one more area, a room under its site, written whole. Resolves with the
-   * place as saved and the room's area, or null when it couldn't be written.
+   * A new room in a place, now: the place with one more area, a room under its site, written whole. For Tripod, Video and
+   * Photos, whose requests name a room the server has (0014). A walk's room goes with its scan (src/project/new-room.ts).
+   * Resolves with the place as saved, or null when it couldn't be written.
    */
-  addRoom(place: Project, name: string): Promise<{ place: Project, areaId: string } | null>
+  addRoom(place: Project, area: PlaceArea): Promise<Project | null>
   /** The Room page (A18, 0011) for one of Home's rooms. */
   openRoom(room: HomeRoom): void
   /**
@@ -399,7 +403,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       render()
       return
     }
-    const listing = await listPlaces(store)
+    const listing = await listPlaces(store, undefined, options.waitingRooms)
     if (run !== reading) return
     places = listing.places
     offline = listing.offline
@@ -689,26 +693,22 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     })
   })
 
-  const createHome = async (): Promise<Project | null> => {
-    const made = await createPlace(FIRST_PLACE_NAME, 'home', options.sendNewPlace, store, options.newPlacePose?.() ?? null).catch(() => null)
+  const createHome = async (signal?: AbortSignal): Promise<Project | null> => {
+    const send = (body: string): Promise<Response | null> => options.sendNewPlace(body, signal)
+    const made = await createPlace(FIRST_PLACE_NAME, 'home', send, store, options.newPlacePose?.() ?? null).catch(() => null)
     if (!made?.ok) return null
     listNew(made.place)
     return made.place
   }
 
-  const addRoom = async (place: Project, name: string): Promise<{ place: Project, areaId: string } | null> => {
-    const areaId = `area-${crypto.randomUUID()}`
-    const response = await putPlaceChange(options.putPlace, place, (base) => {
-      const site = (base.areas ?? []).find((area) => area.kind === 'site')
-      const room: PlaceArea = { areaId, name, kind: 'room', parentAreaId: site?.areaId ?? null }
-      return withoutAccess({ ...base, areas: [...(base.areas ?? []), room] })
-    }).catch(() => null)
+  const addRoom = async (place: Project, room: PlaceArea): Promise<Project | null> => {
+    const response = await putPlaceChange(options.putPlace, place, (base) => withoutAccess(withRoom(base, room))).catch(() => null)
     const saved = response ? await readCreatedPlace(response) : null
-    if (!saved?.ok || !(saved.place.areas ?? []).some((area) => area.areaId === areaId)) return null
+    if (!saved?.ok || !(saved.place.areas ?? []).some((area) => area.areaId === room.areaId)) return null
     const next: Project = { ...saved.place, ...(place.access ? { access: place.access } : {}) }
     places = places.map((candidate) => (candidate.projectId === next.projectId ? next : candidate))
     await store?.updateProject({ ...next }).catch(() => undefined)
-    return { place: next, areaId }
+    return next
   }
 
   /** The phone's copy of a place's things, when Home has nothing better (offline, or before the inventory answers). */
