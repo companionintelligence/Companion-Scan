@@ -119,6 +119,8 @@ let mode: Mode = 'room',
   frontCut = false,
   openRoof = false,
   section: Section = 'open'
+// Reveal the selected ceiling without changing the user's normal cutaway preference.
+const roofHidden = () => mode === 'room' && openRoof && selected?.tag !== 'CEILING'
 const facts = (s: Space) =>
   [
     s.bundle?.scale === 'relative'
@@ -300,7 +302,7 @@ function openSpace(s: Space, m: Mode) {
             ? 'points'
             : 'plan'
   before = false
-  section = 'open'
+  section = mode === 'points' && s.height && selected?.tag === 'CEILING' ? 'ceiling' : 'open'
   el('workspace').className = ''
   el('title').textContent = s.name
   el('subtitle').textContent =
@@ -328,9 +330,10 @@ function choose(a?: Anchor) {
   selected = a
   if (a) role = a.role
   if ((mode === 'video' || mode === 'live') && a) mode = 'plan'
-  if (mode === 'points' && a?.tag === 'CEILING') section = 'ceiling'
+  if (mode === 'points' && room.height && a?.tag === 'CEILING') section = 'ceiling'
   else if (section === 'ceiling' && a?.tag !== 'CEILING') section = 'open'
   if (scene) {
+    if (mode === 'room') scene.cut(frontCut, roofHidden())
     scene.section(section)
     scene.select(a)
     if (section === 'ceiling') scene.reset(true)
@@ -402,11 +405,9 @@ function viewControls() {
   if (!s) return
   if (mode === 'room' || mode === 'points' || mode === 'bounds') {
     const reset = button('Reset', () => {
-      selected = undefined
+      if (selected) return choose()
       scene?.select()
       if (section === 'ceiling') scene?.reset(true)
-      renderList()
-      updateUrl()
     })
     controls.append(
       button('−', () => scene?.zoom(0.8)),
@@ -420,11 +421,12 @@ function viewControls() {
           button(
             'Hide ceiling',
             () => {
-              openRoof = !openRoof
-              scene?.cut(frontCut, openRoof)
+              openRoof = !roofHidden()
+              if (selected?.tag === 'CEILING') return choose()
+              scene?.cut(frontCut, roofHidden())
               viewControls()
             },
-            openRoof,
+            roofHidden(),
           ),
         )
       controls.append(
@@ -432,7 +434,7 @@ function viewControls() {
           'Cut away front',
           () => {
             frontCut = !frontCut
-            scene?.cut(frontCut, openRoof)
+            scene?.cut(frontCut, roofHidden())
             viewControls()
           },
           frontCut,
@@ -701,11 +703,11 @@ async function view(keepPose = false, planFallback = false) {
       viewControls()
     }
     scene.size(dots)
-    scene.cut(mode === 'room' && frontCut, mode === 'room' && openRoof)
+    scene.cut(mode === 'room' && frontCut, roofHidden())
     scene.section(section)
     scene.select(selected)
     if (section === 'ceiling') scene.reset(true)
-    if (pose) scene.restore(pose)
+    else if (pose) scene.restore(pose)
     notice.hidden = true
     if (s.bundle) {
       const b = s.bundle
@@ -838,10 +840,16 @@ async function start() {
     showAll(requested)
     return
   }
-  const s =
-    data.find((r) => r.key === params.get('room')) ?? data.find((r) => r.key === 'LivingRoom') ?? data[0]
-  if (!s || params.get('view') === 'all' || (!lab && !params.get('room'))) {
+  const keyFromLink = params.get('room')
+  const s = keyFromLink
+    ? data.find((r) => r.key === keyFromLink)
+    : data.find((r) => r.key === 'LivingRoom') ?? data[0]
+  if (!s || requested === 'all' || (!lab && !keyFromLink)) {
     showAll()
+    if (!s && keyFromLink && requested !== 'all') {
+      el('title').textContent = 'Room unavailable'
+      el('subtitle').textContent = 'Check your server and account or choose another space below.'
+    }
     return
   }
   detailField = params.get('field') === 'detail' && !!s.detail
