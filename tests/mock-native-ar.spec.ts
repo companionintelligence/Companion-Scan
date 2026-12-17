@@ -333,6 +333,10 @@ test.describe('native AR runtime', () => {
         await page.locator(`[data-way="${kind}"]:visible`).click()
         await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
       }
+      // A new Place has no marks. Only room walks offer to establish them.
+      const marks = page.locator('#project-calibration-offer')
+      if (kind === 'object') await expect(marks).toBeHidden()
+      else await expect(marks).toBeVisible()
       await openScanMore(page)
       const room = page.locator('#room-model-btn')
       if (kind === 'room') {

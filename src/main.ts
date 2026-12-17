@@ -3668,6 +3668,9 @@ async function main() {
     const calibrationEpoch = scanFrameEpochs.currentEpoch
     // Whether the place had marks as the walk began: a later room finds them, and lining up with them is said (A25b2).
     const hadMarks = selectedProject.spatialFrame?.method === 'two-point-ground'
+    // A standalone object does not establish the first room in a Place.
+    // Keep existing marks and tracking-loss recovery available.
+    if (walkKind === 'object' && !hadMarks && !options.afterTrackingLoss) return false
     const placeName = selectedProject.name
     const calibration = await runProjectCalibration({
       provider,
@@ -3675,7 +3678,7 @@ async function main() {
       placeName,
       offerMarks: true,
       afterTrackingLoss: options.afterTrackingLoss === true,
-      context: () => contextText(selectedProject?.name ?? null, helperProjectId !== null),
+      context: () => contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object'),
       hitTest: async (x, y) => asyncHitTest
         ? await asyncHitTest(x, y)
         : provider.hitTest(x, y),
@@ -3962,7 +3965,7 @@ async function main() {
       sending,
       coach: line,
       hint: heldHint,
-      context: contextText(selectedProject?.name ?? null, helperProjectId !== null),
+      context: contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object'),
       things: walkDetections().size,
       verdict: verdictShown,
       points: pointCloud.count,
@@ -4049,7 +4052,7 @@ function showCameraLoading(place: string | null): void {
     sending: 'none',
     coach: { id: 'loading', text: headsetGuidance() ? HEADSET_COACH.loading : COACH_COPY.loading, kind: 'start', icon: 'spinner' },
     hint: null,
-    context: contextText(place, helperProjectId !== null),
+    context: contextText(place, helperProjectId !== null, walkKind === 'object'),
     things: 0,
     verdict: 'needs-rescan',
     points: 0,
