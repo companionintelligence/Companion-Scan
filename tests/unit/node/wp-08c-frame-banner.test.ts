@@ -515,7 +515,7 @@ test('source shape: the editor draws the layer from its scan list, refresh and l
   const html = readFileSync(join(ROOT, 'viewer.html'), 'utf8')
   for (const id of ['frame-banner', 'frame-previous-toggle', 'frame-previous-status', 'frame-reference-section']) assert.match(html, new RegExp(`id="${id}"`), id)
   assert.match(html, /<input type="checkbox" id="frame-previous-toggle" class="layer-toggle" checked \/>/, 'on by default')
-  assert.match(html, /<div id="frame-banner" class="frame-banner" role="status" hidden><\/div>/, 'the banner is a status: a screen reader is told when it changes')
+  assert.match(html, /<div id="frame-banner" class="ed-note" role="status" hidden><\/div>/, 'the banner is a status: a screen reader is told when it changes')
   // A scan of a previous reference is set apart by its heading and a quieter name. The whole row is not dimmed: that left the chip and
   // the meta text below the contrast a small text needs, and overrode the timeline's own dimming of a scan outside the window.
   const viewerCss = readFileSync(join(ROOT, 'public/styles/app.css'), 'utf8')
