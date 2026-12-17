@@ -8,7 +8,7 @@ reconstruction from a stream of RGB keyframes.
 The integration adds a new `lingbot-map-reconstruct` world-job type that
 spawns a Python worker over a session's keyframe directory and lands three
 sibling artifacts plus a quantised `.lingbot.glb` sidecar that the Companion
-Scan Spatial Editor can load alongside the original SLAM scan.
+Scan Editor can load alongside the original SLAM scan.
 
 ## Architecture
 
@@ -30,7 +30,7 @@ Mobile app   ──upload .glb──►  API server   ──fork──►  scrip
                        <scan>.lingbot.glb in SCANS_DIR
                                   │
                                   ▼
-                          Spatial Editor overlay
+                          editor overlay
                           (src/viewer/lingbot-map.ts)
 ```
 
@@ -227,7 +227,7 @@ trained on the result.
 
 ## Triggering a reconstruction from the editor
 
-1. Open the Companion Scan Spatial Editor (`/editor?project=<id>`).
+1. Open the Companion Scan Editor (`/editor?project=<id>`).
 2. Select a scan that has streamed keyframes.
 3. In the right drawer, use **Reconstruct**. It queues the
    `LingBot-Map reconstruct` step for the selected scan.
@@ -244,16 +244,9 @@ trained on the result.
    - `lingbot-map-reconstruction` (manifest + PLY + poses)
    - `lingbot-map-glb` (the optimised `.lingbot.glb` sidecar)
 
-6. Switch to the **Layers** tab. The new `LingBot-Map Reconstruction`
-   section starts empty until a reconstruction lands.
-
-![Layers panel — controls visible, awaiting a run](lingbot-map/screenshots/viewer-lingbot-panel.png)
-
-7. After the job completes the panel reports the point + pose counts and
-   the toggles drive overlay visibility on the selected scan without a
-   reload.
-
-![Layers panel — overlay loaded](lingbot-map/screenshots/viewer-lingbot-panel-loaded.png)
+6. After the job completes, **Show** offers the 3D model. The **LingBot-Map** section, under **Advanced** on the
+   scan's page, has the point and pose counts, the switches for the points and the
+   camera's path and the downloads.
 
 ## Triggering a reconstruction from curl
 
@@ -301,8 +294,8 @@ LAS 1.2 file of one of the scan's stored clouds (`lingbot-map` when no source is
 named). It is made on request by `server/point_cloud_las.ts`, with no library,
 and nothing is stored. It is under `/scans`, so the session guard covers it as it
 covers the scan itself, and the answer is not cached
-(`tests/unit/server/point_cloud_las_server.test.ts`). In the editor, the Layers
-tab's LingBot-Map section offers **Download LAS** once a reconstruction has loaded
+(`tests/unit/server/point_cloud_las_server.test.ts`). In the editor,
+the **LingBot-Map** section (the scan's page, **Advanced**) offers **Download LAS** once a reconstruction has loaded
 and **Download live-scan LAS** for a scan whose upload recorded points
 (`tests/unit/server/point_cloud_las_links.test.ts`,
 `tests/mock-point-cloud-las.spec.ts`).

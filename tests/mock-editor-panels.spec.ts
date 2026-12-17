@@ -46,12 +46,10 @@ for (const size of WINDOWS) {
       await expect(rows(page)).toHaveCount(5)
     })
 
-    test('finds a thing in the whole home, and its row goes to its room', async ({ page }) => {
+    test('lists the things of the whole home and a row goes to its room', async ({ page }) => {
       await sampleHome(page)
       await openSampleHome(page)
       await page.locator('#tab-btn-things').click()
-      await page.locator('#catalogue-search').fill('frid')
-      await expect(rows(page, 'things')).toHaveCount(1)
       await row(page, 'Fridge', 'things').click()
       await expect(head(page)).toHaveText('Kitchen')
       await expect(page.locator('.label3d.is-picked')).toHaveText('Fridge')

@@ -124,17 +124,18 @@ test('the editor loads the new server even if the dialog closes while it is test
     await expect(dialog.getByRole('status')).toContainText('Saved. Testing')
     const reload = page.waitForEvent('framenavigated', { predicate: f => f === page.mainFrame(), timeout: 30_000 })
     await Promise.all([reload, dialog.getByRole('button', { name: 'Close' }).tap()])
-    await expect(page.locator('#shell-server-link')).toContainText(new URL(SERVER).host, { timeout: 30_000 })
+    await expect(page.locator('#account-menu .ed-menu')).toContainText(`Scan server: ${new URL(SERVER).host}`, { timeout: 30_000 })
     await expect(page.locator('.scan-item')).toHaveCount(0)
-    await page.locator('#workspace-menu summary').tap()
+    await page.locator('#rest-menu > summary').tap()
+    await page.locator('#rest-menu [data-opens="account-menu"]').tap()
     await expect(page.locator('#shell-server-link')).toBeVisible()
-    expect(await page.locator('.workspace-menu-panel').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+    expect(await page.locator('#account-menu .ed-menu').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
   } finally {
     release()
   }
 })
 
-test('an empty Place\'s button, the sheets\' buttons and Navigate fit on phones', async ({ page }) => {
+test('an empty Place\'s button, the sheets\' buttons and the top bar fit on phones', async ({ page }) => {
   await mockTinyPlace(page, [])
   await openTinyPlace(page, 0)
   await expect(page.locator('.placeholder-action')).toBeVisible({ timeout: 30_000 })
@@ -142,7 +143,6 @@ test('an empty Place\'s button, the sheets\' buttons and Navigate fit on phones'
   await expect(page.locator('#sidebar-reopen-tab')).toBeVisible({ timeout: 30_000 })
   for (const [width, height] of [[320, 568], [360, 640], [393, 852], [568, 320]] as const) {
     await page.setViewportSize({ width, height })
-    expect.soft(await page.locator('#hud-controls').evaluate(el => el.scrollHeight - el.clientHeight), 'view toggles at ' + width).toBe(0)
     const action = page.locator('.placeholder-action')
     // Centre and corners must reach the action itself, even beside the floating scale.
     expect.soft(await action.evaluate(el => {
@@ -152,13 +152,14 @@ test('an empty Place\'s button, the sheets\' buttons and Navigate fit on phones'
     }), 'Scan this Place at ' + width).toBe(true)
     // With nothing picked there is no second sheet to open.
     await expect(page.locator('#details-reopen-tab')).toBeHidden()
-    expect.soft(await page.locator('#workspace-menu summary').evaluate(el => el.scrollWidth - el.clientWidth), 'Navigate at ' + width).toBe(0)
-    // An empty Place has a capture prompt instead of a 3D tools row.
-    await expect(page.locator('#tool-dock')).toBeHidden()
+    expect.soft(await page.locator('#top-toolbar').evaluate(el => el.scrollWidth - el.clientWidth), 'the top bar at ' + width).toBe(0)
+    // An empty Place has a capture prompt instead of the tools. Show stays, with External splat in it.
+    await expect(page.locator('#btn-plan')).toBeHidden()
+    await expect(page.locator('#show-menu > summary')).toBeVisible()
   }
 })
 
-test('the View menu and the left panel\'s tabs fit on phones, tablets and computers', async ({ page }) => {
+test('Show and the left panel\'s tabs fit on phones, tablets and computers', async ({ page }) => {
   await mockTinyPlace(page, [{ id: 'loft', name: 'Loft', capturedAt: '2026-12-01T00:00:00.000Z' }])
   await openTinyPlace(page, 1)
   await tinyPlaceLoaded(page)
@@ -166,10 +167,10 @@ test('the View menu and the left panel\'s tabs fit on phones, tablets and comput
   for (const [width, height] of [[320, 568], [393, 852], [820, 1180], [1366, 830]] as const) {
     await page.setViewportSize({ width, height })
     await expect(page.locator('#sidebar-tabs .ed-tab:visible').first()).toBeVisible()
-    await page.locator('#view-menu > summary').tap()
-    const panel = page.locator('.view-menu-panel')
+    await page.locator('#show-menu > summary').tap()
+    const panel = page.locator('#show-panel')
     await expect(panel).toBeVisible()
-    expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth), 'View at ' + width).toBe(0)
+    expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth), 'Show at ' + width).toBe(0)
     await page.keyboard.press('Escape')
     await expect.poll(() => page.locator('#sidebar-tabs .ed-tab:visible').evaluateAll(labels =>
       labels.filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent)

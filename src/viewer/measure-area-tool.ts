@@ -1,14 +1,14 @@
 /**
- * Area and angle measurement in the World Scan Editor: picking, the drawn outline and the panel. The geometry, the
- * units and the panel's words are in `./measure-area.ts`.
+ * Area and angle measurement in the World Scan Editor: picking, the drawn outline and its numbers. The geometry and the
+ * units are in `./measure-area.ts` and the strip it is worked from in `./measure-strip.ts`.
  *
  * It picks meshes and point clouds only, so a trained splat cannot be picked. It passes over anything not drawn (the
  * raycaster ignores `visible`), the splat renderer's quad at the origin, the transform gizmo, both tools' own overlays,
  * the placed-object markers, the alignment check preview and the RGB frame pictures. The distance tool (`./measure.ts`)
  * picks by the same rule, `isPickable`.
  *
- * `installAreaMeasure` wires the button, the panel, the viewport clicks and the keys by itself, so viewer.ts only hands
- * it the scene, the camera and the world's scans. The two measuring tools are never on together.
+ * `installAreaMeasure` wires the numbers, the viewport clicks and the keys by itself, so viewer.ts only hands it the scene,
+ * the camera and the world's scans. The two measuring tools are never on together (`setMeasuring`, viewer.ts).
  *
  * Exposed as `window.__areaMeasureTool` in a dev build opened with `?mock=editor` only, like `__measureTool`.
  */
@@ -28,10 +28,13 @@ import {
   type PolygonMeasurement,
 } from './measure-area.ts'
 import type { EditPatch, ScanManifest } from '../world/types.ts'
+import { measureWords } from '../ui/fp/view-copy.ts'
+import { aimRay } from './view-ray.ts'
 
 const MARKER_RADIUS = 0.025
 const POINTS_THRESHOLD = 0.06
-const COLOR = 0x72ddd4
+// The design's sage, as the distance line's.
+const COLOR = 0xc5e8dc
 const CROSSED_COLOR = 0xff5c5c
 /** How near point 1, in screen pixels, a click closes the outline. Wider under a finger. */
 export const CLOSE_PX = 12
@@ -136,7 +139,9 @@ export class AreaMeasureTool {
   private _group: THREE.Group | null = null
   private _scene: THREE.Scene | null = null
   private _raycaster = new THREE.Raycaster()
-  /** Called after every change to what is picked. */
+  /** Where a picked point is put, when not where the click landed: on the floor in Plan (viewer.ts). */
+  level: (point: THREE.Vector3) => THREE.Vector3 = (point) => point
+  /** Called after every change to what is picked and when the tool goes on or off. */
   onChange: () => void = () => {}
 
   private readonly getScene: () => THREE.Scene | null
@@ -172,11 +177,8 @@ export class AreaMeasureTool {
     return this._closed ? measurePolygon(this._picked.map((p) => p.position)) : null
   }
 
-  /** The page's pointer is a finger, so the prompts say "tap". */
-  touch = false
-
   view(): AreaView {
-    return areaView(this._picked.map((p) => p.position), this._picked.map((p) => p.source), this._closed, this.touch)
+    return areaView(this._picked.map((p) => p.position), this._picked.map((p) => p.source), this._closed)
   }
 
   setActive(active: boolean): void {
@@ -226,7 +228,7 @@ export class AreaMeasureTool {
       return 'closed'
     }
 
-    this._raycaster.setFromCamera(new THREE.Vector2(click.ndx, click.ndy), click.camera)
+    aimRay(this._raycaster, click.ndx, click.ndy, click.camera)
     const hit = this._raycaster.intersectObjects(scene.children, true).find((h) => isPickable(h.object))
     this._missed = !hit
     if (!hit) {
@@ -238,11 +240,12 @@ export class AreaMeasureTool {
       this._closed = false
     }
     const last = this._picked[this._picked.length - 1]
-    if (last && last.position.distanceTo(hit.point) <= SAME_POINT) {
+    const position = this.level(hit.point.clone())
+    if (last && last.position.distanceTo(position) <= SAME_POINT) {
       this.onChange()
       return 'repeated'
     }
-    this._picked.push({ position: hit.point.clone(), source: describeHit(hit.object, this.scanOf, this.edits) })
+    this._picked.push({ position, source: describeHit(hit.object, this.scanOf, this.edits) })
     this._scene = scene
     this._redraw()
     return 'added'
@@ -307,6 +310,8 @@ export interface AreaMeasureHost extends ObjectEdits {
   /** The transform gizmo: a press on one of its handles is a gizmo gesture, not a pick. */
   getGizmo: () => { axis: string | null } | null
   scanOf: ScanLookup
+  /** What is picked changed, or the tool went on or off. */
+  changed: () => void
   /** Set `window.__areaMeasureTool`. */
   testHooks: boolean
 }
@@ -326,20 +331,12 @@ function lines(into: HTMLElement, text: readonly string[], className: string): v
   }))
 }
 
-/** Wire the area tool to the editor page (viewer.html `#btn-measure-area`, `#measure-area-panel`). */
+/** Wire the area tool to the editor page: its numbers (viewer.html `#measure-area-results`), clicks and keys. */
 export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
   const tool = new AreaMeasureTool(host.getScene, host.scanOf, host)
-  tool.touch = window.matchMedia?.('(pointer: coarse)').matches ?? false
   const viewport = element('viewport')
   const canvas = element<HTMLCanvasElement>('viewer-canvas')
-  const button = element<HTMLButtonElement>('btn-measure-area')
-  const distanceButton = element<HTMLButtonElement>('btn-measure')
-  const panel = element('measure-area-panel')
-  const status = element('measure-area-status')
   const results = element('measure-area-results')
-  const closeButton = element<HTMLButtonElement>('measure-area-close')
-  const undoButton = element<HTMLButtonElement>('measure-area-undo')
-  const clearButton = element<HTMLButtonElement>('measure-area-clear')
   const floorPlan = element('measure-area-floor-plan')
   const planLink = element<HTMLAnchorElement>('floor-plan-download-json')
 
@@ -347,19 +344,15 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
   let frame = 0
 
   const render = (): void => {
-    panel.hidden = !tool.active
-    button.classList.toggle('active', tool.active)
-    button.setAttribute('aria-pressed', String(tool.active))
     const view = tool.view()
-    status.textContent = tool.missed ? `No scan surface under that ${tool.touch ? 'tap' : 'click'}. ` + view.status : view.status
     results.replaceChildren()
     lines(results, view.rows, 'measure-area-row')
     lines(results, view.warnings, 'measure-area-warning')
     lines(results, view.notes, 'measure-area-note')
-    closeButton.disabled = tool.closed || tool.points.length < 3
-    undoButton.disabled = tool.points.length === 0
-    clearButton.disabled = tool.points.length === 0
     rebuildLabels()
+    if (tool.active && frame === 0) tick()
+    void showFloorPlan()
+    host.changed()
   }
 
   /** Pills in the viewport: each point's number (with its angle once closed), and the area in the middle. */
@@ -382,7 +375,7 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
     const unit = measureUnitFor(tool.points.map((p) => p.source))
     const middle = new THREE.Vector3().copy(measurement.plane.centroid)
     // The pill is read on its own, so an area that is only the projection's says so there too.
-    const area = measurement.area === null ? null : formatArea(measurement.area, unit) + (measurement.nonPlanar ? ' (projected)' : '')
+    const area = measurement.area === null ? null : measureWords(formatArea(measurement.area, unit)) + (measurement.nonPlanar ? ' (projected)' : '')
     add(area ?? `Perimeter ${formatLength(measurement.perimeter, unit)}`, middle, 'total')
     placeLabels()
   }
@@ -399,6 +392,7 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
 
   // Runs only while the tool is on: the labels follow the camera, and a replaced scene drops the points.
   const tick = (): void => {
+    frame = 0
     if (!tool.active) return
     tool.syncScene()
     placeLabels()
@@ -406,8 +400,7 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
   }
 
   // The floor plan loaded for the selected scan, read from its own download link. Read only.
-  // Null after a failed read: whatever comes next, another URL or none, replaces the message.
-  let planShown: string | null = ''
+  let planShown = ''
   let planRead = 0
   const showFloorPlan = async (): Promise<void> => {
     const url = tool.active && !planLink.hidden ? planLink.href : ''
@@ -426,7 +419,6 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
       if (!view) throw new Error('the file is not a floor plan')
     } catch (error) {
       if (read !== planRead) return
-      planShown = null
       lines(floorPlan, [`Could not read the floor plan: ${error instanceof Error ? error.message : String(error)}`], 'measure-area-warning')
       floorPlan.hidden = false
       return
@@ -439,23 +431,7 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
   }
   new MutationObserver(() => void showFloorPlan()).observe(planLink, { attributeFilter: ['href', 'hidden'] })
 
-  const setActive = (active: boolean): void => {
-    // The distance tool's own button turns it off, so its state and the HUD line stay its own business.
-    if (active && distanceButton.classList.contains('active')) distanceButton.click()
-    cancelAnimationFrame(frame)
-    tool.setActive(active)
-    if (active) tick()
-    void showFloorPlan()
-  }
-
   tool.onChange = render
-  button.addEventListener('click', () => setActive(!tool.active))
-  distanceButton.addEventListener('click', () => {
-    if (tool.active) setActive(false)
-  })
-  closeButton.addEventListener('click', () => void tool.close())
-  undoButton.addEventListener('click', () => tool.undo())
-  clearButton.addEventListener('click', () => tool.clear())
 
   let press: { x: number; y: number; tolerancePx: number; closePx: number; onGizmo: boolean } | null = null
   // Bubble phase on the viewport: the gizmo's own listener on the canvas has run, so its `axis` is set.
@@ -498,7 +474,7 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
     } else if (event.key === 'Escape') {
       event.preventDefault()
       if (tool.points.length > 0) tool.clear()
-      else setActive(false)
+      else tool.setActive(false)
     }
   })
 

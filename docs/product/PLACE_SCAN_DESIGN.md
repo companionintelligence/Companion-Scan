@@ -118,25 +118,27 @@ GPS alone.
 
 ## Editor Information Architecture
 
-The editor route is `/editor`, branded **Companion Scan Spatial Editor**.
+The editor route is `/editor`, branded **Companion Scan Editor**.
 
 ### Top Bar
 
-- Compact two-line **Companion / Scan** wordmark; on a phone, **Scan** alone, so it fits at the 14 px text floor
-  (`tests/unit/server/editor_text_targets.test.ts`).
-- Connected Companion Intelligence portal account entry point.
-- Current Place name, scan count, layer count, and a finished/total job indicator with a progress bar.
-- **Share** menu with three entries, View only, Comment and Edit, each copying the
-  Place's existing link for that role. The link to the scanner for this Place (it names the Place and, with sign-in on, holds no key) is under Add a room in the left panel. And
-  the owner link is not in the menu. Capability links are scoped to the current Place
-  workspace. Below them, **Connect an AI agent** opens the setup page for the agent MCP
-  server (`/agents.html`, [AGENT_MCP.md](../operations/AGENT_MCP.md)).
-- **View** menu: six layer toggles (camera trail; scanned images & frustums;
-  detected objects; hit points; planes; splats & photogrammetry) with Show all and
-  Hide all, each disabled with its reason when the Place has no data for it; then the
-  GIS map, ground grid, Thing tags, calibration anchors and the layers of the scans. Every visibility control
-  reflects the current scene.
-- Measure and live controls remain direct because they affect the active view.
+- The current Place's name, which opens the list of places and the Place's settings.
+- **Find a thing**, in every room.
+- One line for what the server is making, or what didn't build. It isn't there when nothing is being made.
+- **Undo** and **Save**, while there is something to undo or to save.
+- **Help** and, on a server with sign-in, **Account**.
+- **Share**: a link to look, comment or edit, Companion Memory and the whole Place's files. The link to the scanner
+  for this Place (it names the Place and, with sign-in on, holds no key) is under Add a room in the left panel. The
+  owner link is not in the sheet. Capability links are scoped to the current Place. **Ask an AI** opens the setup page for
+  the agent MCP server (`/agents.html`, [AGENT_MCP.md](../operations/AGENT_MCP.md)).
+
+### Tools
+
+One row over the foot of the view: **Plan**, **Measure**, **Add a thing**, **Show** and **Recenter**. A strip over the
+row says what to click next while one is on.
+
+**Show** is the one place that decides what is drawn: 3D dots, the 3D model or photo-real, a switch for each thing over
+them, which scans and the rarer layers under **More layers**. A switch that can't do anything here is disabled and says why.
 
 ### Left Panel
 
@@ -205,10 +207,10 @@ Layers are source-preserving and individually toggleable.
 A trained Gaussian splat is a sidecar file beside the scan (`<base>.splat.ply`;
 Splat finish adds `.compressed.ply` and `.sog`). The editor shows it through
 **Show trained splat** under Splat tools (Advanced, on a scan's page), whose switch starts on (its box is ticked only over a splat that loaded and is
-not covered by the scan's own Scan layers splat, since a scan shows one of the two), and the View
-menu's **Splats & photogrammetry** switch drives the same setting
+not covered by the scan's own Scan layers splat, since a scan shows one of the two), and
+**Photo-real** in Show drives the same setting
 (`tests/unit/node/wp-splat-panel-wiring.test.ts`,
-`tests/unit/node/view_layers.test.ts`). The manifest's splat row says the same:
+`tests/unit/node/editor_tools.test.ts`). The manifest's splat row says the same:
 `visibleByDefault` is true (`tests/unit/server/layers.test.ts`). It is never a
 layer inside the GLB: the nodes the exporter writes are listed in
 `tests/unit/node/glb_provenance.test.ts` (a kept LiDAR layer adds its own group,
@@ -221,9 +223,9 @@ The manifest knows these layer types (`LAYER_ORDER`, `src/world/layers.ts`):
 `mesh`, `floor`, `detections`, `labels`, `cameraPath`), and `depth`,
 `semanticMasks` and `splat` start as reserved entries, with source `future` and
 no count. A scan that kept the LiDAR layer has a seventh: its `depth` entry is in
-the GLB, with source `glb` and a count (`tests/unit/server/layers.test.ts`). The
-editor lists no row for `semanticMasks`, because it draws none, and a `depth` row
-only for a Place with a scan that kept that layer
+the GLB, with source `glb` and a count (`tests/unit/server/layers.test.ts`). Show
+has no switch for `semanticMasks`, because nothing draws them and one for LiDAR points
+only in a Place with a scan that kept that layer
 (`tests/unit/server/editor_layer_rows.test.ts`). New processors add a layer or
 sidecar; they never replace raw capture.
 

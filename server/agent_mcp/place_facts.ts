@@ -551,7 +551,7 @@ export function placeObjects(
       for (const { input, likes } of measured) if (likes.length > 0 && !matchedScans.has(input.scan.scanId)) scansNotMatched.push(input.scan.scanId)
       const unmatched = scansNotMatched.length
       if (unmatched > 0) {
-        notes.push(`${unmatched} placed scan${unmatched === 1 ? ' was' : 's were'} added after this Place's objects were last matched, so ${unmatched === 1 ? 'its objects are' : 'their objects are'} not counted yet: the Spatial Editor's Understand step matches them.`)
+        notes.push(`${unmatched} placed scan${unmatched === 1 ? ' was' : 's were'} added after this Place's objects were last matched, so ${unmatched === 1 ? 'its objects are' : 'their objects are'} not counted yet: the editor's Understand step matches them.`)
       }
     } else {
       const result = withStableIds(runThingCorrespondence({ worldId: world.worldId, things: [], thingObservations: [] }, measured.flatMap((m) => m.likes)))

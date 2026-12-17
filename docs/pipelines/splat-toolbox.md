@@ -3,7 +3,7 @@
 The **Splat Toolbox** is the set of tools that turn a Companion-Scan capture
 session into a viewable, trainable, and queryable 3D Gaussian-splat scene. Each
 tool is a thin Node driver over a proven external engine, wired into the
-Companion Scan Spatial Editor as a job type (or exposed as a script). This document is the
+Companion Scan Editor as a job type (or exposed as a script). This document is the
 inventory: what each tool is, when you reach for it, and how to drive it from
 the **editor UI**, from a **scanner/session**, and from **curl**.
 
@@ -12,7 +12,7 @@ sidecars (`<base>.splat.ply`, `<base>.splat-train.manifest.json`,
 `<base>.interactions.json`, `<base>.splat-detect.manifest.json`,
 `<base>.splat-align.manifest.json`, the floor plan's `<base>.floor-plan.*`),
 and are served back through the
-`/scans/:filename` routes the Spatial Editor already understands. Pose-solving
+`/scans/:filename` routes the editor already understands. Pose-solving
 outputs are the exception — they belong to the *session*, not the scan, and
 stay in `scans/sessions/<id>/`.
 
@@ -57,7 +57,7 @@ alongside a warm model.
 
 ## View — SparkJS
 
-**What:** renders a trained `<base>.splat.ply` in the Spatial Editor as a
+**What:** renders a trained `<base>.splat.ply` in the editor as a
 **Trained Splat** layer under the owning scan, using SparkJS's `SplatMesh`.
 
 **When:** any time a scan has a `splat-train` manifest with `status: ok`.
@@ -358,7 +358,7 @@ tests `tests/unit/node/wp-splat-load-policy.test.ts`):
   selection reads the manifests again.
 - The rest of the editor agrees once the scan has been selected: a splat-only
   scan's row says the splat is not shown, Map Quality keeps the Photoreal tier
-  but says it is not shown, and the View menu says a splat was not loaded (same
+  but says it is not shown and Show says why photo-real can't be shown (same
   spec). A raw-only refusal names the last `splat-finish` run's reason when it
   was skipped or failed (`tests/unit/node/wp-splat-load-policy.test.ts`).
 - At SH degree 2, the trainer default, a raw `.splat.ply` of more than about
@@ -685,21 +685,21 @@ what the first three points below say.
   `tests/unit/server/floor_plan_server.test.ts`,
   `tests/unit/python/test_floor_plan_dxf.py`).
 
-**In the editor:** Layers → **Floor plan** shows the selected scan's numbers,
+**In the editor:** **Floor plan**, under **Advanced** on the scan's page, shows the scan's numbers,
 with their unit, the drawing, **Download SVG**, **Download JSON** and
 **Download DXF** (only for a plan whose manifest names a DXF: one drawn before
 the worker wrote it, or by a run that wrote none, has none;
 `tests/unit/server/floor_plan_layer.test.ts`), and
-**Generate floor plan**, which queues the job. It is a section of the Layers
-tab, not a scene layer: nothing draws the plan in the 3D scene yet, so it adds
-no Scene layers row and no View menu switch.
+**Generate floor plan**, which queues the job. The **Plan** tool draws the walls,
+doors and windows of a plan whose scan is in metres over the view from above
+(`src/viewer/plan-view.ts`).
 
 **When:** automatically after every successful `lingbot-map-reconstruct` of
 the scan (kill switch: `FLOORPLAN_AUTO=0`), from the editor, or through the
 jobs API.
 
 **How**
-- **Editor:** Layers → Floor plan → **Generate floor plan**.
+- **Editor:** the scan's page > **Advanced** > **Floor plan** > **Generate floor plan**.
 - **curl:**
   ```sh
   curl -X POST $BASE/worlds/default/jobs \

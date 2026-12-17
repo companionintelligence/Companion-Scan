@@ -288,8 +288,8 @@ export function changesSince(
   if (leftOut.length > 0) {
     const names = someNames(leftOut.map((input) => scanLabel(input.scan)))
     notes.push(leftOut.length === 1
-      ? `${names} is left out until the Spatial Editor's Understand step has matched its sightings: it was placed in this Place after the objects were last matched, so nothing it saw is in an object yet, and comparing it would call everything its walk passed gone.`
-      : `${names} are left out until the Spatial Editor's Understand step has matched their sightings: they were placed in this Place after the objects were last matched, so nothing they saw is in an object yet, and comparing them would call everything their walks passed gone.`)
+      ? `${names} is left out until the editor's Understand step has matched its sightings: it was placed in this Place after the objects were last matched, so nothing it saw is in an object yet, and comparing it would call everything its walk passed gone.`
+      : `${names} are left out until the editor's Understand step has matched their sightings: they were placed in this Place after the objects were last matched, so nothing they saw is in an object yet, and comparing them would call everything their walks passed gone.`)
   }
   const comparedBefore = before.filter(matched)
   const comparedAfter = after.filter(matched)

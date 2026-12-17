@@ -60,9 +60,9 @@ export function serverBase(share: PlaceShare): string | null {
  * What another phone opens to scan into the place: the scanner with the place named, no key (src/viewer/device-link.ts)
  * and `helper=1`. `fallbackBase` is the server's address where no link names it.
  */
-export function helperLink(share: PlaceShare, projectId: string, fallbackBase: string): string {
+export function helperLink(share: PlaceShare, projectId: string, fallbackBase: string, world = placeWorld(projectId)): string {
   const named = share.links.scanner ?? share.links.editor ?? share.links.viewer
-  const search = `?${new URLSearchParams({ world: placeWorld(projectId), project: projectId }).toString()}`
+  const search = `?${new URLSearchParams({ world, project: projectId }).toString()}`
   const link = new URL(phoneScanLink(named, search, fallbackBase))
   link.searchParams.set(HELPER_PARAM, '1')
   return link.toString()

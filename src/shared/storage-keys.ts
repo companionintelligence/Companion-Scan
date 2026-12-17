@@ -56,6 +56,13 @@ export const INFER_MODE_KEY = 'infer-mode'
 export const ROOM_VIEW_HINT_KEY = 'companion-scan-3d-hint'
 
 /**
+ * localStorage key: '1' once the editor's first-visit hint ("Drag to look around. Scroll to zoom. …") has gone, after the
+ * first drag or scroll of its view (wave 30's 0006, src/viewer/viewer.ts). Renaming it shows the hint once more to
+ * everyone: harmless.
+ */
+export const EDITOR_HINT_KEY = 'companion-scan-editor-hint'
+
+/**
  * localStorage key: '1' once a first tripod spot is done on this phone, so Tripod's How this works starts closed (wave
  * 29's 0014, src/ui/fp/tripod.ts). Renaming it opens the disclosure once more for everyone: harmless.
  */

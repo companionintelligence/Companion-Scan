@@ -11,7 +11,7 @@
 A surface-by-surface guide to every screen and interactive control in Companion Scan:
 the mobile AR scanner (`index.html` + `src/main.ts` + `src/ui/*`), the WebXR landing
 page (`webxr.html`), the phone smoke-test page (`public/smoke.html`), and the desktop
-Companion Scan Spatial Editor (`/editor`, implemented by `viewer.html` + `src/viewer/*`).
+Companion Scan Editor (`/editor`, implemented by `viewer.html` + `src/viewer/*`).
 
 > **Sections 1 to 7 describe the phone before wave 29** and their pictures show it. Home, the new camera
 > screen, Things, the Finish sheet, the Room page and Settings have since replaced those surfaces.
@@ -36,7 +36,7 @@ Contents:
 7. [History sheet](#7-history-sheet--past-scans)
 8. [WebXR landing page](#8-webxr-landing-page)
 9. [Smoke-test page](#9-smoke-test-page)
-10. [Companion Scan Spatial Editor](#10-companion-scan-spatial-editor)
+10. [Companion Scan Editor](#10-companion-scan-editor)
 11. [Cross-cutting UX assessment](#11-cross-cutting-ux-assessment)
 
 ---
@@ -380,16 +380,15 @@ results are also relayed to the box via `POST /client-logs` so a developer watch
 
 ---
 
-## 10. Companion Scan Spatial Editor
+## 10. Companion Scan Editor
 
 ![Viewer overview](ui-manual/viewer-overview.png)
 
 `/editor?project=<id>` — the desktop surface where scans become a persistent,
-editable Place. The implementation remains `viewer.html`: the top bar owns account,
-Place status, sharing and a unified View menu; the left panel is the way around the
-Place; the right panel has what is picked, guided processing and review. The viewport
-retains the Three.js scene and floating HUD elements. Logic lives in
-`src/viewer/viewer.ts` (+ `measure.ts`, `geomap.ts`, `livefeed.ts`, `lingbot-map.ts`).
+editable Place. The implementation remains `viewer.html`: the top bar has the Place,
+Find a thing and Share; the left panel is the way around the Place; the right panel has
+what is picked; one row over the 3D view has the tools. Logic lives in
+`src/viewer/viewer.ts` (+ `show-menu.ts`, `plan-view.ts`, `measure.ts`, `geomap.ts`, `livefeed.ts`, `lingbot-map.ts`).
 
 The screenshot shows the seeded test-home world with "Media Room C" selected: fitted
 camera, per-object labels, transform gizmo. It was taken before wave 30 and shows the editor's old panels.
@@ -398,58 +397,62 @@ camera, per-object labels, transform gizmo. It was taken before wave 30 and show
 
 | Control | What it does | Source |
 |---|---|---|
-| **Companion Scan + account** | Compact two-line product mark (on a phone, "Scan" alone, which fits at the text floor below) followed by the signed-in Companion Intelligence account link. Portal OIDC identifies the user; it is separate from later Companion Memory publishing. | top bar |
-| **Place status** | Current Place name, scan count, layer count (the Layers rows with something to show), and jobs finished out of all jobs, with a progress bar. | top bar |
-| **Share** | **Copy view-only link**, **Comment** and **Edit**, each copying the Place's existing link for that role (a role with no link here is disabled and says "Coming soon"); **Open on another device**, a QR code and link to this Place's editor with no key on it; and **Connect an AI agent**. The owner link is not listed. **Scan with a phone**, under Add a room in the left panel, gives a link and a QR to the scanner for this Place, naming the Place (`?world=` and `?project=`) and holding no key: a phone signs in, and a signed-in account holds a role on every Place. Where the server has no sign-in and asks for a key all the same, the link is the scanner link the server gave, with the Place named as well. A copy the page cannot make itself (plain http) leaves the text selected in a field. | `#share-menu`, `src/viewer/share-menu.ts`, `src/viewer/device-entry.ts`, `src/viewer/device-link.ts` (`phoneScan`), `src/viewer/scanner-share.ts`, `src/ui/copy-text.ts`; `tests/unit/node/phone_scan_link.test.ts`, `tests/unit/server/phone_scan_link.test.ts` |
-| **Help** | How to turn, slide, zoom and select, worded for touch or a mouse, and what the coloured outline, label, frame, line and pins in the view mean (`tests/unit/node/editor_help.test.ts`). | `#help-menu` |
-| **View** | Six layer toggles (camera trail; scanned images & frustums; detected objects; hit points; planes; splats & photogrammetry) with **Show all** and **Hide all**; a layer this Place has no data for is disabled and says why. Below them: the object filter, render mode, GIS map, ground grid, tags and calibration anchors. Render style is a view setting, not a row of persistent toolbar buttons. | `#view-menu` |
-| **📏 Measure** | Toggles the two-click measurement tool (below). | `viewer.html:815`, `viewer.ts:1877-1883` |
-| **🗺 Map** | No longer a toolbar button: the geo-map drawer (Leaflet, scan pins) opens from the View menu's "GIS map" checkbox. | `#view-toggle-map` in `viewer.html` |
-| **📡 Live** | Toggles the live-feed panel (WebRTC stream from a phone mid-scan; live frustum + points + detections). | `viewer.html:817`, `viewer.ts:1872-1875`, `livefeed.ts` |
-| **← AR App / 🥽 WebXR** | Navigation back to the phone scanner surfaces. | `viewer.html:818-819` |
+| **The Place's name** | Opens the list of places, **Place settings**, **Explore 3D rooms** (the page that builds a room and shows its surfaces, points and NeRF, opened on the picked scan) and **Open a room file** (a GLB or a point cloud from this device). The last two are not there on a link. | `#place-menu`, `src/viewer/place-menu.ts`, `src/viewer/space-views.ts` |
+| **Hide panel / Show panel** | Closes the left panel to a rail, or opens it (10.2). | `#btn-panel` |
+| **Find a thing** | Looks in every room. The answers are listed under it and marked in the view and one goes there. A comma or a space looks for several and a minus leaves one out, as in `-wall -floor`. The `/` key goes to it. | `#find-thing`, `src/viewer/find-box.ts` |
+| **What the server is making** | "Building Kitchen's photo-real 3D", or what didn't build. It opens the list for the whole Place, with the reason and **Try again**. Not there when nothing is being made. | `#jobs-menu`, `src/viewer/jobs-line.ts`; `tests/unit/node/editor_tools.test.ts` |
+| **Undo**, **Save** | There after a change and while one hasn't reached the server. | `#edit-undo-btn`, `#btn-save-changes` |
+| **Help** | How to turn, slide, zoom and pick, worded for touch or a mouse and the keys. | `#help-menu` |
+| **Account** | Who is signed in, with sign-out. Not there on a server without sign-in. | `#account-menu` |
+| **Share** | The phone's sheet: a link to look, comment or edit, with **Copy link** and **Show code**; **Send to Companion Memory**; the files of the room and the whole Place; and the setup for asking an AI. The owner link is not among them. | `#btn-share`, `openShareSheet` in `src/viewer/viewer.ts`, `src/ui/fp/share.ts` |
 
-On small screens the bar prioritises the current Place, View, Help, Navigate and Share;
-information that does not fit moves into the relevant drawer rather than becoming a
-horizontal row of tiny buttons. A menu closes on a press outside it or on Escape.
+**Scan with a phone**, under Add a room in the left panel, gives a link and a QR to the scanner for this Place, naming the Place (`?world=` and `?project=`) and holding no key: a phone signs in, and a signed-in account holds a role on every Place. Where the server has no sign-in and asks for a key all the same, the link is the scanner link the server gave, with the Place named as well. A copy the page cannot make itself (plain http) leaves the text selected in a field (`src/viewer/device-link.ts`, `src/viewer/scanner-share.ts`; `tests/unit/node/phone_scan_link.test.ts`, `tests/unit/server/phone_scan_link.test.ts`).
+
+In a window under 1100 px Help and Account are behind **More**. A menu closes on a press outside it or on Escape.
+
+#### The tools
+
+One row at the foot of the view, with the compass and the scale bar beside it. While a tool is on, a strip over the row says what to click next and Escape steps back (`src/viewer/tool-strips.ts`, `tests/mock-editor-tools.spec.ts`).
+
+| Tool | What it does | Source |
+|---|---|---|
+| **Plan** | Looks straight down with everything above 2 m cut off and draws the walls, doors and windows where a scan has them. Pressed again, the view is back where it was. | `#btn-plan`, `src/viewer/plan-view.ts` |
+| **Measure** | A distance or an area (below). | `#btn-measure` |
+| **Add a thing** | A click where it is, in 3D or on Plan, then its name. | `#btn-add-object`, `src/viewer/add-object-tool.ts` |
+| **Show** | What is drawn: 3D dots, the 3D model or photo-real, a switch for each thing over them, the dots' colour, which scans and **More layers**. What can't be shown says why. With a scan picked, **One layer alone** draws one of its layers by itself, with a dot size and **See through the near walls**. A person's 4D sequence has **Play 4D** and a slider there. A press on another switch ends it. | `#show-menu`, `src/viewer/show-menu.ts`, `src/viewer/space-views.ts`; `tests/mock-editor-space-views.spec.ts` |
+| **Recenter** | Back to the room the view is in, or the whole Place. | `#btn-reset-camera` |
 
 #### Phones, tablets and short screens
 
 On a screen 720 px wide or less the two panels are sheets over the foot of the view,
-opened by **Rooms** and **Details** and shown one at a time; they start closed, as they do
-on a screen 500 px tall or less. A tap on an object, or on its label, selects it and shows
-its card without covering the view: **Details** then opens its editor.
+opened by **Rooms** and by the name of what is picked and shown one at a time. They start closed, as they do
+on a screen 500 px tall or less.
 
 #### Move mode
 
-The **Move** button beside the tools (`#btn-move`, `src/viewer/move-mode.ts`) turns moving
-on. Outside it, a drag only turns the view, except with a mouse on a thing the person picked.
+**Move**, on a thing's page, turns moving on (`src/viewer/move-mode.ts`). Outside it, a drag only turns the view, except with a mouse on a thing the person picked.
 While something is moved and unsaved, a banner names it and offers **Save** and **Discard**,
 plus **Done** in Move mode; a second finger cancels a drag, and Escape cancels a drag or leaves the mode
 (`tests/unit/node/move_mode.test.ts`).
 
-#### Measurement tool
+#### Measure
 
 ![Measure tool active](ui-manual/viewer-measure-tool.png)
 
-Click 📏 (button gains `.active`, HUD info reads "Measure: click two points on the
-scan"), then click two points on the scan. A yellow marker pair + line is
-drawn with a "3.36 m" pill label that re-projects every frame; a third click starts a
-new measurement, and toggling off clears everything. A point goes only on scan
+**Distance**: click two points on the scan. A line is drawn between them and the strip says how long it is, with
+"Measured on the 3D dots, so it's rough." or "Measured on the 3D model." A third click starts a
+new one. A point goes only on scan
 geometry: the raycast uses the area tool's `isPickable` (`src/viewer/measure-area-tool.ts`),
 which skips anything not drawn, the editor's overlays and the move tool's gizmo
 (`MeasureTool.handleClick` in `src/viewer/measure.ts`, tested in
-`tests/unit/node/measure_tool.test.ts`; click routing `viewer.ts:225` region). A length reads "m" only where the scan records a
-metre unit, "units" where it is arbitrary, or the object was resized or moved, and
-"≈ m · unit not confirmed" where no unit is recorded; a thing's size under Advanced
-follows the same rule with "about". The Measure button ships in every build;
+`tests/unit/node/measure_tool.test.ts`). A length reads "m" only where the scan records a
+metre unit, "units" where it is arbitrary, or the object was resized or moved and says the unit isn't checked
+where none is recorded; a thing's size under Advanced follows the same rule. The Measure button ships in every build;
 the test hook `window.__measureTool` is set only in a dev build or under `?mock=editor`.
 
-#### Area and angle tool
-
-The polygon button beside the distance tool (`#btn-measure-area`, `src/viewer/measure-area-tool.ts`) measures a shape.
-Click its corners in order and close it on point 1, with Enter or with **Close shape**
-(`tests/unit/node/measure_area_tool.test.ts`). The panel then lists the area on the best-fit plane, the perimeter, edge
-lengths, interior angles and the out-of-plane distance, and refuses an area for an outline that crosses itself (`tests/unit/node/measure_area.test.ts`). It writes "m" only where the scan records a metre
+**Area** (`src/viewer/measure-area-tool.ts`): click the corners in order and close the shape on point 1, with Enter or with **Close shape**
+(`tests/unit/node/measure_area_tool.test.ts`). The strip says the area. **All the numbers** lists the area on the best-fit plane, the perimeter, edge
+lengths, interior angles and the out-of-plane distance. An outline that crosses itself gets no area (`tests/unit/node/measure_area.test.ts`). It writes "m" only where the scan records a metre
 unit; the seeded test homes record none, so there it reads "units" (`tests/mock-measure-area.spec.ts`). It reads
 "units" as well for a point on an object moved or resized in the editor (`tests/unit/node/measure_area_tool.test.ts`).
 A loaded floor plan's room areas are listed under the numbers, read only (`tests/mock-measure-area.spec.ts`).
@@ -465,7 +468,6 @@ Remove the room). A press on a room in the plan, in the list or in the view goes
 |---|---|---|
 | **Hide panel / Show panel** (Ctrl+B) | Closes the panel to a rail of its lists, or opens it. A list opened from the rail lies over the view until something is picked or Esc; **Keep open** gives it its place back. | `#btn-panel`, `src/viewer/editor-layout.ts` |
 | **The panel's edge** | Drags to another width. All the way in makes the rail. | `#sidebar-grip` |
-| **Find a thing** | Looks in the names of the things listed. A comma separates names and a minus leaves one out, as in `-wall`. | `#catalogue-search` |
 | **Add a room** | The ways to scan one: the phone's code, files from this computer, a headset. | `#add-room` |
 
 In **Scans**:
@@ -478,10 +480,9 @@ In **Scans**:
   evidence reads **Not known**, never **Passed**, and nothing claims a scan is complete
   (`src/viewer/scan-health.ts`, `src/viewer/scan-health-panel.ts`,
   `tests/unit/node/scan_health.test.ts`).
-- **Scan row** = visibility checkbox + name + meta (captured date, alignment/accuracy,
+- **Scan row** = name + meta (captured date, alignment/accuracy,
   Place/Area provenance)
-  + status line. The checkbox toggles the scan's whole subtree without selecting it
-  (`buildScanItem`, `viewer.ts`); clicking the row opens the right panel on the scan and
+  + status line. Which scans are drawn is **Scans** in Show; clicking the row (`buildScanItem`, `viewer.ts`) opens the right panel on the scan and
   **fits the camera** to it.
 - Status lines narrate the progressive load pipeline: "Loading GLB..." → "Preview 12
   KB..." → "Preview shown - loading full quality..." → "Ready - optimized 517 KB -
@@ -496,7 +497,7 @@ It has no tabs. **Close** lets go of what is picked.
 | What is picked | What the panel has |
 |---|---|
 | **A thing** | Its photo, what it is, how sure the AI was, when it was last seen, its photos and its note. **Move**, **Rename** and **Remove** are at the foot, the tag menu and its fields under **More details**. |
-| **A scan** | Whether it is lined up, the things to check, what can be made from it, its room, **Name and notes**, **Line up by hand** and **On the map**. Its files are under **Download**, the engines and the queue under **Advanced**. |
+| **A scan** | Whether it is lined up, the things to check, what can be made from it, its room, **Scan results** (the plan with a length for each wall, door and window, how many photos were lined up and the splat's state), **Rendered views** where a NeRF's video exists, **Name and notes**, **Line up by hand** and **On the map**. Its files are under **Download**, the engines and the queue under **Advanced**. |
 | **A photo** | What is in it, where it was taken and a slider that fades it into the 3D view. |
 | **Place settings** | Name, type, address, where it is on the map, the bigger place it is part of, its marks, the suggested fixes and the history. |
 
@@ -505,8 +506,8 @@ Source: `src/viewer/picked-panel.ts`, `src/viewer/picked-panel-model.ts`
 
 ### 10.4 A scan's page: what is made from it and Advanced
 
-Everything here is under **Advanced** on the scan's page, apart from the layers of the scans,
-which are under **View** in the top bar.
+Everything here is under **Advanced** on the scan's page, apart from **External splat**,
+which is in **Show**, under **More layers**.
 
 - **Guided stages**: **Prepare** (metadata/layers/alignment), **Understand**
   (semantic analysis and Things), **Reconstruct** (LingBot-Map and splats), and
@@ -516,14 +517,6 @@ which are under **View** in the top bar.
   each name the selected scan by their buttons. The editor selects the newest scan when a
   Place opens, unless one was picked while it loaded, and keeps the pick when the Place
   reloads (`tests/mock-editor-scan-pick.spec.ts`).
-- **Scene layers** (**View**, then **More layers**): one checkbox per layer type that has something to show (point cloud,
-  meshes, floors, detections, labels, camera path, camera frustums, RGB frames, the 4D person
-  and the calibration anchors, and Depth for a Place with a scan that kept the LiDAR depth
-  layer, which starts hidden; the semantic-mask and splat rows are not listed, and Depth is
-  not either for a Place with no such scan: `tests/unit/node/lidar_layer_editor.test.ts`), with
-  counts that read "N items", "N frames", "no frames" or "none" and their provenance;
-  toggles drive global layer visibility (`viewer.ts:1182-1215`, counts
-  `1305-1325`, visibility model `1329-1372`).
 - **LingBot-Map Reconstruction** section (`viewer.html:906-920`): status text explains
   the state machine — no session → "no streamed keyframes"; no manifest → "Queue the
   lingbot-map-reconstruct job"; ready → "Reconstruction ready — 3,655,008 points, 24
@@ -542,7 +535,7 @@ which are under **View** in the top bar.
   (`tests/unit/node/wp-splat-alignment-note.test.ts`).
   Skipped/failed runs surface their reason inline
   ("Skipped: …" / "Splat train error: …") instead of loading anything.
-- **External splat** (**View**, then **More layers**): URL field + file
+- **External splat** (**Show**, then **More layers**): URL field + file
   picker for viewing any external `.ply/.spz/.splat/.ksplat` asset, or a `.glb`
   with `KHR_gaussian_splatting`, alongside scans — independent of the per-scan
   trained-splat pipeline. A splat from an address is kept in the Place and listed
@@ -557,7 +550,7 @@ which are under **View** in the top bar.
 ![Trained splat loaded in the viewer](../pipelines/splat-train/screenshots/viewer-real-splat-loaded.png)
 
 *Above: a real Brush-trained splat (334,681 gaussians, 15k iterations) rendering in
-the Spatial Editor next to the seeded test homes.*
+the editor next to the seeded test homes.*
 
 **Improvement opportunities (splat layers)**
 - Three adjacent splat-related panels (layer row, Trained Splat, manual Gaussian
@@ -580,28 +573,18 @@ the Spatial Editor next to the seeded test homes.*
 | **What the scan tagged it** | One-active chip set (sofa/table/door/...), under **Advanced**; it recolours in semantic mode. | `viewer.ts` (`#tag-grid`) |
 | **Line up by hand** | A whole scan: drag it on the floor, turn it 15°, nudge it 10 cm, or **Match to neighbour**. Its size is locked but for **Fix size**. | `src/viewer/stitch-tools.ts` |
 
-### 10.6 Viewport HUD
+### 10.6 What else is over the view
 
-- **`#hud-info`** (top-left): world name, scans loaded, point + detection totals
-  (`viewer.ts:1533-1552`); also repurposed for tool hints ("Measure: click two
-  points…").
-- **World HUD** (bottom-left, `viewer.html:991-1000`): compass that tracks the camera
-  heading, an adaptive scale bar that picks a round length spanning 58-130 px at
-  the current zoom, and an ENU + lat/lng readout of the orbit target
-  (`viewer.ts:1554-1599`). The bar says metres only when every scan on screen records
-  metres, by the rule the Distance and Area tools use: "≈ 2 m" where the AR runtime
+- **The compass** tracks the camera's heading and **the scale bar** picks a round length spanning 58-130 px at
+  the current zoom. The bar says metres only when every scan on screen records
+  metres, by the rule Measure uses: "About 2 m" where the AR runtime
   estimated them, "2 units" where a scan is known not to be in metres, and
-  "≈ 2 m · unit not confirmed" where a scan records no unit; its tooltip says why
-  (`src/viewer/scale-bar.ts`, `tests/unit/node/scale_bar.test.ts`). The Room map's bar
-  follows the same rule.
-- **HUD controls** (bottom-right, `viewer.html:1010-1016`): **⟳ Reset** (re-fit
-  camera, `viewer.ts:1805`), **☁ Cloud** (point-cloud visibility, `1815`), **🏷
-  Labels** (`1822`), **⬡ Bounds** (detection boxes, `1829`), **💾 Save Tags** (flush
-  pending tag edits, `1834`; says "Nothing to save" when none is waiting,
-  `tests/mock-editor-scan-notes.spec.ts`). Off states render at 40 % opacity
-  (`viewer.ts:1354-1362`).
-- **Placeholder** teaches the camera controls before any scan loads: "Mouse: rotate ·
-  Scroll: zoom · Right-click: pan" (`viewer.html:982-986`).
+  "About 2 m, unit not checked" where a scan records no unit; its tooltip says why
+  (`src/viewer/scale-bar.ts`, `tests/unit/node/scale_bar.test.ts`).
+- **Where the view is**, east, north and up with the latitude and longitude of a Place on the map, shows
+  while something is measured or moved (`src/viewer/georef-hud.ts`, `tests/mock-georef-hud.spec.ts`).
+- **The server not answering** is said in a strip over the tools, with **Try again**.
+- **An empty view** says what is missing and has the one button that does something about it. The tools are away then, apart from Show.
 
 ### Design intent
 
@@ -632,12 +615,7 @@ the Spatial Editor next to the seeded test homes.*
   (`viewer.ts:1296`), but long jobs (LingBot reconstruct) never update again without a
   manual tab revisit; the Jobs stat can read "0" even while work runs. The `/events`
   WebSocket already exists — push job status through it.
-- **Measure lacks affordances beyond entry**: no escape-key exit, no "click 1 of 2"
-  progress indicator, and the only reading is the 3D pill (no sidebar list of past
-  measurements to copy).
-- **HUD-button state = opacity only** (`viewer.ts:1354-1362`) — 40 % vs 100 % is hard
-  to judge for colour-low-vision users and invisible in bright rooms; reuse the
-  `.active` pill treatment the toolbar already has.
+- **Measure keeps nothing**: there is no list of past measurements to copy.
 - **Copy buttons flash but don't confirm failure**: clipboard writes can reject on
   non-secure/permission-denied contexts and the catch is silent (`viewer.ts:1261-1268`
   region). Surface an error state.
@@ -649,7 +627,7 @@ the Spatial Editor next to the seeded test homes.*
 ### Information architecture
 
 The product splits cleanly into **capture** (phone scanner), **triage** (smoke page),
-and **curation** (Spatial Editor), and each surface's layout matches its job: the
+and **curation** (the editor) and each surface's layout matches its job: the
 scanner keeps chrome in the periphery of a camera view (status top-left, actions
 right, shutter bottom-centre, two opposite-edge drawers); the editor is a classic
 inspector-workbench. Cross-navigation is complete (rail 🖥 → viewer; viewer "← AR
@@ -697,7 +675,7 @@ Both would be fixed by the same primitive: a persistent, timestamped activity fe
    9 s timer (`src/main.ts:790-791`). This is the core loop; 20 s of dead air is
    currently the product's defining feel on real hardware.
 4. **Push job/scan status over `/events` into both surfaces** — live job progress in
-   the Spatial Editor's guided processing drawer and "keyframes → reconstruction ready" notifications on the
+   the editor's guided processing drawer and "keyframes → reconstruction ready" notifications on the
    phone. Closes the loop that currently ends at "Queued".
 5. **Status-channel separation in the scanner HUD**: persistent state (tracking,
    coverage) vs transient toasts (warnings, results) so messages stop overwriting

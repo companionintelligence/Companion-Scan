@@ -298,7 +298,7 @@ async function loadPlaces(): Promise<void> {
 
 function renderPlaces() {
   placesEl.replaceChildren()
-  if (!places.length) placesEl.textContent = 'Open a Place in the editor and choose Share → Connect an AI agent.'
+  if (!places.length) placesEl.textContent = 'Open a Place in the editor and choose Share > Ask an AI.'
   for (const place of places) {
     const label = document.createElement('label')
     label.className = 'place'

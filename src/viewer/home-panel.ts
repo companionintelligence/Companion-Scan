@@ -9,7 +9,6 @@ import { roomAt } from '../project/home-plan.ts'
 import type { RoomPhoto } from '../project/room-model.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
 import { drawPlacePlan, fpEmptyPlan, type PlacedRoom } from '../ui/fp/footprint.ts'
-import { findThingIn, nothingCalled } from '../ui/fp/home-copy.ts'
 import { notesNudge, ROOM_COPY } from '../ui/fp/room-copy.ts'
 import { thingThumbs } from '../ui/fp/thing-rows.ts'
 import type { LucideName } from '../ui/icons.ts'
@@ -44,8 +43,6 @@ export interface HomePanelHost {
   /** The rooms on this floor as the view has them: lined up in one frame, and each of the others in its own. */
   plan(): { linedUp: readonly PlacedRoom[]; apart: readonly PlacedRoom[] }
   things(): readonly PanelThing[]
-  /** What is typed over the list of things. */
-  search(): string
   /** The room the view is in, or null for the whole place. */
   here(): string | null
   goTo(room: string | null): void
@@ -79,7 +76,6 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
   const rail = at('home-rail')
   const rooms = at('rooms-list')
   const things = at('things-list')
-  const search = at<HTMLInputElement>('catalogue-search')
   const thumbs = thingThumbs(doc, (photo) => host.photo(photo), THUMB_PX)
   /** The room under the pointer in the list, lit on the plan. */
   let hovered: string | null = null
@@ -240,19 +236,14 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     const all = host.things()
     const room = hereRoom()
     const groups = thingGroups(all, host.rooms(), room?.id ?? null, host.canEdit())
-    const words = host.search().trim()
-    const where = room?.name ?? host.placeName()
-    search.placeholder = findThingIn(where)
-    search.setAttribute('aria-label', findThingIn(where))
-    const none = words ? nothingCalled(words, where) : ROOM_COPY.noThings
-    const why = groups.length === 0 && !words && room && room.scans > 0 ? host.whyNone(room) : null
+    const why = groups.length === 0 && room && room.scans > 0 ? host.whyNone(room) : null
     if (why) {
       fill(things, [h(doc, 'p', 'ed-say', {}, [h(doc, 'strong', '', {}, [why.headline]), ` ${why.detail}`])])
       return
     }
     fill(things, groups.length > 0
       ? groups.flatMap((one) => [...(one.title === null ? [] : [group(one.title, one.count)]), ...one.things.flatMap(thingRow)])
-      : [h(doc, 'p', 'ed-say', {}, [host.ready() ? none : ROOM_COPY.thingsLoading])])
+      : [h(doc, 'p', 'ed-say', {}, [host.ready() ? ROOM_COPY.noThings : ROOM_COPY.thingsLoading])])
   }
   const drawNotes = (): void => {
     const notes = host.notes()

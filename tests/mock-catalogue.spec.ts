@@ -182,14 +182,16 @@ test.describe('catalogue on a mocked world', () => {
     // The first render waits on a cold Vite compile of the viewer, so it gets the boot budget.
     await expect.poll(rowLabels, { timeout: 30_000 }).toEqual(['Chair', 'Floor lamp', 'Table'])
 
-    // Search reads the label the user set and the AI label, so "lamp" finds the relabelled lamp.
-    await page.fill('#catalogue-search', 'lamp')
-    await expect.poll(rowLabels).toEqual(['Floor lamp'])
-    await page.fill('#catalogue-search', 'zzz')
-    await expect.poll(rowLabels).toEqual([])
-    await expect(page.locator('#things-list')).toContainText('zzz')
-    await page.fill('#catalogue-search', '')
-    await expect.poll(rowLabels).toEqual(['Chair', 'Floor lamp', 'Table'])
+    // Find a thing reads the label the user set and the AI label, so "lamp" finds the relabelled lamp. The list stays.
+    const found = page.locator('#find-results')
+    await page.fill('#find-thing', 'lamp')
+    await expect(found.locator('.ed-row-title')).toHaveText(['Floor lamp'])
+    await page.fill('#find-thing', 'zzz')
+    await expect(found.locator('[role="option"]')).toHaveCount(0)
+    await expect(found).toContainText('Nothing called zzz')
+    await page.fill('#find-thing', '')
+    await expect(found).toBeHidden()
+    expect(await rowLabels()).toEqual(['Chair', 'Floor lamp', 'Table'])
 
     // Rename the chair from its own panel. The save is a thing patch and the row shows the new label.
     await row('Chair').locator('button').click()

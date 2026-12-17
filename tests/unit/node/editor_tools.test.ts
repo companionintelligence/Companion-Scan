@@ -1,0 +1,246 @@
+/**
+ * The editor's tools and what hangs from its top bar (wave 30, docs/factory/30-editor-redesign/0006), without a page: why a
+ * Show switch can't be used, what the jobs line says, what a tool asks for, Plan's cut and its walls, the dots' colour by
+ * height and Share's own way back. The menus themselves are driven in tests/mock-editor-tools.spec.ts.
+ *
+ * Run: node --no-warnings --test tests/unit/node/editor_tools.test.ts
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import * as THREE from 'three'
+import { innerBackStack } from '../../../src/ui/fp/back-stack.ts'
+import { colourByHeight } from '../../../src/viewer/dot-colour.ts'
+import { jobLines, jobsHeadline, madeFor } from '../../../src/viewer/jobs-line.ts'
+import { createPlanView, PLAN_CUT_M, stripGeometry, type PlanScan } from '../../../src/viewer/plan-view.ts'
+import type { MeasureView } from '../../../src/viewer/room-view.ts'
+import { MORE_SWITCHES, notBuilt, SHOW_SWITCHES, tooBigToShow, whyNotShown, type LayerFacts } from '../../../src/viewer/show-menu.ts'
+import { measureSays, notAnswering, pressed } from '../../../src/viewer/tool-strips.ts'
+import { aimRay } from '../../../src/viewer/view-ray.ts'
+import type { LayerType, WorldJob } from '../../../src/world/types.ts'
+
+const NOW = Date.parse('2026-12-17T12:00:00Z')
+
+// ─── Show ────────────────────────────────────────────────────────────────────
+
+const facts = (over: Partial<Record<keyof LayerFacts, LayerType[]>> = {}): LayerFacts =>
+  ({ drawn: new Set(over.drawn), loading: new Set(over.loading), unread: new Set(over.unread) })
+const switchOf = (key: string) => [...SHOW_SWITCHES, ...MORE_SWITCHES].find((one) => one.key === key)!
+
+test('Show: rooms whose photo-real 3D is too big are named and stay as dots', () => {
+  assert.equal(tooBigToShow(['Kitchen']), 'The photo-real 3D of Kitchen is too big to show here, so you see its dots.')
+  assert.equal(tooBigToShow(['Kitchen', 'Hall', 'Bedroom']), 'The photo-real 3D of Kitchen, Hall and Bedroom is too big to show here, so you see their dots.')
+})
+
+test('Show: a switch says why it has nothing to draw and nothing once a scan has some', () => {
+  assert.equal(whyNotShown(switchOf('path'), facts()), 'No scan here kept the path.')
+  assert.equal(whyNotShown(switchOf('path'), facts({ drawn: ['cameraPath'] })), null)
+  // One of its two layers is enough.
+  assert.equal(whyNotShown(switchOf('photos'), facts({ drawn: ['rgbFrames'] })), null)
+  // Names, floor tiles and wires belong to no scan's layer, so they are never out of reach.
+  assert.equal(whyNotShown(switchOf('names'), facts()), null)
+  assert.equal(whyNotShown(switchOf('floorTiles'), facts()), null)
+})
+
+test('Show: a layer still being read says so and one that could not be read does not pass for one nobody kept', () => {
+  assert.equal(whyNotShown(switchOf('photos'), facts({ loading: ['cameraFrustums'], unread: ['rgbFrames'] })), 'Still opening.')
+  assert.equal(whyNotShown(switchOf('photos'), facts({ unread: ['cameraFrustums'] })), 'The photos here couldn\'t be read.')
+})
+
+test('Show: what is not built yet is named once, with where to make it', () => {
+  assert.equal(notBuilt({ model: false, photoReal: false }), 'Not built yet: 3D model and Photo-real. A scan\'s own panel makes them.')
+  assert.equal(notBuilt({ model: true, photoReal: false }), 'Not built yet: Photo-real. A scan\'s own panel makes them.')
+  assert.equal(notBuilt({ model: true, photoReal: true }), null)
+})
+
+// ─── What the server is making ───────────────────────────────────────────────
+
+const job = (over: Partial<WorldJob>): WorldJob => ({
+  jobId: 'job-1', worldId: 'w', scanId: 'kitchen', type: 'lingbot-map-reconstruct', status: 'queued', createdAt: '2026-12-17T11:00:00Z', ...over,
+} as WorldJob)
+const ROOMS: Record<string, string> = { kitchen: 'Kitchen', stairs: 'Stairs' }
+const lines = (jobs: WorldJob[]) => jobLines(jobs, (id) => ROOMS[id] ?? null, 'desk', NOW)
+
+test('a made thing is named after its room', () => {
+  assert.equal(madeFor('Kitchen', 'model'), 'Kitchen\'s 3D model')
+  assert.equal(madeFor('Stairs', 'floorPlan'), 'Stairs\' floor plan')
+})
+
+test('jobs: what is being made comes first, then what waits, then what did not build, then what is ready', () => {
+  const rows = lines([
+    job({ jobId: 'ready', scanId: 'stairs', status: 'completed', updatedAt: '2026-12-17T10:00:00Z' }),
+    job({ jobId: 'failed', scanId: 'stairs', type: 'splat-train', status: 'failed', error: 'boom' }),
+    job({ jobId: 'waits', type: 'splat-train' }),
+    job({ jobId: 'building', status: 'processing' }),
+  ])
+  assert.deepEqual(rows.map(({ id, state }) => [id, state]), [['building', 'building'], ['waits', 'waiting'], ['failed', 'failed'], ['ready', 'ready']])
+  assert.match(rows[0]!.sub, /^Started /)
+  assert.equal(rows[1]!.sub, 'Waits for the one above.')
+})
+
+test('jobs: one waiting alone starts next and of two for the same thing only the newer one speaks', () => {
+  assert.equal(lines([job({})])[0]!.sub, 'Starts next.')
+  const rows = lines([
+    job({ jobId: 'old', status: 'failed', createdAt: '2026-12-17T09:00:00Z' }),
+    job({ jobId: 'new', status: 'completed', createdAt: '2026-12-17T10:00:00Z' }),
+  ])
+  assert.deepEqual(rows.map(({ id }) => id), ['new'])
+})
+
+test('jobs: a job of no scan here, one that makes nothing a person sees and a skipped one are left out', () => {
+  assert.deepEqual(lines([
+    job({ jobId: 'gone', scanId: 'cellar' }),
+    job({ jobId: 'push', type: 'memory-push' }),
+    job({ jobId: 'skipped', status: 'completed', outcome: 'skipped' }),
+  ]), [])
+})
+
+test('the top bar names what is being made, else what did not build, else nothing', () => {
+  assert.deepEqual(jobsHeadline(lines([job({ status: 'processing' })])), { words: 'Building Kitchen\'s 3D model', busy: true })
+  assert.deepEqual(jobsHeadline(lines([job({ status: 'failed' })])), { words: 'Kitchen\'s 3D model didn\'t build', busy: false })
+  assert.equal(jobsHeadline(lines([job({ status: 'completed' })])), null)
+  assert.equal(jobsHeadline([]), null)
+})
+
+// ─── What a tool asks for ────────────────────────────────────────────────────
+
+const view = (over: Partial<MeasureView>): MeasureView =>
+  ({ kind: 'distance', points: 0, closed: false, result: null, missed: false, ...over } as MeasureView)
+
+test('the tools say click with a mouse and tap with a finger', () => {
+  assert.equal(pressed('Tap where it is.', false), 'Click where it is.')
+  assert.equal(pressed('Tap where it is.', true), 'Tap where it is.')
+  assert.equal(measureSays(view({}), false), 'Click two points.')
+  assert.equal(measureSays(view({}), true), 'Tap two points.')
+})
+
+test('measuring: the strip says the next step, what was measured or that the press hit nothing', () => {
+  assert.match(measureSays(view({ points: 1 }), false), /^Click the second point/)
+  assert.equal(measureSays(view({ points: 2, result: '2.8 m' }), false), '2.8 m')
+  assert.notEqual(measureSays(view({ points: 2, result: '2.8 m', missed: true }), false), '2.8 m')
+  assert.match(measureSays(view({ kind: 'area', points: 2 }), false), /^Click the corners/)
+  assert.equal(measureSays(view({ kind: 'area', points: 4, closed: true }), false), 'These corners make no shape. Take one back, or clear them.')
+})
+
+test('a server that does not answer is named, with what still works', () => {
+  assert.equal(notAnswering('desk'), 'desk isn\'t answering. You can look around, but changes aren\'t saved until it\'s back.')
+})
+
+// ─── Plan ────────────────────────────────────────────────────────────────────
+
+const planScan = (y: number): PlanScan => {
+  const root = new THREE.Group()
+  root.position.set(0, y, 0)
+  root.updateWorldMatrix(true, true)
+  return {
+    root,
+    floorY: 0,
+    plan: { walls: [[{ u: 0, v: 0 }, { u: 4, v: 0 }]], openings: [{ kind: 'door', a: { u: 1, v: 0 }, b: { u: 2, v: 0 } }], floors: [], raised: [], refused: false } as unknown as PlanScan['plan'],
+  }
+}
+
+test('Plan draws a wall as a flat strip with full corners', () => {
+  const strip = stripGeometry([[{ u: 0, v: 0 }, { u: 4, v: 0 }]], 0.5, 0.1)
+  strip.computeBoundingBox()
+  const { min, max } = strip.boundingBox!
+  const near = (value: number) => Math.round(value * 1000) / 1000
+  assert.deepEqual([near(min.x), near(max.x)], [-0.05, 4.05])
+  assert.deepEqual([near(min.z), near(max.z)], [-0.05, 0.05])
+  assert.deepEqual([min.y, max.y], [0.5, 0.5])
+  assert.equal(stripGeometry([[{ u: 1, v: 1 }, { u: 1, v: 1 }]], 0).getAttribute('position').count, 0, 'a wall of no length draws nothing')
+})
+
+test('Plan cuts the view over the highest floor it draws and puts everything back when it goes', () => {
+  const renderer = { clippingPlanes: [] as THREE.Plane[] }
+  const scene = new THREE.Scene()
+  const metres = new THREE.PointsMaterial({ size: 0.02, sizeAttenuation: true })
+  const pixels = new THREE.PointsMaterial({ size: 1, sizeAttenuation: false })
+  scene.add(new THREE.Points(new THREE.BufferGeometry(), metres), new THREE.Points(new THREE.BufferGeometry(), pixels))
+  const plan = createPlanView({ camera: () => new THREE.PerspectiveCamera(), renderer: () => renderer })
+  const children = scene.children.length
+
+  plan.show(scene, [planScan(0), planScan(0.4)], 5)
+  assert.equal(scene.children.length, children + 2)
+  const [cut] = renderer.clippingPlanes
+  assert.ok(Math.abs(cut!.distanceToPoint(new THREE.Vector3(0, 0.4 + PLAN_CUT_M, 0))) < 1e-9, 'at the cut')
+  assert.ok(cut!.distanceToPoint(new THREE.Vector3(0, 0, 0)) > 0, 'the floor is kept')
+  // The lens stands five times as far off, so dots sized in metres are drawn five times the size, once.
+  plan.show(scene, [planScan(0)], 5)
+  assert.ok(Math.abs(metres.size - 0.1) < 1e-9)
+  assert.equal(pixels.size, 1)
+
+  plan.hide()
+  assert.equal(scene.children.length, children)
+  assert.deepEqual(renderer.clippingPlanes, [])
+  assert.equal(metres.size, 0.02)
+})
+
+test('a press on Plan goes through what the cut took away', () => {
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.01, 100)
+  camera.position.set(0, 10, 0)
+  camera.up.set(0, 0, -1)
+  camera.lookAt(0, 0, 0)
+  camera.updateMatrixWorld()
+  const renderer = { clippingPlanes: [] as THREE.Plane[] }
+  const scene = new THREE.Scene()
+  const ceiling = new THREE.Mesh(new THREE.BoxGeometry(4, 0.1, 4), new THREE.MeshBasicMaterial())
+  ceiling.position.y = 2.5
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(4, 0.1, 4), new THREE.MeshBasicMaterial())
+  scene.add(ceiling, floor)
+  scene.updateMatrixWorld(true)
+  const plan = createPlanView({ camera: () => camera, renderer: () => renderer })
+  const hit = (): THREE.Object3D | undefined => {
+    const ray = new THREE.Raycaster()
+    aimRay(ray, 0, 0, camera)
+    return ray.intersectObjects([ceiling, floor])[0]?.object
+  }
+  assert.equal(hit(), ceiling)
+  plan.show(scene, [planScan(0)], 1)
+  assert.equal(hit(), floor)
+  plan.hide()
+  assert.equal(hit(), ceiling)
+})
+
+// ─── The dots' colour ────────────────────────────────────────────────────────
+
+test('dots by height run from the floor to the top where the scan stands and a scan gets its own colours back', () => {
+  const geometry = new THREE.BufferGeometry()
+    .setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 1, 0, 0, 2, 0], 3))
+  const own = new THREE.Float32BufferAttribute([1, 0, 0, 1, 0, 0, 1, 0, 0], 3)
+  geometry.setAttribute('color', own)
+  const cloud = new THREE.Points(geometry, new THREE.PointsMaterial({ vertexColors: false }))
+  cloud.position.y = 5
+  colourByHeight(cloud, { low: 5, high: 7 })
+  const red = [0, 1, 2].map((index) => geometry.getAttribute('color').getX(index))
+  assert.ok(red[0]! < red[1]! && red[1]! < red[2]!, `${red}`)
+  colourByHeight(cloud, { low: 5, high: 7 })
+  colourByHeight(cloud, null)
+  assert.equal(geometry.getAttribute('color'), own)
+  assert.equal((cloud.material as THREE.PointsMaterial).vertexColors, false)
+})
+
+test('dots with no colours of their own lose the ones by height', () => {
+  const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3))
+  const cloud = new THREE.Points(geometry, new THREE.PointsMaterial())
+  colourByHeight(cloud, { low: 0, high: 1 })
+  assert.ok(geometry.getAttribute('color'))
+  colourByHeight(cloud, null)
+  assert.equal(geometry.getAttribute('color'), undefined)
+})
+
+// ─── Share's own way back ────────────────────────────────────────────────────
+
+test('sheets in a part of a page close one at a time and leave the browser\'s Back alone', async () => {
+  const root = {} as HTMLElement
+  const stack = innerBackStack(root)
+  const closed: string[] = []
+  assert.equal(stack.root, root)
+  stack.push({ close: () => closed.push('share') })
+  stack.push({ close: () => closed.push('code') })
+  stack.back()
+  assert.deepEqual(closed, ['code'])
+  const third = stack.push({ close: () => closed.push('links') })
+  third.dismiss()
+  assert.deepEqual([closed, stack.depth], [['code', 'links'], 1])
+  await stack.clear()
+  assert.deepEqual([closed, stack.depth], [['code', 'links', 'share'], 0])
+})

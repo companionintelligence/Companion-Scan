@@ -24,27 +24,27 @@ function page() {
     doc.body.appendChild(details)
     return { details, summary, item }
   }
-  const view = menu('view-menu')
-  const share = menu('share-menu')
+  const view = menu('show-menu')
+  const help = menu('help-menu')
   const outside = doc.createElement('canvas')
   doc.body.appendChild(outside)
   wireMenuDismiss(doc as unknown as Document)
   let heard = 0
   win.addEventListener('keydown', () => { heard++ })
   const escape = (): void => { outside.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' })) }
-  return { doc, view, share, outside, escape, heard: () => heard, errors: win.errors }
+  return { doc, view, help, outside, escape, heard: () => heard, errors: win.errors }
 }
 
 test('a press outside an open menu closes it, and a press inside leaves it', () => {
-  const { view, share, outside, errors } = page()
+  const { view, help, outside, errors } = page()
   view.details.open = true
   view.item.dispatchEvent(new FakeEvent('pointerdown'))
   assert.equal(view.details.open, true)
-  share.details.open = true
-  share.summary.dispatchEvent(new FakeEvent('pointerdown'))
+  help.details.open = true
+  help.summary.dispatchEvent(new FakeEvent('pointerdown'))
   assert.equal(view.details.open, false, 'the other menu\'s button is outside this one')
   outside.dispatchEvent(new FakeEvent('pointerdown'))
-  assert.equal(share.details.open, false)
+  assert.equal(help.details.open, false)
   assert.deepEqual(errors, [])
 })
 
@@ -65,10 +65,10 @@ test('a tap on the 3D view that only closes a menu does not also pick what is un
 // picks what it finds under the click. So the rule for the 3D view is the rule for a label, whatever points at it.
 for (const pointerType of ['mouse', 'touch', 'pen']) {
   test(`a ${pointerType} press on the 3D view only closes the menu: an object's label is drawn on it and takes no press`, () => {
-    const { view, share, outside, errors } = page()
+    const { view, help, outside, errors } = page()
     let picked = 0
     outside.addEventListener('click', () => { picked++ })
-    for (const menu of [view, share]) {
+    for (const menu of [view, help]) {
       menu.details.open = true
       outside.dispatchEvent(new FakeEvent('pointerdown', { pointerType, isPrimary: true }))
       outside.dispatchEvent(new FakeEvent('pointerup', { pointerType, isPrimary: true }))
@@ -218,10 +218,11 @@ test('a change of width closes an open menu, because the panel is placed another
   assert.equal(page.attributes.has('popover'), false)
 })
 
-test('source shape: the stylesheet keeps each panel where it was put once it is a popover, and the editor wires it', () => {
-  const css = readFileSync(new URL('../../../public/styles/app.css', import.meta.url), 'utf8')
-  assert.match(css, /\.page-viewer :is\(\.help-menu-panel, \.view-menu-panel, \.workspace-menu-panel\):popover-open \{ left: auto; bottom: auto; margin: 0; height: auto; \}/)
-  assert.match(css, /\.page-viewer \.share-menu-panel:popover-open \{ right: auto; bottom: auto; margin: 0; height: auto; \}/)
+test('source shape: the editor wires every menu viewer.html has', () => {
+  const html = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
   const layout = readFileSync(new URL('../../../src/viewer/editor-layout.ts', import.meta.url), 'utf8')
+  const menus = [...html.matchAll(/<details id="([a-z]+-menu)"/g)].map((match) => match[1]!)
+  const wired = layout.match(/const MENUS = \[([^\]]*)\]/)![1]!.split(', ').map((id) => id.slice(1, -1))
+  assert.deepEqual([...wired].sort(), [...menus].sort())
   assert.match(layout, /wireMenuDismiss\(doc\)\n  wireMenuPanels\(doc\)/)
 })

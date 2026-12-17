@@ -153,6 +153,7 @@ export async function mockTinyPlace(page: Page, scans: TinyScan[]): Promise<Tiny
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
   const posted = (route: Route) => route.request().postDataJSON() as Record<string, unknown>
 
+  await page.route('**/health', (route) => json(route, { status: 'ok' }))
   await page.route(/\/projects(\?.*)?$/, (route) => json(route, []))
   await page.route(/\/project-locations(\?.*)?$/, (route) => json(route, []))
   await page.route(/\/(authenticate|sessions)\//, (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: '404 Not Found' }))

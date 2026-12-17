@@ -70,14 +70,14 @@ export function placeMenuView(places: readonly Located[], projects: readonly Pro
 }
 
 function rowButton(doc: Document, row: PlaceMenuRow & { role?: string }, onOpen: (projectId: string) => void): HTMLLIElement {
-  const button = h(doc, 'button', 'place-menu-row', { type: 'button' }, [
-    h(doc, 'span', 'place-menu-main', {}, [
-      h(doc, 'span', 'place-menu-name', {}, [row.name]),
-      row.meta ? h(doc, 'span', 'place-menu-meta', {}, [row.meta]) : null,
+  const button = h(doc, 'button', `ed-row is-link${row.current ? ' is-on' : ''}`, { type: 'button' }, [
+    h(doc, 'span', 'ed-row-words', {}, [
+      h(doc, 'span', 'ed-row-title', {}, [row.name]),
+      row.meta ? h(doc, 'span', 'ed-row-sub', {}, [row.meta]) : null,
     ]),
     row.current
-      ? h(doc, 'span', 'place-menu-open', {}, [iconEl(doc, 'check', 16), PLACES_COPY.open])
-      : row.role ? h(doc, 'span', 'place-menu-role', {}, [row.role]) : null,
+      ? h(doc, 'span', 'ed-now', {}, [iconEl(doc, 'check', 16), PLACES_COPY.open])
+      : row.role ? h(doc, 'span', 'ed-pill', {}, [row.role]) : null,
   ])
   button.dataset.place = row.projectId
   if (row.current) button.setAttribute('aria-current', 'true')
@@ -90,7 +90,7 @@ export function drawPlaceMenu(list: HTMLElement, view: PlaceMenuView, onOpen: (p
   const doc = list.ownerDocument
   list.replaceChildren(
     ...view.own.map((row) => rowButton(doc, row, onOpen)),
-    ...(view.shared.length ? [h(doc, 'li', 'place-menu-heading', {}, [PLACES_COPY.shared]), ...view.shared.map((row) => rowButton(doc, row, onOpen))] : []),
+    ...(view.shared.length ? [h(doc, 'li', 'ed-group', {}, [PLACES_COPY.shared]), ...view.shared.map((row) => rowButton(doc, row, onOpen))] : []),
     ...(view.older ? [rowButton(doc, view.older, onOpen)] : []),
   )
 }

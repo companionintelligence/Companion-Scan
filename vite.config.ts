@@ -282,7 +282,7 @@ const FILE_SERVER_DENY = [
   `${foldedGlob('.hub-link')}*`,
 ]
 
-// main.ts's static handler rewrites `/editor` (the Spatial Editor's canonical
+// main.ts's static handler rewrites `/editor` (the editor's canonical
 // URL — see README.md, docs/product/UX_FLOW.md) to viewer.html; Vite's dev and preview servers have
 // no equivalent, so the same URL falls through to the SPA fallback (index.html,
 // the scanner start screen) instead. Mirror the rewrite here so `/editor` works
@@ -398,7 +398,7 @@ export default defineConfig({
         scanner: path.resolve(process.cwd(), 'scanner.html'),
         viewer: path.resolve(process.cwd(), 'viewer.html'),
         explore: path.resolve(process.cwd(), 'explore.html'),
-        // "Connect an AI agent": setup for the agent MCP server (src/agents/), linked from the editor's Share menu.
+        // "Connect an AI agent": setup for the agent MCP server (src/agents/), linked from the editor's Share.
         agents: path.resolve(process.cwd(), 'agents.html'),
         webxr: path.resolve(process.cwd(), 'webxr.html'),
         locar: path.resolve(process.cwd(), 'locar.html'),

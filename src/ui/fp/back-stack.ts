@@ -41,6 +41,8 @@ export interface BackStack {
   clear(): Promise<void>
   /** How many layers are open. */
   readonly depth: number
+  /** Where the sheets go, when that isn't the page itself. */
+  readonly root?: HTMLElement
 }
 
 /** The part of `window.history` the stack uses. */
@@ -192,6 +194,27 @@ export function createBackStack(history: HistoryLike, events: PopSource): BackSt
     },
   }
   return stack
+}
+
+/** A stack for sheets in a part of a page whose Back is for something else: it adds nothing to the browser's history. */
+export function innerBackStack(root: HTMLElement): BackStack {
+  const states: unknown[] = [null]
+  let landed = (_event: { state: unknown }): void => {}
+  const history: HistoryLike = {
+    get state() {
+      return states.at(-1)
+    },
+    pushState(state) {
+      states.push(state)
+    },
+    back: () => history.go(-1),
+    go(delta) {
+      states.length = Math.max(1, states.length + delta)
+      landed({ state: states.at(-1) })
+    },
+  }
+  const stack = createBackStack(history, { addEventListener: (_type, listener) => { landed = listener } })
+  return Object.defineProperty(stack, 'root', { value: root })
 }
 
 /** The part of Capacitor's App plugin (8.1.2) that hands over Android's Back. */

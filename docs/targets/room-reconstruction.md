@@ -21,7 +21,7 @@ Look for **Mesh saved**. Only `roomMeshStatus` equal to `saved` in the finalize 
 
 ## Open and inspect the result
 
-1. Sign in with editor access on the Scan server. In the Spatial Editor at `/editor`, choose **Explore 3D rooms** or go to `/explore.html`. Find the saved space by name and select it.
+1. Sign in with editor access on the Scan server. In the editor at `/editor`, open the Place's name at the top and choose **Explore 3D rooms**, or go to `/explore.html`. Find the saved space by name and select it.
 2. Choose **Build room** or **Rebuild room**. Wait for the server result. If contact drops, use **Check status** before submitting again. The original scan stays intact.
 3. Use **3D room** to orbit the surfaces. Toggle **Cut away front** or **Hide ceiling** when available to look inside. Use **Top** and **Floor plan** to check corners, doorways and wall positions. Select an entry under **Objects** or **Surfaces** to locate it.
 4. In **Point cloud**, increase **Dot size** for sparse areas. **Live NeRF** appears for a file with a readable embedded field. It needs WebGL2 and shows a static room from nearby viewpoints. A textured surface alone can look photographic.

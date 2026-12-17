@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { openShow } from './support/editor-page'
 import { buildGlb } from './unit/server/khr_glb_fixture'
 
 test.use({ serviceWorkers: 'block' })
@@ -23,30 +24,36 @@ async function loadEditor(page: Page, optIn = false) {
   await expect(page.locator('.scan-item.active')).toHaveAttribute('data-scan-id', scanId, { timeout: 45_000 })
   await expect(page.locator('#loading-overlay')).not.toHaveClass(/visible/, { timeout: 45_000 })
   await expect(page.locator('#space-visual option[value=cloud]')).toHaveCount(1)
+  await openShow(page)
 }
 
-test('visual layer isolates real points and returns to the existing controls, objects, plan and timeline', async ({ page }) => {
+test('one layer alone shows the points by themselves until another switch or Off puts the rest back', async ({ page }) => {
   let requests = 0
   page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/atlas/')) requests++ })
   await loadEditor(page)
-  const visual = page.getByRole('combobox', { name: 'Visual layer' })
+  const visual = page.getByRole('combobox', { name: 'One layer alone' })
+  const things = page.locator('[data-show="things"]')
+  const before = await things.isChecked()
   await visual.selectOption('cloud')
   await expect(page.locator('#space-status')).toHaveText('4 points')
   await page.locator('#space-dot-size').press('ArrowRight')
   await expect(page.locator('#space-size output')).toHaveText('3.5 px')
   await page.locator('#space-cut').check()
-  await page.locator('#space-objects').click()
+  // It is a look and no switch: the switches stay as they were.
+  expect(await things.isChecked()).toBe(before)
+  await page.locator('[data-show="names"]').click()
   await expect(visual).toHaveValue('')
-  await expect(page.locator('#tab-btn-things')).toHaveAttribute('aria-selected', 'true')
-  await page.locator('#space-plan').click()
-  await expect(page.locator('#schematic-map-panel')).toHaveClass(/is-expanded/)
-  await expect(page.locator('#schematic-map-notes')).toContainText('floor-plan job')
-  await page.locator('#space-room').click()
-  await expect(page.locator('#schematic-map-panel')).toBeHidden()
-  await page.locator('#space-time').click()
-  await expect(page.locator('#timeline-start')).toBeFocused()
+  await expect(page.locator('#space-size')).toBeHidden()
+  await visual.selectOption('cloud')
+  await expect(page.locator('#space-status')).toHaveText('4 points')
+  await visual.selectOption('')
+  await expect(page.locator('#space-status')).toHaveText('')
   await expect(page.locator('#space-film')).toBeHidden()
-  await expect(page.locator('#space-explore')).toHaveAttribute('href', '/explore.html?room=' + scanId)
+  // The scan picked here is the room the 3D rooms page opens on.
+  await page.keyboard.press('Escape')
+  await page.locator('#place-menu > summary').click()
+  await expect(page.getByRole('link', { name: 'Explore 3D rooms' })).toHaveAttribute('href', '/explore.html?room=' + scanId)
+  await expect(page.getByRole('link', { name: 'Open a room file' })).toHaveAttribute('href', '/explore.html?local=1')
   expect(requests).toBe(0)
 })
 

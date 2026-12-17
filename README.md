@@ -17,7 +17,7 @@
   <a href="https://docs.ci.computer/docs/apps-available/first-party-apps/spatial-scan"><img src="https://img.shields.io/badge/Companion%20Scan%20docs-Companion%20Scan%20docs-0a6358?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Companion Scan docs" height="30"></a>
 </p>
 
-Companion Scan captures with 8th Wall or WebXR in a browser, or with the phone's own ARKit or ARCore session in the apps. An engine-agnostic vision layer detects objects, and Three.js renders the **Companion Scan Spatial Editor** at `/editor`. Several scans combine in one Place, are assigned to Areas such as rooms or floors, and remain independently traceable through layers and Things. Inference defaults to local Ollama; bundled ONNX and deterministic mock CV engines are alternatives selected via `INFERENCE_MODE`.
+Companion Scan captures with 8th Wall or WebXR in a browser, or with the phone's own ARKit or ARCore session in the apps. An engine-agnostic vision layer detects objects, and Three.js renders the **Companion Scan Editor** at `/editor`. Several scans combine in one Place, are assigned to Areas such as rooms or floors, and remain independently traceable through layers and Things. Inference defaults to local Ollama; bundled ONNX and deterministic mock CV engines are alternatives selected via `INFERENCE_MODE`.
 
 The current product contract is [Place-First Product Design](docs/product/PLACE_SCAN_DESIGN.md). `WorldProject` remains the internal ENU scene format during the compatibility migration; it is not the primary user-facing noun.
 
@@ -104,7 +104,7 @@ holds each row this repository sets to its file.
 | Web app, browser tab | Companion Scan: capture a 3D map of a room | `<title>` in `index.html` |
 | Web app, installed from the browser | Scan Web | `name` and `short_name` in `public/manifest.json`; `apple-mobile-web-app-title` in `index.html`, `scanner.html`, `viewer.html` and `webxr.html` |
 | Home, in the browser and the phone apps | Companion Scan | the top bar's brand in `src/ui/fp/topbar.ts`, beside the reticle mark |
-| Editor, browser tab | Spatial Editor | `<title>` in `viewer.html`; `src/viewer/viewer.ts` puts the Place's name in front |
+| Editor, browser tab | Companion Scan Editor | `<title>` in `viewer.html`; `src/viewer/viewer.ts` puts the Place's name in front |
 | Product video | Companion Scan | `app.name` in `video/storyboard.json`; the film has no title card, so a caption says it |
 | Unity Scan app, home screen | Scan Unity; Scan Sessions on a Mac | companion-unity's build (`Assets/Build/Editor/BuildProfile.cs`); its `ProjectSettings.asset` says `Companion` between builds |
 | This repository | Companion-Scan | GitHub, which still redirects links that use the repository's earlier name |
@@ -172,7 +172,7 @@ configuration knobs).
 Key routes, on `https://<host>:5173`:
 
 - Scanner / uploader, to scan or upload content from a Place: `/?project=default`
-- Spatial Editor, on desktop: `/editor?project=default`
+- Companion Scan Editor, on a computer: `/editor?project=default`
 - WebXR scanner: `/webxr.html`
 - Sign in another device by QR on a server with sign-in enabled at `/pair.html`
 
@@ -695,7 +695,7 @@ graph TD
 
     Ollama & LFM -->|Bounding Box JSON| Server_Infer
     Server_Infer -->|RawDetections| Cap
-    WebRTC -->|Live Geometry & Detections| DesktopEditor["Companion Scan Spatial Editor"]
+    WebRTC -->|Live Geometry & Detections| DesktopEditor["Companion Scan Editor"]
 ```
 
 ---
@@ -725,7 +725,7 @@ graph TD
 - **Automatic scan optimization** — every upload is queued as an `optimize-scan` WorldJob (single-flight, crash-recovering): quantization + Draco + point-cloud LODs (`.opt.glb`, `.lodN.glb`, `.manifest.json`), roughly halving file size.
 - **Keyframe streaming** — once you have allowed camera frames, each scan streams pose+intrinsics-tagged keyframes to the server while you walk (Photos for 3D under More turns it off for the walk; Pause photos holds it): reconstruction-ready `FrameObservation` sidecars under `scans/sessions/`. The native iOS app also locks exposure, sends its measured lens, holds back blurred frames and takes them more densely ([mobile/README.md](mobile/README.md#keyframes-on-ios)).
 - **Live geometry to desktop** — the WebRTC live stream also carries point-cloud deltas, detections, and camera pose; the desktop editor shows the scan growing in real time.
-- **Companion Scan Spatial Editor** — `/editor` places scans in a shared ENU Place frame with transform gizmos, semantic tagging, layer toggles, guided processing, and progressive LOD-first loading (Draco-aware).
+- **Companion Scan Editor**: `/editor` shows a place's rooms in 3D and on a plan. Move and name things, line scans up, measure, choose what is drawn and share. Scans stand in a shared ENU Place frame and load LOD-first (Draco-aware).
 - **PWA** — installable on iOS/Android with app-shell caching and an offline write queue for uploads, patches, jobs, summaries, and project writes: it deletes nothing for its age or its tries, and asks the person what to do with an upload that waited too long (camera frames and reference photos are not queued, see [docs/operations/PRIVACY.md](docs/operations/PRIVACY.md)).
 
 ---
@@ -982,7 +982,7 @@ The photos those routes name are keyframes, served by `GET /sessions/:id/keyfram
 
 So a signed-in person who opened the editor with no world token, as the scanner and the apps open it, can read the world and save to it, comment, queue jobs and make agent keys. Only the owner account is given the owner link and sees other members' tokens, and only it may revoke a key. What an account writes is named by a short digest of its subject, never its email or name, because a world's patches and comments read with no token. A person who is not signed in is refused as before, and the editor says to sign in. A sign-in started by visiting `/authenticate/oidc` directly ends in the editor at `/editor?world=default` with nothing else in the address: the session cookie it has just set is what the editor works from, so no owner link, or any other token, is put in the address bar, the history or a screenshot. A sign-in that carries a return address (`?redirect=`, a path on this server only) ends there, and an app's sign-in ends in the app, as before. These rules are held by `tests/unit/server/server_core_world_access.test.ts` and `tests/unit/server/export_route_guard.test.ts`, and for `POST /neighbour-match`, which answers every caller as `POST /patches` does, by `tests/unit/server/neighbour_match_route.test.ts`. The scan geo-pose and details routes call the same gate (`scanRouteAccess` in `server/main.ts`), but their tests drive them with the gate stubbed (`tests/unit/server/scan_geo_routes.test.ts`, `tests/unit/server/scan_details.test.ts`), so no test runs them through it yet.
 
-**The phone-scan link and its QR** (the editor's Navigate menu, **Scan with a phone**) name the Place (`?world=<slug>`, and `?project=<id>` for a Place) and, with sign-in on, hold no key: the scanner page never reads `?token=`, a URL is logged and a QR can be photographed, and a phone that signs in holds a role on every Place. A phone that is not signed in is sent to the sign-in from the scanner's start screen and returns to the scanner on the same Place; the editor says so under the code, also when its own page was opened on a share link with no session, whose key is never copied into it. Only well-formed names go into the address (letters, digits, `_` and `-`). With sign-in off and the server asking for a world's key all the same (`WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1`), or when the server could not be asked, the link stays the scanner link the server gave, key included, with the Place named as well (`src/viewer/device-link.ts`, `phoneScan`; `tests/unit/node/phone_scan_link.test.ts`, `tests/unit/server/phone_scan_link.test.ts`).
+**The phone-scan link and its QR** (**Scan with a phone**, under Add a room in the editor's left panel) name the Place (`?world=<slug>`, and `?project=<id>` for a Place) and, with sign-in on, hold no key: the scanner page never reads `?token=`, a URL is logged and a QR can be photographed, and a phone that signs in holds a role on every Place. A phone that is not signed in is sent to the sign-in from the scanner's start screen and returns to the scanner on the same Place; the editor says so under the code, also when its own page was opened on a share link with no session, whose key is never copied into it. Only well-formed names go into the address (letters, digits, `_` and `-`). With sign-in off and the server asking for a world's key all the same (`WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1`), or when the server could not be asked, the link stays the scanner link the server gave, key included, with the Place named as well (`src/viewer/device-link.ts`, `phoneScan`; `tests/unit/node/phone_scan_link.test.ts`, `tests/unit/server/phone_scan_link.test.ts`).
 
 **Strict mode covers only the `/worlds/<slug>` routes.** The Place (`/projects`), scan, session and `/process-scan` routes never ask for a world token, except the two below, and some of them change or delete a world. Among other things, a caller they admit can rename a Place (`PUT /projects/:id`), delete a scan, which takes it out of its world (`DELETE /scans/:filename`), delete a Place that has no scans left, together with its world file (`DELETE /projects/:id`), and queue a job into a Place's world (`POST /process-scan`) even though `POST /worlds/<slug>/jobs` refuses that caller (`tests/unit/server/server_core_world_access.test.ts`). Who they admit:
 
@@ -999,7 +999,7 @@ So a signed-in person who opened the editor with no world token, as the scanner 
 | The owner token | Let in, to the route's own answers |
 | **Sign-in on:** a Companion session alone | `401`: a session is never an owner token, and the owner account is none either: these two routes read no account. The `/projects` session guard runs first, so a write needs the session and the owner token both |
 
-`GET /projects/:id/vps-maps` asks for no token, as `GET /projects/:id` asks for none. Nothing hands an owner link out yet (the Share menu offers view, comment and edit links), so these two routes can be used only by someone who can read `worlds/project-<id>.json` on the server; how an owner gets the link is an open decision of wave 22. The routes that ask for no token can still make a Place's maps stale (`PUT /projects/:id/spatial-frame`) or delete them (the scan, session and Place deletions), as retention requires. These rules are held by `tests/unit/server/vps_map_routes.test.ts`.
+`GET /projects/:id/vps-maps` asks for no token, as `GET /projects/:id` asks for none. Nothing hands an owner link out yet (Share offers view, comment and edit links), so these two routes can be used only by someone who can read `worlds/project-<id>.json` on the server; how an owner gets the link is an open decision of wave 22. The routes that ask for no token can still make a Place's maps stale (`PUT /projects/:id/spatial-frame`) or delete them (the scan, session and Place deletions), as retention requires. These rules are held by `tests/unit/server/vps_map_routes.test.ts`.
 
 ---
 
@@ -1172,7 +1172,7 @@ The repo defines over 140 npm scripts (`package.json`). The most common:
 | `npm test` | Playwright tests (webkit-desktop) |
 | `npm run test:mobile` | Playwright tests (webkit iPhone 15 emulation) |
 | `npm run test:iphone` | Playwright (WebKit, iPhone 15 profile) against the live tailnet URL; no real device, no USB |
-| `npm run test:ios-sim` | Optional, on a Mac with Xcode and AXe: opens the editor in Safari on an iPhone Simulator and checks that its Help, View, Share and Navigate menus draw. Starts and stops its own servers; not part of `verify` ([DEVICE_TESTING.md](docs/testing/DEVICE_TESTING.md#the-editors-menus-on-the-ios-simulator-run-by-a-script)) |
+| `npm run test:ios-sim` | Optional, on a Mac with Xcode and AXe: opens the editor in Safari on an iPhone Simulator and checks that its More menu and Share draw. Starts and stops its own servers; not part of `verify` ([DEVICE_TESTING.md](docs/testing/DEVICE_TESTING.md#the-editors-menus-on-the-ios-simulator-run-by-a-script)) |
 | `npm run test:house` | Two-story-house field-acceptance suite |
 | `npm run test:box` | Self-contained browser loop — boots its own API server (`:8100`) and Vite (`:5273`) on scratch data dirs, seeds a corpus, runs the `api` + `chromium-mock` Playwright projects (or the ones `TEST_BOX_PROJECTS` names), tears it all down. Never touches the long-lived `:8000`/`:5173` servers or the real `scans/`. |
 | `npm run test:mock` / `test:api` | Mock-engine + API-only test tiers |

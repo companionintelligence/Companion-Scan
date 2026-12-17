@@ -1,5 +1,5 @@
 /**
- * Help, in the scanner's More sheet and the editor's Navigate menu (G2, GAP-13): how to scan (the onboarding overlay's
+ * Help, in the scanner's More sheet and the editor's Help menu (G2, GAP-13): how to scan (the onboarding overlay's
  * two steps, word for word), how to sign in with a code or a QR code, and what each main control does. Short and plain:
  * a line or two each.
  *
@@ -57,7 +57,7 @@ function signInSection(surface: HelpSurface, place: HelpPlace, offered: boolean)
   if (!offered) return { heading: 'Signing in', lines: [{ text: NO_SIGN_IN_TEXT }] }
   const where = surface === 'scanner'
     ? 'Tap Settings at the top of Home.'
-    : 'Open the Navigate menu, and tap your account at the bottom of it.'
+    : 'Open Account in the top bar, then tap your account.'
   const after = 'Signed in, it says who you are, with Sign out.'
   if (place === 'browser') {
     return {
@@ -108,22 +108,19 @@ const SCANNER_CONTROLS: ControlLine[] = [
   { name: 'Discard scan', text: 'deletes the walk from this phone, once you say so.' },
 ]
 
-/** The Navigate line's last words, left out where the editor has no account chip. */
-const NAVIGATE_ACCOUNT = 'Your account is at the bottom of it.'
-
-/** The editor's view, menus, side panel and tools (viewer.html). */
+/** The editor's view, panels, tools and top bar (viewer.html). */
 const EDITOR_CONTROLS: HelpLine[] = [
   { name: 'Moving around.', text: 'Drag to turn the view, right-drag (two fingers on a touch screen) to move it, and scroll or pinch to zoom.' },
-  { name: 'Reset', text: 'brings the place, or what you selected, back into view.' },
-  { name: 'View', text: 'sets which layers show, and how: a filter, the render mode, the map, the grid and the tags.' },
-  { name: 'Navigate', text: `goes to the scanner and the other pages. ${NAVIGATE_ACCOUNT}` },
-  { name: 'Share', text: 'copies a link to view, comment on or edit this place, or connects an AI agent.' },
-  { name: 'Project, Scans, Things, Layers and Edit', text: "are the side panel's tabs. They process the scans, pick which show, find objects, show a scan's layers and run jobs on it, and change what you selected." },
+  { name: 'Recenter', text: 'brings the place, or the room the view is in, back into view.' },
+  { name: 'Rooms, Things, Photos and Notes', text: 'are lists of what is in the place, or in the room you picked, which also lists its Scans.' },
+  { name: 'What you pick', text: 'opens on the right: a thing, a scan or a photo, with what you can do to it.' },
+  { name: 'Find a thing', text: 'looks in every room. Pick an answer to go to it.' },
+  { name: 'Plan', text: 'shows the rooms from straight above, with their walls.' },
   { name: 'Measure', text: 'measures a distance, or an area and its angles.' },
-  { name: 'Add an object', text: 'places one: click a scanned surface where it is.' },
-  { name: 'Map', text: 'shows the room from above, with every tagged object.' },
-  { name: 'Cloud, Labels and Bounds', text: 'show or hide the points, the labels and the boxes.' },
-  { name: 'Save Tags', text: 'sends every tag and note not saved yet.' },
+  { name: 'Add a thing', text: 'puts one where you click the scan.' },
+  { name: 'Show', text: 'sets what is drawn: the dots, the 3D model or the photo-real rooms and which layers and scans.' },
+  { name: 'Share', text: 'gives a link to look, comment or edit, connects an AI and downloads files.' },
+  { name: 'Account', text: 'signs you in and out.' },
 ]
 
 /**
@@ -153,8 +150,7 @@ function controlLines(surface: HelpSurface, place: HelpPlace, signIn: boolean, s
         return name ? { name, text: words } : { text: words }
       })
   }
-  if (signIn) return EDITOR_CONTROLS
-  return EDITOR_CONTROLS.map((line) => (line.name === 'Navigate' ? { ...line, text: line.text.replace(` ${NAVIGATE_ACCOUNT}`, '') } : line))
+  return EDITOR_CONTROLS.filter((line) => signIn || line.name !== 'Account')
 }
 
 /** This page's place: a phone app, the desktop app, or a browser. */

@@ -1,18 +1,18 @@
 /**
  * What the editor adds inside a native shell (Android, iOS and desktop): the Scan
- * server it talks to, in the Navigate menu, a prompt for one when none is set, and
+ * server it talks to, in the Account menu, a prompt for one when none is set, and
  * Companion Account sign-in: at the Portal with a code (src/ui/portal-sign-in-dialog.ts),
  * or at the server through the system browser.
  *
- * The hosted editor draws none of this but Help (src/ui/help-page.ts), the menu's last
- * entry on every target. Its server is the origin that served it.
+ * The hosted editor has none of this. More help (src/ui/help-page.ts), in the Help menu,
+ * is on every target. The hosted editor's server is the origin that served it.
  * A shell has no server of its own, so the person's own Scan server (on their
  * Companion Hub, say) is set here or on the scanner's first-run screen, and kept on
  * the device by src/shared/api-base.ts.
  */
-import { apiBase, isDesktopShell, isNativeShell } from '../shared/api-base.ts'
-import { relabelScanEntryForDesktop } from './desktop-nav.ts'
+import { apiBase, isNativeShell } from '../shared/api-base.ts'
 import { initShellSignIn } from '../shared/shell-sign-in.ts'
+import { h } from '../ui/fp/dom.ts'
 import { openHelp } from '../ui/help-page.ts'
 import { ACCOUNT_MANAGEMENT_URL, openInAppSheet, openLegalNotices, PRIVACY_POLICY_URL } from '../ui/legal-notices.ts'
 import { openPortalSignIn, resumePortalSignIn, type PortalSignInOptions } from '../ui/portal-sign-in-dialog.ts'
@@ -64,40 +64,20 @@ function reloadAfter(reload: () => void = () => location.reload()): PortalSignIn
   }
 }
 
-/** A Navigate menu entry drawn as a button: the menu's other entries are links. */
-function menuButton(doc: Document, id: string, title: string, detail: string, onClick: () => void): HTMLButtonElement {
-  const item = doc.createElement('button')
-  item.type = 'button'
-  item.id = id
-  // A button takes the browser's font unless told otherwise (.workspace-menu-button sets it).
-  item.className = 'workspace-menu-link workspace-menu-button'
-  const name = doc.createElement('span')
-  name.textContent = title
-  const small = doc.createElement('small')
-  small.textContent = detail
-  item.append(name, small)
-  item.addEventListener('click', () => {
-    doc.getElementById('workspace-menu')?.removeAttribute('open')
-    onClick()
-  })
+/** An entry of a top bar menu, which closes with the press. */
+function menuEntry<T extends HTMLElement>(entry: T): T {
+  entry.addEventListener('click', () => entry.closest('details')?.removeAttribute('open'))
+  return entry
+}
+
+function menuButton(doc: Document, id: string, title: string, onClick: () => void): HTMLButtonElement {
+  const item = menuEntry(h(doc, 'button', 'ed-btn is-text is-wide', { type: 'button', id }, [title]))
+  item.addEventListener('click', onClick)
   return item
 }
 
-function menuLink(doc: Document, id: string, title: string, detail: string, href: string): HTMLAnchorElement {
-  const item = doc.createElement('a')
-  item.id = id
-  item.className = 'workspace-menu-link'
-  item.href = href
-  item.target = '_blank'
-  item.rel = 'noopener noreferrer'
-  const name = doc.createElement('span')
-  name.textContent = title
-  const small = doc.createElement('small')
-  small.textContent = detail
-  item.append(name, small)
-  item.addEventListener('click', () => {
-    doc.getElementById('workspace-menu')?.removeAttribute('open')
-  })
+function menuLink(doc: Document, id: string, title: string, href: string): HTMLAnchorElement {
+  const item = menuEntry(h(doc, 'a', 'ed-btn is-text is-wide', { id, href, target: '_blank', rel: 'noopener noreferrer' }, [title]))
   openInAppSheet(item)
   return item
 }
@@ -128,50 +108,29 @@ function wireAccountChip(doc: Document): void {
   resumePortalSignIn(reloadAfter())
 }
 
-/** Help (src/ui/help-page.ts): the last entry above the account, on every target, the hosted editor's too (G2). */
-function addHelpEntry(doc: Document): void {
-  const panel = doc.querySelector('#workspace-menu .workspace-menu-panel')
-  if (!panel) return
-  panel.insertBefore(
-    menuButton(doc, 'editor-help-link', 'Help', 'Scanning, signing in, and the controls.', () => { openHelp('editor', doc) }),
-    panel.querySelector('.workspace-menu-divider'),
-  )
-}
-
 /**
- * Adds the shell's entries to the Navigate menu, and asks for a server straight away
+ * Adds the shell's entries to the Account menu and asks for a server straight away
  * when none is set, since the editor can show nothing without one. Outside a shell
- * it adds Help alone. `askForServer: false` is the view of a splat made on the phone
+ * it only wires More help. `askForServer: false` is the view of a splat made on the phone
  * (./solved-splat.ts), the one thing the editor shows without a server.
  */
 export function mountShellMenu(doc: Document = document, { askForServer = true }: { askForServer?: boolean } = {}): void {
-  if (!isNativeShell()) {
-    addHelpEntry(doc)
-    return
-  }
+  menuEntry(doc.getElementById('editor-help-link')!).addEventListener('click', () => { openHelp('editor', doc) })
+  if (!isNativeShell()) return
   ensureShellStyles(doc)
   // The shells' WebViews have no WebXR, so the WebXR scanner would only explain that it cannot
-  // start. Removed rather than hidden: the menu's links are display: grid, which beats `hidden`.
+  // start.
   doc.getElementById('webxr-link')?.remove()
-  // A computer cannot walk a room, so in the desktop app the scanner entry says what it can do there (FN-019).
-  if (isDesktopShell()) relabelScanEntryForDesktop(doc)
-  const panel = doc.querySelector('#workspace-menu .workspace-menu-panel')
-  if (panel) {
-    const divider = panel.querySelector('.workspace-menu-divider')
-    const origin = apiBase()
-    panel.insertBefore(
-      menuButton(doc, 'shell-server-link', 'Scan server', origin ? new URL(origin).host : 'None set. Places and scans live on one.', changeServer),
-      divider,
-    )
-    for (const item of [
-      menuLink(doc, 'shell-privacy-link', 'Privacy policy', 'Camera, audio and location handling.', PRIVACY_POLICY_URL),
-      menuLink(doc, 'shell-account-delete-link', 'Account & deletion', 'Manage or delete your Companion Account.', ACCOUNT_MANAGEMENT_URL),
-      menuButton(doc, 'shell-legal-link', 'Legal notices', 'Licences for the software in this app.', () => { openLegalNotices() }),
-    ]) {
-      panel.insertBefore(item, divider)
-    }
-  }
-  addHelpEntry(doc)
+  const origin = apiBase()
+  doc.querySelector('#account-menu .ed-menu')?.append(
+    h(doc, 'hr'),
+    h(doc, 'p', 'ed-say', {}, [origin ? `Scan server: ${new URL(origin).host}` : 'No Scan server set. Places and scans live on one.']),
+    menuButton(doc, 'shell-server-link', origin ? 'Change the Scan server' : 'Set a Scan server', changeServer),
+    h(doc, 'hr'),
+    menuLink(doc, 'shell-privacy-link', 'Privacy policy', PRIVACY_POLICY_URL),
+    menuLink(doc, 'shell-account-delete-link', 'Manage or delete your account', ACCOUNT_MANAGEMENT_URL),
+    menuButton(doc, 'shell-legal-link', 'Legal notices', () => { openLegalNotices() }),
+  )
   wireAccountChip(doc)
   if (askForServer && !apiBase()) changeServer()
 }

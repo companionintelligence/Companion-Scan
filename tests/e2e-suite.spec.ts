@@ -1107,9 +1107,10 @@ test.describe('Tier 3: Cross-Feature Combinations', () => {
     expect(match.lng).toBe(lng)
 
     await page.goto(`${BASE}/viewer.html`, { waitUntil: 'domcontentloaded' })
-    // The map is the Views menu's GIS map toggle (#view-toggle-map); #btn-geomap is gone (FN-054, FN-089).
-    await page.click('#view-menu > summary')
-    await page.check('#view-toggle-map')
+    // The map is Street map in Show, under More layers; #btn-geomap is gone (FN-054, FN-089).
+    await page.click('#show-menu > summary')
+    await page.click('#show-more > summary')
+    await page.check('[data-show="streetMap"]')
     const geomapDrawer = page.locator('#geomap-drawer')
     await expect(geomapDrawer).toHaveClass(/geomap-open/)
   })

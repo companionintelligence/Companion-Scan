@@ -51,21 +51,19 @@ test('"Show trained splat" in the panel is ticked only over a splat that is draw
   // a skipped run and a failed one.
   assert.equal((panel.match(/showSplatToggleFor\(/g) ?? []).length, 7)
   assert.doesNotMatch(panel, /toggle\.checked/)
-  // syncViewMenu runs on every layer change, over scans with no splat: the panel's box is not its to write.
-  assert.doesNotMatch(fnBody('syncViewMenu'), /splat-layer-toggle|splatToggle/)
 })
 
-test('ticking "Show trained splat", in the panel or in the View menu, redoes the line and the panel checkbox', () => {
+test('ticking "Show trained splat" in the panel, or choosing a look in Show, redoes the line and the panel checkbox', () => {
   const setter = fnBody('setScanSplatVisible')
   assert.match(setter, /scanSplatVisible = visible/)
   assert.match(setter, /getElementById\('splat-layer-toggle'\)[\s\S]*toggle\.checked = selectedScanId \? trainedSplatShown\(selectedScanId\) : visible/)
   assert.match(setter, /renderSplatReadyStatus\(\)/)
-  // The panel's checkbox and the View menu's Splats row both reach the switch through this one function.
+  // The panel's checkbox and Show's looks both reach the switch through this one function.
   // Ticked by hand, it takes the place of the selected scan's Scan layers splat.
   assert.match(source, /getElementById\('splat-layer-toggle'\)\?\.addEventListener\('change', \(e\) => \{\n\s*const on = [^\n]*\n[^\n]*\n\s*if \(on && selectedScanId\) scanLayers\.hideSplats\(selectedScanId\)\n\s*setScanSplatVisible\(on\)/)
   // A row going on or off moves the trained splat, on every layer change.
-  assert.match(fnBody('applyLayerVisibility'), /scanLayers\.applyVisibility\(pointsAllowedByMode\)\n\s*syncTrainedSplats\(\)/)
-  assert.match(fnBody('writeViewFlags'), /state\.splat !== scanSplatVisible\) setScanSplatVisible\(state\.splat\)/)
+  assert.match(fnBody('applyLayerVisibility'), /scanLayers\.applyVisibility\(dots\)\n\s*syncTrainedSplats\(\)/)
+  assert.match(fnBody('setLook'), /setScanSplatVisible\(look === 'photoReal'\)/)
 })
 
 test('the line is made again only for the splat the panel is showing: a new selection or another Place forgets it', () => {
@@ -73,7 +71,7 @@ test('the line is made again only for the splat the panel is showing: a new sele
   // scan's line.
   const panel = fnBody('refreshSplatLayerPanel')
   const reset = panel.indexOf('splatReadyLayer = null')
-  const firstFetch = panel.indexOf('await fetchScanSplatLayer(')
+  const firstFetch = panel.indexOf('await loadTrainedSplat(')
   assert.ok(reset !== -1 && firstFetch !== -1 && reset < firstFetch)
   assert.match(fnBody('resetScanOverlayPanels'), /splatReadyLayer = null/)
   assert.match(fnBody('renderSplatReadyStatus'), /if \(status && splatReadyLayer\)/)
@@ -104,7 +102,7 @@ test('the panel reads the splat manifests past the browser cache, so a run that 
   // manifest the panel read a minute ago, and the refresh a failed job asks for shows "Trained splat ready" again.
   // Seen in a browser: a train that failed at once, inside five minutes of the page's own read, left the panel unchanged.
   assert.match(
-    fnBody('refreshSplatLayerPanel'),
+    fnBody('loadTrainedSplat'),
     /fetchScanSplatLayer\(\s*scan,\s*\(url\) => fetchScanFile\(url, \{ cache: 'no-cache' \}\),\s*scanFileUrl,\s*\{ place: splatPlace\(\) \},?\s*\)/,
   )
   assert.match(

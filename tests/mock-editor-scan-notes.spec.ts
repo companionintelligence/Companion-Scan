@@ -66,16 +66,9 @@ test('a thing in the scan takes a note and its panel says it', async ({ page }) 
   await expect(page.locator('#thing-add-note')).toHaveText('Change')
 })
 
-test('Save Tags says there is nothing to save, and posts nothing', async ({ page }) => {
+test('Save comes to the top bar with a note that did not reach the server, sends it and goes', async ({ page }) => {
   const place = await openKitchen(page)
-  await page.click('#btn-flush-tags')
-  await expect(page.locator('#btn-flush-tags')).toHaveText('Nothing to save')
-  expect(place.patches).toEqual([])
-  await expect(page.locator('#edit-save-status')).toBeEmpty()
-})
-
-test('Save Tags still sends a note that did not reach the server', async ({ page }) => {
-  const place = await openKitchen(page)
+  await expect(page.locator('#btn-save-changes')).toBeHidden()
   let failures = 1
   await page.route(new RegExp(`/worlds/${TINY_SLUG}/patches(\\?.*)?$`), (route) => {
     if (route.request().method() === 'POST' && failures-- > 0) return route.fulfill({ status: 503, contentType: 'text/plain', body: 'down' })
@@ -85,7 +78,8 @@ test('Save Tags still sends a note that did not reach the server', async ({ page
   await writeNote(page, 'By the window.')
   await expect(page.locator('#edit-save-status')).toHaveText('Not saved. Save again to retry.')
 
-  await page.click('#btn-flush-tags')
-  await expect(page.locator('#btn-flush-tags')).toHaveText('Saved')
+  await page.click('#btn-save-changes')
+  await expect(page.locator('.fp-toast')).toHaveText('Saved.')
+  await expect(page.locator('#btn-save-changes')).toBeHidden()
   expect(place.patches).toHaveLength(1)
 })

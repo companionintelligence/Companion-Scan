@@ -1,5 +1,5 @@
 /**
- * A trained splat the load budget refuses, in the Spatial Editor (viewer.html).
+ * A trained splat the load budget refuses, in the editor (viewer.html).
  *
  * The splat-train manifest says 'ok' and nothing is drawn, so the editor must not say the splat is ready, count it as
  * View content or offer it for download, and the rest of the editor must not say there is no splat either.
@@ -12,7 +12,7 @@
  * Run: node scripts/test-box.mjs tests/mock-splat-refused.spec.ts --workers=1 --retries=0
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { openScanPanel } from './support/editor-page'
+import { closeShow, openScanPanel, openShow } from './support/editor-page'
 
 const BASE = 'hall-scan'
 const SCAN_ID = 'hall-scan'
@@ -90,7 +90,7 @@ async function mockPlace(page: Page, sidecars: SplatSidecars): Promise<string[]>
 async function openEditorOnScan(page: Page): Promise<void> {
   await page.goto('/viewer.html?world=default&mock=editor')
   await page.locator('#viewer-canvas').waitFor({ state: 'visible', timeout: 30_000 })
-  await expect(page.locator('#toolbar-scan-count')).toHaveText('1', { timeout: 30_000 })
+  await expect(page.locator('.scan-item')).toHaveCount(1, { timeout: 30_000 })
   await selectScan(page)
 }
 
@@ -98,26 +98,25 @@ async function selectScan(page: Page): Promise<void> {
   await page.locator('.scan-item', { hasText: 'Hall scan' }).dispatchEvent('click')
 }
 
-const NOTHING_HERE = 'No splat or scanned mesh: this place has neither yet.'
-const WITHHELD = 'Nothing to show: a trained splat here was not loaded. See Splat tools under Layers.'
-
-/** The View menu reads the scene each time it opens. This Place has no mesh, so only a drawn splat enables the row. */
-async function expectNoViewContent(page: Page, reason: string): Promise<void> {
-  // `toggle` fires after the click returns, and the rows still show the last read until it has. The menu's own listener
-  // was added first, so by the time this one runs the menu has read the scene again.
-  await page.locator('#view-menu').evaluate((menu) => new Promise<void>((read) => {
-    menu.addEventListener('toggle', () => read(), { once: true })
-    menu.querySelector('summary')!.click()
-  }))
-  await expect(page.locator('#view-toggle-mesh')).toBeDisabled()
-  await expect(page.locator('#view-reason-splats')).toHaveText(reason)
+/** Show reads the scene each time it opens. This place has no 3D model and Photo-real is there when a splat is, shown or not. */
+async function expectPhotoReal(page: Page, built: boolean): Promise<void> {
+  await openShow(page)
+  await expect(page.locator('[data-look="model"]')).toBeDisabled()
+  await expect(page.locator('[data-look="photoReal"]')).toBeEnabled({ enabled: built })
+  await expect(page.locator('#show-look-say')).toHaveText(`Not built yet: 3D model${built ? '' : ' and Photo-real'}. A scan's own panel makes them.`)
+  if (built) {
+    await page.locator('[data-look="photoReal"]').click()
+    await expect(page.locator('.fp-toast')).toContainText('is too big to show here, so you see its dots.')
+  }
+  await page.locator('[data-look="dots"]').click()
+  await closeShow(page)
 }
 
-async function expectNotDrawn(page: Page, reason: string): Promise<void> {
+async function expectNotDrawn(page: Page, refused: boolean): Promise<void> {
   await expect(page.locator('#splat-download-link')).toHaveAttribute('hidden', '')
   await expect(page.locator('#splat-download-sog-link')).toHaveAttribute('hidden', '')
   await expect(page.locator('#splat-layer-status')).not.toContainText('ready')
-  await expectNoViewContent(page, reason)
+  await expectPhotoReal(page, refused)
 }
 
 const scanRow = (page: Page) => page.locator('.scan-item', { hasText: 'Hall scan' }).locator('.scan-status')
@@ -134,7 +133,7 @@ test.describe('A trained splat over the load budget', () => {
   test.use({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
   test.setTimeout(120_000)
 
-  test('over the gaussian budget: says it is not shown and why, with no ready claim, View content or download', async ({ page }) => {
+  test('over the gaussian budget: says it is not shown and why, with no ready claim, nothing in the view and no download', async ({ page }) => {
     const asked = await mockPlace(page, {
       train: { status: 'ok', gaussianCount: 9_000_000, params: { shDegree: 2 } },
       finish: finishOk({ inputBytes: 2 * GIB, sogBytes: 100_000_000, compressedBytes: 200_000_000 }),
@@ -145,9 +144,9 @@ test.describe('A trained splat over the load budget', () => {
       /^Trained splat not shown — \.sog: 9\D000\D000 gaussians, over the 8\D000\D000 limit on desktops\.$/,
     )
     await expect(page.locator('#splat-layer-stats')).toContainText('BRUSH_MAX_SPLATS')
-    await expectNotDrawn(page, WITHHELD)
+    await expectNotDrawn(page, true)
     // The rest of the editor: neither "there is no splat" nor "it is on screen".
-    await expect(scanRow(page)).toHaveText('Trained splat only, not shown here. See Splat tools under Layers.')
+    await expect(scanRow(page)).toHaveText('Trained splat only, not shown here. See Splat tools under Advanced.')
     await expect(page.locator('#quality-blurb')).toHaveText('Trained Gaussian splat — not shown here. See Splat tools.')
     for (const file of [`${BASE}.sog`, `${BASE}.compressed.ply`, `${BASE}.splat.ply`]) {
       expect(asked).not.toContain(file)
@@ -173,7 +172,7 @@ test.describe('A trained splat over the load budget', () => {
     await expect(page.locator('#splat-layer-status')).toContainText('Trained splat not shown — raw .ply: about ')
     await expect(page.locator('#splat-layer-status')).toContainText('over the 1024.0 MB limit on desktops.')
     await expect(page.locator('#splat-layer-stats')).toContainText('then “Advanced queue”')
-    await expectNotDrawn(page, WITHHELD)
+    await expectNotDrawn(page, true)
 
     // Follow the advice as written.
     await openScanPanel(page)
@@ -195,16 +194,16 @@ test.describe('A trained splat over the load budget', () => {
     await expect(page.locator('#splat-layer-status')).toContainText('Failed to load trained splat:', { timeout: 30_000 })
     await expect(page.locator('#splat-layer-stats')).toContainText('.sog: 2048.0 MB, over the 1024.0 MB limit on desktops')
     await expect(page.locator('#splat-layer-stats')).toContainText('raw .ply: 3072.0 MB')
-    await expectNotDrawn(page, NOTHING_HERE)
+    await expectNotDrawn(page, false)
   })
 
   // A skipped run has a layer, which is cached, and nothing in it is loaded.
-  test('a training run that was skipped is not View content', async ({ page }) => {
+  test('a training run that was skipped is nothing to show', async ({ page }) => {
     await mockPlace(page, { train: { status: 'skipped', skippedReason: 'no trainer on this server' } })
     await openEditorOnScan(page)
 
     await expect(page.locator('#splat-layer-status')).toHaveText('Skipped: no trainer on this server')
-    await expectNoViewContent(page, NOTHING_HERE)
+    await expectPhotoReal(page, false)
   })
 
   test('beside a 4D sequence, a refused static splat is still reported', async ({ page }) => {

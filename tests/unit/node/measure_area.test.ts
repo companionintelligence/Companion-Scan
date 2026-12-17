@@ -292,12 +292,9 @@ test('the panel text carries the unit through every number, and notes mixed scan
   assert.ok(mixed.notes.some((n) => /stand-in/.test(n)))
 })
 
-test('an open outline says what to do next and shows only the path so far', () => {
-  assert.match(areaView([], [], false).status, /Click points/)
+test('an open outline shows only the path so far', () => {
   assert.deepEqual(areaView([], [], false).rows, [])
-  assert.match(areaView(SQUARE.slice(0, 2), [source('metric'), source('metric')], false).status, /at least 3/)
   const view = areaView(SQUARE.slice(0, 3), SQUARE.slice(0, 3).map(() => source('metric')), false)
-  assert.match(view.status, /Close shape/)
   assert.deepEqual(view.rows, ['Path so far: 4.00 m'])
 })
 

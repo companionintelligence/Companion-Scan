@@ -1,10 +1,7 @@
 /**
- * Spatial Editor v1 (viewer.html at /editor): the top bar, the View menu, the SHARE entries,
- * the drawer chevrons, the object editor panel and the origin decal (wave 16).
- *
- * Where wave 14 got there first, these checks follow wave 14's editor: the hidden-objects list and
- * its Show buttons (F-20), the toolbar's layer count (F-19), the camera layers (F-21) and the one
- * switch per layer (F-41). tests/mock-editor-inventory.spec.ts covers those on their own.
+ * The editor (viewer.html at /editor) on a place with one scan: its title, its panels, moving, renaming and
+ * removing a thing, taking a move back, the origin decal and Spatial authoring. Its tools, Show, Find a thing and Share are in
+ * tests/mock-editor-tools.spec.ts.
  *
  * The backend is mocked with page.route, so this runs against the Vite dev server alone. The
  * place has one scan whose GLB is a single synthetic mesh named "chair". Every edit the object
@@ -19,7 +16,7 @@ import { planObjectRevert } from '../src/world/object-revert.ts'
 import type { TransformPatch, WorldProject } from '../src/world/types.ts'
 import { buildSceneGraph, editSceneGraph } from '../server/scene_graph/graph.ts'
 import { provisionalSceneToTracking } from '../src/viewer/scene-ar.ts'
-import { closeView, openEditorTab, openScanPanel, openView, renamePicked, unfold } from './support/editor-page'
+import { closeShow, openEditorTab, openScanPanel, openShow, renamePicked, showSwitch, unfold } from './support/editor-page'
 
 const WORLD_SLUG = 'default'
 const WORLD_ID = 'world-default'
@@ -161,19 +158,16 @@ async function firstMeshVisible(page: Page): Promise<boolean | null> {
   }).__editorTest.firstMeshVisible('chair-scan'))
 }
 
-/** Open the View menu, unless it is already open (a click on its summary would close it). */
-async function openViewMenu(page: Page): Promise<void> {
-  const menu = page.locator('#view-menu')
-  if (!(await menu.evaluate((node) => (node as HTMLDetailsElement).open))) await page.click('#view-menu > summary')
-}
+/** The scan's 3D model is in the scene. */
+const modelLoaded = (page: Page): Promise<void> => expect.poll(() => firstMeshVisible(page), { timeout: 30_000 }).not.toBeNull()
 
 async function openEditor(page: Page): Promise<void> {
   await page.goto('/viewer.html?world=default&mock=editor')
   await page.locator('#viewer-canvas').waitFor({ state: 'visible', timeout: 30_000 })
-  await expect(page.locator('#toolbar-scan-count')).toHaveText('1', { timeout: 30_000 })
+  await expect(page.locator('.scan-item')).toHaveCount(1, { timeout: 30_000 })
 }
 
-test.describe('Spatial Editor v1', () => {
+test.describe('the editor on a place with one scan', () => {
   // The service worker would answer the page's POSTs itself, out of reach of page.route.
   test.use({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
   test.describe.configure({ mode: 'serial' })
@@ -199,93 +193,17 @@ test.describe('Spatial Editor v1', () => {
     await page.route(/\/worlds\/project-proj-default(\?.*)?$/, (route) => json(route, placeWorld))
 
     await page.goto('/viewer.html?mock=editor')
-    await expect(page.locator('#toolbar-scan-count')).toHaveText('1', { timeout: 30_000 })
+    await expect(page.locator('.scan-item')).toHaveCount(1, { timeout: 30_000 })
   })
 
-  test('the top bar names the product and shows scans, layers and job progress', async ({ page }) => {
+  test('the tab and the top bar name the place', async ({ page }) => {
     await mockPlace(page, LINKS)
     await openEditor(page)
-    await expect(page).toHaveTitle(/Spatial Editor/)
-    await expect(page.locator('#top-toolbar-title')).toContainText('Companion')
-    await expect(page.locator('#top-toolbar-title')).toContainText('Scan')
+    await expect(page).toHaveTitle('Test Place - Companion Scan Editor')
     await expect(page.locator('#toolbar-project-name')).toHaveText('Test Place')
-    await expect(page.locator('#toolbar-scan-count')).toHaveText('1')
-    // One of three jobs has completed: current / total, with a bar at a third.
-    await expect(page.locator('#toolbar-job-count')).toHaveText('1 / 3')
-    await expect(page.locator('#toolbar-job-fill')).toHaveAttribute('style', /width: 33%/)
-    // The layer count is the number of Layers rows with something to show (F-19): the synthetic mesh.
-    await expect(page.locator('#toolbar-layer-count')).toHaveText('1', { timeout: 30_000 })
-  })
-
-  test('loaded geometry exposes the bounds switch and keeps the Layers row in sync', async ({ page }) => {
-    await mockPlace(page, LINKS)
-    await openEditor(page)
-    const row = page.locator('#layer-toggle-detections')
-    const button = page.locator('#btn-toggle-bounds')
-    await expect(row).not.toBeChecked()
-    await expect(button).toBeVisible()
-    await button.click()
-    await expect(row).toBeChecked()
-    await expect(button).toHaveAttribute('aria-pressed', 'true')
-    await openView(page)
-    await row.uncheck()
-    await expect(button).toHaveAttribute('aria-pressed', 'false')
-  })
-
-  test('the View menu has six layer toggles; an empty layer is disabled with its reason', async ({ page }) => {
-    await mockPlace(page, LINKS)
-    await openEditor(page)
-    await page.click('#view-menu > summary')
-    await expect(page.locator('[data-view-layer]')).toHaveCount(6)
-    await expect(page.locator('#view-show-all')).toBeVisible()
-    await expect(page.locator('#view-hide-all')).toBeVisible()
-
-    // The synthetic mesh is the only geometry, so the splat/photogrammetry layer is the one with data.
-    await expect(page.locator('#view-toggle-mesh')).toBeEnabled({ timeout: 30_000 })
-    await expect(page.locator('#view-toggle-mesh')).toBeChecked()
-
-    const emptyLayers: Array<[string, string, string]> = [
-      // The camera layers are drawn from a frame set alone (F-21), and this scan has none.
-      ['#view-toggle-path', '#view-reason-cameraTrail', 'No camera trail: no scan here has frames to draw it from.'],
-      ['#view-toggle-frustums', '#view-reason-scannedImages', 'No scanned images: no scan here has frames to draw them from.'],
-      ['#view-toggle-detections', '#view-reason-detectedObjects', 'No detected objects: nothing has been detected in this place yet.'],
-      ['#view-toggle-points', '#view-reason-hitPoints', 'No hit points: this place has no point cloud yet.'],
-      ['#view-toggle-floor', '#view-reason-planes', 'No planes: no ground plane was found in this place.'],
-    ]
-    for (const [toggle, reason, text] of emptyLayers) {
-      await expect(page.locator(toggle)).toBeDisabled()
-      await expect(page.locator(reason)).toBeVisible()
-      await expect(page.locator(reason)).toHaveText(text)
-    }
-
-    // Show all turns on what has data and leaves the rest off; hide all turns everything off.
-    await page.click('#view-hide-all')
-    await expect(page.locator('#view-toggle-mesh')).not.toBeChecked()
-    await page.click('#view-show-all')
-    await expect(page.locator('#view-toggle-mesh')).toBeChecked()
-    await expect(page.locator('#view-toggle-floor')).not.toBeChecked()
-    await expect(page.locator('#toolbar-layer-count')).toHaveText('1')
-    // The menu writes the one switch per layer the Layers rows show (F-41).
-    await page.click('#view-hide-all')
-    await expect(page.locator('#layer-toggle-mesh')).not.toBeChecked()
-    await page.click('#view-show-all')
-    await expect(page.locator('#layer-toggle-mesh')).toBeChecked()
-  })
-
-  test('the SHARE menu copies the existing view-only link and says Coming soon for a missing one', async ({ page, context }) => {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-    await mockPlace(page, LINKS)
-    await openEditor(page)
-    await page.click('#share-menu > summary')
-    await expect(page.locator('#share-entry-view')).toBeEnabled({ timeout: 15_000 })
-    await expect(page.locator('#share-entry-edit')).toBeEnabled()
-    // No commenter link was issued for this place, so that entry is disabled.
-    await expect(page.locator('#share-entry-comment')).toBeDisabled()
-    await expect(page.locator('#share-entry-comment .share-entry-note')).toHaveText('Coming soon')
-
-    await page.click('#share-entry-view')
-    await expect(page.locator('#share-entry-view .share-entry-note')).toHaveText('Link copied')
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(LINKS.viewer)
+    await expect(page.locator('#top-toolbar [aria-label="Companion Scan"]')).toBeVisible()
+    // The scan is in no room, so what is being made from it goes by the scan's own name.
+    await expect(page.locator('#toolbar-jobs')).toHaveText('Building Chair scan\'s photo-real 3D')
   })
 
   test('the left panel closes to the rail and opens again and the right one is there while something is picked', async ({ page }) => {
@@ -311,7 +229,7 @@ test.describe('Spatial Editor v1', () => {
   test('a whole scan is placed by Line up: it has no name, size or numbers of its own to change', async ({ page }) => {
     const state = await mockPlace(page, LINKS)
     await openEditor(page)
-    await expect(page.locator('#view-toggle-mesh')).toBeEnabled({ timeout: 30_000 })
+    await modelLoaded(page)
     await openScanPanel(page)
     await expect(page.locator('#thing-rename')).toHaveCount(0)
     await expect(page.locator('#thing-remove')).toHaveCount(0)
@@ -347,7 +265,7 @@ test.describe('Spatial Editor v1', () => {
       return route.fulfill({json:{...w,originGeoPose:origin,localFrame:{type:'ENU_Y_UP',origin,units:'meters',axes:{x:'east',y:'up',z:'south'}}}})
     })
     await openEditor(page)
-    await expect(page.locator('#view-toggle-mesh')).toBeEnabled({timeout:30000})
+    await modelLoaded(page)
     await page.evaluate(()=>(window as unknown as {__editorTest:{selectFirstMesh:(id:string)=>unknown}}).__editorTest.selectFirstMesh('chair-scan'))
     await page.click('#thing-by-numbers')
     await unfold(page, '#picked-move')
@@ -375,7 +293,7 @@ test.describe('Spatial Editor v1', () => {
   test('a thing is moved by numbers, renamed, removed and shown again and each is recorded', async ({ page }) => {
     const state = await mockPlace(page, LINKS)
     await openEditor(page)
-    await expect(page.locator('#view-toggle-mesh')).toBeEnabled({ timeout: 30_000 })
+    await modelLoaded(page)
 
     const pickMesh = () => page.evaluate(() => (window as unknown as {
       __editorTest: { selectFirstMesh: (scanId: string) => { name: string; objectId: string } | null }
@@ -430,12 +348,14 @@ test.describe('Spatial Editor v1', () => {
     const hiddenRow = page.locator('#hidden-objects-list .ed-row')
     await expect(hiddenRow).toHaveCount(1)
     await expect(hiddenRow).toContainText('Office chair')
-    // A layer toggle must not bring a hidden object back.
-    await openViewMenu(page)
-    await page.click('#view-show-all')
-    await expect(page.locator('#view-toggle-mesh')).toBeChecked()
+    // No switch of Show brings a removed thing back.
+    await openShow(page)
+    await showSwitch(page, 'things').uncheck()
+    await showSwitch(page, 'things').check()
+    await page.selectOption('#show-colour', 'kind')
+    await page.selectOption('#show-colour', 'own')
     await expect.poll(() => firstMeshVisible(page)).toBe(false)
-    await closeView(page)
+    await closeShow(page)
     await hiddenRow.getByRole('button', { name: 'Show it' }).click()
     await expect.poll(() => state.posted.length).toBe(4)
     expect(state.posted[3]['visible']).toBe(true)
@@ -510,7 +430,7 @@ test.describe('moving a matched object', () => {
 
 /** Spatial authoring is under Advanced in a picked thing's panel. */
 async function openAuthoring(page: Page): Promise<void> {
-  await expect(page.locator('#view-toggle-mesh')).toBeEnabled({ timeout: 30_000 })
+  await modelLoaded(page)
   await page.evaluate(() => (window as unknown as { __editorTest: { selectFirstMesh: (scanId: string) => unknown } }).__editorTest.selectFirstMesh('chair-scan'))
   await unfold(page, '#picked-thing', ['thing-advanced'])
   await page.click('#scene-authoring > summary')
@@ -547,7 +467,7 @@ test.describe('Spatial authoring', () => {
     })
     const open = async(token:string)=>{
       await page.goto('/viewer.html?world=default&mock=editor&token='+token)
-      await expect(page.locator('#toolbar-scan-count')).toHaveText('1', {timeout:30_000})
+      await expect(page.locator('.scan-item')).toHaveCount(1, {timeout:30_000})
       await openAuthoring(page)
       await page.click('#sa-ar-tools > summary')
     }

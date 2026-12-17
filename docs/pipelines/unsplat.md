@@ -7,7 +7,7 @@ rebuilding the scene still checks the geometry, materials and contacts.
 
 ## Download a capture
 
-In the Spatial Editor, select a scan with a trained splat. Open **Layers → Splat tools**
+In the editor, select a scan with a trained splat. Open **Layers → Splat tools**
 and choose **Download Unsplat for Blender (.zip)**. To include detected boxes, run
 **Detect** on the current splat first. A guest reading only through a Place link
 does not get this download. See [the editor test](../../tests/mock-guest-scan-files.spec.ts).

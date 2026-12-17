@@ -1,5 +1,5 @@
 /**
- * Spatial Editor (served at /editor): the multi-scan world editor.
+ * The editor (served at /editor): the multi-scan world editor.
  *
  * Loads a WorldProject manifest, places many GLB scans in one ENU/Y-up Three.js
  * scene, exposes per-layer visibility, and persists scan/object edits as
@@ -36,33 +36,38 @@ import { mountDetailsPanel, type DetailsPanel } from './object-details-panel'
 import { mountOwnFieldsPanel, type OwnFieldsPanel } from './object-fields-panel'
 import { describeObject } from './object-details'
 import { pictureHiddenNodes, scannedInView } from './object-picture'
-import { mountMapPanel, type MapPanel, type MapScope } from './map-panel'
+import { createPlanView, PLAN_CUT_M, PLAN_FOV_DEG, type PlanScan } from './plan-view'
 import { showScanResults } from './scan-results'
 import { mountSpaceViews, type SpaceSelection } from './space-views.ts'
 import { explorePath } from './space-media.ts'
-import { buildSchematicMap, convexHull, readFloorPlanFile, scanMapData, type PlanFileData, type SchematicScanInput } from './schematic-map'
+import { convexHull, readFloorPlanFile, scanMapData, scanPlan, type PlanFileData } from './schematic-map'
 import { AddObjectTool, PHOTO_TAG_MAX_M, rayOnScanFloor, scanMeshAlong } from './add-object-tool'
 import { promptObjectLabel } from './object-prompt'
 import { sceneNodeOf } from './scene-nodes'
-import { TAG_MENU, TAG_MENU_LABELS } from '../shared/thing-categories'
+import { TAG_MENU_LABELS } from '../shared/thing-categories'
 import { isObjectId } from '../shared/object-id.ts'
-import { mountShareMenu, type ShareMenu } from './share-menu'
+import { agentsPageHref } from './agents-link'
+import { aimRay } from './view-ray'
+import { colourByHeight } from './dot-colour'
+import { createFindBox, type FindBox, type FoundThing } from './find-box'
+import { jobLines, mountJobsLine } from './jobs-line'
+import { mountToolStrips, pressed } from './tool-strips'
 import { installKeyboardAvoidance } from '../ui/keyboard'
 import { addressReach } from '../agents/agent-setup'
 import { fetchDeviceAccess, phoneScan, type PhoneScan } from './device-link.ts'
 import { drawScannerShare } from './scanner-share.ts'
-import { mountViewMenu, type ViewMenu } from './view-menu'
+import { mountShowMenu, tooBigToShow, type DotColour, type LayerFacts, type Look, type ScanChoice, type ShowHost, type ShowKey } from './show-menu'
 import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
 import { classifyPointScale, formatArea, measureUnitFor } from './measure-area'
-import { mountRoomView, type HomeViewHost, type HomeViewRoom, type PlacingPhoto, type PlanView, type RoomView, type RoomViewHost, type ShowLayer } from './room-view'
+import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, type PlacingPhoto, type PlanView, type RoomView, type RoomViewHost, type ShowLayer } from './room-view'
 import { madeAt, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
 import { serverStages, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
-import { HOME_COPY } from '../ui/fp/home-copy.ts'
+import { HOME_COPY, seenIn } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, marksText, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText, roomsText } from '../ui/fp/settings-copy.ts'
 import { h } from '../ui/fp/dom.ts'
@@ -95,8 +100,10 @@ import {
 import { placeRoomMarks, type RoomMarkThing } from './room-marks'
 import { foundIn, howSure, linedUpWith, lineUpTitle, measureWords, namedOn, placedByHand, positionFromStart, scaleWords, seenWhen, thingId, thingMoved, thingRemoved, thingsHere, thingWhere, VIEW_COPY } from '../ui/fp/view-copy'
 import { askThingName } from '../ui/fp/walk-sheets'
-import { ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
+import { EDITOR_HINT_KEY, ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
 import { serverName } from '../ui/fp/sign-in-page'
+import { innerBackStack, type BackStack } from '../ui/fp/back-stack.ts'
+import type { ShareHost } from '../ui/fp/share.ts'
 import { cantReach } from '../ui/fp/share-copy'
 import { showToast, type ToastOptions } from '../ui/fp/toast'
 import type { FootprintRoom, FootprintThing, PlacedRoom } from '../ui/fp/footprint'
@@ -104,7 +111,7 @@ import { FOOTPRINT_TILE_M } from '../capture/footprint-tiles'
 import { scaleBarLabel, scaleBarNote } from './scale-bar'
 import { collectDetections, drawThing, hasCaptureTexture, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
-import { createCameraGlide, createViewSlide, fitPose, FROM_ABOVE_DEG } from './camera-glide'
+import { createCameraGlide, createViewSlide, fitPose, FROM_ABOVE_DEG, type CameraPose } from './camera-glide'
 import { createPlaceHistory } from './place-history'
 import { assignQuestion, ASSIGN_NEEDS_CONNECTION, sendUnlessReferencesDiffer } from './frame-mismatch.ts'
 import { boxCorners, createFloorHandles, type FloorHandles } from './floor-handles.ts'
@@ -172,7 +179,7 @@ import { createFrameReference } from './frame-banner'
 import { createMoveMode, type MoveMode } from './move-mode'
 import { createScanHealthPanel, type ScanHealthPanel, type HealthAction } from './scan-health-panel'
 import { editorScanFindings, findLikelyDuplicates, hasMeasuredBox, healthObject, objectFindings, type Aabb, type HealthObject, type HealthRow } from './scan-health'
-import { latestSettledJobs, type CaptureReview, type CaptureReviewFinding } from '../shared/capture-review'
+import { type CaptureReview, type CaptureReviewFinding } from '../shared/capture-review'
 import { jobRowMarkup } from './job-row'
 import { originDecalPlan, transformPoint } from '../world/geo'
 import { mirroredPlacementCount, placementFlagHtml, worldReadoutHtml } from './georef-hud'
@@ -188,15 +195,7 @@ import { compassNeedleRad } from '../world/enu'
 import { boundsFootprint, planFootprint, type FootprintShape } from '../world/scan-geo'
 import { fetchScanDetails, saveScanDetails, type ScanDetailsAnswer, type ScanGeoClientEnv } from '../world/scan-geo-client'
 import { createEditorMapPlane } from './map-plane-panel'
-import {
-  FLAG_LAYER,
-  LAYER_LABELS,
-  LAYER_ORDER,
-  LAYERS_HIDDEN_BY_DEFAULT,
-  VIEW_FLAGS,
-  type ViewFlagState,
-  type ViewLayerFacts,
-} from '../world/layers'
+import { LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT } from '../world/layers'
 import { buildAnchorPin } from '../world/anchor-marker'
 import { sessionAnchorPositions } from '../world/anchor-placement'
 import { buildOriginDecal, COMMITTED_ORIGIN_NAME } from '../world/origin-decal'
@@ -205,7 +204,7 @@ import { mountKeptFrames } from '../ui/keyframe-consent-ui'
 import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
 import { leavingToSignIn } from '../shared/app-launch.ts'
-import { icon, iconLabel, type IconName } from '../ui/icons'
+import { icon, type IconName } from '../ui/icons'
 import { enterCodeLink, pairingEnabled, pairLink } from '../ui/pair-entry.ts'
 import { qrCodeSvg } from '../ui/qr-code'
 import { EVENT, type EventPayload, type LegacyJobUpdateJob } from '../shared/events'
@@ -239,20 +238,15 @@ import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY
 import { createHomePanel, panelTabs, TAB_WORDS, type HomePanel, type HomePanelHost, type PanelNote, type PanelTab } from './home-panel.ts'
 import { floorOf, PANEL_COPY, panelRooms, placeFloors, type PanelFloor, type PanelRoom, type PanelThing } from './home-panel-model.ts'
 import { applyLocalToWorld, newestPlace, previewScanGlb, readScanSource, requestScanFile, scanFilePath, scanLoadFailureText, splatLoadFailureText, errorWords, isMissingFile, unassignedWorldWithNewestScan, worldSlugFrom, standAt, type ScanAccess } from './world-rules'
-import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
+import { copyText } from '../ui/copy-text.ts'
 import {
   FRAME_LAYER_TYPES,
   hiddenObjects,
-  layerCountText,
   layerHasContent,
-  layerIndexHasDepth,
-  layersWithContent,
   leaveDepthOutOfRays,
-  listedLayerTypes,
   pointsLayerOf,
   unhidePatch,
   visibilitySaveKey,
-  type DrawnLayers,
   type HiddenObject,
   type LayerContent,
 } from './layer-rows'
@@ -304,7 +298,7 @@ registerPWA()
 // from here too, so that a sign-in made in the editor sends them (src/capture/held-frames.ts).
 void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)
 mountKeptFrames()
-// Inside a native shell: the Scan server entry in the Navigate menu, and a prompt when none is set. A splat made on
+// Inside a native shell: the Scan server entry in the Account menu and a prompt when none is set. A splat made on
 // the phone is shown without a server (./solved-splat.ts).
 mountShellMenu(document, { askForServer: solvedSplatIdFrom(location.search) === null })
 void refreshAccountChip()
@@ -365,8 +359,8 @@ interface LoadedScan {
   root: THREE.Group
   layerNodes: Map<LayerType, Set<THREE.Object3D>>
   points: THREE.Points[]
+  /** Among the scans Show draws: see `scanChosen`. */
   visible: boolean
-  inTimeWindow: boolean
   /** On a floor of the place the view isn't showing. */
   offFloor?: boolean
   loaded: boolean
@@ -456,6 +450,7 @@ async function refreshAccountChip(): Promise<void> {
     if (response.status === 404) {
       accountState = 'off'
       chip.remove()
+      if (!isNativeShell()) document.getElementById('account-menu')!.remove()
       return
     }
     // Keep both account actions separate from Place links, which can also show QR codes.
@@ -473,9 +468,12 @@ async function refreshAccountChip(): Promise<void> {
     if (!response.ok) return
     accountState = 'signed-in'
     const account = await response.json() as { name?: string | null; email?: string | null }
-    chip.textContent = account.name || account.email || 'Companion account'
-    chip.dataset['account'] = chip.textContent
-    chip.title = 'Connected to your Companion Intelligence Portal account. Spatial captures can be sent to Companion Memory by a processing job.'
+    const who = account.name || account.email || 'your Companion Account'
+    chip.dataset['account'] = who
+    chip.textContent = 'Account and sign out'
+    const signedInAs = document.getElementById('account-say')!
+    signedInAs.textContent = `Signed in as ${who}.`
+    signedInAs.hidden = false
     // Signed in, the chip opens the account screen, with Sign out (GAP-04), instead of signing in again. In a shell the
     // menu has wired it already (./shell-menu.ts); a browser's sign-out ends its cookie session and reloads.
     if (!isNativeShell()) {
@@ -534,11 +532,6 @@ const frameReference = createFrameReference({
     return loaded?.loaded ? loaded.root : undefined
   },
 })
-/** What Find in things holds. It narrows the panel's Things list. */
-let thingSearch = ''
-let timelineSessions: Array<{ key: string; time: number; label: string; scanIds: string[] }> = []
-let timelineStart = Number.NEGATIVE_INFINITY
-let timelineEnd = Number.POSITIVE_INFINITY
 let projectLocations: ProjectLocationEntry[] = []
 let knownProjects: Project[] = []
 let currentProject: Project | null = null
@@ -569,6 +562,7 @@ let editSaveState: EditSaveState = 'saved'
 const editSaves = new PendingSaves((state) => {
   editSaveState = state
   showEditSaveState(state)
+  drawSave()
   renderObjectUndo()
   // The Move banner says when a save did not go through: on a phone the right panel is closed.
   moveMode?.sync()
@@ -585,8 +579,8 @@ const objectFields = new PendingObjectFields()
  */
 const editBases = new EditBases()
 /**
- * Each scan's floor-plan file for the Room map, read when the map first draws the scan: the plan, or null when the
- * scan has none. Dropped with the Place, and for a scan when its floor-plan job finishes.
+ * Each scan's floor-plan file for Plan and the map placement editor, read when one first draws the scan: the plan, or
+ * null when the scan has none. Dropped with the Place, and for a scan when its floor-plan job finishes.
  */
 const floorPlanFiles = new Map<string, { plan: PlanFileData | null; loading: boolean }>()
 /** What the editor's first view leaves out, as the phone's does: the walked path, where photos were taken and the floors. */
@@ -615,15 +609,15 @@ let scene: THREE.Scene | null = null
 let worldGroup: THREE.Group | null = null
 let groundGrid: THREE.GridHelper | null = null
 let labels: Label3D[] = []
-/** Active object-label filter from the Views panel. Empty admits everything. */
+/** What is typed in Find a thing. Empty admits everything. */
 let objectFilter = parseObjectFilter('')
 // The point cloud, the labels and the detection bounds each have one switch: globalLayerVisible.points, .labels and
-// .detections. The HUD buttons, the Views toggles and the Layers rows all write it through setLayerVisible() (F-41).
+// .detections. Show's switches write it through setLayerVisible() (F-41).
 let detectionBoundsObjects: THREE.Object3D[] = []
 /**
  * What each scan's frame set gave its camera layers: 'none' when the scan has no frame set or an empty one, 'failed'
  * when it could not be read, else how many frames were drawn. A scan with no usable frames draws no camera path and no
- * frustums; the Layers rows say "no frames" instead of a made-up trail (F-21).
+ * frustums and Show says so instead of a made-up trail (F-21).
  */
 const scanFrames = new Map<string, 'none' | 'failed' | number>()
 /** Each scan's frustums and photos (./frame-photos.ts), for a click on a photo and the open photo's highlight. */
@@ -657,15 +651,15 @@ let scanToPickAgain: string | null = null
 let isTransformDragging = false
 /** "On this Mac" in the Splat tools, in the macOS desktop app only (./mac-splat-panel.ts). */
 let macSplatPanel: ReturnType<typeof createMacSplatPanel> | null = null
-/** "Phone on this network" in the Navigate menu, in the desktop app only (./phone-server.ts). */
+/** "Phone on this network" in Add a room, in the desktop app only (./phone-server.ts). */
 let phoneServer: ReturnType<typeof createPhoneServerPanel> | null = null
 /** The splat each scan solved on this Mac, drawn under the scan's root. */
 const macSplats = new Map<string, LoadedSplat>()
 const macSplatLoads = new Map<string, Promise<void>>()
 let placesPanel: PlacesPanel | null = null
 
-function scanRendered(loaded: Pick<LoadedScan, 'visible' | 'inTimeWindow' | 'offFloor'> | null | undefined): boolean {
-  return !!loaded && loaded.visible && loaded.inTimeWindow && !loaded.offFloor
+function scanRendered(loaded: Pick<LoadedScan, 'visible' | 'offFloor'> | null | undefined): boolean {
+  return !!loaded && loaded.visible && !loaded.offFloor
 }
 
 const sceneAuthoring = mountSceneAuthoring({
@@ -708,7 +702,7 @@ const keptSplatRows = new Map<string, { kept: PlaceSplatLayer; loading: boolean;
 const loadingSplatKeys = new Set<string>()
 let externalSplatLoads = 0
 
-// The selected scan's LiDAR points and Gaussian splat, each a row under Layers → Scan layers (./scan-layers-panel.ts).
+// The selected scan's LiDAR points and Gaussian splat, each a row under More layers in Show (./scan-layers-panel.ts).
 const scanLayers = createScanLayersPanel({
   selectedScan: () => (selectedScanId ? world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null : null),
   scanRoot: (scanId) => scanLayerRoot(scanId),
@@ -728,7 +722,7 @@ const scanLayers = createScanLayersPanel({
 // Trained-splat sidecars attached per scan (splat-train job output).
 const scanSplatLayers = new Map<string, ScanSplatLayer>()
 // Scans whose trained splat the load budget refused the last time they were asked. No layer is kept for them, and the
-// scan row, Map Quality and the View menu must not read that as "there is no splat" (noteSplatRefusal).
+// scan row, Map Quality and Show must not read that as "there is no splat" (noteSplatRefusal).
 const refusedSplatScans = new Set<string>()
 // "Show trained splat". A splat that loaded is drawn, so the switch starts on; the Splat tools line says so when someone
 // unticks it. The layer set in src/world/layers.ts and the manifest rows it writes say the same (LAYERS_HIDDEN_BY_DEFAULT).
@@ -741,15 +735,9 @@ let splatReadyLayer: ScanSplatLayer | null = null
 // (renderSplatAlignmentNote), also when a Scan layers splat, usually the same one, is drawn in its place.
 let splatAlignmentNote = ''
 /**
- * The Spatial Editor panels. Each mounts once here and binds its own DOM and events. The viewer
+ * The editor's panels. Each mounts once here and binds its own DOM and events. The viewer
  * supplies state and server calls through the deps, so a panel changes without touching this file.
  */
-const viewMenu: ViewMenu = mountViewMenu({
-  readFlags: readViewFlags,
-  writeFlags: writeViewFlags,
-  facts: viewFacts,
-})
-const shareMenu: ShareMenu = mountShareMenu()
 const objectPanel: ObjectPanel = mountObjectPanel({
   selected: () => selectedTransformTarget ?? editor.selectedObject,
   targetIdOf: stableObjectId,
@@ -768,19 +756,6 @@ const detailsPanel: DetailsPanel = mountDetailsPanel({
 const fieldsPanel: OwnFieldsPanel = mountOwnFieldsPanel({
   save: (obj, fields) => saveObjectFields(obj, fields),
 })
-/** The Room map: the schematic map of the scans on screen, over the 3D view (./map-panel.ts). */
-const mapPanel: MapPanel = mountMapPanel({
-  inputs: (scope) => mapInputs(scope),
-  selectedId: () => {
-    const target = selectedTransformTarget
-    return target && target.userData['scope'] !== 'scan-root' ? stableObjectId(target) : null
-  },
-  preferredScanId: () => selectedScanId,
-  select: (scanId, objectId) => selectMapObject(scanId, objectId),
-  add: (scanId, position) => { void addUserObject(scanId, position, 'editor-map') },
-  opened: (scope) => { void ensureFloorPlanFiles(mapScans(scope).map((loaded) => loaded.manifest.scanId)) },
-})
-
 /**
  * 4D person layers — a splat sequence per scan, played on a clock.
  *
@@ -834,23 +809,6 @@ const spaceViews = mountSpaceViews({
     if (playing) paused4D.delete(layer)
     else paused4D.add(layer)
     setLayerVisible('splat4d', true)
-  },
-  navigate(page) {
-    mapPanel.close()
-    if (page === 'room' || page === 'plan') {
-      moveMode?.exit()
-      if (document.getElementById('tab-btn-things')?.getAttribute('aria-selected') === 'true') switchSidebarTab('scans')
-      closeSheets()
-      if (page === 'plan') {
-        document.getElementById('schematic-map-panel')?.classList.add('is-expanded')
-        mapPanel.open(selectedScanId ? 'selected' : 'all')
-      }
-      return
-    }
-    closeSheets()
-    if (document.getElementById('sidebar')?.classList.contains('collapsed')) document.getElementById('sidebar-reopen-tab')?.click()
-    switchSidebarTab(page === 'objects' ? 'things' : 'scans')
-    document.getElementById(page === 'objects' ? 'catalogue-search' : 'timeline-start')?.focus()
   },
 })
 
@@ -939,7 +897,7 @@ function initRenderer(): void {
   controls.enableDamping = true
   controls.dampingFactor = 0.06
   controls.minDistance = 0.2
-  controls.maxDistance = 250
+  controls.maxDistance = MAX_DISTANCE_M
   controls.maxPolarAngle = Math.PI * 0.9
 
   transformControls = new TransformControls(camera, canvas)
@@ -1018,6 +976,7 @@ function initRenderer(): void {
     }
     // Measure mode swallows clicks before selection
     if (measure.handleClick(ndx, ndy, camera)) {
+      drawTools()
       roomView?.measured()
       return
     }
@@ -1066,11 +1025,7 @@ async function initializeLiveFeed(): Promise<void> {
   liveFeed = feed
   feed.mount(document.getElementById('main-area')!)
   feed.onStatus = ({ state }) => {
-    const btn = document.getElementById('btn-livefeed') as HTMLButtonElement | null
-    if (!btn) return
-    btn.classList.toggle('active', state === 'live')
-    // innerHTML, not textContent: the button holds an inline SVG icon.
-    btn.innerHTML = iconLabel('broadcast', state === 'live' ? 'Live *' : 'Live', { size: '14px' })
+    document.getElementById('btn-livefeed')?.setAttribute('aria-pressed', String(state === 'live'))
   }
   feed.onMeta = (meta) => {
     upsertLiveFrustum(meta)
@@ -1189,7 +1144,7 @@ function resetScanOverlayPanels(): void {
   floorPlanPanelScanId = null
   showFloorPlanFiles(null)
   showLasDownloads(null, 0)
-  // The Room map's plans are the Place's that was left.
+  // Plan's drawings are the Place's that was left.
   floorPlanFiles.clear()
 }
 
@@ -1284,16 +1239,24 @@ function initWorldScene(): void {
 
   editor.setScene(scene)
   setAddToolActive(false)
-  mapPanel.refresh({ fit: true })
+  setPlan(false)
 }
 
 // ─── Render loop ─────────────────────────────────────────────────────────────
+
+function hintSeen(key: string): boolean {
+  try { return localStorage.getItem(key) === '1' } catch { return true }
+}
+function markHintSeen(key: string): void {
+  try { localStorage.setItem(key, '1') } catch { /* private mode: the hint shows again next time */ }
+}
 
 function startRenderLoop(): void {
   // The person's own hand on the view ends a turn that was under way.
   controls.addEventListener('start', () => {
     glide.stop()
     framed = null
+    endHint()
   })
   function tick(now: number) {
     requestAnimationFrame(tick)
@@ -1339,7 +1302,8 @@ function updatePointCloudLOD(): void {
       points.geometry.boundingBox?.getCenter(center)
       points.localToWorld(center)
 
-      const distance = camera.position.distanceTo(center)
+      // As far as it looks: Plan's long lens stands farther off for the same picture.
+      const distance = camera.position.distanceTo(center) * tall(camera.fov) / tall(VIEWER_FOV_DEG)
       const total = positionAttr.count
       if (distance > 35) {
         points.geometry.setDrawRange(0, Math.floor(total * 0.18))
@@ -1649,16 +1613,14 @@ async function loadWorldProject(): Promise<void> {
       roomView.named()
     }
     refreshExpectedAnchorPins()
-    document.title = `${scopedWorld.name} - Spatial Editor`
+    nameThePage(scopedWorld.name)
     if (scopedWorld.scans.length === 0) {
       showPlaceholder('No scans here yet', 'Scan a room with your phone or headset, and it appears here.', { label: 'Scan this Place', icon: 'camera', run: openScanner })
     } else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
 
     buildScanList(scopedWorld.scans)
     stitch?.refresh()
-    buildTimeline(scopedWorld.scans)
     renderWorldPanel()
-    renderLayerPanel()
     if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
     renderProjectHierarchyEditor()
     renderPlaceMenu()
@@ -1686,8 +1648,6 @@ async function loadWorldProject(): Promise<void> {
     scanToPickAgain = null
 
     if (scopedWorld.scans.length === 0) {
-      // The empty state in the middle of the view says it; the running totals have nothing to add.
-      document.getElementById('hud-info')?.classList.remove('visible')
       roomView?.failed('No scans here yet. Scan a room with your phone or headset, and it appears here.')
       return
     }
@@ -1717,8 +1677,6 @@ async function loadWorldProject(): Promise<void> {
       roomView?.failed('Nothing could be drawn. Each scan of the room failed to load.')
     }
 
-    updateHudInfo()
-    renderLayerPanel()
   } catch (error) {
     if (gen !== worldGen) return
     console.error('[viewer] World load error:', error)
@@ -1782,7 +1740,7 @@ async function offerSignIn(gen: number): Promise<void> {
   button.textContent = 'Sign in'
   button.addEventListener('click', () => {
     // An app signs in through the system browser; a web page goes to the server's sign-in and comes back.
-    if (isNativeShell()) void beginShellSignIn().catch((error: unknown) => updateHudInfo(errorMessage(error)))
+    if (isNativeShell()) void beginShellSignIn().catch((error: unknown) => say({ message: errorMessage(error), kind: 'err' }))
     else {
       leavingToSignIn()
       location.assign(apiUrl(`/authenticate/oidc?redirect=${encodeURIComponent(`/editor${location.search}`)}`))
@@ -2075,7 +2033,7 @@ async function saveProjectHierarchy(): Promise<void> {
     currentProject = updated
     knownProjects = knownProjects.map(project => project.projectId === updated.projectId ? updated : project)
     if (world) world.name = updated.name
-    document.title = `${updated.name} - Spatial Editor`
+    nameThePage(updated.name)
     renderProjectHierarchyEditor()
     renderPlaceMenu()
     refreshPanel()
@@ -2101,7 +2059,6 @@ const homePanelHost: HomePanelHost = {
   },
   plan: () => panelState().plan,
   things: () => panelState().things,
-  search: () => thingSearch,
   here: () => homePicked,
   goTo: (id) => goToRoom(id),
   picked: () => panelState().picked,
@@ -2131,7 +2088,7 @@ interface PanelState {
   rooms: PanelRoom[]
   floors: PanelFloor[]
   plan: { linedUp: PlacedRoom[]; apart: PlacedRoom[] }
-  /** The things the search leaves, by name. */
+  /** The place's things, by name. */
   things: PanelThing[]
   rows: Map<string, CatalogueRow>
   picked: string | null
@@ -2151,7 +2108,6 @@ function panelState(): PanelState {
     return scan ? homeRoomOf(scan, ids) : NO_ROOM_ID
   }
   const all = catalogueRows()
-  syncLabelSuggestions(all)
   const rows = new Map(all.map((row) => [row.item.id, row] as const))
   const counts = new Map<string, number>()
   for (const row of all) counts.set(roomOf(row.item.scanId), (counts.get(roomOf(row.item.scanId)) ?? 0) + 1)
@@ -2160,8 +2116,7 @@ function panelState(): PanelState {
     things: (id) => (loading && !counts.has(id) ? null : counts.get(id) ?? 0),
     scans: (id) => (world?.scans ?? []).filter((scan) => homeRoomOf(scan, ids) === id).length,
   })
-  const things = filterCatalogue(all.map((row) => row.catalogue), { query: thingSearch })
-    .map((one) => panelThing(rows.get(one.id)!, roomOf(rows.get(one.id)!.item.scanId)))
+  const things = all.map((row) => panelThing(row, roomOf(row.item.scanId)))
     .sort((a, b) => a.name.localeCompare(b.name))
   panelNow = { rooms, floors: placeFloors(currentProject), plan: panelPlan(rooms), things, rows, picked: pickedRow(all) }
   return panelNow
@@ -2237,6 +2192,10 @@ function refreshPanel(): void {
   if (photosTabOpen()) void showFrameTags(selected?.sessionId ?? null, selected?.scanId)
   for (const [scanId, item] of scanItems) item.hidden = homePicked !== null && !inRoomHere(scanId)
   homePanel?.refresh()
+  findBox?.refresh()
+  drawJobsLine()
+  drawOverFloors()
+  drawShow()
   schedulePicked()
 }
 
@@ -2277,13 +2236,13 @@ interface CatalogueRow {
 }
 
 /**
- * The catalogue across the scans in the timeline: one row per Thing, however
- * many scans it was seen in. An object no Thing claims is a row of its own.
+ * The catalogue across the place's scans: one row per Thing, however many it was
+ * seen in. An object no Thing claims is a row of its own.
  */
 function catalogueRows(): CatalogueRow[] {
   const rows = new Map<string, CatalogueRow>()
   const edits = resolvedEdits()
-  for (const scan of world?.scans.filter(scanInTimeline) ?? []) {
+  for (const scan of world?.scans ?? []) {
     for (const item of inventoryItems(scan.scanId, edits)) {
       const row = rows.get(item.id)
       if (row) {
@@ -2309,19 +2268,6 @@ function itemDisplayLabel(item: InventoryItem): string {
   return displayLabel(catalogueItemOf(item))
 }
 
-/** The relabel suggestions: the one tag menu's labels in its order, each with its group, then this place's own. */
-function syncLabelSuggestions(rows: CatalogueRow[]): void {
-  const labels = labelOptions(rows.map(row => row.catalogue))
-  const suggestions = document.getElementById('catalogue-label-options')
-  suggestions?.replaceChildren(...[...TAG_MENU_LABELS, ...labels.filter((label) => !TAG_MENU_LABELS.includes(label))].map((label) => {
-    const option = document.createElement('option')
-    option.value = label
-    const group = TAG_MENU.find((candidate) => candidate.labels.includes(label))
-    if (group) option.label = group.name
-    return option
-  }))
-}
-
 /**
  * Saves a thing's name, or takes it back to the AI's with null. A Thing is renamed as a Thing, so the patch reaches every
  * scan it was seen in. An object no Thing claims is renamed as the object it is, also when its scan's 3D file isn't here.
@@ -2341,11 +2287,10 @@ async function saveThingName({ node, row }: PickedThing, label: string | null): 
   } catch (error) {
     return plainServerError(error, ROOM_COPY.notSaved)
   }
-  // The chips, the panels and the map say it too, in every loaded scan the thing was seen in.
+  // The chips and the panels say it too, in every loaded scan the thing was seen in.
   const edits = resolvedEdits()
   for (const loaded of loadedScans.values()) reapplyObjectFields(loaded, edits)
   if (selectedTransformTarget) syncThingForms(selectedTransformTarget)
-  mapPanel.refresh()
   photoInventory.refresh()
   refreshPanel()
   return null
@@ -2397,113 +2342,6 @@ function buildScanList(scans: ScanManifest[]): void {
   frameReference.sync()
 }
 
-function buildTimeline(scans: ScanManifest[]): void {
-  const scrubber = document.getElementById('timeline-scrubber') as HTMLElement | null
-  const startRange = document.getElementById('timeline-start') as HTMLInputElement | null
-  const endRange = document.getElementById('timeline-end') as HTMLInputElement | null
-  const label = document.getElementById('timeline-label')
-  const fill = document.getElementById('timeline-range-fill')
-  if (!scrubber || !startRange || !endRange || !label || !fill) return
-
-  const groups = new Map<string, { time: number; scanIds: string[] }>()
-  scans.forEach((scan) => {
-    const parsed = scan.capturedAt ? Date.parse(scan.capturedAt) : Number.NaN
-    const time = Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY
-    const key = scan.sessionId ?? scan.scanId
-    const group = groups.get(key)
-    if (group) {
-      group.time = Math.min(group.time, time)
-      group.scanIds.push(scan.scanId)
-    } else {
-      groups.set(key, { time, scanIds: [scan.scanId] })
-    }
-  })
-
-  timelineSessions = [...groups.entries()]
-    .map(([key, group]) => ({
-      key,
-      time: group.time,
-      scanIds: group.scanIds,
-      label: group.time === Number.NEGATIVE_INFINITY
-        ? 'Unknown date'
-        : new Date(group.time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-    }))
-    .sort((a, b) => a.time - b.time)
-
-  if (timelineSessions.length <= 1) {
-    scrubber.hidden = true
-    applyTimelineWindow(Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY)
-    return
-  }
-
-  scrubber.hidden = false
-  const latest = timelineSessions.length - 1
-  startRange.max = String(latest)
-  endRange.max = String(latest)
-  startRange.value = '0'
-  endRange.value = String(latest)
-
-  const applyRange = () => {
-    let startIndex = Number(startRange.value)
-    let endIndex = Number(endRange.value)
-    if (startIndex > endIndex) {
-      if (document.activeElement === startRange) endIndex = startIndex
-      else startIndex = endIndex
-      startRange.value = String(startIndex)
-      endRange.value = String(endIndex)
-    }
-    const start = timelineSessions[startIndex]?.time ?? Number.NEGATIVE_INFINITY
-    const end = timelineSessions[endIndex]?.time ?? Number.POSITIVE_INFINITY
-    const startPercent = (startIndex / latest) * 100
-    const endPercent = (endIndex / latest) * 100
-    fill.style.setProperty('--fill-left', `${startPercent}%`)
-    fill.style.setProperty('--fill-width', `${endPercent - startPercent}%`)
-    label.textContent = startIndex === 0 && endIndex === latest
-      ? 'All scans'
-      : `${timelineSessions[startIndex]?.label ?? 'Start'} - ${timelineSessions[endIndex]?.label ?? 'End'}`
-    applyTimelineWindow(start, end)
-  }
-  startRange.oninput = applyRange
-  endRange.oninput = applyRange
-  applyRange()
-}
-
-function applyTimelineWindow(start: number, end: number): void {
-  timelineStart = start
-  timelineEnd = end
-  for (const loaded of loadedScans.values()) {
-    loaded.inTimeWindow = scanInTimeline(loaded.manifest)
-  }
-  for (const [scanId, item] of scanItems) {
-    const scan = world?.scans.find(candidate => candidate.scanId === scanId)
-    const inTime = !scan || scanInTimeline(scan)
-    item.classList.toggle('out-of-time', !inTime)
-  }
-  applyLayerVisibility()
-  refreshPanel()
-}
-
-function scanInTimeline(scan: ScanManifest): boolean {
-  const time = effectiveSessionTime(scan)
-  if (time === Number.NEGATIVE_INFINITY) {
-    // An undated scan has no place on the timeline, so only show it while the
-    // full known range is selected. applyRange() always resolves start/end to
-    // real session timestamps once the scrubber is shown (never literal
-    // +/-Infinity), so comparing against the actual earliest/latest session
-    // time — not against literal Infinity — is what "full range" means here.
-    const earliest = timelineSessions[0]?.time ?? Number.NEGATIVE_INFINITY
-    const latest = timelineSessions[timelineSessions.length - 1]?.time ?? Number.POSITIVE_INFINITY
-    return timelineStart <= earliest && timelineEnd >= latest
-  }
-  return time >= timelineStart && time <= timelineEnd
-}
-
-function effectiveSessionTime(scan: ScanManifest): number {
-  if (!world) return Number.NEGATIVE_INFINITY
-  const key = scan.sessionId ?? scan.scanId
-  return timelineSessions.find(session => session.key === key)?.time ?? Number.NEGATIVE_INFINITY
-}
-
 /** Redraws every listed scan's meta lines: the Place's frame, which a calibrated scan is compared with, can change under an open editor. */
 function refreshScanMeta(): void {
   redrawScanMeta(
@@ -2523,21 +2361,6 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
   item.dataset['scanId'] = scan.scanId
   item.dataset['filename'] = scan.filename
 
-  const checkbox = document.createElement('input')
-  checkbox.type = 'checkbox'
-  checkbox.className = 'scan-visible'
-  checkbox.checked = true
-  checkbox.title = 'Toggle scan visibility'
-  checkbox.addEventListener('click', (event) => event.stopPropagation())
-  checkbox.addEventListener('change', () => {
-    const loaded = loadedScans.get(scan.scanId)
-    if (loaded) {
-      loaded.visible = checkbox.checked
-      loaded.root.visible = scanRendered(loaded)
-      applyLayerVisibility()
-    }
-  })
-
   const details = document.createElement('div')
   // What the capture check found is the chip below (./scan-health.ts), which the load status does not overwrite.
   const qualityLabel = scan.status.replace('-', ' ')
@@ -2551,7 +2374,7 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
   const health = scanHealthPanel?.elementFor(document, scan)
   if (health) details.appendChild(health)
 
-  item.append(checkbox, details)
+  item.append(details)
   item.addEventListener('click', () => openScan(scan.scanId))
   return item
 }
@@ -2609,23 +2432,15 @@ function scanLocalBounds(root: THREE.Object3D): { min: Vec3; max: Vec3 } | null 
 }
 
 /**
- * What the map placement editor draws of a scan, in its own frame: the floors and walls the Room map draws of it alone (its
- * planes, else its floor-plan file when that is in the scan's frame: `buildSchematicMap` makes that call), else the rectangle
+ * What the map placement editor draws of a scan, in its own frame: the floors and walls Plan draws of it (its planes, else
+ * its floor-plan file when that is in the scan's frame: `scanPlan` makes that call), else the rectangle
  * of its bounds. Nothing for a scan that is not drawn: the editor then shows its origin, circle and heading only.
  */
 function scanFootprint(scanId: string): FootprintShape[] {
   const loaded = loadedScans.get(scanId)
   if (!loaded?.loaded) return []
-  const model = buildSchematicMap([{
-    scanId,
-    name: loaded.manifest.name || loaded.manifest.filename,
-    data: scanMapData(loaded.root),
-    plan: floorPlanFiles.get(scanId)?.plan ?? null,
-  }])
-  const shapes = planFootprint({
-    walls: model.walls.map((wall) => [wall.a, wall.b] as const),
-    rooms: model.floors.map((floor) => floor.points),
-  })
+  const plan = scanPlan(scanMapData(loaded.root), floorPlanFiles.get(scanId)?.plan ?? null)
+  const shapes = planFootprint({ walls: plan.walls, rooms: plan.floors })
   if (shapes.length > 0) return shapes
   const box = boundsFootprint(scanLocalBounds(loaded.root))
   return box ? [box] : []
@@ -2868,7 +2683,6 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene): Promi
         layerNodes: new Map(),
         points: [],
         visible: false,
-        inTimeWindow: true,
         loaded: false,
         error: message,
       })
@@ -2997,20 +2811,20 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
   scanLayers.adoptRoot(scan.scanId, root)
 
   worldGroup.add(root)
-  const inTimeWindow = previous?.inTimeWindow ?? scanInTimeline(scan)
-  root.visible = scanRendered({ visible: previous?.visible ?? true, inTimeWindow })
+  const visible = previous?.loaded ? previous.visible : scanChosen(scan)
+  root.visible = scanRendered({ visible })
   loadedScans.set(scan.scanId, {
     manifest: scan,
     root,
     layerNodes,
     points,
-    visible: previous?.visible ?? true,
-    inTimeWindow,
+    visible,
     loaded: true,
   })
 
   editor.setScene(scene!)
   editor.setMode(editor.mode)
+  colourDots()
   applyLayerVisibility()
 
   if (reselectId) {
@@ -3037,7 +2851,6 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
   refreshPanel()
   // The hidden list names an object by its label, which only a loaded scan has.
   renderHiddenObjects()
-  mapPanel.refresh()
 }
 
 function removeLabelsForScan(scanId: string): void {
@@ -3403,7 +3216,6 @@ function addDerivedCameraLayers(
   void addFrameObservationLayers(root, scan, layers).catch((error) => {
     console.warn(`[viewer] Frame observation load failed for ${scan.name}:`, error)
     scanFrames.set(scan.scanId, 'failed')
-    renderLayerPanel()
   })
 }
 
@@ -3418,7 +3230,6 @@ async function addFrameObservationLayers(
   const frames = payload.frames ?? []
   if (frames.length === 0) {
     scanFrames.set(scan.scanId, 'none')
-    renderLayerPanel()
     return
   }
   scanFrames.set(scan.scanId, frames.length)
@@ -3456,7 +3267,6 @@ async function addFrameObservationLayers(
   photoInventory.refresh()
 
   applyLayerVisibility()
-  renderLayerPanel()
 }
 
 function createCameraFrustumMesh(size: number, depth: number): THREE.LineSegments {
@@ -3756,9 +3566,6 @@ function selectScan(scanId: string, focus: boolean): void {
     detachTransformTarget()
     syncThingForms(null)
   }
-  // A map of the selected scan follows the selection to the scan picked here.
-  if (mapPanel.isOpen) void ensureFloorPlanFiles([scanId])
-  mapPanel.refresh()
   void refreshQualityPanel(scanId)
   void refreshLingBotMapPanel(scanId)
   void refreshFloorPlanPanel(scanId)
@@ -3993,6 +3800,28 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
   )
 }
 
+/** The scan's LingBot-Map dots and path, read once and put in the scene. Null when none were made. */
+async function loadModelDots(scan: ScanManifest): Promise<LingBotMapOverlay | null> {
+  const here = lingbotOverlays.get(scan.scanId)
+  if (here) return here
+  const gen = worldGen
+  const overlay = await fetchLingBotMapArtifacts(scan, (url) => fetch(withAccessToken(url)))
+  if (!overlay) return null
+  // Another place was opened, or the same dots were asked for twice.
+  const first = lingbotOverlays.get(scan.scanId)
+  if (gen !== worldGen || first) {
+    disposeOverlayGeometry(overlay.pointsGroup)
+    disposeOverlayGeometry(overlay.pathGroup)
+    return first ?? null
+  }
+  lingbotOverlays.set(scan.scanId, overlay)
+  overlay.pointsGroup.visible = lingbotShowPoints
+  overlay.pathGroup.visible = lingbotShowPath
+  loadedScans.get(scan.scanId)?.root.add(overlay.pointsGroup, overlay.pathGroup)
+  applyLayerVisibility()
+  return overlay
+}
+
 async function refreshLingBotMapPanel(scanId: string): Promise<void> {
   const status = document.getElementById('lingbot-map-status')
   const stats = document.getElementById('lingbot-map-stats')
@@ -4015,29 +3844,14 @@ async function refreshLingBotMapPanel(scanId: string): Promise<void> {
     status.textContent = 'Loading LingBot-Map artifacts…'
     const gen = worldGen
     try {
-      const fetched = await fetchLingBotMapArtifacts(scan, (url) => fetch(withAccessToken(url)))
-      // A Place switch while this loaded: the overlay belongs to the Place that was left.
-      if (gen !== worldGen) {
-        if (fetched) {
-          disposeOverlayGeometry(fetched.pointsGroup)
-          disposeOverlayGeometry(fetched.pathGroup)
-        }
-        return
-      }
+      const fetched = await loadModelDots(scan)
+      if (gen !== worldGen) return
       if (!fetched) {
         status.textContent = 'Nothing reconstructed for this scan yet — its dense points and camera path appear here once the keyframes it streamed have been processed.'
         stats.textContent = ''
         return
       }
       overlay = fetched
-      lingbotOverlays.set(scanId, overlay)
-      const loaded = loadedScans.get(scanId)
-      if (loaded) {
-        loaded.root.add(overlay.pointsGroup, overlay.pathGroup)
-        overlay.pointsGroup.visible = lingbotShowPoints
-        overlay.pathGroup.visible = lingbotShowPath
-        applyLayerVisibility()
-      }
     } catch (e) {
       if (gen !== worldGen) return
       console.error('[viewer] lingbot-map fetch failed:', e)
@@ -4228,26 +4042,21 @@ function ensureScanRootInWorld(scan: ScanManifest): THREE.Group | null {
   assignStableObjectIds(root, scan.scanId)
   worldGroup.add(root)
 
-  const inTimeWindow = existing?.inTimeWindow ?? scanInTimeline(scan)
   // NOT `existing.visible`. The orphan record `loadScanIntoWorld` leaves behind
   // on a 404 carries `visible: false`, and that is bookkeeping for "there is
-  // nothing to show", not a choice anyone made — the scan-list checkbox is
-  // rendered `checked = true` unconditionally right beside it. Inheriting the
-  // false made the adopted root `root.visible = false`: the splat mesh loaded,
-  // attached, and reported "ready" with its own toggle on, and the viewport was
-  // still empty. Measured — this was the second invisible-splat cause, hiding
-  // behind the first. So the checkbox, which is what the user actually sees and
-  // can actually have changed, is the source of truth.
-  const checkbox = scanItems.get(scan.scanId)?.querySelector<HTMLInputElement>('.scan-visible')
-  const visible = checkbox ? checkbox.checked : true
-  root.visible = scanRendered({ visible, inTimeWindow })
+  // nothing to show", not a choice anyone made. Inheriting the false made the
+  // adopted root `root.visible = false`: the splat mesh loaded, attached and
+  // reported "ready" with its own toggle on, and the viewport was still empty.
+  // So Show's choice of scans, which is what a person sees and can change, is
+  // the source of truth.
+  const visible = scanChosen(scan)
+  root.visible = scanRendered({ visible })
   loadedScans.set(scan.scanId, {
     manifest: scan,
     root,
     layerNodes: existing?.layerNodes ?? new Map(),
     points: existing?.points ?? [],
     visible,
-    inTimeWindow,
     loaded: true,
   })
   // The list still carries loadScanIntoWorld's "No geometry yet — ingested,
@@ -4278,7 +4087,7 @@ function scanLayerRoot(scanId: string): THREE.Object3D | null {
 
 /** The scan row of a scan with no mesh to load. */
 function noGeometryStatus(scanId: string): string {
-  if (refusedSplatScans.has(scanId)) return 'Trained splat only, not shown here. See Splat tools under Layers.'
+  if (refusedSplatScans.has(scanId)) return 'Trained splat only, not shown here. See Splat tools under Advanced.'
   // A headset walk too short to solve is not waiting for anything: no job will build it.
   return world?.scans.find((scan) => scan.scanId === scanId)?.status === 'needs-rescan'
     ? 'No 3D model. Your server asks for this to be scanned again.'
@@ -4295,6 +4104,42 @@ function noteSplatRefusal(scanId: string, refused: boolean): void {
   const row = scanItems.get(scanId)?.querySelector<HTMLElement>('.scan-status')
   if (row?.textContent === before) row.textContent = noGeometryStatus(scanId)
   if (selectedScanId === scanId) void refreshQualityPanel(scanId)
+}
+
+/** The scan's trained splat, read once. Null when there is none; one refused as too big is told and not kept. */
+async function loadTrainedSplat(scan: ScanManifest): Promise<ScanSplatLayer | null> {
+  const here = scanSplatLayers.get(scan.scanId)
+  if (here) return here
+  const gen = worldGen
+  // `no-cache`: the server lets a browser keep a splat manifest for five minutes (`private, max-age=300`), so a plain
+  // fetch right after a job ends can answer with the manifest of the run before it. A train that failed at once, inside
+  // five minutes of the last read, left "Trained splat ready" on screen.
+  const layer = await fetchScanSplatLayer(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }), scanFileUrl, { place: splatPlace() })
+  const first = scanSplatLayers.get(scan.scanId)
+  // Another place was opened, or the same splat was asked for twice: free this one rather than leave it on the GPU.
+  if (gen !== worldGen || first) {
+    if (layer) disposeScanSplatLayer(layer)
+    return first ?? null
+  }
+  noteSplatRefusal(scan.scanId, layer !== null && isSplatRefused(layer))
+  // A refused splat is not kept: there is no mesh and the next time it is asked for splat-finish or a retrain may have
+  // written one that fits.
+  if (layer && !isSplatRefused(layer)) scanSplatLayers.set(scan.scanId, layer)
+  if (layer?.loaded) layer.loaded.mesh.visible = trainedSplatShown(scan.scanId)
+  return layer
+}
+
+/**
+ * Puts a splat's mesh in its scan. Done on every pass, not only on first load: a GLB that arrives later makes
+ * integrateScanRoot swap the scan root out, taking the mesh with it.
+ */
+function standSplat(scan: ScanManifest, layer: ScanSplatLayer | null): void {
+  const root = layer?.loaded ? ensureScanRootInWorld(scan) : null
+  if (!scene || !root || layer!.loaded!.mesh.parent === root) return
+  attachSparkRenderer(renderer, scene)
+  root.add(layer!.loaded!.mesh)
+  // What can be shown by itself changed with it.
+  applyLayerVisibility()
 }
 
 async function refreshSplatLayerPanel(scanId: string): Promise<void> {
@@ -4334,30 +4179,10 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     status.textContent = 'Loading trained splat…'
     stats.textContent = ''
     try {
-      // `no-cache`: the server lets a browser keep a splat manifest for five minutes (`private, max-age=300`), so a
-      // plain fetch right after a job ends can answer with the manifest of the run before it. A train that failed at
-      // once, inside five minutes of the last read, left "Trained splat ready" on screen.
-      const fetched = await fetchScanSplatLayer(
-        scan,
-        (url) => fetchScanFile(url, { cache: 'no-cache' }),
-        scanFileUrl,
-        { place: splatPlace() },
-      )
-      if (gen !== worldGen) {
-        // Loaded for the Place that was left: free its mesh rather than leave it on the GPU.
-        if (fetched) disposeScanSplatLayer(fetched)
-        return
-      }
-      noteSplatRefusal(scanId, fetched !== null && isSplatRefused(fetched))
       // No static splat is not the end of this panel: a person capture can have a 4D sequence and no static splat, and
       // the 4D person row can only drive a sequence that was attached below (F-19).
-      if (fetched) {
-        layer = fetched
-        // A refused splat is not cached: there is no mesh to keep, and the next selection asks again, by when
-        // splat-finish or a retrain may have written one that fits.
-        if (!isSplatRefused(layer)) scanSplatLayers.set(scanId, layer)
-        if (layer.loaded) layer.loaded.mesh.visible = trainedSplatShown(scanId)
-      }
+      layer = await loadTrainedSplat(scan) ?? undefined
+      if (gen !== worldGen) return
     } catch (e) {
       if (gen !== worldGen) return
       console.error('[viewer] splat layer fetch failed:', e)
@@ -4370,20 +4195,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     }
   }
 
-  // Re-parent on every pass, not only on first load: a GLB that arrives later
-  // makes integrateScanRoot swap the scan root out, taking the cached splat
-  // mesh with it. The check is a pointer comparison, so the common case (root
-  // unchanged) costs nothing.
-  if (layer?.loaded) {
-    const root = ensureScanRootInWorld(scan)
-    if (scene && root && layer.loaded.mesh.parent !== root) {
-      attachSparkRenderer(renderer, scene)
-      root.add(layer.loaded.mesh)
-      // Only a newly attached mesh changes the available visual layers. A status-only
-      // refresh can run without a scene and should not reapply every visibility switch.
-      applyLayerVisibility()
-    }
-  }
+  standSplat(scan, layer ?? null)
 
   // A person capture may also carry a 4D sequence. Attached here rather than in
   // its own panel because it is the same question the user is asking — "what
@@ -4392,15 +4204,14 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     const fourD = await ensureSplat4DLayer(scanId, scan)
     if (gen !== worldGen) return
     if (fourD) {
-      // The 4D person row of Scene layers is this layer's one switch (F-19); "Show trained splat" is the static splat's.
+      // 4D person, in Show, is this layer's one switch (F-19); "Show trained splat" is the static splat's.
       showSplatToggleFor(layer)
       applySplat4DVisibility(fourD)
       applyLayerVisibility()
-      renderLayerPanel()
       const missing = fourD.missingFrames > 0 ? ` · ${fourD.missingFrames} frame(s) missing` : ''
       status.textContent =
         `4D person ready — ${fourD.frameCount} frames at ${fourD.fps}fps (${fourD.durationSec.toFixed(1)}s)${missing}.`
-      const hint = globalLayerVisible.splat4d ? '' : 'Turn on 4D person under Scene layers to play it.'
+      const hint = globalLayerVisible.splat4d ? '' : 'Turn on 4D person in Show, under More layers, to play it.'
       const notShown = layer && isSplatRefused(layer) ? formatSplatRefusal(layer.refused).status : ''
       stats.textContent = [hint, notShown].filter(Boolean).join(' ')
       return
@@ -4559,7 +4370,7 @@ function setScanSplatVisible(visible: boolean): void {
   for (const [scanId, layer] of scanSplatLayers) {
     if (layer.loaded) layer.loaded.mesh.visible = trainedSplatShown(scanId)
   }
-  // The View menu's Splats row reaches this switch too, so the panel's own checkbox and its "hidden" line follow it.
+  // Show's Photo-real reaches this switch too, so the panel's own checkbox and its "hidden" line follow it.
   const toggle = document.getElementById('splat-layer-toggle') as HTMLInputElement | null
   if (toggle) toggle.checked = selectedScanId ? trainedSplatShown(selectedScanId) : visible
   renderSplatReadyStatus()
@@ -4576,7 +4387,7 @@ function renderSplatAlignmentNote(): void {
 }
 
 /**
- * Show or hide a 4D sequence by the 4D person row, its one switch (`globalLayerVisible.splat4d`). A hidden sequence is
+ * Show or hide a 4D sequence by Show's 4D person, its one switch (`globalLayerVisible.splat4d`). A hidden sequence is
  * paused: an invisible playhead still evicts and reloads meshes every frame, which is pure cost.
  */
 function applySplat4DVisibility(layer: import('./splat4d-layer').Splat4DLayer): void {
@@ -5027,7 +4838,6 @@ function unhideObject(item: HiddenObject, button: HTMLButtonElement): void {
   }
   applyLayerVisibility()
   refreshPanel()
-  mapPanel.refresh()
   button.disabled = true
   const gen = worldGen
   void queueEditPatch(visibilitySaveKey(item), unhidePatch(item)).then((saved) => {
@@ -5367,7 +5177,6 @@ function selectEditableObject(obj: THREE.Object3D, open = true): void {
     scanItems.get(selectedScanId)?.classList.add('active')
   }
   // The map rings the same selection.
-  mapPanel.refresh()
   macSplatPanel?.render()
   renderJobTypeHint()
   scanLayers.render()
@@ -5429,7 +5238,6 @@ function clearSelection(): void {
   renderSenseNovaPanel()
   renderJobTypeHint()
   refreshPanel()
-  mapPanel.refresh()
 }
 
 /** Fills the forms of the picked thing's page: its note, More details and Advanced. Null empties them. */
@@ -5577,7 +5385,6 @@ async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: n
   // The checklist was worked out before the other scans' boxes followed.
   scheduleScanHealth()
   refreshPanel()
-  mapPanel.refresh()
 }
 
 // Traverses like findObjectByTargetId() (:2336) — a plain THREE.Object3D.traverse()
@@ -5618,19 +5425,21 @@ if (TEST_HOOKS_ENABLED) {
       originDecal: (scanId: string) => { decal: boolean; arrow: boolean; north: boolean } | null
       selectObject: (scanId: string, objectId: string) => boolean
       objectState: (scanId: string, objectId: string) => Record<string, unknown> | null
-      mapSummary: () => Record<string, unknown> | null
-      mapPixelOf: (scanId: string, objectId: string) => { x: number; y: number } | null
-      mapPixelOfPoint: (u: number, v: number) => { x: number; y: number } | null
+      plan: () => Array<{ walls: number; openings: string[]; floors: number; refused: boolean }> | null
+      cutAt: () => number | null
       viewPixelOf: (scanId: string, x: number, y: number, z: number) => { x: number; y: number } | null
       lookFrom: (scanId: string, from: [number, number, number], to: [number, number, number]) => boolean
     }
   }).__editorTest = {
-    // Selects an object by its id through the map's own selection path.
+    // Selects an object by its id, as a pick in the view does.
     selectObject(scanId: string, objectId: string) {
-      selectMapObject(scanId, objectId)
+      const loaded = loadedScans.get(scanId)
+      const found = loaded?.loaded ? findObjectByTargetId(loaded.root, objectId) : null
+      if (!found || found === loaded!.root) return false
+      selectEditableObject(resolveEditTarget(found))
       return selectedTransformTarget !== null && stableObjectId(selectedTransformTarget) === objectId
     },
-    // An object's fields as its node holds them now: what the chips, the right panel and the map read.
+    // An object's fields as its node holds them now: what the chips and the right panel read.
     objectState(scanId: string, objectId: string) {
       const loaded = loadedScans.get(scanId)
       const found = loaded?.loaded ? findObjectByTargetId(loaded.root, objectId) : null
@@ -5644,30 +5453,12 @@ if (TEST_HOOKS_ENABLED) {
         chip: labels.find((label) => label.target === node)?.text ?? null,
       }
     },
-    // What the Room map drew last.
-    mapSummary() {
-      const model = mapPanel.model
-      if (!model) return null
-      return {
-        floors: model.floors.map((floor) => floor.source),
-        walls: model.walls.length,
-        openings: model.openings.map((opening) => opening.kind),
-        raised: model.raised.length,
-        objects: model.objects.map((object) => ({ id: object.id, scanId: object.scanId, label: object.label, origin: object.origin, footprint: !!object.footprint, measured: object.measured, factsLine: object.factsLine })),
-        notes: model.notes,
-      }
+    // What Plan draws: each scan's walls, doors, windows and floors and the height the view is cut at.
+    plan() {
+      return planOn ? plannedScans().map(({ plan }) => ({ walls: plan.walls.length, openings: plan.openings.map(({ kind }) => kind), floors: plan.floors.length, refused: plan.refused })) : null
     },
-    // Where an object's marker is drawn on the map, in page pixels.
-    mapPixelOf(scanId: string, objectId: string) {
-      const object = mapPanel.model?.objects.find((candidate) => candidate.scanId === scanId && candidate.id === objectId)
-      const at = object ? mapPanel.pixelOf(object.at) : null
-      const rect = document.getElementById('schematic-map-canvas')?.getBoundingClientRect()
-      return at && rect ? { x: rect.left + at.x, y: rect.top + at.y } : null
-    },
-    mapPixelOfPoint(u: number, v: number) {
-      const at = mapPanel.pixelOf({ u, v })
-      const rect = document.getElementById('schematic-map-canvas')?.getBoundingClientRect()
-      return at && rect ? { x: rect.left + at.x, y: rect.top + at.y } : null
+    cutAt() {
+      return renderer.clippingPlanes[0]?.constant ?? null
     },
     // Puts the 3D camera at `from` looking at `to`, both points in a scan's frame, as a person orbiting there would.
     lookFrom(scanId: string, from: [number, number, number], to: [number, number, number]) {
@@ -5831,7 +5622,6 @@ function objectEdited(obj: THREE.Object3D): void {
   refreshLabelFor(obj)
   if (selectedTransformTarget === obj) tagMenu?.show(taggedThing(obj))
   refreshPanel()
-  mapPanel.refresh()
   photoInventory.refresh()
 }
 
@@ -5844,40 +5634,9 @@ function renameSelectedObject(obj: THREE.Object3D, name: string): Promise<boolea
   return saveObjectFields(obj, { label: name })
 }
 
-// ─── The Room map, objects added by hand, and Fill with AI's picture ─────────
+// ─── Plan files, objects added by hand, and Fill with AI's picture ───────────
 
-/** The loaded scans the Room map draws: the selected scan, or (with none selected, or scope 'all') every scan shown. */
-function mapScans(scope: MapScope): LoadedScan[] {
-  if (scope === 'selected' && selectedScanId) {
-    const selected = loadedScans.get(selectedScanId)
-    if (selected?.loaded) return [selected]
-  }
-  return [...loadedScans.values()].filter((loaded) => loaded.loaded && scanRendered(loaded))
-}
-
-/**
- * What the Room map draws for each scan: its planes and objects (in its own frame), its placement in the world group
- * when several scans are drawn (one scan is drawn in its own frame), and its floor-plan file once read.
- */
-function mapInputs(scope: MapScope): SchematicScanInput[] {
-  const scans = mapScans(scope)
-  // Every scan drawn has its plan read, however it came to be drawn: a pick in another scan, a cleared selection that
-  // draws every scan, a scan loaded after the map opened. Each is read once, and the map is drawn again when it arrives.
-  void ensureFloorPlanFiles(scans.map((loaded) => loaded.manifest.scanId))
-  worldGroup?.updateMatrixWorld(true)
-  const fromGroup = new THREE.Matrix4().copy(worldGroup?.matrixWorld ?? new THREE.Matrix4()).invert()
-  const rootScale = new THREE.Vector3()
-  return scans.map((loaded) => ({
-    scanId: loaded.manifest.scanId,
-    name: loaded.manifest.name || loaded.manifest.filename,
-    data: scanMapData(loaded.root),
-    scale: classifyPointScale({ reconstruction: false, scan: loaded.manifest, rootScale: loaded.root.getWorldScale(rootScale) }),
-    ...(scans.length > 1 ? { toMap: new THREE.Matrix4().multiplyMatrices(fromGroup, loaded.root.matrixWorld).elements } : {}),
-    plan: floorPlanFiles.get(loaded.manifest.scanId)?.plan ?? null,
-  }))
-}
-
-/** Reads the floor-plan file of each of these scans for the Room map, once, and draws the map again when they arrive. */
+/** Reads the floor-plan file of each of these scans, once and draws Plan again when they arrive. */
 async function ensureFloorPlanFiles(scanIds: string[]): Promise<void> {
   const gen = worldGen
   const wanted = scanIds.filter((scanId) => !floorPlanFiles.has(scanId))
@@ -5895,32 +5654,17 @@ async function ensureFloorPlanFiles(scanIds: string[]): Promise<void> {
     }
     if (gen === worldGen) floorPlanFiles.set(scanId, { plan, loading: false })
   }))
-  if (gen === worldGen) mapPanel.refresh()
+  if (gen === worldGen) drawPlan()
 }
 
-/** Selects the object a click on the map hit, as a pick in the 3D view selects it. */
-function selectMapObject(scanId: string, objectId: string): void {
-  const loaded = loadedScans.get(scanId)
-  if (!loaded?.loaded) return
-  const found = findObjectByTargetId(loaded.root, objectId)
-  if (found && found !== loaded.root) selectEditableObject(resolveEditTarget(found))
-}
-
-/** Turns the Add object tool on or off. Measure is turned off while it is on: both take the next click. */
+/** Turns Add a thing on or off. Measuring is turned off while it is on: both take the next click. */
 function setAddToolActive(on: boolean): void {
+  if (on) setMeasuring(null)
   addTool.setActive(on)
-  if (on && measure.active) {
-    measure.toggle()
-    document.getElementById('btn-measure')?.classList.remove('active')
-    document.getElementById('btn-measure')?.setAttribute('aria-pressed', 'false')
-  }
-  const button = document.getElementById('btn-add-object')
-  button?.classList.toggle('active', on)
-  button?.setAttribute('aria-pressed', String(on))
-  if (on) updateHudInfo('Add object: click a scanned surface where the new object is. Esc cancels.')
+  drawTools()
 }
 
-/** A click of the Add object tool: the surface point under it, else the point on the selected (or only) scan's floor. */
+/** A click of Add a thing: the surface point under it, else the point on the floor: of the room under it on the plan, of the picked scan or of the only one. */
 function placeObjectAt(ndx: number, ndy: number): void {
   const hit = addTool.surfaceAt(ndx, ndy, camera, transformControls?.getHelper() ?? null)
   const owner = hit ? scanForObject(hit.object) : null
@@ -5929,15 +5673,13 @@ function placeObjectAt(ndx: number, ndy: number): void {
     const local = owner.root.worldToLocal(hit.point.clone())
     target = { scanId: owner.manifest.scanId, position: { x: local.x, y: local.y, z: local.z } }
   } else {
-    const scans = mapScans('selected')
-    const scan = scans.length === 1 ? scans[0] : undefined
-    if (scan) {
-      const floor = rayOnScanFloor(addTool.rayAt(ndx, ndy, camera), scan.root, scanMapData(scan.root).floorY ?? 0)
-      if (floor) target = { scanId: scan.manifest.scanId, position: { x: floor.x, y: floor.y, z: floor.z } }
-    }
+    const ray = addTool.rayAt(ndx, ndy, camera)
+    const scan = (planOn ? scanUnder(ray) : null) ?? scanToAddTo()
+    const floor = scan ? rayOnScanFloor(ray, scan.root, scanMapData(scan.root).floorY ?? 0) : null
+    if (scan && floor) target = { scanId: scan.manifest.scanId, position: { x: floor.x, y: floor.y, z: floor.z } }
   }
   if (!target) {
-    updateHudInfo(`Nothing to place it on there. ${pressWord() === 'tap' ? 'Tap' : 'Click'} a scanned surface, or select a scan to place it on its floor.`)
+    say({ message: pressed(VIEW_COPY.miss, TOUCH), kind: 'err' })
     return
   }
   setAddToolActive(false)
@@ -5980,13 +5722,13 @@ function newObjectSuggestions(): string[] {
  * frame). Replay draws it again from that patch on every load. A server that refuses it for good takes the marker back
  * out and says why; a save that only failed stays pending and is sent again with the next save.
  *
- * Resolves what happened, as the HUD says it, and the new object's id; null when nothing was added (the person
+ * Resolves what happened, as the toast says it and the new object's id; null when nothing was added (the person
  * cancelled, or the Place or scan changed while the form was open). `where` finishes the form's title.
  */
 async function addUserObject(
   scanId: string,
   position: Vec3,
-  placedFrom: 'editor-3d' | 'editor-map' | 'editor-photo',
+  placedFrom: 'editor-3d' | 'editor-photo',
   where?: string,
 ): Promise<{ message: string; objectId: string | null } | null> {
   const asked = loadedScans.get(scanId)
@@ -6038,12 +5780,12 @@ async function addUserObject(
     // The refused create is not sent again, and it no longer counts as an unsaved change: the object is gone.
     void editSaves.save(key, async () => {})
     message = `The server did not take the new object: ${errorMessage(failure)}`
-    updateHudInfo(message)
+    say({ message, kind: 'err' })
     return { message, objectId: null }
   } else {
     message = `${label} is added here but not saved yet: it is sent again with the next save.`
   }
-  updateHudInfo(message)
+  say({ message, kind: saved ? 'ok' : 'err' })
   return { message, objectId: stableObjectId(marker) }
 }
 
@@ -6070,7 +5812,6 @@ function adoptNewObject(loaded: LoadedScan, node: THREE.Mesh): void {
   editor.syncFromUserData(node)
   applyLayerVisibility()
   refreshPanel()
-  mapPanel.refresh()
   photoInventory.refresh()
 }
 
@@ -6088,7 +5829,6 @@ function removeNewObject(loaded: LoadedScan, node: THREE.Object3D): void {
     return false
   })
   refreshPanel()
-  mapPanel.refresh()
   photoInventory.refresh()
 }
 
@@ -6487,10 +6227,9 @@ function renderWorldPanel(): void {
   // with the list capped at 8, crowd out the reconstruction jobs this panel
   // exists to show.
   const queueJobs = world.jobs.filter(job => job.type !== 'optimize-scan')
-  // The World tab's four tiles (scans, layers, jobs, origin) are gone from viewer.html; the toolbar carries the counts,
-  // so their four writes went with them (F-19).
   renderPlacementFlag()
-  renderToolbarSummary(queueJobs)
+  setText('toolbar-project-name', world.name)
+  drawJobsLine()
   renderJobs(queueJobs)
   renderJobTypeHint()
   renderWorldExportLink()
@@ -6530,40 +6269,6 @@ const registerProposalHost = {
     setTimeout(() => { void refreshJobs() }, 1000)
     return job
   },
-}
-
-function renderLayerPanel(): void {
-  const list = document.getElementById('layer-list')
-  if (!list) return
-  list.innerHTML = ''
-
-  // The rows: every layer the editor draws, without the static splat (Splat tools has its controls) and without
-  // Semantic masks, which nothing draws yet, or Depth, unless a scan carries a LiDAR layer (./layer-rows.ts, F-19).
-  for (const type of listedLayerTypes(drawnLayers())) {
-    const row = document.createElement('label')
-    row.className = 'layer-item'
-    row.dataset['layer'] = type
-
-    const left = document.createElement('div')
-    left.classList.add('vu-min-w-0')
-    const count = layerCountText(type, layerContent(type))
-    const source = layerSource(type)
-    left.innerHTML = `
-      <div class="layer-name">${escHtml(LAYER_LABELS[type])}</div>
-      <div class="layer-meta">${count} · ${source}</div>
-    `
-
-    const toggle = document.createElement('input')
-    toggle.type = 'checkbox'
-    toggle.id = `layer-toggle-${type}`
-    toggle.className = 'layer-toggle'
-    toggle.checked = globalLayerVisible[type]
-    toggle.addEventListener('change', () => setLayerVisible(type, toggle.checked))
-
-    row.append(left, toggle)
-    list.appendChild(row)
-  }
-  if (world) renderToolbarSummary(world.jobs.filter(job => job.type !== 'optimize-scan'))
 }
 
 function renderPlacesPanel(): void {
@@ -6642,7 +6347,7 @@ function closeShareQrCodes(): void {
   for (const close of shareQrClosers) close()
 }
 
-// The desktop app alone has Tauri's API, and its Navigate menu a place for the phone server.
+// The desktop app alone has Tauri's API and its Add a room a place for the phone server.
 {
   const core = tauriCore()
   const host = document.getElementById('phone-server-host')
@@ -6657,13 +6362,10 @@ function closeShareQrCodes(): void {
   }
 }
 
-/**
- * Empties the SHARE menu and the Navigate menu's phone-scan link. A Place switch calls this, so the last Place's
- * bearer-token links do not stay up. The SHARE entries are reset, not rewritten: share-menu.ts holds their listeners.
- */
+/** Empties Add a room of the place's link. A switch of places calls this, so the last one's key does not stay up. */
 function clearShareLinks(): void {
   closeShareQrCodes()
-  shareMenu.clear()
+  closeShare()
   renderScannerShare(undefined)
 }
 
@@ -6736,14 +6438,11 @@ function buildQrDisclosure(url: string, roleLabel: string, showLabel: string, si
   return { button, panel }
 }
 
-/**
- * Fills the SHARE menu from the place's existing share links. A role with no link here is
- * disabled and says "Coming soon". Nothing is minted (see share-menu.ts).
- */
+/** Puts the place's link for a phone in Add a room, from the links the place has. */
 async function loadShareLinks(): Promise<void> {
   if (!world) return
   const gen = worldGen
-  // The Place on screen, for "Open on another device": a Place opened by itself (the newest scan's) is not in the URL.
+  // The place on screen: one opened by itself (the newest scan's) is not in the address.
   const onScreen = new URLSearchParams({ world: world.shareSlug })
   if (activeProjectId) onScreen.set('project', activeProjectId)
 
@@ -6753,24 +6452,21 @@ async function loadShareLinks(): Promise<void> {
     const payload = await fetchJson<ShareLinksResponse>(`/worlds/${encodeURIComponent(world.shareSlug)}/share`)
     // Links for a Place that has since been switched away from do not fill this menu.
     if (gen !== worldGen) return
-    shareMenu.apply(payload.links, onScreen.toString())
+    agentsHref = agentsPageHref(payload.links, location.search)
     const scan = payload.links['scanner'] ? phoneScan(payload.links, onScreen.toString(), apiBase() || location.origin, await access) : undefined
     if (gen !== worldGen) return
     renderScannerShare(scan)
   } catch (error) {
-    // A failed fetch for a Place that has since been switched away from does not write to this menu.
     if (gen !== worldGen) return
-    shareMenu.apply(null, onScreen.toString(), `Share links unavailable: ${errorMessage(error)}`)
-    // The last Place's phone-scan link must not stay in the Navigate menu.
+    // Someone who may look and not change gets no link to hand on.
+    console.info('[viewer] share links:', errorMessage(error))
     renderScannerShare(undefined)
   }
 }
 
 /**
- * The phone-scan link is not one of the three SHARE entries, so it is offered from the Navigate
- * menu instead, where "Scan a Place" already points to the scanner. Its QR stays behind an
- * explicit click, as before. The link names this Place and holds no key where a sign-in does the job
- * (./device-link.ts, `phoneScan`).
+ * The link a phone scans into this place with, in Add a room. Its QR stays behind an explicit click. The link names the
+ * place and holds no key where a sign-in does the job (./device-link.ts, `phoneScan`).
  */
 function renderScannerShare(scan: PhoneScan | undefined): void {
   const target = document.getElementById('scanner-share-host')
@@ -6949,16 +6645,6 @@ async function refreshJobs(): Promise<void> {
   renderWorldPanel()
 }
 
-/**
- * What the Place has that gives an otherwise unlisted layer its row: today the LiDAR depth layer, when a scan's manifest
- * says its GLB carries one, or a loaded scan's GLB has the node (./layer-rows.ts).
- */
-function drawnLayers(): DrawnLayers {
-  const inManifest = world?.scans.some((scan) => layerIndexHasDepth(scan.layerIndex)) ?? false
-  const inScene = [...loadedScans.values()].some((scan) => (scan.layerNodes.get('depth')?.size ?? 0) > 0)
-  return { depth: inManifest || inScene }
-}
-
 /** What the Place's scans hold for one layer: the counts their manifests report, and the objects loaded in the scene. */
 function layerContent(type: LayerType): LayerContent {
   const manifestCounts = world?.scans
@@ -6985,138 +6671,51 @@ function layerContent(type: LayerType): LayerContent {
   }
 }
 
-function layerSource(type: LayerType): string {
-  const sources = new Set<string>()
-  for (const scan of world?.scans ?? []) {
-    const layer = scan.layerIndex.find(item => item.type === type)
-    if (layer?.source) sources.add(layer.source)
-  }
-  if (sources.size === 0) return 'derived'
-  return [...sources].join(' + ')
-}
-
-function syncViewMenu(): void {
-  const setChecked = (id: string, checked: boolean) => {
-    const control = document.getElementById(id) as HTMLInputElement | null
-    if (control) control.checked = checked
-  }
-  setChecked('view-toggle-map', geoMap.isOpen)
-  setChecked('view-toggle-grid', groundGrid?.visible ?? true)
-  setChecked('view-toggle-labels', globalLayerVisible.labels)
-  setChecked('view-toggle-anchors', globalLayerVisible.anchor)
-  // The Splat tools checkbox is not written from here: it reads the splat of the scan the panel shows (showSplatToggleFor),
-  // and this runs on every layer change, over scans with no splat.
-  // The six layer toggles are the View menu's own (./view-menu.ts).
-  viewMenu.sync()
-}
-
 // The place menu's last row opens what there is to set about the place.
 document.getElementById('place-menu-settings')?.addEventListener('click', () => {
   closePlaceMenu()
   openPlacePage()
 })
 
-function renderToolbarSummary(queueJobs: WorldJob[]): void {
-  if (!world) return
-  const finished = queueJobs.filter(job => job.status === 'completed').length
-  const running = queueJobs.filter(job => job.status === 'queued' || job.status === 'processing').length
-  setText('toolbar-project-name', world.name)
-  setText('toolbar-scan-count', String(world.scans.length))
-  setText('toolbar-scan-unit', world.scans.length === 1 ? 'scan' : 'scans')
-  // How many layer rows have something to show in this Place, not the number of layer types there are (F-19).
-  const layerCount = String(layersWithContent(layerContent, drawnLayers()))
-  setText('toolbar-layer-count', layerCount)
-  setText('toolbar-layer-unit', layerCount === '1' ? 'layer' : 'layers')
-  // Job progress: the jobs finished out of every job the Place has, with a bar.
-  setText('toolbar-job-count', `${finished} / ${queueJobs.length}`)
-  const fill = document.getElementById('toolbar-job-fill')
-  if (fill) fill.style.setProperty('width', queueJobs.length > 0 ? `${Math.round((finished / queueJobs.length) * 100)}%` : '0%')
-  // Counted as each scan's checks count them: a failure that a later run put right is history.
-  const failed = latestSettledJobs(queueJobs, (job) => job.scanId ?? '').filter(job => job.status === 'failed').length
-  const jobs = document.getElementById('toolbar-jobs')
-  jobs?.classList.toggle('is-active', running > 0)
-  jobs?.classList.toggle('has-failed', failed > 0)
-  jobs?.setAttribute('title', `${finished} of ${queueJobs.length} jobs finished${running > 0 ? `, ${running} running` : ''}${failed > 0 ? `, ${failed} failed. Each scan's checks say which.` : ''}`)
-  // A failed job is neither finished nor running: the count alone would look like work still to come.
-  const word = jobs?.lastElementChild
-  if (word) word.textContent = failed > 0 ? `${failed} failed` : 'jobs'
-}
-
-/** The viewer's own switches, read as the View menu's flags: each layer's one switch, and the static splat's. */
-function readViewFlags(): ViewFlagState {
-  return {
-    cameraPath: globalLayerVisible.cameraPath,
-    cameraFrustums: globalLayerVisible.cameraFrustums,
-    rgbFrames: globalLayerVisible.rgbFrames,
-    detections: globalLayerVisible.detections,
-    points: globalLayerVisible.points,
-    floor: globalLayerVisible.floor,
-    mesh: globalLayerVisible.mesh,
-    splat: scanSplatVisible,
-  }
-}
-
-/**
- * Writes the View menu's flags back through the switches the HUD buttons and the Layers rows use (F-41):
- * setLayerVisible() for each layer whose flag changed, and "Show trained splat" for the static splat.
- */
-function writeViewFlags(state: ViewFlagState): void {
-  for (const flag of VIEW_FLAGS) {
-    if (flag === 'splat') continue
-    const type = FLAG_LAYER[flag]
-    if (state[flag] !== globalLayerVisible[type]) setLayerVisible(type, state[flag])
-  }
-  if (state.splat !== scanSplatVisible) setScanSplatVisible(state.splat)
-}
-
-/**
- * What this Place holds, as the View menu reads it. A layer has content by the rule of the Layers rows and the
- * toolbar's layer count (layerContent here, layerHasContent in ./layer-rows.ts), so the three agree. The static
- * splat is not a Layers row: it has content once a scan's trained splat is attached.
- */
-function viewFacts(): ViewLayerFacts {
-  const withContent: Partial<Record<LayerType, boolean>> = {}
-  const unreadableTypes: Partial<Record<LayerType, boolean>> = {}
-  for (const flag of VIEW_FLAGS) {
-    const type = FLAG_LAYER[flag]
-    if (type === 'splat') continue
+/** What the place's scans hold of each layer, for Show's switches (`layerHasContent`, ./layer-rows.ts). */
+function layerFacts(): LayerFacts {
+  const drawn = new Set<LayerType>()
+  const loading = new Set<LayerType>()
+  const unread = new Set<LayerType>()
+  for (const type of LAYER_ORDER) {
     const content = layerContent(type)
-    withContent[type] = layerHasContent(type, content)
-    if ((content.frames?.unreadable ?? 0) > 0) unreadableTypes[type] = true
+    if (layerHasContent(type, content)) drawn.add(type)
+    if ((content.frames?.unreadable ?? 0) > 0) unread.add(type)
   }
-  withContent.splat = [...scanSplatLayers.values()].some(layer => layer.loaded)
-
-  // A scan that has not finished loading is "loading", not "empty", for any layer its manifest says it carries.
+  // A scan that has not finished loading is "opening", not empty, for any layer its manifest says it carries.
   // A failed load is not loading: its scan row says what went wrong.
-  const pendingTypes: Partial<Record<LayerType, boolean>> = {}
   for (const scan of world?.scans ?? []) {
     const entry = loadedScans.get(scan.scanId)
     if (entry?.loaded || entry?.error) continue
-    for (const layer of scan.layerIndex ?? []) {
-      if (layer.source !== 'future' && (layer.count ?? 1) > 0) pendingTypes[layer.type] = true
-    }
+    for (const layer of scan.layerIndex ?? []) if (layer.source !== 'future' && (layer.count ?? 1) > 0) loading.add(layer.type)
   }
   // A loaded scan whose frame set is still on its way: its camera layers are loading too.
   for (const [scanId, entry] of loadedScans) {
     if (!entry.loaded || !entry.manifest.frameSetUrl || scanFrames.has(scanId)) continue
-    for (const type of FRAME_LAYER_TYPES) pendingTypes[type] = true
+    for (const type of FRAME_LAYER_TYPES) loading.add(type)
   }
-  const withheldTypes: Partial<Record<LayerType, boolean>> = { splat: refusedSplatScans.size > 0 }
-  return { withContent, pendingTypes, unreadableTypes, withheldTypes }
+  return { drawn, loading, unread }
 }
 
 // ─── Layer visibility ────────────────────────────────────────────────────────
 
 function applyLayerVisibility(): void {
   spaceViews.unwind()
-  const pointsAllowedByMode = editor.mode === 'points' || editor.mode === 'solid' || editor.mode === 'semantic'
-  const meshesAllowedByMode = editor.mode !== 'points'
+  // Dots hide the wires of the surfaces behind them.
+  const dots = editor.mode !== 'wireframe'
 
-  for (const loaded of loadedScans.values()) {
+  for (const [scanId, loaded] of loadedScans) {
     loaded.root.visible = scanRendered(loaded)
+    const splatInstead = photoRealAlone && Boolean(scanSplatLayers.get(scanId)?.loaded)
     for (const [type, nodes] of loaded.layerNodes) {
       for (const node of nodes) {
-        const visible = scanRendered(loaded) && layerVisibilityFor(type, pointsAllowedByMode, meshesAllowedByMode)
+        const visible = scanRendered(loaded) && globalLayerVisible[type]
+          && ((type !== 'points' && type !== 'depth') || (dots && !splatInstead))
         // A node hidden by a patch stays hidden whatever its layer says (F-20).
         node.visible = visible && node.userData['hidden'] !== true
       }
@@ -7126,7 +6725,7 @@ function applyLayerVisibility(): void {
   if (liveFrustum) liveFrustum.visible = globalLayerVisible.cameraFrustums
   for (const layer of scanSplat4DLayers.values()) applySplat4DVisibility(layer)
   // Each scan layer follows its own row; LiDAR points follow the view mode as the point cloud does.
-  scanLayers.applyVisibility(pointsAllowedByMode)
+  scanLayers.applyVisibility(dots)
   syncTrainedSplats()
 
   // The Place's stored (white) anchor pins hang off worldGroup, not off a scan
@@ -7146,49 +6745,20 @@ function applyLayerVisibility(): void {
     if (!objectFilter.isEmpty && label.object) label.object.visible = visible && !hiddenByPatch(label.object)
   }
 
-  // OFF is 0.6, not 0.4. At 0.4 the label measured 2.88:1 against the HUD
-  // ground — below the 4.5:1 AA minimum for text and below even the 3:1 for a
-  // UI component, so a toggle that is merely off read as broken in a still.
-  // 0.6 measures ~4.6:1 and is still obviously dimmer than the ON state, which
-  // now also carries the `active` treatment rather than relying on dimness alone.
-  const setToggle = (id: string, on: boolean) => {
-    const el = document.getElementById(id)
-    if (!el) return
-    el.classList.toggle('is-dim', !on)
-    el.classList.toggle('active', on)
-    el.setAttribute('aria-pressed', String(on))
-  }
-
   // A view mode or layer switch can put materials back; a tinted or see-through scan keeps its style.
   stitch?.reapplyCompare()
   frameReference.apply()
 
+  drawShow()
   spaceViews.sync()
-  setToggle('btn-toggle-cloud', globalLayerVisible.points)
-  setToggle('btn-toggle-labels', globalLayerVisible.labels)
-  // `active-hud` had no rule anywhere in viewer.html — a typo for `active`, so
-  // the teal on-state this line was meant to apply had never once rendered.
-  setToggle('btn-toggle-bounds', globalLayerVisible.detections)
-  syncViewMenu()
-}
-
-function layerVisibilityFor(type: LayerType, pointsAllowedByMode: boolean, meshesAllowedByMode: boolean): boolean {
-  if (!globalLayerVisible[type]) return false
-  // Depth is a point cloud, so it goes with the point cloud's view modes (not drawn in wireframe).
-  if (type === 'points' || type === 'depth') return pointsAllowedByMode
-  if (type === 'mesh' || type === 'floor' || type === 'detections') return meshesAllowedByMode
-  return true
 }
 
 /**
- * The one way a layer is switched (F-41). The HUD's Cloud, Labels and Bounds buttons, the Views toggles and the Layers
- * rows all call this, so each layer has one variable (`globalLayerVisible`) and every control shows it: the row's
- * checkbox here, the HUD buttons and the Views menu in applyLayerVisibility().
+ * The one way a layer is switched (F-41), so each has one variable (`globalLayerVisible`), which Show reads again in
+ * applyLayerVisibility().
  */
 function setLayerVisible(type: LayerType, visible: boolean): void {
   globalLayerVisible[type] = visible
-  const row = document.getElementById(`layer-toggle-${type}`) as HTMLInputElement | null
-  if (row) row.checked = visible
   if (DESK_ON && type === 'detections') {
     for (const label of labels) if (label.target) drawThing(label.target, shapeDrawn(label.target))
   }
@@ -7260,7 +6830,7 @@ function liveReset(): void {
   liveState.points?.geometry.setDrawRange(0, 0)
   liveState.detGroup?.clear()
   removeLabelsForScan(LIVE_SCAN_ID)
-  updateHudInfo('Live scan started')
+  say({ message: 'A live scan started.', kind: 'ok' })
 }
 
 function liveAddPoints(flat: number[]): void {
@@ -7348,30 +6918,7 @@ function liveSetDetections(items: Array<{ label?: string; confidence?: number; p
   }
 }
 
-// ─── HUD and camera helpers ──────────────────────────────────────────────────
-
-function updateHudInfo(message?: string): void {
-  const hud = document.getElementById('hud-info')!
-  hud.classList.add('visible')
-  // A message is shown on a phone even where the running totals make way for the info card (app.css).
-  hud.classList.toggle('is-message', message !== undefined && message !== '')
-  if (message) {
-    hud.textContent = message
-    return
-  }
-
-  const loadedCount = [...loadedScans.values()].filter(scan => scan.loaded).length
-  const pointCount = [...loadedScans.values()]
-    .flatMap(scan => scan.points)
-    .reduce((sum, points) => sum + (points.geometry.getAttribute('position')?.count ?? 0), 0)
-  const detectionCount = world?.scans.reduce((sum, scan) => sum + (scan.detectionCount ?? 0), 0) ?? 0
-  hud.innerHTML = [
-    world ? `World: ${escHtml(world.name)}` : null,
-    `${loadedCount} scan${loadedCount === 1 ? '' : 's'} loaded`,
-    pointCount > 0 ? `${pointCount.toLocaleString()} points` : null,
-    detectionCount > 0 ? `${detectionCount.toLocaleString()} detections` : null,
-  ].filter(Boolean).join('<br>')
-}
+// ─── Camera helpers ──────────────────────────────────────────────────
 
 function updateWorldHud(): void {
   if (!camera || !controls) return
@@ -7385,12 +6932,15 @@ function updateWorldHud(): void {
   updateScaleWidget()
   if (roomView) {
     const heading = roomHeading()
-    roomView.frame(needleRad(direction, heading), heading.north, scaleWords(document.getElementById('scale-label')?.textContent ?? ''))
+    roomView.frame(needleRad(direction, heading), heading.north, document.getElementById('scale-label')?.textContent ?? '')
     roomView.element.style.setProperty('--scale-px', document.getElementById('scale-bar')?.style.getPropertyValue('--scale-bar-width') || '72px')
   }
 
+  // Where the view is in the place, while something is measured or moved.
   const readout = document.getElementById('coord-readout')
-  if (!readout || !world) return
+  if (!readout) return
+  readout.hidden = !world || (measuringKind() === null && doing === null)
+  if (readout.hidden || !world) return
   // A latitude and longitude only for a world whose Place has a georeference; otherwise "Local (no georeference)" (src/viewer/georef-hud.ts).
   readout.innerHTML = worldReadoutHtml(world, controls.target)
 }
@@ -7487,7 +7037,7 @@ function updateScaleWidget(): void {
     scan: loaded.manifest,
     rootScale: loaded.root.getWorldScale(rootScale),
   }))
-  scaleLabel.textContent = scaleBarLabel(meters, scales)
+  scaleLabel.textContent = scaleWords(scaleBarLabel(meters, scales))
   const note = scaleBarNote(scales)
   if (scaleWidget.title !== note) {
     if (note) scaleWidget.title = note
@@ -7543,13 +7093,16 @@ function focusItem(item: InventoryItem): void {
   if (!camera || !controls) return
 
   const target = new THREE.Vector3(item.position.x, item.position.y, item.position.z)
-  const direction = new THREE.Vector3()
-  camera.getWorldDirection(direction)
-  if (direction.lengthSq() === 0) direction.set(0, 0, -1)
-  camera.position.copy(target).addScaledVector(direction, -ITEM_FOCUS_DISTANCE_M)
-  controls.target.copy(target)
-  controls.update()
   framed = null
+  if (planOn) slideTo(target)
+  else {
+    const direction = new THREE.Vector3()
+    camera.getWorldDirection(direction)
+    if (direction.lengthSq() === 0) direction.set(0, 0, -1)
+    camera.position.copy(target).addScaledVector(direction, -ITEM_FOCUS_DISTANCE_M)
+    controls.target.copy(target)
+    controls.update()
+  }
 
   const loaded = loadedScans.get(item.scanId)
   if (!loaded?.loaded) return
@@ -7842,7 +7395,7 @@ const RETRY_COPY = 'Not saved. Save again to retry.'
  * is still promised while any edit can be sent. With only refusals left, a 401 or 403 means the
  * world link cannot save, unless a server refusal (a 400, say) is among them: that one is named
  * in place of the link. Where sign-in is on and the person is not signed in, it is the sign-in that is named.
- * The right panel and Save Tags both use this copy, so they always agree.
+ * The right panel's line and Save in the top bar both use it, so they always agree (`notSavedCopy`).
  */
 function refusalCopy(): string {
   if (editSaves.pendingCount > editSaves.refusedCount) return RETRY_COPY
@@ -7850,6 +7403,11 @@ function refusalCopy(): string {
   // With sign-in on, an account may save to any Place here, so a person the server has not signed in is refused for that,
   // whatever link they opened, and the way forward is to sign in.
   return accountState === 'signed-out' ? 'Not saved. Sign in to save changes.' : 'Not saved. This link cannot save changes.'
+}
+
+/** What is said of an edit that isn't saved. */
+function notSavedCopy(): string {
+  return editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY
 }
 
 /** Writes the right panel's save line. It stays empty until the first save. */
@@ -7868,8 +7426,7 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
     line.className = 'vu-save-status is-warn'
     return
   }
-  const failed = editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY
-  line.textContent = { saving: 'Saving…', saved: 'Saved', failed, idle: '' }[state]
+  line.textContent = { saving: 'Saving…', saved: 'Saved', failed: notSavedCopy(), idle: '' }[state]
   line.className = `vu-save-status ${state === 'failed' ? 'is-error' : state === 'saved' ? 'is-ok' : 'is-muted'}`
 }
 
@@ -7930,11 +7487,6 @@ for (const tab of document.querySelectorAll<HTMLButtonElement>('#sidebar-tabs .e
   tab.addEventListener('click', () => switchSidebarTab(tab.dataset['tab']!))
 }
 
-document.getElementById('catalogue-search')?.addEventListener('input', (event) => {
-  thingSearch = (event.target as HTMLInputElement).value
-  refreshPanel()
-})
-
 document.getElementById('project-place-type')?.addEventListener('change', () => {
   syncProjectHierarchyFields()
   updateProjectHierarchyPreview()
@@ -7984,18 +7536,6 @@ document.getElementById('thing-note')?.addEventListener('submit', (event) => {
   drawPicked()
 })
 
-const viewModeSelect = document.getElementById('view-mode-select') as HTMLSelectElement | null
-viewModeSelect?.addEventListener('change', () => {
-  if (viewModeSelect.value === 'points' && ![...loadedScans.values()].some(scan =>
-      scanRendered(scan) && (scan.points.length || scan.layerNodes.get('depth')?.size || scanLayers.preview(scan.manifest.scanId, 'lidar-points')))) {
-    viewModeSelect.value = editor.mode
-    updateHudInfo('No recorded points here. Choose an available visual layer above.')
-    return
-  }
-  editor.setMode(viewModeSelect.value as ViewMode)
-  applyLayerVisibility()
-})
-
 document.getElementById('btn-reset-camera')!.addEventListener('click', () => {
   if (DESK_ON && homeLabels.length > 0) goToRoom(null)
   else if (selectedTransformTarget) fitCamera(selectedTransformTarget)
@@ -8007,33 +7547,16 @@ document.getElementById('btn-reset-camera')!.addEventListener('click', () => {
   }
 })
 
-document.getElementById('btn-toggle-cloud')!.addEventListener('click', () => {
-  setLayerVisible('points', !globalLayerVisible.points)
-})
+/** Save in the top bar is there only while a change hasn't reached the server. */
+function drawSave(): void {
+  document.getElementById('btn-save-changes')!.hidden = editSaves.pendingCount === 0 || editSaves.inFlight
+}
 
-document.getElementById('btn-toggle-labels')!.addEventListener('click', () => {
-  setLayerVisible('labels', !globalLayerVisible.labels)
-})
-
-document.getElementById('btn-toggle-bounds')!.addEventListener('click', () => {
-  setLayerVisible('detections', !globalLayerVisible.detections)
-})
-
-document.getElementById('btn-flush-tags')!.addEventListener('click', () => {
-  editor.flushTags()
-  // Each tag and note is posted when it changes. This posts every one that has not
-  // reached the server yet, not only the selected object's.
-  if (editSaves.pendingCount === 0 && !editSaves.inFlight) {
-    // A move is saved from its own bar or the Stitch panel, so never "nothing" while one waits.
-    flashButton('btn-flush-tags', (stitch?.unsavedCount() ?? 0) > 0 ? 'A move is not saved' : 'Nothing to save')
-    return
-  }
+document.getElementById('btn-save-changes')!.addEventListener('click', () => {
   const gen = worldGen
   void editSaves.save(null).then((saved) => {
-    if (gen !== worldGen) return
-    // Same copy as the right panel. A refused edit is not sent again, so only a pending one can be retried.
-    const notSaved = editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY
-    flashButton('btn-flush-tags', saved ? 'Saved' : notSaved, saved ? 'ok' : 'error')
+    // A refused edit is not sent again, so only a pending one can be tried again.
+    if (gen === worldGen) say(saved ? { message: 'Saved.', kind: 'ok' } : { message: notSavedCopy(), kind: 'err' })
   })
 })
 
@@ -8069,17 +7592,6 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
 
 document.getElementById('review-comment-submit')?.addEventListener('click', () => {
   void addReviewComment()
-})
-
-// Closing the Share menu collapses any open QR. The symbol encodes a bearer
-// token, so it should not survive the interaction that asked for it.
-document.getElementById('workspace-menu')?.addEventListener('toggle', (event) => {
-  if ((event.currentTarget as HTMLDetailsElement).open) return
-  closeShareQrCodes()
-  clearCopyFallback()
-})
-document.getElementById('share-menu')?.addEventListener('toggle', (event) => {
-  if (!(event.currentTarget as HTMLDetailsElement).open) closeShareQrCodes()
 })
 
 document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button) => {
@@ -8152,70 +7664,32 @@ document.getElementById('splat-file-input')?.addEventListener('change', (e) => {
   input.value = ''
 })
 
-const viewToggle = (id: string) => document.getElementById(id) as HTMLInputElement | null
+// ─── The tools and what is over them ─────────────────────────────────────────
 
-viewToggle('view-toggle-map')?.addEventListener('change', (event) => {
-  if ((event.target as HTMLInputElement).checked) geoMap.open()
-  else geoMap.close()
-  syncViewMenu()
-})
+const TOUCH = window.matchMedia('(pointer: coarse)').matches
 
-// Each Views toggle is one layer's switch, through the same setLayerVisible() the HUD and the Layers rows use. The six
-// layer toggles under "Layers" are the View menu's (./view-menu.ts), which writes through the same function.
-const VIEW_LAYER_TOGGLES: Array<[string, LayerType]> = [
-  ['view-toggle-labels', 'labels'],
-  ['view-toggle-anchors', 'anchor'],
-]
-for (const [id, type] of VIEW_LAYER_TOGGLES) {
-  viewToggle(id)?.addEventListener('change', (event) => {
-    setLayerVisible(type, (event.target as HTMLInputElement).checked)
-  })
+function measuringKind(): 'distance' | 'area' | null {
+  return measure.active ? 'distance' : areaMeasure.active ? 'area' : null
 }
 
-viewToggle('view-toggle-grid')?.addEventListener('change', (event) => {
-  if (groundGrid) groundGrid.visible = (event.target as HTMLInputElement).checked
-  syncViewMenu()
-})
-
-// Object text filter. `input` rather than `change` so the scene narrows while
-// typing; re-running applyLayerVisibility is enough because isLabelVisible
-// consults the filter directly.
-document.getElementById('view-filter-objects')?.addEventListener('input', (event) => {
-  const raw = (event.target as HTMLInputElement).value
-  const wasActive = !objectFilter.isEmpty
-  objectFilter = parseObjectFilter(raw)
-  // Clearing the box must restore whatever the layer toggles say, so hand
-  // visibility back rather than leaving objects hidden by a filter that no
-  // longer exists.
-  if (wasActive && objectFilter.isEmpty) {
-    for (const label of labels) {
-      // An object a patch hid stays hidden: only Show it, under the list of things, brings it back (F-20).
-      if (label.object) label.object.visible = !hiddenByPatch(label.object)
-    }
-  }
-  applyLayerVisibility()
-})
-
-document.getElementById('btn-livefeed')?.addEventListener('click', () => {
-  if (!liveFeed) return
-  liveFeed.toggle()
-  if (liveFeed.isOpen) liveFeed.connect()
-})
-
-/** What a prompt asks for: a finger taps, a mouse clicks. */
-function pressWord(): 'tap' | 'click' {
-  return window.matchMedia('(pointer: coarse)').matches ? 'tap' : 'click'
+/** Measures a distance or an area, or neither. One tool takes the view's clicks at a time. */
+function setMeasuring(kind: 'distance' | 'area' | null): void {
+  if (kind !== null && addTool.active) setAddToolActive(false)
+  if (measure.active !== (kind === 'distance')) measure.toggle()
+  areaMeasure.setActive(kind === 'area')
+  drawTools()
 }
 
-document.getElementById('btn-measure')?.addEventListener('click', () => {
-  const active = measure.toggle()
-  document.getElementById('btn-measure')?.classList.toggle('active', active)
-  document.getElementById('btn-measure')?.setAttribute('aria-pressed', String(active))
-  if (active) setAddToolActive(false)
-  updateHudInfo(active ? `Measure: ${pressWord()} two points on the scan` : undefined)
-})
+/** What is being measured, for the strip over the tools and the phone's plate. */
+function measureView(): MeasureView {
+  if (measure.active) return { kind: 'distance', points: measure.pointCount, result: measure.label, missed: measure.missed, closed: false }
+  const area = areaMeasure.measurement?.area
+  const unit = measureUnitFor(areaMeasure.points.map((point) => point.source))
+  const result = areaMeasure.closed && area !== null && area !== undefined ? measureWords(formatArea(area, unit)) : null
+  return { kind: 'area', points: areaMeasure.points.length, result, missed: areaMeasure.missed, closed: areaMeasure.closed }
+}
 
-// Area and angles (./measure-area-tool.ts), which wires its own button, panel, viewport clicks and keys.
+// Area and angles (./measure-area-tool.ts), which has its own clicks and keys.
 const areaMeasure = installAreaMeasure({
   getScene: () => scene,
   getCamera: () => camera,
@@ -8223,28 +7697,442 @@ const areaMeasure = installAreaMeasure({
   scanOf: (scanId) => world?.scans.find((scan) => scan.scanId === scanId),
   editPatches: () => world?.editPatches ?? [],
   isUnsaved: (object) => stitch?.isUnsaved(object) ?? false,
+  changed: () => {
+    drawTools()
+    roomView?.measured()
+  },
   testHooks: TEST_HOOKS_ENABLED,
 })
-// One viewport tool takes clicks at a time: area measuring and adding an object turn each other off.
-document.getElementById('btn-measure-area')?.addEventListener('click', () => {
-  if (areaMeasure.active) setAddToolActive(false)
+measure.labelWords = measureWords
+// On the plan a distance is along the floor, whatever the height of what was clicked.
+measure.level = areaMeasure.level = (point) => (planOn ? point.setY(planFloor()) : point)
+
+/** Whether the view is Plan: from straight above, with the ceilings cut off. */
+let planOn = false
+const strips = mountToolStrips({
+  touch: TOUCH,
+  serverName: roomServerName,
+  adding: () => addTool.active && !ROOM_VIEW_ON,
+  stopAdding: () => setAddToolActive(false),
+  onPlan: () => planOn,
+  measuring: () => (measuringKind() === null || ROOM_VIEW_ON ? null : measureView()),
+  onModel: () => lookNow() === 'model',
+  measure: setMeasuring,
+  undoPoint: () => areaMeasure.undo(),
+  clearPoints: () => {
+    if (measure.active) measure.clear()
+    else areaMeasure.clear()
+    drawTools()
+  },
+  closeShape: () => void areaMeasure.close(),
+  again: () => void askServer(),
 })
 
-// Add object: the next click on a scanned surface places a new object there (placeObjectAt).
-document.getElementById('btn-add-object')?.addEventListener('click', () => {
-  const on = !addTool.active
-  if (on && areaMeasure.active) document.getElementById('btn-measure-area')?.click()
-  setAddToolActive(on)
-  if (!on) updateHudInfo()
-})
+/** How to look around is said on a first visit, until the view is first moved. */
+let hinting = DESK_ON && !hintSeen(EDITOR_HINT_KEY)
+strips.hint(hinting)
+
+function endHint(): void {
+  if (!hinting) return
+  hinting = false
+  markHintSeen(EDITOR_HINT_KEY)
+  strips.hint(false)
+}
+
+/** The row of tools as they stand and the strip of the one in use. */
+function drawTools(): void {
+  const set = (id: string, on: boolean, hidden = false): void => {
+    const button = document.getElementById(id)!
+    button.setAttribute('aria-pressed', String(on))
+    button.hidden = hidden
+  }
+  set('btn-plan', planOn)
+  set('btn-measure', measuringKind() !== null, doing !== null)
+  set('btn-add-object', addTool.active, doing !== null)
+  strips.draw()
+}
+
+document.getElementById('btn-plan')!.addEventListener('click', () => setPlan(!planOn))
+document.getElementById('btn-measure')!.addEventListener('click', () => setMeasuring(measuringKind() === null ? 'distance' : null))
+document.getElementById('btn-add-object')!.addEventListener('click', () => setAddToolActive(!addTool.active))
+// The Floor plan section's way to it.
+document.getElementById('btn-floor-plan-map')?.addEventListener('click', () => { if (selectedScanId) showFloorPlan(selectedScanId, true) })
 window.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || !addTool.active) return
+  if (event.key !== 'Escape' || typing(event) || (!addTool.active && !measure.active)) return
   event.preventDefault()
-  setAddToolActive(false)
-  updateHudInfo()
+  if (addTool.active) setAddToolActive(false)
+  else if (measure.pointCount > 0) {
+    measure.clear()
+    drawTools()
+  } else setMeasuring(null)
 })
-// The Floor plan section's way to the Room map, drawn for the selected scan.
-document.getElementById('btn-floor-plan-map')?.addEventListener('click', () => mapPanel.open('selected'))
+
+document.getElementById('btn-livefeed')?.addEventListener('click', () => {
+  document.getElementById('add-room')?.hidePopover()
+  if (!liveFeed) return
+  liveFeed.toggle()
+  if (liveFeed.isOpen) liveFeed.connect()
+})
+
+// ─── Plan (./plan-view.ts) ───────────────────────────────────────────────────
+
+/** The plan's up is the rough plan's: away from where the walk began. */
+const PLAN_UP = { x: 0, z: -1 }
+/** Where the view was when Plan was turned on and the room it was in. */
+let beforePlan: { pose: CameraPose; room: string | null } | null = null
+/** What Plan and the floor tiles were last drawn of. */
+let overFloorsOf = ''
+let floorTilesOn = false
+let deskTileGroup: THREE.Group | null = null
+const planView = createPlanView({ camera: () => camera, renderer: () => renderer })
+
+const poseNow = (): CameraPose => ({ position: camera.position.toArray(), target: controls.target.toArray() })
+
+/** Turns Plan on or off. `turn` is off when what asked for it turns the view itself. */
+function setPlan(on: boolean, turn = true): void {
+  if (planOn === on || !scene) return
+  planOn = on
+  controls.enableRotate = !on
+  controls.mouseButtons.LEFT = on ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE
+  controls.touches.ONE = on ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE
+  if (on) beforePlan = { pose: poseNow(), room: homePicked }
+  setLens(on ? PLAN_FOV_DEG : VIEWER_FOV_DEG)
+  overFloorsOf = ''
+  drawOverFloors()
+  drawTools()
+  if (on) {
+    const room = deskRooms().find((entry) => entry.room.id === homePicked)
+    // A room can have been scanned twice: the scan that holds what is picked is the one to see.
+    const picked = room?.scanIds.find((id) => id === selectedScanId)
+    const box = turn ? (room ? scansBox(picked ? [picked] : roomStandsOn(room.scanIds)) : placeBox()) : null
+    if (box) lookAt(box)
+    return
+  }
+  planView.hide()
+  const before = beforePlan
+  beforePlan = null
+  if (!turn) return
+  if (before && before.room === homePicked) {
+    framed = null
+    glide.to(before.pose)
+  } else if (framed) lookAt(framed)
+}
+
+/** How far off the view may stand and Plan's: over its cut and before the end of what the camera draws. */
+const MAX_DISTANCE_M = 250
+const PLAN_DISTANCE_M = { least: 8, most: 750 }
+
+function tall(fovDeg: number): number {
+  return Math.tan(THREE.MathUtils.degToRad(fovDeg / 2))
+}
+
+/** Changes the lens and stands as much farther off, so what is looked at keeps its size. */
+function setLens(fovDeg: number): void {
+  const away = camera.position.clone().sub(controls.target).multiplyScalar(tall(camera.fov) / tall(fovDeg))
+  camera.position.copy(controls.target).add(away)
+  camera.fov = fovDeg
+  controls.minDistance = planOn ? PLAN_DISTANCE_M.least : 0.2
+  controls.maxDistance = planOn ? PLAN_DISTANCE_M.most : MAX_DISTANCE_M
+  onResize()
+  controls.update()
+}
+
+/** The part of a box the plan draws: up to where the ceilings are cut off. */
+function underCut(box: Box): Box {
+  return { min: box.min, max: [box.max[0], Math.min(box.max[1], box.min[1] + PLAN_CUT_M), box.max[2]] }
+}
+
+/** The height of the plan's floor in the scene. */
+function planFloor(): number {
+  return (renderer.clippingPlanes[0]?.constant ?? PLAN_CUT_M) - PLAN_CUT_M
+}
+
+/** Slides the view over a point on the plan, as high as it is. */
+function slideTo(point: THREE.Vector3): void {
+  glide.stop()
+  const by = new THREE.Vector3(point.x - controls.target.x, 0, point.z - controls.target.z)
+  controls.target.add(by)
+  camera.position.add(by)
+  controls.update()
+}
+
+/** Each room once, on the scan it stands on that has walls to draw. A scan in no room is drawn as it is. */
+function plannedScans(): PlanScan[] {
+  const ids = deskRooms().flatMap(({ room, scanIds }) => {
+    if (room.id === NO_ROOM_ID) return scanIds
+    const on = roomStandsOn(scanIds)
+    return [on.find((id) => planOf(id).plan.walls.length > 0) ?? on[0]!]
+  })
+  return ids.map(planOf)
+}
+
+function planOf(scanId: string): PlanScan {
+  const { root } = loadedScans.get(scanId)!
+  const data = scanMapData(root)
+  const tiles = data.floorY === null ? tilesFromPoints(pointsOf([scanId])) : null
+  root.updateWorldMatrix(true, false)
+  const floorY = data.floorY ?? (tiles ? root.worldToLocal(new THREE.Vector3(0, tiles.floorY, 0)).y : 0)
+  return { root, floorY, plan: scanPlan(data, floorPlanFiles.get(scanId)?.plan ?? null) }
+}
+
+function drawPlan(): void {
+  if (!planOn || !scene) return
+  planView.show(scene, plannedScans(), tall(VIEWER_FOV_DEG) / tall(PLAN_FOV_DEG))
+  void ensureFloorPlanFiles([...loadedScans.keys()].filter((id) => scanRendered(loadedScans.get(id))))
+}
+
+/** Draws the floor tiles and the plan's walls again when the rooms they are of changed, or where those stand. */
+function drawOverFloors(): void {
+  if (!DESK_ON || !scene) return
+  const rooms = floorTilesOn || planOn ? deskRooms().map(({ room, scanIds }) => ({ id: room.id, scanIds: room.id === NO_ROOM_ID ? scanIds : roomStandsOn(scanIds) })) : []
+  const tiles = rooms.flatMap(({ id, scanIds }) => roomFloor(id, scanIds) ?? [])
+  const of = JSON.stringify([planOn, rooms.map(({ id }) => [id, roomFloors.get(id)?.of])])
+  if (of === overFloorsOf && (!deskTileGroup || deskTileGroup.parent === scene)) return
+  overFloorsOf = of
+  deskTileGroup?.removeFromParent()
+  deskTileGroup = null
+  if (tiles.length > 0) {
+    deskTileGroup = new THREE.Group().add(...tiles.map(tileGroup))
+    scene.add(deskTileGroup)
+  }
+  drawPlan()
+}
+
+/** Shows a scan's floor plan on Plan, or says why it can't be. */
+function showFloorPlan(scanId: string, on: boolean): void {
+  setPlan(on)
+  if (!on) return
+  void ensureFloorPlanFiles([scanId]).then(() => {
+    if (planOn && loadedScans.get(scanId)?.loaded && planOf(scanId).plan.refused) say({ message: 'This floor plan was drawn from the 3D model, which isn\'t lined up with the scan. Download has it as a file.', kind: 'err' })
+  })
+}
+
+/** The scan Add a thing puts one in where the click hits nothing: the picked one, else the only one drawn. */
+function scanToAddTo(): LoadedScan | null {
+  const picked = selectedScanId ? loadedScans.get(selectedScanId) : undefined
+  if (picked?.loaded) return picked
+  const drawn = [...loadedScans.values()].filter((loaded) => loaded.loaded && scanRendered(loaded))
+  return drawn.length === 1 ? drawn[0]! : null
+}
+
+/** The scan whose floor a ray comes down on, by its rooms' tiles. */
+function scanUnder(ray: THREE.Ray): LoadedScan | null {
+  const at = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -planFloor()), new THREE.Vector3())
+  if (!at) return null
+  for (const { room, scanIds } of deskRooms()) {
+    const on = room.id === NO_ROOM_ID ? scanIds : roomStandsOn(scanIds)
+    const tiles = roomFloor(room.id, on)
+    if (!tiles) continue
+    const col = Math.floor((at.x - tiles.originX) / FOOTPRINT_TILE_M)
+    const row = Math.floor((at.z - tiles.originZ) / FOOTPRINT_TILE_M)
+    if (col >= 0 && col < tiles.cols && row >= 0 && row < tiles.rows) return loadedScans.get(on[0]!) ?? null
+  }
+  return null
+}
+
+// ─── Show (./show-menu.ts) ───────────────────────────────────────────────────
+
+/** Photo-real was asked for: the dots of a room that has it give way to it. */
+let photoRealAlone = false
+let dotColour: DotColour = 'own'
+let scanChoice: ScanChoice = 'all'
+const tickedScans = new Set<string>()
+/** Whether the things' shapes were on before their kinds were coloured, which draws them. */
+let shapesBefore = false
+
+const drawnScans = (): ScanManifest[] => (world?.scans ?? []).filter((scan) => loadedScans.get(scan.scanId)?.loaded && scanRendered(loadedScans.get(scan.scanId)))
+/** Those Show lets through, with or without a model of their own: a splat can be all a scan has. */
+const shownScans = (): ScanManifest[] => (world?.scans ?? []).filter((scan) => scanChosen(scan) && !loadedScans.get(scan.scanId)?.offFloor)
+
+/** What the rooms are drawn as. */
+function lookNow(): Look {
+  if (photoRealAlone || (scanSplatVisible && shownScans().some((scan) => scanSplatLayers.get(scan.scanId)?.loaded))) return 'photoReal'
+  return lingbotShowPoints && shownScans().some((scan) => lingbotOverlays.get(scan.scanId)?.manifest.status === 'ok') ? 'model' : 'dots'
+}
+
+/** The look asked for last: one that is still loading stops when another is picked. */
+let lookAsked: Look = 'dots'
+
+async function setLook(look: Look): Promise<void> {
+  lookAsked = look
+  photoRealAlone = look === 'photoReal'
+  setLingBotPointsVisible(look === 'model')
+  ;(document.getElementById('lingbot-map-points-toggle') as HTMLInputElement).checked = look === 'model'
+  setScanSplatVisible(look === 'photoReal')
+  applyLayerVisibility()
+  const gen = worldGen
+  // One at a time: a splat can be a hundred megabytes.
+  for (const scan of shownScans()) {
+    if (look === 'dots') break
+    if (madeAt(look, world?.jobs ?? [], scan.scanId) === null && !refusedSplatScans.has(scan.scanId)) continue
+    try {
+      if (look === 'model') await loadModelDots(scan)
+      else standSplat(scan, await loadTrainedSplat(scan))
+    } catch (error) {
+      say({ message: plainServerError(error, cantReach(roomServerName())), kind: 'err' })
+      break
+    }
+    if (gen !== worldGen || lookAsked !== look) return
+  }
+  const tooBig = look === 'photoReal' ? shownScans().filter((scan) => refusedSplatScans.has(scan.scanId)) : []
+  if (tooBig.length > 0) say({ message: tooBigToShow([...new Set(tooBig.map(roomOrScan))]), kind: 'info' })
+  applyLayerVisibility()
+  refreshPanel()
+}
+
+/** Whether Show draws a scan. The phone's 3D view has its own choice (`scopeToRoom`). */
+function scanChosen(scan: ScanManifest): boolean {
+  if (!DESK_ON || scanChoice === 'all') return true
+  if (scanChoice === 'ticked') return tickedScans.has(scan.scanId)
+  if (scanChoice === 'room') return homePicked === null || inRoomHere(scan.scanId)
+  const ids = new Set(homeRooms().map((room) => room.id))
+  const room = homeRoomOf(scan, ids)
+  if (room === NO_ROOM_ID) return true
+  return (world?.scans ?? []).every((other) => homeRoomOf(other, ids) !== room || (Date.parse(other.capturedAt ?? '') || 0) <= (Date.parse(scan.capturedAt ?? '') || 0))
+}
+
+function drawChosenScans(): void {
+  for (const loaded of loadedScans.values()) if (loaded.loaded) loaded.visible = scanChosen(loaded.manifest)
+  applyLayerVisibility()
+  drawHomeLabels()
+  refreshPanel()
+}
+
+/** Colours the scans' dots as Show says. Called again for each scan that loads. */
+function colourDots(): void {
+  const box = dotColour === 'height' ? scansBox(drawnScans().map((scan) => scan.scanId)) : null
+  for (const loaded of loadedScans.values()) for (const cloud of loaded.points) colourByHeight(cloud, box && { low: box.min[1], high: box.max[1] })
+}
+
+const SHOWN_LAYERS: Partial<Record<ShowKey, readonly LayerType[]>> = {
+  things: ['labels'], path: ['cameraPath'], photos: ['cameraFrustums', 'rgbFrames'], surfaces: ['floor'], shapes: ['detections'], marks: ['anchor'],
+  lidar: ['depth'], person: ['splat4d'],
+}
+const showHost: ShowHost = {
+  look: lookNow,
+  setLook: (look) => void setLook(look),
+  built: () => ({
+    model: shownScans().some((scan) => madeAt('model', world?.jobs ?? [], scan.scanId) !== null || lingbotOverlays.get(scan.scanId)?.manifest.status === 'ok'),
+    photoReal: shownScans().some((scan) => madeAt('photoReal', world?.jobs ?? [], scan.scanId) !== null || Boolean(scanSplatLayers.get(scan.scanId)?.loaded) || refusedSplatScans.has(scan.scanId)),
+  }),
+  facts: layerFacts,
+  on(key) {
+    const layers = SHOWN_LAYERS[key]
+    if (layers) return layers.some((layer) => globalLayerVisible[layer])
+    if (key === 'names') return !document.body.classList.contains('room-view-no-names')
+    if (key === 'floorTiles') return floorTilesOn
+    if (key === 'floorGrid') return groundGrid?.visible ?? false
+    return key === 'streetMap' ? geoMap.isOpen : editor.mode === 'wireframe'
+  },
+  set(key, on) {
+    const layers = SHOWN_LAYERS[key]
+    if (layers) for (const layer of layers) setLayerVisible(layer, on)
+    else if (key === 'names') document.body.classList.toggle('room-view-no-names', !on)
+    else if (key === 'floorTiles') {
+      floorTilesOn = on
+      drawOverFloors()
+    } else if (key === 'floorGrid') {
+      if (groundGrid) groundGrid.visible = on
+    } else if (key === 'streetMap') on ? geoMap.open() : geoMap.close()
+    else drawSurfacesAs(on ? 'wireframe' : dotColour === 'kind' ? 'semantic' : 'solid')
+  },
+  colour: () => dotColour,
+  setColour(colour) {
+    const kinds = colour === 'kind'
+    // Only what has a surface can be coloured by its kind, so the things' shapes are drawn with it.
+    if (kinds) shapesBefore = globalLayerVisible.detections
+    if (kinds !== (dotColour === 'kind')) setLayerVisible('detections', kinds || shapesBefore)
+    dotColour = colour
+    colourDots()
+    if (editor.mode !== 'wireframe') drawSurfacesAs(kinds ? 'semantic' : 'solid')
+  },
+  scans: () => ({
+    choice: scanChoice,
+    inRoom: homePicked !== null,
+    list: (world?.scans ?? []).map((scan) => ({ id: scan.scanId, words: `${roomNameOf(scan)}, ${scanTitle(scan)}`, on: tickedScans.has(scan.scanId) })),
+  }),
+  setScans(choice) {
+    // Ticking starts from what is drawn now.
+    if (choice === 'ticked') {
+      tickedScans.clear()
+      for (const scan of drawnScans()) tickedScans.add(scan.scanId)
+    }
+    scanChoice = choice
+    drawChosenScans()
+  },
+  tick(scanId, on) {
+    if (on) tickedScans.add(scanId)
+    else tickedScans.delete(scanId)
+    drawChosenScans()
+  },
+}
+const drawShow = mountShowMenu(showHost)
+
+function drawSurfacesAs(mode: ViewMode): void {
+  editor.setMode(mode)
+  applyLayerVisibility()
+}
+
+// ─── Find a thing (./find-box.ts) ────────────────────────────────────────────
+
+const findBox: FindBox | null = !DESK_ON ? null : createFindBox({
+  placeName: homePanelHost.placeName,
+  find(words) {
+    const { rows, things, rooms } = panelState()
+    const found = new Set(filterCatalogue([...rows.values()].map((row) => row.catalogue), { query: words }).map((one) => one.id))
+    const names = new Map(rooms.map((room) => [room.id, room.name]))
+    return things.filter((thing) => found.has(thing.id)).map((thing): FoundThing => {
+      const at = Date.parse(world?.scans.find((scan) => scan.scanId === rows.get(thing.id)!.item.scanId)?.capturedAt ?? '')
+      return { ...thing, where: seenIn(names.get(thing.roomId) ?? HOME_COPY.noRoom, Number.isFinite(at) ? at : null) }
+    })
+  },
+  typed(words) {
+    const wasActive = !objectFilter.isEmpty
+    objectFilter = parseObjectFilter(words)
+    // An emptied box hands the things' visibility back to the layers. One a patch hid stays hidden: only Show it, under
+    // the list of things, brings it back (F-20).
+    if (wasActive && objectFilter.isEmpty) for (const label of labels) if (label.object) label.object.visible = !hiddenByPatch(label.object)
+    applyLayerVisibility()
+  },
+  open: homePanelHost.openThing,
+  photo: homePanelHost.photo,
+})
+
+// ─── The top bar ─────────────────────────────────────────────────────────────
+
+const drawJobsLine = mountJobsLine({
+  lines: () => jobLines(world?.jobs ?? [], (scanId) => {
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    return scan ? roomOrScan(scan) : null
+  }, roomServerName(), Date.now()),
+  serverName: roomServerName,
+  canEdit: homePanelHost.canEdit,
+  again(line) {
+    selectScan(line.scanId, false)
+    void makeMore({ kind: line.kind, state: 'failed', job: line.job })
+  },
+  open: (line) => openScan(line.scanId),
+})
+
+/** The setup of an assistant for this place (agents.html), as its links name it. */
+let agentsHref = '/agents.html'
+/** Share's sheets stand under its button and add nothing to the browser's history, whose Back goes between places. */
+const deskSheets = innerBackStack(document.getElementById('desk-sheets')!)
+
+function closeShare(): void {
+  void deskSheets.clear()
+}
+
+document.getElementById('btn-share')!.addEventListener('click', () => {
+  void openShareSheet({
+    scanId: homePicked === null ? null : deskRooms().find((entry) => entry.room.id === homePicked)?.scanIds[0] ?? null,
+    askHref: agentsHref,
+  }, deskSheets)
+})
+
+function nameThePage(place: string): void {
+  document.title = `${place} - Companion Scan Editor`
+}
 
 /**
  * Takes a thing out of the view, the plans and the lists and keeps it out with a visibility patch, which
@@ -8252,8 +8140,8 @@ document.getElementById('btn-floor-plan-map')?.addEventListener('click', () => m
  * Resolves with whether the server has it.
  */
 async function hideObject(obj: THREE.Object3D): Promise<boolean> {
-  // A whole scan's switch is its checkbox in the Scans list. A Hide patch on the scan root was never kept: every load sets
-  // the root's visibility from that checkbox and the timeline, so it came back on the next redraw (F-20).
+  // A whole scan is shown or not by Show > Scans. A Hide patch on the scan root was never kept: every load sets the root's
+  // visibility from that choice, so it came back on the next redraw (F-20).
   if (obj.userData['scope'] === 'scan-root') return false
   setObjectHidden(obj, true)
   const body = {
@@ -8337,7 +8225,6 @@ async function undoObjectEdit(): Promise<void> {
         applyLayerVisibility()
         renderWorldPanel()
         refreshPanel()
-        mapPanel.refresh()
       },
     }, entry, entry.moved && node ? loadedTransforms.get(node) : null)
     objectUndo.remove(entry.patchId)
@@ -8520,7 +8407,7 @@ function checkNextObject(scanId: string): void {
   closeSheets()
   focusItem(items[next]!)
   pickPage('thing')
-  updateHudInfo(`Check ${next + 1} of ${items.length}: ${itemDisplayLabel(items[next]!)}`)
+  say({ message: `Check ${next + 1} of ${items.length}: ${itemDisplayLabel(items[next]!)}` })
 }
 
 /** On a phone the sheets cover the view: a button that shows something in it shuts them first. */
@@ -8600,10 +8487,10 @@ async function connectServerEvents(): Promise<void> {
           && selectedScanId === wj.scanId) {
           void refreshFloorPlanPanel(wj.scanId)
         }
-        // The Room map reads the new plan the next time it draws that scan.
+        // Plan reads the new one the next time it draws that scan.
         if (t === 'floor-plan' && wj.status === 'completed' && wj.scanId) {
           floorPlanFiles.delete(wj.scanId)
-          if (mapPanel.isOpen) void ensureFloorPlanFiles([wj.scanId])
+          drawPlan()
         }
         // A failed run writes its manifest too, and the panel says why it failed ("Splat train error: …"; a failed finish
         // run is the reason a splat that was too big stays out). Either way the cached layer is the run before's, so it is
@@ -8645,11 +8532,19 @@ async function connectServerEvents(): Promise<void> {
       }
     } catch { /* malformed event — ignore */ }
   })
+  ws.addEventListener('open', () => strips.trouble(false))
   ws.addEventListener('close', () => {
+    void askServer()
     // A link holder with no session is refused by /events too, so it is not asked again every three seconds.
     if (scansRefused && accessToken) return
     setTimeout(() => void connectServerEvents(), 3000)
   })
+}
+
+/** Whether the server answers at all, asked once its event stream has closed. A proxy before it answers 502 or more for it. */
+async function askServer(): Promise<void> {
+  const status = await fetch(apiUrl('/health'), { cache: 'no-store' }).then((response) => response.status, () => 0)
+  strips.trouble(status === 0 || status >= 502)
 }
 
 function scheduleWorldRefresh(): void {
@@ -8688,7 +8583,6 @@ async function refreshWorldScans(): Promise<void> {
     // before the early return below so that a refresh that brings no new scan redraws them too.
     refreshExpectedAnchorPins()
     refreshScanMeta()
-    buildTimeline(world.scans)
     renderWorldPanel()
     if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
     // An upload can refresh this list while the person is filling in Place settings.
@@ -8711,7 +8605,6 @@ async function refreshWorldScans(): Promise<void> {
       void enqueueScanLoad(scan, scene!).catch(() => { /* status chip shows the error */ })
     }
     frameReference.sync()
-    updateHudInfo()
   } catch (error) {
     console.warn('[viewer] world refresh failed:', error)
   }
@@ -9108,6 +9001,7 @@ const photoInventory = createPhotoInventory({
     const pinhole = framePinhole(frame)
     if (!loaded || !pinhole) return
     comparing = { stage, pinhole }
+    setPlan(false, false)
     glide.stop()
     const view = frameViewpoint(frame, loaded.root)
     camera.position.copy(view.position)
@@ -9121,6 +9015,8 @@ const photoInventory = createPhotoInventory({
     if (!loaded) return
     const view = frameViewpoint(frame, loaded.root)
     const pinhole = framePinhole(frame)
+    setPlan(false, false)
+    glide.stop()
     camera.position.copy(view.position)
     // The photo's own roll: the orbit controls aim the camera with lookAt about camera.up, so up is the photo's up
     // until the next drag, which levels the horizon again (levelCamera).
@@ -9184,9 +9080,10 @@ function aimAsPhoto(width: number, height: number, { stage, pinhole }: Comparing
 /** Ends a look out of a photo: the view's own lens and upright. */
 function leavePhotoView(): void {
   levelCamera()
-  if (!comparing && camera.fov === VIEWER_FOV_DEG) return
+  const own = planOn ? PLAN_FOV_DEG : VIEWER_FOV_DEG
+  if (!comparing && camera.fov === own) return
   comparing = null
-  camera.fov = VIEWER_FOV_DEG
+  camera.fov = own
   onResize()
 }
 
@@ -9211,7 +9108,7 @@ function renderPhotosIfShown(): void {
 function photoHitAt(ndx: number, ndy: number): { scanId: string; frameId: string; distance: number } | null {
   if (scanFrameLayers.size === 0) return null
   const raycaster = new THREE.Raycaster()
-  raycaster.setFromCamera(new THREE.Vector2(ndx, ndy), camera)
+  aimRay(raycaster, ndx, ndy, camera)
   let best: { scanId: string; frameId: string; distance: number } | null = null
   for (const [scanId, layers] of scanFrameLayers) {
     const hit = layers.pick(raycaster)
@@ -9377,30 +9274,35 @@ function drawRoomTiles(): void {
   roomTileGroup = null
   roomTiles = tilesFromPoints(roomPoints())
   if (!roomTiles || !scene) return
+  roomTileGroup = tileGroup(roomTiles)
+  roomTileGroup.visible = roomLayers.floorTiles
+  scene.add(roomTileGroup)
+}
+
+function tileGroup(tiles: RoomTiles): THREE.Group {
   const group = new THREE.Group()
   group.name = 'room-view-tiles'
   const size = FOOTPRINT_TILE_M * 0.92
   const geometry = new THREE.PlaneGeometry(size, size)
   geometry.rotateX(-Math.PI / 2)
   for (const state of ['seen', 'little'] as const) {
-    const cells = roomTiles.tiles.map((tile, index) => (tile === state ? index : -1)).filter((index) => index >= 0)
+    const cells = tiles.tiles.map((tile, index) => (tile === state ? index : -1)).filter((index) => index >= 0)
     if (cells.length === 0) continue
     const material = new THREE.MeshBasicMaterial({ color: 0xc5e8dc, transparent: true, opacity: state === 'seen' ? 0.14 : 0.06, depthWrite: false, side: THREE.DoubleSide })
     const mesh = new THREE.InstancedMesh(geometry, material, cells.length)
     const matrix = new THREE.Matrix4()
     cells.forEach((index, i) => {
-      const col = index % roomTiles!.cols
-      const row = Math.floor(index / roomTiles!.cols)
-      matrix.makeTranslation(roomTiles!.originX + (col + 0.5) * FOOTPRINT_TILE_M, roomTiles!.floorY + 0.004, roomTiles!.originZ + (row + 0.5) * FOOTPRINT_TILE_M)
+      const col = index % tiles.cols
+      const row = Math.floor(index / tiles.cols)
+      matrix.makeTranslation(tiles.originX + (col + 0.5) * FOOTPRINT_TILE_M, tiles.floorY + 0.004, tiles.originZ + (row + 0.5) * FOOTPRINT_TILE_M)
       mesh.setMatrixAt(i, matrix)
     })
     // Never a pick or a measure point: the tiles are drawn over the floor, not part of the scan.
     mesh.raycast = () => {}
+    mesh.userData['overView'] = true
     group.add(mesh)
   }
-  group.visible = roomLayers.floorTiles
-  scene.add(group)
-  roomTileGroup = group
+  return group
 }
 
 /** The room's things as the view names them: the five biggest by name, the rest as dots, "Toy?" when unsure. */
@@ -9454,7 +9356,7 @@ let deskMouse: { x: number, y: number } | null = null
 let shapeOf: THREE.Object3D | null = null
 
 /**
- * Whether the editor marks a thing: the picked one, what Filter objects asks for, and the things of the room the view is
+ * Whether the editor marks a thing: the picked one, what Find a thing asks for and the things of the room the view is
  * in. The whole place shows its rooms' names alone, unless it has no rooms to name.
  */
 function thingMarked(target: THREE.Object3D): boolean {
@@ -9469,7 +9371,7 @@ function roomOfThing(target: THREE.Object3D): string | null {
   return scan ? homeRoomOf(scan, new Set(homeRooms().map((room) => room.id))) : null
 }
 
-/** Whether a thing's box or stand-in model is drawn: with Bounds on, and for the one that is picked. */
+/** Whether a thing's box or stand-in model is drawn: with Shapes of things on and for the one that is picked. */
 function shapeDrawn(target: THREE.Object3D): boolean {
   return DESK_ON && (globalLayerVisible.detections || target === shapeOf)
 }
@@ -9488,6 +9390,10 @@ function lookAt(box: Box): void {
   framed = box
   framedCover = panels.cover()
   onResize()
+  if (planOn) {
+    glide.to(fitPose(underCut(box), freeLens(), PLAN_UP, FROM_ABOVE_DEG))
+    return
+  }
   const heading = { x: controls.target.x - camera.position.x, z: controls.target.z - camera.position.z }
   glide.to(fitPose(box, freeLens(), heading.x || heading.z ? heading : undefined))
 }
@@ -9496,7 +9402,12 @@ function lookAt(box: Box): void {
 function faceThing(obj: THREE.Object3D): void {
   glide.stop()
   framed = null
-  controls.target.copy(new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3()))
+  const middle = new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3())
+  if (planOn) {
+    slideTo(middle)
+    return
+  }
+  controls.target.copy(middle)
   camera.position.copy(controls.target).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-ITEM_FOCUS_DISTANCE_M))
   controls.update()
 }
@@ -9665,6 +9576,12 @@ function roomNameOf(scan: ScanManifest | null): string {
   const id = homeRoomOf(scan, new Set(rooms.map((room) => room.id)))
   const room = rooms.find((candidate) => candidate.id === id)
   return room ? homeViewRoom(room).name : HOME_COPY.noRoom
+}
+
+/** Its room's name, or its own when it is in no room. */
+function roomOrScan(scan: ScanManifest): string {
+  const room = roomNameOf(scan)
+  return room === HOME_COPY.noRoom ? scan.name || scanTitle(scan) : room
 }
 
 /** The scan's tiles where it is now, and the plan's turn: its tiles as read at the start, carried by the move. */
@@ -10028,7 +9945,7 @@ function homeRoomAt(ndx: number, ndy: number): string | null {
   if (!camera) return null
   const raycaster = new THREE.Raycaster()
   raycaster.params.Points = { threshold: 0.05 }
-  raycaster.setFromCamera(new THREE.Vector2(ndx, ndy), camera)
+  aimRay(raycaster, ndx, ndy, camera)
   let best: { id: string, distance: number } | null = null
   for (const { room, scanIds } of viewRooms()) {
     const clouds = scanIds.flatMap((scanId) => loadedScans.get(scanId)?.points ?? [])
@@ -10143,7 +10060,7 @@ async function savePlace(change: (base: Project) => Project, again: boolean): Pr
   currentProject = { ...saved.place, ...(access ? { access } : {}) }
   knownProjects = knownProjects.map((project) => (project.projectId === place.projectId ? currentProject! : project))
   if (world) world.name = currentProject.name
-  document.title = `${currentProject.name} - Spatial Editor`
+  nameThePage(currentProject.name)
   renderPlaceMenu()
   renderProjectHierarchyEditor()
   drawHomeLabels()
@@ -10229,6 +10146,8 @@ interface Doing {
   from: Picked | null
   /** The room the one being lined up lies over, which Match fits it to. */
   neighbour: string | null
+  /** Whether Plan was on. */
+  plan: boolean
 }
 
 function pickedThing(): PickedThing | null {
@@ -10307,6 +10226,7 @@ function drawPicked(sheet = false): void {
   const page = pickedPage()
   const view = page ? pageView(page) : null
   pickedPanel.show(view)
+  drawTools()
   const onSheets = sheetLayout()
   // On a phone the sheet stays down and a button at the foot of the view names what is picked.
   const reopen = document.getElementById('details-reopen-tab') as HTMLButtonElement
@@ -10512,8 +10432,10 @@ function startMove(): void {
   const onPhoto = photoInventory.openPhoto !== null
   doing = {
     kind: 'move', name: viewThingOf(node).name, scanId: scan.manifest.scanId, scale0: loadedTransforms.get(node)?.scale?.x ?? node.scale.x,
-    room: homePicked, ghost: false, from: picked, neighbour: null,
+    room: homePicked, ghost: false, from: picked, neighbour: null, plan: planOn,
   }
+  setMeasuring(null)
+  setAddToolActive(false)
   photoInventory.close()
   if (onPhoto) faceThing(node)
   floorHandles.show()
@@ -10542,7 +10464,8 @@ function startLineUp(scanId: string): void {
   // The other rooms are what it is lined up with.
   goToRoom(null, false)
   selectScan(scanId, false)
-  doing = { kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, neighbour: null }
+  doing = { kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, neighbour: null, plan: planOn }
+  setPlan(true, false)
   stitch.setSeeThrough(scanId, true)
   floorHandles.show()
   moveMode?.enter('translate')
@@ -10556,7 +10479,7 @@ function startLineUp(scanId: string): void {
   framedCover = panels.cover()
   onResize()
   const both = { min: place.min.map((n, i) => Math.min(n, moving.min[i]!)), max: place.max.map((n, i) => Math.max(n, moving.max[i]!)) } as Box
-  glide.to(fitPose(both, freeLens(), { x: 0, z: -1 }, FROM_ABOVE_DEG))
+  glide.to(fitPose(underCut(both), freeLens(), PLAN_UP, FROM_ABOVE_DEG))
 }
 
 /** A room is lined up by its name and a scan in none by its own. */
@@ -10584,7 +10507,10 @@ function endMove(how: 'back' | 'leave'): void {
   floorHandles?.hide()
   moveMode?.exit()
   if (how === 'back' && target && stitch?.isUnsaved(target)) stitch.restore(target)
-  if (ended.kind === 'lineup') stitch?.setSeeThrough(ended.scanId, ended.ghost)
+  if (ended.kind === 'lineup') {
+    stitch?.setSeeThrough(ended.scanId, ended.ghost)
+    setPlan(ended.plan)
+  }
   drawPicked()
 }
 
@@ -10830,26 +10756,21 @@ function madeShown(kind: MakeKind, scanId: string): boolean {
   switch (kind) {
     case 'model': return lingbotShowPoints && lingbotOverlays.has(scanId)
     case 'photoReal': return trainedSplatShown(scanId)
-    case 'floorPlan': return mapPanel.isOpen
+    case 'floorPlan': return planOn
     default: return scanPanopticLayers.has(scanId) ? panopticVisible : scanDetectVisible
   }
 }
 
-/** Show and Hide beside what was made: the same switches as View's and Advanced's. */
+/** Show and Hide beside what was made: the same switches as Show's and Advanced's. */
 function showMade(kind: MakeKind, scanId: string): void {
   const on = !madeShown(kind, scanId)
   const tick = (id: string): void => {
     const box = document.getElementById(id) as HTMLInputElement | null
     if (box) box.checked = on
   }
-  if (kind === 'model') {
-    setLingBotPointsVisible(on)
-    tick('lingbot-map-points-toggle')
-  } else if (kind === 'photoReal') setScanSplatVisible(on)
-  else if (kind === 'floorPlan') {
-    if (on) mapPanel.open('selected')
-    else mapPanel.close()
-  } else if (scanPanopticLayers.has(scanId)) {
+  if (kind === 'model' || kind === 'photoReal') void setLook(on ? kind : 'dots')
+  else if (kind === 'floorPlan') showFloorPlan(scanId, on)
+  else if (scanPanopticLayers.has(scanId)) {
     setPanopticVisible(on)
     tick('panoptic-objects-toggle')
   } else {
@@ -11123,7 +11044,7 @@ function typing(event: KeyboardEvent): boolean {
 let escapeIsFree = false
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return
-  escapeIsFree = !typing(event) && !measure.active && !areaMeasure.active && !addTool.active && !moveMode?.active && !mapPanel.isOpen
+  escapeIsFree = !typing(event) && !measure.active && !areaMeasure.active && !addTool.active && !moveMode?.active
 }, { capture: true })
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !escapeIsFree || event.defaultPrevented || !DESK_ON || panels.letGo()) return
@@ -11280,17 +11201,19 @@ async function placingPhoto(objectId: string): Promise<PlacingPhoto | null> {
  * Share (A29, 0015) from the 3D view: on the room's newest scan, or on the place from Home in 3D. A page opened by a link
  * asks with that link's key, and the server's answer says whether it may change the place.
  */
-function shareFromView(): void {
-  const project = currentProject
-  if (!project) return
+/** Share (A29, ../ui/fp/share.ts). Loaded when it is first asked for. */
+function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: BackStack): void {
+  if (!world) return
+  const { shareSlug } = world
   const serverUrl = new URL(apiUrl('/'), location.href).href
   void import('../ui/fp/share').then(({ openShare }) => {
     openShare(document, {
-      projectId: project.projectId,
-      placeName: project.name,
+      ...from,
+      projectId: activeProjectId ?? '',
+      world: shareSlug,
+      placeName: homePanelHost.placeName(),
       serverName: roomServerName(),
       serverUrl,
-      scanId: HOME_VIEW_ON ? null : newestRoomScan()?.manifest.scanId ?? query.get('scan'),
       canEdit: true,
       token: accessToken,
       request: (method, path, body) => fetch(withAccessToken(path), {
@@ -11298,8 +11221,12 @@ function shareFromView(): void {
         ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
       }).catch(() => null),
       openSettings: () => location.assign('/?settings=1'),
-    })
+    }, stack)
   }).catch(() => say({ message: cantReach(roomServerName()), kind: 'err' }))
+}
+
+function shareFromView(): void {
+  if (currentProject) openShareSheet({ scanId: HOME_VIEW_ON ? null : newestRoomScan()?.manifest.scanId ?? query.get('scan') })
 }
 
 function mountRoomViewHost(): void {
@@ -11488,12 +11415,8 @@ function mountRoomViewHost(): void {
     ...(HOME_VIEW_ON ? { home: homeViewHost() } : {}),
   }
   roomView = mountRoomView(document, host, {
-    hintSeen: () => {
-      try { return localStorage.getItem(ROOM_VIEW_HINT_KEY) === '1' } catch { return true }
-    },
-    markHintSeen: () => {
-      try { localStorage.setItem(ROOM_VIEW_HINT_KEY, '1') } catch { /* private mode: the hint shows again next time */ }
-    },
+    hintSeen: () => hintSeen(ROOM_VIEW_HINT_KEY),
+    markHintSeen: () => markHintSeen(ROOM_VIEW_HINT_KEY),
   })
   document.getElementById('app')?.append(roomView.element)
   roomView.loading(true)

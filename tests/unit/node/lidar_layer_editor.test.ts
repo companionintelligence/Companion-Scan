@@ -22,7 +22,8 @@ import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { LIDAR_GROUP_NAME, LIDAR_NODE_TYPE, lidarNodeName } from '../../../src/shared/lidar-glb.ts'
-import { hideDepthLayer, layerIndexHasDepth, leaveDepthOutOfRays, listedLayerTypes, pointsLayerOf } from '../../../src/viewer/layer-rows.ts'
+import { MORE_SWITCHES } from '../../../src/viewer/show-menu.ts'
+import { hideDepthLayer, layerHasContent, leaveDepthOutOfRays, pointsLayerOf } from '../../../src/viewer/layer-rows.ts'
 import { LAYERS_HIDDEN_BY_DEFAULT, defaultLayerIndex } from '../../../src/world/layers.ts'
 import { optimizeScan } from '../../../server/pipeline.ts'
 import { FEATURE_POINTS, exportScan, quietly, twoEpochCloud } from './support/lidar-fixture.ts'
@@ -133,12 +134,11 @@ test('the sidecar of a scan with the layer gives Depth a row and a hidden-by-def
     source: 'glb',
     count: 2000,
   })
-  assert.equal(layerIndexHasDepth(index), true)
-  assert.ok(listedLayerTypes({ depth: layerIndexHasDepth(index) }).includes('depth'))
+  const inShow = (count: number | null | undefined): boolean => layerHasContent('depth', { manifestCount: count ?? null, objectCount: 0 })
+  assert.equal(inShow(depth.count), true, 'Show lists the switch before the GLB has loaded')
 
   const without = await exportScan()
   const plain = defaultLayerIndex(without.sidecar)
-  assert.equal(layerIndexHasDepth(plain), false)
   assert.deepEqual(plain.find((layer) => layer.type === 'depth'), {
     id: 'layer-depth',
     type: 'depth',
@@ -148,7 +148,7 @@ test('the sidecar of a scan with the layer gives Depth a row and a hidden-by-def
     source: 'future',
     count: null,
   })
-  assert.ok(!listedLayerTypes({ depth: layerIndexHasDepth(plain) }).includes('depth'))
+  assert.equal(inShow(null), false)
 })
 
 test('Depth starts hidden, in the one set the manifest and the viewer both read', () => {
@@ -247,13 +247,11 @@ test('viewer.ts asks the rule in both places it sorts Points, and nowhere decide
   assert.equal(viewer.includes("addLayerNode(layers, 'points', obj)"), false, 'no Points node is filed under the Point cloud without asking')
 })
 
-test('viewer.ts shows Depth with the point cloud\'s view modes, lists it only when the Place has it, and counts it the same way', () => {
-  assert.match(viewer, /if \(type === 'points' \|\| type === 'depth'\) return pointsAllowedByMode/)
-  assert.match(viewer, /for \(const type of listedLayerTypes\(drawnLayers\(\)\)\) \{/)
-  assert.match(viewer, /String\(layersWithContent\(layerContent, drawnLayers\(\)\)\)/)
-  const drawn = viewer.slice(viewer.indexOf('function drawnLayers(): DrawnLayers {'))
-  assert.match(drawn.slice(0, 500), /layerIndexHasDepth\(scan\.layerIndex\)/, 'from the manifest, so the row is there before the GLB has loaded')
-  assert.match(drawn.slice(0, 600), /scan\.layerNodes\.get\('depth'\)\?\.size/, 'and from a loaded scan, for a file whose sidecar did not say')
+test('viewer.ts draws Depth where it draws the point cloud and Show has its switch only where a scan has it', () => {
+  assert.match(viewer, /\(\(type !== 'points' && type !== 'depth'\) \|\| \(dots && !splatInstead\)\)/)
+  assert.match(viewer, /lidar: \['depth'\], person: \['splat4d'\],/)
+  const switches = MORE_SWITCHES.filter(({ rare }) => rare)
+  assert.deepEqual(switches.map(({ key, layers }) => [key, layers]), [['lidar', ['depth']], ['person', ['splat4d']]])
 })
 
 test('viewer.ts takes each Depth node out of the rays as it files it, and the XR world viewer hides the layer before it adds a scan', () => {

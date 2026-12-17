@@ -70,8 +70,8 @@ export function homeWorld(): Record<string, unknown> {
 /** Every request that changes something on the server, in order. */
 export interface SampleHome { writes: Array<{ method: string, path: string, body: unknown }> }
 
-/** `photos`: the Living room's scan has its photos. */
-export async function sampleHome(page: Page, over: { world?: Record<string, unknown>, share?: { status: number, json: unknown }, photos?: boolean } = {}): Promise<SampleHome> {
+/** `photos`: the Living room's scan has its photos. `account`: sign-in is on and nobody has signed in. */
+export async function sampleHome(page: Page, over: { world?: Record<string, unknown>, share?: { status: number, json: unknown }, photos?: boolean, account?: boolean } = {}): Promise<SampleHome> {
   const state: SampleHome = { writes: [] }
   const world = { ...homeWorld(), ...over.world }
   page.on('request', (request) => {
@@ -84,6 +84,8 @@ export async function sampleHome(page: Page, over: { world?: Record<string, unkn
     page.route(url, (route) => (route.request().method() === 'GET' ? answer(route) : route.fallback()))
   // The newest route is asked first: whatever has no answer below is a thing this server hasn't got.
   await page.route(/\/(worlds|scans|sessions|jobs|memory|authenticate)\//, (route) => route.fulfill({ status: 404, json: { error: 'Not found' } }))
+  // The editor says so over its tools while the server doesn't answer.
+  await reads('**/health', (route) => route.fulfill({ json: { status: 'ok' } }))
   await reads('**/project-locations', (route) => route.fulfill({ json: [{ projectId: 'home', name: 'Home', lat: null, lng: null, address: null, capturedAt: hoursAgo(1), scanCount: ROOMS.length }] }))
   await reads('**/projects', (route) => route.fulfill({ json: [homePlace()] }))
   await reads(/\/projects\/home$/, (route) => route.fulfill({ json: homePlace() }))
@@ -96,6 +98,7 @@ export async function sampleHome(page: Page, over: { world?: Record<string, unkn
     const glb = GLBS.get(/\/scans\/(s-[a-z]+)\.glb/.exec(route.request().url())?.[1] ?? '')
     return glb ? route.fulfill({ contentType: 'model/gltf-binary', body: glb }) : route.fulfill({ status: 404, json: {} })
   })
+  if (over.account) await reads('**/authenticate/whoami', (route) => route.fulfill({ status: 401, json: { error: 'not signed in' } }))
   if (over.photos) {
     const living = (world['scans'] as Array<Record<string, unknown>>).find((scan) => scan['scanId'] === 's-living')!
     Object.assign(living, { sessionId: 'sess-living', frameSetUrl: '/worlds/project-home/frames/s-living' })

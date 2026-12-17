@@ -19,7 +19,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { drawSeededScans } from './support/seeded-editor'
-import { closeView, openEditorTab, openView } from './support/editor-page'
+import { closeShow, openEditorTab, openShow } from './support/editor-page'
 
 const HOMES_DIR = join(process.cwd(), 'test-data', 'homes')
 const homesAvailable = existsSync(join(HOMES_DIR, 'index.json'))
@@ -61,15 +61,15 @@ test.describe('editor with test-home data', () => {
       .toBeVisible({ timeout: 60_000 })
   })
 
-  test('the View menu lists the layers and HUD shows world stats', async ({ page }) => {
+  test('Show lists what can be drawn and says what is not built', async ({ page }) => {
     await page.goto('/viewer.html?world=default')
     await openEditorTab(page, 'scans')
     await expect(page.locator('.scan-status', { hasText: /Ready/ }).first())
       .toBeVisible({ timeout: 60_000 })
-    await openView(page)
-    await expect(page.locator('#layer-list')).toBeVisible()
-    await closeView(page)
-    await expect(page.locator('#hud-info')).toContainText(/scan/i)
+    await openShow(page)
+    await expect(page.locator('#show-switches [data-show]')).toHaveCount(6)
+    await expect(page.locator('[data-look="dots"]')).toBeEnabled()
+    await closeShow(page)
   })
 
   test('measurement tool measures real distances in the scene', async ({ page }) => {
@@ -80,7 +80,7 @@ test.describe('editor with test-home data', () => {
       .toBeAttached({ timeout: 60_000 })
 
     await page.click('#btn-measure')
-    await expect(page.locator('#btn-measure')).toHaveClass(/active/)
+    await expect(page.locator('#btn-measure')).toHaveAttribute('aria-pressed', 'true')
 
     // Click two points across the viewport — geometry under the cursor
     const viewport = page.locator('#viewer-canvas')

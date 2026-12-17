@@ -1,0 +1,178 @@
+/**
+ * Show, beside the tools: what the view draws (wave 30, docs/factory/30-editor-redesign/0006). The rooms as 3D dots, the 3D
+ * model or photo-real, a switch for each thing drawn over them, the dots' colour, which scans and, under More layers, what is
+ * rarely needed.
+ *
+ * Why a switch can't be used here is worked out by `whyNotShown`, with no page. The rest is the menu's DOM (viewer.html,
+ * `#show-menu`). What a switch does is the viewer's (`showHost`, viewer.ts).
+ */
+import { VIEW_COPY } from '../ui/fp/view-copy.ts'
+import { h } from '../ui/fp/dom.ts'
+import type { LayerType } from '../world/types.ts'
+
+export type Look = 'dots' | 'model' | 'photoReal'
+export type DotColour = 'own' | 'height' | 'kind'
+export type ScanChoice = 'all' | 'newest' | 'room' | 'ticked'
+export type ShowKey = 'things' | 'names' | 'floorTiles' | 'path' | 'photos' | 'surfaces'
+  | 'shapes' | 'floorGrid' | 'streetMap' | 'marks' | 'lidar' | 'person' | 'wires'
+
+export interface ShowSwitch {
+  key: ShowKey
+  words: string
+  /** The scans' layers it draws and what to say when no scan here has one. */
+  layers?: readonly LayerType[]
+  none?: string
+  /** Few scans have it, so it is in the list only where one does. */
+  rare?: true
+}
+
+/** What a person turns on and off as they look around, in the design's words. */
+export const SHOW_SWITCHES: readonly ShowSwitch[] = [
+  { key: 'things', words: VIEW_COPY.things },
+  { key: 'names', words: VIEW_COPY.names },
+  { key: 'floorTiles', words: VIEW_COPY.floorTiles },
+  { key: 'path', words: VIEW_COPY.path, layers: ['cameraPath'], none: 'No scan here kept the path.' },
+  { key: 'photos', words: VIEW_COPY.photos, layers: ['cameraFrustums', 'rgbFrames'], none: 'No scan here kept its photos.' },
+  { key: 'surfaces', words: VIEW_COPY.surfaces, layers: ['floor'], none: 'No flat surface was found here.' },
+]
+/** More layers. The map under the scans is one too, with a switch of its own (./map-plane-panel.ts). */
+export const MORE_SWITCHES: readonly ShowSwitch[] = [
+  { key: 'shapes', words: 'Shapes of things', layers: ['detections'], none: 'Nothing has been found here yet.' },
+  { key: 'floorGrid', words: VIEW_COPY.floorGrid },
+  { key: 'streetMap', words: 'Street map' },
+  { key: 'marks', words: VIEW_COPY.lineUpMarks, layers: ['anchor'], none: 'No scan here was lined up with a mark.' },
+  { key: 'lidar', words: VIEW_COPY.lidar, layers: ['depth'], none: 'No scan here kept its LiDAR points.', rare: true },
+  { key: 'person', words: '4D person', layers: ['splat4d'], none: 'No scan here has a person recorded in it.', rare: true },
+  { key: 'wires', words: 'Wires' },
+]
+
+/**
+ * What the place's scans hold, by layer: what can be drawn (`layerHasContent`, ./layer-rows.ts), what is still being read
+ * and what couldn't be.
+ */
+export interface LayerFacts {
+  drawn: ReadonlySet<LayerType>
+  loading: ReadonlySet<LayerType>
+  unread: ReadonlySet<LayerType>
+}
+
+/** Why a switch can't be used here, or null when it can. */
+export function whyNotShown({ layers, none }: ShowSwitch, facts: LayerFacts): string | null {
+  if (!layers || layers.some((layer) => facts.drawn.has(layer))) return null
+  if (layers.some((layer) => facts.loading.has(layer))) return 'Still opening.'
+  if (layers.some((layer) => facts.unread.has(layer))) return 'The photos here couldn\'t be read.'
+  return none ?? null
+}
+
+/** What isn't built in any room here: "Not built yet: 3D model and Photo-real." Null when all of it is. */
+export function notBuilt(built: Readonly<Record<Exclude<Look, 'dots'>, boolean>>): string | null {
+  const missing = [...(built.model ? [] : [VIEW_COPY.model]), ...(built.photoReal ? [] : [VIEW_COPY.photoReal])]
+  return missing.length > 0 ? `${VIEW_COPY.notBuilt}: ${missing.join(' and ')}. A scan's own panel makes them.` : null
+}
+
+/** The rooms whose photo-real 3D this device can't hold (./splat-policy.ts). They stay as dots. */
+export function tooBigToShow(rooms: readonly string[]): string {
+  return rooms.length === 1
+    ? `The photo-real 3D of ${rooms[0]} is too big to show here, so you see its dots.`
+    : `The photo-real 3D of ${rooms.slice(0, -1).join(', ')} and ${rooms.at(-1)} is too big to show here, so you see their dots.`
+}
+
+export interface ShowHost {
+  look(): Look
+  setLook(look: Look): void
+  built(): Record<Exclude<Look, 'dots'>, boolean>
+  facts(): LayerFacts
+  on(key: ShowKey): boolean
+  set(key: ShowKey, on: boolean): void
+  colour(): DotColour
+  setColour(colour: DotColour): void
+  scans(): { choice: ScanChoice; inRoom: boolean; list: ReadonlyArray<{ id: string; words: string; on: boolean }> }
+  setScans(choice: ScanChoice): void
+  tick(scanId: string, on: boolean): void
+}
+
+/** Wires the menu. Call the answer when something it shows changed. */
+export function mountShowMenu(host: ShowHost, doc: Document = document): () => void {
+  const menu = doc.getElementById('show-menu') as HTMLDetailsElement
+  const at = <T extends HTMLElement = HTMLElement>(id: string): T => doc.getElementById(id) as T
+  const looks = [...menu.querySelectorAll<HTMLButtonElement>('[data-look]')]
+  const colour = at<HTMLSelectElement>('show-colour')
+  const scans = at<HTMLSelectElement>('show-scans')
+  const mapUnder = at<HTMLInputElement>('view-toggle-map-plane')
+  const all = [...SHOW_SWITCHES, ...MORE_SWITCHES]
+
+  const boxes = new Map(all.map((item) => {
+    const box = h(doc, 'input', 'ed-switch', { type: 'checkbox', role: 'switch', 'data-show': item.key }) as HTMLInputElement
+    const why = h(doc, 'p', 'ed-say', { id: `show-why-${item.key}` })
+    box.setAttribute('aria-describedby', why.id)
+    box.addEventListener('change', () => {
+      host.set(item.key, box.checked)
+      draw()
+    })
+    const line = h(doc, 'label', 'ed-line', {}, [h(doc, 'span', '', {}, [item.words]), box])
+    at(SHOW_SWITCHES.includes(item) ? 'show-switches' : 'show-layers').append(line, why)
+    return [item.key, { line, box, why }] as const
+  }))
+
+  const draw = (): void => {
+    if (!menu.open) return
+    const built = host.built()
+    const look = host.look()
+    for (const button of looks) {
+      const of = button.dataset['look'] as Look
+      button.setAttribute('aria-pressed', String(of === look))
+      button.disabled = of !== 'dots' && !built[of]
+    }
+    const say = at('show-look-say')
+    say.textContent = notBuilt(built)
+    say.hidden = !say.textContent
+    const facts = host.facts()
+    for (const item of all) {
+      const { line, box, why } = boxes.get(item.key)!
+      const reason = whyNotShown(item, facts)
+      box.disabled = reason !== null
+      box.checked = reason === null && host.on(item.key)
+      why.textContent = reason
+      line.hidden = Boolean(item.rare) && reason !== null
+      why.hidden = reason === null || line.hidden
+    }
+    const more = MORE_SWITCHES.filter(({ key }) => boxes.get(key)!.box.checked).length + Number(mapUnder.checked)
+    at('show-more-on').textContent = more === 0 ? 'None on' : `${more} on`
+    colour.value = host.colour()
+    const { choice, inRoom, list } = host.scans()
+    scans.value = choice
+    scans.querySelector<HTMLOptionElement>('[value="room"]')!.disabled = !inRoom && choice !== 'room'
+    const ticks = at('show-ticks')
+    ticks.hidden = choice !== 'ticked'
+    // Drawn again only when the list changed, so a box keeps the focus as it is ticked.
+    const key = JSON.stringify(list.map(({ id, words }) => [id, words]))
+    if (ticks.dataset['of'] !== key) {
+      ticks.dataset['of'] = key
+      ticks.replaceChildren(...list.map(({ id, words }) => {
+        const box = h(doc, 'input', '', { type: 'checkbox', 'data-scan': id }) as HTMLInputElement
+        box.addEventListener('change', () => host.tick(id, box.checked))
+        return h(doc, 'label', 'ed-line', {}, [h(doc, 'span', '', {}, [words]), box])
+      }))
+    }
+    for (const { id, on } of list) ticks.querySelector<HTMLInputElement>(`[data-scan="${CSS.escape(id)}"]`)!.checked = on
+  }
+
+  for (const button of looks) {
+    button.addEventListener('click', () => {
+      host.setLook(button.dataset['look'] as Look)
+      draw()
+    })
+  }
+  colour.addEventListener('change', () => {
+    host.setColour(colour.value as DotColour)
+    draw()
+  })
+  scans.addEventListener('change', () => {
+    host.setScans(scans.value as ScanChoice)
+    draw()
+  })
+  mapUnder.addEventListener('change', draw)
+  // What can be shown changes as the scans load, so it is read again each time the menu opens.
+  menu.addEventListener('toggle', draw)
+  return draw
+}

@@ -1,5 +1,5 @@
 /**
- * The Spatial Editor's Room map, Details section and objects added by hand, on a mocked Place (WP-3 of the 0.2.2 test
+ * The editor's Plan, Details section and objects added by hand, on a mocked Place (WP-3 of the 0.2.2 test
  * release: core scanning and tagging of a schematic map).
  *
  * The scan's GLB is built here in the shape the scanner's export and the Unity app write (src/world/types.ts, "Scene
@@ -12,7 +12,7 @@
  * each posted body, as the server does, and answers with the world, or fails or waits when a test asks), the floor-plan
  * files, and `POST /infer` in describe mode.
  *
- * What runs for real: the editor's load, replay, map, Details form (with Fill with AI from the scanner's crop and from a
+ * What runs for real: the editor's load, replay, Plan, Details form (with Fill with AI from the scanner's crop and from a
  * render of what was scanned around the object), Add tools and saves, in Chromium. What does not: the server's handling
  * of the new patch fields and of describe mode (WP-1's), which this spec answers with canned replies.
  *
@@ -20,7 +20,7 @@
  *   VITE_URL=https://localhost:5184 npx playwright test --project=chromium-mock mock-editor-map --workers=1
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { closeView, openEditorTab, openScanPanel, openView, renamePicked, unfold } from './support/editor-page'
+import { closeShow, openEditorTab, openScanPanel, openShow, renamePicked, showSwitch, unfold } from './support/editor-page'
 
 const WORLD_ID = 'world-map'
 const SCAN_ID = 'map-scan'
@@ -28,6 +28,8 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 const GEO = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
 const STAMP = '2026-11-28T10:00:00.000Z'
 const LAMP = `${SCAN_ID}:lamp_002:lod`
+/** Where the lamp stands in the scan. */
+const LAMP_AT = [3.5, 0.6, -0.6] as const
 const SOFA = `${SCAN_ID}:sofa_001:lod`
 const CHAIR = `${SCAN_ID}:chair_003:lod`
 const STOOL = `${SCAN_ID}:stool_004:lod`
@@ -311,6 +313,7 @@ const json = (route: Route, body: unknown, status = 200) => route.fulfill({ stat
 
 async function mockPlace(page: Page, state: MockState = newState(), scene: SceneOptions = {}): Promise<MockState> {
   const glb = sceneGlb(scene)
+  await page.route('**/health', (route) => json(route, { status: 'ok' }))
   await page.route(/\/projects(\?.*)?$/, (route) => json(route, []))
   await page.route(/\/project-locations(\?.*)?$/, (route) => json(route, []))
   await page.route(/\/authenticate\//, (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: '404 Not Found' }))
@@ -389,9 +392,7 @@ type Hooks = {
   __editorTest: {
     selectObject: (scanId: string, objectId: string) => boolean
     objectState: (scanId: string, objectId: string) => Record<string, unknown> | null
-    mapSummary: () => { floors: string[]; walls: number; openings: string[]; raised: number; objects: Array<{ id: string; label: string; origin: string; footprint: boolean; measured: boolean; factsLine: string }>; notes: string[] } | null
-    mapPixelOf: (scanId: string, objectId: string) => { x: number; y: number } | null
-    mapPixelOfPoint: (u: number, v: number) => { x: number; y: number } | null
+    plan: () => Array<{ walls: number; openings: string[]; floors: number; refused: boolean }> | null
     viewPixelOf: (scanId: string, x: number, y: number, z: number) => { x: number; y: number } | null
     worldTransform: () => { position: [number, number, number]; scale: [number, number, number] } | null
     nudgeAndSave: (dx: number, dy: number, dz: number) => Promise<boolean>
@@ -401,7 +402,10 @@ type Hooks = {
 const worldTransform = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__editorTest.worldTransform())
 
 const objectState = (page: Page, id: string, scan = SCAN_ID) => page.evaluate(([scanId, objectId]) => (window as unknown as Hooks).__editorTest.objectState(scanId!, objectId!), [scan, id])
-const mapSummary = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__editorTest.mapSummary())
+/** What Plan draws of each scan. Null while it is off. */
+const plan = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__editorTest.plan())
+/** Where a point of the scan is drawn, in page pixels. */
+const pixelOf = (page: Page, x: number, y: number, z: number) => page.evaluate((at) => (window as unknown as Hooks).__editorTest.viewPixelOf(at.scan, at.x, at.y, at.z)!, { scan: SCAN_ID, x, y, z })
 const selectObject = (page: Page, id: string, scan = SCAN_ID) => page.evaluate(([scanId, objectId]) => (window as unknown as Hooks).__editorTest.selectObject(scanId!, objectId!), [scan, id])
 
 /** A patch as the server stored it, before this release (no LOD ids yet) or since. */
@@ -415,83 +419,57 @@ async function openEditor(page: Page): Promise<void> {
   await expect.poll(() => objectState(page, SOFA), { timeout: 30_000 }).not.toBeNull()
 }
 
-async function openMap(page: Page): Promise<void> {
-  await page.click('#btn-schematic-map')
-  await expect(page.locator('#schematic-map-panel')).toBeVisible()
-  await expect.poll(async () => (await mapSummary(page))?.objects.length ?? 0).toBeGreaterThan(0)
+/** Turns Plan on and waits until the view has come to stand over the rooms. */
+async function openPlan(page: Page): Promise<void> {
+  await page.click('#btn-plan')
+  await expect(page.locator('#btn-plan')).toHaveAttribute('aria-pressed', 'true')
+  await planStands(page)
 }
 
-test.describe('Room map, details and objects added by hand', () => {
+async function planStands(page: Page): Promise<void> {
+  let last = ''
+  await expect.poll(async () => {
+    const [a, b] = [await pixelOf(page, 0, 0, 0), await pixelOf(page, 4, 2, 0)]
+    const now = JSON.stringify([a, b].map(({ x, y }) => [Math.round(x), Math.round(y)]))
+    const stands = now === last
+    last = now
+    return stands
+  }, { intervals: [400] }).toBe(true)
+}
+
+test.describe('Plan, details and objects added by hand', () => {
   // The service worker would answer the page's POSTs itself, out of reach of page.route.
   test.use({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
   test.describe.configure({ mode: 'serial' })
   test.setTimeout(120_000)
 
-  test('collapsed drawer tabs leave the space controls clear on tablets', async ({ page }) => {
-    await page.setViewportSize({ width: 768, height: 1024 })
-    await mockPlace(page, newState(), { points: true })
-    await openEditor(page)
-    for (const side of ['sidebar', 'details']) {
-      const tab = page.locator('#' + side + '-reopen-tab')
-      if (!(await tab.isVisible())) await page.locator('#' + side + '-collapse-btn').click()
-      await expect(tab).toBeVisible()
-    }
-    const left = await page.locator('#sidebar-reopen-tab').boundingBox()
-    const right = await page.locator('#details-reopen-tab').boundingBox()
-    const controls = page.locator('#space-views :is(button, a, select):visible')
-    expect(await controls.count()).toBeGreaterThan(2)
-    for (const control of await controls.all()) {
-      const rect = await control.boundingBox()
-      expect(rect!.x).toBeGreaterThanOrEqual(left!.x + left!.width)
-      expect(rect!.x + rect!.width).toBeLessThanOrEqual(right!.x)
-    }
-  })
-
-  test('the map draws the room planes and every object, the layers file the planes, and a click selects', async ({ page }) => {
+  test('Plan draws the room planes as walls and a click on it picks what is there', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     const state = await mockPlace(page, newState(), { points: true })
     await openEditor(page)
 
-    // The planes are the Planes layer; nothing about them reads as a detection.
-    await openView(page)
-    await expect(page.locator('#layer-list .layer-item[data-layer="floor"] .layer-meta')).toContainText('4 objects')
-    await closeView(page)
+    // The planes are the flat surfaces of Show; nothing about them reads as a detection.
+    await openShow(page)
+    await expect(showSwitch(page, 'surfaces')).toBeEnabled()
+    await closeShow(page)
 
-    await openMap(page)
-    const summary = await mapSummary(page)
-    expect(summary?.floors).toEqual(['planes'])
-    expect(summary?.walls).toBe(2)
-    expect(summary?.openings).toEqual(['door'])
-    expect(summary?.notes).toEqual([])
-    const objects = new Map(summary!.objects.map((object) => [object.id, object]))
-    expect([...objects.keys()].sort()).toEqual([CHAIR, LAMP, SOFA].sort())
-    expect(objects.get(SOFA)).toMatchObject({ origin: 'scene', footprint: true, measured: true, factsLine: '2 × 0.9 × 0.8 m' })
-    expect(objects.get(LAMP)).toMatchObject({ origin: 'vision', footprint: false, factsLine: '2.5 kg · black · metal' })
-    const svg = page.locator('#schematic-map-canvas svg')
-    await expect(svg.locator('.map-wall')).toHaveCount(2)
-    await expect(svg.locator('.map-object')).toHaveCount(3)
-    await expect(svg.locator('.map-label', { hasText: 'sofa' })).toHaveCount(1)
-    await expect(page.locator('#schematic-map-status')).toContainText('3 objects on Living room')
+    expect(await plan(page)).toBeNull()
+    await openPlan(page)
+    expect(await plan(page)).toEqual([{ walls: 2, openings: ['door'], floors: 1, refused: false }])
 
-    // A click on the lamp's marker selects it, the selection a pick makes: the right panel says what it is and the map rings it.
-    const at = await page.evaluate(([scanId, id]) => (window as unknown as Hooks).__editorTest.mapPixelOf(scanId!, id!), [SCAN_ID, LAMP])
-    expect(at).not.toBeNull()
-    await page.mouse.click(at!.x, at!.y)
+    // From straight above, two points one over the other are drawn in the same place.
+    const [low, high] = [await pixelOf(page, 2, 0, -1), await pixelOf(page, 2, 1.8, -1)]
+    expect(Math.hypot(low.x - high.x, low.y - high.y)).toBeLessThan(60)
+
+    // A click on the lamp picks it, as in 3D.
+    const at = await pixelOf(page, ...LAMP_AT)
+    await page.mouse.click(at.x, at.y)
     await expect(page.locator('#picked-title')).toHaveText('Lamp')
     await expect(page.locator('#picked-thing')).toBeVisible()
-    await expect(svg.locator('.map-object.is-selected')).toHaveAttribute('data-object-id', LAMP)
-
-    await page.locator('#schematic-map-panel').screenshot({ path: test.info().outputPath('room-map.png') })
-
-    // A browser outline on this SVG group can grow to several metres on the plan.
-    const sofa = svg.locator('.map-object[data-object-id="' + SOFA + '"]')
-    await sofa.press('Enter')
-    await expect(sofa).toBeFocused()
-    await expect(sofa).toHaveClass(/is-selected/)
-    await expect(sofa).toHaveCSS('outline-style', 'none')
-    await expect(sofa.locator('.map-marker')).toHaveCSS('stroke-width', '4px')
-    await expect(sofa.locator('.map-marker')).toHaveAttribute('vector-effect', 'non-scaling-stroke')
+    await page.screenshot({ path: test.info().outputPath('plan.png') })
+    await page.click('#btn-plan')
+    await expect.poll(() => plan(page)).toBeNull()
 
     // The chair has no crop of its own: Fill with AI sends a render of what was scanned around it (the point cloud), as
     // a JPEG.
@@ -517,16 +495,10 @@ test.describe('Room map, details and objects added by hand', () => {
     await expect(page.locator('#floor-plan-status')).toContainText('Drawn from the room planes the AR runtime reported', { timeout: 20_000 })
     await expect(page.locator('#floor-plan-stats')).toHaveText('3 walls · 1 room · area 12.0 m² · ceiling 2.50 m')
 
-    // The section's own way to the map.
+    // The section's own way to Plan.
     await page.click('#btn-floor-plan-map')
-    await expect(page.locator('#schematic-map-panel')).toBeVisible()
-    await expect.poll(async () => (await mapSummary(page))?.walls ?? 0).toBe(3)
-    const summary = (await mapSummary(page))!
-    expect(summary.floors).toEqual(['plan'])
-    expect(summary.openings).toEqual(['door'])
-    expect(summary.notes.join(' ')).toContain('walls from the floor-plan job')
-    expect(summary.objects).toHaveLength(3)
-    await expect(page.locator('#schematic-map-notes')).toContainText('walls from the floor-plan job')
+    await expect(page.locator('#btn-plan')).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(async () => (await plan(page))?.[0]).toEqual({ walls: 3, openings: ['door'], floors: 1, refused: false })
     expect(errors, errors.join('\n')).toEqual([])
   })
 
@@ -611,20 +583,19 @@ test.describe('Room map, details and objects added by hand', () => {
     expect((await objectState(page, LAMP))?.['chip']).toBe('reading lamp 82%')
     await expect(page.locator('#picked-title')).toHaveText('Reading lamp')
 
-    // Remove is a hide: the thing leaves the view and the map and Show it brings it back.
+    // Remove is a hide: the thing leaves the view and the list and Show it brings it back.
     await page.click('#thing-remove')
     await expect.poll(() => state.posted.length).toBe(8)
     expect(state.posted[7]).toEqual({ targetId: LAMP, scope: 'object', scanId: SCAN_ID, visible: false, baseRevision: 0 })
     expect((await objectState(page, LAMP))?.['hidden']).toBe(true)
-    await openMap(page)
-    expect((await mapSummary(page))?.objects.map((object) => object.id)).not.toContain(LAMP)
     const hiddenRow = page.locator('#hidden-objects-list .ed-row')
     await openEditorTab(page, 'things')
+    await expect(page.locator('#things-list .ed-row', { hasText: 'Reading lamp' })).toHaveCount(0)
     await expect(hiddenRow).toContainText('Reading lamp')
     await hiddenRow.getByRole('button', { name: 'Show it' }).click()
     await expect.poll(() => state.posted.length).toBe(9)
     expect(state.posted[8]).toEqual({ scope: 'object', targetId: LAMP, scanId: SCAN_ID, visible: true, baseRevision: 0 })
-    await expect.poll(async () => (await mapSummary(page))?.objects.map((object) => object.id)).toContain(LAMP)
+    await expect(page.locator('#things-list .ed-row', { hasText: 'Reading lamp' })).toHaveCount(1)
 
     // A reload replays the log: the facts, the description, the tag and the cleared note land where the edits left them.
     await page.reload()
@@ -641,20 +612,20 @@ test.describe('Room map, details and objects added by hand', () => {
     expect(errors, errors.join('\n')).toEqual([])
   })
 
-  test('objects added by hand, on the map and in 3D: create patches, drawn again after a reload, in the lists', async ({ page }) => {
+  test('objects added by hand, on Plan and in 3D: create patches, drawn again after a reload, in the lists', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     // A Space Setup room: every wall and the ceiling are see-through planes, and the editor's camera looks in from
     // outside, above the ceiling.
     const state = await mockPlace(page, newState(), { spaceSetup: true })
     await openEditor(page)
-    await openMap(page)
+    await openPlan(page)
 
-    // On the map: Add, a click on the floor, a name.
-    await page.click('#schematic-map-add')
-    await expect(page.locator('#schematic-map-status')).toContainText('Click the floor where the new object is')
-    const spot = await page.evaluate(() => (window as unknown as Hooks).__editorTest.mapPixelOfPoint(3, 1))
-    await page.mouse.click(spot!.x, spot!.y)
+    // On Plan: Add a thing, a click on the floor, a name.
+    await page.click('#btn-add-object')
+    await expect(page.locator('#strip-add')).toContainText('Click where it is.')
+    const spot = await pixelOf(page, 3, 0, -1)
+    await page.mouse.click(spot.x, spot.y)
     await expect(page.locator('#add-object-prompt')).toBeVisible()
     await page.fill('#add-object-label', 'laundry basket')
     await page.press('#add-object-label', 'Enter')
@@ -664,25 +635,23 @@ test.describe('Room map, details and objects added by hand', () => {
     expect(created['scanId']).toBe(SCAN_ID)
     expect(String(created['targetId'])).toMatch(new RegExp(`^${SCAN_ID}:user-[0-9a-f-]{32,36}$`))
     expect(created['label']).toBe('laundry basket')
-    expect(created['create']).toEqual({ kind: 'object', origin: 'user', placedFrom: 'editor-map' })
+    expect(created['create']).toEqual({ kind: 'object', origin: 'user', placedFrom: 'editor-3d' })
     const position = (created['transform'] as { position: { x: number; y: number; z: number } }).position
     expect(position.x).toBeCloseTo(3, 1)
     expect(position.y).toBeCloseTo(0, 5)
     expect(position.z).toBeCloseTo(-1, 1)
     const basketId = String(created['targetId'])
 
-    // It is an object like any other: on the map, in the right panel, chipped and in the Things list.
-    await expect.poll(async () => (await mapSummary(page))?.objects.find((object) => object.id === basketId)?.origin).toBe('user')
+    // It is an object like any other: in the right panel, chipped and in the Things list.
     await expect(page.locator('#picked-title')).toHaveText('Laundry basket')
     expect((await objectState(page, basketId))?.['chip']).toBe('laundry basket')
     await openEditorTab(page, 'things')
     await expect(page.locator('#things-list')).toContainText('Laundry basket')
 
-    // In 3D: the Add tool, a click on a scanned surface, a name from the quick list. The map is closed so the click
-    // reaches the 3D view. The click is on a spot of the floor seen through the near wall: the object goes on the floor
+    // In 3D: the Add tool, a click on a scanned surface, a name from the quick list. The click is on a spot of the floor seen through the near wall: the object goes on the floor
     // there, not on the wall or the ceiling in front of it.
-    await page.click('#schematic-map-close')
-    await expect(page.locator('#schematic-map-panel')).toBeHidden()
+    await page.click('#btn-plan')
+    await planStands(page)
     await page.click('#btn-add-object')
     await expect(page.locator('#btn-add-object')).toHaveAttribute('aria-pressed', 'true')
     const floorSpot = await page.evaluate(([scanId]) => (window as unknown as Hooks).__editorTest.viewPixelOf(scanId!, 0.6, 0, -0.5), [SCAN_ID])
@@ -709,12 +678,9 @@ test.describe('Room map, details and objects added by hand', () => {
     await expect.poll(() => objectState(page, basketId), { timeout: 30_000 }).not.toBeNull()
     expect(await objectState(page, basketId)).toMatchObject({ label: 'laundry basket', origin: 'user', hidden: false })
     expect(await objectState(page, String(placed['targetId']))).toMatchObject({ label: 'fern', origin: 'user', chip: 'fern' })
-    await openMap(page)
-    const labels = (await mapSummary(page))!.objects.map((object) => object.label).sort()
-    expect(labels).toEqual(['chair', 'fern', 'lamp', 'laundry basket', 'sofa'])
-    await page.screenshot({ path: test.info().outputPath('editor-with-map.png') })
     await openEditorTab(page, 'things')
-    await expect(page.locator('#things-list .ed-row', { hasText: 'Laundry basket' })).toHaveCount(1)
+    for (const name of ['Chair', 'Fern', 'Lamp', 'Laundry basket', 'Sofa']) await expect(page.locator('#things-list .ed-row', { hasText: name })).toHaveCount(1)
+    await page.screenshot({ path: test.info().outputPath('editor-with-added-things.png') })
     expect(errors, errors.join('\n')).toEqual([])
   })
 
@@ -848,7 +814,7 @@ test.describe('Room map, details and objects added by hand', () => {
     expect(errors, errors.join('\n')).toEqual([])
   })
 
-  test('the Room map reads the floor plan of every scan it draws, also one it starts drawing after it opened', async ({ page }) => {
+  test('Plan reads the floor plan of every scan it draws, once it is turned on', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     const state = newState()
@@ -857,23 +823,16 @@ test.describe('Room map, details and objects added by hand', () => {
     const asked = await mockFloorPlan(page, PLAN_SCAN_ID)
     await openEditor(page)
     await expect.poll(() => objectState(page, `${PLAN_SCAN_ID}:sofa_001:lod`, PLAN_SCAN_ID), { timeout: 30_000 }).not.toBeNull()
-
-    // The map opens on the living room's selection: only its plan is read.
-    expect(await selectObject(page, SOFA)).toBe(true)
-    await openMap(page)
-    await expect.poll(async () => (await mapSummary(page))?.walls).toBe(2)
     expect(asked).toEqual([])
 
-    // A pick in the kitchen draws the kitchen, and its plan is read for it: walls, room and door from the plan.
-    expect(await selectObject(page, `${PLAN_SCAN_ID}:sofa_001:lod`, PLAN_SCAN_ID)).toBe(true)
-    await expect.poll(async () => (await mapSummary(page))?.walls).toBe(3)
-    const summary = (await mapSummary(page))!
-    expect(summary.floors).toEqual(['plan'])
-    expect(summary.openings).toEqual(['door'])
-    expect(summary.notes.join(' ')).toContain('walls from the floor-plan job')
+    // The living room has room planes of its own. The kitchen has none, so its walls, room and door are the plan's.
+    await openPlan(page)
+    await expect.poll(async () => (await plan(page))?.map(({ walls }) => walls).sort()).toEqual([2, 3])
+    expect((await plan(page))!.every(({ openings, floors }) => openings.join() === 'door' && floors === 1)).toBe(true)
     expect(asked.some((url) => url.includes(`${PLAN_SCAN_ID}.floor-plan.json`))).toBe(true)
     expect(errors, errors.join('\n')).toEqual([])
   })
+
 
   test('a tag placed with the scanner is listed once: as its Thing when the matcher took it, as its own row when not', async ({ page }) => {
     const errors: string[] = []

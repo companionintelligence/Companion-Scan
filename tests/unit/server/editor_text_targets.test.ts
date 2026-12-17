@@ -9,8 +9,6 @@
  *    fields to 16px, which tests/unit/node/viewport_zoom.test.ts holds.
  *  - Targets: under a coarse pointer every .job-btn, and the controls of the Scan layers panel and of the external
  *    splat loader, are at least 44px tall, and a scan layer's row 48px.
- *  - Layout the larger text needs: the line above the sidebar's title clears it, and on a phone the toolbar's mark
- *    keeps to the width it had.
  *
  * The two map dialogs (Place on map for a scan and for a Place, the `geo-placement` and `place-georef` sections) are held
  * to the same floor, and so are the basemap's question and Leaflet's scale and credit on their map, which keep the size
@@ -237,7 +235,7 @@ test('G32: no text in the editor\'s rules is under 12px, nor under 14px on a tou
       else problems.push(`app.css:${rule.line} ${rule.selector}: ${problem}`)
     }
   }
-  assert(sizes > 100, `the rules were read (${sizes} font sizes)`)
+  assert(sizes > 60, `the rules were read (${sizes} font sizes)`)
   assertEquals(problems, [])
   assertEquals([...stillUnder].sort(), [...KNOWN_UNDER_FLOOR.keys()].sort(), 'each listed exception is still under the floor; remove the ones that are not')
   // A size in the page itself would be one this does not read: it has no style of its own.
@@ -332,10 +330,4 @@ test('G32: on a touch screen a job button and the Scan layers and external splat
   assertMatch(html, /\sid="scan-layers-list"/)
   assertMatch(read('src/viewer/scan-layers-panel.ts'), /row\.className = 'layer-item'/, 'the panel\'s rows are .layer-item')
   assert(px(declared(coarseRule('#scan-layers-list .layer-item'), 'min-height').at(-1), 'a layer row') >= 48, 'a scan layer\'s row is 48px')
-})
-
-test('G32: on a phone the toolbar\'s mark shows "Scan" alone, and is still labelled Companion Scan', () => {
-  assertMatch(html, /<span id="top-toolbar-title" aria-label="Companion Scan"><span>Companion<\/span><span>Scan<\/span><\/span>/)
-  assertEquals(lastValue('#top-toolbar-title > span:first-child', 'display', ['@media (max-width: 720px)']), 'none')
-  assertEquals(lastValue('#top-toolbar-title', 'min-width', ['@media (max-width: 720px)']), '54px', 'in the width it had')
 })

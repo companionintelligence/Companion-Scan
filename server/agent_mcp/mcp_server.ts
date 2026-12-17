@@ -620,7 +620,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   server.registerTool('what_changed', {
     title: 'What changed',
-    description: 'What moved, went missing or appeared in a Place since a date, from the scans placed in the Place: each change with the scan that showed it, how far a moved object went, and the sightings behind it. An object that is gone now is listed as removed, even if it moved or appeared since that date before it went. A placed scan added since the Spatial Editor\'s Understand step last ran is left out until the step runs again, and the notes name it. Omit `since` for what the newest placed scan changed.',
+    description: 'What moved, went missing or appeared in a Place since a date, from the scans placed in the Place: each change with the scan that showed it, how far a moved object went, and the sightings behind it. An object that is gone now is listed as removed, even if it moved or appeared since that date before it went. A placed scan added since the editor\'s Understand step last ran is left out until the step runs again, and the notes name it. Omit `since` for what the newest placed scan changed.',
     inputSchema: z.strictObject({
       place: placeArg,
       since: z.string().max(40).optional().describe('A date or a time, e.g. "2026-11-22" or "2026-11-22T18:00:00Z". Omit for what the newest placed scan changed.'),

@@ -8759,7 +8759,7 @@ if (AGENT_MCP) {
     if (tokens.length === 0) {
       return agentMcpUnauthorized(queryKey
         ? 'A key in the URL is off on this server: send it as Authorization: Bearer, or set AGENT_MCP_URL_KEYS=1 for ChatGPT.'
-        : 'Companion Scan needs a key: open the Spatial Editor, then Share > Connect an AI agent, and copy the setup for your agent.')
+        : 'Companion Scan needs a key: open the editor, then Share > Ask an AI and copy the setup for your agent.')
     }
     const source = createFilePlaceSource({
       worldsDir: WORLDS_DIR,

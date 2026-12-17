@@ -3015,67 +3015,7 @@ html:has(> body.page-viewer) {
         flex-direction: column;
         width: 100%; height: 100%;
       }
-
-      /* ── Top toolbar ── */
-      .page-viewer #top-toolbar {
-        height: 44px;
-        background: rgba(4,22,32,0.78);
-        backdrop-filter: blur(12px);
-        border-bottom: 1px solid var(--ci-line);
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 0 12px;
-        flex-shrink: 0;
-        z-index: 20;
-      }
-
-      .page-viewer #top-toolbar-title {
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        color: var(--ci-paper);
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        margin-right: 8px;
-      }
-
-      .page-viewer .toolbar-sep {
-        width: 1px;
-        height: 24px;
-        background: rgba(255,255,255,0.1);
-        margin: 0 4px;
-      }
-
-      .page-viewer .mode-btn {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-        min-height: 38px;
-        padding: 0 14px;
-        border-radius: 999px;
-        border: 1px solid var(--ci-line);
-        background: rgba(255,255,255,0.04);
-        color: rgba(255,255,255,0.72);
-        font-size: var(--ci-text-min);
-        font-weight: 600;
-        cursor: pointer;
-        transition: transform 0.15s ease-out, background 0.2s ease-out, border-color 0.2s ease-out, color 0.2s ease-out, box-shadow 0.2s ease-out;
-        white-space: nowrap;
-      }
-      .page-viewer .mode-btn:hover {
-        background: rgba(114,221,212,0.08);
-        border-color: rgba(114,221,212,0.26);
-        color: var(--ci-paper);
-        box-shadow: 0 0 0 5px rgba(114,221,212,0.05);
-      }
-      .page-viewer .mode-btn.active {
-        background: rgba(114,221,212,0.16);
-        border-color: rgba(114,221,212,0.42);
-        color: #72ddd4;
-      }
       .page-viewer #btn-livefeed[hidden] { display: none; }
-
-      .page-viewer #toolbar-spacer { flex: 1; }
 
       /* ── Main layout ── */
       .page-viewer #main-area {
@@ -3097,7 +3037,6 @@ html:has(> body.page-viewer) {
       }
       .page-viewer .scan-item:hover { background: rgba(255,255,255,0.05); }
       .page-viewer .scan-item.active { background: rgba(114,221,212,0.09); border-left: 2px solid #72ddd4; }
-      .page-viewer .scan-item.out-of-time { opacity: 0.45; }
 
       .page-viewer .scan-name {
         font-size: var(--ci-text-min);
@@ -3112,20 +3051,6 @@ html:has(> body.page-viewer) {
       .page-viewer .scan-meta {
         font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.6);
-      }
-
-      .page-viewer .scan-item {
-        display: grid;
-        grid-template-columns: 20px minmax(0, 1fr) auto;
-        gap: 8px;
-        /* The checkbox and delete button stay level with the name when the checklist is open. */
-        align-items: start;
-      }
-
-      .page-viewer .scan-visible {
-        width: 16px;
-        height: 16px;
-        accent-color: #72ddd4;
       }
 
       /* What a person wrote about a scan (TAM-9), two lines of it in the list. */
@@ -3158,87 +3083,7 @@ html:has(> body.page-viewer) {
         background: rgba(255,255,255,0.04);
       }
 
-      .page-viewer #timeline-scrubber {
-        padding: 10px 14px;
-        border-bottom: 1px solid rgba(255,255,255,0.07);
-      }
-      .page-viewer #timeline-scrubber[hidden] { display: none; }
-      .page-viewer .timeline-range-label {
-        display: flex;
-        justify-content: space-between;
-        margin-bottom: 5px;
-        color: rgba(255,255,255,0.46);
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-      }
-      .page-viewer .timeline-range-control {
-        position: relative;
-        height: 28px;
-        margin-top: 2px;
-      }
-      .page-viewer .timeline-range-track,
-      .page-viewer .timeline-range-fill {
-        position: absolute;
-        top: 50%;
-        height: 5px;
-        border-radius: 999px;
-        transform: translateY(-50%);
-      }
-      .page-viewer .timeline-range-track {
-        left: 0;
-        right: 0;
-        background: rgba(255,255,255,0.2);
-      }
-      .page-viewer .timeline-range-fill {
-        left: 0;
-        width: 100%;
-        background: #72ddd4;
-      }
-      .page-viewer #timeline-scrubber input[type="range"] {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 28px;
-        margin: 0;
-        appearance: none;
-        -webkit-appearance: none;
-        background: transparent;
-        pointer-events: none;
-      }
-      .page-viewer #timeline-scrubber input[type="range"]::-webkit-slider-thumb {
-        width: 16px;
-        height: 16px;
-        appearance: none;
-        -webkit-appearance: none;
-        border: 2px solid var(--ci-deep);
-        border-radius: 50%;
-        background: #72ddd4;
-        box-shadow: 0 0 0 1px rgba(114,221,212,0.55);
-        cursor: grab;
-        pointer-events: auto;
-      }
-      .page-viewer #timeline-scrubber input[type="range"]::-moz-range-thumb {
-        width: 14px;
-        height: 14px;
-        border: 2px solid var(--ci-deep);
-        border-radius: 50%;
-        background: #72ddd4;
-        box-shadow: 0 0 0 1px rgba(114,221,212,0.55);
-        cursor: grab;
-        pointer-events: auto;
-      }
-      .page-viewer #timeline-scrubber input[type="range"]::-moz-range-track { background: transparent; }
-      .page-viewer #timeline-label {
-        margin-top: 4px;
-        font-size: var(--ci-text-min);
-        color: rgba(255,255,255,0.58);
-      }
-
-      .page-viewer .hud-btn,
-      .page-viewer .sidebar-tool,
-      .page-viewer .toggle-btn {
+      .page-viewer .sidebar-tool {
         min-height: 38px;
         padding: 0 14px;
         border-radius: 999px;
@@ -3250,9 +3095,7 @@ html:has(> body.page-viewer) {
 
       /* Hover only for a pointer that can leave: a tapped toggle would otherwise keep looking on. */
       @media (hover: hover) {
-        .page-viewer .hud-btn:hover,
-        .page-viewer .sidebar-tool:hover,
-        .page-viewer .toggle-btn:hover {
+        .page-viewer .sidebar-tool:hover {
           background: rgba(114,221,212,0.08);
           border-color: rgba(114,221,212,0.26);
           color: var(--ci-paper);
@@ -3260,9 +3103,7 @@ html:has(> body.page-viewer) {
         }
       }
 
-      .page-viewer .hud-btn.active,
-      .page-viewer .sidebar-tool.active,
-      .page-viewer .toggle-btn.active {
+      .page-viewer .sidebar-tool.active {
         background: rgba(114,221,212,0.16);
         border-color: rgba(114,221,212,0.42);
         color: #72ddd4;
@@ -3367,11 +3208,6 @@ html:has(> body.page-viewer) {
       @media (pointer: coarse) {
         .page-viewer #georef-place-on-map, .page-viewer #georef-clear, .page-viewer .georef-history-row button { min-height:44px; }
       }
-      /* The mirrored-placement flag of an older world, beside the location readout */
-      /* The HUD lets clicks through to the canvas, so the flag takes its own, or its button is out of reach. */
-      .page-viewer #placement-flag { pointer-events:auto; display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; padding:6px 8px; font-size:var(--ci-text-min); color:#ffb74d; background:rgba(0,0,0,0.55); border:1px solid rgba(255,183,77,0.35); border-radius:5px; }
-      .page-viewer #placement-flag[hidden] { display:none; }
-      .page-viewer #placement-flag .hud-btn { min-height:28px; font-size:var(--ci-text-min); }
       .page-viewer #sensenova-section .job-btn { min-height:40px; font-size:var(--ci-text-min); }
 
       /* Map-quality headline: tier stepper + processing line */
@@ -3845,70 +3681,6 @@ html:has(> body.page-viewer) {
       }
 
       /* ── HUD overlays ── */
-      /* z-index: above the object chips, which take up to 1,000,000 from their depth (viewer.ts), so a chip never
-         lies over a button. #world-hud takes the same level. */
-      /* The compass cluster, the tools and the view toggles share one dock, so none covers another. The toggles sit
-         straight over the tools, both at the foot, so they never float over the middle of the 3D view; in a narrow
-         view the pair takes a line of its own under the compass. The dock's gaps let a drag through to the 3D view. */
-      .page-viewer #view-dock {
-        position: absolute;
-        left: 10px;
-        right: 10px;
-        bottom: 12px;
-        z-index: 1000001;
-        display: flex;
-        flex-wrap: wrap;
-        align-items: flex-end;
-        gap: 8px;
-        pointer-events: none;
-      }
-      .page-viewer #dock-row {
-        display: flex;
-        flex: 1 1 400px;
-        flex-direction: column-reverse;
-        align-items: center;
-        gap: 8px;
-        min-width: 0;
-      }
-      .page-viewer #tool-dock,
-      .page-viewer #hud-controls,
-      .page-viewer #banner-slot > * { pointer-events: auto; }
-      .page-viewer #banner-slot { order: -1; flex-basis: 100%; display: flex; justify-content: center; }
-      .page-viewer #banner-slot:not(:has(> :not([hidden]))) { display: none; }
-
-      .page-viewer #tool-dock {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: center;
-        max-width: 100%;
-        gap: 4px;
-        padding: 4px;
-        background: rgba(8,28,38,0.86);
-        border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 10px;
-        backdrop-filter: blur(10px);
-      }
-      .page-viewer #tool-dock .hud-icon-btn {
-        flex-direction: column;
-        gap: 3px;
-        width: auto;
-        min-width: 54px;
-        min-height: 48px;
-        padding: 5px 6px;
-        border-color: transparent;
-        border-radius: 7px;
-        background: transparent;
-        backdrop-filter: none;
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-      }
-      .page-viewer #tool-dock .hud-icon-btn.active,
-      .page-viewer #tool-dock .hud-icon-btn[aria-pressed="true"] {
-        border-color: rgba(114,221,212,0.65);
-        background: rgba(114,221,212,0.16);
-        color: var(--ci-mint);
-      }
-      .page-viewer #tool-dock .hud-icon-btn:focus-visible { outline: 2px solid var(--ci-mint); outline-offset: 1px; }
 
       /* ── The banner over the view: what a tool is doing, or what is not saved (src/viewer/move-mode.ts). ── */
       .page-viewer .mode-banner {
@@ -4030,192 +3802,6 @@ html:has(> body.page-viewer) {
         .page-viewer .health-why > summary { min-height: 44px; }
       }
 
-      .page-viewer #hud-controls {
-        display: flex;
-        gap: 6px;
-        flex-wrap: wrap;
-        justify-content: center;
-        max-width: 100%;
-      }
-
-      .page-viewer .hud-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        background: rgba(0,0,0,0.6);
-        backdrop-filter: blur(8px);
-        border: 1px solid rgba(255,255,255,0.12);
-        color: rgba(255,255,255,0.65);
-        font-size: var(--ci-text-min);
-        padding: 6px 11px;
-        border-radius: 5px;
-        cursor: pointer;
-        transition: background 0.15s, color 0.15s;
-      }
-      @media (hover: hover) {
-        .page-viewer .hud-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
-      }
-
-      /* Keep the world summary aligned with the navigation aids below it. */
-      .page-viewer #hud-info {
-        z-index: 1000000;
-        position: absolute;
-        top: 10px;
-        left: 10px;
-        background: rgba(0,0,0,0.6);
-        backdrop-filter: blur(8px);
-        border: 1px solid rgba(255,255,255,0.08);
-        border-radius: 5px;
-        padding: 8px 12px;
-        font-size: var(--ci-text-min);
-        color: rgba(255,255,255,0.55);
-        line-height: 1.7;
-        display: none;
-        max-width: 220px;
-      }
-      .page-viewer #hud-info.visible { display: block; }
-
-      .page-viewer #world-hud {
-        display: grid;
-        gap: 8px;
-      }
-
-      .page-viewer .world-hud-row {
-        display: flex;
-        align-items: stretch;
-        gap: 8px;
-        pointer-events: auto;
-      }
-
-      .page-viewer #compass-widget {
-        width: 72px;
-        height: 72px;
-        border-radius: 50%;
-        border: 1px solid rgba(255,255,255,0.15);
-        background: rgba(0,0,0,0.55);
-        backdrop-filter: blur(8px);
-        position: relative;
-      }
-
-      .page-viewer #compass-widget::before {
-        content: "N";
-        position: absolute;
-        top: 5px;
-        left: 50%;
-        transform: translateX(-50%);
-        font-size: var(--ci-text-min);
-        color: #72ddd4;
-        font-weight: 800;
-      }
-
-      .page-viewer #compass-arrow {
-        position: absolute;
-        left: 50%;
-        top: 16px;
-        width: 2px;
-        height: 42px;
-        background: linear-gradient(#72ddd4 0 50%, rgba(255,255,255,0.35) 50% 100%);
-        transform-origin: 50% 20px;
-      }
-
-      .page-viewer #scale-widget,
-      .page-viewer #coord-readout {
-        background: rgba(0,0,0,0.55);
-        border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 5px;
-        backdrop-filter: blur(8px);
-        padding: 7px 9px;
-        font-size: var(--ci-text-min);
-        color: rgba(255,255,255,0.65);
-      }
-
-      .page-viewer #scale-widget {
-        width: max-content;
-        min-width: 0;
-      }
-
-      .page-viewer #coord-readout { width: 160px; }
-
-      .page-viewer #scale-bar {
-        width: 96px;
-        height: 7px;
-        border-left: 2px solid #fff;
-        border-right: 2px solid #fff;
-        border-bottom: 2px solid #fff;
-        margin-bottom: 4px;
-      }
-
-      .page-viewer .hud-icon-btn {
-        width: 40px;
-        min-width: 40px;
-        padding: 0;
-        border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 5px;
-        background: rgba(0,0,0,0.55);
-        color: rgba(255,255,255,0.72);
-        backdrop-filter: blur(8px);
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-      }
-      .page-viewer .hud-icon-btn.active,
-      .page-viewer .hud-icon-btn[aria-pressed="true"] {
-        border-color: rgba(114,221,212,0.65);
-        background: rgba(114,221,212,0.14);
-        color: var(--ci-mint);
-      }
-      @media (hover: hover) {
-        .page-viewer .hud-icon-btn:hover { border-color: rgba(114,221,212,0.45); color: var(--ci-mint); }
-      }
-      .page-viewer .hud-icon-btn svg { display: block; }
-
-      /* ── Area and angle panel (src/viewer/measure-area-tool.ts). Same level as the HUD, above the object chips. It
-         takes the world summary's corner and stops above the compass and scale. ── */
-      .page-viewer #measure-area-panel {
-        position: absolute;
-        top: 10px;
-        left: 10px;
-        width: 250px;
-        max-width: calc(100% - 20px);
-        max-height: calc(100% - 200px);
-        min-height: 120px;
-        overflow-y: auto;
-        z-index: 1000001;
-        background: rgba(8,28,38,0.92);
-        backdrop-filter: blur(14px);
-        border: 1px solid rgba(255,255,255,0.1);
-        border-radius: 5px;
-        padding: 10px 12px;
-        font-size: var(--ci-text-min);
-        line-height: 1.5;
-        color: rgba(255,255,255,0.82);
-      }
-      .page-viewer #measure-area-panel[hidden] { display: none; }
-      .page-viewer #viewport:has(#measure-area-panel:not([hidden])) #hud-info { display: none; }
-      .page-viewer .measure-area-title, .page-viewer .measure-area-heading { font-weight: 800; color: var(--ci-mint); }
-      .page-viewer .measure-area-heading { margin-top: 8px; }
-      .page-viewer .measure-area-row { font-variant-numeric: tabular-nums; }
-      .page-viewer .measure-area-warning { color: #ffd27a; margin-top: 4px; }
-      .page-viewer .measure-area-note { color: rgba(255,255,255,0.62); margin-top: 4px; }
-      .page-viewer .measure-area-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-      .page-viewer .measure-area-actions button {
-        min-height: 28px;
-        padding: 4px 9px;
-        border: 1px solid rgba(255,255,255,0.18);
-        border-radius: 5px;
-        background: rgba(0,0,0,0.4);
-        color: rgba(255,255,255,0.85);
-        font: inherit;
-        cursor: pointer;
-      }
-      .page-viewer .measure-area-actions button:disabled { opacity: 0.45; cursor: default; }
-      @media (max-width: 720px) {
-        .page-viewer #measure-area-panel { top: 8px; left: 8px; width: 220px; max-height: 45%; }
-      }
-      @media (pointer: coarse) {
-        .page-viewer .measure-area-actions button { min-height: 40px; }
-      }
 
       /* ── HTML label overlays ── */
       .page-viewer .label3d {
@@ -4290,27 +3876,6 @@ html:has(> body.page-viewer) {
       }
 
       @media (max-width: 720px) {
-        .page-viewer #top-toolbar {
-          overflow-x: auto;
-          overflow-y: hidden;
-          padding: 0 8px;
-          gap: 6px;
-        }
-
-        .page-viewer #top-toolbar-title,
-        .page-viewer #toolbar-spacer {
-          display: none;
-        }
-
-        .page-viewer .toolbar-sep {
-          display: none;
-        }
-
-        .page-viewer .mode-btn {
-          flex: 0 0 auto;
-          padding: 5px 8px;
-          font-size: var(--ci-text-min);
-        }
 
         .page-viewer #main-area {
           flex-direction: column;
@@ -4321,265 +3886,7 @@ html:has(> body.page-viewer) {
         .page-viewer #viewport {
           min-height: 0;
         }
-
-        .page-viewer #hud-info {
-          top: 8px;
-          left: 8px;
-          max-width: 190px;
-        }
-
-        .page-viewer #compass-widget {
-          width: 58px;
-          height: 58px;
-        }
-
-        .page-viewer #compass-arrow {
-          top: 13px;
-          height: 34px;
-          transform-origin: 50% 17px;
-        }
-
-        .page-viewer #coord-readout { width: 148px; }
-
-        .page-viewer .hud-btn {
-          padding: 5px 8px;
-          font-size: var(--ci-text-min);
-        }
       }
-
-      /* ── Workspace ergonomics ────────────────────────────────────────── */
-      /* Keep controls on the 44 px touch-target rhythm used across CI. */
-      .page-viewer #top-toolbar {
-      /* The page covers the whole screen (viewport-fit=cover), so the toolbar keeps clear of the status bar itself. */
-        height: calc(56px + env(safe-area-inset-top, 0px));
-        gap: 10px;
-        padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
-        background: rgba(4, 22, 32, 0.92);
-      }
-
-      .page-viewer #top-toolbar-title {
-        display: grid;
-        min-width: 68px;
-        margin-right: 0;
-        color: var(--ci-paper);
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        line-height: 0.95;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-      }
-
-      .page-viewer #account-chip,
-      .page-viewer .toolbar-project,
-      .page-viewer .toolbar-metric,
-      .page-viewer #share-menu > summary,
-      .page-viewer #workspace-menu > summary,
-      .page-viewer #view-menu > summary {
-        min-height: 38px;
-        border: 1px solid var(--ci-line);
-        border-radius: 5px;
-        background: rgba(255,255,255,0.035);
-      }
-
-      .page-viewer #workspace-menu #account-chip {
-        display: inline-flex;
-        align-items: center;
-        min-height: 44px;
-        padding: 6px 9px;
-        border: 1px solid rgba(255,255,255,.1);
-        border-radius: 5px;
-        overflow-wrap: anywhere;
-        color: var(--ci-muted);
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-        text-decoration: none;
-      }
-      .page-viewer #workspace-menu #account-chip::before { content: 'CI'; white-space: nowrap; margin-right: 6px; color: var(--ci-mint); font-size: var(--ci-text-min); letter-spacing: .08em; }
-      .page-viewer #workspace-menu #account-chip:hover { color: var(--ci-paper); border-color: rgba(114,221,212,.4); background:rgba(114,221,212,.06); }
-
-      .page-viewer #toolbar-session-actions {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex: 0 0 auto;
-      }
-
-      .page-viewer #share-menu { position: relative; z-index: 51; }
-      .page-viewer #workspace-menu { position: relative; z-index: 51; }
-      .page-viewer #share-menu > summary {
-        display: flex;
-        align-items: center;
-        min-height: 38px;
-        padding: 0 10px;
-        color: var(--ci-paper);
-        cursor: pointer;
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        list-style: none;
-      }
-      .page-viewer #share-menu > summary::-webkit-details-marker { display: none; }
-      .page-viewer #share-menu > summary::after { content: '⌄'; position: relative; top: -2px; margin-left: 5px; color: var(--ci-mint); font-size: max(13px, var(--ci-text-min)); }
-      .page-viewer #share-menu[open] > summary { border-color: rgba(114,221,212,.42); background: rgba(114,221,212,.1); }
-      .page-viewer #workspace-menu > summary {
-        display: flex;
-        align-items: center;
-        min-height: 38px;
-        padding: 0 10px;
-        color: var(--ci-paper);
-        cursor: pointer;
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        list-style: none;
-      }
-      .page-viewer #workspace-menu > summary::-webkit-details-marker { display: none; }
-      .page-viewer #workspace-menu > summary::after { content: '⌄'; position: relative; top: -2px; margin-left: 5px; color: var(--ci-mint); font-size: max(13px, var(--ci-text-min)); }
-      .page-viewer #workspace-menu[open] > summary { border-color: rgba(114,221,212,.42); background: rgba(114,221,212,.1); }
-      .page-viewer .share-menu-panel {
-        position: absolute;
-        top: calc(100% + 8px);
-        right: 0;
-        /* Wider than the 220px it used to be, and matched by the mobile
-           override below, so a share QR clears ~4 CSS px per module. A
-           token-bearing link is a version-7 symbol; squeeze it and phone
-           cameras stop acquiring it. */
-        width: 300px;
-        padding: 10px;
-        border: 1px solid rgba(114,221,212,.26);
-        border-radius: 5px;
-        background: var(--ci-deep);
-        box-shadow: 0 16px 36px rgba(0,0,0,.34);
-      }
-      .page-viewer .workspace-menu-panel {
-        /* A tailnet hostname and a long account name must not widen the menu. */
-        overflow-wrap: anywhere;
-        max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px));
-        overflow-y: auto;
-        position:absolute;
-        top:calc(100% + 8px);
-        right:0;
-        display:grid;
-        gap:6px;
-        width:240px;
-        padding:10px;
-        border:1px solid rgba(114,221,212,.26);
-        border-radius:5px;
-        background:var(--ci-deep);
-        box-shadow:0 16px 36px rgba(0,0,0,.34);
-      }
-      .page-viewer .workspace-menu-heading { display:block; margin:1px 2px 5px; color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
-      .page-viewer .workspace-menu-link {
-        display:grid;
-        gap:2px;
-        min-height:42px;
-        padding:8px 9px;
-        border:1px solid rgba(255,255,255,.1);
-        border-radius:5px;
-        color:var(--ci-paper);
-        background:rgba(255,255,255,.025);
-        font-size:var(--ci-text-min);
-        font-weight:800;
-        text-decoration:none;
-      }
-      .page-viewer .workspace-menu-link small { color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:600; line-height:1.3; }
-      /* An entry drawn as a button (src/viewer/shell-menu.ts): left-aligned and pointer-cursored like the links beside it. */
-      .page-viewer .workspace-menu-button { text-align:left; cursor:pointer; font-family:inherit; }
-      .page-viewer .workspace-menu-link:hover { border-color:rgba(114,221,212,.36); background:rgba(114,221,212,.08); color:var(--ci-mint); }
-      .page-viewer .workspace-menu-divider { height:1px; margin:2px 0; background:rgba(255,255,255,.1); }
-      .page-viewer .share-menu-heading { display:block; margin:1px 2px 7px; color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
-
-      .page-viewer .toolbar-project {
-        display: flex;
-        align-items: center;
-        min-width: 0;
-        padding: 0 11px;
-        color: inherit;
-        font: inherit;
-        cursor: pointer;
-      }
-      .page-viewer #toolbar-project-name {
-        max-width: 180px;
-        overflow: hidden;
-        color: var(--ci-paper);
-        font-size: max(13px, var(--ci-text-min));
-        font-weight: 800;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .page-viewer .toolbar-metrics { display: flex; align-items: center; gap: 6px; }
-      .page-viewer .toolbar-metric {
-        display: flex;
-        min-width: 52px;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 1px;
-        padding: 2px 8px;
-        color: var(--ci-muted);
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-        line-height: 1;
-        text-transform: uppercase;
-      }
-      .page-viewer .toolbar-metric strong { color: var(--ci-paper); font-size: var(--ci-text-min); line-height: 1; }
-      .page-viewer .toolbar-metric.jobs strong { color: var(--ci-mint); }
-      .page-viewer .toolbar-metric.jobs.is-active { border-color: rgba(114,221,212,.44); background: rgba(114,221,212,.09); }
-      .page-viewer .toolbar-metric.jobs.has-failed { border-color: #ffc15e; }
-      .page-viewer .toolbar-metric.jobs.has-failed > span:last-child { color: #ffc15e; }
-
-      .page-viewer #view-menu { position: relative; z-index: 50; }
-      .page-viewer #view-menu > summary {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 0 11px;
-        color: var(--ci-paper);
-        cursor: pointer;
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        list-style: none;
-      }
-      .page-viewer #view-menu > summary::-webkit-details-marker { display: none; }
-      .page-viewer #view-menu > summary::after { content: '⌄'; position: relative; top: -2px; color: var(--ci-mint); font-size: 14px; }
-      .page-viewer #view-menu[open] > summary { border-color: rgba(114,221,212,.42); background: rgba(114,221,212,.1); }
-      .page-viewer .view-menu-panel {
-        position: absolute;
-        top: calc(100% + 8px);
-        right: 0;
-        width: 260px;
-        max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px));
-        overflow-y: auto;
-        padding: 10px;
-        border: 1px solid rgba(114,221,212,.26);
-        border-radius: 5px;
-        background: var(--ci-deep);
-        box-shadow: 0 16px 36px rgba(0,0,0,.34);
-      }
-      .page-viewer .view-menu-heading { display: block; margin: 1px 2px 7px; color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
-      .page-viewer .view-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 4px 9px; border-bottom: 1px solid rgba(255,255,255,.08); color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 700; }
-      .page-viewer #view-filter-objects {
-        min-width: 0; width: 100%; padding: 8px; border-radius: 5px;
-        background: var(--ci-ink); color: var(--ci-paper); border: 1px solid var(--ci-line);
-      }
-      .page-viewer .view-mode-row:has(#view-filter-objects) { flex-direction: column; align-items: stretch; gap: 4px; }
-      .page-viewer .view-toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; color: var(--ci-paper); font-size: var(--ci-text-min); cursor: pointer; }
-      .page-viewer .view-toggle input { width: 16px; height: 16px; accent-color: var(--ci-mint); }
-      /* Spatial Editor v1: job progress bar, View menu layers and actions, share entries, object fields. */
-      .page-viewer .toolbar-job-bar { display: block; width: 44px; height: 3px; margin: 3px 0 2px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
-      .page-viewer #toolbar-job-fill { display: block; width: 0; height: 100%; background: var(--ci-mint); transition: width .2s ease; }
-      .page-viewer .view-menu-actions { display: flex; gap: 6px; margin: 0 0 8px; }
-      .page-viewer .view-menu-action { flex: 1 1 0; min-height: 30px; border: 1px solid rgba(114,221,212,.3); border-radius: 5px; background: rgba(114,221,212,.08); color: var(--ci-paper); font: inherit; font-size: var(--ci-text-min); font-weight: 800; cursor: pointer; }
-      .page-viewer .view-menu-action:hover { background: rgba(114,221,212,.18); }
-      .page-viewer .view-layer-reason { margin: -4px 0 6px; color: var(--ci-muted); font-size: var(--ci-text-min); line-height: 1.4; }
-      .page-viewer .view-layer-reason[hidden] { display: none; }
-      .page-viewer .view-toggle.is-disabled { color: rgba(255,255,255,.42); cursor: default; }
-      .page-viewer .view-toggle input:disabled { opacity: .35; cursor: not-allowed; }
-      .page-viewer .share-entries { display: grid; gap: 6px; }
-      .page-viewer .share-entry { display: grid; gap: 2px; width: 100%; padding: 9px 10px; border: 1px solid rgba(255,255,255,.1); border-radius: 5px; background: rgba(255,255,255,.03); color: var(--ci-paper); font: inherit; text-align: left; cursor: pointer; }
-      .page-viewer .share-entry:hover:not(:disabled) { border-color: rgba(114,221,212,.4); background: rgba(114,221,212,.08); color: var(--ci-mint); }
-      .page-viewer .share-entry:disabled { cursor: not-allowed; opacity: .6; }
-      .page-viewer a.share-entry { text-decoration: none; }
-      .page-viewer .share-entry-label { font-size: var(--ci-text-min); font-weight: 800; }
-      .page-viewer .share-entry-note { color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 600; line-height: 1.35; }
       .page-viewer .transform-fields { display: grid; gap: 6px; margin: 8px 0 2px; }
       .page-viewer .transform-fields[hidden] { display: none; }
       .page-viewer .transform-field-row { display: grid; grid-template-columns: minmax(72px, auto) repeat(3, minmax(0, 1fr)); gap: 4px; align-items: center; }
@@ -4602,20 +3909,13 @@ html:has(> body.page-viewer) {
       .page-viewer .processing-step span { display:block; margin-top:2px; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.35; }
       .page-viewer .processing-step button { width:96px; min-height:32px; padding:0 9px; font-size:var(--ci-text-min); text-align:center; }
 
-      .page-viewer .mode-btn,
-      .page-viewer .hud-btn,
-      .page-viewer .sidebar-tool,
-      .page-viewer .toggle-btn {
+      .page-viewer .sidebar-tool {
         min-height: 44px;
         border-radius: var(--radius);
         font-weight: 700;
       }
 
-      .page-viewer .mode-btn:focus-visible,
-.page-viewer #workspace-menu > summary:focus-visible,
-.page-viewer .hud-btn:focus-visible,
-.page-viewer .sidebar-tool:focus-visible,
-.page-viewer .toggle-btn:focus-visible {
+      .page-viewer .sidebar-tool:focus-visible {
         outline: 2px solid var(--ci-mint);
         outline-offset: 2px;
       }
@@ -4696,26 +3996,6 @@ html:has(> body.page-viewer) {
 
 
       .page-viewer #viewport { order: 1; min-width: 0; }
-
-      .page-viewer #viewport-view-control {
-        position: absolute;
-        top: 12px;
-        right: 12px;
-        z-index: 8;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 7px 9px 7px 12px;
-        border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 5px;
-        background: rgba(4, 18, 27, 0.82);
-        backdrop-filter: blur(10px);
-        color: var(--ci-muted);
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-      }
       /* Clear of the closed drawer's tab, which sits over the view's right edge (a phone's tab is at the foot). */
 
       .page-viewer .scan-item {
@@ -4723,50 +4003,7 @@ html:has(> body.page-viewer) {
         padding: 12px 16px;
       }
 
-      .page-viewer #timeline-scrubber { padding: 14px 16px; }
-
       @media (max-width: 720px) {
-        .page-viewer #top-toolbar {
-          height: calc(56px + env(safe-area-inset-top, 0px));
-          padding: env(safe-area-inset-top, 0px) 10px 0;
-          gap: 6px;
-          scroll-padding-inline: 10px;
-        }
-
-        .page-viewer .mode-btn {
-          width: 44px;
-          min-width: 44px;
-          padding: 0;
-          justify-content: center;
-        }
-
-        .page-viewer #top-toolbar-title { min-width: 54px; font-size: var(--ci-text-min); }
-        /* At that size "Companion" does not fit: the mark keeps to "Scan", and the label says both (viewer.html). */
-        .page-viewer #top-toolbar-title > span:first-child { display: none; }
-        .page-viewer #toolbar-project-name { max-width: 100%; font-size: var(--ci-text-min); }
-        .page-viewer .toolbar-metrics { display: none; }
-        /* The menus keep their words on a phone, under a glyph: a bare glyph is a guess. */
-        .page-viewer :is(#view-menu, #share-menu, #workspace-menu) > summary { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 44px; width: 44px; min-height: 44px; padding: 0; font-size: var(--ci-text-min); font-weight: 700; line-height: 1.1; }
-        .page-viewer #workspace-menu > summary { width: max-content; padding-inline: 5px; }
-        .page-viewer :is(#view-menu, #share-menu, #workspace-menu) > summary::after { content: none; }
-        .page-viewer #view-menu > summary::before { content: '◉'; font-size: max(13px, var(--ci-text-min)); }
-        .page-viewer #share-menu > summary::before { content: '↗'; font-size: 14px; }
-        .page-viewer #workspace-menu > summary::before { content: '☰'; font-size: 14px; }
-        .page-viewer .view-menu-panel { position: fixed; top: calc(64px + env(safe-area-inset-top, 0px)); right: 10px; width: min(270px, calc(100vw - 20px)); }
-        .page-viewer .share-menu-panel { position: fixed; top:calc(64px + env(safe-area-inset-top, 0px)); left:10px; width:min(300px, calc(100vw - 20px)); }
-        .page-viewer .workspace-menu-panel { position:fixed; top:calc(64px + env(safe-area-inset-top, 0px)); right:10px; width:min(260px, calc(100vw - 20px)); }
-
-        .page-viewer .mode-btn span {
-          position: absolute;
-          width: 1px;
-          height: 1px;
-          padding: 0;
-          margin: -1px;
-          overflow: hidden;
-          clip: rect(0, 0, 0, 0);
-          white-space: nowrap;
-          border: 0;
-        }
 
         .page-viewer #main-area {
           display: block;
@@ -4776,126 +4013,12 @@ html:has(> body.page-viewer) {
         .page-viewer #viewport { height: 100%; }
 
         .page-viewer #project-hierarchy-editor { margin: 8px 0; padding: 0 12px; }
-
-        .page-viewer #viewport-view-control {
-          top: 8px;
-          right: 8px;
-        }
-
-        /* The menus' panels above are position: fixed, but the toolbar's backdrop-filter made the toolbar their
-           containing block, and the toolbar's own overflow (it scrolls sideways here) clipped them away: View, Share
-           and Workspace opened onto nothing, and a tap meant for them reached the 3D view. Without the filter the
-           viewport holds them again, and the toolbar's level puts them over the two sheets (40 and 41). */
-        .page-viewer #top-toolbar {
-          backdrop-filter: none;
-          background: rgba(4, 22, 32, 0.97);
-          z-index: 45;
-        }
-
-        .page-viewer .view-menu-panel,
-        .page-viewer .share-menu-panel,
-        .page-viewer .workspace-menu-panel {
-          max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px));
-          overflow-y: auto;
-        }
-
-        /* The dock sat at the foot of the 3D view, under the open sheet or, with both sheets shut, under their reopen
-           tabs: its buttons could not be tapped. It stays above the tabs, and above a sheet when one is open. From the
-           top: the mode banner, the view toggles in a column, then at the foot the compass and scale over the tools.
-           With a sheet open the toggles, compass and scale wait for it to shut: the sheet leaves them no room. */
-        .page-viewer #view-dock {
-          top: 8px;
-          left: 8px;
-          right: 8px;
-          bottom: 72px;
-          flex-direction: column;
-          flex-wrap: nowrap;
-          align-items: flex-start;
-          justify-content: flex-end;
-          gap: 6px;
-        }
-        .page-viewer #dock-row { display: contents; }
-        .page-viewer #banner-slot { order: -2; flex-basis: auto; align-self: stretch; }
-        .page-viewer #hud-controls {
-          order: -1;
-          flex-direction: column;
-          flex-wrap: nowrap;
-          min-height: 0;
-          overflow-y: auto;
-          scrollbar-width: none;
-          margin: 0 0 auto;
-          max-width: none;
-          justify-content: flex-start;
-        }
-        .page-viewer #hud-controls .hud-btn {
-          flex: none;
-          flex-direction: column;
-          justify-content: center;
-          gap: 2px;
-          width: 60px;
-          min-height: 46px;
-          padding: 4px 2px;
-          font-size: var(--ci-text-min);
-        }
-        .page-viewer #hud-controls .hud-btn svg { width: 17px; height: 17px; }
-        .page-viewer #tool-dock { order: 1; flex: none; align-self: center; margin: 0; }
-        .page-viewer #tool-dock .hud-icon-btn { min-width: 48px; padding-inline: 4px; }
-        .page-viewer #coord-readout { display: none; }
-        /* Messages ("Tap two points", "Check 1 of 3") read above the tools, beside the compass. */
-        .page-viewer #hud-info { top: auto; left: auto; right: 8px; bottom: 142px; max-width: 180px; }
-
-        .page-viewer #main-area:has(> #sidebar:not(.collapsed)) #hud-controls,
-.page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #hud-controls { display: none; }
-
-        .page-viewer #main-area:has(> #sidebar:not(.collapsed)) #view-dock,
-        .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #view-dock {
-          bottom: calc(min(58vh, 500px) + 8px);
-        }
-
-        .page-viewer #main-area:has(> #sidebar:not(.collapsed)) #world-hud,
-        .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #world-hud {
-          display: none;
-        }
       }
 
       /* ── A short screen (a phone held sideways, at any width): toggles along the top, compass and tools along the
          foot ── */
-      @media (max-height: 500px) {
-        .page-viewer #view-dock {
-          top: 8px;
-          display: grid;
-          grid-template-columns: auto minmax(0, 1fr);
-          grid-template-rows: auto minmax(0, 1fr) auto;
-          grid-template-areas: "views views" "banner banner" "hud tools";
-          column-gap: 8px;
-        }
-        .page-viewer #dock-row { display: contents; }
-        /* The margin clears the drawer's tab on the left edge. */
-        /* With both drawers open the view is narrower than the row, which then scrolls inside it. */
-        .page-viewer #hud-controls { grid-area: views; justify-self: start; align-self: start; flex-direction: row; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin: 0 0 0 40px; max-width: calc(100% - 40px); }
-        .page-viewer #hud-controls .hud-btn {
-          flex: none;
-          flex-direction: column;
-          justify-content: center;
-          gap: 2px;
-          width: 56px;
-          min-height: 44px;
-          padding: 3px 2px;
-          font-size: var(--ci-text-min);
-        }
-        .page-viewer #banner-slot { grid-area: banner; align-self: start; }
-        .page-viewer #world-hud { grid-area: hud; align-self: end; }
-        .page-viewer #tool-dock { grid-area: tools; align-self: end; justify-self: center; margin: 0; }
-        .page-viewer #coord-readout { display: none; }
-        .page-viewer #hud-info { top: auto; left: auto; right: 8px; bottom: 82px; max-width: 200px; }
-        .page-viewer #hud-info:not(.is-message) { display: none; }
-      }
 
       /* The smallest phones held sideways have no room for the tools and the Move bar with a sheet open: the bar wins. */
-      @media (max-height: 500px) and (max-width: 720px) {
-        .page-viewer #main-area:has(> #sidebar:not(.collapsed)) #viewport:has(#banner-slot > :not([hidden])) #tool-dock,
-        .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #viewport:has(#banner-slot > :not([hidden])) #tool-dock { display: none; }
-      }
 
       /* ── A thing's More details: what it is, in Companion Memory's Thing fields (src/viewer/object-details-panel.ts) ── */
       .page-viewer .details-origin { margin: -2px 0 8px; }
@@ -4945,38 +4068,6 @@ html:has(> body.page-viewer) {
       .page-viewer .own-field-add { display: flex; gap: 4px; align-items: center; margin-top: 8px; }
       .page-viewer .own-field-add select.details-input { flex: 0 0 auto; }
 
-      /* ── Room map: the schematic plan over the 3D view (src/viewer/map-panel.ts). Above the object chips. ── */
-      .page-viewer .schematic-map-panel {
-        position: absolute;
-        top: 10px;
-        left: 10px;
-        width: max(min(46%, 540px), min(360px, calc(100% - 20px)));
-        height: min(64%, 500px);
-        z-index: 1000002;
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-        background: rgba(8,24,32,0.96);
-        border: 1px solid rgba(114,221,212,0.28);
-        border-radius: 5px;
-        box-shadow: 0 8px 32px rgba(0,0,0,0.6);
-      }
-      .page-viewer .schematic-map-panel[hidden] { display: none; }
-      .page-viewer .schematic-map-header { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
-      .page-viewer .schematic-map-title { flex: 1 0 auto; color: var(--ci-paper); font-size: var(--ci-text-min); font-weight: 800; white-space: nowrap; }
-      .page-viewer .schematic-map-scope { min-height: 26px; padding: 0 26px 0 8px; font-size: var(--ci-text-min); background-position: right 6px center; }
-      .page-viewer .schematic-map-header .job-btn { padding: 4px 7px; }
-      .page-viewer .schematic-map-header .job-btn.active { background: rgba(114,221,212,0.32); color: #fff; }
-      .page-viewer .schematic-map-canvas { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; }
-      .page-viewer .schematic-map-canvas:active { cursor: grabbing; }
-      .page-viewer .schematic-map-panel.is-adding .schematic-map-canvas { cursor: crosshair; }
-      .page-viewer .schematic-map-canvas svg { display: block; user-select: none; -webkit-user-select: none; }
-      .page-viewer .schematic-map-canvas .map-object { cursor: pointer; }
-      .page-viewer .schematic-map-status,
-      .page-viewer .schematic-map-notes { padding: 5px 9px; color: var(--ci-muted); font-size: var(--ci-text-min); line-height: 1.4; }
-      .page-viewer .schematic-map-notes { color: #ffcc80; border-top: 1px solid rgba(255,255,255,0.06); }
-      .page-viewer .schematic-map-notes[hidden] { display: none; }
-
       /* ── Naming an object added by hand (src/viewer/object-prompt.ts) ── */
       .page-viewer .add-object-prompt {
         position: absolute;
@@ -4996,10 +4087,6 @@ html:has(> body.page-viewer) {
       .page-viewer .add-object-row { display: flex; gap: 6px; }
       .page-viewer .add-object-row .details-input { min-height: 30px; }
       .page-viewer .add-object-quick { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
-
-      @media (max-width: 720px) {
-        .page-viewer .schematic-map-panel { top: 8px; left: 8px; right: 8px; width: auto; height: 46%; }
-      }
 
       /* iOS Safari zooms the page into a focused field whose text is under 16px. The viewport tag used to
          stop that (a page that cannot scale cannot zoom in); now that pinch-zoom is on, only the size does.
@@ -5040,7 +4127,7 @@ html:has(> body.page-viewer) {
       .page-viewer #mac-splat button:disabled { opacity: 0.45; cursor: default; }
 
       /* A splat made on this phone: the splat alone, with its own bar (src/viewer/solved-splat.ts). */
-      body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #hud-info, #view-dock, #world-hud, #hud-controls) {
+      body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #view-dock, #world-hud) {
         display: none !important;
       }
       .page-viewer #solved-splat-bar {
@@ -5350,13 +4437,13 @@ html:has(> body.page-viewer) {
    Stacking over the 3D view: object chips (below 999,999), then a measurement's readout (999,999), then the info cards
    (1,000,000), then the docks, tool panels and prompts (from 1,000,001), so no card can cover a tool. */
 .page-viewer .viewer-measure-label {
-  position: absolute; left: var(--label-x); top: var(--label-y); transform: translate(-50%,-130%); padding: 3px 9px; border-radius: 3px;
-  background: rgba(255,214,0,0.92); color: #1a1500; font-size: 12px; font-weight: 800;
+  position: absolute; left: var(--label-x); top: var(--label-y); transform: translate(-50%,-130%); padding: 5px 12px; border-radius: 999px;
+  background: var(--scan-hud-glass); color: var(--foreground); font: 600 14px/20px var(--font-sans); font-variant-numeric: tabular-nums;
   pointer-events: none; z-index: 999999; white-space: nowrap;
 }
 .page-viewer .measure-area-label {
-  position: absolute; left: var(--label-x); top: var(--label-y); transform: translate(-50%,-50%); padding: 2px 7px; border-radius: 3px;
-  background: rgba(8,28,38,0.9); color: #b8fff7; font-size: 11px; font-weight: 700;
+  position: absolute; left: var(--label-x); top: var(--label-y); transform: translate(-50%,-50%); padding: 3px 9px; border-radius: 999px;
+  background: var(--scan-hud-glass); color: var(--foreground); font: 600 13px/18px var(--font-sans); font-variant-numeric: tabular-nums;
   pointer-events: none; z-index: 999999; white-space: nowrap;
 }
 
@@ -5366,9 +4453,6 @@ html:has(> body.page-viewer) {
 .page-viewer .is-dim { opacity: 0.6; }
 .page-viewer .vu-min-w-0 { min-width: 0; }
 .page-viewer .label3d { left: var(--label-x); top: var(--label-y); z-index: var(--label-z); }
-.page-viewer .timeline-range-fill { left: var(--fill-left, 0); width: var(--fill-width, 100%); }
-.page-viewer #compass-arrow { transform: translateX(-50%) rotate(var(--compass-rad, 0rad)); }
-.page-viewer #scale-bar.is-measured { width: var(--scale-bar-width); }
 .page-viewer .is-flash-ok { color: #66bb6a !important; }
 .page-viewer .is-flash-error { color: #ef9a9a !important; }
 .page-viewer .vu-save-status.is-error { color: #ef9a9a; }
@@ -6581,69 +5665,6 @@ html:has(:where(.page-smoke)), .page-smoke {
 .page-viewer .copy-fallback-close { color: var(--ci-paper); }
 .page-agents .copy-fallback-close { color: var(--paper); }
 
-/* ── "Open on another device", in the Share menu. ── */
-/* With a code open the menu is taller than a short window: it scrolls at every width, as it does on a phone. */
-.page-viewer .share-menu-panel { max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px)); overflow-y: auto; }
-.page-viewer .share-entry-label svg { vertical-align: -2px; }
-.page-viewer .share-device { display: grid; gap: 8px; padding: 4px 2px 8px; }
-.page-viewer .share-device[hidden] { display: none; }
-.page-viewer .share-device .qr-plate { justify-self: center; width: min(100%, 260px); }
-.page-viewer .share-device .qr-plate svg { max-width: 240px; margin: 0 auto; }
-.page-viewer .share-device-note { color: var(--ci-muted); font-size: 11px; line-height: 1.45; }
-.page-viewer .share-device-note[data-tone="check"] { color: #ffc15e; }
-.page-viewer .share-device-url { display: block; color: var(--ci-mint); font-size: 10.5px; line-height: 1.4; overflow-wrap: anywhere; user-select: all; }
-.page-viewer .share-device-copy {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 44px;
-  border: 1px solid rgba(114,221,212,0.45);
-  border-radius: 5px;
-  background: rgba(114,221,212,0.12);
-  color: var(--ci-mint);
-  font-size: 11px;
-  font-weight: 800;
-  cursor: pointer;
-}
-
-/* ── Help: how to move around, and what the colours in the 3D view mean (viewer.html #help-menu) ── */
-.page-viewer #help-menu { position: relative; z-index: 51; }
-.page-viewer #help-menu > summary { display: flex; align-items: center; justify-content: center; min-height: 38px; min-width: 38px; padding: 0 10px; border: 1px solid var(--ci-line); border-radius: 5px; background: rgba(255,255,255,0.035); color: var(--ci-paper); cursor: pointer; font-size: 10px; font-weight: 800; list-style: none; }
-.page-viewer #help-menu > summary::-webkit-details-marker { display: none; }
-.page-viewer #help-menu[open] > summary { border-color: rgba(114,221,212,.42); background: rgba(114,221,212,.1); }
-.page-viewer .help-menu-panel { position: absolute; top: calc(100% + 8px); right: 0; width: 290px; max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px)); overflow-y: auto; padding: 12px; border: 1px solid rgba(114,221,212,.26); border-radius: 5px; background: var(--ci-deep); box-shadow: 0 16px 36px rgba(0,0,0,.34); color: var(--ci-paper); font-size: 12px; line-height: 1.45; }
-.page-viewer .help-menu-heading { display: block; margin: 0 0 8px; color: var(--ci-muted); font-size: 9px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
-.page-viewer .help-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; margin: 0 0 14px; }
-.page-viewer .help-list dt { color: var(--ci-mint); font-weight: 800; }
-.page-viewer .help-list dd { margin: 0; }
-.page-viewer .help-touch { display: none; }
-.page-viewer .help-key { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
-.page-viewer .help-key li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: center; }
-.page-viewer .help-swatch { justify-self: center; width: 18px; height: 12px; border-radius: 2px; }
-.page-viewer .help-swatch.is-bounds { border: 2px solid #4fc3f7; }
-.page-viewer .help-swatch.is-unsure { border: 1px solid rgba(255,183,77,0.9); background: rgba(255,183,77,0.3); }
-.page-viewer .help-swatch.is-photo { border: 2px solid #ffd54f; }
-.page-viewer .help-swatch.is-path { height: 3px; background: #ff8a65; }
-.page-viewer .help-swatch.is-anchor { width: 9px; height: 9px; border-radius: 50%; background: #ff5c5c; box-shadow: 8px 0 0 #ffffff; justify-self: start; }
-
-@media (pointer: coarse) {
-  .page-viewer .help-touch { display: inline; }
-  .page-viewer .help-mouse { display: none; }
-}
-
-/* A panel shown as a popover (wireMenuPanels, src/viewer/editor-layout.ts) is drawn in the top layer, past the top bar that
-   scrolls sideways and clips what is fixed inside it on iOS. The browser's own popover box is centred and fills every side:
-   it keeps the place each panel was given above, from the side it was given it. */
-.page-viewer :is(.help-menu-panel, .view-menu-panel, .workspace-menu-panel):popover-open { left: auto; bottom: auto; margin: 0; height: auto; }
-.page-viewer .share-menu-panel:popover-open { right: auto; bottom: auto; margin: 0; height: auto; }
-
-@media (max-width: 720px) {
-  .page-viewer #help-menu > summary { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 44px; min-width: 44px; min-height: 44px; padding: 0; font-size: var(--ci-text-min); font-weight: 700; line-height: 1.1; }
-  .page-viewer #help-menu > summary::after { content: none; }
-  .page-viewer #help-menu > summary::before { content: '?'; font-size: 15px; }
-  .page-viewer .help-menu-panel { position: fixed; top: calc(64px + env(safe-area-inset-top, 0px)); right: 10px; width: min(300px, calc(100vw - 20px)); }
-}
 /* ===== PAGE: xr-world (headset editor): help with icons, link to the flat editor ===== */
 .page-xr-world .panel {
   max-height: calc(100dvh - 88px);
@@ -6693,74 +5714,26 @@ html:has(:where(.page-smoke)), .page-smoke {
 
 /* Fingers need room: the Edit panel's controls, the scan rows and the inspector get full-size targets. */
 @media (pointer: coarse) {
-  .page-viewer :is(.view-menu-action, .view-toggle, #view-filter-objects, #view-mode-select, .copy-link-btn) { min-height: 44px; }
+  .page-viewer :is(.copy-link-btn) { min-height: 44px; }
   .page-viewer .tag-chip { min-height: 40px; padding: 0 12px; font-size: 12px; }
-  .page-viewer #catalogue-search { min-height: 40px; }
   .page-viewer .details-actions { flex-wrap: wrap; }
-  .page-viewer .scan-visible { width: 28px; height: 28px; margin: 0; }
-  /* The row's first column grows with the box, or the name starts against it. */
-  .page-viewer .scan-item { grid-template-columns: 28px minmax(0, 1fr) auto; padding-inline: 12px; }
 }
 
 /* On a short screen (a phone on its side) a menu scrolls rather than running off the foot of it. */
-@media (min-width: 721px) and (max-height: 640px) {
-  .page-viewer :is(.view-menu-panel, .share-menu-panel, .workspace-menu-panel) {
-    max-height: calc(100dvh - 72px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-}
 
 /* The page reaches under a phone's notch and home bar (viewport-fit=cover): controls stay clear of both. */
-@media (max-width: 720px) {
-  .page-viewer #view-dock { bottom: calc(72px + env(safe-area-inset-bottom)); }
-}
-@media (min-width: 721px) and (max-height: 500px) {
-  .page-viewer #view-dock {
-    left: max(10px, env(safe-area-inset-left));
-    right: max(10px, env(safe-area-inset-right));
-    bottom: max(12px, env(safe-area-inset-bottom));
-  }
-}
 
 /* Fit all five toggles above the compass on a short upright phone. */
-@media (min-height: 501px) and (max-height: 610px) and (max-width: 720px) {
-  .page-viewer #hud-controls { gap: 3px; }
-  .page-viewer #hud-controls .hud-btn { min-height: 44px; padding-block: 2px; gap: 1px; line-height: 1.1; }
-}
 
 /* A small phone held sideways: the two drawer buttons go to the corners and the tools sit between them. */
-@media (max-height: 500px) and (max-width: 720px) {
-  .page-viewer #view-dock { bottom: calc(10px + env(safe-area-inset-bottom)); }
-  .page-viewer #tool-dock { grid-column: 1 / -1; max-width: calc(100% - 252px); flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; }
-  .page-viewer #tool-dock .hud-icon-btn { flex: none; }
-  .page-viewer #hud-controls { margin-left: 0; }
-  .page-viewer #world-hud { display: none; }
-}
 
 /* The Area panel stays clear of the view toggles, so labels can still be hidden while picking points. */
-@media (max-width: 720px) {
-  .page-viewer #measure-area-panel { left: 76px; max-width: calc(100% - 84px); }
-}
-@media (max-height: 500px) {
-  .page-viewer #measure-area-panel { top: 60px; left: 10px; max-height: calc(100% - 160px); min-height: 0; max-width: calc(100% - 20px); }
-}
-@media (max-height: 500px) and (max-width: 720px) {
-  .page-viewer #measure-area-panel { max-height: calc(100% - 132px); }
-}
 
 /* The readout, the Room map, the Area panel and the photo viewer stay clear of the tab a shut left panel leaves. */
 
 /* On a narrow tablet the metrics and both lines of the mark crowd out the Place. */
-@media (min-width: 721px) and (max-width: 810px) {
-  .page-viewer #top-toolbar-title > span:first-child { display: none; }
-  .page-viewer #top-toolbar { gap: 6px; }
-}
 
 /* The narrowest phones give the Place's name the wordmark's room. */
-@media (max-width: 410px) {
-  .page-viewer #top-toolbar-title { display: none; }
-}
 
 /* On a small screen the Move bar names the thing: the info card would only be in the way of its arrows. */
 
@@ -6911,7 +5884,7 @@ html:has(:where(.page-smoke)), .page-smoke {
    On a phone opened on a place's scan the editor's chrome gives way to the design's A19 to A22: the canvas fills the
    screen under a glass bar and four tools. The body carries page-scan too, for the redesign's tokens and components. */
 body.room-view-body { --rv-top: env(safe-area-inset-top, 0px); --rv-bottom: env(safe-area-inset-bottom, 0px); background: var(--background); overflow: hidden; }
-body.room-view-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #hud-info, #view-dock, #map-plane-panel, #measure-area-panel, #schematic-map-panel, #add-object-prompt, #loading-overlay, #solved-splat-bar, #banner-slot, #photo-viewer, .measure-area-label-corner) { display: none !important; }
+body.room-view-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #view-dock, #map-plane-panel, #add-object-prompt, #loading-overlay, #solved-splat-bar, #banner-slot, #photo-viewer) { display: none !important; }
 body.room-view-body #app, body.room-view-body #main-area { position: fixed; inset: 0; display: block; }
 body.room-view-body #viewport { position: absolute; inset: 0; }
 body.room-view-body #viewport canvas { width: 100% !important; height: 100% !important; }
@@ -7053,7 +6026,7 @@ body.room-view-body #measure-label { border-radius: var(--radius-full); padding:
 /* Line up by hand (A26, A26b; docs/factory/29-footprint-redesign/0013). A page over the editor: the plan of the place is
    the canvas and the room being moved is the one drawn as picked up. The editor's chrome gives way underneath. */
 body.line-up-body { overflow: hidden; }
-body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #hud-info, #view-dock, #map-plane-panel, #measure-area-panel, #schematic-map-panel, #add-object-prompt, #loading-overlay, #solved-splat-bar, #banner-slot, #photo-viewer, .measure-area-label-corner, #room-view) { display: none !important; }
+body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #view-dock, #map-plane-panel, #add-object-prompt, #loading-overlay, #solved-splat-bar, #banner-slot, #photo-viewer, #room-view) { display: none !important; }
 /* Cancel and Done take the same width so the title sits on the centre line. */
 .page-scan .line-up-bar { padding-right: 4px; }
 .page-scan .line-up-bar :is(.line-up-cancel, .line-up-done) { flex: none; min-width: 84px; }
@@ -7663,92 +6636,6 @@ body.page-viewer {
 .page-viewer :where(button, input, textarea, select) { font-family: inherit; }
 .page-viewer :where(summary, button, a):focus-visible { outline: 2px solid var(--ci-mint); outline-offset: -2px; }
 .page-viewer :where(*:not(svg)) { scrollbar-width: thin; scrollbar-color: #42616a transparent; }
-.page-viewer #top-toolbar {
-  gap: 10px; padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
-  background: var(--ci-ink); border-bottom: 1px solid var(--ci-line); box-shadow: none;
-}
-.page-viewer #top-toolbar-title {
-  display: flex; align-items: center; flex-direction: row; gap: .25em; padding-right: 14px;
-  min-width: 0; font-size: 16px; font-weight: 750; letter-spacing: -.035em; line-height: 1.15;
-  text-transform: none; color: var(--ci-paper); white-space: nowrap;
-}
-.page-viewer #top-toolbar > .editor-symbol { color: var(--ci-mint); width: 23px; height: 23px; flex-shrink: 0; }
-.page-viewer #top-toolbar-title span:last-child { color: var(--ci-mint); }
-.page-viewer #toolbar-project-name { min-width: 0; font-size: var(--editor-type); }
-.page-viewer .toolbar-metrics { padding-inline: 4px; gap: 0; }
-.page-viewer .toolbar-metrics .toolbar-metric {
-  flex-direction: row; gap: 5px; background: transparent; height: auto; min-height: 20px;
-  font-size: var(--editor-type); text-transform: none; letter-spacing: 0; line-height: 1.25;
-  color: var(--ci-muted); font-weight: 500; border: 0; padding-inline: 12px; min-width: auto;
-}
-.page-viewer .toolbar-metrics strong { font-size: inherit; font-weight: 700; font-variant-numeric: tabular-nums; }
-.page-viewer .toolbar-metrics .toolbar-metric + .toolbar-metric { border-left: 1px solid var(--ci-line); border-radius: 0; }
-.page-viewer .toolbar-job-bar { order: 1; margin: 0 0 0 4px; }
-.page-viewer #toolbar-session-actions { gap: 4px; }
-.page-viewer #top-toolbar details > summary {
-  display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 7px;
-  min-height: var(--editor-hit); padding: 0 11px; border: 1px solid transparent;
-  background: transparent; color: var(--ci-paper); border-radius: 7px;
-  font-size: var(--editor-type); letter-spacing: 0; font-weight: 600; text-transform: none;
-}
-.page-viewer #top-toolbar details > summary::before,
-.page-viewer #top-toolbar details > summary::after { content: none; }
-.page-viewer #top-toolbar details > summary svg { width: 18px; height: 18px; }
-.page-viewer #top-toolbar details[open] > summary, .page-viewer #top-toolbar details > summary:hover { background: var(--ci-panel-2); }
-.page-viewer #top-toolbar #share-menu > summary { background: var(--ci-mint); color: var(--ci-ink); font-weight: 750; }
-.page-viewer #top-toolbar #share-menu > summary:hover { background: #ddf3ec; }
-.page-viewer #top-toolbar :is(.place-menu-panel, .view-menu-panel, .help-menu-panel, .share-menu-panel, .workspace-menu-panel) {
-  background: var(--ci-deep); border: 1px solid #395963; border-radius: 10px; color: var(--ci-paper);
-  width: min(340px, calc(100vw - 20px)); padding: 14px; overflow-y: auto; overflow-wrap: anywhere;
-  max-height: calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-  box-shadow: 0 12px 36px #01141980; overscroll-behavior: contain;
-}
-.page-viewer #top-toolbar :is(.view-menu-heading, .help-menu-heading, .workspace-menu-heading, .share-menu-heading) {
-  font-size: 15px; text-transform: none; letter-spacing: -.02em; color: var(--ci-paper); margin: 4px 0 8px;
-}
-.page-viewer #top-toolbar :is(.workspace-menu-link,.share-entry) {
-  border: 0; border-top: 1px solid var(--ci-line); border-radius: 0; padding: 11px 4px;
-  background: transparent; gap: 4px; font-size: var(--editor-type); line-height: 1.4;
-}
-.page-viewer #top-toolbar :is(.share-entries,.workspace-menu-panel) { gap: 0; }
-.page-viewer #top-toolbar :is(.workspace-menu-link,.share-entry):hover:not(:disabled) { background: var(--ci-panel-2); }
-.page-viewer #top-toolbar :is(.workspace-menu-link small,.share-entry-note,.help-list dd,.help-key,.view-layer-reason) {
-  font-size: var(--editor-type); font-weight: 500; line-height: 1.45; color: var(--ci-muted);
-}
-.page-viewer #top-toolbar :is(.view-toggle,.view-menu-action,.view-mode-row,.share-entry-label,.help-list dt) {
-  font-size: var(--editor-type); font-weight: 650; line-height: 1.35;
-}
-.page-viewer #top-toolbar :is(.view-toggle,.view-menu-action) { min-height: var(--editor-hit); }
-.page-viewer #top-toolbar .view-toggle.is-disabled { color: var(--ci-muted); }
-.page-viewer #top-toolbar .view-mode-row > :is(input,select) { width: 54%; min-width: 0; }
-.page-viewer #top-toolbar .view-layer-reason { margin: -4px 20px 7px 0; }
-.page-viewer .view-layer-list { border-bottom: 1px solid var(--ci-line); padding-bottom: 6px; margin-bottom: 12px; }
-
-/* The place menu: the places, the open one ticked (src/viewer/place-menu.ts). */
-.page-viewer #place-menu { position: relative; z-index: 52; min-width: 0; }
-.page-viewer #top-toolbar #place-menu > summary {
-  min-width: 0; max-width: 260px; justify-content: space-between; gap: 8px; padding-inline: 12px 8px;
-  border-color: var(--ci-line); background: var(--ci-panel); font-weight: 650; list-style: none; cursor: pointer;
-}
-.page-viewer #top-toolbar #place-menu > summary::-webkit-details-marker { display: none; }
-.page-viewer #top-toolbar #place-menu[open] > summary, .page-viewer #top-toolbar #place-menu > summary:hover { background: var(--ci-panel-2); }
-.page-viewer #top-toolbar #place-menu > summary svg { width: 16px; height: 16px; color: var(--ci-muted); }
-.page-viewer .place-menu-panel { position: absolute; top: calc(100% + 8px); left: 0; }
-.page-viewer .place-menu-panel:popover-open { right: auto; bottom: auto; margin: 0; height: auto; }
-.page-viewer .place-menu-list { display: grid; margin: 0; padding: 0; list-style: none; }
-.page-viewer :is(.place-menu-row,.place-menu-settings) {
-  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 7px 10px;
-  border: 0; border-radius: 8px; background: transparent; color: var(--ci-paper); font: inherit; text-align: left; cursor: pointer;
-}
-.page-viewer :is(.place-menu-row,.place-menu-settings):hover, .page-viewer .place-menu-row[aria-current] { background: var(--ci-panel-2); }
-.page-viewer .place-menu-main { display: grid; gap: 1px; min-width: 0; margin-right: auto; }
-.page-viewer .place-menu-name { font-size: 14px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
-.page-viewer .place-menu-meta { color: var(--ci-muted); }
-.page-viewer .place-menu-open { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--ci-mint); font-weight: 650; }
-.page-viewer .place-menu-role { flex: none; padding: 3px 10px; border-radius: 999px; background: var(--ci-ink); font-weight: 600; }
-.page-viewer .place-menu-heading { margin: 10px 10px 4px; color: var(--ci-muted); font-weight: 650; }
-.page-viewer .place-menu-settings { margin-top: 8px; border-top: 1px solid var(--ci-line); border-radius: 0 0 8px 8px; font-weight: 650; }
-.page-viewer .place-menu-settings svg { width: 18px; height: 18px; color: var(--ci-mint); }
 .page-viewer :is(.edit-section,.project-hierarchy-card) { background: transparent; border: 0; padding: 0; border-radius: 0; }
 .page-viewer .edit-section + .edit-section { padding-top: 15px; border-top: 1px solid var(--ci-line); }
 .page-viewer :is(.edit-section-title, .project-hierarchy-heading strong, .layer-tool-name) {
@@ -7763,12 +6650,12 @@ body.page-viewer {
   color: var(--ci-paper); font-family: inherit; line-height: 1.4; border-radius: 6px; padding: 7px 9px;
 }
 .page-viewer select.ci-select { padding-right: 32px; text-overflow: ellipsis; }
-.page-viewer :is(.job-btn, .view-menu-action, .sidebar-tool, .transform-btn, .scan-item button) {
+.page-viewer :is(.job-btn, .sidebar-tool, .transform-btn, .scan-item button) {
   border-radius: 6px; background-color: var(--ci-panel-2); border-color: #40606a;
   color: var(--ci-paper); font-weight: 650; letter-spacing: 0; text-transform: none;
   font-size: var(--editor-type); line-height: 1.32; min-height: var(--editor-hit); white-space: normal;
 }
-.page-viewer :is(.job-btn, .view-menu-action, .transform-btn, .scan-item button):enabled:hover {
+.page-viewer :is(.job-btn, .transform-btn, .scan-item button):enabled:hover {
   color: var(--ci-mint); border-color: var(--ci-mint); background: #20454c;
 }
 .page-viewer :is(#review-comment-submit,.placeholder-action,.processing-step .job-btn,.job-btn.primary) {
@@ -7789,7 +6676,7 @@ body.page-viewer {
 .page-viewer .scan-item.active { background: var(--ci-panel-2); box-shadow: none; border-color: transparent; }
 .page-viewer .scan-name { font-size: var(--editor-type); color: var(--ci-paper); font-weight: 650; }
 .page-viewer .scan-item { padding: 15px 12px; gap: 9px; }
-.page-viewer .scan-visible, .page-viewer input[type=checkbox] { accent-color: var(--ci-mint); }
+.page-viewer input[type=checkbox] { accent-color: var(--ci-mint); }
 .page-viewer .layer-tool { border-color: var(--ci-line); background: transparent; }
 .page-viewer .catalogue-field > span { text-transform: none; letter-spacing: 0; color: var(--ci-muted); font-weight: 600; }
 
@@ -7800,72 +6687,9 @@ body.page-viewer {
 .page-viewer #viewer-placeholder-text { font-size: clamp(19px, 2vw, 24px); line-height: 1.25; font-weight: 650; color: var(--ci-paper); letter-spacing: -.025em; }
 .page-viewer #viewer-placeholder-hint { font-size: 14px; color: var(--ci-muted); line-height: 1.5; max-width: 360px; }
 .page-viewer #viewer-placeholder .placeholder-action { margin-top: 8px; padding: 11px 18px; border-radius: 7px; font-size: 14px; }
-.page-viewer #viewport:has(#viewer-placeholder:not(.is-hidden)) :is(#tool-dock,#hud-controls,#world-hud) { display: none; }
-.page-viewer #viewport :is(#hud-info, #coord-readout, #scale-widget, #compass-widget, #tool-dock, #measure-area-panel) {
-  color: var(--ci-paper); background: #0e2b34f5; border: 1px solid #34555d; box-shadow: none; backdrop-filter: none;
-}
-.page-viewer #hud-info { font-size: var(--editor-type); line-height: 1.45; border-radius: 7px; }
-.page-viewer #tool-dock { border-radius: 9px; gap: 3px; }
-.page-viewer #tool-dock .hud-icon-btn, .page-viewer #hud-controls .hud-btn {
-  color: var(--ci-paper); background: transparent; font-weight: 600; font-size: var(--editor-type);
-  border-color: transparent; border-radius: 6px; line-height: 1.2; letter-spacing: 0; text-transform: none;
-}
-.page-viewer #hud-controls .hud-btn { background: var(--ci-panel); border-color: #34555d; }
-.page-viewer #hud-controls .hud-btn svg { height: 16px; width: 16px; }
-.page-viewer #hud-controls .hud-btn:is(.active,[aria-pressed=true]), .page-viewer #tool-dock .hud-icon-btn[aria-pressed=true] {
-  background: var(--ci-mint); color: var(--ci-ink); border-color: var(--ci-mint);
-}
-.page-viewer #hud-controls .hud-btn.is-dim { opacity: 1; color: var(--ci-muted); }
-.page-viewer #tool-dock .hud-icon-btn:hover, .page-viewer #hud-controls .hud-btn:hover { background: #244e57; color: var(--ci-paper); }
-.page-viewer #world-hud :is(#coord-readout,#scale-label) { font-family: inherit; color: var(--ci-muted); font-size: var(--ci-text-min); font-variant-numeric: tabular-nums; }
-.page-viewer #world-hud #compass-widget { width: 56px; height: 56px; }
-@media (max-width: 1140px) {
-  .page-viewer .toolbar-metrics { display: none; }
-}
-@media (min-width: 721px) and (max-width: 860px) {
-  .page-viewer #top-toolbar-title { display: none; }
-  .page-viewer #toolbar-project-name { max-width: 125px; }
-}
-@media (max-width: 720px) {
-  .page-viewer #top-toolbar {
-    padding-inline: max(8px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-right));
-    gap: 3px; overflow: visible; min-height: calc(58px + env(safe-area-inset-top)); backdrop-filter: none;
-  }
-  .page-viewer #top-toolbar-title { padding: 0 5px 0 0; font-size: 16px; }
-  .page-viewer #top-toolbar > .editor-symbol { width: 20px; height: 20px; margin-inline: 2px; }
-  .page-viewer #place-menu { flex: 1 1 auto; }
-  .page-viewer #top-toolbar #place-menu > summary { width: auto; min-width: 44px; max-width: none; padding: 0 6px 0 9px; gap: 2px; }
-  .page-viewer #top-toolbar #place-menu > summary #toolbar-project-name { position: static; width: auto; height: auto; clip-path: none; text-overflow: ellipsis; }
-  .page-viewer #top-toolbar #place-menu > summary svg { width: 16px; height: 16px; }
-  .page-viewer #toolbar-project-name { min-width: 0; max-width: none; }
-  .page-viewer #toolbar-session-actions { flex: 0 0 auto; gap: 1px; }
-  .page-viewer #toolbar-spacer { display: none; }
-  .page-viewer #top-toolbar details > summary { flex: none; width: 44px; min-width: 44px; padding: 0; height: 44px; gap: 0; }
-  .page-viewer #top-toolbar details > summary span {
-    position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap;
-  }
-  .page-viewer #top-toolbar details > summary svg { width: 21px; height: 21px; }
-  .page-viewer #top-toolbar :is(.place-menu-panel,.view-menu-panel,.help-menu-panel,.workspace-menu-panel,.share-menu-panel) {
-    position: fixed; inset: calc(64px + env(safe-area-inset-top)) 10px auto auto;
-    width: min(380px, calc(100vw - 20px)); padding: 16px;
-    /* Keep the lower view available to dismiss a menu by touch, even when View has many layers. */
-    max-height: min(50dvh, calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
-  }
-  .page-viewer #top-toolbar .place-menu-panel { inset-inline: 10px auto; }
-  .page-viewer #hud-controls .hud-btn { width: 68px; }
-  .page-viewer #hud-controls { gap: 5px; }
-  .page-viewer #tool-dock { width: min(440px, calc(100vw - 24px)); gap: 1px; padding: 5px; justify-content: space-evenly; }
-  .page-viewer #tool-dock .hud-icon-btn { padding-inline: 3px; min-width: 44px; flex: 1 1 auto; }
-  .page-viewer #view-dock { left: 12px; right: 12px; }
-}
 @media (max-width: 379px) {
-  .page-viewer #top-toolbar-title { display: none; }
-  .page-viewer #top-toolbar #place-menu > summary svg { display: none; }
   .page-viewer .processing-step { grid-template-columns: 1fr; }
   .page-viewer .processing-step .job-btn { justify-self: start; }
-}
-@media (max-width: 720px) and (max-height: 500px) {
-  .page-viewer #tool-dock { max-width: calc(100vw - 184px); }
 }
 
 /* The scene picker shares the catalogue's dimensions and the viewer's colour tokens. */
@@ -7959,12 +6783,6 @@ body.page-viewer {
 #sa-layer .sa-display small { color:#a5e4dc; font-size:12px; }
 #sa-layer .sa-display.sa-preview { border: 2px dashed #ffcf81; }
 #sa-layer .sa-display.sa-preview::before { content: "Preview"; font-weight: 700; font-size: 11px; color:#ffcf81; }
-.page-viewer #top-toolbar .toolbar-metric.jobs.is-active { background: transparent; }
-.page-viewer #hud-controls .hud-btn.active { background: #244d50; color: var(--ci-mint); border-color: #46706e; }
-@media (max-width: 420px) {
-  .page-viewer #top-toolbar > .editor-symbol { display: none; }
-  .page-viewer #top-toolbar #place-menu > summary svg { display: none; }
-}
 /* The activity feed reserves a single line for its time and a full line for each result. */
 .page-viewer #btn-queue-job { margin-top: 8px; }
 .page-viewer .layer-tool-body .vu-link-flex-center:not([hidden]) {
@@ -8002,7 +6820,7 @@ body.page-viewer {
 }
 
 /* ---- words on controls: 36 px with a mouse, 32 in a row and 48 on a touch screen. An outline means it can be pressed. */
-.page-viewer .ed-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 8px; height: 36px; margin: 0; padding: 0 12px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--foreground); font: var(--ed-control); letter-spacing: 0; white-space: nowrap; cursor: pointer; }
+.page-viewer .ed-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 8px; height: 36px; margin: 0; padding: 0 12px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--foreground); font: var(--ed-control); letter-spacing: 0; white-space: nowrap; text-decoration: none; cursor: pointer; }
 .page-viewer .ed-btn:hover { background: var(--popover); }
 .page-viewer .ed-btn svg { flex: none; }
 .page-viewer .ed-btn.is-line { border-color: var(--scan-control-line); }
@@ -8029,6 +6847,146 @@ body.page-viewer {
 .page-viewer #sidebar-grip { right: -4px; }
 .page-viewer #details-grip { left: -4px; }
 .page-viewer .ed-grip:is(:hover, :focus-visible) { background: linear-gradient(var(--scan-control-line) 0 0) center / 2px 100% no-repeat; }
+
+/* ---- the top bar: nothing in it moves when a panel opens or closes. In a narrow window the search gives way first, then the
+   job's words. The place's name doesn't. */
+.page-viewer #top-toolbar { position: relative; z-index: 50; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 4px; height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 env(safe-area-inset-left); background: var(--background); border-bottom: 1px solid var(--ed-line); color: var(--foreground); font: var(--ed-body); letter-spacing: 0; }
+.page-viewer #bar-place { flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 4px; width: 336px; padding: 0 8px 0 16px; }
+.page-viewer #bar-place > .editor-symbol { flex: none; color: var(--primary); }
+.page-viewer #place-menu { position: relative; min-width: 0; margin-right: auto; }
+.page-viewer #top-toolbar summary, .page-viewer #show-menu > summary { list-style: none; cursor: pointer; }
+.page-viewer #top-toolbar summary::-webkit-details-marker, .page-viewer #show-menu > summary::-webkit-details-marker { display: none; }
+.page-viewer .toolbar-project { box-sizing: border-box; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 36px; padding: 0 6px 0 8px; border-radius: 8px; font: var(--ed-name); letter-spacing: -0.015em; }
+.page-viewer .toolbar-project:hover, .page-viewer [open] > .toolbar-project { background: var(--popover); }
+.page-viewer .toolbar-project svg { flex: none; width: 18px; height: 18px; color: var(--muted-foreground); }
+.page-viewer #toolbar-project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-viewer #toolbar-spacer { flex: 1 1 0; }
+.page-viewer #find-box { position: relative; flex: 0 100 320px; min-width: 120px; margin-left: 4px; }
+.page-viewer .ed-find { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--card); cursor: text; }
+.page-viewer .ed-find:focus-within { outline: 2px solid var(--ring); }
+.page-viewer .ed-find svg { flex: none; color: var(--muted-foreground); }
+.page-viewer .ed-find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--foreground); font: var(--ed-body); text-overflow: ellipsis; appearance: none; }
+.page-viewer .ed-find input::placeholder { color: var(--muted-foreground); opacity: 1; }
+.page-viewer .ed-find input::-webkit-search-cancel-button { display: none; }
+.page-viewer kbd { padding: 0 5px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--ed-line); font: 500 13px/18px var(--font-sans); color: var(--muted-foreground); }
+.page-viewer .ed-find:focus-within kbd { display: none; }
+.page-viewer #jobs-menu { flex: 0 10 auto; min-width: 48px; }
+.page-viewer #jobs-menu > summary { justify-content: flex-start; max-width: 100%; box-sizing: border-box; font-weight: 500; }
+.page-viewer #jobs-menu .ed-bar-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.page-viewer .ed-spin { flex: none; width: 16px; height: 16px; box-sizing: border-box; border: 2px solid var(--primary); border-right-color: transparent; border-radius: 50%; animation: ed-spin 1.1s linear infinite; }
+@keyframes ed-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .page-viewer .ed-spin { animation: none; } }
+.page-viewer #rest-menu { display: none; }
+
+/* ---- the menus, under their buttons */
+.page-viewer #top-toolbar > details, .page-viewer #show-menu { position: relative; flex: none; }
+.page-viewer #top-toolbar > #jobs-menu { flex: 0 10 auto; }
+.page-viewer [open] > summary.ed-btn { background: var(--popover); }
+.page-viewer .ed-menu { position: absolute; z-index: 52; box-sizing: border-box; min-width: 176px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 76px); margin: 0; padding: 6px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; border: 0; border-radius: 12px; background: var(--popover); color: var(--foreground); font: var(--ed-body); box-shadow: var(--ed-lift); }
+.page-viewer #top-toolbar .ed-menu { top: calc(100% + 8px); right: 0; }
+.page-viewer #top-toolbar :is(#place-menu, #find-box) .ed-menu { left: 0; right: auto; }
+.page-viewer #place-menu .ed-menu { width: 336px; }
+.page-viewer #find-results { width: 400px; }
+.page-viewer #jobs-list { width: 360px; }
+.page-viewer #help-menu .ed-menu { width: 320px; }
+.page-viewer #account-menu .ed-menu { width: 280px; }
+.page-viewer :is(.ed-menu, .ed-pop) .ed-btn:hover { background: var(--card); }
+.page-viewer :is(.ed-menu, .ed-pop) hr { height: 1px; margin: 6px 10px; border: 0; background: var(--ed-line); }
+.page-viewer :is(.ed-menu, .ed-pop) .ed-row { padding: 4px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
+.page-viewer :is(.ed-menu, .ed-pop) .ed-row + .ed-row::before, .page-viewer .ed-menu li + li > .ed-row::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--ed-line); }
+.page-viewer :is(.ed-menu, .ed-pop) .ed-row:is(.is-link, :has(.ed-row-main)):is(:hover, .is-on) { background: var(--card); }
+.page-viewer .ed-menu .ed-row.is-link { cursor: pointer; }
+.page-viewer .ed-menu .ed-pill { background: var(--background); }
+.page-viewer .ed-menu .ed-say { padding: 0 10px 6px; }
+.page-viewer .ed-menu .ed-facts { margin: 0 10px 4px; }
+.page-viewer .ed-menu .ed-facts > div { padding: 4px 0; border: 0; }
+.page-viewer .ed-menu .ed-group { padding: 8px 10px 0; }
+.page-viewer .ed-menu .ed-seg { margin: 2px 10px 6px; background: var(--background); }
+.page-viewer .ed-menu .ed-seg button[aria-pressed="true"] { background: var(--card); }
+.page-viewer .ed-menu .ed-seg button:disabled { opacity: 0.55; cursor: default; }
+.page-viewer .ed-menu .ed-line { min-height: 34px; padding: 0 10px; }
+.page-viewer .ed-menu ul { margin: 0; padding: 0; list-style: none; }
+.page-viewer .ed-menu .ed-row .ed-row-words { flex: 1; }
+.page-viewer .ed-now { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--primary); font: 600 13px/18px var(--font-sans); }
+.page-viewer .help-touch { display: none; }
+.page-viewer #account-menu a { text-decoration: none; }
+
+/* ---- over the foot of the view: the compass and the scale, one row of tools and over that what the tool in use asks */
+.page-viewer #view-dock { position: absolute; inset: auto 12px 12px; z-index: 1000001; display: grid; gap: 8px; pointer-events: none; container: view-dock / inline-size; }
+.page-viewer #dock-strips { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
+.page-viewer #dock-strips > :empty, .page-viewer #banner-slot:not(:has(> :not([hidden]))) { display: none; }
+.page-viewer #banner-slot { display: flex; justify-content: center; max-width: 100%; }
+.page-viewer #dock-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 8px; }
+.page-viewer :is(#banner-slot > *, #world-hud > *, #tool-dock) { pointer-events: auto; }
+.page-viewer #world-hud { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.page-viewer #compass-widget { position: relative; flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--scan-hud-glass); }
+.page-viewer #compass-widget::before { content: "N"; position: absolute; top: 2px; left: 50%; transform: translateX(-50%); font: 700 10px/12px var(--font-sans); color: var(--foreground); }
+.page-viewer #compass-arrow { position: absolute; left: 50%; top: 12px; width: 2px; height: 20px; border-radius: 1px; background: linear-gradient(var(--primary) 0 50%, var(--scan-control-line) 50% 100%); transform: translateX(-50%) rotate(var(--compass-rad, 0rad)); }
+.page-viewer #scale-widget { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 16px; background: var(--scan-hud-glass); font: 600 13px/18px var(--font-sans); white-space: nowrap; }
+.page-viewer #scale-bar { box-sizing: border-box; height: 8px; border: 2px solid var(--foreground); border-top: 0; }
+.page-viewer #scale-bar:not(.is-measured) { display: none; }
+.page-viewer #scale-bar.is-measured { width: var(--scale-bar-width); }
+.page-viewer #coord-readout { padding: 6px 10px; border-radius: 10px; background: var(--scan-hud-glass); font: var(--ed-second); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.page-viewer #placement-flag { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--popover); font: var(--ed-second); box-shadow: var(--ed-lift); }
+.page-viewer :is(#coord-readout, #placement-flag, .ed-strip, .ed-tool, #show-menu, #top-toolbar > *)[hidden] { display: none; }
+/* With nothing drawn there is nothing to measure or turn. Show stays: a splat can be opened from it. */
+.page-viewer #viewport:has(#viewer-placeholder:not(.is-hidden)) :is(#world-hud, #tool-dock > button) { display: none; }
+/* Where both don't fit on one line the compass and the scale go over the tools. */
+@container view-dock (max-width: 1159px) {
+  .page-viewer #dock-row { grid-template-columns: 1fr; justify-items: center; }
+  .page-viewer #world-hud { justify-self: start; }
+  .page-viewer #dock-row > #tool-dock { grid-column: 1; }
+}
+.page-viewer #tool-dock { grid-column: 2; display: flex; gap: 2px; padding: 4px; border-radius: 12px; background: var(--scan-hud-glass); box-shadow: inset 0 0 0 1px var(--ed-line); }
+.page-viewer .ed-tool { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 11px; border: 0; border-radius: 8px; background: none; color: var(--foreground); font: var(--ed-control); letter-spacing: 0; white-space: nowrap; cursor: pointer; }
+.page-viewer .ed-tool svg { flex: none; color: var(--muted-foreground); }
+.page-viewer .ed-tool:is(:hover, [aria-pressed="true"]), .page-viewer [open] > .ed-tool { background: var(--popover); }
+.page-viewer .ed-tool[aria-pressed="true"] svg { color: var(--primary); }
+.page-viewer :is(.ed-tool, #top-toolbar summary, #scale-widget):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.page-viewer #show-menu .ed-menu { right: 0; bottom: calc(100% + 12px); width: 336px; max-height: min(640px, calc(100dvh - 140px)); }
+.page-viewer #show-menu .ed-say:not(:empty) { margin-top: -6px; }
+.page-viewer .ed-menu .ed-line select { max-width: 60%; height: 28px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); font: var(--ed-row); text-align: right; cursor: pointer; }
+.page-viewer .ed-menu .ed-line select option { background: var(--popover); color: var(--foreground); }
+.page-viewer .ed-menu .ed-line:has(:disabled) > span { color: var(--muted-foreground); }
+.page-viewer .ed-menu .ed-switch { transform: scale(0.86); transform-origin: right center; }
+.page-viewer .ed-menu .ed-switch:disabled { opacity: 0.5; cursor: default; }
+.page-viewer .ed-menu .ed-fold > summary { min-height: 34px; padding: 0 10px; border-radius: 8px; }
+.page-viewer #show-more-on { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; color: var(--muted-foreground); }
+.page-viewer #show-more > summary::after { content: ""; flex: none; width: 7px; height: 7px; margin: 0 3px; border: solid var(--muted-foreground); border-width: 1.6px 1.6px 0 0; transform: rotate(45deg); }
+.page-viewer #show-more[open] > summary::after { transform: rotate(135deg); }
+.page-viewer #show-more > .ed-fold-body { gap: 0; padding: 0; }
+.page-viewer #show-ticks { max-height: 168px; overflow: hidden auto; }
+.page-viewer #show-ticks input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.page-viewer #measure-strip { flex-wrap: wrap; justify-content: center; }
+.page-viewer .ed-strip > span { padding: 4px 6px 4px 10px; }
+.page-viewer #measure-strip .ed-seg { flex: none; width: 170px; background: var(--background); }
+.page-viewer #measure-say { font: var(--ed-row); font-variant-numeric: tabular-nums; }
+.page-viewer .ed-strip > .ed-strip-sub { padding-left: 0; font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer #strip-hint { pointer-events: none; }
+.page-viewer #strip-trouble > svg { flex: none; margin-left: 10px; color: var(--warning); }
+/* On a line of its own without making the strip wider: none of its width counts until the strip has its own. */
+.page-viewer #measure-numbers { flex: none; width: 0; min-width: 100%; }
+.page-viewer #measure-numbers > summary { min-height: 32px; padding: 0 10px; }
+.page-viewer #measure-numbers[open] { max-height: 40vh; overflow: hidden auto; }
+.page-viewer :is(#measure-area-results, #measure-area-floor-plan) { display: grid; gap: 4px; padding: 4px 10px 10px; font: var(--ed-second); }
+.page-viewer :is(#measure-area-results, #measure-area-floor-plan):is([hidden], :empty) { display: none; }
+.page-viewer .measure-area-warning { color: var(--warning); }
+.page-viewer .measure-area-note { color: var(--muted-foreground); }
+
+/* ---- Share, under its button: the phone's sheets in a smaller frame (innerBackStack, src/ui/fp/back-stack.ts) */
+.page-viewer #desk-sheets .fp-sheet { inset: 60px 12px auto auto; width: 380px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 76px); margin: 0; border-radius: 12px; animation: none; box-shadow: var(--ed-lift); }
+.page-viewer #desk-sheets .fp-sheet::backdrop { background: none; animation: none; }
+.page-viewer #desk-sheets .fp-sheet-grab { display: none; }
+@media (min-width: 721px) and (pointer: fine) {
+  .page-viewer #desk-sheets { --scan-type-sheet: var(--ed-heading); --scan-type-heading: var(--ed-control); --scan-type-body: var(--ed-body); --scan-type-row: var(--ed-row); --scan-type-secondary: var(--ed-second); --scan-type-button: var(--ed-control); }
+  .page-viewer #desk-sheets .fp-sheet-head { min-height: 44px; padding-bottom: 0; }
+  .page-viewer #desk-sheets .fp-btn, .page-viewer #desk-sheets .fp-btn:is(.is-text, .is-danger-text) { min-height: 36px; padding: 0 12px; border-radius: 10px; }
+  .page-viewer #desk-sheets .fp-row { min-height: 48px; padding: 6px 0; gap: 12px; --fp-row-inset: 32px; }
+  .page-viewer #desk-sheets .fp-seg { height: 36px; margin: 0; background: var(--background); }
+  .page-viewer #desk-sheets .fp-seg-item { font: var(--ed-row); }
+  .page-viewer #desk-sheets .fp-share-heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .page-viewer #desk-sheets .fp-share .fp-btn-pair > :first-child { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+}
 
 /* ---- the left panel: the plan stays and what is under it changes (src/viewer/home-panel.ts) */
 .page-viewer .ed-plan { flex: none; position: relative; height: min(24vh, 220px); margin: 12px 16px 0; border-radius: 10px; background: var(--card); overflow: hidden; }
@@ -8186,7 +7144,7 @@ body.page-viewer {
 .page-viewer .ed-strip .ed-btn:hover { background: var(--card); }
 .page-viewer .ed-strip .ed-say { padding: 0 10px 0 4px; }
 .page-viewer .pv-count { font: var(--ed-control); white-space: nowrap; }
-.page-viewer #viewport:has(#photo-viewer:not([hidden])) :is(#view-dock, #hud-info, #room-here) { display: none; }
+.page-viewer #viewport:has(#photo-viewer:not([hidden])) :is(#view-dock, #room-here) { display: none; }
 
 /* ---- a thing's category and its quick tags */
 .page-viewer .ed-tags { display: grid; gap: 6px; }
@@ -8219,17 +7177,17 @@ body.page-viewer {
 
 /* ---- small panels over the page */
 .page-viewer .ed-pop { position: fixed; inset: auto; box-sizing: border-box; margin: 0; padding: 6px; border: 0; border-radius: 12px; background: var(--popover); color: var(--foreground); font: var(--ed-body); box-shadow: var(--ed-lift); }
-.page-viewer .ed-menu { min-width: 176px; }
-.page-viewer .ed-pop .ed-btn:hover { background: var(--card); }
 .page-viewer .ed-pop-title { margin: 0; padding: 6px 10px 4px; font: var(--ed-heading); }
 .page-viewer #add-room { left: 12px; bottom: 60px; width: 320px; max-width: calc(100vw - 24px); max-height: calc(100vh - 132px); overflow: hidden auto; scrollbar-width: thin; }
-.page-viewer .ed-pop .ed-row { padding: 4px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
-.page-viewer .ed-pop .ed-row + .ed-row::before { left: 10px; right: 10px; }
-.page-viewer .ed-pop .ed-row.is-link:hover { background: var(--card); }
 
 @media (pointer: coarse) {
   .page-viewer .ed-btn, .page-viewer .ed-btn.is-small, .page-viewer .ed-here-up .ed-btn { height: 48px; }
-  .page-viewer .ed-tab { height: 48px; }
+  .page-viewer .ed-tab, .page-viewer .ed-tool { height: 48px; }
+  .page-viewer :is(.ed-find, .toolbar-project) { height: 44px; }
+  .page-viewer .ed-menu .ed-line { min-height: 44px; }
+  .page-viewer .help-touch { display: inline; }
+  .page-viewer .help-mouse { display: none; }
+  .page-viewer .ed-find kbd { display: none; }
   .page-viewer .ed-facts .ed-btn { height: 44px; margin: -12px 0; }
   .page-viewer .ed-numbers input { height: 44px; }
   .page-viewer .ed-seg button { height: 44px; }
@@ -8238,8 +7196,34 @@ body.page-viewer {
   .page-viewer #details-grip { left: -12px; }
 }
 
+/* ---- a narrow window: the rail, Help and Account behind More and the tools with their words under them */
+@media (max-width: 1099px) {
+  .page-viewer #bar-place { width: auto; max-width: 320px; }
+  .page-viewer #rest-menu { display: block; }
+  .page-viewer :is(#help-menu, #account-menu) > summary { position: absolute; visibility: hidden; }
+  .page-viewer :is(#help-menu, #account-menu) .ed-menu { right: -100px; }
+  .page-viewer #scale-widget { padding: 0 8px; }
+}
+
 /* ---- on a phone each is a sheet at the foot of the view, one at a time */
 @media (max-width: 720px) {
+  .page-viewer #top-toolbar .ed-bar-word { display: none; }
+  .page-viewer #bar-place { flex: 0 1 auto; max-width: 44vw; padding: 0 0 0 8px; }
+  .page-viewer #bar-place > .editor-symbol { display: none; }
+  .page-viewer #find-box { flex: 1 1 120px; min-width: 0; }
+  .page-viewer #toolbar-spacer { display: none; }
+  .page-viewer #top-toolbar .ed-btn { width: 44px; padding: 0; }
+  .page-viewer #top-toolbar .ed-menu .ed-btn { width: 100%; padding: 0 10px; }
+  .page-viewer #top-toolbar .ed-menu, .page-viewer #desk-sheets .fp-sheet { position: fixed; inset: calc(60px + env(safe-area-inset-top)) 12px auto; width: auto; max-width: none; }
+  /* What a menu leaves free of the view is where a finger closes it. */
+  .page-viewer #top-toolbar .ed-menu { max-height: min(50dvh, calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
+  .page-viewer #view-dock { inset: auto 8px calc(72px + env(safe-area-inset-bottom)); }
+  .page-viewer .ed-tool { flex-direction: column; gap: 2px; width: 66px; padding: 0; font: 600 13px/16px var(--font-sans); }
+  .page-viewer .ed-tool .is-wide { display: none; }
+  .page-viewer #show-menu { position: static; }
+  .page-viewer #show-menu .ed-menu { left: 0; right: 0; bottom: 68px; width: auto; max-height: min(60dvh, 520px); }
+  .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #view-dock { bottom: calc(min(58vh, 500px) + 8px); }
+  .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #world-hud { display: none; }
   .page-viewer :is(#btn-panel, .ed-grip, #home-rail) { display: none; }
   .page-viewer :is(#sidebar, #details-drawer) { top: auto; left: 0; right: 0; z-index: 40; width: auto; height: min(58vh, 500px); border: 0; border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -12px 30px rgb(0 0 0 / 0.35), inset 0 1px 0 var(--ed-line); animation: ed-sheet-up 0.22s ease-out; }
   .page-viewer .ed-plan { height: 104px; margin-right: 88px; }
@@ -8247,7 +7231,14 @@ body.page-viewer {
   .page-viewer #sidebar-reopen-tab { left: 12px; }
   .page-viewer #details-reopen-tab { right: 12px; }
 }
+@media (max-height: 500px) {
+  .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #viewport:has(#banner-slot > :not([hidden])) #tool-dock { display: none; }
+  .page-viewer #coord-readout { display: none; }
+}
 @media (max-width: 720px) and (max-height: 500px) {
+  .page-viewer #view-dock { bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .page-viewer #world-hud { display: none; }
+  .page-viewer #tool-dock { max-width: calc(100vw - 220px); overflow: auto hidden; }
   .page-viewer :is(#sidebar-reopen-tab, #details-reopen-tab), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { width: auto; max-width: 92px; padding: 0 10px; }
 }
 .page-viewer #sidebar-close { display: none; }
@@ -8285,7 +7276,6 @@ body.page-viewer {
 .page-viewer #sidebar.is-over ~ #viewport #room-here { display: none; }
 .page-viewer #room-here-apart { font: var(--ed-second); color: var(--muted-foreground); }
 .page-viewer #room-here-do { margin-right: -10px; }
-.page-viewer #viewport:has(#room-here:not([hidden])) #hud-info { top: 62px; }
 @media (pointer: coarse) {
   #room-plates .room-view-room-label { min-height: 44px; }
 }
@@ -8480,125 +7470,35 @@ body:is(.page-webxr, .page-quest) {
 .page-scan .ftue-row.ftue-pair-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .page-scan .ftue-pair-options > .cs-pair { flex: 1 1 108px; padding-inline: 8px; }
 
-/* Saved scan measurements and artifact status */
-.page-viewer .scan-results {
-  width: min(760px, 94vw);
-  max-height: 88dvh;
-  margin: auto;
-  padding: 0;
-  color: #f2f8fa;
-  background: #09212c;
-  border: 1px solid #385460;
-  border-radius: 18px;
-  box-shadow: 0 22px 90px #0007;
-  font: 500 14px/1.5 Manrope, sans-serif;
-  overflow: auto;
-  overscroll-behavior: contain;
-  overflow-wrap: anywhere;
-}
-.scan-results::backdrop { background: #010e18b8; }
-.scan-results header, .scan-results .result-measure { display: flex; align-items: center; gap: 8px; }
-.scan-results header {
-  position: sticky; top: 0; z-index: 1; padding: 16px 20px; background: #09212c;
-  border-bottom: 1px solid #29434d;
-}
-.scan-results h2, .scan-results h3 { font-size: 17px; font-weight: 700; margin: 0 auto 8px 0; }
-.scan-results h2 { font-size: 20px; margin-bottom: 0; max-height: 3em; overflow: hidden; }
-.scan-results > div { display: grid; grid-template-columns: 1fr 1fr; padding: 20px; gap: 24px; }
-.scan-results section { min-width: 0; }
-.scan-results section h3:not(:first-child) { margin-top: 20px; padding-top: 18px; border-top: 1px solid #29434d; }
-.scan-results p { color: #c1d5dd; margin: 8px 0 14px; }
-.scan-results strong, .scan-results output { font-weight: 700; color: #95f6d4; }
-.scan-results button, .scan-results select {
-  font: inherit; min-height: 42px; padding: 6px 12px; border: 1px solid #48646e; border-radius: 10px;
-  background: #153642; color: #f4fbfc; cursor: pointer;
-}
-.scan-results button:hover, .scan-results button:focus-visible { background: #22505c; }
-.scan-results button:focus-visible, .scan-results select:focus-visible { outline: 2px solid #95f6d4; }
-.scan-results section > button { margin: 0 5px 5px 0; }
-.scan-results .result-measure { margin: 10px 0 15px; flex-wrap: wrap; }
-.scan-results output { flex: auto; }
-.scan-results svg { display: block; width: 100%; height: 225px; background: #041620; border-radius: 12px; }
-.scan-results line { cursor: pointer; stroke-linecap: round; }
-.scan-results line.selected, .scan-results line:hover { stroke: #73ffcb; }
-.scan-results small { margin-top: 6px; display: block; color: #bad1db; font-size: 12px; }
-@media (max-width: 640px) {
-  .scan-results > div { grid-template-columns: 1fr; padding: 16px; }
-  .scan-results header { padding: 12px; }
-  .scan-results h2 { font-size: 16px; }
-  .scan-results button, .scan-results select { min-height: 44px; padding: 5px 9px; }
-}
+/* A scan's results (src/viewer/scan-results.ts) and the video made from its NeRF (src/viewer/space-views.ts). */
+.page-viewer :is(.scan-results, #space-video) { width: min(760px, 94vw); max-height: 88dvh; margin: auto; padding: 0; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; scrollbar-width: thin; border: 0; border-radius: var(--radius-xl); background: var(--popover); color: var(--foreground); font: var(--ed-body); box-shadow: var(--ed-lift); }
+.page-viewer :is(.scan-results, #space-video)::backdrop { background: rgb(0 0 0 / 0.6); }
+.page-viewer :is(.scan-results, #space-video) header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 12px 12px 12px 20px; background: var(--popover); border-bottom: 1px solid var(--ed-line); }
+.page-viewer :is(.scan-results, #space-video) h2 { margin: 0 auto 0 0; font: var(--ed-name); }
+.page-viewer .scan-results > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px; padding: 20px; }
+.page-viewer .scan-results section { min-width: 0; }
+.page-viewer .scan-results h3 { margin: 0 0 8px; font: var(--ed-heading); }
+.page-viewer .scan-results section h3:not(:first-child) { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--ed-line); }
+.page-viewer .scan-results p { margin: 8px 0 12px; color: var(--muted-foreground); }
+.page-viewer .scan-results :is(strong, output) { font: var(--ed-control); }
+.page-viewer .scan-results section > .ed-btn { margin: 0 6px 6px 0; }
+.page-viewer .scan-results .result-measure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.page-viewer .scan-results .result-measure .ci-select { width: auto; max-width: 60%; }
+.page-viewer .scan-results output { flex: auto; font-variant-numeric: tabular-nums; }
+.page-viewer .scan-results svg { display: block; width: 100%; height: 224px; border-radius: 12px; background: var(--card); }
+.page-viewer .scan-results .room { fill: var(--secondary); }
+.page-viewer .scan-results line { cursor: pointer; stroke-linecap: round; }
+.page-viewer .scan-results line:is(.selected, :hover) { stroke: var(--primary); }
+.page-viewer .scan-results small { display: block; margin-top: 6px; color: var(--muted-foreground); font: var(--ed-second); }
+.page-viewer #space-video video { display: block; width: 100%; max-height: 65dvh; background: #000; }
+.page-viewer #space-video p { margin: 0; padding: 12px 20px; color: var(--muted-foreground); }
 
-/* The editor's persistent space navigation and temporary layer preview. */
-.page-viewer #space-views:not([hidden]) {
-  display: flex; flex-wrap: wrap; align-items: center; flex: none; gap: 6px 14px;
-  min-height: 50px; padding: 6px 16px; color: var(--ci-paper); background: var(--ci-deep);
-  border-bottom: 1px solid var(--ci-line); font-size: var(--editor-type); line-height: 1.4;
-}
-body:is(.room-view-body,.line-up-body,.solved-splat) #space-views:not([hidden]) { display: none; }
-.page-viewer #space-views [hidden] { display: none; }
-.page-viewer #space-views :is(.space-pages,.space-choice,#space-size,#space-motion):not([hidden]) {
-  display: flex; align-items: center; gap: 9px; min-width: 0;
-}
-.page-viewer #space-views .space-pages:not([hidden]) { gap: 2px; }
-.page-viewer #space-views .space-choice { color: var(--ci-muted); }
-.page-viewer :is(#space-views,#space-video) :is(a,button,select) {
-  box-sizing: border-box; font: inherit; font-weight: 650; min-height: var(--editor-hit);
-  padding: 5px 12px; border-radius: 6px; color: var(--ci-paper); background: transparent;
-  border: 1px solid transparent; cursor: pointer; text-decoration: none;
-}
-.page-viewer #space-views #space-explore { color: var(--ci-mint); padding-left: 0; }
-.page-viewer #space-views #space-explore::before { content: '← '; }
-.page-viewer #space-views select { max-width: 100%; padding-right: 6px; color-scheme: dark; }
-.page-viewer #space-views :is(select,#space-play,#space-film), .page-viewer #space-video button {
-  background: var(--ci-panel); border-color: #42626a;
-}
-.page-viewer #space-views button[aria-pressed=true] { background: var(--ci-mint); color: var(--ci-ink); }
-.page-viewer :is(#space-views,#space-video) :is(button,a,select):hover { border-color: var(--ci-mint); }
-.page-viewer :is(#space-views,#space-video) :focus-visible { outline: 2px solid var(--ci-mint); outline-offset: 2px; }
-.page-viewer #space-views input[type=range] { width: 110px; min-height: var(--editor-hit); accent-color: var(--ci-mint); }
-.page-viewer #space-size output, .page-viewer #space-position { font-variant-numeric: tabular-nums; }
-.page-viewer #space-status:not(:empty) { color: var(--ci-muted); flex: 1 1 155px; text-wrap: pretty; }
-.page-viewer #space-video {
-  margin: auto; padding: 0; width: min(92vw, 720px); border: 1px solid #42626a; border-radius: 12px;
-  color: var(--ci-paper); background: var(--ci-deep); max-height: 90dvh; overflow: auto;
-}
-.page-viewer #space-video::backdrop { background: rgb(0 12 18 / .8); }
-.page-viewer #space-video :is(header,p) { padding: 12px 16px; }
-.page-viewer #space-video header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.page-viewer #space-video h2 { font-size: 18px; font-weight: 650; }
-.page-viewer #space-video video { display: block; width: 100%; max-height: 65dvh; background: var(--ci-ink); }
-@media (max-width: 740px) {
-  .page-viewer #space-views:not([hidden]) {
-    padding: 4px max(8px, env(safe-area-inset-left)); gap: 4px 8px; max-height: 29dvh; overflow-y: auto;
-  }
-  .page-viewer #space-views :is(button,a,select) { padding-inline: 8px; }
-  .page-viewer #space-views .space-pages:not([hidden]) { flex-wrap: wrap; }
-  .page-viewer #space-views .space-choice > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .page-viewer #space-views input[type=range] { width: 86px; }
-}
-/* On tablets the closed drawer tabs sit on the sides of the viewport. */
-@media (min-width: 721px) {
-  .page-viewer #space-views:not([hidden]):has(~ #main-area > #sidebar.collapsed) { padding-left: 46px; }
-  .page-viewer #space-views:not([hidden]):has(~ #main-area > #details-drawer.collapsed) { padding-right: 46px; }
-}
-.page-viewer #space-cutaway:not([hidden]) {
-  display: flex; align-items: center; gap: 6px; min-height: var(--editor-hit); cursor: pointer;
-}
-.page-viewer #space-cut { width: 18px; height: 18px; accent-color: var(--ci-mint); }
-.page-viewer #viewport .schematic-map-panel.is-expanded {
-  inset: 8px; width: auto; height: auto; background: var(--ci-ink);
-}
-.page-viewer .schematic-map-panel.is-expanded :is(.schematic-map-status,.schematic-map-notes,.schematic-map-title) {
-  font-size: var(--editor-type);
-}
-@media (max-width: 760px) {
-  .page-viewer #viewport .schematic-map-panel.is-expanded { bottom: calc(72px + env(safe-area-inset-bottom)); }
-}
-/* SVG units are metres here. Keep keyboard focus on the non-scaling marker. */
-.page-viewer .map-object:focus-visible { outline: none; }
-.page-viewer .map-object:focus-visible .map-marker { stroke: var(--ci-mint); stroke-width: 4; }
-
+/* One layer alone, in Show (src/viewer/space-views.ts). */
+.page-viewer #space-views { position: relative; margin-top: 6px; padding-top: 6px; }
+.page-viewer #space-views::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--ed-line); }
+.page-viewer :is(#space-views, #space-motion)[hidden] { display: none; }
+.page-viewer #space-views :is(output, #space-position) { min-width: 48px; color: var(--muted-foreground); text-align: right; font-variant-numeric: tabular-nums; }
+.page-viewer #space-views input[type="range"] { flex: 1; min-width: 80px; }
 
 /* ===== PAGE: explore ===== */
 html:has(> body.page-explore) {

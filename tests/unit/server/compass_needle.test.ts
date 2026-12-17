@@ -153,7 +153,7 @@ test('source shape: the editor hands the camera direction and the world\'s decla
   )
   const css = readFileSync(new URL('../../../public/styles/app.css', import.meta.url), 'utf8')
   assert(
-    css.includes('.page-viewer #compass-arrow { transform: translateX(-50%) rotate(var(--compass-rad, 0rad)); }'),
+    /\.page-viewer #compass-arrow \{[^}]*transform: translateX\(-50%\) rotate\(var\(--compass-rad, 0rad\)\); \}/.test(css),
     'the stylesheet does not turn the needle by the angle viewer.ts sets',
   )
   assert(!source.includes('Math.atan2(direction.x, direction.z)'), 'the mirrored dial formula is back')

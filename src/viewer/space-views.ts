@@ -23,11 +23,10 @@ interface Host {
   parse(bytes: ArrayBuffer): Promise<THREE.Object3D>
   dispose(root: THREE.Object3D): void
   changed(): void
-  navigate(page: 'room' | 'objects' | 'plan' | 'time'): void
   motion(layer: Splat4DLayer, playing: boolean): void
 }
 
-/** The space bar acts on the selected scan. Its solo view is temporary, even across a reload of the same scan. */
+/** One layer of the selected scan by itself, in Show. Its solo view is temporary, even across a reload of the same scan. */
 export function mountSpaceViews(host: Host) {
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById('space-' + id) as T
   const bar = el('views')
@@ -42,8 +41,6 @@ export function mountSpaceViews(host: Host) {
   const caption = note.textContent
   const link = el<HTMLAnchorElement>('explore')
   const meta = document.querySelector<HTMLMetaElement>('meta[name="scan-explore"]')?.content
-  const map = document.getElementById('schematic-map-panel')!
-  const things = document.getElementById('tab-btn-things')!
   let catalogue: unknown
   let requested = false
   let pending: AbortController | null = null
@@ -52,24 +49,6 @@ export function mountSpaceViews(host: Host) {
   let root: THREE.Object3D | undefined
   let media: ReturnType<typeof roomMedia> = null
   let message = ''
-
-  function pages() {
-    const plan = !map.hidden
-    const objects = !plan && things.getAttribute('aria-selected') === 'true'
-    el('plan').setAttribute('aria-pressed', String(plan))
-    el('objects').setAttribute('aria-pressed', String(objects))
-    el('room').setAttribute('aria-pressed', String(!plan && !objects))
-  }
-  const observer = new MutationObserver(pages)
-  observer.observe(map, { attributes: true, attributeFilter: ['hidden'] })
-  observer.observe(things, { attributes: true, attributeFilter: ['aria-selected'] })
-  for (const page of ['room', 'objects', 'plan', 'time'] as const) {
-    el(page).addEventListener('click', () => {
-      if (page === 'objects' || page === 'time') reset()
-      host.navigate(page)
-      pages()
-    })
-  }
 
   function closeFilm() {
     film.pause()
@@ -172,7 +151,6 @@ export function mountSpaceViews(host: Host) {
   visual.addEventListener('change', async () => {
     const key = visual.value
     reset(false)
-    host.navigate('room')
     const selected = host.selected()
     const choice = selected && choices(selected)[key]
     if (!choice || !selected) return host.changed()
@@ -195,7 +173,7 @@ export function mountSpaceViews(host: Host) {
     } catch {
       if (task.signal.aborted) return
       visual.value = ''
-      message = 'Could not open ' + choice.label + '. Check Layers or try again.'
+      message = 'Could not open ' + choice.label + '. Try again.'
     } finally {
       if (pending === task) {
         pending = null
@@ -217,7 +195,6 @@ export function mountSpaceViews(host: Host) {
     if (selection?.root !== root || (media && media.base !== path?.base)) reset(false)
     root = selection?.root
     media = path
-    bar.hidden = !slug
     link.hidden = !host.privateView()
     if (link.hidden) link.removeAttribute('href')
     else {
@@ -231,7 +208,6 @@ export function mountSpaceViews(host: Host) {
         host.changed()
       }).catch(() => { /* An optional site catalog cannot block normal scan layers. */ })
     }
-    el('time').hidden = document.getElementById('timeline-scrubber')!.hidden
     el('film').hidden = !media?.video
     clock = selection?.motion
     el('motion').hidden = !clock
@@ -242,12 +218,13 @@ export function mountSpaceViews(host: Host) {
       tick()
     }
     const list = selection ? choices(selection) : {}
-    visual.parentElement!.hidden = !Object.keys(list).length
     const keys = Object.keys(list)
+    visual.parentElement!.hidden = !keys.length
+    bar.hidden = !keys.length && !clock
     if (keys.join(',') !== visual.dataset['keys']) {
       visual.dataset['keys'] = keys.join(',')
       const previous = visual.value
-      visual.replaceChildren(new Option('My layers', ''), ...keys.map(key => new Option(list[key].label, key)))
+      visual.replaceChildren(new Option('Off', ''), ...keys.map(key => new Option(list[key].label, key)))
       visual.value = list[previous] ? previous : ''
     }
     let status = message
@@ -261,10 +238,9 @@ export function mountSpaceViews(host: Host) {
   }
 
   // A manual layer change always returns to editable layers, including changes made with a keyboard.
-  for (const id of ['view-menu', 'tab-layers']) document.getElementById(id)?.addEventListener('change', () => reset(), true)
-  for (const id of ['view-show-all', 'view-hide-all', 'btn-move', 'btn-add-object', 'btn-measure', 'btn-measure-area']) {
-    document.getElementById(id)?.addEventListener('click', () => reset(), true)
-  }
-  for (const control of ['cloud', 'labels', 'bounds']) document.getElementById('btn-toggle-' + control)?.addEventListener('click', () => reset(), true)
+  const show = document.getElementById('show-panel')!
+  show.addEventListener('change', event => { if (!bar.contains(event.target as Node)) reset() }, true)
+  show.addEventListener('click', event => { if ((event.target as Element).closest('[data-look]')) reset() }, true)
+  for (const id of ['btn-add-object', 'btn-measure']) document.getElementById(id)!.addEventListener('click', () => reset(), true)
   return { sync, tick, unwind, reset, get active() { return session?.root } }
 }

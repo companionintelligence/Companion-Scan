@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildSchematicMap, type PlanFileData, type ScanMapData } from '../../../src/viewer/schematic-map.ts'
+import { scanPlan, type PlanFileData, type ScanMapData } from '../../../src/viewer/schematic-map.ts'
 import { planFootprint } from '../../../src/world/scan-geo.ts'
 import { SCAN_NAME_MAX_LENGTH, SCAN_NOTES_MAX_LENGTH } from '../../../server/world/scan_details.ts'
 
@@ -115,16 +115,13 @@ test('the delete names the scan as it is when it is pressed', () => {
   assert.match(fn(viewer, 'removeScanFromServer'), /confirm\(`Delete "\$\{displayName\}" from your Companion Server\?/)
 })
 
-test('the footprint on the map is the Room map\'s reading of the scan alone, in its own frame, so a floor plan in another frame is not drawn', () => {
+test('the footprint on the map is the scan\'s plan, in its own frame, so a floor plan in another frame is not drawn', () => {
   const footprint = fn(viewer, 'scanFootprint')
-  assert.match(footprint, /buildSchematicMap\(\[\{/)
-  assert.match(footprint, /data: scanMapData\(loaded\.root\)/)
-  assert.match(footprint, /plan: floorPlanFiles\.get\(scanId\)\?\.plan \?\? null/)
-  assert.doesNotMatch(footprint, /toMap/, 'one scan drawn with no toMap is in its own frame, as the anchor\'s placement expects')
+  assert.match(footprint, /scanPlan\(scanMapData\(loaded\.root\), floorPlanFiles\.get\(scanId\)\?\.plan \?\? null\)/, 'in the scan\'s own frame, as the anchor\'s placement expects')
   assert.match(footprint, /boundsFootprint\(scanLocalBounds\(loaded\.root\)\)/, 'a scan with no plan is drawn as the box of its geometry')
 
   // The same composition as scanFootprint, on a plan in the scan's frame and one in the point cloud's.
-  const noPlanes: ScanMapData = { planes: [], objects: [], estimatedFloor: null, floorY: null }
+  const noPlanes: ScanMapData = { planes: [], estimatedFloor: null, floorY: null }
   const plan = (frame: string, units: string): PlanFileData => ({
     tool: 'floor-plan', frame, units, floorY: 0,
     walls: [[{ u: 0, v: 0 }, { u: 4, v: 0 }]],
@@ -132,8 +129,8 @@ test('the footprint on the map is the Room map\'s reading of the scan alone, in 
     openings: [],
   })
   const shapesOf = (file: PlanFileData) => {
-    const model = buildSchematicMap([{ scanId: 'scan-a', name: 'Kitchen', data: noPlanes, plan: file }])
-    return planFootprint({ walls: model.walls.map((wall) => [wall.a, wall.b] as const), rooms: model.floors.map((floor) => floor.points) })
+    const read = scanPlan(noPlanes, file)
+    return planFootprint({ walls: read.walls, rooms: read.floors })
   }
   const inScanFrame = shapesOf(plan('scan', 'm'))
   const ring = inScanFrame.find((shape) => shape.kind === 'ring')
@@ -193,7 +190,7 @@ test('the map under the scans (G26): each editor lays it out before it draws, th
   // A nudge moves the scan itself, so the gizmo has to stand on where it is now, as after a save on the map.
   const nudged = fn(viewer, 'scanNudgedOnMap')
   inOrder(nudged, 'applyMatrix(loaded.root, placement)', 'if (selectedTransformTarget === loaded.root) attachTransformTarget(loaded.root)', 'the gizmo follows a nudge')
-  assert.match(page, /<label class="view-toggle"[^>]*><span>Map under scans<\/span><input id="view-toggle-map-plane" type="checkbox" \/><\/label>/)
+  assert.match(page, /<label class="ed-line"[^>]*><span>Map under the scans<\/span><input id="view-toggle-map-plane" class="ed-switch" type="checkbox" role="switch" \/><\/label>/)
   assert.match(page, /<section id="map-plane-panel" hidden><\/section>/)
 
   const xr = read('src/viewer/xr-world.ts')

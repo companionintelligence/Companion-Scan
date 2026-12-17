@@ -152,7 +152,8 @@ export interface RoomModel {
   notes: RoomNote[]
 }
 
-const MAKE_JOBS: Readonly<Record<MakeKind, readonly WorldJobType[]>> = {
+/** The jobs that make each of them, the one that starts it first. */
+export const MAKE_JOBS: Readonly<Record<MakeKind, readonly WorldJobType[]>> = {
   model: ['lingbot-map-reconstruct'],
   photoReal: ['splat-train', 'splat-align', 'splat-finish'],
   floorPlan: ['floor-plan'],

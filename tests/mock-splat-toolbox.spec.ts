@@ -90,11 +90,9 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
     await expect(page.locator('#splat-layer-toggle')).toBeVisible()
     await expect(page.locator('#splat-detect-toggle')).toBeVisible()
 
-    // The generic sidecar-layer list must no longer carry the Gaussian-splat row.
-    await expect(page.locator('#layer-list [data-layer="splat"]')).toHaveCount(0)
-    // And no layer meta should read "future" for a splat row.
-    const layerText = (await page.locator('#layer-list').textContent()) ?? ''
-    expect(layerText.toLowerCase()).not.toContain('gaussian splat')
+    // The splat is one of the three looks of Show and no switch of its own there.
+    await expect(page.locator('#show-menu [data-look="photoReal"]')).toHaveCount(1)
+    await expect(page.locator('#show-menu [data-show="splat"]')).toHaveCount(0)
 
     // External loader ids preserved so the manual-splat tests keep passing.
     await expect(page.locator('#splat-url-input')).toHaveCount(1)

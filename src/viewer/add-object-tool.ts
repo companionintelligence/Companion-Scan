@@ -12,6 +12,7 @@
 import * as THREE from 'three'
 import { objectRenderable } from './editor.ts'
 import { sceneNodeOf, sceneNodeTag } from './scene-nodes.ts'
+import { aimRay } from './view-ray.ts'
 
 const POINTS_THRESHOLD = 0.06
 
@@ -66,8 +67,7 @@ export class AddObjectTool {
 
   /** The ray under normalised device coordinates (-1…1, top +1). */
   rayAt(ndx: number, ndy: number, camera: THREE.Camera): THREE.Ray {
-    this._raycaster.setFromCamera(new THREE.Vector2(ndx, ndy), camera)
-    return this._raycaster.ray.clone()
+    return aimRay(this._raycaster, ndx, ndy, camera).clone()
   }
 
   /**
@@ -77,7 +77,7 @@ export class AddObjectTool {
   surfaceAt(ndx: number, ndy: number, camera: THREE.Camera, excluded: THREE.Object3D | null = null): SurfaceHit | null {
     const scene = this.getScene()
     if (!scene) return null
-    this._raycaster.setFromCamera(new THREE.Vector2(ndx, ndy), camera)
+    aimRay(this._raycaster, ndx, ndy, camera)
     const hits = this._raycaster.intersectObjects(scene.children, true)
     for (const hit of hits) {
       const object = hit.object

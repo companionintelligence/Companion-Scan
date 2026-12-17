@@ -8,7 +8,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { scaleBarLabel, scaleBarNote } from '../../../src/viewer/scale-bar.ts'
 import type { PointScale } from '../../../src/viewer/measure-area.ts'
-import { buildSchematicMap, schematicMapSvg } from '../../../src/viewer/schematic-map.ts'
 
 test('a bar is in metres, as it always was, where every scan on screen records metres', () => {
   assert.equal(scaleBarLabel(1, ['metric']), '1 m')
@@ -55,34 +54,10 @@ test('a bar of a length that is a product of floats is spelled as a round one', 
   assert.equal(scaleBarLabel(2 * 0.01, ['arbitrary']), '0.02 units')
 })
 
-// ── The Room map has a scale bar too ─────────────────────────────────────────
-
-/** The label under the Room map's scale bar, for a map of scans that record these scales (`undefined`: none recorded). */
-function mapBarLabel(scales: Array<PointScale | undefined>): string {
-  const data = { planes: [], objects: [], estimatedFloor: null, floorY: null }
-  const map = buildSchematicMap(scales.map((scale, i) => ({ scanId: `scan-${i}`, name: `Scan ${i}`, data, ...(scale ? { scale } : {}) })))
-  const svg = schematicMapSvg(map, { widthPx: 300, heightPx: 200, centerU: 0, centerV: 0, metersPerPx: 0.02 })
-  const label = svg.match(/<g class="map-scale">.*?<text[^>]*>([^<]*)<\/text>/s)
-  assert.ok(label, 'the map draws a scale bar')
-  return label[1]!
-}
-
-test('the Room map\'s scale bar says metres for scans that record metres, and what is known for the rest', () => {
-  // 0.02 m a pixel: the bar is the 1 m that fits in 96 px.
-  assert.equal(mapBarLabel(['metric']), '1 m')
-  assert.equal(mapBarLabel(['metric', 'metric']), '1 m')
-  assert.equal(mapBarLabel(['estimated-metric']), '≈ 1 m')
-  assert.equal(mapBarLabel([undefined]), '≈ 1 m · unit not confirmed', 'a scan that records no unit')
-  assert.equal(mapBarLabel(['unrecorded']), '≈ 1 m · unit not confirmed')
-  assert.equal(mapBarLabel(['arbitrary']), '1 unit')
-  assert.equal(mapBarLabel(['metric', 'resized']), '1 unit')
-})
-
 test('source shape: the bar reads the scans on screen, and the page does not start by claiming a metre', () => {
   const viewer = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
-  assert.match(viewer, /scaleLabel\.textContent = scaleBarLabel\(meters, scales\)/)
+  assert.match(viewer, /scaleLabel\.textContent = scaleWords\(scaleBarLabel\(meters, scales\)\)/)
   assert.match(viewer, /scansOnScreen\(\)\.map\(\(loaded\) => classifyPointScale\(/)
-  assert.match(viewer, /data: scanMapData\(loaded\.root\),\n +scale: classifyPointScale\(/, 'and so does the Room map')
   const html = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
   assert.doesNotMatch(html, /<span id="scale-label">[^<]*\b1 m\b/)
 })

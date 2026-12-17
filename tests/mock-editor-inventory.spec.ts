@@ -12,7 +12,7 @@
  *   VITE_URL=https://127.0.0.1:5199 npx playwright test --project=chromium-mock mock-editor-inventory
  */
 import { test, expect, type Page } from '@playwright/test'
-import { openEditorTab, openScanPanel, openView } from './support/editor-page'
+import { openEditorTab, openScanPanel } from './support/editor-page'
 
 // The world API is mocked with page.route, which cannot see a request the editor's service worker makes. Once the
 // worker controls the page, the Show button's POST went through it to the real test server, which has no such world
@@ -145,25 +145,23 @@ async function openEditor(page: Page): Promise<Captured> {
 }
 
 test.describe('editor inventory fixes with a loaded world', () => {
-  test('the Scene layers rows, their counts and the toolbar metric', async ({ page }) => {
+  test('Show has a switch for what a scan has and says why the others are off', async ({ page }) => {
     await openEditor(page)
-    await openView(page)
-    const rows = await page.locator('#layer-list .layer-item').evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset['layer']))
-    expect(rows).toEqual(['points', 'mesh', 'floor', 'detections', 'labels', 'cameraPath', 'cameraFrustums', 'rgbFrames', 'splat4d', 'anchor'])
-    await expect(page.locator('#layer-list .layer-item[data-layer="points"] .layer-meta')).toContainText('1,200 items')
-    // 40 recorded poses and no frame set: nothing is drawn, and the row says so (F-21).
-    await expect(page.locator('#layer-list .layer-item[data-layer="cameraPath"] .layer-meta')).toContainText('no frames')
-    await expect(page.locator('#layer-list .layer-item[data-layer="cameraFrustums"] .layer-meta')).toContainText('no frames')
-    // One row has something to show: the point cloud's reported count. Not 13.
-    await expect(page.locator('#toolbar-layer-count')).toHaveText('1')
-    // The missing GLB leaves a placeholder, without viewport controls. The Layers
-    // row still updates the bounds setting shared with the viewport's button.
-    await expect(page.locator('#btn-toggle-bounds')).toBeHidden()
-    await expect(page.locator('#layer-toggle-detections')).not.toBeChecked()
-    await page.locator('#layer-toggle-detections').check()
-    await expect(page.locator('#layer-toggle-detections')).toBeChecked()
-    await expect(page.locator('#btn-toggle-bounds')).toHaveAttribute('aria-pressed', 'true')
+    // The missing GLB leaves a placeholder, with Show and none of the other tools.
+    await expect(page.locator('#btn-plan')).toBeHidden()
+    await page.locator('#show-menu > summary').click()
+    await expect(page.locator('#show-menu [data-show="things"]')).toBeEnabled()
+    // 40 recorded poses and no frame set: nothing is drawn and Show says so (F-21).
+    await expect(page.locator('#show-menu [data-show="path"]')).toBeDisabled()
+    await expect(page.locator('#show-why-path')).toHaveText('No scan here kept the path.')
+    await expect(page.locator('#show-why-photos')).toHaveText('No scan here kept its photos.')
+    // Few scans have LiDAR points or a person recorded in them, so without one they are not in the list.
+    for (const key of ['lidar', 'person']) {
+      await expect(page.locator(`#show-menu label:has([data-show="${key}"])`)).toBeHidden()
+      await expect(page.locator(`#show-why-${key}`)).toBeHidden()
+    }
   })
+
 
   test('a removed thing is listed under Things and Show it posts visible: true with one token', async ({ page }) => {
     const captured = await openEditor(page)

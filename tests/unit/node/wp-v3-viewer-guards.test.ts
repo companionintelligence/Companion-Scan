@@ -48,12 +48,12 @@ test('V3-4: a queued GLB load checks for a Place switch before it writes its sta
 
 test('V3-5: a stale overlay fetch frees what it loaded before it returns', () => {
   assert.match(
-    fnBody('refreshSplatLayerPanel'),
-    /if \(gen !== worldGen\) \{\n(?:\s*\/\/[^\n]*\n)?\s*if \(fetched\) disposeScanSplatLayer\(fetched\)\n\s*return\n\s*\}/,
+    fnBody('loadTrainedSplat'),
+    /if \(gen !== worldGen \|\| first\) \{\n\s*if \(layer\) disposeScanSplatLayer\(layer\)\n\s*return first \?\? null\n\s*\}/,
   )
   assert.match(
-    fnBody('refreshLingBotMapPanel'),
-    /if \(gen !== worldGen\) \{\n\s*if \(fetched\) \{\n\s*disposeOverlayGeometry\(fetched\.pointsGroup\)\n\s*disposeOverlayGeometry\(fetched\.pathGroup\)\n\s*\}\n\s*return\n\s*\}/,
+    fnBody('loadModelDots'),
+    /if \(gen !== worldGen \|\| first\) \{\n\s*disposeOverlayGeometry\(overlay\.pointsGroup\)\n\s*disposeOverlayGeometry\(overlay\.pathGroup\)\n\s*return first \?\? null\n\s*\}/,
   )
   assert.match(
     fnBody('refreshSplatDetectPanel'),
@@ -74,11 +74,10 @@ test('V3-6: a Place switch clears the LingBot stats, splat stats and panoptic re
   }
 })
 
-test('V3-7: a failed share-link fetch from a Place that was left does not write the new Place panel', () => {
-  // The panel is the SHARE menu since wave 16 (src/viewer/share-menu.ts): its failure write is apply(null, ...).
+test('V3-7: a failed share-link fetch from a Place that was left does not write over the new Place\'s links', () => {
   assert.match(
     fnBody('loadShareLinks'),
-    /\} catch \(error\) \{\n(?:\s*\/\/[^\n]*\n)?\s*if \(gen !== worldGen\) return\n\s*shareMenu\.apply\(null, /,
+    /\} catch \(error\) \{\n(?:\s*\/\/[^\n]*\n)?\s*if \(gen !== worldGen\) return\n[\s\S]*renderScannerShare\(undefined\)/,
   )
 })
 
@@ -91,15 +90,16 @@ test('V3-8: an HTML error page carries no HTTP status, so a pending edit keeps r
   assert.match(body, /Object\.assign\(new Error\(/, 'every other error still carries its status')
 })
 
-test('V3-9: Save Tags names a refused edit as refused, and promises a retry only for a transient failure', () => {
+test('V3-9: Save names a refused edit as refused, and promises a retry only for a transient failure', () => {
   assert.doesNotMatch(source, /Not saved\. Retry/)
   assert.ok(source.includes("'Not saved. The server refused this change.'"))
   assert.ok(source.includes("'Not saved. Save again to retry.'"))
-  const start = source.indexOf("getElementById('btn-flush-tags')!.addEventListener")
-  assert.notEqual(start, -1, 'the Save Tags listener is in viewer.ts')
-  const flush = source.slice(start, source.indexOf('\n})\n', start))
-  assert.match(flush, /editSaves\.refusedCount > 0/)
-  assert.match(flush, /flashButton\('btn-flush-tags', saved \? 'Saved' : notSaved/)
+  const start = source.indexOf("getElementById('btn-save-changes')!.addEventListener")
+  assert.notEqual(start, -1, 'the Save listener is in viewer.ts')
+  const save = source.slice(start, source.indexOf('\n})\n', start))
+  assert.match(save, /message: notSavedCopy\(\), kind: 'err'/)
+  assert.match(fnBody('showEditSaveState'), /failed: notSavedCopy\(\)/, 'and the right panel says the same')
+  assert.match(fnBody('notSavedCopy'), /return editSaves\.refusedCount > 0 \? refusalCopy\(\) : RETRY_COPY/)
 })
 
 test('V3-10: a box the exporter could only place is labelled as an estimate, not as a measured size', () => {

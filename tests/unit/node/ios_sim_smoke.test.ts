@@ -160,19 +160,19 @@ test('AXe answers for a point become a label and a frame, and nothing for anythi
 
 const hit = (label: string, x: number, y = 87, width = 30, height = 21) => ({ label, frame: { x, y, width, height } })
 
-test('the four menu buttons are found by their labels, and the lowest edge is the bar\'s', () => {
-  const found = findMenuButtons([hit('Unassigned', 70), hit('View', 178, 87, 33), hit('Help', 234, 91, 21, 14), hit('Navigate', 266, 87, 61), hit('Share', 328, 87, 41), hit('Share', 340)])
+test('the two buttons are found by their labels, and the lowest edge is the bar\'s', () => {
+  const found = findMenuButtons([hit('Home', 70), hit('More', 290, 91, 21, 14), hit('Share', 328, 87, 41), hit('Share', 340)])
   assert.equal(found.complete, true)
   assert.equal(found.loading, false)
-  assert.deepEqual(found.buttons.View, { x: 194.5, y: 97.5 })
+  assert.deepEqual(found.buttons.More, { x: 300.5, y: 98 })
   assert.deepEqual(found.buttons.Share, { x: 348.5, y: 97.5 })
   assert.equal(found.bottom, 108)
   assert.deepEqual(Object.keys(found.buttons).sort(), MENUS.map((menu) => menu.name).sort())
 })
 
 test('a bar missing a button is not complete, and one still loading its project says so', () => {
-  assert.equal(findMenuButtons([hit('View', 178), hit('Help', 234), hit('Navigate', 266)]).complete, false)
-  assert.equal(findMenuButtons([hit('Loading project', 70), hit('View', 178)]).loading, true)
+  assert.equal(findMenuButtons([hit('Home', 70), hit('More', 290)]).complete, false)
+  assert.equal(findMenuButtons([hit('Loading project', 70), hit('More', 290)]).loading, true)
   assert.equal(findMenuButtons([null as never, { label: null, frame: { x: 0, y: 0, width: 1, height: 1 } }]).complete, false)
 })
 

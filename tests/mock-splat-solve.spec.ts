@@ -101,7 +101,7 @@ test('the card makes a splat and the editor shows it, upright and alone', async 
   expect(await page.evaluate(() => sessionStorage.getItem('test-opened'))).toBe('1')
 
   await expect(page.locator('#solved-splat-status')).toHaveText('2 Gaussians from 120 frames · 1.2 MB on this iPhone', { timeout: 30_000 })
-  for (const hidden of ['#top-toolbar', '#sidebar', '#details-drawer', '#hud-controls', '#viewer-placeholder']) {
+  for (const hidden of ['#top-toolbar', '#sidebar', '#details-drawer', '#view-dock', '#viewer-placeholder']) {
     await expect(page.locator(hidden), hidden).toBeHidden()
   }
   await expect(page.locator('#solved-splat-back')).toHaveAttribute('href', '/')

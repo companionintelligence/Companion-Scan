@@ -1,5 +1,5 @@
 /**
- * The floor plan in the Spatial Editor, against the test box's server (PR #273's spec, ported).
+ * The floor plan in the editor, against the test box's server (PR #273's spec, ported).
  *
  * What this covers:
  *   1. The server serves the four floor-plan files through the scan artifact allowlist, with their types, the two
@@ -157,8 +157,8 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
     expect(await jsonLink.getAttribute('href')).toContain(`${SCAN_BASE}.floor-plan.json`)
     expect(await jsonLink.getAttribute('download')).toBe(`${scanName}.floor-plan.json`)
 
-    // The section is a tool of its own: the View menu keeps its six layers, and no Scene layers row is added for it.
-    await expect(page.locator('#view-layer-list [data-view-layer]')).toHaveCount(6)
+    // The plan is a drawing and no layer: Show has no switch for it.
+    await expect(page.locator('#show-menu [data-show*="lan"]')).toHaveCount(0)
 
     await section.scrollIntoViewIfNeeded()
     await page.screenshot({ path: test.info().outputPath('floor-plan-section.png'), fullPage: false })

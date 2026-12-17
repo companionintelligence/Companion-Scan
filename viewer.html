@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-    <title>Spatial Editor</title>
+    <title>Companion Scan Editor</title>
     <link rel="manifest" href="/manifest.json" />
     <!-- Manrope is served by the app (@font-face in /styles/app.css, the file in /fonts/), so no page asks a font CDN. -->
     <link rel="preload" href="/fonts/manrope-latin-var.woff2" as="font" type="font/woff2" crossorigin />
@@ -19,228 +19,84 @@
   <body class="page-viewer">
     <div id="app">
 
-      <!-- Top toolbar: primary workspace actions -->
-      <div id="top-toolbar">
-        <svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5M12 12v10"/></svg><span id="top-toolbar-title" aria-label="Companion Scan"><span>Companion</span><span>Scan</span></span>
+      <!-- The top bar: the place, Find a thing, what the server is making, Help, Account and Share (src/viewer/editor-layout.ts
+           wires the menus, find-box.ts and jobs-line.ts what is in two of them). -->
+      <header id="top-toolbar">
+        <div id="bar-place">
+          <svg class="editor-symbol" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Companion Scan"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5M12 12v10"/></svg>
         <details id="place-menu">
           <summary class="toolbar-project" id="toolbar-project" title="Places"><span id="toolbar-project-name">Loading project</span><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
-          <div class="place-menu-panel">
-            <ul class="place-menu-list" id="place-menu-list" aria-label="Places"></ul>
-            <button type="button" class="place-menu-settings" id="place-menu-settings"><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg><span>Place settings</span></button>
+          <div class="ed-menu">
+            <ul id="place-menu-list" aria-label="Places"></ul>
+            <hr />
+            <button type="button" class="ed-btn is-text is-wide" id="place-menu-settings"><i data-icon="settings"></i><span>Place settings</span></button>
+            <a id="space-explore" class="ed-btn is-text is-wide" title="Build or open a 3D room, a point cloud or a trained NeRF" hidden><i data-icon="orbit"></i><span>Explore 3D rooms</span></a>
+            <a id="open-room-file" class="ed-btn is-text is-wide" href="/explore.html?local=1" title="Look at a GLB, a point cloud or an embedded NeRF from this device" hidden><i data-icon="box"></i><span>Open a room file</span></a>
           </div>
         </details>
-        <button type="button" id="btn-panel" class="ed-btn is-quiet is-small" aria-controls="sidebar" aria-expanded="true" title="Ctrl+B"></button>
-        <div class="toolbar-metrics" aria-label="Project statistics">
-          <span class="toolbar-metric"><strong id="toolbar-scan-count">--</strong><span id="toolbar-scan-unit">scans</span></span>
-          <span class="toolbar-metric"><strong id="toolbar-layer-count">--</strong><span id="toolbar-layer-unit">layers</span></span>
-          <span class="toolbar-metric jobs" id="toolbar-jobs" title="Jobs finished out of all jobs in this place"><strong id="toolbar-job-count">--</strong><span class="toolbar-job-bar" aria-hidden="true"><span id="toolbar-job-fill"></span></span><span>jobs</span></span>
+          <button type="button" id="btn-panel" class="ed-btn is-quiet is-small" aria-controls="sidebar" aria-expanded="true" title="Ctrl+B"></button>
         </div>
-        <details id="view-menu">
-          <summary><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>View</span></summary>
-          <div class="view-menu-panel">
-            <div class="view-menu-actions">
-              <button type="button" class="view-menu-action" id="view-show-all">Show all</button>
-              <button type="button" class="view-menu-action" id="view-hide-all">Hide all</button>
-            </div>
-            <span class="view-menu-heading">Layers</span>
-            <div class="view-layer-list" id="view-layer-list">
-              <label class="view-toggle" data-view-layer="cameraTrail"><span>Camera trail</span><input id="view-toggle-path" type="checkbox" /></label>
-              <p class="view-layer-reason" id="view-reason-cameraTrail" hidden></p>
-              <label class="view-toggle" data-view-layer="scannedImages"><span>Scanned images &amp; frustums</span><input id="view-toggle-frustums" type="checkbox" /></label>
-              <p class="view-layer-reason" id="view-reason-scannedImages" hidden></p>
-              <label class="view-toggle" data-view-layer="detectedObjects"><span>Detected objects</span><input id="view-toggle-detections" type="checkbox" /></label>
-              <p class="view-layer-reason" id="view-reason-detectedObjects" hidden></p>
-              <label class="view-toggle" data-view-layer="hitPoints"><span>Hit points</span><input id="view-toggle-points" type="checkbox" /></label>
-              <p class="view-layer-reason" id="view-reason-hitPoints" hidden></p>
-              <label class="view-toggle" data-view-layer="planes"><span>Planes</span><input id="view-toggle-floor" type="checkbox" /></label>
-              <p class="view-layer-reason" id="view-reason-planes" hidden></p>
-              <label class="view-toggle" data-view-layer="splats"><span>Splats &amp; photogrammetry</span><input id="view-toggle-mesh" type="checkbox" /></label>
-              <p class="view-layer-reason" id="view-reason-splats" hidden></p>
-            </div>
-            <span class="view-menu-heading">Other views</span>
-            <label class="view-mode-row" title="Show only matching objects. Comma or space separated; prefix a term with - to hide it, e.g. -wall -floor"><span>Filter objects</span><input class="ci-input" id="view-filter-objects" type="search" placeholder="chair, desk  ·  -wall" aria-label="Filter objects by label" /></label>
-            <div id="timeline-scrubber" hidden>
-              <div class="timeline-range-label"><span>Visible scan range</span><span>From / To</span></div>
-              <div class="timeline-range-control">
-                <div class="timeline-range-track" aria-hidden="true"></div>
-                <div class="timeline-range-fill" id="timeline-range-fill" aria-hidden="true"></div>
-                <input id="timeline-start" type="range" min="0" max="0" value="0" step="1" aria-label="Start of visible scan range" />
-                <input id="timeline-end" type="range" min="0" max="0" value="0" step="1" aria-label="End of visible scan range" />
-              </div>
-              <div id="timeline-label">All scans</div>
-            </div>
-            <label class="view-mode-row"><span>Render mode</span><select class="ci-select" id="view-mode-select" aria-label="View type"><option value="solid">Solid</option><option value="points">Points</option><option value="wireframe">Wireframe</option><option value="semantic">Semantic</option></select></label>
-            <label class="view-toggle"><span>GIS map</span><input id="view-toggle-map" type="checkbox" /></label>
-            <label class="view-toggle"><span>Ground grid</span><input id="view-toggle-grid" type="checkbox" checked /></label>
-            <label class="view-toggle" title="Open a Place to show the map under its scans."><span>Map under scans</span><input id="view-toggle-map-plane" type="checkbox" /></label>
-            <label class="view-toggle"><span>Tags</span><input id="view-toggle-labels" type="checkbox" checked /></label>
-            <label class="view-toggle" title="Where each scan's calibration origin was placed — turn on to align repeat scans of the same place"><span>Calibration anchors</span><input id="view-toggle-anchors" type="checkbox" /></label>
-            <details class="ed-fold" id="view-more-layers">
-              <summary><span class="ed-row-words"><span class="ed-row-title">More layers</span><span class="ed-row-sub">LiDAR, earlier references, placed objects and splats from elsewhere.</span></span></summary>
-              <div class="ed-fold-body">
-                <details class="layer-tool" id="scene-layers-section">
-                  <summary><span><span class="layer-tool-name">Scene layers</span><span class="layer-tool-hint">Show source geometry, points, tags and sidecars.</span></span></summary>
-                  <div class="layer-tool-body" id="layer-list">
-                    <div class="layer-meta">Loading layers...</div>
-                  </div>
-                </details>
-                <details class="layer-tool" id="scan-layers-section">
-                  <summary><span><span class="layer-tool-name">Scan layers</span><span class="layer-tool-hint">LiDAR points and the Gaussian splat made for the selected scan.</span></span></summary>
-                  <div class="layer-tool-body">
-                    <div id="scan-layers-status" class="layer-meta vu-m-12-0-6" role="status" aria-live="polite">
-                      Select a scan to see its LiDAR and splat layers.
-                    </div>
-                    <div id="scan-layers-list"></div>
-                    <div id="scan-layers-lidar-style" hidden>
-                      <label class="layer-row vu-check-row vu-mt-8">
-                        <span class="vu-shrink-0">LiDAR point size</span>
-                        <input type="range" class="vu-flex-1 vu-min-w-0" id="scan-layers-point-size" min="0.002" max="0.05" step="0.001" value="0.01" />
-                        <output id="scan-layers-point-size-value" for="scan-layers-point-size" class="layer-meta">10 mm</output>
-                      </label>
-                      <select class="ci-select ci-select-block ci-select-spaced vu-mt-6" id="scan-layers-color" aria-label="LiDAR point colour">
-                        <option value="rgb">Colour by RGB</option>
-                        <option value="confidence">Colour by confidence</option>
-                      </select>
-                    </div>
-                  </div>
-                </details>
-                <details class="layer-tool" id="frame-reference-section">
-                  <summary><span><span class="layer-tool-name">Previous reference</span><span class="layer-tool-hint">Scans measured against a reference other than the current one.</span></span></summary>
-                  <div class="layer-tool-body">
-                    <label class="layer-row vu-check-row-spaced">
-                      <input type="checkbox" id="frame-previous-toggle" class="layer-toggle" checked />
-                      <span>Dim them and list them apart</span>
-                    </label>
-                    <div class="layer-meta" id="frame-previous-status">No scan in this Place is from a previous reference.</div>
-                  </div>
-                </details>
-                <details class="layer-tool" id="panoptic-objects-section">
-                  <summary><span><span class="layer-tool-name">Placed objects</span><span class="layer-tool-hint">Objects located in the room, with how sure each placement is.</span></span></summary>
-                  <div class="layer-tool-body">
-                  <div id="panoptic-objects-status" class="layer-meta vu-m-12-0-6">
-                    Select a scan to see the objects placed in it.
-                  </div>
-                  <div id="panoptic-objects-reasons" class="layer-meta vu-mb-8-dim"></div>
-                  <label class="layer-row vu-check-row-mb-6">
-                    <input type="checkbox" id="panoptic-objects-toggle" class="layer-toggle" checked />
-                    <span>Show placed objects</span>
-                  </label>
-                  <div class="layer-meta vu-dim">
-                    Amber hollow markers are unsure placements. Filter them with
-                    <code>-unsure</code>, or the room surfaces with
-                    <code>-wall -floor -ceiling</code>, in the Views filter.
-                  </div>
-                  </div>
-                </details>
-                <details class="layer-tool" id="external-splat-section">
-                  <summary><span><span class="layer-tool-name">External splat</span><span class="layer-tool-hint">A splat from an address or a file, beside your scans.</span></span></summary>
-                  <div class="layer-tool-body">
-                      <div class="layer-meta vu-my-6">
-                        View a trained Gaussian-splat asset (.ply/.spz/.splat/.ksplat, or a .glb with KHR_gaussian_splatting) alongside your scans.
-                        One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.
-                      </div>
-                      <div class="vu-btn-row-mb-6">
-                        <input class="vu-text-input-flex" type="text" id="splat-url-input" placeholder="https://…/scene.spz"
-                          />
-                        <button class="job-btn" id="btn-load-splat-url">Load</button>
-                      </div>
-                      <label class="job-btn vu-label-btn" for="splat-file-input">
-                        Load from file…
-                      </label>
-                      <input class="is-hidden" type="file" id="splat-file-input" accept=".ply,.spz,.splat,.ksplat,.sog,.zip,.glb" />
-                      <div id="splat-status" class="layer-meta vu-mt-6"></div>
-                      <div class="vu-mt-8" id="splat-list">
-                        <div class="layer-meta">No splats loaded.</div>
-                      </div>
-                  </div>
-                </details>
-              </div>
-            </details>
-          </div>
-        </details>
+        <div id="find-box">
+          <label class="ed-find"><input id="find-thing" type="search" role="combobox" aria-autocomplete="list" aria-controls="find-answers" aria-expanded="false" autocomplete="off" placeholder="Find a thing" aria-label="Find a thing" title="A comma or a space between two names finds both. A minus in front leaves one out, as in -wall -floor." /><kbd aria-hidden="true">/</kbd></label>
+          <div id="find-results" class="ed-menu" hidden></div>
+        </div>
         <div id="toolbar-spacer"></div>
+        <details id="jobs-menu" hidden>
+          <summary class="ed-btn" id="toolbar-jobs"></summary>
+          <div class="ed-menu" id="jobs-list"></div>
+        </details>
         <button id="edit-undo-btn" class="ed-btn is-quiet" type="button" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg><span>Undo</span></button>
-        <button class="mode-btn" id="btn-livefeed" hidden><svg width="14px" height="14px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="2.2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 16.2a6 6 0 0 0 0-8.4"/><path d="M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 19.2a10.2 10.2 0 0 0 0-14.4"/></svg><span>Live</span></button>
-        <div id="toolbar-session-actions">
-          <details id="help-menu">
-            <summary title="How to move around, and what the colours mean" aria-label="Help"><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.1a2.6 2.6 0 1 1 4 2.2c-.9.6-1.4 1-1.4 2.1m0 3h.01"/></svg><span>Help</span></summary>
-            <div class="help-menu-panel">
-              <span class="help-menu-heading">Move around</span>
-              <dl class="help-list">
-                <dt>Turn</dt><dd><span class="help-touch">Drag with one finger</span><span class="help-mouse">Drag</span></dd>
-                <dt>Slide</dt><dd><span class="help-touch">Drag with two fingers</span><span class="help-mouse">Drag with the right button</span></dd>
-                <dt>Zoom</dt><dd><span class="help-touch">Pinch</span><span class="help-mouse">Scroll</span></dd>
-                <dt>Select</dt><dd><span class="help-touch">Tap an object or its label</span><span class="help-mouse">Click an object or its label</span></dd>
-                <dt>See it all</dt><dd>Reset fits the whole Place in view</dd>
+        <button type="button" id="btn-save-changes" class="ed-btn is-line" hidden><i data-icon="save"></i><span class="ed-bar-word">Save</span></button>
+        <details id="help-menu">
+          <summary class="ed-btn"><i data-icon="circle-help"></i><span class="ed-bar-word">Help</span></summary>
+          <div class="ed-menu">
+            <h2 class="ed-pop-title">Move around</h2>
+            <dl class="ed-facts">
+              <div><dt>Turn</dt><dd><span class="help-touch">Drag with one finger</span><span class="help-mouse">Drag</span></dd></div>
+              <div><dt>Slide</dt><dd><span class="help-touch">Drag with two fingers</span><span class="help-mouse">Drag with the right button</span></dd></div>
+              <div><dt>Zoom</dt><dd><span class="help-touch">Pinch</span><span class="help-mouse">Scroll</span></dd></div>
+              <div><dt>Pick something</dt><dd><span class="help-touch">Tap it or its name</span><span class="help-mouse">Click it or its name</span></dd></div>
+              <div><dt>See all of it</dt><dd>Recenter</dd></div>
+            </dl>
+            <div class="help-mouse">
+              <hr />
+              <h2 class="ed-pop-title">Keys</h2>
+              <dl class="ed-facts">
+                <div><dt>Find a thing</dt><dd><kbd>/</kbd></dd></div>
+                <div><dt>Hide or show the panel</dt><dd><kbd>Ctrl</kbd> <kbd>B</kbd></dd></div>
+                <div><dt>Step back</dt><dd><kbd>Esc</kbd></dd></div>
+                <div><dt>Undo</dt><dd><kbd>Ctrl</kbd> <kbd>Z</kbd></dd></div>
+                <div><dt>Move a thing 10 cm</dt><dd>Arrow keys</dd></div>
               </dl>
-              <span class="help-menu-heading">In the 3D view</span>
-              <ul class="help-key">
-                <li><span class="help-swatch is-bounds" aria-hidden="true"></span><span>Blue outline: an object the scan found (Bounds)</span></li>
-                <li><span class="help-swatch is-unsure" aria-hidden="true"></span><span>Amber label: unsure where it is</span></li>
-                <li><span class="help-swatch is-photo" aria-hidden="true"></span><span>Yellow frame: a photo. Tap it to open</span></li>
-                <li><span class="help-swatch is-path" aria-hidden="true"></span><span>Orange line: the way the camera went</span></li>
-                <li><span class="help-swatch is-anchor" aria-hidden="true"></span><span>Pins: red is where the scan put a marker, white is where it belongs</span></li>
-              </ul>
             </div>
-          </details>
-          <details id="workspace-menu">
-            <summary><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Navigate</span></summary>
-            <div class="workspace-menu-panel">
-              <span class="workspace-menu-heading">Workspace</span>
-              <a href="/explore.html?local=1" id="open-room-file" class="workspace-menu-link" hidden><span>Open a room file</span><small>Inspect a GLB, point cloud or embedded NeRF on this device.</small></a>
-              <a id="account-chip" href="/authenticate/oidc?redirect=/editor" title="Connect your Companion Intelligence Portal account">Connect account</a>
-            </div>
-          </details>
-          <details id="share-menu">
-            <summary><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v6c0 1 1 2 2 2h10c1 0 2-1 2-2v-6"/></svg><span>Share</span></summary>
-            <div class="share-menu-panel">
-              <span class="share-menu-heading">Share this place</span>
-              <div id="share-links" class="share-entries">
-                <button type="button" class="share-entry" id="share-entry-view" disabled>
-                  <span class="share-entry-label">Copy view-only link</span>
-                  <small class="share-entry-note">Loading…</small>
-                </button>
-                <button type="button" class="share-entry" id="share-entry-comment" disabled>
-                  <span class="share-entry-label">Comment</span>
-                  <small class="share-entry-note">Loading…</small>
-                </button>
-                <button type="button" class="share-entry" id="share-entry-edit" disabled>
-                  <span class="share-entry-label">Edit</span>
-                  <small class="share-entry-note">Loading…</small>
-                </button>
-                <a class="share-entry" id="share-agents" href="/agents.html">
-                  <span class="share-entry-label">Connect an AI agent</span>
-                  <small class="share-entry-note">Let Claude, ChatGPT, Hermes or OpenClaw answer questions about this place.</small>
-                </a>
-              </div>
-            </div>
-          </details>
-        </div>
-      </div>
+            <hr />
+            <button type="button" id="editor-help-link" class="ed-btn is-text is-wide"><i data-icon="message-circle-question"></i><span>More help</span></button>
+          </div>
+        </details>
+        <details id="account-menu">
+          <summary class="ed-btn"><i data-icon="circle-user-round"></i><span class="ed-bar-word">Account</span></summary>
+          <div class="ed-menu">
+            <h2 class="ed-pop-title">Account</h2>
+            <p id="account-say" class="ed-say" hidden></p>
+            <a id="account-chip" class="ed-btn is-text is-wide" href="/authenticate/oidc?redirect=/editor">Connect account</a>
+          </div>
+        </details>
+        <details id="rest-menu">
+          <summary class="ed-btn" aria-label="More" title="More"><i data-icon="ellipsis"></i></summary>
+          <div class="ed-menu">
+            <button type="button" class="ed-btn is-wide" data-opens="help-menu"><i data-icon="circle-help"></i><span>Help</span></button>
+            <button type="button" class="ed-btn is-wide" data-opens="account-menu"><i data-icon="circle-user-round"></i><span>Account</span></button>
+          </div>
+        </details>
+        <button type="button" id="btn-share" class="ed-btn is-line" aria-haspopup="dialog"><i data-icon="share-2"></i><span class="ed-bar-word">Share</span></button>
+      </header>
+      <!-- Share's sheets, over the page under their button (shareFromDesk, src/viewer/viewer.ts). -->
+      <div id="desk-sheets" class="page-scan"></div>
 
-      <nav id="space-views" aria-label="Explore this space" hidden>
-        <a id="space-explore" hidden title="Build or open a 3D room, point cloud or trained NeRF">Explore 3D rooms</a>
-        <div class="space-pages">
-          <button type="button" id="space-room" aria-pressed="true">3D space</button>
-          <button type="button" id="space-objects" aria-pressed="false" aria-controls="tab-things">Objects</button>
-          <button type="button" id="space-plan" aria-pressed="false" aria-controls="schematic-map-panel">Floor plan</button>
-          <button type="button" id="space-time" aria-controls="timeline-scrubber" hidden>Timeline</button>
-        </div>
-        <label class="space-choice"><span>Visual layer</span><select id="space-visual"></select></label>
-        <label id="space-size" hidden>Dot size <input type="range" min="1" max="8" step="0.5" value="3" id="space-dot-size" /> <output for="space-dot-size">3 px</output></label>
-        <label id="space-cutaway" hidden><input type="checkbox" id="space-cut" checked /> Cutaway</label>
-        <button type="button" id="space-film" aria-haspopup="dialog" hidden>NeRF views</button>
-        <div id="space-motion" hidden>
-          <button type="button" id="space-play">Play 4D</button>
-          <input type="range" min="0" max="0" step="1" value="0" id="space-frame" aria-label="4D frame" />
-          <span id="space-position"></span>
-        </div>
-        <span id="space-status" role="status"></span>
-      </nav>
       <dialog id="space-video" aria-labelledby="space-video-title">
-        <header><h2 id="space-video-title">NeRF views</h2><button type="button" id="space-video-close" autofocus>Close</button></header>
+        <header><h2 id="space-video-title">Rendered views</h2><button type="button" id="space-video-close" class="ed-btn is-line is-small" autofocus>Close</button></header>
         <video controls playsinline preload="none" muted aria-label="Rendered views of the selected scan"></video>
-        <p role="status">Video rendered from the trained radiance field. Use the 3D space to measure.</p>
+        <p role="status">Video rendered from the trained radiance field. Measure in the 3D view.</p>
       </dialog>
 
       <div id="main-area">
@@ -267,8 +123,6 @@
             </div>
 
             <div class="sidebar-panel" id="tab-things" role="tabpanel" aria-labelledby="tab-btn-things">
-              <label class="ed-search"><input id="catalogue-search" type="search" placeholder="Find a thing" autocomplete="off" aria-label="Find a thing" title="Comma or space separated. A minus in front hides, as in -wall -floor." /></label>
-              <datalist id="catalogue-label-options"></datalist>
               <div id="things-list"></div>
               <!-- What a person removed: it can't be clicked in the view, so this is the way back. -->
               <section id="hidden-objects-section" aria-label="Removed" hidden>
@@ -334,6 +188,8 @@
           <h2 class="ed-pop-title" id="add-room-title">Add a room</h2>
           <div id="scanner-share-host"></div>
           <div id="phone-server-host"></div>
+          <!-- On a server with live rooms: a scan watched as it is walked (src/viewer/livefeed.ts). -->
+          <button type="button" id="btn-livefeed" class="ed-row is-link" hidden><span class="ed-row-words"><span class="ed-row-title">Watch a scan live</span><span class="ed-row-sub">The room grows here while someone walks it.</span></span></button>
           <a href="/" id="scan-place-link" class="ed-row is-link"><span class="ed-row-words"><span class="ed-row-title">From a video or photos</span><span class="ed-row-sub">The room's shape from files on this computer.</span></span></a>
           <a href="/webxr.html" id="webxr-link" class="ed-row is-link"><span class="ed-row-words"><span class="ed-row-title">With a headset</span><span class="ed-row-sub">Open this page in the headset's browser.</span></span></a>
         </div>
@@ -361,81 +217,160 @@
             <div id="viewer-placeholder-hint" class="vu-hint-dim"><span class="hint-fine">Mouse: rotate · Scroll: zoom · Right-click: pan</span><span class="hint-coarse">One finger: turn · Pinch: zoom · Two fingers: move</span></div>
           </div>
 
-          <!-- Scene info HUD -->
-          <div id="hud-info"></div>
-
           <!-- The open photo, its tags and their editor (src/viewer/photo-inventory.ts) -->
           <section id="photo-viewer" aria-label="Photo" hidden></section>
 
 
-          <!-- The compass and scale, the tools and the view toggles: one wrapping dock, so none covers another. -->
+          <!-- The compass and the scale, one row of tools and over the row what the tool in use asks for (src/viewer/tool-strips.ts). -->
           <div id="view-dock">
+          <div id="dock-strips">
+            <div id="banner-slot"></div>
+            <div id="strip-trouble" class="ed-strip" role="alert" hidden><i data-icon="cloud-off"></i><span id="strip-trouble-say"></span><button type="button" id="strip-again" class="ed-btn is-line is-small">Try again</button></div>
+            <div id="strip-hint" class="ed-strip" hidden><span><span class="help-touch">Drag to look around. Pinch to zoom. Two fingers to move.</span><span class="help-mouse">Drag to look around. Scroll to zoom. Drag with the right button to move.</span></span></div>
+            <div id="strip-add" class="ed-strip" role="status" hidden><span id="strip-add-say"></span><button type="button" id="strip-add-cancel" class="ed-btn is-line is-small">Cancel</button></div>
+            <div id="measure-strip" class="ed-strip" role="group" aria-label="Measure" hidden>
+              <div class="ed-seg" role="group" aria-label="What to measure">
+                <button type="button" id="measure-distance" aria-pressed="true">Distance</button>
+                <button type="button" id="measure-area" aria-pressed="false">Area</button>
+              </div>
+              <span id="measure-say" role="status" aria-live="polite"></span>
+              <span id="measure-rough" class="ed-strip-sub" hidden></span>
+              <button type="button" id="measure-close" class="ed-btn is-text is-small">Close shape</button>
+              <button type="button" id="measure-undo" class="ed-btn is-text is-small">Undo point</button>
+              <button type="button" id="measure-clear" class="ed-btn is-text is-small">Clear</button>
+              <button type="button" id="measure-done" class="ed-btn is-line is-small">Done</button>
+              <!-- Every edge and angle and the rooms of the floor plan (src/viewer/measure-area-tool.ts). -->
+              <details id="measure-numbers" class="ed-fold" hidden>
+                <summary><span class="ed-row-title">All the numbers</span></summary>
+                <div id="measure-area-results"></div>
+                <div id="measure-area-floor-plan" hidden></div>
+              </details>
+            </div>
+          </div>
+          <div id="dock-row">
           <div id="world-hud">
             <div id="compass-widget" aria-label="Compass">
               <div id="compass-arrow"></div>
             </div>
-            <div class="world-hud-row">
-              <div id="scale-widget">
-                <div id="scale-bar"></div>
-                <span id="scale-label">scale not confirmed</span>
-              </div>
+            <div id="scale-widget">
+              <div id="scale-bar"></div>
+              <span id="scale-label">scale not confirmed</span>
             </div>
-            <div id="coord-readout">World: --</div>
+            <div id="coord-readout" hidden></div>
             <div id="placement-flag" hidden></div>
           </div>
-          <div id="dock-row">
           <div id="tool-dock" role="toolbar" aria-label="Tools">
-            <button id="btn-measure" class="hud-icon-btn" type="button" title="Measure distance in the scene" aria-label="Measure distance in the scene" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="1.8" y="8.4" width="20.4" height="7.2" rx="1.2" transform="rotate(-45 12 12)"/><path d="m9.2 7.8 1.6 1.6M12 5l1.6 1.6M14.8 2.2l1.6 1.6M6.4 10.6 8 12.2"/></svg><span>Distance</span></button>
-            <button id="btn-measure-area" class="hud-icon-btn" type="button" title="Measure area and angles" aria-label="Measure area and angles" aria-pressed="false" aria-controls="measure-area-panel"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4.5 6.5 14 3.8l5.7 8.4-5 7.8-9.2-2.4z"/><circle cx="4.5" cy="6.5" r="1.4"/><circle cx="14" cy="3.8" r="1.4"/><circle cx="19.7" cy="12.2" r="1.4"/><circle cx="14.7" cy="20" r="1.4"/><circle cx="5.5" cy="17.6" r="1.4"/></svg><span>Area</span></button>
-            <button id="btn-add-object" class="hud-icon-btn" type="button" title="Add an object: click a scanned surface where it is" aria-label="Add an object" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><path d="M12 7v6M9 10h6"/></svg><span>Add</span></button>
-            <button id="btn-reset-camera" class="hud-icon-btn" type="button" title="Fit the whole place in view"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.6"/><path d="M12 2.4v3.2M12 18.4v3.2M2.4 12h3.2M18.4 12h3.2"/></svg><span>Reset</span></button>
+            <button id="btn-plan" class="ed-tool" type="button" title="Plan: from above, without the ceilings" aria-pressed="false"><i data-icon="map"></i><span>Plan</span></button>
+            <button id="btn-measure" class="ed-tool" type="button" title="Measure a distance or an area" aria-pressed="false"><i data-icon="ruler"></i><span>Measure</span></button>
+            <button id="btn-add-object" class="ed-tool" type="button" title="Add a thing the AI missed" aria-pressed="false"><i data-icon="plus"></i><span>Add<span class="is-wide"> a thing</span></span></button>
+            <details id="show-menu">
+              <summary class="ed-tool" title="What the view shows"><i data-icon="layers"></i><span>Show</span></summary>
+              <div class="ed-menu" id="show-panel">
+                <h2 class="ed-pop-title">Show</h2>
+                <div class="ed-seg" role="group" aria-label="What the rooms are drawn as">
+                  <button type="button" data-look="dots" aria-pressed="true">3D dots</button>
+                  <button type="button" data-look="model" aria-pressed="false">3D model</button>
+                  <button type="button" data-look="photoReal" aria-pressed="false">Photo-real</button>
+                </div>
+                <p id="show-look-say" class="ed-say" hidden></p>
+                <div id="show-switches"></div>
+                <label class="ed-line"><span>Colour</span><select id="show-colour" aria-label="Colour"><option value="own">Each scan's own</option><option value="height">By height</option><option value="kind">By kind</option></select></label>
+                <label class="ed-line"><span>Scans</span><select id="show-scans" aria-label="Scans"><option value="all">All scans</option><option value="newest">Newest of each room</option><option value="room">Only this room</option><option value="ticked">The ones you tick</option></select></label>
+                <div id="show-ticks" role="group" aria-label="Scans to show" hidden></div>
+                <!-- One layer of the picked scan by itself and its 4D sequence (src/viewer/space-views.ts). Neither changes a switch. -->
+                <div id="space-views" hidden>
+                  <label class="ed-line"><span>One layer alone</span><select id="space-visual" aria-label="One layer alone"></select></label>
+                  <label class="ed-line" id="space-size" hidden><span>Dot size</span><input type="range" min="1" max="8" step="0.5" value="3" id="space-dot-size" /><output for="space-dot-size">3 px</output></label>
+                  <label class="ed-line" id="space-cutaway" title="Leaves out the walls nearest to you" hidden><span>See through the near walls</span><input type="checkbox" class="ed-switch" role="switch" id="space-cut" checked /></label>
+                  <p id="space-status" class="ed-say" role="status"></p>
+                  <div class="ed-line" id="space-motion" hidden>
+                    <button type="button" class="ed-btn is-line is-small" id="space-play">Play 4D</button>
+                    <input type="range" min="0" max="0" step="1" value="0" id="space-frame" aria-label="4D frame" />
+                    <span id="space-position"></span>
+                  </div>
+                </div>
+                <details class="ed-fold" id="show-more">
+                  <summary class="ed-line"><span>More layers</span><span id="show-more-on">None on</span></summary>
+                  <div class="ed-fold-body">
+                    <div id="show-layers"></div>
+                    <label class="ed-line" title="Open a place to show the map under its scans."><span>Map under the scans</span><input id="view-toggle-map-plane" class="ed-switch" type="checkbox" role="switch" /></label>
+            <details class="layer-tool" id="scan-layers-section">
+              <summary><span><span class="layer-tool-name">Scan layers</span><span class="layer-tool-hint">LiDAR points and the Gaussian splat made for the selected scan.</span></span></summary>
+              <div class="layer-tool-body">
+                <div id="scan-layers-status" class="layer-meta vu-m-12-0-6" role="status" aria-live="polite">
+                  Select a scan to see its LiDAR and splat layers.
+                </div>
+                <div id="scan-layers-list"></div>
+                <div id="scan-layers-lidar-style" hidden>
+                  <label class="layer-row vu-check-row vu-mt-8">
+                    <span class="vu-shrink-0">LiDAR point size</span>
+                    <input type="range" class="vu-flex-1 vu-min-w-0" id="scan-layers-point-size" min="0.002" max="0.05" step="0.001" value="0.01" />
+                    <output id="scan-layers-point-size-value" for="scan-layers-point-size" class="layer-meta">10 mm</output>
+                  </label>
+                  <select class="ci-select ci-select-block ci-select-spaced vu-mt-6" id="scan-layers-color" aria-label="LiDAR point colour">
+                    <option value="rgb">Colour by RGB</option>
+                    <option value="confidence">Colour by confidence</option>
+                  </select>
+                </div>
+              </div>
+            </details>
+            <details class="layer-tool" id="frame-reference-section">
+              <summary><span><span class="layer-tool-name">Previous reference</span><span class="layer-tool-hint">Scans measured against a reference other than the current one.</span></span></summary>
+              <div class="layer-tool-body">
+                <label class="layer-row vu-check-row-spaced">
+                  <input type="checkbox" id="frame-previous-toggle" class="layer-toggle" checked />
+                  <span>Dim them and list them apart</span>
+                </label>
+                <div class="layer-meta" id="frame-previous-status">No scan in this Place is from a previous reference.</div>
+              </div>
+            </details>
+            <details class="layer-tool" id="panoptic-objects-section">
+              <summary><span><span class="layer-tool-name">Placed objects</span><span class="layer-tool-hint">Objects located in the room, with how sure each placement is.</span></span></summary>
+              <div class="layer-tool-body">
+              <div id="panoptic-objects-status" class="layer-meta vu-m-12-0-6">
+                Select a scan to see the objects placed in it.
+              </div>
+              <div id="panoptic-objects-reasons" class="layer-meta vu-mb-8-dim"></div>
+              <label class="layer-row vu-check-row-mb-6">
+                <input type="checkbox" id="panoptic-objects-toggle" class="layer-toggle" checked />
+                <span>Show placed objects</span>
+              </label>
+              <div class="layer-meta vu-dim">A hollow amber mark is a placement the AI isn't sure of. Type <code>-unsure</code> in Find a thing to leave those out.</div>
+              </div>
+            </details>
+            <details class="layer-tool" id="external-splat-section">
+              <summary><span><span class="layer-tool-name">External splat</span><span class="layer-tool-hint">A splat from an address or a file, beside your scans.</span></span></summary>
+              <div class="layer-tool-body">
+                  <div class="layer-meta vu-my-6">
+                    View a trained Gaussian-splat asset (.ply/.spz/.splat/.ksplat, or a .glb with KHR_gaussian_splatting) alongside your scans.
+                    One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.
+                  </div>
+                  <div class="vu-btn-row-mb-6">
+                    <input class="vu-text-input-flex" type="text" id="splat-url-input" placeholder="https://…/scene.spz"
+                      />
+                    <button class="job-btn" id="btn-load-splat-url">Load</button>
+                  </div>
+                  <label class="job-btn vu-label-btn" for="splat-file-input">
+                    Load from file…
+                  </label>
+                  <input class="is-hidden" type="file" id="splat-file-input" accept=".ply,.spz,.splat,.ksplat,.sog,.zip,.glb" />
+                  <div id="splat-status" class="layer-meta vu-mt-6"></div>
+                  <div class="vu-mt-8" id="splat-list">
+                    <div class="layer-meta">No splats loaded.</div>
+                  </div>
+              </div>
+            </details>
+                  </div>
+                </details>
+              </div>
+            </details>
+            <button id="btn-reset-camera" class="ed-tool" type="button" title="See all of it"><i data-icon="locate-fixed"></i><span>Recenter</span></button>
           </div>
-          <div id="hud-controls">
-            <button class="hud-btn" id="btn-schematic-map" type="button" aria-pressed="false" title="The scanned room top-down, with every tagged object"><svg width="13px" height="13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/></svg><span>Map</span></button>
-            <button class="hud-btn" id="btn-toggle-cloud"><svg width="13px" height="13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7.2 19a4.4 4.4 0 0 1-.3-8.8A5.6 5.6 0 0 1 17.6 11a4.2 4.2 0 0 1 .3 8z"/></svg><span>Cloud</span></button>
-            <button class="hud-btn" id="btn-toggle-labels"><svg width="13px" height="13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11.2 3.4H20v8.8l-8.8 8.8-8.8-8.8z"/><circle cx="16.2" cy="7.8" r="1.5"/></svg><span>Labels</span></button>
-            <button class="hud-btn is-dim" id="btn-toggle-bounds" aria-pressed="false"><svg width="13px" height="13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 8 4.4v9.2L12 21l-8-4.4V7.4z"/><path d="M4 7.4 12 12l8-4.6M12 12v9M4 16.6 20 7.4M20 16.6 4 7.4"/></svg><span>Bounds</span></button>
-            <button class="hud-btn" id="btn-flush-tags"><svg width="13px" height="13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4.4 5.8a1.4 1.4 0 0 1 1.4-1.4h10l4 4v9.8a1.4 1.4 0 0 1-1.4 1.4H5.8a1.4 1.4 0 0 1-1.4-1.4z"/><path d="M8 4.4v5h7v-5M8 19.6v-5.4h8v5.4"/></svg><span>Save Tags</span></button>
           </div>
-          </div>
-          <div id="banner-slot"></div>
           </div>
 
           <!-- The map at true scale under the scans: its opacity, basemap and credit, and a scan's nudge (src/viewer/map-plane-panel.ts) -->
           <section id="map-plane-panel" hidden></section>
-
-          <!-- Area and angle measurement (src/viewer/measure-area-tool.ts) -->
-          <section id="measure-area-panel" aria-label="Area and angle measurement" hidden>
-            <div class="measure-area-title">Area and angles</div>
-            <div id="measure-area-status" role="status" aria-live="polite"></div>
-            <div id="measure-area-results"></div>
-            <div class="measure-area-actions">
-              <button type="button" id="measure-area-close">Close shape</button>
-              <button type="button" id="measure-area-undo">Undo point</button>
-              <button type="button" id="measure-area-clear">Clear</button>
-            </div>
-            <div id="measure-area-floor-plan" hidden></div>
-          </section>
-
-          <!-- Room map: the scanned room top-down, its walls and floor and every tagged object on it
-               (src/viewer/map-panel.ts draws it from src/viewer/schematic-map.ts). -->
-          <section id="schematic-map-panel" class="schematic-map-panel" aria-label="Room map" hidden>
-            <div class="schematic-map-header">
-              <span class="schematic-map-title">Room map</span>
-              <select class="ci-select schematic-map-scope" id="schematic-map-scope" aria-label="Scans on the map">
-                <option value="selected">Selected scan</option>
-                <option value="all">All shown scans</option>
-              </select>
-              <button class="job-btn" id="schematic-map-add" type="button" aria-pressed="false" title="Then click the floor where the new object is">Add</button>
-              <button class="job-btn" id="schematic-map-fit" type="button" title="Fit the map">Fit</button>
-              <button class="job-btn" id="schematic-map-zoom-in" type="button" aria-label="Zoom in">+</button>
-              <button class="job-btn" id="schematic-map-zoom-out" type="button" aria-label="Zoom out">−</button>
-              <button class="job-btn" id="schematic-map-close" type="button" aria-label="Close the room map">✕</button>
-            </div>
-            <div class="schematic-map-canvas" id="schematic-map-canvas" tabindex="0"></div>
-            <div class="schematic-map-status" id="schematic-map-status" role="status" aria-live="polite"></div>
-            <div class="schematic-map-notes" id="schematic-map-notes" hidden></div>
-          </section>
 
           <!-- The name of an object added by hand (src/viewer/object-prompt.ts). -->
           <div id="add-object-prompt" class="add-object-prompt" role="dialog" aria-labelledby="add-object-title" hidden>
@@ -744,7 +679,8 @@
             <section class="ed-page" id="picked-scan" aria-labelledby="picked-title" hidden>
               <div class="ed-page-top"></div>
               <label class="ed-line" for="scan-room"><span>Room</span><select class="ci-select" id="scan-room"></select></label>
-              <button class="ed-row is-link" id="scan-results" type="button" aria-haspopup="dialog"><span class="ed-row-words"><span class="ed-row-title">Scan results</span><small>Measurements, photos and 3D layers</small></span></button>
+              <button class="ed-row is-link" id="scan-results" type="button" aria-haspopup="dialog"><span class="ed-row-words"><span class="ed-row-title">Scan results</span><span class="ed-row-sub">Measurements, photos and 3D layers</span></span></button>
+              <button class="ed-row is-link" id="space-film" type="button" aria-haspopup="dialog" hidden><span class="ed-row-words"><span class="ed-row-title">Rendered views</span><span class="ed-row-sub">A video made from the trained NeRF</span></span></button>
               <button class="ed-row is-link" id="scan-details" type="button"><span class="ed-row-words"><span class="ed-row-title">Name and notes</span><span class="ed-row-sub" id="scan-details-now"></span></span></button>
               <div id="scan-details-form"></div>
               <button class="ed-row is-link" id="scan-line-up" type="button"><span class="ed-row-words"><span class="ed-row-title">Line up by hand</span></span></button>
@@ -897,7 +833,7 @@
                     <div class="vu-btn-wrap">
                       <button class="job-btn vu-flex-full" id="btn-floor-plan" aria-describedby="job-target-plan">Generate floor plan</button>
                     </div>
-                    <button class="job-btn vu-w-full-mt-6" id="btn-floor-plan-map" type="button">Show on the room map</button>
+                    <button class="job-btn vu-w-full-mt-6" id="btn-floor-plan-map" type="button">Show on Plan</button>
                     </div>
                   </details>
                   <details class="layer-tool" id="sensenova-section">

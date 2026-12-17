@@ -103,9 +103,11 @@ async function mockApi(page: Page): Promise<void> {
   // No scan has geometry or artifacts: the panels are what is under test.
   await page.route('**/scans/**', (route) => route.fulfill(json({ error: 'Artifact not found' }, 404)))
   await page.route('**/sessions/**', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: '404 Not Found' }))
+  await page.route('**/health', (route) => route.fulfill(json({ status: 'ok' })))
   await page.route('**/projects', (route) => route.fulfill(json([])))
   await page.route('**/project-locations', (route) => route.fulfill(json(PLACES)))
-  await page.route('**/authenticate/**', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: '404 Not Found' }))
+  // Signed out, so the top bar has its Account menu.
+  await page.route('**/authenticate/**', (route) => route.fulfill(json({ error: 'not signed in' }, 401)))
 }
 
 /** The left panel, in each of its tabs. Scans is there once a room is open, so it goes last. */
@@ -145,10 +147,7 @@ function measure(page: Page, root: string, index: number) {
     const panel = document.querySelector<HTMLElement>(root)!
     const control = [...panel.querySelectorAll<HTMLElement>(selector)][index]!
     const box = control.getBoundingClientRect()
-    // The two ends of the scan range lie on one track, and only their handles take the pointer.
-    const range = control instanceof HTMLInputElement && control.type === 'range' ? control : null
-    const along = range ? (Number(range.value) - Number(range.min)) / (Number(range.max) - Number(range.min) || 1) : 0.5
-    const x = range ? box.left + 8 + (box.width - 16) * along : box.left + box.width / 2
+    const x = box.left + box.width / 2
     const y = box.top + box.height / 2
     const hit = document.elementFromPoint(x, y)
     const bounds = panel.getBoundingClientRect()
@@ -281,8 +280,7 @@ async function tabThrough(page: Page, root: string, from: string): Promise<{ sto
       if (!held?.closest(panel)) return null
       const box = held.getBoundingClientRect()
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-      // A range's handle is what takes the pointer, so its track is enough here.
-      const seen = hit !== null && (hit === held || held.contains(hit) || (held.matches('[type=range]') && hit.closest('.timeline-range-control') !== null))
+      const seen = hit !== null && (hit === held || held.contains(hit))
       return { name: held.id || held.getAttribute('aria-label') || (held.textContent ?? '').trim().slice(0, 40), seen }
     }, root)
     if (!at) break
@@ -315,7 +313,7 @@ test.describe('editor side panels', () => {
           const { stops, hidden } = await tabThrough(page, LEFT, '#sidebar-tabs .ed-tab:visible')
           expect(hidden, `${title}, ${how}`).toEqual([])
           expect(await topOf(page, '#home-plan'), `${title}, ${how}: the panel's head has not moved`).toBe(top)
-          if (tab === 'things') expect(stops, 'every thing has its row').toBeGreaterThan(THINGS.length)
+          if (tab === 'things') expect(stops, 'every thing has its row').toBeGreaterThanOrEqual(THINGS.length)
         }
       }
       await each('open')
@@ -344,10 +342,9 @@ test.describe('editor side panels', () => {
     await page.setViewportSize({ width: 1280, height: 600 })
     await openEditor(page)
     await page.locator('#toolbar-project').click()
-    await expect(page.locator('.place-menu-row')).toHaveCount(PLACES.length)
-    for (const control of await listControls(page, '.place-menu-panel')) {
-      expect(await bringUnderPointer(page, '.place-menu-panel', control.index, wheel(page)), control.name).not.toBeNull()
-    }
+    await expect(page.locator('#place-menu [data-place]')).toHaveCount(PLACES.length)
+    expect(await unreachable(page, 'The places', '#place-menu > .ed-menu', wheel(page))).toEqual([])
+    expect((await tabThrough(page, '#place-menu > .ed-menu', '#toolbar-project')).hidden).toEqual([])
     await page.locator('#place-menu-settings').click()
     await expect(page.locator('#place-menu')).toHaveJSProperty('open', false)
     await expect(page.locator('#picked-place')).toBeVisible()
@@ -390,7 +387,21 @@ test.describe('editor side panels', () => {
   })
 })
 
-const MENUS = ['place-menu', 'view-menu', 'help-menu', 'workspace-menu', 'share-menu']
+/** The top bar's menus. Show is beside the tools, where nothing clips it. */
+const MENUS = ['place-menu', 'help-menu', 'account-menu']
+/** These two are behind More where the bar has no room for them. */
+const BEHIND_MORE = ['help-menu', 'account-menu']
+
+/** Opens a menu on a phone, as a person would. */
+async function tapOpen(page: Page, id: string): Promise<void> {
+  if (BEHIND_MORE.includes(id)) {
+    await page.locator('#rest-menu > summary').tap()
+    await page.locator(`[data-opens="${id}"]`).tap()
+  } else await page.locator(`#${id} > summary`).tap()
+  await expect(page.locator(`#${id}`)).toHaveJSProperty('open', true)
+}
+
+const tapClosed = (page: Page, id: string): Promise<void> => page.locator(BEHIND_MORE.includes(id) ? '#rest-menu > summary' : `#${id} > summary`).tap()
 
 /** Whether a menu's panel is in the browser's top layer, and where it is on the page. */
 const panelState = (page: Page, id: string) => page.locator(`#${id} > :not(summary)`).evaluate((panel) => {
@@ -407,12 +418,10 @@ test.describe('the top bar\'s menus', () => {
     test('each menu\'s panel is drawn in the top layer, on the screen, and let go of when it closes', async ({ page }) => {
       test.setTimeout(180_000)
       await openEditor(page)
-      for (const id of MENUS) {
-        const summary = page.locator(`#${id} > summary`)
-        await summary.tap()
-        await expect(page.locator(`#${id}`)).toHaveJSProperty('open', true)
+      for (const id of [...MENUS, 'rest-menu']) {
+        await tapOpen(page, id)
+        await expect.poll(async () => (await panelState(page, id)).popover, `${id} is a popover`).toBe(true)
         const open = await panelState(page, id)
-        expect(open.popover, `${id} is a popover`).toBe(true)
         expect(open.x, `${id} starts on the screen`).toBeGreaterThanOrEqual(0)
         expect(open.right, `${id} ends on the screen`).toBeLessThanOrEqual(390)
         expect(open.y, `${id} is under the bar, not over it`).toBeGreaterThanOrEqual(56)
@@ -420,8 +429,9 @@ test.describe('the top bar\'s menus', () => {
         await expect(page.locator(`#${id} > :not(summary)`)).toBeVisible()
         // Nothing of the 3D view shows through the panel: an opaque colour reads as rgb(), never as rgba().
         await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
-        await summary.tap()
+        await tapClosed(page, id)
         await expect(page.locator(`#${id}`)).toHaveJSProperty('open', false)
+        if (BEHIND_MORE.includes(id)) await tapClosed(page, 'rest-menu')
         // The menu lets go of its panel on `toggle`, which comes after `open` has changed.
         await expect.poll(() => panelState(page, id), `${id} is an ordinary panel again`).toMatchObject({ popover: false, attribute: null })
       }
@@ -430,12 +440,13 @@ test.describe('the top bar\'s menus', () => {
     test('opening another menu closes the one that was open, and the popover with it', async ({ page }) => {
       test.setTimeout(180_000)
       await openEditor(page)
-      await page.locator('#help-menu > summary').tap()
-      expect((await panelState(page, 'help-menu')).popover).toBe(true)
-      await page.locator('#share-menu > summary').tap()
+      await tapOpen(page, 'help-menu')
+      await expect(page.locator('#rest-menu'), 'More closes as it opens Help').toHaveJSProperty('open', false)
+      await expect.poll(async () => (await panelState(page, 'help-menu')).popover).toBe(true)
+      await tapOpen(page, 'place-menu')
       await expect(page.locator('#help-menu')).toHaveJSProperty('open', false)
       await expect.poll(() => panelState(page, 'help-menu')).toMatchObject({ popover: false, attribute: null })
-      expect((await panelState(page, 'share-menu')).popover).toBe(true)
+      await expect.poll(async () => (await panelState(page, 'place-menu')).popover).toBe(true)
     })
 
     // The first press outside an open menu only closes it, and never picks anything: an object's label is part of the 3D
@@ -451,6 +462,8 @@ test.describe('the top bar\'s menus', () => {
       test(`with ${id} open, the first ${pointer} press on an object's label only closes it`, async ({ page, context }) => {
         test.setTimeout(120_000)
         await mockTinyPlace(page, [{ id: 'room', name: 'Room', capturedAt: NOW }])
+        // Signed out, so the top bar has its Account menu.
+        await page.route('**/authenticate/whoami', (route) => route.fulfill({ status: 401, json: { error: 'not signed in' } }))
         await openTinyPlace(page, 1)
         await tinyPlaceLoaded(page)
         // The camera turned so that the chair's label is on the left of the 3D view, below every panel.
@@ -468,8 +481,7 @@ test.describe('the top bar\'s menus', () => {
         const picked = () => page.locator('#picked-title').textContent()
         expect(await picked(), 'nothing is picked as the Place opens').toBe('')
 
-        await page.locator(`#${id} > summary`).tap()
-        await expect(page.locator(`#${id}`)).toHaveJSProperty('open', true)
+        await tapOpen(page, id)
         expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, at), 'the label is on the 3D view, outside the panel').toBe('viewer-canvas')
 
         const cdp = await context.newCDPSession(page)
@@ -492,6 +504,27 @@ test.describe('the top bar\'s menus', () => {
         await expect.poll(picked).toContain('Chair')
       })
     }
+  })
+
+  test('on a phone Show fits between the top bar and the tools and a press outside it only closes it', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, ignoreHTTPSErrors: true, serviceWorkers: 'block' })
+    const page = await context.newPage()
+    await sampleHome(page)
+    await openSampleHome(page)
+    await page.locator('#show-menu > summary').tap()
+    const box = (await page.locator('#show-panel').boundingBox())!
+    const bar = (await page.locator('#top-toolbar').boundingBox())!
+    const tools = (await page.locator('#btn-plan').boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
+    expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height)
+    expect(box.y + box.height).toBeLessThanOrEqual(tools.y)
+    expect(await unreachable(page, 'Show', '#show-panel', finger(page), true)).toEqual([])
+    await page.touchscreen.tap(195, (bar.y + bar.height + box.y) / 2)
+    await expect(page.locator('#show-menu')).toHaveJSProperty('open', false)
+    await expect(page.locator('#home-here')).toBeHidden()
+    await expect(page.locator('#picked-title')).toBeHidden()
+    await context.close()
   })
 
   test('on a wide screen a panel stays under its button, and is not in the top layer', async ({ page }) => {

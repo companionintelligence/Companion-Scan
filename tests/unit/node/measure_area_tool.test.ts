@@ -473,6 +473,8 @@ class StubElement {
 interface Page {
   get(id: string): StubElement
   tool: AreaMeasureTool
+  /** How often the tool said that something changed. */
+  changes(): number
   /** Press and release on the canvas, as the browser delivers it. True when the editor's own canvas handler ran. */
   clickFloor(x: number, z: number, options?: { dragPx?: number; pointerType?: string }): boolean
   key(key: string, target?: StubElement): FakeEvent
@@ -481,23 +483,18 @@ interface Page {
   fetched: string[]
 }
 
-const PAGE_IDS = [
-  'viewport', 'viewer-canvas', 'btn-measure-area', 'btn-measure', 'measure-area-panel', 'measure-area-status',
-  'measure-area-results', 'measure-area-close', 'measure-area-undo', 'measure-area-clear', 'measure-area-floor-plan',
-  'floor-plan-download-json',
-]
+const PAGE_IDS = ['viewport', 'viewer-canvas', 'measure-area-results', 'measure-area-floor-plan', 'floor-plan-download-json']
 
 async function withPage(
   run: (page: Page) => Promise<void> | void,
   options: { plans?: Record<string, { status: number; body: unknown }>; gizmoAxis?: () => string | null; extra?: THREE.Object3D[] } = {},
 ): Promise<void> {
   const elements = new Map(PAGE_IDS.map((id) => {
-    const el = new StubElement(id.startsWith('btn-') || /-(close|undo|clear)$/.test(id) ? 'button' : 'div')
+    const el = new StubElement('div')
     el.id = id
     return [id, el]
   }))
   const get = (id: string): StubElement => elements.get(id)!
-  get('measure-area-panel').hidden = true
   get('floor-plan-download-json').hidden = true
   const viewport = get('viewport')
   const canvas = get('viewer-canvas')
@@ -533,6 +530,7 @@ async function withPage(
 
   try {
     const scene = sceneWith(scanRoot('a', floorMesh(), ...(options.extra ?? [])))
+    let changes = 0
     const tool = installAreaMeasure({
       getScene: () => scene,
       getCamera: () => camera,
@@ -540,18 +538,16 @@ async function withPage(
       scanOf: metricScans,
       editPatches: () => [],
       isUnsaved: () => false,
+      changed: () => changes++,
       testHooks: true,
     })
-    // The editor's own handlers: viewer.ts's click on the canvas, and the distance button's toggle.
+    // The editor's own handler: viewer.ts's click on the canvas.
     let editorClicks = 0
     canvas.addEventListener('click', () => editorClicks++)
-    get('btn-measure').addEventListener('click', () => {
-      const button = get('btn-measure')
-      button.classList.toggle('active', !button.classes.has('active'))
-    })
     await run({
       get,
       tool,
+      changes: () => changes,
       fetched,
       clickFloor: (x, z, { dragPx = 0, pointerType = 'mouse' } = {}) => {
         const clientX = (x / 5 + 1) * 400
@@ -587,59 +583,41 @@ async function withPage(
   }
 }
 
-test('the button turns the mode on and off, and the editor does not select while it is on', async () => {
+test('while the tool is on the editor does not select and every change is told to the strip', async () => {
   await withPage((page) => {
     assert.equal(page.clickFloor(0, 0), true, 'off: the editor gets the click')
-    page.get('btn-measure-area').click()
-    assert.equal(page.tool.active, true)
-    assert.equal(page.get('btn-measure-area').classes.has('active'), true)
-    assert.equal(page.get('btn-measure-area').getAttribute('aria-pressed'), 'true')
-    assert.equal(page.get('measure-area-panel').hidden, false)
-    assert.match(page.get('measure-area-status').textContent, /Click points/)
+    page.tool.setActive(true)
+    assert.equal(page.changes(), 1)
     assert.equal(page.clickFloor(0, 0), false, 'on: the area tool takes it')
     assert.equal(page.tool.points.length, 1)
-    page.get('btn-measure-area').click()
-    assert.equal(page.get('measure-area-panel').hidden, true)
+    assert.equal(page.changes(), 2)
+    page.tool.setActive(false)
     assert.equal(page.tool.points.length, 0)
     assert.equal(page.clickFloor(0, 0), true)
   })
 })
 
-test('the two measuring tools are never on together', async () => {
-  await withPage((page) => {
-    page.get('btn-measure').click()
-    page.get('btn-measure-area').click()
-    assert.equal(page.get('btn-measure').classes.has('active'), false, 'turning area on turns distance off')
-    assert.equal(page.tool.active, true)
-    page.get('btn-measure').click()
-    assert.equal(page.tool.active, false, 'turning distance on turns area off')
-    assert.equal(page.get('btn-measure').classes.has('active'), true)
-  })
-})
-
-test('a drag and a press on a gizmo handle pick nothing; the panel buttons and results follow the picks', async () => {
+test('a drag and a press on a gizmo handle pick nothing; the numbers follow the picks', async () => {
   let axis: string | null = null
   await withPage((page) => {
-    page.get('btn-measure-area').click()
+    page.tool.setActive(true)
     page.clickFloor(0, 0, { dragPx: 40 })
     axis = 'X'
     page.clickFloor(0, 0)
     axis = null
     assert.equal(page.tool.points.length, 0)
 
-    assert.equal(page.get('measure-area-close').disabled, true)
     for (const [x, z] of [[-2, -1], [2, -1], [2, 2], [-2, 2]] as const) page.clickFloor(x, z)
-    assert.equal(page.get('measure-area-close').disabled, false)
-    page.get('measure-area-close').click()
+    page.tool.close()
     const results = page.get('measure-area-results').text()
     assert.match(results, /Area: 12\.00 m²/)
     assert.match(results, /Perimeter: 14\.00 m/)
     assert.match(results, /Angle at 1: 90\.0°/)
     const labels = page.get('viewport').children.map((c) => c.textContent)
-    assert.deepEqual(labels, ['1 · 90.0°', '2 · 90.0°', '3 · 90.0°', '4 · 90.0°', '12.00 m²'])
-    page.get('measure-area-undo').click()
+    assert.deepEqual(labels, ['1 · 90.0°', '2 · 90.0°', '3 · 90.0°', '4 · 90.0°', 'About 12 m²'])
+    page.tool.undo()
     assert.equal(page.tool.closed, false)
-    page.get('measure-area-clear').click()
+    page.tool.clear()
     assert.equal(page.tool.points.length, 0)
     assert.deepEqual(page.get('viewport').children, [], 'no label is left behind')
   }, { gizmoAxis: () => axis })
@@ -650,17 +628,17 @@ test('the area pill of a shape that is not flat says it is the projected one', a
   const step = floorMesh('step', 1, 1)
   step.position.set(-1.6, 1, 1.6)
   await withPage((page) => {
-    page.get('btn-measure-area').click()
+    page.tool.setActive(true)
     for (const [x, z] of [[-2, -1], [2, -1], [2, 2], [-2, 2]] as const) page.clickFloor(x, z)
-    page.get('measure-area-close').click()
+    page.tool.close()
     assert.equal(page.tool.measurement!.nonPlanar, true)
-    assert.match(page.get('viewport').children.at(-1)!.textContent, /^\d+\.\d\d m² \(projected\)$/)
+    assert.match(page.get('viewport').children.at(-1)!.textContent, /^About \d+(\.\d)? m² \(projected\)$/)
   }, { extra: [step] })
 })
 
 test('Enter closes, Backspace takes a point back, Escape clears and then leaves; typing in a field is left alone', async () => {
   await withPage((page) => {
-    page.get('btn-measure-area').click()
+    page.tool.setActive(true)
     for (const [x, z] of [[0, 0], [2, 0], [2, 2], [0, 2]] as const) page.clickFloor(x, z)
     const field = new StubElement('input')
     page.key('Backspace', field)
@@ -690,7 +668,7 @@ test('a loaded floor plan\'s room areas are shown read only, and go when the pla
     const section = page.get('measure-area-floor-plan')
     await page.setPlan('/scans/room.floor-plan.json?v=1')
     assert.deepEqual(page.fetched, [], 'nothing is read while the tool is off')
-    page.get('btn-measure-area').click()
+    page.tool.setActive(true)
     await new Promise((resolve) => setTimeout(resolve, 5))
     assert.equal(section.hidden, false)
     assert.match(section.text(), /Floor plan rooms: Room\n/)
@@ -718,7 +696,6 @@ test('viewer.html has every element the tool looks up, and viewer.ts installs it
   const looked = [...tool.matchAll(/element(?:<[^>]+>)?\('([^']+)'\)/g)].map((m) => m[1]!)
   assert.deepEqual([...new Set(looked)].sort(), [...PAGE_IDS].sort(), 'the stand-in has what the tool looks up')
   for (const id of looked) assert.equal(html.split(`id="${id}"`).length, 2, `#${id} is in viewer.html once`)
-  assert.match(html, /id="btn-measure-area" class="hud-icon-btn" type="button"[^>]*aria-label="Measure area and angles"/)
 
   const viewer = read('src/viewer/viewer.ts')
   assert.equal(viewer.split('installAreaMeasure({').length, 2)
@@ -728,5 +705,6 @@ test('viewer.html has every element the tool looks up, and viewer.ts installs it
   assert.match(hook, /scanOf: \(scanId\) => world\?\.scans\.find\(\(scan\) => scan\.scanId === scanId\),/)
   assert.match(hook, /editPatches: \(\) => world\?\.editPatches \?\? \[\],/)
   assert.match(hook, /isUnsaved: \(object\) => stitch\?\.isUnsaved\(object\) \?\? false,/)
+  assert.match(hook, /changed: \(\) => \{\n\s*drawTools\(\)\n\s*roomView\?\.measured\(\)\n\s*\},/)
   assert.match(hook, /testHooks: TEST_HOOKS_ENABLED,/)
 })

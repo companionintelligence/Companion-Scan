@@ -13,6 +13,7 @@ export const SHARE_COPY = {
   showCode: 'Show code',
   linkCopied: 'Link copied',
   cantSwitchOff: 'You can\'t switch a link off from this phone yet. Send it only to people you trust.',
+  cantSwitchOffHere: 'You can\'t switch a link off here yet. Send it only to people you trust.',
   trust: 'Send it only to people you trust.',
   linksInUse: 'Links in use',
   turnOff: 'Turn off',

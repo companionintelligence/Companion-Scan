@@ -1,5 +1,5 @@
 /**
- * The LAS downloads in the Spatial Editor, against the test box's server.
+ * The LAS downloads in the editor, against the test box's server.
  *
  * The spec uploads a scan of its own (a GLB holding the scanner's `point-cloud` node, and a sidecar naming a session and
  * a point count), then, in the Layers tab's LingBot-Map section for that scan:

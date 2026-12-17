@@ -24,6 +24,7 @@ function element<K extends keyof HTMLElementTagNameMap>(name: K, text?: string) 
 function button(text: string, action: () => void) {
   const el = element('button', text)
   el.type = 'button'
+  el.className = 'ed-btn is-line is-small'
   el.addEventListener('click', action)
   return el
 }
@@ -53,10 +54,11 @@ function drawPlan(plan: Inspection) {
   for (const room of plan.areas) {
     const polygon = document.createElementNS(ns, 'polygon')
     polygon.setAttribute('points', room.map(({ u, v }) => u + ',' + -v).join(' '))
-    polygon.setAttribute('fill', '#23554e')
+    polygon.setAttribute('class', 'room')
     svg.append(polygon)
   }
   const select = element('select')
+  select.className = 'ci-select'
   select.setAttribute('aria-label', 'Inspect a segment')
   const output = element('output')
   const lines = plan.edges.map((e, i) => {
