@@ -3,61 +3,15 @@
  *
  * iwer's emulated Quest 3 offers no `dom-overlay`, as Quest Browser does not, so the session it starts is the headset
  * case. The in-session panel (src/ar/xr-session-panel.ts) must show, and a controller's trigger, or a hand's pinch, aimed
- * at one of its buttons must press the scanner's own control on the page: `#stream-btn` for Start scan, `#capture-btn`
+ * at one of its buttons must press the scanner's own control on the page: `#stream-btn` for Start photos, `#capture-btn`
  * for Capture. The panel's state is on `window.__xrSessionPanel` under `?mock=`.
  *
  * Run: npx playwright test --project=chromium-mock mock-webxr-session-panel
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
 import { AUTO_CAPTURE_KEY } from '../src/shared/storage-keys'
-
-type Vec3 = { x: number; y: number; z: number }
-interface PanelHook {
-  placed: boolean
-  state: { mode: string; streaming: boolean }
-  buttons: Array<{ action: string; label: string; world: Vec3 | null }>
-  pressed: string[]
-}
-
-/** The quaternion that turns -Z, the way a controller points, towards `d`. */
-function aimAt(d: Vec3): { x: number; y: number; z: number; w: number } {
-  const len = Math.hypot(d.x, d.y, d.z)
-  const b = { x: d.x / len, y: d.y / len, z: d.z / len }
-  // From a = (0, 0, -1): the axis is a × b and the angle's half-turn form w = 1 + a·b.
-  const q = { x: b.y, y: -b.x, z: 0, w: 1 - b.z }
-  const n = Math.hypot(q.x, q.y, q.z, q.w)
-  return { x: q.x / n, y: q.y / n, z: q.z / n, w: q.w / n }
-}
-
-async function panel(page: Page): Promise<PanelHook | null> {
-  return page.evaluate(() => (window as never as { __xrSessionPanel?: PanelHook }).__xrSessionPanel ?? null)
-}
-
-/** Points the given input from `origin` at the panel button for `action`, then presses and releases it. */
-async function pressButton(page: Page, action: string, input: 'controller' | 'hand'): Promise<void> {
-  const hook = await panel(page)
-  const target = hook?.buttons.find((b) => b.action === action)?.world
-  expect(target, `the panel has a ${action} button with a place in the room`).toBeTruthy()
-  const origin = { x: 0.15, y: 1.3, z: 0 }
-  const q = aimAt({ x: target!.x - origin.x, y: target!.y - origin.y, z: target!.z - origin.z })
-  await page.evaluate(({ origin, q, input }) => {
-    const device = (window as never as { __iwerDevice: any }).__iwerDevice
-    device.primaryInputMode = input
-    const source = input === 'hand' ? device.hands.right : device.controllers.right
-    source.position.set(origin.x, origin.y, origin.z)
-    source.quaternion.set(q.x, q.y, q.z, q.w)
-    if (input === 'hand') source.updatePinchValue(1)
-    else source.updateButtonValue('trigger', 1)
-  }, { origin, q, input })
-  // The press is applied at the next frame start, which fires `select`; then let it go.
-  await page.waitForTimeout(300)
-  await page.evaluate((input) => {
-    const device = (window as never as { __iwerDevice: any }).__iwerDevice
-    if (input === 'hand') device.hands.right.updatePinchValue(0)
-    else device.controllers.right.updateButtonValue('trigger', 0)
-  }, input)
-  await page.waitForTimeout(300)
-}
+import { aimAt, panel, pressButton } from './support/xr-panel'
+import { finishSheet } from './support/finish'
 
 test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
   test.setTimeout(90_000)
@@ -82,7 +36,7 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     }).toBe(true)
     const first = await panel(page)
     // IWER advertises AR and VR. The headset panel also offers a tag for the room.
-    expect(first!.buttons.map((b) => b.action)).toEqual(['export', 'add-tag', 'toggle-scan', 'capture'])
+    expect(first!.buttons.map((b) => b.action)).toEqual(['export', 'add-tag', 'toggle-scan', 'capture', 'finish-scan'])
     // A headset with no camera model: its keyframes carry the eyes' pose, and the panel says so.
     expect((first as never as { state: { pose: string } }).state.pose).toBe('pose: the eyes, no camera model set')
 
@@ -100,7 +54,7 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     await expect.poll(async () => (await clicks())['stream-btn'], { timeout: 5_000 }).toBe(1)
     expect((await panel(page))!.pressed).toContain('toggle-scan')
 
-    // This browser has never agreed to send camera frames, so Start scan, which presses Photos for 3D's switch (parked
+    // This browser has never agreed to send camera frames, so Start photos, which presses Photos for 3D's switch (parked
     // in its hidden holder while More is shut), opens the scanner's "Send photos for 3D?" question, which the headset
     // cannot show: the panel asks it instead. Answer "Not now", so nothing is sent.
     await expect.poll(async () => (await panel(page))?.state.mode, { timeout: 5_000 }).toBe('consent')
@@ -130,6 +84,11 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     const after = await clicks()
     expect(after['stream-btn']).toBe(1)
     expect(after['capture-btn']).toBe(1)
+
+    await pressButton(page, 'finish-scan', 'hand')
+    await expect(finishSheet(page)).toBeVisible()
+    await expect.poll(() => panel(page)).toBeNull()
+    await expect(finishSheet(page).getByRole('button', { name: 'Keep scanning' })).toHaveCount(0)
   })
 
   test('a headset session with a camera model in the address reports the camera\'s pose, and the device keeps the model', async ({ page }) => {

@@ -1,5 +1,6 @@
 /** Sign into the configured Scan server with an invitation from its web app. */
-import { apiBase, isAndroidShell, isCapacitorShell, saveServerAddress, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
+import { scanARPlugin } from '../ar/native-bridge.ts'
+import { apiBase, isAndroidShell, isCapacitorShell, parseServerAddress, saveServerAddress, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
 import { keepPhonePairSession, keepPhonePortalSession } from '../shared/shell-sign-in.ts'
 import { manualPairInvite, pairPhone, scannedPairInvite, type PairResult } from './scan-pair.ts'
 import { headsetGuidance } from './platform-advice.ts'
@@ -52,6 +53,11 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
   body.className = 'cs-portal'
   const dialog = openShellDialog(options.scan ? 'Sign in with a QR code' : 'Sign in with a code', [body])
   active = dialog
+  const headset = headsetGuidance()
+  const android = isAndroidShell() ? scanARPlugin() : null
+  let cameraUnavailable = typeof navigator.mediaDevices?.getUserMedia !== 'function'
+  // Preserve a manually entered server when switching methods. A QR may never override it.
+  let draft = ''
   let task: AbortController | undefined
   const close = () => { task?.abort(); dialog.close() }
   const cancel = () => button('Cancel', close)
@@ -133,20 +139,42 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     }
   }
 
-  function choose(problem?: string): void {
+  function choose(problem?: string, denied = false): void {
     task?.abort()
     const instruction = text('On your computer, open Account in Companion Scan and choose “Sign in another device”.')
     const server = options.expectedServer || apiBase()
-    const manual = !options.scan && !!server
-    const camera = button('Scan QR code', scan, !manual)
+    const manual = headset || !options.scan || cameraUnavailable || denied
+    const camera = button(headset ? 'Check camera for QR' : 'Scan QR code', () => { void scan() }, !manual)
     show(...(problem ? [alert(problem)] : []), instruction)
-    if (!manual) body.append(camera)
-    if (!server) {
-      body.append(button('Add server to enter a code', setServer))
-      return
+    if (denied && android?.openSettings) {
+      const settings = button('Open Settings', async () => {
+        try { await android.openSettings!() } catch {
+          settings.replaceWith(alert('App settings are unavailable. You can still sign in with a code.'))
+        }
+      })
+      body.append(settings)
     }
+    if (!manual) body.append(camera)
     const form = document.createElement('form')
     form.className = 'cs-server-form'
+    const address = document.createElement('input')
+    if (!server) {
+      const host = document.createElement('label')
+      host.textContent = 'Scan server address'
+      address.inputMode = 'url'
+      address.placeholder = 'https://scan.example.org'
+      address.autocapitalize = 'none'
+      address.autocomplete = 'off'
+      address.spellcheck = false
+      address.required = true
+      address.value = draft
+      address.addEventListener('input', () => {
+        draft = address.value
+        address.setCustomValidity('')
+      })
+      host.append(address)
+      form.append(host)
+    }
     const label = document.createElement('label')
     label.textContent = manual ? 'Enter the 8 letters on your computer' : 'Or enter the 8 letters on your computer'
     const input = document.createElement('input')
@@ -165,44 +193,90 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     form.append(label, submit)
     form.addEventListener('submit', e => {
       e.preventDefault()
+      const origin = parseServerAddress(server || address.value, location.origin)
+      if (!origin.ok) {
+        address.setCustomValidity('Use the HTTPS server address on your computer, without a page or sign-in code.')
+        address.reportValidity()
+        return
+      }
       const invite = manualPairInvite(input.value)
-      if (invite) void join(invite, server)
+      if (invite) void join(invite, origin.origin)
       else {
         input.setCustomValidity('Enter the 8 letters shown next to the QR code.')
         input.reportValidity()
       }
     })
-    body.append(form, text(new URL(server).host, 'cs-portal-countdown'))
-    if (manual) {
-      body.append(camera)
-      input.focus()
-    }
+    body.append(form)
+    if (server) body.append(text(new URL(server).host, 'cs-portal-countdown'))
+    if (cameraUnavailable) {
+      if (!problem) body.append(text('QR scanning is unavailable here. Code sign-in needs no camera.'))
+    } else if (manual) body.append(camera)
+    if (manual && !problem && !headset) (server ? input : address).focus()
   }
 
-  function scan(): void {
+  async function scan(): Promise<void> {
+    if (cameraUnavailable) { choose(); return }
+    const typed = draft.trim() ? parseServerAddress(draft, location.origin) : null
+    if (typed && !typed.ok) { choose('Correct the server address or clear it to use the QR code.'); return }
     const signal = start()
+    const useCode = button('Enter code instead', () => choose())
+    // Some headset WebViews reject getUserMedia without ever asking Android for CAMERA.
+    // The permission prompt can temporarily hide the WebView. Begin watching visibility
+    // only after the result, and never open a camera after the user switched to a code.
+    if (android?.checkPermissions && android.requestPermissions) {
+      show(text('Checking camera access for QR sign-in…'), useCode, cancel())
+      try {
+        let { camera } = await android.checkPermissions()
+        if (signal.aborted || !dialog.open) return
+        // Back can leave Capacitor in 'denied' even when Android will still prompt.
+        if (camera !== 'granted') {
+          camera = (await android.requestPermissions({ permissions: ['camera'] })).camera
+        }
+        if (signal.aborted || !dialog.open) return
+        if (camera !== 'granted') {
+          choose('Camera access was not granted. Use the code below or check camera permissions if available.', true)
+          return
+        }
+      } catch {
+        if (!signal.aborted && dialog.open) choose('Could not check camera access. Use the code below.')
+        return
+      }
+    }
     const video = document.createElement('video')
     video.muted = true
     video.playsInline = true
     video.className = 'cs-pair-camera'
     video.setAttribute('aria-label', 'QR scanner')
     show(text('Point your camera at the QR code on your computer. Find it in Account under “Sign in another device”.'), video,
-      button('Enter code instead', () => choose()), cancel())
+      useCode, cancel())
+    if (headset) {
+      // A WebView can grant CAMERA but never deliver a frame. End the attempt and
+      // release any stream that arrives later, without timing the user's QR alignment.
+      const timer = setTimeout(() => {
+        if (!signal.aborted && dialog.open) choose('No camera image arrived. Enter the code below.')
+      }, 12_000)
+      video.addEventListener('playing', () => clearTimeout(timer), { once: true, signal })
+      signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+    }
     document.addEventListener('visibilitychange', () => { if (document.hidden) choose() }, { signal })
     void readCamera(video, signal, (value) => {
       if (signal.aborted || !dialog.open) return
       const current = apiBase()
-      const expected = options.expectedServer || current
+      const expected = options.expectedServer || typed?.origin || current
       const entry = scannedPairInvite(value, expected, location.origin)
       task?.abort()
       if (!entry) { choose('Use a sign-in QR code from ' + (expected ? new URL(expected).host : 'Companion Scan') + '.'); return }
-      if (current) { void join(entry.invite); return }
+      if (current) { void join(entry.invite, entry.origin); return }
       const host = new URL(entry.origin).host
-      show(text(headsetGuidance() ? 'Use this Scan server on this headset?' : 'Use this Scan server on this phone?'), text(host, 'cs-portal-address'),
+      show(text(headset ? 'Use this Scan server on this headset?' : 'Use this Scan server on this phone?'), text(host, 'cs-portal-address'),
         text('Continue only if this is the address you opened on your computer.'),
         button('Continue', () => { void join(entry.invite, entry.origin) }, true), cancel())
-    }).catch(() => {
-      if (!signal.aborted && dialog.open) choose('Camera unavailable. Allow camera access in Settings or enter the code below.')
+    }).catch((error: unknown) => {
+      if (signal.aborted || !dialog.open) return
+      const name = error instanceof DOMException ? error.name : ''
+      cameraUnavailable = name === 'NotFoundError' || name === 'NotSupportedError' || name === 'OverconstrainedError'
+      choose(cameraUnavailable ? 'This device does not provide a camera for QR scanning. Enter the code below.'
+        : 'Camera unavailable. Enter the code below.', name === 'NotAllowedError')
     })
   }
 
@@ -222,7 +296,7 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     } else {
       show(text('Add the Scan server shown on your computer before signing in.'), button('Add server', setServer, true), cancel())
     }
-  } else if (options.scan) scan()
+  } else if (options.scan) void scan()
   else choose()
   return dialog
 }
