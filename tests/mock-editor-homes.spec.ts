@@ -18,6 +18,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { drawSeededScans } from './support/seeded-editor'
 import { closeView, openEditorTab, openView } from './support/editor-page'
 
 const HOMES_DIR = join(process.cwd(), 'test-data', 'homes')
@@ -185,7 +186,9 @@ test.describe('editor with test-home data', () => {
   })
 
   test('a translated object is in the same world position after a reload, scale unchanged, patch idempotent', async ({ page, request }) => {
+    await drawSeededScans(page, file => seeded.includes(file))
     await page.goto('/viewer.html?world=default&mock=editor')
+    await expect(page.locator('.scan-item')).toHaveCount(seeded.length, { timeout: 30_000 })
     const item = await waitForTestHomeReady(page)
 
     const scanId = await item.getAttribute('data-scan-id')

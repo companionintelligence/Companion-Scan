@@ -26,6 +26,12 @@ import { moveFingers } from './support/touch'
 // page.route cannot see a request the editor's service worker makes.
 test.use({ serviceWorkers: 'block' })
 
+// The fixture owns its whole Place. An unrelated upload or delete from another
+// worker would reload the editor halfway through the wheel and Tab checks.
+test.beforeEach(async ({ page }) => {
+  await page.routeWebSocket('**/events', () => {})
+})
+
 const SLUG = 'panel-reach-fixture'
 const NOW = '2026-11-20T10:00:00.000Z'
 const NO_GEO = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
