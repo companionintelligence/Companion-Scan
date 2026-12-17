@@ -75,6 +75,7 @@ test.describe('editor with test-home data', () => {
   test('measurement tool measures real distances in the scene', async ({ page }) => {
     // ?mock=editor: window.__measureTool exists only in a dev build opened with it (src/viewer/viewer.ts).
     await page.goto('/viewer.html?world=default&mock=editor')
+    // A Ready chip exists as soon as geometry loads, even with the Scans list closed.
     await expect(page.locator('.scan-status', { hasText: /Ready/ }).first())
       .toBeAttached({ timeout: 60_000 })
 

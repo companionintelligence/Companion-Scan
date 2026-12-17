@@ -358,6 +358,7 @@ test.describe('editor stitching tools', () => {
     expect(flaggedUpload.projectTransformRejected, 'the answer to the upload says why').toMatch(/skewed/)
 
     await page.goto(editorUrl())
+    await openEditorTab(page, 'scans')
     const flagged = page.locator(`.scan-item[data-filename="${flaggedUpload.filename}"]`)
     await expect(flagged).toBeAttached({ timeout: 60_000 })
     await expect(flagged).toHaveClass(/scan-flagged/)

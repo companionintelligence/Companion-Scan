@@ -16,6 +16,8 @@ const collapsed = (page: Page, panel: string): Promise<boolean> =>
 /** Opens the left panel when it is the rail, or a sheet that is down. */
 export async function openLeftPanel(page: Page): Promise<void> {
   if (!await collapsed(page, '#sidebar')) return
+  if (await page.locator('#sidebar-reopen-tab').isVisible() && !await collapsed(page, '#details-drawer'))
+    await page.locator('#details-collapse-btn').click()
   await page.locator('#btn-panel:visible, #sidebar-reopen-tab:visible').first().click()
   await expect(page.locator('#sidebar')).not.toHaveClass(/collapsed/)
 }
@@ -23,6 +25,16 @@ export async function openLeftPanel(page: Page): Promise<void> {
 /** A panel opened from the rail closes as you go to a room or back. This opens it again the same way. */
 async function openRailAgain(page: Page): Promise<void> {
   if (await collapsed(page, '#sidebar')) await page.locator('#home-rail button:visible, #sidebar-reopen-tab:visible').first().click()
+}
+
+export async function openRightPanel(page: Page): Promise<void> {
+  if (await collapsed(page, '#details-drawer')) {
+    // The mobile sheets occupy the same space. Close the front one by its own control first.
+    if (await page.locator('#sidebar-close').isVisible() && !await collapsed(page, '#sidebar'))
+      await page.locator('#sidebar-close').click()
+    await page.locator('#details-reopen-tab').click()
+  }
+  await expect(page.locator('#details-drawer')).not.toHaveClass(/collapsed/)
 }
 
 /** Goes to a room from the list, by its name, or to the first with a scan. */
@@ -76,8 +88,7 @@ export async function openThingPanel(page: Page, name: string, { room }: { room?
 
 /** The same for a thing that is picked already. */
 export async function showThingPanel(page: Page): Promise<void> {
-  const reopen = page.locator('#details-reopen-tab')
-  if (await reopen.isVisible()) await reopen.click()
+  if (await page.locator('#details-reopen-tab').isVisible()) await openRightPanel(page)
   await expect(page.locator('#picked-thing')).toBeVisible()
 }
 
