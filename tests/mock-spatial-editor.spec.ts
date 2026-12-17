@@ -19,7 +19,7 @@ import { planObjectRevert } from '../src/world/object-revert.ts'
 import type { TransformPatch, WorldProject } from '../src/world/types.ts'
 import { buildSceneGraph, editSceneGraph } from '../server/scene_graph/graph.ts'
 import { provisionalSceneToTracking } from '../src/viewer/scene-ar.ts'
-import { closeView, openScanPanel, openThingPanel, openView, renamePicked, unfold } from './support/editor-page'
+import { closeView, openEditorTab, openScanPanel, openView, renamePicked, unfold } from './support/editor-page'
 
 const WORLD_SLUG = 'default'
 const WORLD_ID = 'world-default'
@@ -377,9 +377,10 @@ test.describe('Spatial Editor v1', () => {
     await openEditor(page)
     await expect(page.locator('#view-toggle-mesh')).toBeEnabled({ timeout: 30_000 })
 
-    const selected = await page.evaluate(() => (window as unknown as {
+    const pickMesh = () => page.evaluate(() => (window as unknown as {
       __editorTest: { selectFirstMesh: (scanId: string) => { name: string; objectId: string } | null }
     }).__editorTest.selectFirstMesh('chair-scan'))
+    const selected = await pickMesh()
     expect(selected?.name).toBe('chair')
 
     await expect(page.locator('#picked-title')).toHaveText('Chair')
@@ -409,10 +410,12 @@ test.describe('Spatial Editor v1', () => {
     expect((state.posted[0]['transform'] as { position: { x: number } }).position.x).toBeCloseTo(2.5, 6)
     await expect(page.locator('.fp-toast')).toContainText('Chair moved.')
 
-    // Rename writes a label patch for the same object.
-    await openThingPanel(page, 'Chair')
+    // This raw mesh has no detection label for the Things list. Pick it again in the scene.
+    expect((await pickMesh())?.objectId).toBe(selected?.objectId)
+    await expect(page.locator('#picked-title')).toHaveText('Chair')
     await renamePicked(page, 'Office chair')
     await expect.poll(() => state.posted.length).toBe(2)
+    expect(state.posted[1]['targetId']).toBe(selected?.objectId)
     expect(state.posted[1]['label']).toBe('Office chair')
     expect(state.posted[1]['scope']).toBe('object')
     await expect(page.locator('#picked-title')).toHaveText('Office chair')
@@ -423,6 +426,7 @@ test.describe('Spatial Editor v1', () => {
     expect(state.posted[2]['visible']).toBe(false)
     await expect.poll(() => firstMeshVisible(page)).toBe(false)
     await expect(page.locator('#details-drawer')).toBeHidden()
+    await openEditorTab(page, 'things')
     const hiddenRow = page.locator('#hidden-objects-list .ed-row')
     await expect(hiddenRow).toHaveCount(1)
     await expect(hiddenRow).toContainText('Office chair')
