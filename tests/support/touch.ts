@@ -12,8 +12,11 @@ async function send(cdp: CDPSession, type: 'touchStart' | 'touchMove' | 'touchEn
   await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at(fingers) })
 }
 
-/** Puts `from` down together, moves each finger to its place in `to` in steps and lifts them. */
-export async function moveFingers(page: Page, from: readonly Finger[], to: readonly Finger[], steps = 8): Promise<void> {
+/**
+ * Puts `from` down together, moves each finger to its place in `to` in steps and lifts them. With `rest` they lie still
+ * for that many milliseconds first, so what they scrolled stops where it is and doesn't glide on.
+ */
+export async function moveFingers(page: Page, from: readonly Finger[], to: readonly Finger[], { steps = 8, rest = 0 } = {}): Promise<void> {
   const cdp = await page.context().newCDPSession(page)
   await send(cdp, 'touchStart', from)
   for (let step = 1; step <= steps; step++) {
@@ -22,6 +25,10 @@ export async function moveFingers(page: Page, from: readonly Finger[], to: reado
       y: finger.y + ((to[id]!.y - finger.y) * step) / steps,
     })))
     await page.waitForTimeout(16)
+  }
+  if (rest) {
+    await page.waitForTimeout(rest)
+    await send(cdp, 'touchMove', to)
   }
   await send(cdp, 'touchEnd', [])
   await cdp.detach()

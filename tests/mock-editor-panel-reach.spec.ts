@@ -16,11 +16,12 @@
  * Run against a Vite server started from this checkout:
  *   VITE_URL=https://127.0.0.1:5199 npx playwright test --project=chromium-mock mock-editor-panel-reach
  */
-import { test, expect, type CDPSession, type Page } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
 import { openEditorTab, type LeftList } from './support/editor-page'
 import { SCREENS, type ScreenName } from './support/editor-controls'
 import { openSampleHome, sampleHome, WINDOWS } from './support/sample-home'
+import { moveFingers } from './support/touch'
 
 // page.route cannot see a request the editor's service worker makes.
 test.use({ serviceWorkers: 'block' })
@@ -127,10 +128,9 @@ function wheel(page: Page): Scroll {
   }
 }
 
-function finger(cdp: CDPSession): Scroll {
-  return async (x, y, dy) => {
-    await cdp.send('Input.synthesizeScrollGesture', { x: Math.round(x), y: Math.round(y), yDistance: Math.round(-dy), gestureSourceType: 'touch', speed: 4000, preventFling: true })
-  }
+/** The finger's own touches. Playwright's Chromium 1234 answers `Input.synthesizeScrollGesture` with a start and an end and no move. */
+function finger(page: Page): Scroll {
+  return (x, y, dy) => moveFingers(page, [{ x, y }], [{ x, y: y - dy }], { rest: 120 })
 }
 
 /** Where a control of `panel` is, and whether it is what the pointer would hit there. */
@@ -366,21 +366,19 @@ test.describe('editor side panels', () => {
   test.describe('on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-    test('a finger reaches every control of the left panel', async ({ page, context }) => {
+    test('a finger reaches every control of the left panel', async ({ page }) => {
       test.setTimeout(240_000)
       await openEditor(page)
-      const cdp = await context.newCDPSession(page)
-      expect(await unreachableOnTheLeft(page, finger(cdp), true)).toEqual([])
+      expect(await unreachableOnTheLeft(page, finger(page), true)).toEqual([])
     })
 
     for (const name of RIGHT_PAGES) {
-      test(`the right panel, ${name}: a finger reaches every control`, async ({ page, context }) => {
+      test(`the right panel, ${name}: a finger reaches every control`, async ({ page }) => {
         test.setTimeout(240_000)
         await sampleHome(page, { photos: name === 'A photo' })
         await openSampleHome(page)
         await SCREENS[name](page)
-        const cdp = await context.newCDPSession(page)
-        expect(await unreachable(page, name, RIGHT, finger(cdp), true)).toEqual([])
+        expect(await unreachable(page, name, RIGHT, finger(page), true)).toEqual([])
       })
     }
   })
@@ -418,7 +416,8 @@ test.describe('the top bar\'s menus', () => {
         await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
         await summary.tap()
         await expect(page.locator(`#${id}`)).toHaveJSProperty('open', false)
-        expect(await panelState(page, id), `${id} is an ordinary panel again`).toMatchObject({ popover: false, attribute: null })
+        // The menu lets go of its panel on `toggle`, which comes after `open` has changed.
+        await expect.poll(() => panelState(page, id), `${id} is an ordinary panel again`).toMatchObject({ popover: false, attribute: null })
       }
     })
 
@@ -429,7 +428,7 @@ test.describe('the top bar\'s menus', () => {
       expect((await panelState(page, 'help-menu')).popover).toBe(true)
       await page.locator('#share-menu > summary').tap()
       await expect(page.locator('#help-menu')).toHaveJSProperty('open', false)
-      expect(await panelState(page, 'help-menu')).toMatchObject({ popover: false, attribute: null })
+      await expect.poll(() => panelState(page, 'help-menu')).toMatchObject({ popover: false, attribute: null })
       expect((await panelState(page, 'share-menu')).popover).toBe(true)
     })
 
