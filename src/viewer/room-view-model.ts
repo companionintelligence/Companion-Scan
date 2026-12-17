@@ -267,6 +267,22 @@ export function onTiles(tiles: Pick<RoomTiles, 'originX' | 'originZ'>, x: number
   return { x: (x - tiles.originX) / FOOTPRINT_TILE_M, y: (z - tiles.originZ) / FOOTPRINT_TILE_M }
 }
 
+/** A room's bounding rectangle may contain another room, for example inside the bend of an L. */
+export function coversFloorTile(tiles: RoomTiles | null, x: number, z: number): boolean {
+  if (!tiles) return false
+  const spot = onTiles(tiles, x, z)
+  const col = Math.floor(spot.x)
+  const row = Math.floor(spot.y)
+  return col >= 0 && col < tiles.cols && row >= 0 && row < tiles.rows && tiles.tiles[row * tiles.cols + col] != null
+}
+
+/** Prefer a floor under the click. Only a visible selection can break a tie or fill a gap in a sparse scan. */
+export function placementScanId(drawn: readonly string[], selected: string | null, under: readonly string[]): string | null {
+  const candidates = under.length ? drawn.filter((id) => under.includes(id)) : drawn
+  if (selected && candidates.includes(selected)) return selected
+  return candidates.length === 1 ? candidates[0]! : null
+}
+
 /** A thing as the view knows it: from the editor's inspector data and the scan it is in. */
 export interface ViewThing {
   id: string
