@@ -1,13 +1,13 @@
 /**
  * Moving a scan or an object is something the person turns on. A gizmo that is live on every selection sits in the
  * middle of the view, and a finger that meant to look around drags it: the scan moves and nothing on the canvas says
- * so. Here the gizmo is live only in Move mode, or for a mouse when the person picked the thing themselves (the
- * newest scan the editor selects on load is not their pick). A second finger cancels a drag in progress, and a
- * banner over the view says what is being moved or what is not saved, with Save, Discard and Done.
+ * so. Here the gizmo is live only in Move mode. A second finger cancels a drag in progress, and a banner over the view
+ * says what is being moved or what is not saved, with Save, Discard and Done. The editor's right panel says it instead
+ * while it has the move (`said`).
  */
 import { icon } from '../ui/icons.ts'
 
-export type MoveKind = 'translate' | 'rotate' | 'scale'
+export type MoveKind = 'translate' | 'rotate'
 
 export interface GizmoControl {
   enabled: boolean
@@ -34,16 +34,14 @@ export interface MoveModeHost {
   /** Put everything unsaved back where it was. */
   discard(): void
   setMode(mode: MoveKind): void
+  /** What a drag does: 'both' when the arrows and the ring are there together. */
   mode(): string
   /** Move mode was turned on or off. */
   changed?(chosen: boolean): void
-  /** Why the last save did not go through, or null. On a phone the Edit panel that says so is closed. */
+  /** Why the last save did not go through, or null. On a phone the panel that says so is closed. */
   saveProblem?(): string | null
-}
-
-/** Whether a drag may move things. `touch` is true when the last pointer used was a finger. */
-export function gizmoLive(state: { chosen: boolean; picked: boolean; touch: boolean }): boolean {
-  return state.chosen || (state.picked && !state.touch)
+  /** Whether what is being moved is said somewhere else, with its own Done and Cancel: there is no banner then. */
+  said?(): boolean
 }
 
 export interface BannerView {
@@ -62,7 +60,7 @@ export function bannerFor(state: { chosen: boolean; target: string | null; unsav
   }
   if (!chosen) return null
   if (!target) return { text: 'Tap a scan or an object to move it', tone: 'info', actions: ['done'] }
-  if (mode === 'scale') return { text: `Resize ${target}: drag a handle`, tone: 'info', actions: ['done'] }
+  if (mode === 'both') return { text: `Move ${target}: drag it, or the ring to turn it`, tone: 'info', actions: ['done'] }
   const verb = mode === 'rotate' ? `Turn ${target}: drag the ring` : `Move ${target}: drag an arrow`
   return { text: verb, tone: 'info', actions: ['turn', 'done'] }
 }
@@ -70,7 +68,6 @@ export function bannerFor(state: { chosen: boolean; target: string | null; unsav
 export function createMoveMode(host: MoveModeHost, win: Window = window) {
   const doc = host.viewport.ownerDocument
   let chosen = false
-  let picked = false
   let touch = win.matchMedia?.('(pointer: coarse)').matches ?? false
   let cancelled = false
   let saving = false
@@ -108,7 +105,7 @@ export function createMoveMode(host: MoveModeHost, win: Window = window) {
 
   let shown = ''
   function renderBanner(): void {
-    const view = bannerFor({ chosen, target: host.targetName(), unsaved: host.unsaved(), mode: host.mode(), problem: saving ? null : host.saveProblem?.() })
+    const view = host.said?.() ? null : bannerFor({ chosen, target: host.targetName(), unsaved: host.unsaved(), mode: host.mode(), problem: saving ? null : host.saveProblem?.() })
     banner.hidden = !view
     if (!view) { shown = ''; return }
     const signature = JSON.stringify([view, saving, host.mode()])
@@ -151,12 +148,11 @@ export function createMoveMode(host: MoveModeHost, win: Window = window) {
   function sync(): void {
     host.changed?.(chosen)
     if (!cancelled) {
-      const live = gizmoLive({ chosen, picked, touch })
       // A drag under way is ended first: a disabled TransformControls ignores the release, and stays mid-drag.
-      if (!live && host.gizmo.dragging) { cancelDrag(); return }
-      host.gizmo.enabled = live
-      if (!live) host.gizmo.axis = null
-      host.gizmo.getHelper().visible = live && !!host.gizmo.object
+      if (!chosen && host.gizmo.dragging) { cancelDrag(); return }
+      host.gizmo.enabled = chosen
+      if (!chosen) host.gizmo.axis = null
+      host.gizmo.getHelper().visible = chosen && !!host.gizmo.object
       host.gizmo.setSize(touch ? 1.4 : 1)
     }
     renderBanner()
@@ -170,7 +166,7 @@ export function createMoveMode(host: MoveModeHost, win: Window = window) {
     touch = (event as PointerEvent).pointerType === 'touch'
     if (wasTouch !== touch) sync()
   }, { capture: true })
-  // A mouse that moves brings its gizmo back before the button goes down, so a press cannot grab one not drawn.
+  // A mouse that moves gets its smaller handles before the button goes down.
   doc.addEventListener('pointermove', (event) => {
     if (!touch || (event as PointerEvent).pointerType !== 'mouse' || host.gizmo.dragging) return
     touch = false
@@ -243,14 +239,7 @@ export function createMoveMode(host: MoveModeHost, win: Window = window) {
       sync()
     },
     get active(): boolean { return chosen },
-    /** The selection changed: `byPerson` is false when the editor picked it (the newest scan, on load). */
-    selected(byPerson: boolean): void {
-      picked = byPerson
-      sync()
-    },
-    /** Whether the current selection was the person's. */
-    get picked(): boolean { return picked },
-    /** Something moved, was saved or was put back. */
+    /** Something was picked, moved, saved or put back. */
     sync,
   }
   return api

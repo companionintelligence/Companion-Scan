@@ -2,7 +2,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { PORTAL_ADDRESS_KEY, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
 import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
-import { openEditorTab } from './support/editor-page'
+import { openScanPanel } from './support/editor-page'
 
 test.setTimeout(120_000)
 test.use({ serviceWorkers: 'block', viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true })
@@ -150,9 +150,8 @@ test('an empty Place\'s button, the sheets\' buttons and Navigate fit on phones'
       return [0.1, 0.5, 0.9].every(x => [0.2, 0.8].every(y =>
         el.contains(document.elementFromPoint(left + width * x, top + height * y))))
     }), 'Scan this Place at ' + width).toBe(true)
-    const scans = (await page.locator('#sidebar-reopen-tab').boundingBox())!
-    const details = (await page.locator('#details-reopen-tab').boundingBox())!
-    expect.soft(scans.x + scans.width + 4, 'separate drawers at ' + width).toBeLessThanOrEqual(details.x)
+    // With nothing picked there is no second sheet to open.
+    await expect(page.locator('#details-reopen-tab')).toBeHidden()
     expect.soft(await page.locator('#workspace-menu summary').evaluate(el => el.scrollWidth - el.clientWidth), 'Navigate at ' + width).toBe(0)
     // An empty Place has a capture prompt instead of a 3D tools row.
     await expect(page.locator('#tool-dock')).toBeHidden()
@@ -167,7 +166,7 @@ test('the View menu and the left panel\'s tabs fit on phones, tablets and comput
   for (const [width, height] of [[320, 568], [393, 852], [820, 1180], [1366, 830]] as const) {
     await page.setViewportSize({ width, height })
     await expect(page.locator('#sidebar-tabs .ed-tab:visible').first()).toBeVisible()
-    await page.locator('#view-menu summary').tap()
+    await page.locator('#view-menu > summary').tap()
     const panel = page.locator('.view-menu-panel')
     await expect(panel).toBeVisible()
     expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth), 'View at ' + width).toBe(0)
@@ -183,6 +182,9 @@ test('a loaded Place keeps the tools clear of both drawer controls', async ({ pa
   await openTinyPlace(page, 1)
   await tinyPlaceLoaded(page)
   await expect(page.locator('#tool-dock')).toBeVisible()
+  // The second button names what is picked, so something has to be.
+  await page.evaluate(() => (window as unknown as { __editorTest: { selectFirstMesh: (scanId: string) => unknown } }).__editorTest.selectFirstMesh('loft'))
+  await expect(page.locator('#details-reopen-tab')).toBeVisible()
   for (const [width, height] of [[320, 568], [360, 640], [393, 852], [568, 320]] as const) {
     await page.setViewportSize({ width, height })
     const scans = (await page.locator('#sidebar-reopen-tab').boundingBox())!
@@ -265,11 +267,11 @@ test('retrying the saved server clears the offline message without requiring a n
   await expect(page.locator('body')).not.toHaveAttribute('data-asked', 'yes')
 })
 
-test('the Layers tab shows full quality tier names on phones and desktops', async ({ page }) => {
+test('a scan\'s Advanced shows full quality tier names on phones and desktops', async ({ page }) => {
   await mockTinyPlace(page, [{ id: 'loft', name: 'Loft', capturedAt: '2026-12-01T00:00:00.000Z' }])
   await openTinyPlace(page, 1)
   await tinyPlaceLoaded(page)
-  await openEditorTab(page, 'layers')
+  await openScanPanel(page)
   const tiers = page.locator('#quality-stepper .quality-step-label')
   await expect(tiers).toHaveText(['Preview', 'Reconstructed', 'Photoreal'])
   for (const [width, height] of [[320, 568], [820, 1180], [1280, 720]] as const) {

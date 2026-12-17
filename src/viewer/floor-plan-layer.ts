@@ -15,7 +15,7 @@
  * Not a scene layer. The plan is a 2D drawing, in the capture's AR session frame (its manifest's `units` and `frame`
  * say so), and nothing draws it in the 3D scene. So it adds no row to the Scene layers list and no switch to the View
  * menu: a `floor` row that drew nothing would be the checkbox that switches nothing (F-19). It is shown the way the
- * other job outputs in the Layers tab are, in its own section (viewer.html, `#floor-plan-section`), and its walls are
+ * other job outputs are, in its own section under Advanced on a scan's page (viewer.html, `#floor-plan-section`), and its walls are
  * drawn on the schematic map (./schematic-map.ts) when the scan has no wall planes of its own.
  *
  * Pure apart from the `fetcher` it is handed, so a unit test drives it with canned responses. The one import with an

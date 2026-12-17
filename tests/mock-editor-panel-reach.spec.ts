@@ -1,7 +1,8 @@
 /**
- * Every control of the editor's side panels can be brought under the pointer by scrolling, and takes a click. The left
- * panel's are checked in each of its tabs, with the wheel and with Tab: it used to clip what did not fit, so on a laptop
- * most of Things and the list of places were out of reach, and Tab pushed the panel up under the top bar for good.
+ * Every control of the editor's side panels can be brought under the pointer by scrolling, and takes a click: the left
+ * panel's in each of its tabs, the right panel's on each of its pages. Both are checked with the wheel and with Tab. The
+ * left panel used to clip what did not fit, so on a laptop most of Things and the list of places were out of reach, and
+ * Tab pushed the panel up under the top bar for good.
  *
  * The panels are flex columns that scroll, and their `.layer-tool` sections clip their own overflow. A flex item that
  * clips may be shrunk to nothing, so the panel shrank the sections instead of scrolling: the Save and Confirm buttons of
@@ -17,7 +18,9 @@
  */
 import { test, expect, type CDPSession, type Page } from '@playwright/test'
 import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
-import { openEditorTab, type LeftList, type RightTab } from './support/editor-page'
+import { openEditorTab, type LeftList } from './support/editor-page'
+import { SCREENS, type ScreenName } from './support/editor-controls'
+import { openSampleHome, sampleHome, WINDOWS } from './support/sample-home'
 
 // page.route cannot see a request the editor's service worker makes.
 test.use({ serviceWorkers: 'block' })
@@ -98,26 +101,19 @@ async function mockApi(page: Page): Promise<void> {
   await page.route('**/authenticate/**', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: '404 Not Found' }))
 }
 
-interface Panel {
-  title: string
-  tab: LeftList | RightTab
-  root: string
-}
-
-const PANELS: Panel[] = [
-  { title: 'Project', tab: 'world', root: '#details-panel-host' },
-  { title: 'Layers', tab: 'layers', root: '#details-panel-host' },
-  { title: 'Edit', tab: 'edit', root: '#details-panel-host' },
-]
-
 /** The left panel, in each of its tabs. Scans is there once a room is open, so it goes last. */
-const LEFT_PANELS: Panel[] = [
-  { title: 'Rooms', tab: 'rooms', root: '#sidebar-body' },
-  { title: 'Things', tab: 'things', root: '#sidebar-body' },
-  { title: 'Photos', tab: 'photos', root: '#sidebar-body' },
-  { title: 'Notes', tab: 'notes', root: '#sidebar-body' },
-  { title: 'Scans', tab: 'scans', root: '#sidebar-body' },
+const LEFT_PANELS: ReadonlyArray<{ title: string, tab: LeftList }> = [
+  { title: 'Rooms', tab: 'rooms' },
+  { title: 'Things', tab: 'things' },
+  { title: 'Photos', tab: 'photos' },
+  { title: 'Notes', tab: 'notes' },
+  { title: 'Scans', tab: 'scans' },
 ]
+const LEFT = '#sidebar-body'
+
+/** The right panel, on each of its pages, for what is picked in the sample home. */
+const RIGHT_PAGES: readonly ScreenName[] = ['A thing', 'Moving a thing', 'A scan', 'Lining a scan up', 'A photo', 'Place settings']
+const RIGHT = '#details-drawer'
 
 const CONTROLS = 'button, a[href], input, select, textarea, summary'
 
@@ -176,7 +172,13 @@ async function bringUnderPointer(page: Page, root: string, index: number, scroll
   let stuck = 0
   for (let attempt = 0; attempt < 30; attempt++) {
     const at = await measure(page, root, index)
-    if (at.hit) return { x: at.x, y: at.y }
+    if (at.hit) {
+      // A wheel's scroll goes on for a moment: where the control is now has to be where it stays.
+      await page.waitForTimeout(60)
+      const settled = await measure(page, root, index)
+      if (settled.hit && Math.abs(settled.y - at.y) < 1) return { x: settled.x, y: settled.y }
+      continue
+    }
     stuck = Math.abs(at.y - previous) < 1 ? stuck + 1 : 0
     if (stuck > 2) return null
     previous = at.y
@@ -219,84 +221,79 @@ async function openEditor(page: Page): Promise<void> {
   await expect(page.locator('.scan-status').first()).toContainText(/No geometry yet/, { timeout: 30_000 })
 }
 
-/** Show a panel, with the phone's sheets opened and shut as a person would. */
-async function showPanel(page: Page, panel: Panel): Promise<void> {
-  // A scan is selected first, so the panels that describe one have their controls.
-  if (panel.root !== '#sidebar-body') {
-    await openEditorTab(page, 'scans')
-    await page.locator('.scan-item').first().click()
-  }
-  await openEditorTab(page, panel.tab)
+/** What of a panel the wheel or a finger cannot bring under the pointer, or a click does not land on. */
+async function unreachable(page: Page, title: string, root: string, scroll: Scroll, phone = false): Promise<string[]> {
   await page.waitForTimeout(400) // a sheet's slide
-}
-
-async function unreachable(page: Page, scroll: Scroll, phone: boolean): Promise<string[]> {
   const missed: string[] = []
-  for (const panel of [...LEFT_PANELS, ...PANELS]) {
-    await showPanel(page, panel)
-    for (const control of await listControls(page, panel.root)) {
-      const at = await bringUnderPointer(page, panel.root, control.index, scroll)
-      if (!at) { missed.push(`${panel.title}: ${control.name} (not under the pointer)`); continue }
-      if (!control.clickable) continue
-      await armClickProbe(page)
-      if (phone) await page.touchscreen.tap(at.x, at.y)
-      else await page.mouse.click(at.x, at.y)
-      if (!(await clickReached(page, panel.root, control.index))) missed.push(`${panel.title}: ${control.name} (the click went elsewhere)`)
-      await page.evaluate(() => { delete (window as unknown as { __probe?: unknown }).__probe })
-    }
+  for (const control of await listControls(page, root)) {
+    const at = await bringUnderPointer(page, root, control.index, scroll)
+    if (!at) { missed.push(`${title}: ${control.name} (not under the pointer)`); continue }
+    if (!control.clickable) continue
+    await armClickProbe(page)
+    if (phone) await page.touchscreen.tap(at.x, at.y)
+    else await page.mouse.click(at.x, at.y)
+    if (!(await clickReached(page, root, control.index))) missed.push(`${title}: ${control.name} (the click went elsewhere)`)
+    await page.evaluate(() => { delete (window as unknown as { __probe?: unknown }).__probe })
   }
   return missed
 }
 
-/** The windows the plan is checked in: a small laptop's, a laptop's with the browser's bars and a full HD screen's. */
-const WINDOWS = [{ width: 1280, height: 600 }, { width: 1536, height: 649 }, { width: 1920, height: 1080 }]
+async function unreachableOnTheLeft(page: Page, scroll: Scroll, phone = false): Promise<string[]> {
+  const missed: string[] = []
+  for (const { title, tab } of LEFT_PANELS) {
+    await openEditorTab(page, tab)
+    missed.push(...await unreachable(page, title, LEFT, scroll, phone))
+  }
+  return missed
+}
 
-/** Presses Tab from a tab's button through the left panel: what held the focus, and what of it could not be seen. */
-async function tabThrough(page: Page, tab: LeftList | RightTab): Promise<{ stops: number; hidden: string[]; panelTop: number }> {
-  await openEditorTab(page, tab)
-  await page.evaluate(() => { for (const section of document.querySelectorAll<HTMLDetailsElement>('#sidebar-body details')) section.open = true })
-  await page.locator('#sidebar-tabs .ed-tab:visible').last().focus()
+/** Presses Tab from `from` through a panel: how many of its controls held the focus, and which of them could not be seen. */
+async function tabThrough(page: Page, root: string, from: string): Promise<{ stops: number; hidden: string[] }> {
+  await page.evaluate((panel) => { for (const section of document.querySelectorAll<HTMLDetailsElement>(`${panel} details`)) section.open = true }, root)
+  await page.locator(from).last().focus()
   const hidden: string[] = []
   let stops = 0
   for (let press = 0; press < 200; press++) {
     await page.keyboard.press('Tab')
-    const at = await page.evaluate(() => {
+    const at = await page.evaluate((panel) => {
       const held = document.activeElement as HTMLElement | null
-      if (!held?.closest('#sidebar-body')) return null
+      if (!held?.closest(panel)) return null
       const box = held.getBoundingClientRect()
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
       // A range's handle is what takes the pointer, so its track is enough here.
       const seen = hit !== null && (hit === held || held.contains(hit) || (held.matches('[type=range]') && hit.closest('.timeline-range-control') !== null))
       return { name: held.id || held.getAttribute('aria-label') || (held.textContent ?? '').trim().slice(0, 40), seen }
-    })
+    }, root)
     if (!at) break
     stops += 1
     if (!at.seen) hidden.push(at.name)
   }
-  return { stops, hidden, panelTop: await page.locator('#home-plan').evaluate((plan) => plan.getBoundingClientRect().top) }
+  return { stops, hidden }
 }
+
+const topOf = (page: Page, selector: string): Promise<number> => page.locator(selector).evaluate((element) => element.getBoundingClientRect().top)
 
 test.describe('editor side panels', () => {
   for (const size of WINDOWS) {
-    test(`every control is reachable with the mouse wheel at ${size.width}x${size.height}`, async ({ page }) => {
+    const window = `${size.width}x${size.height}`
+    test(`the wheel reaches every control of the left panel at ${window}`, async ({ page }) => {
       test.setTimeout(180_000)
       await page.setViewportSize(size)
       await openEditor(page)
-      expect(await unreachable(page, wheel(page), false)).toEqual([])
+      expect(await unreachableOnTheLeft(page, wheel(page))).toEqual([])
     })
-  }
 
-  for (const size of WINDOWS) {
-    test(`Tab brings every control of the left panel into view, and the panel stays put, at ${size.width}x${size.height}`, async ({ page }) => {
+    test(`Tab brings every control of the left panel into view, and the panel stays put, at ${window}`, async ({ page }) => {
       test.setTimeout(180_000)
       await page.setViewportSize(size)
       await openEditor(page)
-      const top = await page.locator('#home-plan').evaluate((plan) => plan.getBoundingClientRect().top)
+      const top = await topOf(page, '#home-plan')
       const each = async (how: string): Promise<void> => {
         for (const { tab, title } of LEFT_PANELS) {
-          const { stops, hidden, panelTop } = await tabThrough(page, tab)
+          await openEditorTab(page, tab)
+          const { stops, hidden } = await tabThrough(page, LEFT, '#sidebar-tabs .ed-tab:visible')
           expect(hidden, `${title}, ${how}`).toEqual([])
-          expect(panelTop, `${title}, ${how}: the panel's head has not moved`).toBe(top)
+          expect(await topOf(page, '#home-plan'), `${title}, ${how}: the panel's head has not moved`).toBe(top)
           if (tab === 'things') expect(stops, 'every thing has its row').toBeGreaterThan(THINGS.length)
         }
       }
@@ -306,6 +303,20 @@ test.describe('editor side panels', () => {
       await expect(page.locator('#sidebar')).toHaveClass(/is-over/)
       await each('over the view')
     })
+
+    for (const name of RIGHT_PAGES) {
+      test(`the right panel, ${name}: the wheel and Tab reach every control at ${window}`, async ({ page }) => {
+        test.setTimeout(180_000)
+        await page.setViewportSize(size)
+        await sampleHome(page, { photos: name === 'A photo' })
+        await openSampleHome(page)
+        await SCREENS[name](page)
+        const top = await topOf(page, '#picked-title')
+        expect(await unreachable(page, name, RIGHT, wheel(page))).toEqual([])
+        expect((await tabThrough(page, RIGHT, '#details-collapse-btn')).hidden).toEqual([])
+        expect(await topOf(page, '#picked-title'), "the panel's head has not moved").toBe(top)
+      })
+    }
   }
 
   test('the place\'s name opens the list of places, and the wheel reaches the last one', async ({ page }) => {
@@ -318,7 +329,7 @@ test.describe('editor side panels', () => {
     }
     await page.locator('#place-menu-settings').click()
     await expect(page.locator('#place-menu')).toHaveJSProperty('open', false)
-    await expect(page.locator('#tab-world')).toBeVisible()
+    await expect(page.locator('#picked-place')).toBeVisible()
   })
 
   test('a panel closed on a computer is still closed after a reload, and the rail opens the list that is asked for', async ({ page }) => {
@@ -340,12 +351,23 @@ test.describe('editor side panels', () => {
   test.describe('on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-    test('every control is reachable with a finger', async ({ page, context }) => {
+    test('a finger reaches every control of the left panel', async ({ page, context }) => {
       test.setTimeout(240_000)
       await openEditor(page)
       const cdp = await context.newCDPSession(page)
-      expect(await unreachable(page, finger(cdp), true)).toEqual([])
+      expect(await unreachableOnTheLeft(page, finger(cdp), true)).toEqual([])
     })
+
+    for (const name of RIGHT_PAGES) {
+      test(`the right panel, ${name}: a finger reaches every control`, async ({ page, context }) => {
+        test.setTimeout(240_000)
+        await sampleHome(page, { photos: name === 'A photo' })
+        await openSampleHome(page)
+        await SCREENS[name](page)
+        const cdp = await context.newCDPSession(page)
+        expect(await unreachable(page, name, RIGHT, finger(cdp), true)).toEqual([])
+      })
+    }
   })
 })
 
@@ -423,8 +445,8 @@ test.describe('the top bar\'s menus', () => {
         const box = (await chip.boundingBox())!
         // The right end of the label: clear of the buttons down the left side of the view.
         const at = { x: box.x + box.width - 10, y: box.y + box.height / 2 }
-        const picked = () => page.locator('#inspector-title').textContent()
-        expect(await picked(), 'the newest scan is picked as the Place opens').toBe('Room')
+        const picked = () => page.locator('#picked-title').textContent()
+        expect(await picked(), 'nothing is picked as the Place opens').toBe('')
 
         await page.locator(`#${id} > summary`).tap()
         await expect(page.locator(`#${id}`)).toHaveJSProperty('open', true)
@@ -443,11 +465,11 @@ test.describe('the top bar\'s menus', () => {
         await press()
         await expect(page.locator(`#${id}`), 'the press closes the menu').toHaveJSProperty('open', false)
         await frames(3)
-        expect(await picked(), 'and picks nothing').toBe('Room')
+        expect(await picked(), 'and picks nothing').toBe('')
 
         // With no menu open the press picks the object, as it always did.
         await press()
-        await expect.poll(picked).toContain('chair')
+        await expect.poll(picked).toContain('Chair')
       })
     }
   })

@@ -640,9 +640,9 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
         // No `dimensions`. They were image fractions times fixed constants, written
         // in metres with nothing to say they were guesses, and this file outlives
         // the session. The box is still drawn at those sizes, as a placeholder.
-        // Leaving the field out hides nothing: the inspector measures the box itself
-        // and prints a Size row for every object. dimensionsEstimated is the flag the
-        // inspector reads: it labels that row "Estimated size" (viewer.ts).
+        // Leaving the field out hides nothing: the editor measures the box itself
+        // and says its size. dimensionsEstimated is the flag it reads to call that
+        // an estimated size (recordLines, src/viewer/picked-panel-model.ts).
         // A box the runtime measured (a scene volume, a scene mesh's bounds) is the one
         // exception: the node is that box, so its size is real and it is no placeholder.
         // One estimated from the 2D box at the hit distance sizes the node, and is still

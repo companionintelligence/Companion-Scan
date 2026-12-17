@@ -49,7 +49,7 @@ What a ticket replaces goes in the same ticket: the old controls, their styles a
 | 0002 | [Go to a room: from the list, the view or the address](0002-go-to-a-room.md) | 0001 | built |
 | 0003 | [A calm first view](0003-calm-first-view.md) | 0002 | built |
 | 0004 | [The left panel: the plan, Rooms, Things, Scans, Photos and Notes; the rail](0004-the-left-panel.md) | 0003 | built |
-| 0005 | The right panel for what is picked; Move, Line up, a photo | 0004 | planned |
+| 0005 | [The right panel for what is picked; Move, Line up, a photo](0005-the-right-panel.md) | 0004 | built |
 | 0006 | One row of tools, Show and the top bar's menus | 0005 | planned |
 | 0007 | One block of styles, on the redesign's tokens | 0006 | planned |
 | 0008 | A link that can only look, or comment, says so | none | planned |

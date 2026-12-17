@@ -17,7 +17,7 @@ import type { ServerStages } from '../../shared/server-capabilities.ts'
 import type { PlaceListFailure } from '../../project/frame-sync.ts'
 import { noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem } from '../../project/server-problem.ts'
 import type { ServerCheck } from '../server-setting.ts'
-import { canEditPlace, createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
+import { canDeletePlace, canEditPlace, createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, typeWord, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
 import type { ProjectStore } from '../../project/project-store.ts'
 import { type NewRoom, withRoom } from '../../project/new-room.ts'
@@ -93,7 +93,7 @@ export interface HomeScreenOptions {
   /** What the server makes (`serverStages`), or null when it didn't say. */
   stages?(): Promise<ServerStages | null>
   /**
-   * The editor on one scan of the place, on its Edit tab with `edit`. `view` adds the 3D view's own query: `place`,
+   * The editor on one scan of the place, to line it up with `edit`. `view` adds the 3D view's own query: `place`,
    * `name` and `from` for Place it, `add` for Add a thing (0012).
    */
   openScan?(projectId: string, scanId: string | null, edit?: boolean, view?: Readonly<Record<string, string>>): void
@@ -181,17 +181,6 @@ export interface HomeScreen {
   openThing(thing: HomeThing): void
   /** Things > Check these (A23): a sheet with the Room page's rows to check, for every room. */
   openCheckThese(): void
-}
-
-/** Whether this account can delete a place: its own. */
-function canDeletePlace(place: Project): boolean {
-  return !place.access || place.access.owned || place.access.role === 'owner'
-}
-
-/** The word a place's type is shown with, or null for a place made before places had one. */
-function typeWord(place: Project): string | null {
-  if (!place.placeKind) return null
-  return Object.keys(PLACE_KIND_BY_WORD).find((word) => PLACE_KIND_BY_WORD[word] === place.placeKind) ?? null
 }
 
 /** A Place as a whole-record PUT sends it: what this account may do with it is the server's answer, not the Place's. */

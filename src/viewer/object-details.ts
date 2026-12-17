@@ -1,5 +1,5 @@
 /**
- * The Edit tab's Details form without its DOM (./object-details-panel.ts draws it): the fields Companion Memory keeps
+ * The right panel's Details form without its DOM (./object-details-panel.ts draws it): the fields Companion Memory keeps
  * on a physical Thing, how each is shown and read back in the units a person picks, which changes a Save posts, and
  * how a Fill with AI reply is laid in for review.
  *

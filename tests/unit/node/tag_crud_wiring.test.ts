@@ -76,7 +76,7 @@ test('TAM-7: the editor\'s object saves name the revision they were made on, and
   const queued = functionBody(viewer, 'function queueEditPatch(')
   assert.match(queued, /const stamp = editBases\.stage\(key\)/)
   assert.match(queued, /await postEditPatch\(body, editBases\.baseOf\(key\)\)/)
-  assert.match(functionBody(viewer, 'function hideObject('), /void queueEditPatch\(visibilitySaveKey\(body\), body\)/)
+  assert.match(functionBody(viewer, 'function hideObject('), /await queueEditPatch\(visibilitySaveKey\(body\), body\)/)
   assert.match(functionBody(viewer, 'function unhideObject('), /void queueEditPatch\(visibilitySaveKey\(item\), unhidePatch\(item\)\)/)
   // A move kept on top of a redraw was made on the world drawn before it: its save is made against that revision.
   const redraw = functionBody(viewer, 'function redrawPatchedScans(')
@@ -145,7 +145,7 @@ test('TAM-7: a save refused for a conflict drops the refused value before the ot
   // Dropped first: the redraw lays whatever is still staged over the world the refusal answered with.
   const refusal = functionBody(viewer, 'function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] | null): void {')
   assert.match(refusal, /if \(fields\) objectFields\.drop\(`fields:\$\{body\.originTargetId \?\? body\.targetId\}`, fields\)\n\s+if \(reply\.world\) \{\n\s+world = scopeWorldToActiveProject\(reply\.world\)\n\s+drawTakenWorld\(null, \[body\.scanId \?\? null\], node && fields\?\.includes\('transform'\) \? node : null\)/)
-  assert.match(refusal, /if \(selectedTransformTarget === node\) syncEditPanel\(node, false\)/)
+  assert.match(refusal, /if \(selectedTransformTarget === node\) syncThingForms\(node\)/)
   assert.match(refusal, /\n\s+stitch\?\.refresh\(\)$/, 'the stitching tools learn the refused move is gone')
   assert.match(post, /throw Object\.assign\(new Error\(editConflictNote\), \{ status: 409, conflict: true \}\)/)
   // A refused move is not put back over the move that won.
@@ -169,12 +169,10 @@ test('TAM-14: an object save is kept for Undo once the server stored it, and onl
   assert.match(functionBody(viewer, 'function initWorldScene(): void {'), /objectUndo\.clear\(\)/)
 })
 
-test('TAM-14: the Undo button sits outside the inspector a Delete closes, and asks the revert route', () => {
-  const panel = html.indexOf('id="tab-edit"')
-  const section = html.indexOf('id="object-undo-section"')
+test('TAM-14: the Undo button is in the top bar, which nothing closes, and asks the revert route', () => {
+  const bar = html.indexOf('id="toolbar-spacer"')
   const button = html.indexOf('id="edit-undo-btn"')
-  const inspector = html.indexOf('id="edit-no-selection"')
-  assert.ok(panel > 0 && section > panel && button > section && inspector > button)
+  assert.ok(bar > 0 && button > bar && html.indexOf('id="main-area"') > button)
   assert.match(viewer, /document\.getElementById\('edit-undo-btn'\)\?\.addEventListener\('click', \(\) => void undoObjectEdit\(\)\)/)
   const undo = functionBody(viewer, 'async function undoObjectEdit(): Promise<void> {')
   assert.match(undo, /\/patches\/revert`/)
@@ -182,5 +180,5 @@ test('TAM-14: the Undo button sits outside the inspector a Delete closes, and as
   // A change to a Thing is never sent to the revert route: the button says it cannot be undone, and is off.
   assert.match(undo, /if \(!entry \|\| !entry\.undoable \|\| !world \|\| objectUndoBusy\) return/)
   const render = functionBody(viewer, 'function renderObjectUndo(): void {')
-  assert.match(render, /if \(!entry\.undoable\) \{[\s\S]*?`Can't undo \$\{entry\.action\}[\s\S]*?button\.title = THING_UNDO_NOTE[\s\S]*?button\.disabled = true[\s\S]*?return/)
+  assert.match(render, /button\.title = entry\.undoable \? [^\n]* : `Can't undo \$\{what\}\. \$\{THING_UNDO_NOTE\}`[\s\S]*?button\.disabled = !entry\.undoable \|\| /)
 })

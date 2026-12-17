@@ -1,5 +1,5 @@
 /**
- * The rules of the Edit tab's Fields section (./object-fields-panel.ts): a person's own fields on a tag (TAM-6,
+ * The rules of the right panel's Fields section (./object-fields-panel.ts): a person's own fields on a tag (TAM-6,
  * src/shared/tag-fields.ts), which the Quest adds in its tag sheet, edited here with the headset's rules.
  *
  * A field has a name of the person's own, a type (Text, Number, Whole number, Date, Yes / no: the headset's words for
@@ -11,7 +11,7 @@
  *
  * A save sends `{ fields: { <key>: {type, value} } }`, or `{ <key>: null }` to take a person's value back: the scan's own
  * value of the key shows again, and a field only a person added goes. A field the scan holds can be changed and taken
- * back, not removed (cleanTagFieldsPatch). The patches go through the Edit tab's one save queue, with the patch revision
+ * back, not removed (cleanTagFieldsPatch). The patches go through the right panel's one save queue, with the patch revision
  * (TAM-7), as every other field of the object does.
  *
  * DOM-free: tests/unit/node/object_fields.test.ts runs it in node.

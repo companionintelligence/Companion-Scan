@@ -1,16 +1,12 @@
 /**
- * The Spatial Editor's object panel, in the right drawer's Edit tab. It has two parts: the
- * Object section (name and the physical-thing link) and the XYZ transform fields of a selected
- * object.
+ * Two of the picked thing's forms in the right panel: which physical thing it is linked to, under Advanced, and all nine
+ * numbers of its position, rotation and scale, under Move's More numbers.
  *
- * The viewer owns the scene and the server calls. This module owns the panel's DOM and its
- * events, and reaches the viewer only through the ObjectPanelDeps it is mounted with. Every save
- * goes through the viewer's Edit-panel save queue, so the Edit tab's one status line reports it.
+ * The viewer owns the scene and the server calls. This module owns the fields' DOM and its events, and reaches the viewer
+ * only through the ObjectPanelDeps it is mounted with. A typed number moves the thing as a drag does. Done saves it.
  *
- * What is not here, because the viewer already does it:
- *  - Hide, and the Hidden objects list with its Show buttons (F-20).
- *  - A whole scan's placement. Its numbers are Place precisely's (./stitch-tools.ts), where its
- *    size is locked, so a scan root gets no XYZ fields here.
+ * A whole scan's placement is not here. Its numbers are Line up's (./stitch-tools.ts), where its size is locked, so a scan
+ * root gets no XYZ fields.
  *
  * The XYZ conversions are pure and live in ./object-transform.ts.
  */
@@ -26,25 +22,19 @@ import {
 } from './object-transform'
 
 export interface ObjectPanelDeps {
-  /** The object the Edit tab is showing, or null. */
+  /** The picked object, or null. */
   selected: () => THREE.Object3D | null
   /** The id the server keys patches by (stableObjectId in the viewer). */
   targetIdOf: (obj: THREE.Object3D) => string
   /** The physical thing an object's observation was matched to, if any. */
   thingFor: (targetId: string) => Thing | null
-  /** Shows `name` on the object and saves it. Resolves false when the save did not reach the server. */
-  rename: (obj: THREE.Object3D, name: string) => Promise<boolean>
-  /** Saves the object's transform. Resolves false when the save did not reach the server. */
-  saveTransform: (obj: THREE.Object3D) => Promise<boolean>
   /** Tells everything that follows the gizmo (the readout, the unsaved-move markers) that the object moved. */
   moved: () => void
-  /** Keeps the floating inspector's title in step with a rename. */
-  setInspectorTitle: (name: string) => void
 }
 
 export interface ObjectPanel {
-  /** Shows the object's name and link. Called when the Edit tab selects it. */
-  sync: (obj: THREE.Object3D, name: string) => void
+  /** Shows the object's link. Called when it is picked. */
+  sync: (obj: THREE.Object3D) => void
   /** Shows the selected object's position, rotation and scale in the XYZ fields. */
   syncTransform: () => void
 }
@@ -56,7 +46,7 @@ function setText(id: string, text: string): void {
   if (el) el.textContent = text
 }
 
-/** The panel's own line, for what was typed. Whether a save went through is the Edit tab's save status. */
+/** The line under the numbers, for what was typed. */
 function setStatus(text: string): void {
   setText('edit-object-status', text)
 }
@@ -72,37 +62,9 @@ export function mountObjectPanel(deps: ObjectPanelDeps): ObjectPanel {
       : `${thing.canonicalLabel} (matched across scans)`
   }
 
-  function sync(obj: THREE.Object3D, name: string): void {
-    // A patch naming a scan root is not replayed, so a whole scan is not renamed here, and its placement is
-    // Place precisely's.
-    const scanRoot = isScanRoot(obj)
-    const rename = document.getElementById('edit-obj-rename') as HTMLInputElement | null
-    if (rename) {
-      rename.value = name
-      rename.disabled = scanRoot
-      rename.title = scanRoot ? 'A whole scan is not renamed here' : ''
-    }
-    const renameButton = document.getElementById('edit-rename-btn') as HTMLButtonElement | null
-    if (renameButton) renameButton.disabled = scanRoot
-    const fields = document.getElementById('transform-fields')
-    if (fields) fields.hidden = scanRoot
+  function sync(obj: THREE.Object3D): void {
     setText('edit-thing-link', thingLinkText(obj))
     setStatus('')
-  }
-
-  async function rename(): Promise<void> {
-    const obj = deps.selected()
-    const input = document.getElementById('edit-obj-rename') as HTMLInputElement | null
-    if (!obj || !input || input.disabled) return
-    const name = input.value.trim()
-    if (!name) {
-      setStatus('Enter a name first.')
-      return
-    }
-    setStatus('')
-    setText('edit-obj-name', name)
-    deps.setInspectorTitle(name)
-    await deps.rename(obj, name)
   }
 
   function syncTransform(): void {
@@ -145,7 +107,6 @@ export function mountObjectPanel(deps: ObjectPanelDeps): ObjectPanel {
     setStatus('')
     writeTransformFields(target, fields)
     deps.moved()
-    void deps.saveTransform(target)
   }
 
   document.querySelectorAll<HTMLInputElement>(TRANSFORM_INPUTS).forEach((input) => {
@@ -154,10 +115,6 @@ export function mountObjectPanel(deps: ObjectPanelDeps): ObjectPanel {
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') input.blur()
     })
-  })
-  document.getElementById('edit-rename-btn')?.addEventListener('click', () => { void rename() })
-  document.getElementById('edit-obj-rename')?.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') void rename()
   })
 
   return { sync, syncTransform }

@@ -134,7 +134,7 @@ The editor route is `/editor`, branded **Companion Scan Spatial Editor**.
 - **View** menu: six layer toggles (camera trail; scanned images & frustums;
   detected objects; hit points; planes; splats & photogrammetry) with Show all and
   Hide all, each disabled with its reason when the Place has no data for it; then the
-  GIS map, ground grid, Thing tags and calibration anchors. Every visibility control
+  GIS map, ground grid, Thing tags, calibration anchors and the layers of the scans. Every visibility control
   reflects the current scene.
 - Measure and live controls remain direct because they affect the active view.
 
@@ -150,6 +150,19 @@ The left panel is the way around the Place: its plan, then one list at a time.
 
 Places are in the menu under the Place's name. In a window of any size the panel
 closes to a rail of its lists, and its edge drags to another width.
+
+### Right Panel
+
+The right panel is there while something is picked. It says what that is.
+
+- **A thing**: its photo, what it is and when it was last seen, with Move, Rename and Remove.
+- **A scan**: whether it is lined up, what can be made from it, its room, its files and, under
+  Advanced, the engines and the queue.
+- **A photo**: what is in it and where it was taken.
+- **The place's settings**: its name, type and address, where it is on the map and the fixes a scan's
+  walls suggest.
+
+Move and Line up have the panel to themselves until Done or Cancel.
 
 ### Main View
 
@@ -191,7 +204,7 @@ Layers are source-preserving and individually toggleable.
 
 A trained Gaussian splat is a sidecar file beside the scan (`<base>.splat.ply`;
 Splat finish adds `.compressed.ply` and `.sog`). The editor shows it through
-**Show trained splat** under Splat tools, whose switch starts on (its box is ticked only over a splat that loaded and is
+**Show trained splat** under Splat tools (Advanced, on a scan's page), whose switch starts on (its box is ticked only over a splat that loaded and is
 not covered by the scan's own Scan layers splat, since a scan shows one of the two), and the View
 menu's **Splats & photogrammetry** switch drives the same setting
 (`tests/unit/node/wp-splat-panel-wiring.test.ts`,

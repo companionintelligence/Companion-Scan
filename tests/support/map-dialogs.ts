@@ -18,7 +18,7 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 import { composeYUpTransform } from '../../src/world/geo'
 import type { GeoPose, Project, ProjectGeoreference, ScanManifest } from '../../src/world/types'
 import { TINY_SLUG, mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './tiny-place'
-import { openEditorTab } from './editor-page'
+import { openEditorTab, openPlaceSettings } from './editor-page'
 
 const PROJECT_ID = 'proj-map-dialogs'
 const PLACE_NAME = 'Map dialog place'
@@ -143,11 +143,11 @@ export async function openMapDialogsEditor(page: Page): Promise<void> {
   await tinyPlaceLoaded(page)
 }
 
-/** The Place on map dialog for the scan on the first row: its button on the selected row, the map and its question drawn. */
+/** The Place on map dialog for the scan on the first row: On the map on its page, the map and its question drawn. */
 export async function openScanDialog(page: Page): Promise<void> {
   await openEditorTab(page, 'scans')
   await page.locator('.scan-item', { hasText: 'Kitchen' }).first().click()
-  await page.locator('.scan-item.active [data-scan-action="place"]').click()
+  await page.locator('#scan-on-map').click()
   const dialog = page.locator('.geo-placement:not(.place-georef)')
   await expect(dialog).toBeVisible()
   await expect(dialog.locator('.geo-placement-status')).toHaveText('Not anchored on the map yet: place it and save.', { timeout: 30_000 })
@@ -156,8 +156,7 @@ export async function openScanDialog(page: Page): Promise<void> {
 
 /** The Place on map dialog for the Place: from the Place location panel, with its legend and its History open. */
 export async function openPlaceDialog(page: Page): Promise<void> {
-  await openEditorTab(page, 'world')
-  await page.locator('#georeference-section > summary').click()
+  await openPlaceSettings(page)
   const open = page.locator('#georef-place-on-map')
   await expect(open).toBeEnabled({ timeout: 30_000 })
   await open.click()

@@ -109,11 +109,11 @@ interface Dom {
   lookups: Set<string>
 }
 
-/** The ids viewer.html's Edit tab has, as the tools find them. */
+/** The ids the Line up page of viewer.html has, as the tools find them. */
 const IDS = [
   'stitch-section', 'stitch-compare', 'stitch-pivot-note', 'stitch-status', 'stitch-snap', 'stitch-discard', 'stitch-reset',
   'stitch-undo', 'stitch-size-apply', 'stitch-size-field', 'stitch-match', 'stitch-swatches', 'stitch-ghost', 'stitch-tint-all',
-  'stitch-tint-clear', 'stitch-x', 'stitch-z', 'stitch-y', 'stitch-yaw', 'transform-scale', 'edit-save-transform',
+  'stitch-tint-clear', 'stitch-x', 'stitch-z', 'stitch-y', 'stitch-yaw',
   'stitch-proposal', 'stitch-proposal-fit', 'stitch-proposal-accept', 'stitch-proposal-discard',
 ]
 
@@ -219,7 +219,7 @@ interface Rig {
   tools: StitchTools
   roots: Map<string, THREE.Group>
   clouds: Map<string, THREE.Points>
-  calls: { save: string[]; drop: string[]; post: Array<Parameters<StitchHost['postPlacement']>[0]>; revert: Array<{ scanId: string; patchId: string }>; changed: number; styled: number; modes: string[] }
+  calls: { save: string[]; drop: string[]; post: Array<Parameters<StitchHost['postPlacement']>[0]>; revert: Array<{ scanId: string; patchId: string }>; changed: number; styled: number }
   fail: { post: boolean; revert: string | null; answer: number[] | null }
   select(scanId: string): void
 }
@@ -253,7 +253,7 @@ function rig(scanIds: string[] = ['scan-a'], overrides: Record<string, Partial<S
     dom.scanItems.push(item)
   }
   const gizmo = new Gizmo()
-  const calls: Rig['calls'] = { save: [], drop: [], post: [], revert: [], changed: 0, styled: 0, modes: [] }
+  const calls: Rig['calls'] = { save: [], drop: [], post: [], revert: [], changed: 0, styled: 0 }
   const fail = { post: false, revert: null as string | null, answer: null as number[] | null }
   // As the viewer's scanForObject: a scan is only known once its root is in the loaded-scan map.
   const scanIdOf = (object: THREE.Object3D): string | null => {
@@ -304,7 +304,6 @@ function rig(scanIds: string[] = ['scan-a'], overrides: Record<string, Partial<S
     },
     changed: () => { calls.changed++ },
     styled: () => { calls.styled++ },
-    setTransformMode: (mode) => { calls.modes.push(mode); gizmo.mode = mode },
   }
   const tools = createStitchTools(host)
   for (const root of roots.values()) tools.adopt(root, null)
@@ -342,23 +341,18 @@ test('every id and selector the tools look up is in viewer.html, and the nudge a
   for (const id of wanted) assert.match(html, new RegExp(`id="${id}"`), `viewer.html has #${id}`)
   for (const axis of ['x', 'z', 'y', 'yaw']) assert.match(html, new RegExp(`class="stitch-nudges" data-axis="${axis}"`), `a nudge holder for ${axis}`)
   // The ids the DOM stand-in installs are the ones the tools use, so a lookup missing from IDS would be caught below.
-  for (const id of IDS) assert.ok(wanted.has(id) || id === 'transform-scale' || id === 'edit-save-transform', `${id} is looked up`)
+  for (const id of IDS) assert.ok(wanted.has(id), `${id} is looked up`)
   // The tools do not look up an id the stand-in lacks.
   const r = rig()
   r.select('scan-a')
   for (const lookup of r.dom.lookups) if (/^#[\w-]+$/.test(lookup)) assert.ok(r.dom.byId.has(lookup.slice(1)), `${lookup} is installed`)
-  // And the Scale button the tools lock is the editor's own.
-  assert.match(html, /id="transform-scale"/)
-  assert.match(html, /id="edit-save-transform"/)
   // The snap menu names the same steps the arithmetic snaps to.
   assert.match(html, new RegExp(`<option value="fine">${NUDGE_FINE_M * 100} cm and ${NUDGE_FINE_DEG}°</option>`))
   assert.match(html, new RegExp(`<option value="coarse">${NUDGE_COARSE_M * 100} cm and ${NUDGE_COARSE_DEG}°</option>`))
 })
 
-test('the words on the Edit tab say what the code does: the see-through share, the direction of a turn, the range of a size, what the numbers are', () => {
+test('the words on the Line up page say what the code does: the direction of a turn, the range of a size, what the numbers are', () => {
   const html = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
-  // See through is the share the styling really keeps, as a percentage.
-  assert.match(html, new RegExp(`<span>See through \\(${GHOST_OPACITY_FACTOR * 100}%\\)</span>`))
   // A positive turn is the one the arithmetic makes: it carries +Z toward +X.
   assert.match(html, /title="Positive turns the scan from \+Z toward \+X"/)
   const carried = new THREE.Vector3(0, 0, 1).applyMatrix4(new THREE.Matrix4().fromArray(yawMatrix(30)))
@@ -386,15 +380,12 @@ test('the nudge buttons are 1 and 5 cm, and 0.5 and 2 degrees, built from the sa
   assert.equal(r.dom.byId.get('stitch-swatches')!.children.length, TINT_PALETTE.length + 1, 'no tint, and one swatch per colour')
 })
 
-test('selecting a scan shows the sections, locks the Scale button, stands the gizmo on the landmark and starts clean', () => {
+test('selecting a scan shows the sections, stands the gizmo on the landmark and starts clean', () => {
   const r = rig()
   assert.equal(el(r, 'stitch-section').hidden, true, 'nothing selected yet')
   r.select('scan-a')
   assert.equal(el(r, 'stitch-section').hidden, false)
   assert.equal(el(r, 'stitch-compare').hidden, false)
-  assert.equal(el(r, 'transform-scale').disabled, true)
-  assert.match(el(r, 'transform-scale').title, /size of a scan is locked/)
-  assert.equal(r.tools.blocksScale(), true)
   assert.equal(el(r, 'stitch-pivot-note').textContent, 'Turns around the calibrated landmark.')
   assert.equal(r.gizmo.object?.name, 'stitch pivot proxy')
   assert.ok(distance(r.gizmo.object!.position, { x: 0, y: 0, z: 0 }) < 1e-12, 'on the Place\'s zero, which is the landmark')
@@ -420,17 +411,16 @@ test('a scan that is not calibrated says it turns about the middle of its points
   assert.ok(distance(r.gizmo.object!.position, { x: 7, y: 0, z: 7 }) < 1e-9, JSON.stringify(r.gizmo.object!.position))
 })
 
-test('a nudge moves the scan, fills the field, marks the scan and the Save button, and arms the leave guard', () => {
+test('a nudge moves the scan, fills the field, marks the scan, and arms the leave guard', () => {
   const r = rig()
   r.select('scan-a')
   const before = pivotOf(r)
   nudgeButton(r, 'x', 1).click()
   assert.ok(distance(pivotOf(r), { x: before.x + 0.01, y: before.y, z: before.z }) < 1e-12)
   assert.equal(el(r, 'stitch-x').value, '1')
-  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Not saved yet.')
+  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Press Done to keep it.')
   assert.equal(r.dom.scanItems[0]!.classes.has('scan-dirty'), true)
   assert.equal(r.dom.scanItems[0]!.getAttribute('data-unsaved'), 'true')
-  assert.equal(el(r, 'edit-save-transform').classes.has('stitch-unsaved'), true)
   assert.equal(el(r, 'stitch-discard').disabled, false)
   assert.equal(el(r, 'stitch-undo').disabled, true, 'a move has to be saved or discarded before an undo')
   assert.equal(r.tools.unsavedCount(), 1)
@@ -621,7 +611,7 @@ test('a note is about the placement it was made for: a gizmo drag that moves the
   assert.equal(el(r, 'stitch-status').textContent, 'Size must stay between 0.5 and 2 times.')
   r.gizmo.object!.position.x += 0.02
   r.gizmo.fire('objectChange')
-  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Not saved yet.', 'the refusal was about the size, not about this move')
+  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Press Done to keep it.', 'the refusal was about the size, not about this move')
 })
 
 test('a move the server would refuse says so before Save is pressed, in the server\'s own words, and Fix size brings it back', () => {
@@ -635,7 +625,7 @@ test('a move the server would refuse says so before Save is pressed, in the serv
   assert.equal(el(r, 'stitch-status').textContent, 'This will not save: The scan\'s size must stay between 0.5 and 2 times, and this is 3.')
   el(r, 'stitch-size-field').value = '1.5'
   el(r, 'stitch-size-apply').click()
-  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Not saved yet.', 'a size the server takes')
+  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Press Done to keep it.', 'a size the server takes')
   assert.equal(checkPlacementMatrix(rootMatrix(r, 'scan-big')).ok, true)
 })
 
@@ -780,8 +770,6 @@ test('selecting something that is not a whole scan hands the gizmo back as it wa
   r.tools.attach(lod)
   assert.equal(r.gizmo.object, lod)
   assert.equal(el(r, 'stitch-section').hidden, true)
-  assert.equal(el(r, 'transform-scale').disabled, false)
-  assert.equal(r.tools.blocksScale(), false)
   lod.position.x += 0.5
   assert.equal(r.tools.unsavedCount(), 1, 'an object dragged and not saved is unsaved too')
   assert.equal(r.tools.isUnsaved(lod), true)
@@ -791,16 +779,6 @@ test('selecting something that is not a whole scan hands the gizmo back as it wa
   assert.equal(r.tools.isUnsaved(lod), false)
   r.tools.detach()
   assert.equal(r.gizmo.object, undefined)
-})
-
-test('an open Scale mode gives way when a scan is selected, and another mode keeps its place', () => {
-  const r = rig(['scan-a', 'scan-b'])
-  r.gizmo.mode = 'scale'
-  r.select('scan-a')
-  assert.deepEqual(r.calls.modes, ['translate'])
-  r.gizmo.mode = 'rotate'
-  r.select('scan-b')
-  assert.deepEqual(r.calls.modes, ['translate'], 'rotate is left alone')
 })
 
 /**
@@ -850,7 +828,6 @@ for (const [inSceneFirst, order] of [[false, 'handed over before it is in the sc
     sameMatrix(matrixOf(rebuilt), moved, 'the new root shows the move')
     assert.equal(r.tools.unsavedCount(), 1, 'and it is still unsaved: the server holds the old placement')
     assert.equal(r.dom.scanItems[0]!.classes.has('scan-dirty'), true)
-    assert.equal(el(r, 'edit-save-transform').classes.has('stitch-unsaved'), true)
     assert.equal(leaveGuard(r).defaultPrevented, true, 'the page still asks before it is left')
     el(r, 'stitch-discard').click()
     sameMatrix(rootMatrix(r), saved, 'discarding goes to what the server holds, not to the move')
@@ -919,29 +896,6 @@ test('a field the person is typing in is not rewritten by what the scan does mea
   page.activeElement = null
   nudgeButton(r, 'z', 1).click()
   assert.equal(field.value, '0', 'and once it is not being typed in it shows where the scan is')
-})
-
-test('the orange hint on Save follows what has an unsaved move: gone when nothing is selected, and set for an object that was dragged', () => {
-  const r = rig()
-  r.select('scan-a')
-  nudgeButton(r, 'x', 5).click()
-  assert.equal(el(r, 'edit-save-transform').classes.has('stitch-unsaved'), true)
-
-  const object = new THREE.Group()
-  object.userData['scope'] = 'object'
-  r.roots.get('scan-a')!.add(object)
-  r.tools.attach(object)
-  assert.equal(el(r, 'edit-save-transform').classes.has('stitch-unsaved'), false, 'the next thing picked does not inherit it')
-  object.position.x += 0.5
-  r.gizmo.fire('objectChange')
-  assert.equal(el(r, 'edit-save-transform').classes.has('stitch-unsaved'), true, 'a dragged object has a move that is not saved')
-  r.tools.markSaved(object)
-  assert.equal(el(r, 'edit-save-transform').classes.has('stitch-unsaved'), false)
-
-  r.select('scan-a')
-  assert.equal(el(r, 'edit-save-transform').classes.has('stitch-unsaved'), true, 'the scan still has its own')
-  r.tools.detach()
-  assert.equal(el(r, 'edit-save-transform').classes.has('stitch-unsaved'), false, 'and nothing is selected now')
 })
 
 /** What Save Transform leaves behind for the first move of `scan-a`: the move is the server\'s placement and a patch in the log. */
@@ -1014,7 +968,7 @@ test('a drag that keeps saying the same thing writes the status line once, not o
     r.gizmo.object!.position.x += 0.001
     r.gizmo.fire('objectChange')
   }
-  assert.equal(line.textContent, 'Moved. Not saved yet.')
+  assert.equal(line.textContent, 'Moved. Press Done to keep it.')
   assert.equal(writes, 1)
 })
 
@@ -1069,18 +1023,15 @@ test('a note is taken off the line by a move of half a millimetre', () => {
   assert.equal(el(r, 'stitch-status').textContent, 'Size must stay between 0.5 and 2 times.')
   r.gizmo.object!.position.x += 0.0005
   r.gizmo.fire('objectChange')
-  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Not saved yet.')
+  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Press Done to keep it.')
 })
 
-test('letting go of the scan hides the sections and gives the Scale button back', () => {
+test('letting go of the scan hides the sections and lets go of the gizmo', () => {
   const r = rig()
   r.select('scan-a')
-  assert.equal(r.tools.blocksScale(), true)
   r.tools.detach()
   assert.equal(el(r, 'stitch-section').hidden, true)
   assert.equal(el(r, 'stitch-compare').hidden, true)
-  assert.equal(el(r, 'transform-scale').disabled, false)
-  assert.equal(r.tools.blocksScale(), false, 'nothing is selected, so nothing is locked')
   assert.equal(r.gizmo.object, undefined)
 })
 
@@ -1089,7 +1040,6 @@ test('a scan with no landmark and no points turns about where its session starte
   r.clouds.get('scan-x')!.geometry.setAttribute('position', new THREE.Float32BufferAttribute([], 3))
   r.select('scan-x')
   assert.equal(el(r, 'stitch-pivot-note').textContent, 'Turns around where this scan\'s session started.')
-  assert.equal(r.tools.blocksScale(), true)
 })
 
 test('a move that leaves the scene is forgotten: the list and the leave guard do not hold the page for it', () => {
@@ -1344,7 +1294,7 @@ test('Match to neighbour appears only when a proposal source is registered, and 
   assert.equal(r.calls.post.length, 0, 'and nothing was sent to the server')
   assert.equal(el(r, 'stitch-status').textContent, 'Placed by the overlap with Kitchen. Not saved yet.', 'it says where the placement came from')
   nudgeButton(r, 'x', 1).click()
-  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Not saved yet.', 'a further move takes the note off: it was about the placement before')
+  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Press Done to keep it.', 'a further move takes the note off: it was about the placement before')
 
   el(r, 'stitch-discard').click()
   r.tools.setNeighbourMatch({ propose: async () => null })
@@ -1434,7 +1384,7 @@ test('Discard match puts the scan back where it was when the match was asked for
   sameMatrix(rootMatrix(r), nudged, 'back to the nudged placement, not the saved one')
   assert.equal(r.tools.unsavedCount(), 1, 'which is still a move not saved')
   assert.equal(el(r, 'stitch-proposal').hidden, true)
-  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Not saved yet.')
+  assert.equal(el(r, 'stitch-status').textContent, 'Moved. Press Done to keep it.')
   assert.equal(r.calls.post.length, 0)
   el(r, 'stitch-discard').click()
   sameMatrix(rootMatrix(r), saved, 'and Discard changes still goes back to the saved placement')

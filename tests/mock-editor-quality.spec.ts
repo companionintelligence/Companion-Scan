@@ -27,7 +27,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pipelineScreenshot } from './support/pipeline-screenshot'
 import { splatFixtureServed } from './support/splat-specs'
-import { openEditorTab } from './support/editor-page'
+import { openEditorTab, openScanPanel } from './support/editor-page'
 
 const SCAN_BASE = 'splat-fixture'
 const HOMES_DIR = join(process.cwd(), 'test-data', 'homes')
@@ -115,16 +115,15 @@ test.describe('map-quality headline', () => {
     page.on('pageerror', (err) => console.error('[page]', err))
     await routeArtifacts(page)
     await page.goto('/viewer.html?world=default')
+    // The list of scans is drawn before its tab is opened.
     await expect(page.locator('.scan-status', { hasText: /Ready/ }).first())
-      .toBeVisible({ timeout: 60_000 })
+      .toBeAttached({ timeout: 60_000 })
 
-    // Select a plain (non-fixture) scan on the Scans tab, then read the badge
-    // on the Layers tab. (The scan list lives in the Scans panel; the quality
-    // panel refreshes on selection regardless of which tab is showing.)
+    // Pick a plain (non-fixture) scan in the list, then read the badge under Advanced on its page.
     await openEditorTab(page, 'scans')
     const plain = page.locator('.scan-item', { hasText: 'Studio Apartment' }).first()
     await plain.click()
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
     const current = page.locator('#quality-stepper .quality-step.current .quality-step-label')
     await expect(current).toHaveText('Preview', { timeout: 15_000 })
     await expect(page.locator('#quality-next')).toContainText('Reconstructed')
@@ -142,7 +141,7 @@ test.describe('map-quality headline', () => {
     const fixture = page.locator('.scan-item', { hasText: 'splat-fixture' }).first()
     await expect(fixture).toBeVisible({ timeout: 30_000 })
     await fixture.click()
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
     const current = page.locator('#quality-stepper .quality-step.current .quality-step-label')
     await expect(current).toHaveText('Photoreal', { timeout: 20_000 })
     // Photoreal is the top tier — no next-step nudge.
@@ -158,12 +157,11 @@ test.describe('map-quality headline', () => {
     // ?mock=editor: window.__quality exists only in a dev build opened with it (src/viewer/viewer.ts).
     await page.goto('/viewer.html?world=default&mock=editor')
 
-    // Select on the Scans tab, then read the headline on Layers.
     await openEditorTab(page, 'scans')
     const fixture = page.locator('.scan-item', { hasText: 'splat-fixture' }).first()
     await expect(fixture).toBeVisible({ timeout: 30_000 })
     await fixture.click()
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
     await expect(page.locator('#quality-stepper .quality-step.current')).toBeVisible({ timeout: 20_000 })
 
     // Inject a queued job for the selected scan and re-render the world panel;

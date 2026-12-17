@@ -26,11 +26,8 @@ export interface TinyPlace {
   patches: Array<Record<string, unknown>>
   comments: Array<Record<string, unknown>>
   release(scanId: string): void
-}
-
-export interface TinyPlaceOptions {
-  /** A scan was deleted through the page. Runs before the DELETE is answered. */
-  onDelete?: (filename: string) => void
+  /** Takes a scan away on the server, as another editor deleting it does. The page hears of it from /events. */
+  remove(scanId: string): void
 }
 
 const NO_GEO = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
@@ -109,7 +106,7 @@ export function tinyGlb(): Buffer {
 }
 
 /** Mock the Place's world and scan routes. Call before the page is opened. */
-export async function mockTinyPlace(page: Page, scans: TinyScan[], options: TinyPlaceOptions = {}): Promise<TinyPlace> {
+export async function mockTinyPlace(page: Page, scans: TinyScan[]): Promise<TinyPlace> {
   const deleted = new Set<string>()
   const gates = new Map<string, { open: () => void; opened: Promise<void> }>()
   for (const scan of scans.filter((entry) => entry.held)) {
@@ -125,6 +122,9 @@ export async function mockTinyPlace(page: Page, scans: TinyScan[], options: Tiny
       const gate = gates.get(scanId)
       if (!gate) throw new Error(`no held scan ${scanId}`)
       gate.open()
+    },
+    remove(scanId) {
+      deleted.add(scanId)
     },
   }
   const world = () => ({
@@ -163,7 +163,6 @@ export async function mockTinyPlace(page: Page, scans: TinyScan[], options: Tiny
     await page.route(new RegExp(`/scans/${scan.id}\\.glb(\\?.*)?$`), async (route) => {
       if (route.request().method() === 'DELETE') {
         deleted.add(scan.id)
-        options.onDelete?.(`${scan.id}.glb`)
         return json(route, { ok: true })
       }
       await gates.get(scan.id)?.opened

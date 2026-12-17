@@ -1,6 +1,6 @@
 /**
  * The top bar's place menu: the places this account has, the open one ticked, so switching is one press on the place's
- * name. The list was at the foot of the Project tab, which a laptop's window cut off.
+ * name.
  *
  * ADR 0001: a place is a `Project` (`GET /projects`); where it is and how many scans it holds come from
  * `GET /project-locations`. The words are the phone app's place switcher's (src/ui/fp/home-copy.ts).

@@ -87,7 +87,7 @@ export function homeViewWanted(search: string, sheetLayout: boolean): boolean {
 
 /**
  * Whether the editor page draws the line-up page (A26, 0013): opened on a place's scan to line it up (`edit=1`), on a
- * phone's layout. On a computer `edit=1` is the editor's Edit tab, as before.
+ * phone's layout. On a computer `edit=1` opens what the right panel says of the scan.
  */
 export function lineUpWanted(search: string, sheetLayout: boolean): boolean {
   if (!sheetLayout) return false

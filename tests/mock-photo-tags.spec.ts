@@ -12,7 +12,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { NO_CATEGORY_GROUP, TAG_MENU } from '../src/shared/thing-categories'
-import { openEditorTab } from './support/editor-page'
+import { openEditorTab, renamePicked, unfold } from './support/editor-page'
 
 const WORLD_SLUG = 'default'
 const WORLD_ID = 'world-default'
@@ -202,6 +202,13 @@ async function openPhoto(page: Page): Promise<void> {
   await expect(page.locator('#photo-viewer')).toBeVisible()
 }
 
+/** Picks the chair by its name on the photo and opens More details, which has the tag menu. */
+async function openTags(page: Page): Promise<void> {
+  await page.locator('.pv-marker', { hasText: 'Chair' }).click()
+  await expect(page.locator('#picked-thing')).toBeVisible()
+  await unfold(page, '#picked-thing', ['thing-more'])
+}
+
 test.describe('photo tags', () => {
   // The service worker would answer the page's POSTs itself, out of reach of page.route.
   test.use({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
@@ -211,48 +218,55 @@ test.describe('photo tags', () => {
   test('the Photos tab lists the photo with the thing it shows, marked where it lands', async ({ page }) => {
     await mockPlace(page, { patches: [], posted: [] })
     await openPhoto(page)
-    await expect(page.locator('.photo-card')).toHaveAttribute('title', 'chair')
+    await expect(page.locator('.photo-card')).toHaveAttribute('title', 'Chair')
     // Straight ahead of the camera: the principal point, (240, 320) of 480 × 640, so the middle of the photo.
-    const marker = page.locator('.pv-marker', { hasText: 'chair' })
+    const marker = page.locator('.pv-marker', { hasText: 'Chair' })
     await expect(marker).toBeVisible()
     // Placed through custom properties since #371's one stylesheet (`.pv-marker` reads --pv-x and --pv-y).
     await expect(marker).toHaveAttribute('style', /--pv-x: 50%; --pv-y: 50%/)
-    await expect(page.locator('.pv-meta')).toContainText('480×640')
+    // The right panel says what is in it.
+    await expect(page.locator('#picked-title')).toHaveText('Photo 1 of 1')
+    await expect(page.locator('#picked-photo .ed-row', { hasText: 'Chair' })).toBeVisible()
+    await unfold(page, '#picked-photo')
+    await expect(page.locator('#photo-taken-line')).toContainText('480 x 640 px')
     // No category yet: the one its name implies is offered, marked as a suggestion.
-    await expect(page.locator('.pv-tag-category')).toHaveText('Furniture?')
+    await openTags(page)
+    await expect(page.locator('.pv-current')).toContainText('Furniture?')
   })
 
   test('a category set on the photo is one patch, and the photo shows it after a reload', async ({ page }) => {
     const state: MockState = { patches: [], posted: [] }
     await mockPlace(page, state)
     await openPhoto(page)
-    await page.locator('.pv-marker', { hasText: 'chair' }).click()
+    await openTags(page)
     const suggested = page.locator('.pv-chips .tag-chip.suggested')
     await expect(suggested).toHaveText('Furniture')
     await suggested.click()
     await expect.poll(() => state.posted.length, { timeout: 15_000 }).toBe(1)
     expect(state.posted[0]).toMatchObject({ targetId: TARGET_ID, scope: 'object', scanId: SCAN_ID, facts: { category: 'Furniture' } })
     expect(state.posted[0]).not.toHaveProperty('label')
-    await expect(page.locator('.pv-tag-category')).toHaveText('Furniture')
+    await expect(page.locator('.pv-category-source')).toHaveText('Set by a person')
     await expect(page.locator('.pv-status')).toHaveText('Category saved')
 
     // A new page reads the tag back from the patch log alone.
     await page.reload()
     await openPhoto(page)
-    await expect(page.locator('.pv-tag-category')).toHaveText('Furniture', { timeout: 30_000 })
+    await openTags(page)
+    await expect(page.locator('.pv-category-source')).toHaveText('Set by a person', { timeout: 30_000 })
+    await expect(page.locator('.pv-current')).toContainText('Furniture')
   })
 
   test('a quick tag on the photo renames the thing in the 3D view and the Things list too', async ({ page }) => {
     const state: MockState = { patches: [], posted: [] }
     await mockPlace(page, state)
     await openPhoto(page)
-    await page.locator('.pv-marker', { hasText: 'chair' }).click()
+    await openTags(page)
     await page.locator('.pv-chips .tag-chip', { hasText: /^table$/ }).click()
     await expect.poll(() => state.posted.length, { timeout: 15_000 }).toBe(1)
     // A label picked in a group of the tag menu is filed under it: one patch, the label and the category together.
     expect(state.posted[0]).toMatchObject({ targetId: TARGET_ID, label: 'table', facts: { category: 'Furniture' } })
     // The photo, the 3D label and the Things list all read the same patch.
-    await expect(page.locator('.pv-marker', { hasText: 'table' })).toBeVisible()
+    await expect(page.locator('.pv-marker', { hasText: 'Table' })).toBeVisible()
     await expect(page.locator('.label3d', { hasText: 'table' }).first()).toBeAttached()
     await openEditorTab(page, 'things')
     await expect(page.locator('#things-list')).toContainText('Table')
@@ -262,7 +276,7 @@ test.describe('photo tags', () => {
     const state: MockState = { patches: [], posted: [] }
     await mockPlace(page, state)
     await openPhoto(page)
-    await page.locator('.pv-marker', { hasText: 'chair' }).click()
+    await openTags(page)
     // The thing's current tag, above the groups: its name, and the category its name implies, not set yet.
     await expect(page.locator('.pv-current')).toContainText('chair')
     await expect(page.locator('.pv-current')).toContainText('Furniture?')
@@ -283,7 +297,7 @@ test.describe('photo tags', () => {
     await expect.poll(() => state.posted.length, { timeout: 15_000 }).toBe(1)
     expect(state.posted[0]).toMatchObject({ targetId: TARGET_ID, facts: { category: 'Photography' } })
     expect(state.posted[0]).not.toHaveProperty('label')
-    await expect(page.locator('.pv-tag-category')).toHaveText('Photography')
+    await expect(page.locator('.pv-current')).toContainText('Photography')
   })
 
   test('a tag the scanner filed reads back in the editor under the same group, as a person\'s', async ({ page }) => {
@@ -291,18 +305,18 @@ test.describe('photo tags', () => {
     // as the GLB export carries it (src/export/gltf.ts).
     await mockPlace(page, { patches: [], posted: [] }, [FRAME], { origin: 'user', facts: { category: 'Furniture' }, factSources: { category: 'user' } })
     await openPhoto(page)
-    await expect(page.locator('.pv-tag-category')).toHaveText('Furniture')
-    await page.locator('.pv-marker', { hasText: 'chair' }).click()
+    await openTags(page)
+    await expect(page.locator('.pv-current')).toContainText('Furniture')
     await expect(page.locator('.pv-category-source')).toHaveText('Set by a person')
     await expect(page.getByLabel('Companion Memory category', { exact: true }).locator('.tag-chip.active')).toHaveText('Furniture')
   })
 
-  test('Photos of this narrows the Photos tab to the photos that show the thing', async ({ page }) => {
+  test('Photos, on a thing\'s panel, narrows the Photos list to the photos that show it', async ({ page }) => {
     await mockPlace(page, { patches: [], posted: [] })
     await openPhoto(page)
-    await page.locator('.pv-marker', { hasText: 'chair' }).click()
-    await page.getByRole('button', { name: 'Photos of this' }).click()
-    await expect(page.locator('#photos-summary button')).toHaveText('Photos of chair: show all')
+    await openTags(page)
+    await page.locator('#thing-photos').click()
+    await expect(page.locator('#photos-summary')).toContainText('With Chair in them')
     await expect(page.locator('.photo-card')).toHaveCount(1)
     await page.locator('#photos-summary button').click()
     await expect(page.locator('#photos-summary')).toBeEmpty()
@@ -343,7 +357,7 @@ test.describe('photo tags', () => {
     const chair = await pixel(0, 0.9, -1.5)
     expect(chair).not.toBeNull()
     await page.mouse.click(chair!.x, chair!.y)
-    await expect(page.locator('#edit-obj-name')).toHaveText('chair')
+    await expect(page.locator('#picked-title')).toHaveText('Chair')
     await expect(page.locator('#photo-viewer')).toBeHidden()
 
     // The picked chair's panel is over that side of the view.
@@ -353,7 +367,7 @@ test.describe('photo tags', () => {
     expect(farPlane).not.toBeNull()
     await page.mouse.click(farPlane!.x, farPlane!.y)
     await expect(page.locator('#photo-viewer')).toBeVisible()
-    await expect(page.locator('.pv-title')).toContainText('Photo #2')
+    await expect(page.locator('.pv-count')).toHaveText('Photo 3 of 3')
   })
 
   test('an edit made with the Photos tab closed leaves its list alone, and opening the tab shows the edit', async ({ page }) => {
@@ -369,9 +383,8 @@ test.describe('photo tags', () => {
       __editorTest: { selectFirstLod: (scanId: string) => { name: string } | null }
     }).__editorTest.selectFirstLod(scanId), SCAN_ID)
     expect(selected).not.toBeNull()
-    await page.fill('#edit-obj-rename', 'Office chair')
-    await page.click('#edit-rename-btn')
-    await expect(page.locator('#edit-obj-name')).toHaveText('Office chair')
+    await renamePicked(page, 'Office chair')
+    await expect(page.locator('#picked-title')).toHaveText('Office chair')
     // The closed tab's list was not drawn again.
     await expect(page.locator('.photo-card')).toHaveAttribute('data-probe', 'kept')
 
@@ -385,7 +398,7 @@ test.describe('photo tags', () => {
     // The scan itself filed the chair as Furniture (a fact with no source is the vision model's).
     await mockPlace(page, state, [FRAME], { facts: { category: 'Furniture' } })
     await openPhoto(page)
-    await page.locator('.pv-marker', { hasText: 'chair' }).click()
+    await openTags(page)
     const source = page.locator('.pv-category-source')
     const categories = page.getByLabel('Companion Memory category', { exact: true })
     const takeBack = page.locator('.tag-chip', { hasText: 'Scan’s category' })
@@ -419,7 +432,7 @@ test.describe('photo tags', () => {
     // The spot is marked, with its distance, while its name is asked.
     await expect(page.locator('#add-object-prompt')).toBeVisible()
     await expect(page.locator('#add-object-title')).toContainText(`${(3 * along).toFixed(2)} m from the camera of photo #0 in Desk scan`)
-    await expect(page.locator('.pv-pending')).toHaveText(`New tag · ${(3 * along).toFixed(2)} m`)
+    await expect(page.locator('.pv-pending')).toHaveText(`New thing, ${(3 * along).toFixed(2)} m`)
     expect(state.posted).toHaveLength(0)
 
     await page.fill('#add-object-label', 'lamp')
@@ -435,12 +448,12 @@ test.describe('photo tags', () => {
     // The new tag is marked on the photo where it was clicked, and its editor is open.
     await expect(page.locator('.pv-pending')).toHaveCount(0)
     await expect(page.locator('.pv-note')).toHaveText('Added lamp.')
-    const lamp = page.locator('.pv-marker', { hasText: 'lamp' })
-    await expect(lamp).toHaveClass(/active/)
+    const lamp = page.locator('.pv-marker', { hasText: 'Lamp' })
+    await expect(lamp).toHaveClass(/is-picked/)
     const at = (await lamp.getAttribute('style')) ?? ''
     expect(Number(/--pv-x: ([\d.]+)%/.exec(at)?.[1])).toBeCloseTo(87.5, 0)
     expect(Number(/--pv-y: ([\d.]+)%/.exec(at)?.[1])).toBeCloseTo(15.6, 0)
-    await expect(page.locator('.pv-editor')).toBeVisible()
+    await expect(page.locator('#picked-title')).toHaveText('Lamp')
   })
 
   test('a click on the photo whose ray meets no mesh within 6 m adds nothing, and says why', async ({ page }) => {
@@ -476,9 +489,7 @@ test.describe('photo tags', () => {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ label: 'chair', bbox: [0, 0, 1, 1], confidence: 0.8, description: 'a wooden chair' }]) })
       })
       await openPhoto(page)
-      await page.locator('.pv-marker', { hasText: 'chair' }).click()
-      await page.locator('.pv-editor').getByRole('button', { name: 'Select in 3D' }).click()
-      await openEditorTab(page, 'edit')
+      await openTags(page)
       await page.click('#details-fill-ai')
       await expect(page.locator('#details-status')).toContainText('from the vision model')
     }

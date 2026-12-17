@@ -22,7 +22,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { twoPointToProjectTransform } from '../src/world/geo'
 import type { EditPatch, ScanManifest, WorldProject } from '../src/world/types'
-import { openEditorTab } from './support/editor-page'
+import { openEditorTab, openScanPanel, unfold } from './support/editor-page'
 
 const HOMES_DIR = join(process.cwd(), 'test-data', 'homes')
 const homesAvailable = existsSync(join(HOMES_DIR, 'index.json'))
@@ -132,15 +132,26 @@ test.describe('editor stitching tools', () => {
   const stitchState = (page: Page): Promise<StitchState | null> =>
     page.evaluate(() => (window as unknown as { __stitchTest: { state: () => StitchState | null } }).__stitchTest.state())
 
-  /** Open the editor on the seeded scan, wait for it to load, select it and open the Edit tab. */
+  /** Open the editor on the seeded scan, wait for it to load, pick it and line it up by numbers. */
   async function openOnScan(page: Page): Promise<void> {
     await page.goto(editorUrl())
     await openEditorTab(page, 'scans')
     const item = page.locator(`.scan-item[data-filename="${filename}"]`)
     await expect(item.locator('.scan-status', { hasText: /Ready/ })).toBeVisible({ timeout: 60_000 })
     await item.click()
-    await openEditorTab(page, 'edit')
+    await lineUp(page)
+  }
+
+  async function lineUp(page: Page): Promise<void> {
+    await page.locator('#scan-line-up').click()
+    await unfold(page, '#picked-lineup')
     await expect(page.locator('#stitch-section')).toBeVisible()
+  }
+
+  /** The scan's page again, then its numbers: Done and Cancel leave Line up. */
+  async function lineUpAgain(page: Page): Promise<void> {
+    await openScanPanel(page)
+    await lineUp(page)
   }
 
   /** Type into a field and leave it, the way a person does. */
@@ -160,7 +171,6 @@ test.describe('editor stitching tools', () => {
   test('selecting a scan stands the gizmo on its calibrated landmark and locks its size', async ({ page }) => {
     await openOnScan(page)
     await expect(page.locator('#stitch-pivot-note')).toHaveText('Turns around the calibrated landmark.')
-    await expect(page.locator('#transform-scale')).toBeDisabled()
     await expect(page.locator('#stitch-reset')).toHaveText('Reset to calibrated')
 
     const state = await stitchState(page)
@@ -189,20 +199,20 @@ test.describe('editor stitching tools', () => {
     expect(moved!.unsaved).toBe(true)
     expect(moved!.pivotWorld[0]).toBeCloseTo(0.07, 6)
     expect(moved!.pivotWorld[2]).toBeCloseTo(0, 6)
-    await expect(page.locator('#stitch-status')).toHaveText('Moved. Not saved yet.')
+    await expect(page.locator('#stitch-status')).toHaveText('Moved. Press Done to keep it.')
     await expect(page.locator(`.scan-item[data-filename="${filename}"]`)).toHaveClass(/scan-dirty/)
     expect(await leaveGuardAsks(page), 'the page asks before an unsaved move is thrown away').toBe(true)
     await expect(page.locator('#stitch-undo')).toBeDisabled()
 
-    // Save, with the editor's own button.
-    await page.locator('#edit-save-transform').click()
-    await expect(page.locator('#edit-save-status')).toHaveText('Saved')
-    await expect.poll(async () => (await stitchState(page))?.unsaved, { timeout: 15_000 }).toBe(false)
+    // Done saves it and goes back to the whole place.
+    await page.locator('#move-done').click()
+    await expect.poll(async () => (await scanRow(request)).localToWorld, { timeout: 15_000 }).toEqual(moved!.matrix.map((entry) => entry + 0))
     await expect(page.locator(`.scan-item[data-filename="${filename}"]`)).not.toHaveClass(/scan-dirty/)
     expect(await leaveGuardAsks(page)).toBe(false)
+    await lineUpAgain(page)
+    expect((await stitchState(page))?.unsaved).toBe(false)
 
     const saved = await scanRow(request)
-    expect(saved.localToWorld).toEqual(moved!.matrix.map((entry) => entry + 0))
     expect(saved.calibratedLocalToWorld, 'a move never touches the first placement').toEqual(calibrated)
     const patches = await (await request.get(patchesUrl())).json() as EditPatch[]
     const lastMove = patches.filter((patch) => patch.scope === 'scan' && patch.targetId === filename).at(-1)
@@ -293,10 +303,10 @@ test.describe('editor stitching tools', () => {
     expect(turned.pivotWorld[2]).toBeCloseTo(after.pivotWorld[2], 9)
   })
 
-  test('a scan\'s size is locked: Scale is off, and Fix size is the one way to change it, inside 0.5 to 2', async ({ page }) => {
+  test('a scan\'s size is locked: there is no Scale, and Fix size is the one way to change it, inside 0.5 to 2', async ({ page }) => {
     await openOnScan(page)
-    await expect(page.locator('#transform-scale')).toBeDisabled()
-    await page.locator('#stitch-size summary').click()
+    await expect(page.locator('#move-numbers')).toBeHidden()
+    await expect(page.locator('#transform-fields')).toBeHidden()
     await page.locator('#stitch-size-field').fill('3')
     await page.locator('#stitch-size-apply').click()
     await expect(page.locator('#stitch-status')).toHaveText('Size must stay between 0.5 and 2 times.')
@@ -315,6 +325,9 @@ test.describe('editor stitching tools', () => {
   test('a tint and See through apply to the selected scan, show in the list, and come off cleanly', async ({ page }) => {
     await openOnScan(page)
     const item = page.locator(`.scan-item[data-filename="${filename}"]`)
+    // See through is on while a scan is being lined up, and off again after.
+    expect((await stitchState(page))!.ghost).toBe(true)
+    await page.locator('#stitch-ghost').uncheck()
     const plain = (await stitchState(page))!
     expect(plain.tint).toBeNull()
     expect(plain.ghost).toBe(false)

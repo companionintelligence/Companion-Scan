@@ -392,7 +392,7 @@ retains the Three.js scene and floating HUD elements. Logic lives in
 `src/viewer/viewer.ts` (+ `measure.ts`, `geomap.ts`, `livefeed.ts`, `lingbot-map.ts`).
 
 The screenshot shows the seeded test-home world with "Media Room C" selected: fitted
-camera, per-object labels, transform gizmo, and the floating inspector (top-right).
+camera, per-object labels, transform gizmo. It was taken before wave 30 and shows the editor's old panels.
 
 ### 10.1 Top bar
 
@@ -440,8 +440,8 @@ which skips anything not drawn, the editor's overlays and the move tool's gizmo
 (`MeasureTool.handleClick` in `src/viewer/measure.ts`, tested in
 `tests/unit/node/measure_tool.test.ts`; click routing `viewer.ts:225` region). A length reads "m" only where the scan records a
 metre unit, "units" where it is arbitrary, or the object was resized or moved, and
-"≈ m · unit not confirmed" where no unit is recorded; the inspector's position and size
-follow the same rule with "≈". The Measure button ships in every build;
+"≈ m · unit not confirmed" where no unit is recorded; a thing's size under Advanced
+follows the same rule with "about". The Measure button ships in every build;
 the test hook `window.__measureTool` is set only in a dev build or under `?mock=editor`.
 
 #### Area and angle tool
@@ -467,7 +467,6 @@ Remove the room). A press on a room in the plan, in the list or in the view goes
 | **The panel's edge** | Drags to another width. All the way in makes the rail. | `#sidebar-grip` |
 | **Find a thing** | Looks in the names of the things listed. A comma separates names and a minus leaves one out, as in `-wall`. | `#catalogue-search` |
 | **Add a room** | The ways to scan one: the phone's code, files from this computer, a headset. | `#add-room` |
-| **Spatial authoring** | Folded under Things: numbered objects, overlays, states and relationships. | `#scene-authoring` |
 
 In **Scans**:
 
@@ -482,29 +481,32 @@ In **Scans**:
 - **Scan row** = visibility checkbox + name + meta (captured date, alignment/accuracy,
   Place/Area provenance)
   + status line. The checkbox toggles the scan's whole subtree without selecting it
-  (`viewer.ts:444-457`); clicking the row selects the scan, attaches the transform
-  gizmo, opens the inspector + Edit tab, and **fits the camera** to it
-  (`viewer.ts:476-478,933-946`).
+  (`buildScanItem`, `viewer.ts`); clicking the row opens the right panel on the scan and
+  **fits the camera** to it.
 - Status lines narrate the progressive load pipeline: "Loading GLB..." → "Preview 12
   KB..." → "Preview shown - loading full quality..." → "Ready - optimized 517 KB -
   draco" (`viewer.ts:488-509`) — the coarsest LOD appears within a few hundred ms
   while the Draco full-quality GLB streams in behind it.
 
-### 10.3 Right panel: Project, Layers and Edit
+### 10.3 Right panel: what is picked
 
-![Project view](ui-manual/viewer-world-tab.png)
+The panel is there while something is picked: a thing, a scan, a photo or the Place's settings.
+It has no tabs. **Close** lets go of what is picked.
 
-The panel is closed until something is picked, or until **Details** or **Place settings** opens it.
-
-| Tab | Contents |
+| What is picked | What the panel has |
 |---|---|
-| **Project** | Place type and names, Guided Processing, World export, Alignment checks and the Advanced queue. |
-| **Layers** | Map quality and source layer visibility. Each layer remains independently toggleable. |
-| **Edit** | The selected scan's or object's transform, and an object's semantic tag or notes. |
+| **A thing** | Its photo, what it is, how sure the AI was, when it was last seen, its photos and its note. **Move**, **Rename** and **Remove** are at the foot, the tag menu and its fields under **More details**. |
+| **A scan** | Whether it is lined up, the things to check, what can be made from it, its room, **Name and notes**, **Line up by hand** and **On the map**. Its files are under **Download**, the engines and the queue under **Advanced**. |
+| **A photo** | What is in it, where it was taken and a slider that fades it into the 3D view. |
+| **Place settings** | Name, type, address, where it is on the map, the bigger place it is part of, its marks, the suggested fixes and the history. |
 
-### 10.4 Right panel: guided processing and review
+Source: `src/viewer/picked-panel.ts`, `src/viewer/picked-panel-model.ts`
+(`tests/unit/node/picked_panel.test.ts`, `tests/mock-editor-controls.spec.ts`).
 
-![Layers tab](ui-manual/viewer-layers-tab.png)
+### 10.4 A scan's page: what is made from it and Advanced
+
+Everything here is under **Advanced** on the scan's page, apart from the layers of the scans,
+which are under **View** in the top bar.
 
 - **Guided stages**: **Prepare** (metadata/layers/alignment), **Understand**
   (semantic analysis and Things), **Reconstruct** (LingBot-Map and splats), and
@@ -514,7 +516,7 @@ The panel is closed until something is picked, or until **Details** or **Place s
   each name the selected scan by their buttons. The editor selects the newest scan when a
   Place opens, unless one was picked while it loaded, and keeps the pick when the Place
   reloads (`tests/mock-editor-scan-pick.spec.ts`).
-- **Scene layers**: one checkbox per layer type that has something to show (point cloud,
+- **Scene layers** (**View**, then **More layers**): one checkbox per layer type that has something to show (point cloud,
   meshes, floors, detections, labels, camera path, camera frustums, RGB frames, the 4D person
   and the calibration anchors, and Depth for a Place with a scan that kept the LiDAR depth
   layer, which starts hidden; the semantic-mask and splat rows are not listed, and Depth is
@@ -540,7 +542,7 @@ The panel is closed until something is picked, or until **Details** or **Place s
   (`tests/unit/node/wp-splat-alignment-note.test.ts`).
   Skipped/failed runs surface their reason inline
   ("Skipped: …" / "Splat train error: …") instead of loading anything.
-- **Gaussian Splats** manual loader (from the Spark viewer work): URL field + file
+- **External splat** (**View**, then **More layers**): URL field + file
   picker for viewing any external `.ply/.spz/.splat/.ksplat` asset, or a `.glb`
   with `KHR_gaussian_splatting`, alongside scans — independent of the per-scan
   trained-splat pipeline. A splat from an address is kept in the Place and listed
@@ -566,20 +568,17 @@ the Spatial Editor next to the seeded test homes.*
 
 ### 10.5 Review and editing
 
-Empty-state copy: "Click a scan or object in the viewport to move it, label it, and
-assign semantic categories." With a selection:
-
 | Control | What it does | Source |
 |---|---|---|
-| **Name + Rename** | Renames the selected object, saved in the same patch as its tag and notes. A whole scan is not renamed here. | `src/viewer/object-panel.ts`, `viewer.ts` (`renameSelectedObject`) |
-| **Physical thing** | Read-only: the Thing the object was matched to across scans or linked to by you, or "Not linked". | `src/viewer/object-panel.ts` |
-| **Move / Rotate / Scale** | Switches the viewport transform-gizmo mode. | `viewer.html:941-947`, `viewer.ts:1846-1848` |
-| **Position / Rotation / Scale fields** | The selected object's position (m), rotation (Euler XYZ, degrees) and scale as numbers. A typed value applies on Enter or on leaving the field and saves as Save Transform does; a zero scale is refused. A whole scan has none: Place precisely places it, with its size locked. | `src/viewer/object-panel.ts`, `src/viewer/object-transform.ts` |
-| **Save Transform** | Persists the gizmo transform as a Place patch. | `viewer.ts:1842-1844` |
-| **Semantic tag grid** | One-active chip set (sofa/table/door/...); selection recolours in semantic mode and queues a tag write. | `viewer.ts:1766-1782` |
-| **Notes + Save Notes** | Free-text note stored on the object. | `viewer.ts:1784-1792` |
-| **Tags and notes (whole scan)** | A scan holds no tag or note of its own, so in place of the two rows above the tab says they belong to objects, with a button to the review note for the scan. | `viewer.ts` (`syncEditPanel`), `tests/mock-editor-scan-notes.spec.ts` |
-| **Hide Object (saved as patch)** | Non-destructive hide persisted server-side. The Edit tab lists hidden objects, each with a Show button that writes it back. | `viewer.ts` (`renderHiddenObjects`, `unhideObject`) |
+| **Yes / Rename / Remove** | The panel's one question, when the AI isn't sure what a thing is. Yes keeps the AI's name as a person's. | `src/viewer/picked-panel-model.ts` (`thingParts`) |
+| **Move** | Puts an arrow, a ring and the thing's shape on the floor. Drag it, turn the ring, type one of five numbers or press an arrow key for 10 cm. **Done** saves it, **Cancel** and Escape put it back. | `src/viewer/floor-handles.ts`, `src/viewer/move-numbers.ts` |
+| **More numbers** | Position (m), rotation (Euler XYZ, degrees) and scale on each axis. Where the scan has a location, the thing's latitude and longitude too. A zero scale is refused. | `src/viewer/object-panel.ts`, `src/viewer/object-transform.ts` |
+| **Rename** | Saves a name, at once. **Use the AI's name** takes a person's name back. | `viewer.ts` (`renameThing`) |
+| **Remove** | Takes the thing out of the view, saved as a patch. It is then under **Removed things** in the Things list, with **Show it**. | `viewer.ts` (`removeThing`, `renderHiddenObjects`) |
+| **Note** | Free text kept on the thing. | `viewer.ts` (`openNoteForm`) |
+| **More details** | The tag menu, the fields Companion Memory keeps and a person's own fields. | `src/viewer/tag-menu.ts`, `src/viewer/object-details-panel.ts`, `src/viewer/object-fields-panel.ts` |
+| **What the scan tagged it** | One-active chip set (sofa/table/door/...), under **Advanced**; it recolours in semantic mode. | `viewer.ts` (`#tag-grid`) |
+| **Line up by hand** | A whole scan: drag it on the floor, turn it 15°, nudge it 10 cm, or **Match to neighbour**. Its size is locked but for **Fix size**. | `src/viewer/stitch-tools.ts` |
 
 ### 10.6 Viewport HUD
 
@@ -595,9 +594,6 @@ assign semantic categories." With a selection:
   "≈ 2 m · unit not confirmed" where a scan records no unit; its tooltip says why
   (`src/viewer/scale-bar.ts`, `tests/unit/node/scale_bar.test.ts`). The Room map's bar
   follows the same rule.
-- **Inspector panel** (top-right, `viewer.html:1003-1007`): name, world position,
-  size, room/floor of the clicked scan or object, with ✕ to clear selection
-  (`viewer.ts:1036-1062`).
 - **HUD controls** (bottom-right, `viewer.html:1010-1016`): **⟳ Reset** (re-fit
   camera, `viewer.ts:1805`), **☁ Cloud** (point-cloud visibility, `1815`), **🏷
   Labels** (`1822`), **⬡ Bounds** (detection boxes, `1829`), **💾 Save Tags** (flush
@@ -611,17 +607,15 @@ assign semantic categories." With a selection:
 
 - **Monospace/terminal styling** (`viewer.html:44`) deliberately contrasts with the
   phone app's humanist face: this is the operator/workbench surface.
-- The four tabs mirror the data model: *Scans* (inputs) → *World* (assembly + jobs) →
-  *Layers* (derived artifacts) → *Edit* (curation). Selection state flows across
-  panels — clicking geometry updates the list, inspector, Edit tab, and LingBot panel
-  simultaneously (`viewer.ts:933-946,1011-1022`).
+- The left panel is where things are and the right panel is what they are. A press on a name in the
+  view, on a photo, on the plan or in a list picks the same thing. The right panel says what it is.
 - Progressive LOD loading plus per-scan status text keeps a 24-scan world interactive
   within seconds while being honest about what's still streaming.
 - **Text and targets.** No text the page's stylesheet sizes is under 12 px, or under 14 px on a
   touch screen (one token, `--ci-text-min`), the two Place on map dialogs and the text on
   their maps included, and on a touch screen every job button and the
   Scan layers and external splat controls are at least 44 px tall. Sizes that script writes
-  (the inspector's notes, the geo-map and live-feed panels, the area tool's labels) are not
+  (the geo-map and live-feed panels, the area tool's labels) are not
   covered yet (`tests/unit/server/editor_text_targets.test.ts`).
 
 ### Improvement opportunities
@@ -647,8 +641,6 @@ assign semantic categories." With a selection:
 - **Copy buttons flash but don't confirm failure**: clipboard writes can reject on
   non-secure/permission-denied contexts and the catch is silent (`viewer.ts:1261-1268`
   region). Surface an error state.
-- **Edit-tab save buttons don't disable while in flight** (Save Transform/Notes/Tags),
-  so slow networks invite double-submission.
 
 ---
 

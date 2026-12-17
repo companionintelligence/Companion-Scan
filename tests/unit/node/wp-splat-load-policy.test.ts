@@ -474,7 +474,7 @@ test('a SplatKit splat that is only too heavy as a raw .ply is told to compress 
     said.status,
     'Trained splat not shown — raw .ply: about 141.9 MB, over the 100.0 MB limit on phones and tablets.',
   )
-  assert.match(said.detail, /compress it: in the Project tab/)
+  assert.match(said.detail, /compress it: on the scan’s page/)
   assert.doesNotMatch(said.detail, /SPLATKIT_QUALITY|BRUSH_MAX_SPLATS/)
 })
 
@@ -519,7 +519,7 @@ test('a raw-only splat over the byte budget: the size is marked as an estimate, 
   assert.match(said.status, /raw \.ply: about \d+\.\d MB, over the 100\.0 MB limit on phones and tablets/)
   assert.match(
     said.detail,
-    /compress it: in the Project tab, open “Advanced queue”, choose “Splat finish \(compress\)”, then “Queue Job”\./,
+    /compress it: on the scan’s page, open “Advanced”, then “Advanced queue”, choose “Splat finish \(compress\)”, then “Queue Job”\./,
   )
 })
 
@@ -527,10 +527,10 @@ test('the way to Splat finish is given in the names viewer.html puts on screen',
   const said = await refusalFor('phone', trainManifest({ gaussianCount: 1_000_000 }), 404)
   const page = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
   const names = [...said.detail.matchAll(/“([^”]+)”/g)].map((match) => match[1]!)
-  assert.deepEqual(names, ['Advanced queue', 'Splat finish (compress)', 'Queue Job'])
+  assert.deepEqual(names, ['Advanced', 'Advanced queue', 'Splat finish (compress)', 'Queue Job'])
   for (const name of names) assert.ok(page.includes(`>${name}<`), `viewer.html shows no “${name}”`)
-  assert.match(said.detail, /in the Project tab/)
-  assert.ok(page.includes('>Project<'))
+  assert.match(said.detail, /on the scan’s page/)
+  assert.match(page, /id="scan-advanced"[\s\S]*id="queue-section"/, 'the queue is in the Advanced part of the scan\'s page')
 })
 
 test('a raw-only refusal after a splat-finish run that was skipped or failed says why', async () => {
@@ -542,11 +542,11 @@ test('a raw-only refusal after a splat-finish run that was skipped or failed say
   })
   assert.match(
     skipped.detail,
-    /run was skipped: splat-transform CLI not found: \/opt\/cli\.mjs\. Run npm ci on the server\. Once that is sorted, in the Project tab/,
+    /run was skipped: splat-transform CLI not found: \/opt\/cli\.mjs\. Run npm ci on the server\. Once that is sorted, on the scan’s page/,
   )
 
   const failed = await refusalFor('phone', train, { status: 'error', error: 'splat-transform (sog) exited 1' })
-  assert.match(failed.detail, /run failed: splat-transform \(sog\) exited 1\. Once that is sorted, in the Project tab/)
+  assert.match(failed.detail, /run failed: splat-transform \(sog\) exited 1\. Once that is sorted, on the scan’s page/)
 
   const silent = await refusalFor('phone', train, { status: 'skipped' })
   assert.match(silent.detail, /run was skipped: no reason given\./)

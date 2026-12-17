@@ -178,7 +178,7 @@ export function shapeOnly(scans: readonly ScanManifest[]): boolean {
  * Whether a walk sent no photos for 3D: it has no photo session on the server (the sidecar's `sessionId` is null when
  * streaming never started, src/export/gltf.ts) and counts no photo sent.
  */
-function walkWithoutPhotos(scan: ScanManifest): boolean {
+export function walkWithoutPhotos(scan: ScanManifest): boolean {
   return !fromPictures(scan) && !scan.sessionId && !(scan.qualitySummary?.keyframeCount)
 }
 
@@ -307,6 +307,20 @@ function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[]
   return { kind, state: 'make', job }
 }
 
+/** The four Make more rows for one scan: the room's newest on the phone, the picked one in the editor. */
+export function makeRows(stages: ServerStages, jobs: readonly WorldJob[], scan: RoomScan | null, noPhotos: boolean): MakeRow[] {
+  const modelReady = scan !== null && jobsFor('model', jobs, scan.scanId).some(made)
+  return MAKE_ORDER.map((kind) => makeRow(kind, stages, jobs, scan, modelReady, noPhotos))
+    // Deeper analysis is queued as whichever of its jobs the server has: panoptic-scan where it runs, else splat-detect.
+    .map((row) => (row.kind === 'deeper' && stages.deeperJob ? { ...row, job: stages.deeperJob } : row))
+}
+
+/** When the newest finished job that made one of them ended, or null. */
+export function madeAt(kind: MakeKind, jobs: readonly WorldJob[], scanId: string): number | null {
+  const ends = jobsFor(kind, jobs, scanId).filter(made).map((job) => Date.parse(job.updatedAt ?? job.createdAt)).filter(Number.isFinite)
+  return ends.length > 0 ? Math.max(...ends) : null
+}
+
 /**
  * The room `roomId` of `place`, from its world (null offline), the scans this phone hasn't sent, the inventory (null
  * while it isn't read) and the server's report (null when not known).
@@ -361,14 +375,7 @@ export function roomModel(input: {
     }
   }
 
-  let make: MakeRow[] | null = null
-  if (input.stages) {
-    const stages = input.stages
-    const modelReady = lead !== null && jobsFor('model', world.jobs, lead.scanId).some(made)
-    make = MAKE_ORDER.map((kind) => makeRow(kind, stages, world.jobs, lead, modelReady, leading !== undefined && walkWithoutPhotos(leading)))
-    // Deeper analysis is queued as whichever of its jobs the server has: panoptic-scan where it runs, else splat-detect.
-    make = make.map((row) => (row.kind === 'deeper' && stages.deeperJob ? { ...row, job: stages.deeperJob } : row))
-  }
+  const make = input.stages ? makeRows(input.stages, world.jobs, lead, leading !== undefined && walkWithoutPhotos(leading)) : null
 
   // Keep the removed areas' notes alongside their scans in No room set.
   const formerAreas = roomId === NO_ROOM_ID ? new Set(own.map((scan) => scan.areaId)) : null

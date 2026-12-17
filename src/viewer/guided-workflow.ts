@@ -1,5 +1,5 @@
 /**
- * Queuing one of the Project tab's guided steps (Prepare, Understand, Reconstruct, Publish: `GUIDED_WORKFLOWS` in
+ * Queuing one of a scan's guided steps, under Advanced on its page (Prepare, Understand, Reconstruct, Publish: `GUIDED_WORKFLOWS` in
  * viewer.ts), job by job, in order.
  *
  * A step's jobs are independent requests. One the server refuses with 401 is a job the caller has no credential for:

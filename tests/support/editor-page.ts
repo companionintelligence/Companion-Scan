@@ -1,6 +1,7 @@
 /**
- * Going to one of the editor's lists and panels, for the specs that open the editor: the left panel's Rooms, Things,
- * Scans, Photos and Notes, and the right panel's Project, Layers and Edit. It opens the panel first when it is closed.
+ * Going to one of the editor's lists and pages, for the specs that open the editor: the left panel's Rooms, Things,
+ * Scans, Photos and Notes, and what the right panel says of a thing, a scan or the place. It opens the panel first when it
+ * is closed.
  *
  * Scans belong to a room, so their list is there once a room is open. `room` names it. With none, the first room in the
  * list that has a scan is opened, which in a place with no rooms is the last row, No room set.
@@ -8,9 +9,6 @@
 import { expect, type Page } from '@playwright/test'
 
 export type LeftList = 'rooms' | 'things' | 'scans' | 'photos' | 'notes'
-export type RightTab = 'world' | 'layers' | 'edit'
-
-const RIGHT_TABS: ReadonlySet<string> = new Set<RightTab>(['world', 'layers', 'edit'])
 
 const collapsed = (page: Page, panel: string): Promise<boolean> =>
   page.locator(panel).evaluate((element) => element.classList.contains('collapsed'))
@@ -27,11 +25,6 @@ async function openRailAgain(page: Page): Promise<void> {
   if (await collapsed(page, '#sidebar')) await page.locator('#home-rail button:visible, #sidebar-reopen-tab:visible').first().click()
 }
 
-export async function openRightPanel(page: Page): Promise<void> {
-  if (await collapsed(page, '#details-drawer')) await page.locator('#details-reopen-tab').click()
-  await expect(page.locator('#details-drawer')).not.toHaveClass(/collapsed/)
-}
-
 /** Goes to a room from the list, by its name, or to the first with a scan. */
 export async function openRoom(page: Page, room?: string): Promise<void> {
   await openLeftPanel(page)
@@ -46,12 +39,7 @@ export async function openRoom(page: Page, room?: string): Promise<void> {
   await expect(page.locator('#sidebar-tabs [data-tab="scans"]')).toBeVisible()
 }
 
-export async function openEditorTab(page: Page, name: LeftList | RightTab, { room }: { room?: string } = {}): Promise<void> {
-  if (RIGHT_TABS.has(name)) {
-    await openRightPanel(page)
-    await page.locator(`#details-tabs [data-tab="${name}"]`).click()
-    return
-  }
+export async function openEditorTab(page: Page, name: LeftList, { room }: { room?: string } = {}): Promise<void> {
   await openLeftPanel(page)
   const tab = page.locator(`#sidebar-tabs [data-tab="${name}"]`)
   if (room || (name === 'scans' && !await tab.isVisible())) await openRoom(page, room)
@@ -59,4 +47,67 @@ export async function openEditorTab(page: Page, name: LeftList | RightTab, { roo
   else if (name === 'rooms' && !await tab.isVisible()) await page.locator('#home-here button').first().click()
   await openRailAgain(page)
   await tab.click()
+}
+
+/** Opens folds that are closed, as a person would one by one: the named ones, or each under `root`. */
+export const unfold = (page: Page, root: string, folds: readonly string[] | 'all' = 'all'): Promise<void> =>
+  page.locator(root).evaluate((element, wanted) => {
+    for (const fold of element.querySelectorAll('details')) if (wanted === 'all' || wanted.includes(fold.id)) fold.open = true
+  }, folds)
+
+/** What the right panel says of a scan, with Download and Advanced open: the scan picked already, or the first of a room's. */
+export async function openScanPanel(page: Page, { room }: { room?: string } = {}): Promise<void> {
+  const panel = page.locator('#picked-scan')
+  if (room || !await panel.isVisible()) {
+    await openEditorTab(page, 'scans', room ? { room } : {})
+    const picked = page.locator('.scan-item.active:visible')
+    await (await picked.count() > 0 ? picked : page.locator('.scan-item:visible')).first().locator('.scan-name').click()
+  }
+  await expect(panel).toBeVisible()
+  await unfold(page, '#picked-scan', ['scan-download', 'scan-advanced'])
+}
+
+/** What the right panel says of a thing picked in the list of things. On a phone its sheet is brought up. */
+export async function openThingPanel(page: Page, name: string, { room }: { room?: string } = {}): Promise<void> {
+  await openEditorTab(page, 'things', room ? { room } : {})
+  await page.locator('#things-list .ed-row-main', { hasText: name }).first().click()
+  await showThingPanel(page)
+}
+
+/** The same for a thing that is picked already. */
+export async function showThingPanel(page: Page): Promise<void> {
+  const reopen = page.locator('#details-reopen-tab')
+  if (await reopen.isVisible()) await reopen.click()
+  await expect(page.locator('#picked-thing')).toBeVisible()
+}
+
+/** Renames the picked thing with the button at the foot of its panel. */
+export async function renamePicked(page: Page, name: string): Promise<void> {
+  await page.locator('#thing-rename').click()
+  const ask = page.getByRole('dialog', { name: 'Rename' })
+  await ask.getByLabel('Name').fill(name)
+  await ask.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(ask).toBeHidden()
+}
+
+/** The place's settings, from its name in the top bar, with each of them open. */
+export async function openPlaceSettings(page: Page): Promise<void> {
+  if (!await page.locator('#picked-place').isVisible()) {
+    await page.locator('#place-menu > summary').click()
+    await page.locator('#place-menu-settings').click()
+  }
+  await expect(page.locator('#picked-place')).toBeVisible()
+  await unfold(page, '#picked-place')
+}
+
+/** The View menu, with Layers and its other parts open. `closeView` puts it away: it lies over the view and the panels. */
+export async function openView(page: Page): Promise<void> {
+  const menu = page.locator('#view-menu')
+  if (!await menu.evaluate((element) => (element as HTMLDetailsElement).open)) await menu.locator('> summary').click()
+  await unfold(page, '#view-menu')
+}
+
+export async function closeView(page: Page): Promise<void> {
+  await page.locator('#view-menu > summary').click()
+  await expect(page.locator('#view-menu')).toHaveJSProperty('open', false)
 }

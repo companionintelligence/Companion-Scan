@@ -14,7 +14,7 @@
 import { test, expect } from '@playwright/test'
 import { Document, NodeIO, Primitive } from '@gltf-transform/core'
 import { readFile } from 'node:fs/promises'
-import { openEditorTab } from './support/editor-page'
+import { openEditorTab, openScanPanel } from './support/editor-page'
 
 const API_URL = process.env['API_URL'] ?? ''
 const apiPath = (p: string): string => (API_URL ? `${API_URL}${p}` : p)
@@ -88,7 +88,7 @@ test.describe('LAS downloads in the editor\'s LingBot-Map section', () => {
     const row = page.locator(`.scan-item[data-scan-id="${scanId}"]`)
     await expect(row).toBeVisible({ timeout: 90_000 })
     await row.click()
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
     await page.locator('#lingbot-map-section summary').click()
 
     const lingbot = page.locator('#lingbot-map-download-las')

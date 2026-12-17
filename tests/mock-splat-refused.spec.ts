@@ -12,7 +12,7 @@
  * Run: node scripts/test-box.mjs tests/mock-splat-refused.spec.ts --workers=1 --retries=0
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { openEditorTab } from './support/editor-page'
+import { openScanPanel } from './support/editor-page'
 
 const BASE = 'hall-scan'
 const SCAN_ID = 'hall-scan'
@@ -172,12 +172,12 @@ test.describe('A trained splat over the load budget', () => {
 
     await expect(page.locator('#splat-layer-status')).toContainText('Trained splat not shown — raw .ply: about ')
     await expect(page.locator('#splat-layer-status')).toContainText('over the 1024.0 MB limit on desktops.')
-    await expect(page.locator('#splat-layer-stats')).toContainText('open “Advanced queue”')
+    await expect(page.locator('#splat-layer-stats')).toContainText('then “Advanced queue”')
     await expectNotDrawn(page, WITHHELD)
 
     // Follow the advice as written.
-    await openEditorTab(page, 'world')
-    await page.locator('summary', { hasText: 'Advanced queue' }).click()
+    await openScanPanel(page)
+    await page.locator('#queue-section > summary').click()
     await page.locator('#job-type').selectOption({ label: 'Splat finish (compress)' })
     const queued = page.waitForRequest((request) => request.method() === 'POST' && /\/worlds\/default\/jobs/.test(request.url()))
     await page.getByRole('button', { name: 'Queue Job' }).click()

@@ -24,7 +24,7 @@
 import { test, expect } from '@playwright/test'
 import { pipelineScreenshot } from './support/pipeline-screenshot'
 import { openSplatTools, splatFixtureServed } from './support/splat-specs'
-import { openEditorTab } from './support/editor-page'
+import { openScanPanel } from './support/editor-page'
 
 const SCAN_BASE = 'splat-fixture'
 
@@ -108,7 +108,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
   test('viewer shows the Trained-Splat panel and toggle', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
     await page.goto('/viewer.html?world=default')
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
     await expect(page.locator('#splat-toolbox-section')).toBeVisible()
     await openSplatTools(page)
     await expect(page.locator('#splat-layer-toggle')).toBeVisible()
@@ -117,9 +117,9 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
 
   test('splat-train option appears in the processing-queue dropdown', async ({ page }) => {
     await page.goto('/viewer.html?world=default')
-    await openEditorTab(page, 'world')
+    await openScanPanel(page)
     // The job list is in the "Advanced queue" section, which starts closed (opened as mock-editor-inventory does).
-    await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
+    await page.locator('#queue-section > summary').click()
     const select = page.locator('#job-type')
     await expect(select).toBeVisible()
     const options = await select.locator('option').allTextContents()
@@ -140,7 +140,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
       await route.fulfill({ status: res.status, body: buf, headers: Object.fromEntries(res.headers.entries()) })
     })
     await page.goto('/viewer.html?world=default')
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
 
     // Drive the splat-layer loader directly with a minimal scan record pointing
     // at the fixture base, then assert the SplatMesh initialised.
@@ -194,7 +194,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
       await route.fulfill({ status: res.status, body: buf, headers: Object.fromEntries(res.headers.entries()) })
     })
     await page.goto('/viewer.html?world=default')
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
 
     // Drive the splat-layer loader with the fixture scan. The fixture's .sog is
     // a deliberate non-bundle, so the preference chain must fall back to the
@@ -266,7 +266,7 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
       await route.fulfill({ status: res.status, body: buf, headers: Object.fromEntries(res.headers.entries()) })
     })
     await page.goto('/viewer.html?world=default')
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
 
     const result = await page.evaluate(async (scanBase) => {
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc

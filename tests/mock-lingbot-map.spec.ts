@@ -25,7 +25,7 @@
 import { test, expect } from '@playwright/test'
 import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
 import { pipelineScreenshot } from './support/pipeline-screenshot'
-import { openEditorTab } from './support/editor-page'
+import { openScanPanel } from './support/editor-page'
 
 const SESSION_ID = 'sess-fixture-lingbot'
 
@@ -88,9 +88,10 @@ test.describe('LingBot-Map server processing + viewer overlay', () => {
 
   test('viewer shows LingBot-Map panel and toggle controls', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
-    await mockTinyPlace(page, [])
-    await openTinyPlace(page, 0)
-    await openEditorTab(page, 'layers')
+    await mockTinyPlace(page, [{ id: 'fixture-scan', name: 'Test room', capturedAt: '2026-12-01T00:00:00.000Z' }])
+    await openTinyPlace(page, 1)
+    await tinyPlaceLoaded(page)
+    await openScanPanel(page)
     await page.locator('#lingbot-map-section summary').click()
     await expect(page.locator('#lingbot-map-points-toggle')).toBeVisible()
     await expect(page.locator('#lingbot-map-path-toggle')).toBeVisible()
@@ -111,10 +112,11 @@ test.describe('LingBot-Map server processing + viewer overlay', () => {
   })
 
   test('reconstruct option appears in the processing-queue dropdown', async ({ page }) => {
-    await mockTinyPlace(page, [])
-    await openTinyPlace(page, 0)
-    await openEditorTab(page, 'world')
-    await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
+    await mockTinyPlace(page, [{ id: 'fixture-scan', name: 'Test room', capturedAt: '2026-12-01T00:00:00.000Z' }])
+    await openTinyPlace(page, 1)
+    await tinyPlaceLoaded(page)
+    await openScanPanel(page)
+    await page.locator('#queue-section > summary').click()
     const select = page.locator('#job-type')
     await expect(select).toBeVisible()
     const options = await select.locator('option').allTextContents()
@@ -140,7 +142,7 @@ test.describe('LingBot-Map server processing + viewer overlay', () => {
     })
     await openTinyPlace(page, 1)
     await tinyPlaceLoaded(page)
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
     await page.locator('#lingbot-map-section summary').click()
     await expect(page.locator('#lingbot-map-status')).toHaveText(
       /^Reconstruction ready .+ [1-9][\d,. ]* points, [1-9][\d,. ]* poses\.$/, { timeout: 20_000 })

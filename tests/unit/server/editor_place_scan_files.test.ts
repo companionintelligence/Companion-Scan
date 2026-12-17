@@ -197,7 +197,8 @@ test('the desktop editor reads every scan file through the rule, and nothing els
     'const response = await fetch(withAccessToken(`/scans/${encodeURIComponent(scan.filename)}`), {',
     'void fetch(withAccessToken(`/scans/${encodeURIComponent(roomIntent.from)}/tag-edits`), {',
     'readReview: (scan) => fetchJson<CaptureReview>(withAccessToken(`/scans/${encodeURIComponent(scan.filename)}/capture-review`))',
-  ], 'a delete, the tag edit that hides a placed thing\'s photo-named row (the 3D view\'s Place it, wave 29 ticket 0012) and the capture review, which have no Place route; the first read of a scan is readScanSource\'s, which finds out')
+    '(acceptFrameMismatch) => fetch(withAccessToken(`/projects/${encodeURIComponent(place.projectId)}/scans/${encodeURIComponent(scanId)}`), {',
+  ], 'a delete, the tag edit that hides a placed thing\'s photo-named row (the 3D view\'s Place it, wave 29 ticket 0012) and the capture review, which have no Place route, and the room a scan is in, which is the project\'s; the first read of a scan is readScanSource\'s, which finds out')
 })
 
 test('the headset editor reads its layers through the rule too', async () => {

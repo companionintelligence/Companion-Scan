@@ -23,7 +23,7 @@
  */
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test'
 import type { FrameHistoryEntry, GeoPose, Project, ProjectSpatialFrame, ScanManifest, WorldProject } from '../src/world/types'
-import { openEditorTab } from './support/editor-page'
+import { closeView, openEditorTab, openView } from './support/editor-page'
 
 const SLUG = 'default'
 const WORLD_ID = 'world-frame-banner'
@@ -292,11 +292,12 @@ test.describe('which reference each scan was made against, in the editor', () =>
     await openEditor(page, pageErrors)
     const previous = ['scan-previous', 'scan-before-ids']
 
-    await openEditorTab(page, 'layers')
+    await openView(page)
     const toggle = page.locator('#frame-previous-toggle')
     await expect(toggle).toBeChecked()
     await expect(toggle).toBeEnabled()
     await expect(page.locator('#frame-previous-status')).toHaveText('2 scans are from a previous reference.')
+    await closeView(page)
 
     // Listed apart: after every other scan, under a heading that counts them.
     await openEditorTab(page, 'scans')
@@ -323,8 +324,9 @@ test.describe('which reference each scan was made against, in the editor', () =>
     })
 
     // One switch puts both back, and the list is in the order it was built in.
-    await openEditorTab(page, 'layers')
+    await openView(page)
     await toggle.uncheck()
+    await closeView(page)
     await openEditorTab(page, 'scans')
     await expect(heading).toHaveCount(0)
     for (const id of previous) await expect(row(page, id)).not.toHaveClass(/scan-previous-reference/)
@@ -340,7 +342,7 @@ test.describe('which reference each scan was made against, in the editor', () =>
     // The chips are the words on the row, whether or not the layer is on.
     await expect(chipOf(page, 'scan-previous')).toHaveText('previous reference')
 
-    await openEditorTab(page, 'layers')
+    await openView(page)
     await toggle.check()
     await expect.poll(async () => (await readOpacities(page))['scan-previous']).toBe(0.5)
     expect(pageErrors).toEqual([])
@@ -371,8 +373,9 @@ test.describe('which reference each scan was made against, in the editor', () =>
     await expect.poll(async () => (await readOpacities(page))['scan-late-old'], { message: 'the new previous-reference scan is dimmed once it has loaded' }).toBe(0.5)
 
     // Off: every row where it would have been without the layer, the newest at the front.
-    await openEditorTab(page, 'layers')
+    await openView(page)
     await page.locator('#frame-previous-toggle').uncheck()
+    await closeView(page)
     await openEditorTab(page, 'scans')
     expect(await listed(page)).toEqual(['scan-late-old', 'scan-late', ...SCANS.map((s) => s.scanId)])
     expect(pageErrors).toEqual([])
@@ -383,7 +386,7 @@ test.describe('which reference each scan was made against, in the editor', () =>
     await openEditor(page, pageErrors, { places: () => [BARE_PROJECT] })
     await expect(page.locator('.scan-frame-chip')).toHaveCount(0)
     await expect(page.locator('#frame-banner')).toBeHidden()
-    await openEditorTab(page, 'layers')
+    await openView(page)
     await expect(page.locator('#frame-previous-toggle')).toBeDisabled()
     await expect(page.locator('#frame-previous-status')).toHaveText('No scan in this Place is from a previous reference.')
     expect(Object.values(await readOpacities(page)).every((opacity) => opacity === 1)).toBe(true)
@@ -395,8 +398,9 @@ test.describe('which reference each scan was made against, in the editor', () =>
     await openEditor(page, pageErrors, { withEmptyPlace: true })
     await expect(page.locator('#frame-banner')).toBeVisible()
     await expect(page.locator('#scan-group-previous')).toHaveText('Previous reference (2)')
-    await openEditorTab(page, 'layers')
+    await openView(page)
     await expect(page.locator('#frame-previous-status')).toHaveText('2 scans are from a previous reference.')
+    await closeView(page)
 
     await page.locator('#toolbar-project').click()
     await page.locator('.place-menu-row', { hasText: EMPTY_PROJECT.name }).click()
@@ -405,7 +409,7 @@ test.describe('which reference each scan was made against, in the editor', () =>
     await expect(page.locator('#home-here')).toContainText('No rooms yet')
     await expect(page.locator('#frame-banner'), 'what was said of the last Place\'s scans is not said of a Place with none').toBeHidden()
     await expect(page.locator('#scan-group-previous')).toHaveCount(0)
-    await openEditorTab(page, 'layers')
+    await openView(page)
     await expect(page.locator('#frame-previous-toggle')).toBeDisabled()
     await expect(page.locator('#frame-previous-status')).toHaveText('No scan in this Place is from a previous reference.')
     expect(pageErrors).toEqual([])
@@ -437,7 +441,7 @@ test.describe('which reference each scan was made against, in the editor', () =>
     await expect(chipOf(page, 'scan-current')).toHaveCount(0)
     await expect(chipOf(page, 'scan-before-ids')).toHaveText('frame not recorded')
     await expect(page.locator('#frame-banner')).toContainText('1 scan was measured against a previous reference and may not line up')
-    await openEditorTab(page, 'layers')
+    await openView(page)
     await expect(page.locator('#frame-previous-status')).toHaveText('1 scan is from a previous reference.')
     await expect.poll(async () => (await readOpacities(page))['scan-previous']).toBe(0.5)
     expect(pageErrors).toEqual([])

@@ -11,6 +11,7 @@
  *     npx playwright test --project=chromium-mock mock-ui-desktop
  */
 import { expect, test } from '@playwright/test'
+import { openEditorTab, openPlaceSettings, openScanPanel, openView, unfold } from './support/editor-page'
 import { uiFlowPath } from './support/pipeline-screenshot'
 
 test.use({ viewport: { width: 1440, height: 900 } })
@@ -24,18 +25,6 @@ async function openEditor(page: import('@playwright/test').Page): Promise<void> 
   await page.waitForTimeout(3500)
 }
 
-/** Open the toolbar's Views menu, where the render mode and the GIS map live (viewer.html #view-menu). */
-async function openViews(page: import('@playwright/test').Page): Promise<void> {
-  const menu = page.locator('#view-menu')
-  if (!(await menu.evaluate((node) => (node as HTMLDetailsElement).open))) await page.click('#view-menu > summary')
-  await expect(page.locator('#view-mode-select')).toBeVisible()
-}
-
-async function tab(page: import('@playwright/test').Page, name: string): Promise<void> {
-  await page.click(`.sidebar-tab[data-tab="${name}"]`)
-  await page.waitForTimeout(500)
-}
-
 test.describe('desktop editor flow screenshots', () => {
   test.describe.configure({ mode: 'serial' })
   test.setTimeout(120_000)
@@ -46,52 +35,37 @@ test.describe('desktop editor flow screenshots', () => {
     await page.screenshot({ path: uiFlowPath('desktop', '01-editor-overview.png') })
   })
 
-  test('02 Scans tab', async ({ page }) => {
+  test("02 a room's scans", async ({ page }) => {
     await openEditor(page)
-    await tab(page, 'scans')
-    await page.screenshot({ path: uiFlowPath('desktop', '02-scans-tab.png') })
+    await openEditorTab(page, 'scans')
+    await page.screenshot({ path: uiFlowPath('desktop', '02-room-scans.png') })
   })
 
-  test('03 World tab (stats, share links, queue)', async ({ page }) => {
+  test('03 the place settings', async ({ page }) => {
     await openEditor(page)
-    await tab(page, 'world')
-    await page.screenshot({ path: uiFlowPath('desktop', '03-world-tab.png') })
+    await openPlaceSettings(page)
+    await page.screenshot({ path: uiFlowPath('desktop', '03-place-settings.png') })
   })
 
-  test('04 Layers tab', async ({ page }) => {
+  test('04 a scan, and what can be made from it', async ({ page }) => {
     await openEditor(page)
-    await tab(page, 'layers')
-    await page.screenshot({ path: uiFlowPath('desktop', '04-layers-tab.png') })
+    await openScanPanel(page)
+    await page.waitForTimeout(500)
+    await page.screenshot({ path: uiFlowPath('desktop', '04-scan.png') })
   })
 
-  test('05 Splat Toolbox', async ({ page }) => {
+  test('05 the splat tools', async ({ page }) => {
     await openEditor(page)
-    await tab(page, 'layers')
+    await openScanPanel(page)
+    await unfold(page, '#details-panel')
     await page.locator('#splat-toolbox-section').scrollIntoViewIfNeeded()
     await page.waitForTimeout(400)
     await page.screenshot({ path: uiFlowPath('desktop', '05-splat-toolbox.png') })
   })
 
-  test('06 Edit tab (empty + selected)', async ({ page }) => {
-    await openEditor(page)
-    await tab(page, 'edit')
-    await page.screenshot({ path: uiFlowPath('desktop', '06-edit-tab-empty.png') })
-    // Select the first scan → editor attaches the gizmo + shows transform/tag UI.
-    await tab(page, 'scans')
-    const first = page.locator('.scan-item').first()
-    if (await first.count()) {
-      await first.click()
-      await page.waitForTimeout(1000)
-      await tab(page, 'edit')
-      await page.screenshot({ path: uiFlowPath('desktop', '06-edit-tab-selected.png') })
-    }
-  })
-
-  // The render modes are the Views menu's select now (#view-mode-select), not the old #mode-* buttons, which the
-  // page no longer has: clicking them waited out the test (FN-054, FN-089).
   test('07 render modes (points, semantic)', async ({ page }) => {
     await openEditor(page)
-    await openViews(page)
+    await openView(page)
     await page.selectOption('#view-mode-select', 'points')
     await expect(page.locator('#view-mode-select')).toHaveValue('points')
     await page.waitForTimeout(800)
@@ -112,10 +86,9 @@ test.describe('desktop editor flow screenshots', () => {
     await page.screenshot({ path: uiFlowPath('desktop', '09-measure.png') })
   })
 
-  // The map is the Views menu's "GIS map" toggle (#view-toggle-map), not the old #btn-geomap.
   test('10 Geomap drawer', async ({ page }) => {
     await openEditor(page)
-    await openViews(page)
+    await openView(page)
     await page.check('#view-toggle-map')
     await expect(page.locator('#geomap-drawer')).toHaveClass(/geomap-open/)
     await page.waitForTimeout(1200)

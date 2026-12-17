@@ -15,7 +15,7 @@
  *     the stack, because asking again would be refused again. Any other failure keeps it for another try;
  *   - an undo the service worker queued because the network is down runs when the network is back, so it leaves the
  *     stack too, and the person is told it has not run yet;
- *   - a change to a Thing (scope 'thing': the Edit panel saves an object a Thing claims that way, and the Things tab
+ *   - a change to a Thing (scope 'thing': the right panel saves an object a Thing claims that way, and the Things tab
  *     does) reaches the Thing in every scan it is in, and the revert route undoes an object's own patches only. It goes
  *     on the stack all the same, as one Undo cannot take back (`undoable: false`): the button says so (THING_UNDO_NOTE)
  *     instead of offering an older edit as if it were the last one, which the server could refuse for good once the
@@ -75,7 +75,7 @@ export function undoActionOf(patch: Pick<EditPatch, 'create' | 'visible' | 'tran
 }
 
 /**
- * The stack of this editor's own saved object edits, newest last. A scan's placement has its own Undo (the Edit panel's
+ * The stack of this editor's own saved object edits, newest last. A scan's placement has its own Undo (the right panel's
  * placement tools, ./patch-revert.ts), and an undo is not itself undone, so neither is kept here.
  */
 export class ObjectUndoStack {

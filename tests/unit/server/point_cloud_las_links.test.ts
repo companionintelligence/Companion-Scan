@@ -65,9 +65,9 @@ test('a scan is offered the clouds it has, and what was offered for the last sca
   assertEquals([els.lingbot.hidden, els.live.hidden, els.note.hidden], [true, true, true])
 })
 
-test('the downloads sit in the editor\'s LingBot-Map section, hidden until viewer.ts offers them', async () => {
+test('the downloads are with the scan\'s other files, hidden until viewer.ts offers them', async () => {
   const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
-  const start = html.indexOf('id="lingbot-map-section"')
+  const start = html.indexOf('id="scan-download"')
   const section = html.slice(start, html.indexOf('</details>', start))
   for (const id of ['lingbot-map-download-las', 'live-cloud-download-las', 'point-cloud-las-note']) {
     assertStringIncludes(section, `id="${id}"`)

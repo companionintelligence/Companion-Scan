@@ -1,6 +1,6 @@
 /**
  * One object's editable fields on its scene node: what its scan says, what the patch log changed, and the edits the
- * Edit tab makes live before they are saved.
+ * right panel makes live before they are saved.
  *
  * ## The node an object's fields live on
  *
@@ -12,7 +12,7 @@
  * ## The fields
  *
  * `label`, the semantic `tag` (EditPatch.category), `notes`, `description`, `facts` (with `factSources`) and a person's
- * own typed `fields` (src/shared/tag-fields.ts, TAM-6), which the Quest adds and the Edit tab's Fields section edits
+ * own typed `fields` (src/shared/tag-fields.ts, TAM-6), which the Quest adds and the right panel's Fields section edits
  * (./object-fields-panel.ts). The first
  * time a node is touched its scan's values are kept under `userData.baseFields`, so a clear (a `null` in a patch, the
  * details form's Revert) puts the scan's value back: the vision model's, the runtime scene's, or an edit a phone user
@@ -464,7 +464,7 @@ export const USER_MARKER_HEIGHT_M = 0.22
 
 /**
  * The userData of an object added by hand, in a detection's shape (src/export/gltf.ts), so the Things tab, the Items
- * tree, the labels, the map and the Edit tab treat it like any object. It has no size: `dimensionsBasis: 'marker'`.
+ * tree, the labels, the map and the right panel treat it like any object. It has no size: `dimensionsBasis: 'marker'`.
  */
 export function userObjectData(spec: UserObjectSpec): Record<string, unknown> {
   return {

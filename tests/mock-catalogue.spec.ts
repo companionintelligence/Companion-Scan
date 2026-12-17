@@ -12,7 +12,7 @@
  * Run: npx playwright test --project=chromium-mock mock-catalogue
  */
 import { test, expect, type Page } from '@playwright/test'
-import { openEditorTab } from './support/editor-page'
+import { openEditorTab, renamePicked } from './support/editor-page'
 
 const SLUG = 'default'
 const WORLD_ID = 'world-catalogue'
@@ -166,7 +166,7 @@ test.describe('catalogue on a mocked world', () => {
   // so the mock would never see it. Block the worker, as the other mock specs do.
   test.use({ serviceWorkers: 'block' })
 
-  test('search, then relabel and clear, reach the rows and the patch bodies', async ({ page }) => {
+  test('search, then rename and take the name back, reach the rows and the patch bodies', async ({ page }) => {
     const posts: Array<Record<string, unknown>> = []
     const pageErrors: string[] = []
     page.on('pageerror', error => pageErrors.push(String(error)))
@@ -177,8 +177,6 @@ test.describe('catalogue on a mocked world', () => {
 
     const rowLabels = () => page.locator('#things-list .ed-row-title').allTextContents()
     const row = (label: string) => page.locator('#things-list .ed-row', { has: page.locator('.ed-row-title', { hasText: new RegExp(`^${label}$`) }) })
-    /** The relabel form is under the picked row. */
-    const relabel = page.locator('#things-list .ed-under')
 
     // Three rows, each showing its own label: the relabelled lamp shows "Floor lamp", not its AI label.
     // The first render waits on a cold Vite compile of the viewer, so it gets the boot budget.
@@ -193,11 +191,9 @@ test.describe('catalogue on a mocked world', () => {
     await page.fill('#catalogue-search', '')
     await expect.poll(rowLabels).toEqual(['Chair', 'Floor lamp', 'Table'])
 
-    // Relabel the chair from its own row. The save is a thing patch, and the row shows the new label.
+    // Rename the chair from its own panel. The save is a thing patch, and the row shows the new label.
     await row('Chair').locator('button').click()
-    await openEditorTab(page, 'things')
-    await relabel.locator('.catalogue-relabel-input').fill('armchair')
-    await relabel.locator('.catalogue-relabel-save').click()
+    await renamePicked(page, 'armchair')
     await expect.poll(rowLabels).toEqual(['Armchair', 'Floor lamp', 'Table'])
     // baseRevision is the revision of the log the editor drew (TAM-7): this mocked world gives no patch a revision, so 0.
     expect(posts[0]).toEqual({
@@ -209,12 +205,16 @@ test.describe('catalogue on a mocked world', () => {
       baseRevision: 0,
     })
 
-    // Clear the lamp's user label. The explicit null is posted, and the row goes back to the AI label.
+    // Take back the name somebody gave the lamp. The explicit null is posted, and the row goes back to the AI label.
     await row('Floor lamp').locator('button').click()
-    await openEditorTab(page, 'things')
-    await relabel.locator('.catalogue-relabel-clear').click()
+    await page.click('#thing-rename')
+    await page.getByRole('button', { name: 'Use the AI\'s name' }).click()
     await expect.poll(rowLabels).toEqual(['Armchair', 'Lamp', 'Table'])
-    await expect(relabel.locator('.catalogue-relabel-clear')).toBeDisabled()
+    // With no name of its own there is nothing to take back.
+    await page.click('#thing-rename')
+    await expect(page.getByRole('dialog', { name: 'Rename' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Use the AI\'s name' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
     expect(posts[1]).toEqual({
       scope: 'thing',
       targetId: 'thing-lamp',

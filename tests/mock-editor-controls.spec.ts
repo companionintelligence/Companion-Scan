@@ -59,7 +59,7 @@ for (const name of Object.keys(SCREENS) as ScreenName[]) {
   test(`${name}: each of its controls takes the pointer`, async ({ page }) => {
     await page.setViewportSize({ width: 1536, height: 649 })
     // Copy is beside the link a phone opens, which the server gives.
-    await sampleHome(page, { share: { status: 200, json: { role: 'editor', worldId: 'w', shareSlug: 'project-home', links: { scanner: 'https://scan.example/scanner.html?world=project-home&token=key' } } } })
+    await sampleHome(page, { photos: name === 'A photo', share: { status: 200, json: { role: 'editor', worldId: 'w', shareSlug: 'project-home', links: { scanner: 'https://scan.example/scanner.html?world=project-home&token=key' } } } })
     await openSampleHome(page)
     await SCREENS[name](page)
     const controls = ON_SCREEN[name].flatMap(pair).map(([, now]) => now)

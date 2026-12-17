@@ -20,7 +20,7 @@
  *   VITE_URL=https://localhost:5184 npx playwright test --project=chromium-mock mock-editor-map --workers=1
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { openEditorTab } from './support/editor-page'
+import { closeView, openEditorTab, openScanPanel, openView, renamePicked, unfold } from './support/editor-page'
 
 const WORLD_ID = 'world-map'
 const SCAN_ID = 'map-scan'
@@ -434,8 +434,9 @@ test.describe('Room map, details and objects added by hand', () => {
     await openEditor(page)
 
     // The planes are the Planes layer; nothing about them reads as a detection.
-    await openEditorTab(page, 'layers')
+    await openView(page)
     await expect(page.locator('#layer-list .layer-item[data-layer="floor"] .layer-meta')).toContainText('4 objects')
+    await closeView(page)
 
     await openMap(page)
     const summary = await mapSummary(page)
@@ -453,12 +454,12 @@ test.describe('Room map, details and objects added by hand', () => {
     await expect(svg.locator('.map-label', { hasText: 'sofa' })).toHaveCount(1)
     await expect(page.locator('#schematic-map-status')).toContainText('3 objects on Living room')
 
-    // A click on the lamp's marker selects it, the selection a pick makes: the Edit tab shows it, and the map rings it.
+    // A click on the lamp's marker selects it, the selection a pick makes: the right panel says what it is, and the map rings it.
     const at = await page.evaluate(([scanId, id]) => (window as unknown as Hooks).__editorTest.mapPixelOf(scanId!, id!), [SCAN_ID, LAMP])
     expect(at).not.toBeNull()
     await page.mouse.click(at!.x, at!.y)
-    await expect(page.locator('#edit-obj-name')).toHaveText('lamp')
-    await expect(page.locator('#edit-details-section')).toBeVisible()
+    await expect(page.locator('#picked-title')).toHaveText('Lamp')
+    await expect(page.locator('#picked-thing')).toBeVisible()
     await expect(svg.locator('.map-object.is-selected')).toHaveAttribute('data-object-id', LAMP)
 
     await page.locator('#schematic-map-panel').screenshot({ path: test.info().outputPath('room-map.png') })
@@ -466,6 +467,7 @@ test.describe('Room map, details and objects added by hand', () => {
     // The chair has no crop of its own: Fill with AI sends a render of what was scanned around it (the point cloud), as
     // a JPEG.
     expect(await selectObject(page, CHAIR)).toBe(true)
+    await unfold(page, '#picked-thing', ['thing-more'])
     await page.click('#details-fill-ai')
     await expect(page.locator('#details-status')).toContainText('from the vision model')
     expect(state.infer).toHaveLength(1)
@@ -481,7 +483,7 @@ test.describe('Room map, details and objects added by hand', () => {
     await mockFloorPlan(page, 'map-scan')
     await openEditor(page)
 
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
     await page.locator('#floor-plan-section summary').click()
     await expect(page.locator('#floor-plan-status')).toContainText('Drawn from the room planes the AR runtime reported', { timeout: 20_000 })
     await expect(page.locator('#floor-plan-stats')).toHaveText('3 walls · 1 room · area 12.0 m² · ceiling 2.50 m')
@@ -505,6 +507,7 @@ test.describe('Room map, details and objects added by hand', () => {
     const state = await mockPlace(page)
     await openEditor(page)
     expect(await page.evaluate(([scanId, id]) => (window as unknown as Hooks).__editorTest.selectObject(scanId!, id!), [SCAN_ID, LAMP])).toBe(true)
+    await unfold(page, '#picked-thing')
     await expect(page.locator('#edit-details-section')).toBeVisible()
 
     // The scan's values, each with where it came from.
@@ -539,10 +542,12 @@ test.describe('Room map, details and objects added by hand', () => {
     await expect.poll(() => state.posted.length).toBe(3)
     expect(state.posted[2]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, category: 'light-fixture', baseRevision: 0 })
     // A note, then a cleared note: an empty note is a clear.
+    await page.click('#thing-add-note')
     await page.fill('#edit-notes', 'by the window')
     await page.click('#edit-save-notes')
     await expect.poll(() => state.posted.length).toBe(4)
     expect(state.posted[3]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, notes: 'by the window', baseRevision: 0 })
+    await page.click('#thing-add-note')
     await page.fill('#edit-notes', '')
     await page.click('#edit-save-notes')
     await expect.poll(() => state.posted.length).toBe(5)
@@ -570,25 +575,24 @@ test.describe('Room map, details and objects added by hand', () => {
     expect(filled['facts']).not.toHaveProperty('brand')
     expect(filled).not.toHaveProperty('label')
 
-    // A label typed in the Object section and not renamed yet goes with the details' save, in the same patch.
-    await page.fill('#edit-obj-rename', 'reading lamp')
-    await page.fill('#details-input-model', 'Hektar')
-    await page.click('#details-save')
+    // A name is saved by itself, at once.
+    await renamePicked(page, 'reading lamp')
     await expect.poll(() => state.posted.length).toBe(7)
-    expect(state.posted[6]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, label: 'reading lamp', facts: { model: 'Hektar' }, baseRevision: 0 })
+    expect(state.posted[6]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, label: 'reading lamp', baseRevision: 0 })
     expect((await objectState(page, LAMP))?.['chip']).toBe('reading lamp 82%')
+    await expect(page.locator('#picked-title')).toHaveText('Reading lamp')
 
-    // Delete is a hide: the object leaves the scene and the map, and Show brings it back.
-    await page.click('#details-delete')
+    // Remove is a hide: the thing leaves the view and the map, and Show it brings it back.
+    await page.click('#thing-remove')
     await expect.poll(() => state.posted.length).toBe(8)
     expect(state.posted[7]).toEqual({ targetId: LAMP, scope: 'object', scanId: SCAN_ID, visible: false, baseRevision: 0 })
     expect((await objectState(page, LAMP))?.['hidden']).toBe(true)
     await openMap(page)
     expect((await mapSummary(page))?.objects.map((object) => object.id)).not.toContain(LAMP)
-    const hiddenRow = page.locator('#hidden-objects-list .hidden-object-row')
-    await openEditorTab(page, 'edit')
-    await expect(hiddenRow).toContainText('reading lamp')
-    await hiddenRow.locator('button', { hasText: 'Show' }).click()
+    const hiddenRow = page.locator('#hidden-objects-list .ed-row')
+    await openEditorTab(page, 'things')
+    await expect(hiddenRow).toContainText('Reading lamp')
+    await hiddenRow.getByRole('button', { name: 'Show it' }).click()
     await expect.poll(() => state.posted.length).toBe(9)
     expect(state.posted[8]).toEqual({ scope: 'object', targetId: LAMP, scanId: SCAN_ID, visible: true, baseRevision: 0 })
     await expect.poll(async () => (await mapSummary(page))?.objects.map((object) => object.id)).toContain(LAMP)
@@ -638,9 +642,9 @@ test.describe('Room map, details and objects added by hand', () => {
     expect(position.z).toBeCloseTo(-1, 1)
     const basketId = String(created['targetId'])
 
-    // It is an object like any other: on the map, selected in the Edit tab, chipped, and in the Things list.
+    // It is an object like any other: on the map, in the right panel, chipped, and in the Things list.
     await expect.poll(async () => (await mapSummary(page))?.objects.find((object) => object.id === basketId)?.origin).toBe('user')
-    await expect(page.locator('#edit-obj-name')).toHaveText('laundry basket')
+    await expect(page.locator('#picked-title')).toHaveText('Laundry basket')
     expect((await objectState(page, basketId))?.['chip']).toBe('laundry basket')
     await openEditorTab(page, 'things')
     await expect(page.locator('#things-list')).toContainText('Laundry basket')
@@ -666,9 +670,7 @@ test.describe('Room map, details and objects added by hand', () => {
     expect(where.z).toBeCloseTo(-0.5, 1)
 
     // A rename of the new object posts its label alone, against its own id.
-    await openEditorTab(page, 'edit')
-    await page.fill('#edit-obj-rename', 'fern')
-    await page.click('#edit-rename-btn')
+    await renamePicked(page, 'fern')
     await expect.poll(() => state.posted.length).toBe(3)
     // With the revision of the log the editor drew (TAM-7): no patch of this mocked world has one, so 0.
     expect(state.posted[2]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: placed['targetId'], label: 'fern', baseRevision: 0 })
@@ -694,6 +696,7 @@ test.describe('Room map, details and objects added by hand', () => {
     const state = await mockPlace(page)
     await openEditor(page)
     expect(await selectObject(page, CHAIR)).toBe(true)
+    await unfold(page, '#picked-thing', ['thing-more'])
     await page.click('#details-fill-ai')
     await expect(page.locator('#details-status')).toHaveText('There is no picture of this object to describe.')
     expect(state.infer, 'the stock proxy and the planes are not sent to be described').toHaveLength(0)
@@ -732,7 +735,10 @@ test.describe('Room map, details and objects added by hand', () => {
     // The lists read the same patches: the row is the relabel, and it can be cleared.
     await openEditorTab(page, 'things')
     await expect(page.locator('#things-list .ed-row', { hasText: 'Footstool' })).toHaveCount(1)
-    await expect(page.locator('#things-list .catalogue-relabel-clear')).toBeEnabled()
+    await page.locator('#things-list .ed-row-main', { hasText: 'Footstool' }).click()
+    await page.click('#thing-rename')
+    await expect(page.getByRole('button', { name: 'Use the AI\'s name' })).toBeVisible()
+    await page.keyboard.press('Escape')
 
     // A move made now is saved against the LOD, as the LOD's own matrix, on top of the old one: a reload puts it back
     // in the same place, at the same scale.
@@ -757,6 +763,7 @@ test.describe('Room map, details and objects added by hand', () => {
     const state = await mockPlace(page)
     await openEditor(page)
     expect(await selectObject(page, LAMP)).toBe(true)
+    await unfold(page, '#picked-thing', ['thing-more'])
     await page.fill('#details-input-mass', '3.2')
     await page.click('#details-save')
     await expect.poll(() => state.posted.length).toBe(1)

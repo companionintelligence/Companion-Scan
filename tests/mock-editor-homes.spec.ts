@@ -18,7 +18,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { openEditorTab } from './support/editor-page'
+import { closeView, openEditorTab, openView } from './support/editor-page'
 
 const HOMES_DIR = join(process.cwd(), 'test-data', 'homes')
 const homesAvailable = existsSync(join(HOMES_DIR, 'index.json'))
@@ -60,13 +60,14 @@ test.describe('editor with test-home data', () => {
       .toBeVisible({ timeout: 60_000 })
   })
 
-  test('layer panel lists toggles and HUD shows world stats', async ({ page }) => {
+  test('the View menu lists the layers and HUD shows world stats', async ({ page }) => {
     await page.goto('/viewer.html?world=default')
     await openEditorTab(page, 'scans')
     await expect(page.locator('.scan-status', { hasText: /Ready/ }).first())
       .toBeVisible({ timeout: 60_000 })
-    await openEditorTab(page, 'layers')
-    await expect(page.locator('#tab-layers')).toBeVisible()
+    await openView(page)
+    await expect(page.locator('#layer-list')).toBeVisible()
+    await closeView(page)
     await expect(page.locator('#hud-info')).toContainText(/scan/i)
   })
 

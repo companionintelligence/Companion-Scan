@@ -809,7 +809,7 @@ export interface NudgeWords {
 /**
  * One scan's nudge in the 3D view. It holds the map placement dialog's editor for the scan (`GeoPlacementEditor`), the
  * placement it last showed on the scan (`applied`), and what to say. The page applies the matrices it returns to the scan and
- * reports what the scan shows each frame (`follow`): a move made another way (the gizmo, Discard, an undo of the Edit panel)
+ * reports what the scan shows each frame (`follow`): a move made another way (the gizmo, Discard, an undo of the right panel)
  * ends the nudge, so it never saves a placement other than the one on screen.
  */
 export class MapNudge {
