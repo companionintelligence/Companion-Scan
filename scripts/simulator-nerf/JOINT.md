@@ -18,6 +18,27 @@ python3 optical_depth.py "$out"
 
 The pipeline produces the checkpoint, portable weights, point GLB, camera views, orbit video and metrics. Repeating a command with matching arguments, images and geometry reuses the fit and rebuilds exports. The separate depth pass checks portable weights against the checkpoint and writes `depths.npz` with 72 left-eye camera-Z images in millimetres. Zero means unsupported. The profile uses 336 × 352 pixels and 224 integration steps.
 
+## Optional 116-view simulator capture
+
+Use this route **only in the desktop Meta XR Simulator**. Some viewpoints are several metres above the floor. Never ask a person or a physical device to follow the route.
+
+Point `PREVIOUS_SIMULATOR` at the parent directory of the original 72-view room captures. The planner checks each room's `trajectory.json` against the requested poses in `source.jsonl` and compares the scene, floor and ceiling CSVs. Acquire bounds in a fresh room directory with the same name. Put this script directory on the capture harness's Python path and select its path callback with
+
+```python
+from supplement_path import full_path as path, matrix
+```
+
+The default `from supplement_path import path, matrix` still requests only 16 additional views. The full callback requests all 116 from scratch in this order.
+
+| View index | Coverage |
+| --- | --- |
+| 0–71 | Original camera poses |
+| 72–87 | Twelve overhead and four waist-height views |
+| 88–99 | Overlapping arc aimed at an object, or a lateral sweep when no suitable target exists |
+| 100–115 | Low orbit, replaced in rooms taller than 5 m by twelve upper-wall and four ceiling views |
+
+The planner writes the requested pass ranges to `replay.json` and target metadata to `arc.json`. A null target indicates a sweep. The harness must record the actual OpenXR poses, calibration and both eye images. Keep the new capture separate from the fixed 72-view training inputs and 16-view supplement. Run `python3 -B test_supplement_path.py` to check both presets on CPU.
+
 ## Game Room and high-ceiling variants
 
 Game Room uses image landmarks to reduce reliance on the simulator's proxy walls. Install SciPy and OpenCV with SIFT for the feature step. Keep both the NPY and its JSON sidecar. The trainer checks the point hash and the 48 initial left-eye training images. It also recognizes this pair as `sparse_train.npy` and `sparse_train.json` in the capture directory.

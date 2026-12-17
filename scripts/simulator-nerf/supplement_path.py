@@ -1,4 +1,4 @@
-"""Plan the texture-only stereo pass for the desktop Meta XR Simulator capture harness.
+"""Plan supplemental views or the full stereo trajectory for the desktop Meta XR Simulator capture harness.
 
 The harness imports path(room) and matrix(eye). These are requested synthetic viewpoints,
 never measurements or substitutes for the poses and images returned by OpenXR.
@@ -17,6 +17,13 @@ import numpy as np
 WAIST_PITCHES = (-16, -22, -18, -20)
 
 
+def _numeric(value, shape, name):
+    a = np.asarray(value)
+    if a.shape != shape or a.dtype.kind not in 'iuf' or not np.isfinite(a).all():
+        raise ValueError(f"Invalid {name}")
+    return a.astype(float)
+
+
 def _rotation(q):
     x, y, z, w = np.array(q) / np.linalg.norm(q)
     return np.array([
@@ -28,6 +35,9 @@ def _rotation(q):
 
 def matrix(eye):
     """Convert OpenXR xyz, xyzw to an OpenGL camera-to-world matrix."""
+    eye = _numeric(eye, (7,), "eye pose")
+    if not np.isclose(np.linalg.norm(eye[3:]), 1, atol=.001):
+        raise ValueError("Expected unit eye rotation")
     m = np.eye(4)
     m[:3, :3] = _rotation(eye[3:])
     m[:3, 3] = eye[:3]
@@ -56,12 +66,20 @@ def _grid(outline):
 
 
 def _bounds(spaces):
+    if not isinstance(spaces, list) or len(spaces) > 4096:
+        raise ValueError("Invalid spaces list")
     for item in spaces:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid spatial anchor")
         if "box3" not in item:
             continue
-        raw = np.array(item["box3"])
+        raw = _numeric(item["box3"], (6,), "box")
+        rotation = _numeric(item.get("rotation"), (4,), "box orientation")
+        origin = _numeric(item.get("origin"), (3,), "box origin")
+        if (raw[3:] < 0).any() or not np.isclose(np.linalg.norm(rotation), 1, atol=.001):
+            raise ValueError("Invalid box size or rotation")
         corners = np.indices((2, 2, 2)).reshape(3, -1).T * raw[3:] + raw[:3]
-        loc = corners @ _rotation(item["rotation"]).T + item["origin"]
+        loc = corners @ _rotation(rotation).T + origin
         yield loc.min(axis=0), loc.max(axis=0)
 
 
@@ -73,15 +91,133 @@ def _orientation(delta, pitch):
     return [cy*st, sy*ct, -sy*st, cy*ct]
 
 
-def plan(prior, reference, spaces):
-    if len(prior) != 72:
+def _clearance(grid, edge, boxes, y, padding):
+    """Distance to the outline or nearest box intersecting this camera height."""
+    clear = edge.copy()
+    for lo, hi in boxes:
+        if y > hi[1] + padding or y < lo[1] - padding:
+            continue
+        delta = np.maximum(0, np.maximum(lo[[0, 2]] - grid, grid - hi[[0, 2]]))
+        clear = np.minimum(clear, np.linalg.norm(delta, axis=1))
+    return clear
+
+
+def _arc(grid, inside, edge, center, boxes, base, height):
+    """Twelve overlapping views near a medium-sized object, or a short lateral pass."""
+    y = base + min(1.44, height - .45)
+    clear = _clearance(grid, edge, boxes, y, .20)
+    valid = inside & (clear > .17)
+    if not valid.any():
+        raise ValueError("No unobstructed arc positions")
+    best = math.inf
+    target = None
+    for lo, hi in boxes:
+        c = (lo + hi) / 2
+        size = max(hi - lo)
+        if not .15 < c[1] - base < 1.8 or size > 2.9 or size < .22:
+            continue
+        goal = c[[0, 2]]
+        distance = np.linalg.norm(grid - goal, axis=1)
+        eligible = valid & (distance > max(.79, size * .85)) & (distance < 2.6)
+        for index in np.flatnonzero(eligible)[::9]:
+            delta = grid[index] - goal
+            radius = np.linalg.norm(delta)
+            # Bound the entire arc's displacement from its midpoint.
+            margin = clear[index] - .27 * radius
+            pitch = math.degrees(math.atan2(c[1] - y, radius))
+            if margin < .10 or pitch < -42:
+                continue
+            score = (abs(radius - max(1.3, 1.32 * size)) + .4 * abs(pitch + 18) / 25
+                     - .24 * min(margin, 1) - .18 * min(1.15, size))
+            if score < best:
+                best, target = score, c
+                bearing = math.atan2(delta[1], delta[0])
+                angles = np.linspace(bearing - .26, bearing + .26, 12)
+                locations = goal + radius * np.column_stack((np.cos(angles), np.sin(angles)))
+                look, tilt = goal, pitch
+    if target is None:
+        # A sweep in empty space is not evidence of an object track.
+        index = np.argmax(np.where(valid, clear, -np.inf))
+        mid = grid[index]
+        delta = mid - center
+        if np.linalg.norm(delta) < 1:
+            delta = np.array([1., 0.])
+        width = min(.22, clear[index] - .10)
+        locations = mid + np.linspace(-width, width, 12)[:, None] * np.array([delta[1], -delta[0]]) / np.linalg.norm(delta)
+        look, tilt = mid - delta, -17
+    poses = [[[float(p[0]), float(y), float(p[1])], _orientation(look - p, tilt)] for p in locations]
+    return poses, None if target is None else target.tolist()
+
+
+def _detail(grid, inside, edge, center, boxes, base, height):
+    """Simulated high wall and ceiling survey, or a low orbit around furniture."""
+    tall = height > 5
+    poses = []
+    for i in range(16):
+        ceiling = tall and i >= 12
+        if tall:
+            y = base + height * (.75 if ceiling else .68 if i % 2 == 0 else .57)
+            angle = math.radians(i * (90 if ceiling else 30))
+        else:
+            y = base + min(height * .48, .73 + .12 * (i % 3))
+            angle = math.radians(i * 22.5)
+        direction = np.array([math.cos(angle), math.sin(angle)])
+        clear = _clearance(grid, edge, boxes, y, .12)
+        usable = inside & (clear > .18)
+        if not usable.any():
+            usable = inside & (clear > 0)
+        if not usable.any():
+            raise ValueError("No unobstructed detail positions")
+        if tall:
+            # End the wall pass with the first bearing from the opposite side of
+            # the centre. This covers the seam before tilting toward the ceiling.
+            if i == 11:
+                direction = np.array([1., 0.])
+            offset = 1.26 if i % 3 != 2 else -1.26
+            target = center + np.array([direction[1], -direction[0]]) * offset
+            index = np.argmin(np.where(usable, np.linalg.norm(grid - target, axis=1), np.inf))
+            pitch = 57 if ceiling else 12 if i % 3 == 1 else 0
+        else:
+            forward = (grid - center) @ direction
+            side = np.abs((grid - center) @ np.array([-direction[1], direction[0]]))
+            score = .8 * forward - .42 * side + .7 * np.minimum(clear, .65)
+            if poses:
+                previous = np.array([p for p, _ in poses])[:, [0, 2]]
+                gap = np.linalg.norm(grid[:, None, :] - previous[None, :, :], axis=2).min(axis=1)
+                score += 2.8 * np.minimum(gap, .9)
+            index = np.argmax(np.where(usable, score, -np.inf))
+            delta = center - grid[index]
+            direction = -direction if np.linalg.norm(delta) < .20 else delta
+            pitch = (-4, 4, -10, 10)[i % 4]
+        x, z = grid[index]
+        poses.append([[float(x), float(y), float(z)], _orientation(direction, pitch)])
+    return poses
+
+
+def plan(prior, reference, spaces, *, full=False):
+    """Return the 16 supplemental views, or all 116 requested poses for a fresh simulator run."""
+    if not isinstance(full, bool):
+        raise ValueError("Choose full=True or omit it for the 16-view supplement")
+    if not isinstance(prior, list) or len(prior) != 72:
         raise ValueError("Expected 72 original poses")
-    base = reference["floor"]["elevationM"]
-    h = reference["heightM"]
+    for pose in prior:
+        if not isinstance(pose, (tuple, list)) or len(pose) != 2:
+            raise ValueError("Invalid prior pose")
+        position, quaternion = pose
+        _numeric(position, (3,), "prior position")
+        if not np.isclose(np.linalg.norm(_numeric(quaternion, (4,), "prior rotation")), 1, atol=.001):
+            raise ValueError("Expected unit prior rotation")
+    floor = reference.get("floor") if isinstance(reference, dict) else None
+    if not isinstance(floor, dict) or not isinstance(floor.get("xz"), list):
+        raise ValueError("Invalid floor reference")
+    base, h = _numeric([floor.get("elevationM"), reference.get("heightM")], (2,), "floor or height").tolist()
+    if not 3 <= len(floor["xz"]) <= 4096:
+        raise ValueError("Invalid outline length")
+    outline = _numeric(floor["xz"], (len(floor["xz"]), 2), "floor outline")
     top = min(4, h - .45)
-    if not np.isfinite(h) or top <= 1.12:
+    if top <= 1.12:
         raise ValueError("Insufficient clearance for the supplemental views")
-    grid, inside, edge, center = _grid(np.array(reference["floor"]["xz"]))
+    grid, inside, edge, center = _grid(outline)
     boxes = list(_bounds(spaces))
     furniture = [
         (lo, hi) for lo, hi in boxes
@@ -91,12 +227,7 @@ def plan(prior, reference, spaces):
     extra, details = [], []
     for ring, height, count, offset in (("overhead", top, 12, 12), ("waist", 1.12, 4, 45)):
         y = base + height
-        clearance = edge.copy()
-        for lo, hi in boxes:
-            if y > hi[1] + .3 or y < lo[1] - .3:
-                continue
-            delta = np.maximum(0, np.maximum(lo[[0, 2]]-grid, grid-hi[[0, 2]]))
-            clearance = np.minimum(clearance, np.linalg.norm(delta, axis=1))
+        clearance = _clearance(grid, edge, boxes, y, .3)
         minimum = min(.42, .55 * clearance[inside].max())
         if minimum <= .15:
             raise ValueError(f"No clear {ring} viewpoints")
@@ -136,13 +267,26 @@ def plan(prior, reference, spaces):
                 nearestEarlierHeadM=round(float(separation[idx]), 4),
             ))
             separation = np.minimum(separation, np.linalg.norm(pts-pos, axis=1))
-    return extra, dict(
+    report = dict(
         source="Desktop Meta XR Simulator. Twelve overhead views and four shallow waist-height views. Synthetic only.",
         originalPoseCount=len(prior), newPoseCount=len(extra), heightM=h, newPositions=details,
     )
+    if not full:
+        return extra, report
+    arc, target = _arc(grid, inside, edge, center, boxes, base, h)
+    detail = _detail(grid, inside, edge, center, boxes, base, h)
+    report = dict(source="Desktop Meta XR Simulator. Full synthetic trajectory.",
+                  originalPoseCount=len(prior), newPoseCount=len(extra) + len(arc) + len(detail),
+                  heightM=h, texturePass=report)
+    report["arc"] = {"target": target, "first": len(prior) + len(extra), "count": len(arc)}
+    report["detail"] = {"first": report["arc"]["first"] + len(arc), "count": len(detail),
+                        "mode": "high walls and ceiling" if h > 5 else "low orbit"}
+    poses = list(prior) + extra + arc + detail
+    report["requestedPoseCount"] = len(poses)
+    return poses, report
 
 
-def path(room):
+def path(room, *, full=False):
     """Called after bounds acquisition and before the first new capture in a room."""
     earlier = Path(os.environ["PREVIOUS_SIMULATOR"]) / room.name
     prior = json.loads((earlier / "trajectory.json").read_text())
@@ -158,9 +302,19 @@ def path(room):
             raise ValueError(f"Mismatched {name}")
     reference = json.loads((bounds / "floor-reference.json").read_text())
     spaces = json.loads((bounds / "spaces.json").read_text())["spaces"]
-    poses, summary = plan(prior, reference, spaces)
+    poses, summary = plan(prior, reference, spaces, full=full)
     trajectory = room / "trajectory.json"
     if trajectory.exists() and json.loads(trajectory.read_text()) != poses:
         raise ValueError("Start a fresh supplemental run. Existing poses differ.")
+    if full:
+        arc_file = room / "arc.json"
+        if arc_file.exists() and json.loads(arc_file.read_text()) != summary["arc"]:
+            raise ValueError("Start a fresh simulator run. Existing arc differs.")
+        arc_file.write_text(json.dumps(summary["arc"], indent=2) + "\n")
     (room / "replay.json").write_text(json.dumps(summary, indent=2) + "\n")
     return poses
+
+
+def full_path(room):
+    """Drop-in path(room) for a complete new simulator capture, including 72 replayed poses."""
+    return path(room, full=True)

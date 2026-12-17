@@ -92,6 +92,25 @@ test('the incidence cutoff applies per texel and occluded samples retain no dire
   assert.deepEqual([...s.source], [4, 0])
   assert.deepEqual([...s.rgb], [180, 180, 180, 0, 0, 0])
 })
+
+test('a balanced projection beats a closer stretched or under-resolved crop without losing a lone view', () => {
+  const [f] = nativeFaces(mesh, triangle())
+  f.rows = [[0, 0]]
+  const candidate = Buffer.alloc(8 * 8 * 3, 120)
+  const balanced = Buffer.alloc(8 * 8 * 3, 240)
+  for (const lens of [{ fx: 6, fy: 2 }, { fx: 1, fy: 1 }]) {
+    const s = { ...samples([0, 0, -2]), scale: 2 }
+    const nearer = { ...camera, ...lens, position: [0, 0, -0.75] }
+    project([f], s, nearer, candidate, 0)
+    assert.equal(s.source[0], 1)
+    assert.equal(s.rgb[0], 120)
+    project([f], s, camera, balanced, 1)
+    assert.equal(s.source[0], 2)
+    assert.equal(s.rgb[0], 240)
+    project([f], s, nearer, candidate, 0)
+    assert.equal(s.source[0], 2)
+  }
+})
 test('NeRF colour estimates stay local, respect sRGB and never fill unsupported geometry', () => {
   const estimate = colourFromPoints(new Float32Array([0, 0, 0]), new Uint8Array([255, 128, 0, 255]))
   const pos = new Float32Array([0, 0, 0.02, 0, 0, 0.17]),
