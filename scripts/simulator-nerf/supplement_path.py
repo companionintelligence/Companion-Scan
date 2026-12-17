@@ -44,10 +44,8 @@ def matrix(eye):
     return m.tolist()
 
 
-def _grid(outline):
-    xs, zs = [np.linspace(min(axis), max(axis), 71) for axis in outline.T]
-    x, z = [axis.ravel() for axis in np.meshgrid(xs, zs)]
-    grid = np.array([x, z]).T
+def _floor_distances(outline, grid):
+    x, z = grid.T
     inside = np.zeros(len(x), bool)
     edge = np.full(len(x), np.inf)
     for a, b in zip(outline, np.roll(outline, -1, axis=0)):
@@ -58,6 +56,14 @@ def _grid(outline):
             inside ^= ((a[1] > z) != (b[1] > z)) & (x < a[0] + (z-a[1])*e[0]/e[1])
         near = a + np.clip(((grid-a) @ e) / (e @ e), 0, 1)[:, None] * e
         edge = np.minimum(edge, np.linalg.norm(grid-near, axis=1))
+    return inside, edge
+
+
+def _grid(outline):
+    xs, zs = [np.linspace(min(axis), max(axis), 71) for axis in outline.T]
+    x, z = [axis.ravel() for axis in np.meshgrid(xs, zs)]
+    grid = np.array([x, z]).T
+    inside, edge = _floor_distances(outline, grid)
     if not inside.any():
         raise ValueError("Empty floor boundary")
     score = edge - .08 * np.linalg.norm(grid-outline.mean(axis=0), axis=1)
@@ -286,7 +292,165 @@ def plan(prior, reference, spaces, *, full=False):
     return poses, report
 
 
-def path(room, *, full=False):
+def _triangles(bounds, spaces):
+    """Read the one native XR_FB_triangle_mesh anchor in the current STAGE frame."""
+    matches = [item for item in spaces if item.get("label") == "GLOBAL_MESH"]
+    if len(matches) != 1:
+        raise ValueError("Expected one native global mesh")
+    mesh = matches[0]
+    if mesh.get("meshResult") != 0 or mesh.get("locateResult") != 0:
+        raise ValueError("No valid mesh in the current reference frame")
+    count, indices = mesh.get("vertices"), mesh.get("indices")
+    if (type(count) is not int or not 3 <= count < 500000 or
+            type(indices) is not int or not 3 <= indices <= 1500000 or indices % 3):
+        raise ValueError("Invalid mesh size")
+    name = mesh.get("meshFile")
+    if not isinstance(name, str) or not name or Path(name).name != name:
+        raise ValueError("Invalid mesh filename")
+    file = bounds / name
+    length = 12*count + 4*indices
+    if file.is_symlink() or not file.is_file() or file.stat().st_size != length:
+        raise ValueError("Invalid mesh file")
+    with file.open('rb') as stream:
+        raw = stream.read(length+1)
+    if len(raw) != length:
+        raise ValueError("Mesh changed during read")
+    points = np.frombuffer(raw, '<f4', 3*count).reshape(-1, 3)
+    faces = np.frombuffer(raw, '<u4', indices, 12*count).reshape(-1, 3)
+    if faces.max() >= count or not np.isfinite(points).all() or np.abs(points).max() >= 1000:
+        raise ValueError("Invalid mesh vertex or index")
+    origin = _numeric(mesh.get("origin"), (3,), "mesh origin")
+    orientation = _numeric(mesh.get("rotation"), (4,), "mesh orientation")
+    if not np.isclose(np.linalg.norm(orientation), 1, atol=.001):
+        raise ValueError("Invalid mesh rotation")
+    return (points @ _rotation(orientation).T + origin)[faces]
+
+
+# The simulator's 60 mm stereo baseline lies entirely inside this sphere.
+# A 180 mm radius leaves at least 150 mm of space around each lens.
+HALF_IPD = .03
+RADIUS = .18
+
+
+class _Mesh:
+    def __init__(self, faces):
+        self.faces = faces
+        self.lo, self.hi = faces.min(axis=1), faces.max(axis=1)
+        self.minimum, self.maximum = self.lo.min(axis=0), self.hi.max(axis=0)
+        a, b, c = faces.transpose(1, 0, 2)
+        self.u, self.v = b-a, c-a
+        self.normal = np.cross(self.u, self.v)
+
+    def _near(self, head):
+        # An axis ray can miss a slanted surface right next to a camera.
+        # Test the closest point on the face and on each of its edges.
+        possible = ((self.lo <= head + RADIUS) & (self.hi >= head - RADIUS)).all(axis=1)
+        tri = self.faces[possible]
+        if not len(tri):
+            return False
+        edges = np.roll(tri, -1, axis=1) - tri
+        delta = head - tri
+        t = (edges*delta).sum(axis=2) / np.maximum(1e-20, (edges*edges).sum(axis=2))
+        nearest = delta - np.clip(t, 0, 1)[:, :, None] * edges
+        if ((nearest*nearest).sum(axis=2) < RADIUS**2).any():
+            return True
+        normal = np.cross(edges[:, 0], edges[:, 1])
+        inside = (np.cross(edges, delta) * normal[:, None]).sum(axis=2) >= 0
+        offset = (delta[:, 0] * normal).sum(axis=1)
+        return (inside.all(axis=1) & (offset**2 < RADIUS**2 * (normal*normal).sum(axis=1))).any()
+
+    def _enclosed(self, eye):
+        # Intersect the three axis lines with native triangles using barycentric
+        # coordinates in the other two axes. Test both sides regardless of winding.
+        overlaps = (self.lo <= eye) & (self.hi >= eye)
+        for k in range(3):
+            i, j = (k+1) % 3, (k+2) % 3
+            hit = overlaps[:, i] & overlaps[:, j]
+            a, u, v = self.faces[hit, 0], self.u[hit], self.v[hit]
+            det = u[:, i]*v[:, j] - u[:, j]*v[:, i]
+            usable = np.abs(det) > 1e-12
+            det = np.where(usable, det, 1)
+            x, y = eye[i]-a[:, i], eye[j]-a[:, j]
+            p = (x*v[:, j] - y*v[:, i]) / det
+            q = (y*u[:, i] - x*u[:, j]) / det
+            keep = usable & (p >= -1e-9) & (q >= -1e-9) & (p+q <= 1+1e-9)
+            depth = (a[:, k] + p*u[:, k] + q*v[:, k])[keep]
+            if not ((depth < eye[k]).any() and (depth > eye[k]).any()):
+                return False
+            if k == 1:
+                # Reject enclosed pockets such as the interior of unlabelled
+                # furniture. Require a clear path to floor or ceiling.
+                below, above = depth[depth < eye[k]].max(), depth[depth > eye[k]].min()
+                if below > self.minimum[1]+.2 and above < self.maximum[1]-.2:
+                    return False
+        return True
+
+    def _corners(self, eye, directions):
+        # A wall may cover a cardinal ray but leave holes near the edge
+        # of the image. Probe four diagonals inside both camera frusta.
+        delta = eye - self.faces[:, 0]
+        depth = (delta*self.normal).sum(axis=1)
+        u, v = np.cross(self.v, delta), np.cross(delta, self.u)
+        for ray in directions:
+            det = np.einsum("ij,j->i", self.normal, -ray)
+            usable = np.abs(det) > 1e-12
+            det = np.where(usable, det, 1)
+            p = np.einsum("ij,j->i", u, ray) / det
+            q = np.einsum("ij,j->i", v, ray) / det
+            if not (usable & (depth/det > 0) & (p >= -1e-9) & (q >= -1e-9) & (p+q <= 1+1e-9)).any():
+                return False
+        return True
+
+    def clear(self, head, rotation):
+        if (head < self.minimum+RADIUS).any() or (head > self.maximum-RADIUS).any():
+            return False
+        if self._near(head):
+            return False
+        offset = rotation[:, 0] * HALF_IPD
+        directions = np.array([[x, y, -1] for x in (-.75, .75) for y in (-.75, .75)]) @ rotation.T
+        return all(self._enclosed(eye) and self._corners(eye, directions)
+                   for eye in (head-offset, head+offset))
+
+
+def _guard(poses, reference, spaces, triangles, arc):
+    """Keep camera height, bearing and order. Move only unsupported stereo positions."""
+    outline = np.asarray(reference["floor"]["xz"], dtype=float)
+    grid, inside, edge, _ = _grid(outline)
+    boxes = list(_bounds(spaces))
+    mesh = _Mesh(triangles)
+    # Nominal poses include the prior survey. Check its head positions
+    # against the current outline and boxes as well as the native mesh.
+    heads = np.asarray([pos for pos, _ in poses], dtype=float)
+    valid, margin = _floor_distances(outline, heads[:, [0, 2]])
+    valid &= margin >= RADIUS
+    for lo, hi in boxes:
+        delta = np.maximum(0, np.maximum(lo-heads, heads-hi))
+        valid &= np.linalg.norm(delta, axis=1) >= RADIUS
+    result, changes = [], []
+    for i, (position, q) in enumerate(poses):
+        head = heads[i]
+        rotation = _rotation(q)
+        if valid[i] and mesh.clear(head, rotation):
+            result.append([position, q])
+            continue
+        if arc["first"] <= i < arc["first"] + arc["count"]:
+            raise ValueError(f"Object arc crosses the mesh at pose {i}. Select another arc.")
+        clearance = _clearance(grid, edge, boxes, head[1], RADIUS)
+        options = grid[inside & (clearance >= RADIUS)]
+        distance = np.linalg.norm(options-head[[0, 2]], axis=1)
+        for j in np.argsort(distance, kind='stable'):
+            candidate = np.array([options[j, 0], head[1], options[j, 1]])
+            if mesh.clear(candidate, rotation):
+                result.append([candidate.tolist(), q])
+                changes.append(dict(index=i, original=position, chosen=candidate.tolist(),
+                                    displacementM=round(float(distance[j]), 6)))
+                break
+        else:
+            raise ValueError(f"No mesh-supported stereo viewpoint at pose {i}")
+    return result, dict(baselineM=2*HALF_IPD, headRadiusM=RADIUS, adjustments=changes)
+
+
+def path(room, *, full=False, guard=False):
     """Called after bounds acquisition and before the first new capture in a room."""
     earlier = Path(os.environ["PREVIOUS_SIMULATOR"]) / room.name
     prior = json.loads((earlier / "trajectory.json").read_text())
@@ -303,6 +467,12 @@ def path(room, *, full=False):
     reference = json.loads((bounds / "floor-reference.json").read_text())
     spaces = json.loads((bounds / "spaces.json").read_text())["spaces"]
     poses, summary = plan(prior, reference, spaces, full=full)
+    if guard:
+        if not full:
+            raise ValueError("Use full=True for a mesh-checked route")
+        poses, summary["meshGuard"] = _guard(
+            poses, reference, spaces, _triangles(bounds, spaces), summary["arc"]
+        )
     trajectory = room / "trajectory.json"
     if trajectory.exists() and json.loads(trajectory.read_text()) != poses:
         raise ValueError("Start a fresh supplemental run. Existing poses differ.")
@@ -318,3 +488,8 @@ def path(room, *, full=False):
 def full_path(room):
     """Drop-in path(room) for a complete new simulator capture, including 72 replayed poses."""
     return path(room, full=True)
+
+
+def mesh_path(room):
+    """Full route with native mesh checks on the synthetic stereo rig."""
+    return path(room, full=True, guard=True)

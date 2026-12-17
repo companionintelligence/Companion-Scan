@@ -2231,15 +2231,14 @@ async function main() {
   }
 
   // ── Room (RoomPlan), a prototype ──────────────────────────────────────────
-  // R-18 of the 2026-12-02 iOS review (src/ar/room-model.ts): with Room on, Stop takes the room with Apple's RoomPlan before
-  // the save (captureRoomForScan). More's Room outline row (A14) shows only where the plugin says RoomPlan runs (an iPhone
-  // with LiDAR), and Room stays off until the person turns it on. The row has no state of its own: a tap turns it on or
-  // off and says which.
+  // The choice persists between room walks. Read the walk kind when opening More and saving, since it can change after
+  // the native probe. Object walks must never start RoomPlan or overwrite the person's choice for their next room.
   const roomOffered = roomModelOffered(nativeProbe, nativeActive)
-  /** More's Room outline: turns Room on or off. RoomPlan ends the AR session, so the outline is taken at Finish. */
+  const canOutlineRoom = () => roomOffered && walkKind !== 'object'
   function toggleRoomModel(): void {
+    if (!canOutlineRoom()) return
     rememberRoomModel(!roomModelWanted())
-    walkToast(roomModelWanted() ? 'Room outline on. It is taken when you tap Finish.' : 'Room outline off.', 'square-dashed')
+    walkToast(roomModelWanted() ? 'Room outline on. Scan the walls with RoomPlan when you save.' : 'Room outline off.', 'square-dashed')
   }
 
   // ── Person capture — record a clip of a person for 4D reconstruction ──────
@@ -2541,7 +2540,7 @@ async function main() {
    * it is not offered, nothing here runs.
    */
   async function captureRoomForScan(): Promise<void> {
-    if (!roomModelWanted() || !(provider instanceof NativeARProvider) || !provider.canCaptureRoom()) return
+    if (!canOutlineRoom() || !roomModelWanted() || !(provider instanceof NativeARProvider) || !provider.canCaptureRoom()) return
     const until = Date.now() + END_SCAN_CAPTURE_WAIT_MS
     while ((captureInFlight || unread > 0) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100))
     overlay.setStatus('Capturing the room with RoomPlan…', 'sticky')
@@ -3163,7 +3162,8 @@ async function main() {
     personBlocked: personClipReason,
     personRecording: () => personRecordingLabel,
     person: togglePersonCapture,
-    roomOffered: () => roomOffered,
+    roomOffered: canOutlineRoom,
+    roomOn: roomModelWanted,
     room: toggleRoomModel,
     checkOffered: () => reanchor.checkOffered,
     check: () => reanchor.startCheck(),
@@ -3668,6 +3668,9 @@ async function main() {
     const calibrationEpoch = scanFrameEpochs.currentEpoch
     // Whether the place had marks as the walk began: a later room finds them, and lining up with them is said (A25b2).
     const hadMarks = selectedProject.spatialFrame?.method === 'two-point-ground'
+    // A standalone object does not establish the first room in a Place.
+    // Keep existing marks and tracking-loss recovery available.
+    if (walkKind === 'object' && !hadMarks && !options.afterTrackingLoss) return false
     const placeName = selectedProject.name
     const calibration = await runProjectCalibration({
       provider,
@@ -3675,7 +3678,7 @@ async function main() {
       placeName,
       offerMarks: true,
       afterTrackingLoss: options.afterTrackingLoss === true,
-      context: () => contextText(selectedProject?.name ?? null, helperProjectId !== null),
+      context: () => contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object'),
       hitTest: async (x, y) => asyncHitTest
         ? await asyncHitTest(x, y)
         : provider.hitTest(x, y),
@@ -3962,7 +3965,7 @@ async function main() {
       sending,
       coach: line,
       hint: heldHint,
-      context: contextText(selectedProject?.name ?? null, helperProjectId !== null),
+      context: contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object'),
       things: walkDetections().size,
       verdict: verdictShown,
       points: pointCloud.count,
@@ -4049,7 +4052,7 @@ function showCameraLoading(place: string | null): void {
     sending: 'none',
     coach: { id: 'loading', text: headsetGuidance() ? HEADSET_COACH.loading : COACH_COPY.loading, kind: 'start', icon: 'spinner' },
     hint: null,
-    context: contextText(place, helperProjectId !== null),
+    context: contextText(place, helperProjectId !== null, walkKind === 'object'),
     things: 0,
     verdict: 'needs-rescan',
     points: 0,

@@ -23,8 +23,9 @@ export const CAMERA_COPY = {
  * The coach's context label: New room in Home, or New room for a scan with no place. Scanning into Home on a helper's
  * phone, which was asked into the place and isn't shown it.
  */
-export function contextText(place: string | null, helper = false): string {
+export function contextText(place: string | null, helper = false, object = false): string {
   if (place && helper) return `Scanning into ${place}`
+  if (object) return place ? `New object in ${place}` : 'New object'
   return place ? `New room in ${place}` : 'New room'
 }
 
