@@ -178,7 +178,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   }
 
   // Only rooms have suggested names and chips.
-  const start = facts.roomName && !object ? { name: facts.roomName, suggested: false } : startingName(facts.kind, facts.labels)
+  const start = facts.roomName && facts.kind !== 'object' ? { name: facts.roomName, suggested: false } : startingName(facts.kind, facts.labels)
   const hint = h(doc, 'p', 'fp-field-help fp-finish-hint', {}, [FINISH_COPY.suggested])
   hint.hidden = !start.suggested
   const field = fpRoomField(doc, {
