@@ -82,3 +82,77 @@ test('a straight approach to the wall does not satisfy the sideways furniture vi
   add(frame(0, 0, 0, -0.5))
   assert.equal(views.guide(2, 'run')!.next, 'side')
 })
+
+function centered(i: number): AcceptedView {
+  const x = .08 * i
+  return {
+    ...frame(0, Math.atan2(x, 2) * 180 / Math.PI, x),
+    capturedAt: i * 500,
+    intrinsics: { width: 800, height: 800, fovYDeg: 50, fx: 850, fy: 850, cx: 400, cy: 400 },
+  }
+}
+
+test('a short object arc needs eight distinct views around a common center, independently of room coverage', () => {
+  for (const scaleMode of ['native-metric', 'webxr-metric', 'responsive-unconfigured'] as const) {
+    const views = new RoomPhotoViews()
+    for (let i = 0; i < 8; i++) {
+      const f = { ...centered(i), scaleMode }
+      // The same arc in arbitrary units, with no assumption about unit length.
+      if (scaleMode === 'responsive-unconfigured') f.pose.position.x *= .02
+      views.accept(f, 2, 'run')
+      const guide = views.guide(2, 'run', true)!
+      assert.equal(guide.next, i < 7 ? 'arc' : null)
+      assert.equal(guide.arc?.views, i + 1)
+      assert.equal(guide.arc?.complete, i === 7)
+      assert.doesNotMatch(viewSummary(guide), /Down|Level|Up/)
+    }
+    assert.equal(views.guide(2, 'run')!.next, 'down')
+    assert.equal(views.guide(3, 'run', true), null)
+    views.accept({ ...centered(8), epoch: 3 }, 3, 'run')
+    assert.equal(views.guide(3, 'run', true)?.arc?.views, 1)
+    views.reset()
+    assert.equal(views.guide(3, 'run', true), null)
+  }
+})
+
+test('tracking jumps, long gaps, changing eyes, invalid intrinsics and blurred fallback frames interrupt the arc', () => {
+  for (const failure of [
+    { capturedAt: 8000 }, { capturedAt: 1200 }, { pose: frame(0, 90).pose },
+    { pose: frame(0, 0, 3).pose }, { pose: frame(NaN).pose }, { motionBlurPx: 9 },
+    { intrinsics: { ...centered(4).intrinsics!, cx: 500 } },
+    { intrinsics: { ...centered(4).intrinsics!, fx: NaN } },
+  ]) {
+    const views = new RoomPhotoViews()
+    for (let i = 0; i < 7; i++) views.accept(centered(i), 2, 'run')
+    views.accept({ ...centered(7), ...failure }, 2, 'run')
+    const guide = views.guide(2, 'run', true)!
+    assert.equal(guide.next, 'arc')
+    assert.ok(guide.arc!.views <= 1)
+    assert.match(viewHint(guide, false)!, /start a slow arc again/)
+    for (let i = 0; i < 8; i++) views.accept({ ...centered(i), capturedAt: 12000 + 500 * i }, 2, 'run')
+    assert.equal(views.guide(2, 'run', true)?.arc?.complete, true)
+  }
+})
+
+test('a pan, a straight slide, a single burst or looking away mid-arc cannot satisfy the object prompt', () => {
+  for (const change of [
+    (i: number) => ({ pose: frame(0, 5 * i).pose }),
+    (i: number) => ({ pose: frame(0, 0, i * .08).pose }),
+    (i: number) => ({ capturedAt: 90 * i }),
+    (i: number) => i === 4 ? { pose: frame(18, 9, .08 * i).pose } : {},
+  ]) {
+    const views = new RoomPhotoViews()
+    for (let i = 0; i < 8; i++) views.accept({ ...centered(i), ...change(i) }, 2, 'run')
+    assert.equal(views.guide(2, 'run', true)?.next, 'arc')
+  }
+})
+
+test('nearest missing wall guidance requires metric tracking', () => {
+  for (const scaleMode of ['native-metric', 'responsive-unconfigured'] as const) {
+    const views = new RoomPhotoViews()
+    for (const f of [frame(-45), frame(45), frame(0, 0), frame(0, -45), frame(0, 0)]) {
+      views.accept({ ...f, scaleMode }, 2, 'run')
+    }
+    assert.equal(views.guide(2, 'run')!.turn, scaleMode === 'native-metric' ? 'left' : undefined)
+  }
+})

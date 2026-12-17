@@ -146,7 +146,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   const hero = h(doc, 'div', 'fp-finish-hero')
   deps.drawHero(hero)
   const sweep = facts.kind === 'object' ? null : facts.sweep
-  const hintForPhoto = facts.kind !== 'object' && facts.photos ? viewHint(facts.photos, !!facts.headset) : null
+  const hintForPhoto = (facts.kind !== 'object' || facts.photos?.object) && facts.photos ? viewHint(facts.photos, !!facts.headset) : null
   const verdict = hintForPhoto
     ? `${hintForPhoto} Or save as it is.`
     : sweep

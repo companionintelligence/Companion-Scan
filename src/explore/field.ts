@@ -1,5 +1,6 @@
 // Run the saved tri-plane NeRF directly in WebGL2. The only inputs are the
 // network weights and a calibrated camera. No depth map or room model is read.
+import type { WalkPose } from './walk'
 import { Euler, Matrix4, Vector3 } from 'three'
 import { verifiedField } from './embedded'
 import { decodeField } from './weights'
@@ -253,6 +254,37 @@ export async function readField(path: string, signal: AbortSignal, embedded = fa
   return { model, frames }
 }
 
+export interface FieldPosition {
+  index?: number
+  yaw?: number
+  pitch?: number
+  delta?: Vector3
+}
+// The walkthrough and field share room axes. Use the current eye position
+// only inside the training volume and retain all calibrated camera presets.
+function walkCamera(pose: WalkPose, canvas: HTMLCanvasElement, model: Model): Camera | undefined {
+  const { center, radius } = model.weights
+  const { x, y, z } = pose
+  if ([x, y, z].some((n, i) => Math.abs(n - center[i]) >= radius[i])) return
+  const h = 1,
+    w = Math.max(0.34, Math.min(3, canvas.clientWidth / Math.max(1, canvas.clientHeight)))
+  const f = 0.5 / Math.tan((36 * Math.PI) / 180)
+  return {
+    w,
+    h,
+    cx: w * 0.5,
+    cy: 0.5,
+    fl_x: f,
+    fl_y: f,
+    transform_matrix: [
+      [1, 0, 0, x],
+      [0, 1, 0, y],
+      [0, 0, 1, z],
+      [0, 0, 0, 1],
+    ],
+  }
+}
+
 /** One low resolution update per gesture. A more detailed frame follows when
  * movement stops. Keep the last frame while the GPU is still drawing. */
 export function interactiveField(
@@ -261,12 +293,16 @@ export function interactiveField(
   field: Awaited<ReturnType<typeof readField>>,
   failed: () => void,
   locate: (p: { x: number; z: number; degrees: number }) => void,
+  state: FieldPosition = {},
+  walk?: WalkPose,
 ) {
   const view = new FieldView(canvas, field.model)
-  const delta = new Vector3()
-  let yaw = 0,
-    pitch = 0,
-    index = 0,
+  const extra = walk && walkCamera(walk, canvas, field.model)
+  const views = extra ? [...field.frames, extra] : field.frames
+  const delta = extra ? new Vector3() : (state.delta?.clone() ?? new Vector3())
+  let yaw = extra ? walk!.yaw : (state.yaw ?? 0),
+    pitch = extra ? walk!.pitch : (state.pitch ?? 0),
+    index = extra ? field.frames.length : (state.index ?? 0),
     active = false,
     x = 0,
     y = 0,
@@ -274,8 +310,16 @@ export function interactiveField(
     timer = 0
   const render = (preview: boolean) => {
     try {
-      const at = view.draw(field.frames[index], yaw, pitch, delta, preview ? 96 : 336, preview ? 64 : 160)
-      if (at) locate(at)
+      const at = view.draw(views[index], yaw, pitch, delta, preview ? 96 : 336, preview ? 64 : 160)
+      if (at) {
+        if (extra && views[index] === extra && walk) {
+          walk.x = at.x
+          walk.z = at.z
+          walk.yaw = yaw
+          walk.pitch = pitch
+        } else Object.assign(state, { index, yaw, pitch, delta: delta.clone() })
+        locate(at)
+      }
     } catch {
       failed()
     }
@@ -301,9 +345,13 @@ export function interactiveField(
   }
   const step = (dx: number, dz: number) => {
     const direction = new Vector3(dx, 0, dz).applyAxisAngle(new Vector3(0, 1, 0), yaw)
-    const mat = new Matrix4().fromArray(field.frames[index].transform_matrix.flat()).transpose()
+    const mat = new Matrix4().fromArray(views[index].transform_matrix.flat()).transpose()
     direction.transformDirection(mat)
-    delta.addScaledVector(direction, 0.12).clampLength(0, 0.65)
+    const next = delta.clone().addScaledVector(direction, 0.12).clampLength(0, 0.65)
+    const p = new Vector3().setFromMatrixPosition(mat).add(next)
+    const { center, radius } = field.model.weights
+    if (p.toArray().some((n, i) => Math.abs(n - center[i]) >= radius[i])) return
+    delta.copy(next)
     update()
   }
   const reset = () => {
@@ -375,6 +423,8 @@ export function interactiveField(
   const selector = document.createElement('select')
   selector.setAttribute('aria-label', 'Starting position')
   field.frames.forEach((_, i) => selector.add(new Option('Position ' + (i + 1), String(i))))
+  if (extra) selector.add(new Option('Walk view', String(field.frames.length)))
+  selector.value = String(index)
   selector.onchange = () => {
     index = Number(selector.value)
     reset()
@@ -397,6 +447,7 @@ export function interactiveField(
       },
     ],
     ['Step closer', () => step(0, -1)],
+    ['Step back', () => step(0, 1)],
     ['Reset', reset],
   ] as const) {
     const b = document.createElement('button')

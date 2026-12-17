@@ -72,6 +72,7 @@ test('reconstruction waits for the right job, opens its saved file and keeps it 
     ...job,
     status: 'completed',
     artifacts: [
+      { type: 'room-capture', url: '/scans/sample.glb/capture.zip', label: 'Capture' },
       {
         type: 'room-model',
         url: '/scans/sample.glb/room.glb',
@@ -111,6 +112,28 @@ test('reconstruction waits for the right job, opens its saved file and keeps it 
   await expect(page.locator('#progress')).toContainText('Not enough photos.', { timeout: 12000 })
   await expect(page.locator('#hint')).toContainText('3 points')
   expect(opened).toBe(1)
+  let requested = 0
+  await page.route('**/scans/sample.glb/capture.zip', (r) => {
+    requested++
+    return r.fulfill({ body: Buffer.from('test zip'), contentType: 'application/zip' })
+  })
+  await page.locator('#formats').click()
+  const capture = page.locator('#choices button')
+  await expect(capture).toContainText('Calibrated capture · ZIP')
+  await expect(capture).toContainText('Private JPEG copies and camera poses')
+  let disclosure = ''
+  page.once('dialog', (d) => {
+    disclosure = d.message()
+    return d.dismiss()
+  })
+  await capture.click()
+  expect(disclosure).toContain('private photos, camera poses and calibration')
+  expect(requested).toBe(0)
+  page.once('dialog', (d) => d.accept())
+  const download = page.waitForEvent('download')
+  await capture.click()
+  expect((await download).suggestedFilename()).toBe('sample-capture.zip')
+  expect(requested).toBe(1)
   await page.reload()
   await expect(page.locator('#hint')).toContainText('3 points')
   expect(opened).toBe(2)
@@ -124,7 +147,9 @@ test('reconstruction waits for the right job, opens its saved file and keeps it 
   expect(opened).toBe(3)
 })
 
-function measuredRoom() {
+// A small glTF with three layers. Synthetic positions deliberately change
+// frame and centre so the timeline tests do not need an installed tracker.
+function trackedRoom(status = 'completed') {
   const end = 20 + cloud.readUInt32LE(12)
   const gltf = JSON.parse(cloud.subarray(20, end).toString())
   const anchor = {
@@ -157,6 +182,28 @@ function measuredRoom() {
     roomReconstruction: {
       version: 1,
       source: 'mesh',
+      tracking: {
+        source: 'WildTrack3D',
+        version: 1,
+        status,
+        candidates: [{ label: 'Table', frame: 1, timeMs: 0, bbox: [0, 0, 0.1, 0.1] }],
+        tracks: [
+          {
+            id: 'a',
+            epoch: 1,
+            motion: 'moving',
+            label: 'Chair',
+            observations: [0, 1, 2].map((i) => ({
+              frame: i,
+              timeMs: i * 240,
+              center: [i * 0.5, 1, 0],
+              size: [0.5, 0.5, 0.5],
+              rotation: [0, 0, 0, 1],
+              score: 0.85,
+            })),
+          },
+        ],
+      },
     },
   }
   const json = JSON.stringify(gltf)
@@ -168,7 +215,7 @@ function measuredRoom() {
 }
 test('ceiling selection reveals the roof, follows layer switches and restores cutaway on clear', async ({ page }) => {
   await page.goto('/explore.html?local=1')
-  await page.locator('#file').setInputFiles(measuredRoom())
+  await page.locator('#file').setInputFiles(trackedRoom())
   const controls = page.locator('#controls')
   const roof = controls.getByRole('button', { name: 'Hide ceiling' })
   await expect(roof).toHaveAttribute('aria-pressed', 'true')
@@ -181,4 +228,42 @@ test('ceiling selection reveals the roof, follows layer switches and restores cu
   await expect(roof).toHaveAttribute('aria-pressed', 'false')
   await page.locator('#detail').getByText('Clear').click()
   await expect(roof).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('walk and motion survive synchronized layer switches on a phone viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/explore.html?local=1')
+  await page.locator('#file').setInputFiles(trackedRoom())
+  const controls = page.locator('#controls')
+  const timeline = page.locator('#timeline')
+  await expect(page.locator('#formats')).toBeHidden()
+  await expect(timeline).toContainText('1 track')
+  await controls.getByLabel('Surface style').selectOption('clay')
+  await controls.getByLabel('Surface style').selectOption('wire')
+  await controls.getByText('Walk', { exact: true }).click()
+  const arrow = page.locator('#minimap path.camera')
+  const pose = await arrow.getAttribute('transform')
+  await controls.getByText('Forward').click()
+  await expect(arrow).not.toHaveAttribute('transform', pose!)
+  const advanced = await arrow.getAttribute('transform')
+  await timeline.locator('summary').click()
+  await timeline.getByText('Play').click()
+  await expect(timeline.locator('output')).toContainText('Frame 2')
+  await timeline.getByText('Isolate').click()
+  await page.locator('#layers').getByText('Point cloud').click()
+  await expect(controls).toContainText('Exit walk')
+  await expect(arrow).toHaveAttribute('transform', advanced!)
+  await expect(timeline.getByText('Isolate')).toHaveAttribute('aria-pressed', 'true')
+  await expect(timeline.locator('output')).toContainText('Frame 2')
+  await controls.getByText('Exit walk').click()
+  await expect(arrow).toHaveCount(0)
+  await page.locator('#layers').getByText('3D room').click()
+  await expect(timeline).toBeVisible()
+  await expect(controls.getByLabel('Surface style')).toHaveValue('wire')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.locator('#file').setInputFiles(trackedRoom('off'))
+  await expect(timeline).toContainText('1 suggestion')
+  await timeline.locator('summary').click()
+  await expect(timeline).toContainText('Movement has not been verified')
+  await expect(timeline.locator('button:visible')).toHaveCount(0)
 })

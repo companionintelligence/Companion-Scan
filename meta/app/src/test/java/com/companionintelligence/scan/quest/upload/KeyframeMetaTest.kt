@@ -63,7 +63,8 @@ class KeyframeMetaTest {
     fun hasTheWebClientsFieldsPlusFxFyCxCy() {
         val json = parse(meta().toJson())
         // src/capture/keyframes.ts sends index, timestamp, capturedAt, pose, epoch, intrinsics (arRunId only with a run).
-        assertEquals(setOf("index", "timestamp", "capturedAt", "pose", "epoch", "intrinsics"), json.keys)
+        assertEquals(setOf("index", "timestamp", "capturedAt", "pose", "epoch", "intrinsics", "scaleMode"), json.keys)
+        assertEquals("native-metric", json["scaleMode"]!!.jsonPrimitive.content)
         val pose = json["pose"]!!.jsonObject
         assertEquals(setOf("position", "rotation"), pose.keys)
         assertEquals(setOf("x", "y", "z"), pose["position"]!!.jsonObject.keys)

@@ -25,6 +25,12 @@ def load_views(root, device):
         r = rays(frame, w, device)
         col = np.fromfile(root / f"{i}.rgb", np.uint8).reshape(-1, 3)
         z = tensor(np.fromfile(root / f"{i}.z", "<f4"), device)
+        # Negative depth marks excluded moving pixels. Zero is still a valid
+        # photograph with no measured depth. Never train on a masked color.
+        keep = z >= 0
+        r, col, z = r[keep], col[keep.cpu().numpy()], z[keep]
+        if len(z) == 0:
+            continue
         # The z-buffer stores axial depth. Field samples use metric distance
         # along a normalized ray, notably different near wide-angle image edges.
         distance = z / (r[:, 3:] @ -tensor(frame["T"], device)[:3, 2])
@@ -35,12 +41,14 @@ def load_views(root, device):
         limits.append(r[:1, :3])
         if known.any():
             limits.append((r[known, :3] + d[known, None] * r[known, 3:])[::8])
+    if not data:
+        raise ValueError('No static image samples remain')
     r, y, g = (torch.cat(parts) for parts in zip(*data))
     bounds = torch.cat(limits)
     lo, hi = bounds.amin(0), bounds.amax(0)
     # The domain bounds the numerical search. It adds no faces or measurements.
     radius = (hi - lo) / 2 + (0.8 if g[:, 1].mean() > 0.15 else 3.5)
-    return r, y, g, (hi + lo) / 2, radius, len(frames)
+    return r, y, g, (hi + lo) / 2, radius, len(data)
 
 
 @torch.no_grad()
@@ -67,6 +75,8 @@ def cloud(net, r, root):
 def train(root, device):
     torch.manual_seed(964)
     r, y, g, center, radius, count = load_views(root, device)
+    if count < 8:
+        raise ValueError("Not enough views with static pixels")
     net = Field(center, radius, 384, joint=True, device=device).to(device)
     steps = int(os.environ.get("ROOM_FIELD_STEPS", 3600 if device == "cuda" else 1200))
     if not 10 <= steps <= 15000:

@@ -776,3 +776,25 @@ test('a temporary camera error does not spend the only view of a corner', async 
   await settle()
   assert.equal(uploadedMeta.length, 1)
 })
+
+test('web object walks use denser overlapping views and room walks return to default spacing', async (t) => {
+  reset()
+  const p = stubProvider(true, 'NORMAL')
+  let object = true
+  const s = new KeyframeStreamer(p as unknown as ARProvider, {
+    objectWalk: () => object, minIntervalMs: 0, pollIntervalMs: 3_600_000,
+  })
+  t.after(() => s.stop())
+  await s.start()
+  await tick(s)
+  await settle()
+  p.moveTo(.18)
+  await tick(s)
+  await settle()
+  assert.equal(uploadedMeta.length, 2)
+  object = false
+  p.moveTo(.36)
+  await tick(s)
+  await settle()
+  assert.equal(uploadedMeta.length, 2)
+})

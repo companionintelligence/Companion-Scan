@@ -292,6 +292,9 @@ import {
   writeKnownDistances,
 } from './capture/known_distance.ts'
 import { runSplatAlign } from './splat/splat_align.ts'
+import { readObjectTracks } from './agent_mcp/object_tracks.ts'
+import { captureArchive, CaptureExportError, hasCaptureMetadata } from './room/capture-export.ts'
+import { canExportCapture, readRoomModel, roomArtifacts, roomExportIdentity, ROOM_EXPORTS, type RoomExport } from './room/exports.ts'
 import { reconstructRoom, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
 import { runSplatTrain } from './splat/splat_train.ts'
 import { runSpirulaTrain } from './splat/spirula_train.ts'
@@ -1804,6 +1807,67 @@ app.get('/scans/:filename/room.glb', async (c) => {
     ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
   } })
 })
+
+// These downloads are generated only on demand. Keep raw photographs out of
+// the GLB, world manifest, temporary public paths and shared caches.
+let activeRoomExports = 0
+for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
+  app.get('/scans/:filename/' + file, async (c) => {
+    const filename = safeScanName(c.req.param('filename') ?? '')
+    if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
+    const { format, mime } = ROOM_EXPORTS[file]
+    const gone = () => c.json({ error: 'Room export not found' }, 404)
+    if ((format === 'fbx' || format === 'usdz') && !process.env.ROOM_BLENDER) return gone()
+    if (activeRoomExports >= 2) return c.json({ error: 'Export busy. Try again shortly.' }, 503, { 'Retry-After': '5' })
+    activeRoomExports++
+    try {
+      const identity = () => roomExportIdentity(SCANS_DIR, SESSIONS_DIR, filename, sessionIsBeingDeleted)
+      const original = await identity()
+      if (!original || scanIsBeingDeleted(filename)) return gone()
+      let bytes: Uint8Array
+      if (format === 'capture') {
+        const caller = await requestOwner(c)
+        const authorized = async () => {
+          const index = await loadSessionIndex(SESSIONS_DIR)
+          const record = index.byGlb.get(filename)
+          const id = record?.sessionId
+          if (typeof id !== 'string' || index.bySessionId.get(id) !== record || sessionIsBeingDeleted(id)) return null
+          const dir = await resolveSessionDirFor(id)
+          if (!dir || !(await fs.lstat(dir)).isDirectory()) return null
+          // readScanMeta merges the session into the sidecar, hiding a missing reverse link.
+          const scan = await readScanSidecar(filename)
+          return scan && canExportCapture(filename, id, record, scan, caller, SESSION_GUARD_ON) ? dir : null
+        }
+        const dir = await authorized()
+        if (!dir) return gone()
+        try {
+          bytes = await captureArchive(dir)
+        } catch (err) {
+          if (err instanceof CaptureExportError) return c.json({ error: errorMessage(err) }, err.status)
+          throw err
+        }
+        if (await authorized() !== dir) return gone()
+      } else {
+        const glb = await readRoomModel(SCANS_DIR, filename).catch(() => null)
+        if (!glb) return gone()
+        const { meshArchive } = await import('./room/mesh-export.ts')
+        bytes = await meshArchive(glb, format)
+      }
+      if (await identity() !== original || scanIsBeingDeleted(filename)) return gone()
+      return new Response(new Uint8Array(bytes), { headers: {
+        'Content-Type': mime,
+        'Content-Disposition': 'attachment; filename="' + file + '"',
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+        ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
+      } })
+    } catch {
+      return c.json({ error: 'Cannot export this capture in the requested format.' }, 422)
+    } finally {
+      activeRoomExports--
+    }
+  })
+}
 
 app.get('/scans/:filename/bundle.glb', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
@@ -7309,6 +7373,7 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
     const sessionDir = scan.sessionId ? await resolveSessionDirFor(scan.sessionId) : null
     const metadata = await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR))
     const result = await reconstructRoom({ scansDir: SCANS_DIR, filename, sessionDir: sessionDir ?? undefined, metadata, signal })
+    const capture = !!sessionDir && result.cameras > 0 && await hasCaptureMetadata(sessionDir)
     await commitWorldJob(slug, jobId, (job) => {
       if (job.status !== 'processing' || signal?.aborted) return
       job.status = 'completed'
@@ -7318,7 +7383,7 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
       job.artifacts = [{
         type: 'room-model', label: '3D room', url: `/scans/${encodeURIComponent(filename)}/room.glb`,
         metadata: { ...result },
-      }]
+      }, ...roomArtifacts(filename, result.triangles > 0, capture, !!process.env.ROOM_BLENDER)]
     })
   } catch (error) {
     await failWorldJob(slug, jobId, errorMessage(error))
@@ -8729,6 +8794,8 @@ if (AGENT_MCP) {
   }
   const agentOptions = (source: PlaceSource) => ({
     source, factsOnly: restrictions.get(source)?.factsOnly ?? true,
+    objectTracks: restrictions.get(source)?.factsOnly === false
+      ? (filename: string) => readObjectTracks(SCANS_DIR, filename) : undefined,
     photos: !restrictions.get(source)?.scoped && AGENT_MCP_PHOTOS,
     values: !restrictions.get(source)?.scoped && AGENT_MCP_VALUES,
     version: PACKAGE_VERSION,

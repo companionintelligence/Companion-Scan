@@ -221,3 +221,16 @@ test('registered foreground depth suppresses texture behind furniture', () => {
   project([f], s, camera, photo, 0)
   assert.equal(s.source[0], 1)
 })
+
+test('moving foreground is excluded from the atlas even on measured geometry', () => {
+  const [f] = nativeFaces(mesh, triangle())
+  f.rows = [[0, 0]]
+  const photo = Buffer.alloc(8 * 8 * 3, 180)
+  const s = samples([0, 0, -2])
+  const mask = new Uint8Array(64).fill(1)
+  project([f], s, camera, photo, 0, null, mask)
+  assert.equal(s.source[0], 0)
+  mask.fill(0)
+  project([f], s, camera, photo, 0, null, mask)
+  assert.equal(s.source[0], 1)
+})

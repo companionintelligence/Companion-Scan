@@ -135,6 +135,8 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   const sentence = h(doc, 'div', 'fp-coach-line')
   const hint = h(doc, 'div', 'fp-coach-hint')
   hint.hidden = true
+  const arcProgress = h(doc, 'div', 'fp-room-planes', { id: 'room-arc-progress', 'aria-live': 'off' })
+  arcProgress.hidden = true
   const surfaces = h(doc, 'div', 'fp-room-planes', { id: 'room-plane-counts', 'aria-live': 'off' })
   surfaces.hidden = true
   const mapCounts = h(doc, 'div', 'fp-room-planes')
@@ -143,7 +145,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   const mapViews = h(doc, 'div', 'fp-room-photos fp-room-angles')
   const mapSignal = h(doc, 'div', 'fp-room-coverage', {}, [mapCounts, mapNext, mapPhotos, mapViews])
   mapSignal.hidden = true
-  const coach = h(doc, 'div', 'fp-coach is-glass', { 'aria-live': 'polite' }, [context, sentence, hint, surfaces])
+  const coach = h(doc, 'div', 'fp-coach is-glass', { 'aria-live': 'polite' }, [context, sentence, hint, surfaces, arcProgress])
 
   const panelView = new FootprintView(doc, 'panel')
   const panel = h(doc, 'button', 'fp-cam-panel is-glass', { type: 'button', 'aria-label': CAMERA_COPY.mapButton }, [panelView.el])
@@ -241,7 +243,13 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     const line: CoachLine = adding === null ? state.coach : { id: 'adding', text: adding, kind: 'start', icon: null }
     const blocking = line.kind === 'block'
     const coverage = state.coverage
-    surfaces.hidden = !coverage || adding !== null || blocking || !!state.hint || state.loading
+    const showArc = state.photos?.arc && (line.id === 'sweep-photo-arc' || state.photos.object)
+    arcProgress.hidden = !showArc || adding !== null || blocking || !!state.hint || state.loading
+    if (!arcProgress.hidden && state.photos?.arc) {
+      const text = state.photos.arc.complete ? 'Object arc complete' : `Object arc · ${state.photos.arc.views}/8 views`
+      if (arcProgress.textContent !== text) arcProgress.textContent = text
+    }
+    surfaces.hidden = !arcProgress.hidden || !coverage || adding !== null || blocking || !!state.hint || state.loading
     mapSignal.hidden = !coverage
     if (coverage) {
       if (surfaces.textContent !== coverage.summary) {

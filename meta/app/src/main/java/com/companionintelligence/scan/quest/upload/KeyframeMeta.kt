@@ -64,6 +64,7 @@ data class KeyframeMeta(
                 }
             }
             put("epoch", epoch)
+            put("scaleMode", "native-metric")
             if (tags.isNotEmpty()) putJsonArray("frameTags") {
                 tags.take(8).forEach { tag ->
                     add(buildJsonObject {

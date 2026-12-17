@@ -15,7 +15,10 @@ import {
   type Space,
 } from './model'
 import { planMap, locateCamera } from './map'
-import type { Scene, Section } from './scene'
+import type { Scene, Section, Shading } from './scene'
+import { timeline, type TimelineState } from './timeline'
+import { formats } from './exports'
+import type { FieldPosition } from './field'
 
 const el = (id: string) => document.getElementById(id)!
 const element = <T extends keyof HTMLElementTagNameMap>(tag: T, txt = '') => {
@@ -54,6 +57,10 @@ let data: Space[] = [],
   room: Space | undefined,
   selected: Anchor | undefined,
   scene: Scene | undefined
+let saved: ReturnType<Scene['pose']> | undefined
+let shading: Shading = 'original'
+let motion: TimelineState = {}
+let fieldPosition: FieldPosition = {}
 let current: { space: Space; bytes: ArrayBuffer; url: string } | undefined
 const processing = processingPanel((s) => {
   if (room !== s) return
@@ -63,6 +70,7 @@ const processing = processingPanel((s) => {
 function discardBundle() {
   if (current) URL.revokeObjectURL(current.url)
   current = undefined
+  formats()
   download.removeAttribute('href')
   download.hidden = true
 }
@@ -284,6 +292,10 @@ function openSpace(s: Space, m: Mode) {
   processing(s)
   if (!s.detail) detailField = false
   if (!same) {
+    saved = undefined
+    motion = {}
+    fieldPosition = {}
+    shading = 'original'
     role = 'object'
     selected = undefined
     direct = false
@@ -320,14 +332,22 @@ function openSpace(s: Space, m: Mode) {
     download.textContent = s.hasField ? 'Save room + NeRF ↓' : 'Save 3D file ↓'
     download.hidden = false
   }
+  formats(s.source?.downloads)
   download.download = s.file?.name ?? s.key + '.glb'
   library()
   renderList()
-  void view()
+  void view(same)
 }
 function choose(a?: Anchor) {
   if (!room) return
+  saved = undefined
   selected = a
+  if (scene?.walk.pose) toggleWalk()
+  if (motion.open && room.bundle?.tracking?.tracks.length) {
+    motion.open = false
+    ;(el('timeline') as HTMLDetailsElement).open = false
+    scene?.track()
+  }
   if (a) role = a.role
   if ((mode === 'video' || mode === 'live') && a) mode = 'plan'
   if (mode === 'points' && room.height && a?.tag === 'CEILING') section = 'ceiling'
@@ -352,7 +372,7 @@ function renderList() {
   enlarge.hidden = mode === 'plan' && !target
   enlarge.onclick = () => openSpace(s, mode === 'plan' && target ? target : 'plan')
   enlarge.textContent = mode === 'plan' && target ? layers[target] + ' ↗' : 'Expand ↗'
-  if (mode === 'live' && lastCamera) locateCamera(lastCamera)
+  if (lastCamera) locateCamera(lastCamera)
   const detail = el('detail')
   detail.replaceChildren()
   if (selected) {
@@ -399,11 +419,50 @@ function showNotice(text: string) {
   notice.hidden = false
   notice.textContent = text
 }
+const walkTip = 'Drag to look around. Use the buttons or arrow keys to walk inside the floor plan.'
+const orbitTip = 'Drag to orbit. Scroll to zoom.'
+function toggleWalk() {
+  if (!scene?.walk.start) return
+  const enter = !scene.walk.pose
+  scene.section(enter ? 'full' : section)
+  scene.walk.set(enter ? scene.walk.start : undefined)
+  if (enter) media.querySelector('canvas')?.focus({ preventScroll: true })
+  el('hint').textContent = (el('hint').textContent ?? '').replace(
+    enter ? orbitTip : walkTip,
+    enter ? walkTip : orbitTip,
+  )
+  viewControls()
+}
 function viewControls() {
   controls.replaceChildren()
   const s = room
   if (!s) return
   if (mode === 'room' || mode === 'points' || mode === 'bounds') {
+    if (mode === 'room') {
+      const style = element('select')
+      style.setAttribute('aria-label', 'Surface style')
+      style.add(new Option('Original', 'original'))
+      style.add(new Option('Clay', 'clay'))
+      style.add(new Option('Wireframe', 'wire'))
+      style.value = shading
+      style.onchange = () => {
+        shading = style.value as Shading
+        scene?.shade(shading)
+      }
+      controls.append(style)
+    }
+    if (scene?.walk.start) {
+      controls.append(button(scene.walk.pose ? 'Exit walk' : 'Walk', toggleWalk, !!scene.walk.pose))
+      if (scene.walk.pose) {
+        controls.append(
+          button('Turn left', () => scene?.walk.move(0, 0.36)),
+          button('Forward', () => scene?.walk.move(0.35)),
+          button('Back', () => scene?.walk.move(-0.35)),
+          button('Turn right', () => scene?.walk.move(0, -0.36)),
+        )
+        return
+      }
+    }
     const reset = button('Reset', () => {
       if (selected) return choose()
       scene?.select()
@@ -519,7 +578,8 @@ function viewControls() {
   }
 }
 async function view(keepPose = false, planFallback = false) {
-  const pose = keepPose ? scene?.pose() : undefined
+  if (keepPose && scene) saved = scene.pose()
+  const pose = keepPose ? saved : undefined
   const s = room
   if (!s) return
   clear()
@@ -622,13 +682,24 @@ async function view(keepPose = false, planFallback = false) {
       const canvas = element('canvas')
       media.replaceChildren(canvas)
       notice.hidden = true
-      release = interactiveField(canvas, controls, data, fallback, (position) => {
-        if (job !== epoch) return
-        lastCamera = position
-        locateCamera(position)
-      })
+      release = interactiveField(
+        canvas,
+        controls,
+        data,
+        fallback,
+        (position) => {
+          if (job !== epoch) return
+          lastCamera = position
+          locateCamera(position)
+        },
+        fieldPosition,
+        saved?.walk,
+      )
       hint.textContent =
         'Live NeRF · ' +
+        (saved?.walk && !controls.querySelector('option[value="4"]')
+          ? 'Your walk position is outside the trained area. Showing a preset. '
+          : '') +
         (s.plan.rooms.length ? 'The arrow marks your position on the plan. ' : '') +
         'Drag to turn or use W A S D to move a short distance.'
     } catch (err) {
@@ -694,7 +765,11 @@ async function view(keepPose = false, planFallback = false) {
   try {
     const { Scene } = await import('./scene')
     if (job !== epoch) return
-    const stageScene = new Scene(media, s, choose)
+    const stageScene = new Scene(media, s, choose, (position) => {
+      lastCamera = position
+      if (position) locateCamera(position)
+      else el('minimap').querySelector('path.camera')?.remove()
+    })
     scene = stageScene
     await scene.load(mode, before, direct, Boolean(prefix), current?.bytes)
     if (job !== epoch) return
@@ -702,12 +777,17 @@ async function view(keepPose = false, planFallback = false) {
       section = 'full'
       viewControls()
     }
+    if (mode === 'room') scene.shade(shading)
     scene.size(dots)
     scene.cut(mode === 'room' && frontCut, roofHidden())
     scene.section(section)
     scene.select(selected)
     if (section === 'ceiling') scene.reset(true)
     else if (pose) scene.restore(pose)
+    if (scene.walk.pose) scene.section('full')
+    viewControls()
+    if (s.bundle?.tracking) release = timeline(scene, s.bundle.tracking, motion, s.anchors, choose)
+    const navigation = scene.walk.pose ? walkTip : orbitTip
     notice.hidden = true
     if (s.bundle) {
       const b = s.bundle
@@ -728,7 +808,7 @@ async function view(keepPose = false, planFallback = false) {
             ? 'Object and surface boundaries. '
             : photo + estimate + missing) +
         neural +
-        'Drag to orbit. Scroll to zoom.'
+        navigation
       return
     }
     const score = before ? s.before : prefix ? s.detail : s.after
@@ -765,7 +845,8 @@ async function view(keepPose = false, planFallback = false) {
           : 'Measured mesh. '
         : '') +
       tip +
-      ' Drag to orbit. Scroll to zoom.'
+      ' ' +
+      navigation
   } catch (err) {
     if (job !== epoch) return
     console.warn(err)

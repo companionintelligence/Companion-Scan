@@ -74,7 +74,7 @@ class RecordingFormatTest {
         val line = RecordingFormat.keyframeLine(meta, "kf-00003.jpg", 204_800, 1_763_900_000_456L)
         val parsed = Json.parseToJsonElement(line).jsonObject
         val metaKeys = Json.parseToJsonElement(meta).jsonObject.keys.toList()
-        assertEquals(listOf("index", "timestamp", "capturedAt", "pose", "epoch", "intrinsics"), metaKeys)
+        assertEquals(listOf("index", "timestamp", "capturedAt", "pose", "epoch", "scaleMode", "intrinsics"), metaKeys)
         assertEquals(metaKeys + listOf("file", "bytes", "receivedAt"), parsed.keys.toList())
         assertEquals(Json.parseToJsonElement(meta).jsonObject["pose"], parsed["pose"])
         assertEquals(3, parsed["index"]!!.jsonPrimitive.int)

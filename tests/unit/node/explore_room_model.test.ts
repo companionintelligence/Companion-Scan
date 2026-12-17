@@ -168,3 +168,85 @@ test('solver output and estimated units do not turn into confirmed metric readin
   assert.equal(dimensions(rel.anchors[0], unit), '≈ 4.00 × 3.00 m')
   assert.equal(spaceUnit({ plan: { ...plan, units: 'cloud' } }), 'units')
 })
+
+test('room downloads require a successful job with the exact registered path and scan', () => {
+  const room: RoomJob = {
+    jobId: 'r',
+    scanId: 's',
+    status: 'completed',
+    type: 'room-reconstruct',
+    createdAt: '2026-12-16',
+    artifacts: [
+      { type: 'room-model', url: '/scans/Room.glb/room.glb', label: 'model' },
+      { type: 'room-obj', url: '/scans/Room.glb/room.obj.zip', label: 'obj' },
+      { type: 'room-fbx', url: '/scans/Other.glb/room.fbx', label: 'fbx' },
+      { type: 'room-usdz', url: 'https://other.invalid/room.usdz', label: 'usdz' },
+      { type: 'room-capture', url: '/scans/Room.glb/capture.zip', label: 'capture' },
+      { type: 'splat-sog', url: '/scans/Room.sog', label: 'sog' },
+    ],
+  }
+  const train: RoomJob = {
+    ...room,
+    type: 'splat-train',
+    artifacts: [{ type: 'splat-ply', url: '/scans/Room.splat.ply', label: 'ply' }],
+  }
+  const types = (jobs: RoomJob[]) => roomSource('here', 's', 'Room.glb', jobs)!.downloads.map((d) => d.type)
+  assert.deepEqual(types([room, train]), ['room-obj', 'splat-ply', 'room-capture'])
+  assert.deepEqual(
+    types([
+      { ...room, scanId: 'other' },
+      { ...room, status: 'failed' },
+      { ...train, outcome: 'skipped' },
+    ]),
+    [],
+  )
+  assert.deepEqual(
+    types([room, { ...room, createdAt: '2026-12-17', artifacts: room.artifacts!.slice(0, 1) }]),
+    [],
+  )
+})
+test('tracking only accepts validated, ordered observations in the current room origin', () => {
+  const observation = {
+    frame: 0,
+    timeMs: 0,
+    center: [0, 1, 0],
+    size: [1, 1, 1],
+    rotation: [0, 0, 0, 1],
+    score: 0.8,
+  }
+  const track = {
+    id: 'a',
+    epoch: 2,
+    label: 'Chair',
+    motion: 'moving',
+    observations: [observation, { ...observation, frame: 1, timeMs: 100 }],
+  }
+  const candidate = { frame: 0, timeMs: 0, bbox: [0.3, 0.2, 0.8, 0.6], label: 'Desk' }
+  const tracking = {
+    version: 1,
+    source: 'WildTrack3D',
+    status: 'completed',
+    tracks: [track],
+    candidates: [candidate],
+  }
+  function read(patch: Record<string, unknown>) {
+    return inspectRoom(
+      file({ extras: { roomReconstruction: { version: 1, epoch: 2, tracking: { ...tracking, ...patch } } } }),
+    ).tracking
+  }
+  assert.equal(read({})!.tracks[0].observations.length, 2)
+  assert.equal(read({ status: 'off' })!.tracks.length, 0)
+  assert.equal(read({ status: 'off' })!.candidates.length, 1)
+  assert.equal(read({ source: 'unknown' }), undefined)
+  assert.deepEqual(
+    read({
+      tracks: [
+        { ...track, epoch: 1 },
+        { ...track, observations: track.observations.slice().reverse() },
+        { ...track, observations: [{ ...observation, rotation: [0, 0, 0, 0] }] },
+      ],
+    })!.tracks,
+    [],
+  )
+  assert.equal(read({ candidates: [{ ...candidate, bbox: [0, 0, 1, 300] }] })!.candidates.length, 0)
+})

@@ -9,6 +9,7 @@ export interface RoomSource {
   jobs: string
   latest?: RoomJob
   built: boolean
+  downloads: RoomDownload[]
 }
 
 export function roomSource(
@@ -31,7 +32,14 @@ export function roomSource(
   const relevant = jobs.filter((job) => job.scanId === scanId && job.type === 'room-reconstruct')
   const latest = relevant.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]
   const built = relevant.some((j) => roomArtifact(j, model))
-  return { primary, model, jobs: '/worlds/' + encodeURIComponent(slug) + '/jobs', latest, built }
+  return {
+    primary,
+    model,
+    jobs: '/worlds/' + encodeURIComponent(slug) + '/jobs',
+    latest,
+    built,
+    downloads: roomDownloads(primary, scanId, jobs),
+  }
 }
 export function roomArtifact(job: RoomJob, model: string) {
   if (job.status === 'completed' && job.outcome !== 'skipped')
@@ -52,4 +60,48 @@ export function roomStatus(job: RoomJob | undefined, model: string) {
   if (!file) return 'Could not verify the room file. Check processing in the editor.'
   const note = file.metadata?.fieldNote
   return typeof note === 'string' ? note : ''
+}
+
+export interface RoomDownload {
+  type: string
+  url: string
+  label: string
+  description: string
+}
+
+// A job may include links unrelated to this scan. Only offer the known
+// first-party file paths from the latest successful job of each kind.
+export function roomDownloads(primary: string, scanId: string, jobs: RoomJob[]): RoomDownload[] {
+  const completed = jobs
+    .filter((j) => j.scanId === scanId && j.status === 'completed' && j.outcome !== 'skipped')
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+  const room = completed.find((j) => j.type === 'room-reconstruct' && roomArtifact(j, primary + '/room.glb'))
+  const train = completed.find((j) => j.type === 'splat-train')
+  const finish = completed.find((j) => j.type === 'splat-finish')
+  const base = primary.slice(0, -4)
+  const downloads: RoomDownload[] = []
+  function offer(job: RoomJob | undefined, type: string, url: string, label: string, description: string) {
+    if (job?.artifacts?.some((file) => file.type === type && file.url === url))
+      downloads.push({ type, url, label, description })
+  }
+  offer(room, 'room-obj', primary + '/room.obj.zip', 'OBJ · ZIP', 'Mesh and materials for 3D tools')
+  offer(room, 'room-fbx', primary + '/room.fbx', 'FBX', 'Mesh for animation and game engines')
+  offer(room, 'room-usdz', primary + '/room.usdz', 'USDZ', 'Preview the room on Apple devices')
+  offer(train, 'splat-ply', base + '.splat.ply', 'Gaussian splat · PLY', 'Trained scene for a splat viewer')
+  offer(finish, 'splat-sog', base + '.sog', 'Gaussian splat · SOG', 'Optimized for the web')
+  offer(
+    finish,
+    'splat-compressed',
+    base + '.compressed.ply',
+    'Compressed splat · PLY',
+    'Compact Gaussian scene',
+  )
+  offer(
+    room,
+    'room-capture',
+    primary + '/capture.zip',
+    'Calibrated capture · ZIP',
+    'Private JPEG copies and camera poses. Images may be resized.',
+  )
+  return downloads
 }

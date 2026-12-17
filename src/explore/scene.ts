@@ -1,3 +1,5 @@
+import { Walk, type Marker } from './walk'
+import type { Track } from '../shared/object-tracks.ts'
 import { roomCutaway } from './cutaway'
 import { hideDepthLayer } from '../viewer/layer-rows'
 import * as T from 'three'
@@ -5,6 +7,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { outline, type Space, type Anchor } from './model'
 
+export type Shading = 'original' | 'clay' | 'wire'
 export type Style = 'room' | 'points' | 'bounds'
 export type Section = 'open' | 'full' | 'ceiling'
 const vector = (xyz: number[]) => new T.Vector3().fromArray(xyz)
@@ -121,6 +124,13 @@ export class Scene {
   private camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 500)
   private controls = new OrbitControls(this.camera, this.renderer.domElement)
   private scene = new T.Scene()
+  readonly walk: Walk
+  private original = new Map<T.Mesh, T.Material | T.Material[]>()
+  private clay = new T.MeshStandardMaterial({ color: 0xcbd6d7, side: T.DoubleSide, flatShading: true })
+  private wireframe = new T.MeshBasicMaterial({ color: 0x87cfc4, wireframe: true })
+  private sun = new T.DirectionalLight(0xfff6ea, 1.6)
+  private trail = new T.Group()
+  private active?: Track
   private marks = new T.Group()
   private shaders: T.ShaderMaterial[] = []
   private width = 1
@@ -145,8 +155,17 @@ export class Scene {
     private container: HTMLElement,
     private space: Space,
     private pick: (a: Anchor) => void,
+    marker: (p?: Marker) => void,
   ) {
     const canvas = this.renderer.domElement
+    this.walk = new Walk(space, canvas, (p) => {
+      this.controls.enabled = !p
+      marker(p)
+      this.draw()
+    })
+    this.sun.position.set(3, 5, -2)
+    this.sun.visible = false
+    this.scene.add(this.sun, this.trail)
     canvas.setAttribute('aria-label', 'Drag to orbit, scroll to zoom, or select an object')
     this.container.append(canvas)
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
@@ -177,7 +196,7 @@ export class Scene {
         (2 * (e.clientX - rect.left)) / rect.width - 1,
         1 - (2 * (e.clientY - rect.top)) / rect.height,
       ),
-      this.camera,
+      this.walk.pose ? this.walk.camera : this.camera,
     )
     let best = Infinity,
       match: Anchor | undefined
@@ -206,6 +225,7 @@ export class Scene {
       target: this.controls.target.clone(),
       zoom: this.camera.zoom,
       top: this.flyover,
+      walk: this.walk.pose,
     }
   }
   restore(pose: ReturnType<Scene['pose']>) {
@@ -213,6 +233,7 @@ export class Scene {
     this.controls.target.copy(pose.target)
     this.camera.zoom = pose.zoom
     this.flyover = pose.top
+    if (pose.walk) this.walk.set(pose.walk)
     this.controls.update()
     this.resize()
   }
@@ -274,6 +295,58 @@ export class Scene {
     }
     this.scene.add(model)
     this.resize()
+  }
+  shade(style: Shading) {
+    this.sun.visible = style === 'clay'
+    this.view?.traverse((mesh) => {
+      if (!(mesh instanceof T.Mesh)) return
+      if (!this.original.has(mesh)) this.original.set(mesh, mesh.material)
+      mesh.material =
+        style === 'original' ? this.original.get(mesh)! : style === 'clay' ? this.clay : this.wireframe
+    })
+    this.draw()
+  }
+  // Only the marker transform changes during playback. Never synthesize a
+  // position between observations or a path between separately tracked IDs.
+  track(track?: Track, index = 0, isolate = false) {
+    if (!this.view) return
+    this.view.visible = !isolate
+    this.marks.visible = !track
+    if (track !== this.active) {
+      free(this.trail)
+      this.trail.clear()
+      this.active = track
+      if (track) {
+        const box = wire({
+          id: track.id,
+          role: 'object',
+          tag: track.label,
+          center: [0, 0, 0],
+          size: [1, 1, 1],
+          rotation: [],
+          nodeName: '',
+          boundary: '',
+        })
+        this.trail.add(box)
+        if (track.observations.length > 1) {
+          const points = track.observations.map((o) => vector(o.center))
+          const path = new T.Line(
+            new T.BufferGeometry().setFromPoints(points),
+            new T.LineBasicMaterial({ color: 0xffbd61, transparent: true, depthTest: false }),
+          )
+          path.renderOrder = 9
+          this.trail.add(path)
+        }
+      }
+    }
+    if (track) {
+      const marker = this.trail.children[0],
+        o = track.observations[index]
+      marker.position.fromArray(o.center)
+      marker.scale.fromArray(o.size)
+      marker.quaternion.fromArray(o.rotation).normalize()
+    }
+    this.draw()
   }
   select(a?: Anchor) {
     free(this.marks)
@@ -354,31 +427,39 @@ export class Scene {
     this.camera.top = this.span / 2
     this.camera.bottom = -this.camera.top
     this.camera.updateProjectionMatrix()
+    this.walk.camera.aspect = ratio
+    this.walk.camera.updateProjectionMatrix()
     this.renderer.setSize(this.width, this.height, false)
     this.draw()
   }
   private draw = () => {
     if (this.disposed) return
     const d = this.camera.position.clone().sub(this.controls.target).normalize()
-    for (const cut of this.wallCuts) cut(this.clipped, d)
-    if (!this.wallCuts.length && this.clipped && d.x * d.x + d.z * d.z > 0.001) {
+    const clipped = this.clipped && !this.walk.pose
+    for (const cut of this.wallCuts) cut(clipped, d)
+    if (!this.active && !this.wallCuts.length && clipped && d.x * d.x + d.z * d.z > 0.001) {
       const n = this.clip.normal.set(-d.x, 0, -d.z).normalize()
       this.clip.constant =
         -n.dot(this.controls.target) + 0.23 * (Math.abs(n.x) * this.extent.x + Math.abs(n.z) * this.extent.z)
       this.renderer.clippingPlanes = [this.clip]
     } else this.renderer.clippingPlanes = []
-    if (this.roof) this.renderer.clippingPlanes.push(this.roof)
+    if (this.roof && !this.walk.pose) this.renderer.clippingPlanes.push(this.roof)
     for (const shader of this.shaders) {
       shader.uniforms.facing.value.set(d.x, d.z)
       shader.uniforms.diameter.value =
         this.dots * this.renderer.getPixelRatio() * Math.min(2, Math.sqrt(this.camera.zoom))
     }
-    this.renderer.render(this.scene, this.camera)
+    this.renderer.render(this.scene, this.walk.pose ? this.walk.camera : this.camera)
   }
   dispose() {
     this.disposed = true
     this.observer.disconnect()
     this.controls.dispose()
+    for (const [mesh, material] of this.original) mesh.material = material
+    this.original.clear()
+    this.sun.dispose()
+    this.clay.dispose()
+    this.wireframe.dispose()
     free(this.scene)
     this.renderer.dispose()
     this.renderer.forceContextLoss()

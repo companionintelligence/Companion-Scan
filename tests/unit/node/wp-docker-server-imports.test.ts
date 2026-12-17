@@ -130,7 +130,7 @@ test('the server image includes the separately launched room worker, its imports
   const dockerfile = readFileSync(join(ROOT, 'Dockerfile'), 'utf8')
   const entry = 'scripts/reconstruct-room.mjs'
   const copied = copiedPaths(dockerfile)
-  for (const path of [entry, 'scripts/room-field.py', 'scripts/simulator-nerf/field.py']) {
+  for (const path of [entry, 'scripts/room-field.py', 'scripts/simulator-nerf/field.py', 'scripts/wildtrack3d.py', 'scripts/room-export.py']) {
     assert.ok(copied.files.includes(path), path)
   }
   assert.deepEqual(uncopiedImports(dockerfile, [entry], readFromDisk), [])

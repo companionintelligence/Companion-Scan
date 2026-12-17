@@ -272,7 +272,9 @@ export class XrSessionPanel {
         .filter((text) => text !== '')
       : []
     const status = (doc.getElementById('status-text')?.textContent ?? '').split('\n')[0]!.replace(/^[•\s]+/, '').trim()
-    const sweepHint = doc.getElementById('room-sweep-hint')?.textContent?.trim()
+    const cue = doc.getElementById('room-sweep-hint')?.textContent?.trim()
+    const arc = doc.getElementById('room-arc-progress')
+    const sweepHint = [cue, arc && !arc.hidden ? arc.textContent : null].filter(Boolean).join(' · ')
     const counts = doc.getElementById('room-plane-counts')
     const roomPlanes = counts && !counts.hidden ? counts.textContent : null
     const sent = Number.parseInt(doc.getElementById('stream-count')?.textContent ?? '', 10)
