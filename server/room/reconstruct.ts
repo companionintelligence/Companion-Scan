@@ -1,0 +1,89 @@
+/** Run the bounded room reconstruction outside the HTTP process. The job pump
+ * owns cancellation and session deletion. Only the final GLB survives. */
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { REPO_ROOT } from '../repo-root.ts'
+import { runWithDeadline } from '../run_with_deadline.ts'
+
+export const ROOM_SUFFIX = '.room-model.bin'
+export function roomFile(filename: string): string {
+  if (!/^[^./\\\x00-\x1f\x7f][^/\\\x00-\x1f\x7f]*\.glb$/.test(filename)) throw Error('Invalid scan file')
+  return filename.slice(0, -4) + ROOM_SUFFIX
+}
+
+type RoomStats = {
+  version: 1
+  source: 'mesh' | 'planes' | 'points' | 'field'
+  field: boolean
+  fieldNote: string
+  points: number
+  triangles: number
+  cameras: number
+  photo: number
+  estimated: number
+  missing: number
+}
+export async function reconstructRoom(options: {
+  scansDir: string
+  filename: string
+  sessionDir?: string
+  metadata: Record<string, unknown>
+  signal?: AbortSignal
+}): Promise<RoomStats> {
+  const { scansDir, filename, sessionDir, metadata, signal } = options
+  const target = join(scansDir, roomFile(filename))
+  signal?.throwIfAborted()
+  const workspace = await mkdtemp(join(scansDir, '.room-work-'))
+  try {
+    // No user supplied paths, commands or arbitrary sidecar fields in the worker's input.
+    const { sceneGraph, roomMesh, frameEpochs, qualitySummary, detections, frameTags, arRunId, walk, scaleKind } =
+      metadata
+    await writeFile(
+      join(workspace, 'input.json'),
+      JSON.stringify({
+        filename,
+        sessionDir,
+        sceneGraph,
+        roomMesh,
+        frameEpochs,
+        qualitySummary,
+        detections,
+        frameTags,
+        arRunId,
+        scaleKind: typeof scaleKind === 'string' ? scaleKind.slice(0, 40) : undefined,
+        walk: { arRunId: (walk as { arRunId?: unknown } | undefined)?.arRunId },
+      }),
+      { mode: 0o600 },
+    )
+    const child = await runWithDeadline(
+      process.execPath,
+      {
+        args: [fileURLToPath(new URL('scripts/reconstruct-room.mjs', REPO_ROOT)), workspace],
+        stdout: 'piped',
+        stderr: 'piped',
+        processGroup: true,
+      },
+      45 * 60_000,
+      undefined,
+      signal,
+    )
+    signal?.throwIfAborted()
+    if (!child.success || child.timeoutReason) {
+      const reason = await readFile(join(workspace, 'problem.txt'), 'utf8').catch(() => null)
+      if (reason) throw Error(reason)
+      if (child.timeoutReason) throw Error('Room reconstruction timed out. Try a shorter capture.')
+      throw Error('Room reconstruction could not finish. Check the scan geometry and camera data.')
+    }
+    const result = JSON.parse(await readFile(join(workspace, 'summary.json'), 'utf8')) as RoomStats
+    const file = join(workspace, 'room.glb')
+    const stat = await lstat(file)
+    if (result.version !== 1 || !stat.isFile() || stat.size < 40 || stat.size > 96 * 1024 * 1024)
+      throw Error('The room model is too large or incomplete. Try a shorter walk.')
+    signal?.throwIfAborted()
+    await rename(file, target)
+    return result
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+}

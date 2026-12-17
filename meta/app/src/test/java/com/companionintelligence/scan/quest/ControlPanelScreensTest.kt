@@ -18,6 +18,12 @@ import com.companionintelligence.scan.quest.auth.PortalSignIn
 import com.companionintelligence.scan.quest.auth.WebPairing
 import com.companionintelligence.scan.quest.capture.CaptureAngles
 import com.companionintelligence.scan.quest.qr.QrView
+import com.companionintelligence.scan.quest.pose.Quat
+import com.companionintelligence.scan.quest.pose.RigidPose
+import com.companionintelligence.scan.quest.pose.Vec3
+import com.companionintelligence.scan.quest.scene.RoomCapture
+import com.companionintelligence.scan.quest.scene.RoomMesh
+import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.SceneQuestion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -839,18 +845,155 @@ class ControlPanelScreensTest {
         assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
     }
 
+    private fun questPlanes(window: Boolean = false): List<RoomPlane> {
+        val floor = listOf(Vec3.ZERO, Vec3.X * 4.0, Vec3(4.0, 0.0, 3.0), Vec3.Z * 3.0)
+        val ceiling = floor.map { it + Vec3.Y * 2.6 }
+        return buildList {
+            add(RoomPlane(-1, "Floor", floor))
+            add(RoomPlane(-2, "Ceiling", ceiling))
+            for (i in floor.indices) {
+                val j = (i + 1) % floor.size
+                add(RoomPlane(-3L - i, "Wall", listOf(floor[i], floor[j], ceiling[j], ceiling[i])))
+            }
+            add(RoomPlane(-7, "Door frame", listOf(
+                Vec3(.5, 0.0, 3.0), Vec3(1.4, 0.0, 3.0), Vec3(1.4, 2.1, 3.0), Vec3(.5, 2.1, 3.0),
+            )))
+            if (window) add(RoomPlane(-8, "Window", listOf(
+                Vec3(4.0, .9, .5), Vec3(4.0, .9, 1.9), Vec3(4.0, 2.0, 1.9), Vec3(4.0, 2.0, .5),
+            )))
+        }
+    }
+
+    private fun questSnapshot(window: Boolean = false) = questPlanes(window).let { planes ->
+        RoomCapture.begin(1, planes)!!.snapshot(1, planes)!!
+    }
+
     @Test
-    fun roomUploadIdentifiesItsServerAndRequiresAFreshDecisionEachTime() {
+    fun meshApprovalIsASeparateGuardedChoiceThatDoesNotCarryOver() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c))
+        val stopped = PanelStatus.snapshot(PanelFixtures.saving())
+        panel.render(stopped)
+        val planes = questPlanes(false)
+        val snapshot = RoomCapture.begin(1, planes)!!.snapshot(1, planes) {
+            RoomMesh.freeze(floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f), intArrayOf(0, 1, 2), RigidPose.IDENTITY)
+        }!!
+        val action = "Add room + 3D mesh"
+        for (choice in listOf("Add room", action, "timeout")) {
+            panel.askAboutRoom(snapshot, PanelFixtures.SERVER)
+            button(root, action).performClick()
+            assertEquals(ControlPanel.Page.ROOM, panel.shownPage)
+            now += 500
+            panel.render(stopped)
+            val (width, height) = lay(root)
+            if (choice == action) {
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                root.draw(Canvas(bitmap))
+                dir.mkdirs()
+                File(dir, "08b-add-room-mesh.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("belongings") })
+            if (choice == "timeout") now += ControlPanel.ROOM_REVIEW_MS
+            press(root, if (choice == "timeout") action else choice)
+        }
+        assertEquals(listOf("room true", "mesh true", "room false"), calls)
+        panel.askAboutRoom(questSnapshot(), PanelFixtures.SERVER)
+        lay(root)
+        assertTrue(shown<View>(root).none { it.contentDescription == action })
+    }
+
+    @Test
+    fun aDelayedTimeoutCannotApproveTheMap() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c))
+        val stopped = PanelStatus.snapshot(PanelFixtures.saving())
+        panel.render(stopped)
+        panel.askAboutRoom(questSnapshot(), PanelFixtures.SERVER)
+        now += ControlPanel.ROOM_REVIEW_MS - 1
+        panel.render(stopped)
+        lay(root)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("REVIEW 1s") })
+        now++
+        press(root, "Add room")
+        assertEquals(listOf("room false"), calls)
+    }
+
+    @Test
+    fun roomOnMainLeadsToALocalMapAndNeverApprovesAnUpload() {
         val c = context()
         val calls = mutableListOf<String>()
         val panel = ControlPanel(Recorder(calls))
         val root = panel.build(c, settings(c))
+        fun save(name: String) {
+            val (width, height) = lay(root)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            dir.mkdirs()
+            File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        val ready = PanelStatus.snapshot(PanelFixtures.ready())
+        panel.render(ready.copy(scene = ControlPanel.Scene(roomAction = "Load room")))
+        save("01h-ready-for-room")
+        press(root, "Load room")
+        assertEquals(listOf("load room"), calls)
+        val map = questPlanes(window = true)
+        val scene = ControlPanel.Scene(
+            roomLoaded = true, roomSurfaces = map,
+            planes = map.map { ControlPanel.SceneItem(it.id.toString(), it.label, "Quest outline") },
+            viewer = RigidPose(Vec3(2.4, 1.6, .8), Quat.IDENTITY),
+        )
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(
+            scene = scene, tags = ControlPanel.Status("chair · cup", ControlPanel.Tone.OK),
+            message = "Choose Add room when you stop.", warning = "Tracking interrupted",
+        )
+        panel.render(live)
+        save("02f-room-coverage")
+        for (expected in listOf("4 walls · ceiling · 2 openings", "Tracking interrupted", "chair · cup")) {
+            val view = shown<android.widget.TextView>(root).single { it.text.contains(expected) }
+            assertTrue(view.lineCount > 0 && (0 until view.lineCount).all { view.layout.getEllipsisCount(it) == 0 })
+        }
+        press(root, "Room map")
+        lay(root)
+        assertEquals(ControlPanel.Page.SCENE, panel.shownPage)
+        assertEquals(1, shown<RoomMapView>(root).size)
+        press(root, "3 · Wall")
+        save("11d-quest-map")
+        assertEquals("scene null -3", calls.last())
+        panel.render(live.copy(scene = scene.copy(roomIssue = "Tracking reset. Reload the room and rescan.")))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Tracking reset") })
+        panel.render(live.copy(scene = ControlPanel.Scene(roomIssue = "Map lost.")))
+        assertTrue(shown<RoomMapView>(root).isEmpty())
+        press(root, "Stop scan")
+        assertEquals("stop", calls.last())
+        assertFalse(calls.any { it.startsWith("room ") })
+    }
+
+    @Test
+    fun roomUploadIdentifiesItsServerAndRequiresAFreshDecisionEachTime() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c))
         panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
-        panel.askAboutRoom(7, "https://scan.example.org:5173/")
+        panel.askAboutRoom(questSnapshot(), "https://scan.example.org:5173/")
+        assertFalse(button(root, "Add room").isEnabled)
+        button(root, "Add room").performClick()
+        assertEquals(ControlPanel.Page.ROOM, panel.shownPage)
+        assertTrue(calls.isEmpty())
+        now += 500
+        panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
         val (width, height) = lay(root)
+        assertTrue(button(root, "Add room").isEnabled)
+        assertEquals(1, shown<RoomMapView>(root).size)
         val text = shown<android.widget.TextView>(root).joinToString { it.text }
         assertTrue(text.contains("REVIEW"))
         assertTrue(text.contains("7 mapped surfaces"))
+        assertTrue(text.contains("4 walls · ceiling"))
+        assertTrue(text.contains("1 door · 0 windows"))
         assertTrue(text.contains("https://scan.example.org:5173/"))
         assertTrue(text.contains("45 seconds"))
         assertTrue(calls.isEmpty())
@@ -861,9 +1004,13 @@ class ControlPanelScreensTest {
         press(root, "Skip room")
         assertEquals(listOf("room false"), calls)
         assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
-        panel.askAboutRoom(8, "https://other.example.org/")
+        panel.askAboutRoom(questSnapshot(window = true), "https://other.example.org/")
+        assertFalse(button(root, "Add room").isEnabled)
+        now += 500
+        panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
         lay(root)
         assertTrue(shown<android.widget.TextView>(root).none { it.text.contains("scan.example.org") })
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("1 door · 1 window") })
         press(root, "Add room")
         assertEquals(listOf("room false", "room true"), calls)
         assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
@@ -1177,8 +1324,8 @@ class ControlPanelScreensTest {
             calls += "save map"
         }
 
-        override fun onRoomDecision(add: Boolean) {
-            calls += "room $add"
+        override fun onRoomDecision(add: Boolean, includeMesh: Boolean) {
+            calls += if (includeMesh) "mesh $add" else "room $add"
         }
 
         override fun onConsent(allowed: Boolean) {

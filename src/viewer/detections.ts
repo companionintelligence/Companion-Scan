@@ -7,6 +7,12 @@
  */
 import * as THREE from 'three'
 
+/** A textured detection carries its own surface. A generic library model would replace that capture on approach. */
+export function hasCaptureTexture(mesh: THREE.Mesh): boolean {
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+  return materials.some(material => 'map' in material && material.map instanceof THREE.Texture)
+}
+
 /**
  * Find the mesh carrying a labelled detection's geometry.
  *

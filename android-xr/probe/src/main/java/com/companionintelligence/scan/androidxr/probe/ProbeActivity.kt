@@ -21,9 +21,11 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
+import com.companionintelligence.scan.quest.capture.CaptureSweep
 import com.companionintelligence.scan.quest.capture.RateGate
 import com.companionintelligence.scan.quest.capture.YuvFrame
 import com.companionintelligence.scan.quest.pose.CameraClock
+import com.companionintelligence.scan.quest.pose.CoordinateConversions
 import com.companionintelligence.scan.quest.pose.EpochTracker
 import com.companionintelligence.scan.quest.pose.PoseRingBuffer
 import com.companionintelligence.scan.quest.upload.KeyframeMeta
@@ -88,6 +90,7 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
     @Volatile private var facts: CameraFacts? = null
     @Volatile private var intrinsics: CameraFacts.StreamIntrinsics? = null
     @Volatile private var recording = false
+    @Volatile private var sweep = CaptureSweep()
     private var started = false
     @Volatile private var stopped = false
     private var startedAtUnixMs = 0L
@@ -337,18 +340,28 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
         }
         val index = nextIndex
         val capturedAt = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - frame.realtimeNs) / 1_000_000
+        val epoch = epochs.epochAt(frame.realtimeNs)
+        if (epoch != epochs.current() || epoch != epochs.epochAt(frame.realtimeNs - 50_000_000L)) {
+            keyframeOutcomes[frame.cameraTimestampNs] = "not written: tracking changed during pose pairing"
+            return
+        }
         val meta = KeyframeMeta(
             index = index,
             timestampMs = frame.realtimeNs / 1e6,
             capturedAtUnixMs = capturedAt,
             pose = pose,
-            epoch = epochs.epochAt(frame.realtimeNs),
+            epoch = epoch,
             intrinsics = grid,
             sourceWidth = f.stream.width,
             sourceHeight = f.stream.height,
+            distortion = f.distortion,
         ).toJson()
         try {
             r.writeKeyframe(index, encodeJpeg(frame), meta)
+            // The shared guidance uses the Quest scene convention (+Z forward).
+            sweep = sweep.including(
+                CoordinateConversions.companionScanToSpatial(pose), epoch, frame.realtimeNs / 1e6, grid,
+            )
             nextIndex = index + 1
             keyframeOutcomes[frame.cameraTimestampNs] = RecordingFormat.keyframeFileName(index)
         } catch (e: IOException) {
@@ -426,7 +439,11 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
         } else {
             ""
         }
-        status.text = lines.joinToString("\n") + live
+        val guide = when {
+            !recording || stopped || intrinsics == null -> ""
+            else -> (sweep.takeIf { it.epoch == epochs.current() } ?: CaptureSweep()).nextView() + "\n\n"
+        }
+        status.text = guide + lines.joinToString("\n") + live
     }
 
     private fun granted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED

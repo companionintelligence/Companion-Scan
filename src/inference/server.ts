@@ -11,7 +11,7 @@
 // router.ts's import of inferViaServer, and Node's ESM loader needs the real
 // specifier.
 import { normalizeDetections, parseDetections } from './prompt.ts'
-import type { RawDetection } from './prompt'
+import type { CaptureProfile, RawDetection } from './prompt'
 import { apiBase, apiUrl, isNativeShell } from '../shared/api-base.ts'
 
 const MAX_ATTEMPTS = 3
@@ -82,9 +82,9 @@ function classifyHttpError(status: number, bodyText: string): { error: InferServ
   }
 }
 
-export async function inferViaServer(imageBlob: Blob): Promise<RawDetection[]> {
+export async function inferViaServer(imageBlob: Blob, profile: CaptureProfile = 'home'): Promise<RawDetection[]> {
   try {
-    return await postForDetections(imageBlob)
+    return await postForDetections(imageBlob, profile)
   } catch (error) {
     // An app's pages come out of the app itself, so with no Scan server saved it was the app that was asked, and
     // what came back says less than that. A shell run against a dev server gets its answer and never lands here.
@@ -93,9 +93,11 @@ export async function inferViaServer(imageBlob: Blob): Promise<RawDetection[]> {
   }
 }
 
-async function postForDetections(imageBlob: Blob): Promise<RawDetection[]> {
+async function postForDetections(imageBlob: Blob, profile: CaptureProfile): Promise<RawDetection[]> {
   const form = new FormData()
   form.append('image', imageBlob, 'capture.jpg')
+  // Keep the original wire format for the default. The server validates the other built-in names.
+  if (profile !== 'home') form.append('profile', profile)
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     let failure: { error: InferServerError; retry: boolean }
@@ -109,7 +111,6 @@ async function postForDetections(imageBlob: Blob): Promise<RawDetection[]> {
 
       if (response.ok) {
         const json = (await response.json()) as unknown
-        console.log('[server-client] Raw /infer response:', JSON.stringify(json).slice(0, 500))
         if (Array.isArray(json)) return normalizeDetections(json)
 
         // Some responses wrap in { detections: [...] }

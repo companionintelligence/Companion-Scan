@@ -19,6 +19,7 @@ namespace AuraScanner.CoreHarness
         {
             PoseConventionChecks();
             KeyframeScheduleChecks();
+            RoomGuideChecks();
             KeyframeRecordChecks();
             UploadPolicyChecks();
             FrameOrientationChecks();
@@ -177,6 +178,63 @@ namespace AuraScanner.CoreHarness
             var schedule = new KeyframeSchedule(min, max, 0.05f, 5f);
             schedule.ShouldCapture(0f, Still());
             return schedule;
+        }
+
+        private static void RoomGuideChecks()
+        {
+            PoseF Pitch(double degrees, float x = 0)
+            {
+                double half = degrees * Math.PI / 360;
+                return new PoseF(x, 1.6f, 0, (float)Math.Sin(half), 0, 0, (float)Math.Cos(half));
+            }
+            var guide = new RoomGuide();
+            Check(!RoomGuide.Valid(default) && !RoomGuide.Valid(At(float.NaN, 0, 0)), "reject invalid poses");
+            guide.Accepted(Pitch(-50));
+            Check(guide.NextView.Contains("ceiling"), "right-handed pitch down");
+            guide.Accepted(Pitch(50));
+            Check(guide.NextView.Contains("wall"), "right-handed pitch up");
+            guide.Accepted(Yaw(0));
+            guide.Accepted(Yaw(-45));
+            guide.Accepted(Yaw(0));
+            Check(guide.NextView.Contains("left"), "nearest missing view");
+            for (int i = 0; i < 8; i++) guide.Accepted(Yaw(45 * i));
+            Check(guide.NextView.Contains("sideways"), "turning alone yields no baseline");
+            guide.Accepted(At(.4f, 0, 0));
+            Check(guide.NextView.Contains("table tops"), "request another floor view");
+            guide.Accepted(Pitch(-50, .4f));
+            Check(guide.NextView.Contains("ceiling"), "request another ceiling view");
+            guide.Accepted(Pitch(50, .4f));
+            Check(guide.NextView.Contains("waist-high"), "cover mid-level furniture");
+            guide.Accepted(Pitch(-15, .4f));
+            Check(guide.NextView.Contains("starting corner"), "close the loop");
+
+            PoseF Centered(int i)
+            {
+                float x = i * .08f;
+                double half = Math.Atan2(x, 2) * .5;
+                return new PoseF(x, 1.5f, 0, 0, (float)Math.Sin(half), 0, (float)Math.Cos(half));
+            }
+            var lens = new FrameIntrinsics { Width = 800, Height = 800, FovYDeg = 65 };
+            for (int i = 0; i < 7; i++) guide.Accepted(Centered(i), i * 500, lens);
+            Check(guide.NextView.Contains("7/8") && !guide.ArcComplete, "request sustained overlap");
+            lens.FovYDeg = 50;
+            guide.Accepted(Centered(7), 3500, lens);
+            Check(guide.ArcViews == 1 && guide.NextView.Contains("again"), "restart on lens change");
+            guide.Accepted(Centered(0), 8000, lens);
+            Check(guide.ArcViews == 1, "restart after long gap");
+            for (int i = 1; i < 8; i++) guide.Accepted(Centered(i), 8000 + i * 500, lens);
+            Check(guide.ArcComplete && guide.NextView.Contains("starting corner"), "converging views");
+            var pan = new RoomGuide();
+            for (int i = 0; i < 12; i++) pan.Accepted(Yaw(i * 5), i * 500, lens);
+            Check(!pan.ArcComplete, "a pan provides no parallax");
+
+            var schedule = new KeyframeSchedule();
+            Check(schedule.ShouldCapture(0, Still(), 0), "begin room pass");
+            Check(!schedule.ShouldCapture(.44f, Yaw(15), 1), "limit dense rate");
+            Check(schedule.ShouldCapture(.45f, Yaw(15), 1), "short overlapping turns");
+            Check(schedule.ShouldCapture(.95f, At(.18f, 0, 0), 299), "last dense view");
+            Check(!schedule.ShouldCapture(1.5f, Still(), 300), "return to normal cadence");
+            Check(!Primed().ShouldCapture(.45f, Yaw(15), 1), "respect configured intervals");
         }
 
         private static void KeyframeScheduleChecks()

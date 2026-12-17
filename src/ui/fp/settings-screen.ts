@@ -8,6 +8,7 @@
  * session); photos for 3D (the scanner's consent and its ledger of sent walks); the scans kept on the phone; and the
  * device's own answers: the geocode answer, the theme, the inference mode, Auto photos and Suggest the nearest place.
  */
+import type { CaptureProfile } from '../../inference/prompt.ts'
 import { serverHost } from '../../capture/keyframe-consent.ts'
 import { browserConsentStorage } from '../../geo/consent.ts'
 import { GEOCODER_HOST, saveGeocodeAnswer, savedGeocodeAnswer } from '../../geo/geocode-consent.ts'
@@ -113,6 +114,7 @@ export interface SettingsScreenOptions {
     /** The AI model this browser names things with. Null where it can't. */
     model: DeviceModelSource | null
   } | null
+  profile: { get(): CaptureProfile, set(value: CaptureProfile): void }
   autoPhotos: { on(): boolean, set(on: boolean): void }
   /** This walk's frame heading with its north (123° magnetic), or null: a row in Developer tools. */
   frameHeading?(): string | null
@@ -223,6 +225,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     theme: readThemeChoice(safeRead(THEME_KEY)),
     version: null,
     naming: namingNow(),
+    profile: options.profile.get(),
     autoPhotos: options.autoPhotos.on(),
     frameHeading: options.frameHeading?.() ?? null,
   }
@@ -238,6 +241,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     location: { suggestNearest: readSuggestNearest(), lookUp: savedGeocodeAnswer(browserConsentStorage(), GEOCODER_HOST) === true },
     theme: readThemeChoice(safeRead(THEME_KEY)),
     naming: namingNow(),
+    profile: options.profile.get(),
     autoPhotos: options.autoPhotos.on(),
     frameHeading: options.frameHeading?.() ?? null,
   })
@@ -345,6 +349,10 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     },
     setTheme: (choice: ThemeChoice) => {
       saveThemeChoice(choice)
+      show(local())
+    },
+    setProfile: (profile) => {
+      options.profile.set(profile)
       show(local())
     },
     setNaming: (where) => {

@@ -47,6 +47,10 @@ The page is called Companion Scan Editor.
 - Q: What does a scan in no room go by? A: its own name, in the jobs line as in Show. (2026-12-17)
 - Q: An empty place? A: the row is away apart from Show, whose More layers opens a splat from a file or a link. (2026-12-17)
 - Q: Help and Account in a narrow window? A: behind More, under 1100 px. (2026-12-17)
+- Q: The bar of views that came to `main` meanwhile (3D space, Objects, Floor plan, Timeline, Visual layer, 4D playback, NeRF
+  views, Explore 3D rooms)? A: the first four are Plan, the Things list and the Scans list, so their buttons go. Visual layer
+  is **One layer alone** in Show, with its dot size, its cutaway and the 4D playback. NeRF views is **Rendered views** on the
+  scan's page, next to Scan results. Explore 3D rooms and Open a room file are under the place's name. (2026-12-17)
 
 ## Files impacted
 

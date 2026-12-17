@@ -41,6 +41,7 @@ import com.companionintelligence.scan.quest.scene.SceneSpeech
 import com.companionintelligence.scan.quest.scene.roomJson
 import com.companionintelligence.scan.quest.scene.RoomCapture
 import com.companionintelligence.scan.quest.scene.RoomSnapshot
+import com.companionintelligence.scan.quest.scene.structure
 import com.companionintelligence.scan.quest.scene.intersection
 import com.companionintelligence.scan.quest.scene.overlayMarks
 import com.meta.spatial.mruk.MRUKFeature
@@ -391,8 +392,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val now = SystemClock.uptimeMillis()
         if (::capture.isInitialized && now - lastOverlayMs >= 100L) {
             lastOverlayMs = now
-            val eye = lastPose
-            if (eye != null) room.update(now, eye.position)
+            val eye = freshHead()
+            if (eye != null) room.update(now, eye.position) else room.invalidate()
             val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
             overlay?.update(frame, selection, room.planes)
             if (frame != null && now - lastOverlayLogMs >= 2000L) {
@@ -798,12 +799,14 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
     }
 
+    private fun freshHead() = lastPose?.takeIf {
+        SystemClock.elapsedRealtimeNanos() - lastPoseNs in -100_000_000L..500_000_000L
+    }
+
     /** Refresh containment at each end of a walk. Do not attach stale outlines after losing the viewer pose. */
     private fun trackedPlanes(): List<RoomPlane> {
-        val head = lastPose ?: return emptyList()
-        if (!room.permitted() || SystemClock.elapsedRealtimeNanos() - lastPoseNs !in -100_000_000L..500_000_000L) {
-            return emptyList()
-        }
+        val head = freshHead() ?: return emptyList()
+        if (!room.permitted()) return emptyList()
         room.update(SystemClock.uptimeMillis(), head.position, force = true)
         return room.planes
     }
@@ -814,30 +817,35 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val atStart = captureRoom
         captureRoom = null
         val upload = uploader.status()
-        val map = atStart?.snapshot(epochs.current(), trackedPlanes())
+        val map = atStart?.snapshot(epochs.current(), trackedPlanes(), room::freezeMesh)
         if (map != null && upload.server != null && uploader.busy()) {
             // Keep the same authenticated uploader generation open as its last frames drain.
             roomQuestion = map
             panel.render(snapshot())
-            panel.askAboutRoom(map.count, upload.server.toString())
-            main.postDelayed(skipRoom, 45_000)
+            panel.askAboutRoom(map, upload.server.toString())
+            main.postDelayed(skipRoom, ControlPanel.ROOM_REVIEW_MS)
             return
         }
         uploader.finish()
-        message = if (atStart != null && map == null) "Room skipped. Check tracking and scan in one room."
-            else "Capture stopped."
+        message = when {
+            atStart != null && map == null -> "Room skipped. Reload the room and scan again without recentering."
+            atStart != null -> "Room skipped. Check the upload status."
+            upload.server != null -> "No room attached. Load room before the next scan for a floor plan."
+            else -> "Capture stopped."
+        }
     }
 
-    override fun onRoomDecision(add: Boolean) {
+    override fun onRoomDecision(add: Boolean, includeMesh: Boolean) {
         val map = roomQuestion ?: return
         roomQuestion = null
         main.removeCallbacks(skipRoom)
-        val approved = map.approve(add, epochs.current(), room.permitted())
+        val approved = map.approve(add, epochs.current(), room.permitted(), includeMesh)
         uploader.finish(approved)
         message = when {
-            !add -> "Room skipped."
+            !add -> "Room skipped. No outlines shared."
             approved == null -> "Room skipped. Check tracking and room access."
-            else -> "Capture stopped."
+            // The server receipt is the only source of confirmation. Upload reports progress until then.
+            else -> null
         }
         panel.show(ControlPanel.Page.MAIN)
         panel.render(snapshot())
@@ -1318,7 +1326,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         if (picked != null) Log.i(TAG, if (selection!! > 0) "scene: selected box" else "scene: selected plane")
     }
 
-    private fun sceneForPanel(scanning: Boolean): ControlPanel.Scene {
+    private fun sceneForPanel(scanning: Boolean, uploading: Boolean): ControlPanel.Scene {
         val current = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
         val history = capture.sceneGraph.history().asReversed()
         val samples = if (scanning) history.filter { it.timestampNs != current?.timestampNs } + listOfNotNull(current)
@@ -1337,15 +1345,31 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         if (scanning && current == null && frames.isNotEmpty()) {
             frames.add(ControlPanel.SceneFrame(frames.last().index + 1, emptyList()))
         }
+        val viewer = freshHead()
+        val mapped = if (viewer != null && room.loaded && room.permitted()) room.planes else emptyList()
+        val walk = captureRoom
         return ControlPanel.Scene(
             frames = frames,
-            planes = room.planes.map { plane ->
+            roomLoaded = room.loaded,
+            roomSurfaces = mapped.structure(),
+            viewer = viewer,
+            roomIssue = when {
+                scanning && !uploading -> "Local only. No room upload."
+                scanning && walk == null -> "No map for this walk. Load room before Start."
+                scanning -> walk?.mismatch(epochs.current(), mapped)
+                room.loaded && viewer == null -> "Waiting for tracking. Look around."
+                room.loaded && mapped.none { it.label == "Floor" || it.label == "Wall" } ->
+                    if (mapped.isEmpty()) room.status else "No floor or walls. Check Space Setup."
+                else -> null
+            },
+            planes = mapped.map { plane ->
                 val path = plane.corners
                 val length = path.indices.sumOf { (path[it] - path[(it + 1) % path.size]).length() }
                 val perimeter = String.format(Locale.US, "%.2f m perimeter", length)
-                ControlPanel.SceneItem(plane.id.toString(), plane.label, "Quest Space Setup · $perimeter")
+                val source = if (plane.extentOnly) "Quest bounds" else "Quest outline"
+                ControlPanel.SceneItem(plane.id.toString(), plane.label, "$source · $perimeter")
             },
-            status = if (scanning && room.planes.isEmpty()) "2D outlines · no depth" else room.status,
+            status = if (scanning && mapped.isEmpty()) "2D outlines · no depth" else room.status,
             sessionId = sceneGeneration.toString(),
             roomAction = if (scanBusy()) null else room.action,
             voiceAvailable = speech.available,
@@ -1403,7 +1427,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 stylus = stylus,
                 mxInk = mxInkFinding,
             ),
-        ).copy(scene = sceneForPanel(c.capturing))
+        ).copy(scene = sceneForPanel(c.capturing, c.uploading))
     }
 
     internal companion object {

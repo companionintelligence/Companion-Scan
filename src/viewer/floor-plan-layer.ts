@@ -18,13 +18,10 @@
  * own section under Advanced on a scan's page (viewer.html, `#floor-plan-section`) and its walls are drawn on Plan
  * (./schematic-map.ts reads them) when the scan has no wall planes of its own.
  *
- * Pure apart from the `fetcher` it is handed, so a unit test drives it with canned responses. The one import with an
- * effect is ./floor-plan-dxf-link.ts, which in a page shows the DXF download beside the JSON one (and outside a page
- * does nothing).
+ * Pure apart from the `fetcher` it is handed, so a unit test drives it with canned responses.
  */
 import type { FloorPlanManifest, FloorPlanUnits, ScanManifest } from '../world/types.ts'
 import { artifactProblemText, readArtifact, type ArtifactRead } from './artifact-read.ts'
-import './floor-plan-dxf-link.ts'
 import { scanArtifactBase } from './splat-layer.ts'
 import type { SplatJobRequest } from './splat-toolbox.ts'
 
@@ -49,7 +46,7 @@ export function floorPlanJsonUrl(scan: ScanManifest, version?: string): string {
 }
 
 /** The name a download is saved under: the scan's name, else its id, and the file kind. */
-export function floorPlanDownloadName(scan: ScanManifest, kind: 'svg' | 'json'): string {
+export function floorPlanDownloadName(scan: ScanManifest, kind: 'svg' | 'json' | 'dxf'): string {
   return `${scan.name || scan.scanId}.floor-plan.${kind}`
 }
 

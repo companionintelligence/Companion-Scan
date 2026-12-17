@@ -126,6 +126,16 @@ test('every file under src/ that the server imports is copied into the Docker im
   )
 })
 
+test('the server image includes the separately launched room worker, its imports and its Python helpers', () => {
+  const dockerfile = readFileSync(join(ROOT, 'Dockerfile'), 'utf8')
+  const entry = 'scripts/reconstruct-room.mjs'
+  const copied = copiedPaths(dockerfile)
+  for (const path of [entry, 'scripts/room-field.py', 'scripts/simulator-nerf/field.py', 'scripts/wildtrack3d.py', 'scripts/room-export.py']) {
+    assert.ok(copied.files.includes(path), path)
+  }
+  assert.deepEqual(uncopiedImports(dockerfile, [entry], readFromDisk), [])
+})
+
 test('the guard sees what it is there to see: the map tile setting is reached from the server, and each COPY form is read', () => {
   const dockerfile = readFileSync(join(ROOT, 'Dockerfile'), 'utf8')
   const reached = new Set<string>()

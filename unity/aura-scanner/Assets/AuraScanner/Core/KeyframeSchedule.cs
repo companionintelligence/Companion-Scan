@@ -31,13 +31,16 @@ namespace AuraScanner.Core
 
         /// Whether to capture a frame at `time` (seconds on a monotonic clock) with `pose`. When it returns true, the frame
         /// is remembered as the last one. A caller that fails to capture should call Reset.
-        public bool ShouldCapture(float time, PoseF pose)
+        public bool ShouldCapture(float time, PoseF pose, int accepted = -1)
         {
+            // Use the web overlap cadence early in a room walk. Respect custom inspector settings.
+            bool dense = accepted >= 0 && accepted < 300 && _minInterval == 1.2f && _minMove == .30f && _minTurnDegrees == 20f;
             if (!_hasLast) return Record(time, pose);
             float elapsed = time - _lastTime;
-            if (elapsed < _minInterval) return false;
+            if (elapsed < (dense ? .45f : _minInterval)) return false;
             if (elapsed >= _maxInterval) return Record(time, pose);
-            if (DistanceMetres(pose, _last) >= _minMove || AngleDegrees(pose, _last) >= _minTurnDegrees)
+            if (DistanceMetres(pose, _last) >= (dense ? .15f : _minMove) ||
+                AngleDegrees(pose, _last) >= (dense ? 10f : _minTurnDegrees))
             {
                 return Record(time, pose);
             }

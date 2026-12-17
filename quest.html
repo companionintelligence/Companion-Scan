@@ -92,7 +92,7 @@
           location.assign(scannerUrl())
         } catch (e) {
           const name = e && e.name ? e.name : 'Error'
-          say('The camera was not allowed (' + name + ').', 'The scanner can still map the room, but it cannot photograph objects to tag them. Allow the camera in the browser\'s site settings and try again, or start without it.')
+          say('The camera was not allowed (' + name + ').', 'Without camera images, you can preview tracking but cannot capture photos for tags or 3D. Allow the camera in the browser\'s site settings and try again, or start without it.')
           startBtn.disabled = false
           skipLink.hidden = false
         }
@@ -111,12 +111,12 @@
           return
         }
         if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-          say('WebXR AR is available, and this browser offers no camera.', 'The scanner can map the room without one.')
+          say('WebXR AR is available, and this browser offers no camera.', 'Preview tracking only. No photos for tags or 3D.')
           startBtn.hidden = true
           skipLink.hidden = false
           return
         }
-        say('WebXR AR is available.', 'Your browser will ask for camera access before scanning. The camera lets you photograph and tag objects.')
+        say('WebXR AR is available.', 'Allow camera access for photos and tags. With photos on, scan floor and ceiling edges, then show furniture from both sides.')
         startBtn.disabled = false
         startBtn.addEventListener('click', allowCameraThenStart)
       }

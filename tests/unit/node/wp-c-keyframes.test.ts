@@ -713,3 +713,88 @@ test('a camera picture is kept at the native apps\' size, and a video frame at t
   assert.equal(await widthSent(true), 1920)
   assert.equal(await widthSent(false), 1280)
 })
+
+test('photo guidance receives the acknowledged image pose and its original lens, even if the camera moved during encoding', async (t) => {
+  reset()
+  const p = stubProvider(true, 'NORMAL')
+  const live = p.getPose()
+  p.getPose = () => live
+  const s = streamerFor(p)
+  const accepted: Pose[] = []
+  s.onAcceptedView = view => { accepted.push(view.pose) }
+  t.after(() => { releaseHeldUploads(); return s.stop() })
+  t.mock.method(FakeOffscreenCanvas.prototype, 'convertToBlob', async () => {
+    live.position.x = 1
+    live.rotation.x = 0.6
+    p.getCameraFovY = () => 90
+    p.getCameraAspect = () => 2
+    return new Blob(['jpeg'], { type: 'image/jpeg' })
+  })
+  holdingUploads = true
+  await s.start()
+  await tick(s)
+  assert.equal(heldUploads.length, 1)
+  assert.equal(accepted.length, 0)
+  const intrinsics = uploadedMeta[0]!.intrinsics as { fovYDeg: number, aspect: number }
+  assert.equal(intrinsics.fovYDeg, 60)
+  assert.equal(intrinsics.aspect, 1)
+  releaseHeldUploads()
+  await settle()
+  assert.deepEqual(accepted, [uploadedMeta[0]!.pose])
+  assert.equal(accepted[0]!.position.x, 0)
+  assert.equal(accepted[0]!.rotation.x, 0)
+  await tick(s)
+  assert.equal(p.captures, 2, 'the reused pose object did not move the previous trigger')
+})
+
+test('identical camera coordinates after a tracking shift need a new image', async (t) => {
+  reset()
+  const p = epochProvider(1, true)
+  const s = streamerFor(p)
+  t.after(() => s.stop())
+  await s.start()
+  await tick(s)
+  await tick(s)
+  assert.equal(p.captures, 1)
+  p.epoch++
+  await tick(s)
+  await settle()
+  assert.deepEqual(uploadedMeta.map(meta => meta.epoch), [1, 2])
+})
+
+test('a temporary camera error does not spend the only view of a corner', async (t) => {
+  reset()
+  const p = stubProvider(true, 'NORMAL')
+  const capture = p.captureFrame
+  p.captureFrame = async () => { throw Error('camera busy') }
+  const s = streamerFor(p)
+  t.after(() => s.stop())
+  await s.start()
+  await tick(s)
+  p.captureFrame = capture
+  await tick(s)
+  await settle()
+  assert.equal(uploadedMeta.length, 1)
+})
+
+test('web object walks use denser overlapping views and room walks return to default spacing', async (t) => {
+  reset()
+  const p = stubProvider(true, 'NORMAL')
+  let object = true
+  const s = new KeyframeStreamer(p as unknown as ARProvider, {
+    objectWalk: () => object, minIntervalMs: 0, pollIntervalMs: 3_600_000,
+  })
+  t.after(() => s.stop())
+  await s.start()
+  await tick(s)
+  await settle()
+  p.moveTo(.18)
+  await tick(s)
+  await settle()
+  assert.equal(uploadedMeta.length, 2)
+  object = false
+  p.moveTo(.36)
+  await tick(s)
+  await settle()
+  assert.equal(uploadedMeta.length, 2)
+})

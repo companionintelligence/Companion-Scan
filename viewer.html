@@ -30,6 +30,8 @@
             <ul id="place-menu-list" aria-label="Places"></ul>
             <hr />
             <button type="button" class="ed-btn is-text is-wide" id="place-menu-settings"><i data-icon="settings"></i><span>Place settings</span></button>
+            <a id="space-explore" class="ed-btn is-text is-wide" title="Build or open a 3D room, a point cloud or a trained NeRF" hidden><i data-icon="orbit"></i><span>Explore 3D rooms</span></a>
+            <a id="open-room-file" class="ed-btn is-text is-wide" href="/explore.html?local=1" title="Look at a GLB, a point cloud or an embedded NeRF from this device" hidden><i data-icon="box"></i><span>Open a room file</span></a>
           </div>
         </details>
           <button type="button" id="btn-panel" class="ed-btn is-quiet is-small" aria-controls="sidebar" aria-expanded="true" title="Ctrl+B"></button>
@@ -90,6 +92,12 @@
       </header>
       <!-- Share's sheets, over the page under their button (shareFromDesk, src/viewer/viewer.ts). -->
       <div id="desk-sheets" class="page-scan"></div>
+
+      <dialog id="space-video" aria-labelledby="space-video-title">
+        <header><h2 id="space-video-title">Rendered views</h2><button type="button" id="space-video-close" class="ed-btn is-line is-small" autofocus>Close</button></header>
+        <video controls playsinline preload="none" muted aria-label="Rendered views of the selected scan"></video>
+        <p role="status">Video rendered from the trained radiance field. Measure in the 3D view.</p>
+      </dialog>
 
       <div id="main-area">
 
@@ -269,6 +277,18 @@
                 <label class="ed-line"><span>Colour</span><select id="show-colour" aria-label="Colour"><option value="own">Each scan's own</option><option value="height">By height</option><option value="kind">By kind</option></select></label>
                 <label class="ed-line"><span>Scans</span><select id="show-scans" aria-label="Scans"><option value="all">All scans</option><option value="newest">Newest of each room</option><option value="room">Only this room</option><option value="ticked">The ones you tick</option></select></label>
                 <div id="show-ticks" role="group" aria-label="Scans to show" hidden></div>
+                <!-- One layer of the picked scan by itself and its 4D sequence (src/viewer/space-views.ts). Neither changes a switch. -->
+                <div id="space-views" hidden>
+                  <label class="ed-line"><span>One layer alone</span><select id="space-visual" aria-label="One layer alone"></select></label>
+                  <label class="ed-line" id="space-size" hidden><span>Dot size</span><input type="range" min="1" max="8" step="0.5" value="3" id="space-dot-size" /><output for="space-dot-size">3 px</output></label>
+                  <label class="ed-line" id="space-cutaway" title="Leaves out the walls nearest to you" hidden><span>See through the near walls</span><input type="checkbox" class="ed-switch" role="switch" id="space-cut" checked /></label>
+                  <p id="space-status" class="ed-say" role="status"></p>
+                  <div class="ed-line" id="space-motion" hidden>
+                    <button type="button" class="ed-btn is-line is-small" id="space-play">Play 4D</button>
+                    <input type="range" min="0" max="0" step="1" value="0" id="space-frame" aria-label="4D frame" />
+                    <span id="space-position"></span>
+                  </div>
+                </div>
                 <details class="ed-fold" id="show-more">
                   <summary class="ed-line"><span>More layers</span><span id="show-more-on">None on</span></summary>
                   <div class="ed-fold-body">
@@ -659,6 +679,8 @@
             <section class="ed-page" id="picked-scan" aria-labelledby="picked-title" hidden>
               <div class="ed-page-top"></div>
               <label class="ed-line" for="scan-room"><span>Room</span><select class="ci-select" id="scan-room"></select></label>
+              <button class="ed-row is-link" id="scan-results" type="button" aria-haspopup="dialog"><span class="ed-row-words"><span class="ed-row-title">Scan results</span><span class="ed-row-sub">Measurements, photos and 3D layers</span></span></button>
+              <button class="ed-row is-link" id="space-film" type="button" aria-haspopup="dialog" hidden><span class="ed-row-words"><span class="ed-row-title">Rendered views</span><span class="ed-row-sub">A video made from the trained NeRF</span></span></button>
               <button class="ed-row is-link" id="scan-details" type="button"><span class="ed-row-words"><span class="ed-row-title">Name and notes</span><span class="ed-row-sub" id="scan-details-now"></span></span></button>
               <div id="scan-details-form"></div>
               <button class="ed-row is-link" id="scan-line-up" type="button"><span class="ed-row-words"><span class="ed-row-title">Line up by hand</span></span></button>

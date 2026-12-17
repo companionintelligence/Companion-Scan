@@ -8,9 +8,9 @@ import com.companionintelligence.scan.quest.pose.angleBetween
  * often than [minIntervalNs] (1200 ms), and only once the camera has moved [minTranslationM] (0.30 m) or turned
  * [minRotationDeg] (20°) since the last keyframe, by the same rotation measure (angleBetween, 2·acos|q1·q2|).
  *
- * The headset used 500 ms, 0.08 m and 8° until wave 14, on the reasoning that a head moves more than a phone. That
- * argues for the opposite: a camera that moves more crosses the same thresholds sooner. At two keyframes a second a
- * capture reached the server's 2000-keyframe cap (server/main.ts MAX_KEYFRAMES_PER_SESSION) in under 17 minutes.
+ * Room walks use tighter spacing for the first 300 queued images, matching DENSE_KEYFRAME_CADENCE in
+ * src/capture/keyframes.ts. Afterwards use the slower defaults to conserve the 2,000-frame session budget.
+ * Queue pressure and the minimum interval still gate both passes.
  *
  * Two web gates have no counterpart here. The web skips frames while its AR runtime says tracking is unusable; the
  * Spatial SDK gives the app no tracking state, only the viewer pose. The web scales a frame down to a 1280-pixel long
@@ -29,17 +29,17 @@ class KeyframeSelector(
     private var lastPose: RigidPose? = null
 
     @Synchronized
-    fun intervalElapsed(realtimeNs: Long): Boolean {
+    fun intervalElapsed(realtimeNs: Long, dense: Boolean = false): Boolean {
         val last = lastTimeNs ?: return true
-        return realtimeNs - last >= minIntervalNs
+        return realtimeNs - last >= (if (dense) 450_000_000L else minIntervalNs)
     }
 
     /** True, and remembered as the last keyframe, when a frame at [realtimeNs] with camera pose [pose] qualifies. */
     @Synchronized
-    fun take(realtimeNs: Long, pose: RigidPose): Boolean {
-        if (!intervalElapsed(realtimeNs)) return false
+    fun take(realtimeNs: Long, pose: RigidPose, dense: Boolean = false): Boolean {
+        if (!pose.isFinite() || pose.rotation.norm() !in 0.5..1.5 || !intervalElapsed(realtimeNs, dense)) return false
         val previous = lastPose
-        if (previous != null && !moved(previous, pose)) return false
+        if (previous != null && !moved(previous, pose, dense)) return false
         lastTimeNs = realtimeNs
         lastPose = pose
         return true
@@ -57,9 +57,13 @@ class KeyframeSelector(
         lastPose = null
     }
 
-    private fun moved(a: RigidPose, b: RigidPose): Boolean {
-        if ((b.position - a.position).length() >= minTranslationM) return true
-        return Math.toDegrees(angleBetween(a.rotation, b.rotation)) >= minRotationDeg
+    companion object {
+        fun denseForRoom(queued: Int): Boolean = queued in 0 until 300
+    }
+
+    private fun moved(a: RigidPose, b: RigidPose, dense: Boolean): Boolean {
+        if ((b.position - a.position).length() >= (if (dense) .15 else minTranslationM)) return true
+        return Math.toDegrees(angleBetween(a.rotation, b.rotation)) >= (if (dense) 10.0 else minRotationDeg)
     }
 }
 

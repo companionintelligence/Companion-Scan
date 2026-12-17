@@ -1,6 +1,17 @@
-import { lowestConfidence, weakestBasis, type Figure } from './answer_contract.ts'
+import { lowestConfidence, pageOf, weakestBasis, type Figure } from './answer_contract.ts'
 import { kindOf } from './place_facts.ts'
-import { boxGap, edges, inside, lengthValue, pointSegmentDistance, segmentGap, xz } from './spatial_geometry.ts'
+import {
+  boxGap,
+  distance,
+  edges,
+  inside,
+  lengthValue,
+  pointSegmentDistance,
+  segmentGap,
+  xz,
+  type Point,
+  type Segment,
+} from './spatial_geometry.ts'
 import {
   boundaryFacts,
   findThing,
@@ -89,6 +100,67 @@ export function measured(frame: SpatialFrame, kind: 'between' | 'size' | 'room',
 export function selectRoom(frame: SpatialFrame, ref?: string) {
   const matches = ref ? frame.rooms.filter((r) => r.id === ref || r.area?.name.toLowerCase() === ref.toLowerCase()) : frame.rooms
   return matches.length === 1 ? matches[0] : undefined
+}
+
+/**
+ * Both endpoints must lie near one finite side of the outline. Reuse the route
+ * query's 10 cm wall margin and floor_plan.ts's 15 cm / 15° opening limits.
+ * Require actual overlap along that side too: a segment beyond a corner, or a
+ * short perpendicular stub near it, cannot establish room membership.
+ */
+function outlineDeviation(boundary: Boundary, side: Segment, session: boolean): number | null {
+  const [a, b] = boundary.edge
+  const [p, q] = side
+  const dx = q[0] - p[0],
+    dz = q[1] - p[1]
+  const project = ([x, z]: Point) => (x - p[0]) * dx + (z - p[1]) * dz
+  const first = project(a),
+    last = project(b)
+  if (Math.max(first, last) <= 0 || Math.min(first, last) >= dx * dx + dz * dz) return null
+  if (Math.abs(first - last) < Math.cos(Math.PI / 12) * distance(a, b) * distance(p, q)) return null
+  const gap = Math.max(pointSegmentDistance(a, side), pointSegmentDistance(b, side))
+  // Session units have no metric tolerance. Only allow roundoff.
+  const threshold = session ? 1e-6 : boundary.kind === 'wall' ? 0.1 : 0.15
+  return gap <= threshold ? gap : null
+}
+
+export function roomBoundaries(frame: SpatialFrame, ref?: string, offset = 0, limit = 25) {
+  const room = selectRoom(frame, ref)
+  if (!room) return unknown('Select a single mapped room ID from get_spatial_map.')
+  const sides = edges(room.polygon)
+  const neighbours = frame.rooms.filter((r) => r !== room && r.scan === room.scan).flatMap((r) => edges(r.polygon))
+  const records = frame.boundaries.filter((b) => b.scan === room.scan)
+  // The same CPU ceiling as spatial_planning.ts. Fail the whole query before dropping any competing rooms.
+  if ((sides.length + neighbours.length) * records.length > 8_000_000)
+    return unknown('Split the large floor plan into smaller scans before querying its boundaries.')
+  const segments = []
+  for (const boundary of records) {
+    const gap = (side: Segment) => outlineDeviation(boundary, side, frame.units === 'session')
+    const matches = sides.map(gap)
+    const index = matches.findIndex((value) => value !== null)
+    if (index < 0 || matches.some((value, i) => i !== index && value !== null)) continue
+    // Never assign a shared wall or opening to one room by iteration order.
+    if (neighbours.some((side) => gap(side) !== null)) continue
+    segments.push({
+      ...boundaryFacts(frame, boundary),
+      outlineEdge: index,
+      outlineDeviation: lengthValue(frame.units, matches[index]!, 'estimated', 'floor-plan', [room.scan], 'low'),
+      measurementUncertainty: null,
+    })
+  }
+  if (!segments.length) return unknown('No wall or opening matched only this room. Inspect the scan and room outline.')
+  const listed = pageOf(segments, offset, limit, 24_000)
+  return {
+    status: 'estimated',
+    room: roomFacts(frame, room),
+    segments: listed,
+    nextOffset: offset + listed.length < segments.length ? offset + listed.length : null,
+    notes: [
+      'Room membership is inferred from the same scan. Shared, ambiguous and unmatched segments are omitted. Missing records do not prove an absence.',
+      'Endpoints use floor coordinates X and Z. outlineEdge starts at zero in room.outline and wraps to the first point.',
+      'outlineDeviation is the larger endpoint distance to that edge. Sensor uncertainty is unknown.',
+    ],
+  }
 }
 
 export function near(frame: SpatialFrame, ref: string, radiusM?: number, limit = 10) {

@@ -148,6 +148,7 @@ const VIEW: SettingsView = {
   theme: 'system',
   version: '0.2.2',
   naming: null,
+  profile: 'home',
   autoPhotos: true,
 }
 
@@ -170,6 +171,7 @@ function handlers(): { calls: string[], handlers: SettingsHandlers } {
       setLookUp: note('setLookUp'),
       setTheme: note('setTheme'),
       setNaming: note('setNaming'),
+      setProfile: note('setProfile'),
     downloadModel: note('downloadModel'),
     removeModel: note('removeModel'),
       help: note('help'),
@@ -207,7 +209,7 @@ test('A31: Your server with its state, then Account, Memory and Photos for 3D, t
   assert.equal(page.querySelector('[role="switch"]')?.getAttribute('aria-checked'), 'true')
   assert.ok(rowTitled(page, 'Delete photos this phone sent')?.classList.contains('is-danger'), 'a red icon, Text words')
   assert.deepEqual(lists[1]!.querySelectorAll('.fp-row-title').map(text), [
-    'Location', 'Appearance', 'Help and tips', 'Privacy policy', 'Account and deletion', 'Legal notices', 'Other devices', 'About',
+    'Location', 'Appearance', 'Scan environment', 'Help and tips', 'Privacy policy', 'Account and deletion', 'Legal notices', 'Other devices', 'About',
   ])
   assert.equal(text(rowTitled(page, 'Appearance')?.querySelector('.fp-row-value')), 'Match phone')
   assert.equal(rowTitled(page, 'Appearance')?.querySelectorAll('.fp-row-trail').length, 1, 'a value and a chevron')
@@ -335,6 +337,28 @@ test('Account: signed in with what it found and Sign out; signed out with the li
   assert.deepEqual(page.querySelectorAll('p').map(text), ['Finds your server and Companion Memory on your account.'])
   page.querySelectorAll('button').find((button) => text(button) === 'Sign in with Companion Account')!.click()
   assert.deepEqual(calls, ['signOut', 'signIn'])
+})
+
+test('Scan environment shows on the phone server path, reflects the selection and hides for local naming', () => {
+  const doc = pageWithHistory()
+  const { calls, handlers: h } = handlers()
+  const settings = openSettings(asDocument(doc), { ...VIEW, naming: { where: 'device', device: true } }, h)
+  assert.equal(rowTitled(top(doc), 'Scan environment'), undefined)
+  settings.update({ ...VIEW, server: null })
+  assert.equal(rowTitled(top(doc), 'Scan environment'), undefined)
+  settings.update(VIEW)
+  const row = rowTitled(top(doc), 'Scan environment')!
+  assert.equal(text(row.querySelector('.fp-row-value')), 'Home')
+  row.click()
+  assert.deepEqual(top(doc).querySelectorAll('.fp-row-title').map(text), [
+    'Home', 'Office', 'Warehouse', 'Restaurant', 'Farm', 'Street',
+  ])
+  assert.equal(rowTitled(top(doc), 'Home')?.getAttribute('aria-current'), 'true')
+  rowTitled(top(doc), 'Street')!.click()
+  assert.deepEqual(calls, ['setProfile:street'])
+  settings.update({ ...VIEW, profile: 'street' })
+  assert.equal(rowTitled(top(doc), 'Street')?.getAttribute('aria-current'), 'true')
+  assert.equal(rowTitled(top(doc), 'Home')?.getAttribute('aria-current'), null)
 })
 
 test('Location, Appearance and Where things get named write what is chosen', () => {

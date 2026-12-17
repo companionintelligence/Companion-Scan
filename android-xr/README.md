@@ -33,7 +33,10 @@ drift −2.67 µs, and no camera frames, as that emulator offers no rear camera 
 4. Every 500 ms it takes a keyframe:
    - it waits for the pose after the frame's timestamp, and interpolates (`PosePairing.kt`);
    - it composes the keyframe pose with the camera's lens pose (`AndroidXrConversions.kt`);
+   - it skips frames too close to a tracking reset and keeps reported distortion coefficients with the intrinsics;
    - it writes the JPEG and its line in the recording.
+
+   The guide advances only for written views from this tracking epoch. It suggests floor and ceiling edges, overlapping views around the room, a new vantage point, and a shallow downward view of furniture. Directions are prompts, not verified surface measurements. The probe records locally.
 5. After 15 s it stops, prints a report to logcat under the tag `ScanXrProbe`, and writes `probe.json`.
 
 Each part reports on its own. A session that does not start still leaves the camera's report, and a camera that does not

@@ -72,11 +72,11 @@ test('job rules: the jobs API takes every type it took before, and says which ar
     'panoptic-scan', 'panoptic-lift', 'person-4d-reconstruct', 'thing-interactive-asset', 'memory-push', 'export-world',
     'place-register', 'keyframe-purge',
     // Added since: the floor plan from a LingBot-Map cloud (PR #273's port), and the COLMAP refinement of capture poses.
-    'floor-plan', 'pose-refine', 'grounded-sam2', 'object-mesh',
+    'floor-plan', 'pose-refine', 'grounded-sam2', 'object-mesh', 'room-reconstruct',
   ]
   assertEquals([...REQUESTABLE_JOB_TYPES].sort(), [...before].sort())
   // align-scan too, since /process-scan's room-segment stopped queueing it (G22): it queues a check for every unplaced scan.
-  for (const type of ['panoptic-scan', 'person-4d-reconstruct', 'thing-interactive-asset', 'memory-push', 'sensenova-vision', 'pose-refine', 'align-scan']) {
+  for (const type of ['panoptic-scan', 'person-4d-reconstruct', 'thing-interactive-asset', 'memory-push', 'sensenova-vision', 'pose-refine', 'room-reconstruct', 'align-scan']) {
     assert(REQUEST_ONLY_JOB_TYPES.includes(type as never), `${type} is request-only`)
   }
   for (const type of ['panoptic-lift', 'splat-finish', 'splat-align', 'lingbot-map-reconstruct', 'keyframe-purge', 'optimize-scan', 'floor-plan']) {

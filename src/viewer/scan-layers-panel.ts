@@ -97,6 +97,8 @@ export interface ScanLayersPanel {
   hideSplats(scanId: string): void
   /** A job finished for the scan: its layer list may have changed, and is asked for again. */
   invalidate(scanId: string): void
+  /** Read an available layer for a temporary solo view without changing its switch. */
+  preview(scanId: string, type: ScanLayerType): (() => Promise<THREE.Object3D | null>) | null
   /** The Place was left: everything is freed. */
   reset(): void
 }
@@ -627,6 +629,22 @@ export function createScanLayersPanel(host: ScanLayersHost): ScanLayersPanel {
 
   return {
     render,
+
+    preview(scanId, type) {
+      const state = scans.get(scanId)
+      if (!state) return null
+      const layer = [...state.layers.values()].find(item => item.type === type && !superseded(state, item)
+        && !recordProblem(item) && !item.refused)
+      if (!layer) return null
+      return async () => {
+        if (!current(scanId, layer) || layer.state === 'loading') return null
+        if (!layer.object) {
+          if (layer.origin === 'file') await loadFileLayer(scanId, layer)
+          else if (type === 'gaussian-splat') await drawEmbeddedSplat(scanId, layer)
+        }
+        return current(scanId, layer) && layer.state === 'ready' ? layer.object : null
+      }
+    },
 
     adoptRoot(scanId, root) {
       const state = stateOf(scanId)

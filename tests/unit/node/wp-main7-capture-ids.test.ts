@@ -221,7 +221,7 @@ test('source shape: MAIN7-1: every write that follows an analysis checks that it
   const docStart = main.indexOf('async function doCapture() {')
   const persisted = main.indexOf('const capturePersisted = store.putCapture(', docStart)
   const kept = main.indexOf('storedCapture = store.getCapture(pendingCaptureId)', docStart)
-  const analysed = main.indexOf('const rawDets = await router.infer(blob)', docStart)
+  const analysed = main.indexOf('const rawDets = await router.infer(blob, captureProfile)', docStart)
   assert.ok(persisted > docStart && kept > persisted, 'the record the frame was stored as is kept, straight after the write')
   assert.ok(analysed > kept, 'inference is awaited after the record is kept')
 

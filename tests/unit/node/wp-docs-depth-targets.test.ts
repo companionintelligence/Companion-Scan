@@ -116,8 +116,9 @@ test('WebXR: depth-sensing is asked for only with xrscene=on and xrdepth=on, and
 
 test('Quest: the app sends no depth, and its consent screen says so', () => {
   const mentioning = filesUnder('meta/app/src/main', ['.kt', '.kts', '.java', '.xml']).filter((path) => {
-    // Exclude only the two exact display/comment strings about the absence of depth.
+    // Exclude only exact statements about absent depth and the map drawing constraint.
     const source = read(path)
+      .replace(' * furniture depth, or computing floor area from a rectangular bound. Selection follows the plane list.', '')
       .replace('"2D outlines · no depth"', '""')
       .replace('/** Image coordinates only. A box is not a depth measurement or a persistent 3D landmark. */', '')
     return /depth/i.test(source)
@@ -127,6 +128,9 @@ test('Quest: the app sends no depth, and its consent screen says so', () => {
     ['meta/app/src/main/java/com/companionintelligence/scan/quest/ScanConsent.kt'],
     `something in the Quest app besides its consent text mentions depth: if it reads or sends depth, the Quest row is out of date (${ROW_HINT})`,
   )
-  assert.match(read(mentioning[0]!), /Room boundaries are shared only if you choose Add room after this scan/)
+  assert.match(read(mentioning[0]!), /At Stop, choose whether to send outlines or also a 3D mesh that can reveal belongings/)
+  const review = read('meta/app/src/main/java/com/companionintelligence/scan/quest/ControlPanel.kt')
+  assert.match(review, /Add room sends outlines only/)
+  assert.match(review, /Add room \+ 3D mesh/)
   assert.match(read(mentioning[0]!), /Depth images and device details stay on the headset/, 'the consent screen says no depth is sent')
 })
