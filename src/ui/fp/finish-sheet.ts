@@ -145,13 +145,16 @@ function growHero(doc: Document, hero: HTMLElement, from: DOMRect | null): void 
 export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishDeps, stack: BackStack = backStack()): FinishSheet {
   const hero = h(doc, 'div', 'fp-finish-hero')
   deps.drawHero(hero)
-  const sweep = facts.kind === 'object' ? null : facts.sweep
-  const hintForPhoto = (facts.kind !== 'object' || facts.photos?.object) && facts.photos ? viewHint(facts.photos, !!facts.headset) : null
+  const object = facts.kind === 'object'
+  const hintForPhoto = facts.photos && (!object || facts.photos.object) ? viewHint(facts.photos, !!facts.headset) : null
+  // Room coverage cannot tell us whether every side of a single object was captured.
   const verdict = hintForPhoto
     ? `${hintForPhoto} Or save as it is.`
-    : sweep
-      ? `Keep scanning to include the ${sweep === 'both' ? 'floor and ceiling' : sweep}, or save as it is.`
-      : verdictLine(facts.ready, facts.things, facts.walkMs)
+    : object
+      ? FINISH_COPY.checkObject
+      : facts.sweep
+        ? `Keep scanning to include the ${facts.sweep === 'both' ? 'floor and ceiling' : facts.sweep}, or save as it is.`
+        : verdictLine(facts.ready, facts.things, facts.walkMs)
   const trouble = troubleLines(facts.driftEvents, facts.lowLightFrames).map((line) => note(doc, line, 'fp-finish-trouble'))
 
   // While saving, and once the save has ended, the sheet is left only by its own buttons or by leave(). So it is while
@@ -174,13 +177,12 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     return handle(doc, sheet, hero, () => {}, (l) => { leave = l })
   }
 
-  // The name: Room name, or Name of the thing on an Object walk, with its chips and the hint.
-  const start = facts.roomName && facts.kind !== 'object' ? { name: facts.roomName, suggested: false } : startingName(facts.kind, facts.labels)
-  const object = facts.kind === 'object'
+  // Only rooms have suggested names and chips.
+  const start = facts.roomName && !object ? { name: facts.roomName, suggested: false } : startingName(facts.kind, facts.labels)
   const hint = h(doc, 'p', 'fp-field-help fp-finish-hint', {}, [FINISH_COPY.suggested])
   hint.hidden = !start.suggested
   const field = fpRoomField(doc, {
-    label: object ? FINISH_COPY.thingName : FINISH_COPY.roomName,
+    label: object ? FINISH_COPY.objectName : FINISH_COPY.roomName,
     value: start.name,
     chips: !object,
     onEdit: () => { hint.hidden = true },
@@ -228,7 +230,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     }
     deps.save({ name: field.input.value.trim(), wait })
   }
-  const save = fpButton(doc, { label: FINISH_COPY.saveRoom, kind: 'primary', block: true, onClick: () => answer(false) })
+  const save = fpButton(doc, { label: object ? FINISH_COPY.saveObject : FINISH_COPY.saveRoom, kind: 'primary', block: true, onClick: () => answer(false) })
   const waitThenSave = fpButton(doc, { label: FINISH_COPY.waitThenSave, kind: 'primary', block: true, onClick: () => answer(true) })
   const saveNow = fpButton(doc, { label: FINISH_COPY.saveNow, kind: 'secondary', block: true, onClick: () => answer(false) })
   const keep = fpButton(doc, { label: FINISH_COPY.keepScanning, kind: 'secondary', block: true, onClick: () => sheet.close() })

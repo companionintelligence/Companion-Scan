@@ -35,7 +35,7 @@ export const WALK_COPY = {
   recordPerson: 'Record a person here',
   personUnavailable: 'Not during a walk on this phone. Finish first, then use Ways to scan > Person.',
   roomOutline: 'Room outline',
-  roomOutlineLine: "Outlines the walls with this iPhone's LiDAR.",
+  roomOutlineLine: 'When you save, RoomPlan asks you to scan the walls with LiDAR.',
   checkLinesUp: 'Check it lines up',
   tips: 'Scanning tips',
   discard: 'Discard scan',

@@ -298,8 +298,9 @@ export interface WalkMoreDeps {
   /** The recording's length while one runs (12s), or null. */
   personRecording(): string | null
   person(): void
-  /** Room outline is on offer: an iPhone with LiDAR. */
+  /** Room outline is available for room and whole-home walks on a LiDAR iPhone. */
   roomOffered(): boolean
+  roomOn(): boolean
   room(): void
   /** Check it lines up is on offer: a lined-up walk, watching. */
   checkOffered(): boolean
@@ -381,8 +382,13 @@ export function mountWalkMore(doc: Document, deps: WalkMoreDeps, stack: BackStac
     person.classList.add('needs-server')
     list.push(person)
     if (deps.roomOffered()) {
-      const room = fpRow(doc, { title: WALK_COPY.roomOutline, secondary: WALK_COPY.roomOutlineLine, icon: 'square-dashed', trailing: { kind: 'chevron' }, onClick: go(deps.room) })
+      const on = deps.roomOn()
+      const room = fpRow(doc, {
+        title: WALK_COPY.roomOutline, secondary: WALK_COPY.roomOutlineLine, icon: 'square-dashed',
+        trailing: { kind: 'value', text: on ? 'On' : 'Off' }, onClick: go(deps.room),
+      })
       room.id = 'room-model-btn'
+      room.setAttribute('aria-pressed', String(on))
       list.push(room)
     }
     if (deps.checkOffered()) {
