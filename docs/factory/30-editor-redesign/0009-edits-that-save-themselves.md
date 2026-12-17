@@ -68,6 +68,8 @@ None. A revert patch can have scope `thing`, which patches have had since ADR 00
 - [x] What Fill with AI proposes is kept or dropped by the person
 - [x] Renaming the place changes its name in the top bar at once
 - [x] A scan can be put in a room that has no scan yet
+- [x] The scale bar says the same from every side of a room
+- [x] A room's floor on the plan comes from the scan's full file once its preview has gone
 
 ## Tests
 

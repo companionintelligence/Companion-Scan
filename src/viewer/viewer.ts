@@ -2214,7 +2214,9 @@ function roomFloor(roomId: string, scanIds: readonly string[]): RoomTiles | null
   const of = scanIds.map((id) => {
     const loaded = loadedScans.get(id)!
     loaded.root.updateWorldMatrix(true, false)
-    return `${id} ${loaded.points.length} ${loaded.root.matrixWorld.elements.map((n) => n.toFixed(3)).join()}`
+    // Its points, not its clouds: the quick preview a scan opens with is one cloud and so is the full file after it.
+    const points = loaded.points.reduce((sum, cloud) => sum + (cloud.geometry.getAttribute('position')?.count ?? 0), 0)
+    return `${id} ${points} ${loaded.root.matrixWorld.elements.map((n) => n.toFixed(3)).join()}`
   }).join(' ')
   const kept = roomFloors.get(roomId)
   if (kept?.of === of) return kept.tiles
@@ -7121,7 +7123,7 @@ function updateScaleWidget(): void {
   const MAX_PX = 130
 
   // Measured along the screen, at what the camera looks at. Along a side of the room the bar shrank as the view turned
-  // towards it, and the label under it grew to 20 m over a room of 5 m.
+  // towards it while the label under it grew to 20 m over a room of 5 m.
   const across = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0)
 
   let meters = 0
