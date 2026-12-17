@@ -127,7 +127,7 @@ The editor route is `/editor`, branded **Companion Scan Spatial Editor**.
 - Connected Companion Intelligence portal account entry point.
 - Current Place name, scan count, layer count, and a finished/total job indicator with a progress bar.
 - **Share** menu with three entries, View only, Comment and Edit, each copying the
-  Place's existing link for that role. The link to the scanner for this Place (it names the Place and, with sign-in on, holds no key) is in the Navigate menu, and
+  Place's existing link for that role. The link to the scanner for this Place (it names the Place and, with sign-in on, holds no key) is under Add a room in the left panel. And
   the owner link is not in the menu. Capability links are scoped to the current Place
   workspace. Below them, **Connect an AI agent** opens the setup page for the agent MCP
   server (`/agents.html`, [AGENT_MCP.md](../operations/AGENT_MCP.md)).
@@ -138,23 +138,18 @@ The editor route is `/editor`, branded **Companion Scan Spatial Editor**.
   reflects the current scene.
 - Measure and live controls remain direct because they affect the active view.
 
-### Left Drawer
+### Left Panel
 
-The left drawer owns navigation, not long processing forms. Its compact tabs
-are Project, Scans, Things, Layers, Places, and Edit.
+The left panel is the way around the Place: its plan, then one list at a time.
 
-- **Project** sets the Place type and its optional Building/Floor context.
-- **Scans** lists scans in the active Place and contains one bounded date range
-  control with start and end handles.
-- **Things** groups identified objects across the visible scan range and opens
-  the source scan when an item is selected.
-- **Layers** presents visibility and source data controls near the scene.
-- **Places** lists Places and their Area hierarchy, with assignment and
-  creation actions.
-- **Edit** contains selection-specific transform, annotation, and segmentation
-  controls.
+- For the whole Place the lists are **Rooms**, **Things**, **Photos** and **Notes**.
+- In a room they are **Things**, **Scans**, **Photos** and **Notes**, under the room's
+  name, when it was scanned and what can be done with it.
+- **Add a room**, at its foot, has the ways to scan one: a phone, files from this
+  computer or a headset.
 
-Both drawers are user-resizable and have chevron reopen tabs when collapsed.
+Places are in the menu under the Place's name. In a window of any size the panel
+closes to a rail of its lists, and its edge drags to another width.
 
 ### Main View
 
@@ -163,9 +158,10 @@ GIS overlay used to choose Places; it renders above the 3D canvas, never under
 tags or geometry. A geographic map is a 1:1 map projection tied to the Place
 ENU origin, not a fake room-size texture placed under the scan.
 
-### Right Drawer
+### Right Panel
 
-The right drawer follows four outcomes for the selected Scan:
+The right panel is closed until something is picked. It has the selected thing's or
+scan's controls and follows four outcomes for the selected Scan:
 
 1. **Prepare** indexes media, extracts layers, and checks alignment.
 2. **Understand** runs semantic analysis and Thing correspondence.
@@ -175,9 +171,7 @@ The right drawer follows four outcomes for the selected Scan:
    an export.
 
 An advanced queue remains available for experts, but is subordinate to this
-guided flow. The drawer also shows identified Things. With a selected Scan it
-filters to that scan; without one it shows the whole Place, with scan, Area, and
-ENU provenance.
+guided flow.
 
 ## Layer Contract
 

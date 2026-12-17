@@ -27,6 +27,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pipelineScreenshot } from './support/pipeline-screenshot'
 import { splatFixtureServed } from './support/splat-specs'
+import { openEditorTab } from './support/editor-page'
 
 const SCAN_BASE = 'splat-fixture'
 const HOMES_DIR = join(process.cwd(), 'test-data', 'homes')
@@ -120,9 +121,10 @@ test.describe('map-quality headline', () => {
     // Select a plain (non-fixture) scan on the Scans tab, then read the badge
     // on the Layers tab. (The scan list lives in the Scans panel; the quality
     // panel refreshes on selection regardless of which tab is showing.)
+    await openEditorTab(page, 'scans')
     const plain = page.locator('.scan-item', { hasText: 'Studio Apartment' }).first()
     await plain.click()
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     const current = page.locator('#quality-stepper .quality-step.current .quality-step-label')
     await expect(current).toHaveText('Preview', { timeout: 15_000 })
     await expect(page.locator('#quality-next')).toContainText('Reconstructed')
@@ -136,10 +138,11 @@ test.describe('map-quality headline', () => {
     await routeArtifacts(page)
     await page.goto('/viewer.html?world=default')
 
+    await openEditorTab(page, 'scans')
     const fixture = page.locator('.scan-item', { hasText: 'splat-fixture' }).first()
     await expect(fixture).toBeVisible({ timeout: 30_000 })
     await fixture.click()
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     const current = page.locator('#quality-stepper .quality-step.current .quality-step-label')
     await expect(current).toHaveText('Photoreal', { timeout: 20_000 })
     // Photoreal is the top tier — no next-step nudge.
@@ -155,11 +158,12 @@ test.describe('map-quality headline', () => {
     // ?mock=editor: window.__quality exists only in a dev build opened with it (src/viewer/viewer.ts).
     await page.goto('/viewer.html?world=default&mock=editor')
 
-    // Select on the (default-active) Scans tab, then read the headline on Layers.
+    // Select on the Scans tab, then read the headline on Layers.
+    await openEditorTab(page, 'scans')
     const fixture = page.locator('.scan-item', { hasText: 'splat-fixture' }).first()
     await expect(fixture).toBeVisible({ timeout: 30_000 })
     await fixture.click()
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     await expect(page.locator('#quality-stepper .quality-step.current')).toBeVisible({ timeout: 20_000 })
 
     // Inject a queued job for the selected scan and re-render the world panel;

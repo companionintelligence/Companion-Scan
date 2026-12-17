@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
+import { openEditorTab } from './support/editor-page'
 
 test.use({ serviceWorkers: 'block' })
 const scan = { id: 'saved', name: 'Office', sessionId: 'sess-saved', capturedAt: '2026-11-01T10:00:00.000Z' }
@@ -29,7 +30,9 @@ test('saved photo tags use real frame numbers without a GLB and only load the re
   })
   await openTinyPlace(page, 2)
   await tinyPlaceLoaded(page)
+  await openEditorTab(page, 'scans')
   await page.click('.scan-item[data-scan-id="saved"]')
+  await openEditorTab(page, 'photos')
   const panel = page.locator('#frame-tags')
   await expect(panel).toBeVisible()
   await expect(panel).toContainText('2 tagged photos')
@@ -52,7 +55,9 @@ test('saved photo tags use real frame numbers without a GLB and only load the re
   await expect(panel).toContainText('Photo unavailable.')
   await expect(box).toHaveCount(0)
   expect(photos.at(-1)).toBe('/sessions/sess-saved/keyframes/kf-00008.jpg')
+  await openEditorTab(page, 'scans')
   await page.click('.scan-item[data-scan-id="other"]')
+  await openEditorTab(page, 'photos')
   await expect(panel).toBeHidden()
   await expect(panel.locator('li')).toHaveCount(0)
   expect(place.patches).toEqual([])
@@ -61,9 +66,10 @@ test('saved photo tags use real frame numbers without a GLB and only load the re
 test('an answer for another session cannot put its detections on this scan', async ({ page }) => {
   await mockTinyPlace(page, [scan])
   await page.route('**/sessions/sess-saved', route => route.fulfill({ json: { ...record, sessionId: 'sess-wrong' } }))
-  const answer = page.waitForResponse('**/sessions/sess-saved')
   await openTinyPlace(page, 1)
   await tinyPlaceLoaded(page)
+  const answer = page.waitForResponse('**/sessions/sess-saved')
+  await openEditorTab(page, 'photos')
   await answer
   await expect(page.locator('#frame-tags')).toBeHidden()
   await expect(page.locator('#frame-tags li')).toHaveCount(0)
@@ -112,7 +118,9 @@ test('a reviewed multi-view match becomes one named object even before a model e
   }] } }))
   await openTinyPlace(page, 1)
   await tinyPlaceLoaded(page)
+  await openEditorTab(page, 'scans')
   await page.click('.scan-item[data-scan-id="saved"]')
+  await openEditorTab(page, 'photos')
   await page.getByRole('button', { name: 'Check for 3D matches' }).click()
   await page.getByRole('button', { name: 'View #8' }).click()
   await expect(page.locator('.frame-tags-stage span.cited')).toBeVisible()

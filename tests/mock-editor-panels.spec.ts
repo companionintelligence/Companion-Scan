@@ -1,0 +1,158 @@
+/**
+ * The editor's left panel in Chromium (docs/factory/30-editor-redesign/0004): the plan and the lists, a room from each of
+ * the ways there, the panel open, as the rail and over the view, its edge dragged, a room added, renamed and removed.
+ * tests/unit/node/home_panel.test.ts and editor_panels.test.ts have the rules.
+ */
+import { test, expect, type Page } from '@playwright/test'
+import { openSampleHome, sampleHome, sampleHomeDrawn, WINDOWS } from './support/sample-home'
+
+test.use({ serviceWorkers: 'block' })
+
+const rows = (page: Page, list = 'rooms') => page.locator(`#${list}-list .ed-row`)
+const row = (page: Page, name: string, list = 'rooms') => rows(page, list).filter({ hasText: name }).locator('.ed-row-main')
+const head = (page: Page) => page.locator('#home-here h1')
+const tabs = (page: Page) => page.locator('#sidebar-tabs [role=tab]:visible')
+const button = (page: Page) => page.locator('#btn-panel')
+const width = (page: Page, panel: string) => page.locator(panel).evaluate((element) => element.getBoundingClientRect().width)
+
+for (const size of WINDOWS) {
+  test.describe(`at ${size.width} x ${size.height}`, () => {
+    test.use({ viewport: size })
+
+    test('opens on the plan and the rooms, and goes to a room and back', async ({ page }) => {
+      await sampleHome(page)
+      await openSampleHome(page)
+      await expect(tabs(page)).toHaveText(['Rooms', 'Things', 'Photos', 'Notes'])
+      await expect(rows(page)).toHaveCount(5)
+      await expect(rows(page).filter({ hasText: 'Living room' })).toContainText('7 things')
+      await expect(rows(page).filter({ hasText: 'Bedroom' })).toContainText('Not lined up')
+      await expect(rows(page).filter({ hasText: 'Kids room' })).toContainText('No scan yet.')
+      await expect(page.locator('#home-plan')).toContainText('Kitchen')
+
+      await row(page, 'Living room').click()
+      await expect(head(page)).toHaveText('Living room')
+      await expect(tabs(page)).toHaveText(['Things', 'Scans', 'Photos', 'Notes'])
+      await expect(row(page, 'Sofa', 'things')).toBeVisible()
+      await expect(row(page, 'Fridge', 'things')).toHaveCount(0)
+      // The plan, the head and the tabs stay where they are while the list scrolls.
+      const at = (await tabs(page).first().boundingBox())!.y
+      await page.locator('#sidebar-body').hover()
+      await page.mouse.wheel(0, 2000)
+      await expect(rows(page, 'things').last()).toBeInViewport()
+      expect((await tabs(page).first().boundingBox())!.y).toBe(at)
+
+      await page.locator('#home-here button').first().click()
+      await expect(head(page)).toBeHidden()
+      await expect(rows(page)).toHaveCount(5)
+    })
+
+    test('finds a thing in the whole home, and its row goes to its room', async ({ page }) => {
+      await sampleHome(page)
+      await openSampleHome(page)
+      await page.locator('#tab-btn-things').click()
+      await page.locator('#catalogue-search').fill('frid')
+      await expect(rows(page, 'things')).toHaveCount(1)
+      await row(page, 'Fridge', 'things').click()
+      await expect(head(page)).toHaveText('Kitchen')
+      await expect(page.locator('.label3d.is-picked')).toHaveText('Fridge')
+      await expect(page.locator('#things-list .ed-row.is-on')).toHaveText('Fridge')
+    })
+
+    test('closes to a rail, opens a list over the view from it and can be kept open again', async ({ page }) => {
+      await sampleHome(page)
+      await openSampleHome(page)
+      const open = await width(page, '#sidebar')
+      await expect(button(page)).toHaveText('Hide panel')
+      await page.keyboard.press('Control+b')
+      await expect(page.locator('#sidebar')).toBeHidden()
+      const rail = await width(page, '#home-rail')
+      expect(rail).toBeLessThan(open / 3)
+      await page.reload()
+      await sampleHomeDrawn(page)
+      await expect(button(page)).toHaveText('Show panel')
+
+      await page.locator('#home-rail button', { hasText: 'Things' }).click()
+      await expect(page.locator('#sidebar')).toHaveClass(/is-over/)
+      await expect(page.locator('#tab-things')).toBeVisible()
+      await row(page, 'Desk', 'things').click()
+      await expect(page.locator('#sidebar'), 'a pick puts it away').toBeHidden()
+      await expect(page.locator('#room-here-name')).toHaveText('Living room')
+
+      await page.locator('#home-rail button', { hasText: 'Notes' }).click()
+      await button(page).click()
+      await expect(page.locator('#sidebar')).not.toHaveClass(/is-over/)
+      await expect(button(page)).toHaveText('Hide panel')
+    })
+  })
+}
+
+test.describe('in a laptop window', () => {
+  test.use({ viewport: { width: 1536, height: 649 } })
+
+  test('the edge drags to another width, and all the way in makes the rail', async ({ page }) => {
+    await sampleHome(page)
+    await openSampleHome(page)
+    const before = await width(page, '#sidebar')
+    const drag = async (to: number): Promise<void> => {
+      const grip = (await page.locator('#sidebar-grip').boundingBox())!
+      await page.mouse.move(grip.x + grip.width / 2, grip.y + 200)
+      await page.mouse.down()
+      await page.mouse.move(to, grip.y + 200, { steps: 6 })
+      await page.mouse.up()
+    }
+    await drag(before + 80)
+    expect(Math.abs(await width(page, '#sidebar') - before - 80)).toBeLessThan(8)
+    await page.reload()
+    await sampleHomeDrawn(page)
+    expect(Math.abs(await width(page, '#sidebar') - before - 80)).toBeLessThan(8)
+    await drag(20)
+    await expect(page.locator('#sidebar')).toBeHidden()
+    await expect(page.locator('#home-rail')).toBeVisible()
+  })
+
+  test('the plan goes to a room, and the rows and the address agree', async ({ page }) => {
+    await sampleHome(page)
+    await openSampleHome(page)
+    const name = (await page.locator('#home-plan').getByText('Hall', { exact: true }).boundingBox())!
+    await page.mouse.click(name.x + name.width / 2, name.y + name.height / 2)
+    await expect(head(page)).toHaveText('Hall')
+    await expect(page).toHaveURL(/[?&]room=hall(&|$)/)
+    // The other three drop back on the plan.
+    await expect(page.locator('#home-plan .fp-place-room[opacity="0.6"]')).toHaveCount(3)
+  })
+
+  test('a room is renamed and removed on the place as the server has it', async ({ page }) => {
+    const home = await sampleHome(page)
+    const puts = () => home.writes.filter((write) => write.method === 'PUT').map((write) => (write.body as { areas: Array<{ areaId: string, name: string }> }).areas)
+    await page.route(/\/projects\/home$/, (route) => (route.request().method() === 'PUT' ? route.fulfill({ json: { ...route.request().postDataJSON() as object, revision: 2 } }) : route.fallback()))
+    await openSampleHome(page)
+    await row(page, 'Kids room').click()
+    const more = async (word: string): Promise<void> => {
+      await page.locator('#home-here button', { hasText: 'More' }).click()
+      await page.locator('#home-more button', { hasText: word }).click()
+    }
+    await more('Rename')
+    await page.locator('dialog[open] input').fill('Play room')
+    await page.locator('dialog[open] button', { hasText: 'Save' }).click()
+    await expect(head(page)).toHaveText('Play room')
+    expect(puts().at(-1)!.find((area) => area.areaId === 'kids')!.name).toBe('Play room')
+
+    await more('Remove')
+    await page.locator('dialog[open] button', { hasText: 'Remove' }).click()
+    await expect(rows(page)).toHaveCount(4)
+    expect(puts().at(-1)!.map((area) => area.areaId)).not.toContain('kids')
+  })
+
+  test('Add a room has the ways to scan one', async ({ page }) => {
+    await sampleHome(page)
+    await openSampleHome(page)
+    await page.locator('#btn-add-room').click()
+    const pop = page.locator('#add-room')
+    await expect(pop).toBeVisible()
+    await expect(pop.locator('a')).toContainText(['From a video or photos', 'With a headset'])
+    await page.keyboard.press('Escape')
+    await expect(pop).toBeHidden()
+    await rows(page).filter({ hasText: 'Kids room' }).getByRole('button', { name: /^Scan/ }).click()
+    await expect(page.locator('#add-room-title')).toHaveText('Scan Kids room')
+  })
+})

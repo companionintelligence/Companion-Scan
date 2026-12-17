@@ -18,6 +18,7 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 import { composeYUpTransform } from '../../src/world/geo'
 import type { GeoPose, Project, ProjectGeoreference, ScanManifest } from '../../src/world/types'
 import { TINY_SLUG, mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './tiny-place'
+import { openEditorTab } from './editor-page'
 
 const PROJECT_ID = 'proj-map-dialogs'
 const PLACE_NAME = 'Map dialog place'
@@ -144,7 +145,7 @@ export async function openMapDialogsEditor(page: Page): Promise<void> {
 
 /** The Place on map dialog for the scan on the first row: its button on the selected row, the map and its question drawn. */
 export async function openScanDialog(page: Page): Promise<void> {
-  await revealSidebar(page)
+  await openEditorTab(page, 'scans')
   await page.locator('.scan-item', { hasText: 'Kitchen' }).first().click()
   await page.locator('.scan-item.active [data-scan-action="place"]').click()
   const dialog = page.locator('.geo-placement:not(.place-georef)')
@@ -155,8 +156,7 @@ export async function openScanDialog(page: Page): Promise<void> {
 
 /** The Place on map dialog for the Place: from the Place location panel, with its legend and its History open. */
 export async function openPlaceDialog(page: Page): Promise<void> {
-  await revealSidebar(page)
-  await page.click('.sidebar-tab[data-tab="world"]')
+  await openEditorTab(page, 'world')
   await page.locator('#georeference-section > summary').click()
   const open = page.locator('#georef-place-on-map')
   await expect(open).toBeEnabled({ timeout: 30_000 })
@@ -167,13 +167,6 @@ export async function openPlaceDialog(page: Page): Promise<void> {
   await dialog.locator('details > summary').click()
   await expect(dialog.locator('.georef-history-row')).toHaveCount(1, { timeout: 30_000 })
   await expect(dialog.locator('.cs-basemap-status')).toContainText('tiles.example.test', { timeout: 30_000 })
-}
-
-/** A phone shows one sheet at a time: the details drawer is shut and the sidebar brought back before a tab is tapped. */
-async function revealSidebar(page: Page): Promise<void> {
-  const collapsed = (selector: string) => page.locator(selector).evaluate((el) => el.classList.contains('collapsed'))
-  if ((await page.locator('#details-drawer').count()) > 0 && !(await collapsed('#details-drawer')) && (await page.viewportSize())!.width <= 720) await page.click('#details-collapse-btn')
-  if (await collapsed('#sidebar')) await page.click('#sidebar-reopen-tab')
 }
 
 export interface TextSize {

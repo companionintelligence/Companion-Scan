@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three'
 import { matchesObjectFilter, parseObjectFilter } from './object-filter'
-import { displayLabel, filterCatalogue, labelOptions, type CatalogueFilter, type CatalogueItem } from './catalogue-filter'
+import { displayLabel, filterCatalogue, labelOptions, type CatalogueItem } from './catalogue-filter'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -55,9 +55,11 @@ import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
 import { classifyPointScale, formatArea, measureUnitFor } from './measure-area'
 import { mountRoomView, type HomeViewHost, type HomeViewRoom, type PlacingPhoto, type PlanView, type RoomView, type RoomViewHost, type ShowLayer } from './room-view'
-import { PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly } from '../project/room-model.ts'
+import { PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, type InventoryThing } from '../project/room-model.ts'
+import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { homeModel, NO_ROOM_ID, scanLinedUp, type HomeRoom } from '../project/home-model.ts'
 import { HOME_COPY } from '../ui/fp/home-copy.ts'
+import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
 import { readPlaceInventory } from '../ui/server-library.ts'
 import { thingTitle } from '../ui/fp/walk-copy.ts'
 import {
@@ -96,7 +98,7 @@ import { FOOTPRINT_TILE_M } from '../capture/footprint-tiles'
 import { scaleBarLabel, scaleBarNote } from './scale-bar'
 import { collectDetections, drawThing, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
-import { createCameraGlide, fitPose } from './camera-glide'
+import { createCameraGlide, createViewSlide, fitPose } from './camera-glide'
 import { createPlaceHistory } from './place-history'
 import { drawPlaceMenu, placeMenuView } from './place-menu'
 import { createGeoPlacementMap } from './geo-placement-map'
@@ -210,14 +212,18 @@ import type {
 } from '../world/types'
 import { apiBase, apiCredentials, apiUrl, isNativeShell } from '../shared/api-base.ts'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
-import { noQueueHeaders } from '../project/frame-sync.ts'
+import { noQueueHeaders, readCreatedPlace } from '../project/frame-sync.ts'
+import { askSheet } from '../ui/ask-sheet.ts'
+import { askText } from '../ui/ask-text.ts'
 import { openPortalSignIn } from '../ui/portal-sign-in-dialog.ts'
 import { conflictingFields } from '../world/patch-revision.ts'
 import { conflictCopy, readRefusalReply, type RefusalReply } from './edit-conflict.ts'
 import { EditBases } from './edit-bases.ts'
 import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
 import { mountShellMenu } from './shell-menu'
-import { arrangeEditorLayout, keptSidebarTab, NARROW_LAYOUT_QUERY, nameSidebarTab, SHEET_LAYOUT_QUERY } from './editor-layout'
+import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY } from './editor-layout'
+import { createHomePanel, panelTabs, TAB_WORDS, type HomePanel, type HomePanelHost, type PanelNote, type PanelTab } from './home-panel.ts'
+import { floorOf, PANEL_COPY, panelRooms, placeFloors, type PanelFloor, type PanelRoom, type PanelThing } from './home-panel-model.ts'
 import { applyLocalToWorld, newestPlace, previewScanGlb, readScanSource, requestScanFile, scanFilePath, scanLoadFailureText, splatLoadFailureText, errorWords, isMissingFile, unassignedWorldWithNewestScan, worldSlugFrom, standAt, type ScanAccess } from './world-rules'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
 import {
@@ -277,9 +283,8 @@ import { mountSceneAuthoring } from './scene-authoring.ts'
 // is refined. The static HTML stays hidden unless this build-time flag is set.
 const PLACE_COMPOSER_ENABLED = import.meta.env?.VITE_ENABLE_PLACE_COMPOSER === 'true'
 
-// The drawer layout first: the right drawer takes the Project, Layers and Edit panels before anything reads them
-// (./editor-layout.ts, formerly inline in viewer.html).
-arrangeEditorLayout()
+// The panels first: how wide they are and which are open is how much of the view is free (./editor-layout.ts).
+const panels = arrangeEditorLayout(() => panelsMoved())
 registerPWA()
 // The camera frames the scanner kept: those from before the app was last opened are deleted, and the rest are sent
 // from here too, so that a sign-in made in the editor sends them (src/capture/held-frames.ts).
@@ -348,6 +353,8 @@ interface LoadedScan {
   points: THREE.Points[]
   visible: boolean
   inTimeWindow: boolean
+  /** On a floor of the place the view isn't showing. */
+  offFloor?: boolean
   loaded: boolean
   error?: string
 }
@@ -510,8 +517,8 @@ const frameReference = createFrameReference({
     return loaded?.loaded ? loaded.root : undefined
   },
 })
-/** The catalogue's search, label and scan filters. The Things list owns the controls; the Items tree reads them. */
-const catalogueFilter: CatalogueFilter = { query: '', label: '', scanId: '' }
+/** What Find in things holds. It narrows the panel's Things list. */
+let thingSearch = ''
 let timelineSessions: Array<{ key: string; time: number; label: string; scanIds: string[] }> = []
 let timelineStart = Number.NEGATIVE_INFINITY
 let timelineEnd = Number.POSITIVE_INFINITY
@@ -619,8 +626,8 @@ const macSplats = new Map<string, LoadedSplat>()
 const macSplatLoads = new Map<string, Promise<void>>()
 let placesPanel: PlacesPanel | null = null
 
-function scanRendered(loaded: Pick<LoadedScan, 'visible' | 'inTimeWindow'> | null | undefined): boolean {
-  return !!loaded && loaded.visible && loaded.inTimeWindow
+function scanRendered(loaded: Pick<LoadedScan, 'visible' | 'inTimeWindow' | 'offFloor'> | null | undefined): boolean {
+  return !!loaded && loaded.visible && loaded.inTimeWindow && !loaded.offFloor
 }
 
 const sceneAuthoring = mountSceneAuthoring({
@@ -631,7 +638,7 @@ const sceneAuthoring = mountSceneAuthoring({
     (!member.expiresAt || Date.parse(member.expiresAt) > Date.now())),
   visible: (scanId) => scanRendered(loadedScans.get(scanId)),
   reveal() {
-    if (document.getElementById('sidebar')?.classList.contains('collapsed')) document.getElementById('sidebar-collapse-btn')?.click()
+    if (panels.left === 'rail') panels.setLeft('open')
   },
   focus(position) {
     closeSheets()
@@ -877,6 +884,7 @@ function initRenderer(): void {
     canvas.addEventListener('pointerleave', () => { deskMouse = null })
   }
   canvas.addEventListener('pointerdown', (event) => {
+    panels.letGo()
     canvasPress = {
       x: event.clientX,
       y: event.clientY,
@@ -994,6 +1002,11 @@ function onResize(): void {
   const height = Math.max(1, viewport.clientHeight)
   renderer.setSize(width, height, false)
   camera.aspect = width / height
+  aimLens(width, height)
+}
+
+/** Puts the middle of the picture in the middle of what the panels and the tools leave free. */
+function aimLens(width: number, height: number): void {
   // Keep the orbit target in the unobscured part of a phone screen when a sheet opens.
   // Projected tags and ray picking still share the real, full-sized canvas.
   const sheet = sheetLayout() && document.querySelector<HTMLElement>('#main-area > :is(#sidebar,#details-drawer):not(.collapsed)')
@@ -1005,16 +1018,31 @@ function onResize(): void {
   } else if (DESK_ON) {
     // The middle of what the bars leave free is the middle of the picture.
     const { left, right, top, bottom } = viewCover()
-    camera.setViewOffset(width, height, (right - left) / 2, (bottom - top) / 2, width, height)
+    viewSlide.to((right - left) / 2, (bottom - top) / 2)
+    const { x, y } = viewSlide.at()
+    camera.setViewOffset(width, height, x, y, width, height)
   } else {
     camera.clearViewOffset()
   }
 }
 
-/** How much of the 3D view the bars over it cover on each side, in px. Cards at its corners don't count. */
+/** What the panels covered when the view was last framed. One opened since, over a view somebody turned, moves nothing. */
+let framedCover = panels.cover()
+
+/** How much of the 3D view the panels and the tools over it cover on each side, in px. Cards at its corners don't count. */
 function viewCover(): { left: number, right: number, top: number, bottom: number } {
   const dock = document.getElementById('dock-row')!
-  return { left: 0, right: 0, top: 0, bottom: dock.offsetHeight > 0 ? dock.offsetHeight + 16 : 0 }
+  return { ...framedCover, top: 0, bottom: dock.offsetHeight > 0 ? dock.offsetHeight + 16 : 0 }
+}
+
+/** The box the view was framed on, until the person turns the view or goes to a thing. */
+let framed: Box | null = null
+
+/** A panel opened, closed or changed width: a view nobody has turned is framed again for the space it now has. */
+function panelsMoved(): void {
+  if (!DESK_ON || !camera) return
+  showRoomHere(homePicked)
+  if (framed) lookAt(framed)
 }
 
 /** The lens as `fitPose` reads it: the part of the view nothing covers. */
@@ -1056,6 +1084,7 @@ function resetScanOverlayPanels(): void {
 }
 
 function initWorldScene(): void {
+  openedRow = null
   clearLabels()
   loadedScans.clear()
   scanItems.clear()
@@ -1149,10 +1178,14 @@ function initWorldScene(): void {
 
 function startRenderLoop(): void {
   // The person's own hand on the view ends a turn that was under way.
-  controls.addEventListener('start', () => glide.stop())
+  controls.addEventListener('start', () => {
+    glide.stop()
+    framed = null
+  })
   function tick(now: number) {
     requestAnimationFrame(tick)
     glide.frame(now)
+    if (viewSlide.frame(now)) aimLens(renderer.domElement.clientWidth, renderer.domElement.clientHeight)
     controls.update()
     if (scene) {
       updatePointCloudLOD()
@@ -1171,8 +1204,14 @@ function startRenderLoop(): void {
 const glide = createCameraGlide({
   position: () => camera.position,
   target: () => controls.target,
-  reducedMotion: () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  reducedMotion: lessMotion,
 })
+/** The picture slides to the middle of the free space with that turn, when a panel opens or closes. */
+const viewSlide = createViewSlide(lessMotion)
+
+function lessMotion(): boolean {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
 
 function updatePointCloudLOD(): void {
   for (const scan of loadedScans.values()) {
@@ -1496,7 +1535,6 @@ async function loadWorldProject(): Promise<void> {
     }
     refreshExpectedAnchorPins()
     document.title = `${scopedWorld.name} - Spatial Editor`
-    setText('sidebar-title', scopedWorld.name)
     if (scopedWorld.scans.length === 0) {
       showPlaceholder('No scans here yet', 'Scan a room with your phone or headset, and it appears here.', { label: 'Scan this Place', icon: 'camera', run: openScanner })
     } else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
@@ -1509,7 +1547,8 @@ async function loadWorldProject(): Promise<void> {
     if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
     renderProjectHierarchyEditor()
     renderPlaceMenu()
-    renderThingsPanel()
+    void readThingPhotos()
+    refreshPanel()
     void geoMap.updatePins(projectLocations, activeProjectId)
     void loadShareLinks()
     // The external splats this Place keeps, listed to be shown on request (./place-splat-layers.ts).
@@ -1526,8 +1565,8 @@ async function loadWorldProject(): Promise<void> {
     if (pick) selectScan(pick, false, false, moveMode?.picked ?? true)
     // ?scan=…&edit=1 (the scanner's "Edit", src/ui/server-library.ts): open the Edit tab on that scan, once.
     if (asked && query.has('frame')) {
-      switchSidebarTab('scans')
-      revealDetails('evidence')
+      // A headset's photo with its tags (./frame-tags.ts).
+      switchSidebarTab('photos')
     } else if (asked && query.get('edit') === '1') switchSidebarTab('edit')
     scanToPickAgain = null
 
@@ -1844,7 +1883,7 @@ function renderProjectHierarchyEditor(): void {
   const status = document.getElementById('project-hierarchy-status')
   if (!root || !type || !name || !floor || !building) return
 
-  root.hidden = !currentProject || !document.getElementById('tab-btn-world')?.classList.contains('active')
+  root.hidden = !currentProject
   if (!currentProject) return
   const project = currentProject
 
@@ -1920,11 +1959,10 @@ async function saveProjectHierarchy(): Promise<void> {
     currentProject = updated
     knownProjects = knownProjects.map(project => project.projectId === updated.projectId ? updated : project)
     if (world) world.name = updated.name
-    setText('sidebar-title', updated.name)
     document.title = `${updated.name} - Spatial Editor`
     renderProjectHierarchyEditor()
     renderPlaceMenu()
-    renderItemsPanel()
+    refreshPanel()
     if (status) status.textContent = 'Place structure saved.'
   } catch (error) {
     if (status) status.textContent = `Could not save: ${errorMessage(error)}`
@@ -1933,32 +1971,191 @@ async function saveProjectHierarchy(): Promise<void> {
   }
 }
 
-function renderThingsPanel(): void {
-  const list = document.getElementById('things-list')
-  const summary = document.getElementById('things-panel-summary')
-  if (!list || !summary || !world) return
+/** The editor's left panel (./home-panel.ts). The phone's pages of this editor have none. */
+let homePanel: HomePanel | null = null
+const homePanelHost: HomePanelHost = {
+  placeName: () => currentProject?.name ?? world?.name ?? 'Home',
+  ready: () => world !== null,
+  rooms: () => panelState().rooms,
+  floors: () => panelState().floors,
+  floor: () => deskFloor,
+  showFloor(id) {
+    if (homePicked !== null) goToRoom(null)
+    showFloor(id)
+  },
+  plan: () => panelState().plan,
+  things: () => panelState().things,
+  search: () => thingSearch,
+  here: () => homePicked,
+  goTo: (id) => goToRoom(id),
+  picked: () => panelState().picked,
+  openThing(thing) {
+    const row = panelState().rows.get(thing.id)
+    if (row) openThingRow(row, thing.roomId)
+  },
+  under(thing) {
+    const row = panelState().rows.get(thing.id)
+    return row ? catalogueRelabelForm(row) : null
+  },
+  whyNone(room) {
+    const lead = deskRooms().find((entry) => entry.room.id === room.id)?.scanIds[0]
+    return lead ? placementVerdictFor(lead) : null
+  },
+  notes: panelNotes,
+  canEdit: () => true,
+  lineUp(room) {
+    goToRoom(room.id)
+    switchSidebarTab('edit')
+  },
+  scan: openAddRoom,
+  more: roomMenu,
+  photo: async (photo) => {
+    const response = await fetch(withAccessToken(photo.url))
+    return response.ok ? URL.createObjectURL(await response.blob()) : null
+  },
+  tab: () => panelTab,
+  openTab: (tab) => switchSidebarTab(tab),
+}
 
-  const rows = catalogueRows()
-  syncCatalogueControls(rows)
-  const rowById = new Map<string, CatalogueRow>(rows.map(row => [row.item.id, row] as const))
-  const shown = filterCatalogue(rows.map(row => row.catalogue), catalogueFilter)
-    .map(catalogue => rowById.get(catalogue.id))
-    .filter((row): row is CatalogueRow => row !== undefined)
-    .sort((a, b) => displayLabel(a.catalogue).localeCompare(displayLabel(b.catalogue)))
+/** What the left panel shows, worked out once for each time it is drawn. */
+interface PanelState {
+  rooms: PanelRoom[]
+  floors: PanelFloor[]
+  plan: { linedUp: PlacedRoom[]; apart: PlacedRoom[] }
+  /** The things the search leaves, by name. */
+  things: PanelThing[]
+  rows: Map<string, CatalogueRow>
+  picked: string | null
+}
+let panelNow: PanelState | null = null
+/** Each room's floor, kept until its scans or where they stand change: it is read from every one of its dots. */
+const roomFloors = new Map<string, { of: string; tiles: RoomTiles | null }>()
+/** The place's things by id as its inventory has them, for their photos and what the AI wrote of them. */
+let thingPhotos = new Map<string, InventoryThing>()
 
-  summary.textContent = rows.length === 0
-    ? 'No Things are visible in the current scan range.'
-    : catalogueIsFiltered()
-      ? `${shown.length} of ${rows.length} identified thing${rows.length === 1 ? '' : 's'} match these filters.`
-      : `${rows.length} identified thing${rows.length === 1 ? '' : 's'} in the visible scan range.`
-  if (shown.length === 0 && rows.length > 0) {
-    const empty = document.createElement('div')
-    empty.className = 'catalogue-empty'
-    empty.textContent = 'Nothing matches these filters. Clear them to see every Thing.'
-    list.replaceChildren(empty)
-    return
+function panelState(): PanelState {
+  if (panelNow) return panelNow
+  const home = homeModel(currentProject, world)
+  const ids = new Set(home.rooms.map((room) => room.id))
+  const roomOf = (scanId: string): string => {
+    const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
+    return scan ? homeRoomOf(scan, ids) : NO_ROOM_ID
   }
-  list.replaceChildren(...shown.map(thingsListRow))
+  const all = catalogueRows()
+  syncLabelSuggestions(all)
+  const rows = new Map(all.map((row) => [row.item.id, row] as const))
+  const counts = new Map<string, number>()
+  for (const row of all) counts.set(roomOf(row.item.scanId), (counts.get(roomOf(row.item.scanId)) ?? 0) + 1)
+  const loading = (world?.scans ?? []).some((scan) => !loadedScans.get(scan.scanId)?.loaded && !loadedScans.get(scan.scanId)?.error)
+  const rooms = panelRooms(currentProject, home, {
+    things: (id) => (loading && !counts.has(id) ? null : counts.get(id) ?? 0),
+    scans: (id) => (world?.scans ?? []).filter((scan) => homeRoomOf(scan, ids) === id).length,
+  })
+  const things = filterCatalogue(all.map((row) => row.catalogue), { query: thingSearch })
+    .map((one) => panelThing(rows.get(one.id)!, roomOf(rows.get(one.id)!.item.scanId)))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  panelNow = { rooms, floors: placeFloors(currentProject), plan: panelPlan(rooms), things, rows, picked: pickedRow(all) }
+  return panelNow
+}
+
+/** A catalogue row as the panel lists it: its name, what the AI wrote of it and a photo. */
+function panelThing(row: CatalogueRow, roomId: string): PanelThing {
+  const { item } = row
+  const loaded = loadedScans.get(item.scanId)
+  const node = loaded?.loaded ? findObjectByTargetId(loaded.root, itemTargetId(item)) : null
+  const seen = node && node !== loaded?.root ? viewThingOf(node) : null
+  const known = thingPhotos.get(item.id) ?? thingPhotos.get(itemTargetId(item))
+  const named = row.catalogue.userLabel !== null || seen?.named === true || known?.labelSource === 'person'
+  return {
+    id: item.id,
+    roomId,
+    name: thingTitle(displayLabel(row.catalogue)),
+    description: seen?.description ?? known?.description ?? null,
+    confidence: item.confidence,
+    unsure: viewThingUnsure({ ...(item.confidence === null ? {} : { confidence: item.confidence }), named, byHand: item.origin === 'user' }),
+    photo: known?.photo ?? null,
+  }
+}
+
+/** The row opened last when its thing isn't in the view to be picked, because its scan's 3D file didn't load. */
+let openedRow: string | null = null
+
+/** The row of the picked thing, whichever of its scans it was picked in. */
+function pickedRow(rows: readonly CatalogueRow[]): string | null {
+  const target = selectedTransformTarget
+  if (!target || target.userData['scope'] === 'scan-root') return openedRow
+  const id = stableObjectId(target)
+  const thing = world?.thingObservations?.find((seen) => seen.targetId === id)?.thingId
+  return rows.find((row) => row.item.id === id || row.item.id === thing)?.item.id ?? null
+}
+
+/** The rooms on this floor for the plan: the lined-up ones in the place's frame and each of the others in its own. */
+function panelPlan(rooms: readonly PanelRoom[]): PanelState['plan'] {
+  const plan: PanelState['plan'] = { linedUp: [], apart: [] }
+  const together: PlanRoomInput[] = []
+  for (const room of rooms) {
+    if (room.id === NO_ROOM_ID || (deskFloor !== null && room.floor !== null && room.floor !== deskFloor)) continue
+    const scanIds = roomStandsOn((world?.scans ?? []).filter((scan) => scan.areaId === room.id && loadedScans.get(scan.scanId)?.loaded)
+      .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0)).map((scan) => scan.scanId))
+    const tiles = scanIds.length > 0 ? roomFloor(room.id, scanIds) : null
+    if (!tiles) continue
+    const input = { id: room.id, name: room.name, tiles, things: planThings(tiles, new Set(scanIds)) }
+    if (room.linedUp) together.push(input)
+    else plan.apart.push(...placePlanRooms([input]))
+  }
+  if (together.length > 0) plan.linedUp = roomsApart(placePlanRooms(together))
+  return plan
+}
+
+function roomFloor(roomId: string, scanIds: readonly string[]): RoomTiles | null {
+  const of = scanIds.map((id) => {
+    const loaded = loadedScans.get(id)!
+    loaded.root.updateWorldMatrix(true, false)
+    return `${id} ${loaded.points.length} ${loaded.root.matrixWorld.elements.map((n) => n.toFixed(3)).join()}`
+  }).join(' ')
+  const kept = roomFloors.get(roomId)
+  if (kept?.of === of) return kept.tiles
+  const tiles = tilesFromPoints(pointsOf(scanIds))
+  roomFloors.set(roomId, { of, tiles })
+  return tiles
+}
+
+/** Draws the left panel again: what is in the place, or what is picked, changed. */
+function refreshPanel(): void {
+  panelNow = null
+  scheduleScanHealth()
+  const selected = world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null
+  if (photosTabOpen()) void showFrameTags(selected?.sessionId ?? null, selected?.scanId)
+  for (const [scanId, item] of scanItems) item.hidden = homePicked !== null && !inRoomHere(scanId)
+  homePanel?.refresh()
+}
+
+/** Whether a scan is one of the room the view is in. */
+function inRoomHere(scanId: string): boolean {
+  const scan = world?.scans.find((candidate) => candidate.scanId === scanId)
+  return scan !== undefined && homePicked !== null && homeRoomOf(scan, new Set(homeRooms().map((room) => room.id))) === homePicked
+}
+
+/** The inventory's photos, read with the place. Without them the rows have the box mark. */
+async function readThingPhotos(): Promise<void> {
+  if (!homePanel || !activeProjectId) return
+  const gen = worldGen
+  const rows = await readPlaceInventory(activeProjectId, (input, init) => fetch(withAccessToken(String(input)), init)).catch(() => null)
+  if (gen !== worldGen) return
+  thingPhotos = new Map((rows ?? []).map((row) => [row.id, row]))
+  refreshPanel()
+}
+
+/** Goes to a thing from its row: to its room first, when the view is somewhere else. */
+function openThingRow(row: CatalogueRow, roomId: string): void {
+  if (roomId !== homePicked && deskRooms().some((entry) => entry.room.id === roomId)) goToRoom(roomId)
+  panels.letGo()
+  closeSheets()
+  openedRow = row.item.id
+  focusItem(row.item)
+  refreshPanel()
+  if (sheetLayout()) readyEditPanel()
+  else switchSidebarTab('edit')
 }
 
 /** One catalogue row: a Thing, or an object no Thing claims, with the item focusItem() flies to. */
@@ -2001,51 +2198,9 @@ function itemDisplayLabel(item: InventoryItem): string {
   return displayLabel(catalogueItemOf(item))
 }
 
-function catalogueIsFiltered(filter: CatalogueFilter = catalogueFilter): boolean {
-  return Boolean(filter.query?.trim() || filter.label || filter.scanId)
-}
-
-/** The Items tree follows the filters only while the Things tab, where their controls are, is open. */
-function catalogueFilterForItems(): CatalogueFilter {
-  return document.getElementById('tab-things')?.classList.contains('active') ? catalogueFilter : {}
-}
-
-/** The items of one scan that the catalogue filters keep, in their original order. */
-function catalogueItemsForScan(scanId: string, filter: CatalogueFilter): InventoryItem[] {
-  const items = inventoryItems(scanId)
-  if (!catalogueIsFiltered(filter)) return items
-  const kept = new Set(
-    filterCatalogue(items.map(catalogueItemOf), { query: filter.query, label: filter.label }).map(item => item.id),
-  )
-  return items.filter(item => kept.has(item.id))
-}
-
-/** Redraw everything the catalogue filters touch: the Things list and the Items tree. */
-function renderCatalogue(): void {
-  renderThingsPanel()
-  renderItemsPanel()
-}
-
-/**
- * Fill the label and scan selects and the relabel suggestions from the current
- * rows. A selection that no longer exists is dropped, so a filter cannot hide
- * every row for a reason its select does not show.
- */
-function syncCatalogueControls(rows: CatalogueRow[]): void {
+/** The relabel suggestions: the one tag menu's labels in its order, each with its group, then this place's own. */
+function syncLabelSuggestions(rows: CatalogueRow[]): void {
   const labels = labelOptions(rows.map(row => row.catalogue))
-  if (catalogueFilter.label && !labels.includes(catalogueFilter.label)) catalogueFilter.label = ''
-
-  const labelSelect = document.getElementById('catalogue-label-filter') as HTMLSelectElement | null
-  labelSelect?.replaceChildren(new Option('All labels', ''), ...labels.map(label => new Option(label, label)))
-  if (labelSelect) labelSelect.value = catalogueFilter.label ?? ''
-
-  const scans = world?.scans.filter(scanInTimeline) ?? []
-  if (catalogueFilter.scanId && !scans.some(scan => scan.scanId === catalogueFilter.scanId)) catalogueFilter.scanId = ''
-  const scanSelect = document.getElementById('catalogue-scan-filter') as HTMLSelectElement | null
-  scanSelect?.replaceChildren(new Option('All scans', ''), ...scans.map(scan => new Option(scan.name, scan.scanId)))
-  if (scanSelect) scanSelect.value = catalogueFilter.scanId ?? ''
-
-  // The relabel suggestions: the one tag menu's labels in its order, each with its group, then this Place's own.
   const suggestions = document.getElementById('catalogue-label-options')
   suggestions?.replaceChildren(...[...TAG_MENU_LABELS, ...labels.filter((label) => !TAG_MENU_LABELS.includes(label))].map((label) => {
     const option = document.createElement('option')
@@ -2054,33 +2209,6 @@ function syncCatalogueControls(rows: CatalogueRow[]): void {
     if (group) option.label = group.name
     return option
   }))
-}
-
-/** One Things row: a button that focuses the item, with the relabel control under it. */
-function thingsListRow(row: CatalogueRow): HTMLElement {
-  const { item, catalogue } = row
-  const wrapper = document.createElement('div')
-  wrapper.className = 'things-list-row'
-
-  const button = document.createElement('button')
-  button.type = 'button'
-  button.className = 'things-list-item'
-  const where = catalogue.scanIds.length > 1
-    ? `${catalogue.scanIds.length} scans`
-    : (world?.scans.find(scan => scan.scanId === item.scanId)?.name ?? item.scanId)
-  // An object added by hand has no AI label: its row says it was added, and what it was first called if renamed since.
-  const provenance = item.origin === 'user'
-    ? (catalogue.userLabel ? `added as ${catalogue.aiLabel}` : 'added by hand')
-    : catalogue.userLabel ? `AI label: ${catalogue.aiLabel}` : item.origin === 'scene' ? 'room setup' : null
-  const meta = [
-    where,
-    item.confidence == null ? null : `${Math.round(item.confidence * 100)}%`,
-    provenance,
-  ].filter(Boolean).join(' · ')
-  button.innerHTML = `<strong>${escHtml(displayLabel(catalogue))}</strong><span>${escHtml(meta)}</span>`
-  button.addEventListener('click', () => focusItem(item))
-  wrapper.append(button, catalogueRelabelForm(row))
-  return wrapper
 }
 
 /** The relabel control under a row: a label field with the known labels as suggestions, Save, and Clear. */
@@ -2139,7 +2267,7 @@ async function saveCatalogueLabel(row: CatalogueRow, label: string | null, form:
   for (const loaded of loadedScans.values()) reapplyObjectFields(loaded, edits)
   if (selectedTransformTarget) syncEditPanel(selectedTransformTarget, false)
   mapPanel.refresh()
-  renderCatalogue()
+  refreshPanel()
 }
 
 function activeWorldUrl(): string {
@@ -2271,7 +2399,7 @@ function applyTimelineWindow(start: number, end: number): void {
     item.classList.toggle('out-of-time', !inTime)
   }
   applyLayerVisibility()
-  renderItemsPanel()
+  refreshPanel()
 }
 
 function scanInTimeline(scan: ScanManifest): boolean {
@@ -2878,7 +3006,7 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
   }
   // A splat solved on this Mac moves to the new root.
   attachMacSplat(scan.scanId)
-  renderItemsPanel()
+  refreshPanel()
   // The hidden list names an object by its label, which only a loaded scan has.
   renderHiddenObjects()
   mapPanel.refresh()
@@ -3607,7 +3735,7 @@ function selectScan(scanId: string, focus: boolean, openEdit = true, byPerson = 
   renderSenseNovaPanel()
   renderJobTypeHint()
   if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
-  renderItemsPanel()
+  refreshPanel()
 }
 
 // ─── Map-quality headline (per-scan tier + processing state) ──────────────────
@@ -4607,7 +4735,7 @@ async function ensureScanPanopticLayer(scanId: string): Promise<ScanPanopticLaye
   // known. Observed without it: selecting a scan drew "nothing has looked yet"
   // and left it standing after six objects had loaded. Once per scan per
   // session, and only for scans something asked about.
-  renderItemsPanel()
+  refreshPanel()
   if (!layer) return null
 
   if (layer.markers.length > 0) {
@@ -4850,8 +4978,7 @@ function unhideObject(item: HiddenObject, button: HTMLButtonElement): void {
     setObjectHidden(resolveEditTarget(node), false)
   }
   applyLayerVisibility()
-  renderItemsPanel()
-  renderThingsPanel()
+  refreshPanel()
   mapPanel.refresh()
   button.disabled = true
   const gen = worldGen
@@ -4859,7 +4986,7 @@ function unhideObject(item: HiddenObject, button: HTMLButtonElement): void {
     if (gen !== worldGen) return
     // A save that did not reach the server leaves the row, and its button, for another try.
     if (!saved) button.disabled = false
-    else renderThingsPanel()
+    else refreshPanel()
   })
 }
 
@@ -5250,7 +5377,7 @@ function clearSelection(): void {
   fieldsPanel.sync(null)
   renderSenseNovaPanel()
   renderJobTypeHint()
-  renderItemsPanel()
+  refreshPanel()
   mapPanel.refresh()
 }
 
@@ -5495,7 +5622,7 @@ async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: n
   for (const loaded of loadedScans.values()) if (loaded.loaded) standMovedThings(loaded.root, loaded.manifest, edits, thing.thingId)
   // The checklist was worked out before the other scans' boxes followed.
   scheduleScanHealth()
-  renderThingsPanel()
+  refreshPanel()
   mapPanel.refresh()
 }
 
@@ -5754,8 +5881,7 @@ function objectEdited(obj: THREE.Object3D): void {
     setText('edit-obj-name', name)
     setText('inspector-title', name)
   }
-  renderItemsPanel()
-  renderThingsPanel()
+  refreshPanel()
   mapPanel.refresh()
   photoInventory.refresh()
 }
@@ -5994,8 +6120,7 @@ function adoptNewObject(loaded: LoadedScan, node: THREE.Mesh): void {
   })
   editor.syncFromUserData(node)
   applyLayerVisibility()
-  renderItemsPanel()
-  renderThingsPanel()
+  refreshPanel()
   mapPanel.refresh()
   photoInventory.refresh()
 }
@@ -6013,8 +6138,7 @@ function removeNewObject(loaded: LoadedScan, node: THREE.Object3D): void {
     label.el.remove()
     return false
   })
-  renderItemsPanel()
-  renderThingsPanel()
+  refreshPanel()
   mapPanel.refresh()
   photoInventory.refresh()
 }
@@ -6186,7 +6310,7 @@ async function postEditPatch(body: PatchBody, base?: number): Promise<void> {
   world = scopeWorldToActiveProject(payload.world)
   // It can hold patches other editors stored since this editor last drew: drawn now, as takeRemotePatches draws them,
   // with what is still unsaved on top. This save's own patch is on screen already.
-  if (drawTakenWorld(payload.patch ?? null)) renderThingsPanel()
+  if (drawTakenWorld(payload.patch ?? null)) refreshPanel()
   renderWorldPanel()
   refreshScanMeta()
   stitch?.refresh()
@@ -6216,7 +6340,7 @@ async function postPatchRevert(scanId: string, patchId: string): Promise<void> {
       const root = loadedScans.get(scanId)?.root
       const was = root && !stitch?.isUnsaved(root) ? matrixOf(root) : null
       world = scopeWorldToActiveProject(answered)
-      if (drawTakenWorld(patch)) renderThingsPanel()
+      if (drawTakenWorld(patch)) refreshPanel()
       if (root && was && !matricesClose(matrixOf(root), was)) {
         applyMatrix(root, was)
         stitch?.markSaved(root, was)
@@ -6334,165 +6458,6 @@ function inventoryItems(scanId: string | null = null, edits: ResolvedEdits = res
   return loadedObjectItems()
 }
 
-interface OutlinerLocation {
-  building: string
-  floor: string
-  room: string
-}
-
-interface OutlinerRoom {
-  scans: ScanManifest[]
-}
-
-interface OutlinerFloor {
-  rooms: Map<string, OutlinerRoom>
-}
-
-interface OutlinerBuilding {
-  floors: Map<string, OutlinerFloor>
-}
-
-function outlinerLocationForScan(scan: ScanManifest): OutlinerLocation {
-  const areas = currentProject?.areas ?? []
-  const areasById = new Map(areas.map(area => [area.areaId, area]))
-  const ancestry: PlaceArea[] = []
-  const visited = new Set<string>()
-  let current = scan.areaId ? areasById.get(scan.areaId) : undefined
-  while (current && !visited.has(current.areaId)) {
-    ancestry.unshift(current)
-    visited.add(current.areaId)
-    current = current.parentAreaId ? areasById.get(current.parentAreaId) : undefined
-  }
-
-  const linkedFloorId = [...ancestry].reverse().find(area => area.floorId)?.floorId ?? null
-  const linkedRoomId = [...ancestry].reverse().find(area => area.roomId)?.roomId ?? null
-  const linkedFloor = linkedFloorId
-    ? currentProject?.floors.find(floor => floor.floorId === linkedFloorId)
-    : undefined
-  const linkedRoom = linkedFloor?.rooms.find(room => room.roomId === linkedRoomId)
-
-  return {
-    building: ancestry.find(area => area.kind === 'building')?.name ?? 'Unassigned building',
-    floor: ancestry.find(area => area.kind === 'floor')?.name ?? linkedFloor?.name ?? 'Unassigned floor',
-    room: ancestry.find(area => area.kind === 'room')?.name ?? linkedRoom?.name ?? 'Unassigned room',
-  }
-}
-
-function createOutlinerGroup(kind: string, name: string, detail: string, open: boolean): HTMLDetailsElement {
-  const group = document.createElement('details')
-  group.className = `scene-tree-group scene-tree-${kind}`
-  group.open = open
-
-  const summary = document.createElement('summary')
-  summary.className = 'scene-tree-row'
-  const label = document.createElement('span')
-  label.className = 'scene-tree-label'
-  label.textContent = name
-  const meta = document.createElement('span')
-  meta.className = 'scene-tree-meta'
-  meta.textContent = detail
-  summary.append(label, meta)
-  group.appendChild(summary)
-  return group
-}
-
-/** A room's name in the tree goes to the room. The rest of its row folds it, as every other row does. */
-function roomRowGoes(row: HTMLDetailsElement, scans: readonly ScanManifest[]): void {
-  const id = scans[0] ? homeRoomOf(scans[0], new Set(homeRooms().map((room) => room.id))) : NO_ROOM_ID
-  const label = row.querySelector('.scene-tree-label')
-  if (!DESK_ON || id === NO_ROOM_ID || !label) return
-  const go = document.createElement('button')
-  go.type = 'button'
-  go.className = 'scene-tree-label scene-tree-go'
-  go.dataset['room'] = id
-  go.textContent = label.textContent
-  go.setAttribute('aria-pressed', String(homePicked === id))
-  go.addEventListener('click', (event) => {
-    event.preventDefault()
-    goToRoom(id)
-  })
-  label.replaceWith(go)
-}
-
-function scanDateLabel(scan: ScanManifest): string {
-  if (!scan.capturedAt) return 'Unknown date'
-  const date = new Date(scan.capturedAt)
-  return Number.isNaN(date.getTime())
-    ? 'Unknown date'
-    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-}
-
-/**
- * Render one scan's "why there is nothing here" note into the outliner.
- *
- * A plain `<div>`, not a `.scene-tree-thing`: those are buttons that focus the
- * camera on a position, and this note exists precisely because there is no
- * position to focus on. `not-attempted` is styled apart from the rest because
- * it is the only one that is a not-yet rather than a cannot — the distinction
- * this note was added to draw, so it must survive a glance.
- */
-function appendPlacementNote(parent: HTMLElement, verdict: PlacementVerdict): void {
-  const note = document.createElement('div')
-  note.className = 'scene-tree-note'
-  note.classList.toggle('pending', verdict.block === 'not-attempted')
-  note.innerHTML = `
-    <span>${escHtml(verdict.headline)}</span>
-    <small>${escHtml(verdict.detail)}</small>
-  `
-  parent.appendChild(note)
-}
-
-function appendOutlinerScan(parent: HTMLElement, scan: ScanManifest, items: InventoryItem[], filtered: boolean): void {
-  const row = document.createElement('button')
-  row.type = 'button'
-  row.className = 'scene-tree-scan'
-  row.classList.toggle('active', scan.scanId === selectedScanId)
-  row.setAttribute('aria-pressed', String(scan.scanId === selectedScanId))
-  row.innerHTML = `
-    <span class="scene-tree-scan-name">${escHtml(scan.name)}</span>
-    <span class="scene-tree-scan-meta">${scanDateLabel(scan)} · ${items.length} thing${items.length === 1 ? '' : 's'}</span>
-  `
-  row.addEventListener('click', () => selectScan(scan.scanId, true, false))
-  parent.appendChild(row)
-
-  if (items.length === 0) {
-    // A filter that emptied this scan says nothing about whether it was located,
-    // so the placement verdict would explain the wrong thing.
-    if (filtered) return
-    // An empty Things list under a good-looking reconstruction is the one place
-    // a person goes looking for an explanation, and until now it had none — a
-    // capture that structurally CANNOT locate objects and one whose placement
-    // simply has not run yet were the same blank row. Only rendered when the
-    // scan's sidecars have actually been read (`placementVerdictFor` returns
-    // null otherwise), and never when objects were placed, so a phone scan that
-    // works is untouched.
-    const verdict = placementVerdictFor(scan.scanId)
-    if (verdict) appendPlacementNote(parent, verdict)
-    return
-  }
-  const things = createOutlinerGroup('things', 'Things', `${items.length} identified`, scan.scanId === selectedScanId)
-  for (const item of items.sort((a, b) => itemDisplayLabel(a).localeCompare(itemDisplayLabel(b)))) {
-    const thing = document.createElement('button')
-    thing.type = 'button'
-    thing.className = 'scene-tree-thing'
-    const confidence = item.confidence == null ? '' : ` · ${Math.round(item.confidence * 100)}%`
-    thing.innerHTML = `<span>${escHtml(itemDisplayLabel(item))}</span><small>${formatItemPosition(item.position)}${confidence}</small>`
-    thing.addEventListener('click', () => focusItem(item))
-    things.appendChild(thing)
-  }
-  parent.appendChild(things)
-}
-
-function placeLabel(): string {
-  const place = projectLocations.find(location => location.projectId === activeProjectId)
-  if (!place) return world?.name ?? 'Current project'
-  return place.address ? `${place.name} - ${place.address}` : place.name
-}
-
-function formatItemPosition(position: InventoryItem['position']): string {
-  return `ENU ${position.x.toFixed(1)}, ${position.y.toFixed(1)}, ${position.z.toFixed(1)} m`
-}
-
 const showFrameTags = createFrameTagPanel(
   document.getElementById('frame-tags')!,
   (path, signal) => fetch(withAccessToken(path), { signal, cache: 'no-store', redirect: 'error' }),
@@ -6510,114 +6475,20 @@ const showFrameTags = createFrameTagPanel(
   },
 )
 
-function renderItemsPanel(): void {
-  const list = document.getElementById('items-list')
-  if (!list || !world) return
-  scheduleScanHealth()
-
-  const selectedScan = selectedScanId
-    ? world.scans.find(scan => scan.scanId === selectedScanId) ?? null
-    : null
-  // The catalogue filters narrow this tree too, while the Things tab shows them.
-  const filter = catalogueFilterForItems()
-  const filtered = catalogueIsFiltered(filter)
-  const visibleScans = world.scans.filter(scanInTimeline).filter(scan => !filter.scanId || scan.scanId === filter.scanId)
-  void showFrameTags(selectedScan && visibleScans.includes(selectedScan) ? selectedScan.sessionId : null, selectedScan?.scanId)
-  const itemsByScan = new Map(visibleScans.map(scan => [scan.scanId, catalogueItemsForScan(scan.scanId, filter)]))
-  list.innerHTML = ''
-  renderReviewComments()
-
-  if (visibleScans.length === 0) {
-    list.innerHTML = filtered
-      ? `<div class="inventory-empty">Nothing matches these catalogue filters.</div>`
-      : world.scans.length === 0
-      ? `<div class="inventory-empty">Nothing is scanned in this Place yet.</div>`
-      : `<div class="inventory-empty">No scans are in this date range. Expand the range to show this Place.</div>`
-    return
-  }
-
-  const hierarchy = new Map<string, OutlinerBuilding>()
-  for (const scan of visibleScans) {
-    const location = outlinerLocationForScan(scan)
-    let building = hierarchy.get(location.building)
-    if (!building) {
-      building = { floors: new Map() }
-      hierarchy.set(location.building, building)
-    }
-    let floor = building.floors.get(location.floor)
-    if (!floor) {
-      floor = { rooms: new Map() }
-      building.floors.set(location.floor, floor)
-    }
-    let room = floor.rooms.get(location.room)
-    if (!room) {
-      room = { scans: [] }
-      floor.rooms.set(location.room, room)
-    }
-    room.scans.push(scan)
-  }
-
-  const place = createOutlinerGroup('place', placeLabel(), `${visibleScans.length} scan${visibleScans.length === 1 ? '' : 's'}`, true)
-  for (const [buildingName, building] of hierarchy) {
-    const buildingScans = [...building.floors.values()].reduce((total, floor) => total + [...floor.rooms.values()].reduce((count, room) => count + room.scans.length, 0), 0)
-    const buildingNode = createOutlinerGroup('building', buildingName, `${buildingScans} scan${buildingScans === 1 ? '' : 's'}`, Boolean(selectedScan && visibleScans.some(scan => scan.scanId === selectedScan.scanId && outlinerLocationForScan(scan).building === buildingName)))
-    for (const [floorName, floor] of building.floors) {
-      const floorScans = [...floor.rooms.values()].reduce((total, room) => total + room.scans.length, 0)
-      const floorNode = createOutlinerGroup('floor', floorName, `${floorScans} scan${floorScans === 1 ? '' : 's'}`, Boolean(selectedScan && outlinerLocationForScan(selectedScan).building === buildingName && outlinerLocationForScan(selectedScan).floor === floorName))
-      for (const [roomName, room] of floor.rooms) {
-        const roomNode = createOutlinerGroup('room', roomName, `${room.scans.length} scan${room.scans.length === 1 ? '' : 's'}`, Boolean(selectedScan && outlinerLocationForScan(selectedScan).building === buildingName && outlinerLocationForScan(selectedScan).floor === floorName && outlinerLocationForScan(selectedScan).room === roomName))
-        roomRowGoes(roomNode, room.scans)
-        for (const scan of room.scans.sort((a, b) => (a.capturedAt ?? '').localeCompare(b.capturedAt ?? ''))) {
-          appendOutlinerScan(roomNode, scan, itemsByScan.get(scan.scanId) ?? [], filtered)
-        }
-        floorNode.appendChild(roomNode)
-      }
-      buildingNode.appendChild(floorNode)
-    }
-    place.appendChild(buildingNode)
-  }
-  list.appendChild(place)
-}
-
-function renderReviewComments(): void {
-  const list = document.getElementById('review-comments-list')
-  const scope = document.getElementById('review-comments-scope')
-  const input = document.getElementById('review-comment-input') as HTMLTextAreaElement | null
-  if (!list || !scope || !world) return
-
-  const selectedScan = selectedScanId
-    ? world.scans.find(scan => scan.scanId === selectedScanId) ?? null
-    : null
-  const comments = (world.comments ?? [])
-    .filter(comment => !selectedScanId || comment.scanId === selectedScanId)
+/** The notes on what the view is in: the room's own and its scans', or all of the place's, newest first. */
+function panelNotes(): PanelNote[] {
+  const room = homePicked
+  return (world?.comments ?? [])
+    .filter((note) => room === null || note.areaId === room || (note.scanId ? inRoomHere(note.scanId) : false))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  scope.textContent = selectedScan ? selectedScan.name : placeLabel()
-  if (input) input.placeholder = selectedScan
-    ? `Leave a review note for ${selectedScan.name}`
-    : 'Leave a review note for this Place'
-  list.innerHTML = ''
-
-  if (comments.length === 0) {
-    list.innerHTML = `<div class="inventory-empty">No comments for ${selectedScan ? 'this scan' : 'this Place'} yet.</div>`
-    return
-  }
-
-  for (const comment of comments) {
-    const row = document.createElement('article')
-    row.className = 'review-comment'
-    const target = comment.scanId
-      ? world.scans.find(scan => scan.scanId === comment.scanId)?.name ?? 'scan'
-      : 'Place'
-    const when = new Date(comment.createdAt).toLocaleString(undefined, {
-      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    .map((note) => {
+      const at = Date.parse(note.createdAt)
+      return { body: note.body, who: Number.isFinite(at) ? scanWhen(at, Date.now()) : '' }
     })
-    row.innerHTML = `
-      <div class="review-comment-body">${escHtml(comment.body)}</div>
-      <div class="review-comment-meta">${escHtml(comment.actorRole)} review · ${escHtml(target)} · ${escHtml(when)}</div>
-    `
-    list.appendChild(row)
-  }
 }
+
+/** The scan the note being written is about, when its button asked for one. */
+let noteScan: string | null = null
 
 async function addReviewComment(): Promise<void> {
   if (!world) return
@@ -6626,26 +6497,27 @@ async function addReviewComment(): Promise<void> {
   const button = document.getElementById('review-comment-submit') as HTMLButtonElement | null
   const body = input?.value.trim() ?? ''
   if (!body) {
-    if (status) status.textContent = 'Write a note before adding it.'
+    if (status) status.textContent = ROOM_COPY.noNote
     input?.focus()
     return
   }
   if (button) button.disabled = true
-  if (status) status.textContent = 'Saving review note...'
+  if (status) status.textContent = 'Saving…'
   try {
     const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/comments`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body, scanId: selectedScanId ?? null }),
+      body: JSON.stringify({ body, ...(noteScan === null ? {} : { scanId: noteScan }), ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }) }),
     })
     if (!response.ok) throw new Error(await response.text())
     const comment = await response.json() as ReviewComment
     ;(world.comments ??= []).unshift(comment)
     if (input) input.value = ''
-    if (status) status.textContent = 'Comment saved.'
-    renderReviewComments()
+    noteScan = null
+    if (status) status.textContent = ''
+    refreshPanel()
   } catch (error) {
-    if (status) status.textContent = `Could not add comment: ${errorMessage(error)}`
+    if (status) status.textContent = `The note wasn't added: ${errorMessage(error)}`
   } finally {
     if (button) button.disabled = false
   }
@@ -6672,7 +6544,7 @@ function renderWorldPanel(): void {
   renderHiddenObjects()
   registerProposals ??= mountRegisterProposals(registerProposalHost)
   registerProposals.render()
-  renderItemsPanel()
+  refreshPanel()
   if (selectedScanId) renderQualityProcessing(selectedScanId)
 }
 
@@ -7688,6 +7560,7 @@ function fitCamera(object: THREE.Object3D): void {
   camera.position.set(center.x + distance * 0.65, center.y + distance * 0.45, center.z + distance * 0.85)
   controls.target.copy(center)
   controls.update()
+  framed = null
 }
 
 // Arm's length from the thing, near enough that it fills the view and far enough
@@ -7716,6 +7589,7 @@ function focusItem(item: InventoryItem): void {
   camera.position.copy(target).addScaledVector(direction, -ITEM_FOCUS_DISTANCE_M)
   controls.target.copy(target)
   controls.update()
+  framed = null
 
   const loaded = loadedScans.get(item.scanId)
   if (!loaded?.loaded) return
@@ -8051,30 +7925,14 @@ window.addEventListener('beforeunload', (event) => {
   event.returnValue = ''
 })
 
-/**
- * Opens the right drawer on a tab's panel. On a phone the drawers are sheets over the foot of the view, one at a time:
- * the Scans and Things lists are in the left sheet, so the right one stays shut; the other tabs' panels are only in the
- * right sheet, which then takes the left one's place. On a narrow screen too the Scans and Things tabs leave the
- * drawer as it is, since their lists are on the left and the view needs the room.
- */
-function revealDetails(name: string): void {
-  const listTab = name === 'scans' || name === 'things'
-  if (listTab && (sheetLayout() || window.matchMedia(NARROW_LAYOUT_QUERY).matches)) return
-  if (sheetLayout() && !document.getElementById('sidebar')?.classList.contains('collapsed')) document.getElementById('sidebar-collapse-btn')?.click()
-  // Through the reopen tab, so the chevrons and aria-expanded stay in step with the drawer.
-  if (document.getElementById('details-drawer')?.classList.contains('collapsed')) document.getElementById('details-reopen-tab')?.click()
-}
-
 /** Whether the drawers are sheets over the foot of the view (a phone). */
 function sheetLayout(): boolean {
   return window.matchMedia(SHEET_LAYOUT_QUERY).matches
 }
 
-/** Makes Edit the right drawer's panel without opening it, so a phone's "Details" then shows what is selected. */
+/** Makes Edit the right panel's tab without opening it, so a phone's "Details" then shows what is selected. */
 function readyEditPanel(): void {
-  document.querySelectorAll('.details-panel').forEach(panel => panel.classList.toggle('active', panel.id === 'tab-edit'))
-  const title = document.getElementById('details-drawer-title')
-  if (title) title.textContent = 'Edit & annotate'
+  switchSidebarTab('edit', false)
 }
 
 /** A tap on a thing in the 3D view. On a phone the Edit sheet would cover it: the card names it instead. */
@@ -8092,57 +7950,38 @@ function pickFromView(object: THREE.Object3D): void {
   if (sheets) readyEditPanel()
 }
 
-/** `reveal` opens the drawer the tab's panel is in. The tab a reload returns to leaves a closed drawer closed. */
+/** The left panel's list, kept while the panel is closed. */
+let panelTab: PanelTab = 'rooms'
+
+/**
+ * Opens a tab: one of the left panel's lists, or Project, Layers or Edit in the right one. `reveal` opens the panel it is in,
+ * over the view when the left one is closed to its rail. The tab a reload returns to leaves a closed panel closed.
+ */
 function switchSidebarTab(name: string, reveal = true): void {
-  if (name === 'places' && !PLACE_COMPOSER_ENABLED) {
-    switchSidebarTab('scans', reveal)
+  const right = name === 'world' || name === 'layers' || name === 'edit'
+  const places = name === 'places' && PLACE_COMPOSER_ENABLED
+  if (!right && !places) {
+    // A room has no list of rooms and the whole place none of scans.
+    const tabs = panelTabs(homePicked)
+    panelTab = tabs.find((tab) => tab === name) ?? tabs[0]!
+  }
+  const shown = right || places ? name : panelTab
+  for (const tab of document.querySelectorAll<HTMLElement>(right ? '#details-tabs .ed-tab' : '#sidebar-tabs .ed-tab')) {
+    tab.setAttribute('aria-selected', String(tab.dataset['tab'] === shown))
+  }
+  for (const panel of document.querySelectorAll(right ? '.details-panel' : '.sidebar-panel')) panel.classList.toggle('active', panel.id === `tab-${shown}`)
+  if (right) {
+    if (reveal) panels.setRight(true)
+    if (name === 'world') renderProjectHierarchyEditor()
     return
   }
-  const isDetailsTab = ['scans', 'things', 'world', 'layers', 'edit'].includes(name)
-  const detailsPanelId = name === 'scans' || name === 'things' ? 'details-items' : `tab-${name}`
-  // One drawer panel serves the Scans and the Things tab, so it is labelled by whichever of the two opened it (FN-074).
-  if (name === 'scans' || name === 'things') document.getElementById('details-items')?.setAttribute('aria-labelledby', `tab-btn-${name}`)
-  const layerInfo = document.getElementById('sidebar-layer-info')
-  const hierarchyEditor = document.getElementById('project-hierarchy-editor')
-  if (layerInfo) layerInfo.hidden = name !== 'layers'
-  if (hierarchyEditor) hierarchyEditor.hidden = name !== 'world'
-  document.querySelectorAll('.sidebar-tab').forEach(button => {
-    const el = button as HTMLButtonElement
-    const isActive = el.dataset['tab'] === name
-    el.classList.toggle('active', isActive)
-    el.setAttribute('aria-selected', String(isActive))
-    // Edit has nothing in the left panel, and a phone's left sheet only has the lists: the reopen tab keeps the last one.
-    const inLeftPanel = sheetLayout() ? ['scans', 'things', 'photos'].includes(name) : name !== 'edit'
-    if (isActive && inLeftPanel) nameSidebarTab(name, el.title)
-  })
-  document.querySelectorAll('.sidebar-panel').forEach(panel => {
-    const el = panel as HTMLElement
-    el.classList.toggle('active', el.id === `tab-${name}`)
-  })
-
-  document.querySelectorAll('.details-panel').forEach(panel => {
-    const el = panel as HTMLElement
-    el.classList.toggle('active', isDetailsTab && el.id === detailsPanelId)
-  })
-
-  if (isDetailsTab && reveal) revealDetails(name)
-
-  const title = document.getElementById('details-drawer-title')
-  if (title && isDetailsTab) {
-    title.textContent = name === 'scans' || name === 'things'
-      ? 'Items'
-      : name === 'world'
-        ? 'Project'
-        : name === 'edit'
-          ? 'Edit & annotate'
-          : name[0].toUpperCase() + name.slice(1)
-  }
-  if (name === 'scans' || name === 'things') renderItemsPanel()
-  if (name === 'things') renderThingsPanel()
-  sceneAuthoring.tab(name === 'things')
-  if (name === 'photos') photoInventory.render()
+  if (!places) nameSidebarTab(panelTab, TAB_WORDS[panelTab])
+  noteScan = null
+  if (reveal && panels.left === 'rail') panels.setLeft(sheetLayout() ? 'open' : 'over')
+  sceneAuthoring.tab(shown === 'things')
+  if (shown === 'photos') photoInventory.render()
   else photoInventory.clearFocus()
-  if (name === 'world') renderProjectHierarchyEditor()
+  refreshPanel()
 }
 
 // ─── DOM wiring ──────────────────────────────────────────────────────────────
@@ -8152,23 +7991,13 @@ if (PLACE_COMPOSER_ENABLED) {
   document.getElementById('tab-places')?.removeAttribute('hidden')
 }
 
-document.querySelectorAll('.sidebar-tab').forEach(button => {
-  button.addEventListener('click', () => {
-    switchSidebarTab((button as HTMLButtonElement).dataset['tab']!)
-  })
-})
+for (const tab of document.querySelectorAll<HTMLButtonElement>('#sidebar-tabs .ed-tab, #details-tabs .ed-tab')) {
+  tab.addEventListener('click', () => switchSidebarTab(tab.dataset['tab']!))
+}
 
 document.getElementById('catalogue-search')?.addEventListener('input', (event) => {
-  catalogueFilter.query = (event.target as HTMLInputElement).value
-  renderCatalogue()
-})
-document.getElementById('catalogue-label-filter')?.addEventListener('change', (event) => {
-  catalogueFilter.label = (event.target as HTMLSelectElement).value
-  renderCatalogue()
-})
-document.getElementById('catalogue-scan-filter')?.addEventListener('change', (event) => {
-  catalogueFilter.scanId = (event.target as HTMLSelectElement).value
-  renderCatalogue()
+  thingSearch = (event.target as HTMLInputElement).value
+  refreshPanel()
 })
 
 document.getElementById('project-place-type')?.addEventListener('change', () => {
@@ -8220,10 +8049,9 @@ document.getElementById('edit-save-notes')?.addEventListener('click', () => {
   })
 })
 
-// A whole scan's note is a review note, under Scans.
 document.getElementById('edit-write-review-note')?.addEventListener('click', () => {
-  switchSidebarTab('scans')
-  renderReviewComments()
+  switchSidebarTab('notes')
+  noteScan = selectedScanId
   document.getElementById('review-comment-input')?.focus()
 })
 
@@ -8524,12 +8352,11 @@ function hideObject(obj: THREE.Object3D, buttonId: string, done: string): void {
   void queueEditPatch(visibilitySaveKey(body), body).then((saved) => {
     if (!saved || gen !== worldGen) return
     flashButton(buttonId, done)
-    renderThingsPanel()
+    refreshPanel()
   })
   clearSelection()
   applyLayerVisibility()
-  renderItemsPanel()
-  renderThingsPanel()
+  refreshPanel()
 }
 
 document.getElementById('edit-hide-object')?.addEventListener('click', () => {
@@ -8615,7 +8442,7 @@ async function undoObjectEdit(): Promise<void> {
         }
         applyLayerVisibility()
         renderWorldPanel()
-        renderThingsPanel()
+        refreshPanel()
         mapPanel.refresh()
       },
     }, entry, entry.moved && node ? loadedTransforms.get(node) : null)
@@ -8808,9 +8635,8 @@ function checkNextObject(scanId: string): void {
 /** On a phone the sheets cover the view: a button that shows something in it shuts them first. */
 function closeSheets(): void {
   if (!sheetLayout()) return
-  for (const [drawer, button] of [['details-drawer', 'details-collapse-btn'], ['sidebar', 'sidebar-collapse-btn']] as const) {
-    if (!document.getElementById(drawer)?.classList.contains('collapsed')) document.getElementById(button)?.click()
-  }
+  panels.setRight(false)
+  panels.setLeft('rail')
 }
 
 /** The one next step a checklist row offers. */
@@ -8974,7 +8800,7 @@ async function refreshWorldScans(): Promise<void> {
     renderWorldPanel()
     if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
     renderProjectHierarchyEditor()
-    renderThingsPanel()
+    refreshPanel()
     stitch?.refresh()
     const fresh = world.scans.filter((scan) => !scanItems.has(scan.scanId))
     if (fresh.length === 0) return
@@ -9095,7 +8921,7 @@ async function takeRemotePatches(): Promise<void> {
     world = scopeWorldToActiveProject(updated)
     drawTakenWorld(null, scans.map((scanId) => scanId || null))
     renderWorldPanel()
-    renderThingsPanel()
+    refreshPanel()
   } catch {
     // The next event, or the next refresh, reads it again.
   }
@@ -9362,9 +9188,9 @@ const photoInventory = createPhotoInventory({
   scans: () => [...scanFrameLayers].flatMap(([scanId, layers]) => {
     const loaded = loadedScans.get(scanId)
     if (!loaded?.loaded || !scanRendered(loaded)) return []
-    return [{ scanId, name: loaded.manifest.name || loaded.manifest.filename, root: loaded.root, frames: layers.frames }]
+    return [{ scanId, name: loaded.manifest.name || loaded.manifest.filename, room: roomNameOf(loaded.manifest), root: loaded.root, frames: layers.frames }]
   }),
-  listedScanId: () => selectedScanId,
+  listedScans: () => (homePicked === null ? null : new Set((world?.scans ?? []).map((scan) => scan.scanId).filter(inRoomHere))),
   listShown: photosTabOpen,
   objects: photoObjects,
   // One URL token for a session's folder of keyframes in a shell, as the frame textures use (src/shared/url-token.ts).
@@ -9723,6 +9549,8 @@ function drawPickedShape(): void {
 
 /** Turns the view to a box, from the side it is looked at now, so the turn is the shortest one. */
 function lookAt(box: Box): void {
+  framed = box
+  framedCover = panels.cover()
   onResize()
   const heading = { x: controls.target.x - camera.position.x, z: controls.target.z - camera.position.z }
   glide.to(fitPose(box, freeLens(), heading.x || heading.z ? heading : undefined))
@@ -10155,7 +9983,10 @@ function drawHomeLabels(): void {
     layer.append(el)
     homeLabels.push({ id: room.id, name: room.name, el, at })
   }
-  pickHomeRoom(homePicked && homeLabels.some((label) => label.id === homePicked) ? homePicked : null)
+  // The editor's panel can be in a room with no scan to name in the view.
+  panelNow = null
+  const rooms = DESK_ON ? panelState().rooms : homeLabels
+  pickHomeRoom(homePicked && rooms.some((room) => room.id === homePicked) ? homePicked : null)
 }
 
 /**
@@ -10186,13 +10017,15 @@ function placeHomeLabels(width: number, height: number): ScreenBox[] {
 function pickHomeRoom(id: string | null): void {
   homePicked = id
   deskRoomScans.clear()
-  for (const { room, scanIds } of HOME_VIEW_ON ? homeViewRooms() : viewRooms()) {
-    const dim = id !== null && room.id !== id
+  const entries = HOME_VIEW_ON ? homeViewRooms() : viewRooms()
+  const drawn = entries.some(({ room }) => room.id === id)
+  for (const { room, scanIds } of entries) {
+    const dim = drawn && room.id !== id
     if (room.id === id) for (const scanId of roomStandsOn(scanIds)) deskRoomScans.add(scanId)
     for (const scanId of scanIds) for (const cloud of loadedScans.get(scanId)?.points ?? []) dimHomePoints(cloud, dim)
   }
   for (const label of homeLabels) {
-    label.el.classList.toggle('is-dim', id !== null && label.id !== id)
+    label.el.classList.toggle('is-dim', drawn && label.id !== id)
     label.el.setAttribute('aria-pressed', String(label.id === id))
   }
   roomView?.picked(id)
@@ -10255,25 +10088,155 @@ function placeBox(): Box | null {
  * step to the browser's history, which Back and a reload leave out.
  */
 function goToRoom(id: string | null, remember = true): void {
+  const listed = id === null ? null : panelState().rooms.find((room) => room.id === id)
+  if (listed === undefined) return
+  if (listed?.floor) showFloor(listed.floor)
+  // A room nobody has scanned, or whose scans are still loading, is gone to in the panel alone.
   const room = id === null ? null : deskRooms().find((entry) => entry.room.id === id)
-  if (room === undefined) return
-  if (remember && id !== homePicked) placeHistory.visitRoom(id)
+  const moved = id !== homePicked
+  if (remember && moved) placeHistory.visitRoom(id)
+  openedRow = null
   pickHomeRoom(id)
   if (room) selectScan(room.scanIds[0]!, false, false, false)
-  const box = room ? scansBox(roomStandsOn(room.scanIds)) : placeBox()
+  if (moved) {
+    if (remember) panels.letGo()
+    switchSidebarTab(id === null ? 'rooms' : 'things', false)
+  }
+  const box = room ? scansBox(roomStandsOn(room.scanIds)) : id === null ? placeBox() : null
   if (box) lookAt(box)
 }
 
-/** The room the editor is in: in the corner of the view with the way back to the whole place, and lit in the tree. */
+/** The ways to add a room or to scan one again: a phone's code, files on this computer or a headset. */
+function openAddRoom(room: PanelRoom | null): void {
+  const pop = document.getElementById('add-room')!
+  document.getElementById('add-room-title')!.textContent = room === null ? PANEL_COPY.addRoom : `${PANEL_COPY.scan} ${room.name}`
+  pop.showPopover()
+}
+document.getElementById('add-room')!.addEventListener('toggle', (event) => {
+  const open = (event as ToggleEvent).newState === 'open'
+  document.getElementById('btn-add-room')!.setAttribute('aria-expanded', String(open))
+  // The code holds a key to the place, so it isn't left on the screen.
+  if (!open) closeShareQrCodes()
+})
+
+/** More, beside the open room's name. */
+function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
+  const area = currentProject?.areas?.find((one) => one.areaId === room.id)
+  const lead = homeRooms().find((one) => one.id === room.id)?.latestScanId
+  const file = lead ? loadedScans.get(lead) : undefined
+  return [
+    ...(area ? [{ word: ROOM_COPY.rename, icon: 'pencil' as const, run: () => renameRoom(area) }] : []),
+    { word: room.scans === 0 ? PANEL_COPY.scan : ROOM_COPY.scanAgain, icon: 'footprints' as const, run: () => openAddRoom(room) },
+    ...(file?.loaded ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file.manifest) }] : []),
+    ...(area ? [{ word: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, run: () => void removeRoom(area) }] : []),
+  ]
+}
+
+/** The room's 3D file, read as the view read it, so a link with a key gets it too. */
+async function downloadRoom(scan: ScanManifest): Promise<void> {
+  try {
+    const response = await fetchScanFile(`/scans/${encodeURIComponent(scan.filename)}`)
+    if (!response.ok) throw new Error(String(response.status))
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(await response.blob())
+    link.download = scan.filename
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+  } catch {
+    showToast(document, { message: cantReach(roomServerName()), kind: 'err' })
+  }
+}
+
+/** Writes the place's rooms on the place as the server has it. Resolves with why it didn't, or null. */
+async function saveAreas(change: (areas: readonly PlaceArea[]) => PlaceArea[], again: boolean): Promise<string | null> {
+  const place = currentProject
+  if (!place) return ROOM_COPY.notSaved
+  const { access, ...kept } = place
+  const send = (update: PlaceUpdate): Promise<Response | null> => fetch(withAccessToken(`/projects/${encodeURIComponent(place.projectId)}`), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  }).catch(() => null)
+  const next = (base: Project): Project => ({ ...base, areas: change(base.areas ?? []) })
+  // A removal isn't made again on a place that changed since it was asked about.
+  const response = again ? await putPlaceChange(send, kept, next) : await send({ ...next(kept), expectedUpdatedAt: place.updatedAt })
+  const saved = response ? await readCreatedPlace(response) : null
+  if (!saved?.ok) return ROOM_COPY.notSaved
+  if (currentProject?.projectId !== place.projectId) return null
+  currentProject = { ...saved.place, ...(access ? { access } : {}) }
+  knownProjects = knownProjects.map((project) => (project.projectId === place.projectId ? currentProject! : project))
+  drawHomeLabels()
+  refreshPanel()
+  return null
+}
+
+function renameRoom(area: PlaceArea): void {
+  askText({
+    title: ROOM_COPY.rename,
+    label: ROOM_COPY.roomName,
+    value: area.name,
+    action: ROOM_COPY.save,
+    missing: ROOM_COPY.noName,
+    save: (name) => saveAreas((areas) => areas.map((one) => (one.areaId === area.areaId ? { ...one, name } : one)), true),
+  })
+}
+
+async function removeRoom(area: PlaceArea): Promise<void> {
+  if (currentProject?.areas?.some((one) => one.parentAreaId === area.areaId)) {
+    showToast(document, { message: 'This room has other areas in it. Move them first.', kind: 'err' })
+    return
+  }
+  const yes = await askSheet({
+    title: removeRoomTitle(area.name),
+    lines: [removeRoomBody(currentProject?.name ?? 'Home')],
+    confirm: ROOM_COPY.removeRoom,
+    cancel: ROOM_COPY.keepIt,
+    danger: true,
+  })
+  if (yes !== true) return
+  if (homePicked === area.areaId) goToRoom(null)
+  const problem = await saveAreas((areas) => areas.filter((one) => one.areaId !== area.areaId), false)
+  showToast(document, { message: problem ?? roomRemoved(area.name), kind: problem ? 'err' : 'ok' })
+}
+
+/** With the panel closed, the corner of the view says which room this is, with the way back to the whole place. */
 function showRoomHere(id: string | null): void {
   if (!DESK_ON) return
-  document.getElementById('room-here')!.hidden = id === null
-  if (id !== null) {
-    document.getElementById('room-here-place')!.textContent = currentProject?.name ?? 'Home'
-    document.getElementById('room-here-name')!.textContent = homeRooms().find((room) => room.id === id)?.name ?? HOME_COPY.noRoom
+  refreshPanel()
+  const room = id === null || panels.left === 'open' ? null : panelState().rooms.find((one) => one.id === id)
+  document.getElementById('room-here')!.hidden = !room
+  if (!room) return
+  document.getElementById('room-here-place')!.textContent = currentProject?.name ?? 'Home'
+  document.getElementById('room-here-name')!.textContent = room.name
+  const todo = document.getElementById('room-here-do')!
+  todo.hidden = room.linedUp && room.scans > 0
+  todo.textContent = room.scans === 0 ? PANEL_COPY.scan : ROOM_COPY.lineUp
+  todo.onclick = () => {
+    if (room.scans === 0) openAddRoom(room)
+    else switchSidebarTab('edit')
   }
-  for (const row of document.querySelectorAll<HTMLElement>('.scene-tree-go')) row.setAttribute('aria-pressed', String(row.dataset['room'] === id))
+  const apart = document.getElementById('room-here-apart')!
+  apart.hidden = room.linedUp || room.scans === 0
+  apart.textContent = ROOM_COPY.notLinedUp
 }
+
+/** The floor the view and the plan show, in a place with two or more. */
+let deskFloor: string | null = null
+
+function showFloor(id: string): void {
+  if (deskFloor === id) return
+  deskFloor = id
+  for (const loaded of loadedScans.values()) {
+    const floor = loaded.manifest.areaId ? floorOf(currentProject, loaded.manifest.areaId) : null
+    loaded.offFloor = floor !== null && floor !== id
+    loaded.root.visible = scanRendered(loaded)
+  }
+  applyLayerVisibility()
+  drawHomeLabels()
+  const box = homePicked === null ? placeBox() : null
+  if (box) lookAt(box)
+}
+
 document.getElementById('btn-room-home')!.addEventListener('click', () => goToRoom(null))
 
 // Escape goes back one step: the open menu, the tool, the picked thing, then the room. The menus and the tools have their own
@@ -10285,7 +10248,7 @@ window.addEventListener('keydown', (event) => {
   escapeIsFree = !field && !measure.active && !areaMeasure.active && !addTool.active && !moveMode?.active && !mapPanel.isOpen
 }, { capture: true })
 window.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || !escapeIsFree || event.defaultPrevented || !DESK_ON || homePicked === null) return
+  if (event.key !== 'Escape' || !escapeIsFree || event.defaultPrevented || !DESK_ON || panels.letGo() || homePicked === null) return
   const thing = selectedTransformTarget !== null && selectedTransformTarget.userData['scope'] !== 'scan-root'
   if (thing) clearSelection()
   else goToRoom(null)
@@ -10294,13 +10257,24 @@ window.addEventListener('keydown', (event) => {
 /** The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. */
 function deskReady(): void {
   if (!DESK_ON) return
-  drawHomeLabels()
   const asked = requestedRoomId
   requestedRoomId = null
+  refreshPanel()
+  const { floors } = panelState()
+  if (floors.length > 0) showFloor(newestFloor() ?? floors[0]!.id)
+  drawHomeLabels()
   // The first view of a place is all of it, at once. A scan the address asks for has been framed already.
-  if (asked && deskRooms().some(({ room }) => room.id === asked)) goToRoom(asked, false)
+  if (asked && panelState().rooms.some((room) => room.id === asked)) goToRoom(asked, false)
   else if (homeLabels.length > 0 && !query.has('scan')) goToRoom(null, false)
   glide.finish()
+  viewSlide.finish()
+  onResize()
+}
+
+/** The floor of the room scanned last. */
+function newestFloor(): string | null {
+  const rooms = panelState().rooms.filter((room) => room.floor !== null && room.scannedAt !== null)
+  return rooms.sort((a, b) => b.scannedAt! - a.scannedAt!)[0]?.floor ?? null
 }
 
 /** A room's own 3D view, or its line-up page (A26): on its newest scan, as Home's Look around opens one room. */
@@ -10687,13 +10661,13 @@ initMoveMode()
 initScanHealth()
 mountRoomViewHost()
 mountLineUpHost()
+if (DESK_ON) homePanel = createHomePanel(homePanelHost)
 // A field being typed in stays above the on-screen keyboard (the scanner does the same).
 installKeyboardAvoidance()
 startRenderLoop()
 mountMacSplatPanel()
-// The tab that was open last time, unless the link asks for a scan or the page is a phone's 3D view.
-const keptTab = keptSidebarTab()
-if (keptTab && !solvedSplatId && !requestedScanId && !roomView && document.getElementById(`tab-btn-${keptTab}`)) switchSidebarTab(keptTab, false)
+// The list that was open last time, unless the link asks for a scan.
+if (DESK_ON && !requestedScanId) switchSidebarTab(keptSidebarTab() ?? 'rooms', false)
 if (solvedSplatId) {
   void showSolvedSplat(solvedSplatId)
 } else {

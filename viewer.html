@@ -29,6 +29,7 @@
             <button type="button" class="place-menu-settings" id="place-menu-settings"><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg><span>Place settings</span></button>
           </div>
         </details>
+        <button type="button" id="btn-panel" class="ed-btn is-quiet is-small" aria-controls="sidebar" aria-expanded="true" title="Ctrl+B"></button>
         <div class="toolbar-metrics" aria-label="Project statistics">
           <span class="toolbar-metric"><strong id="toolbar-scan-count">--</strong><span id="toolbar-scan-unit">scans</span></span>
           <span class="toolbar-metric"><strong id="toolbar-layer-count">--</strong><span id="toolbar-layer-unit">layers</span></span>
@@ -58,6 +59,16 @@
             </div>
             <span class="view-menu-heading">Other views</span>
             <label class="view-mode-row" title="Show only matching objects. Comma or space separated; prefix a term with - to hide it, e.g. -wall -floor"><span>Filter objects</span><input class="ci-input" id="view-filter-objects" type="search" placeholder="chair, desk  ·  -wall" aria-label="Filter objects by label" /></label>
+            <div id="timeline-scrubber" hidden>
+              <div class="timeline-range-label"><span>Visible scan range</span><span>From / To</span></div>
+              <div class="timeline-range-control">
+                <div class="timeline-range-track" aria-hidden="true"></div>
+                <div class="timeline-range-fill" id="timeline-range-fill" aria-hidden="true"></div>
+                <input id="timeline-start" type="range" min="0" max="0" value="0" step="1" aria-label="Start of visible scan range" />
+                <input id="timeline-end" type="range" min="0" max="0" value="0" step="1" aria-label="End of visible scan range" />
+              </div>
+              <div id="timeline-label">All scans</div>
+            </div>
             <label class="view-mode-row"><span>Render mode</span><select class="ci-select" id="view-mode-select" aria-label="View type"><option value="solid">Solid</option><option value="points">Points</option><option value="wireframe">Wireframe</option><option value="semantic">Semantic</option></select></label>
             <label class="view-toggle"><span>GIS map</span><input id="view-toggle-map" type="checkbox" /></label>
             <label class="view-toggle"><span>Ground grid</span><input id="view-toggle-grid" type="checkbox" checked /></label>
@@ -94,11 +105,6 @@
             <summary><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Navigate</span></summary>
             <div class="workspace-menu-panel">
               <span class="workspace-menu-heading">Workspace</span>
-              <a href="/" id="scan-place-link" class="workspace-menu-link"><span>Scan a Place</span><small>Start a camera scan or upload media.</small></a>
-              <a href="/webxr.html" id="webxr-link" class="workspace-menu-link"><span>WebXR scanner</span><small>Scan in a compatible browser.</small></a>
-              <div id="scanner-share-host"></div>
-              <div id="phone-server-host"></div>
-              <div class="workspace-menu-divider" aria-hidden="true"></div>
               <a id="account-chip" href="/authenticate/oidc?redirect=/editor" title="Connect your Companion Intelligence Portal account">Connect account</a>
             </div>
           </details>
@@ -131,81 +137,31 @@
 
       <div id="main-area">
 
-        <!-- Workspace navigation keeps project tasks separate from 3D controls. -->
-        <div id="sidebar">
-          <button id="sidebar-collapse-btn" aria-label="Toggle sidebar" title="Collapse/expand sidebar">◀</button>
-          <div id="sidebar-header">
-            <span id="sidebar-title">Spatial Editor</span>
+        <!-- The left panel: the place's plan, then what is in the place or in the room the view is in (src/viewer/home-panel.ts). Its
+             three states, open, a rail and open over the view, are src/viewer/editor-layout.ts's. -->
+        <div id="sidebar" role="region" aria-label="Rooms and things">
+          <div id="home-plan" class="ed-plan"></div>
+          <div id="home-floors" class="ed-seg" role="group" aria-label="Floor" hidden></div>
+          <div id="home-here" class="ed-here" hidden></div>
+          <div id="home-note" class="ed-note" hidden></div>
+          <div id="sidebar-tabs" class="ed-tabs" role="tablist" aria-label="In this place">
+            <button class="ed-tab" data-tab="rooms" role="tab" aria-selected="true" id="tab-btn-rooms" aria-controls="tab-rooms" type="button">Rooms</button>
+            <button class="ed-tab" data-tab="things" role="tab" aria-selected="false" id="tab-btn-things" aria-controls="tab-things" type="button">Things</button>
+            <button class="ed-tab" data-tab="scans" role="tab" aria-selected="false" id="tab-btn-scans" aria-controls="tab-scans" type="button" hidden>Scans</button>
+            <button class="ed-tab" data-tab="photos" role="tab" aria-selected="false" id="tab-btn-photos" aria-controls="tab-photos" type="button">Photos</button>
+            <button class="ed-tab" data-tab="notes" role="tab" aria-selected="false" id="tab-btn-notes" aria-controls="tab-notes" type="button">Notes</button>
+            <button class="ed-tab" data-tab="places" role="tab" aria-selected="false" id="tab-btn-places" aria-controls="tab-places" type="button" hidden>Places</button>
           </div>
-          <div id="sidebar-tabs" role="tablist" aria-label="Project navigation">
-            <button class="sidebar-tab" data-tab="world" role="tab" aria-selected="false" id="tab-btn-world" aria-controls="tab-world" title="Project" aria-label="Project"><svg class="sidebar-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 3h14v18H5z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg><span class="sidebar-tab-label">Project</span></button>
-            <button class="sidebar-tab active" data-tab="scans" role="tab" aria-selected="true" id="tab-btn-scans" aria-controls="tab-scans" title="Scans" aria-label="Scans"><svg class="sidebar-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7.5h3l1.4-2h7.2l1.4 2h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg><span class="sidebar-tab-label">Scans</span></button>
-            <button class="sidebar-tab" data-tab="things" role="tab" aria-selected="false" id="tab-btn-things" aria-controls="tab-things" title="Things" aria-label="Things"><svg class="sidebar-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 4h6l3 6H6Z"/><path d="M12 10v8"/><path d="M8 20h8"/></svg><span class="sidebar-tab-label">Things</span></button>
-            <button class="sidebar-tab" data-tab="photos" role="tab" aria-selected="false" id="tab-btn-photos" aria-controls="tab-photos" title="Photos" aria-label="Photos"><svg class="sidebar-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="1.6"/><circle cx="9" cy="10" r="1.7"/><path d="m4 17 5-4.5 3.5 3 3-2.5 4.5 4"/></svg><span class="sidebar-tab-label">Photos</span></button>
-            <button class="sidebar-tab" data-tab="layers" role="tab" aria-selected="false" id="tab-btn-layers" aria-controls="tab-layers" title="Layers" aria-label="Layers"><svg class="sidebar-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m12 3 8 4.3-8 4.4-8-4.4zM4 12.1l8 4.4 8-4.4M4 16.5l8 4.4 8-4.4"/></svg><span class="sidebar-tab-label">Layers</span></button>
-            <button class="sidebar-tab" data-tab="places" role="tab" aria-selected="false" id="tab-btn-places" aria-controls="tab-places" title="Places" aria-label="Places" hidden><svg class="sidebar-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M19 10c0 5-7 10-7 10S5 15 5 10a7 7 0 1 1 14 0z"/><circle cx="12" cy="10" r="2.3"/></svg><span class="sidebar-tab-label">Places</span></button>
-            <button class="sidebar-tab" data-tab="edit" role="tab" aria-selected="false" id="tab-btn-edit" aria-controls="tab-edit" title="Edit" aria-label="Edit"><svg class="sidebar-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.9 20.1 3.7 16.7 13.7 6.7l4.6 4.6Z"/><path d="m15.9 4.6 4.5 4.5"/></svg><span class="sidebar-tab-label">Edit</span></button>
-          </div>
-          <!-- Everything under the tabs scrolls here, as one: the panel itself clips (src/viewer/editor-layout.ts). -->
           <div id="sidebar-body">
-          <section id="project-hierarchy-editor" aria-label="Place hierarchy" hidden>
-            <div class="project-hierarchy-card">
-              <div class="project-hierarchy-heading">
-                <strong>Place hierarchy</strong>
-                <span>Set this project as a Building, Floor, or Room and connect it to an upper-level Place.</span>
-              </div>
-              <label class="project-hierarchy-field">This project is
-                <select class="ci-select" id="project-place-type" aria-label="Place type">
-                  <option value="">An unclassified Place</option>
-                  <option value="building">A Building</option>
-                  <option value="floor">A Floor</option>
-                  <option value="room">A Room</option>
-                  <option value="other">Other</option>
-                </select>
-              </label>
-              <label class="project-hierarchy-field"><span id="project-place-name-label">Place name</span>
-                <input id="project-place-name" type="text" autocomplete="off" maxlength="120">
-              </label>
-              <label class="project-hierarchy-field" id="project-floor-name-field" hidden>Floor name
-                <input id="project-floor-name" type="text" autocomplete="off" maxlength="120" list="project-floor-name-options">
-              </label>
-              <label class="project-hierarchy-field" id="project-building-name-field" hidden>Building name
-                <input id="project-building-name" type="text" autocomplete="off" maxlength="120" list="project-building-name-options">
-              </label>
-              <datalist id="project-floor-name-options"></datalist>
-              <datalist id="project-building-name-options"></datalist>
-              <div class="project-hierarchy-preview" id="project-hierarchy-preview"></div>
-              <button class="job-btn" id="project-hierarchy-save" type="button">Save Place structure</button>
-              <div class="project-hierarchy-status" id="project-hierarchy-status" role="status" aria-live="polite"></div>
+            <div class="sidebar-panel active" id="tab-rooms" role="tabpanel" aria-labelledby="tab-btn-rooms">
+              <div id="rooms-list"><p class="ed-say">Loading rooms…</p></div>
+              <div id="frame-banner" class="ed-note" role="status" hidden></div>
             </div>
-          </section>
-          <div id="sidebar-layer-info" aria-label="Layer controls" hidden></div>
 
-          <!-- Scans panel -->
-          <div class="sidebar-panel active" id="tab-scans" role="tabpanel" aria-labelledby="tab-btn-scans">
-            <div id="timeline-scrubber" hidden>
-              <div class="timeline-range-label"><span>Visible scan range</span><span>From / To</span></div>
-              <div class="timeline-range-control">
-                <div class="timeline-range-track" aria-hidden="true"></div>
-                <div class="timeline-range-fill" id="timeline-range-fill" aria-hidden="true"></div>
-                <input id="timeline-start" type="range" min="0" max="0" value="0" step="1" aria-label="Start of visible scan range" />
-                <input id="timeline-end" type="range" min="0" max="0" value="0" step="1" aria-label="End of visible scan range" />
-              </div>
-              <div id="timeline-label">All scans</div>
-            </div>
-            <div id="frame-banner" class="frame-banner" role="status" hidden></div>
-            <div id="scan-list">
-              <div id="scan-list-empty">Loading scans…</div>
-            </div>
-          </div>
-
-          <!-- Things panel -->
-          <div class="sidebar-panel" id="tab-things" role="tabpanel" aria-labelledby="tab-btn-things">
-            <div id="things-panel-content">
-              <div class="things-panel-heading">
-                <strong>Things</strong>
-                <span id="things-panel-summary">Loading Things...</span>
-              </div>
+            <div class="sidebar-panel" id="tab-things" role="tabpanel" aria-labelledby="tab-btn-things">
+              <label class="ed-search"><input id="catalogue-search" type="search" placeholder="Find a thing" autocomplete="off" aria-label="Find a thing" title="Comma or space separated. A minus in front hides, as in -wall -floor." /></label>
+              <datalist id="catalogue-label-options"></datalist>
+              <div id="things-list"></div>
               <details id="scene-authoring">
                 <summary>Spatial authoring</summary>
                 <div class="sa-stack">
@@ -285,732 +241,69 @@
                   </fieldset>
                 </div>
               </details>
-              <div class="catalogue-controls">
-                <label class="catalogue-field">
-                  <span>Search</span>
-                  <input class="ci-input" id="catalogue-search" type="search" placeholder="chair, desk  ·  -wall" autocomplete="off" aria-label="Search things by label" title="Matches the label you set or the AI label. Comma or space separated; prefix a term with - to hide it." />
-                </label>
-                <div class="catalogue-filters">
-                  <label class="catalogue-field">
-                    <span>Label</span>
-                    <select class="ci-select" id="catalogue-label-filter" aria-label="Filter things by label"><option value="">All labels</option></select>
-                  </label>
-                  <label class="catalogue-field">
-                    <span>Scan</span>
-                    <select class="ci-select" id="catalogue-scan-filter" aria-label="Filter things by scan"><option value="">All scans</option></select>
-                  </label>
-                </div>
-              </div>
-              <datalist id="catalogue-label-options"></datalist>
-              <div id="things-list"></div>
             </div>
-          </div>
 
-          <!-- Photos panel: the keyframes each scan was captured from, and the tags in each (wave 25, src/viewer/photo-inventory.ts) -->
-          <div class="sidebar-panel" id="tab-photos" role="tabpanel" aria-labelledby="tab-btn-photos">
-            <div id="photos-panel-content">
-              <div class="things-panel-heading">
-                <strong>Photos</strong>
-                <span id="photos-summary">Loading photos…</span>
+            <div class="sidebar-panel" id="tab-scans" role="tabpanel" aria-labelledby="tab-btn-scans">
+              <div id="scan-list">
+                <div id="scan-list-empty">Loading scans…</div>
               </div>
-              <label class="catalogue-field">
-                <span>Tag</span>
-                <input class="ci-input" id="photos-filter" type="search" placeholder="lamp, Electronics" autocomplete="off" aria-label="Show photos with a tag" title="Shows the photos with a thing whose name or Companion Memory category matches." />
-              </label>
+            </div>
+
+            <!-- The photos each scan was made from, with the things in each (src/viewer/photo-inventory.ts), and a headset's tagged ones
+                 (src/viewer/frame-tags.ts). -->
+            <div class="sidebar-panel" id="tab-photos" role="tabpanel" aria-labelledby="tab-btn-photos">
+              <label class="ed-search"><input id="photos-filter" type="search" placeholder="Show photos of a thing" autocomplete="off" aria-label="Show photos of a thing" title="Shows the photos with a thing whose name or Companion Memory category matches." /></label>
+              <p id="photos-summary" class="ed-say">Loading photos…</p>
               <div id="photos-list"></div>
-            </div>
-          </div>
-
-          <!-- World panel -->
-          <div class="sidebar-panel" id="tab-world" role="tabpanel" aria-labelledby="tab-btn-world">
-            <div id="world-panel-content">
-              <div class="edit-section">
-                <div class="edit-section-title">Guided processing</div>
-                <div class="layer-meta vu-mb-8">Choose a step for this scan. Originals and existing layers stay intact.</div>
-                <div class="layer-meta vu-mb-8 job-target" id="job-target-guided" hidden></div>
-                <div class="processing-flow" id="processing-flow">
-                  <div class="processing-step"><div><strong>1. Prepare</strong><span>Indexing and layer extraction are not built yet. Both log a no-op.</span></div><button class="job-btn" data-workflow="prepare" aria-describedby="job-target-guided">Prepare</button></div>
-                  <div class="processing-step"><div><strong>2. Understand</strong><span>Link durable Things. Semantic analysis is not built yet and logs a no-op.</span></div><button class="job-btn" data-workflow="understand" aria-describedby="job-target-guided">Understand</button></div>
-                  <div class="processing-step"><div><strong>3. Reconstruct</strong><span>Build a dense map or photoreal splat from keyframes.</span></div><button class="job-btn" data-workflow="reconstruct" aria-describedby="job-target-guided">Reconstruct</button></div>
-                  <div class="processing-step"><div><strong>4. Publish</strong><span>Send the original model, splat, tags, notes, custom fields and GPS address to Companion Memory. Prepare a world export.</span></div><button class="job-btn" data-workflow="publish" aria-describedby="job-target-guided">Publish</button></div>
+              <section id="frame-tags" class="edit-section" aria-label="Saved photo tags" hidden>
+                <span class="items-eyebrow">Photo tags</span>
+                <div class="frame-tags-summary"></div>
+                <div class="frame-tags-nav">
+                  <button class="job-btn" type="button" data-frame="previous" aria-label="Previous tagged photo">Previous</button>
+                  <strong class="frame-tags-counter" aria-live="polite"></strong>
+                  <button class="job-btn" type="button" data-frame="next" aria-label="Next tagged photo">Next</button>
                 </div>
-                <div class="processing-step vu-mt-8">
-                  <div><strong>Share counts only</strong><span id="summary-scope">Send common label counts and separate unreviewed photo sightings to Companion Memory. Repeated sightings may show one object. Media, locations and notes stay here.</span></div>
-                  <button type="button" class="job-btn" id="btn-memory-summary" aria-describedby="job-target-guided summary-scope">Send summary</button>
-                </div>
-                <div class="layer-meta" id="processing-flow-status" role="status" aria-live="polite" hidden></div>
-              </div>
-
-              <div class="edit-section" id="world-export-section" hidden>
-                <div class="edit-section-title">World export</div>
-                <a id="world-export-link" class="job-btn vu-link-block-center" download>Download world GLB</a>
-                <div class="layer-meta vu-mt-6" id="world-export-detail" hidden></div>
-              </div>
-
-              <div class="edit-section" id="register-proposals-section" hidden>
-                <div class="edit-section-title">Alignment checks</div>
-                <div class="layer-meta vu-mb-8">Compares a scan's walls with the Place's other scans. Nothing moves until you press Apply.</div>
-                <div id="register-proposals"></div>
-              </div>
-
-              <details class="layer-tool" id="georeference-section">
-                <summary><span><span class="layer-tool-name">Place location and heading</span><span class="layer-tool-hint">Where this Place is on the map, and which way it faces.</span></span></summary>
-                <div class="layer-tool-body georef-body">
-                  <div id="georef-status" class="layer-meta" aria-live="polite"></div>
-                  <div id="georef-earlier-frame" class="layer-meta" hidden></div>
-                  <button id="georef-place-on-map" class="job-btn" type="button" hidden>Place on map</button>
-                  <label class="catalogue-field"><span>Latitude</span><input class="ci-input" id="georef-lat" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
-                  <label class="catalogue-field"><span>Longitude</span><input class="ci-input" id="georef-lng" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
-                  <label class="catalogue-field"><span>Heading, degrees from true north</span><input class="ci-input" id="georef-heading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="georef-heading-help" /></label>
-                  <div id="georef-heading-help" class="layer-meta">Which way the Place's forward axis points: from its first marker toward its second.</div>
-                  <label class="catalogue-field"><span>Location accuracy, metres</span><input class="ci-input" id="georef-origin-accuracy" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
-                  <label class="catalogue-field"><span>Heading accuracy, degrees</span><input class="ci-input" id="georef-heading-accuracy" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
-                  <label class="catalogue-field"><span>Height, metres (optional)</span><input class="ci-input" id="georef-height" type="text" inputmode="text" autocomplete="off" spellcheck="false" aria-describedby="georef-height-help" /></label>
-                  <div id="georef-height-help" class="layer-meta">The floor's height at the first marker. A phone's GPS altitude does not say what it is measured from, so do not copy one here.</div>
-                  <label class="catalogue-field"><span>Height measured from</span><select class="ci-select" id="georef-height-datum"><option value="">No height</option><option value="ellipsoid">WGS 84 ellipsoid</option><option value="orthometric">Geoid (orthometric height)</option></select></label>
-                  <label class="catalogue-field" id="georef-geoid-field" hidden><span>Geoid model</span><input class="ci-input" id="georef-geoid-model" type="text" list="georef-geoid-models" maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" /></label>
-                  <datalist id="georef-geoid-models"><option value="EGM2008"></option><option value="EGM96"></option><option value="GEOID18"></option><option value="OSGM15"></option></datalist>
-                  <div id="georef-height-note" class="layer-meta" aria-live="polite" hidden></div>
-                  <div id="georef-claim" class="layer-meta" aria-live="polite"></div>
-                  <button id="georef-estimate" class="job-btn" type="button" disabled>No scans have a compass estimate yet</button>
-                  <div id="georef-estimate-note" class="layer-meta" hidden></div>
-                  <div id="georef-replaces-confirmed" class="layer-meta" hidden></div>
-                  <div id="georef-old-scans" class="layer-meta" hidden></div>
-                  <div class="georef-actions">
-                    <button id="georef-save" class="job-btn" type="button">Save as approximate</button>
-                    <button id="georef-confirm" class="job-btn" type="button">Confirm location and heading</button>
-                  </div>
-                  <div id="georef-message" class="layer-meta" aria-live="polite"></div>
-                  <div class="georef-actions">
-                    <button id="georef-clear" class="job-btn" type="button" disabled>Clear location</button>
-                  </div>
-                  <details id="georef-history" class="georef-history">
-                    <summary>History</summary>
-                    <p id="georef-history-note" class="georef-history-note" hidden></p>
-                    <ol id="georef-history-list" class="georef-history-list"></ol>
-                  </details>
-                </div>
-              </details>
-
-              <details class="layer-tool">
-                <summary><span><span class="layer-tool-name">Advanced queue</span><span class="layer-tool-hint">Run an individual job when you need a specific artifact.</span></span></summary>
-                <div class="layer-tool-body">
-                <select class="ci-select ci-select-block" id="job-type" aria-label="Processing job">
-                  <option value="ingest">Ingest</option>
-                  <option value="semantic-pass">Semantic pass</option>
-                  <option value="depth-reconstruct">Depth reconstruct</option>
-                  <option value="thing-correspondence">Thing correspondence</option>
-                  <option value="lingbot-map-reconstruct">LingBot-Map reconstruct</option>
-                  <option value="splat-train">Splat train</option>
-                  <option value="splat-detect">Splat detect</option>
-                  <option value="grounded-sam2">Grounded SAM 2 (object masks)</option>
-                  <option value="object-mesh">Export one object (GLB)</option>
-                  <option value="splat-finish">Splat finish (compress)</option>
-                  <option value="sensenova-vision">SenseNova Vision</option>
-                  <option value="export-world">Export world</option>
-                  <option value="place-register">Alignment check (proposes a move)</option>
-                  <option value="align-scan">Alignment check, every scan (proposes moves)</option>
-                </select>
-                <div class="layer-meta" id="job-type-hint" role="status" aria-live="polite"></div>
-                <div id="grounded-sam2-options" hidden>
-                  <label for="mask-engine" class="layer-meta">Segmentation model</label>
-                  <select id="mask-engine" class="ci-select ci-select-block">
-                    <option value="grounded-sam2">Grounded SAM 2 · custom labels</option>
-                    <option value="rf-detr-seg-nano">RF-DETR-Seg Nano · COCO classes</option>
-                    <option value="megadetector-sam2">MegaDetector + SAM 2 · animal sightings</option>
-                  </select>
-                  <label for="grounded-sam2-prompt" class="layer-meta">Objects in camera frames, separated by commas</label>
-                  <input id="grounded-sam2-prompt" type="text" class="vu-w-full vu-mb-8" maxlength="200"
-                    placeholder="Leave blank for common room objects" />
-                  <label><input id="mask-bioclip" type="checkbox" /> Suggest plant and animal names with BioCLIP 2</label>
-                  <p class="layer-meta">3D tags require registered depth and camera poses. Review suggested names before use.</p>
-                </div>
-                <div id="object-mesh-options" hidden>
-                  <label for="object-mesh-input" class="layer-meta">Depth-backed object</label>
-                  <select id="object-mesh-input" class="ci-select ci-select-block"></select>
-                  <label for="object-mesh-engine" class="layer-meta">Geometry source</label>
-                  <select id="object-mesh-engine" class="ci-select ci-select-block"></select>
-                  <p id="object-mesh-note" role="status" class="layer-meta"></p>
-                  <button type="button" class="job-btn" id="object-mesh-refresh">Refresh objects</button>
-                </div>
-                <button class="job-btn vu-w-full" id="btn-queue-job">Queue Job</button>
-                <a class="job-btn vu-link-flex-center vu-mt-8" id="scan-tagged-glb" download hidden>Download tagged GLB</a>
-                <div id="located-downloads" hidden>
-                  <p class="layer-meta">These files include object locations on Earth.</p>
-                  <a class="job-btn vu-link-flex-center" id="scan-earth-glb" download>Located tags · GLB</a>
-                  <a class="job-btn vu-link-flex-center vu-mt-8" id="scan-earth-json" download>Object points · GeoJSON</a>
-                </div>
-                <div class="vu-mt-8" id="job-list">
-                  <div class="layer-meta">No jobs queued yet.</div>
-                </div>
-                </div>
-              </details>
-              </div>
+                <div class="frame-tags-stage" hidden></div>
+                <ol aria-label="Detected objects and confidence"></ol>
+                <button class="job-btn" type="button" data-frame="toggle">Show photo</button>
+              </section>
             </div>
 
-          <!-- Places panel -->
-          <div class="sidebar-panel" id="tab-places" role="tabpanel" aria-labelledby="tab-btn-places" hidden>
-            <div id="places-panel-content">
-              <div class="edit-section">
-                <div class="edit-section-title">Places</div>
-                <div id="places-list"><div class="layer-meta">Loading places...</div></div>
-              </div>
+            <div class="sidebar-panel" id="tab-notes" role="tabpanel" aria-labelledby="tab-btn-notes">
+              <div id="review-comments-list"><p class="ed-say">Loading notes…</p></div>
+              <p class="ed-say" id="review-comments-who"></p>
+              <form class="ed-compose" id="review-comment-form">
+                <label for="review-comment-input">Add a note</label>
+                <textarea id="review-comment-input" rows="2" maxlength="4000"></textarea>
+                <p id="review-comment-status" class="ed-say" aria-live="polite"></p>
+                <button id="review-comment-submit" class="ed-btn is-line is-small" type="submit">Add</button>
+              </form>
             </div>
-          </div>
 
-          <!-- Layers panel -->
-          <div class="sidebar-panel" id="tab-layers" role="tabpanel" aria-labelledby="tab-btn-layers">
-            <div id="layers-panel-content">
-              <div class="layers-intro">
-                <span class="layers-eyebrow">Selected scan workspace</span>
-                <h2>Layers &amp; processing</h2>
-                <p>Inspect source data or run one enhancement workflow at a time.</p>
-              </div>
-              <!-- Map-quality headline: one coherent per-scan state above the
-                   scattered per-artifact sections below. -->
-              <div class="edit-section quality-section" id="quality-section">
-                <div class="edit-section-title">Map Quality</div>
-                <div class="quality-stepper" id="quality-stepper" role="list" aria-label="Map quality tier"></div>
-                <div class="quality-blurb" id="quality-blurb">Select a scan to see its map quality.</div>
-                <!-- Reconstruction verdict: whether the camera actually tracked
-                     through this capture. Sits directly under the tier because
-                     the tier alone cannot tell a 32-of-32 solve from a 3-of-17
-                     one — both reach "Reconstructed". -->
-                <div class="quality-verdict" id="quality-verdict" role="status" hidden>
-                  <div class="quality-verdict-headline" id="quality-verdict-headline"></div>
-                  <div class="quality-verdict-detail" id="quality-verdict-detail"></div>
-                </div>
-                <div class="quality-next" id="quality-next" hidden></div>
-                <div class="quality-processing" id="quality-processing" role="status" aria-live="polite" hidden>
-                  <span class="quality-spinner" aria-hidden="true"></span>
-                  <span id="quality-processing-text"></span>
-                </div>
-              </div>
-
-              <details class="layer-tool" open>
-                <summary><span><span class="layer-tool-name">Scene layers</span><span class="layer-tool-hint">Show source geometry, points, tags, and sidecars.</span></span></summary>
-                <div class="layer-tool-body" id="layer-list">
-                  <div class="layer-meta">Loading layers...</div>
-                </div>
-              </details>
-
-              <!-- Scan layers: the selected scan's LiDAR points and Gaussian splat, each a file beside its GLB that the
-                   server lists (GET /scans/<base>.glb/layers). src/viewer/scan-layers-panel.ts draws the rows. -->
-              <details class="layer-tool" id="scan-layers-section" open>
-                <summary><span><span class="layer-tool-name">Scan layers</span><span class="layer-tool-hint">LiDAR points and the Gaussian splat made for the selected scan.</span></span></summary>
-                <div class="layer-tool-body">
-                  <div id="scan-layers-status" class="layer-meta vu-m-12-0-6" role="status" aria-live="polite">
-                    Select a scan to see its LiDAR and splat layers.
-                  </div>
-                  <div id="scan-layers-list"></div>
-                  <div id="scan-layers-lidar-style" hidden>
-                    <label class="layer-row vu-check-row vu-mt-8">
-                      <span class="vu-shrink-0">LiDAR point size</span>
-                      <input type="range" class="vu-flex-1 vu-min-w-0" id="scan-layers-point-size" min="0.002" max="0.05" step="0.001" value="0.01" />
-                      <output id="scan-layers-point-size-value" for="scan-layers-point-size" class="layer-meta">10 mm</output>
-                    </label>
-                    <select class="ci-select ci-select-block ci-select-spaced vu-mt-6" id="scan-layers-color" aria-label="LiDAR point colour">
-                      <option value="rgb">Colour by RGB</option>
-                      <option value="confidence">Colour by confidence</option>
-                    </select>
-                  </div>
-                  <div class="vu-btn-row vu-mt-8">
-                    <a id="scan-layers-download" class="job-btn" href="#" download hidden>Download layered GLB</a>
-                  </div>
-                </div>
-              </details>
-
-              <details class="layer-tool" id="frame-reference-section">
-                <summary><span><span class="layer-tool-name">Previous reference</span><span class="layer-tool-hint">Scans measured against a reference other than the current one.</span></span></summary>
-                <div class="layer-tool-body">
-                  <label class="layer-row vu-check-row-spaced">
-                    <input type="checkbox" id="frame-previous-toggle" class="layer-toggle" checked />
-                    <span>Dim them and list them apart</span>
-                  </label>
-                  <div class="layer-meta" id="frame-previous-status">No scan in this Place is from a previous reference.</div>
-                </div>
-              </details>
-
-              <details class="layer-tool" id="lingbot-map-section">
-                <summary><span><span class="layer-tool-name">LingBot-Map</span><span class="layer-tool-hint">View a streamed reconstruction and camera path.</span></span></summary>
-                <div class="layer-tool-body">
-                <div id="lingbot-map-status" class="layer-meta vu-m-12-0-6">
-                  Select a scan to see the dense points and camera path reconstructed from the keyframes it streamed.
-                </div>
-                <label class="layer-row vu-check-row">
-                  <input type="checkbox" id="lingbot-map-points-toggle" />
-                  <span>Show LingBot-Map points</span>
-                </label>
-                <label class="layer-row vu-check-row">
-                  <input type="checkbox" id="lingbot-map-path-toggle" />
-                  <span>Show LingBot-Map camera path</span>
-                </label>
-                <div id="lingbot-map-stats" class="layer-meta vu-mt-6"></div>
-                <!-- Shown by src/viewer/point-cloud-las-links.ts: the selected scan's stored clouds as LAS files. -->
-                <div class="vu-btn-wrap-mt">
-                  <a id="lingbot-map-download-las" class="job-btn vu-link-flex-center" download hidden
-                    >Download LAS</a>
-                  <a id="live-cloud-download-las" class="job-btn vu-link-flex-center" download hidden
-                    >Download live-scan LAS</a>
-                </div>
-                <div id="point-cloud-las-note" class="layer-meta vu-mt-6" hidden>
-                  LAS points are estimated, not surveyed. Each file says whether its coordinates are in metres.
-                </div>
-                </div>
-              </details>
-
-              <!-- Floor plan — a 2D plan (walls, room outline, area) the floor-plan job draws from the room
-                   planes the AR runtime reported, or from the LingBot-Map points. A drawing to look at and
-                   download, not a scene layer (src/viewer/floor-plan-layer.ts); its walls are also drawn on
-                   the Room map. -->
-              <details class="layer-tool" id="floor-plan-section">
-                <summary><span><span class="layer-tool-name">Floor plan</span><span class="layer-tool-hint">Walls and area from the room planes or the LingBot-Map points.</span></span></summary>
-                <div class="layer-tool-body">
-                <div id="floor-plan-status" class="layer-meta vu-m-12-0-6">
-                  Select a scan to see its floor plan, drawn from its room planes or its LingBot-Map reconstruction.
-                </div>
-                <div id="floor-plan-stats" class="layer-meta vu-mb-8"></div>
-                <div class="vu-floor-plan-preview" id="floor-plan-preview" hidden>
-                  <img class="vu-floor-plan-img" id="floor-plan-preview-img" alt="Floor plan of the selected scan" />
-                </div>
-                <div class="layer-meta vu-mb-8 job-target" id="job-target-plan" hidden></div>
-                <div class="vu-btn-wrap">
-                  <button class="job-btn vu-flex-full" id="btn-floor-plan" aria-describedby="job-target-plan">Generate floor plan</button>
-                  <a id="floor-plan-download-svg" class="job-btn vu-link-flex-center" href="#" download hidden
-                    >Download SVG</a>
-                  <a id="floor-plan-download-json" class="job-btn vu-link-flex-center" href="#" download hidden
-                    >Download JSON</a>
-                  <a id="floor-plan-download-ifc" class="job-btn vu-link-flex-center" download hidden>Download IFC4</a>
-                  <!-- Shown by src/viewer/floor-plan-dxf-link.ts, when the plan whose JSON is offered has a DXF too. -->
-                  <a id="floor-plan-download-dxf" class="job-btn vu-link-flex-center" href="#" download hidden
-                    >Download DXF</a>
-                </div>
-                <button class="job-btn vu-w-full-mt-6" id="btn-floor-plan-map" type="button">Show on the room map</button>
-                </div>
-              </details>
-
-              <details class="layer-tool" id="sensenova-section" open>
-                <summary><span><span class="layer-tool-name">SenseNova Vision</span><span class="layer-tool-hint">Reconstruct or understand keyframed scan imagery.</span></span></summary>
-                <div class="layer-tool-body">
-                <div id="sensenova-status" class="layer-meta vu-m-12-0-8">
-                  Process keyframes with SenseNova depth, segmentation, detection, pose, or multi-view reconstruction.
-                </div>
-                <select class="ci-select ci-select-block ci-select-spaced" id="sensenova-task" aria-label="SenseNova task">
-                  <option value="recon3d">Multi-view reconstruction</option>
-                  <option value="camera_pose">Camera pose estimation</option>
-                  <option value="depth">Depth estimation</option>
-                  <option value="normal">Surface normals</option>
-                  <option value="bbox_detection">Object detection</option>
-                  <option value="pan_seg">Panoptic segmentation</option>
-                </select>
-                <input class="vu-text-input-full" type="text" id="sensenova-query" aria-label="Object labels to look for (optional)" placeholder="Optional labels, e.g. bed, chair, table"
-                  />
-                <div class="layer-meta vu-mt-6 vu-mb-8 job-target" id="job-target-sensenova" hidden></div>
-                <button class="job-btn vu-w-full" id="btn-sensenova-run" aria-describedby="job-target-sensenova">Run SenseNova</button>
-                <div id="sensenova-files" class="layer-meta vu-mt-6-wrap" hidden></div>
-                </div>
-              </details>
-
-              <!-- Placed objects — where panoptic segments actually are in the
-                   room, and how sure the placement is. Markers are teal and
-                   solid when firm, amber and hollow when the placement only
-                   just cleared the confidence floor. -->
-              <details class="layer-tool" id="panoptic-objects-section" open>
-                <summary><span><span class="layer-tool-name">Placed objects</span><span class="layer-tool-hint">Objects located in the room, with how sure each placement is.</span></span></summary>
-                <div class="layer-tool-body">
-                <div id="panoptic-objects-status" class="layer-meta vu-m-12-0-6">
-                  Select a scan to see the objects placed in it.
-                </div>
-                <div id="panoptic-objects-reasons" class="layer-meta vu-mb-8-dim"></div>
-                <label class="layer-row vu-check-row-mb-6">
-                  <input type="checkbox" id="panoptic-objects-toggle" class="layer-toggle" checked />
-                  <span>Show placed objects</span>
-                </label>
-                <div class="layer-meta vu-dim">
-                  Amber hollow markers are unsure placements. Filter them with
-                  <code>-unsure</code>, or the room surfaces with
-                  <code>-wall -floor -ceiling</code>, in the Views filter.
-                </div>
-                </div>
-              </details>
-
-              <!-- Shown outside the closed Splat tools panel, so a splat drawn at the wrong size is never silent. -->
-              <div id="splat-alignment-warning" class="layer-meta vu-m-12-0-6" role="status" hidden></div>
-
-              <!-- Splat Toolbox — trained-splat status, train/detect actions,
-                   3D object boxes, and the external splat loader in one place. -->
-              <details class="layer-tool" id="splat-toolbox-section">
-                <summary><span><span class="layer-tool-name">Splat tools</span><span class="layer-tool-hint">Train, inspect, and detect objects in Gaussian splats.</span></span></summary>
-                <div class="layer-tool-body">
-                <div id="splat-layer-status" class="layer-meta vu-m-12-0-6">
-                  Select a scan to see its photoreal splat, or build one with “Train splat” below.
-                </div>
-                <div id="splat-layer-stats" class="layer-meta vu-mb-8"></div>
-                <div class="layer-meta vu-mb-8 job-target" id="job-target-splat" hidden></div>
-
-                <!-- The macOS desktop app's own solve of the scan's captured session (src/viewer/mac-splat-panel.ts). -->
-                <div id="mac-splat" role="group" aria-labelledby="mac-splat-title" hidden>
-                  <div class="edit-section-title vu-mt-4" id="mac-splat-title">On this Mac</div>
-                  <div id="mac-splat-status" class="layer-meta" role="status" aria-live="polite"></div>
-                  <progress class="vu-w-full-mt-6" id="mac-splat-progress" max="1" value="0" aria-label="Solve progress" hidden
-                   ></progress>
-                  <ul id="mac-splat-warnings" class="layer-meta vu-warning-list" hidden></ul>
-                  <div class="vu-btn-row-my-8">
-                    <button type="button" class="job-btn vu-flex-1" id="btn-mac-splat-solve" aria-describedby="job-target-splat" disabled>Solve on this Mac</button>
-                    <button type="button" class="job-btn" id="btn-mac-splat-cancel" hidden>Cancel</button>
-                  </div>
-                  <div class="vu-mb-10" id="mac-splat-result" hidden>
-                    <label class="layer-row vu-check-row-mb-6">
-                      <input type="checkbox" id="mac-splat-show" checked />
-                      <span>Show this Mac's splat</span>
-                    </label>
-                    <div class="vu-btn-row">
-                      <button type="button" class="job-btn vu-flex-1" id="btn-mac-splat-save-spz">Save .spz…</button>
-                      <button type="button" class="job-btn vu-flex-1" id="btn-mac-splat-save-ply">Save .ply…</button>
-                      <button type="button" class="job-btn" id="btn-mac-splat-discard">Discard</button>
-                    </div>
-                    <!-- The splat as the scan's splat layer on the server (src/viewer/device-splat-send.ts). -->
-                    <button type="button" class="job-btn vu-w-full-mt-6" id="btn-mac-splat-send" hidden>Send to server</button>
-                  </div>
-                </div>
-
-                <div class="vu-btn-row-mb-8">
-                  <button class="job-btn vu-flex-1" id="btn-splat-train" aria-describedby="job-target-splat">Train splat</button>
-                  <a id="splat-download-link" class="job-btn vu-link-flex-center" href="#" download hidden
-                    >Download .ply</a>
-                  <a id="splat-download-sog-link" class="job-btn vu-link-flex-center" href="#" download hidden
-                    >Download .sog</a>
-                </div>
-
-                <label class="layer-row vu-check-row-mb-10">
-                  <input type="checkbox" id="splat-layer-toggle" />
-                  <span>Show trained splat</span>
-                </label>
-
-                <div class="edit-section-title vu-mt-4">Detect objects</div>
-                <div id="splat-detect-status" class="layer-meta vu-mb-6">
-                  Detect objects in the trained splat with an open-vocabulary prompt.
-                </div>
-                <div class="vu-btn-row-mb-6">
-                  <input class="vu-text-input-flex" type="text" id="splat-detect-prompt" placeholder="sofa, chair, table, tv, lamp"
-                    />
-                  <button class="job-btn" id="btn-splat-detect" aria-describedby="job-target-splat">Detect</button>
-                </div>
-                <label class="layer-row vu-check-row-mt-6">
-                  <input type="checkbox" id="splat-detect-toggle" />
-                  <span>Show detected object boxes</span>
-                </label>
-
-                <div class="vu-btn-row">
-                  <a id="splat-download-unsplat" class="job-btn vu-link-flex-center vu-mt-8" download hidden
-                    title="Original splat, available object boxes and a Blender setup script">Download Unsplat for Blender (.zip)</a>
-                </div>
-
-                <details class="vu-mt-12">
-                  <summary class="edit-section-title vu-pointer">External splat</summary>
-                  <div class="layer-meta vu-my-6">
-                    View a trained Gaussian-splat asset (.ply/.spz/.splat/.ksplat, or a .glb with KHR_gaussian_splatting) alongside your scans.
-                    One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.
-                  </div>
-                  <div class="vu-btn-row-mb-6">
-                    <input class="vu-text-input-flex" type="text" id="splat-url-input" placeholder="https://…/scene.spz"
-                      />
-                    <button class="job-btn" id="btn-load-splat-url">Load</button>
-                  </div>
-                  <label class="job-btn vu-label-btn" for="splat-file-input">
-                    Load from file…
-                  </label>
-                  <input class="is-hidden" type="file" id="splat-file-input" accept=".ply,.spz,.splat,.ksplat,.sog,.zip,.glb" />
-                  <div id="splat-status" class="layer-meta vu-mt-6"></div>
-                  <div class="vu-mt-8" id="splat-list">
-                    <div class="layer-meta">No splats loaded.</div>
-                  </div>
-                </details>
-                </div>
-              </details>
-            </div>
-          </div>
-
-          <!-- Edit panel -->
-          <div class="sidebar-panel" id="tab-edit" role="tabpanel" aria-labelledby="tab-btn-edit">
-            <div id="edit-panel-content">
-              <div class="vu-save-status" id="edit-save-status" role="status" aria-live="polite"></div>
-              <!-- Undo for this editor's own object edits, a Delete included (src/viewer/object-undo.ts). It sits outside the
-                   inspector, which a Delete closes. -->
-              <div class="edit-section" id="object-undo-section" hidden>
-                <button class="job-btn vu-w-full" id="edit-undo-btn" type="button" hidden>Undo</button>
-                <span class="layer-meta" id="edit-undo-status" role="status" aria-live="polite"></span>
-              </div>
-              <div class="no-selection-msg" id="edit-no-selection">
-                <span class="hint-fine">Click</span><span class="hint-coarse">Tap</span> a scan or object in the viewport to move it, label it, and assign semantic categories.
-              </div>
-
-              <!-- Objects a Hide patch took out of the scene. They cannot be clicked, so this list is the way back. -->
-              <div class="edit-section" id="hidden-objects-section" hidden>
-                <div class="edit-section-title">Hidden objects</div>
-                <div id="hidden-objects-list"></div>
-              </div>
-
-              <!-- Inspector: shown when an object is selected -->
-              <div class="is-hidden" id="edit-selected-info">
+            <div class="sidebar-panel" id="tab-places" role="tabpanel" aria-labelledby="tab-btn-places" hidden>
+              <div id="places-panel-content">
                 <div class="edit-section">
-                  <div class="edit-section-title">Selected Object</div>
-                  <div class="vu-obj-name" id="edit-obj-name"></div>
-                  <div class="vu-obj-meta" id="edit-obj-meta"></div>
-                </div>
-
-                <div class="edit-section" id="edit-object-section">
-                  <div class="edit-section-title">Object</div>
-                  <label class="object-field" for="edit-obj-rename">
-                    <span>Name</span>
-                    <span class="object-field-row">
-                      <input class="ci-input" id="edit-obj-rename" type="text" maxlength="80" autocomplete="off" aria-label="Object name" />
-                      <button class="job-btn" id="edit-rename-btn" type="button">Rename</button>
-                    </span>
-                  </label>
-                  <div class="object-field">
-                    <span>Physical thing</span>
-                    <output id="edit-thing-link" class="object-link-readout">Not linked to a physical thing</output>
-                  </div>
-                  <span class="layer-meta" id="edit-object-status" aria-live="polite"></span>
-                </div>
-
-                <!-- What the object is, in the fields Companion Memory keeps on a physical Thing. The rows are built by
-                     src/viewer/object-details-panel.ts; each says where its value came from. -->
-                <div class="edit-section" id="edit-details-section" hidden>
-                  <div class="edit-section-title">Details</div>
-                  <p class="layer-meta details-origin" id="details-origin"></p>
-                  <div class="details-toolbar">
-                    <label class="details-units" for="details-units"><span>Units</span>
-                      <select class="ci-select details-units-select" id="details-units">
-                        <option value="metric">cm · kg · L</option>
-                        <option value="imperial">in · lb · fl oz</option>
-                      </select>
-                    </label>
-                    <button class="job-btn" id="details-fill-ai" type="button" title="Ask the server's vision model about this object's picture. Fills only empty and AI fields, for you to check before saving.">Fill with AI</button>
-                  </div>
-                  <div class="details-fields" id="details-fields"></div>
-                  <div class="details-actions">
-                    <button class="job-btn" id="details-save" type="button">Save details</button>
-                    <button class="job-btn" id="details-discard" type="button">Discard</button>
-                    <button class="job-btn details-delete" id="details-delete" type="button" title="Takes it out of the scan. It can be brought back from Hidden objects.">Delete</button>
-                  </div>
-                  <div class="layer-meta details-status" id="details-status" role="status" aria-live="polite"></div>
-                </div>
-
-                <!-- The object's own fields (TAM-6), the ones the headset's tag sheet adds: each edited as its type, saved at
-                     once. The rows are built by src/viewer/object-fields-panel.ts. -->
-                <div class="edit-section" id="edit-fields-section" hidden>
-                  <div class="edit-section-title">Fields</div>
-                  <p class="layer-meta" id="own-fields-empty">No fields of its own. Add one, such as a serial number or the day it was bought.</p>
-                  <div class="details-fields" id="own-fields"></div>
-                  <div class="own-field-add">
-                    <input class="ci-input details-input" id="own-field-name" type="text" maxlength="40" autocomplete="off" placeholder="Field name, such as Serial number" aria-label="New field's name" />
-                    <select class="ci-select details-input" id="own-field-type" aria-label="What the new field holds"></select>
-                    <button class="job-btn" id="own-field-add" type="button">Add field</button>
-                  </div>
-                  <div class="layer-meta details-status" id="own-fields-status" role="status" aria-live="polite"></div>
-                </div>
-
-                <div class="edit-section">
-                  <div class="edit-section-title">Transform</div>
-                  <div class="transform-grid">
-                    <button class="transform-btn active" id="transform-translate" aria-pressed="true">Move</button>
-                    <button class="transform-btn" id="transform-rotate" aria-pressed="false">Rotate</button>
-                    <button class="transform-btn" id="transform-scale" aria-pressed="false">Scale</button>
-                  </div>
-                  <div class="transform-fields" id="transform-fields" role="group" aria-label="Position, rotation and scale">
-                    <div class="transform-field-row" data-field-group="position">
-                      <span class="transform-field-label" title="Metres, in the parent frame">Position (m)</span>
-                      <input class="ci-input transform-axis" id="xf-position-x" data-xf-group="position" data-xf-axis="x" type="number" step="any" aria-label="Position X (m)" />
-                      <input class="ci-input transform-axis" id="xf-position-y" data-xf-group="position" data-xf-axis="y" type="number" step="any" aria-label="Position Y (m)" />
-                      <input class="ci-input transform-axis" id="xf-position-z" data-xf-group="position" data-xf-axis="z" type="number" step="any" aria-label="Position Z (m)" />
-                    </div>
-                    <div class="transform-field-row" data-field-group="rotation">
-                      <span class="transform-field-label" title="Euler XYZ, degrees">Rotation (°)</span>
-                      <input class="ci-input transform-axis" id="xf-rotation-x" data-xf-group="rotation" data-xf-axis="x" type="number" step="any" aria-label="Rotation X (degrees)" />
-                      <input class="ci-input transform-axis" id="xf-rotation-y" data-xf-group="rotation" data-xf-axis="y" type="number" step="any" aria-label="Rotation Y (degrees)" />
-                      <input class="ci-input transform-axis" id="xf-rotation-z" data-xf-group="rotation" data-xf-axis="z" type="number" step="any" aria-label="Rotation Z (degrees)" />
-                    </div>
-                    <div class="transform-field-row" data-field-group="scale">
-                      <span class="transform-field-label" title="Unitless multiplier; zero is rejected">Scale</span>
-                      <input class="ci-input transform-axis" id="xf-scale-x" data-xf-group="scale" data-xf-axis="x" type="number" step="any" aria-label="Scale X" />
-                      <input class="ci-input transform-axis" id="xf-scale-y" data-xf-group="scale" data-xf-axis="y" type="number" step="any" aria-label="Scale Y" />
-                      <input class="ci-input transform-axis" id="xf-scale-z" data-xf-group="scale" data-xf-axis="z" type="number" step="any" aria-label="Scale Z" />
-                    </div>
-                  </div>
-                  <details id="object-earth" hidden>
-                    <summary>Global position · WGS84</summary>
-                    <p class="layer-meta" id="earth-note"></p>
-                    <label>Latitude (°)<input id="earth-lat" class="ci-input" type="number" step="any" min="-90" max="90"></label>
-                    <label>Longitude (°)<input id="earth-lng" class="ci-input" type="number" step="any" min="-180" max="180"></label>
-                    <label id="earth-height-label"><span id="earth-datum"></span><input id="earth-height" class="ci-input" type="number" step="any"></label>
-                    <button type="button" class="job-btn vu-w-full-mt-7" id="apply-earth">Move to coordinates</button>
-                    <p class="layer-meta" id="earth-feedback" role="status"></p>
-                  </details>
-                  <button class="job-btn vu-w-full-mt-7" id="edit-save-transform">Save Transform</button>
-                </div>
-
-                <!-- Shown only for a whole scan. src/viewer/stitch-tools.ts fills the nudge buttons and swatches. -->
-                <div class="edit-section" id="stitch-section" hidden>
-                  <div class="edit-section-title">Place precisely</div>
-                  <p class="layer-meta" id="stitch-pivot-note"></p>
-                  <div class="stitch-row">
-                    <label for="stitch-x">Along X <span class="stitch-unit">cm</span></label>
-                    <input class="stitch-field" id="stitch-x" type="number" inputmode="decimal" step="0.1" value="0" />
-                    <div class="stitch-nudges" data-axis="x"></div>
-                  </div>
-                  <div class="stitch-row">
-                    <label for="stitch-z">Along Z <span class="stitch-unit">cm</span></label>
-                    <input class="stitch-field" id="stitch-z" type="number" inputmode="decimal" step="0.1" value="0" />
-                    <div class="stitch-nudges" data-axis="z"></div>
-                  </div>
-                  <div class="stitch-row">
-                    <label for="stitch-y">Height <span class="stitch-unit">cm</span></label>
-                    <input class="stitch-field" id="stitch-y" type="number" inputmode="decimal" step="0.1" value="0" />
-                    <div class="stitch-nudges" data-axis="y"></div>
-                  </div>
-                  <div class="stitch-row">
-                    <label for="stitch-yaw" title="Positive turns the scan from +Z toward +X">Turn <span class="stitch-unit">degrees</span></label>
-                    <input class="stitch-field" id="stitch-yaw" type="number" inputmode="decimal" step="0.1" value="0" />
-                    <div class="stitch-nudges" data-axis="yaw"></div>
-                  </div>
-                  <p class="layer-meta">Numbers are how far the scan has moved since it was last saved.</p>
-                  <label class="stitch-snap-row" for="stitch-snap"><span>Snap dragging to</span>
-                    <select class="ci-select" id="stitch-snap">
-                      <option value="off">Off</option>
-                      <option value="fine">1 cm and 0.5°</option>
-                      <option value="coarse">5 cm and 2°</option>
-                    </select>
-                  </label>
-                  <div class="stitch-actions">
-                    <button type="button" class="job-btn" id="stitch-discard">Discard changes</button>
-                    <button type="button" class="job-btn" id="stitch-reset">Reset to calibrated</button>
-                    <button type="button" class="job-btn" id="stitch-undo">Undo last save</button>
-                  </div>
-                  <div class="layer-meta" id="stitch-status" role="status" aria-live="polite"></div>
-                  <details class="stitch-size" id="stitch-size">
-                    <summary>Fix size</summary>
-                    <p class="layer-meta">Changes how big the whole scan is. Use it only when a distance you know measures wrong.</p>
-                    <div class="stitch-size-row">
-                      <label for="stitch-size-field">Size, in times</label>
-                      <input class="stitch-field" id="stitch-size-field" type="number" inputmode="decimal" step="0.001" min="0.5" max="2" value="1" />
-                      <button type="button" class="job-btn" id="stitch-size-apply">Apply size</button>
-                    </div>
-                  </details>
-                </div>
-
-                <div class="edit-section" id="stitch-compare" hidden>
-                  <div class="edit-section-title">Compare</div>
-                  <div class="stitch-swatches" id="stitch-swatches" role="group" aria-label="Tint this scan"></div>
-                  <label class="stitch-ghost-row" for="stitch-ghost"><input type="checkbox" id="stitch-ghost" /> <span>See through (50%)</span></label>
-                  <div class="stitch-actions">
-                    <button type="button" class="job-btn" id="stitch-tint-all">Tint every scan apart</button>
-                    <button type="button" class="job-btn" id="stitch-tint-clear">Clear tints</button>
-                  </div>
-                  <!-- Appears when a registration proposal is registered (StitchTools.setNeighbourMatch). -->
-                  <button type="button" class="job-btn" id="stitch-match" hidden>Match to neighbour</button>
-                  <!-- While a match's placement is on the scan and not saved: how well the walls fit, and Accept or Discard. -->
-                  <div class="stitch-proposal" id="stitch-proposal" role="group" aria-label="Match to neighbour" hidden>
-                    <p class="layer-meta" id="stitch-proposal-fit"></p>
-                    <div class="stitch-actions">
-                      <button type="button" class="job-btn" id="stitch-proposal-accept">Accept match</button>
-                      <button type="button" class="job-btn" id="stitch-proposal-discard">Discard match</button>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Shown for a whole scan in place of Semantic Tag and Notes: a scan holds no tag or note of its own. -->
-                <div class="edit-section" id="edit-scan-notes-hint" hidden>
-                  <div class="edit-section-title">Tags and notes</div>
-                  <p class="layer-meta vu-mb-8">Tags and notes belong to objects. <span class="hint-fine">Click</span><span class="hint-coarse">Tap</span> an object in the view to add them, or leave a review note for this scan.</p>
-                  <button class="job-btn vu-w-full" id="edit-write-review-note" type="button">Write a review note</button>
-                </div>
-
-                <div class="edit-section" id="edit-tag-section">
-                  <div class="edit-section-title">Semantic Tag</div>
-                  <div class="tag-grid" id="tag-grid"></div>
-                  <div class="tag-clear-row">
-                    <button class="job-btn" id="edit-clear-tag" type="button" title="Back to the tag the scan gave it">Scan's tag</button>
-                  </div>
-                </div>
-
-                <div class="edit-section" id="edit-notes-section">
-                  <div class="edit-section-title">Notes</div>
-                  <textarea class="vu-textarea-full" id="edit-notes"
-                    maxlength="10000"
-                    placeholder="Add notes about this object…"
-                   
-                  ></textarea>
-                  <button class="vu-btn-accent" id="edit-save-notes"
-                   >
-                    Save Notes
-                  </button>
-                </div>
-
-                <div class="edit-section">
-                  <div class="edit-section-title">Visibility</div>
-                  <button class="vu-btn-danger" id="edit-hide-object"
-                   >
-                    Hide Object (saved as patch)
-                  </button>
+                  <div class="edit-section-title">Places</div>
+                  <div id="places-list"><div class="layer-meta">Loading places...</div></div>
                 </div>
               </div>
-
             </div>
           </div>
-          </div>
+          <div class="ed-foot"><button id="btn-add-room" class="ed-btn is-text" type="button" aria-haspopup="dialog" aria-expanded="false"></button></div>
+          <button id="sidebar-close" class="ed-btn is-quiet is-small" type="button" aria-label="Close rooms and things">Close</button>
+          <div class="ed-grip" id="sidebar-grip" role="separator" aria-orientation="vertical" aria-label="Width of the left panel" aria-controls="sidebar" tabindex="0"></div>
         </div>
+        <nav id="home-rail" aria-label="Rooms and things, closed"></nav>
 
-        <button id="sidebar-reopen-tab" type="button" aria-label="Show scans" aria-expanded="false" title="Show scans"><svg width="18px" height="18px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/></svg><span>Scans</span></button>
-
-        <aside id="details-drawer" aria-label="Details and settings">
-          <div id="details-drawer-header">
-            <span id="details-drawer-title">Items</span>
-            <button id="details-collapse-btn" type="button" aria-label="Close details and settings" aria-expanded="true" title="Close details and settings">▶</button>
-          </div>
-          <div id="details-panel-host">
-            <div class="details-panel active" id="details-items" role="tabpanel" aria-labelledby="tab-btn-scans">
-              <div id="items-panel-content">
-                <section id="frame-tags" class="edit-section" aria-label="Saved photo tags" hidden>
-                  <span class="items-eyebrow">Photo tags</span>
-                  <div class="frame-tags-summary"></div>
-                  <div class="frame-tags-nav">
-                    <button class="job-btn" type="button" data-frame="previous" aria-label="Previous tagged photo">Previous</button>
-                    <strong class="frame-tags-counter" aria-live="polite"></strong>
-                    <button class="job-btn" type="button" data-frame="next" aria-label="Next tagged photo">Next</button>
-                  </div>
-                  <div class="frame-tags-stage" hidden></div>
-                  <ol aria-label="Detected objects and confidence"></ol>
-                  <button class="job-btn" type="button" data-frame="toggle">Show photo</button>
-                </section>
-                <div class="items-intro">
-                  <span class="items-eyebrow">Identified Things</span>
-                </div>
-                <div id="items-list"><div class="inventory-empty">Loading identified items...</div></div>
-                <section class="review-comments" aria-labelledby="review-comments-title">
-                  <div class="review-comments-heading">
-                    <div>
-                      <span class="items-eyebrow">Review</span>
-                      <h3 id="review-comments-title">Place comments</h3>
-                    </div>
-                    <span id="review-comments-scope" class="layer-meta">Current Place</span>
-                  </div>
-                  <div id="review-comments-list" class="review-comments-list"><div class="inventory-empty">Loading comments...</div></div>
-                  <label class="review-comment-composer" for="review-comment-input">
-                    <span>Add a review note</span>
-                    <textarea id="review-comment-input" rows="3" maxlength="4000" placeholder="Leave a note for this Place or selected scan"></textarea>
-                  </label>
-                  <div class="review-comment-actions">
-                    <span id="review-comment-status" class="layer-meta" aria-live="polite"></span>
-                    <button id="review-comment-submit" class="job-btn" type="button">Add comment</button>
-                  </div>
-                </section>
-              </div>
-            </div>
-          </div>
-        </aside>
-        <button id="details-reopen-tab" type="button" aria-label="Show details and settings" aria-expanded="false" title="Show details and settings"><svg width="18px" height="18px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 8h9m5 0h2M4 16h2m5 0h9"/><circle cx="15.5" cy="8" r="2.2"/><circle cx="8.5" cy="16" r="2.2"/></svg><span>Details</span></button>
+        <!-- Add a room, under its button at the foot of the panel -->
+        <div id="add-room" class="ed-pop" role="dialog" aria-labelledby="add-room-title" popover>
+          <h2 class="ed-pop-title" id="add-room-title">Add a room</h2>
+          <div id="scanner-share-host"></div>
+          <div id="phone-server-host"></div>
+          <a href="/" id="scan-place-link" class="ed-row is-link"><span class="ed-row-words"><span class="ed-row-title">From a video or photos</span><span class="ed-row-sub">The room's shape from files on this computer.</span></span></a>
+          <a href="/webxr.html" id="webxr-link" class="ed-row is-link"><span class="ed-row-words"><span class="ed-row-title">With a headset</span><span class="ed-row-sub">Open this page in the headset's browser.</span></span></a>
+        </div>
+        <button id="sidebar-reopen-tab" class="ed-btn is-line" type="button" aria-label="Show rooms" aria-expanded="false" title="Show rooms"><span>Rooms</span></button>
 
         <!-- Viewport -->
         <div id="viewport">
@@ -1018,10 +311,14 @@
           <!-- The rooms' names over the view. Each is a button that goes to its room (drawHomeLabels, src/viewer/viewer.ts). -->
           <div id="room-plates" role="group" aria-label="Rooms"></div>
           <div id="sa-layer" aria-label="Scene objects and overlays"></div>
+          <!-- What stays put over the view: between the panels, whose widths are --ed-cover-left and --ed-cover-right. -->
+          <div id="view-frame">
           <!-- The room the view is in and the way back to the whole place (goToRoom, src/viewer/viewer.ts). -->
           <div id="room-here" hidden>
-            <button type="button" id="btn-room-home" title="The whole place (Esc)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg><span id="room-here-place">Home</span></button>
+            <button type="button" id="btn-room-home" class="ed-btn is-text is-small" title="The whole place (Esc)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg><span id="room-here-place">Home</span></button>
             <strong id="room-here-name"></strong>
+            <span id="room-here-apart" hidden></span>
+            <button type="button" id="room-here-do" class="ed-btn is-line is-small" hidden></button>
           </div>
 
           <div id="viewer-placeholder">
@@ -1143,7 +440,680 @@
             <select id="solved-splat-scan" aria-label="Scan to send the splat to" hidden></select>
             <button type="button" id="solved-splat-send" hidden>Send to server</button>
           </div>
+          </div>
         </div>
+
+        <!-- The place's own settings, the layers and what is picked -->
+        <aside id="details-drawer" aria-label="Details and settings">
+          <div class="ed-grip" id="details-grip" role="separator" aria-orientation="vertical" aria-label="Width of the right panel" aria-controls="details-drawer" tabindex="0"></div>
+          <div id="details-drawer-header">
+            <div class="ed-tabs" id="details-tabs" role="tablist" aria-label="Details and settings">
+            <button class="ed-tab" data-tab="world" role="tab" aria-selected="false" id="tab-btn-world" aria-controls="tab-world" type="button">Project</button>
+            <button class="ed-tab" data-tab="layers" role="tab" aria-selected="false" id="tab-btn-layers" aria-controls="tab-layers" type="button">Layers</button>
+            <button class="ed-tab" data-tab="edit" role="tab" aria-selected="true" id="tab-btn-edit" aria-controls="tab-edit" type="button">Edit</button>
+            </div>
+            <button id="details-collapse-btn" class="ed-btn is-quiet is-small" type="button" aria-label="Close details and settings" aria-expanded="true" title="Close details and settings">Close</button>
+          </div>
+          <div id="details-panel-host">
+            <div class="details-panel" id="tab-world" role="tabpanel" aria-labelledby="tab-btn-world">
+              <div id="world-panel-content">
+                <section id="project-hierarchy-editor" aria-label="Place hierarchy">
+                  <div class="project-hierarchy-card">
+                    <div class="project-hierarchy-heading">
+                      <strong>Place hierarchy</strong>
+                      <span>Set this project as a Building, Floor, or Room and connect it to an upper-level Place.</span>
+                    </div>
+                    <label class="project-hierarchy-field">This project is
+                      <select class="ci-select" id="project-place-type" aria-label="Place type">
+                        <option value="">An unclassified Place</option>
+                        <option value="building">A Building</option>
+                        <option value="floor">A Floor</option>
+                        <option value="room">A Room</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </label>
+                    <label class="project-hierarchy-field"><span id="project-place-name-label">Place name</span>
+                      <input id="project-place-name" type="text" autocomplete="off" maxlength="120">
+                    </label>
+                    <label class="project-hierarchy-field" id="project-floor-name-field" hidden>Floor name
+                      <input id="project-floor-name" type="text" autocomplete="off" maxlength="120" list="project-floor-name-options">
+                    </label>
+                    <label class="project-hierarchy-field" id="project-building-name-field" hidden>Building name
+                      <input id="project-building-name" type="text" autocomplete="off" maxlength="120" list="project-building-name-options">
+                    </label>
+                    <datalist id="project-floor-name-options"></datalist>
+                    <datalist id="project-building-name-options"></datalist>
+                    <div class="project-hierarchy-preview" id="project-hierarchy-preview"></div>
+                    <button class="job-btn" id="project-hierarchy-save" type="button">Save Place structure</button>
+                    <div class="project-hierarchy-status" id="project-hierarchy-status" role="status" aria-live="polite"></div>
+                  </div>
+                </section>
+                <div class="edit-section">
+                  <div class="edit-section-title">Guided processing</div>
+                  <div class="layer-meta vu-mb-8">Choose a step for this scan. Originals and existing layers stay intact.</div>
+                  <div class="layer-meta vu-mb-8 job-target" id="job-target-guided" hidden></div>
+                  <div class="processing-flow" id="processing-flow">
+                    <div class="processing-step"><div><strong>1. Prepare</strong><span>Indexing and layer extraction are not built yet. Both log a no-op.</span></div><button class="job-btn" data-workflow="prepare" aria-describedby="job-target-guided">Prepare</button></div>
+                    <div class="processing-step"><div><strong>2. Understand</strong><span>Link durable Things. Semantic analysis is not built yet and logs a no-op.</span></div><button class="job-btn" data-workflow="understand" aria-describedby="job-target-guided">Understand</button></div>
+                    <div class="processing-step"><div><strong>3. Reconstruct</strong><span>Build a dense map or photoreal splat from keyframes.</span></div><button class="job-btn" data-workflow="reconstruct" aria-describedby="job-target-guided">Reconstruct</button></div>
+                    <div class="processing-step"><div><strong>4. Publish</strong><span>Send the original model, splat, tags, notes, custom fields and GPS address to Companion Memory. Prepare a world export.</span></div><button class="job-btn" data-workflow="publish" aria-describedby="job-target-guided">Publish</button></div>
+                  </div>
+                  <div class="processing-step vu-mt-8">
+                    <div><strong>Share counts only</strong><span id="summary-scope">Send common label counts and separate unreviewed photo sightings to Companion Memory. Repeated sightings may show one object. Media, locations and notes stay here.</span></div>
+                    <button type="button" class="job-btn" id="btn-memory-summary" aria-describedby="job-target-guided summary-scope">Send summary</button>
+                  </div>
+                  <div class="layer-meta" id="processing-flow-status" role="status" aria-live="polite" hidden></div>
+                </div>
+
+                <div class="edit-section" id="world-export-section" hidden>
+                  <div class="edit-section-title">World export</div>
+                  <a id="world-export-link" class="job-btn vu-link-block-center" download>Download world GLB</a>
+                  <div class="layer-meta vu-mt-6" id="world-export-detail" hidden></div>
+                </div>
+
+                <div class="edit-section" id="register-proposals-section" hidden>
+                  <div class="edit-section-title">Alignment checks</div>
+                  <div class="layer-meta vu-mb-8">Compares a scan's walls with the Place's other scans. Nothing moves until you press Apply.</div>
+                  <div id="register-proposals"></div>
+                </div>
+
+                <details class="layer-tool" id="georeference-section">
+                  <summary><span><span class="layer-tool-name">Place location and heading</span><span class="layer-tool-hint">Where this Place is on the map, and which way it faces.</span></span></summary>
+                  <div class="layer-tool-body georef-body">
+                    <div id="georef-status" class="layer-meta" aria-live="polite"></div>
+                    <div id="georef-earlier-frame" class="layer-meta" hidden></div>
+                    <button id="georef-place-on-map" class="job-btn" type="button" hidden>Place on map</button>
+                    <label class="catalogue-field"><span>Latitude</span><input class="ci-input" id="georef-lat" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
+                    <label class="catalogue-field"><span>Longitude</span><input class="ci-input" id="georef-lng" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
+                    <label class="catalogue-field"><span>Heading, degrees from true north</span><input class="ci-input" id="georef-heading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="georef-heading-help" /></label>
+                    <div id="georef-heading-help" class="layer-meta">Which way the Place's forward axis points: from its first marker toward its second.</div>
+                    <label class="catalogue-field"><span>Location accuracy, metres</span><input class="ci-input" id="georef-origin-accuracy" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
+                    <label class="catalogue-field"><span>Heading accuracy, degrees</span><input class="ci-input" id="georef-heading-accuracy" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" /></label>
+                    <label class="catalogue-field"><span>Height, metres (optional)</span><input class="ci-input" id="georef-height" type="text" inputmode="text" autocomplete="off" spellcheck="false" aria-describedby="georef-height-help" /></label>
+                    <div id="georef-height-help" class="layer-meta">The floor's height at the first marker. A phone's GPS altitude does not say what it is measured from, so do not copy one here.</div>
+                    <label class="catalogue-field"><span>Height measured from</span><select class="ci-select" id="georef-height-datum"><option value="">No height</option><option value="ellipsoid">WGS 84 ellipsoid</option><option value="orthometric">Geoid (orthometric height)</option></select></label>
+                    <label class="catalogue-field" id="georef-geoid-field" hidden><span>Geoid model</span><input class="ci-input" id="georef-geoid-model" type="text" list="georef-geoid-models" maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" /></label>
+                    <datalist id="georef-geoid-models"><option value="EGM2008"></option><option value="EGM96"></option><option value="GEOID18"></option><option value="OSGM15"></option></datalist>
+                    <div id="georef-height-note" class="layer-meta" aria-live="polite" hidden></div>
+                    <div id="georef-claim" class="layer-meta" aria-live="polite"></div>
+                    <button id="georef-estimate" class="job-btn" type="button" disabled>No scans have a compass estimate yet</button>
+                    <div id="georef-estimate-note" class="layer-meta" hidden></div>
+                    <div id="georef-replaces-confirmed" class="layer-meta" hidden></div>
+                    <div id="georef-old-scans" class="layer-meta" hidden></div>
+                    <div class="georef-actions">
+                      <button id="georef-save" class="job-btn" type="button">Save as approximate</button>
+                      <button id="georef-confirm" class="job-btn" type="button">Confirm location and heading</button>
+                    </div>
+                    <div id="georef-message" class="layer-meta" aria-live="polite"></div>
+                    <div class="georef-actions">
+                      <button id="georef-clear" class="job-btn" type="button" disabled>Clear location</button>
+                    </div>
+                    <details id="georef-history" class="georef-history">
+                      <summary>History</summary>
+                      <p id="georef-history-note" class="georef-history-note" hidden></p>
+                      <ol id="georef-history-list" class="georef-history-list"></ol>
+                    </details>
+                  </div>
+                </details>
+
+                <details class="layer-tool">
+                  <summary><span><span class="layer-tool-name">Advanced queue</span><span class="layer-tool-hint">Run an individual job when you need a specific artifact.</span></span></summary>
+                  <div class="layer-tool-body">
+                  <select class="ci-select ci-select-block" id="job-type" aria-label="Processing job">
+                    <option value="ingest">Ingest</option>
+                    <option value="semantic-pass">Semantic pass</option>
+                    <option value="depth-reconstruct">Depth reconstruct</option>
+                    <option value="thing-correspondence">Thing correspondence</option>
+                    <option value="lingbot-map-reconstruct">LingBot-Map reconstruct</option>
+                    <option value="splat-train">Splat train</option>
+                    <option value="splat-detect">Splat detect</option>
+                    <option value="grounded-sam2">Grounded SAM 2 (object masks)</option>
+                    <option value="object-mesh">Export one object (GLB)</option>
+                    <option value="splat-finish">Splat finish (compress)</option>
+                    <option value="sensenova-vision">SenseNova Vision</option>
+                    <option value="export-world">Export world</option>
+                    <option value="place-register">Alignment check (proposes a move)</option>
+                    <option value="align-scan">Alignment check, every scan (proposes moves)</option>
+                  </select>
+                  <div class="layer-meta" id="job-type-hint" role="status" aria-live="polite"></div>
+                  <div id="grounded-sam2-options" hidden>
+                    <label for="mask-engine" class="layer-meta">Segmentation model</label>
+                    <select id="mask-engine" class="ci-select ci-select-block">
+                      <option value="grounded-sam2">Grounded SAM 2 · custom labels</option>
+                      <option value="rf-detr-seg-nano">RF-DETR-Seg Nano · COCO classes</option>
+                      <option value="megadetector-sam2">MegaDetector + SAM 2 · animal sightings</option>
+                    </select>
+                    <label for="grounded-sam2-prompt" class="layer-meta">Objects in camera frames, separated by commas</label>
+                    <input id="grounded-sam2-prompt" type="text" class="vu-w-full vu-mb-8" maxlength="200"
+                      placeholder="Leave blank for common room objects" />
+                    <label><input id="mask-bioclip" type="checkbox" /> Suggest plant and animal names with BioCLIP 2</label>
+                    <p class="layer-meta">3D tags require registered depth and camera poses. Review suggested names before use.</p>
+                  </div>
+                  <div id="object-mesh-options" hidden>
+                    <label for="object-mesh-input" class="layer-meta">Depth-backed object</label>
+                    <select id="object-mesh-input" class="ci-select ci-select-block"></select>
+                    <label for="object-mesh-engine" class="layer-meta">Geometry source</label>
+                    <select id="object-mesh-engine" class="ci-select ci-select-block"></select>
+                    <p id="object-mesh-note" role="status" class="layer-meta"></p>
+                    <button type="button" class="job-btn" id="object-mesh-refresh">Refresh objects</button>
+                  </div>
+                  <button class="job-btn vu-w-full" id="btn-queue-job">Queue Job</button>
+                  <a class="job-btn vu-link-flex-center vu-mt-8" id="scan-tagged-glb" download hidden>Download tagged GLB</a>
+                  <div id="located-downloads" hidden>
+                    <p class="layer-meta">These files include object locations on Earth.</p>
+                    <a class="job-btn vu-link-flex-center" id="scan-earth-glb" download>Located tags · GLB</a>
+                    <a class="job-btn vu-link-flex-center vu-mt-8" id="scan-earth-json" download>Object points · GeoJSON</a>
+                  </div>
+                  <div class="vu-mt-8" id="job-list">
+                    <div class="layer-meta">No jobs queued yet.</div>
+                  </div>
+                  </div>
+                </details>
+                </div>
+              </div>
+
+            <div class="details-panel" id="tab-layers" role="tabpanel" aria-labelledby="tab-btn-layers">
+              <div id="layers-panel-content">
+                <div class="layers-intro">
+                  <span class="layers-eyebrow">Selected scan workspace</span>
+                  <h2>Layers &amp; processing</h2>
+                  <p>Inspect source data or run one enhancement workflow at a time.</p>
+                </div>
+                <!-- Map-quality headline: one coherent per-scan state above the
+                     scattered per-artifact sections below. -->
+                <div class="edit-section quality-section" id="quality-section">
+                  <div class="edit-section-title">Map Quality</div>
+                  <div class="quality-stepper" id="quality-stepper" role="list" aria-label="Map quality tier"></div>
+                  <div class="quality-blurb" id="quality-blurb">Select a scan to see its map quality.</div>
+                  <!-- Reconstruction verdict: whether the camera actually tracked
+                       through this capture. Sits directly under the tier because
+                       the tier alone cannot tell a 32-of-32 solve from a 3-of-17
+                       one — both reach "Reconstructed". -->
+                  <div class="quality-verdict" id="quality-verdict" role="status" hidden>
+                    <div class="quality-verdict-headline" id="quality-verdict-headline"></div>
+                    <div class="quality-verdict-detail" id="quality-verdict-detail"></div>
+                  </div>
+                  <div class="quality-next" id="quality-next" hidden></div>
+                  <div class="quality-processing" id="quality-processing" role="status" aria-live="polite" hidden>
+                    <span class="quality-spinner" aria-hidden="true"></span>
+                    <span id="quality-processing-text"></span>
+                  </div>
+                </div>
+
+                <details class="layer-tool" open>
+                  <summary><span><span class="layer-tool-name">Scene layers</span><span class="layer-tool-hint">Show source geometry, points, tags, and sidecars.</span></span></summary>
+                  <div class="layer-tool-body" id="layer-list">
+                    <div class="layer-meta">Loading layers...</div>
+                  </div>
+                </details>
+
+                <!-- Scan layers: the selected scan's LiDAR points and Gaussian splat, each a file beside its GLB that the
+                     server lists (GET /scans/<base>.glb/layers). src/viewer/scan-layers-panel.ts draws the rows. -->
+                <details class="layer-tool" id="scan-layers-section" open>
+                  <summary><span><span class="layer-tool-name">Scan layers</span><span class="layer-tool-hint">LiDAR points and the Gaussian splat made for the selected scan.</span></span></summary>
+                  <div class="layer-tool-body">
+                    <div id="scan-layers-status" class="layer-meta vu-m-12-0-6" role="status" aria-live="polite">
+                      Select a scan to see its LiDAR and splat layers.
+                    </div>
+                    <div id="scan-layers-list"></div>
+                    <div id="scan-layers-lidar-style" hidden>
+                      <label class="layer-row vu-check-row vu-mt-8">
+                        <span class="vu-shrink-0">LiDAR point size</span>
+                        <input type="range" class="vu-flex-1 vu-min-w-0" id="scan-layers-point-size" min="0.002" max="0.05" step="0.001" value="0.01" />
+                        <output id="scan-layers-point-size-value" for="scan-layers-point-size" class="layer-meta">10 mm</output>
+                      </label>
+                      <select class="ci-select ci-select-block ci-select-spaced vu-mt-6" id="scan-layers-color" aria-label="LiDAR point colour">
+                        <option value="rgb">Colour by RGB</option>
+                        <option value="confidence">Colour by confidence</option>
+                      </select>
+                    </div>
+                    <div class="vu-btn-row vu-mt-8">
+                      <a id="scan-layers-download" class="job-btn" href="#" download hidden>Download layered GLB</a>
+                    </div>
+                  </div>
+                </details>
+
+                <details class="layer-tool" id="frame-reference-section">
+                  <summary><span><span class="layer-tool-name">Previous reference</span><span class="layer-tool-hint">Scans measured against a reference other than the current one.</span></span></summary>
+                  <div class="layer-tool-body">
+                    <label class="layer-row vu-check-row-spaced">
+                      <input type="checkbox" id="frame-previous-toggle" class="layer-toggle" checked />
+                      <span>Dim them and list them apart</span>
+                    </label>
+                    <div class="layer-meta" id="frame-previous-status">No scan in this Place is from a previous reference.</div>
+                  </div>
+                </details>
+
+                <details class="layer-tool" id="lingbot-map-section">
+                  <summary><span><span class="layer-tool-name">LingBot-Map</span><span class="layer-tool-hint">View a streamed reconstruction and camera path.</span></span></summary>
+                  <div class="layer-tool-body">
+                  <div id="lingbot-map-status" class="layer-meta vu-m-12-0-6">
+                    Select a scan to see the dense points and camera path reconstructed from the keyframes it streamed.
+                  </div>
+                  <label class="layer-row vu-check-row">
+                    <input type="checkbox" id="lingbot-map-points-toggle" />
+                    <span>Show LingBot-Map points</span>
+                  </label>
+                  <label class="layer-row vu-check-row">
+                    <input type="checkbox" id="lingbot-map-path-toggle" />
+                    <span>Show LingBot-Map camera path</span>
+                  </label>
+                  <div id="lingbot-map-stats" class="layer-meta vu-mt-6"></div>
+                  <!-- Shown by src/viewer/point-cloud-las-links.ts: the selected scan's stored clouds as LAS files. -->
+                  <div class="vu-btn-wrap-mt">
+                    <a id="lingbot-map-download-las" class="job-btn vu-link-flex-center" download hidden
+                      >Download LAS</a>
+                    <a id="live-cloud-download-las" class="job-btn vu-link-flex-center" download hidden
+                      >Download live-scan LAS</a>
+                  </div>
+                  <div id="point-cloud-las-note" class="layer-meta vu-mt-6" hidden>
+                    LAS points are estimated, not surveyed. Each file says whether its coordinates are in metres.
+                  </div>
+                  </div>
+                </details>
+
+                <!-- Floor plan — a 2D plan (walls, room outline, area) the floor-plan job draws from the room
+                     planes the AR runtime reported, or from the LingBot-Map points. A drawing to look at and
+                     download, not a scene layer (src/viewer/floor-plan-layer.ts); its walls are also drawn on
+                     the Room map. -->
+                <details class="layer-tool" id="floor-plan-section">
+                  <summary><span><span class="layer-tool-name">Floor plan</span><span class="layer-tool-hint">Walls and area from the room planes or the LingBot-Map points.</span></span></summary>
+                  <div class="layer-tool-body">
+                  <div id="floor-plan-status" class="layer-meta vu-m-12-0-6">
+                    Select a scan to see its floor plan, drawn from its room planes or its LingBot-Map reconstruction.
+                  </div>
+                  <div id="floor-plan-stats" class="layer-meta vu-mb-8"></div>
+                  <div class="vu-floor-plan-preview" id="floor-plan-preview" hidden>
+                    <img class="vu-floor-plan-img" id="floor-plan-preview-img" alt="Floor plan of the selected scan" />
+                  </div>
+                  <div class="layer-meta vu-mb-8 job-target" id="job-target-plan" hidden></div>
+                  <div class="vu-btn-wrap">
+                    <button class="job-btn vu-flex-full" id="btn-floor-plan" aria-describedby="job-target-plan">Generate floor plan</button>
+                    <a id="floor-plan-download-svg" class="job-btn vu-link-flex-center" href="#" download hidden
+                      >Download SVG</a>
+                    <a id="floor-plan-download-json" class="job-btn vu-link-flex-center" href="#" download hidden
+                      >Download JSON</a>
+                    <a id="floor-plan-download-ifc" class="job-btn vu-link-flex-center" download hidden>Download IFC4</a>
+                    <!-- Shown by src/viewer/floor-plan-dxf-link.ts, when the plan whose JSON is offered has a DXF too. -->
+                    <a id="floor-plan-download-dxf" class="job-btn vu-link-flex-center" href="#" download hidden
+                      >Download DXF</a>
+                  </div>
+                  <button class="job-btn vu-w-full-mt-6" id="btn-floor-plan-map" type="button">Show on the room map</button>
+                  </div>
+                </details>
+
+                <details class="layer-tool" id="sensenova-section" open>
+                  <summary><span><span class="layer-tool-name">SenseNova Vision</span><span class="layer-tool-hint">Reconstruct or understand keyframed scan imagery.</span></span></summary>
+                  <div class="layer-tool-body">
+                  <div id="sensenova-status" class="layer-meta vu-m-12-0-8">
+                    Process keyframes with SenseNova depth, segmentation, detection, pose, or multi-view reconstruction.
+                  </div>
+                  <select class="ci-select ci-select-block ci-select-spaced" id="sensenova-task" aria-label="SenseNova task">
+                    <option value="recon3d">Multi-view reconstruction</option>
+                    <option value="camera_pose">Camera pose estimation</option>
+                    <option value="depth">Depth estimation</option>
+                    <option value="normal">Surface normals</option>
+                    <option value="bbox_detection">Object detection</option>
+                    <option value="pan_seg">Panoptic segmentation</option>
+                  </select>
+                  <input class="vu-text-input-full" type="text" id="sensenova-query" aria-label="Object labels to look for (optional)" placeholder="Optional labels, e.g. bed, chair, table"
+                    />
+                  <div class="layer-meta vu-mt-6 vu-mb-8 job-target" id="job-target-sensenova" hidden></div>
+                  <button class="job-btn vu-w-full" id="btn-sensenova-run" aria-describedby="job-target-sensenova">Run SenseNova</button>
+                  <div id="sensenova-files" class="layer-meta vu-mt-6-wrap" hidden></div>
+                  </div>
+                </details>
+
+                <!-- Placed objects — where panoptic segments actually are in the
+                     room, and how sure the placement is. Markers are teal and
+                     solid when firm, amber and hollow when the placement only
+                     just cleared the confidence floor. -->
+                <details class="layer-tool" id="panoptic-objects-section" open>
+                  <summary><span><span class="layer-tool-name">Placed objects</span><span class="layer-tool-hint">Objects located in the room, with how sure each placement is.</span></span></summary>
+                  <div class="layer-tool-body">
+                  <div id="panoptic-objects-status" class="layer-meta vu-m-12-0-6">
+                    Select a scan to see the objects placed in it.
+                  </div>
+                  <div id="panoptic-objects-reasons" class="layer-meta vu-mb-8-dim"></div>
+                  <label class="layer-row vu-check-row-mb-6">
+                    <input type="checkbox" id="panoptic-objects-toggle" class="layer-toggle" checked />
+                    <span>Show placed objects</span>
+                  </label>
+                  <div class="layer-meta vu-dim">
+                    Amber hollow markers are unsure placements. Filter them with
+                    <code>-unsure</code>, or the room surfaces with
+                    <code>-wall -floor -ceiling</code>, in the Views filter.
+                  </div>
+                  </div>
+                </details>
+
+                <!-- Shown outside the closed Splat tools panel, so a splat drawn at the wrong size is never silent. -->
+                <div id="splat-alignment-warning" class="layer-meta vu-m-12-0-6" role="status" hidden></div>
+
+                <!-- Splat Toolbox — trained-splat status, train/detect actions,
+                     3D object boxes, and the external splat loader in one place. -->
+                <details class="layer-tool" id="splat-toolbox-section">
+                  <summary><span><span class="layer-tool-name">Splat tools</span><span class="layer-tool-hint">Train, inspect, and detect objects in Gaussian splats.</span></span></summary>
+                  <div class="layer-tool-body">
+                  <div id="splat-layer-status" class="layer-meta vu-m-12-0-6">
+                    Select a scan to see its photoreal splat, or build one with “Train splat” below.
+                  </div>
+                  <div id="splat-layer-stats" class="layer-meta vu-mb-8"></div>
+                  <div class="layer-meta vu-mb-8 job-target" id="job-target-splat" hidden></div>
+
+                  <!-- The macOS desktop app's own solve of the scan's captured session (src/viewer/mac-splat-panel.ts). -->
+                  <div id="mac-splat" role="group" aria-labelledby="mac-splat-title" hidden>
+                    <div class="edit-section-title vu-mt-4" id="mac-splat-title">On this Mac</div>
+                    <div id="mac-splat-status" class="layer-meta" role="status" aria-live="polite"></div>
+                    <progress class="vu-w-full-mt-6" id="mac-splat-progress" max="1" value="0" aria-label="Solve progress" hidden
+                     ></progress>
+                    <ul id="mac-splat-warnings" class="layer-meta vu-warning-list" hidden></ul>
+                    <div class="vu-btn-row-my-8">
+                      <button type="button" class="job-btn vu-flex-1" id="btn-mac-splat-solve" aria-describedby="job-target-splat" disabled>Solve on this Mac</button>
+                      <button type="button" class="job-btn" id="btn-mac-splat-cancel" hidden>Cancel</button>
+                    </div>
+                    <div class="vu-mb-10" id="mac-splat-result" hidden>
+                      <label class="layer-row vu-check-row-mb-6">
+                        <input type="checkbox" id="mac-splat-show" checked />
+                        <span>Show this Mac's splat</span>
+                      </label>
+                      <div class="vu-btn-row">
+                        <button type="button" class="job-btn vu-flex-1" id="btn-mac-splat-save-spz">Save .spz…</button>
+                        <button type="button" class="job-btn vu-flex-1" id="btn-mac-splat-save-ply">Save .ply…</button>
+                        <button type="button" class="job-btn" id="btn-mac-splat-discard">Discard</button>
+                      </div>
+                      <!-- The splat as the scan's splat layer on the server (src/viewer/device-splat-send.ts). -->
+                      <button type="button" class="job-btn vu-w-full-mt-6" id="btn-mac-splat-send" hidden>Send to server</button>
+                    </div>
+                  </div>
+
+                  <div class="vu-btn-row-mb-8">
+                    <button class="job-btn vu-flex-1" id="btn-splat-train" aria-describedby="job-target-splat">Train splat</button>
+                    <a id="splat-download-link" class="job-btn vu-link-flex-center" href="#" download hidden
+                      >Download .ply</a>
+                    <a id="splat-download-sog-link" class="job-btn vu-link-flex-center" href="#" download hidden
+                      >Download .sog</a>
+                  </div>
+
+                  <label class="layer-row vu-check-row-mb-10">
+                    <input type="checkbox" id="splat-layer-toggle" />
+                    <span>Show trained splat</span>
+                  </label>
+
+                  <div class="edit-section-title vu-mt-4">Detect objects</div>
+                  <div id="splat-detect-status" class="layer-meta vu-mb-6">
+                    Detect objects in the trained splat with an open-vocabulary prompt.
+                  </div>
+                  <div class="vu-btn-row-mb-6">
+                    <input class="vu-text-input-flex" type="text" id="splat-detect-prompt" placeholder="sofa, chair, table, tv, lamp"
+                      />
+                    <button class="job-btn" id="btn-splat-detect" aria-describedby="job-target-splat">Detect</button>
+                  </div>
+                  <label class="layer-row vu-check-row-mt-6">
+                    <input type="checkbox" id="splat-detect-toggle" />
+                    <span>Show detected object boxes</span>
+                  </label>
+
+                  <div class="vu-btn-row">
+                    <a id="splat-download-unsplat" class="job-btn vu-link-flex-center vu-mt-8" download hidden
+                      title="Original splat, available object boxes and a Blender setup script">Download Unsplat for Blender (.zip)</a>
+                  </div>
+
+                  <details class="vu-mt-12">
+                    <summary class="edit-section-title vu-pointer">External splat</summary>
+                    <div class="layer-meta vu-my-6">
+                      View a trained Gaussian-splat asset (.ply/.spz/.splat/.ksplat, or a .glb with KHR_gaussian_splatting) alongside your scans.
+                      One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.
+                    </div>
+                    <div class="vu-btn-row-mb-6">
+                      <input class="vu-text-input-flex" type="text" id="splat-url-input" placeholder="https://…/scene.spz"
+                        />
+                      <button class="job-btn" id="btn-load-splat-url">Load</button>
+                    </div>
+                    <label class="job-btn vu-label-btn" for="splat-file-input">
+                      Load from file…
+                    </label>
+                    <input class="is-hidden" type="file" id="splat-file-input" accept=".ply,.spz,.splat,.ksplat,.sog,.zip,.glb" />
+                    <div id="splat-status" class="layer-meta vu-mt-6"></div>
+                    <div class="vu-mt-8" id="splat-list">
+                      <div class="layer-meta">No splats loaded.</div>
+                    </div>
+                  </details>
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <div class="details-panel active" id="tab-edit" role="tabpanel" aria-labelledby="tab-btn-edit">
+              <div id="edit-panel-content">
+                <div class="vu-save-status" id="edit-save-status" role="status" aria-live="polite"></div>
+                <!-- Undo for this editor's own object edits, a Delete included (src/viewer/object-undo.ts). It sits outside the
+                     inspector, which a Delete closes. -->
+                <div class="edit-section" id="object-undo-section" hidden>
+                  <button class="job-btn vu-w-full" id="edit-undo-btn" type="button" hidden>Undo</button>
+                  <span class="layer-meta" id="edit-undo-status" role="status" aria-live="polite"></span>
+                </div>
+                <div class="no-selection-msg" id="edit-no-selection">
+                  <span class="hint-fine">Click</span><span class="hint-coarse">Tap</span> a scan or object in the viewport to move it, label it, and assign semantic categories.
+                </div>
+
+                <!-- Objects a Hide patch took out of the scene. They cannot be clicked, so this list is the way back. -->
+                <div class="edit-section" id="hidden-objects-section" hidden>
+                  <div class="edit-section-title">Hidden objects</div>
+                  <div id="hidden-objects-list"></div>
+                </div>
+
+                <!-- Inspector: shown when an object is selected -->
+                <div class="is-hidden" id="edit-selected-info">
+                  <div class="edit-section">
+                    <div class="edit-section-title">Selected Object</div>
+                    <div class="vu-obj-name" id="edit-obj-name"></div>
+                    <div class="vu-obj-meta" id="edit-obj-meta"></div>
+                  </div>
+
+                  <div class="edit-section" id="edit-object-section">
+                    <div class="edit-section-title">Object</div>
+                    <label class="object-field" for="edit-obj-rename">
+                      <span>Name</span>
+                      <span class="object-field-row">
+                        <input class="ci-input" id="edit-obj-rename" type="text" maxlength="80" autocomplete="off" aria-label="Object name" />
+                        <button class="job-btn" id="edit-rename-btn" type="button">Rename</button>
+                      </span>
+                    </label>
+                    <div class="object-field">
+                      <span>Physical thing</span>
+                      <output id="edit-thing-link" class="object-link-readout">Not linked to a physical thing</output>
+                    </div>
+                    <span class="layer-meta" id="edit-object-status" aria-live="polite"></span>
+                  </div>
+
+                  <!-- What the object is, in the fields Companion Memory keeps on a physical Thing. The rows are built by
+                       src/viewer/object-details-panel.ts; each says where its value came from. -->
+                  <div class="edit-section" id="edit-details-section" hidden>
+                    <div class="edit-section-title">Details</div>
+                    <p class="layer-meta details-origin" id="details-origin"></p>
+                    <div class="details-toolbar">
+                      <label class="details-units" for="details-units"><span>Units</span>
+                        <select class="ci-select details-units-select" id="details-units">
+                          <option value="metric">cm · kg · L</option>
+                          <option value="imperial">in · lb · fl oz</option>
+                        </select>
+                      </label>
+                      <button class="job-btn" id="details-fill-ai" type="button" title="Ask the server's vision model about this object's picture. Fills only empty and AI fields, for you to check before saving.">Fill with AI</button>
+                    </div>
+                    <div class="details-fields" id="details-fields"></div>
+                    <div class="details-actions">
+                      <button class="job-btn" id="details-save" type="button">Save details</button>
+                      <button class="job-btn" id="details-discard" type="button">Discard</button>
+                      <button class="job-btn details-delete" id="details-delete" type="button" title="Takes it out of the scan. It can be brought back from Hidden objects.">Delete</button>
+                    </div>
+                    <div class="layer-meta details-status" id="details-status" role="status" aria-live="polite"></div>
+                  </div>
+
+                  <!-- The object's own fields (TAM-6), the ones the headset's tag sheet adds: each edited as its type, saved at
+                       once. The rows are built by src/viewer/object-fields-panel.ts. -->
+                  <div class="edit-section" id="edit-fields-section" hidden>
+                    <div class="edit-section-title">Fields</div>
+                    <p class="layer-meta" id="own-fields-empty">No fields of its own. Add one, such as a serial number or the day it was bought.</p>
+                    <div class="details-fields" id="own-fields"></div>
+                    <div class="own-field-add">
+                      <input class="ci-input details-input" id="own-field-name" type="text" maxlength="40" autocomplete="off" placeholder="Field name, such as Serial number" aria-label="New field's name" />
+                      <select class="ci-select details-input" id="own-field-type" aria-label="What the new field holds"></select>
+                      <button class="job-btn" id="own-field-add" type="button">Add field</button>
+                    </div>
+                    <div class="layer-meta details-status" id="own-fields-status" role="status" aria-live="polite"></div>
+                  </div>
+
+                  <div class="edit-section">
+                    <div class="edit-section-title">Transform</div>
+                    <div class="transform-grid">
+                      <button class="transform-btn active" id="transform-translate" aria-pressed="true">Move</button>
+                      <button class="transform-btn" id="transform-rotate" aria-pressed="false">Rotate</button>
+                      <button class="transform-btn" id="transform-scale" aria-pressed="false">Scale</button>
+                    </div>
+                    <div class="transform-fields" id="transform-fields" role="group" aria-label="Position, rotation and scale">
+                      <div class="transform-field-row" data-field-group="position">
+                        <span class="transform-field-label" title="Metres, in the parent frame">Position (m)</span>
+                        <input class="ci-input transform-axis" id="xf-position-x" data-xf-group="position" data-xf-axis="x" type="number" step="any" aria-label="Position X (m)" />
+                        <input class="ci-input transform-axis" id="xf-position-y" data-xf-group="position" data-xf-axis="y" type="number" step="any" aria-label="Position Y (m)" />
+                        <input class="ci-input transform-axis" id="xf-position-z" data-xf-group="position" data-xf-axis="z" type="number" step="any" aria-label="Position Z (m)" />
+                      </div>
+                      <div class="transform-field-row" data-field-group="rotation">
+                        <span class="transform-field-label" title="Euler XYZ, degrees">Rotation (°)</span>
+                        <input class="ci-input transform-axis" id="xf-rotation-x" data-xf-group="rotation" data-xf-axis="x" type="number" step="any" aria-label="Rotation X (degrees)" />
+                        <input class="ci-input transform-axis" id="xf-rotation-y" data-xf-group="rotation" data-xf-axis="y" type="number" step="any" aria-label="Rotation Y (degrees)" />
+                        <input class="ci-input transform-axis" id="xf-rotation-z" data-xf-group="rotation" data-xf-axis="z" type="number" step="any" aria-label="Rotation Z (degrees)" />
+                      </div>
+                      <div class="transform-field-row" data-field-group="scale">
+                        <span class="transform-field-label" title="Unitless multiplier; zero is rejected">Scale</span>
+                        <input class="ci-input transform-axis" id="xf-scale-x" data-xf-group="scale" data-xf-axis="x" type="number" step="any" aria-label="Scale X" />
+                        <input class="ci-input transform-axis" id="xf-scale-y" data-xf-group="scale" data-xf-axis="y" type="number" step="any" aria-label="Scale Y" />
+                        <input class="ci-input transform-axis" id="xf-scale-z" data-xf-group="scale" data-xf-axis="z" type="number" step="any" aria-label="Scale Z" />
+                      </div>
+                    </div>
+                    <details id="object-earth" hidden>
+                      <summary>Global position · WGS84</summary>
+                      <p class="layer-meta" id="earth-note"></p>
+                      <label>Latitude (°)<input id="earth-lat" class="ci-input" type="number" step="any" min="-90" max="90"></label>
+                      <label>Longitude (°)<input id="earth-lng" class="ci-input" type="number" step="any" min="-180" max="180"></label>
+                      <label id="earth-height-label"><span id="earth-datum"></span><input id="earth-height" class="ci-input" type="number" step="any"></label>
+                      <button type="button" class="job-btn vu-w-full-mt-7" id="apply-earth">Move to coordinates</button>
+                      <p class="layer-meta" id="earth-feedback" role="status"></p>
+                    </details>
+                    <button class="job-btn vu-w-full-mt-7" id="edit-save-transform">Save Transform</button>
+                  </div>
+
+                  <!-- Shown only for a whole scan. src/viewer/stitch-tools.ts fills the nudge buttons and swatches. -->
+                  <div class="edit-section" id="stitch-section" hidden>
+                    <div class="edit-section-title">Place precisely</div>
+                    <p class="layer-meta" id="stitch-pivot-note"></p>
+                    <div class="stitch-row">
+                      <label for="stitch-x">Along X <span class="stitch-unit">cm</span></label>
+                      <input class="stitch-field" id="stitch-x" type="number" inputmode="decimal" step="0.1" value="0" />
+                      <div class="stitch-nudges" data-axis="x"></div>
+                    </div>
+                    <div class="stitch-row">
+                      <label for="stitch-z">Along Z <span class="stitch-unit">cm</span></label>
+                      <input class="stitch-field" id="stitch-z" type="number" inputmode="decimal" step="0.1" value="0" />
+                      <div class="stitch-nudges" data-axis="z"></div>
+                    </div>
+                    <div class="stitch-row">
+                      <label for="stitch-y">Height <span class="stitch-unit">cm</span></label>
+                      <input class="stitch-field" id="stitch-y" type="number" inputmode="decimal" step="0.1" value="0" />
+                      <div class="stitch-nudges" data-axis="y"></div>
+                    </div>
+                    <div class="stitch-row">
+                      <label for="stitch-yaw" title="Positive turns the scan from +Z toward +X">Turn <span class="stitch-unit">degrees</span></label>
+                      <input class="stitch-field" id="stitch-yaw" type="number" inputmode="decimal" step="0.1" value="0" />
+                      <div class="stitch-nudges" data-axis="yaw"></div>
+                    </div>
+                    <p class="layer-meta">Numbers are how far the scan has moved since it was last saved.</p>
+                    <label class="stitch-snap-row" for="stitch-snap"><span>Snap dragging to</span>
+                      <select class="ci-select" id="stitch-snap">
+                        <option value="off">Off</option>
+                        <option value="fine">1 cm and 0.5°</option>
+                        <option value="coarse">5 cm and 2°</option>
+                      </select>
+                    </label>
+                    <div class="stitch-actions">
+                      <button type="button" class="job-btn" id="stitch-discard">Discard changes</button>
+                      <button type="button" class="job-btn" id="stitch-reset">Reset to calibrated</button>
+                      <button type="button" class="job-btn" id="stitch-undo">Undo last save</button>
+                    </div>
+                    <div class="layer-meta" id="stitch-status" role="status" aria-live="polite"></div>
+                    <details class="stitch-size" id="stitch-size">
+                      <summary>Fix size</summary>
+                      <p class="layer-meta">Changes how big the whole scan is. Use it only when a distance you know measures wrong.</p>
+                      <div class="stitch-size-row">
+                        <label for="stitch-size-field">Size, in times</label>
+                        <input class="stitch-field" id="stitch-size-field" type="number" inputmode="decimal" step="0.001" min="0.5" max="2" value="1" />
+                        <button type="button" class="job-btn" id="stitch-size-apply">Apply size</button>
+                      </div>
+                    </details>
+                  </div>
+
+                  <div class="edit-section" id="stitch-compare" hidden>
+                    <div class="edit-section-title">Compare</div>
+                    <div class="stitch-swatches" id="stitch-swatches" role="group" aria-label="Tint this scan"></div>
+                    <label class="stitch-ghost-row" for="stitch-ghost"><input type="checkbox" id="stitch-ghost" /> <span>See through (50%)</span></label>
+                    <div class="stitch-actions">
+                      <button type="button" class="job-btn" id="stitch-tint-all">Tint every scan apart</button>
+                      <button type="button" class="job-btn" id="stitch-tint-clear">Clear tints</button>
+                    </div>
+                    <!-- Appears when a registration proposal is registered (StitchTools.setNeighbourMatch). -->
+                    <button type="button" class="job-btn" id="stitch-match" hidden>Match to neighbour</button>
+                    <!-- While a match's placement is on the scan and not saved: how well the walls fit, and Accept or Discard. -->
+                    <div class="stitch-proposal" id="stitch-proposal" role="group" aria-label="Match to neighbour" hidden>
+                      <p class="layer-meta" id="stitch-proposal-fit"></p>
+                      <div class="stitch-actions">
+                        <button type="button" class="job-btn" id="stitch-proposal-accept">Accept match</button>
+                        <button type="button" class="job-btn" id="stitch-proposal-discard">Discard match</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Shown for a whole scan in place of Semantic Tag and Notes: a scan holds no tag or note of its own. -->
+                  <div class="edit-section" id="edit-scan-notes-hint" hidden>
+                    <div class="edit-section-title">Tags and notes</div>
+                    <p class="layer-meta vu-mb-8">Tags and notes belong to objects. <span class="hint-fine">Click</span><span class="hint-coarse">Tap</span> an object in the view to add them, or leave a review note for this scan.</p>
+                    <button class="job-btn vu-w-full" id="edit-write-review-note" type="button">Write a review note</button>
+                  </div>
+
+                  <div class="edit-section" id="edit-tag-section">
+                    <div class="edit-section-title">Semantic Tag</div>
+                    <div class="tag-grid" id="tag-grid"></div>
+                    <div class="tag-clear-row">
+                      <button class="job-btn" id="edit-clear-tag" type="button" title="Back to the tag the scan gave it">Scan's tag</button>
+                    </div>
+                  </div>
+
+                  <div class="edit-section" id="edit-notes-section">
+                    <div class="edit-section-title">Notes</div>
+                    <textarea class="vu-textarea-full" id="edit-notes"
+                      maxlength="10000"
+                      placeholder="Add notes about this object…"
+         
+                    ></textarea>
+                    <button class="vu-btn-accent" id="edit-save-notes"
+                     >
+                      Save Notes
+                    </button>
+                  </div>
+
+                  <div class="edit-section">
+                    <div class="edit-section-title">Visibility</div>
+                    <button class="vu-btn-danger" id="edit-hide-object"
+                     >
+                      Hide Object (saved as patch)
+                    </button>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+          </div>
+        </aside>
+        <button id="details-reopen-tab" class="ed-btn is-line" type="button" aria-label="Show details and settings" aria-expanded="false" title="Show details and settings"><span>Details</span></button>
       </div>
     </div>
 

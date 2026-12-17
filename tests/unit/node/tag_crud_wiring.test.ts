@@ -131,7 +131,7 @@ test('TAM-7: every world the editor takes draws the patches in it the editor has
     assert.match(after, /drawTakenWorld\(/, `drawn after world = scopeWorldToActiveProject(${match[2]})`)
   }
   const post = functionBody(viewer, 'async function postEditPatch(body: PatchBody, base?: number): Promise<void> {')
-  assert.match(post, /if \(drawTakenWorld\(payload\.patch \?\? null\)\) renderThingsPanel\(\)/, 'the answer\'s own patch is on screen already')
+  assert.match(post, /if \(drawTakenWorld\(payload\.patch \?\? null\)\) refreshPanel\(\)/, 'the answer\'s own patch is on screen already')
   assert.match(functionBody(viewer, 'async function takeRemotePatches('), /drawTakenWorld\(null, scans\.map\(\(scanId\) => scanId \|\| null\)\)/)
   const draw = functionBody(viewer, 'function drawTakenWorld(')
   assert.match(draw, /for \(const scanId of editBases\.undrawnScans\(world, own\)\) redraw\.add\(scanId\)/)

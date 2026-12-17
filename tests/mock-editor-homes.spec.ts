@@ -18,6 +18,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { openEditorTab } from './support/editor-page'
 
 const HOMES_DIR = join(process.cwd(), 'test-data', 'homes')
 const homesAvailable = existsSync(join(HOMES_DIR, 'index.json'))
@@ -53,6 +54,7 @@ test.describe('editor with test-home data', () => {
     await page.goto('/viewer.html?world=default')
     await expect.poll(async () => page.locator('.scan-item').count(), { timeout: 30_000 })
       .toBeGreaterThanOrEqual(3)
+    await openEditorTab(page, 'scans')
     // At least one scan finishes its (progressive) load
     await expect(page.locator('.scan-status', { hasText: /Ready/ }).first())
       .toBeVisible({ timeout: 60_000 })
@@ -60,9 +62,10 @@ test.describe('editor with test-home data', () => {
 
   test('layer panel lists toggles and HUD shows world stats', async ({ page }) => {
     await page.goto('/viewer.html?world=default')
+    await openEditorTab(page, 'scans')
     await expect(page.locator('.scan-status', { hasText: /Ready/ }).first())
       .toBeVisible({ timeout: 60_000 })
-    await page.locator('.sidebar-tab[data-tab="layers"]').click()
+    await openEditorTab(page, 'layers')
     await expect(page.locator('#tab-layers')).toBeVisible()
     await expect(page.locator('#hud-info')).toContainText(/scan/i)
   })
@@ -158,6 +161,7 @@ test.describe('editor with test-home data', () => {
    * in the scene and pickable, so only the capitalised form should satisfy this wait.
    */
   async function waitForTestHomeReady(page: Page) {
+    await openEditorTab(page, 'scans')
     const item = page
       .locator(`.scan-item[data-filename="${seeded[0]}"]`)
       .filter({ has: page.locator('.scan-status', { hasText: /Ready/ }) })

@@ -7,6 +7,7 @@
  * Run: npm run test:box -- tests/mock-measure-area.spec.ts
  */
 import { test, expect, type Page } from '@playwright/test'
+import { openEditorTab } from './support/editor-page'
 
 const FIXTURE_SCAN_ID = 'scan-splat-fixture'
 
@@ -47,6 +48,7 @@ test.describe('Area and angle measurement in the editor', () => {
   test('picks points on a scan, closes the shape, reads it out, and gives way to the distance tool', async ({ page }) => {
     const errors = await openEditor(page)
     // Frame one scan, so that clicks about the middle of the view land on it.
+    await openEditorTab(page, 'scans')
     await page.locator('.scan-item', { has: page.locator('.scan-status', { hasText: /Ready/ }) }).first().click()
     await page.waitForTimeout(1500)
 
@@ -104,10 +106,7 @@ test.describe('Area and angle measurement in the editor', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     const errors = await openEditor(page)
     // The sheets cover the view on a phone, and the viewport HUD (both measure buttons) is hidden while one is open.
-    // The right sheet lies over the left one, so it is closed first.
-    for (const [drawer, collapse] of [['#details-drawer', '#details-collapse-btn'], ['#sidebar', '#sidebar-collapse-btn']] as const) {
-      if (!await page.locator(drawer).evaluate((el) => el.classList.contains('collapsed'))) await page.click(collapse)
-    }
+    // Both start closed.
     const button = page.locator('#btn-measure-area')
     await button.click()
     const panel = page.locator('#measure-area-panel')
@@ -128,6 +127,7 @@ test.describe('Area and angle measurement in the editor', () => {
     test.skip(!world.scans.some((scan) => scan.scanId === FIXTURE_SCAN_ID),
       'Fixture missing: run npm run test:splat:make-fixture, or run this through scripts/test-box.mjs')
     const errors = await openEditor(page)
+    await openEditorTab(page, 'scans')
     await page.locator(`.scan-item[data-scan-id="${FIXTURE_SCAN_ID}"]`).click()
     await page.click('#btn-measure-area')
     const rooms = page.locator('#measure-area-floor-plan')

@@ -22,6 +22,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { twoPointToProjectTransform } from '../src/world/geo'
 import type { EditPatch, ScanManifest, WorldProject } from '../src/world/types'
+import { openEditorTab } from './support/editor-page'
 
 const HOMES_DIR = join(process.cwd(), 'test-data', 'homes')
 const homesAvailable = existsSync(join(HOMES_DIR, 'index.json'))
@@ -134,10 +135,11 @@ test.describe('editor stitching tools', () => {
   /** Open the editor on the seeded scan, wait for it to load, select it and open the Edit tab. */
   async function openOnScan(page: Page): Promise<void> {
     await page.goto(editorUrl())
+    await openEditorTab(page, 'scans')
     const item = page.locator(`.scan-item[data-filename="${filename}"]`)
     await expect(item.locator('.scan-status', { hasText: /Ready/ })).toBeVisible({ timeout: 60_000 })
     await item.click()
-    await page.locator('.sidebar-tab[data-tab="edit"]').click()
+    await openEditorTab(page, 'edit')
     await expect(page.locator('#stitch-section')).toBeVisible()
   }
 

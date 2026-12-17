@@ -53,7 +53,7 @@ export function homeWorld(): Record<string, unknown> {
       firstSeenScanId: room.scanId, lastSeenScanId: room.scanId, createdAt: hoursAgo(room.hours), updatedAt: hoursAgo(room.hours),
     }))),
     thingObservations: ROOMS.flatMap((room) => room.things.map((each) => ({
-      observationId: `o-${each.id}`, thingId: `t-${each.id}`, scanId: room.scanId, sessionId: null, targetId: each.id, label: each.label, canonicalLabel: each.label,
+      observationId: `o-${each.id}`, thingId: `t-${each.id}`, scanId: room.scanId, sessionId: null, targetId: `${room.scanId}:${each.id}:lod`, label: each.label, canonicalLabel: each.label,
       confidence: each.confidence, worldPos: { x: room.matrix[12]! + each.at[0], y: each.at[1], z: room.matrix[14]! + each.at[2] }, observedAt: null, origin: 'matcher',
     }))),
     members: [], comments: [], jobs: [], editPatches: [], createdAt: hoursAgo(200), updatedAt: hoursAgo(1), patchRevision: 0,

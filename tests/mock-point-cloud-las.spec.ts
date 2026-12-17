@@ -14,6 +14,7 @@
 import { test, expect } from '@playwright/test'
 import { Document, NodeIO, Primitive } from '@gltf-transform/core'
 import { readFile } from 'node:fs/promises'
+import { openEditorTab } from './support/editor-page'
 
 const API_URL = process.env['API_URL'] ?? ''
 const apiPath = (p: string): string => (API_URL ? `${API_URL}${p}` : p)
@@ -83,10 +84,11 @@ test.describe('LAS downloads in the editor\'s LingBot-Map section', () => {
     page.on('pageerror', (err) => errors.push(err.message))
     await page.goto('/viewer.html?world=default')
     const scanId = `scan-${filename.replace(/\.glb$/, '').toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-')}`
+    await openEditorTab(page, 'scans')
     const row = page.locator(`.scan-item[data-scan-id="${scanId}"]`)
     await expect(row).toBeVisible({ timeout: 90_000 })
     await row.click()
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     await page.locator('#lingbot-map-section summary').click()
 
     const lingbot = page.locator('#lingbot-map-download-las')

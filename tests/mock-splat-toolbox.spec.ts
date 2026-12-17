@@ -26,6 +26,7 @@
 import { test, expect } from '@playwright/test'
 import { pipelineScreenshot } from './support/pipeline-screenshot'
 import { openSplatTools, splatFixtureServed } from './support/splat-specs'
+import { openEditorTab } from './support/editor-page'
 
 const SCAN_BASE = 'splat-fixture'
 
@@ -79,7 +80,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
   test('renders the consolidated toolbox with no planned/future splat row', async ({ page }) => {
     page.on('pageerror', (err) => console.error('[page]', err))
     await page.goto('/viewer.html?world=default')
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
 
     await expect(page.locator('#splat-toolbox-section')).toBeVisible()
     await openSplatTools(page)
@@ -107,7 +108,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
   test('Train splat POSTs a splat-train job for the selected scan', async ({ page }) => {
     await answerJobPosts(page)
     await page.goto('/viewer.html?world=default')
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
 
     const [request] = await Promise.all([
       page.waitForRequest((r) => r.url().includes('/jobs') && r.method() === 'POST'),
@@ -130,7 +131,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
   test('Detect objects POSTs a splat-detect job with the typed prompt', async ({ page }) => {
     await answerJobPosts(page)
     await page.goto('/viewer.html?world=default')
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
 
     const PROMPT = 'sofa, lamp, bookshelf'
     const [request] = await Promise.all([
@@ -157,7 +158,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
     page.on('pageerror', (err) => console.error('[page]', err))
     await routeScansToApi(page)
     await page.goto('/viewer.html?world=default')
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
 
     const result = await page.evaluate(async (scanBase) => {
       // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
@@ -202,7 +203,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
     page.on('pageerror', (err) => console.error('[page]', err))
     await routeScansToApi(page)
     await page.goto('/viewer.html?world=default')
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
 
     // Drive the detect panel refresh through the same public entrypoint the
     // viewer uses on scan-selection, then assert the status text updated.

@@ -12,6 +12,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { NO_CATEGORY_GROUP, TAG_MENU } from '../src/shared/thing-categories'
+import { openEditorTab } from './support/editor-page'
 
 const WORLD_SLUG = 'default'
 const WORLD_ID = 'world-default'
@@ -194,7 +195,7 @@ async function openPhoto(page: Page): Promise<void> {
   await page.goto('/viewer.html?world=default&mock=editor')
   await page.locator('#viewer-canvas').waitFor({ state: 'visible', timeout: 30_000 })
   await expect(page.locator('#toolbar-scan-count')).toHaveText('1', { timeout: 30_000 })
-  await page.click('#tab-btn-photos')
+  await openEditorTab(page, 'photos')
   const card = page.locator('.photo-card')
   await expect(card).toHaveCount(1, { timeout: 30_000 })
   await card.click()
@@ -210,8 +211,7 @@ test.describe('photo tags', () => {
   test('the Photos tab lists the photo with the thing it shows, marked where it lands', async ({ page }) => {
     await mockPlace(page, { patches: [], posted: [] })
     await openPhoto(page)
-    await expect(page.locator('.photo-card')).toContainText('chair')
-    await expect(page.locator('#photos-summary')).toHaveText('1 of 1 photo')
+    await expect(page.locator('.photo-card')).toHaveAttribute('title', 'chair')
     // Straight ahead of the camera: the principal point, (240, 320) of 480 × 640, so the middle of the photo.
     const marker = page.locator('.pv-marker', { hasText: 'chair' })
     await expect(marker).toBeVisible()
@@ -242,7 +242,7 @@ test.describe('photo tags', () => {
     await expect(page.locator('.pv-tag-category')).toHaveText('Furniture', { timeout: 30_000 })
   })
 
-  test('a quick tag on the photo renames the thing in the 3D view and the Items list too', async ({ page }) => {
+  test('a quick tag on the photo renames the thing in the 3D view and the Things list too', async ({ page }) => {
     const state: MockState = { patches: [], posted: [] }
     await mockPlace(page, state)
     await openPhoto(page)
@@ -251,11 +251,11 @@ test.describe('photo tags', () => {
     await expect.poll(() => state.posted.length, { timeout: 15_000 }).toBe(1)
     // A label picked in a group of the tag menu is filed under it: one patch, the label and the category together.
     expect(state.posted[0]).toMatchObject({ targetId: TARGET_ID, label: 'table', facts: { category: 'Furniture' } })
-    // The photo, the 3D label and the Items list all read the same patch.
+    // The photo, the 3D label and the Things list all read the same patch.
     await expect(page.locator('.pv-marker', { hasText: 'table' })).toBeVisible()
     await expect(page.locator('.label3d', { hasText: 'table' }).first()).toBeAttached()
-    await page.click('#tab-btn-scans')
-    await expect(page.locator('#items-list')).toContainText('table')
+    await openEditorTab(page, 'things')
+    await expect(page.locator('#things-list')).toContainText('Table')
   })
 
   test('the tag editor is the one tag menu: the current tag above, the same groups in the same order as the scanners', async ({ page }) => {
@@ -302,10 +302,10 @@ test.describe('photo tags', () => {
     await openPhoto(page)
     await page.locator('.pv-marker', { hasText: 'chair' }).click()
     await page.getByRole('button', { name: 'Photos of this' }).click()
-    await expect(page.locator('.photo-focus-chip')).toHaveText('Photos of “chair” ×')
+    await expect(page.locator('#photos-summary button')).toHaveText('Photos of chair: show all')
     await expect(page.locator('.photo-card')).toHaveCount(1)
-    await page.locator('.photo-focus-chip').click()
-    await expect(page.locator('#photos-summary')).toHaveText('1 of 1 photo')
+    await page.locator('#photos-summary button').click()
+    await expect(page.locator('#photos-summary')).toBeEmpty()
   })
 
   /**
@@ -328,9 +328,8 @@ test.describe('photo tags', () => {
     await page.locator('#viewer-canvas').waitFor({ state: 'visible', timeout: 30_000 })
     await expect(page.locator('#toolbar-scan-count')).toHaveText('1', { timeout: 30_000 })
     // The photos (and so their frustums) are in: the Photos tab lists all three.
-    await page.click('#tab-btn-photos')
+    await openEditorTab(page, 'photos')
     await expect(page.locator('.photo-card')).toHaveCount(3, { timeout: 30_000 })
-    await page.click('#tab-btn-scans')
     // Where photos were taken starts off (wave 30's 0003).
     await page.locator('#view-menu > summary').click()
     await page.locator('#view-toggle-frustums').check()
@@ -347,6 +346,8 @@ test.describe('photo tags', () => {
     await expect(page.locator('#edit-obj-name')).toHaveText('chair')
     await expect(page.locator('#photo-viewer')).toBeHidden()
 
+    // The picked chair's panel is over that side of the view.
+    await page.locator('#details-collapse-btn').click()
     // The far plane's centre of the photo to the side: nothing in front of it, so its photo opens.
     const farPlane = await pixel(0.6, 0.5, -1.95)
     expect(farPlane).not.toBeNull()
@@ -362,7 +363,7 @@ test.describe('photo tags', () => {
     await expect(page.locator('#photo-viewer')).toBeHidden()
     // Mark the drawn card, so a redraw (a new card) shows.
     await page.locator('.photo-card').evaluate((card) => { (card as HTMLElement).dataset['probe'] = 'kept' })
-    await page.click('#tab-btn-scans')
+    await openEditorTab(page, 'things')
 
     const selected = await page.evaluate((scanId) => (window as unknown as {
       __editorTest: { selectFirstLod: (scanId: string) => { name: string } | null }
@@ -374,9 +375,9 @@ test.describe('photo tags', () => {
     // The closed tab's list was not drawn again.
     await expect(page.locator('.photo-card')).toHaveAttribute('data-probe', 'kept')
 
-    await page.click('#tab-btn-photos')
+    await openEditorTab(page, 'photos')
     await expect(page.locator('.photo-card')).not.toHaveAttribute('data-probe', 'kept')
-    await expect(page.locator('.photo-card')).toContainText('Office chair')
+    await expect(page.locator('.photo-card')).toHaveAttribute('title', 'Office chair')
   })
 
   test('the photo says whose category it is, and only a person\'s can be taken back out', async ({ page }) => {
@@ -477,7 +478,7 @@ test.describe('photo tags', () => {
       await openPhoto(page)
       await page.locator('.pv-marker', { hasText: 'chair' }).click()
       await page.locator('.pv-editor').getByRole('button', { name: 'Select in 3D' }).click()
-      await page.click('#tab-btn-edit')
+      await openEditorTab(page, 'edit')
       await page.click('#details-fill-ai')
       await expect(page.locator('#details-status')).toContainText('from the vision model')
     }

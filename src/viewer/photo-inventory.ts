@@ -32,6 +32,8 @@ import type { ObjectFieldsPatch } from './object-edits.ts'
 export interface PhotoScan {
   scanId: string
   name: string
+  /** The room it is in, as the panel names it. */
+  room: string
   root: THREE.Object3D
   frames: readonly FrameObservation[]
 }
@@ -56,8 +58,8 @@ export interface PhotoTag {
 /** What the editor gives the Photos tab. */
 export interface PhotoInventoryHost {
   scans(): PhotoScan[]
-  /** The scan the list is narrowed to (the editor's selected scan), or null for every scan. */
-  listedScanId(): string | null
+  /** The scans of the room the editor is in, or null for every scan of the place. */
+  listedScans(): ReadonlySet<string> | null
   /**
    * Whether the list is on screen (its tab is open). A list that is not is drawn when its tab opens, not on every edit:
    * drawing it projects every object into every photo and builds a card per photo.
@@ -187,10 +189,11 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
   function render(): void {
     const list = elements.list
     list.replaceChildren()
-    const listed = host.listedScanId()
-    const scans = host.scans().filter((scan) => scan.frames.length > 0 && (!listed || scan.scanId === listed || focus?.scanId === scan.scanId))
+    const listed = host.listedScans()
+    const scans = host.scans().filter((scan) => scan.frames.length > 0 && (!listed || listed.has(scan.scanId) || focus?.scanId === scan.scanId))
     let shown = 0
     let total = 0
+    const groups = new Map<string, { count: number; grid: HTMLElement }>()
     for (const scan of scans) {
       const objects = objectsWithPositions(scan)
       let frames: Array<{ frame: FrameObservation; tags: PhotoTag[] }> = scan.frames.map((frame) => ({ frame, tags: tagsInFrame(frame, objects) }))
@@ -206,30 +209,35 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       if (frames.length === 0) continue
       shown += frames.length
 
-      const section = el('section', 'photo-scan')
-      const heading = el('div', 'photo-scan-heading')
-      heading.append(el('strong', '', scan.name), el('span', 'layer-meta', `${frames.length} photo${frames.length === 1 ? '' : 's'}`))
-      section.append(heading)
-      const grid = el('div', 'photo-grid')
-      for (const { frame, tags } of frames) grid.append(photoCard(scan, frame, tags))
-      section.append(grid)
+      // A room's scans are one group: people look for a photo by where it was taken.
+      const group = groups.get(scan.room) ?? { count: 0, grid: el('div', 'photo-grid') }
+      groups.set(scan.room, group)
+      group.count += frames.length
+      for (const { frame, tags } of frames) group.grid.append(photoCard(scan, frame, tags))
+    }
+    for (const [name, { count, grid }] of groups) {
+      const heading = el('p', 'ed-group')
+      heading.append(el('span', '', name), el('span', '', String(count)))
+      const section = el('section')
+      section.setAttribute('aria-label', name)
+      section.append(heading, grid)
       list.append(section)
     }
 
     elements.summary.replaceChildren()
     if (focus) {
-      const chip = el('button', 'photo-focus-chip', `Photos of “${focus.label}” ×`)
+      const chip = el('button', 'ed-btn is-line is-small', `Photos of ${focus.label}: show all`)
       chip.type = 'button'
       chip.title = 'Show every photo again'
       chip.addEventListener('click', () => { focus = null; render() })
       elements.summary.append(chip)
     } else {
-      elements.summary.textContent = total === 0 ? '' : `${shown} of ${total} photo${total === 1 ? '' : 's'}`
+      elements.summary.textContent = shown === total || shown === 0 ? '' : `${shown} of ${total} photos`
     }
     if (shown === 0) {
-      list.append(el('div', 'inventory-empty', total === 0
-        ? 'No photos: no scan here has keyframes on this server.'
-        : focus ? 'No photo shows this thing.' : 'No photo shows a tag that matches.'))
+      list.append(el('p', 'ed-say', total === 0
+        ? 'No photos here. A scan made on a phone brings its photos with it.'
+        : focus ? `No photo shows ${focus.label}.` : 'No photo shows a thing with that name.'))
     }
   }
 
@@ -241,15 +249,11 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     const image = el('img')
     image.loading = 'lazy'
     image.decoding = 'async'
-    image.alt = `Photo ${frameNumber(frame.frameId) ?? ''}`
     void host.photoUrl(frame.rgbUrl).then((url) => { image.src = url })
-    image.style.setProperty('--photo-ratio', `${frame.intrinsics.width} / ${frame.intrinsics.height}`)
-    const caption = el('span', 'photo-card-caption', `#${frameNumber(frame.frameId) ?? '?'}`)
-    const labels = el('span', 'photo-card-tags')
     const names = [...new Set(tags.map((tag) => tag.object.label))]
-    labels.textContent = names.length === 0 ? 'no tags' : names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : '')
-    card.title = names.length ? names.join(', ') : 'No tagged thing in view'
-    card.append(image, caption, labels)
+    card.title = names.length ? names.join(', ') : 'Nothing named in this photo'
+    image.alt = `Photo ${frameNumber(frame.frameId) ?? ''}. ${card.title}`
+    card.append(image)
     card.addEventListener('click', () => show(scan.scanId, frame.frameId))
     return card
   }

@@ -1,0 +1,206 @@
+/**
+ * What the editor's left panel lists (./home-panel.ts draws it): the place's rooms, the things of a room or of all of them
+ * and where each room goes on the small plan.
+ *
+ * The rooms are Home's (src/project/home-model.ts), with the ones that have no scan yet: Home leaves those out until a walk
+ * has been sent. The words are Home's and the Room page's (src/ui/fp/home-copy.ts, room-copy.ts).
+ *
+ * DOM-free: tests/unit/node/home_panel.test.ts reads it.
+ */
+import type { HomeModel } from '../project/home-model.ts'
+import type { RoomPhoto } from '../project/room-model.ts'
+import { checkTheseCount, HOME_COPY, roomMeta, scannedWhen } from '../ui/fp/home-copy.ts'
+import type { PlacedRoom } from '../ui/fp/footprint.ts'
+import { roomMeta as roomHeadLine } from '../ui/fp/room-copy.ts'
+import { notSureLine } from '../ui/fp/walk-copy.ts'
+import type { PlaceArea, Project } from '../world/types.ts'
+
+export interface PanelRoom {
+  id: string
+  name: string
+  /** Null until its scans are drawn, when their things are known. */
+  things: number | null
+  scans: number
+  scannedAt: number | null
+  /** Its floor's id, or null in a place with no floors. */
+  floor: string | null
+  linedUp: boolean
+  building: boolean
+}
+
+export interface PanelFloor { id: string; name: string }
+
+/** The areas a person walks into, as against what holds them. */
+const HOLDS_ROOMS: ReadonlySet<PlaceArea['kind']> = new Set<PlaceArea['kind']>(['site', 'building', 'floor'])
+
+/** The floors of a place that its rooms are on, lowest first. Empty unless there are two, since one floor needs no switch. */
+export function placeFloors(place: Pick<Project, 'areas' | 'floors'> | null): PanelFloor[] {
+  const on = new Set(roomAreas(place).map((area) => floorOf(place, area.areaId)).filter((id) => id !== null))
+  const areas = (place?.areas ?? []).filter((area) => area.kind === 'floor')
+  const floors = [
+    ...[...(place?.floors ?? [])].sort((a, b) => a.level - b.level).map((floor) => ({ id: floor.floorId, name: floor.name })),
+    ...areas.filter((area) => !area.floorId).map((area) => ({ id: area.areaId, name: area.name })),
+  ].filter((floor) => on.has(floor.id))
+  return floors.length > 1 ? floors : []
+}
+
+function roomAreas(place: Pick<Project, 'areas'> | null): PlaceArea[] {
+  return (place?.areas ?? []).filter((area) => !HOLDS_ROOMS.has(area.kind))
+}
+
+/** The floor a room is on: its own link to one, else the nearest area around it that is a floor. */
+export function floorOf(place: Pick<Project, 'areas'> | null, roomId: string): string | null {
+  const areas = new Map((place?.areas ?? []).map((area) => [area.areaId, area]))
+  const seen = new Set<string>()
+  for (let area = areas.get(roomId); area && !seen.has(area.areaId); area = area.parentAreaId ? areas.get(area.parentAreaId) : undefined) {
+    seen.add(area.areaId)
+    if (area.floorId) return area.floorId
+    if (area.kind === 'floor') return area.areaId
+  }
+  return null
+}
+
+/**
+ * Every room of the place, in Home's order with the ones nobody has scanned where they were added, and the scans with no
+ * room last. `things` and `scans` count a room's.
+ */
+export function panelRooms(
+  place: Pick<Project, 'areas' | 'floors'> | null, home: HomeModel,
+  count: { things: (roomId: string) => number | null; scans: (roomId: string) => number },
+): PanelRoom[] {
+  const floors = new Set(placeFloors(place).map((floor) => floor.id))
+  const known = new Map(home.rooms.map((room) => [room.id, room]))
+  // With one room there is nothing to line up with.
+  const apart = new Set(home.tray.map((room) => room.id))
+  const row = (id: string, name: string): PanelRoom => {
+    const room = known.get(id)
+    const floor = floorOf(place, id)
+    return {
+      id,
+      name,
+      things: room?.latestScanId ? count.things(id) : null,
+      scans: count.scans(id),
+      scannedAt: room?.scannedAt ?? null,
+      floor: floor !== null && floors.has(floor) ? floor : null,
+      linedUp: !apart.has(id),
+      building: room?.building ?? false,
+    }
+  }
+  const areas = roomAreas(place).map((area) => row(area.areaId, area.name))
+  const listed = new Set(areas.map((room) => room.id))
+  return [...areas, ...home.rooms.filter((room) => !listed.has(room.id)).map((room) => row(room.id, room.name ?? HOME_COPY.noRoom))]
+}
+
+export const PANEL_COPY = {
+  noScan: 'No scan yet.',
+  noRooms: 'No rooms yet',
+  noRoomsMore: 'Each room you scan joins this plan.',
+  scanIt: 'Scan it and its things appear here.',
+  scan: 'Scan',
+  addRoom: 'Add a room',
+  sure: 'Sure',
+  noNotes: 'No notes yet.',
+  noPhotos: 'No photos.',
+} as const
+
+/** A room's second line in the list: "18 things. Scanned today." */
+export function roomRowLine(room: PanelRoom, now: number): string {
+  if (room.scans === 0) return PANEL_COPY.noScan
+  return roomMeta(room.things, room.scannedAt === null ? null : scannedWhen(room.scannedAt, now), room.linedUp)
+}
+
+/** The line under the open room's name: "Scanned today at 21:20. 18 things." */
+export function roomHereLine(room: PanelRoom, now: number): string {
+  return room.scans === 0 ? PANEL_COPY.noScan : roomHeadLine(room.scannedAt, room.things, now)
+}
+
+/** Why the open room's block is beside the plan: "Not lined up with Home's other rooms, so it's shown on its own." */
+export function apartLine(place: string): string {
+  return `Not lined up with ${place}'s other rooms, so it's shown on its own.`
+}
+
+export interface PanelThing {
+  id: string
+  roomId: string
+  name: string
+  description: string | null
+  confidence: number | null
+  unsure: boolean
+  photo: RoomPhoto | null
+}
+
+export interface ThingGroup {
+  title: string | null
+  count: string
+  things: PanelThing[]
+}
+
+/** A thing's second line: what the AI made of it, or that it isn't sure. */
+export function thingLine(thing: PanelThing): string {
+  return thing.unsure ? notSureLine(thing.confidence ?? 0) : thing.description ?? ''
+}
+
+/**
+ * The things by group: the ones to check first, for somebody who can answer, then each room's. In one room the rest are
+ * under Sure, or under nothing when there is nothing to check.
+ */
+export function thingGroups(things: readonly PanelThing[], rooms: readonly PanelRoom[], roomId: string | null, canAnswer: boolean): ThingGroup[] {
+  const shown = roomId === null ? things : things.filter((thing) => thing.roomId === roomId)
+  const checks = canAnswer ? shown.filter((thing) => thing.unsure) : []
+  const rest = shown.filter((thing) => !checks.includes(thing))
+  const groups: ThingGroup[] = checks.length > 0 ? [{ title: checkTheseCount(checks.length), count: '', things: checks }] : []
+  if (roomId !== null) {
+    if (rest.length > 0) groups.push({ title: checks.length > 0 ? PANEL_COPY.sure : null, count: '', things: rest })
+    return groups
+  }
+  for (const room of rooms) {
+    const own = rest.filter((thing) => thing.roomId === room.id)
+    if (own.length > 0) groups.push({ title: room.name, count: String(own.length), things: own })
+  }
+  return groups
+}
+
+/** The gap between blocks on the plan, in tiles. */
+const BLOCK_GAP = 1.5
+
+/**
+ * Where the rooms go on the panel's plan. The lined-up ones keep their places as one block. Each of the others gets a block
+ * of its own after it, in rows, filled so that the drawing is as big as `width` by `height` allows.
+ */
+export function planBlocks(linedUp: readonly PlacedRoom[], apart: readonly PlacedRoom[], box: { width: number; height: number }): PlacedRoom[] {
+  const blocks = [...(linedUp.length > 0 ? [[...linedUp]] : []), ...apart.map((room) => [room])].map((rooms) => {
+    const x = Math.min(...rooms.map((room) => room.x))
+    const y = Math.min(...rooms.map((room) => room.y))
+    return {
+      rooms, x, y,
+      wide: Math.max(...rooms.map((room) => room.x + room.room.cols)) - x,
+      tall: Math.max(...rooms.map((room) => room.y + room.room.rows)) - y,
+    }
+  })
+  if (blocks.length === 0) return []
+  const inRows = (most: number): { at: Array<{ x: number; y: number }>; wide: number; tall: number } => {
+    const at: Array<{ x: number; y: number }> = []
+    let [x, y, row, wide] = [0, 0, 0, 0]
+    for (const block of blocks) {
+      if (x > 0 && x + block.wide > most) { x = 0; y += row + BLOCK_GAP; row = 0 }
+      at.push({ x, y })
+      wide = Math.max(wide, x + block.wide)
+      row = Math.max(row, block.tall)
+      x += block.wide + BLOCK_GAP
+    }
+    return { at, wide, tall: y + row }
+  }
+  // Every width at which a row breaks somewhere else.
+  const widths = new Set<number>()
+  for (let from = 0; from < blocks.length; from += 1) {
+    let sum = -BLOCK_GAP
+    for (let to = from; to < blocks.length; to += 1) widths.add(sum += blocks[to]!.wide + BLOCK_GAP)
+  }
+  let best = inRows(Infinity)
+  const size = (layout: { wide: number; tall: number }): number => Math.min(box.width / layout.wide, box.height / layout.tall)
+  for (const most of widths) {
+    const layout = inRows(most + 1e-6)
+    if (size(layout) > size(best) + 1e-9) best = layout
+  }
+  return blocks.flatMap((block, index) => block.rooms.map((room) => ({ ...room, x: room.x - block.x + best.at[index]!.x, y: room.y - block.y + best.at[index]!.y })))
+}

@@ -12,6 +12,7 @@
  * Run: npx playwright test --project=chromium-mock mock-catalogue
  */
 import { test, expect, type Page } from '@playwright/test'
+import { openEditorTab } from './support/editor-page'
 
 const SLUG = 'default'
 const WORLD_ID = 'world-catalogue'
@@ -165,65 +166,39 @@ test.describe('catalogue on a mocked world', () => {
   // so the mock would never see it. Block the worker, as the other mock specs do.
   test.use({ serviceWorkers: 'block' })
 
-  test('search, label and scan filters, then relabel and clear, reach the rows and the patch bodies', async ({ page }) => {
+  test('search, then relabel and clear, reach the rows and the patch bodies', async ({ page }) => {
     const posts: Array<Record<string, unknown>> = []
     const pageErrors: string[] = []
     page.on('pageerror', error => pageErrors.push(String(error)))
     await mockCatalogueApi(page, posts)
 
     await page.goto('/viewer.html?world=default')
-    await page.locator('.sidebar-tab[data-tab="things"]').click()
+    await openEditorTab(page, 'things')
 
-    const rowLabels = () => page.locator('#things-list .things-list-item strong').allTextContents()
-    const summary = page.locator('#things-panel-summary')
-    const row = (label: string) => page.locator('#things-list .things-list-row')
-      .filter({ has: page.locator('.things-list-item strong', { hasText: new RegExp(`^${label}$`) }) })
+    const rowLabels = () => page.locator('#things-list .ed-row-title').allTextContents()
+    const row = (label: string) => page.locator('#things-list .ed-row', { has: page.locator('.ed-row-title', { hasText: new RegExp(`^${label}$`) }) })
+    /** The relabel form is under the picked row. */
+    const relabel = page.locator('#things-list .ed-under')
 
-    // Three rows, each showing its own label: the relabelled lamp shows "floor lamp", not its AI label.
+    // Three rows, each showing its own label: the relabelled lamp shows "Floor lamp", not its AI label.
     // The first render waits on a cold Vite compile of the viewer, so it gets the boot budget.
-    await expect.poll(rowLabels, { timeout: 30_000 }).toEqual(['chair', 'floor lamp', 'table'])
-    await expect(summary).toHaveText('3 identified things in the visible scan range.')
-    await expect(row('floor lamp').locator('.things-list-item span')).toContainText('AI label: lamp')
+    await expect.poll(rowLabels, { timeout: 30_000 }).toEqual(['Chair', 'Floor lamp', 'Table'])
 
     // Search reads the label the user set and the AI label, so "lamp" finds the relabelled lamp.
     await page.fill('#catalogue-search', 'lamp')
-    await expect.poll(rowLabels).toEqual(['floor lamp'])
-    await expect(summary).toHaveText('1 of 3 identified things match these filters.')
+    await expect.poll(rowLabels).toEqual(['Floor lamp'])
     await page.fill('#catalogue-search', 'zzz')
     await expect.poll(rowLabels).toEqual([])
-    await expect(page.locator('.catalogue-empty')).toBeVisible()
+    await expect(page.locator('#things-list')).toContainText('zzz')
     await page.fill('#catalogue-search', '')
-    await expect.poll(rowLabels).toEqual(['chair', 'floor lamp', 'table'])
-
-    // The label filter offers display labels only, and picks one row.
-    const labelOptions = await page.locator('#catalogue-label-filter option').allTextContents()
-    expect(labelOptions).toEqual(['All labels', 'chair', 'floor lamp', 'table'])
-    await page.selectOption('#catalogue-label-filter', 'table')
-    await expect.poll(rowLabels).toEqual(['table'])
-    await page.selectOption('#catalogue-label-filter', '')
-
-    // The scan filter keeps the things seen in that scan. The chair is seen in both scans.
-    await page.selectOption('#catalogue-scan-filter', 'scan-b')
-    await expect.poll(rowLabels).toEqual(['chair', 'table'])
-    await page.selectOption('#catalogue-scan-filter', '')
-    await expect.poll(rowLabels).toHaveLength(3)
-
-    // The Items tree follows the filters while the Things tab is open...
-    await page.fill('#catalogue-search', 'table')
-    await expect.poll(() => page.locator('#items-list .scene-tree-thing > span').allTextContents()).toEqual(['table'])
-    await page.fill('#catalogue-search', '')
-    // ...and shows everything again on the Scans tab, where the controls are not.
-    await page.fill('#catalogue-search', 'table')
-    await page.locator('.sidebar-tab[data-tab="scans"]').click()
-    await expect(page.locator('#items-list')).toContainText('floor lamp')
-    await page.locator('.sidebar-tab[data-tab="things"]').click()
-    await page.fill('#catalogue-search', '')
+    await expect.poll(rowLabels).toEqual(['Chair', 'Floor lamp', 'Table'])
 
     // Relabel the chair from its own row. The save is a thing patch, and the row shows the new label.
-    await row('chair').locator('.catalogue-relabel-input').fill('armchair')
-    await row('chair').locator('.catalogue-relabel-save').click()
-    await expect.poll(rowLabels).toEqual(['armchair', 'floor lamp', 'table'])
-    await expect(row('armchair').locator('.things-list-item span')).toContainText('AI label: chair')
+    await row('Chair').locator('button').click()
+    await openEditorTab(page, 'things')
+    await relabel.locator('.catalogue-relabel-input').fill('armchair')
+    await relabel.locator('.catalogue-relabel-save').click()
+    await expect.poll(rowLabels).toEqual(['Armchair', 'Floor lamp', 'Table'])
     // baseRevision is the revision of the log the editor drew (TAM-7): this mocked world gives no patch a revision, so 0.
     expect(posts[0]).toEqual({
       scope: 'thing',
@@ -235,9 +210,11 @@ test.describe('catalogue on a mocked world', () => {
     })
 
     // Clear the lamp's user label. The explicit null is posted, and the row goes back to the AI label.
-    await row('floor lamp').locator('.catalogue-relabel-clear').click()
-    await expect.poll(rowLabels).toEqual(['armchair', 'lamp', 'table'])
-    await expect(row('lamp').locator('.catalogue-relabel-clear')).toBeDisabled()
+    await row('Floor lamp').locator('button').click()
+    await openEditorTab(page, 'things')
+    await relabel.locator('.catalogue-relabel-clear').click()
+    await expect.poll(rowLabels).toEqual(['Armchair', 'Lamp', 'Table'])
+    await expect(relabel.locator('.catalogue-relabel-clear')).toBeDisabled()
     expect(posts[1]).toEqual({
       scope: 'thing',
       targetId: 'thing-lamp',
@@ -247,7 +224,6 @@ test.describe('catalogue on a mocked world', () => {
       baseRevision: 0,
     })
     expect(posts).toHaveLength(2)
-    await expect(page.locator('#items-list')).toContainText('armchair')
 
     // This mock has no GLB files, so the viewer's own load of each scan fails with a 404. That
     // failure is expected. Anything else thrown on the page is a regression.
@@ -280,36 +256,15 @@ function editedWorld() {
   return world
 }
 
-/** The Items list: what each walk's row holds, as "name @ position". */
-async function itemsByWalk(page: Page): Promise<Record<string, string[]>> {
-  return page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#items-list .scene-tree-scan')].map((row) => [
-    row.querySelector('.scene-tree-scan-name')?.textContent ?? '',
-    [...(row.nextElementSibling?.querySelectorAll('.scene-tree-thing') ?? [])].map((item) =>
-      `${item.querySelector('span')?.textContent} @ ${item.querySelector('small')?.textContent?.split(' · ')[0]}`),
-  ])))
-}
-
 test.describe('what a person did, over two walks', () => {
   test.setTimeout(90_000)
   test.use({ serviceWorkers: 'block' })
 
-  test('the Things tab and the Items list show it on both walks, and leave out what was deleted', async ({ page }) => {
+  test('the Things tab shows it and leaves out what was deleted', async ({ page }) => {
     await mockCatalogueApi(page, [], editedWorld())
     await page.goto('/viewer.html?world=default')
-    await page.locator('.sidebar-tab[data-tab="things"]').click()
-    const rowLabels = () => page.locator('#things-list .things-list-item strong').allTextContents()
-
-    // The tab lists by name, whatever the case.
-    await expect.poll(rowLabels, { timeout: 30_000 }).toEqual(['lamp', 'Reading chair', 'tv'])
-    // The lamp's only box in the later walk is hidden, so that walk did not see it.
-    await page.selectOption('#catalogue-scan-filter', 'scan-b')
-    await expect.poll(rowLabels).toEqual(['Reading chair', 'tv'])
-    await page.selectOption('#catalogue-scan-filter', '')
-
-    await page.locator('.sidebar-tab[data-tab="scans"]').click()
-    await expect.poll(() => itemsByWalk(page)).toEqual({
-      'Living room': ['lamp @ ENU -2.0, 0.5, -1.0 m', 'Reading chair @ ENU 1.0, 0.5, -1.0 m', 'tv @ ENU 3.0, 0.5, -4.0 m'],
-      'Kitchen': ['Reading chair @ ENU 1.0, 0.5, -1.0 m', 'tv @ ENU 3.0, 0.5, -4.0 m'],
-    })
+    await openEditorTab(page, 'things')
+    // By name, whatever the case. The lamp hidden in the later walk is still the earlier one's, and the dog is gone from both.
+    await expect.poll(() => page.locator('#things-list .ed-row-title').allTextContents(), { timeout: 30_000 }).toEqual(['Lamp', 'Reading chair', 'Tv'])
   })
 })

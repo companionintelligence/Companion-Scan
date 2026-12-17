@@ -20,6 +20,7 @@
  *   VITE_URL=https://localhost:5184 npx playwright test --project=chromium-mock mock-editor-map --workers=1
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { openEditorTab } from './support/editor-page'
 
 const WORLD_ID = 'world-map'
 const SCAN_ID = 'map-scan'
@@ -433,7 +434,7 @@ test.describe('Room map, details and objects added by hand', () => {
     await openEditor(page)
 
     // The planes are the Planes layer; nothing about them reads as a detection.
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     await expect(page.locator('#layer-list .layer-item[data-layer="floor"] .layer-meta')).toContainText('4 objects')
 
     await openMap(page)
@@ -480,7 +481,7 @@ test.describe('Room map, details and objects added by hand', () => {
     await mockFloorPlan(page, 'map-scan')
     await openEditor(page)
 
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     await page.locator('#floor-plan-section summary').click()
     await expect(page.locator('#floor-plan-status')).toContainText('Drawn from the room planes the AR runtime reported', { timeout: 20_000 })
     await expect(page.locator('#floor-plan-stats')).toHaveText('3 walls · 1 room · area 12.0 m² · ceiling 2.50 m')
@@ -585,7 +586,7 @@ test.describe('Room map, details and objects added by hand', () => {
     await openMap(page)
     expect((await mapSummary(page))?.objects.map((object) => object.id)).not.toContain(LAMP)
     const hiddenRow = page.locator('#hidden-objects-list .hidden-object-row')
-    await page.click('.sidebar-tab[data-tab="edit"]')
+    await openEditorTab(page, 'edit')
     await expect(hiddenRow).toContainText('reading lamp')
     await hiddenRow.locator('button', { hasText: 'Show' }).click()
     await expect.poll(() => state.posted.length).toBe(9)
@@ -637,12 +638,12 @@ test.describe('Room map, details and objects added by hand', () => {
     expect(position.z).toBeCloseTo(-1, 1)
     const basketId = String(created['targetId'])
 
-    // It is an object like any other: on the map, selected in the Edit tab, chipped, and in the Items tree.
+    // It is an object like any other: on the map, selected in the Edit tab, chipped, and in the Things list.
     await expect.poll(async () => (await mapSummary(page))?.objects.find((object) => object.id === basketId)?.origin).toBe('user')
     await expect(page.locator('#edit-obj-name')).toHaveText('laundry basket')
     expect((await objectState(page, basketId))?.['chip']).toBe('laundry basket')
-    await page.click('.sidebar-tab[data-tab="scans"]')
-    await expect(page.locator('#items-list')).toContainText('laundry basket')
+    await openEditorTab(page, 'things')
+    await expect(page.locator('#things-list')).toContainText('Laundry basket')
 
     // In 3D: the Add tool, a click on a scanned surface, a name from the quick list. The map is closed so the click
     // reaches the 3D view. The click is on a spot of the floor seen through the near wall: the object goes on the floor
@@ -665,7 +666,7 @@ test.describe('Room map, details and objects added by hand', () => {
     expect(where.z).toBeCloseTo(-0.5, 1)
 
     // A rename of the new object posts its label alone, against its own id.
-    await page.click('.sidebar-tab[data-tab="edit"]')
+    await openEditorTab(page, 'edit')
     await page.fill('#edit-obj-rename', 'fern')
     await page.click('#edit-rename-btn')
     await expect.poll(() => state.posted.length).toBe(3)
@@ -681,9 +682,8 @@ test.describe('Room map, details and objects added by hand', () => {
     const labels = (await mapSummary(page))!.objects.map((object) => object.label).sort()
     expect(labels).toEqual(['chair', 'fern', 'lamp', 'laundry basket', 'sofa'])
     await page.screenshot({ path: test.info().outputPath('editor-with-map.png') })
-    await page.click('.sidebar-tab[data-tab="things"]')
-    const basketRow = page.locator('#things-list .things-list-row').filter({ hasText: 'laundry basket' })
-    await expect(basketRow.locator('.things-list-item span')).toContainText('added by hand')
+    await openEditorTab(page, 'things')
+    await expect(page.locator('#things-list .ed-row', { hasText: 'Laundry basket' })).toHaveCount(1)
     expect(errors, errors.join('\n')).toEqual([])
   })
 
@@ -729,12 +729,10 @@ test.describe('Room map, details and objects added by hand', () => {
 
     // The fields: the relabel stands, and the later clear on the LOD took the old tag out.
     expect(await objectState(page, STOOL)).toMatchObject({ label: 'footstool', labelSource: 'user', tag: 'stool' })
-    // The lists read the same patches: the row is the relabel, with the AI label under it, and it can be cleared.
-    await page.click('.sidebar-tab[data-tab="things"]')
-    const row = page.locator('#things-list .things-list-row').filter({ hasText: 'footstool' })
-    await expect(row).toHaveCount(1)
-    await expect(row.locator('.things-list-item span')).toContainText('AI label: stool')
-    await expect(row.locator('.catalogue-relabel-clear')).toBeEnabled()
+    // The lists read the same patches: the row is the relabel, and it can be cleared.
+    await openEditorTab(page, 'things')
+    await expect(page.locator('#things-list .ed-row', { hasText: 'Footstool' })).toHaveCount(1)
+    await expect(page.locator('#things-list .catalogue-relabel-clear')).toBeEnabled()
 
     // A move made now is saved against the LOD, as the LOD's own matrix, on top of the old one: a reload puts it back
     // in the same place, at the same scale.
@@ -862,16 +860,15 @@ test.describe('Room map, details and objects added by hand', () => {
     }), { tags: true })
     await openEditor(page)
     await expect.poll(() => objectState(page, MUG)).not.toBeNull()
-    await page.click('.sidebar-tab[data-tab="things"]')
-    const rows = page.locator('#things-list .things-list-row')
-    await expect(rows.filter({ hasText: 'laundry basket' })).toHaveCount(1)
-    await expect(rows.filter({ hasText: 'keys' })).toHaveCount(1)
-    await expect(rows.filter({ hasText: 'mug' })).toHaveCount(1)
+    await openEditorTab(page, 'things')
+    const rows = page.locator('#things-list .ed-row')
+    await expect(rows.filter({ hasText: 'Laundry basket' })).toHaveCount(1)
+    await expect(rows.filter({ hasText: 'Keys' })).toHaveCount(1)
+    await expect(rows.filter({ hasText: 'Mug' })).toHaveCount(1)
     // The scan's own detections are in no Thing either, and each is still listed once: they were all left out as soon as
     // one Thing existed, while the 3D view went on drawing them.
-    for (const label of ['chair', 'lamp', 'sofa']) await expect(rows.filter({ hasText: label })).toHaveCount(1)
+    for (const label of ['Chair', 'Lamp', 'Sofa']) await expect(rows.filter({ hasText: label })).toHaveCount(1)
     await expect(rows).toHaveCount(6)
-    await expect(page.locator('#things-panel-summary')).toHaveText('6 identified things in the visible scan range.')
     expect(errors, errors.join('\n')).toEqual([])
   })
 })

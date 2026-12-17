@@ -277,24 +277,23 @@ test.describe('Scan storage API', () => {
 test.describe('3D Viewer page', () => {
   test('viewer.html loads', async ({ page }) => {
     await page.goto(`${BASE_URL}/viewer.html`, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('#sidebar-title')).toHaveText('Spatial Editor')
+    await expect(page.locator('#sidebar-tabs [data-tab="rooms"]')).toHaveAttribute('aria-selected', 'true')
   })
 
-  test('viewer sidebar shows scan list or empty state', async ({ page }) => {
+  test('the left panel lists the rooms, or says there are none', async ({ page }) => {
     await page.goto(`${BASE_URL}/viewer.html`, { waitUntil: 'domcontentloaded' })
     // Wait for the list to resolve (scan list is fetched on load)
     await page.waitForTimeout(1500)
     // A phone opens the editor with its panels closed (src/viewer/editor-layout.ts), so open the list's panel first.
     const reopen = page.locator('#sidebar-reopen-tab')
     if (await reopen.isVisible()) await reopen.click()
-    const scanList = page.locator('#scan-list')
-    await expect(scanList).toBeVisible()
+    await expect(page.locator('#rooms-list')).toBeVisible()
   })
 
   test('the editor links back to the scanner', async ({ page }) => {
     await page.goto(`${BASE_URL}/viewer.html`, { waitUntil: 'domcontentloaded' })
-    // #back-link is gone; the workspace menu's "Scan a Place" row is the way back now (viewer.html).
-    const link = await page.locator('a.workspace-menu-link', { hasText: 'Scan a Place' }).getAttribute('href')
+    // In Add a room, with the other ways to add one (viewer.html).
+    const link = await page.locator('#add-room a', { hasText: 'From a video or photos' }).getAttribute('href')
     expect(link).toBe('/')
   })
 

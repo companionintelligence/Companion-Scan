@@ -12,6 +12,7 @@
  *   VITE_URL=https://127.0.0.1:5199 npx playwright test --project=chromium-mock mock-editor-inventory
  */
 import { test, expect, type Page } from '@playwright/test'
+import { openEditorTab } from './support/editor-page'
 
 // The world API is mocked with page.route, which cannot see a request the editor's service worker makes. Once the
 // worker controls the page, the Show button's POST went through it to the real test server, which has no such world
@@ -146,7 +147,7 @@ async function openEditor(page: Page): Promise<Captured> {
 test.describe('editor inventory fixes with a loaded world', () => {
   test('the Scene layers rows, their counts and the toolbar metric', async ({ page }) => {
     await openEditor(page)
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     const rows = await page.locator('#layer-list .layer-item').evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset['layer']))
     expect(rows).toEqual(['points', 'mesh', 'floor', 'detections', 'labels', 'cameraPath', 'cameraFrustums', 'rgbFrames', 'splat4d', 'anchor'])
     await expect(page.locator('#layer-list .layer-item[data-layer="points"] .layer-meta')).toContainText('1,200 items')
@@ -166,7 +167,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
 
   test('a hidden object is listed, and Show posts visible: true with one token', async ({ page }) => {
     const captured = await openEditor(page)
-    await page.click('.sidebar-tab[data-tab="edit"]')
+    await openEditorTab(page, 'edit')
     await expect(page.locator('#hidden-objects-section')).toBeVisible()
     const row = page.locator('#hidden-objects-list .hidden-object-row')
     await expect(row).toHaveCount(1)
@@ -184,8 +185,9 @@ test.describe('editor inventory fixes with a loaded world', () => {
 
   test('the Grounded SAM 2 queue uses the selected scan and the masks link carries no Place token', async ({ page }) => {
     const captured = await openEditor(page)
+    await openEditorTab(page, 'scans')
     await page.click('.scan-item')
-    await page.click('.sidebar-tab[data-tab="world"]')
+    await openEditorTab(page, 'world')
     await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
     const prompt = page.locator('#grounded-sam2-prompt')
     await expect(prompt).toBeHidden()
@@ -200,8 +202,9 @@ test.describe('editor inventory fixes with a loaded world', () => {
 
   test('the fixed-class model and biological suggestions reach the selected scan job', async ({ page }) => {
     const captured = await openEditor(page)
+    await openEditorTab(page, 'scans')
     await page.click('.scan-item')
-    await page.click('.sidebar-tab[data-tab="world"]')
+    await openEditorTab(page, 'world')
     await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
     await page.selectOption('#job-type', 'grounded-sam2')
     await page.selectOption('#mask-engine', 'rf-detr-seg-nano')
@@ -213,8 +216,9 @@ test.describe('editor inventory fixes with a loaded world', () => {
 
   test('MegaDetector omits room prompts and offers a separate wildlife download', async ({ page }) => {
     const captured = await openEditor(page)
+    await openEditorTab(page, 'scans')
     await page.click('.scan-item')
-    await page.click('.sidebar-tab[data-tab="world"]')
+    await openEditorTab(page, 'world')
     await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
     await page.selectOption('#job-type', 'grounded-sam2')
     const prompt = page.locator('#grounded-sam2-prompt')
@@ -235,8 +239,9 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await page.route('**/scans/scan-a/mesh-inputs*', route => route.fulfill({json:{
       inputs:[{label:'cup', objectId, views:2, keyframe:'kf-00001.jpg'}], engines:['observed','trellis2'],
     }}))
+    await openEditorTab(page, 'scans')
     await page.click('.scan-item')
-    await page.click('.sidebar-tab[data-tab="world"]')
+    await openEditorTab(page, 'world')
     await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
     await page.selectOption('#job-type', 'object-mesh')
     await expect(page.locator('#object-mesh-input')).toHaveValue(objectId)
@@ -250,7 +255,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
 
   test('the world GLB link, the SenseNova result and the queue guard', async ({ page }) => {
     const captured = await openEditor(page)
-    await page.click('.sidebar-tab[data-tab="world"]')
+    await openEditorTab(page, 'world')
     await expect(page.locator('#world-export-section')).toBeVisible()
     const href = await page.locator('#world-export-link').getAttribute('href')
     const exportUrl = new URL(href!, 'https://placeholder.invalid')
@@ -267,11 +272,11 @@ test.describe('editor inventory fixes with a loaded world', () => {
     expect(captured.posts).toEqual([])
 
     // Selecting the scan: the hint names it, and the SenseNova panel shows its finished run, never a server path.
-    await page.click('.sidebar-tab[data-tab="scans"]')
+    await openEditorTab(page, 'scans')
     await page.click('.scan-item')
-    await page.click('.sidebar-tab[data-tab="world"]')
+    await openEditorTab(page, 'world')
     await expect(page.locator('#job-type-hint')).toHaveText('Runs on the selected scan, Room A.')
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     await expect(page.locator('#sensenova-status')).toHaveText(/^SenseNova bbox_detection completed with 2 artifacts\./)
     await expect(page.locator('#sensenova-files')).toHaveText('Output: a.json, b.png.')
     await expect(page.locator('#sensenova-section')).not.toContainText('/srv/out')
@@ -279,8 +284,9 @@ test.describe('editor inventory fixes with a loaded world', () => {
 
   test('the reconstruction and placed-object panels say "not known" when nothing serves their record', async ({ page }) => {
     const captured = await openEditor(page)
+    await openEditorTab(page, 'scans')
     await page.click('.scan-item')
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     await expect(page.locator('#quality-verdict')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('#quality-verdict-headline')).toHaveText('Whether the camera tracked through this capture is not known.')
     await expect(page.locator('#panoptic-objects-status')).toContainText('Whether things were placed in this scan is not known.', { timeout: 15_000 })

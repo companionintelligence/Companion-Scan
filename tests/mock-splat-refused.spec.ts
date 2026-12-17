@@ -12,6 +12,7 @@
  * Run: node scripts/test-box.mjs tests/mock-splat-refused.spec.ts --workers=1 --retries=0
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { openEditorTab } from './support/editor-page'
 
 const BASE = 'hall-scan'
 const SCAN_ID = 'hall-scan'
@@ -175,7 +176,7 @@ test.describe('A trained splat over the load budget', () => {
     await expectNotDrawn(page, WITHHELD)
 
     // Follow the advice as written.
-    await page.getByRole('tab', { name: 'Project' }).click()
+    await openEditorTab(page, 'world')
     await page.locator('summary', { hasText: 'Advanced queue' }).click()
     await page.locator('#job-type').selectOption({ label: 'Splat finish (compress)' })
     const queued = page.waitForRequest((request) => request.method() === 'POST' && /\/worlds\/default\/jobs/.test(request.url()))
