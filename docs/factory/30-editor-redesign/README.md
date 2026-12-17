@@ -46,7 +46,7 @@ What a ticket replaces goes in the same ticket: the old controls, their styles a
 | # | Ticket | Needs | Status |
 |---|---|---|---|
 | 0001 | [The left panel scrolls, the place's name opens the places, Back works](0001-reach-and-places.md) | none | built |
-| 0002 | Go to a room: from the list, the view or the address | 0001 | planned |
+| 0002 | [Go to a room: from the list, the view or the address](0002-go-to-a-room.md) | 0001 | built |
 | 0003 | A calm first view | 0002 | planned |
 | 0004 | The left panel: the plan, Rooms, Things, Scans, Photos and Notes; the rail | 0003 | planned |
 | 0005 | The right panel for what is picked; Move, Line up, a photo | 0004 | planned |

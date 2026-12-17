@@ -1015,7 +1015,14 @@
         <!-- Viewport -->
         <div id="viewport">
           <canvas id="viewer-canvas"></canvas>
+          <!-- The rooms' names over the view. Each is a button that goes to its room (drawHomeLabels, src/viewer/viewer.ts). -->
+          <div id="room-plates" role="group" aria-label="Rooms"></div>
           <div id="sa-layer" aria-label="Scene objects and overlays"></div>
+          <!-- The room the view is in and the way back to the whole place (goToRoom, src/viewer/viewer.ts). -->
+          <div id="room-here" hidden>
+            <button type="button" id="btn-room-home" title="The whole place (Esc)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg><span id="room-here-place">Home</span></button>
+            <strong id="room-here-name"></strong>
+          </div>
 
           <div id="viewer-placeholder">
             <div class="icon"><svg width="28px" height="28px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 10.6 12 4l8 6.6V19a1.4 1.4 0 0 1-1.4 1.4H5.4A1.4 1.4 0 0 1 4 19z"/><path d="M9.8 20.4v-6h4.4v6"/></svg></div>

@@ -33,6 +33,9 @@ function declarations(selector: string): Map<string, string> {
 }
 
 const SCAN_ROOT = 'html:has(> body.page-scan)'
+/** What the editor shares with it (wave 30): the redesign's own roles. The canon ones are in both pages' blocks. */
+const SHARED_ROOT = 'html:has(> body:is(.page-scan, .page-viewer))'
+const rootDeclarations = (): Map<string, string> => new Map([...declarations(SCAN_ROOT), ...declarations(SHARED_ROOT)])
 const LIGHT_SCOPE = 'html[data-theme="light"]:has(> body.page-scan) :is(.fp-page, .fp-sheet, .fp-menu-layer, .fp-toast)'
 const STAGE_SCOPE = 'html:has(> body.page-scan) .fp-stage'
 
@@ -112,7 +115,7 @@ const SIZES: Record<string, string> = {
 }
 
 test('the scan page holds every colour role at its dark value, and a redesigned page reads the light ones', () => {
-  const root = declarations(SCAN_ROOT)
+  const root = rootDeclarations()
   const light = declarations(LIGHT_SCOPE)
   for (const [role, [dark, lightValue]] of Object.entries({ ...COLOUR_ROLES, ...CANON_ONLY })) {
     assert.equal(root.get(role), dark, `${role} on the scan page`)
@@ -127,7 +130,7 @@ test('the camera and the 3D view keep the dark values in both themes', () => {
   const light = declarations(LIGHT_SCOPE)
   for (const role of light.keys()) {
     if (!role.startsWith('--')) continue
-    const dark = COLOUR_ROLES[role]?.[0] ?? CANON_ONLY[role]?.[0] ?? declarations(SCAN_ROOT).get(role)
+    const dark = COLOUR_ROLES[role]?.[0] ?? CANON_ONLY[role]?.[0] ?? rootDeclarations().get(role)
     // Shadows and the decoration a stage never draws (sheet edges, pills, segments, tracks, the footprint's ink) are
     // not re-declared there; every colour a stage draws with is.
     if (/^--(shadow-md|scan-(sheet-edge|fp-dot|fp-ink|fp-ink-text|pill|seg-on|track|track-sheet))$/.test(role)) continue
@@ -144,7 +147,7 @@ test('no light value reaches today\'s screens: the light rule is the one that na
 })
 
 test('the type, spacing, radius and motion tokens are the design\'s', () => {
-  const root = declarations(SCAN_ROOT)
+  const root = rootDeclarations()
   for (const [role, value] of Object.entries(TYPE_ROLES)) assert.equal(root.get(role), `${value} var(--font-sans)`, role)
   for (const [role, value] of Object.entries(SIZES)) assert.equal(root.get(role), value, role)
   assert.match(root.get('--font-sans') ?? '', /^'Manrope', /)
