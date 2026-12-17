@@ -303,8 +303,8 @@ let heldUploads: QueueMessage | undefined
 let heldFrames: QueueMessage | undefined
 
 const HELD_BANNER_ID = 'queue-held-banner'
-const HELD_BANNER_STYLE = 'flex:none;width:min(360px,calc(100% - 24px));box-sizing:border-box;padding:12px 14px;border-radius:5px;text-align:left;'
-  + 'font:13px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;color:#fff;background:rgba(8,28,38,0.96);border:1px solid rgba(114,221,212,0.4)'
+const HELD_BANNER_STYLE = 'flex:none;width:min(360px,calc(100% - 24px));box-sizing:border-box;padding:12px 14px;border-radius:12px;text-align:left;'
+  + 'font:400 14px/20px var(--font-sans,system-ui,sans-serif);color:#e8f2f4;background:rgba(4,22,32,0.96);border:1px solid #4c9aa3'
 /** Where there is no start screen to sit in (the editor): over the top of the page, under the onboarding card's layer. */
 const HELD_BANNER_OVER = ';position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 62px);z-index:19;pointer-events:auto'
 

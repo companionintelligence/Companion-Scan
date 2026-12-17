@@ -184,7 +184,7 @@ test('the section is under Advanced on a scan\'s page and its files under Downlo
   const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
   const advanced = html.slice(html.indexOf('id="scan-advanced"'), html.indexOf('id="picked-photo"'))
   const section = advanced.slice(advanced.indexOf('id="floor-plan-section"'), advanced.indexOf('id="sensenova-section"'))
-  assert(advanced.includes('<details class="layer-tool" id="floor-plan-section">'), 'a layer-tool section under Advanced')
+  assert(advanced.includes('<details class="ed-fold" id="floor-plan-section">'), 'a fold under Advanced')
   for (const id of ['floor-plan-status', 'floor-plan-stats', 'floor-plan-preview-img', 'btn-floor-plan']) {
     assert(section.includes(`id="${id}"`), `#${id} is in the section`)
   }

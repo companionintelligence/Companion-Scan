@@ -10,7 +10,7 @@
  */
 import type { MakeKind, MakeRow } from '../project/room-model.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from '../ui/fp/problem-copy.ts'
-import { notOnServer, ROOM_COPY, scanWhen } from '../ui/fp/room-copy.ts'
+import { notOnServer, ROOM_COPY, scanLine, scanWhen } from '../ui/fp/room-copy.ts'
 import type { LucideName } from '../ui/icons.ts'
 import { thingQuestion, thingRows, viewThingUnsure, type ViewThing } from './room-view-model.ts'
 import { VIEW_COPY } from '../ui/fp/view-copy.ts'
@@ -106,6 +106,19 @@ export function photoWhere(room: string, at: number | null, now: number): string
 /** "A scan of Living room. 18 things." */
 export function scanWhereLine(room: string, things: number): string {
   return `A scan of ${room}. ${things} ${things === 1 ? 'thing' : 'things'}.`
+}
+
+/**
+ * A row of a room's Scans: "15 Jan at 21:19" and "8 things. Not lined up." One with a name of its own goes by that, with
+ * when it was made in the second line. The name a walk's file gets ("room-scan-2026-12-16T08-44-33") is not one.
+ */
+export function scanRowWords(scan: { name: string; filename: string; capturedAt: string | null | undefined }, things: number, linedUp: boolean, now: number): { title: string; line: string } {
+  const at = Date.parse(scan.capturedAt ?? '')
+  const when = Number.isFinite(at) ? scanWhen(at, now) : null
+  const own = /^(autosave-)?room-scan-\d{4}-\d\d-\d\dT/.test(scan.name) ? '' : scan.name
+  const title = own || when || scan.name || scan.filename
+  const state = linedUp ? ROOM_COPY.linedUp : ROOM_COPY.notLinedUp
+  return { title, line: [...(when && when !== title ? [`${when}.`] : []), scanLine(things), `${state}.`].join(' ') }
 }
 
 export function thingsToCheck(count: number): string {

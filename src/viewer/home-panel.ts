@@ -35,6 +35,8 @@ export interface HomePanelHost {
   placeName(): string
   /** False until the place has been read. */
   ready(): boolean
+  /** It could not be read: the view says why and this panel has nothing to list. */
+  failed(): boolean
   rooms(): readonly PanelRoom[]
   floors(): readonly PanelFloor[]
   /** The floor the plan and the view show, in a place with two or more. */
@@ -222,7 +224,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
         ...floors.flatMap((floor) => [group(floor.name, ''), ...all.filter((room) => room.floor === floor.id).map(roomRow)]),
         ...all.filter((room) => room.floor === null).map(roomRow),
       ]
-    fill(rooms, host.ready() ? listed : [h(doc, 'p', 'ed-say', {}, ['Loading rooms…'])])
+    fill(rooms, host.ready() ? listed : host.failed() ? [] : [h(doc, 'p', 'ed-say', {}, ['Loading rooms…'])])
   }
   const thingRow = (thing: PanelThing): HTMLElement => {
     const on = host.picked() === thing.id
@@ -243,7 +245,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     }
     fill(things, groups.length > 0
       ? groups.flatMap((one) => [...(one.title === null ? [] : [group(one.title, one.count)]), ...one.things.flatMap(thingRow)])
-      : [h(doc, 'p', 'ed-say', {}, [host.ready() ? ROOM_COPY.noThings : ROOM_COPY.thingsLoading])])
+      : host.failed() ? [] : [h(doc, 'p', 'ed-say', {}, [host.ready() ? ROOM_COPY.noThings : ROOM_COPY.thingsLoading])])
   }
   const drawNotes = (): void => {
     const notes = host.notes()
@@ -259,7 +261,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     const shown = panelTabs(host.here())
     for (const [id, word] of Object.entries(TAB_WORDS) as Array<[PanelTab, string]>) {
       const tab = at<HTMLButtonElement>(`tab-btn-${id}`)
-      tab.hidden = !shown.includes(id) || (host.ready() && host.rooms().length === 0)
+      tab.hidden = !shown.includes(id) || host.failed() || (host.ready() && host.rooms().length === 0)
       tab.textContent = word
     }
     const entry = (id: PanelTab, lead: Element): HTMLElement => {

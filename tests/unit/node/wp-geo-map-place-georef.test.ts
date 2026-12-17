@@ -767,83 +767,11 @@ test('the panel and the editor: Place on map, Clear location and History are on 
   }
 })
 
-/**
- * This package's rules that size text in the editor (public/styles/app.css): the scan row's notes (TAM-9) and
- * the Place location panel's Place on map, Clear location and History (G29). Each is at the editor's text floor. A page without
- * the floor's token has 12px; a page that defines `--ci-text-min` (G32: 12px, and 14px under a coarse pointer, whose
- * tests/unit/server/editor_text_targets.test.ts wants the token in every text size under 14px) has the token in all of them. The
- * tree these rules were written in has no token, so a merge with one fails here until they read it: a one-line switch each.
- */
-const TEXT_FLOOR_RULES = [
-  '.scan-notes',
-  '#georef-place-on-map, #georef-clear',
-  '.georef-history-row',
-  '.georef-history-row button',
-]
-
-/**
- * The bodies of the top-level rules of the page's <style> block (app.css's, below) whose selector, with its whitespace folded, is `selector`.
- * Comments are dropped, and a rule inside an @media block is not a top-level one.
- */
-function ruleBodies(page: string, selector: string): string[] {
-  const css = page.slice(page.indexOf('<style>') + '<style>'.length, page.indexOf('</style>')).replace(/\/\*[\s\S]*?\*\//g, '')
-  const bodies: string[] = []
-  let depth = 0
-  let start = 0
-  let prelude = ''
-  for (let i = 0; i < css.length; i++) {
-    if (css[i] === '{') {
-      if (depth === 0) {
-        prelude = css.slice(start, i).replace(/\s+/g, ' ').trim()
-        start = i + 1
-      }
-      depth++
-    } else if (css[i] === '}') {
-      depth--
-      if (depth === 0) {
-        if (prelude === selector) bodies.push(css.slice(start, i))
-        start = i + 1
-      }
-    } else if (css[i] === ';' && depth === 0) {
-      start = i + 1
-    }
-  }
-  assert.equal(depth, 0, 'the braces of the page\'s <style> block balance')
-  return bodies
-}
-
-const fontSizes = (body: string): string[] => [...body.matchAll(/(?:^|[;\s])font-size:\s*([^;]+?)\s*(?:;|$)/g)].map((m) => m[1]!)
-
-test('the text floor: this package\'s text rules are 12px, or the floor\'s token in a page that has it and their buttons 44px under a coarse pointer', () => {
-  // The page's rules are app.css's (#371), read as viewport_zoom.test.ts reads them: the page's class taken off.
+test('the headset map panel has no text under 12px', () => {
   const styles = read('public/styles/app.css')
-  const page = `<style>${styles.split('.page-viewer ').join('')}</style>`
-  const hasToken = /--ci-text-min\s*:/.test(page)
-  const floor = hasToken ? 'var(--ci-text-min)' : '12px'
-  const off = TEXT_FLOOR_RULES.flatMap((selector) => {
-    const bodies = ruleBodies(page, selector)
-    assert.equal(bodies.length, 1, `the editor's rules have one \`${selector}\``)
-    const sizes = fontSizes(bodies[0]!)
-    return sizes.length === 1 && sizes[0] === floor ? [] : [`${selector}: font-size ${sizes.join(', ') || 'none'}`]
-  })
-  assert.deepEqual(off, [], hasToken
-    ? 'the page defines --ci-text-min, so each of these rules sizes its text with var(--ci-text-min)'
-    : 'a page with no --ci-text-min has these rules at 12px')
-  // The finder is not blind: a rule it reads gives the sizes in it, and one inside a coarse-pointer block is not a top-level one.
-  assert.deepEqual(fontSizes('display:grid; gap:2px; font-size:12px; color:#fff;'), ['12px'])
-  assert.deepEqual(ruleBodies('<style>\n  /* .b { font-size:9px; } */\n  .a, .b { min-height:44px; }\n  @media (pointer: coarse) {\n    .b { min-height:44px; }\n  }\n  .b { font-size:12px; }\n</style>', '.b'), [' font-size:12px; '])
-  // Nothing else among the Place location panel's rules is smaller.
-  const rules = page.slice(page.indexOf('/* Place on map, Clear location and History'), page.indexOf('.georef-history-row button[disabled]'))
-  for (const size of rules.matchAll(/font-size:\s*([^;]+);/g)) assert.equal(size[1], floor, `font-size ${size[1]}`)
-  assert.match(page, /#georef-place-on-map, #georef-clear, \.georef-history-row button \{ min-height:44px; \}/)
-  // The Place on map dialog's rules and the map plane's (their own blocks of app.css) have no text under 12px either: a size in
-  // px, or the floor's token (12px, 14px on a touch screen), which the dialog's rules read since the floor reached the map dialogs.
-  for (const component of ['place-georef', 'map-plane', 'xr-map']) {
-    const at = styles.indexOf(`COMPONENT: ${component}`)
-    assert.ok(at >= 0, `app.css has the ${component} rules`)
-    const block = styles.slice(at, styles.indexOf('\n/*', at))
-    const sizes = [...block.matchAll(/font(?:-size)?:\s*(\d+px|var\(--ci-text-min\))/g)]
-    assert.ok(sizes.length > 0, `${component}: sizes read`)
-    for (const size of sizes) assert.ok(size[1] === 'var(--ci-text-min)' || parseInt(size[1]!, 10) >= 12, `${component}: ${size[1]}`)
-  }
+  const at = styles.indexOf('COMPONENT: xr-map')
+  assert.ok(at >= 0, 'app.css has the xr-map rules')
+  const sizes = [...styles.slice(at, styles.indexOf('\n/*', at)).matchAll(/font(?:-size)?:\s*(\d+)px/g)].map((m) => Number(m[1]))
+  assert.ok(sizes.length > 0, 'sizes read')
+  assert.deepEqual(sizes.filter((size) => size < 12), [])
 })

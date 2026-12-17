@@ -33,11 +33,9 @@ test('source shape: every element id the card looks up is in viewer.html', () =>
   assert.match(page, /id="register-proposals-section"[^>]*\bhidden\b/, 'the section stays hidden until there is a check to show')
 })
 
-test('source shape: the card styles stand beside the existing rules and do not split one of them', () => {
+test('source shape: the styles of the card are in the page', () => {
   const page = read('public/styles/app.css')
-  // The button rule is one selector list. A new rule written into the middle of it silently restyles the Copy button.
-  assert.match(page, /\.page-viewer \.copy-link-btn,\s*\.page-viewer \.job-btn,\s*\.page-viewer \.transform-btn \{/)
-  for (const selector of ['.register-card', '.register-headline', '.register-actions']) {
+  for (const selector of ['.register-card', '.register-headline', '.register-method']) {
     assert.match(page, new RegExp(`^\\s*\\.page-viewer ${selector.replace('.', '\\.')}[ {:]`, 'm'), `no rule for ${selector}`)
   }
 })

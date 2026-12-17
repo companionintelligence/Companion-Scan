@@ -113,7 +113,7 @@ import { assignQuestion, ASSIGN_NEEDS_CONNECTION, sendUnlessReferencesDiffer } f
 import { boxCorners, createFloorHandles, type FloorHandles } from './floor-handles.ts'
 import { ARROW_STEP_M, readMoveNumbers, screenWay, stepInScan, writeMoveNumber, type MoveNumber, type ScreenWay } from './move-numbers.ts'
 import { createPickedPanel, type PickedPanel } from './picked-panel.ts'
-import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
+import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
 import { createTagMenu, type TaggedThing, type TagMenu } from './tag-menu.ts'
 import { drawPlaceMenu, placeMenuView } from './place-menu'
 import { createGeoPlacementMap } from './geo-placement-map'
@@ -1516,6 +1516,7 @@ function isLabelVisible(label: Label3D): boolean {
 
 async function loadWorldProject(): Promise<void> {
   const gen = ++worldGen
+  worldLoadFailed = false
   showLoading(true, 'Loading world...')
   roomView?.loading(true)
   scanToPickAgain = selectedScanId ?? scanToPickAgain
@@ -1628,7 +1629,7 @@ function showPlaceholder(text: string, hint: string, action?: { label: string; i
   if (!action) return
   const button = document.createElement('button')
   button.type = 'button'
-  button.className = 'placeholder-action'
+  button.className = 'placeholder-action ed-btn is-fill'
   button.innerHTML = `${icon(action.icon)}<span></span>`
   button.querySelector('span')!.textContent = action.label
   button.addEventListener('click', action.run)
@@ -1639,9 +1640,17 @@ function openScanner(): void {
   location.assign(activeProjectId ? `/?project=${encodeURIComponent(activeProjectId)}` : '/')
 }
 
+/** True while no Place is open because the one asked for could not be read: the left panel then lists nothing. */
+let worldLoadFailed = false
+
 /** A Place that did not load says why in plain words, never the server's raw answer. */
 function showWorldLoadFailure(status: number | undefined, gen: number): void {
-  if (!world) setText('toolbar-project-name', 'No Place open')
+  if (!world) {
+    setText('toolbar-project-name', 'No Place open')
+    worldLoadFailed = true
+    endHint(false)
+    homePanel?.refresh()
+  }
   if (roomView) {
     roomView.failed(status === 401 ? 'This server only shows it to people who are signed in.' : status === 403 ? 'This link cannot open this Place.' : status === 404 ? 'This Place is not on this server.' : status ? `The server answered ${status}.` : 'The Scan server did not answer.')
   }
@@ -1667,7 +1676,7 @@ async function offerSignIn(gen: number): Promise<void> {
   if (!placeholder || placeholder.querySelector('.placeholder-action')) return
   const button = document.createElement('button')
   button.type = 'button'
-  button.className = 'placeholder-action'
+  button.className = 'placeholder-action ed-btn is-fill'
   button.textContent = 'Sign in'
   button.addEventListener('click', () => {
     // An app signs in through the system browser; a web page goes to the server's sign-in and comes back.
@@ -1981,6 +1990,7 @@ let homePanel: HomePanel | null = null
 const homePanelHost: HomePanelHost = {
   placeName: () => currentProject?.name ?? world?.name ?? 'Home',
   ready: () => world !== null,
+  failed: () => worldLoadFailed,
   rooms: () => panelState().rooms,
   floors: () => panelState().floors,
   floor: () => deskFloor,
@@ -2121,7 +2131,11 @@ function refreshPanel(): void {
   scheduleScanHealth()
   const selected = world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null
   if (photosTabOpen()) void showFrameTags(selected?.sessionId ?? null, selected?.scanId)
-  for (const [scanId, item] of scanItems) item.hidden = homePicked !== null && !inRoomHere(scanId)
+  for (const [scanId, item] of scanItems) {
+    item.hidden = homePicked !== null && !inRoomHere(scanId)
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    if (scan && !item.hidden) drawScanRow(item, scan)
+  }
   homePanel?.refresh()
   findBox?.refresh()
   drawJobsLine()
@@ -2257,9 +2271,7 @@ function buildScanList(scans: ScanManifest[]): void {
 
   if (scans.length === 0) {
     listEl.innerHTML = `
-      <div id="scan-list-empty">
-        No scans here yet.<br>Scan a room with your phone or headset, and it appears here.
-      </div>`
+      <p id="scan-list-empty" class="ed-say">No scans here yet. Scan a room with your phone or headset, and it appears here.</p>`
     // A Place with no scans has no banner to show: the last Place's must not stay on the screen.
     frameReference.sync()
     return
@@ -2292,22 +2304,41 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
   item.dataset['scanId'] = scan.scanId
   item.dataset['filename'] = scan.filename
 
-  const details = document.createElement('div')
-  // What the capture check found is the chip below (./scan-health.ts), which the load status does not overwrite.
-  const qualityLabel = scan.status.replace('-', ' ')
-  details.innerHTML = `
-    <div class="scan-name" title="${escHtml(scan.filename)}">${escHtml(scan.name || scan.filename.replace(/\.glb$/, ''))}</div>
-    <div class="scan-notes"${scan.notes ? '' : ' hidden'}>${escHtml(scan.notes ?? '')}</div>
-    <div class="scan-meta-block">${scanMetaHtmlFor(scan, currentProject?.spatialFrame?.method, escHtml, isHandPlaced(world?.editPatches ?? [], scan))}</div>
-    <div class="scan-status" data-review-status="${escHtml(scan.status)}">${escHtml(qualityLabel)}</div>
-  `
-  // The capture verdict and the checklist stay, whatever the load status says afterwards.
+  item.innerHTML = `
+    <div class="ed-row"><button type="button" class="ed-row-main"><span class="ed-row-words">
+      <span class="ed-row-title scan-name" title="${escHtml(scan.filename)}"></span>
+      <span class="ed-row-sub scan-line"></span>
+      <span class="ed-row-sub scan-notes"${scan.notes ? '' : ' hidden'}>${escHtml(scan.notes ?? '')}</span>
+      <span class="ed-row-sub scan-status" data-review-status="${escHtml(scan.status)}"></span>
+    </span></button></div>`
+  drawScanRow(item, scan)
+  // What the capture check found, and how the scan was placed, are in the checklist the row opens (./scan-health.ts).
   const health = scanHealthPanel?.elementFor(document, scan)
-  if (health) details.appendChild(health)
-
-  item.append(details)
+  const meta = document.createElement('div')
+  meta.className = 'scan-meta-block'
+  meta.innerHTML = scanMetaHtmlFor(scan, currentProject?.spatialFrame?.method, escHtml, isHandPlaced(world?.editPatches ?? [], scan))
+  health?.querySelector('summary')?.after(meta)
+  if (health) item.append(health)
   item.addEventListener('click', () => openScan(scan.scanId))
+  writeScanStatus(item, scan.status.replace('-', ' '))
   return item
+}
+
+/** A scan's title and line in the list. Its things and whether it is lined up change while the editor is open. */
+function drawScanRow(item: HTMLElement, scan: ScanManifest): void {
+  const words = scanRowWords(scan, inventoryItems(scan.scanId).length, scanLinedUp(scan, world), Date.now())
+  for (const [part, text] of [['.scan-name', words.title], ['.scan-line', words.line]] as const) {
+    const el = item.querySelector<HTMLElement>(part)
+    if (el && el.textContent !== text) el.textContent = text
+  }
+}
+
+/** What loading a scan has come to. A row says it only until the scan is there. */
+function writeScanStatus(item: HTMLElement, status: string): void {
+  const line = item.querySelector<HTMLElement>('.scan-status')
+  if (!line) return
+  line.textContent = status
+  line.hidden = /^(ready|optimized)\b/i.test(status)
 }
 
 async function removeScanFromServer(
@@ -2457,8 +2488,8 @@ function showScanDetails(details: Pick<ScanDetailsAnswer, 'scanId' | 'name' | 'n
     else delete row.notes
   }
   const item = scanItems.get(details.scanId)
-  const nameEl = item?.querySelector<HTMLElement>('.scan-name')
-  if (nameEl) nameEl.textContent = details.name
+  const scan = world?.scans.find((one) => one.scanId === details.scanId)
+  if (item && scan) drawScanRow(item, scan)
   const notesEl = item?.querySelector<HTMLElement>('.scan-notes')
   if (notesEl) {
     notesEl.textContent = details.notes ?? ''
@@ -3643,7 +3674,6 @@ function renderQualityStepper(current: QualityTier): void {
       step.setAttribute('aria-current', 'step')
     }
     step.innerHTML = `
-      <div class="quality-step-tick">${i <= currentIdx ? '●' : ''}</div>
       <div class="quality-step-label">${escHtml(QUALITY_TIER_LABELS[tier])}</div>
     `
     stepper.appendChild(step)
@@ -4978,7 +5008,7 @@ function renderSplatList(): void {
   list.innerHTML = ''
 
   if (loadedSplats.size === 0 && keptSplatRows.size === 0) {
-    list.innerHTML = '<div class="layer-meta">No splats loaded.</div>'
+    list.innerHTML = '<p class="ed-say">No splats loaded.</p>'
     return
   }
 
@@ -4992,25 +5022,24 @@ function renderSplatList(): void {
     row.className = 'layer-item'
 
     const left = document.createElement('div')
-    left.classList.add('vu-min-w-0')
     left.innerHTML = `
       <div class="layer-name">${escHtml(loaded.label)}</div>
-      <div class="layer-meta">${loaded.mesh.numSplats.toLocaleString()} splats${escHtml(note)}${where}</div>
+      <div class="ed-say">${loaded.mesh.numSplats.toLocaleString()} splats${escHtml(note)}${where}</div>
     `
 
     const actions = document.createElement('div')
-    actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0;'
+    actions.className = 'ed-pair'
     if (kept) {
       const hide = document.createElement('button')
-      hide.className = 'job-btn'
+      hide.className = 'ed-btn is-line is-small'
       hide.textContent = 'Hide'
       hide.title = 'Take it off this screen; the Place still keeps it'
       hide.addEventListener('click', () => hideSplat(loaded.id))
       actions.append(hide)
     }
     const remove = document.createElement('button')
-    remove.className = 'job-btn'
-    remove.textContent = '✕'
+    remove.className = 'ed-btn is-line is-small'
+    remove.textContent = 'Remove'
     remove.title = kept ? 'Remove splat and take it out of this Place' : 'Remove splat'
     remove.setAttribute('aria-label', remove.title)
     remove.addEventListener('click', () => removeSplat(loaded.id))
@@ -5027,28 +5056,27 @@ function renderSplatList(): void {
     row.className = 'layer-item'
 
     const left = document.createElement('div')
-    left.style.minWidth = '0'
     const name = document.createElement('div')
     name.className = 'layer-name'
     name.textContent = kept.label
     name.title = kept.url
     const meta = document.createElement('div')
-    meta.className = 'layer-meta'
+    meta.className = 'ed-say'
     meta.textContent = entry.loading
       ? 'Loading…'
       : entry.message ?? `Kept in this Place · from ${splatAddressSource(kept.url)} · not loaded in this window`
     left.append(name, meta)
 
     const actions = document.createElement('div')
-    actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0;'
+    actions.className = 'ed-pair'
     const show = document.createElement('button')
-    show.className = 'job-btn'
+    show.className = 'ed-btn is-line is-small'
     show.textContent = 'Show'
     show.disabled = entry.loading
     show.addEventListener('click', () => void addSplat({ kind: 'url', url: apiUrl(kept.url) }, { kept }))
     const remove = document.createElement('button')
-    remove.className = 'job-btn'
-    remove.textContent = '✕'
+    remove.className = 'ed-btn is-line is-small'
+    remove.textContent = 'Remove'
     remove.title = 'Take it out of this Place'
     remove.setAttribute('aria-label', remove.title)
     remove.disabled = entry.loading
@@ -5645,7 +5673,7 @@ async function addUserObject(
   const gen = worldGen
   const askLabel = roomPlaceLabel
   const label = askLabel ? await askLabel() : await promptObjectLabel({
-    where: where ?? `in ${asked.manifest.name || asked.manifest.filename}`,
+    where: where ?? `in ${roomOrScan(asked.manifest)}`,
     suggestions: newObjectSuggestions(),
   })
   if (askLabel) {
@@ -6198,7 +6226,7 @@ function renderJobs(jobs: WorldJob[]): void {
   list.innerHTML = ''
 
   if (jobs.length === 0) {
-    list.innerHTML = '<div class="layer-meta">No jobs queued yet.</div>'
+    list.innerHTML = '<p class="ed-say">No jobs queued yet.</p>'
     return
   }
 
@@ -6312,7 +6340,7 @@ function buildQrDisclosure(url: string, roleLabel: string, showLabel: string, si
 
   const button = document.createElement('button')
   button.type = 'button'
-  button.className = 'qr-link-btn'
+  button.className = 'ed-btn is-line is-small'
   button.textContent = showLabel
   button.title = `Show a scannable code for the ${roleLabel} link`
   button.setAttribute('aria-expanded', 'false')
@@ -6337,7 +6365,7 @@ function buildQrDisclosure(url: string, roleLabel: string, showLabel: string, si
         <div class="qr-caption">${caption !== undefined ? escHtml(caption) : `Anyone who scans this gets <b>${escHtml(roleLabel)}</b> access to this place. Links do not expire and cannot be revoked.`}</div>
       `
     } catch (error) {
-      panel.innerHTML = `<div class="layer-meta">QR unavailable: ${escHtml(errorMessage(error))}</div>`
+      panel.innerHTML = `<p class="ed-say">QR unavailable: ${escHtml(errorMessage(error))}</p>`
     }
     panel.hidden = false
     button.textContent = 'Hide code'
@@ -7176,8 +7204,8 @@ function scanForObject(obj: THREE.Object3D): LoadedScan | null {
 
 function setScanStatus(scanId: string, status: string): void {
   scheduleScanHealth()
-  const statusEl = scanItems.get(scanId)?.querySelector<HTMLElement>('.scan-status')
-  if (statusEl) statusEl.textContent = status
+  const item = scanItems.get(scanId)
+  if (item) writeScanStatus(item, status)
 }
 
 function showLoading(visible: boolean, text = 'Loading scan...'): void {
@@ -7321,17 +7349,17 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
   if (state !== 'idle') droppedEdits = 0
   if (droppedEdits > 0) {
     line.textContent = `✕ ${droppedEdits} ${droppedEdits === 1 ? 'change was' : 'changes were'} not saved before the Place reloaded.`
-    line.className = 'vu-save-status is-error'
+    line.className = 'ed-saved is-error'
     return
   }
   if (state === 'conflict') {
     // A save lost to someone else's newer change, which is drawn now (TAM-7). It is not pending: nothing retries it.
     line.textContent = `Not saved. ${editConflictNote}${editSaves.pendingCount > 0 ? ' Other changes are not saved yet.' : ''}`
-    line.className = 'vu-save-status is-warn'
+    line.className = 'ed-saved is-warn'
     return
   }
   line.textContent = { saving: 'Saving…', saved: 'Saved', failed: notSavedCopy(), idle: '' }[state]
-  line.className = `vu-save-status ${state === 'failed' ? 'is-error' : state === 'saved' ? 'is-ok' : 'is-muted'}`
+  line.className = `ed-saved ${state === 'failed' ? 'is-error' : state === 'saved' ? 'is-ok' : 'is-muted'}`
 }
 
 // Unsaved edits live only in memory, so a reload or a leave would lose them. Ask first while an
@@ -7636,10 +7664,11 @@ const strips = mountToolStrips({
 let hinting = DESK_ON && !hintSeen(EDITOR_HINT_KEY)
 strips.hint(hinting)
 
-function endHint(): void {
+/** `seen` is false where there was nothing to look around in: the next visit says it again. */
+function endHint(seen = true): void {
   if (!hinting) return
   hinting = false
-  markHintSeen(EDITOR_HINT_KEY)
+  if (seen) markHintSeen(EDITOR_HINT_KEY)
   strips.hint(false)
 }
 

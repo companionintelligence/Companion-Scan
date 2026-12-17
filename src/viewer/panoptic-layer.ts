@@ -209,11 +209,11 @@ export function panopticLiftManifestUrl(scan: ScanManifest): string {
   return `/scans/${encodeURIComponent(`${scanArtifactBase(scan)}.panoptic-lift.manifest.json`)}`
 }
 
-// Teal for a firm placement — the same 0x72ddd4 the splat-detect boxes use, so
+// Sage for a firm placement: the same colour the splat-detect boxes use, so
 // "this is a machine-placed object" reads as one thing across both overlays.
 // Amber for a marginal one, because a second teal marker at a different opacity
 // is not a distinction anyone can make on a still frame.
-const FIRM_COLOR = 0x72ddd4
+const FIRM_COLOR = 0xc5e8dc
 const MARGINAL_COLOR = 0xffb74d
 
 /**

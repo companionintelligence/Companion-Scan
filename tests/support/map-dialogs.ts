@@ -215,36 +215,35 @@ const SCAN = '.geo-placement:not(.place-georef)'
 const PLACE_ROOT = '.place-georef'
 
 /**
- * The sizes the dialogs' text has: with a mouse the ones the stylesheet gave it before the floor reached these dialogs (12px for
- * the form's words, 13px for the card and its buttons, 11px for the basemap's question, which the floor leaves as it was),
- * and on a touch screen 14px, 16px for a field.
+ * The sizes the dialogs' text has: the editor's second line, 13px with a mouse and 14px on a touch screen. A field is 14px,
+ * and 16px on a touch screen.
  */
 export const SIZE_RULES: readonly SizeRule[] = [
   { root: SCAN, selector: '.geo-placement-head h2', mouse: 15, touch: 15 },
   { root: SCAN, selector: '.geo-placement-head button', mouse: 13, touch: 14 },
-  { root: SCAN, selector: '.geo-placement-note', mouse: 12, touch: 14 },
-  { root: SCAN, selector: '.geo-placement-form label', mouse: 12, touch: 14 },
-  { root: SCAN, selector: '.geo-placement-form input[name="lat"]', mouse: 12, touch: 16 },
-  { root: SCAN, selector: '.geo-placement-form select[name="source"]', mouse: 12, touch: 16 },
+  { root: SCAN, selector: '.geo-placement-note', mouse: 13, touch: 14 },
+  { root: SCAN, selector: '.geo-placement-form label', mouse: 13, touch: 14 },
+  { root: SCAN, selector: '.geo-placement-form input[name="lat"]', mouse: 14, touch: 16 },
+  { root: SCAN, selector: '.geo-placement-form select[name="source"]', mouse: 14, touch: 16 },
   { root: SCAN, selector: '.geo-placement-row button[data-turn]', mouse: 13, touch: 14 },
-  { root: SCAN, selector: '.geo-placement-status', mouse: 12, touch: 14 },
+  { root: SCAN, selector: '.geo-placement-status', mouse: 13, touch: 14 },
   { root: SCAN, selector: 'button.geo-placement-save', mouse: 13, touch: 14 },
-  { root: SCAN, selector: '.geo-basemap-title', mouse: 11, touch: 14 },
-  { root: SCAN, selector: '.geo-basemap-btn', mouse: 11, touch: 14 },
-  { root: SCAN, selector: '.leaflet-control-scale-line', mouse: 12, touch: 14 },
-  { root: SCAN, selector: '.leaflet-control-attribution', mouse: 12, touch: 14 },
+  { root: SCAN, selector: '.geo-basemap-title', mouse: 13, touch: 14 },
+  { root: SCAN, selector: '.geo-basemap-btn', mouse: 13, touch: 14 },
+  { root: SCAN, selector: '.leaflet-control-scale-line', mouse: 13, touch: 14 },
+  { root: SCAN, selector: '.leaflet-control-attribution', mouse: 13, touch: 14 },
   { root: PLACE_ROOT, selector: '.geo-placement-head h2', mouse: 15, touch: 15 },
   { root: PLACE_ROOT, selector: '.geo-placement-head button', mouse: 13, touch: 14 },
-  { root: PLACE_ROOT, selector: '.geo-placement-note[data-role="hint"]', mouse: 12, touch: 14 },
-  { root: PLACE_ROOT, selector: '.geo-placement-form label', mouse: 12, touch: 14 },
-  { root: PLACE_ROOT, selector: '.place-georef-legend li > span:last-child', mouse: 12, touch: 14 },
-  { root: PLACE_ROOT, selector: '.geo-placement-status', mouse: 12, touch: 14 },
+  { root: PLACE_ROOT, selector: '.geo-placement-note[data-role="hint"]', mouse: 13, touch: 14 },
+  { root: PLACE_ROOT, selector: '.geo-placement-form label', mouse: 13, touch: 14 },
+  { root: PLACE_ROOT, selector: '.place-georef-legend li > span:last-child', mouse: 13, touch: 14 },
+  { root: PLACE_ROOT, selector: '.geo-placement-status', mouse: 13, touch: 14 },
   { root: PLACE_ROOT, selector: 'button[data-action="save"]', mouse: 13, touch: 14 },
-  { root: PLACE_ROOT, selector: 'details > summary', mouse: 12, touch: 14 },
-  { root: PLACE_ROOT, selector: '.georef-history-row', mouse: 12, touch: 14 },
-  { root: PLACE_ROOT, selector: '.georef-history-title', mouse: 12, touch: 14 },
-  { root: PLACE_ROOT, selector: '.georef-history-row button', mouse: 12, touch: 14 },
-  { root: PLACE_ROOT, selector: '.geo-basemap-title', mouse: 11, touch: 14 },
+  { root: PLACE_ROOT, selector: 'details > summary', mouse: 14, touch: 14 },
+  { root: PLACE_ROOT, selector: '.georef-history-row', mouse: 13, touch: 14 },
+  { root: PLACE_ROOT, selector: '.georef-history-title', mouse: 14, touch: 14 },
+  { root: PLACE_ROOT, selector: '.georef-history-row button', mouse: 13, touch: 14 },
+  { root: PLACE_ROOT, selector: '.geo-basemap-title', mouse: 13, touch: 14 },
 ]
 
 /**
@@ -270,7 +269,7 @@ export function registerMapDialogTextSpecs(touch: (projectName: string) => boole
     }
   }
 
-  test('the Place on map dialog for a scan keeps 12px with a mouse and has no text under 14px on a touch screen', async ({ page }, testInfo) => {
+  test('the Place on map dialog for a scan has no text under 13px with a mouse, nor under 14px on a touch screen', async ({ page }, testInfo) => {
     test.setTimeout(120_000)
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
@@ -280,7 +279,7 @@ export function registerMapDialogTextSpecs(touch: (projectName: string) => boole
     expect(errors).toEqual([])
   })
 
-  test('the Place on map dialog for the Place keeps 12px with a mouse and has no text under 14px on a touch screen', async ({ page }, testInfo) => {
+  test('the Place on map dialog for the Place has no text under 13px with a mouse, nor under 14px on a touch screen', async ({ page }, testInfo) => {
     test.setTimeout(120_000)
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))

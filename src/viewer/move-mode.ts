@@ -76,7 +76,7 @@ export function createMoveMode(host: MoveModeHost, win: Window = window) {
 
   const banner = doc.createElement('div')
   banner.id = 'move-banner'
-  banner.className = 'mode-banner'
+  banner.className = 'ed-strip mode-banner'
   banner.hidden = true
   banner.setAttribute('role', 'status')
   const mark = doc.createElement('span')
@@ -86,7 +86,7 @@ export function createMoveMode(host: MoveModeHost, win: Window = window) {
   const text = doc.createElement('span')
   text.className = 'mode-banner-text'
   const buttons = doc.createElement('div')
-  buttons.className = 'mode-banner-actions'
+  buttons.className = 'ed-pair'
   banner.append(mark, text, buttons)
   host.viewport.appendChild(banner)
 
@@ -94,7 +94,7 @@ export function createMoveMode(host: MoveModeHost, win: Window = window) {
     const button = doc.createElement('button')
     button.type = 'button'
     button.id = `move-banner-${id}`
-    button.className = strong ? 'mode-banner-btn is-primary' : 'mode-banner-btn'
+    button.className = `ed-btn is-small ${strong ? 'is-fill' : 'is-line'}`
     button.innerHTML = icon(iconName)
     const word = doc.createElement('span')
     word.textContent = label

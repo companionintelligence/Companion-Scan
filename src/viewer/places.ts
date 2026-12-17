@@ -19,25 +19,25 @@ export class PlacesPanel {
 
     for (const project of projects) {
       const section = document.createElement('div')
-      section.className = 'edit-section'
+      section.className = 'ed-part'
       section.innerHTML = `
-        <input class="place-name" value="${esc(project.name)}" aria-label="Place name" />
-        <div class="layer-meta">Place · ${esc(project.projectId)}</div>
-        <div class="place-actions">
-          <button class="sidebar-tool" data-action="rename">Rename</button>
-          <button class="sidebar-tool" data-action="delete">Delete</button>
-          <button class="sidebar-tool" data-action="merge">Merge selected into this</button>
+        <input class="ci-input" value="${esc(project.name)}" aria-label="Place name" />
+        <div class="ed-say">Place · ${esc(project.projectId)}</div>
+        <div class="ed-wrap">
+          <button class="ed-btn is-line is-small" data-action="rename">Rename</button>
+          <button class="ed-btn is-line is-small" data-action="delete">Delete</button>
+          <button class="ed-btn is-line is-small" data-action="merge">Merge selected into this</button>
         </div>
         <div class="place-area-list"></div>
         <div class="place-floor-list"></div>
-        <div class="place-actions">
-          <button class="sidebar-tool" data-action="area">Add area</button>
-          <button class="sidebar-tool" data-action="floor">Add floor</button>
-          ${scan ? '<button class="sidebar-tool" data-action="assign">Assign to place</button>' : ''}
+        <div class="ed-wrap">
+          <button class="ed-btn is-line is-small" data-action="area">Add area</button>
+          <button class="ed-btn is-line is-small" data-action="floor">Add floor</button>
+          ${scan ? '<button class="ed-btn is-line is-small" data-action="assign">Assign to place</button>' : ''}
         </div>
       `
       section.querySelector<HTMLButtonElement>('[data-action="rename"]')?.addEventListener('click', async () => {
-        const input = section.querySelector<HTMLInputElement>('.place-name')
+        const input = section.querySelector<HTMLInputElement>('.ci-input')
         if (!input?.value.trim()) return
         await this.putProject({ ...project, name: input.value.trim() })
       })
@@ -94,9 +94,9 @@ export class PlacesPanel {
       const areaList = section.querySelector<HTMLElement>('.place-area-list')!
       for (const area of project.areas ?? []) {
         const row = document.createElement('div')
-        row.className = 'layer-meta'
+        row.className = 'ed-say'
         const childCount = (project.areas ?? []).filter(candidate => candidate.parentAreaId === area.areaId).length
-        row.innerHTML = `<strong>${esc(area.name)}</strong> · ${esc(area.kind)}${childCount ? ` · ${childCount} areas` : ''}${scan ? ` <button class="sidebar-tool" data-area="${esc(area.areaId)}">Assign scan</button>` : ''}`
+        row.innerHTML = `<strong>${esc(area.name)}</strong> · ${esc(area.kind)}${childCount ? ` · ${childCount} areas` : ''}${scan ? ` <button class="ed-btn is-line is-small" data-area="${esc(area.areaId)}">Assign scan</button>` : ''}`
         row.querySelector<HTMLButtonElement>('button')?.addEventListener('click', async () => {
           await this.assignScan(project, area.areaId)
         })
@@ -106,8 +106,8 @@ export class PlacesPanel {
       const floorList = section.querySelector<HTMLElement>('.place-floor-list')!
       for (const floor of project.floors) {
         const row = document.createElement('div')
-        row.className = 'layer-meta'
-        row.innerHTML = `<strong>${esc(floor.name)}</strong> · ${floor.rooms.length} rooms <button class="sidebar-tool" data-room="${esc(floor.floorId)}">Add room</button>`
+        row.className = 'ed-say'
+        row.innerHTML = `<strong>${esc(floor.name)}</strong> · ${floor.rooms.length} rooms <button class="ed-btn is-line is-small" data-room="${esc(floor.floorId)}">Add room</button>`
         row.querySelector('button')?.addEventListener('click', async () => {
           floor.rooms.push({ roomId: `room-${Date.now()}`, name: 'New room' })
           await this.putProject(project)

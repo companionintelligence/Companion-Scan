@@ -62,7 +62,8 @@ The desktop app, the one target that does not capture, is documented in
 | [product/PLACE_SCAN_DESIGN.md](product/PLACE_SCAN_DESIGN.md) | **Current product contract** — Place/Area/Scan/Layer/Thing vocabulary, capture and upload flows, alignment, processing, sharing, GIS, and migration rules. |
 | [product/UX_FLOW.md](product/UX_FLOW.md) | The everyday-user first-time journey (FTUE) — the happy path from place selection through capture or upload, calibration, structure, reconstruct, and share. |
 | [product/UI_MANUAL.md](product/UI_MANUAL.md) | Surface-by-surface UI reference — the exhaustive control catalog for the AR HUD, start screen, and desktop editor. |
-| [product/ui-flow/](product/ui-flow/) | **Screenshot gallery** — mobile + desktop captures of every UI/UX flow, generated automatically from the running app. |
+| [ui-flow/](ui-flow/README.md) | Pictures of every screen of the phone app and the editor, taken by the browser tests. |
+| [product/ui-flow/](product/ui-flow/) | The phone's screens before wave 29. |
 | [product/ui-manual/](product/ui-manual/) | Screenshots backing the UI manual. |
 
 ## operations/ — running it
