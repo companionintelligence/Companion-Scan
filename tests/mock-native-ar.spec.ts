@@ -306,14 +306,25 @@ test.describe('native AR runtime', () => {
     })
   })
 
+  // A previous test can create Home on a shared server. Make the choice explicit
+  // and use the real Not now button before testing the controls behind it.
+  async function mockHome(page: Page): Promise<void> {
+    await page.route('**/projects', (route) => route.fulfill({ json: [
+      { projectId: 'home', name: 'Home', floors: [], areas: [{ areaId: 'whole', name: 'Whole home', kind: 'room' }], createdAt: 1, updatedAt: 1 },
+    ] }))
+  }
+
+  async function skipMarks(page: Page): Promise<void> {
+    await page.locator('#project-calibration-skip').click({ timeout: 30_000 })
+    await expect(page.locator('#project-calibration')).toHaveCount(0)
+  }
+
   for (const kind of ['room', 'object', 'whole-home'] as const) {
     test(`Room outline on a LiDAR phone when saving the ${kind} walk`, async ({ page }) => {
       await installFakeScanAR(page, { failStart: null, roomPlan: true })
       const uploads: Array<{ captures: number; attached: boolean; preference: string | null }> = []
       await page.route('**/health', (route) => route.fulfill({ json: { status: 'ok', model: 'mock' } }))
-      await page.route('**/projects', (route) => route.fulfill({ json: [
-        { projectId: 'home', name: 'Home', floors: [], areas: [{ areaId: 'whole', name: 'Whole home', kind: 'room' }], createdAt: 1, updatedAt: 1 },
-      ] }))
+      await mockHome(page)
       await page.route('**/upload-scan', async (route) => {
         uploads.push({
           captures: (await scanAR(page)).roomCaptures,
@@ -446,12 +457,14 @@ test.describe('native AR runtime', () => {
 
   test('auto-capture is on by default, uploads nothing until Finish, and is remembered once Settings turns it off', async ({ page }) => {
     await installFakeScanAR(page, { failStart: null })
+    await mockHome(page)
     let uploads = 0
     await page.route('**/upload-scan', async (route) => {
       uploads += 1
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-test.glb' }) })
     })
     await startArScan(page, { url: '/?ar=native&mock=xr8', autoCapture: true })
+    await skipMarks(page)
     // With Auto photos on the camera takes the photos itself, so it shows no shutter (decision 6 of wave 29).
     await expect(page.locator('#camera-hud')).toBeVisible()
     await expect(page.locator('#capture-btn')).toBeHidden()
@@ -478,6 +491,7 @@ test.describe('native AR runtime', () => {
 
     // The next walk keeps the answer: the shutter is back, for the photos the person takes.
     await startArScan(page, { url: '/?ar=native&mock=xr8', autoCapture: true })
+    await skipMarks(page)
     await expect(page.locator('#capture-btn')).toBeVisible()
   })
 
@@ -513,9 +527,11 @@ test.describe('native AR runtime', () => {
 
   test('the drawer close buttons start below the status bar', async ({ page }) => {
     await installFakeScanAR(page, { failStart: null })
+    await mockHome(page)
     const session = await page.context().newCDPSession(page)
     await session.send('Emulation.setSafeAreaInsetsOverride' as never, { insets: { top: 59 } } as never)
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await skipMarks(page)
 
     await openScanSheet(page, 'save')
     await expect(page.locator('#side-panel')).toHaveClass(/open/)
