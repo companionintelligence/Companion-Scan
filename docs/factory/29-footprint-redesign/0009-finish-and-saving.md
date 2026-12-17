@@ -263,8 +263,14 @@ bump. A row an older build wrote has none and is sent as before. The `/upload-sc
 - [x] Given no connection and a name the place doesn't have, the sheet's button opens that room, Home lists it with Waiting
   to send and the server gets the room and then the scan in it.
 - [x] Given a server that doesn't answer, the scan is in the outbox before the server is asked anything and the sheet says
-  "Saved on this phone" in about 10 s.
-- [ ] Both of those on the Fold7.
+  "Saved on this phone" in about 5 s.
+- [x] The first of those two on the Fold7 (2026-12-17, Wi-Fi and data off): a new name, two restarts offline and then the
+  scan in that room on the server.
+- [x] The second on the Fold7 (2026-12-17, the server paused so that it took connections and answered nothing): "Saved on
+  this phone" after 5.2 s, and the scan sent 7 s after the server answered again.
+- [x] Given a server that was away while the phone said it was online, the scan goes within about 15 s of the server
+  answering again, however long it was away (ADR 0019, 2026-12-17).
+- [x] That on the Fold7 (2026-12-17, Tailscale on, Wi-Fi and data off for 4 min 48 s): sent 4 s after the network was back.
 - [x] Given a walk six seconds old with nothing in it, Save room is unavailable and says why.
 
 ## Risks / potential issues

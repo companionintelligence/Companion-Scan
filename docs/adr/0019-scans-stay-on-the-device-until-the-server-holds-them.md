@@ -22,12 +22,18 @@ records why a large body does not go through that queue: it is held on the devic
 - Each try names its upload with `Idempotency-Key`, `<session or no-session>:<row id>`, fixed when the scan is captured.
   The server answers a repeat with the first reply, while the key and the bytes match, for 15 minutes
   (`server/scan_upload_replay.ts`).
-- A try that gets no answer, a 5xx, or a 408 or 429 is tried again, with a wait that starts at 15 s and doubles to 30 min,
-  and is counted. Twenty-four counted failures mark the scan failed. A 401 or 403 means the server wants a sign-in: the scan
-  waits for the person, is not counted, is tried again every 15 minutes, and is tried at once when the person comes back
-  from signing in (`RETRY_HELD_EVENT`). That is the page queue's rule for its own held uploads (`src/page-upload-queue.ts`),
-  so one upload is held the same way wherever it is kept. Any other refusal marks it failed at once. The outbox never
-  deletes a scan the server refused: the person retries it or deletes it in "Scans on this phone".
+- A try that breaks off, or gets a 5xx, a 408 or a 429, is counted when the server was there for it. It is tried again
+  after a wait that starts at 15 s and doubles to 30 min. Twenty-four counted failures mark the scan failed.
+- With the server away the scan waits, as it does with no connection (added 2026-12-17). That is not counted and has no wait
+  of its own, so the scan goes as soon as the server is back. The outbox asks `GET /health` whether the server is there
+  before each try and gives it 5 s. Before this, a phone with a VPN up counted every
+  try it made with Wi-Fi and data off, since `navigator.onLine` stays true there: a scan could wait half an hour after the
+  server was back and was given up after about eight and a half hours.
+- A 401 or 403 means the server wants a sign-in: the scan waits for the person, is not counted, is tried again every 15
+  minutes and is tried at once when the person comes back from signing in (`RETRY_HELD_EVENT`). That is the page queue's
+  rule for its own held uploads (`src/page-upload-queue.ts`), so one upload is held the same way wherever it is kept. Any
+  other refusal marks it failed at once. The outbox never deletes a scan the server refused: the person retries it or
+  deletes it in "Scans on this phone".
 - A refused scan ends the walk as `held`, not `queued`. The walk is safe on the phone and the next scan may begin, but the
   person is told the server did not take it, and that a retry or a delete is theirs to make (`src/ar/reanchor-host.ts`).
 - "Scans on this phone" lists every scan the outbox holds with its state: local, queued, uploading, on the server, or not
@@ -71,9 +77,9 @@ records why a large body does not go through that queue: it is held on the devic
   `src/capture/keyframes.ts` throws), so the frames of an offline walk are not captured at all. Changing that touches the
   session model and the consent gate, and is a separate decision. Keyframes uploaded during a walk still wait in the
   worker's queue, as before.
-- The outbox sends while the scanner page is open: on load, on `online`, when the page is shown again, every minute, and
-  when the person comes back from a sign-in. It does not run while the app is closed. [VERIFY] whether a native shell
-  resumes it on foreground.
+- The outbox sends while the scanner page is open: on load, on `online`, when the page is shown again, when the person
+  comes back from a sign-in and every 15 s (every minute before 2026-12-17). The 15 s pass asks for `/health` only while a
+  scan is due. It does not run while the app is closed. [VERIFY] whether a native shell resumes it on foreground.
 - A scan held for a sign-in ends the walk as queued, and the person is told it is sent after they sign in, as the page
   queue's held uploads are. The page queue's banner for held uploads does not list the scans the outbox holds: they show
   in "Scans on this phone" instead.

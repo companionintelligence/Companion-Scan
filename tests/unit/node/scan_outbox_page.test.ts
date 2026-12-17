@@ -15,11 +15,13 @@ import { fileURLToPath } from 'node:url'
 import {
   indexedDbOutboxStore,
   scanForm,
+  scanServerAnswers,
   sendScan,
   sendScanWithProgress,
   type ProgressRequest,
 } from '../../../src/capture/scan-outbox-page.ts'
 import {
+  OUTBOX_RETRY_MS,
   NO_SESSION,
   UPLOAD_KEY_HEADER,
   UPLOAD_MAX_BYTES,
@@ -412,6 +414,25 @@ test('the export keeps the scan in the outbox when there is one, and keeps the o
   assert.match(gltf, /\.\.\.\(scanEntry\?\.projectId && scanEntry\.newArea \? \{ newRoom: \{ projectId: scanEntry\.projectId, area: scanEntry\.newArea \} \} : \{\}\)/)
   assert.match(gltf, /if \(kept\.outcome === 'queued' && kept\.heldForSignIn\) return \{ outcome: 'queued-offline', keptOnDevice: true, heldForSignIn: true \}/)
   assert.match(gltf, /if \(kept\.outcome === 'queued'\) return \{ outcome: 'queued-offline', keptOnDevice: true \}/)
+})
+
+test('the server is there when its health check is answered, a sign-in in front of it included; a proxy\'s 404 or 5xx is not it', async () => {
+  const asked: Array<{ url: string; init?: RequestInit }> = []
+  const answering = (status: number) => (async (input: string | URL | Request, init?: RequestInit) => {
+    asked.push({ url: String(input), init })
+    return new Response(null, { status })
+  }) as typeof fetch
+  for (const status of [200, 401, 403]) assert.equal(await scanServerAnswers(answering(status)), true, String(status))
+  for (const status of [404, 500, 502, 503, 530]) assert.equal(await scanServerAnswers(answering(status)), false, String(status))
+  assert.equal(await scanServerAnswers((async () => { throw new TypeError('Failed to fetch') }) as typeof fetch), false)
+  assert.ok(asked.every(({ url, init }) => url.endsWith('/health') && init?.cache === 'no-store' && init.signal instanceof AbortSignal))
+  // Asked with the fetch the scan is sent with, so it meets the same sign-in and the same network.
+  assert.match(read('src/capture/scan-outbox-page.ts'), /serverAnswers: \(\) => scanServerAnswers\(options\.fetch\),/)
+})
+
+test('what waits is tried every 15 s, since a phone with a VPN up is never told it is back online', () => {
+  assert.equal(OUTBOX_RETRY_MS, 15_000)
+  assert.match(read('src/capture/scan-outbox-page.ts'), /setInterval\(sendDue\('timer'\), OUTBOX_RETRY_MS\)/)
 })
 
 test('the outbox sends a scan held for a sign-in at once when the person is back from signing in, as the page queue does', () => {
