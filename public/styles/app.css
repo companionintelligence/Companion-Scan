@@ -9077,7 +9077,24 @@ body.page-viewer {
 #room-plates .room-view-room-label { font: var(--ed-heading); padding: 4px 12px; background: var(--scan-hud-glass); transition: opacity var(--scan-dur-fade); }
 #room-plates .room-view-room-label:hover { background: var(--scan-sheet); }
 #room-plates .room-view-room-label:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-#room-plates .room-view-room-label[aria-pressed="true"] { display: none; }
+
+/* A thing is a dot with its name beside it, or a dot alone (drawRoomMarks, src/viewer/viewer.ts). The phone's 3D view draws
+   the same at its own size. */
+.page-viewer .label3d.is-mark { --dot-gap: 13px; padding: 5px 12px; border: 1px solid transparent; border-radius: var(--radius-full); background: var(--scan-hud-glass); font: 600 14px/20px var(--font-sans); color: var(--foreground); }
+.page-viewer .label3d.is-mark.label3d-room-unsure { border: 1px dashed var(--foreground); }
+.page-viewer .label3d.is-mark[data-side='right'] { transform: translate(var(--dot-gap), -50%); }
+.page-viewer .label3d.is-mark[data-side='left'] { transform: translate(calc(-100% - var(--dot-gap)), -50%); }
+.page-viewer .label3d.is-mark[data-side='above'] { transform: translate(calc(-50% + var(--slide, 0px)), calc(-100% - var(--dot-gap))); }
+.page-viewer .label3d.is-mark[data-side='below'] { transform: translate(calc(-50% + var(--slide, 0px)), var(--dot-gap)); }
+.page-viewer .label3d.is-mark::before { content: ''; position: absolute; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--background); background: var(--muted-foreground); }
+.page-viewer .label3d.is-mark[data-side='right']::before { left: calc(-8px - var(--dot-gap)); top: calc(50% - 7px); }
+.page-viewer .label3d.is-mark[data-side='left']::before { right: calc(-8px - var(--dot-gap)); top: calc(50% - 7px); }
+.page-viewer .label3d.is-mark[data-side='above']::before { left: calc(50% - 7px - var(--slide, 0px)); bottom: calc(-8px - var(--dot-gap)); }
+.page-viewer .label3d.is-mark[data-side='below']::before { left: calc(50% - 7px - var(--slide, 0px)); top: calc(-8px - var(--dot-gap)); }
+.page-viewer .label3d.is-mark.label3d-dot { width: 14px; height: 14px; padding: 0; font-size: 0; border: 2px solid var(--background); background: var(--muted-foreground); transform: translate(-50%, -50%); }
+.page-viewer .label3d.is-mark.label3d-dot::before { content: none; }
+.page-viewer .label3d.is-mark.is-picked { background: var(--scan-sheet); }
+.page-viewer .label3d.is-mark.is-picked::before, .page-viewer .label3d.is-mark.is-picked.label3d-dot { background: var(--primary); }
 #room-here { position: absolute; top: 10px; left: 10px; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 4px 16px 4px 4px; border-radius: var(--radius-full); background: var(--scan-hud-glass); color: var(--foreground); }
 #room-here[hidden] { display: none; }
 #room-here button { display: flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 12px 0 6px; border: 1px solid var(--scan-control-line); border-radius: var(--radius-full); background: transparent; color: inherit; font: var(--ed-row); cursor: pointer; }

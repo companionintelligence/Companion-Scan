@@ -369,6 +369,17 @@ const query = new URLSearchParams(location.search)
 let requestedScanId = query.get('scan')
 // `?room=` opens on that room of the place: an area's id, or `no-room`.
 let requestedRoomId = query.get('room')
+// Which page this is: the phone's 3D view of a room or of the home, its line-up page, or the editor.
+/** Home in 3D (A24, 0013): the same view over every lined-up room of the place. */
+const HOME_VIEW_ON = homeViewWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
+const ROOM_VIEW_ON = roomViewWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches) || HOME_VIEW_ON
+const roomIntent = roomViewIntent(location.search)
+/** Line up by hand (A26, 0013): on a phone, `edit=1` on a scan of a place opens the line-up page over the editor. */
+const LINE_UP_ON = lineUpWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
+/**
+ * The editor itself, with no phone page over it: the rooms are named in the view and one can be gone to (wave 30's 0002).
+ */
+const DESK_ON = !ROOM_VIEW_ON && !LINE_UP_ON && solvedSplatIdFrom(location.search) === null
 const accessToken = accessTokenFrom(location.search)
 /** A /scans request of this page answered 401: it has no session. With a link token, scans load through the Place. */
 let scansRefused = false
@@ -554,8 +565,10 @@ const editBases = new EditBases()
  * scan has none. Dropped with the Place, and for a scan when its floor-plan job finishes.
  */
 const floorPlanFiles = new Map<string, { plan: PlanFileData | null; loading: boolean }>()
+/** What the editor's first view leaves out, as the phone's does: the walked path, where photos were taken and the floors. */
+const DESK_HIDDEN: ReadonlySet<LayerType> = new Set<LayerType>(['cameraPath', 'cameraFrustums', 'floor'])
 const globalLayerVisible = LAYER_ORDER.reduce((acc, type) => {
-  acc[type] = !LAYERS_HIDDEN_BY_DEFAULT.has(type)
+  acc[type] = !LAYERS_HIDDEN_BY_DEFAULT.has(type) && !(DESK_ON && DESK_HIDDEN.has(type))
   return acc
 }, {} as Record<LayerType, boolean>)
 
@@ -857,6 +870,12 @@ function initRenderer(): void {
   // Where the current press began. OrbitControls captures the pointer, so a drag that ends
   // on the canvas still fires a click. isDragRelease() keeps that click from picking.
   let canvasPress: { x: number; y: number; tolerancePx: number; onGizmo: boolean } | null = null
+  if (DESK_ON) {
+    canvas.addEventListener('pointermove', (event) => {
+      deskMouse = event.pointerType === 'mouse' && event.buttons === 0 ? { x: event.offsetX, y: event.offsetY } : null
+    })
+    canvas.addEventListener('pointerleave', () => { deskMouse = null })
+  }
   canvas.addEventListener('pointerdown', (event) => {
     canvasPress = {
       x: event.clientX,
@@ -890,13 +909,13 @@ function initRenderer(): void {
       return
     }
     // A click on a photo's frustum opens the photo (./photo-inventory.ts), unless an object is nearer along the ray:
-    // the frustums are on by default and every photo has one, so a far plane behind an object must not take its click.
+    // with the frustums on every photo has one, so a far plane behind an object must not take its click.
     // The frustums themselves never stop a pick.
     const gizmo = transformControls?.getHelper() ?? null
     const passThrough = [...(gizmo ? [gizmo] : []), ...[...scanFrameLayers.values()].flatMap((layers) => [layers.frustums, layers.photos])]
     // A tap on an object's chip picks that object. A finger gets some slack around the chip's one line of text.
     const finger = (press?.tolerancePx ?? 0) > dragToleranceFor('mouse')
-    if (ROOM_VIEW_ON && openRoomMarkAt(event.clientX, event.clientY, finger ? ROOM_MARK_SLACK_PX : 0)) return
+    if ((ROOM_VIEW_ON || DESK_ON) && openRoomMarkAt(event.clientX, event.clientY, finger ? ROOM_MARK_SLACK_PX : 0)) return
     const chipped = ROOM_VIEW_ON ? null : chipAt(event.clientX, event.clientY, finger ? 8 : 0)
     if (chipped) {
       pickFromView(chipped)
@@ -910,7 +929,10 @@ function initRenderer(): void {
         return
       }
     }
-    const obj = editor.pick(ndx, ndy, camera, passThrough)
+    // In the editor a thing with no mark is in a room the view isn't in, or the whole place is shown. The click is the room's.
+    const under = DESK_ON ? editor.hitAt(ndx, ndy, camera, passThrough)?.target ?? null : null
+    const elsewhere = under && !thingMarked(under) ? roomOfThing(under) : null
+    const obj = elsewhere ? null : editor.pick(ndx, ndy, camera, passThrough)
     if (obj) {
       pickFromView(obj)
     } else {
@@ -918,7 +940,7 @@ function initRenderer(): void {
       // Home in 3D: a tap on a room's dots picks the room, and one on empty floor puts the rooms back (A24).
       if (HOME_VIEW_ON) pickHomeRoom(homeRoomAt(ndx, ndy))
       // On a computer a click on another room's dots goes there. Empty floor only lets go of what was selected.
-      const room = DESK_ON ? homeRoomAt(ndx, ndy) : null
+      const room = DESK_ON ? homeRoomAt(ndx, ndy) ?? elsewhere : null
       if (room && room !== homePicked) goToRoom(room)
     }
   })
@@ -1095,6 +1117,8 @@ function initWorldScene(): void {
   const grid = new THREE.GridHelper(80, 80, 0x2f3645, 0x1d2230)
   grid.name = 'World ENU meter grid'
   scene.add(grid)
+  // The grid and its axes are off until Ground grid is switched on, and stay as they were left from place to place.
+  grid.visible = groundGrid?.visible ?? !DESK_ON
   groundGrid = grid
 
   const axes = new THREE.AxesHelper(1.5)
@@ -1102,7 +1126,7 @@ function initWorldScene(): void {
   axes.position.set(0, 0.02, 0)
   // The phone's view has a compass for its direction (A19).
   axes.visible = !ROOM_VIEW_ON
-  scene.add(axes)
+  grid.add(axes)
 
   worldGroup = new THREE.Group()
   worldGroup.name = 'World scan roots'
@@ -1209,6 +1233,13 @@ const ROOM_CHIP_HEIGHT = 36
 const ROOM_CHIP_CHROME = 30
 const ROOM_CHAR_ADVANCE = 9.6
 
+/** The editor's marks are the same at its own size (14/20 semibold, 5 px by 12 px of padding). Its room plates are 15/20. */
+const DESK_CHIP_HEIGHT = 32
+const DESK_CHIP_CHROME = 26
+const DESK_CHAR_ADVANCE = 8
+/** A mark this near the mouse says its name. */
+const DESK_HOVER_PX = 14
+
 interface ScreenBox { left: number, right: number, top: number, bottom: number }
 
 interface LabelPlacement {
@@ -1226,6 +1257,7 @@ interface LabelPlacement {
 /** Estimated on-screen width of a chip, from its text alone. No layout read. */
 function estimateChipWidth(text: string): number {
   if (ROOM_VIEW_ON) return Math.round(text.length * ROOM_CHAR_ADVANCE) + ROOM_CHIP_CHROME
+  if (DESK_ON) return Math.round(text.length * DESK_CHAR_ADVANCE) + DESK_CHIP_CHROME
   return Math.round(text.length * LABEL_CHAR_ADVANCE) + LABEL_CHIP_CHROME
 }
 
@@ -1234,13 +1266,17 @@ function updateLabels(): void {
   const width = viewport.clientWidth
   const height = viewport.clientHeight
   const projected = new THREE.Vector3()
+  if (DESK_ON) {
+    if (marksStale) decorateRoomChips()
+    drawPickedShape()
+  }
 
   // ── Pass 1: project, cull, and collect candidates ──────────────────────────
   const candidates: LabelPlacement[] = []
   const roomSpots: RoomSpot[] = []
   for (const label of labels) {
-    // The phone's 3D view marks its things and nothing else.
-    if (!isLabelVisible(label) || (ROOM_VIEW_ON && !label.room)) {
+    // The phone's 3D view marks its things and nothing else. The editor marks the things of the room it is in.
+    if (!isLabelVisible(label) || (ROOM_VIEW_ON && !label.room) || (DESK_ON && label.target && !thingMarked(label.target))) {
       label.el.classList.add('is-hidden')
       continue
     }
@@ -1266,7 +1302,7 @@ function updateLabels(): void {
       continue
     }
 
-    if (ROOM_VIEW_ON) {
+    if (ROOM_VIEW_ON || (DESK_ON && label.room)) {
       roomSpots.push({ label, x, y })
       continue
     }
@@ -1324,8 +1360,9 @@ function updateLabels(): void {
   // is the one that survives, and the order is a total order on an integer, so
   // two captures of the same camera resolve identically.
   candidates.sort((a, b) => a.depthCm - b.depthCm || (a.label.text < b.label.text ? -1 : 1))
-  // The rooms' names are placed first, and a chip that would cover one gives way.
+  // The rooms' names are placed first, and a mark or a chip that would cover one gives way.
   const placed: ScreenBox[] = placeHomeLabels(width, height)
+  if (DESK_ON) drawRoomMarks(roomSpots, [...placed], width, height)
   for (const c of candidates) {
     const collides = placed.some(p =>
       c.left < p.right + LABEL_CHIP_GAP && c.right + LABEL_CHIP_GAP > p.left
@@ -1353,14 +1390,22 @@ const roomBubbles = new Map<string, { el: HTMLElement, labels: Label3D[] }>()
 function drawRoomMarks(spots: RoomSpot[], plates: ScreenBox[], width: number, height: number): void {
   const namesOff = document.body.classList.contains('room-view-no-names')
   const byKey = new Map<string, Label3D>()
+  // In the editor the picked thing has its name first, and so does the one under the mouse.
+  const picked = DESK_ON ? selectedTransformTarget : null
+  const near = DESK_ON && deskMouse
+    ? spots.map((spot) => ({ spot, far: Math.hypot(spot.x - deskMouse!.x, spot.y - deskMouse!.y) })).sort((a, b) => a.far - b.far)[0]
+    : undefined
+  const pointed = near && near.far <= DESK_HOVER_PX ? near.spot.label : null
+  const order = (label: Label3D): number => (picked !== null && label.target === picked ? -2 : label === pointed ? -1 : label.room!.rank)
   const things: RoomMarkThing[] = spots
-    .sort((a, b) => a.label.room!.rank - b.label.room!.rank)
+    .sort((a, b) => order(a.label) - order(b.label))
     .map(({ label, x, y }) => {
       const { key, named } = label.room!
       byKey.set(key, label)
-      return { key, x, y, nameWidth: named && !namesOff ? estimateChipWidth(label.el.textContent ?? '') : null }
+      if (DESK_ON) label.el.classList.toggle('is-picked', label.target === picked)
+      return { key, x, y, nameWidth: order(label) < 0 || (named && !namesOff) ? estimateChipWidth(label.el.textContent ?? '') : null }
     })
-  const { dots, bubbles } = placeRoomMarks(things, { width, height, top: LABEL_MIN_TOP, nameHeight: ROOM_CHIP_HEIGHT, avoid: plates })
+  const { dots, bubbles } = placeRoomMarks(things, { width, height, top: LABEL_MIN_TOP, nameHeight: DESK_ON ? DESK_CHIP_HEIGHT : ROOM_CHIP_HEIGHT, avoid: plates })
   for (const dot of dots) {
     const label = byKey.get(dot.key)!
     byKey.delete(dot.key)
@@ -2898,10 +2943,15 @@ function upgradeSemanticMeshes(root: THREE.Object3D, scanId: string): void {
     const medium = createMediumPolyAsset(label)
     medium.userData = lod.userData
     lod.addLevel(medium, 4)
+    if (DESK_ON) {
+      drawThing(node, shapeDrawn(lod))
+      drawThing(lod, shapeDrawn(lod))
+    }
 
     void loadSemanticAsset(label).then((high) => {
       high.userData = lod.userData
       lod.addLevel(high, 0)
+      if (DESK_ON) drawThing(lod, shapeDrawn(lod))
     }).catch((error) => {
       console.warn(`[viewer] Failed high-detail semantic asset for ${label}:`, error)
     })
@@ -3052,7 +3102,7 @@ function applyStoredPatches(root: THREE.Object3D, scan: ScanManifest): void {
   for (const spec of userObjectsForScan(patches, scan.scanId)) {
     if (findObjectByTargetId(root, spec.targetId)) continue
     const marker = createUserObjectMarker(spec)
-    if (ROOM_VIEW_ON) drawThing(marker, false)
+    if (ROOM_VIEW_ON || DESK_ON) drawThing(marker, shapeDrawn(marker))
     root.add(marker)
     baseOf(marker)
     keepLoadedTransform(marker)
@@ -3494,6 +3544,7 @@ function refreshLabelFor(target: THREE.Object3D): void {
     label.text = chipText(target)
     label.el.textContent = label.text
   }
+  marksStale = true
 }
 
 // ─── Selection, inspector, and edit patches ──────────────────────────────────
@@ -5880,7 +5931,7 @@ async function addUserObject(
   if (!label || gen !== worldGen || !loaded?.loaded) return null
   const targetId = userObjectTargetId(scanId, newObjectId())
   const marker = createUserObjectMarker({ targetId, scanId, label, position, placedFrom, patchId: '', createdAt: new Date().toISOString() })
-  if (ROOM_VIEW_ON) drawThing(marker, false)
+  if (ROOM_VIEW_ON || DESK_ON) drawThing(marker, shapeDrawn(marker))
   loaded.root.add(marker)
   adoptNewObject(loaded, marker)
   selectEditableObject(marker)
@@ -7308,6 +7359,9 @@ function setLayerVisible(type: LayerType, visible: boolean): void {
   globalLayerVisible[type] = visible
   const row = document.getElementById(`layer-toggle-${type}`) as HTMLInputElement | null
   if (row) row.checked = visible
+  if (DESK_ON && type === 'detections') {
+    for (const label of labels) if (label.target) drawThing(label.target, shapeDrawn(label.target))
+  }
   applyLayerVisibility()
 }
 
@@ -7708,6 +7762,7 @@ function createLabel(
   labelContainer.appendChild(el)
   const { variant: _variant, detail: _detail, ...rest } = options
   labels.push({ el, position: position.clone(), text, ...rest })
+  marksStale = true
 }
 
 /**
@@ -7760,11 +7815,18 @@ function openRoomMarkAt(clientX: number, clientY: number, slackPx: number): bool
 
 function openRoomThing(label: Label3D): void {
   const target = label.target ?? label.object
-  if (target && roomView && !roomView.isPlacing && !roomView.isMoving) pickFromView(target)
+  if (target && (DESK_ON || (roomView && !roomView.isPlacing && !roomView.isMoving))) pickFromView(target)
 }
 
 /** A bubble's things as a list, biggest first: "7 things here". */
 function openRoomBubble(held: readonly Label3D[]): void {
+  if (DESK_ON) {
+    // The view goes nearer, until they stand apart.
+    const all = new THREE.Box3()
+    for (const { target, object } of held) all.union(new THREE.Box3().setFromObject((target ?? object)!))
+    if (!all.isEmpty()) lookAt({ min: all.min.toArray(), max: all.max.toArray() })
+    return
+  }
   if (!roomView || roomView.isPlacing || roomView.isMoving) return
   roomView.openThings([...held].sort((a, b) => a.room!.rank - b.room!.rank).flatMap((label) => {
     const target = label.target ?? label.object
@@ -9403,16 +9465,6 @@ function photoHitAt(ndx: number, ndy: number): { scanId: string; frameId: string
  * scans only, four tools, Show, Measure, Plan and a thing's sheet. Everything it draws and saves goes through the
  * editor's own functions below. Off everywhere else, so each hook in this file is a line that does nothing.
  */
-/** Home in 3D (A24, 0013): the same view over every lined-up room of the place. */
-const HOME_VIEW_ON = homeViewWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
-const ROOM_VIEW_ON = roomViewWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches) || HOME_VIEW_ON
-const roomIntent = roomViewIntent(location.search)
-/** Line up by hand (A26, 0013): on a phone, `edit=1` on a scan of a place opens the line-up page over the editor. */
-const LINE_UP_ON = lineUpWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
-/**
- * The editor itself, with no phone page over it: the rooms are named in the view and one can be gone to (wave 30's 0002).
- */
-const DESK_ON = !ROOM_VIEW_ON && !LINE_UP_ON && solvedSplatIdFrom(location.search) === null
 let lineUpView: LineUpView | null = null
 /**
  * The line-up page's frame, read once the scans are drawn: where the scan was, its tiles then, the lined-up rooms (which
@@ -9591,30 +9643,89 @@ function drawRoomTiles(): void {
 
 /** The room's things as the view names them: the five biggest by name, the rest as dots, "Toy?" when unsure. */
 function decorateRoomChips(): void {
-  const things: Array<{ id: string, size: number, confidence?: number, label: Label3D, unsure: boolean }> = []
+  marksStale = false
+  const groups = new Map<string, Array<{ id: string, size: number, confidence?: number, label: Label3D, unsure: boolean }>>()
+  const rooms = DESK_ON ? new Set(homeRooms().map((room) => room.id)) : null
   for (const label of labels) {
-    const target = label.target ?? label.object
-    if (!target || (label.scanId && !roomScanIds.has(label.scanId))) continue
+    const target = label.target ?? (DESK_ON ? undefined : label.object)
+    if (!target || (!DESK_ON && label.scanId && !roomScanIds.has(label.scanId))) continue
     const data = editor.getInspectorData(target)
     const box = new THREE.Box3().setFromObject(target)
     const size = box.isEmpty() ? 0 : box.getSize(new THREE.Vector3()).length()
     const named = data.labelSource === 'user'
     const unsure = viewThingUnsure({ confidence: data.confidence, named, byHand: data.origin === 'user' })
     const fresh = label.el.dataset['roomThing'] === undefined
-    things.push({ id: label.el.dataset['roomThing'] ?? (label.el.dataset['roomThing'] = String(things.length)), size, confidence: data.confidence, label, unsure })
+    // The five biggest are named: of the phone's room, or of each room in the editor.
+    const scan = rooms && label.scanId ? loadedScans.get(label.scanId)?.manifest : undefined
+    const group = rooms && scan ? homeRoomOf(scan, rooms) : ''
+    if (!groups.has(group)) groups.set(group, [])
+    groups.get(group)!.push({ id: label.el.dataset['roomThing'] ?? (label.el.dataset['roomThing'] = String(markCount++)), size, confidence: data.confidence, label, unsure })
     // A finger's tap goes through the canvas (openRoomMarkAt). This is a screen reader's.
     if (fresh) label.el.addEventListener('click', () => openRoomThing(label))
   }
-  const named = namedThingIds(things)
-  things.sort((a, b) => b.size - a.size || (b.confidence ?? 1) - (a.confidence ?? 1))
-  for (const [rank, thing] of things.entries()) {
-    thing.label.room = { key: thing.id, rank, named: named.has(thing.id) }
-    // The thing's name: the editor's chip text also carries the AI's confidence, which the view's chips leave out.
-    const target = thing.label.target ?? thing.label.object!
-    const words = chipWords(thingTitle(String(editor.getInspectorData(target).label || thing.label.text)), thing.unsure)
-    if (thing.label.el.textContent !== words) thing.label.el.textContent = words
-    thing.label.el.classList.toggle('label3d-room-unsure', thing.unsure)
+  for (const things of groups.values()) {
+    const named = namedThingIds(things)
+    things.sort((a, b) => b.size - a.size || (b.confidence ?? 1) - (a.confidence ?? 1))
+    for (const [rank, thing] of things.entries()) {
+      thing.label.room = { key: thing.id, rank, named: named.has(thing.id) }
+      // The thing's name: the editor's chip text also carries the AI's confidence, which the view's chips leave out.
+      const target = thing.label.target ?? thing.label.object!
+      const words = chipWords(thingTitle(String(editor.getInspectorData(target).label || thing.label.text)), thing.unsure)
+      if (thing.label.el.textContent !== words) thing.label.el.textContent = words
+      thing.label.el.classList.toggle('label3d-room-unsure', thing.unsure)
+      thing.label.el.classList.toggle('is-mark', DESK_ON)
+    }
   }
+}
+
+// ─── The editor's marks (wave 30's 0003) ─────────────────────────────────────
+
+/** The marks' ids, one a thing. */
+let markCount = 0
+/** A chip was added or renamed since the marks were last named and ranked. */
+let marksStale = false
+/** The scans of the room the editor is in that show where it is (`roomStandsOn`). */
+const deskRoomScans = new Set<string>()
+/** The mouse over the 3D view, in its px, while no button is down. Null when it is elsewhere, and for a finger. */
+let deskMouse: { x: number, y: number } | null = null
+/** The picked thing whose shape is drawn while the others' aren't. */
+let shapeOf: THREE.Object3D | null = null
+
+/**
+ * Whether the editor marks a thing: the picked one, what Filter objects asks for, and the things of the room the view is
+ * in. The whole place shows its rooms' names alone, unless it has no rooms to name.
+ */
+function thingMarked(target: THREE.Object3D): boolean {
+  if (target === selectedTransformTarget || !objectFilter.isEmpty || globalLayerVisible.detections) return true
+  if (homePicked === null) return homeLabels.length === 0
+  const scanId = scanForObject(target)?.manifest.scanId
+  return scanId !== undefined && deskRoomScans.has(scanId)
+}
+
+function roomOfThing(target: THREE.Object3D): string | null {
+  const scan = scanForObject(target)?.manifest
+  return scan ? homeRoomOf(scan, new Set(homeRooms().map((room) => room.id))) : null
+}
+
+/** Whether a thing's box or stand-in model is drawn: with Bounds on, and for the one that is picked. */
+function shapeDrawn(target: THREE.Object3D): boolean {
+  return DESK_ON && (globalLayerVisible.detections || target === shapeOf)
+}
+
+function drawPickedShape(): void {
+  const picked = selectedTransformTarget && selectedTransformTarget.userData['scope'] !== 'scan-root' ? selectedTransformTarget : null
+  if (picked === shapeOf) return
+  const before = shapeOf
+  shapeOf = picked
+  if (before) drawThing(before, shapeDrawn(before))
+  if (picked) drawThing(picked, true)
+}
+
+/** Turns the view to a box, from the side it is looked at now, so the turn is the shortest one. */
+function lookAt(box: Box): void {
+  onResize()
+  const heading = { x: controls.target.x - camera.position.x, z: controls.target.z - camera.position.z }
+  glide.to(fitPose(box, freeLens(), heading.x || heading.z ? heading : undefined))
 }
 
 /** A thing as the view's sheet reads it. */
@@ -10058,7 +10169,8 @@ function placeHomeLabels(width: number, height: number): ScreenBox[] {
   for (const label of homeLabels) {
     const at = label.at()
     if (at) projected.copy(at).project(camera)
-    const off = !at || projected.z > 1 || projected.x < -1 || projected.x > 1 || projected.y < -1 || projected.y > 1
+    // In the editor the picked room's name is in the corner of the view.
+    const off = !at || (DESK_ON && label.id === homePicked) || projected.z > 1 || projected.x < -1 || projected.x > 1 || projected.y < -1 || projected.y > 1
     label.el.classList.toggle('is-hidden', off)
     if (off) continue
     const x = (projected.x * 0.5 + 0.5) * width
@@ -10073,8 +10185,10 @@ function placeHomeLabels(width: number, height: number): ScreenBox[] {
 /** Picks a room: it stays at full strength and the others' dots drop to 60%. Null puts them all back. */
 function pickHomeRoom(id: string | null): void {
   homePicked = id
+  deskRoomScans.clear()
   for (const { room, scanIds } of HOME_VIEW_ON ? homeViewRooms() : viewRooms()) {
     const dim = id !== null && room.id !== id
+    if (room.id === id) for (const scanId of roomStandsOn(scanIds)) deskRoomScans.add(scanId)
     for (const scanId of scanIds) for (const cloud of loadedScans.get(scanId)?.points ?? []) dimHomePoints(cloud, dim)
   }
   for (const label of homeLabels) {
@@ -10147,11 +10261,7 @@ function goToRoom(id: string | null, remember = true): void {
   pickHomeRoom(id)
   if (room) selectScan(room.scanIds[0]!, false, false, false)
   const box = room ? scansBox(roomStandsOn(room.scanIds)) : placeBox()
-  if (!box) return
-  // From the side it is looked at now, so the turn is the shortest one.
-  const heading = { x: controls.target.x - camera.position.x, z: controls.target.z - camera.position.z }
-  onResize()
-  glide.to(fitPose(box, freeLens(), heading.x || heading.z ? heading : undefined))
+  if (box) lookAt(box)
 }
 
 /** The room the editor is in: in the corner of the view with the way back to the whole place, and lit in the tree. */
@@ -10187,7 +10297,10 @@ function deskReady(): void {
   drawHomeLabels()
   const asked = requestedRoomId
   requestedRoomId = null
-  if (asked) goToRoom(asked, false)
+  // The first view of a place is all of it, at once. A scan the address asks for has been framed already.
+  if (asked && deskRooms().some(({ room }) => room.id === asked)) goToRoom(asked, false)
+  else if (homeLabels.length > 0 && !query.has('scan')) goToRoom(null, false)
+  glide.finish()
 }
 
 /** A room's own 3D view, or its line-up page (A26): on its newest scan, as Home's Look around opens one room. */
