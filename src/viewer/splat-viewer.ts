@@ -17,21 +17,47 @@
  * landed.)
  */
 import * as THREE from 'three'
-import type { SplatMesh } from '@sparkjsdev/spark'
+import type { SplatEdit, SplatEditSdf, SplatMesh } from '@sparkjsdev/spark'
 
 let sparkModule: typeof import('@sparkjsdev/spark') | undefined
-const scenesWithSpark = new WeakSet<THREE.Scene>()
+const sparkCuts = new WeakMap<THREE.Scene, { edit: SplatEdit; plane: SplatEditSdf }>()
+const pendingCuts = new WeakMap<THREE.Scene, number>()
+
+/** Spark's shader ignores Three's clipping planes. A scene edit cuts every splat layer, including new 4D frames. */
+export function setSplatCut(scene: THREE.Scene, height: number | null): void {
+  const cut = sparkCuts.get(scene)
+  if (height === null) {
+    pendingCuts.delete(scene)
+    cut?.edit.removeFromParent()
+  } else if (cut) {
+    cut.plane.position.y = height
+    if (!cut.edit.parent) scene.add(cut.edit)
+  } else {
+    // Plan can open before Spark's first decode. Don't load its worker bundle just to draw an ordinary plan.
+    pendingCuts.set(scene, height)
+  }
+}
 
 /** Attach the compositor when the scene receives its first decoded splat. */
-export function attachSparkRenderer(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
-  if (scenesWithSpark.has(scene)) return
-  if (!sparkModule) throw new Error('Load a splat before attaching the Spark renderer')
-  const spark = new sparkModule.SparkRenderer({ renderer })
+export function attachSparkRenderer(renderer: THREE.WebGLRenderer, scene: THREE.Scene, api = sparkModule): void {
+  if (sparkCuts.has(scene)) return
+  if (!api) throw new Error('Load a splat before attaching the Spark renderer')
+  const spark = new api.SparkRenderer({ renderer })
   spark.name = 'spark-renderer'
   // Spark's compositor mesh draws the splats. Its own triangles are not scene geometry.
   spark.raycast = () => {}
   scene.add(spark)
-  scenesWithSpark.add(scene)
+  const edit = new api.SplatEdit({ name: 'plan-splat-cut' })
+  const plane = new api.SplatEditSdf({ type: api.SplatEditSdfType.PLANE, opacity: 0 })
+  // The edit affects negative local Z. Rotate that half-space to positive world Y, above the plan.
+  plane.rotation.x = Math.PI / 2
+  edit.add(plane)
+  sparkCuts.set(scene, { edit, plane })
+  const pending = pendingCuts.get(scene)
+  if (pending !== undefined) {
+    pendingCuts.delete(scene)
+    setSplatCut(scene, pending)
+  }
 }
 
 export interface LoadedSplat {

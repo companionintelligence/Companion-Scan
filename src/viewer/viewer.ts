@@ -75,12 +75,14 @@ import { readPlaceInventory } from '../ui/server-library.ts'
 import { thingTitle } from '../ui/fp/walk-copy.ts'
 import {
   chipWords,
+  coversFloorTile,
   homeViewWanted,
   lineUpWanted,
   namedThingIds,
   needleRad,
   onTiles,
   percentileBox,
+  placementScanId,
   placePlanRooms,
   roomsApart,
   planNeedleDeg,
@@ -1797,6 +1799,10 @@ function selectActiveProject(projectId: string): void {
 
 /** Shows a place, whole or on one of its rooms, with nothing else picked. The address and the history are the caller's. */
 function openPlace(projectId: string, roomId: string | null = null): void {
+  // Room ids, floor ids and checked scans all belong to a single place.
+  scanChoice = 'all'
+  tickedScans.clear()
+  deskFloor = null
   activeProjectId = projectId
   requestedRoomId = roomId
   homePicked = null
@@ -2219,7 +2225,19 @@ async function readThingPhotos(): Promise<void> {
 function openThingRow(row: CatalogueRow, roomId: string): void {
   endMove('back')
   photoInventory.close()
-  if (roomId !== homePicked && deskRooms().some((entry) => entry.room.id === roomId)) goToRoom(roomId)
+  // Find searches the whole place. The current drawing can omit the result's
+  // floor or room, so navigate by the catalogue before inspecting visibility.
+  if (roomId !== homePicked) goToRoom(roomId)
+  const scan = world?.scans.find((candidate) => candidate.scanId === row.item.scanId)
+  if (DESK_ON && scan && !scanChosen(scan) && (scanChoice === 'ticked' || scanChoice === 'newest')) {
+    if (scanChoice === 'newest') {
+      tickedScans.clear()
+      for (const candidate of world?.scans ?? []) if (scanChosen(candidate)) tickedScans.add(candidate.scanId)
+      scanChoice = 'ticked'
+    }
+    tickedScans.add(scan.scanId)
+    drawChosenScans()
+  }
   panels.letGo()
   closeSheets()
   openedRow = row.item.id
@@ -2812,8 +2830,10 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
 
   worldGroup.add(root)
   const visible = previous?.loaded ? previous.visible : scanChosen(scan)
-  root.visible = scanRendered({ visible })
+  const offFloor = outsideDeskFloor(scan)
+  root.visible = scanRendered({ visible, offFloor })
   loadedScans.set(scan.scanId, {
+    offFloor,
     manifest: scan,
     root,
     layerNodes,
@@ -4050,8 +4070,10 @@ function ensureScanRootInWorld(scan: ScanManifest): THREE.Group | null {
   // So Show's choice of scans, which is what a person sees and can change, is
   // the source of truth.
   const visible = scanChosen(scan)
-  root.visible = scanRendered({ visible })
+  const offFloor = outsideDeskFloor(scan)
+  root.visible = scanRendered({ visible, offFloor })
   loadedScans.set(scan.scanId, {
+    offFloor,
     manifest: scan,
     root,
     layerNodes: existing?.layerNodes ?? new Map(),
@@ -5674,7 +5696,7 @@ function placeObjectAt(ndx: number, ndy: number): void {
     target = { scanId: owner.manifest.scanId, position: { x: local.x, y: local.y, z: local.z } }
   } else {
     const ray = addTool.rayAt(ndx, ndy, camera)
-    const scan = (planOn ? scanUnder(ray) : null) ?? scanToAddTo()
+    const scan = scanToAddTo(planOn ? scanUnder(ray) : [])
     const floor = scan ? rayOnScanFloor(ray, scan.root, scanMapData(scan.root).floorY ?? 0) : null
     if (scan && floor) target = { scanId: scan.manifest.scanId, position: { x: floor.x, y: floor.y, z: floor.z } }
   }
@@ -7791,6 +7813,10 @@ const poseNow = (): CameraPose => ({ position: camera.position.toArray(), target
 /** Turns Plan on or off. `turn` is off when what asked for it turns the view itself. */
 function setPlan(on: boolean, turn = true): void {
   if (planOn === on || !scene) return
+  // Plan flattens points onto the floor. A measurement cannot mix those
+  // coordinates with a point picked at its real height in 3D.
+  if (measure.active) measure.clear()
+  if (areaMeasure.active) areaMeasure.clear()
   planOn = on
   controls.enableRotate = !on
   controls.mouseButtons.LEFT = on ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE
@@ -7907,27 +7933,26 @@ function showFloorPlan(scanId: string, on: boolean): void {
   })
 }
 
-/** The scan Add a thing puts one in where the click hits nothing: the picked one, else the only one drawn. */
-function scanToAddTo(): LoadedScan | null {
-  const picked = selectedScanId ? loadedScans.get(selectedScanId) : undefined
-  if (picked?.loaded) return picked
-  const drawn = [...loadedScans.values()].filter((loaded) => loaded.loaded && scanRendered(loaded))
-  return drawn.length === 1 ? drawn[0]! : null
+/** Where Add a thing can place an object when the ray misses the 3D surfaces. */
+function scanToAddTo(under: readonly string[]): LoadedScan | null {
+  const drawn = [...loadedScans].filter(([, scan]) => scan.loaded && scanRendered(scan)).map(([id]) => id)
+  const id = placementScanId(drawn, selectedScanId, under)
+  return id ? loadedScans.get(id) ?? null : null
 }
 
-/** The scan whose floor a ray comes down on, by its rooms' tiles. */
-function scanUnder(ray: THREE.Ray): LoadedScan | null {
+/** A room (especially the no-room group) can contain several scans with different footprints. */
+function scanUnder(ray: THREE.Ray): string[] {
   const at = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -planFloor()), new THREE.Vector3())
-  if (!at) return null
+  if (!at) return []
+  const hits: string[] = []
   for (const { room, scanIds } of deskRooms()) {
     const on = room.id === NO_ROOM_ID ? scanIds : roomStandsOn(scanIds)
-    const tiles = roomFloor(room.id, on)
-    if (!tiles) continue
-    const col = Math.floor((at.x - tiles.originX) / FOOTPRINT_TILE_M)
-    const row = Math.floor((at.z - tiles.originZ) / FOOTPRINT_TILE_M)
-    if (col >= 0 && col < tiles.cols && row >= 0 && row < tiles.rows) return loadedScans.get(on[0]!) ?? null
+    for (const id of on) {
+      const tiles = roomFloor(on.length === 1 ? room.id : `scan:${id}`, [id])
+      if (coversFloorTile(tiles, at.x, at.z)) hits.push(id)
+    }
   }
-  return null
+  return hits
 }
 
 // ─── Show (./show-menu.ts) ───────────────────────────────────────────────────
@@ -9985,13 +10010,18 @@ function goToRoom(id: string | null, remember = true): void {
   const listed = id === null ? null : panelState().rooms.find((room) => room.id === id)
   if (listed === undefined) return
   if (listed?.floor) showFloor(listed.floor)
-  // A room nobody has scanned, or whose scans are still loading, is gone to in the panel alone.
-  const room = id === null ? null : deskRooms().find((entry) => entry.room.id === id)
   const moved = id !== homePicked
   if (remember && moved) placeHistory.visitRoom(id)
   openedRow = null
   picked = null
-  pickHomeRoom(id)
+  // Only this room follows navigation in both directions. Redraw before
+  // looking up the destination so a hidden room can become the focus.
+  if (DESK_ON && moved && scanChoice === 'room') {
+    homePicked = id
+    drawChosenScans()
+  } else pickHomeRoom(id)
+  // An empty or still-loading room opens in the panel alone.
+  const room = id === null ? null : deskRooms().find((entry) => entry.room.id === id)
   if (room) selectScan(room.scanIds[0]!, false)
   if (moved) {
     if (remember) panels.letGo()
@@ -11018,12 +11048,18 @@ window.addEventListener('keydown', (event) => {
 /** The floor the view and the plan show, in a place with two or more. */
 let deskFloor: string | null = null
 
+// Late arrivals and replacement models must obey the same floor filter.
+function outsideDeskFloor(scan: ScanManifest): boolean {
+  if (!DESK_ON || deskFloor === null || !scan.areaId) return false
+  const floor = floorOf(currentProject, scan.areaId)
+  return floor !== null && floor !== deskFloor
+}
+
 function showFloor(id: string): void {
   if (deskFloor === id) return
   deskFloor = id
   for (const loaded of loadedScans.values()) {
-    const floor = loaded.manifest.areaId ? floorOf(currentProject, loaded.manifest.areaId) : null
-    loaded.offFloor = floor !== null && floor !== id
+    loaded.offFloor = outsideDeskFloor(loaded.manifest)
     loaded.root.visible = scanRendered(loaded)
   }
   applyLayerVisibility()
