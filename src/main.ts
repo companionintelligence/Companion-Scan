@@ -96,6 +96,7 @@ import {
   whenFramesSettled,
   type FrameSyncOutcome,
 } from './project/frame-sync.ts'
+import { placeOfThisPhone } from './project/place-list.ts'
 import type { CalibrationReferencePhoto, PlaceArea, RoomPlanRoom, ScanReviewStatus, ScenePlane, Vec3 } from './world/types'
 import { AROverlay } from './ui/overlay'
 import { startFrameLoop } from './ui/frame-loop.ts'
@@ -737,6 +738,8 @@ async function main() {
         sessionScanEntry = null
         rememberPlaceSelection(project?.projectId ?? null)
       },
+      // Not under a walk, which keeps the place it started in.
+      placeToOpen: async (places) => (startPressed || startSpent || !mayOpenPlace() ? null : placeOfThisPhone(projectStore, places)),
       noServer: appHasNoServer,
       server: () => ({ online: navigator.onLine, addressCanChange: isNativeShell(), address: scanServerOrigin() }),
       checkServer: () => checkServer(scanServerOrigin()),
@@ -4157,16 +4160,37 @@ function revealDownloadLink(uploadedFilename: string): void {
 }
 
 async function resolveInitialProject(projectStore: ProjectStore): Promise<Project | null> {
-  return resolveInitialPlace({
+  const list = await fetchPlaceList()
+  const startOn = (storedSelection: string | null) => resolveInitialPlace({
     store: projectStore,
-    list: await fetchPlaceList(),
+    list,
     queryProject: new URLSearchParams(location.search).get('project'),
-    // This tab's choice first, then the place Home showed when the app was last open (rememberPlaceSelection). Either is
-    // restored only when the server lists it, so a value some older build left names nothing (FN-015).
-    storedSelection: storedPlaceSelection(),
+    // Restored only when the server lists it, so a value some older build left names nothing (FN-015).
+    storedSelection,
     // A helper's link names a place for one walk: this phone keeps the place it had.
     onQueryChoice: (projectId) => { if (helperProjectId === null) rememberPlaceSelection(projectId) },
   })
+  // This tab's choice first, then the place Home showed when the app was last open (rememberPlaceSelection).
+  const chosen = await startOn(storedPlaceSelection())
+  if (chosen || !list.ok || !mayOpenPlace()) return chosen
+  // None is kept: versions before wave 29 kept it for the tab alone. Or the kept one is gone from the server.
+  const own = await placeOfThisPhone(projectStore, list.places)
+  if (!own) return null
+  rememberPlaceSelection(own.projectId)
+  return startOn(JSON.stringify({ projectId: own.projectId }))
+}
+
+/**
+ * Whether Home may open a place nobody chose. Not on a helper's link. Nor when "no place" is what is kept, by the first
+ * run's Start, on a phone back from a helper's link or after the last place was deleted.
+ */
+function mayOpenPlace(): boolean {
+  if (helperProjectId !== null) return false
+  try {
+    return (JSON.parse(storedPlaceSelection() ?? '{}') as { projectId?: string | null }).projectId !== null
+  } catch {
+    return true
+  }
 }
 
 /** The place selection this tab holds, else the one kept from the app's last open. */
@@ -4573,7 +4597,13 @@ function fixToGeoPose(fix: GeoFix | null): NonNullable<Project['geoPose']> {
 /** Home after a walk: a fresh page, as it was opened. A helper's goes to this phone's own Home, not back to the question. */
 function reopenHome(): void {
   if (helperProjectId === null) window.location.reload()
-  else window.location.replace('/')
+  else leaveHelper()
+}
+
+/** To this phone's own Home. With no place kept there, "no place" is: Home never opens the one it helped with by itself. */
+function leaveHelper(): void {
+  if (storedPlaceSelection() === null) rememberPlaceSelection(null)
+  window.location.replace('/')
 }
 
 /**
@@ -4581,15 +4611,14 @@ function reopenHome(): void {
  * wants a sign-in gets one, which comes back to this address (src/shared/sign-in-link.ts), and anything else is said.
  */
 async function askHelper(place: Project | null, walk: () => void): Promise<void> {
-  const leave = (): void => { window.location.replace('/') }
   if (place?.projectId === helperProjectId) {
-    openHelperAsk(document, { place: place.name, server: serverName(new URL(apiUrl('/'), location.href).href), start: walk, leave })
+    openHelperAsk(document, { place: place.name, server: serverName(new URL(apiUrl('/'), location.href).href), start: walk, leave: leaveHelper })
     return
   }
   const read = await readPlaces()
   const problem = read.ok || read.problem === 'no-server' ? 'missing' : read.problem
   if (problem === 'sign-in') location.assign(apiUrl(signInHref()))
-  else openHelperProblem(document, problemCopy(problem, navigator.onLine === false), leave)
+  else openHelperProblem(document, problemCopy(problem, navigator.onLine === false), leaveHelper)
 }
 
 function rememberPlaceSelection(projectId: string | null): void {
@@ -4598,7 +4627,7 @@ function rememberPlaceSelection(projectId: string | null): void {
     sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, value)
     localStorage.setItem(PLACE_SELECTION_SESSION_KEY, value)
   } catch {
-    // Storage blocked: the app opens on the place the server lists first next time.
+    // Storage blocked: the next visit opens on what placeOfThisPhone finds.
   }
 }
 

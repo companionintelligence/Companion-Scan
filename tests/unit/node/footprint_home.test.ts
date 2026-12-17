@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homeModel, leadScan, MODEL_BUILD_JOBS, NO_ROOM_ID, scanLinedUp, type HomeModel, type HomeRoom } from '../../../src/project/home-model.ts'
-import { createPlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../../src/project/place-list.ts'
+import { createPlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, placeOfThisPhone, UNASSIGNED_PLACE_ID } from '../../../src/project/place-list.ts'
 import type { PendingFrameRecord } from '../../../src/project/project-store.ts'
 import { mountHome, type HomeHandlers, type HomeState } from '../../../src/ui/fp/home.ts'
 import {
@@ -54,6 +54,7 @@ test('Home says what A06 and A07 say', () => {
     noServer: 'No server yet. Scans stay on this phone and nothing gets named.',
     connect: 'Connect',
     noRooms: 'No rooms yet',
+    choosePlace: 'Choose a place',
     emptyPlan: 'Each room you scan joins this plan.',
     lookAround: 'Look around in 3D',
     trayHeading: 'Not lined up yet',
@@ -394,6 +395,32 @@ test('offline, the list is the phone\'s copy, with the frame calibrated here', a
   assert.deepEqual(none, { places: [], offline: true, failure: { status: null } }, 'nothing that reads as an answer came')
   const refused = await listPlaces(null, async () => ({ ok: false, places: [], failure: { status: 401 } }))
   assert.deepEqual(refused.failure, { status: 401 }, 'a status the server gave is kept, so Home can say it asks for a sign-in')
+})
+
+test('with no place kept, the phone opens the one its latest scan is in, else the account\'s only place', async () => {
+  const shared = (id: string, role: string) => ({ ...place(id, id), access: { owned: false, role } }) as unknown as Project
+  /** The phone's scans by place, newest first, as `ProjectStore.listScans` gives them. */
+  const scans = (kept: Record<string, number[]>) => ({
+    listScans: async (id: string) => (kept[id] ?? []).map((capturedAt) => ({ capturedAt })),
+  }) as never
+  const opens = async (kept: Record<string, number[]>, places: Project[]) => (await placeOfThisPhone(scans(kept), places))?.projectId ?? null
+  const both = [place('home', 'Home'), place('workshop', 'Workshop')]
+
+  assert.equal(await opens({ home: [30, 10], workshop: [40, 5] }, both), 'workshop')
+  assert.equal(await opens({ home: [50, 10], workshop: [40, 5], gone: [90] }, both), 'home', 'a place the server no longer lists is not one to open')
+  assert.equal(await opens({}, both), null, 'the list\'s order says nothing of which is meant')
+  assert.equal(await opens({}, [place('home', 'Home')]), 'home')
+  assert.equal(await opens({ [UNASSIGNED_PLACE_ID]: [90] }, [place(UNASSIGNED_PLACE_ID, 'Default'), place('home', 'Home')]), 'home', 'where unplaced scans are filed is not a place')
+  assert.equal(await opens({}, [place(UNASSIGNED_PLACE_ID, 'Default')]), null)
+
+  assert.equal(await opens({}, [shared('corner', 'editor')]), null, 'a place someone shared is opened by hand the first time')
+  assert.equal(await opens({ corner: [1] }, [shared('corner', 'editor'), place('home', 'Home')]), 'corner', 'and by itself once this phone scanned in it')
+  assert.equal(await opens({ corner: [1] }, [shared('corner', 'viewer')]), null, 'never one this account can only look at')
+  assert.equal(await opens({}, [shared('corner', 'editor'), place('home', 'Home')]), 'home')
+
+  const broken = { listScans: () => Promise.reject(new Error('no storage')) } as never
+  assert.equal((await placeOfThisPhone(broken, [place('home', 'Home')]))?.projectId, 'home', 'storage that can\'t be read leaves the only place')
+  assert.equal((await placeOfThisPhone(null, [place('home', 'Home')]))?.projectId, 'home')
 })
 
 test('a room that goes to the server with a scan is in its place, online and offline and not in the phone\'s copy', async () => {

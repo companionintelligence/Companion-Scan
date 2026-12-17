@@ -53,8 +53,14 @@ Move for older scans that have no place. Scan a room starts the walk in the plac
   sheet asks for no position, so a place made with no fix has none until Place settings (0005).
 - The place Home shows is the scanner's selected place (`selectedProject`), written as today under
   `PLACE_SELECTION_SESSION_KEY` in sessionStorage and now also in localStorage, so the app opens on the same place
-  after it is closed. `resolveInitialPlace` restores it only when the server lists it, as before. With no place,
-  Home shows Home with No rooms yet, and the walk names no place (decision 2: the first save creates Home).
+  after it is closed. `resolveInitialPlace` restores it only when the server lists it, as before. With nothing kept (the
+  versions before this wave kept it for the tab alone) or the kept place gone, Home opens the place this phone's latest
+  scan is in, else the only place that is the account's own (`placeOfThisPhone`, `src/project/place-list.ts`). It never
+  goes by the list's order: with several places and no scan in any of them, Home says Choose a place (words the design
+  has no state for). A kept
+  `projectId: null` (the first run's Start, a phone back from a helper's link, the last place deleted) opens none. With
+  no place on the server, Home shows Home with No rooms yet. The walk then names no place (decision 2: the first save
+  creates Home).
 - What Home says about a place comes from `GET /projects/:id/world` (the `WorldProject` the server library already
   reads):
   - Rooms are the place's areas that are not its `'site'` area and hold a scan, in the order the place lists them.
@@ -167,6 +173,8 @@ and the registry the server keeps. No migration: a place without it reads as bef
 
 - [x] Given an onboarded install with a place, when the app opens, then Home shows that place's rooms and Scan a room
   starts the walk in it with no sheet.
+- [x] Given an onboarded install that kept no place, when the app opens on a server with places, then Home shows the place
+  the phone last scanned in, or the only one, or asks for one.
 - [x] Given the place switcher, when New place is saved with a name and a type, then Home shows the new place with
   No rooms yet.
 - [x] Given a phone that can't scan as you walk, then the pinned button reads Use a tripod and Whole home and Object
