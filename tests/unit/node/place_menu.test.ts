@@ -1,0 +1,113 @@
+/**
+ * The editor's place menu (src/viewer/place-menu.ts) and the history it leaves (src/viewer/place-history.ts).
+ *
+ * Run: node --test tests/unit/node/place_menu.test.ts
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { placeMenuView } from '../../../src/viewer/place-menu.ts'
+import { createPlaceHistory, placeAddress } from '../../../src/viewer/place-history.ts'
+import type { Project } from '../../../src/world/types.ts'
+
+const at = (projectId: string, name: string, more: Partial<{ lat: number; lng: number; address: string; scanCount: number }> = {}) =>
+  ({ projectId, name, lat: null, lng: null, address: null, scanCount: 1, ...more })
+const project = (projectId: string, rooms: number, more: Partial<Project> = {}) =>
+  ({ projectId, name: projectId, areas: [{ areaId: 'ground', name: 'Ground', kind: 'floor' }, ...Array.from({ length: rooms }, (_, n) => ({ areaId: `r${n}`, name: `Room ${n}`, kind: 'room' }))], ...more }) as unknown as Project
+
+test('the open place is first, then the ones at its address and the ones near it, then the rest by name', () => {
+  const view = placeMenuView(
+    [
+      at('z', 'Zoo'),
+      at('far', 'Attic', { lat: 51.6, lng: -0.1 }),
+      at('near', 'Shed', { lat: 51.5001, lng: -0.1 }),
+      at('same', 'Workshop', { address: ' 1 Maple Row ' }),
+      at('home', 'Home', { lat: 51.5, lng: -0.1, address: '1 maple row' }),
+    ],
+    [project('home', 5), project('same', 0), project('near', 1), project('far', 2), project('z', 1)],
+    'home',
+  )
+  assert.deepEqual(view.own.map((row) => [row.name, row.meta, row.current]), [
+    ['Home', '5 rooms.', true],
+    ['Workshop', 'No rooms yet Same address.', false],
+    ['Shed', '1 room. 11 m away.', false],
+    ['Attic', '2 rooms.', false],
+    ['Zoo', '1 room.', false],
+  ])
+  assert.deepEqual([view.shared, view.older], [[], null])
+})
+
+test('places shared with the account are apart, with what it may do there', () => {
+  const view = placeMenuView(
+    [at('mine', 'Home'), at('shop', 'Corner shop')],
+    [project('mine', 1, { access: { owned: true, role: 'owner' } }), project('shop', 2, { access: { owned: false, role: 'viewer' } })],
+    'mine',
+  )
+  assert.deepEqual(view.own.map((row) => row.name), ['Home'])
+  assert.deepEqual(view.shared.map((row) => [row.name, row.meta, row.role]), [['Corner shop', '2 rooms.', 'Can look']])
+})
+
+test('scans no place holds are one row, there only when there are some or it is open', () => {
+  const places = (scanCount: number) => [at('proj-default', 'Unassigned', { scanCount }), at('home', 'Home')]
+  assert.equal(placeMenuView(places(0), [], 'home').older, null)
+  assert.equal(placeMenuView(places(1), [], 'home').older?.name, '1 older scan not in a place')
+  assert.deepEqual(placeMenuView(places(0), [], 'proj-default').older, { projectId: 'proj-default', name: 'Scans not in a place', meta: '', current: true })
+})
+
+test('an address names one place, and keeps the link\'s token', () => {
+  assert.equal(
+    placeAddress('https://scan.local/editor?world=project-old&token=t&scan=s&frame=f&edit=1&debug=1', 'new'),
+    'https://scan.local/editor?token=t&debug=1&project=new',
+  )
+})
+
+/** A browser's history of one page, with Back and Forward as a person presses them. */
+function browser(href: string) {
+  const entries: Array<{ state: unknown; href: string }> = [{ state: null, href }]
+  let index = 0
+  let listener: (event: unknown) => void = () => {}
+  const win = {
+    location: { get href() { return entries[index]!.href } },
+    history: {
+      get state() { return entries[index]!.state },
+      pushState(state: unknown, _title: string, next: string) { entries.splice(index + 1, Infinity, { state, href: next }); index += 1 },
+      replaceState(state: unknown) { entries[index]!.state = state },
+      go(delta: number) { index += delta; listener({ state: entries[index]!.state }) },
+    },
+    addEventListener(_type: string, handler: (event: unknown) => void) { listener = handler },
+  }
+  return { win: win as unknown as Parameters<typeof createPlaceHistory>[1], go: (delta: number) => win.history.go(delta), href: () => entries[index]!.href }
+}
+
+function editor(page: ReturnType<typeof browser>, first: string) {
+  const state = { place: first, opened: [] as string[], mayLeave: true, asked: 0 }
+  const open = (place: string) => { state.place = place; state.opened.push(place) }
+  const history = createPlaceHistory({ current: () => state.place, mayLeave: () => { state.asked += 1; return state.mayLeave }, open }, page.win)
+  return { state, pick: (place: string) => { history.visit(place); open(place) } }
+}
+
+test('Back returns to the place before, under the address it was opened with, and Forward goes on', () => {
+  const page = browser('https://scan.local/editor?world=project-a')
+  const { state, pick } = editor(page, 'a')
+  pick('b')
+  pick('c')
+  assert.equal(page.href(), 'https://scan.local/editor?project=c')
+  page.go(-1)
+  assert.deepEqual([state.place, page.href()], ['b', 'https://scan.local/editor?project=b'])
+  page.go(-1)
+  assert.deepEqual([state.place, page.href()], ['a', 'https://scan.local/editor?world=project-a'])
+  page.go(2)
+  assert.equal(state.place, 'c')
+})
+
+test('Back asks about unsaved changes, and Cancel keeps the place and its address', () => {
+  const page = browser('https://scan.local/editor?project=a')
+  const { state, pick } = editor(page, 'a')
+  pick('b')
+  pick('c')
+  state.mayLeave = false
+  page.go(-2)
+  assert.deepEqual([state.place, page.href(), state.asked], ['c', 'https://scan.local/editor?project=c', 1])
+  state.mayLeave = true
+  page.go(-1)
+  assert.equal(state.place, 'b')
+})

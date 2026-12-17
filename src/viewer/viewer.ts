@@ -95,6 +95,8 @@ import { FOOTPRINT_TILE_M } from '../capture/footprint-tiles'
 import { scaleBarLabel, scaleBarNote } from './scale-bar'
 import { collectDetections, drawThing, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
+import { createPlaceHistory } from './place-history'
+import { drawPlaceMenu, placeMenuView } from './place-menu'
 import { createGeoPlacementMap } from './geo-placement-map'
 import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
@@ -154,9 +156,8 @@ import { createMoveMode, type MoveMode } from './move-mode'
 import { createScanHealthPanel, type ScanHealthPanel, type HealthAction } from './scan-health-panel'
 import { editorScanFindings, findLikelyDuplicates, hasMeasuredBox, healthObject, objectFindings, type Aabb, type HealthObject, type HealthRow } from './scan-health'
 import { latestSettledJobs, type CaptureReview, type CaptureReviewFinding } from '../shared/capture-review'
-import { NARROW_LAYOUT_QUERY, SHEET_LAYOUT_QUERY } from './editor-layout'
 import { jobRowMarkup } from './job-row'
-import { distanceM, matrixTranslation, originDecalPlan, transformPoint } from '../world/geo'
+import { matrixTranslation, originDecalPlan, transformPoint } from '../world/geo'
 import { mirroredPlacementCount, placementFlagHtml, worldReadoutHtml } from './georef-hud'
 import { placeFrameToScene, placeFrameToSceneFor, sessionToProjectOfPlacement } from '../world/georef'
 import { objectEarthFrame } from '../world/object-earth'
@@ -214,7 +215,7 @@ import { conflictCopy, readRefusalReply, type RefusalReply } from './edit-confli
 import { EditBases } from './edit-bases.ts'
 import { signedHref, signedMediaUrl, signedWsUrl } from '../shared/url-token.ts'
 import { mountShellMenu } from './shell-menu'
-import { arrangeEditorLayout } from './editor-layout'
+import { arrangeEditorLayout, keptSidebarTab, NARROW_LAYOUT_QUERY, nameSidebarTab, SHEET_LAYOUT_QUERY } from './editor-layout'
 import { applyLocalToWorld, newestPlace, previewScanGlb, readScanSource, requestScanFile, scanFilePath, scanLoadFailureText, splatLoadFailureText, errorWords, isMissingFile, unassignedWorldWithNewestScan, worldSlugFrom, standAt, type ScanAccess } from './world-rules'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
 import {
@@ -1424,7 +1425,7 @@ async function loadWorldProject(): Promise<void> {
     renderLayerPanel()
     if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
     renderProjectHierarchyEditor()
-    renderProjectSwitcher()
+    renderPlaceMenu()
     renderThingsPanel()
     void geoMap.updatePins(projectLocations, activeProjectId)
     void loadShareLinks()
@@ -1582,15 +1583,24 @@ function unsavedChangeCount(): number {
   return unsavedChanges(editSaves, stitch?.unsaved().map((object) => object.uuid) ?? [])
 }
 
+/** The question a switch of places asks first: it drops the edits that have not reached the server, a move not saved too. */
+function leavesUnsaved(): boolean {
+  const unsaved = unsavedChangeCount()
+  return unsaved === 0 || window.confirm(`${unsaved} ${unsaved === 1 ? 'change is' : 'changes are'} not saved. Switch Places anyway?`)
+}
+
 function selectActiveProject(projectId: string): void {
   if (projectId === activeProjectId) {
     geoMap.close()
     return
   }
-  // A switch drops the edits that have not reached the server. Ask first; cancel keeps this Place.
-  // A move that was not saved is dropped by the reload too.
-  const unsaved = unsavedChangeCount()
-  if (unsaved > 0 && !window.confirm(`${unsaved} ${unsaved === 1 ? 'change is' : 'changes are'} not saved. Switch Places anyway?`)) return
+  if (!leavesUnsaved()) return
+  placeHistory.visit(projectId)
+  openPlace(projectId)
+}
+
+/** Shows a place, with nothing picked. The address and the browser's history are the caller's. */
+function openPlace(projectId: string): void {
   activeProjectId = projectId
   followsNewestScan = false
   selectedScanId = null
@@ -1599,87 +1609,33 @@ function selectActiveProject(projectId: string): void {
   // Move mode was turned on for something in this Place, not for what the next one selects by itself.
   moveMode?.exit()
   hideInspectorOnly()
-  const nextUrl = new URL(location.href)
-  nextUrl.searchParams.set('project', projectId)
-  history.replaceState(null, '', nextUrl)
   geoMap.close()
   void loadWorldProject()
 }
 
-function projectDistanceMeters(a: ProjectLocationEntry, b: ProjectLocationEntry): number | null {
-  if (a.lat === null || a.lng === null || b.lat === null || b.lng === null) return null
-  return distanceM(
-    { lat: a.lat, lng: a.lng, altitudeM: null, bearing: null, accuracyM: null },
-    { lat: b.lat, lng: b.lng, altitudeM: null, bearing: null, accuracyM: null },
-  )
+// Back and Forward go between the places opened here. The unsaved changes question stands: Cancel keeps this one.
+const placeHistory = createPlaceHistory({
+  current: () => activeProjectId,
+  mayLeave: leavesUnsaved,
+  open: openPlace,
+})
+
+/** The places in the top bar's menu (./place-menu.ts). Picking one closes the menu; the open one's row does only that. */
+function renderPlaceMenu(): void {
+  const list = document.getElementById('place-menu-list')
+  if (!list) return
+  drawPlaceMenu(list, placeMenuView(projectLocations, knownProjects, activeProjectId), (projectId) => {
+    closePlaceMenu()
+    selectActiveProject(projectId)
+  })
 }
 
-function normalizedAddress(address: string | null): string | null {
-  const value = address?.trim().toLocaleLowerCase()
-  return value || null
-}
-
-function renderProjectSwitcher(): void {
-  const root = document.getElementById('project-switcher')
-  const nearbyList = document.getElementById('nearby-projects-list')
-  const otherList = document.getElementById('other-projects-list')
-  const nearbyCount = document.getElementById('nearby-project-count')
-  const otherCount = document.getElementById('other-project-count')
-  if (!root || !nearbyList || !otherList || !nearbyCount || !otherCount) return
-
-  const active = projectLocations.find(project => project.projectId === activeProjectId) ?? null
-  const activeAddress = normalizedAddress(active?.address ?? null)
-  const candidates = projectLocations.filter(project => project.projectId !== activeProjectId)
-  const nearby = candidates
-    .map(project => {
-      const distance = active ? projectDistanceMeters(active, project) : null
-      const sameAddress = Boolean(activeAddress && activeAddress === normalizedAddress(project.address))
-      return { project, distance, sameAddress }
-    })
-    .filter(item => item.sameAddress || (item.distance !== null && item.distance <= 50))
-    .sort((a, b) => Number(b.sameAddress) - Number(a.sameAddress) || (a.distance ?? Infinity) - (b.distance ?? Infinity))
-  const nearbyIds = new Set(nearby.map(item => item.project.projectId))
-  const other = candidates
-    .filter(project => !nearbyIds.has(project.projectId))
-    .sort((a, b) => a.name.localeCompare(b.name))
-
-  nearbyCount.textContent = String(nearby.length)
-  otherCount.textContent = String(other.length)
-  const renderList = (
-    list: HTMLElement,
-    entries: Array<{ project: ProjectLocationEntry; distance?: number | null; sameAddress?: boolean }>,
-    empty: string,
-  ) => {
-    list.replaceChildren()
-    if (entries.length === 0) {
-      const message = document.createElement('p')
-      message.className = 'project-switcher-empty'
-      message.textContent = empty
-      list.appendChild(message)
-      return
-    }
-    for (const entry of entries) {
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'project-switcher-option'
-      const title = document.createElement('span')
-      title.className = 'project-switcher-name'
-      title.textContent = entry.project.name
-      const meta = document.createElement('span')
-      meta.className = 'project-switcher-meta'
-      meta.textContent = entry.sameAddress
-        ? 'Same address'
-        : entry.distance !== null && entry.distance !== undefined
-          ? `${Math.round(entry.distance)} m away`
-          : entry.project.address ?? 'Location unavailable'
-      button.append(title, meta)
-      button.addEventListener('click', () => selectActiveProject(entry.project.projectId))
-      list.appendChild(button)
-    }
-  }
-
-  renderList(nearbyList, nearby, 'No other Places at this address or within 50 m.')
-  renderList(otherList, other.map(project => ({ project })), 'No other Places are available.')
+/** Closes the place menu and leaves the keyboard on its button, as Escape does. */
+function closePlaceMenu(): void {
+  const menu = document.getElementById('place-menu') as HTMLDetailsElement | null
+  if (!menu?.open) return
+  menu.open = false
+  menu.querySelector('summary')?.focus()
 }
 
 function canUseProjectAsParent(candidateId: string, projectId: string): boolean {
@@ -1879,7 +1835,7 @@ async function saveProjectHierarchy(): Promise<void> {
     setText('sidebar-title', updated.name)
     document.title = `${updated.name} - Spatial Editor`
     renderProjectHierarchyEditor()
-    renderProjectSwitcher()
+    renderPlaceMenu()
     renderItemsPanel()
     if (status) status.textContent = 'Place structure saved.'
   } catch (error) {
@@ -7115,8 +7071,11 @@ function syncViewMenu(): void {
   viewMenu.sync()
 }
 
-// The Place's name opens what there is to set about the Place. It read as a button and did nothing.
-document.getElementById('toolbar-project')?.addEventListener('click', () => switchSidebarTab('world'))
+// The place menu's last row opens what there is to set about the place: its type, floor, location and processing.
+document.getElementById('place-menu-settings')?.addEventListener('click', () => {
+  closePlaceMenu()
+  switchSidebarTab('world')
+})
 
 function renderToolbarSummary(queueJobs: WorldJob[]): void {
   if (!world) return
@@ -8009,9 +7968,10 @@ function pickFromView(object: THREE.Object3D): void {
   if (sheets) readyEditPanel()
 }
 
-function switchSidebarTab(name: string): void {
+/** `reveal` opens the drawer the tab's panel is in. The tab a reload returns to leaves a closed drawer closed. */
+function switchSidebarTab(name: string, reveal = true): void {
   if (name === 'places' && !PLACE_COMPOSER_ENABLED) {
-    switchSidebarTab('scans')
+    switchSidebarTab('scans', reveal)
     return
   }
   const isDetailsTab = ['scans', 'things', 'world', 'layers', 'edit'].includes(name)
@@ -8020,15 +7980,16 @@ function switchSidebarTab(name: string): void {
   if (name === 'scans' || name === 'things') document.getElementById('details-items')?.setAttribute('aria-labelledby', `tab-btn-${name}`)
   const layerInfo = document.getElementById('sidebar-layer-info')
   const hierarchyEditor = document.getElementById('project-hierarchy-editor')
-  const projectSwitcher = document.getElementById('project-switcher')
   if (layerInfo) layerInfo.hidden = name !== 'layers'
   if (hierarchyEditor) hierarchyEditor.hidden = name !== 'world'
-  if (projectSwitcher) projectSwitcher.hidden = name !== 'world'
   document.querySelectorAll('.sidebar-tab').forEach(button => {
     const el = button as HTMLButtonElement
     const isActive = el.dataset['tab'] === name
     el.classList.toggle('active', isActive)
     el.setAttribute('aria-selected', String(isActive))
+    // Edit has nothing in the left panel, and a phone's left sheet only has the lists: the reopen tab keeps the last one.
+    const inLeftPanel = sheetLayout() ? ['scans', 'things', 'photos'].includes(name) : name !== 'edit'
+    if (isActive && inLeftPanel) nameSidebarTab(name, el.title)
   })
   document.querySelectorAll('.sidebar-panel').forEach(panel => {
     const el = panel as HTMLElement
@@ -8040,7 +8001,7 @@ function switchSidebarTab(name: string): void {
     el.classList.toggle('active', isDetailsTab && el.id === detailsPanelId)
   })
 
-  if (isDetailsTab) revealDetails(name)
+  if (isDetailsTab && reveal) revealDetails(name)
 
   const title = document.getElementById('details-drawer-title')
   if (title && isDetailsTab) {
@@ -10419,6 +10380,9 @@ mountLineUpHost()
 installKeyboardAvoidance()
 startRenderLoop()
 mountMacSplatPanel()
+// The tab that was open last time, unless the link asks for a scan or the page is a phone's 3D view.
+const keptTab = keptSidebarTab()
+if (keptTab && !solvedSplatId && !requestedScanId && !roomView && document.getElementById(`tab-btn-${keptTab}`)) switchSidebarTab(keptTab, false)
 if (solvedSplatId) {
   void showSolvedSplat(solvedSplatId)
 } else {

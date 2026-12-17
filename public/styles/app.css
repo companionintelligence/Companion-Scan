@@ -3172,16 +3172,10 @@ html:has(> body.page-viewer) {
         background: rgba(114,221,212,0.05);
       }
 
-      .page-viewer .sidebar-panel { display: none; flex: 1; flex-direction: column; overflow: hidden; }
+      .page-viewer .sidebar-panel { display: none; flex-direction: column; }
       .page-viewer .sidebar-panel.active { display: flex; }
 
       /* ── Scan list panel ── */
-      .page-viewer #scan-list {
-        flex: 1;
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-      }
-
       .page-viewer .scan-item {
         padding: 11px 14px;
         border-bottom: 1px solid rgba(255,255,255,0.05);
@@ -5177,14 +5171,6 @@ html:has(> body.page-viewer) {
         line-height: 1.2;
       }
 
-      .page-viewer #project-switcher {
-        display: grid;
-        gap: 6px;
-        margin: 10px 0;
-        padding: 0 12px;
-      }
-      .page-viewer #project-switcher[hidden] { display: none !important; }
-
       .page-viewer #project-hierarchy-editor {
         margin: 10px 0;
         padding: 0 12px;
@@ -5324,87 +5310,6 @@ html:has(> body.page-viewer) {
       .page-viewer .things-list-item strong { font-size: var(--ci-text-min); }
       .page-viewer .things-list-item span { color: var(--ci-muted); font-size: var(--ci-text-min); }
 
-      .page-viewer .project-switcher-group {
-        overflow: hidden;
-        border: 1px solid rgba(255,255,255,0.1);
-        border-radius: 5px;
-        background: rgba(255,255,255,0.025);
-      }
-
-      .page-viewer .project-switcher-group > summary {
-        min-height: 38px;
-        padding: 0 9px;
-        color: var(--ci-paper);
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        letter-spacing: 0.055em;
-        list-style: none;
-        text-transform: uppercase;
-      }
-      .page-viewer .project-switcher-group > summary::-webkit-details-marker { display: none; }
-      .page-viewer .project-switcher-group > summary::before {
-        content: '›';
-        color: var(--ci-mint);
-        font-size: 15px;
-        line-height: 1;
-        transform: rotate(0deg);
-        transition: transform 0.15s ease-out;
-      }
-      .page-viewer .project-switcher-group[open] > summary::before { transform: rotate(90deg); }
-      .page-viewer .project-switcher-group > summary > :first-child { margin-right: auto; }
-      .page-viewer .project-switcher-group > summary:hover { background: rgba(114,221,212,0.07); }
-
-      .page-viewer .project-switcher-count {
-        min-width: 20px;
-        padding: 2px 5px;
-        border-radius: 999px;
-        background: rgba(114,221,212,0.13);
-        color: var(--ci-mint);
-        font-size: var(--ci-text-min);
-        letter-spacing: 0;
-        text-align: center;
-      }
-
-      .page-viewer .project-switcher-list {
-        display: grid;
-        gap: 5px;
-        max-height: 218px;
-        overflow-y: auto;
-        padding: 7px;
-        border-top: 1px solid rgba(255,255,255,0.07);
-      }
-
-      .page-viewer .project-switcher-option {
-        width: 100%;
-        min-height: 44px;
-        padding: 7px 8px;
-        border: 1px solid rgba(255,255,255,0.09);
-        border-radius: 5px;
-        background: rgba(0,0,0,0.14);
-        color: var(--ci-paper);
-        cursor: pointer;
-        display: grid;
-        gap: 2px;
-        text-align: left;
-      }
-      .page-viewer .project-switcher-option:hover {
-        border-color: rgba(114,221,212,0.46);
-        background: rgba(114,221,212,0.1);
-      }
-      .page-viewer .project-switcher-name { font-size: var(--ci-text-min); font-weight: 700; }
-      .page-viewer .project-switcher-meta { color: var(--ci-muted); font-size: var(--ci-text-min); }
-      .page-viewer .project-switcher-empty {
-        margin: 0;
-        color: var(--ci-muted);
-        font-size: var(--ci-text-min);
-        line-height: 1.45;
-      }
-
       .page-viewer .sidebar-panel {
         background: linear-gradient(180deg, rgba(5, 24, 34, 0.36), transparent 100px);
       }
@@ -5412,10 +5317,8 @@ html:has(> body.page-viewer) {
       /* The active scan's visual controls remain close to navigation. */
       .page-viewer #sidebar-layer-info {
         display: flex;
-        max-height: 320px;
         flex-direction: column;
         gap: 8px;
-        overflow-y: auto;
         padding: 0 12px 10px;
         border-bottom: 1px solid var(--ci-line);
       }
@@ -5581,7 +5484,6 @@ html:has(> body.page-viewer) {
         .page-viewer #top-toolbar-title { min-width: 54px; font-size: var(--ci-text-min); }
         /* At that size "Companion" does not fit: the mark keeps to "Scan", and the label says both (viewer.html). */
         .page-viewer #top-toolbar-title > span:first-child { display: none; }
-        .page-viewer .toolbar-project { flex: 1; min-width: 44px; min-height: 44px; padding: 0 7px; }
         .page-viewer #toolbar-project-name { max-width: 100%; font-size: var(--ci-text-min); }
         .page-viewer .toolbar-metrics { display: none; }
         /* The menus keep their words on a phone, under a glyph: a bare glyph is a guess. */
@@ -5668,13 +5570,6 @@ html:has(> body.page-viewer) {
         }
 
         .page-viewer #sidebar-tabs { padding: 8px 12px 10px; }
-
-        .page-viewer #sidebar-layer-info {
-          max-height: 210px;
-          padding: 0 12px 8px;
-        }
-
-        .page-viewer #project-switcher { margin: 8px 0; padding: 0 12px; }
 
         .page-viewer .sidebar-tab {
           min-width: 0;
@@ -7814,8 +7709,9 @@ html:has(:where(.page-smoke)), .page-smoke {
   .page-viewer #measure-area-panel { max-height: calc(100% - 132px); }
 }
 
-/* The Room map, the Area panel and the photo viewer stay clear of the Scans tab while that drawer is shut. */
+/* The readout, the Room map, the Area panel and the photo viewer stay clear of the tab a shut left panel leaves. */
 @media (min-width: 721px) {
+  .page-viewer #main-area:has(> #sidebar.collapsed) #hud-info { left: 44px; }
   .page-viewer #main-area:has(> #sidebar.collapsed) .schematic-map-panel { left: 44px; }
   .page-viewer #main-area:has(> #sidebar.collapsed) :is(#measure-area-panel, #photo-viewer) { left: 44px; max-width: calc(100% - 54px); }
 }
@@ -7838,11 +7734,6 @@ html:has(:where(.page-smoke)), .page-smoke {
 
 /* A field's hint text is read, not decoration. */
 .page-viewer :is(input, textarea)::placeholder { color: rgba(255, 255, 255, 0.55); opacity: 1; }
-
-/* On a desktop or a tablet the scene's layers have the left rail to themselves. */
-@media (min-width: 721px) and (min-height: 501px) {
-  .page-viewer #sidebar > #sidebar-layer-info { flex: 1 1 auto; min-height: 0; max-height: none; }
-}
 
 /* ── Marks as a walk begins (wave 29, A16 and A25; docs/factory/29-footprint-redesign/0010) ──────────────────────
    Today's calibration card (src/ar/project-calibration.ts) in the design's look. The plate takes the coach's place
@@ -8755,13 +8646,7 @@ body.page-viewer {
 }
 .page-viewer #top-toolbar > .editor-symbol { color: var(--ci-mint); width: 23px; height: 23px; flex-shrink: 0; }
 .page-viewer #top-toolbar-title span:last-child { color: var(--ci-mint); }
-.page-viewer #toolbar-project {
-  min-width: 0; min-height: var(--editor-hit); border-color: var(--ci-line); background: var(--ci-panel);
-  color: var(--ci-paper); display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding-inline: 12px 8px; border-radius: 7px; font-weight: 650;
-}
-.page-viewer #toolbar-project-name { font-size: var(--editor-type); }
-.page-viewer #toolbar-project svg { width: 16px; height: 16px; color: var(--ci-muted); flex: none; }
+.page-viewer #toolbar-project-name { min-width: 0; font-size: var(--editor-type); }
 .page-viewer .toolbar-metrics { padding-inline: 4px; gap: 0; }
 .page-viewer .toolbar-metrics .toolbar-metric {
   flex-direction: row; gap: 5px; background: transparent; height: auto; min-height: 20px;
@@ -8784,7 +8669,7 @@ body.page-viewer {
 .page-viewer #top-toolbar details[open] > summary, .page-viewer #top-toolbar details > summary:hover { background: var(--ci-panel-2); }
 .page-viewer #top-toolbar #share-menu > summary { background: var(--ci-mint); color: var(--ci-ink); font-weight: 750; }
 .page-viewer #top-toolbar #share-menu > summary:hover { background: #ddf3ec; }
-.page-viewer #top-toolbar :is(.view-menu-panel, .help-menu-panel, .share-menu-panel, .workspace-menu-panel) {
+.page-viewer #top-toolbar :is(.place-menu-panel, .view-menu-panel, .help-menu-panel, .share-menu-panel, .workspace-menu-panel) {
   background: var(--ci-deep); border: 1px solid #395963; border-radius: 10px; color: var(--ci-paper);
   width: min(340px, calc(100vw - 20px)); padding: 14px; overflow-y: auto; overflow-wrap: anywhere;
   max-height: calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
@@ -8811,7 +8696,35 @@ body.page-viewer {
 .page-viewer #top-toolbar .view-layer-reason { margin: -4px 20px 7px 0; }
 .page-viewer .view-layer-list { border-bottom: 1px solid var(--ci-line); padding-bottom: 6px; margin-bottom: 12px; }
 
+/* The place menu: the places, the open one ticked (src/viewer/place-menu.ts). */
+.page-viewer #place-menu { position: relative; z-index: 52; min-width: 0; }
+.page-viewer #top-toolbar #place-menu > summary {
+  min-width: 0; max-width: 260px; justify-content: space-between; gap: 8px; padding-inline: 12px 8px;
+  border-color: var(--ci-line); background: var(--ci-panel); font-weight: 650; list-style: none; cursor: pointer;
+}
+.page-viewer #top-toolbar #place-menu > summary::-webkit-details-marker { display: none; }
+.page-viewer #top-toolbar #place-menu[open] > summary, .page-viewer #top-toolbar #place-menu > summary:hover { background: var(--ci-panel-2); }
+.page-viewer #top-toolbar #place-menu > summary svg { width: 16px; height: 16px; color: var(--ci-muted); }
+.page-viewer .place-menu-panel { position: absolute; top: calc(100% + 8px); left: 0; }
+.page-viewer .place-menu-panel:popover-open { right: auto; bottom: auto; margin: 0; height: auto; }
+.page-viewer .place-menu-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.page-viewer :is(.place-menu-row,.place-menu-settings) {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 7px 10px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--ci-paper); font: inherit; text-align: left; cursor: pointer;
+}
+.page-viewer :is(.place-menu-row,.place-menu-settings):hover, .page-viewer .place-menu-row[aria-current] { background: var(--ci-panel-2); }
+.page-viewer .place-menu-main { display: grid; gap: 1px; min-width: 0; margin-right: auto; }
+.page-viewer .place-menu-name { font-size: 14px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
+.page-viewer .place-menu-meta { color: var(--ci-muted); }
+.page-viewer .place-menu-open { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--ci-mint); font-weight: 650; }
+.page-viewer .place-menu-role { flex: none; padding: 3px 10px; border-radius: 999px; background: var(--ci-ink); font-weight: 600; }
+.page-viewer .place-menu-heading { margin: 10px 10px 4px; color: var(--ci-muted); font-weight: 650; }
+.page-viewer .place-menu-settings { margin-top: 8px; border-top: 1px solid var(--ci-line); border-radius: 0 0 8px 8px; font-weight: 650; }
+.page-viewer .place-menu-settings svg { width: 18px; height: 18px; color: var(--ci-mint); }
+
 /* Navigation and paired drawers. */
+/* The left panel's one scroller, for every tab. Nothing above it moves, so the tabs stay where they are. */
+.page-viewer #sidebar-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
 .page-viewer :is(#sidebar,#details-drawer) { background: var(--ci-panel); box-shadow: none; }
 .page-viewer :is(#sidebar-header,#details-drawer-header) {
   min-height: 58px; padding: 8px 14px 8px 16px; gap: 12px; border-bottom: 1px solid var(--ci-line);
@@ -8911,10 +8824,7 @@ body.page-viewer {
 .page-viewer .scene-tree-thing span, .page-viewer .scene-tree-scan-name, .page-viewer .scan-name { font-size: var(--editor-type); color: var(--ci-paper); font-weight: 650; }
 .page-viewer .scan-item { padding: 15px 12px; gap: 9px; }
 .page-viewer .scan-visible, .page-viewer input[type=checkbox] { accent-color: var(--ci-mint); }
-.page-viewer .project-switcher-group > summary { text-transform: none; font-size: var(--editor-type); letter-spacing: 0; font-weight: 650; min-height: var(--editor-hit); }
-.page-viewer #project-switcher { flex-shrink: 0; }
-.page-viewer #project-switcher:not([hidden]) { padding: 0 16px; }
-.page-viewer .layer-tool, .page-viewer .project-switcher-group { border-color: var(--ci-line); background: transparent; }
+.page-viewer .layer-tool { border-color: var(--ci-line); background: transparent; }
 .page-viewer .catalogue-field > span { text-transform: none; letter-spacing: 0; color: var(--ci-muted); font-weight: 600; }
 .page-viewer .things-list-item { border-color: var(--ci-line); padding: 10px; }
 .page-viewer .things-list-item strong { font-size: 14px; }
@@ -8971,7 +8881,10 @@ body.page-viewer {
   }
   .page-viewer #top-toolbar-title { padding: 0 5px 0 0; font-size: 16px; }
   .page-viewer #top-toolbar > .editor-symbol { width: 20px; height: 20px; margin-inline: 2px; }
-  .page-viewer #toolbar-project { flex: 1 1 auto; width: auto; max-width: none; min-height: 40px; padding: 0 6px 0 9px; gap: 2px; }
+  .page-viewer #place-menu { flex: 1 1 auto; }
+  .page-viewer #top-toolbar #place-menu > summary { width: auto; min-width: 44px; max-width: none; padding: 0 6px 0 9px; gap: 2px; }
+  .page-viewer #top-toolbar #place-menu > summary #toolbar-project-name { position: static; width: auto; height: auto; clip-path: none; text-overflow: ellipsis; }
+  .page-viewer #top-toolbar #place-menu > summary svg { width: 16px; height: 16px; }
   .page-viewer #toolbar-project-name { min-width: 0; max-width: none; }
   .page-viewer #toolbar-session-actions { flex: 0 0 auto; gap: 1px; }
   .page-viewer #toolbar-spacer { display: none; }
@@ -8980,10 +8893,11 @@ body.page-viewer {
     position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap;
   }
   .page-viewer #top-toolbar details > summary svg { width: 21px; height: 21px; }
-  .page-viewer #top-toolbar :is(.view-menu-panel,.help-menu-panel,.workspace-menu-panel,.share-menu-panel) {
+  .page-viewer #top-toolbar :is(.place-menu-panel,.view-menu-panel,.help-menu-panel,.workspace-menu-panel,.share-menu-panel) {
     position: fixed; inset: calc(64px + env(safe-area-inset-top)) 10px auto auto;
     width: min(380px, calc(100vw - 20px)); padding: 16px;
   }
+  .page-viewer #top-toolbar .place-menu-panel { inset-inline: 10px auto; }
   .page-viewer :is(#sidebar,#details-drawer):not(.collapsed) {
     max-width: none; border-radius: 15px 15px 0 0; border-color: #395863; box-shadow: 0 -12px 30px #01121940;
   }
@@ -9006,12 +8920,11 @@ body.page-viewer {
   .page-viewer #main-area:is(:has(> #sidebar:not(.collapsed)), :has(> #details-drawer:not(.collapsed))) #inspector-panel { display: none; }
   .page-viewer #tab-world { overflow: auto; }
   .page-viewer #tab-world > #world-panel-content { overflow: visible; flex: none; }
-  .page-viewer #tab-world > #project-switcher { max-height: none; margin-block: 10px 0; padding: 0 16px; }
   .page-viewer .review-comment-composer textarea { font-size: 16px; }
 }
 @media (max-width: 379px) {
   .page-viewer #top-toolbar-title { display: none; }
-  .page-viewer #toolbar-project svg { display: none; }
+  .page-viewer #top-toolbar #place-menu > summary svg { display: none; }
   .page-viewer #sidebar-tabs .sidebar-tab { gap: 4px; padding-inline: 2px; }
   .page-viewer .processing-step { grid-template-columns: 1fr; }
   .page-viewer .processing-step .job-btn { justify-self: start; }
@@ -9118,7 +9031,7 @@ body.page-viewer {
 .page-viewer #hud-controls .hud-btn.active { background: #244d50; color: var(--ci-mint); border-color: #46706e; }
 @media (max-width: 420px) {
   .page-viewer #top-toolbar > .editor-symbol { display: none; }
-  .page-viewer #toolbar-project svg { display: none; }
+  .page-viewer #top-toolbar #place-menu > summary svg { display: none; }
 }
 @media (min-width: 380px) and (max-width: 720px) {
   .page-viewer #sidebar-tabs { grid-template-columns: repeat(6,minmax(0,1fr)); gap: 2px; padding: 6px; }

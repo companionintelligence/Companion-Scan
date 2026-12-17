@@ -259,7 +259,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
 
 **Screens/controls today:**
 - **Top toolbar.**
-  - The Place's name (`#toolbar-project-name`).
+  - The Place's name (`#toolbar-project`) opens the list of places (`#place-menu`, `src/viewer/place-menu.ts`): the open one ticked, then the ones at its address or within 50 m, then the rest, the ones shared with this account, and the scans that are in no place. **Place settings** under them opens the Project tab. Each switch is a step of the browser's history (`src/viewer/place-history.ts`), so Back returns to the place before, after the question about unsaved changes when there are some (`tests/unit/node/place_menu.test.ts`).
   - Three counts:
     - scans (`#toolbar-scan-count`);
     - layers (`#toolbar-layer-count`): how many of the Scene layers rows have something to show in this Place;
@@ -280,7 +280,8 @@ The everyday user must understand there are **four distinct capture pipelines**,
 - **Left rail tabs** (`.sidebar-tab`): **Project, Scans, Things, Layers, Edit**, and **Places**, hidden unless the build sets `VITE_ENABLE_PLACE_COMPOSER=true`.
   - The Project, Layers and Edit panels open in the right drawer (`#details-drawer`).
   - While Layers is open, the Map Quality headline and the Scene layers list sit in the rail under the tabs (`#sidebar-layer-info`).
-  - Each drawer collapses and reopens from a tab that stays outside it (`src/viewer/editor-layout.ts`).
+  - Everything under the tabs scrolls as one (`#sidebar-body`), so the tabs stay in sight (`tests/mock-editor-panel-reach.spec.ts`).
+  - Each drawer collapses and reopens from a tab that stays outside it (`src/viewer/editor-layout.ts`). On a computer a closed drawer is still closed after a reload, and the left one's tab names the list it opens.
   - **Scans** (`#tab-scans`):
     - The **timeline** (`#timeline-scrubber`). It has two handles over the Place's capture sessions and shows only when there is more than one. The scans, Things and Items tree outside the range are hidden.
     - The frame banner (`#frame-banner`).
@@ -298,7 +299,6 @@ The everyday user must understand there are **four distinct capture pipelines**,
     - **Review comments** for the Place or the selected scan.
   - **Project** (`#tab-world`, right drawer):
     - the Place hierarchy editor (type, names, **Save Place structure**);
-    - the Places at this address and Other Places switcher;
     - **Guided Processing** (Prepare, Understand, Reconstruct, Publish);
     - **World export** (Phase 4);
     - **Alignment checks** (place-register proposals: Show, Apply);

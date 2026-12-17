@@ -7,7 +7,7 @@
  *
  *  - The Project, Layers and Edit panels move from the left rail into the right drawer (`#details-panel-host`), and the
  *    Map Quality headline and the Scene layers list move to `#sidebar-layer-info` beside the navigation. Where the
- *    drawers are sheets, one at a time, they head the Layers panel instead, and the left rail's Place sections head the
+ *    drawers are sheets, one at a time, they head the Layers panel instead, and the left rail's Place hierarchy heads the
  *    Project panel. The panels move as they are: the same nodes, so ids and every listener stay.
  *  - Each drawer's collapse button and its reopen tab (outside the clipped drawer, so a collapsed drawer can always be
  *    reopened) toggle `collapsed`, keep `aria-expanded` and the chevron in step, and then fire `resize`, which the
@@ -15,9 +15,13 @@
  *  - On a phone, where the drawers are sheets over the foot of the 3D view, both start closed. So they do on a short
  *    screen (a phone held sideways), where the two drawers would leave a strip of the view between them. On a narrow
  *    one (a tablet held upright) the right drawer starts closed, so the view gets the room.
+ *  - Anywhere else a drawer somebody closed is still closed the next time, and the left one's reopen tab names the list
+ *    it opens (`EDITOR_PANELS_KEY`).
  *
  * Which panel shows for which tab, `#sidebar-layer-info` included, is `switchSidebarTab`'s alone.
  */
+
+import { EDITOR_PANELS_KEY } from '../shared/storage-keys.ts'
 
 /** How long the drawers' width transition runs before the renderer is told to resize, in ms (viewer.html's CSS). */
 export const DRAWER_TRANSITION_MS = 250
@@ -44,12 +48,11 @@ export function arrangeDrawerPanels(doc: Document = document, win?: Partial<Pick
   const layerInfo = doc.getElementById('sidebar-layer-info')
   const layersPanel = doc.getElementById('layers-panel-content')
   // The left rail's sections of the Project and Layers tabs sit beside the navigation: the active scan's most-read
-  // visual controls, and the Place sections. A phone's sheets are shown one at a time, and the left one closes as a
+  // visual controls, and the Place hierarchy. A phone's sheets are shown one at a time, and the left one closes as a
   // right one opens, so there each section heads its tab's panel instead.
   const layerControls = [doc.getElementById('quality-section'), layersPanel?.querySelector<HTMLElement>(':scope > details.layer-tool') ?? null]
     .filter((node): node is HTMLElement => node !== null)
-  const placeSections = [doc.getElementById('project-hierarchy-editor'), doc.getElementById('project-switcher')]
-    .filter((node): node is HTMLElement => node !== null)
+  const placeSection = doc.getElementById('project-hierarchy-editor')
   const projectPanel = doc.getElementById('tab-world')
   const rail = layerInfo?.parentElement
   const sheetQuery = win?.matchMedia?.(SHEET_LAYOUT_QUERY)
@@ -58,9 +61,9 @@ export function arrangeDrawerPanels(doc: Document = document, win?: Partial<Pick
       if (sheets) layersPanel.prepend(...layerControls)
       else for (const node of layerControls) layerInfo.appendChild(node)
     }
-    if (projectPanel && rail) {
-      if (sheets) projectPanel.prepend(...placeSections)
-      else for (const node of placeSections) rail.insertBefore(node, layerInfo)
+    if (projectPanel && rail && placeSection) {
+      if (sheets) projectPanel.prepend(placeSection)
+      else rail.insertBefore(placeSection, layerInfo)
     }
   }
   place(sheetQuery?.matches === true)
@@ -83,7 +86,45 @@ const DRAWERS: readonly DrawerControls[] = [
 ]
 
 /** What the drawers need of the window: where the resize is fired, and how wide it is. A test stands in for both. */
-type DrawerWindow = Pick<Window, 'dispatchEvent' | 'setTimeout'> & Partial<Pick<Window, 'matchMedia'>>
+type DrawerWindow = Pick<Window, 'dispatchEvent' | 'setTimeout'> & Partial<Pick<Window, 'matchMedia' | 'localStorage'>>
+
+/** How the side panels were left: by drawer id, and the left one's tab. */
+interface KeptPanels {
+  drawers?: Record<string, 'open' | 'closed'>
+  tab?: string
+}
+
+function keptPanels(win: Partial<Pick<Window, 'localStorage'>>): KeptPanels {
+  try {
+    const kept: unknown = JSON.parse(win.localStorage?.getItem(EDITOR_PANELS_KEY) ?? '{}')
+    return kept !== null && typeof kept === 'object' ? kept : {}
+  } catch {
+    return {}
+  }
+}
+
+function keepPanels(win: Partial<Pick<Window, 'localStorage'>>, change: KeptPanels): void {
+  const kept = keptPanels(win)
+  try {
+    win.localStorage?.setItem(EDITOR_PANELS_KEY, JSON.stringify({ ...kept, ...change, drawers: { ...kept.drawers, ...change.drawers } }))
+  } catch { /* A browser that keeps nothing opens both panels next time. */ }
+}
+
+/** The left panel's tab as it was last left, or null. */
+export function keptSidebarTab(win: Partial<Pick<Window, 'localStorage'>> = window): string | null {
+  return keptPanels(win).tab ?? null
+}
+
+/** Keeps the left panel's tab, and names it on the tab that reopens the panel. */
+export function nameSidebarTab(name: string, label: string, doc: Document = document, win: Partial<Pick<Window, 'localStorage'>> = window): void {
+  keepPanels(win, { tab: name })
+  const reopen = doc.getElementById('sidebar-reopen-tab')
+  const word = reopen?.querySelector('span')
+  if (!reopen || !word) return
+  word.textContent = label
+  reopen.title = `Show ${label.toLowerCase()}`
+  reopen.setAttribute('aria-label', reopen.title)
+}
 
 /** Wire both drawers' collapse buttons and reopen tabs. */
 export function wireDrawerCollapse(doc: Document = document, win: DrawerWindow = window): void {
@@ -92,6 +133,9 @@ export function wireDrawerCollapse(doc: Document = document, win: DrawerWindow =
   const sheets = sheetQuery?.matches === true
   const short = win.matchMedia?.(SHORT_LAYOUT_QUERY).matches === true
   const narrow = win.matchMedia?.(NARROW_LAYOUT_QUERY).matches === true
+  const kept = keptPanels(win).drawers ?? {}
+  // A sheet, and a panel of a window too short for both, start closed each time, so neither is kept.
+  const keeps = (): boolean => !sheetQuery?.matches && !win.matchMedia?.(SHORT_LAYOUT_QUERY).matches
   const shut: Array<() => void> = []
   for (const controls of DRAWERS) {
     const drawer = doc.getElementById(controls.drawer)
@@ -106,9 +150,14 @@ export function wireDrawerCollapse(doc: Document = document, win: DrawerWindow =
       // Resize the renderer once the width transition has finished.
       win.setTimeout(() => win.dispatchEvent(new Event('resize')), DRAWER_TRANSITION_MS)
     }
-    collapse.addEventListener('click', () => setCollapsed(!drawer.classList.contains('collapsed')))
-    reopen.addEventListener('click', () => setCollapsed(false))
-    if (sheets || short || (narrow && controls.drawer === 'details-drawer')) setCollapsed(true)
+    const press = (collapsed: boolean): void => {
+      setCollapsed(collapsed)
+      if (keeps()) keepPanels(win, { drawers: { [controls.drawer]: collapsed ? 'closed' : 'open' } })
+    }
+    collapse.addEventListener('click', () => press(!drawer.classList.contains('collapsed')))
+    reopen.addEventListener('click', () => press(false))
+    const asLeft = kept[controls.drawer] ?? (narrow && controls.drawer === 'details-drawer' ? 'closed' : 'open')
+    if (sheets || short || asLeft === 'closed') setCollapsed(true)
     shut.push(() => setCollapsed(true))
   }
   // A phone turned upright with both drawers open would get two sheets, one over the other.
@@ -116,7 +165,7 @@ export function wireDrawerCollapse(doc: Document = document, win: DrawerWindow =
 }
 
 /** The top bar's menus. Each is a <details>, which stays open until its own summary is pressed again. */
-const MENUS = ['view-menu', 'help-menu', 'workspace-menu', 'share-menu']
+const MENUS = ['place-menu', 'view-menu', 'help-menu', 'workspace-menu', 'share-menu']
 
 /**
  * A press outside an open menu closes it, and so does Escape, which then does nothing else. A tap on the 3D view that

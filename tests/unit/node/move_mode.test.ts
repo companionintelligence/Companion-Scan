@@ -601,8 +601,10 @@ test('switching Place leaves Move mode: the next one is not opened ready to be m
   const calls: string[] = []
   let unsaved = 0
   const selectActiveProject = new Function(
-    'moveMode', 'geoMap', 'unsavedChangeCount', 'window', 'location', 'history', 'hideInspectorOnly', 'loadWorldProject',
+    'moveMode', 'geoMap', 'unsavedChangeCount', 'window', 'placeHistory', 'hideInspectorOnly', 'loadWorldProject',
     `let activeProjectId = 'p1', followsNewestScan, selectedScanId, scanToPickAgain, selectedTransformTarget
+    ${viewerFunction('leavesUnsaved')}
+    ${viewerFunction('openPlace')}
     ${viewerFunction('selectActiveProject')}
     return selectActiveProject`,
   )(
@@ -610,8 +612,7 @@ test('switching Place leaves Move mode: the next one is not opened ready to be m
     { close: () => {} },
     () => unsaved,
     { confirm: () => false },
-    { href: 'https://scan.example/editor?project=p1' },
-    { replaceState: () => {} },
+    { visit: (projectId: string) => { calls.push(`history ${projectId}`) } },
     () => {},
     () => { calls.push('load') },
   ) as (projectId: string) => void
@@ -623,7 +624,7 @@ test('switching Place leaves Move mode: the next one is not opened ready to be m
   assert.deepEqual(calls, [], 'so is one the person decided not to leave')
   unsaved = 0
   selectActiveProject('p2')
-  assert.deepEqual(calls, ['leave Move mode', 'load'])
+  assert.deepEqual(calls, ['history p2', 'leave Move mode', 'load'])
 })
 
 test('a tap on a label chip finds its object: the chip under the point, else for a finger the nearest one', () => {
