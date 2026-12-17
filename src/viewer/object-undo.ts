@@ -117,6 +117,18 @@ export class ObjectUndoStack {
     return this.entries.at(-1) ?? null
   }
 
+  /** A toast stays visible while later edits can land. Tie its Undo to the new
+   * object patch alone, even if the user changes Place or presses Undo twice. */
+  forToast(
+    previous: UndoEntry | null, targetId: string, scanId: string | null, action: 'delete' | 'move',
+    undo: () => void, stale: () => void,
+  ): (() => void) | null {
+    const saved = this.newest()
+    if (!saved?.undoable || saved === previous || saved.action !== action ||
+        saved.targetId !== targetId || saved.scanId !== scanId) return null
+    return () => this.newest() === saved ? undo() : stale()
+  }
+
   remove(patchId: string): void {
     this.entries = this.entries.filter((entry) => entry.patchId !== patchId)
   }

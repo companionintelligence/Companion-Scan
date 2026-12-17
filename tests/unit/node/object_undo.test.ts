@@ -186,3 +186,23 @@ test('the Thing move saved with a moved object\'s is part of that move, so Undo 
   stack.record(move)
   assert.equal(stack.record(patch({ scope: 'thing', targetId: 'thing-2', originTargetId: 'scan-a:sofa-1:lod', transform: at }))?.undoable, false)
 })
+
+test('a toast never undoes an earlier save or a newer edit, even after switching Places', () => {
+  const stack = new ObjectUndoStack()
+  const edit = patch({ visible: false })
+  const entry = stack.record(edit)!
+  const calls: string[] = []
+  const undo = () => { calls.push('undo') }
+  const stale = () => { calls.push('stale') }
+  assert.equal(stack.forToast(entry, entry.targetId, entry.scanId, 'delete', undo, stale), null)
+  assert.equal(stack.forToast(null, entry.targetId, entry.scanId, 'move', undo, stale), null)
+  assert.equal(stack.forToast(null, 'different', entry.scanId, 'delete', undo, stale), null)
+  const action = stack.forToast(null, entry.targetId, entry.scanId, 'delete', undo, stale)!
+  action()
+  stack.record(patch({ visible: true }))
+  action()
+  stack.clear()
+  stack.record(edit)
+  action()
+  assert.deepEqual(calls, ['undo', 'stale', 'stale'])
+})

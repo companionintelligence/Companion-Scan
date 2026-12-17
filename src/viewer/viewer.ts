@@ -10340,17 +10340,27 @@ function renameThing(thing: ViewThing): void {
   })
 }
 
+function staleUndo(): void {
+  say({ message: 'The edit has changed. Check the latest edit before undoing.', kind: 'info' })
+}
+
 async function removeThing({ node, row }: PickedThing, name: string): Promise<void> {
+  const gen = worldGen
+  const before = objectUndo.newest()
   const inView = photoInventory.openPhoto !== null
   const gone = { scope: 'object' as const, targetId: row?.item.id ?? '', scanId: row?.item.scanId, visible: false }
+  const targetId = node ? stableObjectId(node) : gone.targetId
+  const scanId = node ? scanForObject(node)?.manifest.scanId : gone.scanId
   const saved = node ? await hideObject(node) : await queueEditPatch(visibilitySaveKey(gone), gone)
+  if (gen !== worldGen) return
   picked = null
   openedRow = null
   if (inView) photoInventory.refresh()
   refreshPanel()
   if (!saved) return
   // A thing's removal is this editor's own edit, which Undo takes back.
-  say({ message: thingRemoved(name), kind: 'ok', ...(objectUndo.newest()?.undoable ? { action: { label: VIEW_COPY.undo, run: () => void undoObjectEdit() } } : {}) })
+  const undo = objectUndo.forToast(before, targetId, scanId ?? null, 'delete', () => void undoObjectEdit(), staleUndo)
+  say({ message: thingRemoved(name), kind: 'ok', ...(undo ? { action: { label: VIEW_COPY.undo, run: undo } } : {}) })
 }
 
 // ---- moving
@@ -10481,6 +10491,7 @@ async function keepMove(): Promise<void> {
     finishLineUp(null, moved ? () => saveMove(target) : null)
     return
   }
+  const before = objectUndo.newest()
   const undoTo = moved ? stitch?.savedMatrix(target) : undefined
   endMove('leave')
   if (!moved) return
@@ -10489,11 +10500,16 @@ async function keepMove(): Promise<void> {
   const gen = worldGen
   if (!await savingMove(saveMove(target)) || gen !== worldGen) return
   // A thing seen in other scans moved with it there, which Undo takes back by moving it again (./object-undo.ts).
-  const undo = objectUndo.newest()?.undoable ? () => void undoObjectEdit() : undoTo && (() => {
-    applyMatrix(target, undoTo)
-    updateTransformReadout()
-    void savingMove(saveMove(target))
-  })
+  // Offline saves may have no server patch. Their local undo must not overwrite a later move.
+  const saved = matrixOf(target)
+  const undo = objectUndo.forToast(before, stableObjectId(target), ended.scanId, 'move', () => void undoObjectEdit(), staleUndo)
+    ?? (objectUndo.newest() === before && undoTo && (() => {
+      if (gen !== worldGen || objectUndo.newest() !== before || !scanForObject(target) ||
+          matrixOf(target).some((n, i) => n !== saved[i])) return staleUndo()
+      applyMatrix(target, undoTo)
+      updateTransformReadout()
+      void savingMove(saveMove(target))
+    }))
   say({ message: thingMoved(ended.name), kind: 'ok', ...(undo ? { action: { label: VIEW_COPY.undo, run: undo } } : {}) })
 }
 
