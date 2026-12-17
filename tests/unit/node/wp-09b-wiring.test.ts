@@ -207,15 +207,17 @@ test('points and poses are not added to the scan while recording is held, and th
 })
 
 test('the camera says that recording is paused while it is held, and a held scan is not shown as ready', () => {
-  const body = functionBody(main, '  function updateCamera(snap: QualitySnapshot): void {')
+  const body = functionBody(main, '  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage): void {')
   assert.match(body, /const heldHint = reanchor\.heldHint\n/)
   // `cameraHeld` is the camera spec's hook (tests/mock-footprint-camera.spec.ts), null on every real page.
   assert.match(body, /const verdict = cameraHeld\?\.verdict \?\? displayedStatus\(base\.status, heldHint !== null\)/, 'the verdict')
   assert.match(body, /hint: heldHint,/, 'the hold is said under the coach\'s sentence')
   assert.match(main, /import \{ CAPTURE_HELD_TEXT, displayedStatus \} from '\.\/ar\/reanchor-copy'/)
   // Drawn from the status that has been through displayedStatus, not the base one: the coach's words and Finish both.
-  assert.match(body, /\n\s+verdict,\n\s+posed:/)
-  assert.match(body, /\n\s+verdict,\n\s+points:/)
+  assert.match(body, /const guidedVerdict = verdict === 'ready' && \(photos\?\.next \|\| sweep\) \? 'needs-review' : verdict/)
+  assert.match(body, /\n\s+verdict: guidedVerdict,\n\s+posed:/)
+  assert.match(body, /verdictShown = trackingOnly \? 'needs-rescan' : guidedVerdict/)
+  assert.match(body, /\n\s+verdict: verdictShown,\n\s+points:/)
   assert.doesNotMatch(body.slice(body.indexOf('const now')), /base\.status/)
 })
 

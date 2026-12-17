@@ -6,6 +6,8 @@
  */
 import { assert, assertEquals } from './assert.ts'
 import { test } from 'node:test'
+import { rejects } from 'node:assert/strict'
+import { Document, NodeIO } from '@gltf-transform/core'
 import * as fs from 'node:fs/promises'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -98,6 +100,15 @@ test('with sign-in on, every file get_3d_model lists downloads with the agent\'s
       calibrationMethod: 'two-point-ground', calibrationStatus: 'verified', geoAddress: '1 Fixture Street',
     }, glb)
     await storedScan(scansDir, '1800000000100_office-walk', { projectId: 'p2', scanName: 'Office walk', capturedAt: '2026-11-11T10:00:00.000Z', detections: [sofa] }, glb)
+    const room = new Document()
+    room.getRoot().setExtras({ roomReconstruction: { version: 1, epoch: 0, scale: 'metric', tracking: {
+      version: 1, source: 'WildTrack3D', status: 'completed', tracks: [{
+        id: 'wt-0-0-0', label: 'Sofa', epoch: 0, motion: 'uncertain', observations: [
+          { frame: 2, timeMs: 50, center: [1, 0.4, 2], size: [2, 1, 1], rotation: [0, 0, 0, 1], score: 0.8 },
+        ],
+      }],
+    } } })
+    await fs.writeFile(scansDir + '/1800000000000_home-walk.room-model.bin', await new NodeIO().writeBinary(room))
     // What the export-world job leaves. An agent's whole-Place file is not this one.
     await fs.writeFile(`${worldsDir}/project-p1.world.glb`, glb)
   })
@@ -109,6 +120,12 @@ test('with sign-in on, every file get_3d_model lists downloads with the agent\'s
     const key = (await worldTokens(server, 'project-p1'))['viewer']!
     const otherKey = (await worldTokens(server, 'project-p2'))['viewer']!
 
+    const homeScan = (await worldFile(server, 'project-p1')).scans[0]!.scanId
+    const tracks = await callTool(server, key, 'get_object_tracks', { scan: homeScan })
+    assertEquals(tracks['matched'], 1)
+    assertEquals(tracks['basis'], 'estimated')
+    assert(!JSON.stringify(tracks).includes('home-walk.room-model.bin'))
+    await rejects(callTool(server, otherKey, 'get_object_tracks', { scan: homeScan }), /refused/)
     const scene = await callTool(server, key, 'query_scene_graph')
     const nodes = scene['nodes'] as Array<{ label: string }>
     assertEquals(scene['place'], 'project-p1')

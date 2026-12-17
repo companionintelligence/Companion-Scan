@@ -263,7 +263,7 @@ test('viewer.ts takes each Depth node out of the rays as it files it, and the XR
   assert.equal(xr.includes('lidar_depth_points'), false, 'the tag is read through the rule')
 })
 
-test('only the editor and the XR world viewer load a scan\'s GLB into a scene, so a third has to decide what it does with Depth', () => {
+test('every GLB viewer must decide how to handle camera depth before showing a scene', () => {
   const loaders: string[] = []
   const walk = (dir: string): void => {
     for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
@@ -275,5 +275,9 @@ test('only the editor and the XR world viewer load a scan\'s GLB into a scene, s
   walk('src')
   // The third reads a scan's layer files, never its GLB: what it draws is what each file's layer record names, and each
   // has its own switch (src/viewer/xr-scan-layers.ts).
-  assert.deepEqual(loaders.sort(), ['src/viewer/viewer.ts', 'src/viewer/xr-scan-layers.ts', 'src/viewer/xr-world.ts'])
+  // The library loads registered simulator assets only. Any depth nodes must
+  // still be hidden before showing a point cloud from a bundled scene.
+  const library = readFileSync(join(ROOT, 'src/explore/scene.ts'), 'utf8')
+  assert.match(library, /hideDepthLayer\(model\)[\s\S]*this\.scene\.add\(model\)/)
+  assert.deepEqual(loaders.sort(), ['src/explore/scene.ts', 'src/viewer/viewer.ts', 'src/viewer/xr-scan-layers.ts', 'src/viewer/xr-world.ts'])
 })

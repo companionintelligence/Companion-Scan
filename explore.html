@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Explore spaces · Companion Scan</title>
+    <link rel="icon" href="/brand-mark.svg" />
+    <link rel="stylesheet" href="/styles/app.css">
+    <link rel="stylesheet" href="/src/explore/room.css" />
+  </head>
+  <body class="page-explore">
+    <header>
+      <a id="home" href="/explore.html"><img src="/brand-mark.svg" alt="" width="34" height="34" />Companion Scan</a>
+      <span id="source"></span>
+      <button id="import" type="button" title="Open a self-contained GLB on this device">Open GLB</button>
+      <input type="file" hidden id="file" accept=".glb,model/gltf-binary" />
+      <a id="editor" href="/editor">Open editor ↗</a>
+    </header>
+    <div id="workspace">
+      <nav aria-label="Space library">
+        <label for="search">Find a space or object</label>
+        <input type="search" id="search" placeholder="Try “lamp” or “office”" autocomplete="off" />
+        <div id="stats" aria-live="polite">Loading spaces…</div>
+        <div id="browse"><button id="all">All floor plans</button><button id="index">All objects</button></div>
+        <div id="library"></div>
+      </nav>
+      <main>
+        <div id="heading">
+          <div>
+            <h1 id="title">Your spaces</h1>
+            <div id="subtitle"></div>
+          </div>
+          <div id="files">
+            <a id="download" download hidden>Save 3D file ↓</a>
+            <button id="formats" hidden>More formats</button>
+          </div>
+          <dialog id="exports" aria-labelledby="exportTitle">
+            <form method="dialog"><button>Close</button></form>
+            <h2 id="exportTitle">Save a copy</h2>
+            <div id="choices"></div>
+            <p id="exportStatus" role="status"></p>
+          </dialog>
+        </div>
+        <div id="processing" hidden>
+          <button id="build" type="button">Build room</button>
+          <span id="progress" role="status"></span>
+        </div>
+        <div id="layers" role="group" aria-label="Views"></div>
+        <div id="stage" aria-label="Space preview">
+          <div id="media"></div>
+          <div id="notice" role="status">Opening library…</div>
+        </div>
+        <details id="timeline" hidden></details>
+        <div id="controls"></div>
+        <p id="hint"></p>
+      </main>
+      <aside aria-label="Current space">
+        <div id="maphead"><strong>Floor plan</strong><button id="enlarge">Expand ↗</button></div>
+        <div id="minimap"></div>
+        <div id="detail"></div>
+        <div id="categories" role="group" aria-label="Inventory"></div>
+        <div id="inventory"></div>
+      </aside>
+    </div>
+    <script type="module" src="/src/explore/index.ts"></script>
+  </body>
+</html>

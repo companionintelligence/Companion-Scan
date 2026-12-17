@@ -11,6 +11,9 @@ records, and links to it. A result counts as verified only when someone ran it o
 and read the output back, the rule of [AR_DEVICE_SUPPORT.md](../operations/AR_DEVICE_SUPPORT.md)
 and [PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md).
 
+See [Build a 3D room from a saved scan](room-reconstruction.md) for capture guidance,
+the editor workflow, supported geometry and optional NeRF training on the server.
+
 ## Matrix
 
 | Target | Devices | AR runtime | Entry point | Status | Page |

@@ -10,7 +10,7 @@ import { type ScanInput } from '../../../server/agent_mcp/place_facts.ts'
 import { findThing, spatialMap } from '../../../server/agent_mcp/spatial_map.ts'
 import { boxGap, levelBox, validOutline } from '../../../server/agent_mcp/spatial_geometry.ts'
 import { planSpace, roomRoute } from '../../../server/agent_mcp/spatial_planning.ts'
-import { measured, near, relationsOf } from '../../../server/agent_mcp/spatial_queries.ts'
+import { measured, near, relationsOf, roomBoundaries } from '../../../server/agent_mcp/spatial_queries.ts'
 import { composeYUpTransform, identityMatrix } from '../../../src/world/geo.ts'
 import type { FloorPlanFile, ScanManifest, WorldProject } from '../../../src/world/types.ts'
 
@@ -331,6 +331,8 @@ test('facts-only access hides spatial tools and frames from separate walks requi
     )
     const result = await limited.callTool({ name: 'get_spatial_map', arguments: {} }).catch(() => null)
     assert.ok(!result || result.isError)
+    const geometry = await limited.callTool({ name: 'measure', arguments: { kind: 'boundaries' } }).catch(() => null)
+    assert.ok(!geometry || geometry.isError)
   } finally {
     await limited.close()
   }
@@ -339,6 +341,8 @@ test('facts-only access hides spatial tools and frames from separate walks requi
     await client.listTools()
     const unframed = await client.callTool({ name: 'measure', arguments: { kind: 'room' } })
     assert.equal((unframed.structuredContent as Record<string, unknown>)['status'], 'unknown')
+    const outlines = await client.callTool({ name: 'measure', arguments: { kind: 'boundaries', room: 'A:room:1' } })
+    assert.equal((outlines.structuredContent as Record<string, unknown>)['status'], 'unknown')
     const framed = await client.callTool({ name: 'measure', arguments: { kind: 'room', frameId: 'B' } })
     assert.equal((framed.structuredContent as Record<string, unknown>)['status'], 'available')
   } finally {
@@ -429,4 +433,124 @@ test('conflicting, provisional and rejected transforms keep measurements in loca
   assert.equal(graph(a).frames[0]?.id, 'A')
   b.scan.projectTransformRejected = 'outside the known frame'
   assert.equal(graph(b).frames[0]?.id, 'B')
+})
+
+test('measure boundaries pages one room in its selected frame with endpoint, length and fit evidence', async () => {
+  const input = room()
+  const plan = input.floorPlan!.plan!
+  plan.openings!.push({ ...plan.openings![0]!, kind: 'window', planeId: 'window', x1: 4, x2: 3, y1: 0.105, y2: 0.105 })
+  const client = await clientFor([input])
+  try {
+    const read = async (args: Record<string, unknown>) => {
+      const result = await client.callTool({ name: 'measure', arguments: { kind: 'boundaries', ...args } })
+      assert.ok(!result.isError, JSON.stringify(result.content))
+      return result.structuredContent as Record<string, any>
+    }
+    const first = await read({ limit: 4 })
+    assert.equal(first.room.id, 'sim:room:1')
+    assert.equal(first.frameId, 'sim')
+    assert.equal(first.segments.length, 4)
+    assert.equal(first.nextOffset, 4)
+    assert.equal(first.segments[0].kind, 'wall')
+    assert.equal(first.segments[0].length.value, 5)
+    assert.equal(first.segments[0].height.value, 2.6)
+    assert.equal(first.segments[0].outlineEdge, 0)
+    assert.equal(first.segments[0].measurementUncertainty, null)
+    const second = await read({ room: first.room.id, offset: first.nextOffset })
+    assert.equal(second.nextOffset, null)
+    assert.equal(second.segments.length, 2)
+    const [door, window] = second.segments
+    assert.equal(door.kind, 'door')
+    assert.deepEqual(door.start, { x: 2, z: 0 })
+    assert.deepEqual(door.end, { x: 3, z: 0 })
+    assert.equal(door.length.value, 1)
+    assert.equal(door.length.basis, 'measured')
+    assert.equal(door.length.confidence, 'medium')
+    assert.deepEqual(door.length.evidence, ['sim'])
+    assert.equal(window.outlineDeviation.value, 0.105)
+    assert.equal(window.outlineDeviation.unit, 'm')
+    assert.equal(window.outlineDeviation.basis, 'estimated')
+    assert.equal(window.start.z, -0.105)
+    assert.equal((await read({ room: 'missing' })).status, 'unknown')
+    const badPage = await client.callTool({ name: 'measure', arguments: { kind: 'boundaries', limit: 51 } })
+    assert.equal(badPage.isError, true)
+  } finally {
+    await client.close()
+  }
+})
+
+test('room segments omit shared sides, neighbouring openings, interior partitions and corner stubs', () => {
+  const input = room()
+  const plan = input.floorPlan!.plan!
+  plan.rooms!.push({ method: 'scene-plane', areaM2: 12, polygon: [[5, 0], [8, 0], [8, -4], [5, -4]] })
+  const door = plan.openings![0]!
+  plan.openings!.push(
+    { ...door, planeId: 'other', x1: 6, x2: 7 },
+    { ...door, planeId: 'shared', x1: 5, x2: 5, y1: -2, y2: -1 },
+    { ...door, planeId: 'deep', x1: 1, x2: 3, y1: -1, y2: -1 },
+    { ...door, planeId: 'stub', x1: 1, x2: 1, y1: 0, y2: -0.09 },
+    { ...door, planeId: 'outside', x1: -0.11, x2: -0.01 },
+    { ...door, planeId: 'overhang', x1: 4, x2: 6 },
+  )
+  const frame = graph(input).frames[0]!
+  assert.equal(roomBoundaries(frame).status, 'unknown')
+  assert.equal(roomBoundaries(frame, 'Study').status, 'unknown')
+  const left = roomBoundaries(frame, 'sim:room:1')
+  assert.ok('segments' in left)
+  assert.deepEqual(left.segments.map((b) => b.id), ['sim:wall:1', 'sim:wall:3', 'sim:wall:4', 'sim:door:1'])
+  const right = roomBoundaries(frame, 'sim:room:2')
+  assert.ok('segments' in right)
+  assert.deepEqual(right.segments.map((b) => b.id), ['sim:door:2'])
+  frame.boundaries = []
+  assert.equal(roomBoundaries(frame, 'sim:room:1').status, 'unknown')
+})
+
+test('coincident aligned visits retain separate segments and transform endpoints only once', () => {
+  const a = room('A'), b = room('B')
+  for (const { scan } of [a, b]) {
+    scan.calibrationMethod = 'two-point-ground'
+    scan.calibrationStatus = 'verified'
+    scan.localToWorld = composeYUpTransform({ x: 10, y: 2, z: 15 }, 90)
+  }
+  const f = graph(a, b).frames[0]!
+  assert.equal(f.id, 'place')
+  assert.equal(roomBoundaries(f).status, 'unknown')
+  const reply = roomBoundaries(f, 'B:room:1')
+  assert.ok('segments' in reply)
+  assert.equal(reply.segments.length, 5)
+  assert.ok(reply.segments.every((segment) => segment.scan === 'B'))
+  const door = reply.segments.find((segment) => segment.kind === 'door')!
+  assert.deepEqual(door.start, { x: 10, z: 13 })
+  assert.deepEqual(door.end, { x: 10, z: 12 })
+  assert.deepEqual(door.length.evidence, ['B'])
+})
+
+test('unscaled plans use session units, without metric association margins or invented walls', () => {
+  const input = room()
+  const plan = input.floorPlan!.plan!
+  plan.units = 'session'
+  plan.openings![0]!.y1 = 0.04
+  const out = roomBoundaries(graph(input).frames[0]!, 'Study')
+  assert.ok('segments' in out)
+  assert.equal(out.segments.length, 4)
+  for (const { length, outlineDeviation, kind } of out.segments) {
+    assert.equal(kind, 'wall')
+    assert.equal(length.unit, 'session')
+    assert.equal(length.basis, 'estimated')
+    assert.equal(length.confidence, 'low')
+    assert.equal(length.converted, undefined)
+    assert.equal(outlineDeviation.unit, 'session')
+  }
+  plan.rooms = []
+  assert.equal(roomBoundaries(graph(input).frames[0]!).status, 'unknown')
+})
+
+test('a dense room plan with too many possible edge matches is rejected before matching', () => {
+  const frame = graph(room()).frames[0]!
+  const polygon = Array.from({ length: 160 }, (_, i): [number, number] => [Math.cos(i * Math.PI / 80), Math.sin(i * Math.PI / 80)])
+  frame.rooms = Array.from({ length: 100 }, (_, i) => ({ ...frame.rooms[0]!, id: 'test-' + i, polygon }))
+  frame.boundaries = Array.from({ length: 512 }, () => frame.boundaries[0]!)
+  const result = roomBoundaries(frame, 'test-1')
+  assert.equal(result.status, 'unknown')
+  assert.match(result.notes[0]!, /split/i)
 })

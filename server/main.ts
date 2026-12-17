@@ -1,7 +1,7 @@
 /**
  * Companion Scan's API server — Hono on Node 26 (@hono/node-server), on :8000
  *
- * POST /infer              multipart { image: File }   → RawDetection[]
+ * POST /infer              multipart { image: File, profile?: string }   → RawDetection[]
  * POST /upload-scan        multipart { file: File(.glb), metadata?: JSON } → { filename, job }; a repeat with the same Idempotency-Key and bytes gets the first reply
  * GET  /scans              → [{ filename, size, uploadedAt, optimized, job, owner }]; owner is { sub, email } or null
  *                            (server/scan_owner.ts). ?mine=1: the signed-in caller's own only
@@ -158,7 +158,7 @@ import {
 } from './wp-a-client-logs.ts'
 import { degenerateCloudRefusal, lingBotManifestForViewer } from './wp-a-cloud-verdict.ts'
 import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, storedKeyframeIndices, writeKeyframe } from './wp-a-keyframes.ts'
-import { questRoom, type RoomStatus } from './quest_room.ts'
+import { questRoom, questRoomMesh, type RoomStatus } from './quest_room.ts'
 import { frameDetections, questFrameSnapshot, sessionFrameTags, savedFrameTags, type QuestFrameTags } from './quest_frame_tags.ts'
 import { SENSOR_DEPTH_FILE_RE } from './keyframe_sensor_depth.ts'
 import {
@@ -292,6 +292,10 @@ import {
   writeKnownDistances,
 } from './capture/known_distance.ts'
 import { runSplatAlign } from './splat/splat_align.ts'
+import { readObjectTracks } from './agent_mcp/object_tracks.ts'
+import { captureArchive, CaptureExportError, hasCaptureMetadata } from './room/capture-export.ts'
+import { canExportCapture, readRoomModel, roomArtifacts, roomExportIdentity, ROOM_EXPORTS, type RoomExport } from './room/exports.ts'
+import { reconstructRoom, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
 import { runSplatTrain } from './splat/splat_train.ts'
 import { runSpirulaTrain } from './splat/spirula_train.ts'
 import { runSplatKitTrain } from './splat/splatkit_train.ts'
@@ -1234,7 +1238,7 @@ app.post('/infer', async (c) => {
     return c.json({ error: 'Missing image field' }, 400)
   }
   // `mode` detect (the default: objects in a frame) or describe (one object filling the image), and describe's `label`.
-  const asked = inferRequestFrom(form.get('mode'), form.get('label'))
+  const asked = inferRequestFrom(form.get('mode'), form.get('label'), form.get('profile'))
   if (!asked.ok) return c.json({ error: asked.error, code: 'bad-request' }, 400)
   const mode = asked.request.mode ?? 'detect'
 
@@ -1791,6 +1795,80 @@ async function servedScanLayers(c: Context, rawName: string): Promise<Response> 
 // One build per scan is shared by the requests that ask meanwhile; past BUNDLE_BUILDS_AT_ONCE builds of other scans
 // the answer is 503 with Retry-After, and a scan whose splat carries an extension this server cannot write back is
 // answered 422.
+app.get('/scans/:filename/room.glb', async (c) => {
+  const filename = safeScanName(c.req.param('filename'))
+  if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
+  const data = await readBytes(`${SCANS_DIR}/${roomFile(filename)}`).catch(() => null)
+  if (!data || scanIsBeingDeleted(filename)) return c.json({ error: 'Room model not found' }, 404)
+  return new Response(data, { headers: {
+    'Content-Type': 'model/gltf-binary',
+    'Content-Disposition': 'attachment; filename="room.glb"',
+    'Cache-Control': 'private, no-store',
+    ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
+  } })
+})
+
+// These downloads are generated only on demand. Keep raw photographs out of
+// the GLB, world manifest, temporary public paths and shared caches.
+let activeRoomExports = 0
+for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
+  app.get('/scans/:filename/' + file, async (c) => {
+    const filename = safeScanName(c.req.param('filename') ?? '')
+    if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
+    const { format, mime } = ROOM_EXPORTS[file]
+    const gone = () => c.json({ error: 'Room export not found' }, 404)
+    if ((format === 'fbx' || format === 'usdz') && !process.env.ROOM_BLENDER) return gone()
+    if (activeRoomExports >= 2) return c.json({ error: 'Export busy. Try again shortly.' }, 503, { 'Retry-After': '5' })
+    activeRoomExports++
+    try {
+      const identity = () => roomExportIdentity(SCANS_DIR, SESSIONS_DIR, filename, sessionIsBeingDeleted)
+      const original = await identity()
+      if (!original || scanIsBeingDeleted(filename)) return gone()
+      let bytes: Uint8Array
+      if (format === 'capture') {
+        const caller = await requestOwner(c)
+        const authorized = async () => {
+          const index = await loadSessionIndex(SESSIONS_DIR)
+          const record = index.byGlb.get(filename)
+          const id = record?.sessionId
+          if (typeof id !== 'string' || index.bySessionId.get(id) !== record || sessionIsBeingDeleted(id)) return null
+          const dir = await resolveSessionDirFor(id)
+          if (!dir || !(await fs.lstat(dir)).isDirectory()) return null
+          // readScanMeta merges the session into the sidecar, hiding a missing reverse link.
+          const scan = await readScanSidecar(filename)
+          return scan && canExportCapture(filename, id, record, scan, caller, SESSION_GUARD_ON) ? dir : null
+        }
+        const dir = await authorized()
+        if (!dir) return gone()
+        try {
+          bytes = await captureArchive(dir)
+        } catch (err) {
+          if (err instanceof CaptureExportError) return c.json({ error: errorMessage(err) }, err.status)
+          throw err
+        }
+        if (await authorized() !== dir) return gone()
+      } else {
+        const glb = await readRoomModel(SCANS_DIR, filename).catch(() => null)
+        if (!glb) return gone()
+        const { meshArchive } = await import('./room/mesh-export.ts')
+        bytes = await meshArchive(glb, format)
+      }
+      if (await identity() !== original || scanIsBeingDeleted(filename)) return gone()
+      return new Response(new Uint8Array(bytes), { headers: {
+        'Content-Type': mime,
+        'Content-Disposition': 'attachment; filename="' + file + '"',
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+        ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
+      } })
+    } catch {
+      return c.json({ error: 'Cannot export this capture in the requested format.' }, 422)
+    } finally {
+      activeRoomExports--
+    }
+  })
+}
+
 app.get('/scans/:filename/bundle.glb', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
@@ -1996,6 +2074,8 @@ app.get('/jobs/:id', async (c) => {
 // NOTE: order matters — the `.*.manifest.json` suffixes are checked before the
 // plainer `.interactions.json`/`.floor-plan.json` suffixes so the more specific one wins.
 const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
+  // Removed with the owning scan. Served only at the nested room.glb route.
+  { suffix: ROOM_SUFFIX, mime: 'model/gltf-binary' },
   { suffix: '.splat-train.manifest.json', mime: 'application/json' },
   // Text, served with the server paths in it cut to file names, as a manifest's are (the log names the folder it solved in).
   { suffix: '.splat-train.log', mime: 'text/plain; charset=utf-8' },
@@ -2029,14 +2109,15 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
  * A splat's binary sidecar (`.splat.ply`, `.compressed.ply`, `.sog`), served without reading it whole. These run to
  * gigabytes, so a Range asks for a part and a read for the whole file streams it. An ETag and Last-Modified let a
  * browser ask again and get a 304 instead of the bytes.  */
-async function servedBinarySidecar(c: Context, path: string): Promise<Response> {
+async function servedBinarySidecar(c: Context, path: string, contentType = 'application/octet-stream'): Promise<Response> {
+  const missing = contentType === 'video/mp4' ? 'Video not found' : 'Splat artifact not found'
   let stat: Stats
   try {
     stat = await fs.stat(path)
   } catch {
-    return c.json({ error: 'Splat artifact not found' }, 404)
+    return c.json({ error: missing }, 404)
   }
-  if (!stat.isFile()) return c.json({ error: 'Splat artifact not found' }, 404)
+  if (!stat.isFile()) return c.json({ error: missing }, 404)
   // no-cache: a browser revalidates on each use. The ETag makes that a 304 while the file is unchanged, and a file that a
   // retrain or a finish has replaced is never answered from the browser's own copy.
   const cacheControl = 'private, no-cache'
@@ -2052,7 +2133,7 @@ async function servedBinarySidecar(c: Context, path: string): Promise<Response> 
   return await rangedResponse({
     rangeHeader: c.req.header('range'),
     size: stat.size,
-    contentType: 'application/octet-stream',
+    contentType,
     cacheControl,
     extraHeaders: validators,
     readRange: (start, length) => readFileRange(path, start, length),
@@ -2863,6 +2944,8 @@ app.post('/sessions/:id/finalize', async (c) => {
     let planJob: WorldJob | null = null
     let roomPlaneStatus: RoomStatus = 'no-scan'
     let roomPlaneCount = 0
+    const rawMesh = (body.room as { mesh?: unknown } | null | undefined)?.mesh
+    let roomMeshStatus: RoomStatus | undefined
     if (wantsSessionScan) {
       const targetSlug = projectId ? projectWorldSlug(projectId) : 'default'
       if (projectId) await loadProjectWorld(projectId)
@@ -2883,8 +2966,15 @@ app.post('/sessions/:id/finalize', async (c) => {
           if (scan.filename === `${sessionId}.glb` && previous?.sessionId === sessionId &&
               previous.source === 'quest-passthrough' && !scanIsBeingDeleted(scan.filename) &&
               (previous.sceneGraph === undefined || JSON.stringify(previous.sceneGraph) === JSON.stringify(room))) {
-            if (previous.sceneGraph === undefined) {
-              await writeJsonAtomic(scanMetaPath(scan.filename), { ...previous, sceneGraph: room })
+            const mesh = rawMesh === undefined ? undefined : questRoomMesh(rawMesh, room.epoch)
+            let attach = false
+            if (typeof mesh === 'string') roomMeshStatus = mesh
+            else if (mesh) {
+              attach = previous.roomMesh === undefined
+              roomMeshStatus = attach || JSON.stringify(previous.roomMesh) === JSON.stringify(mesh) ? 'saved' : 'conflict'
+            }
+            if (previous.sceneGraph === undefined || attach) {
+              await writeJsonAtomic(scanMetaPath(scan.filename), { ...previous, sceneGraph: room, ...(attach ? { roomMesh: mesh } : {}) })
             }
             roomPlaneCount = room.planes.length
             roomPlaneStatus = 'saved'
@@ -2949,7 +3039,10 @@ app.post('/sessions/:id/finalize', async (c) => {
     // cast per src/shared/events.ts's EventPayload doc comment, not a type change.
     const broadcastScope = registeredWorld ? scopeOfWorld(registeredWorld) : undefined
     broadcast({ type: EVENT.SESSION_FINALIZED, sessionId, keyframeCount, glbFilename }, broadcastScope)
-    return c.json(wantsRoom ? { ...record, roomPlaneCount, roomPlaneStatus } : record)
+    return c.json(wantsRoom ? {
+      ...record, roomPlaneCount, roomPlaneStatus,
+      ...(rawMesh !== undefined ? { roomMeshStatus: roomMeshStatus ?? roomPlaneStatus } : {}),
+    } : record)
   })
 })
 
@@ -5730,6 +5823,11 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
       return
     }
 
+    if (job.type === 'room-reconstruct') {
+      await _runRoomReconstructJob(slug, jobId, signal)
+      return
+    }
+
     if (job.type === 'splat-train') {
       await _runSplatTrainJob(slug, jobId, signal)
       return
@@ -7265,6 +7363,33 @@ async function removeSessionDataElsewhere(sessionId: string): Promise<number> {
   return copies + maps + await removeSessionSummaries(SUMMARIES_DIR, sessionId)
 }
 
+async function _runRoomReconstructJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
+  try {
+    const start = await claimJobScan(slug, jobId)
+    if (!start) return
+    const { scan } = start
+    const filename = safeScanName(scan.filename)
+    if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) throw Error('Invalid scan filename.')
+    const sessionDir = scan.sessionId ? await resolveSessionDirFor(scan.sessionId) : null
+    const metadata = await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR))
+    const result = await reconstructRoom({ scansDir: SCANS_DIR, filename, sessionDir: sessionDir ?? undefined, metadata, signal })
+    const capture = !!sessionDir && result.cameras > 0 && await hasCaptureMetadata(sessionDir)
+    await commitWorldJob(slug, jobId, (job) => {
+      if (job.status !== 'processing' || signal?.aborted) return
+      job.status = 'completed'
+      job.progress = 1
+      job.updatedAt = new Date().toISOString()
+      job.result = `Room built from ${result.cameras} camera views. ${result.triangles} triangles, ${result.points} points. ${result.fieldNote}`
+      job.artifacts = [{
+        type: 'room-model', label: '3D room', url: `/scans/${encodeURIComponent(filename)}/room.glb`,
+        metadata: { ...result },
+      }, ...roomArtifacts(filename, result.triangles > 0, capture, !!process.env.ROOM_BLENDER)]
+    })
+  } catch (error) {
+    await failWorldJob(slug, jobId, errorMessage(error))
+  }
+}
+
 async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
   try {
     const start = await claimSessionJob(slug, jobId)
@@ -8310,6 +8435,8 @@ function jobResultFor(job: WorldJob): string {
     case 'merge-points':
     case 'semantic-pass':
       return placeholderJobResult(job.type)
+    case 'room-reconstruct':
+      return 'Room model built.'
     case 'depth-reconstruct':
       // Dead branch at runtime: _runDepthReconstructJob writes the run's own sentence. Present so this switch stays
       // exhaustive under `npm run typecheck:server`.
@@ -8667,6 +8794,8 @@ if (AGENT_MCP) {
   }
   const agentOptions = (source: PlaceSource) => ({
     source, factsOnly: restrictions.get(source)?.factsOnly ?? true,
+    objectTracks: restrictions.get(source)?.factsOnly === false
+      ? (filename: string) => readObjectTracks(SCANS_DIR, filename) : undefined,
     photos: !restrictions.get(source)?.scoped && AGENT_MCP_PHOTOS,
     values: !restrictions.get(source)?.scoped && AGENT_MCP_VALUES,
     version: PACKAGE_VERSION,
@@ -10938,6 +11067,8 @@ if (staticAvailable) {
     p = rewriteEditorPath(p) ?? p
     if (p.includes('..')) return c.notFound()
     const file = `${STATIC_DIR}${p}`
+    // Scrubbing a pre-rendered NeRF path needs byte ranges, particularly in WebKit.
+    if (p.endsWith('.mp4')) return await servedBinarySidecar(c, file, 'video/mp4')
     try {
       const bytes = await readBytes(file)
       const ext = p.slice(p.lastIndexOf('.'))

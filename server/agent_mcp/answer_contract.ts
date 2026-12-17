@@ -45,6 +45,7 @@ export type Unit = typeof UNITS[number]
  * vision model's fact pipeline (src/shared/object-facts.ts).
  */
 export const METHODS = {
+  'wildtrack3d-centre': 'object centre predicted by WildTrack3D in the capture frame',
   'scene-object-centre': 'centre of an edited object in the display scene',
   'scene-centre-distance': 'straight-line distance between two current object centres',
   'photo-triangulation': 'estimated from overlapping registered photo observations. Review before use',

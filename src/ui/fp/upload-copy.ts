@@ -37,7 +37,7 @@ export const UPLOAD_COPY = {
 export const UPLOAD_KIND_COPY = {
   video: {
     title: 'Video',
-    intro: 'Film the room or choose a video. Include the floor, walls and ceiling.',
+    intro: 'Film or choose a video of the floor, walls and ceiling. Show furniture from both sides.',
     choose: 'Choose a video',
     before: 'Before you send it',
     none: 'No video chosen.',
@@ -48,7 +48,7 @@ export const UPLOAD_KIND_COPY = {
   },
   photos: {
     title: 'Photos',
-    intro: 'Choose 20 or more overlapping photos around the room, including the floor and ceiling.',
+    intro: 'Choose 20 or more overlapping photos. Include the floor, walls and ceiling, with furniture from multiple angles.',
     choose: 'Choose photos',
     before: 'Before you send them',
     none: 'No photos chosen.',
@@ -61,7 +61,7 @@ export const UPLOAD_KIND_COPY = {
 export const FILM_COPY = {
   back: 'Video',
   title: 'Film now',
-  hint: 'Walk slowly. Tilt down to the floor and up to the ceiling.',
+  hint: 'Walk slowly. Include the floor and ceiling. Pause at corners.',
   record: 'Record',
   stop: 'Stop',
   use: 'Use this video',

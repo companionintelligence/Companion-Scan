@@ -24,5 +24,7 @@ export function rewriteEditorPath(pathWithQuery: string): string | null {
  * wrong. That is the freshness the styles had while each page carried its own. Every other file is kept for a day.
  */
 export function staticCacheControl(pathname: string): string {
+  // Opt-in simulator layers are rebuilt in place under stable file names.
+  if (pathname.startsWith('/atlas/')) return 'private, no-cache'
   return pathname.endsWith('.html') || pathname === '/styles/app.css' ? 'no-cache' : 'public, max-age=86400'
 }

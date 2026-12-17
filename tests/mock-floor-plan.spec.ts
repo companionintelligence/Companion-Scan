@@ -110,6 +110,13 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
     const world = await (await request.get(apiPath('/worlds/default'))).json() as { scans: Array<{ scanId: string; name: string }> }
     const scanName = world.scans.find((scan) => scan.scanId === SCAN_ID)?.name
     expect(scanName, `the default world lists ${SCAN_ID}`).toBeTruthy()
+    // A versioned manifest fetch by a second DXF-only reader used to hide a good download
+    // on a transient error. The viewer must use its original authenticated manifest.
+    let duplicateReads = 0
+    await page.route((url) => url.pathname.endsWith('.floor-plan.manifest.json') && url.searchParams.has('v'), route => {
+      duplicateReads++
+      return route.fulfill({ status: 503 })
+    })
     const errors: string[] = []
     page.on('pageerror', (err) => errors.push(err.message))
     await page.goto('/viewer.html?world=default')
@@ -127,10 +134,13 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
 
     const preview = page.locator('#floor-plan-preview-img')
     await expect(page.locator('#floor-plan-preview')).toBeVisible()
-    await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), {
-      message: 'the drawing loads',
-      timeout: 15_000,
-    }).toBe(true)
+    // Wait for the browser to decode this preview instead of polling across slow WebGL frames.
+    await expect(preview).toHaveAttribute('src', /\.floor-plan\.svg\?v=/)
+    const width = await preview.evaluate(async (img: HTMLImageElement) => {
+      await img.decode()
+      return img.naturalWidth
+    })
+    expect(width, 'the drawing loads').toBeGreaterThan(0)
     expect(await preview.getAttribute('src')).toContain(`${SCAN_BASE}.floor-plan.svg?v=`)
 
     const svgLink = page.locator('#floor-plan-download-svg')
@@ -139,6 +149,7 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
     await expect(svgLink).toBeVisible()
     await expect(jsonLink).toBeVisible()
     await expect(dxfLink).toBeVisible()
+    expect(duplicateReads).toBe(0)
     expect(await dxfLink.getAttribute('href')).toContain(`${SCAN_BASE}.floor-plan.dxf?v=`)
     expect(await dxfLink.getAttribute('download')).toBe(`${scanName}.floor-plan.dxf`)
     expect(await svgLink.getAttribute('href')).toContain(`${SCAN_BASE}.floor-plan.svg`)

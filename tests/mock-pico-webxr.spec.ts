@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
-import { SCAN_SERVER_KEY } from '../src/shared/storage-keys'
+import type { SessionPanelTestState } from '../src/ar/xr-session-panel'
+import { AUTO_CAPTURE_KEY, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
 
 // PICO OS 6.3 advertises immersive AR and VR even on an emulator that rejects both.
 test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 16; Pico-emulator OS6.3.0; wv) Mobile VR', serviceWorkers: 'block' })
@@ -136,4 +137,24 @@ test.describe('generic Android WebView', () => {
       await expect(welcome).not.toContainText(headset ? /phone/i : /headset/i)
     })
   }
+})
+
+
+// The PICO user agent takes the camera-free path on IWER's world-space session.
+// This exercises the browser code with injected planes, independent of headset hardware.
+test('PICO preview shows room planes while keeping photo acquisition disabled', async ({ page }) => {
+  await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
+  await page.goto('/?ar=webxr&xrscene=on&mock=webxr&mockscene=room&onboarding=0')
+  await expect.poll(() => page.evaluate(() => '__iwerDevice' in window), { timeout: 15_000 }).toBe(true)
+  await page.locator('#start-ar-btn').click()
+  await expect(page.locator('#camera-hud .fp-coach-line')).toHaveText('Preview only. Camera images unavailable.')
+  await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.state.roomPlanes), { timeout: 15_000 })
+    .toBe('Planes · Floor 1 · Walls 4 · Ceiling 1')
+  const ui: SessionPanelTestState | undefined = await page.evaluate(() => window.__xrSessionPanel)
+  expect(ui?.state.camera).toBe('no-images')
+  expect(ui?.state.streaming).toBe(false)
+  expect(ui?.buttons.some(b => b.action === 'capture' || b.action === 'toggle-scan')).toBe(false)
+  await expect(page.locator('#capture-btn')).toBeHidden()
+  await expect(page.locator('#capture-btn')).toBeDisabled()
+  await expect(page.locator('#stop-scan-btn')).not.toHaveClass(/is-ready/)
 })

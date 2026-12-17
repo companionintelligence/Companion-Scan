@@ -123,6 +123,7 @@ export async function createSplat4DLayer(
   const failed = new Set<number>()
   let current: LoadedSplat | null = null
   let currentIndex = -1
+  let requestedIndex = 0
   let visible = true
   let disposed = false
 
@@ -149,6 +150,8 @@ export async function createSplat4DLayer(
           mesh.mesh.raycastable = false
           mesh.mesh.visible = false
           loaded.set(index, mesh)
+          // A paused scrub has no next clock tick to display a late frame.
+          if (index === requestedIndex) show(index)
           return mesh
         } catch (error) {
           if (isSplatAuthError(error)) break
@@ -193,6 +196,7 @@ export async function createSplat4DLayer(
   function setPlayhead(seconds: number): void {
     if (disposed) return
     const index = frameIndexAt(seconds, fps, frameCount)
+    requestedIndex = index
     const want = windowAround(index, WINDOW_RADIUS, frameCount)
     for (const i of want) void loadFrame(i)
     evict(want)
@@ -211,7 +215,7 @@ export async function createSplat4DLayer(
     fps,
     durationSec,
     get missingFrames() { return failed.size },
-    setPlayhead,
+    setPlayhead: seconds => clock.seek(seconds),
     play: () => clock.play(),
     pause: () => clock.pause(),
     get playing() { return clock.playing },

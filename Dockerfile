@@ -107,6 +107,19 @@ COPY scripts/_exit_with_parent.py ./scripts/_exit_with_parent.py
 # its siblings only _exit_with_parent.py.
 COPY scripts/floor_plan_worker.py ./scripts/floor_plan_worker.py
 COPY scripts/ingest-video.mjs ./scripts/ingest-video.mjs
+# Portable room job. Geometry works with Node alone. Training is an optional local PyTorch worker.
+COPY scripts/reconstruct-room.mjs ./scripts/reconstruct-room.mjs
+COPY scripts/room-field.py ./scripts/room-field.py
+COPY scripts/wildtrack3d.py ./scripts/wildtrack3d.py
+COPY scripts/room-export.py ./scripts/room-export.py
+COPY scripts/simulator-nerf/field.py ./scripts/simulator-nerf/field.py
+COPY scripts/lib/simulator-surface.mjs ./scripts/lib/simulator-surface.mjs
+COPY scripts/lib/simulator-gltf.mjs ./scripts/lib/simulator-gltf.mjs
+COPY scripts/lib/mesh-inpaint.mjs ./scripts/lib/mesh-inpaint.mjs
+COPY scripts/lib/embedded-field.mjs ./scripts/lib/embedded-field.mjs
+COPY scripts/lib/room-geometry.mjs ./scripts/lib/room-geometry.mjs
+COPY scripts/lib/room-solved.mjs ./scripts/lib/room-solved.mjs
+COPY src/explore/embedded.ts ./src/explore/embedded.ts
 COPY scripts/ingest-photos.mjs ./scripts/ingest-photos.mjs
 COPY scripts/ingest-quality.mjs ./scripts/ingest-quality.mjs
 

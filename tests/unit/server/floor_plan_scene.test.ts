@@ -212,6 +212,19 @@ test('a box turned about the vertical has its footprint turned with it', () => {
   assertEquals([Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)], [-0.5, 0.5, -1, 1])
 })
 
+test('an OpenXR volume with local Z vertical keeps its full floor footprint', () => {
+  const rotation = { x: -Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 }
+  const footprint = boxFootprint({ center: { x: 2, y: 3, z: -1 }, rotation, size: { x: 2, y: 1, z: 4 } })
+  assertEquals(footprint, [[1, 0.5], [3, 0.5], [3, 1.5], [1, 1.5]])
+})
+
+test('tilted object footprints retain the six visible outline vertices', () => {
+  const rotation = { x: 0.2, y: 0.3, z: 0.4, w: Math.sqrt(0.71) }
+  const footprint = boxFootprint({ center: { x: 0, y: 0, z: 0 }, rotation, size: { x: 2, y: 1, z: 3 } })
+  assertEquals(footprint.length, 6)
+  for (const [u, v] of footprint) assert(footprint.some(([a, b]) => a === -u && b === -v))
+})
+
 test('no plan from a scene with no floor or wall plane, and a "wall" that lies flat is not a wall', () => {
   assertEquals(scenePlanSource({}), null)
   assertEquals(scenePlanSource({ sceneGraph: 'planes' }), null)

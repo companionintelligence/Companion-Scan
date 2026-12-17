@@ -52,6 +52,8 @@ export type WorldJobType =
    * SplatKit alone). See docs/pipelines/splat-train.md.
    */
   | 'splat-train'
+  /** Build a portable room from this scan's own measured surfaces and registered views. */
+  | 'room-reconstruct'
   | 'splat-align'
   | 'splat-detect'
   | 'splat-finish'

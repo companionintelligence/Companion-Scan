@@ -52,7 +52,7 @@ export interface PanelButton {
 }
 
 /** The companion camera stream, for the card's REC line. */
-export type PanelCameraState = 'live' | 'stalled' | 'off' | 'no-images'
+export type PanelCameraState = 'live' | 'stalled' | 'off' | 'no-images' | 'xr-access'
 
 /** The room the session knows, as the card counts it. */
 export interface PanelScene {
@@ -90,6 +90,8 @@ export interface PanelState {
   status: string
   /** The same direction prompt shown on the page while tracking the room. */
   sweepHint?: string
+  /** Current tracking frame only. Distinct from a sweep of the camera. */
+  roomPlanes?: string
   /** What a keyframe's pose is (./xr-camera-model.ts describeCameraModel). */
   pose: string
   /** The consent question's paragraphs, in `consent` mode. */
@@ -177,6 +179,7 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 
 /** The camera line: the REC light the person is owed while frames can be taken. */
 export function cameraLine(camera: PanelCameraState): string {
+  if (camera === 'xr-access') return 'XR camera access granted'
   if (camera === 'live') return 'Camera: on (REC)'
   if (camera === 'stalled') return 'Camera: stalled, restart the scan'
   return 'Camera: off, so nothing can be captured'
@@ -214,14 +217,18 @@ export function panelLines(state: PanelState): string[] {
     return [
       'Headset preview',
       'Camera images unavailable',
+      ...(state.roomPlanes ? [state.roomPlanes] : []),
       ...(state.scene ? [sceneLine(state.scene)] : ['Leave AR to import a video or photos.']),
       ...note,
     ]
   }
   return [
     state.streaming ? `Scanning: ${state.sent} frame${state.sent === 1 ? '' : 's'} sent` : 'Not scanning',
-    ...(state.status ? [state.status] : []),
+    // Slot the plane labels into the routine Tracking line. Keep warnings and the
+    // camera indicator legible, even when the room controls take a second row.
+    ...(state.status && !(state.roomPlanes && state.status === 'Tracking') ? [state.status] : []),
     ...(state.sweepHint ? [state.sweepHint] : []),
+    ...(state.roomPlanes ? [state.roomPlanes] : []),
     state.pose,
     ...(state.camera ? [cameraLine(state.camera)] : []),
     ...(state.scene ? [sceneLine(state.scene)] : []),

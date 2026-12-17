@@ -28,6 +28,7 @@ import { photoSummary, readiness, searchSightings, searchSightingsInput } from '
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { z } from 'zod'
+import { tracksForAgent, tracksOutput, type ObjectTracks } from './object_tracks.ts'
 import { sceneGraphForAgent, sceneOutput } from './scene_read.ts'
 import type { PlaceArea, ScanManifest, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
@@ -150,6 +151,7 @@ export interface PlaceSource {
 
 export interface AgentMcpOptions {
   source: PlaceSource
+  objectTracks?: (filename: string) => Promise<ObjectTracks | undefined>
   sceneGraph?: (world:WorldProject)=>Promise<import('../../src/world/scene-graph.ts').SceneGraph>
   /** No image, model, exact position or monetary value, even if enabled server-wide. */
   factsOnly?: boolean
@@ -528,6 +530,35 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
           : links.length ? ['No scan is placed in the Place frame, so there is no whole-Place file: each file is in its own frame.'] : []),
       ],
     })
+  })
+
+  const readTracks = options.objectTracks
+  if (!factsOnly && readTracks) server.registerTool('get_object_tracks', {
+    title: 'Inspect estimated object motion',
+    description: 'Read saved WildTrack3D estimates from one scan. Pass an exact scan ID from describe_place. Use a returned track ID to follow one object. Report movement and positions as estimates, never as measurements.',
+    inputSchema: z.strictObject({
+      place: placeArg,
+      scan: z.string().min(1).max(200),
+      id: z.string().min(1).max(100).optional(),
+      label: z.string().min(1).max(90).optional(),
+      limit: z.number().int().min(1).max(10).optional(),
+    }),
+    outputSchema: tracksOutput,
+    annotations: { title: 'Inspect estimated object motion', ...READ_ONLY },
+  }, async ({ place, scan, ...query }) => {
+    const world = await resolvePlace(source, place)
+    if (typeof world === 'string') return refusal(world)
+    try {
+      const inputs = await source.scans(world)
+      const own = inputs.filter(input => input.scan.scanId === scan)
+      if (own.length !== 1) return refusal('Choose one scan ID listed by describe_place.')
+      const filename = own[0]!.scan.filename
+      const saved = await readTracks(filename)
+      const fresh = (await source.places()).find(w => w.worldId === world.worldId)
+      if (!fresh || !(await source.scans(fresh)).some(i => i.scan.scanId === scan && i.scan.filename === filename))
+        return refusal('The available scans changed. Start a new query.')
+      return await observedAnswer(world, inputs, tracksForAgent(world.shareSlug, scan, saved, query))
+    } catch { return refusal('Could not verify the saved object tracks for this scan.') }
   })
 
   const readScene = options.sceneGraph

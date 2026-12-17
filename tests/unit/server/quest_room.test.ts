@@ -76,3 +76,13 @@ test('Kotlin room: a concave room and reversed winding preserve the same footpri
     equal([plan.areaM2, plan.perimeterM, plan.ceilingHeightM], [10, 14, null])
   }
 })
+
+test('Meta XR repeated boundary prefixes do not inflate room perimeter or floor area', () => {
+  const room = structuredClone(original)
+  const p = room.planes[0].corners
+  const tail = p.slice(0, 3)
+  p.push(...tail)
+  equal(parse(room), parse(original))
+  p[p.length - 1] = [0, 0, 0.123]
+  equal(parse(room), 'invalid')
+})

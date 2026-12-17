@@ -45,3 +45,10 @@ test('static cache: main.ts asks the rule, and the page that links the styleshee
   assert(index.includes('<link rel="stylesheet" href="/styles/app.css"'), 'the scanner links the stylesheet at the rule\'s path')
   assert(sw.includes("const STYLESHEET_PATH = '/styles/app.css'"), 'the worker names the same path')
 })
+
+test('updated simulator layers are revalidated without affecting other model paths', () => {
+  for (const file of ['manifest.json', 'rooms/Room/points.glb', 'rooms/Room/nerf.mp4']) {
+    assertEquals(staticCacheControl('/atlas/' + file), 'private, no-cache')
+    assertEquals(staticCacheControl('/other/atlas/' + file), A_DAY)
+  }
+})

@@ -146,6 +146,7 @@ function fakeSource(worlds: WorldProject[]): PlaceSource {
 async function connect(options: Partial<AgentMcpOptions> & { worlds?: WorldProject[] } = {}): Promise<Client> {
   const opts: AgentMcpOptions = {
     source: options.source ?? fakeSource(options.worlds ?? [HOME, OFFICE]),
+    objectTracks: options.objectTracks,
     sceneGraph: options.sceneGraph,
     photos: options.photos ?? false,
     factsOnly: options.factsOnly ?? false,
@@ -1083,4 +1084,51 @@ test('compare_visits refuses unaligned, duplicate, provisional, nonmetric or unm
   const [ambiguous] = drift['rows'] as Structured[]
   assertEquals([ambiguous!['comparison'], ambiguous!['distance']], ['needs-review', null])
   await stored.close()
+})
+
+test('estimated tracks stay bounded, scoped and separate from measurements over MCP', async () => {
+  const calls: string[] = []
+  const observations = Array.from({ length: 32 }, (_, frame) => ({
+    frame, timeMs: frame * 50, center: [frame, 1, 2], size: [1, 1, 1], rotation: [0, 0, 0, 1],
+    score: 0.8, privateText: 'private details',
+  }))
+  const objectTracks: NonNullable<AgentMcpOptions['objectTracks']> = async (filename) => {
+    calls.push(filename)
+    return {
+      status: 'completed',
+      metric: true,
+      tracks: ['person', 'human hand', '../room.jpg', 'Table', ...Array(12).fill('Chair')].map((label,i) => ({
+        label, id: 'wt-0-0-' + i, epoch: 0, observations, motion: 'moving', objectId: 'secret id',
+      })),
+    }
+  }
+  const facts = await connect({ factsOnly: true, objectTracks })
+  assert(!(await facts.listTools()).tools.some(t => t.name === 'get_object_tracks'))
+  const source = fakeSource([HOME, OFFICE])
+  const client = await connect({ source, objectTracks })
+  const tool = (await client.listTools()).tools.find(t => t.name === 'get_object_tracks')
+  assert(tool?.annotations?.readOnlyHint)
+  const call = (scan: string, extra: Structured = {}) => client.callTool({
+    name: 'get_object_tracks', arguments: { place: 'home', scan, ...extra },
+  })
+  for (const key of ['scan-office', 'scan-home.glb', '../scan-home']) assert((await call(key)).isError)
+  assertEquals(calls.length, 0)
+  const result = await call('scan-home')
+  assert(!result.isError)
+  const output = structured(result)
+  assertEquals(output.matched, 13)
+  const tracks = output.tracks as Structured[]
+  assertEquals(tracks.length, 5)
+  const samples = tracks[0]!.samples as Structured[]
+  assertEquals(samples.length, 6)
+  assertEquals(samples[0]!.frame, 0)
+  assertEquals(samples[5]!.frame, 31)
+  assertEquals((samples[0]!.position as Structured).basis, 'estimated')
+  assertEquals((samples[0]!.position as Structured).frame, 'scan')
+  assert(!/secret id|private details|human hand|room.jpg|scan-home.glb|measured/.test(JSON.stringify(result)))
+  assertEquals(calls, ['scan-home.glb'])
+  assertEquals(structured(await call('scan-home', { label: 'table' })).matched, 1)
+  assertEquals(structured(await call('scan-home', { id: 'wt-0-0-3' })).matched, 1)
+  source.observationsCurrent = async () => false
+  assert((await call('scan-home')).isError)
 })

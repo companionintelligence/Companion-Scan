@@ -111,6 +111,43 @@ export interface FusedCloud {
   truncated: boolean
 }
 
+/** Shared by the layer writer and the room worker, including captures that
+ * have measurements and photos but do not yet have a standalone GLB. */
+export async function fuseRegisteredDepth(
+  opts: Pick<LidarLayerOptions, 'sessionDir' | 'signal' | '_decodeImage'>,
+  records: KeyframeRecord[],
+  params: { voxelM: number; minRangeM: number; maxRangeM: number },
+) {
+  const withDepth = records.filter((record) => depthRecordOf(record) !== null)
+  const skipped: Record<string, number> = {}
+  const skip = (reason: string) => { skipped[reason] = (skipped[reason] ?? 0) + 1 }
+  const epoch = majorityEpoch(withDepth.filter(hasUsablePose).map(recordEpoch))
+  const fusion = new CellFusion(params.voxelM)
+  const sources = new Set<string>()
+  let used = 0
+  for (const record of withDepth) {
+    if (opts.signal?.aborted) throw new Error('depth-reconstruct was stopped')
+    if (!hasUsablePose(record)) { skip('no-pose'); continue }
+    if (recordEpoch(record) !== epoch) { skip('other-tracking-epoch'); continue }
+    const frame = await loadDepthFrame(opts.sessionDir, record, skip)
+    if (!frame) continue
+    const image = frame.colour ? await loadImage(opts.sessionDir, record, opts._decodeImage) : null
+    if (frame.colour?.kind === 'project' && image) {
+      const intrinsics = colourPinhole(record, image)
+      if (intrinsics) Object.assign(frame.colour, intrinsics)
+      else frame.colour = null
+    }
+    const before = fusion.samples
+    fuseFrame(fusion, frame, frame.colour ? image : null, params)
+    if (fusion.samples === before) { skip('no-depth-in-range'); continue }
+    used += 1
+    const source = depthRecordOf(record)!['source']
+    if (typeof source === 'string' && source) sources.add(source)
+  }
+  const keyframes = { withDepth: withDepth.length, used, skipped }
+  return { cloud: fusion.finish(), keyframes, sources, used }
+}
+
 export async function runLidarLayer(opts: LidarLayerOptions): Promise<LidarLayerResult> {
   const started = Date.now()
   const params = {
@@ -156,34 +193,7 @@ export async function runLidarLayer(opts: LidarLayerOptions): Promise<LidarLayer
       })
     }
 
-    const skipped: Record<string, number> = {}
-    const skip = (reason: string) => { skipped[reason] = (skipped[reason] ?? 0) + 1 }
-    const epoch = majorityEpoch(withDepth.filter(hasUsablePose).map(recordEpoch))
-    const fusion = new CellFusion(params.voxelM)
-    const sources = new Set<string>()
-    let used = 0
-    for (const record of withDepth) {
-      if (opts.signal?.aborted) throw new Error('depth-reconstruct was stopped')
-      if (!hasUsablePose(record)) { skip('no-pose'); continue }
-      if (recordEpoch(record) !== epoch) { skip('other-tracking-epoch'); continue }
-      const frame = await loadDepthFrame(opts.sessionDir, record, skip)
-      if (!frame) continue
-      const image = frame.colour ? await loadImage(opts.sessionDir, record, opts._decodeImage) : null
-      if (frame.colour?.kind === 'project' && image) {
-        const intrinsics = colourPinhole(record, image)
-        if (intrinsics) Object.assign(frame.colour, intrinsics)
-        else frame.colour = null
-      }
-      const before = fusion.samples
-      fuseFrame(fusion, frame, frame.colour ? image : null, params)
-      if (fusion.samples === before) { skip('no-depth-in-range'); continue }
-      used += 1
-      const source = depthRecordOf(record)!['source']
-      if (typeof source === 'string' && source) sources.add(source)
-    }
-
-    const keyframes = { withDepth: withDepth.length, used, skipped }
-    const cloud = fusion.finish()
+    const { cloud, keyframes, sources, used } = await fuseRegisteredDepth(opts, withDepth, params)
     if (cloud.positions.length === 0) {
       return await finish({
         ...base,

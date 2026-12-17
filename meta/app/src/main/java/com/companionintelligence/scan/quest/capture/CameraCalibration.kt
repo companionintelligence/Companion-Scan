@@ -56,7 +56,7 @@ data class CameraCalibration(
     fun streamIntrinsics(): PinholeIntrinsics? {
         val calibration = intrinsicCalibration ?: return null
         val active = activeArray ?: return null
-        if (calibration.size < 4 || calibration[0] <= 0f || calibration[1] <= 0f) return null
+        if (calibration.size < 4 || (0..3).any { !calibration[it].isFinite() } || calibration[0] <= 0f || calibration[1] <= 0f) return null
         return CoordinateConversions.intrinsicsForStream(
             calibration,
             preCorrectionActiveArray ?: active,

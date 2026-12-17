@@ -397,7 +397,7 @@ camera, per-object labels, transform gizmo. It was taken before wave 30 and show
 
 | Control | What it does | Source |
 |---|---|---|
-| **The Place's name** | Opens the list of places and **Place settings**. | `#place-menu`, `src/viewer/place-menu.ts` |
+| **The Place's name** | Opens the list of places, **Place settings**, **Explore 3D rooms** (the page that builds a room and shows its surfaces, points and NeRF, opened on the picked scan) and **Open a room file** (a GLB or a point cloud from this device). The last two are not there on a link. | `#place-menu`, `src/viewer/place-menu.ts`, `src/viewer/space-views.ts` |
 | **Hide panel / Show panel** | Closes the left panel to a rail, or opens it (10.2). | `#btn-panel` |
 | **Find a thing** | Looks in every room. The answers are listed under it and marked in the view and one goes there. A comma or a space looks for several and a minus leaves one out, as in `-wall -floor`. The `/` key goes to it. | `#find-thing`, `src/viewer/find-box.ts` |
 | **What the server is making** | "Building Kitchen's photo-real 3D", or what didn't build. It opens the list for the whole Place, with the reason and **Try again**. Not there when nothing is being made. | `#jobs-menu`, `src/viewer/jobs-line.ts`; `tests/unit/node/editor_tools.test.ts` |
@@ -419,7 +419,7 @@ One row at the foot of the view, with the compass and the scale bar beside it. W
 | **Plan** | Looks straight down with everything above 2 m cut off and draws the walls, doors and windows where a scan has them. Pressed again, the view is back where it was. | `#btn-plan`, `src/viewer/plan-view.ts` |
 | **Measure** | A distance or an area (below). | `#btn-measure` |
 | **Add a thing** | A click where it is, in 3D or on Plan, then its name. | `#btn-add-object`, `src/viewer/add-object-tool.ts` |
-| **Show** | What is drawn: 3D dots, the 3D model or photo-real, a switch for each thing over them, the dots' colour, which scans and **More layers**. What can't be shown says why. | `#show-menu`, `src/viewer/show-menu.ts` |
+| **Show** | What is drawn: 3D dots, the 3D model or photo-real, a switch for each thing over them, the dots' colour, which scans and **More layers**. What can't be shown says why. With a scan picked, **One layer alone** draws one of its layers by itself, with a dot size and **See through the near walls**. A person's 4D sequence has **Play 4D** and a slider there. A press on another switch ends it. | `#show-menu`, `src/viewer/show-menu.ts`, `src/viewer/space-views.ts`; `tests/mock-editor-space-views.spec.ts` |
 | **Recenter** | Back to the room the view is in, or the whole Place. | `#btn-reset-camera` |
 
 #### Phones, tablets and short screens
@@ -497,7 +497,7 @@ It has no tabs. **Close** lets go of what is picked.
 | What is picked | What the panel has |
 |---|---|
 | **A thing** | Its photo, what it is, how sure the AI was, when it was last seen, its photos and its note. **Move**, **Rename** and **Remove** are at the foot, the tag menu and its fields under **More details**. |
-| **A scan** | Whether it is lined up, the things to check, what can be made from it, its room, **Name and notes**, **Line up by hand** and **On the map**. Its files are under **Download**, the engines and the queue under **Advanced**. |
+| **A scan** | Whether it is lined up, the things to check, what can be made from it, its room, **Scan results** (the plan with a length for each wall, door and window, how many photos were lined up and the splat's state), **Rendered views** where a NeRF's video exists, **Name and notes**, **Line up by hand** and **On the map**. Its files are under **Download**, the engines and the queue under **Advanced**. |
 | **A photo** | What is in it, where it was taken and a slider that fades it into the 3D view. |
 | **Place settings** | Name, type, address, where it is on the map, the bigger place it is part of, its marks, the suggested fixes and the history. |
 

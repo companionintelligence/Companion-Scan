@@ -12,6 +12,8 @@
  * thing, a crosshair marks the middle of the view and the well holds one Cancel. The tap itself goes to the camera.
  */
 import type { CoachLine, CoachVerdict, SendingState } from '../../capture/coach.ts'
+import { viewSummary, type PhotoGuide } from '../../capture/room-photo-views.ts'
+import type { RoomCoverage } from '../../capture/room-coverage.ts'
 import type { MissingSweep } from '../../capture/room-sweep.ts'
 import type { WorldDetection } from '../../spatial/resolver.ts'
 import { thingIsUnsure } from '../detection-facts.ts'
@@ -46,6 +48,8 @@ export interface CameraState {
   things: number
   verdict: CoachVerdict
   sweep?: MissingSweep | null
+  photos?: PhotoGuide | null
+  coverage?: RoomCoverage
   /** Points in the walk's cloud, for tests: `data-points`, set from the first update after the camera is ready. */
   points: number
   /** Auto photos is off in Developer tools, so the shutter shows (decision 6). */
@@ -131,7 +135,17 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   const sentence = h(doc, 'div', 'fp-coach-line')
   const hint = h(doc, 'div', 'fp-coach-hint')
   hint.hidden = true
-  const coach = h(doc, 'div', 'fp-coach is-glass', { 'aria-live': 'polite' }, [context, sentence, hint])
+  const arcProgress = h(doc, 'div', 'fp-room-planes', { id: 'room-arc-progress', 'aria-live': 'off' })
+  arcProgress.hidden = true
+  const surfaces = h(doc, 'div', 'fp-room-planes', { id: 'room-plane-counts', 'aria-live': 'off' })
+  surfaces.hidden = true
+  const mapCounts = h(doc, 'div', 'fp-room-planes')
+  const mapNext = h(doc, 'div', 'fp-room-next')
+  const mapPhotos = h(doc, 'div', 'fp-room-photos')
+  const mapViews = h(doc, 'div', 'fp-room-photos fp-room-angles')
+  const mapSignal = h(doc, 'div', 'fp-room-coverage', {}, [mapCounts, mapNext, mapPhotos, mapViews])
+  mapSignal.hidden = true
+  const coach = h(doc, 'div', 'fp-coach is-glass', { 'aria-live': 'polite' }, [context, sentence, hint, surfaces, arcProgress])
 
   const panelView = new FootprintView(doc, 'panel')
   const panel = h(doc, 'button', 'fp-cam-panel is-glass', { type: 'button', 'aria-label': CAMERA_COPY.mapButton }, [panelView.el])
@@ -228,6 +242,26 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     // Add a thing takes the plate: its label, and its instruction or the miss.
     const line: CoachLine = adding === null ? state.coach : { id: 'adding', text: adding, kind: 'start', icon: null }
     const blocking = line.kind === 'block'
+    const coverage = state.coverage
+    const showArc = state.photos?.arc && (line.id === 'sweep-photo-arc' || state.photos.object)
+    arcProgress.hidden = !showArc || adding !== null || blocking || !!state.hint || state.loading
+    if (!arcProgress.hidden && state.photos?.arc) {
+      const text = state.photos.arc.complete ? 'Object arc complete' : `Object arc · ${state.photos.arc.views}/8 views`
+      if (arcProgress.textContent !== text) arcProgress.textContent = text
+    }
+    surfaces.hidden = !arcProgress.hidden || !coverage || adding !== null || blocking || !!state.hint || state.loading
+    mapSignal.hidden = !coverage
+    if (coverage) {
+      if (surfaces.textContent !== coverage.summary) {
+        surfaces.textContent = coverage.summary
+        mapCounts.textContent = coverage.summary
+      }
+      if (mapNext.textContent !== coverage.next) mapNext.textContent = coverage.next
+      if (mapPhotos.textContent !== coverage.photos) mapPhotos.textContent = coverage.photos
+      mapViews.hidden = !state.photos
+      const views = state.photos ? viewSummary(state.photos) : ''
+      if (mapViews.textContent !== views) mapViews.textContent = views
+    }
     const label = adding === null ? state.context : WALK_COPY.addThing
     const key = `${line.id}|${line.text}|${blocking ? '' : label}`
     if (key !== shownCoach) {
@@ -283,7 +317,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     const legend = fpFootprintLegend(doc)
     mapSheet = openSheet(doc, {
       title: CAMERA_COPY.mapTitle,
-      body: [mapView.el, legend],
+      body: [mapSignal, mapView.el, legend],
       className: 'fp-cam-map',
       onClose: () => {
         mapSheet = null
@@ -329,7 +363,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
         count.textContent = n
         things.setAttribute('aria-label', thingsLabel(state.things))
       }
-      setReady(state.verdict === 'ready' && !state.sweep && !state.loading)
+      setReady(state.verdict === 'ready' && !state.sweep && !state.photos?.next && !state.loading)
     },
     drawFootprint(room, options, nowMs) {
       lastRoom = { room, options }

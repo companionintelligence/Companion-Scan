@@ -252,6 +252,34 @@ test('infer: a stuck on-device request rejects instead of silently falling back 
   }
 })
 
+test('only an explicit server profile adds a form field and no profile can move an on-device frame', async (t) => {
+  const forms: FormData[] = []
+  t.mock.method(globalThis, 'fetch', async (url: unknown, init: RequestInit) => {
+    assert.equal(url, '/infer')
+    assert(init.body instanceof FormData)
+    forms.push(init.body)
+    return Response.json([])
+  })
+  const router = new InferenceRouter()
+  await router.infer(frame())
+  await router.infer(frame(), 'home')
+  await router.infer(frame(), 'warehouse')
+  assert.deepEqual(forms.map((f) => f.get('profile')), [null, null, 'warehouse'])
+  assert(forms.every((f) => f.has('image')))
+  setGpuSupported(true)
+  await router.probeWebGPU()
+  router.setMode('webgpu')
+  const worker = FakeWorker.instances.at(-1)!
+  const result = router.infer(frame(), 'office')
+  await flushMicrotasks()
+  const posted = worker.posted[0] as { id: string }
+  assert.equal('profile' in posted, false)
+  worker.emit('message', { data: { type: 'result', id: posted.id, detections: [] } })
+  assert.deepEqual(await result, [])
+  assert.equal(router.path, 'webgpu')
+  assert.equal(forms.length, 3)
+})
+
 test('infer: a worker-reported error rejects with a typed, distinguishable code', async () => {
   setGpuSupported(true)
   ;(globalThis as unknown as { localStorage: unknown }).localStorage = new FakeStorage()

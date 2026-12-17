@@ -1328,110 +1328,98 @@ const NOTHING_SHOWN: Record<string, unknown> = {
 }
 
 test('a scan whose job has not stopped in time is hidden at once, answers 202, and is gone once the job has ended (C-01)', async () => {
-  // DELETE_STOP_WAIT_MS=1: the delete waits a millisecond for the job it asked to stop, so one that lands while an optimize
-  // job runs on the scan is kept for later, as a withdrawal is when a long job is still writing.
-  const server = await startServer({ env: { DELETE_STOP_WAIT_MS: '1' } })
+  const hold = new URL('./hold_optimizer_write.mjs', import.meta.url).href
+  const server = await startServer({ env: { DELETE_STOP_WAIT_MS: '1', NODE_OPTIONS: `--import=${hold}` } })
   const exportFile = `${server.dirs.root}/worlds/default.world.glb`
   try {
-    let kept = 0
-    for (let attempt = 0; attempt < 12 && kept === 0; attempt++) {
-      // A scan made from the frames a phone streamed as one member of a take, with a place on the map, a person sequence and
-      // an export of its world: each a way the scan or its frames are read.
-      const takeId = `take-withdrawn-${attempt}`
-      const opened = await server.request('POST', '/sessions', { takeId, clientId: 'client-phone' })
-      assertEquals(opened.status, 201, opened.text)
-      const sessionId = opened.json<{ sessionId: string }>().sessionId
-      for (const index of [0, 1]) assertEquals((await sendFrame(server, sessionId, index)).status, 200)
-      // A million points, so that the optimizer runs long enough (about half a second here) for every route to be read while
-      // the deletion waits for it.
-      const metadata = { sessionId, geoLat: 51.5014, geoLng: -0.1419, geoAddress: '12 Secret Lane' }
-      const upload = await uploadBigScan(server, `kept${attempt}`, metadata, 1_000_000)
-      await settledOptimize(server, upload.job)
-      const base = upload.filename.replace(/\.glb$/, '')
-      await fs.mkdir(`${server.dirs.scans}/${base}.4d`)
-      for (const frame of ['frame-00000.ply', 'frame-00000.sog']) await fs.writeFile(`${server.dirs.scans}/${base}.4d/${frame}`, new Uint8Array(64))
-      const exported = await server.request('POST', '/worlds/default/jobs', { type: 'export-world' })
-      assertEquals(exported.status, 202, exported.text)
-      assertEquals((await untilWorldJobSettled(server, exported.json<{ jobId: string }>().jobId)).status, 'completed')
-      const row = (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ scanId: string; filename: string }> }>()
-        .scans.find((item) => item.filename === upload.filename)
-      assert(row, 'the scan is a row of its world')
-      const scan: Withdrawn = { filename: upload.filename, base, sessionId, takeId, scanId: row.scanId }
-      assertEquals(await whatIsShown(server, scan), {
-        'GET /scans/<filename>': 200,
-        'GET /scans/<base>.opt.glb': 200,
-        'GET /scans/<base>.4d/frame-00000.ply': 200,
-        'GET /scans lists it': true,
-        'GET /scan-locations lists it': true,
-        'GET /project-locations, its Place': { scanCount: 1, address: '12 Secret Lane', lat: 51.5014 },
-        'GET /worlds, its world': { scanCount: 1, scanCountTotal: 1 },
-        'GET /worlds/default lists it': true,
-        'GET /worlds/default/export.glb': 200,
-        'GET /worlds/default/frames/<scanId>': 200,
-        'GET /sessions lists its session': true,
-        'GET /sessions/<id>': 200,
-        'GET /sessions/<id>/keyframes/kf-00000.jpg': 200,
-        'GET /takes/<takeId>, its members': 1,
-      }, 'before the delete, every route shows it')
+    // A scan made from the frames a phone streamed as one member of a take, with a place on the map, a person sequence and
+    // an export of its world: each a way the scan or its frames are read.
+    const takeId = 'take-withdrawn'
+    const opened = await server.request('POST', '/sessions', { takeId, clientId: 'client-phone' })
+    assertEquals(opened.status, 201, opened.text)
+    const sessionId = opened.json<{ sessionId: string }>().sessionId
+    for (const index of [0, 1]) assertEquals((await sendFrame(server, sessionId, index)).status, 200)
+    const metadata = { sessionId, geoLat: 51.5014, geoLng: -0.1419, geoAddress: '12 Secret Lane' }
+    const upload = await uploadBigScan(server, 'kept', metadata, 1000)
+    await settledOptimize(server, upload.job)
+    const base = upload.filename.replace(/\.glb$/, '')
+    await fs.mkdir(`${server.dirs.scans}/${base}.4d`)
+    for (const frame of ['frame-00000.ply', 'frame-00000.sog']) await fs.writeFile(`${server.dirs.scans}/${base}.4d/${frame}`, new Uint8Array(64))
+    const exported = await server.request('POST', '/worlds/default/jobs', { type: 'export-world' })
+    assertEquals(exported.status, 202, exported.text)
+    assertEquals((await untilWorldJobSettled(server, exported.json<{ jobId: string }>().jobId)).status, 'completed')
+    const row = (await server.request('GET', '/worlds/default')).json<{ scans: Array<{ scanId: string; filename: string }> }>()
+      .scans.find((item) => item.filename === upload.filename)
+    assert(row, 'the scan is a row of its world')
+    const scan: Withdrawn = { filename: upload.filename, base, sessionId, takeId, scanId: row.scanId }
+    assertEquals(await whatIsShown(server, scan), {
+      'GET /scans/<filename>': 200,
+      'GET /scans/<base>.opt.glb': 200,
+      'GET /scans/<base>.4d/frame-00000.ply': 200,
+      'GET /scans lists it': true,
+      'GET /scan-locations lists it': true,
+      'GET /project-locations, its Place': { scanCount: 1, address: '12 Secret Lane', lat: 51.5014 },
+      'GET /worlds, its world': { scanCount: 1, scanCountTotal: 1 },
+      'GET /worlds/default lists it': true,
+      'GET /worlds/default/export.glb': 200,
+      'GET /worlds/default/frames/<scanId>': 200,
+      'GET /sessions lists its session': true,
+      'GET /sessions/<id>': 200,
+      'GET /sessions/<id>/keyframes/kf-00000.jpg': 200,
+      'GET /takes/<takeId>, its members': 1,
+    }, 'before the delete, every route shows it')
 
-      // The optimizer is run again, and the delete lands while it runs.
-      const optimizing = (await server.request('POST', `/scans/${encodeURIComponent(scan.filename)}/optimize`)).json<{ jobId: string }>().jobId
-      await untilJobStarted(server, optimizing)
-      const reply = await server.request('DELETE', `/scans/${encodeURIComponent(scan.filename)}`)
-      if (reply.status !== 202) {
-        // The job was still waiting, and was cancelled, or it had ended: the scan went at once.
-        assertEquals(reply.status, 200, reply.text)
-        await untilJobSettled(server, optimizing)
-        continue
-      }
-      const body = reply.json<{ pending?: boolean; filename?: string; running?: Array<{ jobId: string; type: string }> }>()
-      assertEquals(body.pending, true)
-      assertEquals(body.filename, scan.filename)
-      assert(body.running?.some((job) => job.type === 'optimize-scan'), reply.text)
-      assertStringIncludes(reply.text, 'the answer is then 404')
-
-      // From the answer on, none of it is listed or served, its frames included: while the job is still ending, and after.
-      // The export of its world went before the answer, since anyone who can see the world may fetch it.
-      assertFalse(await exists(exportFile), 'the export that held the scan is gone')
-      const [shown, sogFrame, frameSent, sync] = await Promise.all([
-        whatIsShown(server, scan),
-        server.request('GET', `/scans/${encodeURIComponent(`${base}.4d`)}/frame-00000.sog`),
-        sendFrame(server, sessionId, 2),
-        server.request('POST', `/takes/${takeId}/sync`, { clientId: 'client-phone', offsetMs: 3, sampleCount: 5 }),
-      ])
-      assertEquals(shown, NOTHING_SHOWN, 'while the deletion waits, no route shows it')
-      assertEquals(sogFrame.status, 404, 'nor any frame of its person sequence: the folder is what is hidden')
-      assertEquals(frameSent.status, 404, 'no frame is taken into a session being deleted')
-      assertEquals(sync.status, 404, 'nor is a member being deleted written to through its take')
-
-      // Asked again, it answers 202 while it waits and 404 once it is gone. A 200 is the ask that found the job ended and
-      // the scan still there, and deleted it itself. A 404 at the first ask may mean the deletion ran before the reads above,
-      // which then said nothing of a deletion that waits: that try is not counted.
-      let again = await server.request('DELETE', `/scans/${encodeURIComponent(scan.filename)}`)
-      assert([200, 202, 404].includes(again.status), again.text)
-      const readWhileWaiting = again.status !== 404
-      const deadline = Date.now() + JOB_TIMEOUT_MS
-      while (again.status !== 404 && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        again = await server.request('DELETE', `/scans/${encodeURIComponent(scan.filename)}`)
-        assert([200, 202, 404].includes(again.status), again.text)
-      }
-      assertEquals(again.status, 404, `the scan was not gone in time.\n${server.log()}`)
-      const deletion = (await jobs(server)).find((job) => job.type === 'scan-delete' && job.payload?.['filename'] === scan.filename)
-      assert(deletion, 'the deletion was kept as a scan-delete job')
-      assertEquals((await untilWorldJobSettled(server, deletion.jobId)).status, 'completed')
-      await untilJobSettled(server, optimizing)
-      await new Promise((resolve) => setTimeout(resolve, 300))
-      assertEquals(await namesBeginningWith(server.dirs.scans, base), [], 'nothing the job wrote stayed, and the person sequence went too')
-      assertFalse(await exists(`${server.dirs.sessions}/${sessionId}`), 'the frames went with the scan')
-      assertFalse(await exists(exportFile), 'and no export holds it')
-      assertEquals(await whatIsShown(server, scan), NOTHING_SHOWN, 'once it is gone, nothing of it comes back')
-      // It stopped at its next check and says why, or it was past its last check and what it wrote went with the scan.
-      const optimize = (await jobs(server)).find((job) => job.jobId === optimizing)
-      if (optimize?.status === 'failed') assertEquals(optimize.error, 'Stopped because the scan it was working on is being deleted.')
-      if (readWhileWaiting) kept += 1
+    // The second optimization is held at its output write, past its last cancellation check.
+    // It cannot finish before we have queried every route, even on a fast or busy machine.
+    const gate = `${server.dirs.root}/hold-optimizer`
+    await fs.writeFile(gate, '')
+    const optimizing = (await server.request('POST', `/scans/${encodeURIComponent(scan.filename)}/optimize`)).json<{ jobId: string }>().jobId
+    const deadline = Date.now() + JOB_TIMEOUT_MS
+    while (!(await exists(gate + '.waiting'))) {
+      assert(Date.now() < deadline, `the optimizer never reached its write.\n${server.log()}`)
+      await new Promise((resolve) => setTimeout(resolve, 20))
     }
-    assertEquals(kept, 1, 'a delete was kept for later, and read while it waited, within twelve tries')
+    assertEquals(await untilJobStarted(server, optimizing), 'running')
+    const reply = await server.request('DELETE', `/scans/${encodeURIComponent(scan.filename)}`)
+    assertEquals(reply.status, 202, reply.text)
+    const body = reply.json<{ pending?: boolean; filename?: string; running?: Array<{ jobId: string; type: string }> }>()
+    assertEquals(body.pending, true)
+    assertEquals(body.filename, scan.filename)
+    assert(body.running?.some((job) => job.type === 'optimize-scan' && job.jobId === optimizing), reply.text)
+    assertStringIncludes(reply.text, 'the answer is then 404')
+
+    // From the answer on, none of it is listed or served, its frames included: while the job is still ending, and after.
+    // The export of its world went before the answer, since anyone who can see the world may fetch it.
+    assertFalse(await exists(exportFile), 'the export that held the scan is gone')
+    const [shown, sogFrame, frameSent, sync] = await Promise.all([
+      whatIsShown(server, scan),
+      server.request('GET', `/scans/${encodeURIComponent(`${base}.4d`)}/frame-00000.sog`),
+      sendFrame(server, sessionId, 2),
+      server.request('POST', `/takes/${takeId}/sync`, { clientId: 'client-phone', offsetMs: 3, sampleCount: 5 }),
+    ])
+    assertEquals(shown, NOTHING_SHOWN, 'while the deletion waits, no route shows it')
+    assertEquals(sogFrame.status, 404, 'nor any frame of its person sequence: the folder is what is hidden')
+    assertEquals(frameSent.status, 404, 'no frame is taken into a session being deleted')
+    assertEquals(sync.status, 404, 'nor is a member being deleted written to through its take')
+
+    const again = await server.request('DELETE', `/scans/${encodeURIComponent(scan.filename)}`)
+    assertEquals(again.status, 202, again.text)
+    assertEquals(again.json().pending, true)
+    await fs.unlink(gate)
+
+    // The queued deletion must finish by itself, without a further DELETE doing its work.
+    const deletion = (await jobs(server)).find((job) => job.type === 'scan-delete' && job.payload?.['filename'] === scan.filename)
+    assert(deletion, 'the deletion was kept as a scan-delete job')
+    assertEquals((await untilWorldJobSettled(server, deletion.jobId)).status, 'completed')
+    await untilJobSettled(server, optimizing)
+    assertEquals((await server.request('DELETE', `/scans/${encodeURIComponent(scan.filename)}`)).status, 404)
+    assertEquals(await namesBeginningWith(server.dirs.scans, base), [], 'nothing the job wrote stayed, and the person sequence went too')
+    assertFalse(await exists(`${server.dirs.sessions}/${sessionId}`), 'the frames went with the scan')
+    assertFalse(await exists(exportFile), 'and no export holds it')
+    assertEquals(await whatIsShown(server, scan), NOTHING_SHOWN, 'once it is gone, nothing of it comes back')
+    // It stopped at its next check and says why, or it was past its last check and what it wrote went with the scan.
+    const optimize = (await jobs(server)).find((job) => job.jobId === optimizing)
+    if (optimize?.status === 'failed') assertEquals(optimize.error, 'Stopped because the scan it was working on is being deleted.')
   } finally {
     await server.stop()
   }
@@ -2013,4 +2001,42 @@ test('withdrawing a walk while its camera solve runs stops the solve and takes t
     await server.stop()
     await fs.rm(tools, { recursive: true })
   }
+})
+
+test('Quest optional mesh is epoch-bound, survives retries and withdraws with the generated room', async () => {
+  const server = await startServer()
+  try {
+    const { meta, finalize } = await questFixture()
+    const id = await openSession(server)
+    const base = '/sessions/' + id
+    assertEquals((await postQuestCamera(server, base, meta)).status, 200)
+    const mesh = { epoch: 7, positions: [0,0,0, 4,0,0, 0,0,-3], indices: [0,1,2] }
+    const send = (m: unknown) => server.request('POST', base + '/finalize', {
+      ...finalize, room: { ...finalize.room, mesh: m },
+    })
+    const invalid = (await send({ ...mesh, epoch: 9 })).json()
+    assertEquals([invalid.roomPlaneStatus, invalid.roomMeshStatus], ['saved', 'epoch-mismatch'])
+    assertEquals((await send({ ...mesh, indices: [0,1,9] })).json().roomMeshStatus, 'invalid')
+    for (let i=0; i<2; i++) assertEquals((await send({ ...mesh, vendorId: 'private' })).json().roomMeshStatus, 'saved')
+    assertEquals((await send({ ...mesh, indices: [0,2,1] })).json().roomMeshStatus, 'conflict')
+    const file = server.dirs.scans + '/' + id
+    assertEquals(JSON.parse(await fs.readFile(file + '.json', 'utf8')).roomMesh, mesh)
+    const scanId = (await jobs(server)).find(j => j.type === 'floor-plan')!.scanId
+    const response = await server.request('POST','/worlds/default/jobs',{type:'room-reconstruct',scanId})
+    assertEquals(response.status,202,response.text)
+    const end = Date.now()+JOB_TIMEOUT_MS
+    let job: WorldJob | undefined
+    do {
+      await new Promise(resolve => setTimeout(resolve, 50))
+      job = (await jobs(server)).find(j => j.type === 'room-reconstruct')
+    } while (Date.now()<end && (!job || job.status==='queued'||job.status==='processing'))
+    assertEquals(job?.status,'completed',job?.error??server.log())
+    const url='/scans/'+id+'.glb/room.glb'
+    assertEquals(job?.artifacts?.[0]?.url,url)
+    assertEquals(job?.artifacts?.[0]?.metadata?.source,'mesh')
+    assertEquals((await server.get(url)).status,200)
+    assertEquals((await server.request('DELETE',base+'?withScans=1')).status,200)
+    assertFalse(await exists(file+'.room-model.bin'))
+    assertEquals((await server.get(url)).status,404)
+  } finally { await server.stop() }
 })

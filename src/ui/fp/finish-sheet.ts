@@ -6,6 +6,7 @@
  * The page decides everything here (src/main.ts): what the walk found, the room a name saves into, the save itself. The
  * sheet only shows it and hands the person's answers back.
  */
+import { viewHint, type PhotoGuide } from '../../capture/room-photo-views.ts'
 import type { MissingSweep } from '../../capture/room-sweep.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonBusy, setButtonUnavailable } from './button.ts'
@@ -34,6 +35,8 @@ export interface FinishFacts {
   /** Today's verdict is Ready. */
   ready: boolean
   sweep?: MissingSweep | null
+  photos?: PhotoGuide | null
+  headset?: boolean
   things: number
   walkMs: number
   driftEvents: number
@@ -143,9 +146,12 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   const hero = h(doc, 'div', 'fp-finish-hero')
   deps.drawHero(hero)
   const sweep = facts.kind === 'object' ? null : facts.sweep
-  const verdict = sweep
-    ? `Keep scanning to include the ${sweep === 'both' ? 'floor and ceiling' : sweep}, or save as it is.`
-    : verdictLine(facts.ready, facts.things, facts.walkMs)
+  const hintForPhoto = (facts.kind !== 'object' || facts.photos?.object) && facts.photos ? viewHint(facts.photos, !!facts.headset) : null
+  const verdict = hintForPhoto
+    ? `${hintForPhoto} Or save as it is.`
+    : sweep
+      ? `Keep scanning to include the ${sweep === 'both' ? 'floor and ceiling' : sweep}, or save as it is.`
+      : verdictLine(facts.ready, facts.things, facts.walkMs)
   const trouble = troubleLines(facts.driftEvents, facts.lowLightFrames).map((line) => note(doc, line, 'fp-finish-trouble'))
 
   // While saving, and once the save has ended, the sheet is left only by its own buttons or by leave(). So it is while
