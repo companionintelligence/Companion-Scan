@@ -14,6 +14,7 @@
 import { test, expect } from '@playwright/test'
 import { Document, NodeIO, Primitive } from '@gltf-transform/core'
 import { readFile } from 'node:fs/promises'
+import { drawSeededScans } from './support/seeded-editor'
 import { openEditorTab, openScanPanel } from './support/editor-page'
 
 const API_URL = process.env['API_URL'] ?? ''
@@ -82,7 +83,11 @@ test.describe('LAS downloads in the editor\'s LingBot-Map section', () => {
 
     const errors: string[] = []
     page.on('pageerror', (err) => errors.push(err.message))
+    await page.routeWebSocket('**/events', () => {})
+    await drawSeededScans(page, file => file === filename)
     await page.goto('/viewer.html?world=default')
+    await expect(page.locator('.scan-item')).toHaveCount(1, { timeout: 30_000 })
+    await expect(page.locator('#loading-overlay')).not.toHaveClass(/visible/, { timeout: 60_000 })
     const scanId = `scan-${filename.replace(/\.glb$/, '').toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-')}`
     await openEditorTab(page, 'scans')
     const row = page.locator(`.scan-item[data-scan-id="${scanId}"]`)
@@ -108,6 +113,7 @@ test.describe('LAS downloads in the editor\'s LingBot-Map section', () => {
 
     await page.locator('#lingbot-map-section').scrollIntoViewIfNeeded()
     await page.screenshot({ path: test.info().outputPath('las-downloads.png') })
+    await page.unrouteAll({ behavior: 'wait' })
     expect(errors, `page errors: ${errors.join('; ')}`).toEqual([])
   })
 })

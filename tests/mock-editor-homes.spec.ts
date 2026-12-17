@@ -194,6 +194,7 @@ test.describe('editor with test-home data', () => {
     // This test visits the real, optimized GLBs four times, including two reloads
     // for idempotence. Allow the existing per-load budget on software WebGL.
     test.setTimeout(4 * 60_000)
+    await page.routeWebSocket('**/events', () => {})
     await drawSeededScans(page, file => seeded.includes(file))
     await page.goto('/viewer.html?world=default&mock=editor')
     await expect(page.locator('.scan-item')).toHaveCount(seeded.length, { timeout: 30_000 })
@@ -302,6 +303,7 @@ test.describe('editor with test-home data', () => {
     // spec inspecting this scan, at the cost of one extra, immediately-superseded
     // entry in world.editPatches.
     await nudgeAndSave(page, -NUDGE[0], -NUDGE[1], -NUDGE[2])
+    await page.unrouteAll({ behavior: 'wait' })
   })
 
   test('a labelled object outside an LOD still picks as itself (regression guard)', async ({ page }) => {

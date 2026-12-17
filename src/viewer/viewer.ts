@@ -8560,6 +8560,7 @@ async function refreshWorldScans(): Promise<void> {
     // Patches other editors stored that no event brought (a socket refused or closed) are drawn with it.
     drawTakenWorld()
     knownProjects = projects
+    const previousProject = currentProject
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? currentProject
     // The stored frame is part of the Place that was just re-read, and the white pins are drawn from it, so they are
     // redrawn from it here. A phone that calibrates this Place while the editor is open stores the frame on the
@@ -8570,7 +8571,11 @@ async function refreshWorldScans(): Promise<void> {
     buildTimeline(world.scans)
     renderWorldPanel()
     if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
-    renderProjectHierarchyEditor()
+    // An upload can refresh this list while the person is filling in Place settings.
+    // Leave the fields alone when exactly the same Place revision comes back.
+    if (previousProject?.projectId !== currentProject?.projectId || previousProject?.updatedAt !== currentProject?.updatedAt) {
+      renderProjectHierarchyEditor()
+    }
     refreshPanel()
     stitch?.refresh()
     const fresh = world.scans.filter((scan) => !scanItems.has(scan.scanId))

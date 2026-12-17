@@ -66,3 +66,23 @@ for (const name of Object.keys(SCREENS) as ScreenName[]) {
     await expect(async () => { expect(await notReached(page, controls)).toEqual([]) }).toPass({ timeout: 10_000 })
   })
 }
+
+test('an upload elsewhere does not erase a Place hierarchy draft', async ({ page }) => {
+  let announce: (() => void) | undefined
+  await page.routeWebSocket('**/events', socket => {
+    announce = () => socket.send(JSON.stringify({ type: 'scan-added', filename: 'other.glb', size: 100 }))
+  })
+  await sampleHome(page)
+  await openSampleHome(page)
+  await SCREENS['Place settings'](page)
+  const field = page.locator('#project-floor-name')
+  await field.fill('Upstairs')
+  await expect.poll(() => typeof announce).toBe('function')
+  const world = page.waitForResponse(response => new URL(response.url()).pathname === '/projects/home/world')
+  const projects = page.waitForResponse(response => new URL(response.url()).pathname === '/projects')
+  announce!()
+  await Promise.all([world, projects].map(async response => (await response).finished()))
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  await expect(page.locator('#project-place-type')).toHaveValue('room')
+  await expect(field).toHaveValue('Upstairs')
+})
