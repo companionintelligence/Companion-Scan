@@ -81,3 +81,30 @@ test('colour continuation follows shared edges, preserves observed texels and st
     [0, 1, 1, 0, 0, 0],
   )
 })
+
+test('a wall corner uses nearby photo colours on its own triangle even when the centre is metres away', () => {
+  const wall = {
+    ids: [0, 1, 2],
+    a: new Vector3(0, 6, -2),
+    du: new Vector3(1, 0, 0),
+    dv: new Vector3(0, 1, 0),
+    width: 6,
+    normal: new Vector3(0, 0, 1),
+    center: new Vector3(3, 7, -2),
+    rows: [[0, 5]],
+    area: 9,
+    estimated: 0,
+    reverse: false,
+  }
+  const pos = Float32Array.from([0, 0.01, 0.02, 0.3, 0.6, 5.8].flatMap((x) => [x, 6, -2]))
+  const rgb = new Uint8Array(18)
+  rgb.set([10, 40, 60, 20, 40, 60, 30, 40, 60])
+  rgb.set([250, 230, 190], 15)
+  const source = Uint16Array.of(1, 1, 1, 0, 0, 1)
+  const missing = Uint8Array.of(0, 0, 0, 1, 1, 0)
+  const result = coverOcclusions([wall], { pos, rgb, source }, missing)
+  assert.deepEqual(result, { total: 1, area: 1.5 })
+  assert.deepEqual([...rgb.subarray(9, 15)], [20, 40, 60, 0, 0, 0])
+  assert.equal(wall.estimated, 1 / 6)
+  assert.deepEqual([...source], [1, 1, 1, 0, 0, 1])
+})

@@ -236,6 +236,12 @@ export function project(faces, s, cam, img, id, visibility = null, mask = null) 
     if (Math.abs(offset) < 1e-8) continue
     const dx = (plane.x * t[0][0] + plane.y * t[1][0] + plane.z * t[2][0]) / (offset * fx)
     const dy = -(plane.x * t[0][1] + plane.y * t[1][1] + plane.z * t[2][1]) / (offset * fy)
+    // In camera coordinates the rows of the local projection Jacobian are
+    // fx (1, 0, -u) / Z and fy (0, 1, -v) / Z, restricted to the face.
+    // Their components along the normal do not contribute to the footprint.
+    const nx = dx * offset * fx
+    const ny = -dy * offset * fy
+    const nz = plane.dot(axis)
     for (const [lo, hi] of f.rows)
       for (let k = lo; k <= hi; k++) {
         const j = k * 3,
@@ -257,6 +263,21 @@ export function project(faces, s, cam, img, id, visibility = null, mask = null) 
         const border = Math.min(1, Math.min(X, w - X, Y, h - Y) / margin)
         const optical = Z / length
         let value = (incidence * incidence * optical * optical * border) / Math.max(0.75, length)
+        if (value * 1.04 < score[k] * 0.72) continue
+        // The incidence angle alone misses off-axis shear and unequal focal
+        // lengths. Prefer views with a round pixel footprint on the surface
+        // and enough source samples along its less resolved axis. Keep the
+        // only visible view if a better one was never captured.
+        const rx = (X - cam.cx) / fx
+        const ry = (cam.cy - Y) / fy
+        const trace =
+          fx * fx * (1 + rx * rx - (nx - nz * rx) ** 2) +
+          fy * fy * (1 + ry * ry - (ny - nz * ry) ** 2)
+        const area = (fx * fy * incidence) / optical
+        const major = 0.5 * (trace + Math.sqrt(Math.max(0, trace * trace - 4 * area * area)))
+        const roundness = Math.min(1, area / major)
+        const density = Math.sqrt(area * roundness) / Z
+        value *= roundness * roundness * Math.min(1, density / (s.scale || 1))
         if (value * 1.04 < score[k] * 0.72) continue
         const ix = Math.floor(X - 0.5),
           iy = Math.floor(Y - 0.5),
