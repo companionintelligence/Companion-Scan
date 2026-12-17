@@ -7,6 +7,7 @@ import {
   depthBuffer,
   colourFromPoints,
   project,
+  projectViews,
   minIncidence,
   finish,
   orientPatches,
@@ -98,7 +99,10 @@ test('a balanced projection beats a closer stretched or under-resolved crop with
   f.rows = [[0, 0]]
   const candidate = Buffer.alloc(8 * 8 * 3, 120)
   const balanced = Buffer.alloc(8 * 8 * 3, 240)
-  for (const lens of [{ fx: 6, fy: 2 }, { fx: 1, fy: 1 }]) {
+  for (const lens of [
+    { fx: 6, fy: 2 },
+    { fx: 1, fy: 1 },
+  ]) {
     const s = { ...samples([0, 0, -2]), scale: 2 }
     const nearer = { ...camera, ...lens, position: [0, 0, -0.75] }
     project([f], s, nearer, candidate, 0)
@@ -252,4 +256,54 @@ test('moving foreground is excluded from the atlas even on measured geometry', (
   mask.fill(0)
   project([f], s, camera, photo, 0, null, mask)
   assert.equal(s.source[0], 1)
+})
+
+test('overlapping photos suppress a close colour outlier and never paint the reference mean', async () => {
+  const [f] = nativeFaces(mesh, triangle())
+  f.rows = [[0, 0]]
+  const outlier = { ...camera, position: [0, 0, -0.5], colour: 255 }
+  const others = [0, 1, 2, 3, 4].map((i) => ({ ...camera, position: [0.015 * i, 0, 0], colour: 30 }))
+  const load = async (c: typeof outlier) => ({ pixels: Buffer.alloc(8 * 8 * 3, c.colour) })
+  for (const photos of [
+    [outlier, ...others],
+    [...others, outlier],
+  ]) {
+    const s = samples([0, 0, -2])
+    const cameras = await projectViews([f], s, photos, load)
+    assert.equal(cameras.length, 6)
+    assert.equal(cameras[s.source[0] - 1].colour, 30)
+    assert.deepEqual([...s.rgb], [30, 30, 30])
+  }
+  const sparse = samples([0, 0, -2])
+  await projectViews([f], sparse, [outlier, others[0]], load)
+  assert.equal(sparse.rgb[0], 255)
+})
+
+test('masked, missing and opposite-side views cannot supply the colour reference', async () => {
+  const [f] = nativeFaces(mesh, triangle())
+  f.rows = [[0, 0]]
+  const front = { ...camera, position: [0, 0, -0.5] }
+  const back = {
+    ...camera,
+    position: [0, 0, -4.5],
+    transform: [
+      [-1, 0, 0],
+      [0, 1, 0],
+      [0, 0, -1],
+    ],
+  }
+  for (const reason of ['masked', 'unavailable', 'reverse']) {
+    const s = samples([0, 0, -2])
+    const views = [front, ...Array(6).fill(reason === 'reverse' ? back : camera)]
+    const cameras = await projectViews([f], s, views, async (_: unknown, i: number) => {
+      if (i && reason === 'unavailable') return null
+      return {
+        pixels: Buffer.alloc(192, i === 0 ? 205 : 10),
+        mask: i && reason === 'masked' ? new Uint8Array(64).fill(1) : null,
+      }
+    })
+    assert.equal(cameras.length, reason === 'unavailable' ? 1 : 7)
+    assert.equal(s.source[0], 1)
+    assert.equal(s.rgb[0], 205)
+  }
 })
