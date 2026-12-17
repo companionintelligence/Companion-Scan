@@ -7,6 +7,7 @@
  * Run: npm run test:box -- tests/mock-measure-area.spec.ts
  */
 import { test, expect, type Page } from '@playwright/test'
+import { drawSeededScans } from './support/seeded-editor'
 import { openEditorTab } from './support/editor-page'
 
 const FIXTURE_SCAN_ID = 'scan-splat-fixture'
@@ -37,7 +38,8 @@ async function openEditor(page: Page): Promise<string[]> {
   await page.routeWebSocket('**/events', () => {})
   // ?mock=editor: window.__areaMeasureTool exists only in a dev build opened with it (src/viewer/viewer.ts).
   await page.goto('/viewer.html?world=default&mock=editor')
-  await expect(page.locator('.scan-status', { hasText: /Ready/ }).first()).toBeVisible({ timeout: 60_000 })
+  // A Ready chip exists as soon as geometry loads, even with the Scans list closed.
+  await expect(page.locator('.scan-status', { hasText: /Ready/ }).first()).toBeAttached({ timeout: 60_000 })
   return errors
 }
 
@@ -46,6 +48,7 @@ test.describe('Area and angle measurement in the editor', () => {
   test.use({ serviceWorkers: 'block' })
 
   test('picks points on a scan, closes the shape, reads it out, and gives way to the distance tool', async ({ page }) => {
+    await drawSeededScans(page, file => file.endsWith('home-00-studio-a.glb'))
     const errors = await openEditor(page)
     // Frame one scan, so that clicks about the middle of the view land on it.
     await openEditorTab(page, 'scans')

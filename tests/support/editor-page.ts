@@ -18,6 +18,8 @@ const collapsed = (page: Page, panel: string): Promise<boolean> =>
 /** Opens the left panel when it is the rail, or a sheet that is down. */
 export async function openLeftPanel(page: Page): Promise<void> {
   if (!await collapsed(page, '#sidebar')) return
+  if (await page.locator('#sidebar-reopen-tab').isVisible() && !await collapsed(page, '#details-drawer'))
+    await page.locator('#details-collapse-btn').click()
   await page.locator('#btn-panel:visible, #sidebar-reopen-tab:visible').first().click()
   await expect(page.locator('#sidebar')).not.toHaveClass(/collapsed/)
 }
@@ -28,7 +30,12 @@ async function openRailAgain(page: Page): Promise<void> {
 }
 
 export async function openRightPanel(page: Page): Promise<void> {
-  if (await collapsed(page, '#details-drawer')) await page.locator('#details-reopen-tab').click()
+  if (await collapsed(page, '#details-drawer')) {
+    // The mobile sheets occupy the same space. Close the front one by its own control first.
+    if (await page.locator('#sidebar-close').isVisible() && !await collapsed(page, '#sidebar'))
+      await page.locator('#sidebar-close').click()
+    await page.locator('#details-reopen-tab').click()
+  }
   await expect(page.locator('#details-drawer')).not.toHaveClass(/collapsed/)
 }
 

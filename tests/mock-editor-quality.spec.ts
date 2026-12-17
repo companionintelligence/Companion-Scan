@@ -115,8 +115,9 @@ test.describe('map-quality headline', () => {
     page.on('pageerror', (err) => console.error('[page]', err))
     await routeArtifacts(page)
     await page.goto('/viewer.html?world=default')
+    // A Ready chip exists as soon as geometry loads, even with the Scans list closed.
     await expect(page.locator('.scan-status', { hasText: /Ready/ }).first())
-      .toBeVisible({ timeout: 60_000 })
+      .toBeAttached({ timeout: 60_000 })
 
     // Select a plain (non-fixture) scan on the Scans tab, then read the badge
     // on the Layers tab. (The scan list lives in the Scans panel; the quality

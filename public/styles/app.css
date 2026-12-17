@@ -8163,6 +8163,8 @@ body.page-viewer {
   .page-viewer #top-toolbar :is(.place-menu-panel,.view-menu-panel,.help-menu-panel,.workspace-menu-panel,.share-menu-panel) {
     position: fixed; inset: calc(64px + env(safe-area-inset-top)) 10px auto auto;
     width: min(380px, calc(100vw - 20px)); padding: 16px;
+    /* Keep the lower view available to dismiss a menu by touch, even when View has many layers. */
+    max-height: min(50dvh, calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   }
   .page-viewer #top-toolbar .place-menu-panel { inset-inline: 10px auto; }
   .page-viewer #inspector-panel { width: min(262px, calc(100% - 94px)); }
