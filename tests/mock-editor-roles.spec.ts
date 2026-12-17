@@ -149,7 +149,7 @@ test.describe('who can edit', () => {
     await openThingPanel(page, 'Desk')
     await expect(page.locator('#picked-foot button')).toHaveText(['Move', 'Rename', 'Remove'])
     await unfold(page, '#picked-thing')
-    await expect(page.locator('#details-save')).toBeVisible()
+    await expect(page.locator('#details-input-brand')).toBeVisible()
   })
 
   test('someone signed in has everything, though their link can only look', async ({ page }) => {

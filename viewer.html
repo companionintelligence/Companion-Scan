@@ -48,7 +48,7 @@
           <div class="ed-menu" id="jobs-list"></div>
         </details>
         <button id="edit-undo-btn" class="ed-btn is-quiet" type="button" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg><span>Undo</span></button>
-        <button type="button" id="btn-save-changes" class="ed-btn is-line" hidden><i data-icon="save"></i><span class="ed-bar-word">Save</span></button>
+        <button type="button" id="btn-save-changes" class="ed-btn is-line" hidden><i data-icon="cloud-off"></i><span id="save-changes-say"></span></button>
         <details id="help-menu">
           <summary class="ed-btn"><i data-icon="circle-help"></i><span class="ed-bar-word">Help</span></summary>
           <div class="ed-menu">
@@ -421,7 +421,7 @@
               <form class="ed-compose" id="thing-note" hidden>
                 <label for="edit-notes">Note</label>
                 <textarea id="edit-notes" rows="3" maxlength="10000"></textarea>
-                <button class="ed-btn is-line is-small" id="edit-save-notes" type="submit">Save</button>
+                <button class="ed-btn is-line is-small" id="edit-notes-done" type="submit">Done</button>
               </form>
               <details class="ed-fold" id="thing-more">
                 <summary><span class="ed-row-words"><span class="ed-row-title">More details</span><span class="ed-row-sub">Category, colours, materials, weight, value and your own fields.</span></span></summary>
@@ -437,12 +437,12 @@
                           <option value="imperial">in · lb · fl oz</option>
                         </select>
                       </label>
-                      <button class="ed-btn is-line" id="details-fill-ai" type="button" title="Ask the server's vision model about this object's picture. Fills only empty and AI fields, for you to check before saving.">Fill with AI</button>
+                      <button class="ed-btn is-line" id="details-fill-ai" type="button" title="Ask the server's vision model about this object's picture. Fills only empty and AI fields, for you to keep or to drop.">Fill with AI</button>
                     </div>
                     <div class="details-fields" id="details-fields"></div>
-                    <div class="ed-pair">
-                      <button class="ed-btn is-line" id="details-save" type="button">Save details</button>
-                      <button class="ed-btn is-line" id="details-discard" type="button">Discard</button>
+                    <div class="ed-pair" id="details-proposal" hidden>
+                      <button class="ed-btn is-fill" id="details-keep" type="button">Keep them</button>
+                      <button class="ed-btn is-line" id="details-drop" type="button">Drop them</button>
                     </div>
                     <div class="ed-say details-status" id="details-status" role="status" aria-live="polite"></div>
                   </div>
@@ -1001,7 +1001,6 @@
                       <datalist id="project-floor-name-options"></datalist>
                       <datalist id="project-building-name-options"></datalist>
                       <div class="project-hierarchy-preview" id="project-hierarchy-preview"></div>
-                      <button class="ed-btn is-line" id="project-hierarchy-save" type="button">Save Place structure</button>
                       <div class="project-hierarchy-status" id="project-hierarchy-status" role="status" aria-live="polite"></div>
                     </div>
                   </section>

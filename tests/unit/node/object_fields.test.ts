@@ -372,11 +372,11 @@ test('G24: the Fields panel edits each type, names a field as the headset does, 
   assert.deepEqual(sent.at(-1), { fields: { Boxed: null } })
   assert.deepEqual(lamp.userData['fields'], { Serial: { type: 'string', value: '12-345' }, Shelf: { type: 'integer', value: 3 } })
 
-  // A save that did not reach the server says where the reason is (the Edit tab's conflict line, TAM-7).
+  // A save that did not reach the server is said at the top of the panel, so nothing is claimed here (TAM-7).
   answer = async () => false
   fire(el('own-fields'), 'change', rowInput(1, '4'))
   await settled()
-  assert.deepEqual([el('own-fields-status').textContent, el('own-fields-status').dataset['tone']], ['Not saved. The line at the top of this panel says why.', 'error'])
+  assert.deepEqual([el('own-fields-status').textContent, el('own-fields-status').dataset['tone']], ['', ''])
 
   // The answer to a save of the object before says nothing about the one shown now.
   let release!: (saved: boolean) => void

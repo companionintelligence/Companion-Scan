@@ -1,6 +1,6 @@
 /**
  * A scan has a name and notes of its own and a thing in it a note of its own: each is kept where it was written, and
- * Save Tags never claims to have saved when it had nothing to save.
+ * nothing claims to have saved when it had nothing to save.
  *
  * The editor selects a whole scan by itself when a Place opens. It used to offer the tag chips and the notes box for it,
  * and both dropped what was entered. Save Tags then answered "Saved".
@@ -32,7 +32,7 @@ async function pickObject(page: Page): Promise<void> {
 async function writeNote(page: Page, note: string): Promise<void> {
   await page.click('#thing-add-note')
   await page.fill('#edit-notes', note)
-  await page.click('#edit-save-notes')
+  await page.click('#edit-notes-done')
 }
 
 test('a whole scan has its name and notes and no tag or note of a thing', async ({ page }) => {
@@ -66,7 +66,7 @@ test('a thing in the scan takes a note and its panel says it', async ({ page }) 
   await expect(page.locator('#thing-add-note')).toHaveText('Change')
 })
 
-test('Save comes to the top bar with a note that did not reach the server, sends it and goes', async ({ page }) => {
+test('the top bar says that a note did not reach the server, sends it on a press and goes', async ({ page }) => {
   const place = await openKitchen(page)
   await expect(page.locator('#btn-save-changes')).toBeHidden()
   let failures = 1
@@ -76,7 +76,7 @@ test('Save comes to the top bar with a note that did not reach the server, sends
   })
   await pickObject(page)
   await writeNote(page, 'By the window.')
-  await expect(page.locator('#edit-save-status')).toHaveText('Not saved. Save again to retry.')
+  await expect(page.locator('#edit-save-status')).toHaveText('Not saved yet. Trying again by itself.')
 
   await page.click('#btn-save-changes')
   await expect(page.locator('.fp-toast')).toHaveText('Saved.')

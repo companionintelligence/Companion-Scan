@@ -22,7 +22,7 @@ import { PendingSaves, unsavedChanges } from '../../../src/viewer/editor.ts'
 
 const viewerSource = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
-const RETRY = 'Not saved. Save again to retry.'
+const RETRY = 'Not saved yet. Trying again by itself.'
 const REFUSED = 'Not saved. The server refused this change.'
 const LINK = 'Not saved. This link cannot save changes.'
 const COPIES = [RETRY, REFUSED, LINK]
@@ -88,7 +88,7 @@ function panelCopy(saves: PendingSaves): string {
  * The beforeunload listener of viewer.ts, run against `saves` with a stand-in window that records
  * the listener, then fired once. Returns what the listener did to the event.
  */
-function unloadGuard(saves: PendingSaves): { prevented: boolean; returnValue: unknown } {
+function unloadGuard(saves: PendingSaves, { settingSaves = 0, typing = () => {} } = {}): { prevented: boolean; returnValue: unknown } {
   const start = viewerSource.indexOf("window.addEventListener('beforeunload'")
   assert.notEqual(start, -1, 'viewer.ts registers a beforeunload listener')
   const end = viewerSource.indexOf('\n})\n', start)
@@ -99,7 +99,10 @@ function unloadGuard(saves: PendingSaves): { prevented: boolean; returnValue: un
       if (type === 'beforeunload') listeners.push(listener)
     },
   }
-  new Function('editSaves', 'window', stripTypeScriptTypes(viewerSource.slice(start, end + 3)))(saves, windowStandIn)
+  class Field { blur(): void { typing() } }
+  new Function('editSaves', 'window', 'document', 'HTMLElement', 'settingSaves', stripTypeScriptTypes(viewerSource.slice(start, end + 3)))(
+    saves, windowStandIn, { activeElement: new Field() }, Field, settingSaves,
+  )
   assert.equal(listeners.length, 1, 'viewer.ts adds one beforeunload listener')
   const event = {
     returnValue: 'untouched' as unknown,
@@ -155,6 +158,15 @@ test('V5-2: the copy follows the state, from a retry to the link copy once the r
   assert.equal(await saves.save('semantic:0', async () => {}), true)
   assert.equal(saves.pendingCount, 0)
   assert.equal(saves.refusedCount, 0)
+})
+
+test('the leave-page guard asks while a setting is on its way and about what is still being typed', () => {
+  const idle = new PendingSaves(() => {})
+  assert.equal(unloadGuard(idle).prevented, false)
+  assert.equal(unloadGuard(idle, { settingSaves: 1 }).prevented, true)
+  // The field that is being typed in saves itself as it is left, which is before the guard looks.
+  const saves = new PendingSaves(() => {})
+  assert.equal(unloadGuard(saves, { typing: () => { void saves.save('object:a', () => new Promise(() => {})) } }).prevented, true)
 })
 
 test('V5-3: the leave-page guard asks while a refused edit is still unsaved', async () => {

@@ -145,13 +145,14 @@ test('the footprint on the map is the scan\'s plan, in its own frame, so a floor
   assert.deepEqual(shapesOf(plan('cloud', 'cloud')), [], 'a plan in the point cloud\'s frame is not drawn')
 })
 
-test('the name and notes form takes the server\'s caps, reads the revision before it saves, and keeps a conflict in view', () => {
+test('the name and notes form takes the server\'s caps, reads the revision before it saves and keeps a conflict in view', () => {
   const form = fn(viewer, 'openScanDetailsForm')
   assert.match(form, new RegExp(`<input id="scan-name" name="name" maxlength="${SCAN_NAME_MAX_LENGTH}"`))
   assert.match(form, new RegExp(`<textarea id="scan-notes" name="notes" rows="3" maxlength="${SCAN_NOTES_MAX_LENGTH}"`))
-  inOrder(form, 'fetchScanDetails(slug, scanId, scanGeoEnv())', 'saveScanDetails(slug, scanId, revision,', 'the revision a save names is the one read')
-  // A conflict shows what the scan holds now and takes its revision, so a second Save is a deliberate overwrite.
-  assert.match(form, /revision = outcome\.current\.revision\s*\n\s*showScanDetails\(outcome\.current\)/)
+  inOrder(form, 'fetchScanDetails(slug, scanId, scanGeoEnv())', 'saveScanField(slug, scanId, kept.revision,', 'the revision a save names is the one read')
+  // A conflict takes what the scan holds now with its revision, so Use yours is a deliberate overwrite.
+  assert.match(form, /take\(outcome\.current\)\n/)
+  assert.match(fn(viewer, 'saveScanField'), /outcome\.status === 'conflict' \? outcome\.current/, 'and the page shows it')
   const shown = fn(viewer, 'showScanDetails')
   assert.match(shown, /drawScanRow\(item, scan\)/)
   assert.match(fn(viewer, 'drawScanRow'), /el\.textContent = text/, 'the name is set as text, never as HTML')

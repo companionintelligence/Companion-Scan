@@ -22,7 +22,7 @@ import { PendingSaves } from '../../../src/viewer/editor.ts'
 
 const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
-const RETRY = 'Not saved. Save again to retry.'
+const RETRY = 'Not saved yet. Trying again by itself.'
 const REFUSED = 'Not saved. The server refused this change.'
 const LINK = 'Not saved. This link cannot save changes.'
 const SIGN_IN = 'Not saved. Sign in to save changes.'

@@ -202,6 +202,55 @@ test('a Thing takes another walk\'s edits too: the value before counts them, and
   assert.equal(planObjectRevert({ ...world([moved, theirs], [thing], sightings), scans }, { patchId: moved.patchId, transform: { position: { x: 0, y: 0, z: 0 } } }).ok, true)
 })
 
+test('an edit of a Thing is undone for all its copies: back to what it held, or to each scan\'s own', () => {
+  const thing = { thingId: 'thing-1' } as Thing
+  const other = 'scan-b:sofa-2:lod'
+  const sightings = [
+    { thingId: 'thing-1', scanId: 'scan-a', targetId: SOFA, observedAt: '2026-12-02T10:00:00.000Z' },
+    { thingId: 'thing-1', scanId: 'scan-b', targetId: other, observedAt: '2026-12-01T10:00:00.000Z' },
+  ] as ThingObservation[]
+  const scans = ['scan-a', 'scan-b'].map((scanId) => ({ scanId, filename: `${scanId}.glb` }))
+  const ofThing = (over: Partial<EditPatch>): EditPatch => patch({ scope: 'thing', targetId: 'thing-1', originTargetId: SOFA, ...over })
+  const whole = (patches: EditPatch[]) => ({ ...world(patches, [thing], sightings), scans })
+  const undone = (patches: EditPatch[], of: EditPatch) => {
+    const plan = planObjectRevert(whole(patches), { patchId: of.patchId })
+    assert.equal(plan.ok, true, plan.ok ? '' : plan.message)
+    if (!plan.ok) throw new Error('unreachable')
+    const stored = { ...plan.patch, patchId: 'undo', createdAt: '2026-12-04T11:00:00.000Z' } as EditPatch
+    const edits = resolveEdits(whole([...patches, stored]), scans)
+    return { patch: plan.patch, log: [...patches, stored], tags: [[`scan-a`, SOFA], ['scan-b', other]].map(([scan, id]) => edits.objects.get(objectKey(scan!, id!))?.tag ?? {}) }
+  }
+  const first = ofThing({ label: 'Couch', notes: 'by the window' })
+  const second = ofThing({ label: 'Grey couch', facts: { brand: 'IKEA' } })
+  assert.equal(namesObjectPatch([first], first.patchId), true)
+
+  const back = undone([first, second], second)
+  assert.deepEqual([back.patch.scope, back.patch.targetId, back.patch.originTargetId, back.patch.revertsPatchId], ['thing', 'thing-1', SOFA, second.patchId])
+  assert.deepEqual([back.patch.label, back.patch.facts, back.patch.notes], ['Couch', { brand: null }, undefined])
+  assert.deepEqual(back.tags.map((tag) => [tag.label, tag.notes, tag.facts?.brand]), [['Couch', 'by the window', undefined], ['Couch', 'by the window', undefined]])
+  // Pressed twice, the first goes too.
+  const again = undone(back.log, first)
+  assert.deepEqual(again.tags.map((tag) => [tag.label, tag.notes]), [[undefined, undefined], [undefined, undefined]])
+
+  // The name one copy had before counts. A later edit of the Thing refuses it. So does a Thing that is gone.
+  const walk = patch({ scanId: 'scan-b', targetId: other, label: 'Settee' })
+  assert.equal(undone([walk, first], first).patch.label, 'Settee')
+  const refused = planObjectRevert(whole([first, second]), { patchId: first.patchId })
+  assert.deepEqual([refused.ok, !refused.ok && refused.status], [false, 409])
+  const gone = planObjectRevert(world([first]), { patchId: first.patchId })
+  assert.deepEqual([gone.ok, !gone.ok && gone.status], [false, 404])
+})
+
+test('a Thing\'s move is not undone by itself: it goes with the move it was saved beside', () => {
+  const thing = { thingId: 'thing-1' } as Thing
+  const move = patch({ scope: 'thing', targetId: 'thing-1', originTargetId: SOFA, transform: { position: { x: 1, y: 0, z: 0 } } })
+  const refused = planObjectRevert(world([move], [thing]), { patchId: move.patchId })
+  assert.deepEqual(refused, { ok: false, status: 409, message: 'That edit changed nothing that can be undone.' })
+  const both = patch({ scope: 'thing', targetId: 'thing-1', originTargetId: SOFA, label: 'Couch', transform: { position: { x: 1, y: 0, z: 0 } } })
+  const plan = planObjectRevert(world([both], [thing]), { patchId: both.patchId })
+  assert.deepEqual([plan.ok && plan.patch.label, plan.ok && plan.patch.transform], [null, undefined])
+})
+
 test('a patch an older client stored without a scan id is undone from the object\'s own earlier patches', () => {
   const first = patch({ scanId: undefined, label: 'Couch' })
   const second = patch({ scanId: undefined, label: 'Big couch' })

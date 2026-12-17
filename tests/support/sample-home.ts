@@ -41,7 +41,7 @@ const FRAMES = [0, 1].map((n) => ({
   intrinsics: { width: 640, height: 480, fovYDeg: 60, fx: 415, fy: 415, cx: 320, cy: 240 }, frustum: { nearM: 0.05, farM: 8, fovYDeg: 60, aspect: 4 / 3 },
 }))
 
-const homePlace = (): Record<string, unknown> => ({
+export const homePlace = (): Record<string, unknown> => ({
   projectId: 'home', name: 'Home', floors: [], createdAt: 1, updatedAt: 1, revision: 1,
   areas: [...ROOMS.map((room) => ({ areaId: room.areaId, name: room.name, kind: 'room' })), { areaId: 'kids', name: 'Kids room', kind: 'room' }],
 })

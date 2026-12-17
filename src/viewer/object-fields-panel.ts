@@ -160,7 +160,8 @@ export function mountOwnFieldsPanel(deps: OwnFieldsPanelDeps): OwnFieldsPanel {
     void saving.then((saved) => {
       if (asked !== generation || obj !== shown) return
       render()
-      setStatus(saved ? done : 'Not saved. The line at the top of this panel says why.', saved ? 'ok' : 'error')
+      // One that didn't is said at the top of the panel, which also says when it has gone through.
+      setStatus(saved ? done : '', saved ? 'ok' : '')
     })
   }
 

@@ -93,7 +93,7 @@ test('V3-8: an HTML error page carries no HTTP status, so a pending edit keeps r
 test('V3-9: Save names a refused edit as refused, and promises a retry only for a transient failure', () => {
   assert.doesNotMatch(source, /Not saved\. Retry/)
   assert.ok(source.includes("'Not saved. The server refused this change.'"))
-  assert.ok(source.includes("'Not saved. Save again to retry.'"))
+  assert.ok(source.includes("'Not saved yet. Trying again by itself.'"))
   const start = source.indexOf("getElementById('btn-save-changes')!.addEventListener")
   assert.notEqual(start, -1, 'the Save listener is in viewer.ts')
   const save = source.slice(start, source.indexOf('\n})\n', start))

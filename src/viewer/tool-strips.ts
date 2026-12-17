@@ -21,7 +21,7 @@ export function measureSays(view: MeasureView, touch: boolean): string {
 
 /** Said while the server doesn't answer. */
 export const notAnswering = (server: string): string =>
-  `${server} isn't answering. You can look around, but changes aren't saved until it's back.`
+  `${server} isn't answering. What you change is saved when it's back, so keep this page open.`
 
 export interface StripsHost {
   touch: boolean

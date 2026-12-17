@@ -5425,6 +5425,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer :is(.ed-search input, .ed-compose input, .ed-compose textarea) { box-sizing: border-box; width: 100%; min-height: 36px; padding: 7px 10px; border: 0; border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--ed-line); color: var(--foreground); font: var(--ed-body); }
 .page-viewer :is(.ed-search input, .ed-compose input, .ed-compose textarea)::placeholder { color: var(--muted-foreground); }
 .page-viewer :is(.ed-search input, .ed-compose input, .ed-compose textarea):focus-visible { outline: 2px solid var(--ring); }
+.page-viewer :is(input, textarea)[aria-invalid="true"] { border-color: var(--destructive); box-shadow: inset 0 0 0 1px var(--destructive); }
 .page-viewer .ed-compose { display: grid; gap: 6px; justify-items: start; padding: 8px 16px 12px; }
 .page-viewer .ed-compose label { font: var(--ed-control); }
 .page-viewer .ed-compose textarea { resize: vertical; }
