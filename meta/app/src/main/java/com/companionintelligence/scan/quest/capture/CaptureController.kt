@@ -84,7 +84,7 @@ class CaptureController(
     @Volatile private var cameraError = false
     @Volatile private var capturing = false
     @Volatile private var uploading = false
-    private class Recording(val generation: Int, val writer: Mq3dreconDatasetWriter)
+    private class Recording(val generation: Int, val writer: Mq3dreconDatasetWriter, val lens: CameraCalibration)
     @Volatile private var dataset: Recording? = null
     @Volatile private var lastVision: String? = null
     private data class Preview(
@@ -101,7 +101,6 @@ class CaptureController(
     fun sceneSnapshot(nowNs: Long): SceneSnapshot? =
         sceneGraph.snapshot(nowNs)?.takeIf { capturing && !cameraError && it.epoch == epochs.current() }
 
-    @Volatile private var angles = CaptureAngles()
     @Volatile private var sweep = CaptureSweep()
     private val selector = KeyframeSelector()
     private val datasetGate = RateGate(DATASET_PERIOD_NS)
@@ -151,11 +150,17 @@ class CaptureController(
         val realtime = clock.toRealtimeNs(image.timestamp)
         framesSeen.incrementAndGet()
         val generation = captureGeneration
-        val writer = dataset?.takeIf { it.generation == generation }?.writer
+        val recording = dataset?.takeIf { it.generation == generation }
+        if (recording != null && recording.lens !== cal) {
+            datasetError = "Camera reopened. Restart the local recording to use its new calibration."
+        }
+        val writer = recording?.takeIf { it.lens === cal }?.writer
         val plan = FramePlan.of(
             capturing = capturing,
             uploading = uploading,
-            keyframeDue = { selector.intervalElapsed(realtime) && uploader.hasRoom() },
+            keyframeDue = {
+                selector.intervalElapsed(realtime, KeyframeSelector.denseForRoom(keyframesTaken.get())) && uploader.hasRoom()
+            },
             hasWriter = writer != null,
             datasetDue = { datasetGate.due(realtime) },
             datasetBacklog = datasetBacklog.get(),
@@ -210,7 +215,6 @@ class CaptureController(
         datasetFramesDropped.set(0)
         val generation = ++captureGeneration
         sceneGraph.begin(generation)
-        angles = CaptureAngles()
         sweep = CaptureSweep()
         visionGate.reset()
         preview = null
@@ -248,7 +252,7 @@ class CaptureController(
             writer.close() // stopped (or restarted) before the folder was ready
             return
         }
-        dataset = Recording(generation, writer)
+        dataset = Recording(generation, writer, cal)
         poseDrain = datasetThread.scheduleWithFixedDelay({ drainPoses(writer) }, 250, 250, TimeUnit.MILLISECONDS)
     }
 
@@ -304,6 +308,7 @@ class CaptureController(
     private var poseDrain: ScheduledFuture<*>? = null
 
     fun status(): Status {
+        val views = sweep.takeIf { it.epoch == epochs.current() } ?: CaptureSweep()
         val cal = calibration
         val writer = dataset?.writer ?: lastDataset
         val current = preview?.takeIf {
@@ -350,8 +355,8 @@ class CaptureController(
                 vision.tagsFrames -> "Looking for objects…"
                 else -> null
             },
-            sweep = sweep.takeIf { it.epoch == epochs.current() } ?: CaptureSweep(),
-            angles = angles.takeIf { it.epoch == epochs.current() } ?: CaptureAngles(),
+            sweep = views,
+            angles = views.angles,
         )
     }
 
@@ -377,7 +382,9 @@ class CaptureController(
     ) {
         if (calibration !== cal) return
         val head = awaitHeadPose(frame.realtimeNs)
-        if (head == null) {
+        val epoch = stableEpoch(frame.realtimeNs)
+        // A pose interpolated across a recenter could project the photo onto the wrong wall.
+        if (head == null || epoch == null) {
             framesWithoutPose.incrementAndGet()
             return
         }
@@ -385,8 +392,8 @@ class CaptureController(
         // Checked before the selector remembers this frame, so a frame the uploader cannot take does not count
         // as the last keyframe.
         if (generation != captureGeneration || !uploader.hasRoom()) return
-        if (!selector.take(frame.realtimeNs, cameraInScene)) return
         val intrinsics = cal.intrinsicsAt(frame) ?: return
+        if (!selector.take(frame.realtimeNs, cameraInScene, KeyframeSelector.denseForRoom(keyframesTaken.get()))) return
         // Reuse a preview only if it is the exact camera frame. Never wait on the camera or UI thread.
         val task = if (vision.tagsFrames) previewTask ?: FutureTask { runVision(frame, generation, cal) }.takeIf {
             submit(visionThread) { it.run() }
@@ -400,7 +407,6 @@ class CaptureController(
         }
         val pose = CoordinateConversions.spatialToCompanionScan(cameraInScene)
         val capturedAt = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - frame.realtimeNs) / 1_000_000
-        val epoch = epochs.epochAt(frame.realtimeNs)
         val tags = try {
             task?.get(500, TimeUnit.MILLISECONDS).orEmpty()
         } catch (_: java.util.concurrent.TimeoutException) {
@@ -412,6 +418,10 @@ class CaptureController(
             return
         }
         if (!capturing || generation != captureGeneration) return
+        if (calibration !== cal || epoch != epochs.current()) {
+            selector.retryAfterEncodingFailure(frame.realtimeNs)
+            return
+        }
         val queued = uploader.offer(jpeg) { index ->
             KeyframeMeta(
                 index = index,
@@ -425,10 +435,10 @@ class CaptureController(
                 distortion = cal.distortion,
             ).toJson(tags)
         }
+        if (!queued && generation == captureGeneration) selector.retryAfterEncodingFailure(frame.realtimeNs)
         if (queued && generation == captureGeneration) {
             if (tags.isNotEmpty()) taggedFrames.incrementAndGet()
             keyframesTaken.incrementAndGet()
-            angles = angles.including(cameraInScene, epoch)
             sweep = sweep.including(cameraInScene, epoch)
         }
     }
@@ -456,10 +466,8 @@ class CaptureController(
             val current = dataset ?: return
             if (capturing && !uploading && current.writer === writer && current.generation == captureGeneration) {
                 val head = poses.interpolate(frame.realtimeNs) ?: return
-                val lens = calibration?.headFromCamera ?: return
-                val camera = CoordinateConversions.cameraPoseInScene(head, lens)
-                val epoch = epochs.epochAt(frame.realtimeNs)
-                angles = angles.including(camera, epoch)
+                val epoch = stableEpoch(frame.realtimeNs) ?: return
+                val camera = CoordinateConversions.cameraPoseInScene(head, current.lens.headFromCamera)
                 sweep = sweep.including(camera, epoch)
             }
         } catch (e: IOException) {
@@ -480,14 +488,16 @@ class CaptureController(
         }
     }
 
+    /** PoseRingBuffer interpolates over at most 50 ms. Avoid even one sample across a recenter. */
+    private fun stableEpoch(timestamp: Long): Int? =
+        epochs.epochAt(timestamp).takeIf { it == epochs.current() && it == epochs.epochAt(timestamp - 50_000_000L) }
+
     /** Attach only the pose sampled for this exact frame. A dropout still allows ordinary photo tags. */
     private fun projectFrame(frame: YuvFrame, generation: Int, cal: CameraCalibration, tags: List<FrameTag>) {
         if (!cal.hasLensPose || calibration !== cal) return
         val timestamp = frame.realtimeNs
         val head = awaitHeadPose(timestamp) ?: return
-        val epoch = epochs.epochAt(timestamp)
-        // PoseRingBuffer interpolates over at most 50 ms. Avoid even one sample across a recenter.
-        if (epoch != epochs.current() || epoch != epochs.epochAt(timestamp - 50_000_000L)) return
+        val epoch = stableEpoch(timestamp) ?: return
         val intrinsics = cal.intrinsicsAt(frame) ?: return
         sceneGraph.observe(generation, timestamp, epoch, head, cal.headFromCamera, intrinsics, tags)
     }

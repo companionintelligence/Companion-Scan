@@ -39,7 +39,7 @@
 // bundler resolution. RawDetection stays extension-less below; it's
 // type-only, so it's erased before Node's loader ever sees it.
 import { inferViaServer } from './server.ts'
-import type { RawDetection } from './prompt'
+import type { CaptureProfile, RawDetection } from './prompt'
 import { INFER_MODE_KEY } from '../shared/storage-keys.ts'
 import { blobToDataUrl } from '../capture/frame-image.ts'
 
@@ -273,11 +273,12 @@ export class InferenceRouter {
     this.onProgress?.('On-device inference crashed — switched to Server', 1)
   }
 
-  async infer(imageBlob: Blob): Promise<RawDetection[]> {
+  async infer(imageBlob: Blob, profile: CaptureProfile = 'home'): Promise<RawDetection[]> {
     if (!this.useWorker) {
-      return inferViaServer(imageBlob)
+      return inferViaServer(imageBlob, profile)
     }
 
+    // The on-device model has a fixed token sequence. A server profile never reroutes a local frame.
     // Convert blob → data URL to send to the worker
     // (Workers can't receive Blobs directly via postMessage in all browsers)
     const dataUrl = await blobToDataUrl(imageBlob)

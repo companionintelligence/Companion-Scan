@@ -63,4 +63,26 @@ class KeyframeSelectorTest {
         assertFalse(gate.due(665 * ms))
         assertTrue(gate.due(666 * ms))
     }
+
+    @Test
+    fun shortOverlapPassThenReturnToTheDefaultBudget() {
+        val s = KeyframeSelector()
+        assertTrue(KeyframeSelector.denseForRoom(299))
+        assertFalse(KeyframeSelector.denseForRoom(300))
+        assertFalse(s.take(0, RigidPose(Vec3.X, Quat(0.0, 0.0, 0.0, 0.0)), true))
+        assertTrue(s.take(0, still, true))
+        assertFalse(s.intervalElapsed(449 * ms, true))
+        assertFalse(s.take(450 * ms, still, true))
+        val moved = RigidPose(Vec3(.15, 1.6, 0.0), Quat.IDENTITY)
+        assertTrue(s.take(450 * ms, moved, true))
+        assertTrue(s.take(900 * ms, RigidPose(moved.position, Quat.fromAxisAngle(Vec3.Y, Math.toRadians(11.0))), true))
+        assertFalse(s.intervalElapsed(1_350 * ms, false))
+        s.reset()
+        var count = 0
+        for (t in 0 until 900_000 step 50) {
+            val p = RigidPose(Vec3(t / 1e3, 1.6, 0.0), Quat.IDENTITY)
+            if (s.take(t * ms, p, KeyframeSelector.denseForRoom(count))) count++
+        }
+        assertTrue("15 min at full rate: $count", count in 930..950)
+    }
 }

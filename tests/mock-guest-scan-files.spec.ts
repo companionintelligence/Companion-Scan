@@ -75,6 +75,15 @@ test.describe('a link holder with no session', () => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     const seen = await refuseScans(page)
+    let publicMediaRequests = 0
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/atlas/')) publicMediaRequests++
+    })
+    await page.route(/\/viewer\.html/, async route => {
+      const response = await route.fetch()
+      await route.fulfill({ response, body: (await response.text()).replace('<head>',
+        '<head><meta name="scan-explore" content="/explore.html">') })
+    })
 
     await page.goto(`/viewer.html?world=default&token=${encodeURIComponent(token)}`)
     await openEditorTab(page, 'scans')
@@ -82,6 +91,11 @@ test.describe('a link holder with no session', () => {
     await expect(row).toBeVisible({ timeout: 60_000 })
     await row.click()
     await openScanPanel(page)
+
+    // An opt-in site must never direct a link holder outside the shared Place.
+    await expect(page.locator('#space-explore')).not.toHaveAttribute('href')
+    await expect(page.locator('#space-film')).toBeHidden()
+    expect(publicMediaRequests).toBe(0)
 
     // The trained splat loads, and says so.
     await expect(page.locator('#splat-layer-status')).toContainText('Trained splat ready', { timeout: 60_000 })
@@ -92,14 +106,24 @@ test.describe('a link holder with no session', () => {
     await expect(page.locator('#floor-plan-status')).toContainText('Floor plan ready', { timeout: 30_000 })
     await expect(page.locator('#floor-plan-stats')).toContainText('4 walls')
     const preview = page.locator('#floor-plan-preview-img')
-    await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), {
-      message: 'the drawing loads',
-      timeout: 15_000,
-    }).toBe(true)
+    // Wait for the browser to decode this preview instead of polling across slow WebGL frames.
+    await expect(preview).toHaveAttribute('src', /\.floor-plan\.svg\?v=/)
+    const width = await preview.evaluate(async (img: HTMLImageElement) => {
+      await img.decode()
+      return img.naturalWidth
+    })
+    expect(width, 'the drawing loads').toBeGreaterThan(0)
     const src = new URL((await preview.getAttribute('src'))!, 'http://placeholder.invalid')
     expect(src.pathname).toBe(`/worlds/default/scans/${SCAN_BASE}.floor-plan.svg`)
     expect(src.searchParams.get('token')).toBe(token)
     expect(await page.locator('#floor-plan-download-json').getAttribute('href')).toContain(`/worlds/default/scans/${SCAN_BASE}.floor-plan.json?v=`)
+    const dxf = page.locator('#floor-plan-download-dxf')
+    await expect(dxf).toBeVisible()
+    const url = new URL((await dxf.getAttribute('href'))!, page.url())
+    expect(url.pathname).toBe(`/worlds/default/scans/${SCAN_BASE}.floor-plan.dxf`)
+    expect(url.searchParams.getAll('token')).toEqual([token])
+    expect(url.searchParams.get('v')).toBe(src.searchParams.get('v'))
+    expect((await request.get(apiPath(url.pathname + url.search))).status()).toBe(200)
     expect(await page.locator('#splat-download-link').getAttribute('href')).toContain(`/worlds/default/scans/${SCAN_BASE}.splat.ply`)
 
     // The Place was asked for the splat's manifest and one splat file, and the plan's manifest and drawing.

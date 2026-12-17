@@ -103,10 +103,7 @@ internal object PanelStatus {
             warning = c.warnings.firstOrNull(),
             scanGuide = when {
                 !c.capturing || c.cameraError || withdrawing -> null
-                !c.angles.down && !c.angles.up -> "Look down at the floor, then up at the ceiling. Pause at each angle."
-                !c.angles.down -> "Look down and pause where the floor meets the wall."
-                !c.angles.up -> "Look up and pause where the ceiling meets the wall."
-                else -> c.sweep.guide()
+                else -> c.sweep.nextView(c.angles)
             },
             scanning = c.capturing,
             saving = saving,

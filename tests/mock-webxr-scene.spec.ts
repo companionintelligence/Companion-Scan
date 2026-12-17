@@ -21,6 +21,7 @@ interface PanelHook {
   state: {
     mode: string
     status?: string
+    roomPlanes?: string
     scene?: { planes: number; meshes: number; volumes: number; roomSetup: string }
     tag?: { group: string; label: string | null; aim: string | null }
   }
@@ -117,6 +118,10 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     const actions = (await panel(page))!.buttons.map((b) => b.action)
     expect(actions).toEqual(['export', 'add-tag', 'toggle-scan', 'capture'])
     expect((await panel(page))!.buttons.find((b) => b.action === 'export')).toMatchObject({ enabled: false })
+
+    const planes = 'Planes · Floor 1 · Walls 4 · Ceiling 1'
+    await expect(page.locator('#room-plane-counts')).toHaveText(planes, { timeout: 10_000 })
+    await expect.poll(async () => (await panel(page))?.state.roomPlanes).toBe(planes)
 
     // Add tag: the one tag menu (wave 27, 0004). Its groups in its order: Next steps to the second, Previous back to the
     // first. Open it, one step along its labels, then the floor 1.5 m ahead.

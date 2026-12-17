@@ -2,6 +2,8 @@ package com.companionintelligence.scan.quest.scene
 
 import android.app.Activity
 import android.content.pm.PackageManager
+import com.companionintelligence.scan.quest.pose.Quat
+import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.meta.spatial.core.Entity
 import com.meta.spatial.core.Vector2
@@ -9,7 +11,9 @@ import com.meta.spatial.core.Vector3
 import com.meta.spatial.mruk.MRUKAnchor
 import com.meta.spatial.mruk.MRUKFeature
 import com.meta.spatial.mruk.MRUKLoadDeviceResult
+import com.meta.spatial.mruk.MRUKLabel
 import com.meta.spatial.mruk.MRUKPlane
+import com.meta.spatial.mruk.MRUKRoom
 import com.meta.spatial.mruk.getBoundaryAsList
 import com.meta.spatial.mruk.getLabelsAsList
 import com.meta.spatial.toolkit.Transform
@@ -24,6 +28,7 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
     }
     private enum class State { OFF, BUSY, EMPTY, READY, ERROR }
     private var state = State.OFF
+    private var currentRoom: MRUKRoom? = null
     private var revision = 0
     private var lastRead = -1000L
     private val ids = mutableMapOf<UUID, Long>()
@@ -32,6 +37,7 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
         private set
     var status = "Load room to see mapped planes."
         private set
+    val loaded get() = state == State.READY
     val action: String?
         get() = when (state) {
             State.OFF -> "Load room"
@@ -92,12 +98,13 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
     }
 
     private fun fail(text: String) {
-        planes = emptyList()
+        invalidate()
         status = text
         state = State.ERROR
     }
 
     fun invalidate() {
+        currentRoom = null
         planes = emptyList()
         lastRead = -1000L
     }
@@ -119,6 +126,7 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
         try {
             val point = Vector3(head.x.toFloat(), head.y.toFloat(), head.z.toFloat())
             val room = feature.rooms.firstOrNull { it.isPositionInRoom(point) }
+            currentRoom = room
             if (room == null) {
                 planes = emptyList()
                 status = "Move inside the mapped room."
@@ -132,6 +140,32 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
                 "${planes.size} mapped planes · private until shared"
         } catch (_: RuntimeException) {
             fail("Room changed. Load it again.")
+        }
+    }
+
+    /** Called only at Stop after containment and outline IDs have just been checked. MRUK 0.15
+     * AnchorProceduralMesh parents the raw global mesh to the GLOBAL_MESH anchor, not the room.
+     * If this relationship is ambiguous, share only the reviewed structural planes. */
+    fun freezeMesh(): RoomMesh? {
+        val room = currentRoom ?: return null
+        if (planes.isEmpty() || !permitted()) return null
+        return try {
+            val mesh = room.globalMesh ?: return null
+            val entity = room.anchors.singleOrNull {
+                it.tryGetComponent<MRUKAnchor>()?.getLabelsAsList()?.contains(MRUKLabel.GLOBAL_MESH) == true
+            } ?: return null
+            val owner = entity.tryGetComponent<MRUKAnchor>()?.roomUuid ?: return null
+            val structural = room.floors + room.walls
+            if (structural.isEmpty() || structural.any { it.tryGetComponent<MRUKAnchor>()?.roomUuid != owner }) return null
+            entity.tryGetComponent<Transform>() ?: return null
+            val pose = getAbsoluteTransform(entity)
+            val stageFromAnchor = RigidPose(
+                Vec3(pose.t.x.toDouble(), pose.t.y.toDouble(), pose.t.z.toDouble()),
+                Quat(pose.q.x.toDouble(), pose.q.y.toDouble(), pose.q.z.toDouble(), pose.q.w.toDouble()),
+            )
+            RoomMesh.freeze(mesh.positions, mesh.indices, stageFromAnchor)
+        } catch (_: RuntimeException) {
+            null // Losing access to the mesh must not discard the photos.
         }
     }
 

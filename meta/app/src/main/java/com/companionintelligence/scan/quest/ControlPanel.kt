@@ -39,6 +39,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.companionintelligence.scan.quest.auth.WebPairing
 import com.companionintelligence.scan.quest.qr.QrView
+import com.companionintelligence.scan.quest.pose.RigidPose
+import com.companionintelligence.scan.quest.scene.RoomPlane
+import com.companionintelligence.scan.quest.scene.RoomSnapshot
+import com.companionintelligence.scan.quest.scene.RoomSummary
 import com.companionintelligence.scan.quest.scene.SceneFocus
 import com.companionintelligence.scan.quest.scene.SceneQuestion
 import com.companionintelligence.scan.quest.upload.ServerAddress
@@ -68,7 +72,7 @@ import kotlin.math.roundToInt
  */
 class ControlPanel(
     private val actions: Actions,
-    /** The clock Withdraw's confirmation is timed by: uptime in the app; the tests set it by hand. */
+    /** The clock for room review and withdrawal confirmation, using uptime in the app; the tests set it by hand. */
     private val clockMs: () -> Long = { SystemClock.uptimeMillis() },
 ) {
 
@@ -104,7 +108,7 @@ class ControlPanel(
         fun onAskVoice(done: (SceneQuestion?) -> Unit) = done(null)
         fun onCancelVoice() {}
         fun onExportRoom(confirmedPlanes: List<String>) {}
-        fun onRoomDecision(add: Boolean) {}
+        fun onRoomDecision(add: Boolean, includeMesh: Boolean = false) {}
 
         /** The consent page's answer: Allow (true) starts the scan, Not now (false) does not. */
         fun onConsent(allowed: Boolean)
@@ -147,6 +151,11 @@ class ControlPanel(
         val roomAction: String? = null,
         val voiceAvailable: Boolean = false,
         val voicePermitted: Boolean = false,
+        val roomLoaded: Boolean = false,
+        val roomSurfaces: List<RoomPlane> = emptyList(),
+        val viewer: RigidPose? = null,
+        /** A live map can be visible but ineligible to accompany this walk. */
+        val roomIssue: String? = null,
     )
 
     /** The Details page: every status line in full. */
@@ -279,6 +288,8 @@ class ControlPanel(
     private var shownBadge: Status? = null
     private var rows: List<Row> = emptyList()
     private var tagRow: Row? = null
+    private var roomRow: Row? = null
+    private var roomButton: PanelButton? = null
     private var scenePage: ScenePage? = null
     private var sceneSelection: String? = null
     private var planeSelected = false
@@ -299,6 +310,12 @@ class ControlPanel(
     private var consentBody: TextView? = null
     private var roomBody: TextView? = null
     private var roomQuestion = ""
+    private var roomDeadlineMs = 0L
+    private var roomPreview: RoomMapView? = null
+    private var roomOutlines: List<RoomPlane> = emptyList()
+    private var addRoom: PanelButton? = null
+    private var addMesh: PanelButton? = null
+    private var meshAvailable = false
     private val browserButtons = mutableListOf<PanelButton>()
     private var signInLine: TextView? = null
     private var serverInUseLine: TextView? = null
@@ -391,6 +408,30 @@ class ControlPanel(
             val ink = if (tags?.tone == Tone.OK) Theme.ACCENT else Theme.BODY
             if (row.value.currentTextColor != ink) row.value.setTextColor(ink)
         }
+        val mapped = s.scene.roomSurfaces
+        roomRow?.let { row ->
+            val issue = s.scene.roomIssue
+            val line = when {
+                issue != null -> issue
+                mapped.isNotEmpty() -> RoomSummary(mapped).short
+                s.scanning || s.withdrawing || s.saving -> ""
+                s.scene.roomAction == "Load room" -> "Load room before scanning for a floor plan."
+                else -> s.scene.status
+            }
+            row.view.visibility = if (line.isEmpty()) View.GONE else View.VISIBLE
+            set(row.value, line)
+            row.light.color = when {
+                issue != null -> Theme.BUSY
+                mapped.isNotEmpty() -> Theme.ACCENT
+                else -> Theme.IDLE
+            }
+        }
+        roomButton?.let { button ->
+            val map = s.scene.roomLoaded || s.scanning || s.saving || s.withdrawing
+            val label = if (map) "Room map" else s.scene.roomAction ?: "Loading…"
+            button.set(label, PanelIcon.APP, ButtonFill.NORMAL)
+            button.isEnabled = if (map) s.scene.roomLoaded else s.scene.roomAction != null
+        }
         renderNotice(s)
         startStop?.let { button ->
             when {
@@ -432,6 +473,14 @@ class ControlPanel(
     internal fun show(p: Page) {
         disarm()
         if (page == Page.SCENE && p != page) scenePage?.reset()
+        if (page == Page.ROOM && p != page) {
+            roomQuestion = ""
+            roomOutlines = emptyList()
+            meshAvailable = false
+            addMesh?.visibility = View.GONE
+            set(roomBody, "")
+            roomPreview?.show(emptyList(), null, null)
+        }
         page = p
         pages.forEach { (key, view) -> view.visibility = if (key == p) View.VISIBLE else View.GONE }
         if (p == Page.SCENE) scenePage?.followSelection()
@@ -451,7 +500,13 @@ class ControlPanel(
         val s = last
         if (s != null) renderBadge(when (page) {
             Page.PAIR -> Status("SIGN IN", Tone.BUSY)
-            Page.ROOM -> Status("REVIEW", Tone.BUSY)
+            Page.ROOM -> {
+                val remaining = roomDeadlineMs - clockMs()
+                val canApprove = remaining in 1..(ROOM_REVIEW_MS - STOP_TAP_GUARD_MS)
+                addRoom?.isEnabled = canApprove
+                addMesh?.isEnabled = canApprove && meshAvailable
+                Status("REVIEW ${(remaining.coerceAtLeast(0) + 999) / 1000}s", Tone.BUSY)
+            }
             else -> s.badge
         })
         val text = when (page) {
@@ -531,6 +586,7 @@ class ControlPanel(
             addView(entries)
         }
         private val image = SceneImage(ui.context) { choose(it, false) }
+        private val map = RoomMapView(ui.context)
         private val status = ui.text("", Type.SMALL, Theme.BODY).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -736,6 +792,7 @@ class ControlPanel(
             val leftColumn = LinearLayout(ui.context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(image, LinearLayout.LayoutParams(MATCH, 0, 1f))
+                addView(map, LinearLayout.LayoutParams(MATCH, 0, 1f))
                 addView(detail, ui.rowParams(66f))
             }
             val rightColumn = LinearLayout(ui.context).apply {
@@ -768,6 +825,8 @@ class ControlPanel(
             }, ui.rowParams(Dimen.BUTTON, top = Dimen.GAP))
         }
 
+        fun showMap() = tab(true)
+
         fun followSelection() {
             leaveQuestions()
             held = null
@@ -779,6 +838,7 @@ class ControlPanel(
             held = null
             planes = false
             image.show(null, null)
+            map.show(emptyList(), null, null)
             listed = emptyList()
             entries.removeAllViews()
             list.scrollTo(0, 0)
@@ -811,10 +871,10 @@ class ControlPanel(
 
         fun update() {
             if (asking && planes && chosen == null && planeSelected) leaveQuestions()
-            history.visibility = if (asking) View.GONE else View.VISIBLE
-            content.visibility = history.visibility
-            clear.visibility = history.visibility
-            ask.visibility = history.visibility
+            history.visibility = if (asking || planes) View.GONE else View.VISIBLE
+            content.visibility = if (asking) View.GONE else View.VISIBLE
+            clear.visibility = content.visibility
+            ask.visibility = content.visibility
             askView.visibility = if (asking) View.VISIBLE else View.GONE
             guide.visibility = askView.visibility
             val selected = frame
@@ -836,6 +896,7 @@ class ControlPanel(
             }
             set(status, if (asking) listOf("On this device", chosen?.label, if (planes) "Room map" else label)
                 .filterNotNull().joinToString("  ·  ")
+            else if (planes && scene.roomSurfaces.isNotEmpty()) scene.roomIssue ?: RoomSummary(scene.roomSurfaces).short
             else listOf(label, scene.status).filter { it.isNotBlank() }.joinToString("  ·  "))
             val objects = selected?.objects.orEmpty()
             val items = if (planes) scene.planes else objects
@@ -847,13 +908,20 @@ class ControlPanel(
             // Room planes have no image projection. Keep the numbered preview paired with its own list.
             image.visibility = if (!planes && selected != null) View.VISIBLE else View.GONE
             image.show(if (planes) null else selected, if (planeSelected) null else sceneSelection)
-            val detailHeight = if (image.visibility == View.GONE) MATCH else ui.px(66f)
+            val showMap = planes && scene.roomSurfaces.isNotEmpty()
+            map.visibility = if (showMap) View.VISIBLE else View.GONE
+            if (showMap) {
+                map.show(scene.roomSurfaces, scene.viewer, item?.id)
+            } else map.show(emptyList(), null, null)
+            val fullText = image.visibility == View.GONE && !showMap
+            val detailHeight = if (fullText) MATCH else ui.px(66f)
             if (detail.layoutParams.height != detailHeight) detail.layoutParams = ui.rowParams(66f).apply {
                 height = detailHeight
             }
-            detail.maxLines = if (image.visibility == View.GONE) 8 else 3
+            detail.maxLines = if (fullText) 8 else 3
             set(detail, when {
                 item != null -> listOf(item.label, item.detail).filter { it.isNotBlank() }.joinToString("\n")
+                showMap -> RoomSummary(scene.roomSurfaces).guidance + "\nSelect a plane to highlight it."
                 planes -> if (items.isEmpty()) "No room planes available." else "Look at a box or plane and press A. Or choose a plane here."
                 selected == null -> if (scanning) "Waiting for a camera frame…" else "Start a scan to see image outlines."
                 objects.isEmpty() -> "No objects in this frame."
@@ -1030,7 +1098,7 @@ class ControlPanel(
 
     /**
      * The main page, as Unity's: the status rows, the notice (the latest message, a warning, how to use the panel) and two
-     * rows of three buttons. The notice takes what height is left and never more, so the buttons stay where they are.
+     * rows of four buttons. The notice takes what height is left and never more, so the buttons stay where they are.
      */
     private fun mainPage(ui: Ui): View {
         val context = ui.context
@@ -1063,6 +1131,7 @@ class ControlPanel(
             return Row(row, light, heading, value)
         }
         rows = ROWS.map { (label, icon) -> statusRow(label, icon) }
+        roomRow = statusRow("Local map", PanelIcon.APP).also { it.view.visibility = View.GONE }
         tagRow = statusRow("Tags", PanelIcon.SHOW, bold = true).also { row ->
             row.view.visibility = View.GONE
             row.view.setOnClickListener {
@@ -1103,8 +1172,18 @@ class ControlPanel(
         page.addView(
             ui.grid(
                 start to GridRow.Cell(0),
-                ui.button("Show splat", PanelIcon.SHOW) { actions.onShowLocalSplat() } to GridRow.Cell(1),
-                ui.button("Hide splat", PanelIcon.HIDE) { actions.onHideSplat() } to GridRow.Cell(2),
+                ui.button("Load room", PanelIcon.APP) {
+                    val s = last ?: return@button
+                    if (s.scene.roomLoaded) {
+                        show(Page.SCENE)
+                        scenePage?.showMap()
+                    } else if (!s.scanning && !s.saving && !s.withdrawing && s.scene.roomAction != null) {
+                        actions.onLoadRoom()
+                    }
+                }.also { roomButton = it } to GridRow.Cell(1),
+                ui.button("Show splat", PanelIcon.SHOW) { actions.onShowLocalSplat() } to GridRow.Cell(2),
+                ui.button("Hide splat", PanelIcon.HIDE) { actions.onHideSplat() } to GridRow.Cell(3),
+                columns = 4,
             ),
             ui.rowParams(Dimen.BUTTON, top = Dimen.GAP),
         )
@@ -1355,26 +1434,49 @@ class ControlPanel(
         return ui.scrollPage(body, row)
     }
 
-    internal fun askAboutRoom(count: Int, server: String) {
-        val surfaces = if (count == 1) "one mapped surface" else "$count mapped surfaces"
-        roomQuestion = "Capture stopped. Add $surfaces to this scan for a floor plan?\n\n" +
-            "Floor, wall, ceiling and opening outlines can reveal your layout to anyone with access to the scan.\n\n" +
-            "Server: $server\n\nChoose Skip room or wait 45 seconds to save the scan without these outlines."
+    internal fun askAboutRoom(map: RoomSnapshot, server: String) {
+        val surfaces = if (map.count == 1) "one mapped surface" else "${map.count} mapped surfaces"
+        roomDeadlineMs = clockMs() + ROOM_REVIEW_MS
+        meshAvailable = map.hasMesh
+        addMesh?.visibility = if (meshAvailable) View.VISIBLE else View.GONE
+        val disclosure = if (meshAvailable) {
+            "Add room sends outlines only. A mesh can also reveal belongings.\n"
+        } else ""
+        roomQuestion = "$surfaces · ${map.summary.review}\n" +
+            "Server: $server\nAnyone with scan access can see your layout.\n" +
+            disclosure + "Skip room or wait ${ROOM_REVIEW_MS / 1000} seconds to save without the map."
+        roomOutlines = map.preview()
+        roomPreview?.show(roomOutlines, null, null)
         set(roomBody, roomQuestion)
         show(Page.ROOM)
     }
 
     private fun roomPage(ui: Ui): View {
-        val body = ui.text(roomQuestion, Type.SMALL, Theme.BODY).also { roomBody = it }
-        fun choose(add: Boolean) {
-            if (page != Page.ROOM) return
+        fun choose(add: Boolean, mesh: Boolean = false) {
+            if (page != Page.ROOM || (mesh && !meshAvailable)) return
+            val remaining = roomDeadlineMs - clockMs()
+            // Stop is on the right in Scene. Ignore its second tap even if a controller bypasses the disabled view.
+            if (add && remaining > ROOM_REVIEW_MS - STOP_TAP_GUARD_MS) return
             show(Page.MAIN)
-            actions.onRoomDecision(add)
+            // A delayed main-thread timeout must not allow a tap after the review period.
+            actions.onRoomDecision(add && remaining > 0, mesh && remaining > 0)
         }
-        // Stop is on the left. A second tap there must never share a layout.
+        val body = LinearLayout(ui.context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ui.text(roomQuestion, Type.SMALL, Theme.BODY).also { roomBody = it })
+            addView(ui.button("Add room + 3D mesh", PanelIcon.UPLOAD) { choose(true, mesh = true) }.also {
+                addMesh = it
+                it.visibility = if (meshAvailable) View.VISIBLE else View.GONE
+            }, ui.rowParams(Dimen.SMALL, top = Dimen.GAP))
+            addView(RoomMapView(ui.context).also {
+                roomPreview = it
+                it.show(roomOutlines, null, null)
+            }, ui.rowParams(152f, top = 12f))
+        }
         return ui.scrollPage(body, ui.grid(
             ui.button("Skip room", PanelIcon.CLOSE) { choose(false) } to GridRow.Cell(0),
-            ui.button("Add room", PanelIcon.UPLOAD, ButtonFill.PRIMARY) { choose(true) } to GridRow.Cell(1),
+            ui.button("Add room", PanelIcon.UPLOAD, ButtonFill.PRIMARY) { choose(true) }
+                .also { addRoom = it } to GridRow.Cell(1),
             columns = 2,
         ))
     }
@@ -1589,6 +1691,8 @@ class ControlPanel(
 
         /** The notice's most lines: what the space between the rows and the buttons holds at its least size. */
         private const val NOTICE_LINES = 6
+        internal const val ROOM_REVIEW_MS = 45_000L
+        private const val STOP_TAP_GUARD_MS = 500L
 
         /** The badge's leading dot while a scan records, as Unity writes it. */
         const val DOT = "●"

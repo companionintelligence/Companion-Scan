@@ -35,6 +35,7 @@
  *     later event writes the same record again
  */
 import type { ARProvider, EncodedKeyframe, Pose, RawFrame } from '../ar/provider'
+import type { AcceptedView } from './room-photo-views.ts'
 import type { CameraIntrinsics } from '../shared/camera-intrinsics.ts'
 import type { KeyframeExposure } from '../shared/keyframe-camera.ts'
 import { trackingIsUsable } from '../ar/tracking-quality.ts'
@@ -179,7 +180,7 @@ export const MOTION_BLUR_WAIT_MS = 1500
 /** One captured frame, encoded and ready to queue once the blur gate lets it through. Its index is given when it is queued. */
 interface TakenKeyframe {
   blob: Blob
-  meta: Record<string, unknown>
+  meta: Record<string, unknown> & AcceptedView
   depth?: EncodedKeyframeDepth
   sessionId: string
   motionBlurPx?: number
@@ -206,7 +207,7 @@ interface Picture {
 
 interface QueuedKeyframe {
   blob: Blob
-  meta: Record<string, unknown>
+  meta: Record<string, unknown> & AcceptedView
   /** The depth map of the same frame, when there is one to send. */
   depth?: EncodedKeyframeDepth
   /** The session this frame was captured for. It is uploaded there and nowhere else. */
@@ -285,6 +286,10 @@ async function notTheServersAnswer(resp: Response): Promise<boolean> {
   return body?.error !== 'Session not found'
 }
 
+function copyPose(pose: Pose): Pose {
+  return { position: { ...pose.position }, rotation: { ...pose.rotation } }
+}
+
 /**
  * The unit the provider's session is in at this instant (`ARProvider.scaleMode`), or undefined when it names none.
  *
@@ -316,7 +321,7 @@ export class KeyframeStreamer {
   private _failed = 0
   private _offlineUntil = 0
   private _lastKeyframeMs = 0
-  private _lastPose: Pose | null = null
+  private _lastTrigger: { pose: Pose, epoch: number } | null = null
   private _pollHandle: ReturnType<typeof setInterval> | null = null
   private _queue: QueuedKeyframe[] = []
   private _uploading = false
@@ -361,6 +366,8 @@ export class KeyframeStreamer {
   /** The time the finalize kept as the page was left is kept under, the same for every write of it. */
   private _leaveAt: number | null = null
 
+  /** Only a live server acknowledgement with the pose of the actual uploaded image. */
+  onAcceptedView: ((view: AcceptedView) => void) | null = null
   onStatus: ((s: StreamerStatus) => void) | null = null
 
   /**
@@ -616,7 +623,7 @@ export class KeyframeStreamer {
     this._sent = 0
     this._skipped = 0
     this._failed = 0
-    this._lastPose = null
+    this._lastTrigger = null
     this._lastKeyframeMs = 0
     this._blurred = null
     this._signInNeeded = false
@@ -742,7 +749,10 @@ export class KeyframeStreamer {
     if (Date.now() < this._offlineUntil) return
 
     const pose = this.provider.getPose()
-    if (this._lastPose && !this._exceedsDelta(this._lastPose, pose, cadence)) {
+    // Equal coordinates on either side of a tracking reset can describe entirely different views.
+    const last = this._lastTrigger
+    if (last && (!this.provider.getFrameEpoch || last.epoch === epochOf(this.provider)) &&
+        !this._exceedsDelta(last.pose, pose, cadence)) {
       // The move that was waiting for a sharp frame was undone.
       this._blurred = null
       return
@@ -759,10 +769,10 @@ export class KeyframeStreamer {
     const sessionId = this._sessionId
     if (!sessionId) return
     this._capturing = true
-    const before = { ms: this._lastKeyframeMs, pose: this._lastPose }
+    const previousMs = this._lastKeyframeMs
+    const triggerPose = copyPose(pose)
     const startedAt = performance.now()
     this._lastKeyframeMs = startedAt
-    this._lastPose = pose
     try {
       const taken = await this._captureKeyframe(sessionId)
       // The session may have closed, or been replaced, while the frame was encoding. Or consent may have been withdrawn.
@@ -770,11 +780,12 @@ export class KeyframeStreamer {
       const send = this._gateMotionBlur(taken, startedAt)
       if (!send) {
         // Not sent, and the move is not spent: the next poll takes another.
-        this._lastKeyframeMs = before.ms
-        this._lastPose = before.pose
+        this._lastKeyframeMs = previousMs
         return
       }
       const { blob, meta, depth } = send
+      // A failed capture must be retryable at the same angle, after the usual cadence.
+      this._lastTrigger = { pose: triggerPose, epoch: meta.epoch }
       const queued: QueuedKeyframe = { blob, meta: { index: this._index++, ...meta }, sessionId, server: this._sessionServer, ...(depth ? { depth } : {}) }
       this._queue.push(queued)
       this._readBytes(queued)
@@ -822,7 +833,9 @@ export class KeyframeStreamer {
       return taken
     }
     // A wait left from long ago (the queue was full, or tracking lost) starts afresh, so an old frame is not sent.
-    const wait = this._blurred && now - this._blurred.since < 2 * MOTION_BLUR_WAIT_MS ? this._blurred : null
+    const wait = this._blurred && now - this._blurred.since < 2 * MOTION_BLUR_WAIT_MS &&
+      this._blurred.best.meta.epoch === taken.meta.epoch &&
+      this._blurred.best.meta.arRunId === taken.meta.arRunId ? this._blurred : null
     const best = wait && wait.best.motionBlurPx! <= blur ? wait.best : taken
     const tries = (wait?.tries ?? 0) + 1
     const since = wait?.since ?? now
@@ -859,7 +872,13 @@ export class KeyframeStreamer {
       : this._opts.depth
         ? await this.provider.captureFrame(undefined, { depth: true })
         : await this.provider.captureFrame()
-    const { pose, timestamp } = frame
+    // The live camera may move (or change lens) while JPEG and depth are encoding.
+    // Snapshot every fallback alongside the image, before another await.
+    const { timestamp } = frame
+    const pose = copyPose(frame.pose)
+    const fovYDeg = this.provider.getCameraFovY()
+    const aspect = this.provider.getCameraAspect()
+    const capturedAt = Date.now()
     // The epoch the provider stamped on the frame with its pose, not the one it is in by
     // the time the JPEG has been encoded: a discontinuity in between would otherwise label
     // a frame from the old coordinate frame with the new one. Read before any await.
@@ -884,8 +903,8 @@ export class KeyframeStreamer {
         height: frame.height,
         sourceWidth: frame.sourceWidth,
         sourceHeight: frame.sourceHeight,
-        lens: frame.intrinsics,
-        exposure: frame.exposure,
+        lens: frame.intrinsics && { ...frame.intrinsics },
+        exposure: frame.exposure && { ...frame.exposure },
         motionBlurPx: frame.motionBlurPx,
       }
       : {
@@ -911,7 +930,7 @@ export class KeyframeStreamer {
 
     const meta = {
       timestamp,
-      capturedAt: Date.now(),
+      capturedAt,
       pose,
       // Which stretch of tracking the pose is in (src/ar/frame-epoch.ts). Frames of one
       // session with different epochs are not in one coordinate frame, and the session
@@ -924,8 +943,8 @@ export class KeyframeStreamer {
       // Absent when the provider names none.
       ...(scaleMode ? { scaleMode } : {}),
       intrinsics: {
-        fovYDeg: this.provider.getCameraFovY(),
-        aspect: this.provider.getCameraAspect(),
+        fovYDeg,
+        aspect,
         width: w,
         height: h,
         sourceWidth: picture.sourceWidth,
@@ -974,6 +993,7 @@ export class KeyframeStreamer {
         if (!kept && kf.sessionId === this._sessionId && !this._halted) {
           if (ok) {
             this._sent++
+            this._callListener('onAcceptedView', () => this.onAcceptedView?.(kf.meta))
             if (this._signInNeeded || this._kept) this._takenAgain()
           } else {
             this._failed++

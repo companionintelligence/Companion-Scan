@@ -1,0 +1,387 @@
+import { roomCutaway } from './cutaway'
+import { hideDepthLayer } from '../viewer/layer-rows'
+import * as T from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { outline, type Space, type Anchor } from './model'
+
+export type Style = 'room' | 'points' | 'bounds'
+export type Section = 'open' | 'full' | 'ceiling'
+const vector = (xyz: number[]) => new T.Vector3().fromArray(xyz)
+
+function free(scene: T.Object3D) {
+  scene.traverse((o) => {
+    if (!(o instanceof T.Mesh || o instanceof T.Points || o instanceof T.Line)) return
+    o.geometry.dispose()
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      m.map?.dispose()
+      m.dispose()
+    }
+  })
+}
+function wire(a: Anchor, selected = true) {
+  const material = new T.LineBasicMaterial({
+    color: selected ? 0x75ffd2 : a.role === 'surface' ? 0x8ca8bd : 0xffcb78,
+    depthTest: !selected,
+    transparent: selected,
+  })
+  if (a.role === 'surface' && a.corners && a.corners.length >= 3) {
+    const outline = new T.LineLoop(new T.BufferGeometry().setFromPoints(a.corners.map(vector)), material)
+    outline.renderOrder = selected ? 10 : 0
+    return outline
+  }
+  const [x = 0.12, y = 0.12, z = 0.12] = a.size
+  const geometry = new T.BoxGeometry(Math.max(0.04, x), Math.max(0.04, y), Math.max(0.04, z))
+  const edge = new T.EdgesGeometry(geometry)
+  geometry.dispose()
+  const result = new T.LineSegments(edge, material)
+  result.position.fromArray(a.center)
+  if (a.rotation.length === 4) result.quaternion.fromArray(a.rotation)
+  result.renderOrder = selected ? 10 : 0
+  return result
+}
+
+// Estimate the nearest vertical boundary for every sample once. The open view
+// then cuts away only the walls facing the viewer, even after an orbit. Keep
+// the complete cloud in memory so the user can always turn the cutaway off.
+function pointLayer(o: T.Points, r: Space) {
+  const edges = outline(r)
+  const winding =
+    edges.reduce((sum, [x, z], i) => {
+      const [u, v] = edges[(i + 1) % edges.length]
+      return sum + x * v - z * u
+    }, 0) > 0
+      ? 1
+      : -1
+  const pos = o.geometry.getAttribute('position')
+  const wall = new Float32Array(pos.count * 2)
+  for (let j = 0; j < pos.count; j++) {
+    const x = pos.getX(j),
+      z = pos.getZ(j)
+    let best = 0.18 ** 2
+    let inside = edges.length < 3
+    for (let i = 0; i < edges.length; i++) {
+      const [a, b] = edges[i],
+        [u, v] = edges[(i + 1) % edges.length]
+      if (b > z !== v > z && x < a + ((z - b) * (u - a)) / (v - b)) inside = !inside
+      const dx = u - a,
+        dz = v - b,
+        d = dx * dx + dz * dz
+      if (!d) continue
+      const t = T.MathUtils.clamp(((x - a) * dx + (z - b) * dz) / d, 0, 1)
+      const dist = (x - a - t * dx) ** 2 + (z - b - t * dz) ** 2
+      if (dist >= best) continue
+      best = dist
+      wall[2 * j] = (winding * dz) / Math.sqrt(d)
+      wall[2 * j + 1] = (-winding * dx) / Math.sqrt(d)
+    }
+    // A unit normal cannot have x > 1. Mark outliers beyond the wall tolerance.
+    if (!inside && best >= 0.18 ** 2) wall[2 * j] = 3
+  }
+  o.geometry.setAttribute('outside', new T.BufferAttribute(wall, 2))
+  const material = new T.ShaderMaterial({
+    vertexColors: true,
+    uniforms: {
+      diameter: { value: 5 },
+      section: { value: 0 },
+      base: { value: r.plan.floorZ },
+      roof: { value: r.plan.floorZ + r.height },
+      facing: { value: new T.Vector2() },
+    },
+    vertexShader: `
+    attribute vec2 outside;
+    uniform vec2 facing;
+    uniform float diameter, base, roof;
+    uniform int section;
+    varying vec3 tint;
+    void main(){
+      tint=color.rgb;
+      bool omit=section==0 && (outside.x>2. || position.y>roof-.16 || position.y<base-.12 || (position.y>base+.12 && dot(outside,facing)>.04));
+      if(section==2)omit=abs(position.y-roof)>.16;
+      gl_Position=omit ? vec4(2.,2.,2.,1.) : projectionMatrix*modelViewMatrix*vec4(position,1.);
+      gl_PointSize=diameter;
+    }`,
+    fragmentShader: `
+    varying vec3 tint;
+    void main(){
+      vec2 p=gl_PointCoord-vec2(.5);
+      if(dot(p,p)>.25)discard;
+      gl_FragColor=vec4(tint,1.);
+      #include <colorspace_fragment>
+    }`,
+  })
+  const previous = o.material
+  if (!Array.isArray(previous)) previous.dispose()
+  o.material = material
+  return material
+}
+
+export class Scene {
+  private renderer = new T.WebGLRenderer({ alpha: true, antialias: true })
+  private camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 500)
+  private controls = new OrbitControls(this.camera, this.renderer.domElement)
+  private scene = new T.Scene()
+  private marks = new T.Group()
+  private shaders: T.ShaderMaterial[] = []
+  private width = 1
+  private height = 1
+  private disposed = false
+  private span = 1
+  private measured = new T.Box3()
+  private cloud = new T.Box3()
+  private center = new T.Vector3()
+  private extent = new T.Vector3()
+  private observer = new ResizeObserver(() => this.resize())
+  private dots = 5
+  private flyover = false
+  private clip = new T.Plane()
+  private clipped = false
+  private wallCuts: NonNullable<ReturnType<typeof roomCutaway>>[] = []
+  private roof?: T.Plane
+  private pickAt = new T.Vector2()
+  private floor = 0
+  private view: T.Object3D | null = null
+  constructor(
+    private container: HTMLElement,
+    private space: Space,
+    private pick: (a: Anchor) => void,
+  ) {
+    const canvas = this.renderer.domElement
+    canvas.setAttribute('aria-label', 'Drag to orbit, scroll to zoom, or select an object')
+    this.container.append(canvas)
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+    this.floor = space.plan.floorZ
+    const box = this.measured
+    for (const [x, z] of outline(space)) {
+      box.expandByPoint(new T.Vector3(x, this.floor, z))
+      box.expandByPoint(new T.Vector3(x, this.floor + space.height, z))
+    }
+    box.getSize(this.extent)
+    box.getCenter(this.center)
+    this.scene.add(new T.HemisphereLight(0xffffff, 0xc4dee4, 1.9), this.marks)
+    this.controls.minZoom = 0.4
+    this.controls.maxZoom = 16
+    this.controls.maxPolarAngle = Math.PI * 0.499
+    this.controls.addEventListener('change', this.draw)
+    canvas.addEventListener('pointerdown', (e) => this.pickAt.set(e.clientX, e.clientY))
+    canvas.addEventListener('click', (e) => this.hit(e))
+    this.observer.observe(container)
+    this.reset()
+  }
+  private hit(e: MouseEvent) {
+    if (Math.hypot(e.clientX - this.pickAt.x, e.clientY - this.pickAt.y) > 4) return
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    const ray = new T.Raycaster()
+    ray.setFromCamera(
+      new T.Vector2(
+        (2 * (e.clientX - rect.left)) / rect.width - 1,
+        1 - (2 * (e.clientY - rect.top)) / rect.height,
+      ),
+      this.camera,
+    )
+    let best = Infinity,
+      match: Anchor | undefined
+    for (const a of this.space.anchors.filter((a) => a.role === 'object')) {
+      const inv = new T.Quaternion().fromArray(a.rotation).invert()
+      const local = new T.Ray(
+        ray.ray.origin.clone().sub(vector(a.center)).applyQuaternion(inv),
+        ray.ray.direction.clone().applyQuaternion(inv),
+      )
+      const dim = vector(a.size.length === 3 ? a.size : [0.15, 0.15, 0.15])
+        .multiplyScalar(0.5)
+        .max(new T.Vector3(0.09, 0.09, 0.09))
+      const p = local.intersectBox(new T.Box3(dim.clone().negate(), dim), new T.Vector3())
+      if (!p) continue
+      const dist = p.distanceTo(local.origin)
+      if (dist < best) {
+        best = dist
+        match = a
+      }
+    }
+    if (match) this.pick(match)
+  }
+  pose() {
+    return {
+      position: this.camera.position.clone(),
+      target: this.controls.target.clone(),
+      zoom: this.camera.zoom,
+      top: this.flyover,
+    }
+  }
+  restore(pose: ReturnType<Scene['pose']>) {
+    this.camera.position.copy(pose.position)
+    this.controls.target.copy(pose.target)
+    this.camera.zoom = pose.zoom
+    this.flyover = pose.top
+    this.controls.update()
+    this.resize()
+  }
+  async load(style: Style, before = false, direct = false, detail = false, roomFile?: ArrayBuffer) {
+    const file =
+      style === 'room' && direct && !before
+        ? 'direct.glb'
+        : style === 'bounds'
+          ? 'room.glb'
+          : (before ? 'before-' : detail ? 'detail-' : '') +
+            (style === 'points' ? 'points.glb' : 'surface.glb')
+    // Lab bundles are self-contained. A broken file may not request external images.
+    const manager = new T.LoadingManager()
+    manager.setURLModifier((url) => {
+      if (url.startsWith('blob:') || url.startsWith('data:')) return url
+      throw Error('Expected an embedded asset')
+    })
+    let bytes = roomFile
+    if (!bytes) {
+      const res = await fetch(this.space.path + file, { redirect: 'error' })
+      if (!res.ok) throw Error('Missing layer')
+      bytes = await res.arrayBuffer()
+    }
+    if (this.disposed) return
+    const gltf = await new GLTFLoader(manager).parseAsync(bytes, '')
+    const layer = this.space.bundle?.scenes[style]
+    const model = layer === undefined ? gltf.scene : gltf.scenes[layer]
+    if (this.disposed) {
+      free(model)
+      return
+    }
+    if (!roomFile || style !== 'points') hideDepthLayer(model)
+    if (style === 'bounds' && this.space.bundle?.measuredOnly) {
+      for (const a of this.space.anchors) model.add(wire(a, false))
+    }
+    this.view = model
+    model.traverse((o) => {
+      if (roomFile) {
+        if ((o instanceof T.Mesh && style === 'points') || (o instanceof T.Points && style !== 'points'))
+          o.visible = false
+      }
+      if (style === 'room' && this.space.bundle?.reconstructed && o instanceof T.Mesh && o.visible) {
+        const cut = roomCutaway(o.geometry, outline(this.space))
+        if (cut) this.wallCuts.push(cut)
+      }
+      if (style === 'points' && o.visible && o instanceof T.Points) {
+        this.shaders.push(pointLayer(o, this.space))
+        this.cloud.expandByObject(o)
+      }
+      if (style === 'bounds' && o instanceof T.Mesh && o.userData.tag === 'CEILING') o.visible = false
+    })
+    if (roomFile && (!outline(this.space).length || !this.space.height)) {
+      const box = new T.Box3().setFromObject(model)
+      if (!box.isEmpty() && box.min.toArray().concat(box.max.toArray()).every(Number.isFinite)) {
+        this.measured.copy(box)
+        box.getCenter(this.center)
+        box.getSize(this.extent)
+      }
+    }
+    this.scene.add(model)
+    this.resize()
+  }
+  select(a?: Anchor) {
+    free(this.marks)
+    this.marks.clear()
+    if (a && this.view) {
+      this.marks.add(wire(a))
+      this.reset(false, a)
+    } else this.reset()
+  }
+  reset(top = false, anchor?: Anchor) {
+    this.flyover = top
+    const target = anchor ? vector(anchor.center) : this.center
+    this.controls.target.copy(target)
+    // A curated starting view is shared by both revisions. Keep full orbit controls.
+    const a = this.space.viewAzimuth
+    const az = typeof a === 'number' && Number.isFinite(a) ? T.MathUtils.degToRad(a) : Math.atan2(0.46, 0.85)
+    const offset = new T.Vector3(Math.sin(az), this.extent.y > 6 ? 0.65 : 1.1, Math.cos(az)).normalize()
+    this.camera.position.copy(target).addScaledVector(top ? new T.Vector3(0, 1, 0.0001) : offset, 80)
+    this.camera.zoom = 1
+    this.controls.update()
+    this.resize()
+    if (anchor) {
+      this.camera.zoom = Math.min(
+        5,
+        Math.max(
+          1,
+          (this.span * Math.min(1, this.width / this.height)) / (Math.hypot(...anchor.size) * 1.7 + 1.5),
+        ),
+      )
+      this.camera.updateProjectionMatrix()
+    }
+    this.draw()
+  }
+  section(section: Section) {
+    const bounds = section === 'full' && !this.cloud.isEmpty() ? this.cloud : this.measured
+    bounds.getCenter(this.center)
+    bounds.getSize(this.extent)
+    for (const shader of this.shaders)
+      shader.uniforms.section.value = ['open', 'full', 'ceiling'].indexOf(section)
+    if (this.view)
+      this.view.traverse((o) => {
+        if (o.userData.tag === 'CEILING') o.visible = section === 'full'
+      })
+    this.draw()
+  }
+  cut(value: boolean, openRoof = false) {
+    this.roof =
+      openRoof && this.space.height > 0
+        ? new T.Plane(new T.Vector3(0, -1, 0), this.floor + this.space.height - 0.08)
+        : undefined
+    this.clipped = value
+    this.draw()
+  }
+  size(dots: number) {
+    this.dots = dots
+    this.draw()
+  }
+  zoom(factor: number) {
+    this.camera.zoom = T.MathUtils.clamp(this.camera.zoom * factor, 0.4, 16)
+    this.camera.updateProjectionMatrix()
+    this.draw()
+  }
+  private resize() {
+    if (this.disposed) return
+    this.width = Math.max(1, this.container.clientWidth)
+    this.height = Math.max(1, this.container.clientHeight)
+    const ratio = this.width / this.height
+    const { x, y, z } = this.extent
+    const hyp = Math.hypot(x, z)
+    this.span =
+      1.06 *
+      (this.flyover
+        ? Math.max(z, x / ratio)
+        : Math.max(hyp / ratio, hyp * (y > 6 ? 0.55 : 0.72) + y * (y > 6 ? 0.85 : 0.67)))
+    this.span = Math.max(this.span, 1)
+    this.camera.left = (-this.span * ratio) / 2
+    this.camera.right = -this.camera.left
+    this.camera.top = this.span / 2
+    this.camera.bottom = -this.camera.top
+    this.camera.updateProjectionMatrix()
+    this.renderer.setSize(this.width, this.height, false)
+    this.draw()
+  }
+  private draw = () => {
+    if (this.disposed) return
+    const d = this.camera.position.clone().sub(this.controls.target).normalize()
+    for (const cut of this.wallCuts) cut(this.clipped, d)
+    if (!this.wallCuts.length && this.clipped && d.x * d.x + d.z * d.z > 0.001) {
+      const n = this.clip.normal.set(-d.x, 0, -d.z).normalize()
+      this.clip.constant =
+        -n.dot(this.controls.target) + 0.23 * (Math.abs(n.x) * this.extent.x + Math.abs(n.z) * this.extent.z)
+      this.renderer.clippingPlanes = [this.clip]
+    } else this.renderer.clippingPlanes = []
+    if (this.roof) this.renderer.clippingPlanes.push(this.roof)
+    for (const shader of this.shaders) {
+      shader.uniforms.facing.value.set(d.x, d.z)
+      shader.uniforms.diameter.value =
+        this.dots * this.renderer.getPixelRatio() * Math.min(2, Math.sqrt(this.camera.zoom))
+    }
+    this.renderer.render(this.scene, this.camera)
+  }
+  dispose() {
+    this.disposed = true
+    this.observer.disconnect()
+    this.controls.dispose()
+    free(this.scene)
+    this.renderer.dispose()
+    this.renderer.forceContextLoss()
+    this.renderer.domElement.remove()
+  }
+}

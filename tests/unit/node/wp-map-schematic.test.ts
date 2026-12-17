@@ -612,3 +612,48 @@ test('a plan drawn from the room planes says so; a LingBot-Map plan keeps its wo
   assert.match(floorPlanReadyText('m', 'floor-plan-worker'), /LingBot-Map/)
   assert.match(floorPlanPanelView({ state: 'not-run' }).status, /^No floor plan for this scan yet/)
 })
+
+test('a labelled room anchor keeps its measured footprint when moved, without turning walls into objects', () => {
+  const root = new THREE.Group()
+  root.position.set(4, 1, 3)
+  const couch = new THREE.Group()
+  couch.position.set(6, 0, 2)
+  couch.userData = { role: 'object', objectId: 'a1', label: 'Couch', boundary: 'extent', center: [2, 0, 2],
+    corners: [[1, 0, 1], [3, 0, 1], [3, 0, 3], [1, 0, 3]] }
+  const wall = couch.clone()
+  wall.userData = { ...wall.userData, role: 'surface', label: 'Wall' }
+  root.add(couch, wall)
+  const result = scanMapData(root)
+  assert.equal(result.objects.length, 1)
+  const item = result.objects[0]
+  assert.equal(item.id, 'a1')
+  assert.equal(item.measured, true)
+  assert.equal(item.origin, 'scene')
+  assert.deepEqual(item.position, { x: 6, y: 0, z: 2 })
+  assert.deepEqual(item.box?.[0], { x: 5, y: 0, z: 1 })
+  setObjectHidden(couch, true)
+  assert.equal(scanMapData(root).objects.length, 0)
+})
+
+test('a quantized anchor keeps its actual span instead of scaling the stored corners again', () => {
+  const root = new THREE.Group()
+  const cabinet = new THREE.LOD()
+  cabinet.addLevel(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 2)), 8)
+  cabinet.scale.setScalar(2.5)
+  cabinet.userData = { role: 'object', objectId: 's1', label: 'Storage', boundary: 'extent', center: [0, 0, 0],
+    corners: [[-0.625, 0, -2.5], [0.625, 0, -2.5], [0.625, 0, 2.5], [-0.625, 0, 2.5]] }
+  root.add(cabinet)
+  const zs = scanMapData(root).objects[0].box!.map(point => point.z)
+  assert.equal(Math.max(...zs) - Math.min(...zs), 5)
+})
+
+test('stacked anchors have distinct focusable captions at the same plan coordinate', () => {
+  const root = new THREE.Group()
+  root.add(detection('Storage', [0, 1, 0]), detection('Screen', [0, 0, 0]))
+  const map = buildSchematicMap([{ scanId: 'room', name: 'Living room', data: scanMapData(root) }])
+  const svg = schematicMapSvg(map, { widthPx: 640, heightPx: 480, centerU: 0, centerV: 0, metersPerPx: .02 })
+  assert.match(svg, /tabindex="0" role="button" aria-label="Screen"/)
+  const labels = [...svg.matchAll(/class="map-label" x="([^"]+)" y="([^"]+)"/g)]
+  assert.equal(labels.length, 2)
+  assert.notDeepEqual(labels[0].slice(1), labels[1].slice(1))
+})

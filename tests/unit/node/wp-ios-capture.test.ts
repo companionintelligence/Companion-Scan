@@ -463,3 +463,17 @@ test('exposure and white balance go back to automatic on stop, on an error and o
   assert.match(body('private func unlockCamera()'), /continuousAutoExposure[\s\S]*continuousAutoWhiteBalance/)
   assert.match(swift, /lockedShutter: Double = 1\.0 \/ 250\.0/)
 })
+
+test('a less blurred image from a lost coordinate frame cannot replace the next native view', async (t) => {
+  const rt = encodingRuntime([5, 8, 9])
+  const capture = rt.provider.captureKeyframe!
+  let epoch = 0
+  rt.provider.captureKeyframe = async request => ({ ...await capture(request), epoch })
+  const s = await streaming(rt.provider)
+  t.after(() => s.stop())
+  await tick(s)
+  epoch++
+  for (let i = 0; i < MOTION_BLUR_TRIES; i++) await tick(s)
+  assert.deepEqual(uploads.map(u => u.meta['epoch']), [1])
+  assert.equal(uploads[0]!.meta['motionBlurPx'], 8)
+})

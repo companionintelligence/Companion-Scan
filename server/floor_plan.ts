@@ -1111,15 +1111,36 @@ export function scenePlanHasWall(scene: ScenePlanSource): boolean {
   return scene.planes.some((plane) => plane.label === 'wall' && verticalSegment(plane) !== null)
 }
 
-/** The four corners of a box seen from above, in plan coordinates, in order around it. */
+/** Project every corner. OpenXR scene volumes can have local Z vertical, or tilt on all three axes. */
 export function boxFootprint(box: Pick<ObjectBox, 'center' | 'rotation' | 'size'>): Array<[number, number]> {
+  type Point = [number, number]
   const ax = rotate(box.rotation, { x: box.size.x / 2, y: 0, z: 0 })
+  const ay = rotate(box.rotation, { x: 0, y: box.size.y / 2, z: 0 })
   const az = rotate(box.rotation, { x: 0, y: 0, z: box.size.z / 2 })
-  const corner = (sx: number, sz: number) => planPointOf({
-    x: box.center.x + sx * ax.x + sz * az.x,
-    z: box.center.z + sx * ax.z + sz * az.z,
+  const corner = (sx: number, sy: number, sz: number) => planPointOf({
+    x: box.center.x + sx * ax.x + sy * ay.x + sz * az.x,
+    z: box.center.z + sx * ax.z + sy * ay.z + sz * az.z,
   })
-  return [corner(1, 1), corner(1, -1), corner(-1, -1), corner(-1, 1)]
+  // Preserve existing vertex order for upright boxes.
+  if (ay.x === 0 && ay.z === 0) return [corner(1, 0, 1), corner(1, 0, -1), corner(-1, 0, -1), corner(-1, 0, 1)]
+  const points: Point[] = []
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) points.push(corner(x, y, z))
+  points.sort(([x, y], [u, v]) => x - u || y - v)
+  // Monotone chain removes duplicates and interior points after millimetre rounding.
+  const half = (ordered: Point[]) => {
+    const hull: Point[] = []
+    for (const p of ordered) {
+      while (hull.length >= 2) {
+        const a = hull[hull.length - 2]!
+        const b = hull[hull.length - 1]!
+        if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 1e-10) break
+        hull.pop()
+      }
+      hull.push(p)
+    }
+    return hull.slice(0, -1)
+  }
+  return [...half(points), ...half(points.reverse())]
 }
 
 /** The index of the wall an opening is in: turned the same way, a few centimetres off its line, and within its length. */

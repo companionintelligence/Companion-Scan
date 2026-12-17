@@ -224,6 +224,7 @@
     "locar": "^0.2.12",
     "onnxruntime-node": "1.21.0",
     "onnxruntime-web": "~1.21.0",
+    "sharp": "^0.35.5",
     "three": "^0.184.0"
   },
   "devDependencies": {

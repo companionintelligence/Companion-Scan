@@ -607,3 +607,34 @@ test('headset coaching respects preview limits, tracking loss and the original p
   assert.equal(coach.update({ ...preview, lostSustained: true }, 200).id, 'lost-place')
   assert.equal(coach.update(preview, 10_000).id, 'headset-preview')
 })
+
+test('the phone and in-headset prompts distinguish missing image angles from measured planes', () => {
+  const { doc, hud, q } = mounted()
+  const photos = { count: { down: 2, up: 2, level: 0 }, next: 'level' as const }
+  const room = { verdict: 'ready' as const, photos }
+  assert.match(said(room), /phone level/)
+  assert.equal(said({ ...room, lostSustained: true }), COACH_COPY.lostPlace)
+  assert.equal(said({ ...room, lighting: 'too-dark' }), COACH_COPY.tooDark)
+  assert.equal(said({ ...room, trackingUsable: false }), COACH_COPY.nearly)
+  const coach = coachLine(walk({ ...room, headset: true }))
+  assert.match(coach.text, /Look straight/)
+  const coverage = { summary: 'Room planes unavailable', next: '', photos: '4 photos sent for 3D.' }
+  hud.update(state({ ...room, coach, coverage }))
+  assert.equal(q('#room-sweep-hint').textContent, coach.text)
+  assert.ok(!q('#stop-scan-btn').classList.contains('is-ready'))
+  fake(hud.panel).click()
+  assert.equal(doc.querySelector('.fp-room-planes')!.textContent, coverage.summary)
+  assert.match(doc.querySelector('.fp-room-angles')!.textContent!, /Level 0\/8/)
+})
+
+test('the first real photo cancels a stale completion prompt, and finishing angles suggests a second vantage point', () => {
+  const coach = new Coach()
+  const ready = { verdict: 'ready' as const }
+  coach.update(signals(ready), 0)
+  assert.equal(coach.update(signals(ready), 10_000).id, 'complete')
+  const photos = { count: { up: 0, down: 0, level: 1 }, next: 'down' as const }
+  assert.equal(coach.update(signals({ ...ready, photos }), 10_010).id, 'sweep-photo-down')
+  const done = signals({ ...ready, photos: { count: { up: 2, down: 2, level: 8 }, next: null } })
+  assert.match(coach.update(done, 10_010 + COACH_HOLD_MS).text, /both sides/)
+  assert.equal(coach.update(done, 10_010 + COACH_HOLD_MS * 2).id, 'complete')
+})

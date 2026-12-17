@@ -51,6 +51,8 @@ export const WORLD_JOB_ASSIST: Record<WorldJobType, JobAssistFacts> = {
   'align-scan': local([], false),
   'merge-points': placeholder(),
   'semantic-pass': placeholder(),
+  // Explore offers an explicit build on a saved scan. Geometry alone can be sufficient.
+  'room-reconstruct': local([], false),
   // Fuses the session's depth maps into the scan's lidar layer (server/layers/lidar_layer.ts). Not proposed: a finalize
   // whose session has depth it can place queues it, and what a skipped run lacks is depth in the capture, which running
   // it again does not add.

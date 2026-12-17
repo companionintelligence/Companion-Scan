@@ -21,7 +21,9 @@ import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, settleNativ
 import { FallbackARProvider } from './ar/fallback-provider'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
 import { pressedByXrPanel } from './ar/xr-session-panel'
+import { RoomPhotoViews } from './capture/room-photo-views'
 import { RoomSweep } from './capture/room-sweep'
+import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { ScanFrameEpochLog } from './ar/frame-epoch'
 import { ReanchorFlow, autosplitRequested } from './ar/reanchor-flow'
 import type { FinishOutcome } from './ar/reanchor-flow'
@@ -59,6 +61,7 @@ import type { FrameQuality, LightingLevel, QualitySnapshot } from './capture/qua
 import { cameraAllowed } from './ar/camera-access.ts'
 import { probeVerdict, startFailureVerdict, type PreflightVerdict, type StartProblem } from './ar/preflight'
 import { engineExpected, type XR8Load } from './ar/engine-state'
+import type { CaptureProfile } from './inference/prompt.ts'
 import { InferenceRouter, WebGpuInferenceError } from './inference/router'
 import { InferServerError } from './inference/server'
 import { getProvisioningStatus, provisionModel, removeProvisionedModel, estimateModelCacheBytes } from './inference/model-provisioning'
@@ -259,6 +262,8 @@ const walkActions: CameraHandlers = {
 let frameHeadingLine: string | null = null
 /** Settings > Where things get named, in the web app only: set once the inference router exists (main). */
 let settingsNaming: SettingsScreenOptions['naming'] = null
+/** Keep the scene choice in memory for this page, out of saved scans and the next launch. */
+let captureProfile: CaptureProfile = 'home'
 /** The place a helper's link asks this phone to scan into (0015), or null on every other visit. */
 const helperProjectId = helperPlace(location.search)
 /**
@@ -847,6 +852,7 @@ async function main() {
   }
   const qualityMonitor = new ScanQualityMonitor()
   const roomSweep = new RoomSweep()
+  const roomPhotoViews = new RoomPhotoViews()
   /**
    * What this scan has seen of the provider's frame epochs (src/ar/frame-epoch.ts): how many
    * times tracking was interrupted or the runtime's origin moved since the scan began, and the
@@ -887,7 +893,10 @@ async function main() {
     if (await locationAllowed()) void startGeoTracking()
   }
   // Home's place, again once a server is set or changed.
-  globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => { void homeScreen?.refresh() })
+  globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => {
+    captureProfile = 'home'
+    void homeScreen?.refresh()
+  })
   // Home's card says whether the phone is offline (A33), so it reads again when that changes while Home is shown.
   for (const change of ['online', 'offline']) {
     globalThis.addEventListener(change, () => {
@@ -1265,6 +1274,7 @@ async function main() {
     keyframeCountClosed = true
     currentSessionGlbFilename = undefined
     roomSweep.reset()
+    roomPhotoViews.reset()
     qualityMonitor.reset()
     scanFrameEpochs.reset()
     reanchor.noteScanReset()
@@ -1687,7 +1697,7 @@ async function main() {
         const pendingCaptureId = photoId
         // Cleared or deleted while it waited: nothing to identify it for.
         if (!stillThisCapture(pendingCaptureId)) return
-        const rawDets = await router.infer(blob)
+        const rawDets = await router.infer(blob, captureProfile)
 
         const worldDets = await resolveDetections(rawDets, timestamp, {
           provider,
@@ -2391,6 +2401,15 @@ async function main() {
     }),
     canStreamNow: () => !document.getElementById('start-screen'),
   })
+  kfStreamer.onAcceptedView = (view) => {
+    if (walkKind !== 'object' && !keyframeCountClosed) {
+      roomPhotoViews.accept(view, scanFrameEpochs.currentEpoch, store.arRunId)
+    }
+  }
+  function photoGuide() {
+    if (walkKind === 'object' || cameraHeld?.verdict || !kfStreamer.active || headsetPreview(provider)) return null
+    return roomPhotoViews.guide(scanFrameEpochs.currentEpoch, store.arRunId)
+  }
   kfStreamer.onStatus = (s) => {
     cameraFrames.onStatus(s)
     // The camera's Sending pill and the coach's line 7 follow it (src/capture/coach.ts).
@@ -2416,6 +2435,7 @@ async function main() {
   // KeyframeStreamer.onSessionId.
   kfStreamer.onSessionId = (sessionId) => {
     if (sessionId) {
+      roomPhotoViews.reset()
       cameraFrames.noteSession(sessionId)
       void store.adoptServerSession(sessionId).then((adopted) => {
         // A refused adoption leaves the store on its old id, so the count and the session stay as they were.
@@ -2572,8 +2592,10 @@ async function main() {
     ])
     if (endingScan || finishSheet?.open) return
     let place = selectedProject
+    const photos = photoGuide()
     const sheet = openFinishSheet(document, {
-      sweep: cameraHeld?.verdict ? null : roomSweep.missing,
+      photos, headset,
+      sweep: photos || cameraHeld?.verdict || headsetPreview(provider) ? null : roomSweep.missing,
       ready: verdictShown === 'ready',
       things: detections.size,
       walkMs: walkStartedAt === null ? 0 : performance.now() - walkStartedAt,
@@ -2593,7 +2615,7 @@ async function main() {
       lidarLine: readOnlyScanner ? null : lidarStopLine(lidarCloud.count, server === null ? 'phone' : 'server'),
     }, {
       drawHero: (into) => {
-        into.append(fpFootprint(document, walkFootprintRoom(), { preset: 'hero', directionTrusted: !use8thWall }))
+        into.append(fpFootprint(document, walkFootprintRoom(), { preset: 'hero', directionTrusted: probeRuntimeLabel(provider, use8thWall) !== '8thwall' }))
       },
       from: () => cameraHud?.panel.getBoundingClientRect() ?? null,
       unread: () => (readOnlyScanner ? 0 : unread),
@@ -3395,6 +3417,7 @@ async function main() {
   settleFirstWalk(true)
   // The camera's walk begins: the Recording timer starts now and the coach takes over from the loading line (A09).
   roomSweep.reset()
+  roomPhotoViews.reset()
   walkStartedAt = performance.now()
   cameraHud?.show()
   guardWalkBack()
@@ -3502,13 +3525,22 @@ async function main() {
     // erased whatever the capture path had just reported. They are motion
     // state, not events, so the coach says them (src/capture/coach.ts).
     const snap = qualityMonitor.tick(provider, pointCloud)
-    if (provider.sceneGraph) footprintTiles.setWalls(wallsOf(provider.sceneGraph.snapshot().planes))
+    const scene = provider.sceneGraph
+    const planes = scene?.snapshot().planes
+    if (planes) footprintTiles.setWalls(wallsOf(planes.filter(p => (p.epoch ?? 0) === frame.epoch)))
     // Count only usable poses during a walk. A tilt guides coverage and never counts as a measured plane.
-    const recordingPose = trackingUsable && !recordingPaused && provider.isTracking() && !held && poseIsFinite(frame.pose)
+    const recordingPose = !photosPaused && trackingUsable && !recordingPaused && provider.isTracking() && !held && poseIsFinite(frame.pose)
       && !finishSheet?.open && snap.lighting !== 'too-dark' && snap.driftRisk !== 'high'
     roomSweep.observe(walkKind === 'object' ? 'object' : 'room',
       recordingPose ? frame.pose.rotation : null, frame.epoch, frame.timestampMs)
-    updateCamera(snap)
+    updateCamera(snap, walkKind === 'object' ? undefined : roomCoverage({
+      planes,
+      epoch: frame.epoch,
+      tracking: trackingUsable && !held && provider.isTracking() && poseIsFinite(frame.pose),
+      trackingOnly: headsetPreview(provider),
+      photosSent: latestKeyframeCount,
+      setupAvailable: scene?.roomSetupAvailable ?? false,
+    }))
 
     // Sample how much light the camera is getting, on a live frame rather than
     // a captured one. This is the whole fix for the 19:40 dark-room session:
@@ -3768,7 +3800,7 @@ async function main() {
   overlay.setStatus('Move the camera to start tracking…')
 
   // A scan streams camera frames by default (D15), in a Place or not, but only on a device that has agreed to it.
-  if (provider instanceof WebXRProvider && provider.trackingOnly) {
+  if (headsetPreview(provider)) {
     disableCaptureControls('Camera images unavailable in headset preview')
   } else {
     cameraFrames.autoStart()
@@ -3880,7 +3912,7 @@ async function main() {
    * Sending pill, Things and Finish. Nothing here decides the verdict: it is today's, as the old chip showed it, and a
    * scan whose recording is held (src/ar/reanchor-flow.ts) is not ready whatever it holds so far.
    */
-  function updateCamera(snap: QualitySnapshot): void {
+  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage): void {
     if (!cameraHud) return
     const heldHint = reanchor.heldHint
     const base = currentQualitySummary()
@@ -3888,11 +3920,17 @@ async function main() {
     const now = performance.now()
     const walkMs = walkStartedAt === null ? 0 : now - walkStartedAt
     const sending = sendingWatch.state(now, navigator.onLine)
-    const sweep = cameraHeld?.verdict ? null : roomSweep.missing
+    const trackingOnly = headsetPreview(provider)
+    const photos = photoGuide()
+    const sweep = cameraHeld?.verdict || photos || trackingOnly ? null : roomSweep.missing
+    // An unfinished pass can lower a ready verdict. Never promote a tracking
+    // hold or a rescan warning, even if every direction has been covered.
+    const guidedVerdict = verdict === 'ready' && (photos?.next || sweep) ? 'needs-review' : verdict
     const line = coach.update({
       headset,
-      trackingOnly: provider instanceof WebXRProvider && provider.trackingOnly,
-      sweep,
+      trackingOnly,
+      photos: !photosPaused && sending === 'sending' ? photos : null,
+      sweep: photosPaused ? null : sweep,
       loading: walkStartedAt === null,
       walkMs,
       lighting: cameraHeld?.lighting ?? snap.lighting,
@@ -3904,18 +3942,20 @@ async function main() {
       serverName: appHasNoServer() ? '' : serverName(new URL(apiUrl('/'), location.href).href),
       gap: footprintGap,
       // 8th Wall's pose is too rough to name a direction by, so the coach points at the map instead (A11).
-      directionTrusted: !use8thWall,
+      directionTrusted: probeRuntimeLabel(provider, use8thWall) !== '8thwall',
       trackingUsable: trackingIsUsable(provider.trackingStatus()),
-      verdict,
+      verdict: guidedVerdict,
       posed: !snap.trackingNotStarted,
       frameShifts: scanFrameEpochs.frameShifts - reanchor.heldShifts,
     }, now)
     coachShown = line
-    verdictShown = verdict
+    // The footprint and shutter must agree with the tracking-only coach.
+    verdictShown = trackingOnly ? 'needs-rescan' : guidedVerdict
     // With the phone's place unknown nothing can be pinned to the room, so no mark shows (A11c1).
     arOverlay.setSuspended(line.id === 'lost-place')
     cameraHud.update({
-      sweep,
+      ...(coverage ? { coverage } : {}),
+      sweep, photos,
       loading: walkStartedAt === null,
       walkMs,
       sending,
@@ -3923,10 +3963,10 @@ async function main() {
       hint: heldHint,
       context: contextText(selectedProject?.name ?? null, helperProjectId !== null),
       things: walkDetections().size,
-      verdict,
+      verdict: verdictShown,
       points: pointCloud.count,
       // Photos are taken as you walk; a tester who turned Auto photos off in Developer tools gets the shutter (decision 6).
-      shutter: testerShutter,
+      shutter: testerShutter && !trackingOnly,
     })
   }
 
@@ -3975,7 +4015,7 @@ async function main() {
     cameraHud.drawFootprint(room, {
       state: paused ? 'paused' : verdictShown === 'ready' ? 'ready' : 'live',
       verdictReady: verdictShown === 'ready',
-      directionTrusted: !use8thWall,
+      directionTrusted: probeRuntimeLabel(provider, use8thWall) !== '8thwall',
     }, now)
   }
 }
@@ -4739,6 +4779,7 @@ function openHomeSettings(): void {
       void homeScreen?.refresh()
     },
     naming: settingsNaming,
+    profile: { get: () => captureProfile, set: (profile) => { captureProfile = profile } },
     autoPhotos: { on: autoCaptureWanted, set: rememberAutoCapture },
     frameHeading: () => frameHeadingLine,
   })
@@ -5186,6 +5227,13 @@ async function createWebRuntimeProvider(): Promise<ARProvider> {
     console.warn('[main] 8th Wall init failed, falling back to WebXR:', e)
   }
   return createWebXRProvider()
+}
+
+/** Native and browser fallbacks can both delegate to a tracking-only WebXR session. */
+function headsetPreview(provider: ARProvider): boolean {
+  let active = provider instanceof NativeARProvider ? provider.webRuntime() : provider
+  if (active instanceof FallbackARProvider) active = active.runtime()
+  return active instanceof WebXRProvider && active.trackingOnly
 }
 
 /**

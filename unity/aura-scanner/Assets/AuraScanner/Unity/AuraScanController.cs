@@ -48,6 +48,7 @@ namespace AuraScanner.Runtime
         private CompanionClient _client;
         private IFrameSource _frames;
         private KeyframeSchedule _schedule;
+        private RoomGuide _guide;
         private Phase _phase = Phase.Idle;
         /// Bumped by Start and by Withdraw, so a coroutine that has been overtaken knows to stop.
         private int _run;
@@ -157,6 +158,10 @@ namespace AuraScanner.Runtime
 
             _sessionId = sessionId;
             _nextIndex = 0;
+            _epoch = 0;
+            _hasTracked = _trackingLost = false;
+            _pausedUntil = 0;
+            _guide = new RoomGuide();
             _sent = 0;
             _failed = 0;
             _schedule.Reset();
@@ -198,17 +203,16 @@ namespace AuraScanner.Runtime
 
         private void Update()
         {
-            if (_phase != Phase.Recording || _uploadInFlight || _frames == null) return;
+            if (_phase != Phase.Recording || _frames == null) return;
             float now = Time.realtimeSinceStartup;
-            if (now < _pausedUntil) return;
-            if (_nextIndex >= MaxKeyframesPerSession)
+            if (!_uploadInFlight && _nextIndex >= MaxKeyframesPerSession)
             {
                 _lastError = "the session reached the server's keyframe limit, so it was finalized";
                 StopScan();
                 return;
             }
 
-            if (!HeadPoseSource.TryGetPose(out PoseF pose))
+            if (!HeadPoseSource.TryGetPose(out PoseF pose) || !RoomGuide.Valid(pose))
             {
                 if (_hasTracked) _trackingLost = true;
                 return;
@@ -217,12 +221,14 @@ namespace AuraScanner.Runtime
             {
                 // Tracking came back after a gap, possibly in a new coordinate frame: the epoch moves on.
                 _epoch++;
+                _guide = new RoomGuide();
                 _trackingLost = false;
                 _schedule.Reset();
             }
             _hasTracked = true;
+            if (_uploadInFlight || now < _pausedUntil) return;
 
-            if (!_schedule.ShouldCapture(now, pose)) return;
+            if (!_schedule.ShouldCapture(now, pose, _frames is PlaceholderFrame ? -1 : _sent)) return;
             if (!_frames.TryCapture(jpegQuality, out byte[] jpeg, out int width, out int height))
             {
                 _schedule.Reset();
@@ -242,10 +248,10 @@ namespace AuraScanner.Runtime
             string meta = KeyframeRecord.ToJson(index, Time.realtimeSinceStartupAsDouble * 1000.0,
                                                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), _epoch, pose, intrinsics);
             _uploadInFlight = true;
-            StartCoroutine(Upload(_sessionId, index, jpeg, meta));
+            StartCoroutine(Upload(_sessionId, index, jpeg, meta, pose, _epoch));
         }
 
-        private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta)
+        private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta, PoseF pose, int epoch)
         {
             ApiResult result = default;
             yield return _client.UploadKeyframe(sessionId, index, jpeg, meta, r => result = r);
@@ -255,10 +261,13 @@ namespace AuraScanner.Runtime
             if (result.Ok)
             {
                 _sent++;
+                if (_phase == Phase.Recording && !_trackingLost && epoch == _epoch && !(_frames is PlaceholderFrame))
+                    _guide.Accepted(pose);
             }
             else
             {
                 _failed++;
+                _schedule.Reset(); // retry after the pause even if the wearer held still
                 _lastError = "keyframe " + index + ": " + result.Describe();
                 _pausedUntil = Time.realtimeSinceStartup + RetryPauseSeconds;
             }
@@ -304,6 +313,13 @@ namespace AuraScanner.Runtime
             GUILayout.Label("server: " + serverUrl);
             GUILayout.Label("session: " + (_sessionId ?? _lastSessionId ?? "none"));
             GUILayout.Label("sent " + _sent + "   failed " + _failed + "   next index " + _nextIndex + "   epoch " + _epoch);
+            if (_phase == Phase.Recording)
+            {
+                GUILayout.Label(_frames is PlaceholderFrame ? "Test images only. No room views recorded."
+                    : Time.realtimeSinceStartup < _pausedUntil ? "Upload paused. Waiting to retry."
+                    : !_hasTracked || _trackingLost ? "Hold still until tracking resumes."
+                    : _guide.NextView);
+            }
             if (_lastError.Length > 0) GUILayout.Label("last: " + _lastError);
 
             GUI.enabled = _phase == Phase.Idle && !_setupInFlight;

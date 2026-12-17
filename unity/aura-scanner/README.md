@@ -47,7 +47,9 @@ When sign-in is on, every `/sessions` route sits behind the Companion session gu
 
 `meta` carries `index` (integer, from 0, below 2000), `timestamp` (ms), `capturedAt` (epoch ms), `epoch` (tracking stretch), `pose` (`position` and `rotation`, in the server's convention) and `intrinsics` (`fovYDeg`, `aspect`, `width`, `height`, `sourceWidth`, `sourceHeight`). `KeyframeRecord` writes this shape, and the harness checks it.
 
-The keyframe trigger uses the web client's values: 1.2 s minimum interval, and 0.30 m or 20° of change (`src/capture/keyframes.ts`). Only one upload is in flight at a time. Retries follow the web client's rule. After a failure, capture pauses for 10 s.
+With the default settings, real camera frames use the web client's dense cadence for the first 300 accepted views. Capture waits at least 450 ms and requires 0.15 m or 10° of change. Later frames and placeholder images use 1.2 s and 0.30 m or 20°. Custom inspector values override this schedule. Only one upload is in flight at a time. After a failure, capture pauses for 10 s.
+
+The room guide uses successfully uploaded head poses from the current tracking epoch. It suggests a floor and ceiling pass, eight directions around the room, another viewpoint, and a shallow downward view of furniture. These cues do not verify that the camera saw a surface or that a measurement is accurate. Placeholder images never count toward the guide.
 
 ## Coordinates
 

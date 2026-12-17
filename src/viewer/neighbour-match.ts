@@ -18,6 +18,7 @@
  * THREE is used for the footprints only, so the file runs under Node with the objects a test builds.
  */
 import * as THREE from 'three'
+import { scanGeometryBounds } from './scan-geometry-bounds.ts'
 import {
   describeNeighbourFit,
   describeNeighbourMove,
@@ -45,7 +46,7 @@ export function footprintOf(root: THREE.Object3D, points: readonly THREE.Object3
   root.updateMatrixWorld(true)
   const box = new THREE.Box3()
   if (points.length > 0) for (const cloud of points) box.expandByObject(cloud)
-  else box.setFromObject(root)
+  else box.copy(scanGeometryBounds(root))
   if (box.isEmpty()) return null
   const footprint = { minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z }
   return Object.values(footprint).every(Number.isFinite) ? footprint : null

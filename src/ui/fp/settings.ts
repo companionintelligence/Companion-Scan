@@ -7,6 +7,7 @@
  * 24 px gap, then the app's own settings. Rows carry no icons except the server and the one destructive row, which gets
  * a red icon and Text words: a page never carries red text.
  */
+import type { CaptureProfile } from '../../inference/prompt.ts'
 import { isNativeShell } from '../../shared/api-base.ts'
 import { enterCodeLink, isGuestLink, pairLink, phoneCodeButton, phonePairButton } from '../pair-entry.ts'
 import { formatBytes } from '../../inference/model-provisioning.ts'
@@ -37,6 +38,7 @@ import {
   namingOnServer,
   notAnsweringText,
   OTHER_DEVICES,
+  PROFILE_COPY,
   photosLine,
   scansOnPhone,
   SERVER_PAGE_COPY,
@@ -90,6 +92,7 @@ export interface SettingsView {
   version: string | null
   /** The web app only: where things in the camera's view get named. Null hides the row. */
   naming: { where: 'server' | 'device', device: boolean, model?: DeviceModel | null } | null
+  profile: CaptureProfile
   autoPhotos: boolean
   /** The walk's frame heading with its north (123° magnetic), moved here from the camera (ticket 0007). Null hides the row. */
   frameHeading?: string | null
@@ -108,6 +111,7 @@ export interface SettingsHandlers {
   setSuggestNearest(on: boolean): void
   setLookUp(on: boolean): void
   setTheme(choice: ThemeChoice): void
+  setProfile(profile: CaptureProfile): void
   setNaming(where: 'server' | 'device'): void
   /** The AI model that names things on this device: downloads what is missing, or removes it. */
   downloadModel(): void
@@ -416,6 +420,17 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     }), 'theme')])
   }
 
+  const openProfile = (): void => {
+    openChild(SETTINGS_COPY.profile, 'fp-set-profile', (_body, next) => [
+      note(doc, SETTINGS_COPY.profileHint),
+      fpList(doc, (Object.keys(PROFILE_COPY) as CaptureProfile[]).map((profile) => keyed(fpRow(doc, {
+        ...PROFILE_COPY[profile],
+        trailing: profile === next.profile ? { kind: 'check', text: SETTINGS_COPY.selectedProfile } : undefined,
+        onClick: () => handlers.setProfile(profile),
+      }), 'profile-' + profile))),
+    ])
+  }
+
   const openNaming = (): void => {
     openChild(NAMING_COPY.title, 'fp-set-naming', (_body, next) => {
       if (!next.naming) return []
@@ -500,6 +515,13 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     if (view.naming && !view.siteWithoutServer) {
       const where = view.naming.where === 'device' ? NAMING_COPY.device : namingOnServer(serverName)
       app.push(fpRow(doc, { title: NAMING_COPY.title, trailing: { kind: 'value', text: where, opens: true }, onClick: openNaming }))
+    }
+    if (view.server && !view.siteWithoutServer && view.naming?.where !== 'device') {
+      app.push(keyed(fpRow(doc, {
+        title: SETTINGS_COPY.profile,
+        trailing: { kind: 'value', text: PROFILE_COPY[view.profile].title, opens: true },
+        onClick: openProfile,
+      }), 'profile'))
     }
     app.push(
       fpRow(doc, { title: SETTINGS_COPY.help, trailing: { kind: 'chevron' }, onClick: () => handlers.help() }),

@@ -258,18 +258,41 @@ export function scanMapData(root: THREE.Object3D): ScanMapData {
   const objects: MapObject[] = []
   for (const node of objectNodesOf(root)) {
     const data = node.userData as Record<string, unknown>
-    if (data['objectType'] !== 'detection') continue
+    // A textured room GLB carries labelled object anchors alongside its floor, ceiling and wall nodes.
+    const anchor = data['role'] === 'object' && typeof data['objectId'] === 'string'
+    if (data['objectType'] !== 'detection' && !anchor) continue
     if (objectHidden(node)) continue
     const label = typeof data['label'] === 'string' ? data['label'] : ''
     if (!label) continue
     const world = node.getWorldPosition(new THREE.Vector3())
     const local = root.worldToLocal(world.clone())
-    const origin = data['origin'] === 'user' || data['origin'] === 'scene' ? data['origin'] : 'vision'
+    const origin = anchor ? 'scene' : data['origin'] === 'user' || data['origin'] === 'scene' ? data['origin'] : 'vision'
     const obb = readObb(data['obb'])
     let box: Vec3[] | undefined
     if (obb) {
       const mesh = resolveDetectionMesh(node)
       box = (mesh ? meshBoxCorners(mesh, root) : null) ?? boxCorners(obb.center, obb.rotation, obb.size)
+    } else if (anchor) {
+      // Read a small anchor's actual face vertices. The optimizer folds KHR_mesh_quantization's
+      // decode scale into the node transform. Applying that scale to metre-valued extras a second
+      // time stretched a 5 m cabinet past the walls. Projecting the mesh also preserves user edits.
+      const mesh = resolveDetectionMesh(node)
+      const matrix = toScanFrame(mesh ?? node, root)
+      const positions = mesh?.geometry.getAttribute('position')
+      const corners = readVec3List(data['corners'])
+      const center = readVec3List([data['center']])?.[0]
+      if (positions && positions.count >= 3 && positions.count <= 2048) {
+        box = Array.from({ length: positions.count }, (_, i) => {
+          const v = new THREE.Vector3().fromBufferAttribute(positions, i).applyMatrix4(matrix)
+          return { x: v.x, y: v.y, z: v.z }
+        })
+      } else if (!positions && corners && center && corners.length >= 3) {
+        // A geometry-free node carries its outline in the original scan frame.
+        box = corners.map(p => {
+          const v = new THREE.Vector3(p.x - center.x, p.y - center.y, p.z - center.z).applyMatrix4(matrix)
+          return { x: v.x, y: v.y, z: v.z }
+        })
+      }
     }
     objects.push({
       id: typeof data['objectId'] === 'string' ? data['objectId'] : node.uuid,
@@ -278,7 +301,7 @@ export function scanMapData(root: THREE.Object3D): ScanMapData {
       factsLine: formatFactsSummary(nodeFacts(node).facts),
       position: { x: local.x, y: local.y, z: local.z },
       ...(box ? { box } : {}),
-      measured: !!obb && MEASURED_BASES.has(obb.basis ?? ''),
+      measured: obb ? MEASURED_BASES.has(obb.basis ?? '') : !!box && data['boundary'] === 'extent',
     })
   }
 
@@ -731,7 +754,7 @@ export function schematicMapSvg(map: SchematicMap, view: SchematicView, title = 
   const minY = -view.centerV - h / 2
   const px = (pixels: number) => n(pixels * mpp)
   const parts: string[] = []
-  parts.push(`<svg xmlns="http://www.w3.org/2000/svg" class="schematic-map-svg" width="${Math.round(view.widthPx)}" height="${Math.round(view.heightPx)}" viewBox="${n(minX)} ${n(minY)} ${n(w)} ${n(h)}" role="img" aria-label="${escapeHtml(title)}">`)
+  parts.push(`<svg xmlns="http://www.w3.org/2000/svg" class="schematic-map-svg" width="${Math.round(view.widthPx)}" height="${Math.round(view.heightPx)}" viewBox="${n(minX)} ${n(minY)} ${n(w)} ${n(h)}" role="group" aria-label="${escapeHtml(title)}">`)
   parts.push(`<title>${escapeHtml(title)}</title>`)
   parts.push(`<rect x="${n(minX)}" y="${n(minY)}" width="${n(w)}" height="${n(h)}" fill="#0c1820"/>`)
 
@@ -762,11 +785,14 @@ export function schematicMapSvg(map: SchematicMap, view: SchematicView, title = 
     parts.push(`<line class="map-opening" data-kind="${opening.kind}" x1="${n(opening.a.u)}" y1="${n(-opening.a.v)}" x2="${n(opening.b.u)}" y2="${n(-opening.b.v)}" stroke="${color}" stroke-width="6" stroke-linecap="butt" vector-effect="non-scaling-stroke"/>`)
   }
 
+  // Try both sides of the marker before moving a caption up or down a line. Keep each
+  // object's position and pick target exact, including shelves directly above each other.
+  const captions: Array<{ left: number, right: number, y: number, height: number }> = []
   for (const object of map.objects) {
     const id = escapeHtml(object.id)
     const color = escapeHtml(object.color)
     const selected = view.selectedId === object.id
-    parts.push(`<g class="map-object${selected ? ' is-selected' : ''}" data-object-id="${id}" data-scan-id="${escapeHtml(object.scanId)}" data-origin="${object.origin}">`)
+    parts.push(`<g class="map-object${selected ? ' is-selected' : ''}" data-object-id="${id}" data-scan-id="${escapeHtml(object.scanId)}" data-origin="${object.origin}" tabindex="0" role="button" aria-label="${escapeHtml(object.label)}">`)
     if (object.footprint) {
       parts.push(`<polygon class="map-footprint" points="${pointsAttr(object.footprint)}" fill="${color}" fill-opacity="0.22" stroke="${color}" stroke-width="${selected ? 2.5 : 1.5}" vector-effect="non-scaling-stroke"${object.measured ? '' : ' stroke-dasharray="4 3"'}/>`)
     }
@@ -775,13 +801,33 @@ export function schematicMapSvg(map: SchematicMap, view: SchematicView, title = 
       ? `<rect class="map-marker" x="${n(object.at.u - mpp * 5)}" y="${n(-object.at.v - mpp * 5)}" width="${px(10)}" height="${px(10)}" transform="rotate(45 ${n(object.at.u)} ${n(-object.at.v)})"`
       : `<circle class="map-marker" cx="${n(object.at.u)}" cy="${n(-object.at.v)}" r="${px(5)}"`
     parts.push(`${shape} fill="${color}" stroke="#061219" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`)
-    // The label goes right of the marker, or left of it near the view's right edge, so it is not cut off there.
-    const onLeft = (object.at.u - minX) / w > LABEL_FLIP_AT
+    const x = (object.at.u - minX) / mpp
+    const y = (-object.at.v - minY) / mpp
+    const preferred = x > view.widthPx * LABEL_FLIP_AT
+    let onLeft = preferred
+    let shift = 0
+    if (x > 0 && x < view.widthPx && y > 0 && y < view.heightPx && captions.length < 512) {
+      const width = Math.max(object.label.length * 8, object.factsLine.length * 6)
+      const height = object.factsLine ? 30 : 17
+      place: for (const delta of [0, -height, height, -2 * height, 2 * height]) {
+        for (const leftSide of [preferred, !preferred]) {
+          const left = leftSide ? x - 8 - width : x + 8
+          const right = left + width
+          const top = y + delta - 14
+          if (left < 0 || right > view.widthPx || top < 0 || top + height > view.heightPx) continue
+          if (captions.some(c => c.right > left && c.left < right && c.y + c.height > top && c.y < top + height)) continue
+          onLeft = leftSide
+          shift = delta
+          captions.push({ left, right, y: top, height })
+          break place
+        }
+      }
+    }
     const textX = n(object.at.u + (onLeft ? -8 : 8) * mpp)
     const anchor = onLeft ? ' text-anchor="end"' : ''
-    parts.push(`<text class="map-label" x="${textX}" y="${n(-object.at.v - mpp * 2)}"${anchor} font-size="${px(12)}" font-weight="${selected ? 800 : 700}" fill="#f2f7f8" stroke="#061219" stroke-width="3" paint-order="stroke" vector-effect="non-scaling-stroke">${escapeHtml(object.label)}</text>`)
+    parts.push(`<text class="map-label" x="${textX}" y="${n(-object.at.v + mpp * (shift - 2))}"${anchor} font-size="${px(12)}" font-weight="${selected ? 800 : 700}" fill="#f2f7f8" stroke="#061219" stroke-width="3" paint-order="stroke" vector-effect="non-scaling-stroke">${escapeHtml(object.label)}</text>`)
     if (object.factsLine) {
-      parts.push(`<text class="map-facts" x="${textX}" y="${n(-object.at.v + mpp * 11)}"${anchor} font-size="${px(10)}" fill="#b8cdd3" stroke="#061219" stroke-width="3" paint-order="stroke" vector-effect="non-scaling-stroke">${escapeHtml(object.factsLine)}</text>`)
+      parts.push(`<text class="map-facts" x="${textX}" y="${n(-object.at.v + mpp * (shift + 11))}"${anchor} font-size="${px(10)}" fill="#b8cdd3" stroke="#061219" stroke-width="3" paint-order="stroke" vector-effect="non-scaling-stroke">${escapeHtml(object.factsLine)}</text>`)
     }
     parts.push('</g>')
   }

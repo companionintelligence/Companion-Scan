@@ -13,6 +13,7 @@
  */
 
 import * as THREE from 'three'
+import { scanGeometryBounds } from './scan-geometry-bounds.ts'
 import type { FactSource, LabelSource, ObjectFacts, ObjectFactSources, ObjectOrigin } from '../world/types.ts'
 import { UNDRAWN_THING_LAYER } from './detections.ts'
 import { isSceneStructure, sceneNodeOf, sceneNodeTag } from './scene-nodes.ts'
@@ -392,9 +393,7 @@ export class SceneEditor {
     const tagInfo = this._tags.get(obj.uuid)
     const wp = new THREE.Vector3()
     obj.getWorldPosition(wp)
-    const dims = new THREE.Box3()
-      .setFromObject(obj)
-      .getSize(new THREE.Vector3())
+    const dims = scanGeometryBounds(obj).getSize(new THREE.Vector3())
     const base = ud['baseFields'] as { label?: unknown } | undefined
     const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined)
     const origin = ud['origin']

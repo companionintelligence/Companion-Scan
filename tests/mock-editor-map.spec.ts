@@ -427,6 +427,26 @@ test.describe('Room map, details and objects added by hand', () => {
   test.describe.configure({ mode: 'serial' })
   test.setTimeout(120_000)
 
+  test('collapsed drawer tabs leave the space controls clear on tablets', async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 1024 })
+    await mockPlace(page, newState(), { points: true })
+    await openEditor(page)
+    for (const side of ['sidebar', 'details']) {
+      const tab = page.locator('#' + side + '-reopen-tab')
+      if (!(await tab.isVisible())) await page.locator('#' + side + '-collapse-btn').click()
+      await expect(tab).toBeVisible()
+    }
+    const left = await page.locator('#sidebar-reopen-tab').boundingBox()
+    const right = await page.locator('#details-reopen-tab').boundingBox()
+    const controls = page.locator('#space-views :is(button, a, select):visible')
+    expect(await controls.count()).toBeGreaterThan(2)
+    for (const control of await controls.all()) {
+      const rect = await control.boundingBox()
+      expect(rect!.x).toBeGreaterThanOrEqual(left!.x + left!.width)
+      expect(rect!.x + rect!.width).toBeLessThanOrEqual(right!.x)
+    }
+  })
+
   test('the map draws the room planes and every object, the layers file the planes, and a click selects', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
@@ -463,6 +483,15 @@ test.describe('Room map, details and objects added by hand', () => {
     await expect(svg.locator('.map-object.is-selected')).toHaveAttribute('data-object-id', LAMP)
 
     await page.locator('#schematic-map-panel').screenshot({ path: test.info().outputPath('room-map.png') })
+
+    // A browser outline on this SVG group can grow to several metres on the plan.
+    const sofa = svg.locator('.map-object[data-object-id="' + SOFA + '"]')
+    await sofa.press('Enter')
+    await expect(sofa).toBeFocused()
+    await expect(sofa).toHaveClass(/is-selected/)
+    await expect(sofa).toHaveCSS('outline-style', 'none')
+    await expect(sofa.locator('.map-marker')).toHaveCSS('stroke-width', '4px')
+    await expect(sofa.locator('.map-marker')).toHaveAttribute('vector-effect', 'non-scaling-stroke')
 
     // The chair has no crop of its own: Fill with AI sends a render of what was scanned around it (the point cloud), as
     // a JPEG.
