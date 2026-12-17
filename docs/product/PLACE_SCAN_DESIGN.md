@@ -131,6 +131,8 @@ The editor route is `/editor`, branded **Companion Scan Editor**.
   for this Place (it names the Place and, with sign-in on, holds no key) is under Add a room in the left panel. The
   owner link is not in the sheet. Capability links are scoped to the current Place. **Ask an AI** opens the setup page for
   the agent MCP server (`/agents.html`, [AGENT_MCP.md](../operations/AGENT_MCP.md)).
+- From a link that can only look or comment: **Can look** or **Can comment** in place of Share. **Sign in** is where
+  Account is if nobody has signed in. Whatever that person can't do is left out of the whole page, not greyed out.
 
 ### Tools
 

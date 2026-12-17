@@ -491,7 +491,7 @@ The two senses of "4D" are distinguished in ADR 0006.
   - On an install without strict world auth, `memory-push` sends data off the server, so it needs an editor token or a Companion sign-in (`jobNeedsCredential`, `server/world/job_request.ts`). Without one, the server refuses it with 401. The step still queues `export-world`, and the line under the steps (`#processing-flow-status`) repeats the server's reason (`src/viewer/guided-workflow.ts`; tested in `tests/unit/node/guided_workflow.test.ts`).
 - **World export** (Advanced on a scan's page, `#world-export-section`): once an `export-world` job has completed, **Download world GLB** links `GET /worlds/<slug>/export.glb`, carrying the page's world token, under that job's result sentence.
 
-**Guidance signals:** the line under the link's role and the toast that says it was copied.
+**Guidance signals:** the line under the link's role and the toast that says it was copied. Whoever opens a link that can only look or comment sees **Can look** or **Can comment** in the top bar and none of the controls that would be refused (`src/viewer/place-role.ts`, `tests/mock-editor-roles.spec.ts`). On the phone the 3D view leaves them out too.
 
 **Gaps:**
 - On the **phone** side the loop doesn't close: after `Export GLB` there's no `View in 3D →` link back to the world.

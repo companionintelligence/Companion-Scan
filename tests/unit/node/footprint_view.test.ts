@@ -225,7 +225,7 @@ test('a photo\'s crop centres the thing and stops at the photo\'s edges', () => 
 
 // ── The view ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-function viewPage(over: { hintSeen?: boolean, plan?: PlanView | null } = {}) {
+function viewPage(over: { hintSeen?: boolean, plan?: PlanView | null, look?: boolean, notes?: string } = {}) {
   const fakeDoc = new FakeDocument()
   const doc = asDocument(fakeDoc)
   const history = new FakeHistory()
@@ -239,6 +239,7 @@ function viewPage(over: { hintSeen?: boolean, plan?: PlanView | null } = {}) {
     roomName: () => 'Living room',
     placeName: () => 'Home',
     serverName: () => 'beta-red',
+    canEdit: () => over.look !== true,
     back: () => calls.push('back'),
     share: () => calls.push('share'),
     retry: () => calls.push('retry'),
@@ -274,7 +275,7 @@ function viewPage(over: { hintSeen?: boolean, plan?: PlanView | null } = {}) {
       move: (thing) => calls.push(`move ${thing.id}`),
       moveDone: () => Promise.resolve(true),
       moveCancel: () => calls.push('move cancel'),
-      notes: () => '',
+      notes: () => over.notes ?? '',
       saveNotes: () => Promise.resolve(true),
     },
     place: {
@@ -462,6 +463,19 @@ test('a thing\'s sheet: an unsure one asks, a hidden one says so and Remove has 
   assert.match(hidden.textContent, /Hidden from the 3D view and plans\./)
   assert.match(hidden.textContent, /Show it/)
   assert.equal(hidden.querySelector('#room-view-thing-hide'), null)
+})
+
+test('a link that can only look: a thing\'s sheet says what is known and has nothing that changes it', () => {
+  const p = viewPage({ look: true, notes: 'By the window.' })
+  p.view.ready()
+  for (const thing of [viewThing({ name: 'toy', label: 'toy', confidence: 0.54 }), viewThing({ hidden: true })]) {
+    p.view.openThing(thing)
+    const sheet = p.byId('room-view-thing')
+    for (const id of ['thing-rename', 'thing-move', 'thing-hide', 'thing-remove', 'thing-notes']) assert.equal(sheet.querySelector(`#room-view-${id}`), null, id)
+    assert.doesNotMatch(sheet.textContent, /Is it a|Show it|Add a note/)
+    assert.match(sheet.textContent, /By the window\./)
+    assert.ok(sheet.querySelector('#room-view-thing-focus'), 'it can still be looked at')
+  }
 })
 
 test('placing: the plate says "Tap where it is." with the thing\'s name; Cancel stops it; a placed one has Undo', async () => {

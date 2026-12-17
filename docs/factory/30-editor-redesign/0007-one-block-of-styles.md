@@ -4,7 +4,7 @@
 > **Wave:** 30-editor-redesign
 > **Branch:** `feat/editor-7-styles`
 > **Commit style:** `type(scope): summary`
-> **Design:** the owner's editor review of 2026-12-17, faults 10 and 13
+> **Design:** the owner's editor review of 2026-12-17, fault 14 and "Colours and type"
 > **Dependencies:** 0006
 
 ## Goal

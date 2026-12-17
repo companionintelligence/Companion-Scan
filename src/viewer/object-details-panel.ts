@@ -60,7 +60,7 @@ const CONDITION_LABELS: Record<string, string> = {
   'new': 'New', 'like_new': 'Like new', 'good': 'Good', 'fair': 'Fair', 'poor': 'Poor', 'broken': 'Broken', 'n/a': 'Not applicable',
 }
 
-function readUnits(): DetailsUnits {
+export function readUnits(): DetailsUnits {
   try {
     return localStorage.getItem(UNITS_KEY) === 'imperial' ? 'imperial' : 'metric'
   } catch {

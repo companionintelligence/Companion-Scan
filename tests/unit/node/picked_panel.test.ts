@@ -89,7 +89,10 @@ test('Make more has one row for each thing a scan can become, with what can be d
   const plan = makeParts(view({ shown: () => true })).find((part) => part.kind === 'row' && part.key === 'make-floorPlan')
   assert.ok(plan?.kind === 'row')
   assert.deepEqual([plan.sub, plan.action?.word], ['Ready. Built today at 8:00.', 'Hide'])
-  assert.deepEqual(rows(makeParts(view({ canEdit: false }))), [['make-model', null], ['make-photoReal', 'Building'], ['make-floorPlan', 'Show'], ['make-deeper', null]], 'looking needs no right to edit')
+  const looking = makeParts(view({ canEdit: false }))
+  assert.deepEqual(rows(looking), [['make-photoReal', 'Building'], ['make-floorPlan', 'Show']], 'who can\'t make any has what is made')
+  assert.deepEqual(looking[0], { kind: 'group', title: 'Made from this scan' })
+  assert.deepEqual(makeParts(view({ canEdit: false, rows: view().rows.slice(0, 1) })), [])
 })
 
 /** The panel's page in viewer.html, as far as it is drawn into. */

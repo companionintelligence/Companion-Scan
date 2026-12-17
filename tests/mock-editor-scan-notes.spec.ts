@@ -62,7 +62,7 @@ test('a thing in the scan takes a note and its panel says it', async ({ page }) 
   await writeNote(page, 'By the window.')
   await expect.poll(() => place.patches.length).toBe(1)
   await expect(page.locator('#edit-save-status')).toHaveText('Saved')
-  await expect(page.locator('#picked-thing .ed-facts')).toContainText('By the window.')
+  await expect(page.locator('#picked-thing .ed-page-top .ed-facts')).toContainText('By the window.')
   await expect(page.locator('#thing-add-note')).toHaveText('Change')
 })
 

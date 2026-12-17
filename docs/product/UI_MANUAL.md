@@ -390,8 +390,15 @@ Find a thing and Share; the left panel is the way around the Place; the right pa
 what is picked; one row over the 3D view has the tools. Logic lives in
 `src/viewer/viewer.ts` (+ `show-menu.ts`, `plan-view.ts`, `measure.ts`, `geomap.ts`, `livefeed.ts`, `lingbot-map.ts`).
 
-The screenshot shows the seeded test-home world with "Media Room C" selected: fitted
-camera, per-object labels, transform gizmo. It was taken before wave 30 and shows the editor's old panels.
+The screenshot shows the seeded test home as it opens: every room in the view, its plan and the list of rooms on the left.
+
+From a link that can only look or comment the editor leaves out what that person can't do. The top bar says **Can look**
+or **Can comment** where Share is. **Sign in** stands where Account is if nobody has signed in. Move, Add a thing,
+Rename, Remove, Line up, Scan, Share, Place settings and every field that saves are not there. What a thing is known to be
+is written out under More details. The plan, Find, Measure, Show and the photos stay. Notes stay for a link that can
+comment. The role is in the server's answer (`members` of the Place, then `GET /worlds/<slug>/share`,
+`src/viewer/place-role.ts`; `tests/mock-editor-roles.spec.ts`). A server that doesn't say leaves everything in and
+refuses a save as before.
 
 ### 10.1 Top bar
 

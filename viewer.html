@@ -28,8 +28,8 @@
           <summary class="toolbar-project" id="toolbar-project" title="Places"><span id="toolbar-project-name">Loading project</span><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
           <div class="ed-menu">
             <ul id="place-menu-list" aria-label="Places"></ul>
-            <hr />
-            <button type="button" class="ed-btn is-text is-wide" id="place-menu-settings"><i data-icon="settings"></i><span>Place settings</span></button>
+            <hr data-edit />
+            <button type="button" class="ed-btn is-text is-wide" id="place-menu-settings" data-edit><i data-icon="settings"></i><span>Place settings</span></button>
             <a id="space-explore" class="ed-btn is-text is-wide" title="Build or open a 3D room, a point cloud or a trained NeRF" hidden><i data-icon="orbit"></i><span>Explore 3D rooms</span></a>
             <a id="open-room-file" class="ed-btn is-text is-wide" href="/explore.html?local=1" title="Look at a GLB, a point cloud or an embedded NeRF from this device" hidden><i data-icon="box"></i><span>Open a room file</span></a>
           </div>
@@ -41,6 +41,8 @@
           <div id="find-results" class="ed-menu" hidden></div>
         </div>
         <div id="toolbar-spacer"></div>
+        <!-- What a link that can't change the place may do here. The controls it can't use are marked data-edit (setMay, src/viewer/viewer.ts). -->
+        <span id="bar-role" class="ed-pill" hidden></span>
         <details id="jobs-menu" hidden>
           <summary class="ed-btn" id="toolbar-jobs"></summary>
           <div class="ed-menu" id="jobs-list"></div>
@@ -88,7 +90,8 @@
             <button type="button" class="ed-btn is-wide" data-opens="account-menu"><i data-icon="circle-user-round"></i><span>Account</span></button>
           </div>
         </details>
-        <button type="button" id="btn-share" class="ed-btn is-line" aria-haspopup="dialog"><i data-icon="share-2"></i><span class="ed-bar-word">Share</span></button>
+        <button type="button" id="bar-sign-in" class="ed-btn is-line" hidden><i data-icon="circle-user-round"></i><span class="ed-bar-word">Sign in</span></button>
+        <button type="button" id="btn-share" class="ed-btn is-line" aria-haspopup="dialog" data-edit><i data-icon="share-2"></i><span class="ed-bar-word">Share</span></button>
       </header>
       <!-- Share's sheets, over the page under their button (shareFromDesk, src/viewer/viewer.ts). -->
       <div id="desk-sheets" class="page-scan"></div>
@@ -125,7 +128,7 @@
             <div class="sidebar-panel" id="tab-things" role="tabpanel" aria-labelledby="tab-btn-things">
               <div id="things-list"></div>
               <!-- What a person removed: it can't be clicked in the view, so this is the way back. -->
-              <section id="hidden-objects-section" aria-label="Removed" hidden>
+              <section id="hidden-objects-section" aria-label="Removed" data-edit hidden>
                 <h3 class="ed-group"><span>Removed</span></h3>
                 <div id="hidden-objects-list"></div>
               </section>
@@ -177,7 +180,7 @@
               </div>
             </div>
           </div>
-          <div class="ed-foot"><button id="btn-add-room" class="ed-btn is-text" type="button" aria-haspopup="dialog" aria-expanded="false"></button></div>
+          <div class="ed-foot" data-edit><button id="btn-add-room" class="ed-btn is-text" type="button" aria-haspopup="dialog" aria-expanded="false"></button></div>
           <button id="sidebar-close" class="ed-btn is-quiet is-small" type="button" aria-label="Close rooms and things">Close</button>
           <div class="ed-grip" id="sidebar-grip" role="separator" aria-orientation="vertical" aria-label="Width of the left panel" aria-controls="sidebar" tabindex="0"></div>
         </div>
@@ -262,7 +265,7 @@
           <div id="tool-dock" role="toolbar" aria-label="Tools">
             <button id="btn-plan" class="ed-tool" type="button" title="Plan: from above, without the ceilings" aria-pressed="false"><i data-icon="map"></i><span>Plan</span></button>
             <button id="btn-measure" class="ed-tool" type="button" title="Measure a distance or an area" aria-pressed="false"><i data-icon="ruler"></i><span>Measure</span></button>
-            <button id="btn-add-object" class="ed-tool" type="button" title="Add a thing the AI missed" aria-pressed="false"><i data-icon="plus"></i><span>Add<span class="is-wide"> a thing</span></span></button>
+            <button id="btn-add-object" data-edit class="ed-tool" type="button" title="Add a thing the AI missed" aria-pressed="false"><i data-icon="plus"></i><span>Add<span class="is-wide"> a thing</span></span></button>
             <details id="show-menu">
               <summary class="ed-tool" title="What the view shows"><i data-icon="layers"></i><span>Show</span></summary>
               <div class="ed-menu" id="show-panel">
@@ -423,8 +426,9 @@
               <details class="ed-fold" id="thing-more">
                 <summary><span class="ed-row-words"><span class="ed-row-title">More details</span><span class="ed-row-sub">Category, colours, materials, weight, value and your own fields.</span></span></summary>
                 <div class="ed-fold-body">
-                  <div id="thing-tags" class="ed-tags"></div>
-                  <div class="ed-part" id="edit-details-section" hidden>
+                  <dl id="thing-known" class="ed-facts" hidden></dl>
+                  <div id="thing-tags" class="ed-tags" data-edit></div>
+                  <div class="ed-part" id="edit-details-section" data-edit hidden>
                     <p class="ed-say details-origin" id="details-origin"></p>
                     <div class="details-toolbar">
                       <label class="details-units" for="details-units"><span>Units</span>
@@ -442,7 +446,7 @@
                     </div>
                     <div class="ed-say details-status" id="details-status" role="status" aria-live="polite"></div>
                   </div>
-                  <div class="ed-part" id="edit-fields-section" hidden>
+                  <div class="ed-part" id="edit-fields-section" data-edit hidden>
                     <div class="ed-part-name">Fields</div>
                     <p class="ed-say" id="own-fields-empty">No fields of its own. Add one, such as a serial number or the day it was bought.</p>
                     <div class="details-fields" id="own-fields"></div>
@@ -455,15 +459,15 @@
                   </div>
                 </div>
               </details>
-              <button class="ed-row is-link" id="thing-by-numbers" type="button"><span class="ed-row-words"><span class="ed-row-title">Place by numbers</span></span></button>
+              <button class="ed-row is-link" id="thing-by-numbers" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Place by numbers</span></span></button>
               <details class="ed-fold" id="thing-advanced">
                 <summary><span class="ed-row-words"><span class="ed-row-title">Advanced</span></span></summary>
                 <div class="ed-fold-body">
                   <div id="thing-record" class="ed-say"></div>
                   <p class="ed-say">Physical thing: <output id="edit-thing-link">Not linked to a physical thing</output></p>
-                  <h4 class="ed-fold-head">What the scan tagged it</h4>
-                  <div class="tag-grid" id="tag-grid"></div>
-                  <button class="ed-btn is-text is-small" id="edit-clear-tag" type="button" title="Back to the tag the scan gave it">Scan's tag</button>
+                  <h4 class="ed-fold-head" data-edit>What the scan tagged it</h4>
+                  <div class="tag-grid" id="tag-grid" data-edit></div>
+                  <button class="ed-btn is-text is-small" id="edit-clear-tag" type="button" data-edit title="Back to the tag the scan gave it">Scan's tag</button>
                   <details id="scene-authoring">
                     <summary>Spatial authoring</summary>
                     <div class="sa-stack">
@@ -473,7 +477,7 @@
                       </div>
                       <p role="status" id="sa-message"></p>
                       <div class="sa-row">
-                        <button type="button" id="sa-publish">Publish to Memory</button>
+                        <button type="button" id="sa-publish" data-edit>Publish to Memory</button>
                         <a id="sa-memory" target="_blank" rel="noopener noreferrer" hidden>Ask &amp; share ↗</a>
                       </div>
                       <fieldset id="sa-controls" hidden>
@@ -486,13 +490,13 @@
                           <summary>Source observations</summary>
                           <div id="sa-evidence"></div>
                         </details>
-                        <form id="sa-review" class="sa-stack">
+                        <form id="sa-review" class="sa-stack" data-edit>
                           <label>Object name<input id="sa-name" class="ci-input" required maxlength="120"></label>
                           <label>Identity<select id="sa-identity" class="ci-select"></select></label>
                           <button type="submit" class="sa-primary" id="sa-confirm">Confirm object</button>
                         </form>
                         <div id="sa-tools" class="sa-stack">
-                          <form id="sa-compose" class="sa-stack">
+                          <form id="sa-compose" class="sa-stack" data-edit>
                             <label>Describe an overlay
                               <textarea class="ci-input" id="sa-request" rows="2" maxlength="240" required placeholder="Put a floating dashboard above this monitor"></textarea>
                             </label>
@@ -507,7 +511,7 @@
                           <details>
                             <summary>State &amp; history</summary>
                             <div id="sa-history"></div>
-                            <form id="sa-state" class="sa-stack">
+                            <form id="sa-state" class="sa-stack" data-edit>
                               <label>Property<input class="ci-input" id="sa-key" required maxlength="48" placeholder="Power"></label>
                               <label>Observed value<input class="ci-input" id="sa-value" required maxlength="120" placeholder="Off"></label>
                               <label>Source (optional)<input class="ci-input" id="sa-source" maxlength="280" placeholder="Front status light"></label>
@@ -517,7 +521,7 @@
                           <details>
                             <summary>Parts &amp; relationships</summary>
                             <div id="sa-relations"></div>
-                            <form id="sa-link" class="sa-stack">
+                            <form id="sa-link" class="sa-stack" data-edit>
                               <label>Relationship<select class="ci-select" id="sa-relation"></select></label>
                               <label>Related object<select class="ci-select" id="sa-to" required></select></label>
                               <label>Evidence<input class="ci-input" id="sa-proof" maxlength="280" required placeholder="How do you know?"></label>
@@ -678,13 +682,13 @@
             </section>
             <section class="ed-page" id="picked-scan" aria-labelledby="picked-title" hidden>
               <div class="ed-page-top"></div>
-              <label class="ed-line" for="scan-room"><span>Room</span><select class="ci-select" id="scan-room"></select></label>
+              <label class="ed-line" for="scan-room" data-edit><span>Room</span><select class="ci-select" id="scan-room"></select></label>
               <button class="ed-row is-link" id="scan-results" type="button" aria-haspopup="dialog"><span class="ed-row-words"><span class="ed-row-title">Scan results</span><span class="ed-row-sub">Measurements, photos and 3D layers</span></span></button>
               <button class="ed-row is-link" id="space-film" type="button" aria-haspopup="dialog" hidden><span class="ed-row-words"><span class="ed-row-title">Rendered views</span><span class="ed-row-sub">A video made from the trained NeRF</span></span></button>
-              <button class="ed-row is-link" id="scan-details" type="button"><span class="ed-row-words"><span class="ed-row-title">Name and notes</span><span class="ed-row-sub" id="scan-details-now"></span></span></button>
+              <button class="ed-row is-link" id="scan-details" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Name and notes</span><span class="ed-row-sub" id="scan-details-now"></span></span></button>
               <div id="scan-details-form"></div>
-              <button class="ed-row is-link" id="scan-line-up" type="button"><span class="ed-row-words"><span class="ed-row-title">Line up by hand</span></span></button>
-              <button class="ed-row is-link" id="scan-on-map" type="button"><span class="ed-row-words"><span class="ed-row-title">On the map</span></span></button>
+              <button class="ed-row is-link" id="scan-line-up" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Line up by hand</span></span></button>
+              <button class="ed-row is-link" id="scan-on-map" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">On the map</span></span></button>
               <details class="ed-fold" id="scan-download">
                 <summary><span class="ed-row-words"><span class="ed-row-title">Download</span></span></summary>
                 <div class="ed-fold-body">
@@ -713,7 +717,7 @@
                 </div>
               </details>
               <div id="splat-alignment-warning" class="ed-say" role="status" hidden></div>
-              <details class="ed-fold" id="scan-advanced">
+              <details class="ed-fold" id="scan-advanced" data-edit>
                 <summary><span class="ed-row-words"><span class="ed-row-title">Advanced</span><span class="ed-row-sub">The engines, the single steps and the queue.</span></span></summary>
                 <div class="ed-fold-body">
                   <div class="ed-part" id="quality-section">

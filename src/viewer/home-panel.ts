@@ -55,6 +55,8 @@ export interface HomePanelHost {
   whyNone(room: PanelRoom): { headline: string; detail: string } | null
   notes(): readonly PanelNote[]
   canEdit(): boolean
+  /** Whether a note can be added: an editor may and so may a link that can comment. */
+  canComment(): boolean
   lineUp(room: PanelRoom): void
   scan(room: PanelRoom | null): void
   /** What More offers for the room the view is in. */
@@ -253,7 +255,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
       ? notes.map((note, index) => row(note.body, note.who, { key: `note ${index}` }))
       : [h(doc, 'p', 'ed-say', {}, [PANEL_COPY.noNotes])])
     at('review-comments-who').textContent = notesNudge(host.placeName())
-    at('review-comment-form').hidden = !host.canEdit()
+    at('review-comment-form').hidden = !host.canComment()
   }
 
   // ---- the tabs and the rail
@@ -298,7 +300,6 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     drawRooms()
     drawThings()
     drawNotes()
-    add.hidden = !host.canEdit()
   }
 
   const add = at<HTMLButtonElement>('btn-add-room')
