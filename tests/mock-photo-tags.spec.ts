@@ -331,6 +331,10 @@ test.describe('photo tags', () => {
     await page.click('#tab-btn-photos')
     await expect(page.locator('.photo-card')).toHaveCount(3, { timeout: 30_000 })
     await page.click('#tab-btn-scans')
+    // Where photos were taken starts off (wave 30's 0003).
+    await page.locator('#view-menu > summary').click()
+    await page.locator('#view-toggle-frustums').check()
+    await page.locator('#view-menu > summary').click()
 
     const pixel = (x: number, y: number, z: number) =>
       page.evaluate(([scanId, px, py, pz]) => (window as unknown as Hooks).__editorTest.viewPixelOf(scanId as string, px as number, py as number, pz as number), [SCAN_ID, x, y, z] as const)

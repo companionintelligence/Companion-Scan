@@ -56,6 +56,8 @@ export interface CameraGlide {
   frame(now: number): void
   /** The person took the view themselves. */
   stop(): void
+  /** Lands at once: a first view has nowhere to turn from. */
+  finish(): void
   readonly moving: boolean
 }
 
@@ -82,6 +84,10 @@ export function createCameraGlide(view: { position: () => Point; target: () => P
       write(t === 1 ? to : { position: between(from.position, to.position), target: between(from.target, to.target) })
     },
     stop() { glide = null },
+    finish() {
+      if (glide) write(glide.to)
+      glide = null
+    },
     get moving() { return glide !== null },
   }
 }
