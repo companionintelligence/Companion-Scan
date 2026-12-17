@@ -52,8 +52,6 @@ export interface HomePanelHost {
   /** The picked thing's id. */
   picked(): string | null
   openThing(thing: PanelThing): void
-  /** More about a picked thing, under its row. */
-  under(thing: PanelThing): HTMLElement | null
   /** Why a room with scans has no things, when the scan can say. */
   whyNone(room: PanelRoom): { headline: string; detail: string } | null
   notes(): readonly PanelNote[]
@@ -230,18 +228,15 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
       ]
     fill(rooms, host.ready() ? listed : [h(doc, 'p', 'ed-say', {}, ['Loading rooms…'])])
   }
-  const thingRow = (thing: PanelThing): HTMLElement[] => {
+  const thingRow = (thing: PanelThing): HTMLElement => {
     const on = host.picked() === thing.id
     const el = row(thing.unsure ? `${thing.name}?` : thing.name, thingLine(thing), {
       lead: h(doc, 'span', 'ed-thumb', {}, [thumbs.thumb(thing)]), on, key: `thing ${thing.id}`, run: () => host.openThing(thing),
     })
     el.dataset['thing'] = thing.id
-    const more = on ? host.under(thing) : null
-    return more ? [el, h(doc, 'div', 'ed-under', {}, [more])] : [el]
+    return el
   }
   const drawThings = (): void => {
-    // Somebody is typing in the form under the picked row.
-    if (things.querySelector('.ed-under')?.contains(doc.activeElement)) return
     const all = host.things()
     const room = hereRoom()
     const groups = thingGroups(all, host.rooms(), room?.id ?? null, host.canEdit())

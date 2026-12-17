@@ -405,7 +405,7 @@ export function installAreaMeasure(host: AreaMeasureHost): AreaMeasureTool {
     frame = requestAnimationFrame(tick)
   }
 
-  // The floor plan the Layers tab has loaded for the selected scan, read from its own download link. Read only.
+  // The floor plan loaded for the selected scan, read from its own download link. Read only.
   // Null after a failed read: whatever comes next, another URL or none, replaces the message.
   let planShown: string | null = ''
   let planRead = 0

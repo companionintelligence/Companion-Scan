@@ -124,16 +124,16 @@ test('Hide takes a kept splat off this screen only; ✕ asks before it takes one
 test('viewer.html has every control the Scan layers panel binds, and the splat file picker takes a .glb', () => {
   const start = at(html, 'id="scan-layers-section"', 'the Scan layers section is in the page')
   const section = html.slice(start, html.indexOf('</details>', start))
-  for (const id of ['scan-layers-status', 'scan-layers-list', 'scan-layers-lidar-style', 'scan-layers-point-size', 'scan-layers-point-size-value', 'scan-layers-color', 'scan-layers-download']) {
+  for (const id of ['scan-layers-status', 'scan-layers-list', 'scan-layers-lidar-style', 'scan-layers-point-size', 'scan-layers-point-size-value', 'scan-layers-color']) {
     assert(section.includes(`id="${id}"`), id)
   }
   const range = /id="scan-layers-point-size" min="([^"]+)" max="([^"]+)" step="([^"]+)" value="([^"]+)"/.exec(section)
   assertEquals(range?.slice(1).map(Number), [LIDAR_POINT_SIZE.min, LIDAR_POINT_SIZE.max, LIDAR_POINT_SIZE.step, LIDAR_POINT_SIZE.initial])
   assertMatch(section, /<option value="rgb">[^<]+<\/option>\s*<option value="confidence">/)
   // Hidden until the server lists a layer: the link goes nowhere before then.
-  assertMatch(section, /<a id="scan-layers-download" class="job-btn" href="#" download hidden/)
-  // The drawer layout moves the first layer tool, Scene layers, beside the navigation (src/viewer/editor-layout.ts).
-  inOrder(html, 'id="layer-list"', 'id="scan-layers-section"', 'Scene layers stays the first layer tool')
+  const files = html.slice(html.indexOf('id="scan-download"'), html.indexOf('id="scan-advanced"'))
+  assertMatch(files, /<a id="scan-layers-download" class="ed-btn is-line is-small" href="#" download hidden/)
+  inOrder(html, 'id="layer-list"', 'id="scan-layers-section"', 'the layers come first in the View menu')
   const accept = /<input [^>]*type="file" id="splat-file-input" accept="([^"]*)"/.exec(html)?.[1]
   assert(accept?.split(',').includes('.glb'), `the picker takes ${accept}`)
 })

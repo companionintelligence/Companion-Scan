@@ -325,7 +325,7 @@ export function fixSize(
   return { ok: true, matrix: holdScale(scaleAbout(matrix, pivot, wanted / now), wanted) }
 }
 
-/** A scan's size as the Edit panel prints it: three decimals, a tenth of a percent. */
+/** A scan's size as the right panel prints it: three decimals, a tenth of a percent. */
 export function sizeLabel(matrix: readonly number[]): string {
   return scaleOf(matrix).toFixed(3)
 }
@@ -447,7 +447,7 @@ export function matricesClose(a: readonly number[], b: readonly number[], eps = 
 }
 
 /**
- * An offset as the Edit panel shows it: centimetres to a tenth and degrees to a hundredth, with
+ * An offset as the right panel shows it: centimetres to a tenth and degrees to a hundredth, with
  * no minus sign on a zero, so a field that reads "-0" never appears.
  */
 export function describeOffset(offset: PlacementOffset): { xCm: number; yCm: number; zCm: number; yawDeg: number } {

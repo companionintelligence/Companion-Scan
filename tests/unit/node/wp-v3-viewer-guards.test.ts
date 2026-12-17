@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { recordLines } from '../../../src/viewer/picked-panel-model.ts'
 
 const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -102,7 +103,8 @@ test('V3-9: Save Tags names a refused edit as refused, and promises a retry only
 })
 
 test('V3-10: a box the exporter could only place is labelled as an estimate, not as a measured size', () => {
-  const inspector = fnBody('showInspector')
-  assert.match(inspector, /obj\.userData\['dimensionsEstimated'\] === true \? 'Estimated size' : 'Size'/)
-  assert.match(inspector, /rowHtml\(sizeLabel,/)
+  assert.match(fnBody('thingRecord'), /estimated: node\.userData\['dimensionsEstimated'\] === true,/)
+  const record = { size: { w: 2, h: 0.9, d: 0.9 }, scale: 'metric', ai: 'sofa', confidence: 0.93, origin: 'vision' as const }
+  assert.equal(recordLines({ ...record, estimated: true })[0], 'Estimated size: 2 × 0.9 × 0.9 m.')
+  assert.equal(recordLines({ ...record, estimated: false })[0], 'Size: 2 × 0.9 × 0.9 m.')
 })

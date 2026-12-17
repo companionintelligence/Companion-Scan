@@ -51,16 +51,14 @@ function inOrder(text: string, before: string | RegExp, after: string | RegExp, 
   assert.ok(a < b, what)
 }
 
-test('the selected scan\'s row offers "Place on map" and "Name and notes", and the stylesheet shows them on that row only', () => {
+test('a scan\'s page offers "On the map" and "Name and notes" and its row shows its notes', () => {
+  const pages = page.slice(page.indexOf('id="picked-scan"'), page.indexOf('</section>', page.indexOf('id="picked-scan"')))
+  for (const id of ['scan-details', 'scan-details-form', 'scan-on-map']) assert.match(pages, new RegExp(`id="${id}"`))
+  assert.match(viewer, /on\('scan-on-map', \(\) => \{ if \(selectedScanId\) void openScanPlacement\(selectedScanId\) \}\)/)
+  assert.match(viewer, /on\('scan-details', \(\) => \{ if \(selectedScanId\) void openScanDetailsForm\(document\.getElementById\('scan-details-form'\)!, selectedScanId\) \}\)/)
   const item = fn(viewer, 'buildScanItem')
-  assert.match(item, /data-scan-action="place"/)
-  assert.match(item, /data-scan-action="details"/)
-  // The row's own click selects the scan and moves the camera to it: an action's click must not reach it.
-  inOrder(item, 'event.stopPropagation()', 'openScanPlacement(scan.scanId)', 'the click stops at the button before the map opens')
-  assert.match(item, /openScanDetailsForm\(item, scan\.scanId\)/)
+  assert.match(item, /item\.addEventListener\('click', \(\) => openScan\(scan\.scanId\)\)/, 'the row opens the page')
   assert.match(item, /class="scan-notes"\$\{scan\.notes \? '' : ' hidden'\}>\$\{escHtml\(scan\.notes \?\? ''\)\}/, 'the notes are escaped, and hidden when there are none')
-  assert.match(styles, /\.scan-item-actions \{ display: none;/)
-  assert.match(styles, /\.scan-item\.active \.scan-item-actions \{ display: flex; \}/)
   // A hidden attribute loses to an author display rule, so the clamped notes need their own.
   assert.match(styles, /\.scan-notes\[hidden\] \{ display: none; \}/)
 })
@@ -93,11 +91,10 @@ test('every world the editor reads redraws the scan rows\' names and notes, so a
 
   // viewer.ts's own two functions, with their types erased, over stand-in rows.
   const source = stripTypeScriptTypes(`${fn(viewer, 'showScanDetails')}\n}\n${fn(viewer, 'showWorldScanDetails')}\n}\n`)
-  const element = () => ({ textContent: '', hidden: false, title: '', label: '', setAttribute(_: string, value: string) { this.label = value } })
+  const element = () => ({ textContent: '', hidden: false })
   const name = element()
   const notes = element()
-  const remove = element()
-  const parts: Record<string, ReturnType<typeof element>> = { '.scan-name': name, '.scan-notes': notes, '.scan-delete-btn': remove }
+  const parts: Record<string, ReturnType<typeof element>> = { '.scan-name': name, '.scan-notes': notes }
   const rows = new Map([['scan-a', { querySelector: (selector: string) => parts[selector] ?? null }]])
   const manifest: { name: string; notes?: string } = { name: 'kitchen', notes: 'old' }
   const world = { scans: [{ scanId: 'scan-a', name: 'Pantry' }] as Array<{ scanId: string; name: string; notes?: string }> }
@@ -105,18 +102,16 @@ test('every world the editor reads redraws the scan rows\' names and notes, so a
 
   show()
   assert.deepEqual([name.textContent, notes.textContent, notes.hidden], ['Pantry', '', true])
-  assert.deepEqual([remove.title, remove.label], ['Delete Pantry', 'Delete scan Pantry'], 'the delete button names the scan as it is now')
   assert.deepEqual(manifest, { name: 'Pantry' }, 'the loaded scan says the same, its cleared notes gone')
   world.scans[0]!.notes = 'South side'
   show()
   assert.deepEqual([notes.textContent, notes.hidden, manifest.notes], ['South side', false, 'South side'])
 })
 
-test('the delete names the scan as it is when it is pressed, not as its row was built', () => {
-  const item = fn(viewer, 'buildScanItem')
-  assert.match(item, /const displayName = \(\) => \{\s*const row = world\?\.scans\.find\(\(candidate\) => candidate\.scanId === scan\.scanId\) \?\? scan/)
-  assert.match(item, /void removeScanFromServer\(scan, displayName\(\), deleteBtn\)/)
-  assert.match(item, /item\.append\(checkbox, details, deleteBtn, actions\)/, 'the row keeps its delete button beside its actions')
+test('the delete names the scan as it is when it is pressed', () => {
+  const scanPage = fn(viewer, 'scanPage')
+  assert.match(scanPage, /const scan = current\?\.scans\.find\(\(one\) => one\.scanId === selectedScanId\)/, 'the page is worked out again each time it is drawn')
+  assert.match(scanPage, /void removeScanFromServer\(scan, scanTitle\(scan\)\)/)
   assert.match(fn(viewer, 'removeScanFromServer'), /confirm\(`Delete "\$\{displayName\}" from your Companion Server\?/)
 })
 
@@ -152,8 +147,8 @@ test('the footprint on the map is the Room map\'s reading of the scan alone, in 
 
 test('the name and notes form takes the server\'s caps, reads the revision before it saves, and keeps a conflict in view', () => {
   const form = fn(viewer, 'openScanDetailsForm')
-  assert.match(form, new RegExp(`<input name="name" maxlength="${SCAN_NAME_MAX_LENGTH}"`))
-  assert.match(form, new RegExp(`<textarea name="notes" rows="3" maxlength="${SCAN_NOTES_MAX_LENGTH}"`))
+  assert.match(form, new RegExp(`<input id="scan-name" name="name" maxlength="${SCAN_NAME_MAX_LENGTH}"`))
+  assert.match(form, new RegExp(`<textarea id="scan-notes" name="notes" rows="3" maxlength="${SCAN_NOTES_MAX_LENGTH}"`))
   inOrder(form, 'fetchScanDetails(slug, scanId, scanGeoEnv())', 'saveScanDetails(slug, scanId, revision,', 'the revision a save names is the one read')
   // A conflict shows what the scan holds now and takes its revision, so a second Save is a deliberate overwrite.
   assert.match(form, /revision = outcome\.current\.revision\s*\n\s*showScanDetails\(outcome\.current\)/)

@@ -639,7 +639,7 @@ export function describeSplatRefusal(refusal: SplatRefusal): string {
 }
 
 /** Where the editor queues `splat-finish`, in the names viewer.html puts on screen. */
-const QUEUE_SPLAT_FINISH = 'in the Project tab, open “Advanced queue”, choose “Splat finish (compress)”, then “Queue Job”'
+const QUEUE_SPLAT_FINISH = 'on the scan’s page, open “Advanced”, then “Advanced queue”, choose “Splat finish (compress)”, then “Queue Job”'
 
 const sentence = (text: string): string => /[.!?]$/.test(text) ? text : `${text}.`
 

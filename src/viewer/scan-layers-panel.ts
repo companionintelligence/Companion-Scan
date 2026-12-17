@@ -1,5 +1,5 @@
 /**
- * Scan layers, in the editor's Layers tab (viewer.html, #scan-layers-section): the selected scan's LiDAR points and
+ * Scan layers, in the editor's View menu (viewer.html, #scan-layers-section): the selected scan's LiDAR points and
  * Gaussian splat as the server lists them (./scan-layers.ts), each a row to switch on and off.
  *
  *  - A layer kept in its own file loads the first time its row is switched on, and hangs under its scan's root, which

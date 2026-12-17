@@ -180,13 +180,17 @@ test('no plan, a skip, a failure and an unreadable answer each say so, and offer
   assertStringIncludes(denied.status, 'not allowed to read this scan\'s floor plan')
 })
 
-test('the section is a tool in the Layers tab, and the View menu keeps its six layers', async () => {
+test('the section is under Advanced on a scan\'s page, its files under Download and the View menu keeps its six layers', async () => {
   const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
-  const layersTab = html.slice(html.indexOf('id="tab-layers"'), html.indexOf('id="tab-edit"'))
-  const section = layersTab.slice(layersTab.indexOf('id="floor-plan-section"'))
-  assert(layersTab.includes('<details class="layer-tool" id="floor-plan-section">'), 'a layer-tool section in the Layers tab')
-  for (const id of ['floor-plan-status', 'floor-plan-stats', 'floor-plan-preview-img', 'btn-floor-plan', 'floor-plan-download-svg', 'floor-plan-download-json', 'floor-plan-download-dxf']) {
+  const advanced = html.slice(html.indexOf('id="scan-advanced"'), html.indexOf('id="picked-photo"'))
+  const section = advanced.slice(advanced.indexOf('id="floor-plan-section"'), advanced.indexOf('id="sensenova-section"'))
+  assert(advanced.includes('<details class="layer-tool" id="floor-plan-section">'), 'a layer-tool section under Advanced')
+  for (const id of ['floor-plan-status', 'floor-plan-stats', 'floor-plan-preview-img', 'btn-floor-plan']) {
     assert(section.includes(`id="${id}"`), `#${id} is in the section`)
+  }
+  const files = html.slice(html.indexOf('id="scan-download"'), html.indexOf('id="scan-advanced"'))
+  for (const id of ['floor-plan-download-svg', 'floor-plan-download-json', 'floor-plan-download-dxf']) {
+    assert(files.includes(`id="${id}"`), `#${id} is with the scan's files`)
   }
   const layer = await fs.readFile(new URL('../../../src/viewer/floor-plan-layer.ts', import.meta.url), 'utf8')
   assert(layer.includes("\nimport './floor-plan-dxf-link.ts'\n"), 'the layer viewer.ts imports starts the DXF link')

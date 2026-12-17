@@ -41,10 +41,7 @@ import { AddObjectTool, PHOTO_TAG_MAX_M, rayOnScanFloor, scanMeshAlong } from '.
 import { promptObjectLabel } from './object-prompt'
 import { sceneNodeOf } from './scene-nodes'
 import { TAG_MENU, TAG_MENU_LABELS } from '../shared/thing-categories'
-import { formatFactsSummary } from '../shared/object-facts'
 import { isObjectId } from '../shared/object-id.ts'
-import { MAX_LABEL_CHARS } from '../shared/tag-limits.ts'
-import { readTagFields, tagFieldsLine } from '../shared/tag-fields.ts'
 import { mountShareMenu, type ShareMenu } from './share-menu'
 import { installKeyboardAvoidance } from '../ui/keyboard'
 import { addressReach } from '../agents/agent-setup'
@@ -55,11 +52,16 @@ import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
 import { classifyPointScale, formatArea, measureUnitFor } from './measure-area'
 import { mountRoomView, type HomeViewHost, type HomeViewRoom, type PlacingPhoto, type PlanView, type RoomView, type RoomViewHost, type ShowLayer } from './room-view'
-import { PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, type InventoryThing } from '../project/room-model.ts'
+import { madeAt, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
+import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
+import { ProjectStore } from '../project/project-store.ts'
+import { serverStages, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
-import { homeModel, NO_ROOM_ID, scanLinedUp, type HomeRoom } from '../project/home-model.ts'
+import { homeModel, NO_ROOM_ID, placeMarks, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
 import { HOME_COPY } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
+import { deletePlaceBody, deletePlaceTitle, marksText, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText, roomsText } from '../ui/fp/settings-copy.ts'
+import { h } from '../ui/fp/dom.ts'
 import { readPlaceInventory } from '../ui/server-library.ts'
 import { thingTitle } from '../ui/fp/walk-copy.ts'
 import {
@@ -87,19 +89,25 @@ import {
   type ViewThing,
 } from './room-view-model'
 import { placeRoomMarks, type RoomMarkThing } from './room-marks'
-import { foundIn, measureWords, namedOn, positionFromStart, scaleWords, seenWhen, thingId, thingsHere, VIEW_COPY } from '../ui/fp/view-copy'
+import { foundIn, howSure, linedUpWith, lineUpTitle, measureWords, namedOn, placedByHand, positionFromStart, scaleWords, seenWhen, thingId, thingMoved, thingRemoved, thingsHere, thingWhere, VIEW_COPY } from '../ui/fp/view-copy'
 import { askThingName } from '../ui/fp/walk-sheets'
 import { ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
 import { serverName } from '../ui/fp/sign-in-page'
 import { cantReach } from '../ui/fp/share-copy'
-import { showToast } from '../ui/fp/toast'
+import { showToast, type ToastOptions } from '../ui/fp/toast'
 import type { FootprintRoom, FootprintThing, PlacedRoom } from '../ui/fp/footprint'
 import { FOOTPRINT_TILE_M } from '../capture/footprint-tiles'
 import { scaleBarLabel, scaleBarNote } from './scale-bar'
 import { collectDetections, drawThing, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
-import { createCameraGlide, createViewSlide, fitPose } from './camera-glide'
+import { createCameraGlide, createViewSlide, fitPose, FROM_ABOVE_DEG } from './camera-glide'
 import { createPlaceHistory } from './place-history'
+import { assignQuestion, ASSIGN_NEEDS_CONNECTION, sendUnlessReferencesDiffer } from './frame-mismatch.ts'
+import { boxCorners, createFloorHandles, type FloorHandles } from './floor-handles.ts'
+import { ARROW_STEP_M, readMoveNumbers, screenWay, stepInScan, writeMoveNumber, type MoveNumber, type ScreenWay } from './move-numbers.ts'
+import { createPickedPanel, type PickedPanel } from './picked-panel.ts'
+import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
+import { createTagMenu, type TaggedThing, type TagMenu } from './tag-menu.ts'
 import { drawPlaceMenu, placeMenuView } from './place-menu'
 import { createGeoPlacementMap } from './geo-placement-map'
 import type { LiveFeed } from './livefeed'
@@ -161,7 +169,7 @@ import { createScanHealthPanel, type ScanHealthPanel, type HealthAction } from '
 import { editorScanFindings, findLikelyDuplicates, hasMeasuredBox, healthObject, objectFindings, type Aabb, type HealthObject, type HealthRow } from './scan-health'
 import { latestSettledJobs, type CaptureReview, type CaptureReviewFinding } from '../shared/capture-review'
 import { jobRowMarkup } from './job-row'
-import { matrixTranslation, originDecalPlan, transformPoint } from '../world/geo'
+import { originDecalPlan, transformPoint } from '../world/geo'
 import { mirroredPlacementCount, placementFlagHtml, worldReadoutHtml } from './georef-hud'
 import { placeFrameToScene, placeFrameToSceneFor, sessionToProjectOfPlacement } from '../world/georef'
 import { objectEarthFrame } from '../world/object-earth'
@@ -533,7 +541,7 @@ let currentProject: Project | null = null
 // behind the first (rather than racing it) guarantees the caller that fires
 // later also finishes later, so its status always wins.
 const scanLoadChains = new Map<string, Promise<void>>()
-// This editor's own saved object edits that the Edit panel's Undo takes back (TAM-14, ./object-undo.ts). Declared
+// This editor's own saved object edits that the right panel's Undo takes back (TAM-14, ./object-undo.ts). Declared
 // before editSaves, whose state changes redraw the Undo button. initWorldScene() clears it with editSaves.
 const objectUndo = new ObjectUndoStack()
 let objectUndoBusy = false
@@ -544,16 +552,16 @@ let objectUndoBusy = false
 const loadedTransforms = new WeakMap<THREE.Object3D, NonNullable<EditPatch['transform']>>()
 /** Where a node stood before it was first stood where its Thing was moved (standMovedThings): the move can be undone. */
 const stoodFrom = new WeakMap<THREE.Object3D, THREE.Vector3>()
-/** The last thing the saves reported, for what shows it besides the Edit panel. */
+/** The last thing the saves reported, for what shows it besides the right panel. */
 let editSaveState: EditSaveState = 'saved'
-// Patch saves from the Edit panel. A failed save stays pending and the next save retries it.
+// Patch saves from the right panel. A failed save stays pending and the next save retries it.
 // initWorldScene() clears it, because the edits belong to the scene being replaced. Undo waits for the saves, so the
 // edit it takes back is the newest (renderObjectUndo).
 const editSaves = new PendingSaves((state) => {
   editSaveState = state
   showEditSaveState(state)
   renderObjectUndo()
-  // The Move banner says when a save did not go through: on a phone the Edit panel is closed.
+  // The Move banner says when a save did not go through: on a phone the right panel is closed.
   moveMode?.sync()
 }, () => sceneAuthoring.unsaved())
 /**
@@ -583,6 +591,8 @@ let renderer: THREE.WebGLRenderer
 let camera: THREE.PerspectiveCamera
 let controls: OrbitControls
 let transformControls: TransformControls | null = null
+/** The arrows and the ring a thing or a room is moved with on a computer (./floor-handles.ts). */
+let floorHandles: FloorHandles | null = null
 /** The pivot proxy, numeric nudges, compare tools and unsaved-move marker (stitch-tools.ts). Built at boot. */
 let stitch: StitchTools | null = null
 let viewportResizeObserver: ResizeObserver | null = null
@@ -608,6 +618,18 @@ let world: WorldProject | null = null
 // started checks this and returns, so it cannot write into the Place now on screen.
 let worldGen = 0
 let selectedTransformTarget: THREE.Object3D | null = null
+/** What somebody picked, for the right panel. A thing picked on a photo closes back to the photo. */
+let picked: Picked | null = null
+/** The move that has the right panel until Done or Cancel. */
+let doing: Doing | null = null
+/** The right panel (./picked-panel.ts). The phone's pages of this editor have none. */
+let pickedPanel: PickedPanel | null = null
+/** What the picked thing is filed under, in More details (./tag-menu.ts). */
+let tagMenu: TagMenu | null = null
+/** What the server can make from a scan, once it has said. */
+let stages: ServerStages | null = null
+/** Moves on their way to the server, so the banner doesn't call them unsaved. */
+let movesSaving = 0
 /** Whether a drag may move things, and the banner that says what is moved (./move-mode.ts). */
 let moveMode: MoveMode | null = null
 /** The checklist each scan row opens (./scan-health-panel.ts). */
@@ -716,22 +738,17 @@ const objectPanel: ObjectPanel = mountObjectPanel({
   selected: () => selectedTransformTarget ?? editor.selectedObject,
   targetIdOf: stableObjectId,
   thingFor: thingForTarget,
-  rename: renameSelectedObject,
-  // The Save Transform button's queue key, so a typed value and a button press of one object replace each other.
-  saveTransform: (obj) => editSaves.save(`transform:${obj.uuid}`, () => saveSelectedTransform(obj)),
   // A typed value moves the object as a drag does: the readout, the HUD and the unsaved-move markers all follow.
   moved: () => transformControls?.dispatchEvent({ type: 'objectChange' }),
-  setInspectorTitle: (name) => setText('inspector-title', name),
 })
-/** The Edit tab's Details section: the object's facts, description, Fill with AI and Delete (./object-details-panel.ts). */
+/** The picked thing's More details: its facts, description and Fill with AI (./object-details-panel.ts). */
 const detailsPanel: DetailsPanel = mountDetailsPanel({
   selected: () => selectedTransformTarget ?? editor.selectedObject,
   save: (obj, fields) => saveObjectFields(obj, fields),
   picture: (obj) => objectPicture(obj),
   describe: (image, label) => describeObject(image, label, withAccessToken('/infer')),
-  remove: (obj) => hideObject(obj, 'details-delete', 'Deleted'),
 })
-/** The Edit tab's Fields section: the object's own fields (TAM-6), each edited as its type (./object-fields-panel.ts). */
+/** Its own fields, also under More details: the object's own fields (TAM-6), each edited as its type (./object-fields-panel.ts). */
 const fieldsPanel: OwnFieldsPanel = mountOwnFieldsPanel({
   save: (obj, fields) => saveObjectFields(obj, fields),
 })
@@ -854,6 +871,13 @@ function initRenderer(): void {
     updateTransformReadout()
     updateWorldHud()
   })
+  // The editor moves things along the floor with arrows and a ring together (./floor-handles.ts).
+  if (DESK_ON) {
+    floorHandles = createFloorHandles({
+      gizmo: transformControls, ring: new TransformControls(camera, canvas), canvas, camera,
+      scene: () => scene, corners: movingCorners,
+    })
+  }
 
   onResize()
   window.addEventListener('resize', onResize)
@@ -902,7 +926,7 @@ function initRenderer(): void {
     if (press?.onGizmo) return
     if (isDragRelease(press, { x: event.clientX, y: event.clientY }, press?.tolerancePx)) return
     // A thing being moved keeps the view to itself until Done or Cancel (A22).
-    if (roomView?.isMoving) return
+    if (roomView?.isMoving || doing) return
     const rect = canvas.getBoundingClientRect()
     const ndx = ((event.clientX - rect.left) / rect.width) * 2 - 1
     const ndy = -((event.clientY - rect.top) / rect.height) * 2 + 1
@@ -933,6 +957,7 @@ function initRenderer(): void {
     if (photo) {
       const object = editor.hitAt(ndx, ndy, camera, passThrough)
       if (!object || photo.distance < object.distance) {
+        dropPicked()
         photoInventory.show(photo.scanId, photo.frameId)
         return
       }
@@ -1007,6 +1032,10 @@ function onResize(): void {
 
 /** Puts the middle of the picture in the middle of what the panels and the tools leave free. */
 function aimLens(width: number, height: number): void {
+  if (comparing) {
+    aimAsPhoto(width, height, comparing)
+    return
+  }
   // Keep the orbit target in the unobscured part of a phone screen when a sheet opens.
   // Projected tags and ray picking still share the real, full-sized canvas.
   const sheet = sheetLayout() && document.querySelector<HTMLElement>('#main-area > :is(#sidebar,#details-drawer):not(.collapsed)')
@@ -1096,16 +1125,16 @@ function initWorldScene(): void {
   void showFrameTags(null)
   photoInventory.close()
   // selectActiveProject() asks before a switch that would drop edits. Another device deleting a scan reloads the
-  // Place without asking. Either way the Edit panel says what was dropped, moves not yet saved included.
+  // Place without asking. Either way the right panel says what was dropped, moves not yet saved included.
   const unsavedEdits = unsavedChangeCount()
   if (unsavedEdits > 0) droppedEdits = unsavedEdits
+  forgetThingPictures()
   sceneAuthoring.reset()
   editSaves.clear()
   editSaveState = 'saved'
   objectFields.clear()
   editBases.clear()
   objectUndo.clear()
-  setObjectUndoNote('')
   showEditSaveState('idle')
   for (const layer of scanSplatLayers.values()) disposeScanSplatLayer(layer)
   scanSplatLayers.clear()
@@ -1132,7 +1161,7 @@ function initWorldScene(): void {
   selectedScanId = null
   // The scan layers drawn and listed belong to the Place being replaced.
   scanLayers.reset()
-  hideInspectorOnly()
+  letGoOfMove()
 
   scene = new THREE.Scene()
   scene.name = 'Companion Scan World'
@@ -1562,12 +1591,12 @@ async function loadWorldProject(): Promise<void> {
     }
     // A reload keeps the picked scan, unless it is the one that went. One picked while it was under way wins.
     const pick = selectedScanId ?? scanToPickAgain
-    if (pick) selectScan(pick, false, false, moveMode?.picked ?? true)
-    // ?scan=…&edit=1 (the scanner's "Edit", src/ui/server-library.ts): open the Edit tab on that scan, once.
+    if (pick) selectScan(pick, false)
+    // ?scan=…&edit=1 (the scanner's "Edit", src/ui/server-library.ts): open that scan's page, once.
     if (asked && query.has('frame')) {
       // A headset's photo with its tags (./frame-tags.ts).
       switchSidebarTab('photos')
-    } else if (asked && query.get('edit') === '1') switchSidebarTab('edit')
+    } else if (asked && query.get('edit') === '1') pickPage('scan')
     scanToPickAgain = null
 
     if (scopedWorld.scans.length === 0) {
@@ -1592,7 +1621,7 @@ async function loadWorldProject(): Promise<void> {
         .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))[0]
       // A scan or a thing picked while the scans were loading stays picked: the job buttons run on it.
       if (selectedScanId || selectedTransformTarget) keepSelection(newest?.scanId)
-      else if (newest) selectScan(newest.scanId, true, false, false)
+      else if (newest) selectScan(newest.scanId, true)
       else fitCamera(worldGroup)
       roomReady()
       deskReady()
@@ -1731,9 +1760,10 @@ function openPlace(projectId: string, roomId: string | null = null): void {
   selectedScanId = null
   scanToPickAgain = null
   selectedTransformTarget = null
-  // Move mode was turned on for something in this Place, not for what the next one selects by itself.
+  picked = null
+  // A move was of something in this Place, not of what the next one selects by itself.
+  letGoOfMove()
   moveMode?.exit()
-  hideInspectorOnly()
   geoMap.close()
   void loadWorldProject()
 }
@@ -1993,20 +2023,13 @@ const homePanelHost: HomePanelHost = {
     const row = panelState().rows.get(thing.id)
     if (row) openThingRow(row, thing.roomId)
   },
-  under(thing) {
-    const row = panelState().rows.get(thing.id)
-    return row ? catalogueRelabelForm(row) : null
-  },
   whyNone(room) {
     const lead = deskRooms().find((entry) => entry.room.id === room.id)?.scanIds[0]
     return lead ? placementVerdictFor(lead) : null
   },
   notes: panelNotes,
   canEdit: () => true,
-  lineUp(room) {
-    goToRoom(room.id)
-    switchSidebarTab('edit')
-  },
+  lineUp: (room) => startRoomLineUp(room.id),
   scan: openAddRoom,
   more: roomMenu,
   photo: async (photo) => {
@@ -2128,6 +2151,7 @@ function refreshPanel(): void {
   if (photosTabOpen()) void showFrameTags(selected?.sessionId ?? null, selected?.scanId)
   for (const [scanId, item] of scanItems) item.hidden = homePicked !== null && !inRoomHere(scanId)
   homePanel?.refresh()
+  schedulePicked()
 }
 
 /** Whether a scan is one of the room the view is in. */
@@ -2148,14 +2172,15 @@ async function readThingPhotos(): Promise<void> {
 
 /** Goes to a thing from its row: to its room first, when the view is somewhere else. */
 function openThingRow(row: CatalogueRow, roomId: string): void {
+  endMove('back')
+  photoInventory.close()
   if (roomId !== homePicked && deskRooms().some((entry) => entry.room.id === roomId)) goToRoom(roomId)
   panels.letGo()
   closeSheets()
   openedRow = row.item.id
   focusItem(row.item)
   refreshPanel()
-  if (sheetLayout()) readyEditPanel()
-  else switchSidebarTab('edit')
+  pickPage('thing')
 }
 
 /** One catalogue row: a Thing, or an object no Thing claims, with the item focusItem() flies to. */
@@ -2211,63 +2236,33 @@ function syncLabelSuggestions(rows: CatalogueRow[]): void {
   }))
 }
 
-/** The relabel control under a row: a label field with the known labels as suggestions, Save, and Clear. */
-function catalogueRelabelForm(row: CatalogueRow): HTMLFormElement {
-  const { catalogue } = row
-  const form = document.createElement('form')
-  form.className = 'catalogue-relabel'
-  form.innerHTML = `
-    <input class="ci-input catalogue-relabel-input" type="text" maxlength="${MAX_LABEL_CHARS}" list="catalogue-label-options" placeholder="Relabel" autocomplete="off" aria-label="New label for ${escHtml(displayLabel(catalogue))}" />
-    <button type="submit" class="catalogue-relabel-save">Save</button>
-    <button type="button" class="catalogue-relabel-clear" title="Go back to the AI label"${catalogue.userLabel ? '' : ' disabled'}>Clear</button>
-    <span class="catalogue-relabel-status" role="status"></span>
-  `
-  form.addEventListener('submit', (event) => {
-    event.preventDefault()
-    const input = form.querySelector<HTMLInputElement>('.catalogue-relabel-input')
-    const label = input?.value.trim() ?? ''
-    if (label) void saveCatalogueLabel(row, label, form)
-    else setCatalogueStatus(form, 'Type a label, or use Clear to go back to the AI label.')
-  })
-  form.querySelector<HTMLButtonElement>('.catalogue-relabel-clear')?.addEventListener('click', () => {
-    void saveCatalogueLabel(row, null, form)
-  })
-  return form
-}
-
-function setCatalogueStatus(form: HTMLFormElement, text: string): void {
-  const status = form.querySelector<HTMLElement>('.catalogue-relabel-status')
-  if (status) status.textContent = text
-}
-
 /**
- * Save a relabel, or a clear (label null), through postEditPatch(). A Thing is
- * relabelled as a Thing, so the patch reaches every scan it was seen in. An
- * object no Thing claims is relabelled as the object it is.
+ * Saves a thing's name, or takes it back to the AI's with null. A Thing is renamed as a Thing, so the patch reaches every
+ * scan it was seen in. An object no Thing claims is renamed as the object it is, also when its scan's 3D file isn't here.
+ * Resolves with why it didn't save, or null.
  */
-async function saveCatalogueLabel(row: CatalogueRow, label: string | null, form: HTMLFormElement): Promise<void> {
-  const { item } = row
-  const controls = [...form.querySelectorAll<HTMLButtonElement | HTMLInputElement>('input, button')]
-  const wasDisabled = controls.map(control => control.disabled)
-  controls.forEach(control => { control.disabled = true })
-  setCatalogueStatus(form, label ? 'Saving…' : 'Clearing…')
-  const body = item.originTargetId
-    ? { scope: 'thing' as const, targetId: item.id, scanId: item.scanId, originTargetId: item.originTargetId, label }
-    : { scope: 'object' as const, targetId: item.id, scanId: item.scanId, label }
+async function saveThingName({ node, row }: PickedThing, label: string | null): Promise<string | null> {
+  const thing = row?.item.originTargetId ? row.item : null
   try {
-    await postEditPatch(body)
+    if (thing) {
+      await postEditPatch({ scope: 'thing', targetId: thing.id, scanId: thing.scanId, originTargetId: thing.originTargetId!, label })
+    } else if (node) {
+      const saved = await (label === null ? saveObjectFields(node, { label: null }) : renameSelectedObject(node, label))
+      if (!saved) return editSaves.refusedCount > 0 ? refusalCopy() : ROOM_COPY.notSaved
+    } else if (row) {
+      await postEditPatch({ scope: 'object', targetId: row.item.id, scanId: row.item.scanId, label })
+    }
   } catch (error) {
-    controls.forEach((control, index) => { control.disabled = wasDisabled[index] ?? false })
-    setCatalogueStatus(form, `Could not save: ${errorMessage(error)}`)
-    return
+    return plainServerError(error, ROOM_COPY.notSaved)
   }
-  // Outside the try: a failure while redrawing is a bug, not a save that did not happen. The 3D chips, the Edit tab and
-  // the map show the relabel too, in every loaded scan the Thing was seen in.
+  // The chips, the panels and the map say it too, in every loaded scan the thing was seen in.
   const edits = resolvedEdits()
   for (const loaded of loadedScans.values()) reapplyObjectFields(loaded, edits)
-  if (selectedTransformTarget) syncEditPanel(selectedTransformTarget, false)
+  if (selectedTransformTarget) syncThingForms(selectedTransformTarget)
   mapPanel.refresh()
+  photoInventory.refresh()
   refreshPanel()
+  return null
 }
 
 function activeWorldUrl(): string {
@@ -2470,56 +2465,20 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
   const health = scanHealthPanel?.elementFor(document, scan)
   if (health) details.appendChild(health)
 
-  // Read when it is used: the scan can be renamed after its row was built (Name and notes, or another editor).
-  const displayName = () => {
-    const row = world?.scans.find((candidate) => candidate.scanId === scan.scanId) ?? scan
-    return row.name || row.filename.replace(/\.glb$/, '')
-  }
-  const deleteBtn = document.createElement('button')
-  deleteBtn.type = 'button'
-  deleteBtn.className = 'scan-delete-btn'
-  deleteBtn.textContent = '✕'
-  deleteBtn.title = `Delete ${displayName()}`
-  deleteBtn.setAttribute('aria-label', `Delete scan ${displayName()}`)
-  deleteBtn.addEventListener('click', (event) => {
-    event.stopPropagation()
-    void removeScanFromServer(scan, displayName(), deleteBtn)
-  })
-
-  // The selected scan's own actions (the stylesheet shows them on the active row only): its place on the map (TAM-8) and
-  // its name and notes (TAM-9). Their clicks are theirs: the row's own click would select the scan again.
-  const actions = document.createElement('div')
-  actions.className = 'scan-item-actions'
-  actions.innerHTML = '<button type="button" data-scan-action="place" title="See and set where this scan is on a map">Place on map</button>'
-    + '<button type="button" data-scan-action="details">Name and notes</button>'
-  actions.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-scan-action]')
-    if (!button) return
-    event.stopPropagation()
-    if (button.dataset['scanAction'] === 'place') void openScanPlacement(scan.scanId)
-    else void openScanDetailsForm(item, scan.scanId)
-  })
-
-  item.append(checkbox, details, deleteBtn, actions)
-  item.addEventListener('click', () => {
-    // Scan selection opens its identified-item inventory; object picking still
-    // opens Edit for direct annotation.
-    selectScan(scan.scanId, true, false)
-  })
+  item.append(checkbox, details)
+  item.addEventListener('click', () => openScan(scan.scanId))
   return item
 }
 
 async function removeScanFromServer(
   scan: ScanManifest,
   displayName: string,
-  button: HTMLButtonElement,
 ): Promise<void> {
   const moved = stitch?.unsavedCount() ?? 0
   const alsoLost = moved > 0 ? ` ${moved} unsaved ${moved === 1 ? 'move' : 'moves'} in this Place will be lost too.` : ''
   if (!confirm(`Delete "${displayName}" from your Companion Server? Its GLB, uploaded frames, and derived splats will be permanently deleted.${alsoLost}`)) {
     return
   }
-  button.disabled = true
   try {
     const response = await fetch(withAccessToken(`/scans/${encodeURIComponent(scan.filename)}`), {
       method: 'DELETE',
@@ -2539,11 +2498,10 @@ async function removeScanFromServer(
       return
     }
     if (selectedScanId === scan.scanId) selectedScanId = null
+    if (picked === 'scan') picked = null
     await loadWorldProject()
   } catch (error) {
     alert(`Could not delete scan: ${error instanceof Error ? error.message : String(error)}`)
-  } finally {
-    button.disabled = false
   }
 }
 
@@ -2600,7 +2558,7 @@ function scanFootprint(scanId: string): FootprintShape[] {
 
 /**
  * The map placement editor saved where a scan is, or found it moved by someone else: put the scan where the server has it,
- * and read the world again for the patch that did it (the Undo of the Edit panel and the scan's chips read the log).
+ * and read the world again for the patch that did it (the Undo of the right panel and the scan's chips read the log).
  */
 function scanPlacedOnMap(scanId: string, placement: number[]): void {
   const loaded = loadedScans.get(scanId)
@@ -2669,11 +2627,6 @@ function showScanDetails(details: Pick<ScanDetailsAnswer, 'scanId' | 'name' | 'n
   const item = scanItems.get(details.scanId)
   const nameEl = item?.querySelector<HTMLElement>('.scan-name')
   if (nameEl) nameEl.textContent = details.name
-  const deleteEl = item?.querySelector<HTMLButtonElement>('.scan-delete-btn')
-  if (deleteEl) {
-    deleteEl.title = `Delete ${details.name}`
-    deleteEl.setAttribute('aria-label', `Delete scan ${details.name}`)
-  }
   const notesEl = item?.querySelector<HTMLElement>('.scan-notes')
   if (notesEl) {
     notesEl.textContent = details.notes ?? ''
@@ -2690,14 +2643,14 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
   const slug = world.shareSlug
   item.querySelector('.scan-details-form')?.remove()
   const form = document.createElement('form')
-  form.className = 'scan-details-form'
+  form.className = 'scan-details-form ed-compose'
   form.noValidate = true
   // The lengths are the server's caps (SCAN_NAME_MAX_LENGTH and SCAN_NOTES_MAX_LENGTH, server/world/scan_details.ts).
   form.innerHTML = `
-    <label>Name <input name="name" maxlength="120" autocomplete="off" disabled></label>
-    <label>Notes <textarea name="notes" rows="3" maxlength="4000" disabled></textarea></label>
-    <div class="scan-details-status" role="status" aria-live="polite">Reading the name and notes…</div>
-    <div class="scan-details-actions"><button type="submit" disabled>Save</button><button type="button" data-action="cancel">Cancel</button></div>`
+    <label for="scan-name">Name</label><input id="scan-name" name="name" maxlength="120" autocomplete="off" disabled>
+    <label for="scan-notes">Notes</label><textarea id="scan-notes" name="notes" rows="3" maxlength="4000" disabled></textarea>
+    <p class="ed-say scan-details-status" role="status" aria-live="polite">Reading the name and notes…</p>
+    <div class="ed-pair"><button class="ed-btn is-fill is-small" type="submit" disabled>Save</button><button class="ed-btn is-line is-small" type="button" data-action="cancel">Cancel</button></div>`
   // The form's clicks and keys are its own: a click on the row would select the scan again and move the camera to it.
   form.addEventListener('click', (event) => event.stopPropagation())
   form.addEventListener('keydown', (event) => {
@@ -2992,7 +2945,7 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
     // selected in the old one — the root itself for a whole-scan selection, since
     // its objectId is scan.scanId same as before.
     const match = findObjectByTargetId(root, reselectId)
-    if (match) selectEditableObject(match, false, moveMode?.picked ?? true)
+    if (match) selectEditableObject(match, false)
     else clearSelection()
   }
   // Lifted objects belong to the scan, not to the selection: a world of rooms
@@ -3248,7 +3201,7 @@ function applyStoredPatches(root: THREE.Object3D, scan: ScanManifest): void {
     const target = findObjectByTargetId(root, patch.targetId)
     if (!target) continue
 
-    // A whole scan is placed by a scan patch, which the server checks as a placement (and the Edit panel's reset, undo and
+    // A whole scan is placed by a scan patch, which the server checks as a placement (and the right panel's reset, undo and
     // nudges all go through). An object patch that names the scan root moves it round that check, so it is not replayed.
     // Where the node sat before its first stored move, for the undo of that move (TAM-14).
     if (patch.transform?.matrix && target !== root) keepLoadedTransform(target)
@@ -3645,7 +3598,7 @@ function createSemanticLabels(root: THREE.Object3D, scanId: string): void {
     // level attaches asynchronously (assets.ts:18 resolves on a timer) their DOM
     // order — and so which pill painted on top — differed from run to run.
     if (hasLabelledAncestor(obj, root)) return
-    // The text is the object's node's (its LOD's, which the patches and the Edit tab change); the chip stays anchored
+    // The text is the object's node's (its LOD's, which the patches and the right panel change); the chip stays anchored
     // on the labelled node, where it always was.
     const target = resolveEditTarget(obj)
     createLabel(chipText(target), obj.getWorldPosition(new THREE.Vector3()), {
@@ -3675,9 +3628,10 @@ function refreshLabelFor(target: THREE.Object3D): void {
   marksStale = true
 }
 
-// ─── Selection, inspector, and edit patches ──────────────────────────────────
+// ─── Selection and edit patches ──────────────────────────────────
 
-function selectScan(scanId: string, focus: boolean, openEdit = true, byPerson = true): void {
+/** Makes a scan the one the jobs and the layers are about. Its page opens only when somebody picked it (`openScan`). */
+function selectScan(scanId: string, focus: boolean): void {
   // Gating the whole selection on the 3D scene having loaded left every
   // freshly-ingested scan permanently unselectable: registerSessionScan()
   // gives video/photo-ingest scans a synthetic filename that never lands on
@@ -3699,29 +3653,21 @@ function selectScan(scanId: string, focus: boolean, openEdit = true, byPerson = 
   if (loaded?.loaded) {
     selectedTransformTarget = loaded.root
     // Keep editor.selectedObject in sync the same way selectEditableObject() does —
-    // handlers like "Hide Object" read it directly, and without this a whole-scan
+    // handlers like the category chips read it directly and without this a whole-scan
     // selection made from the scan list (as opposed to a 3D-view pick) left it null.
     editor.selectObject(loaded.root)
     attachTransformTarget(loaded.root)
-    moveMode?.selected(byPerson)
-    showInspector(loaded.root)
-    syncEditPanel(loaded.root, openEdit)
+    syncThingForms(null)
     if (focus) fitCamera(loaded.root)
   } else {
     // No geometry to show yet (still processing, or a session-backed scan
     // whose synthetic filename never gets a real GLB). Drop any 3D-object
     // selection left over from a previously-selected loaded scan instead of
-    // leaving the inspector/gizmo pointed at it under the new scan's name.
+    // leaving the panel and the gizmo pointed at it under the new scan's name.
     selectedTransformTarget = null
     editor.clearSelection()
     detachTransformTarget()
-    hideInspectorOnly()
-    const noSelection = document.getElementById('edit-no-selection')
-    const selectedInfo = document.getElementById('edit-selected-info')
-    if (noSelection) noSelection.classList.remove('is-hidden')
-    if (selectedInfo) selectedInfo.classList.add('is-hidden')
-    detailsPanel.sync(null)
-    fieldsPanel.sync(null)
+    syncThingForms(null)
   }
   // A map of the selected scan follows the selection to the scan picked here.
   if (mapPanel.isOpen) void ensureFloorPlanFiles([scanId])
@@ -4912,7 +4858,7 @@ function renderSenseNovaPanel(): void {
   }
 }
 
-/** The world GLB link in the Project tab, once an export-world job has completed (./job-results.ts, F-23). */
+/** The world GLB link under Advanced on a scan's page, once an export-world job has completed (./job-results.ts, F-23). */
 function renderWorldExportLink(): void {
   const section = document.getElementById('world-export-section')
   const link = document.getElementById('world-export-link') as HTMLAnchorElement | null
@@ -4934,8 +4880,8 @@ function renderWorldExportLink(): void {
 }
 
 /**
- * The Edit tab's list of objects a patch hid, each with a Show button (F-20). A hidden object cannot be picked in the
- * scene, so this list is the one way back: Show posts the Hide button's patch with `visible: true`.
+ * The things somebody removed, under the list of things (F-20). A removed one can't be picked in the view, so this list is
+ * the one way back: Show it posts Remove's patch with `visible: true`.
  */
 function renderHiddenObjects(): void {
   const section = document.getElementById('hidden-objects-section')
@@ -4948,24 +4894,19 @@ function renderHiddenObjects(): void {
     .filter(item => item.targetId !== item.scanId)
   section.hidden = hidden.length === 0
   list.replaceChildren(...hidden.map((item) => {
-    const row = document.createElement('div')
-    row.className = 'hidden-object-row'
     const loaded = item.scanId ? loadedScans.get(item.scanId) : undefined
     const node = loaded?.loaded ? findObjectByTargetId(loaded.root, item.targetId) : null
     const label = node ? String(node.userData['label'] ?? node.name ?? '') : ''
-    const name = document.createElement('span')
-    name.className = 'hidden-object-name'
-    name.textContent = label || item.targetId
-    const where = document.createElement('small')
-    where.textContent = item.scanId ? (scansById.get(item.scanId)?.name ?? item.scanId) : 'every scan'
-    const show = document.createElement('button')
-    show.type = 'button'
-    show.className = 'job-btn'
-    show.textContent = 'Show'
-    show.setAttribute('aria-label', `Show ${label || item.targetId} again`)
+    const title = thingTitle(label || item.targetId)
+    const show = h(document, 'button', 'ed-btn is-line is-small', { type: 'button', 'aria-label': `${VIEW_COPY.showIt}: ${title}` }, [VIEW_COPY.showIt])
     show.addEventListener('click', () => unhideObject(item, show))
-    row.append(name, where, show)
-    return row
+    const scan = item.scanId ? scansById.get(item.scanId) : undefined
+    return h(document, 'div', 'ed-row', {}, [
+      h(document, 'div', 'ed-row-main', {}, [h(document, 'span', 'ed-row-words', {}, [
+        h(document, 'span', 'ed-row-title', {}, [title]), scan ? h(document, 'span', 'ed-row-sub', {}, [roomNameOf(scan)]) : null,
+      ])]),
+      show,
+    ])
   }))
 }
 
@@ -5293,7 +5234,8 @@ function renderSplatList(): void {
   }
 }
 
-function selectEditableObject(obj: THREE.Object3D, openEdit = true, byPerson = true): void {
+/** Picks a thing. Its page opens unless the editor is only putting its own record back (`open` false). */
+function selectEditableObject(obj: THREE.Object3D, open = true): void {
   const scan = scanForObject(obj)
   selectedScanId = scan?.manifest.scanId ?? null
   void showFrameTags(scan?.manifest.sessionId ?? null, scan?.manifest.scanId)
@@ -5311,9 +5253,8 @@ function selectEditableObject(obj: THREE.Object3D, openEdit = true, byPerson = t
   // right after a reattach instead of silently no-op-ing on a selection the UI still shows.
   editor.selectObject(obj)
   attachTransformTarget(obj)
-  moveMode?.selected(byPerson)
-  showInspector(obj)
-  syncEditPanel(obj, openEdit)
+  syncThingForms(obj)
+  if (open && obj.userData['scope'] !== 'scan-root') pickPage('thing')
   if (selectedScanId) {
     document.querySelectorAll('.scan-item').forEach(el => el.classList.remove('active'))
     scanItems.get(selectedScanId)?.classList.add('active')
@@ -5335,7 +5276,7 @@ function keepSelection(newestScanId: string | undefined): void {
     return
   }
   if (selectedScanId && loadedScans.get(selectedScanId)?.loaded) {
-    selectScan(selectedScanId, true, false, moveMode?.picked ?? true)
+    selectScan(selectedScanId, true)
     return
   }
   // The picked scan has no geometry to frame. Frame the newest one without picking it.
@@ -5350,10 +5291,16 @@ function keepSelection(newestScanId: string | undefined): void {
 function attachTransformTarget(target: THREE.Object3D): void {
   if (stitch) stitch.attach(target)
   else transformControls?.attach(target)
+  // A scan loaded again under a move: the handles go round the new one.
+  if (floorHandles?.shown) {
+    floorHandles.hide()
+    floorHandles.show()
+  }
   moveMode?.sync()
 }
 
 function detachTransformTarget(): void {
+  letGoOfMove()
   if (stitch) stitch.detach()
   else transformControls?.detach()
   moveMode?.sync()
@@ -5367,124 +5314,37 @@ function clearSelection(): void {
   scanLayers.render()
   editor.clearSelection()
   detachTransformTarget()
-  moveMode?.selected(false)
-  hideInspectorOnly()
-  const noSelection = document.getElementById('edit-no-selection')!
-  const selectedInfo = document.getElementById('edit-selected-info')!
-  noSelection.classList.remove('is-hidden')
-  selectedInfo.classList.add('is-hidden')
-  detailsPanel.sync(null)
-  fieldsPanel.sync(null)
+  syncThingForms(null)
+  picked = null
+  openedRow = null
   renderSenseNovaPanel()
   renderJobTypeHint()
   refreshPanel()
   mapPanel.refresh()
 }
 
-/**
- * `text`, a length or a position in the frame of the object's scan, with the unit the scan's record allows: the rule
- * the distance tool reads it by (./measure.ts).
- */
-function inScanUnit(obj: THREE.Object3D, text: string): string {
-  let root: THREE.Object3D | null = obj
-  while (root && root.userData['scope'] !== 'scan-root') root = root.parent
-  const scale = classifyPointScale({
-    reconstruction: false,
-    scan: scanForObject(obj)?.manifest,
-    rootScale: root?.getWorldScale(new THREE.Vector3()) ?? null,
-  })
-  if (scale === 'metric') return `${text}m`
-  if (scale === 'arbitrary' || scale === 'resized') return `${text} units`
-  return `≈ ${text}m`
-}
-
-function showInspector(obj: THREE.Object3D): void {
-  const panel = document.getElementById('inspector-panel')!
-  const title = document.getElementById('inspector-title')!
-  const body = document.getElementById('inspector-body')!
-  const data = editor.getInspectorData(obj)
-  const scan = scanForObject(obj)
-  const transform = matrixTranslation(obj.matrixWorld.toArray())
-  const confTone = (data.confidence ?? 0) >= 0.8 ? 'high' : (data.confidence ?? 0) >= 0.5 ? 'mid' : 'low'
-  // The GLB exporter flags a box it could only place, not measure. GLTFLoader copies a node's extras into userData.
-  const sizeLabel = obj.userData['dimensionsEstimated'] === true ? 'Estimated size' : 'Size'
-  // An object added by hand has no size of its own: its marker is only drawn.
-  const hasSize = obj.userData['dimensionsBasis'] !== 'marker'
-  const factsLine = formatFactsSummary(data.facts)
-  const fieldsLine = tagFieldsLine(readTagFields(obj.userData['fields']))
-  const origin = data.origin === 'user' ? 'added by hand' : data.origin === 'scene' ? 'room setup' : ''
-
-  title.textContent = data.name || obj.name || scan?.manifest.name || '(unnamed)'
-  body.innerHTML = [
-    data.tag ? rowHtml('Category', `<span class="inspector-tag">${escHtml(String(data.tag))}</span>`) : '',
-    data.label ? rowHtml('Label', escHtml(data.label)) : '',
-    // The vision model's word, when a person or the phone renamed the object.
-    data.aiLabel && data.aiLabel !== data.label ? rowHtml('AI label', escHtml(data.aiLabel)) : '',
-    origin ? rowHtml('Origin', escHtml(origin)) : '',
-    factsLine ? rowHtml('Facts', escHtml(factsLine)) : '',
-    // The wearer's own typed fields from the Quest, with any a patch set over them (TAM-6, src/shared/tag-fields.ts).
-    fieldsLine ? rowHtml('Fields', escHtml(fieldsLine)) : '',
-    data.confidence !== undefined ? rowHtml('Conf', `<span class="inspector-confidence inspector-confidence-${confTone}">${Math.round(data.confidence * 100)}%</span>`) : '',
-    // 'Scan' comes from the viewer's own loaded-scan registry — which file this
-    // node was loaded from. 'Source' comes from the node's baked-in extras —
-    // which capture(s) the geometry itself came from. They agree today and will
-    // not once a merged per-place GLB exists, which is the whole reason
-    // provenance is written per node.
-    scan ? rowHtml('Scan', escHtml(scan.manifest.name)) : '',
-    data.sourceScanIds?.length ? rowHtml('Source', escHtml(data.sourceScanIds.join(', '))) : '',
-    data.captureIndex !== undefined ? rowHtml('Capture', `#${data.captureIndex}`) : '',
-    rowHtml('World', inScanUnit(obj, `${transform.x.toFixed(2)}, ${transform.y.toFixed(2)}, ${transform.z.toFixed(2)}`)),
-    data.dimensions && hasSize ? rowHtml(sizeLabel, inScanUnit(obj, `${data.dimensions.w} x ${data.dimensions.h} x ${data.dimensions.d}`)) : '',
-    data.roomName ? rowHtml('Room', escHtml(data.roomName)) : '',
-    data.floorName ? rowHtml('Floor', escHtml(data.floorName)) : '',
-    data.description ? `<div class="inspector-description">${escHtml(data.description)}</div>` : '',
-    data.notes ? `<div class="inspector-notes">"${escHtml(data.notes)}"</div>` : '',
-  ].filter(Boolean).join('')
-
-  panel.classList.add('visible')
-}
-
-function hideInspectorOnly(): void {
-  document.getElementById('inspector-panel')?.classList.remove('visible')
-}
-
-function syncEditPanel(obj: THREE.Object3D, openEdit = true): void {
-  const noSelection = document.getElementById('edit-no-selection')!
-  const selectedInfo = document.getElementById('edit-selected-info')!
-  const nameEl = document.getElementById('edit-obj-name')!
-  const metaEl = document.getElementById('edit-obj-meta')!
-  const notesEl = document.getElementById('edit-notes') as HTMLTextAreaElement
-  const data = editor.getInspectorData(obj)
-  const tagInfo = editor.getTagInfo(obj)
-  const scan = scanForObject(obj)
-
-  noSelection.classList.add('is-hidden')
-  selectedInfo.classList.remove('is-hidden')
-  nameEl.textContent = data.name || obj.name || scan?.manifest.name || 'Selected object'
-  metaEl.innerHTML = [
-    scan ? `Scan: ${escHtml(scan.manifest.name)}` : '',
-    data.confidence !== undefined ? `Confidence: ${Math.round(data.confidence * 100)}%` : '',
-    data.roomName ? `Room: ${escHtml(data.roomName)}` : '',
-    data.floorName ? `Floor: ${escHtml(data.floorName)}` : '',
-  ].filter(Boolean).join('<br>')
-  notesEl.value = tagInfo?.notes ?? data.notes ?? ''
-  // A whole scan takes no tag or note, so its panel says where they go instead of offering the fields.
-  const wholeScan = obj.userData['scope'] === 'scan-root'
-  document.getElementById('edit-tag-section')!.hidden = wholeScan
-  document.getElementById('edit-notes-section')!.hidden = wholeScan
-  document.getElementById('edit-scan-notes-hint')!.hidden = !wholeScan
-  objectPanel.sync(obj, nameEl.textContent ?? '')
-  detailsPanel.sync(obj)
-  fieldsPanel.sync(obj)
-
-  const grid = document.getElementById('tag-grid')!
-  const activeTag = tagInfo?.tag ?? data.tag
-  grid.querySelectorAll<HTMLElement>('.tag-chip').forEach(chip => {
-    chip.classList.toggle('active', chip.dataset['tag'] === activeTag)
-  })
-
+/** Fills the forms of the picked thing's page: its note, More details and Advanced. Null empties them. */
+function syncThingForms(obj: THREE.Object3D | null): void {
+  const thing = obj && obj.userData['scope'] !== 'scan-root' ? obj : null
+  detailsPanel.sync(thing)
+  fieldsPanel.sync(thing)
+  tagMenu?.show(thing ? taggedThing(thing) : null)
+  if (!thing) return
+  objectPanel.sync(thing)
+  const tagInfo = editor.getTagInfo(thing)
+  const data = editor.getInspectorData(thing)
+  const note = document.getElementById('edit-notes') as HTMLTextAreaElement
+  if (document.activeElement !== note) note.value = tagInfo?.notes ?? data.notes ?? ''
+  const tag = tagInfo?.tag ?? data.tag
+  for (const chip of document.querySelectorAll<HTMLElement>('#tag-grid .tag-chip')) chip.classList.toggle('active', chip.dataset['tag'] === tag)
   updateTransformReadout()
-  if (openEdit) switchSidebarTab('edit')
+}
+
+/** A thing as the category menu reads it. */
+function taggedThing(node: THREE.Object3D): TaggedThing {
+  const { facts, sources } = nodeFacts(node)
+  const category = typeof facts.category === 'string' && facts.category ? facts.category : null
+  return { id: stableObjectId(node), label: String(node.userData['label'] ?? node.name), category, categorySource: category ? sources.category ?? null : null }
 }
 
 function earthFields() {
@@ -5544,26 +5404,15 @@ document.getElementById('apply-earth')?.addEventListener('click',()=>{
   target.updateMatrixWorld(true)
   transformControls?.dispatchEvent({type:'objectChange'})
   updateTransformReadout()
-  setText('earth-feedback','Preview moved. Save Transform to keep this position.')
+  setText('earth-feedback','Moved. Press Done to keep it.')
 })
 
 function updateTransformReadout(): void {
   objectPanel.syncTransform()
   syncEarthFields()
+  syncMoveNumbers()
   moveMode?.sync()
-  if (!selectedTransformTarget) return
-  selectedTransformTarget.updateMatrix()
-  const data = editor.getInspectorData(selectedTransformTarget)
-  const metaEl = document.getElementById('edit-obj-meta')
-  if (!metaEl) return
-  const scan = scanForObject(selectedTransformTarget)
-  const pos = selectedTransformTarget.position
-  const base = [
-    scan ? `Scan: ${escHtml(scan.manifest.name)}` : '',
-    data.confidence !== undefined ? `Confidence: ${Math.round(data.confidence * 100)}%` : '',
-    `Local: ${inScanUnit(selectedTransformTarget, `${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)}`)}`,
-  ].filter(Boolean)
-  metaEl.innerHTML = base.join('<br>')
+  selectedTransformTarget?.updateMatrix()
 }
 
 async function saveSelectedTransform(target: THREE.Object3D | null = selectedTransformTarget): Promise<void> {
@@ -5600,10 +5449,6 @@ async function saveSelectedTransform(target: THREE.Object3D | null = selectedTra
   }
   // A node moved again meanwhile keeps the revision its move was made on (./edit-bases.ts); one with no move left, none.
   if (!stitch?.isUnsaved(target)) editBases.forget(moveKey(target))
-
-  // The patch is saved either way. After a Place switch this panel is another Place's, so no flash.
-  if (gen !== worldGen) return
-  flashButton('edit-save-transform', 'Saved')
 }
 
 /**
@@ -5676,7 +5521,7 @@ if (TEST_HOOKS_ENABLED) {
       selectMapObject(scanId, objectId)
       return selectedTransformTarget !== null && stableObjectId(selectedTransformTarget) === objectId
     },
-    // An object's fields as its node holds them now: what the chips, the Edit tab and the map read.
+    // An object's fields as its node holds them now: what the chips, the right panel and the map read.
     objectState(scanId: string, objectId: string) {
       const loaded = loadedScans.get(scanId)
       const found = loaded?.loaded ? findObjectByTargetId(loaded.root, objectId) : null
@@ -5858,7 +5703,7 @@ async function postObjectFields(obj: THREE.Object3D, key: string): Promise<void>
 
 /**
  * Changes an object's fields (label, semantic tag, notes, description, facts): shown at once, then saved through the
- * Edit panel's save queue in one patch with only the fields changed since the last save. A `null` puts a field back
+ * right panel's save queue in one patch with only the fields changed since the last save. A `null` puts a field back
  * to the scan's value. Resolves false when the save did not reach the server.
  */
 function saveObjectFields(obj: THREE.Object3D, fields: ObjectFieldsPatch): Promise<boolean> {
@@ -5872,22 +5717,17 @@ function saveObjectFields(obj: THREE.Object3D, fields: ObjectFieldsPatch): Promi
   return editSaves.save(key, () => postObjectFields(obj, key))
 }
 
-/** Everything that shows an object's fields, after they changed: its chip, the inspector, the details, the lists, the map. */
+/** Everything that shows an object's fields, after they changed: its chip, the panels, the lists, the map. */
 function objectEdited(obj: THREE.Object3D): void {
   refreshLabelFor(obj)
-  if (selectedTransformTarget === obj) {
-    showInspector(obj)
-    const name = typeof obj.userData['label'] === 'string' ? obj.userData['label'] : obj.name
-    setText('edit-obj-name', name)
-    setText('inspector-title', name)
-  }
+  if (selectedTransformTarget === obj) tagMenu?.show(taggedThing(obj))
   refreshPanel()
   mapPanel.refresh()
   photoInventory.refresh()
 }
 
 /**
- * The object panel's Rename (./object-panel.ts): a label patch for the object, with nothing else in it. Its scan's own
+ * Rename: a label patch for the object, with nothing else in it. Its scan's own
  * label is kept (baseFields), so a clear can put it back.
  */
 function renameSelectedObject(obj: THREE.Object3D, name: string): Promise<boolean> {
@@ -6151,6 +5991,15 @@ function removeNewObject(loaded: LoadedScan, node: THREE.Object3D): void {
  * uploaded before that carries it as a data URL, `thumbnailDataUrl`, which is still read.
  */
 async function objectPicture(obj: THREE.Object3D): Promise<Blob | null> {
+  return await objectCrop(obj) ?? renderObjectPicture(obj)
+}
+
+/** Whether the scanner kept a crop of the photo it saw the object in. */
+function hasCrop(obj: THREE.Object3D): boolean {
+  return cropPathOf(obj.userData['thumbnailUrl']) !== null || String(obj.userData['thumbnailDataUrl'] ?? '').startsWith('data:image/')
+}
+
+async function objectCrop(obj: THREE.Object3D): Promise<Blob | null> {
   const cropPath = cropPathOf(obj.userData['thumbnailUrl'])
   if (cropPath) {
     try {
@@ -6165,10 +6014,10 @@ async function objectPicture(obj: THREE.Object3D): Promise<Blob | null> {
     try {
       return await (await fetch(thumbnail)).blob()
     } catch {
-      // An unreadable data URL: a render of the object instead.
+      // An unreadable data URL is no picture.
     }
   }
-  return renderObjectPicture(obj)
+  return null
 }
 
 /**
@@ -6262,7 +6111,7 @@ function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] 
   }
   if (node) {
     if (node.userData['scope'] !== 'scan-root') objectEdited(node)
-    if (selectedTransformTarget === node) syncEditPanel(node, false)
+    if (selectedTransformTarget === node) syncThingForms(node)
     if (fields?.includes('visible')) applyLayerVisibility()
   }
   stitch?.refresh()
@@ -6487,9 +6336,6 @@ function panelNotes(): PanelNote[] {
     })
 }
 
-/** The scan the note being written is about, when its button asked for one. */
-let noteScan: string | null = null
-
 async function addReviewComment(): Promise<void> {
   if (!world) return
   const input = document.getElementById('review-comment-input') as HTMLTextAreaElement | null
@@ -6507,13 +6353,12 @@ async function addReviewComment(): Promise<void> {
     const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/comments`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body, ...(noteScan === null ? {} : { scanId: noteScan }), ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }) }),
+      body: JSON.stringify({ body, ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }) }),
     })
     if (!response.ok) throw new Error(await response.text())
     const comment = await response.json() as ReviewComment
     ;(world.comments ??= []).unshift(comment)
     if (input) input.value = ''
-    noteScan = null
     if (status) status.textContent = ''
     refreshPanel()
   } catch (error) {
@@ -7056,10 +6901,10 @@ function syncViewMenu(): void {
   viewMenu.sync()
 }
 
-// The place menu's last row opens what there is to set about the place: its type, floor, location and processing.
+// The place menu's last row opens what there is to set about the place.
 document.getElementById('place-menu-settings')?.addEventListener('click', () => {
   closePlaceMenu()
-  switchSidebarTab('world')
+  openPlacePage()
 })
 
 function renderToolbarSummary(queueJobs: WorldJob[]): void {
@@ -7460,6 +7305,7 @@ function renderPlacementFlag(): void {
       worldIsMirrored: () => world !== null && mirroredPlacementCount(world) > 0,
       worldChanged: () => void loadWorldProject(),
       placeOnMap: () => void placeGeorefMap.open(),
+      reveal: openPlacePage,
     })
     host.addEventListener('click', (event) => {
       if ((event.target as HTMLElement).closest('[data-action="replace-by-gps"]')) locationPanel?.open()
@@ -7579,7 +7425,7 @@ const ITEM_FOCUS_DISTANCE_M = 2.5
  * exists for a loaded scan.
  */
 function focusItem(item: InventoryItem): void {
-  selectScan(item.scanId, false, false)
+  selectScan(item.scanId, false)
   if (!camera || !controls) return
 
   const target = new THREE.Vector3(item.position.x, item.position.y, item.position.z)
@@ -7770,10 +7616,6 @@ function showLoading(visible: boolean, text = 'Loading scan...'): void {
   if (label) label.textContent = text
 }
 
-function rowHtml(label: string, value: string): string {
-  return `<div class="inspector-row"><span class="inspector-label">${label}</span><span class="inspector-value">${value}</span></div>`
-}
-
 /** The editor's one HTML escape (./html.ts), under the name the rest of this file uses. A declaration, so it is hoisted. */
 function escHtml(value: string): string {
   return escapeHtml(value)
@@ -7872,10 +7714,10 @@ function flashButton(id: string, text: string, tone: 'ok' | 'error' = 'ok'): voi
   }, 1500))
 }
 
-/** Unsaved changes that a confirmed Place switch dropped. The Edit panel says so until the next save. */
+/** Unsaved changes that a confirmed Place switch dropped. The right panel says so until the next save. */
 let droppedEdits = 0
 
-/** Whose change won over the last save refused for a conflict (./edit-conflict.ts conflictCopy): the Edit panel's conflict line. */
+/** Whose change won over the last save refused for a conflict (./edit-conflict.ts conflictCopy): the right panel's conflict line. */
 let editConflictNote = ''
 
 /** The copy when an unsaved edit can still be sent again. */
@@ -7886,7 +7728,7 @@ const RETRY_COPY = 'Not saved. Save again to retry.'
  * is still promised while any edit can be sent. With only refusals left, a 401 or 403 means the
  * world link cannot save, unless a server refusal (a 400, say) is among them: that one is named
  * in place of the link. Where sign-in is on and the person is not signed in, it is the sign-in that is named.
- * The Edit panel and Save Tags both use this copy, so they always agree.
+ * The right panel and Save Tags both use this copy, so they always agree.
  */
 function refusalCopy(): string {
   if (editSaves.pendingCount > editSaves.refusedCount) return RETRY_COPY
@@ -7896,7 +7738,7 @@ function refusalCopy(): string {
   return accountState === 'signed-out' ? 'Not saved. Sign in to save changes.' : 'Not saved. This link cannot save changes.'
 }
 
-/** Writes the Edit panel's save line. It stays empty until the first save. */
+/** Writes the right panel's save line. It stays empty until the first save. */
 function showEditSaveState(state: EditSaveState | 'idle'): void {
   const line = document.getElementById('edit-save-status')
   if (!line) return
@@ -7930,55 +7772,34 @@ function sheetLayout(): boolean {
   return window.matchMedia(SHEET_LAYOUT_QUERY).matches
 }
 
-/** Makes Edit the right panel's tab without opening it, so a phone's "Details" then shows what is selected. */
-function readyEditPanel(): void {
-  switchSidebarTab('edit', false)
-}
-
-/** A tap on a thing in the 3D view. On a phone the Edit sheet would cover it: the card names it instead. */
+/** A press on a thing in the 3D view. On a phone its sheet would cover it, so a button at the foot of the view names it. */
 function pickFromView(object: THREE.Object3D): void {
-  // The room view opens the thing's sheet (A22) instead of the inspector card.
-  if (roomView) {
-    selectEditableObject(object, false)
-    roomView.openThing(viewThingOf(object))
-    return
-  }
   const scan = scanForObject(object)
-  if (scan && sceneAuthoring.open() && sceneAuthoring.pick(scan.manifest.scanId, stableObjectId(resolveEditTarget(object)))) return
-  const sheets = sheetLayout()
-  selectEditableObject(object, !sheets)
-  if (sheets) readyEditPanel()
+  if (DESK_ON && scan && sceneAuthoring.open() && sceneAuthoring.pick(scan.manifest.scanId, stableObjectId(resolveEditTarget(object)))) return
+  selectEditableObject(object)
+  // The room view has a sheet of its own for it (A22).
+  if (roomView) roomView.openThing(viewThingOf(object))
 }
 
 /** The left panel's list, kept while the panel is closed. */
 let panelTab: PanelTab = 'rooms'
 
 /**
- * Opens a tab: one of the left panel's lists, or Project, Layers or Edit in the right one. `reveal` opens the panel it is in,
- * over the view when the left one is closed to its rail. The tab a reload returns to leaves a closed panel closed.
+ * Opens one of the left panel's lists. `reveal` opens the panel too, over the view when it is closed to its rail. The tab a
+ * reload returns to leaves a closed panel closed.
  */
 function switchSidebarTab(name: string, reveal = true): void {
-  const right = name === 'world' || name === 'layers' || name === 'edit'
   const places = name === 'places' && PLACE_COMPOSER_ENABLED
-  if (!right && !places) {
+  if (!places) {
     // A room has no list of rooms and the whole place none of scans.
     const tabs = panelTabs(homePicked)
     panelTab = tabs.find((tab) => tab === name) ?? tabs[0]!
   }
-  const shown = right || places ? name : panelTab
-  for (const tab of document.querySelectorAll<HTMLElement>(right ? '#details-tabs .ed-tab' : '#sidebar-tabs .ed-tab')) {
-    tab.setAttribute('aria-selected', String(tab.dataset['tab'] === shown))
-  }
-  for (const panel of document.querySelectorAll(right ? '.details-panel' : '.sidebar-panel')) panel.classList.toggle('active', panel.id === `tab-${shown}`)
-  if (right) {
-    if (reveal) panels.setRight(true)
-    if (name === 'world') renderProjectHierarchyEditor()
-    return
-  }
+  const shown = places ? name : panelTab
+  for (const tab of document.querySelectorAll<HTMLElement>('#sidebar-tabs .ed-tab')) tab.setAttribute('aria-selected', String(tab.dataset['tab'] === shown))
+  for (const panel of document.querySelectorAll('.sidebar-panel')) panel.classList.toggle('active', panel.id === `tab-${shown}`)
   if (!places) nameSidebarTab(panelTab, TAB_WORDS[panelTab])
-  noteScan = null
   if (reveal && panels.left === 'rail') panels.setLeft(sheetLayout() ? 'open' : 'over')
-  sceneAuthoring.tab(shown === 'things')
   if (shown === 'photos') photoInventory.render()
   else photoInventory.clearFocus()
   refreshPanel()
@@ -7991,7 +7812,7 @@ if (PLACE_COMPOSER_ENABLED) {
   document.getElementById('tab-places')?.removeAttribute('hidden')
 }
 
-for (const tab of document.querySelectorAll<HTMLButtonElement>('#sidebar-tabs .ed-tab, #details-tabs .ed-tab')) {
+for (const tab of document.querySelectorAll<HTMLButtonElement>('#sidebar-tabs .ed-tab')) {
   tab.addEventListener('click', () => switchSidebarTab(tab.dataset['tab']!))
 }
 
@@ -8033,26 +7854,20 @@ document.getElementById('edit-clear-tag')?.addEventListener('click', () => {
   const obj = selectedTransformTarget ?? editor.selectedObject
   if (!obj || obj.userData['scope'] === 'scan-root') return
   void saveObjectFields(obj, { category: null }).then(() => {
-    if (obj === (selectedTransformTarget ?? editor.selectedObject)) syncEditPanel(obj, false)
+    if (obj === selectedTransformTarget) syncThingForms(obj)
   })
-  syncEditPanel(obj, false)
+  syncThingForms(obj)
 })
 
-document.getElementById('edit-save-notes')?.addEventListener('click', () => {
-  const obj = selectedTransformTarget ?? editor.selectedObject
+document.getElementById('thing-note')?.addEventListener('submit', (event) => {
+  event.preventDefault()
+  const obj = selectedTransformTarget
   if (!obj || obj.userData['scope'] === 'scan-root') return
-  const notes = (document.getElementById('edit-notes') as HTMLTextAreaElement).value
+  const note = document.getElementById('edit-notes') as HTMLTextAreaElement
   // A note on an untagged object is stored without a tag, so it claims no category. An emptied note is a clear.
-  const gen = worldGen
-  void saveObjectFields(obj, { notes: notes.trim() ? notes : null }).then((saved) => {
-    if (saved && gen === worldGen) flashButton('edit-save-notes', 'Saved')
-  })
-})
-
-document.getElementById('edit-write-review-note')?.addEventListener('click', () => {
-  switchSidebarTab('notes')
-  noteScan = selectedScanId
-  document.getElementById('review-comment-input')?.focus()
+  void saveObjectFields(obj, { notes: note.value.trim() ? note.value : null })
+  ;(event.currentTarget as HTMLFormElement).hidden = true
+  drawPicked()
 })
 
 const viewModeSelect = document.getElementById('view-mode-select') as HTMLSelectElement | null
@@ -8096,25 +7911,10 @@ document.getElementById('btn-flush-tags')!.addEventListener('click', () => {
   const gen = worldGen
   void editSaves.save(null).then((saved) => {
     if (gen !== worldGen) return
-    // Same copy as the Edit panel. A refused edit is not sent again, so only a pending one can be retried.
+    // Same copy as the right panel. A refused edit is not sent again, so only a pending one can be retried.
     const notSaved = editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY
     flashButton('btn-flush-tags', saved ? 'Saved' : notSaved, saved ? 'ok' : 'error')
   })
-})
-
-document.getElementById('edit-save-transform')?.addEventListener('click', () => {
-  const target = selectedTransformTarget
-  if (!target) return
-  void editSaves.save(`transform:${target.uuid}`, () => saveSelectedTransform(target))
-})
-
-// Choosing how to move turns Move mode on: without it a finger on the view only looks around.
-document.getElementById('transform-translate')?.addEventListener('click', () => { moveMode?.enter('translate'); closeSheets() })
-document.getElementById('transform-rotate')?.addEventListener('click', () => { moveMode?.enter('rotate'); closeSheets() })
-document.getElementById('transform-scale')?.addEventListener('click', () => { moveMode?.enter('scale'); closeSheets() })
-document.getElementById('btn-move')?.addEventListener('click', () => {
-  if (moveMode?.active) moveMode.exit()
-  else moveMode?.enter('translate')
 })
 
 document.getElementById('job-type')?.addEventListener('change', renderJobTypeHint)
@@ -8232,8 +8032,6 @@ document.getElementById('splat-file-input')?.addEventListener('change', (e) => {
   input.value = ''
 })
 
-document.getElementById('inspector-close')!.addEventListener('click', clearSelection)
-
 const viewToggle = (id: string) => document.getElementById(id) as HTMLInputElement | null
 
 viewToggle('view-toggle-map')?.addEventListener('change', (event) => {
@@ -8271,7 +8069,7 @@ document.getElementById('view-filter-objects')?.addEventListener('input', (event
   // longer exists.
   if (wasActive && objectFilter.isEmpty) {
     for (const label of labels) {
-      // An object a patch hid stays hidden: only the Show button in the Edit tab brings it back (F-20).
+      // An object a patch hid stays hidden: only Show it, under the list of things, brings it back (F-20).
       if (label.object) label.object.visible = !hiddenByPatch(label.object)
     }
   }
@@ -8329,17 +8127,14 @@ window.addEventListener('keydown', (event) => {
 document.getElementById('btn-floor-plan-map')?.addEventListener('click', () => mapPanel.open('selected'))
 
 /**
- * Hide the object and persist it as a visibility patch so the edit survives reloads (applied by applyStoredPatches on
- * every load). Delete in the Details section is the same patch: a deleted object comes back from the Hidden objects
- * list, where Show posts `visible: true`.
+ * Takes a thing out of the view, the plans and the lists and keeps it out with a visibility patch, which
+ * `applyStoredPatches` lays on every load. Show it, under the list of things, brings it back with `visible: true`.
+ * Resolves with whether the server has it.
  */
-function hideObject(obj: THREE.Object3D, buttonId: string, done: string): void {
+async function hideObject(obj: THREE.Object3D): Promise<boolean> {
   // A whole scan's switch is its checkbox in the Scans list. A Hide patch on the scan root was never kept: every load sets
   // the root's visibility from that checkbox and the timeline, so it came back on the next redraw (F-20).
-  if (obj.userData['scope'] === 'scan-root') {
-    flashButton(buttonId, 'Untick the scan to hide it', 'error')
-    return
-  }
+  if (obj.userData['scope'] === 'scan-root') return false
   setObjectHidden(obj, true)
   const body = {
     targetId: stableObjectId(obj),
@@ -8348,21 +8143,14 @@ function hideObject(obj: THREE.Object3D, buttonId: string, done: string): void {
     visible: false,
   }
   const gen = worldGen
-  // One key per object for Hide and Show, so a Show pressed before this saved replaces it rather than racing it.
-  void queueEditPatch(visibilitySaveKey(body), body).then((saved) => {
-    if (!saved || gen !== worldGen) return
-    flashButton(buttonId, done)
-    refreshPanel()
-  })
   clearSelection()
   applyLayerVisibility()
   refreshPanel()
+  // One key per object for Hide and Show, so a Show pressed before this saved replaces it rather than racing it.
+  const saved = await queueEditPatch(visibilitySaveKey(body), body)
+  if (saved && gen === worldGen) refreshPanel()
+  return saved
 }
-
-document.getElementById('edit-hide-object')?.addEventListener('click', () => {
-  const obj = editor.selectedObject
-  if (obj) hideObject(obj, 'edit-hide-object', 'Hidden')
-})
 
 /** The node `entry` names in a loaded scan, or null when its scan is not loaded. */
 function undoTargetNode(entry: UndoEntry): THREE.Object3D | null {
@@ -8375,36 +8163,22 @@ function undoTargetNode(entry: UndoEntry): THREE.Object3D | null {
 }
 
 /**
- * The Edit panel's Undo for object edits (TAM-14). It sits above the inspector, which a Delete closes. It waits while an
- * edit is on its way to the server: that edit is the newest, and it is on the stack only once the server has stored it.
+ * The top bar's Undo for this editor's changes to things (TAM-14). It waits while an edit is on its way to the server: that
+ * edit is the newest and it is on the stack only once the server has stored it.
  */
 function renderObjectUndo(): void {
-  const section = document.getElementById('object-undo-section')
   const button = document.getElementById('edit-undo-btn') as HTMLButtonElement | null
-  const note = document.getElementById('edit-undo-status')
-  if (!section || !button) return
+  if (!button) return
   const entry = objectUndo.newest()
-  section.hidden = !entry && !note?.textContent
   button.hidden = !entry
   if (!entry) return
   const node = undoTargetNode(entry)
   const label = node ? String(node.userData['label'] ?? '').trim() : ''
-  if (!entry.undoable) {
-    // The last change was to a Thing, which Undo cannot take back (./object-undo.ts): said so, and no older edit offered.
-    button.textContent = label ? `Can't undo ${entry.action}: ${label}` : `Can't undo ${entry.action}`
-    button.title = THING_UNDO_NOTE
-    button.disabled = true
-    return
-  }
-  button.title = ''
-  button.textContent = label ? `Undo ${entry.action}: ${label}` : `Undo ${entry.action}`
-  button.disabled = objectUndoBusy || editSaves.inFlight || editSaves.pendingCount > editSaves.refusedCount
-}
-
-function setObjectUndoNote(text: string): void {
-  const note = document.getElementById('edit-undo-status')
-  if (note) note.textContent = text
-  renderObjectUndo()
+  const what = label ? `${entry.action}: ${label}` : entry.action
+  // The last change was to a Thing, which Undo cannot take back (./object-undo.ts): said so and no older edit offered.
+  button.title = entry.undoable ? `${VIEW_COPY.undo} ${what}` : `Can't undo ${what}. ${THING_UNDO_NOTE}`
+  button.setAttribute('aria-label', entry.undoable ? button.title : `Can't undo ${what}`)
+  button.disabled = !entry.undoable || objectUndoBusy || editSaves.inFlight || editSaves.pendingCount > editSaves.refusedCount
 }
 
 /** Take back this editor's newest object edit (TAM-14). What is asked, and what is kept, is in ./object-undo.ts. */
@@ -8414,13 +8188,13 @@ async function undoObjectEdit(): Promise<void> {
   const node = undoTargetNode(entry)
   // The replay that draws the undo sets the object's stored moves again, so a move of it not saved yet would be lost.
   if (node && stitch?.isUnsaved(node)) {
-    setObjectUndoNote('This object has a move that is not saved. Save or discard it, then undo.')
+    sayUndo('This has a move that isn\'t saved. Press Done or Cancel, then undo.', 'err')
     return
   }
   const gen = worldGen
   const path = `/worlds/${encodeURIComponent(world.shareSlug)}/patches/revert`
   objectUndoBusy = true
-  setObjectUndoNote('Undoing…')
+  renderObjectUndo()
   try {
     await requestObjectRevert({
       post: (body) => fetch(withAccessToken(path), {
@@ -8438,7 +8212,7 @@ async function undoObjectEdit(): Promise<void> {
         // A selected object the undo changed shows its fields again. One the undo took away (an add) is let go.
         if (node && editor.selectedObject === node) {
           if (objectHidden(node)) clearSelection()
-          else syncEditPanel(node, false)
+          else syncThingForms(node)
         }
         applyLayerVisibility()
         renderWorldPanel()
@@ -8447,57 +8221,54 @@ async function undoObjectEdit(): Promise<void> {
       },
     }, entry, entry.moved && node ? loadedTransforms.get(node) : null)
     objectUndo.remove(entry.patchId)
-    if (gen === worldGen) setObjectUndoNote('Undone.')
+    if (gen === worldGen) sayUndo('Undone.')
   } catch (error) {
     if (gen !== worldGen) return
     if (undoLeavesStack(error)) objectUndo.remove(entry.patchId)
-    setObjectUndoNote(plainServerError(error, 'Could not undo. Try again.'))
+    sayUndo(plainServerError(error, 'Could not undo. Try again.'), 'err')
   } finally {
     objectUndoBusy = false
     renderObjectUndo()
   }
 }
 
-document.getElementById('edit-undo-btn')?.addEventListener('click', () => void undoObjectEdit())
-
-function setTransformMode(mode: 'translate' | 'rotate' | 'scale'): void {
-  // A scan's size is locked: its gizmo has no Scale. "Fix size" in the Edit panel is the one way to change it.
-  if (mode === 'scale' && stitch?.blocksScale()) return
-  transformControls?.setMode(mode)
-  const ids: Record<'translate' | 'rotate' | 'scale', string> = {
-    translate: 'transform-translate',
-    rotate: 'transform-rotate',
-    scale: 'transform-scale',
-  }
-  for (const [key, id] of Object.entries(ids)) {
-    document.getElementById(id)?.classList.toggle('active', key === mode)
-    document.getElementById(id)?.setAttribute('aria-pressed', String(key === mode))
-  }
+function sayUndo(message: string, kind: 'plain' | 'err' = 'plain'): void {
+  // The phone's 3D view says it itself.
+  if (DESK_ON) say({ message, kind })
 }
+
+document.getElementById('edit-undo-btn')?.addEventListener('click', () => void undoObjectEdit())
+window.addEventListener('keydown', (event) => {
+  if (!DESK_ON || event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || typing(event)) return
+  event.preventDefault()
+  if (!doing) void undoObjectEdit()
+})
 
 /** The name of what the gizmo would move, for the Move banner. */
 function moveName(object: THREE.Object3D): string {
   if (object.userData['scope'] === 'scan-root') return scanForObject(object)?.manifest.name || 'this scan'
-  return String(object.userData['label'] ?? '') || 'this object'
+  return thingTitle(String(object.userData['label'] ?? '')) || 'this object'
 }
 
 function initMoveMode(): void {
   const gizmo = transformControls
   if (!gizmo) return
-  const button = document.getElementById('btn-move')
+  const handles = floorHandles
   moveMode = createMoveMode({
-    gizmo,
+    gizmo: handles?.control ?? gizmo,
     canvas: renderer.domElement,
     viewport: document.getElementById('banner-slot')!,
     targetName: () => selectedTransformTarget ? moveName(selectedTransformTarget) : null,
     unsaved: () => (stitch?.unsaved() ?? []).map(moveName),
-    save: () => Promise.all((stitch?.unsaved() ?? []).map((object) =>
-      editSaves.save(`transform:${object.uuid}`, () => saveSelectedTransform(object)))),
+    save: () => Promise.all((stitch?.unsaved() ?? []).map(saveMove)),
     discard: () => { for (const object of stitch?.unsaved() ?? []) stitch?.restore(object) },
     saveProblem: () => editSaveState !== 'failed' ? null : editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY,
-    setMode: setTransformMode,
-    mode: () => gizmo.mode,
-    changed: (chosen) => button?.setAttribute('aria-pressed', String(chosen)),
+    setMode: (mode) => gizmo.setMode(mode),
+    mode: () => handles?.shown ? 'both' : gizmo.mode,
+    // Escape or the banner's Done ended it. On a computer Escape puts it back. The banner has its own buttons for that.
+    changed: (chosen) => { if (!chosen && doing) endMove(sheetLayout() ? 'leave' : 'back') },
+    // The right panel has the move. On a phone it is a sheet and closed the banner speaks for it.
+    said: () => movesSaving > 0 || (doing !== null && (!sheetLayout() || panels.rightOpen)),
   })
 }
 
@@ -8628,7 +8399,7 @@ function checkNextObject(scanId: string): void {
   reviewCursor.set(scanId, next)
   closeSheets()
   focusItem(items[next]!)
-  if (sheetLayout()) readyEditPanel()
+  pickPage('thing')
   updateHudInfo(`Check ${next + 1} of ${items.length}: ${itemDisplayLabel(items[next]!)}`)
 }
 
@@ -8644,7 +8415,7 @@ function healthAction(scan: ScanManifest, row: HealthRow): HealthAction | null {
   if (row.state === 'ok') return null
   if (row.id === 'objects' && row.state === 'check') return { label: 'Check next', icon: 'target', run: () => checkNextObject(scan.scanId) }
   if (row.id === 'placement') {
-    return { label: 'Move it', icon: 'move', run: () => { selectScan(scan.scanId, true, false); closeSheets(); moveMode?.enter('translate') } }
+    return { label: 'Move it', icon: 'move', run: () => startLineUp(scan.scanId) }
   }
   // Fix size cannot give a scan a unit its capture never had, so a unit problem is scanned again too.
   if ((row.id === 'capture' || row.id === 'photos' || row.id === 'scale') && row.state !== 'unknown') {
@@ -8789,6 +8560,7 @@ async function refreshWorldScans(): Promise<void> {
     // Patches other editors stored that no event brought (a socket refused or closed) are drawn with it.
     drawTakenWorld()
     knownProjects = projects
+    const previousProject = currentProject
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? currentProject
     // The stored frame is part of the Place that was just re-read, and the white pins are drawn from it, so they are
     // redrawn from it here. A phone that calibrates this Place while the editor is open stores the frame on the
@@ -8799,7 +8571,11 @@ async function refreshWorldScans(): Promise<void> {
     buildTimeline(world.scans)
     renderWorldPanel()
     if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
-    renderProjectHierarchyEditor()
+    // An upload can refresh this list while the person is filling in Place settings.
+    // Leave the fields alone when exactly the same Place revision comes back.
+    if (previousProject?.projectId !== currentProject?.projectId || previousProject?.updatedAt !== currentProject?.updatedAt) {
+      renderProjectHierarchyEditor()
+    }
     refreshPanel()
     stitch?.refresh()
     const fresh = world.scans.filter((scan) => !scanItems.has(scan.scanId))
@@ -8889,7 +8665,7 @@ function movedNodeBase(body: PatchBody): number | undefined {
 }
 
 /**
- * Queues `body` in the Edit panel's saves under `key` (a Hide or a Show), made against the revision drawn now: one drawn
+ * Queues `body` in the right panel's saves under `key` (a Hide or a Show), made against the revision drawn now: one drawn
  * while it waits came after the person chose it (./edit-bases.ts). Its revision goes once it is saved, or refused for
  * good; a save that only failed keeps it for the next try.
  */
@@ -8987,12 +8763,16 @@ function initStitchTools(): void {
       updateWorldHud()
     },
     styled: () => frameReference.apply(),
-    setTransformMode,
+    matchWith: () => (doing?.kind === 'lineup' ? doing.neighbour : undefined),
+    accepted: (name) => finishLineUp(name),
   })
   // "Match to neighbour" (G22): the server's match of the selected scan to the loaded scan it overlaps (./neighbour-match.ts).
   stitch.setNeighbourMatch(createServerNeighbourMatch({
     world: () => world,
-    loadedScan: (scanId) => loadedScans.get(scanId),
+    loadedScan: (scanId) => {
+      const loaded = loadedScans.get(scanId)
+      return loaded && { ...loaded, visible: scanId === selectedScanId || canMatchTo(scanId) }
+    },
     loadedScanIds: () => [...loadedScans.keys()],
     post: (path, body) => fetch(withAccessToken(path), {
       method: 'POST',
@@ -9179,7 +8959,11 @@ function photoObjects(scanId: string): PhotoObject[] {
     if (!label) continue
     const { facts, sources } = nodeFacts(node)
     const category = typeof facts.category === 'string' && facts.category ? facts.category : null
-    objects.push({ node, id: stableObjectId(node), label, category, categorySource: category ? sources.category ?? null : null })
+    const data = editor.getInspectorData(node)
+    objects.push({
+      node, id: stableObjectId(node), label, category, categorySource: category ? sources.category ?? null : null,
+      unsure: viewThingUnsure({ confidence: data.confidence, named: data.labelSource === 'user', byHand: data.origin === 'user' }),
+    })
   }
   return objects
 }
@@ -9195,8 +8979,23 @@ const photoInventory = createPhotoInventory({
   objects: photoObjects,
   // One URL token for a session's folder of keyframes in a shell, as the frame textures use (src/shared/url-token.ts).
   photoUrl: (rgbUrl) => signedMediaUrl(rgbUrl, accessToken, 'folder'),
-  save: (node, fields) => saveObjectFields(node, fields),
-  selectObject: (node) => selectEditableObject(node),
+  canEdit: () => true,
+  pickedId: () => (pickedPage() === 'thing' && selectedTransformTarget ? stableObjectId(selectedTransformTarget) : null),
+  chosen: dropPicked,
+  openThing: (node) => selectEditableObject(node),
+  compare(scanId, frame, stage) {
+    const loaded = loadedScans.get(scanId)
+    const pinhole = framePinhole(frame)
+    if (!loaded || !pinhole) return
+    comparing = { stage, pinhole }
+    glide.stop()
+    const view = frameViewpoint(frame, loaded.root)
+    camera.position.copy(view.position)
+    camera.up.set(0, 1, 0).applyQuaternion(view.quaternion)
+    controls.target.copy(view.target)
+    controls.update()
+    onResize()
+  },
   viewFrom(scanId, frame) {
     const loaded = loadedScans.get(scanId)
     if (!loaded) return
@@ -9212,23 +9011,13 @@ const photoInventory = createPhotoInventory({
     camera.updateProjectionMatrix()
     controls.target.copy(view.target)
     controls.update()
-    renderer.domElement.addEventListener('pointerdown', levelCamera, { once: true })
+    renderer.domElement.addEventListener('pointerdown', leavePhotoView, { once: true })
   },
   frameShown(scanId, frameId) {
     for (const [id, layers] of scanFrameLayers) layers.select(id === scanId ? frameId : null)
-    if (!frameId) {
-      levelCamera()
-      if (camera.fov !== VIEWER_FOV_DEG) {
-        camera.fov = VIEWER_FOV_DEG
-        camera.updateProjectionMatrix()
-      }
-    }
-  },
-  photoOpacity(value) {
-    for (const layers of scanFrameLayers.values()) {
-      const material = layers.selectedPhoto()?.material as THREE.MeshBasicMaterial | undefined
-      if (material) material.opacity = value
-    }
+    leavePhotoView()
+    if (frameId && picked !== 'thing') picked = null
+    drawPicked()
   },
   pointAt(scanId, frame, u, v) {
     const loaded = loadedScans.get(scanId)
@@ -9253,6 +9042,33 @@ const photoInventory = createPhotoInventory({
   filter: document.getElementById('photos-filter') as HTMLInputElement,
   viewer: document.getElementById('photo-viewer')!,
 })
+
+/** The photo the 3D view is lined up with, while one is faded into the other. */
+interface Comparing { stage: HTMLElement; pinhole: NonNullable<ReturnType<typeof framePinhole>> }
+let comparing: Comparing | null = null
+
+/** The lens of the photo on the page: its own field of view at its size there, about its own middle. */
+function aimAsPhoto(width: number, height: number, { stage, pinhole }: Comparing): void {
+  const box = stage.getBoundingClientRect()
+  const view = renderer.domElement.getBoundingClientRect()
+  if (box.height <= 0) return
+  camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan((pinhole.height / 2 / pinhole.fy) * (height / box.height)))
+  camera.setViewOffset(
+    width, height,
+    width / 2 - (box.left - view.left + box.width * (pinhole.cx / pinhole.width)),
+    height / 2 - (box.top - view.top + box.height * (pinhole.cy / pinhole.height)),
+    width, height,
+  )
+}
+
+/** Ends a look out of a photo: the view's own lens and upright. */
+function leavePhotoView(): void {
+  levelCamera()
+  if (!comparing && camera.fov === VIEWER_FOV_DEG) return
+  comparing = null
+  camera.fov = VIEWER_FOV_DEG
+  onResize()
+}
 
 /** Back to the orbit controls' own up (+Y), after looking out of a photo with its roll. */
 function levelCamera(): void {
@@ -9556,6 +9372,15 @@ function lookAt(box: Box): void {
   glide.to(fitPose(box, freeLens(), heading.x || heading.z ? heading : undefined))
 }
 
+/** Turns the view to one thing, as near as a person stands to it, from the side it is looked at now. */
+function faceThing(obj: THREE.Object3D): void {
+  glide.stop()
+  framed = null
+  controls.target.copy(new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3()))
+  camera.position.copy(controls.target).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-ITEM_FOCUS_DISTANCE_M))
+  controls.update()
+}
+
 /** A thing as the view's sheet reads it. */
 function viewThingOf(obj: THREE.Object3D): ViewThing {
   const data = editor.getInspectorData(obj)
@@ -9577,6 +9402,24 @@ function viewThingOf(obj: THREE.Object3D): ViewThing {
     metres: scale === 'metric' || scale === 'estimated-metric',
     capturedAt: loaded?.manifest.capturedAt ? Date.parse(loaded.manifest.capturedAt) || null : null,
     hidden: objectHidden(obj),
+  }
+}
+
+/** Where what is known of a thing comes from: the server that named it, the scan and the photo, its place in the scan and its id. */
+function thingDetails(obj: THREE.Object3D | null, thing: ViewThing): { named: string, found: string, position: string | null, id: string } {
+  const loaded = obj ? scanForObject(obj) : null
+  let position: string | null = null
+  if (obj && loaded) {
+    const local = loaded.root.worldToLocal(obj.getWorldPosition(new THREE.Vector3()))
+    position = positionFromStart(local.x, -local.z)
+  }
+  const frame = obj?.userData['frameIndex'] ?? obj?.userData['keyframeIndex']
+  return {
+    named: namedOn(roomServerName()),
+    found: foundIn(thing.capturedAt ?? null, Date.now(), typeof frame === 'number' ? frame : null),
+    position,
+    // The tag's own id: one the editor made up for a node without one leads with its scan's.
+    id: thingId(thing.id.replace(/^[^:]*:/, '')),
   }
 }
 
@@ -9736,26 +9579,38 @@ function lineUpPlan(): ReturnType<LineUpHost['plan']> {
   return { rooms, bounds: start.bounds }
 }
 
-/** The lined-up scan the room overlaps now, as the editor's match picks one; null when it overlaps none. */
-function lineUpNeighbour(): { scan: ScanManifest, room: string } | null {
+/** The scan this one overlaps now, of those `others` leaves, as the editor's match picks one; null when it overlaps none. */
+function overlapped(scan: ScanManifest | null, others: (scan: ScanManifest) => boolean): { scan: ScanManifest, room: string } | null {
   const current = world
-  const scan = lineUpScan()
-  const root = lineUpStart?.root
-  const moving = scan && root ? loadedScans.get(scan.scanId) : undefined
+  const moving = scan ? loadedScans.get(scan.scanId) : undefined
   if (!current || !scan || !moving?.loaded) return null
   const footprint = footprintOf(moving.root, moving.points)
   if (!footprint) return null
-  const others: NeighbourCandidate[] = []
+  const near: NeighbourCandidate[] = []
   for (const other of current.scans) {
-    if (other.scanId === scan.scanId || !scanLinedUp(other, current)) continue
+    if (other.scanId === scan.scanId || !others(other)) continue
     const loaded = loadedScans.get(other.scanId)
     const box = loaded?.loaded ? footprintOf(loaded.root, loaded.points) : null
-    if (box) others.push({ scan: other, footprint: box })
+    if (box) near.push({ scan: other, footprint: box })
   }
-  const chosen = chooseNeighbour({ scan, footprint }, others)
+  const chosen = chooseNeighbour({ scan, footprint }, near)
   if (!chosen || sharedFloor(footprint, chosen.footprint) <= 0) return null
   const neighbour = current.scans.find((candidate) => candidate.scanId === chosen.scan.scanId)
   return neighbour ? { scan: neighbour, room: roomNameOf(neighbour) } : null
+}
+
+/** The lined-up scan the line-up page's room overlaps now. */
+function lineUpNeighbour(): { scan: ScanManifest, room: string } | null {
+  const current = world
+  return lineUpStart && current ? overlapped(lineUpScan(), (scan) => scanLinedUp(scan, current)) : null
+}
+
+/** Whether a scan can be matched to: one in the view that is lined up, or any in the view when none is. */
+function canMatchTo(scanId: string): boolean {
+  const current = world
+  if (!current || !scanRendered(loadedScans.get(scanId))) return false
+  const linedUp = (scan: ScanManifest | undefined): boolean => Boolean(scan && scanLinedUp(scan, current) && loadedScans.get(scan.scanId)?.loaded)
+  return linedUp(current.scans.find((scan) => scan.scanId === scanId)) || !current.scans.some((scan) => scan.scanId !== selectedScanId && linedUp(scan))
 }
 
 /** Puts the scan at `matrix` as the editor's unsaved move. */
@@ -10088,6 +9943,8 @@ function placeBox(): Box | null {
  * step to the browser's history, which Back and a reload leave out.
  */
 function goToRoom(id: string | null, remember = true): void {
+  endMove('back')
+  photoInventory.close()
   const listed = id === null ? null : panelState().rooms.find((room) => room.id === id)
   if (listed === undefined) return
   if (listed?.floor) showFloor(listed.floor)
@@ -10096,8 +9953,9 @@ function goToRoom(id: string | null, remember = true): void {
   const moved = id !== homePicked
   if (remember && moved) placeHistory.visitRoom(id)
   openedRow = null
+  picked = null
   pickHomeRoom(id)
-  if (room) selectScan(room.scanIds[0]!, false, false, false)
+  if (room) selectScan(room.scanIds[0]!, false)
   if (moved) {
     if (remember) panels.letGo()
     switchSidebarTab(id === null ? 'rooms' : 'things', false)
@@ -10143,12 +10001,12 @@ async function downloadRoom(scan: ScanManifest): Promise<void> {
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
   } catch {
-    showToast(document, { message: cantReach(roomServerName()), kind: 'err' })
+    say({ message: cantReach(roomServerName()), kind: 'err' })
   }
 }
 
-/** Writes the place's rooms on the place as the server has it. Resolves with why it didn't, or null. */
-async function saveAreas(change: (areas: readonly PlaceArea[]) => PlaceArea[], again: boolean): Promise<string | null> {
+/** Writes a change on the place as the server has it. Resolves with why it didn't, or null. */
+async function savePlace(change: (base: Project) => Project, again: boolean): Promise<string | null> {
   const place = currentProject
   if (!place) return ROOM_COPY.notSaved
   const { access, ...kept } = place
@@ -10157,17 +10015,24 @@ async function saveAreas(change: (areas: readonly PlaceArea[]) => PlaceArea[], a
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(update),
   }).catch(() => null)
-  const next = (base: Project): Project => ({ ...base, areas: change(base.areas ?? []) })
   // A removal isn't made again on a place that changed since it was asked about.
-  const response = again ? await putPlaceChange(send, kept, next) : await send({ ...next(kept), expectedUpdatedAt: place.updatedAt })
+  const response = again ? await putPlaceChange(send, kept, change) : await send({ ...change(kept), expectedUpdatedAt: place.updatedAt })
   const saved = response ? await readCreatedPlace(response) : null
   if (!saved?.ok) return ROOM_COPY.notSaved
   if (currentProject?.projectId !== place.projectId) return null
   currentProject = { ...saved.place, ...(access ? { access } : {}) }
   knownProjects = knownProjects.map((project) => (project.projectId === place.projectId ? currentProject! : project))
+  if (world) world.name = currentProject.name
+  document.title = `${currentProject.name} - Spatial Editor`
+  renderPlaceMenu()
+  renderProjectHierarchyEditor()
   drawHomeLabels()
   refreshPanel()
   return null
+}
+
+function saveAreas(change: (areas: readonly PlaceArea[]) => PlaceArea[], again: boolean): Promise<string | null> {
+  return savePlace((base) => ({ ...base, areas: change(base.areas ?? []) }), again)
 }
 
 function renameRoom(area: PlaceArea): void {
@@ -10183,7 +10048,7 @@ function renameRoom(area: PlaceArea): void {
 
 async function removeRoom(area: PlaceArea): Promise<void> {
   if (currentProject?.areas?.some((one) => one.parentAreaId === area.areaId)) {
-    showToast(document, { message: 'This room has other areas in it. Move them first.', kind: 'err' })
+    say({ message: 'This room has other areas in it. Move them first.', kind: 'err' })
     return
   }
   const yes = await askSheet({
@@ -10196,7 +10061,7 @@ async function removeRoom(area: PlaceArea): Promise<void> {
   if (yes !== true) return
   if (homePicked === area.areaId) goToRoom(null)
   const problem = await saveAreas((areas) => areas.filter((one) => one.areaId !== area.areaId), false)
-  showToast(document, { message: problem ?? roomRemoved(area.name), kind: problem ? 'err' : 'ok' })
+  say({ message: problem ?? roomRemoved(area.name), kind: problem ? 'err' : 'ok' })
 }
 
 /** With the panel closed, the corner of the view says which room this is, with the way back to the whole place. */
@@ -10213,12 +10078,875 @@ function showRoomHere(id: string | null): void {
   todo.textContent = room.scans === 0 ? PANEL_COPY.scan : ROOM_COPY.lineUp
   todo.onclick = () => {
     if (room.scans === 0) openAddRoom(room)
-    else switchSidebarTab('edit')
+    else startRoomLineUp(room.id)
   }
   const apart = document.getElementById('room-here-apart')!
   apart.hidden = room.linedUp || room.scans === 0
   apart.textContent = ROOM_COPY.notLinedUp
 }
+
+// ─── What is picked and the right panel that says it (wave 30, 0005) ────────
+
+type Picked = 'thing' | 'scan' | 'place'
+
+/** A thing as somebody picked it: in the view, in a list, or both. One whose scan's 3D file isn't here has a row alone. */
+interface PickedThing {
+  node: THREE.Object3D | null
+  row: CatalogueRow | null
+}
+
+/** A move under way: a thing along the floor, or a room's scan lined up by hand. Done keeps it and Cancel puts it back. */
+interface Doing {
+  kind: 'move' | 'lineup'
+  /** The thing's name, or the room's. */
+  name: string
+  scanId: string
+  /** The size the thing was scanned at, which is 100%. */
+  scale0: number
+  /** The room the view was in, the scan's see-through and what was picked, to go back to. */
+  room: string | null
+  ghost: boolean
+  from: Picked | null
+  /** The room the one being lined up lies over, which Match fits it to. */
+  neighbour: string | null
+}
+
+function pickedThing(): PickedThing | null {
+  const target = selectedTransformTarget
+  const node = target && target.userData['scope'] !== 'scan-root' ? target : null
+  const state = panelState()
+  const row = state.picked === null ? null : state.rows.get(state.picked) ?? null
+  return node || row ? { node, row } : null
+}
+
+/** What the right panel says now, or null for no panel. */
+function pickedPage(): PickedPage | null {
+  if (doing) return doing.kind
+  if (picked === 'thing' && pickedThing()) return 'thing'
+  if (photoInventory.openPhoto) return 'photo'
+  if (picked === 'scan' && selectedScanId) return 'scan'
+  return picked === 'place' ? 'place' : null
+}
+
+/** Opens the panel on what was picked. On a phone its sheet covers the view, so only `sheet` brings it up. */
+function pickPage(page: Picked, sheet = false): void {
+  if (!DESK_ON) return
+  picked = page
+  drawPicked(sheet)
+}
+
+function openScan(scanId: string, focus = true): void {
+  endMove('back')
+  photoInventory.close()
+  openedRow = null
+  selectScan(scanId, false)
+  pickPage('scan', true)
+  // Once the panel is open, so the scan is in the middle of what is left of the view.
+  const box = focus ? scansBox([scanId]) : null
+  if (box) lookAt(box)
+}
+
+function openPlacePage(): void {
+  endMove('back')
+  photoInventory.close()
+  pickPage('place', true)
+}
+
+/** Lets go of a picked thing or scan. The scan stays the one the lists and the jobs are about. */
+function dropPicked(): void {
+  picked = null
+  openedRow = null
+  if (!selectedTransformTarget || selectedTransformTarget.userData['scope'] === 'scan-root') return
+  if (selectedScanId && loadedScans.get(selectedScanId)?.loaded) selectScan(selectedScanId, false)
+  else clearSelection()
+}
+
+/** One step back: the move, then the thing, then the photo behind it, then the page. */
+function letGoOfPicked(): void {
+  const page = pickedPage()
+  if (page === 'move' || page === 'lineup') {
+    cancelMove()
+    return
+  }
+  if (page === 'photo') photoInventory.close()
+  else dropPicked()
+  photoInventory.refresh()
+  drawPicked()
+}
+
+let pickedDraw = 0
+/** The panel again once this round of changes is in: a place that loads makes hundreds. */
+function schedulePicked(): void {
+  if (pickedPanel) pickedDraw ||= requestAnimationFrame(() => drawPicked())
+}
+
+function drawPicked(sheet = false): void {
+  if (!pickedPanel) return
+  cancelAnimationFrame(pickedDraw)
+  pickedDraw = 0
+  const page = pickedPage()
+  const view = page ? pageView(page) : null
+  pickedPanel.show(view)
+  const onSheets = sheetLayout()
+  // On a phone the sheet stays down and a button at the foot of the view names what is picked.
+  const reopen = document.getElementById('details-reopen-tab') as HTMLButtonElement
+  reopen.hidden = !onSheets || view === null
+  reopen.querySelector('span')!.textContent = view?.title ?? ''
+  if (view === null) panels.setRight(false)
+  else if (sheet || !onSheets) panels.setRight(true)
+}
+
+function pageView(page: PickedPage): PickedView | null {
+  switch (page) {
+    case 'thing': return thingPage(pickedThing()!)
+    case 'move': return movePage()
+    case 'lineup': return lineUpPage()
+    case 'photo': return photoPage()
+    case 'scan': return scanPage()
+    default: return placePage()
+  }
+}
+
+/** Each thing's picture, read once: the photo's crop the scan kept of it. Null for one seen without a camera. */
+const thingPictures = new Map<string, Promise<string | null>>()
+function thingPicture(node: THREE.Object3D): Promise<string | null> {
+  const key = `${scanForObject(node)?.manifest.scanId} ${stableObjectId(node)}`
+  let picture = thingPictures.get(key)
+  if (!picture) {
+    picture = objectCrop(node).then((blob) => (blob ? URL.createObjectURL(blob) : null), () => null)
+    thingPictures.set(key, picture)
+  }
+  return picture
+}
+
+function forgetThingPictures(): void {
+  for (const picture of thingPictures.values()) void picture.then((url) => { if (url) URL.revokeObjectURL(url) })
+  thingPictures.clear()
+}
+
+/** A thing from its row alone, as the panel reads one in the view. */
+function rowThing(row: CatalogueRow): ViewThing {
+  const shown = panelThing(row, NO_ROOM_ID)
+  return {
+    id: row.item.id,
+    name: shown.name,
+    label: row.item.label,
+    ...(shown.description ? { description: shown.description } : {}),
+    ...(row.item.confidence === null ? {} : { confidence: row.item.confidence }),
+    named: row.catalogue.userLabel !== null,
+    byHand: row.item.origin === 'user',
+    metres: false,
+    hidden: false,
+  }
+}
+
+function thingRecord(node: THREE.Object3D): ThingRecord {
+  const { dimensions, aiLabel, confidence, origin } = editor.getInspectorData(node)
+  const loaded = scanForObject(node)
+  return {
+    size: node.userData['dimensionsBasis'] === 'marker' ? null : dimensions ?? null,
+    // The GLB exporter's flag. GLTFLoader copies a node's extras into userData.
+    estimated: node.userData['dimensionsEstimated'] === true,
+    // The rule the distance tool reads a length by (./measure.ts).
+    scale: classifyPointScale({ reconstruction: false, scan: loaded?.manifest, rootScale: loaded?.root.getWorldScale(new THREE.Vector3()) ?? null }),
+    ai: aiLabel ?? null,
+    confidence: confidence ?? null,
+    origin: origin ?? null,
+  }
+}
+
+function thingPage({ node, row }: PickedThing): PickedView {
+  const scan = (node ? scanForObject(node)?.manifest : world?.scans.find((one) => one.scanId === row!.item.scanId)) ?? null
+  const seenIn = row?.catalogue.scanIds ?? (scan ? [scan.scanId] : [])
+  const times = (world?.scans ?? []).filter((one) => seenIn.includes(one.scanId)).map((one) => Date.parse(one.capturedAt ?? '')).filter(Number.isFinite)
+  const thing: ViewThing = { ...(node ? viewThingOf(node) : rowThing(row!)), capturedAt: times.length > 0 ? Math.max(...times) : null }
+  const id = node ? stableObjectId(node) : null
+  const photos = scan && id ? photoInventory.seeing(scan.scanId, id) : []
+  const known = row ? thingPhotos.get(row.item.id)?.photo : null
+  const rename = (): void => renameThing(thing)
+  const remove = (): void => void removeThing({ node, row }, thing.name)
+  const { named, found, position, id: recorded } = thingDetails(node, thing)
+  document.getElementById('thing-record')!.replaceChildren(...[...(node ? recordLines(thingRecord(node)) : []), named, found, position, recorded].flatMap((line) => (line ? [h(document, 'p', '', {}, [line])] : [])))
+  document.getElementById('thing-by-numbers')!.hidden = !node
+  document.getElementById('thing-more')!.hidden = !node
+  const room = scan ? roomNameOf(scan) : null
+  return {
+    page: 'thing',
+    key: thing.id,
+    title: thingPanelTitle(thing),
+    where: thingWhere(room === HOME_COPY.noRoom ? null : room, currentProject?.name ?? null),
+    top: thingParts({
+      thing,
+      canEdit: true,
+      now: Date.now(),
+      scans: seenIn.length,
+      photos: id ? photos.length : null,
+      seePhotos: () => {
+        switchSidebarTab('photos')
+        photoInventory.focusObject(scan!.scanId, { id: id!, label: thing.name })
+      },
+      // With its photo over the view already, the panel doesn't show it again.
+      photo: photoInventory.openPhoto ? null : node && hasCrop(node) ? {
+        read: () => thingPicture(node),
+        open: scan && photos.length > 0 ? () => photoInventory.show(scan.scanId, photos[0]!) : null,
+      } : known ? { read: () => homePanelHost.photo(known), open: null } : null,
+      notes: node ? String(editor.getTagInfo(node)?.notes ?? editor.getInspectorData(node).notes ?? '') : null,
+      editNote: openNoteForm,
+      addBrand: node ? openBrand : null,
+      yes: () => void saveThingName({ node, row }, thing.label || thing.name).then(sayIfNot),
+      rename,
+      remove,
+    }),
+    foot: viewThingUnsure(thing) ? [] : [
+      ...(node ? [{ id: 'thing-move', word: PICKED_COPY.move, icon: 'move' as const, run: startMove }] : []),
+      { id: 'thing-rename', word: VIEW_COPY.rename, icon: 'pencil', run: rename },
+      { id: 'thing-remove', word: VIEW_COPY.remove, icon: 'trash-2', look: 'danger', run: remove },
+    ],
+  }
+}
+
+/** A toast in the middle of what the panels leave of the view, over its tools. */
+function say(options: ToastOptions): void {
+  const { element } = showToast(document, { above: document.getElementById('view-dock')!, ...options })
+  const { left, right } = panels.cover()
+  element.style.setProperty('--ed-shift', `${(left - right) / 2}px`)
+}
+
+/** Says why something didn't save. */
+function sayIfNot(problem: string | null): void {
+  if (problem) say({ message: problem, kind: 'err' })
+}
+
+function openNoteForm(): void {
+  const form = document.getElementById('thing-note') as HTMLFormElement
+  form.hidden = false
+  document.getElementById('edit-notes')!.focus()
+}
+
+function openBrand(): void {
+  const more = document.getElementById('thing-more') as HTMLDetailsElement
+  more.open = true
+  document.getElementById('details-input-brand')?.focus()
+}
+
+function renameThing(thing: ViewThing): void {
+  const about = pickedThing()
+  if (!about) return
+  askText({
+    title: VIEW_COPY.rename,
+    label: VIEW_COPY.name,
+    value: thing.name,
+    action: VIEW_COPY.save,
+    missing: 'Give the thing a name.',
+    suggestions: [...TAG_MENU_LABELS, ...labelOptions([...panelState().rows.values()].map((row) => row.catalogue)).filter((label) => !TAG_MENU_LABELS.includes(label))],
+    save: (name) => saveThingName(about, name),
+    // Only a name somebody gave can be taken back.
+    ...(thing.named && !thing.byHand ? { other: { word: PICKED_COPY.aiName, run: () => saveThingName(about, null) } } : {}),
+  })
+}
+
+function staleUndo(): void {
+  say({ message: 'The edit has changed. Check the latest edit before undoing.', kind: 'info' })
+}
+
+async function removeThing({ node, row }: PickedThing, name: string): Promise<void> {
+  const gen = worldGen
+  const before = objectUndo.newest()
+  const inView = photoInventory.openPhoto !== null
+  const gone = { scope: 'object' as const, targetId: row?.item.id ?? '', scanId: row?.item.scanId, visible: false }
+  const targetId = node ? stableObjectId(node) : gone.targetId
+  const scanId = node ? scanForObject(node)?.manifest.scanId : gone.scanId
+  const saved = node ? await hideObject(node) : await queueEditPatch(visibilitySaveKey(gone), gone)
+  if (gen !== worldGen) return
+  picked = null
+  openedRow = null
+  if (inView) photoInventory.refresh()
+  refreshPanel()
+  if (!saved) return
+  // A thing's removal is this editor's own edit, which Undo takes back.
+  const undo = objectUndo.forToast(before, targetId, scanId ?? null, 'delete', () => void undoObjectEdit(), staleUndo)
+  say({ message: thingRemoved(name), kind: 'ok', ...(undo ? { action: { label: VIEW_COPY.undo, run: undo } } : {}) })
+}
+
+// ---- moving
+
+/** The corners of what is being moved, in the scene: its measured box, or the box round what is drawn of it. */
+function movingCorners(): THREE.Vector3[] | null {
+  const target = selectedTransformTarget
+  if (!target) return null
+  const box = target.userData['scope'] === 'scan-root' ? scansBox([scanForObject(target)?.manifest.scanId ?? '']) : null
+  if (box) return boxCorners(new THREE.Vector3(...box.min), new THREE.Vector3(...box.max), new THREE.Matrix4())
+  const extent = target.userData['boxExtent'] as Aabb | undefined
+  if (extent && hasMeasuredBox(target.userData)) {
+    target.updateWorldMatrix(true, false)
+    return boxCorners(extent.min, extent.max, target.matrixWorld)
+  }
+  const drawn = new THREE.Box3().setFromObject(target)
+  return drawn.isEmpty() ? null : boxCorners(drawn.min, drawn.max, new THREE.Matrix4())
+}
+
+function startMove(): void {
+  const node = pickedThing()?.node
+  const scan = node ? scanForObject(node) : null
+  if (!node || !scan || !floorHandles || doing) return
+  const onPhoto = photoInventory.openPhoto !== null
+  doing = {
+    kind: 'move', name: viewThingOf(node).name, scanId: scan.manifest.scanId, scale0: loadedTransforms.get(node)?.scale?.x ?? node.scale.x,
+    room: homePicked, ghost: false, from: picked, neighbour: null,
+  }
+  photoInventory.close()
+  if (onPhoto) faceThing(node)
+  floorHandles.show()
+  moveMode?.enter('translate')
+  closeSheets()
+  updateTransformReadout()
+  drawPicked()
+}
+
+/** Lines a room up by hand, on the scan it stands on. */
+function startRoomLineUp(roomId: string): void {
+  const scanId = deskRooms().find((entry) => entry.room.id === roomId)?.scanIds[0]
+  if (scanId) startLineUp(scanId)
+  else say({ message: PICKED_COPY.notBuilt, kind: 'err' })
+}
+
+function startLineUp(scanId: string): void {
+  const loaded = loadedScans.get(scanId)
+  if (!loaded?.loaded || !scanRendered(loaded) || !floorHandles || !stitch) {
+    say({ message: PICKED_COPY.notBuilt, kind: 'err' })
+    return
+  }
+  endMove('back')
+  const room = homePicked
+  const from = picked
+  // The other rooms are what it is lined up with.
+  goToRoom(null, false)
+  selectScan(scanId, false)
+  doing = { kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, neighbour: null }
+  stitch.setSeeThrough(scanId, true)
+  floorHandles.show()
+  moveMode?.enter('translate')
+  closeSheets()
+  readMatch()
+  drawPicked()
+  const place = placeBox()
+  const moving = scansBox([scanId])
+  if (!place || !moving) return
+  framed = null
+  framedCover = panels.cover()
+  onResize()
+  const both = { min: place.min.map((n, i) => Math.min(n, moving.min[i]!)), max: place.max.map((n, i) => Math.max(n, moving.max[i]!)) } as Box
+  glide.to(fitPose(both, freeLens(), { x: 0, z: -1 }, FROM_ABOVE_DEG))
+}
+
+/** A room is lined up by its name and a scan in none by its own. */
+function lineUpName(scan: ScanManifest): string {
+  const room = roomNameOf(scan)
+  return room === HOME_COPY.noRoom ? scanTitle(scan) : room
+}
+
+/** Works out again which room Match would fit this one to: a drag or a nudge ended. */
+function readMatch(): void {
+  if (doing?.kind !== 'lineup') return
+  const scanId = doing.scanId
+  doing.neighbour = overlapped(world?.scans.find((scan) => scan.scanId === scanId) ?? null, (scan) => canMatchTo(scan.scanId))?.room ?? null
+  document.getElementById('line-up-match-note')!.textContent = doing.neighbour ? PICKED_COPY.matchFits : PICKED_COPY.matchNeeds
+  stitch?.refresh()
+}
+
+/** Ends a move: `back` puts the thing where it was and `leave` keeps it where it is, not saved. */
+function endMove(how: 'back' | 'leave'): void {
+  const ended = doing
+  if (!ended) return
+  const target = selectedTransformTarget
+  if (how === 'back') floorHandles?.cancelDrag()
+  doing = null
+  floorHandles?.hide()
+  moveMode?.exit()
+  if (how === 'back' && target && stitch?.isUnsaved(target)) stitch.restore(target)
+  if (ended.kind === 'lineup') stitch?.setSeeThrough(ended.scanId, ended.ghost)
+  drawPicked()
+}
+
+/** Cancel and Escape: everything is as it was when the move began. */
+function cancelMove(): void {
+  const ended = doing
+  endMove('back')
+  if (ended?.kind !== 'lineup') return
+  goToRoom(ended.room, false)
+  if (ended.from === 'scan') openScan(ended.scanId, false)
+}
+
+/** The thing being moved went from the view, or its place did. */
+function letGoOfMove(): void {
+  endMove('leave')
+}
+
+function saveMove(target: THREE.Object3D): Promise<boolean> {
+  return editSaves.save(moveKey(target), () => saveSelectedTransform(target))
+}
+
+/** Done: saves the move and closes the panel. */
+async function keepMove(): Promise<void> {
+  const ended = doing
+  const target = selectedTransformTarget
+  if (!ended || !target) return
+  const moved = stitch?.isUnsaved(target) === true
+  if (ended.kind === 'lineup') {
+    finishLineUp(null, moved ? () => saveMove(target) : null)
+    return
+  }
+  const before = objectUndo.newest()
+  const undoTo = moved ? stitch?.savedMatrix(target) : undefined
+  endMove('leave')
+  if (!moved) return
+  dropPicked()
+  drawPicked()
+  const gen = worldGen
+  if (!await savingMove(saveMove(target)) || gen !== worldGen) return
+  // A thing seen in other scans moved with it there, which Undo takes back by moving it again (./object-undo.ts).
+  // Offline saves may have no server patch. Their local undo must not overwrite a later move.
+  const saved = matrixOf(target)
+  const undo = objectUndo.forToast(before, stableObjectId(target), ended.scanId, 'move', () => void undoObjectEdit(), staleUndo)
+    ?? (objectUndo.newest() === before && undoTo && (() => {
+      if (gen !== worldGen || objectUndo.newest() !== before || !scanForObject(target) ||
+          matrixOf(target).some((n, i) => n !== saved[i])) return staleUndo()
+      applyMatrix(target, undoTo)
+      updateTransformReadout()
+      void savingMove(saveMove(target))
+    }))
+  say({ message: thingMoved(ended.name), kind: 'ok', ...(undo ? { action: { label: VIEW_COPY.undo, run: undo } } : {}) })
+}
+
+/** The banner says nothing of a move that is on its way. */
+async function savingMove(saving: Promise<boolean>): Promise<boolean> {
+  movesSaving += 1
+  moveMode?.sync()
+  try {
+    return await saving
+  } finally {
+    movesSaving -= 1
+    moveMode?.sync()
+  }
+}
+
+/** A room is lined up, by hand (`save`) or with the room a match fitted it to, which the match saved: back to the whole place. */
+function finishLineUp(matched: string | null, save: (() => Promise<boolean>) | null = null): void {
+  const ended = doing
+  if (ended?.kind !== 'lineup') return
+  endMove('leave')
+  if (ended.room !== null) placeHistory.visitRoom(null)
+  goToRoom(null, false)
+  if (!save && matched === null) return
+  const gen = worldGen
+  void savingMove(save ? save() : Promise.resolve(true)).then((saved) => {
+    if (!saved || gen !== worldGen) return
+    refreshPanel()
+    say({
+      message: matched === null ? placedByHand(ended.name) : linedUpWith(ended.name, matched),
+      kind: 'ok',
+      action: { label: VIEW_COPY.undo, run: () => void stitch?.undoLast(ended.scanId).then((problem) => {
+        refreshPanel()
+        sayIfNot(problem)
+      }) },
+    })
+  })
+}
+
+/** An arrow key, or a Nudge button: 10 cm towards that side of the screen. */
+function nudge(way: ScreenWay): void {
+  const target = selectedTransformTarget
+  const scan = target ? scanForObject(target) : null
+  if (!doing || !target || !scan) return
+  const by = screenWay(camera.quaternion, doing.kind === 'move' ? scan.root.getWorldQuaternion(new THREE.Quaternion()) : null, way)
+  const right = by.right * ARROW_STEP_M
+  const ahead = by.ahead * ARROW_STEP_M
+  if (doing.kind === 'lineup') {
+    stitch?.moveAttached(movedBy(matrixOf(target), { shift: { x: right, z: -ahead } }))
+    readMatch()
+    return
+  }
+  stepInScan(scan.root, target, { right, ahead })
+  transformControls?.dispatchEvent({ type: 'objectChange' })
+}
+
+function turnRoomBy(yawDeg: number): void {
+  const target = selectedTransformTarget
+  const box = doing?.kind === 'lineup' && target ? scansBox([doing.scanId]) : null
+  if (!target || !box) return
+  stitch?.moveAttached(movedBy(matrixOf(target), { yawDeg, about: { x: (box.min[0] + box.max[0]) / 2, z: (box.min[2] + box.max[2]) / 2 } }))
+  readMatch()
+}
+
+function movePage(): PickedView {
+  return {
+    page: 'move',
+    key: doing!.name,
+    title: moveTitle(doing!.name),
+    where: MOVE_HINT,
+    top: [],
+    held: true,
+    foot: moveFoot(),
+  }
+}
+
+function moveFoot(): PickedView['foot'] {
+  return [
+    { id: 'move-done', word: VIEW_COPY.done, look: 'fill', run: () => void keepMove() },
+    { id: 'move-cancel', word: VIEW_COPY.cancel, run: cancelMove },
+  ]
+}
+
+function lineUpPage(): PickedView {
+  document.getElementById('line-up-ghost')!.textContent = `See through ${doing!.name}`
+  return { page: 'lineup', key: doing!.scanId, title: lineUpTitle(doing!.name), where: lineUpHint(doing!.name), top: [], held: true, foot: moveFoot() }
+}
+
+/** The move page's five numbers follow the thing. One being typed is left alone. */
+function syncMoveNumbers(): void {
+  const node = selectedTransformTarget
+  const root = node ? scanForObject(node)?.root : null
+  if (doing?.kind !== 'move' || !node || !root) return
+  const numbers = readMoveNumbers(root, node, anchorOf(node), doing.scale0)
+  for (const input of document.querySelectorAll<HTMLInputElement>('#move-numbers input')) {
+    if (document.activeElement === input) continue
+    const which = input.dataset['move'] as MoveNumber
+    input.value = String(Number(numbers[which].toFixed(which === 'turn' || which === 'size' ? 1 : 2)) || 0)
+  }
+}
+
+// ---- a photo, a scan and the place
+
+/** "Not sure (54%)" for a thing the AI isn't sure of, or what it says the thing is. */
+function thingLine(thing: ViewThing): string | undefined {
+  return viewThingUnsure(thing) ? howSure(thing.confidence ?? 0, true) : thing.description
+}
+
+function photoPage(): PickedView | null {
+  const photo = photoInventory.page()
+  if (!photo) return null
+  const at = Date.parse(world?.scans.find((scan) => scan.scanId === photo.scanId)?.capturedAt ?? '')
+  document.getElementById('photo-taken-line')!.textContent = photo.taken
+  return {
+    page: 'photo',
+    key: photo.scanId,
+    title: photoTitle(photo.number, photo.count),
+    where: photoWhere(photo.room, Number.isFinite(at) ? at : null, Date.now()),
+    top: [
+      { kind: 'group', title: PICKED_COPY.thingsInIt },
+      ...(photo.things.length === 0 ? [{ kind: 'text' as const, text: PICKED_COPY.nothingInIt }] : photo.things.map(({ node }) => {
+        const thing = viewThingOf(node)
+        return {
+          kind: 'row' as const, key: thing.id, title: thingPanelTitle(thing), ...(thingLine(thing) ? { sub: thingLine(thing)! } : {}),
+          photo: () => thingPicture(node), run: () => selectEditableObject(node),
+        }
+      })),
+      { kind: 'group', title: PICKED_COPY.in3d },
+      { kind: 'row', key: 'look', title: PICKED_COPY.whereTaken, sub: PICKED_COPY.whereTakenMore, action: { id: 'photo-look', word: PICKED_COPY.look, run: photo.look } },
+      { kind: 'fade', label: PICKED_COPY.seeThrough, value: photo.fade, set: photo.setFade },
+    ],
+    foot: [],
+  }
+}
+
+/** A scan by when it was made, as the phone lists them, or by its name when nothing says when. */
+function scanTitle(scan: ScanManifest): string {
+  const at = Date.parse(scan.capturedAt ?? '')
+  return Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename
+}
+
+function scanPage(): PickedView | null {
+  const current = world
+  const scan = current?.scans.find((one) => one.scanId === selectedScanId)
+  if (!current || !scan) return null
+  const linedUp = scanLinedUp(scan, current)
+  const doubts = objectDoubts(scan.scanId).filter((doubt) => doubt.findings.some((finding) => finding.severity !== 'info')).length
+  const here = loadedScans.get(scan.scanId)?.loaded === true
+  document.getElementById('scan-details-now')!.textContent = [scan.name || scan.filename, scan.notes].filter(Boolean).join('. ')
+  drawScanRooms(scan)
+  document.getElementById('scan-line-up')!.hidden = !here
+  document.getElementById('scan-download-glb')!.hidden = !here
+  return {
+    page: 'scan',
+    key: scan.scanId,
+    title: scanTitle(scan),
+    where: scanWhereLine(roomNameOf(scan), inventoryItems(scan.scanId).length),
+    top: [
+      { kind: 'pills', pills: [
+        linedUp ? { word: ROOM_COPY.linedUp, look: 'ok' } : { word: ROOM_COPY.notLinedUp, look: 'warn' },
+        ...(doubts > 0 ? [{ word: thingsToCheck(doubts), look: 'warn' as const, run: () => checkNextObject(scan.scanId) }] : []),
+      ] },
+      ...(here ? [] : [{ kind: 'text' as const, text: PICKED_COPY.notBuilt }]),
+      ...(stages ? makeParts({
+        rows: makeRows(stages, current.jobs, { scanId: scan.scanId, filename: scan.filename, capturedAt: null, things: null, upload: null, built: here }, walkWithoutPhotos(scan)),
+        server: roomServerName(),
+        canEdit: true,
+        now: Date.now(),
+        madeAt: (kind) => madeAt(kind, current.jobs, scan.scanId),
+        shown: (kind) => madeShown(kind, scan.scanId),
+        make: (row) => void makeMore(row),
+        show: (kind) => showMade(kind, scan.scanId),
+      }) : []),
+      { kind: 'group', title: PICKED_COPY.thisScan },
+    ],
+    foot: [{ id: 'scan-delete', word: ROOM_COPY.deleteScan, icon: 'trash-2', look: 'danger', run: () => void removeScanFromServer(scan, scanTitle(scan)) }],
+  }
+}
+
+/** Queues what makes one of them from the picked scan. */
+async function makeMore(row: MakeRow): Promise<void> {
+  try {
+    if (row.kind === 'floorPlan') await queueFloorPlanJob()
+    else if (row.job) await queueJob(row.job)
+    renderWorldPanel()
+    setTimeout(() => void refreshJobs(), 1000)
+  } catch (error) {
+    sayIfNot(plainServerError(error, `${cantReach(roomServerName())} ${ROOM_COPY.notSaved}`))
+  }
+  refreshPanel()
+}
+
+function madeShown(kind: MakeKind, scanId: string): boolean {
+  switch (kind) {
+    case 'model': return lingbotShowPoints && lingbotOverlays.has(scanId)
+    case 'photoReal': return trainedSplatShown(scanId)
+    case 'floorPlan': return mapPanel.isOpen
+    default: return scanPanopticLayers.has(scanId) ? panopticVisible : scanDetectVisible
+  }
+}
+
+/** Show and Hide beside what was made: the same switches as View's and Advanced's. */
+function showMade(kind: MakeKind, scanId: string): void {
+  const on = !madeShown(kind, scanId)
+  const tick = (id: string): void => {
+    const box = document.getElementById(id) as HTMLInputElement | null
+    if (box) box.checked = on
+  }
+  if (kind === 'model') {
+    setLingBotPointsVisible(on)
+    tick('lingbot-map-points-toggle')
+  } else if (kind === 'photoReal') setScanSplatVisible(on)
+  else if (kind === 'floorPlan') {
+    if (on) mapPanel.open('selected')
+    else mapPanel.close()
+  } else if (scanPanopticLayers.has(scanId)) {
+    setPanopticVisible(on)
+    tick('panoptic-objects-toggle')
+  } else {
+    setScanDetectVisible(on)
+    tick('splat-detect-toggle')
+  }
+  refreshPanel()
+}
+
+/** The rooms a scan can be put in, with its own chosen. */
+function drawScanRooms(scan: ScanManifest): void {
+  const select = document.getElementById('scan-room') as HTMLSelectElement
+  const rooms = homeRooms().filter((room) => room.id !== NO_ROOM_ID).map((room) => homeViewRoom(room))
+  const words = [{ id: '', name: HOME_COPY.noRoom }, ...rooms]
+  const drawn = JSON.stringify([scan.scanId, words])
+  if (select.dataset['drawn'] !== drawn) {
+    select.dataset['drawn'] = drawn
+    select.replaceChildren(...words.map(({ id, name }) => new Option(name, id)))
+  }
+  select.value = rooms.some((room) => room.id === scan.areaId) ? scan.areaId! : ''
+  select.disabled = !currentProject
+}
+
+/** Files a scan under another room. One measured against another reference is asked about first (./frame-mismatch.ts). */
+async function putScanInRoom(scanId: string, areaId: string | null): Promise<void> {
+  const place = currentProject
+  if (!place) return
+  const area = place.areas?.find((one) => one.areaId === areaId)
+  const answer = await sendUnlessReferencesDiffer(
+    (acceptFrameMismatch) => fetch(withAccessToken(`/projects/${encodeURIComponent(place.projectId)}/scans/${encodeURIComponent(scanId)}`), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
+      body: JSON.stringify({ floorId: area?.floorId ?? null, roomId: area?.roomId ?? null, areaId, ...(acceptFrameMismatch ? { acceptFrameMismatch } : {}) }),
+    }),
+    (message) => confirm(assignQuestion(message)),
+  )
+  if (currentProject?.projectId !== place.projectId) return
+  if (answer?.ok) {
+    for (const scan of [world?.scans.find((one) => one.scanId === scanId), loadedScans.get(scanId)?.manifest]) {
+      if (!scan) continue
+      if (areaId) scan.areaId = areaId
+      else delete scan.areaId
+    }
+    drawHomeLabels()
+    await refreshWorldScans()
+  } else sayIfNot(answer ? ROOM_COPY.notSaved : ASSIGN_NEEDS_CONNECTION)
+  refreshPanel()
+}
+
+function placePage(): PickedView {
+  const place = currentProject
+  const set = (id: string, words: string): void => { document.getElementById(id)!.textContent = words }
+  const rooms = homeRooms().filter((room) => room.id !== NO_ROOM_ID).length
+  const marks = place ? placeMarks(place, world) : null
+  const fixes = world ? suggestedFixes(world) : 0
+  const parent = place?.parentProjectId ? knownProjects.find((one) => one.projectId === place.parentProjectId)?.name ?? place.buildingName : undefined
+  const earlier = place?.georeferenceHistory?.length ?? 0
+  set('place-name-now', place?.name ?? '')
+  set('place-address-now', place?.address?.trim() || PLACE_SETTINGS_COPY.notSet)
+  set('place-map-now', place?.georeference || place?.geoPose ? PLACE_SETTINGS_COPY.placed : PLACE_SETTINGS_COPY.notOnTheMap)
+  set('place-bigger-now', parent ?? PLACE_SETTINGS_COPY.none)
+  set('place-rooms-now', roomsText(rooms))
+  set('place-marks-now', marks ? marksText(marks.count, marks.room) : PLACE_SETTINGS_COPY.none)
+  set('place-fixes-now', fixes > 0 ? String(fixes) : PLACE_SETTINGS_COPY.none)
+  set('place-history-now', earlier === 0 ? PLACE_SETTINGS_COPY.none : `${earlier} earlier ${earlier === 1 ? 'spot' : 'spots'} on the map.`)
+  document.getElementById('place-fixes-none')!.hidden = fixes > 0
+  const kind = document.getElementById('place-kind') as HTMLSelectElement
+  const word = place ? typeWord(place) : null
+  kind.replaceChildren(...[...(word ? [] : [PLACE_SETTINGS_COPY.notSet]), ...Object.keys(PLACE_KIND_BY_WORD)].map((one) => new Option(one, one)))
+  kind.value = word ?? PLACE_SETTINGS_COPY.notSet
+  // Scans that are in no place have nothing to set.
+  for (const id of ['place-name', 'place-address', 'place-bigger', 'place-marks']) document.getElementById(id)!.hidden = !place
+  kind.closest<HTMLElement>('.ed-line')!.hidden = !place
+  return {
+    page: 'place',
+    key: place?.projectId ?? '',
+    title: PLACE_SETTINGS_COPY.title,
+    where: place?.name ?? world?.name ?? '',
+    top: [],
+    foot: place && canDeletePlace(place) ? [{ id: 'place-delete', word: PLACE_SETTINGS_COPY.deletePlace, icon: 'trash-2', look: 'danger', run: () => void removePlace(place) }] : [],
+  }
+}
+
+function renamePlace(): void {
+  if (!currentProject) return
+  askText({
+    title: PLACE_SETTINGS_COPY.name,
+    label: PLACE_SETTINGS_COPY.name,
+    value: currentProject.name,
+    action: PLACE_SETTINGS_COPY.save,
+    missing: PLACE_SETTINGS_COPY.nameMissing,
+    maxLength: 120,
+    save: (name) => savePlace((base) => ({ ...base, name }), true),
+  })
+}
+
+function editPlaceAddress(): void {
+  const address = currentProject?.address?.trim() ?? ''
+  if (!currentProject) return
+  askText({
+    title: PLACE_SETTINGS_COPY.address,
+    label: PLACE_SETTINGS_COPY.address,
+    value: address,
+    action: PLACE_SETTINGS_COPY.save,
+    missing: 'Type the address.',
+    maxLength: 300,
+    save: (text) => savePlace((base) => ({ ...base, address: text }), true),
+    ...(address ? { other: { word: 'No address', run: () => savePlace(({ address: _address, ...base }) => base, true) } } : {}),
+  })
+}
+
+async function removePlace(place: Project): Promise<void> {
+  const yes = await askSheet({
+    title: deletePlaceTitle(place.name),
+    lines: [deletePlaceBody(roomServerName())],
+    confirm: PLACE_SETTINGS_COPY.deletePlace,
+    cancel: ROOM_COPY.keepIt,
+    danger: true,
+  })
+  if (yes !== true || currentProject?.projectId !== place.projectId) return
+  const store = new ProjectStore()
+  const result = await deletePlace(
+    place.projectId,
+    (method, path) => (currentProject?.projectId === place.projectId
+      ? fetch(withAccessToken(path), { method, headers: noQueueHeaders() }).catch(() => null)
+      : Promise.resolve(null)),
+    // The marks this browser took for it and hasn't sent.
+    async () => { await store.open(); return await store.getPendingFrame(place.projectId) !== null },
+  )
+  if (!result.ok) {
+    say({ message: placeNotDeletedText(place.name, result.reason), kind: 'err' })
+    return
+  }
+  picked = null
+  say({ message: placeDeletedText(place.name), kind: 'ok' })
+  const next = projectLocations.find((one) => one.projectId !== place.projectId)
+  if (next) openPlace(next.projectId)
+  else location.assign(location.pathname)
+}
+
+/** The panel's own controls: what its forms don't bind themselves. */
+function mountPickedPanel(): void {
+  pickedPanel = createPickedPanel(document)
+  tagMenu = createTagMenu(document.getElementById('thing-tags')!, (fields) => {
+    const node = pickedThing()?.node
+    return node ? saveObjectFields(node, fields) : Promise.resolve(false)
+  })
+  const on = (id: string, run: () => void): void => document.getElementById(id)!.addEventListener('click', run)
+  on('details-collapse-btn', () => { if (!sheetLayout()) letGoOfPicked() })
+  on('thing-by-numbers', () => {
+    startMove()
+    if (sheetLayout()) panels.setRight(true)
+  })
+  on('scan-details', () => { if (selectedScanId) void openScanDetailsForm(document.getElementById('scan-details-form')!, selectedScanId) })
+  on('scan-line-up', () => { if (selectedScanId) startLineUp(selectedScanId) })
+  on('scan-on-map', () => { if (selectedScanId) void openScanPlacement(selectedScanId) })
+  on('scan-download-glb', () => {
+    const scan = world?.scans.find((one) => one.scanId === selectedScanId)
+    if (scan) void downloadRoom(scan)
+  })
+  on('place-name', renamePlace)
+  on('place-address', editPlaceAddress)
+  on('place-rooms', () => {
+    letGoOfPicked()
+    goToRoom(null)
+    switchSidebarTab('rooms')
+  })
+  document.getElementById('scan-room')!.addEventListener('change', (event) => {
+    if (selectedScanId) void putScanInRoom(selectedScanId, (event.target as HTMLSelectElement).value || null)
+  })
+  document.getElementById('place-kind')!.addEventListener('change', (event) => {
+    const placeKind = PLACE_KIND_BY_WORD[(event.target as HTMLSelectElement).value]
+    if (placeKind) void savePlace((base) => ({ ...base, placeKind }), true).then(sayIfNot)
+  })
+  for (const input of document.querySelectorAll<HTMLInputElement>('#move-numbers input')) {
+    input.addEventListener('change', () => {
+      const node = selectedTransformTarget
+      const root = node ? scanForObject(node)?.root : null
+      if (doing?.kind === 'move' && node && root && input.value.trim() !== '' && Number.isFinite(input.valueAsNumber)) {
+        writeMoveNumber(root, node, () => anchorOf(node), doing.scale0, input.dataset['move'] as MoveNumber, input.valueAsNumber)
+        transformControls?.dispatchEvent({ type: 'objectChange' })
+      } else syncMoveNumbers()
+    })
+    // Enter reads as "there" and the number shown is then the one it has.
+    input.addEventListener('keydown', (event) => { if (event.key === 'Enter') input.blur() })
+    input.addEventListener('blur', syncMoveNumbers)
+  }
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-line-up]')) {
+    const what = button.dataset['lineUp']!
+    button.addEventListener('click', () => {
+      if (what === 'turn-left') turnRoomBy(15)
+      else if (what === 'turn-right') turnRoomBy(-15)
+      else nudge(what as ScreenWay)
+    })
+  }
+  // The scan moved by a number: what it lies over may have changed.
+  for (const type of ['change', 'click']) document.getElementById('line-up-numbers')!.addEventListener(type, readMatch)
+  const advanced = document.getElementById('thing-advanced') as HTMLDetailsElement
+  advanced.addEventListener('toggle', () => sceneAuthoring.tab(advanced.open))
+  transformControls?.addEventListener('dragging-changed', (event) => { if (!event.value) readMatch() })
+  void serverStages('', (input, init) => fetch(withAccessToken(String(input)), init)).then((read) => {
+    stages = read
+    refreshPanel()
+  }, () => { /* With no answer there is nothing to offer. */ })
+}
+
+const ARROWS: Readonly<Record<string, ScreenWay>> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }
+// The arrow keys move what is being moved and go to the next photo and the one before.
+window.addEventListener('keydown', (event) => {
+  const way = ARROWS[event.key]
+  if (!way || !DESK_ON || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || typing(event)) return
+  if ((event.target as Element | null)?.closest?.('[role="tablist"], [role="separator"], details[open] > summary, .ed-pop')) return
+  if (doing) nudge(way)
+  else if (photoInventory.openPhoto && (way === 'left' || way === 'right')) photoInventory.stepBy(way === 'left' ? -1 : 1)
+  else return
+  event.preventDefault()
+})
 
 /** The floor the view and the plan show, in a place with two or more. */
 let deskFloor: string | null = null
@@ -10239,19 +10967,22 @@ function showFloor(id: string): void {
 
 document.getElementById('btn-room-home')!.addEventListener('click', () => goToRoom(null))
 
-// Escape goes back one step: the open menu, the tool, the picked thing, then the room. The menus and the tools have their own
-// listeners, and a tool has switched itself off by the time the last one hears the key. So what is on is read first.
+/** Whether a key is being typed into something, or belongs to a dialog. */
+function typing(event: KeyboardEvent): boolean {
+  return Boolean((event.target as Element | null)?.closest?.('input, textarea, select, [contenteditable], [role="dialog"], dialog'))
+}
+
+// Escape goes back one step: the open menu, the tool, what is picked, the photo, then the room. The menus and the tools have
+// their own listeners and a tool has switched itself off by the time the last one hears the key. So what is on is read first.
 let escapeIsFree = false
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return
-  const field = (event.target as Element | null)?.closest?.('input, textarea, select, [contenteditable], [role="dialog"], dialog')
-  escapeIsFree = !field && !measure.active && !areaMeasure.active && !addTool.active && !moveMode?.active && !mapPanel.isOpen
+  escapeIsFree = !typing(event) && !measure.active && !areaMeasure.active && !addTool.active && !moveMode?.active && !mapPanel.isOpen
 }, { capture: true })
 window.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || !escapeIsFree || event.defaultPrevented || !DESK_ON || panels.letGo() || homePicked === null) return
-  const thing = selectedTransformTarget !== null && selectedTransformTarget.userData['scope'] !== 'scan-root'
-  if (thing) clearSelection()
-  else goToRoom(null)
+  if (event.key !== 'Escape' || !escapeIsFree || event.defaultPrevented || !DESK_ON || panels.letGo()) return
+  if (pickedPage() !== null) letGoOfPicked()
+  else if (homePicked !== null) goToRoom(null)
 })
 
 /** The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. */
@@ -10422,7 +11153,7 @@ function shareFromView(): void {
       }).catch(() => null),
       openSettings: () => location.assign('/?settings=1'),
     })
-  }).catch(() => showToast(document, { message: cantReach(roomServerName()), kind: 'err' }))
+  }).catch(() => say({ message: cantReach(roomServerName()), kind: 'err' }))
 }
 
 function mountRoomViewHost(): void {
@@ -10528,23 +11259,7 @@ function mountRoomViewHost(): void {
         roomPhotoUrls.push(url)
         return url
       },
-      details: (thing) => {
-        const obj = roomObjectOf(thing)
-        const loaded = obj ? scanForObject(obj) : null
-        let position: string | null = null
-        if (obj && loaded) {
-          const local = loaded.root.worldToLocal(obj.getWorldPosition(new THREE.Vector3()))
-          position = positionFromStart(local.x, -local.z)
-        }
-        const frame = obj?.userData['frameIndex'] ?? obj?.userData['keyframeIndex']
-        return {
-          named: namedOn(roomServerName()),
-          found: foundIn(thing.capturedAt ?? null, Date.now(), typeof frame === 'number' ? frame : null),
-          position,
-          // The tag's own id: one the editor made up for a node without one leads with its scan's.
-          id: thingId(thing.id.replace(/^[^:]*:/, '')),
-        }
-      },
+      details: (thing) => thingDetails(roomObjectOf(thing), thing),
       yes: async (thing) => {
         const obj = roomObjectOf(thing)
         if (!obj) return false
@@ -10564,7 +11279,7 @@ function mountRoomViewHost(): void {
       },
       hide: (thing) => {
         const obj = roomObjectOf(thing)
-        if (obj) hideObject(obj, 'edit-hide-object', 'Hidden')
+        if (obj) void hideObject(obj)
       },
       show: (thing) => {
         const obj = roomObjectOf(thing)
@@ -10574,17 +11289,13 @@ function mountRoomViewHost(): void {
       },
       remove: (thing) => {
         const obj = roomObjectOf(thing)
-        if (obj) hideObject(obj, 'edit-delete-object', 'Deleted')
+        if (obj) void hideObject(obj)
       },
       undo: () => void undoObjectEdit().then(() => decorateRoomChips()),
       focus: (thing) => {
         const obj = roomObjectOf(thing)
         if (!obj || !camera || !controls) return
-        const at = new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3())
-        const back = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-ITEM_FOCUS_DISTANCE_M)
-        controls.target.copy(at)
-        camera.position.copy(at).add(back)
-        controls.update()
+        faceThing(obj)
         selectEditableObject(obj, false)
       },
       move: (thing) => {
@@ -10661,7 +11372,10 @@ initMoveMode()
 initScanHealth()
 mountRoomViewHost()
 mountLineUpHost()
-if (DESK_ON) homePanel = createHomePanel(homePanelHost)
+if (DESK_ON) {
+  homePanel = createHomePanel(homePanelHost)
+  mountPickedPanel()
+}
 // A field being typed in stays above the on-screen keyboard (the scanner does the same).
 installKeyboardAvoidance()
 startRenderLoop()

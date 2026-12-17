@@ -34,7 +34,6 @@
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test'
 import { composeYUpTransform } from '../src/world/geo'
 import type { EditPatch, GeoPose, Project, ProjectGeoreference, ScanManifest, WorldProject } from '../src/world/types'
-import { openEditorTab } from './support/editor-page'
 
 const SLUG = 'default'
 const PROJECT_ID = 'proj-default'
@@ -342,10 +341,15 @@ async function panTarget(page: Page, dx: number): Promise<void> {
   }, { message: 'the camera settled', timeout: 10_000, intervals: [250] }).toBe(true)
 }
 
-/** Opens the Place location panel the way a person does when nothing has done it for them: the Project tab, then the section. */
-async function openPanelByHand(page: Page): Promise<void> {
-  await openEditorTab(page, 'world')
+/** Opens the Place location panel the way a person does when nothing has done it for them: Place settings, then On the map. */
+async function openMapSettings(page: Page): Promise<void> {
+  await page.locator('#place-menu > summary').click()
+  await page.locator('#place-menu-settings').click()
   await page.locator('#georeference-section > summary').click()
+}
+
+async function openPanelByHand(page: Page): Promise<void> {
+  await openMapSettings(page)
   await expect(page.locator('#georeference-section')).toHaveJSProperty('open', true)
   // The fields wait for the first read of the Place.
   await expect(page.locator('#georef-lat')).toBeEnabled()
@@ -425,9 +429,9 @@ test.describe('the location readout and the Place location panel on a mocked Pla
     await expect(page.locator('#scan-list')).toContainText('Placed by GPS and compass, approximate to about 12 m')
     await expect(page.locator('#scan-list')).toContainText('Not in the Place frame')
 
-    await expect(page.locator('#tab-world')).not.toHaveClass(/active/)
+    await expect(page.locator('#picked-place')).toBeHidden()
     await flag.getByRole('button', { name: 'Re-place by GPS' }).click()
-    await expect(page.locator('#tab-world')).toHaveClass(/active/)
+    await expect(page.locator('#picked-place')).toBeVisible()
     await expect(page.locator('#georeference-section')).toHaveJSProperty('open', true)
     await expect(field(page, 'lat'), 'the cursor is in the first field').toBeFocused()
     await expect(page.locator('#georef-status')).toHaveText('No location saved yet.')
@@ -746,8 +750,7 @@ test.describe('the location readout and the Place location panel on a mocked Pla
     store.placeGate = new Promise<void>((resolve) => {
       release = resolve
     })
-    await openEditorTab(page, 'world')
-    await page.locator('#georeference-section > summary').click()
+    await openMapSettings(page)
     for (const id of ids) await expect(field(page, id), `first opening, ${id}`).toBeDisabled()
     await expect(save).toBeDisabled()
     await expect(confirm).toBeDisabled()

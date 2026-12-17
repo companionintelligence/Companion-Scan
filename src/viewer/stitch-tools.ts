@@ -1,6 +1,6 @@
 /**
- * The World Editor's repair path for a scan that does not line up: the "Place precisely" and "Compare"
- * sections of the Edit tab, and the gizmo that serves them.
+ * Lining up a scan that does not line up by itself: the numbers, the size and the tints of the right panel's Line up
+ * page and the gizmo that serves them.
  *
  * Three layers, so each can be tested where it lives:
  *   - transform-tools.ts    the arithmetic, on plain arrays (Node tests)
@@ -72,6 +72,7 @@ import {
   type NudgeAxis,
   type SnapMode,
 } from './transform-tools.ts'
+import { matchingTo, matchTo } from '../ui/fp/view-copy.ts'
 import { checkPlacementMatrix, liveScanPlacementPatches, placementTransform } from '../world/scan-placement.ts'
 import type { EditPatch, ScanManifest, WorldProject } from '../world/types.ts'
 
@@ -138,7 +139,7 @@ export interface StitchHost {
   scanIdOf(object: THREE.Object3D): string | null
   /** Pose an object from a matrix (the viewer's applyMatrix). */
   applyMatrix(object: THREE.Object3D, matrix: number[]): void
-  /** Queue a save under the Edit panel's save line, replacing an earlier one with the same key. */
+  /** Queue a save under the right panel's save line, replacing an earlier one with the same key. */
   save(key: string, edit: () => Promise<void>): Promise<boolean>
   /** Forget a save under `key` that has not gone through: the change it would post was discarded. */
   drop(key: string): void
@@ -153,7 +154,10 @@ export interface StitchHost {
    * whatever else the editor shows with the same see-through style (the "Previous reference" layer) is put back here.
    */
   styled?(): void
-  setTransformMode(mode: 'translate' | 'rotate' | 'scale'): void
+  /** The room Match would fit the scan to, null when it lies over none. Undefined when only the match itself can tell. */
+  matchWith?(): string | null | undefined
+  /** Accept match saved the scan where the match put it, with the name of the scan it was fitted to. */
+  accepted?(name: string | null): void
 }
 
 export interface StitchTools {
@@ -176,8 +180,6 @@ export interface StitchTools {
   refresh(): void
   /** Styles were disturbed (a layer or view mode switch): put the compare styles back. */
   reapplyCompare(): void
-  /** True while a scan is attached: its size is locked, so the Scale gizmo is not offered. */
-  blocksScale(): boolean
   /** How many objects have a move that is not saved. */
   unsavedCount(): number
   /** Whether `object` itself has a move that is not saved. */
@@ -186,6 +188,10 @@ export interface StitchTools {
   unsaved(): THREE.Object3D[]
   /** Put `object` back where it was last saved: what "Discard changes" does, for whatever is moved. */
   restore(object: THREE.Object3D): void
+  /** Where `object` was last saved, or undefined when nothing here has tracked it. */
+  savedMatrix(object: THREE.Object3D): number[] | undefined
+  /** Takes back a scan's last saved move, whatever is picked by now. Resolves with why it couldn't, or null. */
+  undoLast(scanId: string): Promise<string | null>
   /** WP-15a's hook: register the source of "Match to neighbour" proposals, or null to take the button away. */
   setNeighbourMatch(provider: NeighbourMatchProvider | null): void
   /**
@@ -193,6 +199,9 @@ export interface StitchTools {
    * nudges and match (A26, ./line-up-view.ts). False when no scan is attached.
    */
   moveAttached(matrix: number[]): boolean
+  /** Whether a scan is drawn see-through, as "See through it" sets it. */
+  seeThrough(scanId: string): boolean
+  setSeeThrough(scanId: string, on: boolean): void
 }
 
 /** The nudge buttons of each row, in the units its field shows: centimetres, or degrees for the turn. */
@@ -285,7 +294,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
     return root !== undefined && matricesClose(matrixOf(root), reference.matrix, 1e-9)
   }
 
-  // ── The Place precisely panel ─────────────────────────────────────────────
+  // ── The numbers ─────────────────────────────────────────────
 
   function setNote(text: string): void {
     note = text
@@ -316,18 +325,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
       return
     }
     const verdict = checkPlacementMatrix(matrixOf(root))
-    show(verdict.ok ? 'Moved. Not saved yet.' : `This will not save: ${verdict.message}`)
-  }
-
-  /**
-   * The orange tint on Save Transform, for whatever the gizmo is on that has a move not saved: the scan the pivot
-   * session drives, or else the object the gizmo was handed back to. It is cleared when there is nothing selected,
-   * so the next thing a person picks does not inherit it.
-   */
-  function renderSaveHint(): void {
-    const subject = session.target ?? host.gizmo.object ?? null
-    const dirty = subject !== null && subject !== session.proxy && tracker.isDirty(subject)
-    byId('edit-save-transform')?.classList.toggle('stitch-unsaved', dirty)
+    show(verdict.ok ? 'Moved. Press Done to keep it.' : `This will not save: ${verdict.message}`)
   }
 
   function setFieldValue(id: string, value: number): void {
@@ -343,12 +341,6 @@ export function createStitchTools(host: StitchHost): StitchTools {
     const compare = byId('stitch-compare')
     if (precise) precise.hidden = !root
     if (compare) compare.hidden = !root
-    const scale = byId<HTMLButtonElement>('transform-scale')
-    if (scale) {
-      scale.disabled = !!root
-      scale.title = root ? 'The size of a scan is locked. Use Fix size to change it.' : ''
-    }
-    renderSaveHint()
     if (!root) return
 
     const manifest = manifestOf(root)
@@ -393,7 +385,9 @@ export function createStitchTools(host: StitchHost): StitchTools {
     const match = byId<HTMLButtonElement>('stitch-match')
     if (match) {
       match.hidden = neighbour === null
-      match.disabled = busy
+      const other = host.matchWith?.()
+      match.disabled = busy || other === null
+      match.textContent = other ? (busy ? matchingTo(other) : matchTo(other)) : other === null ? 'Match' : 'Match to neighbour'
     }
     const proposal = shownMatch()
     const block = byId('stitch-proposal')
@@ -518,12 +512,11 @@ export function createStitchTools(host: StitchHost): StitchTools {
     })
   }
 
-  async function undoLastSave(): Promise<void> {
-    const root = session.target
+  async function undoLastSave(root: THREE.Object3D | null = session.target): Promise<string | null> {
     const manifest = root ? manifestOf(root) : null
-    if (!root || !manifest) return
+    if (!root || !manifest) return null
     const last = liveScanPlacementPatches(host.world()?.editPatches ?? [], manifest).at(-1)
-    if (!last) return
+    if (!last) return null
     // Where the scan was when the request went out. A move made while it is out is the person's: the answer must not
     // take it away, whether it came from a nudge, a typed number or the gizmo.
     const shownThen = matrixOf(root)
@@ -545,8 +538,11 @@ export function createStitchTools(host: StitchHost): StitchTools {
       }
       // What is said is about this scan; it is not said under another scan the person has selected since.
       setNote(session.target === root ? said : '')
+      return null
     } catch (error) {
-      setNote(session.target === root ? plainServerError(error, 'Could not undo. Try again.') : '')
+      const why = plainServerError(error, 'Could not undo. Try again.')
+      setNote(session.target === root ? why : '')
+      return why
     } finally {
       busy = false
       afterChange()
@@ -631,7 +627,10 @@ export function createStitchTools(host: StitchHost): StitchTools {
       if (session.target === root && matricesClose(matrixOf(root), matrix, 1e-9)) setNote('Match saved.')
       afterChange()
     }).then((saved) => {
-      if (saved) return
+      if (saved) {
+        if (session.target === root) host.accepted?.(proposal.reference?.name ?? null)
+        return
+      }
       // Not saved: the save line says why and keeps it to try again. While the scan still shows the match, Accept stays.
       if (pending === null && matricesClose(matrixOf(root), matrix, 1e-9)) pending = proposal
       afterChange()
@@ -696,9 +695,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
 
   // A drag of anything but a scan (the session handles that one) still leaves a move that is not saved.
   host.gizmo.addEventListener('objectChange', () => {
-    if (session.target) return
-    renderSaveHint()
-    renderMarkers()
+    if (!session.target) renderMarkers()
   })
 
   byId<HTMLSelectElement>('stitch-snap')?.addEventListener('change', (event) => {
@@ -785,8 +782,6 @@ export function createStitchTools(host: StitchHost): StitchTools {
       if (scanId && loaded && loaded.root === target) {
         const manifest = manifestOf(target) ?? loaded.manifest
         session.attachRoot(target, choosePivot(manifest, pointCentroid(target, loaded.points)))
-        // A scan's size is locked, so the Scale gizmo is not offered: another mode keeps its place, Scale gives way.
-        if (host.gizmo.mode === 'scale') host.setTransformMode('translate')
       } else {
         session.release()
         host.gizmo.attach(target)
@@ -840,7 +835,6 @@ export function createStitchTools(host: StitchHost): StitchTools {
         if (loaded?.loaded) applyCompareStyle(loaded.root, styles.get(scanId) ?? PLAIN_STYLE)
       }
     },
-    blocksScale: () => session.target !== null,
     unsavedCount: () => tracker.dirty(inScene).length,
     isUnsaved: (object) => tracker.isDirty(object),
     unsaved: () => tracker.dirty(inScene),
@@ -857,10 +851,14 @@ export function createStitchTools(host: StitchHost): StitchTools {
       renderPanel()
       renderMarkers(true)
     },
+    savedMatrix: (object) => tracker.baselineOf(object),
+    undoLast: (scanId) => undoLastSave(host.loadedScan(scanId)?.root ?? null),
     setNeighbourMatch(provider) {
       neighbour = provider
       renderPanel()
     },
+    seeThrough: (scanId) => styles.get(scanId)?.ghost === true,
+    setSeeThrough: (scanId, on) => setStyle(scanId, { ghost: on }),
     moveAttached(matrix) {
       if (!session.target) return false
       setNote('')

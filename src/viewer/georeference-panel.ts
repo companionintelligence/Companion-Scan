@@ -58,6 +58,8 @@ export interface LocationPanelHost {
   worldChanged: () => void
   /** Opens the Place on map editor (G29). The panel shows no "Place on map" button without it. */
   placeOnMap?: () => void
+  /** Brings the place's settings up, which this panel is one fold of. */
+  reveal?: () => void
 }
 
 export interface LocationPanel {
@@ -309,7 +311,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
     // The panel reads the Place when it opens, so a read while it is closed has nothing to fill.
     refresh: () => (section.open ? reload(false) : Promise.resolve()),
     open: () => {
-      byId<HTMLButtonElement>('tab-btn-world')?.click()
+      host.reveal?.()
       const wasOpen = section.open
       section.open = true
       section.scrollIntoView?.({ block: 'nearest' })

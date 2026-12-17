@@ -1,10 +1,9 @@
 /**
- * The Edit tab's Details section: what an object is, in the fields Companion Memory keeps on a physical Thing (name,
+ * The picked thing's More details: what it is, in the fields Companion Memory keeps on a physical Thing (name,
  * description, category, brand, model, condition, colours and swatch, materials, composition, size, mass, capacity,
  * value). Each row shows where its value came from (`factSourceLabel`: "you", "measured", "AI") and has a Revert for a
  * person's value. Save posts one patch with only the changed fields; Fill with AI asks the server's vision model about
- * the object's picture and fills the empty and AI-sourced rows for review; Delete hides the object (a `visible: false`
- * patch, brought back from the Hidden objects list).
+ * the object's picture and fills the empty and AI-sourced rows for review.
  *
  * The rules (units, what a Save posts, what Fill may fill) are ./object-details.ts. The viewer owns the scene, the
  * saves and the server calls; it reaches this panel only through the DetailsPanelDeps it is mounted with.
@@ -37,7 +36,7 @@ import {
 import { nodeFacts, type ObjectFieldsPatch } from './object-edits.ts'
 
 export interface DetailsPanelDeps {
-  /** The object the Edit tab shows, or null. */
+  /** The picked object, or null. */
   selected: () => THREE.Object3D | null
   /** Lays the change on the object, stages it and saves it. Resolves false when the save did not reach the server. */
   save: (obj: THREE.Object3D, fields: ObjectFieldsPatch) => Promise<boolean>
@@ -45,14 +44,12 @@ export interface DetailsPanelDeps {
   picture: (obj: THREE.Object3D) => Promise<Blob | null>
   /** `POST /infer` with `mode=describe` and the label (describeObject, with the page's token). */
   describe: (image: Blob, label: string) => Promise<DescribeOutcome>
-  /** Deletes the object: the Hide patch, `visible: false`. */
-  remove: (obj: THREE.Object3D) => void
 }
 
 export interface DetailsPanel {
   /**
    * Shows `obj`'s details, or hides the section for null or a whole scan. Another object drops what was typed and not
-   * saved; the object shown already (a tag chip, a relabel in the Things tab) has its values read again and keeps it.
+   * saved; the object shown already (a tag chip, a new name) has its values read again and keeps it.
    */
   sync: (obj: THREE.Object3D | null) => void
 }
@@ -136,7 +133,6 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
   const fillButton = document.getElementById('details-fill-ai') as HTMLButtonElement | null
   const saveButton = document.getElementById('details-save') as HTMLButtonElement | null
   const discardButton = document.getElementById('details-discard') as HTMLButtonElement | null
-  const deleteButton = document.getElementById('details-delete') as HTMLButtonElement | null
   if (!section || !fields) return { sync: () => {} }
 
   fields.innerHTML = DETAILS_FIELDS.map(rowMarkup).join('')
@@ -150,9 +146,6 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
   if (unitsSelect) unitsSelect.value = units
   let shown: THREE.Object3D | null = null
   let current: DetailsCurrent = { facts: {}, sources: {} }
-  /** What the Object section's name box held when this object was shown: a Save takes a label typed there since. */
-  let renameShown = ''
-  const renameInput = () => document.getElementById('edit-obj-rename') as HTMLInputElement | null
   const dirty = new Set<DetailsInputId>()
   /** True when the last save of the shown object did not reach the server, so a Save with nothing new sends it again. */
   let retry = false
@@ -247,7 +240,6 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     renderUnits()
     renderBadges()
     if (origin) origin.textContent = originText(obj)
-    renameShown = renameInput()?.value.trim() ?? ''
   }
 
   /**
@@ -284,7 +276,7 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
   function sync(obj: THREE.Object3D | null): void {
     const next = obj && !isScanRoot(obj) ? obj : null
     if (next && next === shown) {
-      // The object shown already, its fields changed elsewhere (a tag chip, a relabel in the Things tab): read again,
+      // The object shown already, its fields changed elsewhere (a tag chip, a rename): read again,
       // and what was typed and not saved stays, as does a Fill with AI still waiting for its answer.
       show(next, new Set(dirty))
       return
@@ -357,12 +349,8 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     const patch: ObjectFieldsPatch = {}
     if (save.facts) patch.facts = save.facts
     if (save.description !== undefined) patch.description = save.description
-    // A label typed in the Object section since this object was shown, and not renamed yet, is part of this save.
-    const rename = renameInput()?.value.trim() ?? ''
-    const label = typeof obj.userData['label'] === 'string' ? obj.userData['label'] : ''
-    if (rename && rename !== renameShown && rename !== label) patch.label = rename
     const kept = save.kept.length > 0 ? ` ${save.kept.join(', ')} kept the scan's value: a value from the scan can be replaced, not removed.` : ''
-    if (!patch.facts && patch.description === undefined && patch.label === undefined) {
+    if (!patch.facts && patch.description === undefined) {
       // Nothing new, but the last save did not reach the server: what it staged is sent again.
       if (retry) {
         post(obj, {}, new Set(), typed, `Saved.${kept}`, true)
@@ -380,10 +368,6 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     if (!shown) return
     show(shown)
     setStatus('Changes not saved were dropped.')
-  })
-
-  deleteButton?.addEventListener('click', () => {
-    if (shown) deps.remove(shown)
   })
 
   fillButton?.addEventListener('click', () => {

@@ -17,16 +17,21 @@ export interface CameraPose {
 export const GLIDE_MS = 300
 /** How far down the view looks at a room, in degrees. */
 export const LOOK_DOWN_DEG = 38
+/** Seen from above, to line rooms up. A hair under straight down, where the camera would have no way up. */
+export const FROM_ABOVE_DEG = 89
 /** How much of the view's height and width the box may take. */
 const FILL = 0.86
 
 /**
  * The pose that shows the whole of `box`, filling the view whatever its shape: each corner's own distance, not a sphere's,
- * which in a wide window leaves a flat home small. `heading` is the compass direction the camera looks along, on x and z.
+ * which in a wide window leaves a flat home small. `heading` is the compass direction the camera looks along, on x and z, and
+ * `downDeg` how far down it looks.
  */
-export function fitPose(box: Box, lens: { fovDeg: number; aspect: number }, heading: { x: number; z: number } = { x: -1, z: -1 }): CameraPose {
+export function fitPose(
+  box: Box, lens: { fovDeg: number; aspect: number }, heading: { x: number; z: number } = { x: -1, z: -1 }, downDeg = LOOK_DOWN_DEG,
+): CameraPose {
   const target: [number, number, number] = [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2]
-  const down = LOOK_DOWN_DEG * Math.PI / 180
+  const down = downDeg * Math.PI / 180
   const length = Math.hypot(heading.x, heading.z) || 1
   const ahead = { x: heading.x / length, z: heading.z / length }
   // Where the camera looks, its right and its up.

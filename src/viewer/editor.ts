@@ -521,7 +521,7 @@ export class SceneEditor {
 }
 
 /**
- * What a save run reports to the Edit panel. 'conflict': an edit was refused because someone else changed the same field
+ * What a save run reports to the right panel. 'conflict': an edit was refused because someone else changed the same field
  * first (isEditConflictError); it is no longer pending, and the other person's value is shown.
  */
 export type EditSaveState = 'saving' | 'saved' | 'failed' | 'conflict'
@@ -550,7 +550,7 @@ export function isPermanentEditError(error: unknown): boolean {
  * True when the world link refused an edit: a 401 or 403 from the patches route. Those come from
  * the link's own checks (no editor token, an invalid or expired world token, or a role below
  * editor), not from a Companion sign-in. The retry treatment is still isPermanentEditError's.
- * This only picks the copy the Edit panel and Save Tags show.
+ * This only picks the copy the right panel and Save Tags show.
  */
 export function isLinkRefusalError(error: unknown): boolean {
   const status = (error as { status?: unknown } | null)?.status

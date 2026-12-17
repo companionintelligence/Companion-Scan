@@ -21,7 +21,7 @@
 import { test, expect } from '@playwright/test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { openEditorTab } from './support/editor-page'
+import { openEditorTab, openScanPanel } from './support/editor-page'
 
 const SCAN_BASE = 'splat-fixture'
 const SCAN_ID = `scan-${SCAN_BASE}`
@@ -117,7 +117,7 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
     const row = page.locator(`.scan-item[data-scan-id="${SCAN_ID}"]`)
     await expect(row).toBeVisible({ timeout: 60_000 })
     await row.click()
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
     const section = page.locator('#floor-plan-section')
     await section.locator('summary').click()
 
@@ -180,7 +180,7 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
     const row = page.locator(`.scan-item[data-scan-id="${SCAN_ID}"]`)
     await expect(row).toBeVisible({ timeout: 60_000 })
     await row.click()
-    await openEditorTab(page, 'layers')
+    await openScanPanel(page)
     await page.locator('#floor-plan-section summary').click()
     await expect(page.locator('#btn-floor-plan')).toHaveText('Generate floor plan')
     await page.click('#btn-floor-plan')

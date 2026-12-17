@@ -136,6 +136,17 @@ export const PLACE_KIND_BY_WORD: Readonly<Record<string, PlaceKind>> = {
   Other: 'other',
 }
 
+/** The word a place's type is shown with, or null for a place made before places had one. */
+export function typeWord(place: Project): string | null {
+  if (!place.placeKind) return null
+  return Object.keys(PLACE_KIND_BY_WORD).find((word) => PLACE_KIND_BY_WORD[word] === place.placeKind) ?? null
+}
+
+/** Whether this account can delete a place: its own. */
+export function canDeletePlace(place: Project): boolean {
+  return !place.access || place.access.owned || place.access.role === 'owner'
+}
+
 /** Why a place wasn't deleted. */
 export type PlaceDeletionProblem = 'needs-connection' | 'has-places' | 'has-scans' | 'pending' | 'refused'
 

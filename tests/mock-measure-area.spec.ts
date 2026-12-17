@@ -52,7 +52,7 @@ test.describe('Area and angle measurement in the editor', () => {
     const errors = await openEditor(page)
     // Frame one scan, so that clicks about the middle of the view land on it.
     await openEditorTab(page, 'scans')
-    await page.locator('.scan-item', { has: page.locator('.scan-status', { hasText: /Ready/ }) }).first().click()
+    await page.locator('.scan-item:visible', { has: page.locator('.scan-status', { hasText: /Ready/ }) }).first().locator('.scan-name').click()
     await page.waitForTimeout(1500)
 
     const button = page.locator('#btn-measure-area')
@@ -126,10 +126,13 @@ test.describe('Area and angle measurement in the editor', () => {
   })
 
   test('shows the rooms of the floor plan the editor has loaded, and drops them when the tool closes', async ({ page }) => {
-    const world = await (await page.request.get('/worlds/default')).json() as { scans: Array<{ scanId: string }> }
-    test.skip(!world.scans.some((scan) => scan.scanId === FIXTURE_SCAN_ID),
+    const world = await (await page.request.get('/worlds/default')).json() as { scans: Array<{ scanId: string; filename: string }> }
+    const fixture = world.scans.find((scan) => scan.scanId === FIXTURE_SCAN_ID)
+    test.skip(!fixture,
       'Fixture missing: run npm run test:splat:make-fixture, or run this through scripts/test-box.mjs')
+    await drawSeededScans(page, file => file === fixture?.filename)
     const errors = await openEditor(page)
+    await expect(page.locator('.scan-item')).toHaveCount(1)
     await openEditorTab(page, 'scans')
     await page.locator(`.scan-item[data-scan-id="${FIXTURE_SCAN_ID}"]`).click()
     await page.click('#btn-measure-area')

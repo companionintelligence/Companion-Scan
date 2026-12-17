@@ -761,27 +761,22 @@ test('the panel and the editor: Place on map, Clear location and History are on 
   assert.match(flag, /placeOnMap: \(\) => void placeGeorefMap\.open\(\),/)
 
   const page = read('viewer.html')
-  const section = page.slice(page.indexOf('<details class="layer-tool" id="georeference-section">'), page.indexOf('</details>\n\n', page.indexOf('id="georeference-section"')))
+  const section = page.slice(page.indexOf('id="picked-place"'), page.indexOf('id="picked-foot"'))
   for (const id of ['georef-place-on-map', 'georef-clear', 'georef-history', 'georef-history-list', 'georef-history-note']) {
-    assert.match(section, new RegExp(`id="${id}"`), `${id} is in the Place location panel`)
+    assert.match(section, new RegExp(`id="${id}"`), `${id} is in Place settings`)
   }
 })
 
 /**
- * This package's rules that size text in the editor (public/styles/app.css): the scan row's name, notes and actions (TAM-9) and
+ * This package's rules that size text in the editor (public/styles/app.css): the scan row's notes (TAM-9) and
  * the Place location panel's Place on map, Clear location and History (G29). Each is at the editor's text floor. A page without
  * the floor's token has 12px; a page that defines `--ci-text-min` (G32: 12px, and 14px under a coarse pointer, whose
- * tests/unit/server/editor_text_targets.test.ts wants the token in every text size under 14px) has the token in all nine. The
- * tree these rules were written in has no token, so a merge with one fails here until the nine read it: a one-line switch each.
+ * tests/unit/server/editor_text_targets.test.ts wants the token in every text size under 14px) has the token in all of them. The
+ * tree these rules were written in has no token, so a merge with one fails here until they read it: a one-line switch each.
  */
 const TEXT_FLOOR_RULES = [
   '.scan-notes',
-  '.scan-item-actions button, .scan-details-actions button',
-  '.scan-details-form label',
-  '.scan-details-status',
   '#georef-place-on-map, #georef-clear',
-  '.georef-history summary',
-  '.georef-history-note',
   '.georef-history-row',
   '.georef-history-row button',
 ]
@@ -819,7 +814,7 @@ function ruleBodies(page: string, selector: string): string[] {
 
 const fontSizes = (body: string): string[] => [...body.matchAll(/(?:^|[;\s])font-size:\s*([^;]+?)\s*(?:;|$)/g)].map((m) => m[1]!)
 
-test('the text floor: this package\'s nine text rules are 12px, or the floor\'s token in a page that has it, and their buttons 44px under a coarse pointer', () => {
+test('the text floor: this package\'s text rules are 12px, or the floor\'s token in a page that has it and their buttons 44px under a coarse pointer', () => {
   // The page's rules are app.css's (#371), read as viewport_zoom.test.ts reads them: the page's class taken off.
   const styles = read('public/styles/app.css')
   const page = `<style>${styles.split('.page-viewer ').join('')}</style>`
@@ -837,9 +832,6 @@ test('the text floor: this package\'s nine text rules are 12px, or the floor\'s 
   // The finder is not blind: a rule it reads gives the sizes in it, and one inside a coarse-pointer block is not a top-level one.
   assert.deepEqual(fontSizes('display:grid; gap:2px; font-size:12px; color:#fff;'), ['12px'])
   assert.deepEqual(ruleBodies('<style>\n  /* .b { font-size:9px; } */\n  .a, .b { min-height:44px; }\n  @media (pointer: coarse) {\n    .b { min-height:44px; }\n  }\n  .b { font-size:12px; }\n</style>', '.b'), [' font-size:12px; '])
-  // A field keeps 12px in both: under a coarse pointer the page's field floor sets fields to 16px (viewport_zoom.test.ts).
-  assert.deepEqual(ruleBodies(page, '.scan-details-form input, .scan-details-form textarea').flatMap(fontSizes), ['12px'])
-  assert.match(page, /@media \(pointer: coarse\) \{\s*\.scan-item-actions button,\s*\.scan-details-actions button \{ min-height: 44px; \}\s*\}/)
   // Nothing else among the Place location panel's rules is smaller.
   const rules = page.slice(page.indexOf('/* Place on map, Clear location and History'), page.indexOf('.georef-history-row button[disabled]'))
   for (const size of rules.matchAll(/font-size:\s*([^;]+);/g)) assert.equal(size[1], floor, `font-size ${size[1]}`)

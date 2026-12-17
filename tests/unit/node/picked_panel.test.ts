@@ -1,0 +1,143 @@
+/**
+ * What the editor's right panel says of what is picked (src/viewer/picked-panel-model.ts) and how it draws it
+ * (src/viewer/picked-panel.ts) over a stand-in DOM.
+ *
+ * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/picked_panel.test.ts
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { makeParts, photoWhere, recordLines, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type MakeRowsView, type PanelPart, type PickedView, type ThingPanel } from '../../../src/viewer/picked-panel-model.ts'
+import { createPickedPanel } from '../../../src/viewer/picked-panel.ts'
+import type { ViewThing } from '../../../src/viewer/room-view-model.ts'
+import { asDocument, FakeDocument } from '../../support/fake-dom.ts'
+
+const NOW = new Date(2026, 11, 17, 18).getTime()
+const nothing = (): void => {}
+
+const thing = (over: Partial<ViewThing> = {}): ViewThing => ({
+  id: 'sofa-1', name: 'Sofa', label: 'sofa', confidence: 0.93, named: false, byHand: false, metres: true, hidden: false, capturedAt: new Date(2026, 11, 17, 9, 5).getTime(), ...over,
+})
+const panel = (over: Partial<ThingPanel> = {}): ThingPanel => ({
+  thing: thing(), canEdit: true, now: NOW, scans: 1, photos: 3, seePhotos: nothing, photo: null, notes: '', editNote: nothing, addBrand: nothing, yes: nothing, rename: nothing, remove: nothing, ...over,
+})
+const facts = (parts: readonly PanelPart[]) => parts.flatMap((part) => (part.kind === 'facts' ? part.rows : []))
+const words = (parts: readonly PanelPart[]): string[] => facts(parts).map((row) => [row.label, row.value, row.action?.word].filter(Boolean).join(' | '))
+
+test('a thing says what is known of it and what is not known has a button that adds it', () => {
+  assert.deepEqual(words(thingParts(panel())), ['How sure | Sure (93%)', 'Brand | Add', 'Seen | Today at 9:05', 'Photos | See all 3', 'Notes | Add a note'])
+  const known = thingParts(panel({ thing: thing({ facts: { brand: 'IKEA' } }), scans: 2, photos: 1, notes: ' By the window. ' }))
+  assert.deepEqual(words(known), ['How sure | Sure (93%)', 'Brand | IKEA', 'Seen | In 2 scans, last today at 9:05', 'Photos | See it', 'Notes | By the window. | Change'])
+  assert.deepEqual(words(thingParts(panel({ photos: 0 }))).slice(-2), ['Photos | None', 'Notes | Add a note'])
+})
+
+test('with a link that only looks there is nothing to change and a thing that is in no view has no photos or notes to count', () => {
+  const rows = facts(thingParts(panel({ canEdit: false })))
+  assert.deepEqual(rows.filter((row) => row.action).map((row) => row.action!.id), ['thing-photos'])
+  assert.deepEqual(words(thingParts(panel({ photos: null, notes: null, addBrand: null }))), ['How sure | Sure (93%)', 'Seen | Today at 9:05'])
+})
+
+test('a thing the AI is not sure of is asked about once, with Yes, Rename and Remove', () => {
+  const toy = thing({ name: 'Toy', label: 'toy', confidence: 0.54 })
+  assert.equal(thingPanelTitle(toy), 'Toy?')
+  assert.equal(thingPanelTitle(thing()), 'Sofa')
+  const asked = thingParts(panel({ thing: toy })).find((part) => part.kind === 'ask')!
+  assert.ok(asked.kind === 'ask')
+  assert.equal(asked.question, 'Is it a toy?')
+  assert.deepEqual(asked.actions.map((action) => action.word), ['Yes', 'Rename', 'Remove'])
+  assert.equal(facts(thingParts(panel({ thing: toy }))).some((row) => row.value?.includes('isn\'t sure')), false, 'said in the question already')
+  assert.equal(thingParts(panel({ thing: toy, canEdit: false })).some((part) => part.kind === 'ask'), false)
+})
+
+test('the record says its size, or that it is an estimate and what the AI called it', () => {
+  const record = { size: { w: 2, h: 0.9, d: 0.95 }, estimated: false, scale: 'metric', ai: 'couch', confidence: 0.931, origin: 'vision' as const }
+  assert.deepEqual(recordLines(record), ['Size: 2 × 0.9 × 0.95 m.', 'The AI called it couch, 93% sure.'])
+  assert.equal(recordLines({ ...record, estimated: true })[0], 'Estimated size: 2 × 0.9 × 0.95 m.')
+  assert.equal(recordLines({ ...record, scale: 'arbitrary' })[0], 'Size: 2 × 0.9 × 0.95 units.')
+  assert.equal(recordLines({ ...record, scale: 'unrecorded' })[0], 'Size: about 2 × 0.9 × 0.95 m.')
+  // Its marker is only drawn, so it has no size.
+  assert.deepEqual(recordLines({ ...record, size: null, origin: 'user' }), ['Added by hand.'])
+  assert.deepEqual(recordLines({ ...record, size: null, origin: 'scene' }), ['From the room\'s own setup.'])
+  assert.deepEqual(recordLines({ ...record, size: null, confidence: null }), ['The AI called it couch.'])
+})
+
+test('a scan and a photo say where they are', () => {
+  assert.equal(scanWhereLine('Kitchen', 1), 'A scan of Kitchen. 1 thing.')
+  assert.equal(scanWhereLine('Kitchen', 12), 'A scan of Kitchen. 12 things.')
+  assert.equal(thingsToCheck(1), '1 thing to check')
+  assert.equal(photoWhere('Kitchen', new Date(2026, 11, 17, 9, 5).getTime(), NOW), 'Kitchen, today at 9:05')
+  assert.equal(photoWhere('Kitchen', null, NOW), 'Kitchen')
+})
+
+test('Make more has one row for each thing a scan can become, with what can be done about it', () => {
+  const view = (over: Partial<MakeRowsView> = {}): MakeRowsView => ({
+    rows: [
+      { kind: 'model', state: 'make', job: 'lingbot-map-reconstruct' }, { kind: 'photoReal', state: 'building', job: 'splat-train' },
+      { kind: 'floorPlan', state: 'ready', job: 'floor-plan' }, { kind: 'deeper', state: 'failed', job: 'panoptic-scan', problem: { reason: 'failed' } as never },
+    ],
+    server: 'Beta', canEdit: true, now: NOW, madeAt: () => new Date(2026, 11, 17, 8).getTime(), shown: () => false, make: nothing, show: nothing, ...over,
+  })
+  const rows = (parts: readonly PanelPart[]) => parts.flatMap((part) => (part.kind === 'row' ? [[part.key, part.pill ?? part.action?.word ?? null]] : []))
+  assert.deepEqual(rows(makeParts(view())), [['make-model', 'Make it'], ['make-photoReal', 'Building'], ['make-floorPlan', 'Show'], ['make-deeper', 'Try again']])
+  const plan = makeParts(view({ shown: () => true })).find((part) => part.kind === 'row' && part.key === 'make-floorPlan')
+  assert.ok(plan?.kind === 'row')
+  assert.deepEqual([plan.sub, plan.action?.word], ['Ready. Built today at 8:00.', 'Hide'])
+  assert.deepEqual(rows(makeParts(view({ canEdit: false }))), [['make-model', null], ['make-photoReal', 'Building'], ['make-floorPlan', 'Show'], ['make-deeper', null]], 'looking needs no right to edit')
+})
+
+/** The panel's page in viewer.html, as far as it is drawn into. */
+function page() {
+  const doc = new FakeDocument()
+  const add = (tag: string, id: string, parent = doc.body, className = '') => {
+    const el = doc.createElement(tag)
+    el.id = id
+    el.className = className
+    parent.append(el)
+    return el
+  }
+  const drawer = add('aside', 'details-drawer')
+  const el = { title: add('h2', 'picked-title', drawer), where: add('p', 'picked-where', drawer), close: add('button', 'details-collapse-btn', drawer), host: add('div', 'details-panel-host', drawer), foot: add('div', 'picked-foot', drawer) }
+  const pages = Object.fromEntries(['thing', 'scan'].map((name) => {
+    const section = add('section', `picked-${name}`, el.host, 'ed-page')
+    add('div', `${name}-top`, section, 'ed-page-top')
+    const fold = add('details', `${name}-more`, section, 'ed-fold')
+    return [name, { section, fold }]
+  }))
+  return { doc, el, pages, draw: createPickedPanel(asDocument(doc)) }
+}
+
+test('the panel draws the page it is given and hides the others and another thing starts from the top with its folds closed', () => {
+  const { el, pages, draw } = page()
+  let moved = 0
+  const view = (over: Partial<PickedView> = {}): PickedView => ({
+    page: 'thing', key: 'sofa-1', title: 'Sofa', where: 'Living room, Home', top: [{ kind: 'facts', rows: [{ label: 'Brand', value: 'IKEA' }] }],
+    foot: [{ id: 'thing-move', word: 'Move', run: () => { moved += 1 } }], ...over,
+  })
+  draw.show(view())
+  assert.deepEqual([el.title.textContent, el.where.textContent, draw.page], ['Sofa', 'Living room, Home', 'thing'])
+  assert.deepEqual([pages['thing']!.section.hidden, pages['scan']!.section.hidden], [false, true])
+  assert.match(pages['thing']!.section.textContent, /Brand.*IKEA/)
+  el.foot.querySelector('#thing-move')!.click()
+  assert.equal(moved, 1)
+
+  pages['thing']!.fold.setAttribute('open', '')
+  ;(el.host as unknown as { scrollTop: number }).scrollTop = 120
+  draw.show(view({ title: 'Couch' }))
+  assert.equal(el.title.textContent, 'Couch')
+  assert.deepEqual([pages['thing']!.fold.hasAttribute('open'), (el.host as unknown as { scrollTop: number }).scrollTop], [true, 120], 'the same thing drawn again keeps both')
+  draw.show(view({ key: 'lamp-1', title: 'Lamp' }))
+  assert.deepEqual([pages['thing']!.fold.hasAttribute('open'), (el.host as unknown as { scrollTop: number }).scrollTop], [false, 0])
+
+  draw.show(view({ held: true, where: '', foot: [] }))
+  assert.deepEqual([el.close.hidden, el.where.hidden, el.foot.hidden], [true, true, true], 'a move has no Close: Done and Cancel end it')
+  draw.show(null)
+  assert.deepEqual([draw.page, pages['thing']!.section.hidden], [null, true])
+})
+
+test('the keyboard stays on a button that is drawn again', () => {
+  const { doc, el, draw } = page()
+  const view: PickedView = { page: 'thing', key: 'sofa-1', title: 'Sofa', where: '', top: [], foot: [{ id: 'thing-move', word: 'Move', run: nothing }, { id: 'thing-remove', word: 'Remove', run: nothing }] }
+  draw.show(view)
+  el.foot.querySelector('#thing-remove')!.focus()
+  draw.show({ ...view, title: 'Couch' })
+  assert.equal(doc.activeElement?.id, 'thing-remove')
+})

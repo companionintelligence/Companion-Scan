@@ -15,7 +15,7 @@
  *     the stack, because asking again would be refused again. Any other failure keeps it for another try;
  *   - an undo the service worker queued because the network is down runs when the network is back, so it leaves the
  *     stack too, and the person is told it has not run yet;
- *   - a change to a Thing (scope 'thing': the Edit panel saves an object a Thing claims that way, and the Things tab
+ *   - a change to a Thing (scope 'thing': the right panel saves an object a Thing claims that way and the Things tab
  *     does) reaches the Thing in every scan it is in, and the revert route undoes an object's own patches only. It goes
  *     on the stack all the same, as one Undo cannot take back (`undoable: false`): the button says so (THING_UNDO_NOTE)
  *     instead of offering an older edit as if it were the last one, which the server could refuse for good once the
@@ -75,7 +75,7 @@ export function undoActionOf(patch: Pick<EditPatch, 'create' | 'visible' | 'tran
 }
 
 /**
- * The stack of this editor's own saved object edits, newest last. A scan's placement has its own Undo (the Edit panel's
+ * The stack of this editor's own saved object edits, newest last. A scan's placement has its own Undo (the right panel's
  * placement tools, ./patch-revert.ts), and an undo is not itself undone, so neither is kept here.
  */
 export class ObjectUndoStack {
@@ -115,6 +115,18 @@ export class ObjectUndoStack {
   /** The edit Undo takes back next, or null. */
   newest(): UndoEntry | null {
     return this.entries.at(-1) ?? null
+  }
+
+  /** A toast stays visible while later edits can land. Tie its Undo to the new
+   * object patch alone, even if the user changes Place or presses Undo twice. */
+  forToast(
+    previous: UndoEntry | null, targetId: string, scanId: string | null, action: 'delete' | 'move',
+    undo: () => void, stale: () => void,
+  ): (() => void) | null {
+    const saved = this.newest()
+    if (!saved?.undoable || saved === previous || saved.action !== action ||
+        saved.targetId !== targetId || saved.scanId !== scanId) return null
+    return () => this.newest() === saved ? undo() : stale()
   }
 
   remove(patchId: string): void {

@@ -138,7 +138,6 @@ export function createEditorPanels(
     right.classList.toggle('collapsed', !rightOpen)
     leftReopen.setAttribute('aria-expanded', String(state !== 'rail'))
     rightReopen.setAttribute('aria-expanded', String(rightOpen))
-    rightClose.setAttribute('aria-expanded', String(rightOpen))
     const { word, icon } = PANEL_BUTTON[state]
     // On a phone the button closes the sheet it is in front of.
     if (button.textContent !== word) button.replaceChildren(iconEl(doc, icon, 18), h(doc, 'span', '', {}, [word]))
@@ -229,7 +228,8 @@ export function createEditorPanels(
   leftReopen.addEventListener('click', () => setLeft('open'))
   doc.getElementById('sidebar-close')!.addEventListener('click', () => setLeft('rail'))
   rightReopen.addEventListener('click', () => setRight(true))
-  rightClose.addEventListener('click', () => setRight(false))
+  // Beside the view the panel is there for as long as something is picked: closing it lets go of that (viewer.ts).
+  rightClose.addEventListener('click', () => { if (sheets()) setRight(false) })
   doc.addEventListener('keydown', (event) => {
     if (event.key.toLowerCase() !== 'b' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
     event.preventDefault()

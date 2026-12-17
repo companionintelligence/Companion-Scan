@@ -16,7 +16,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
-import { bannerFor, createMoveMode, gizmoLive } from '../../../src/viewer/move-mode.ts'
+import { bannerFor, createMoveMode } from '../../../src/viewer/move-mode.ts'
 import { PivotSession, UnsavedTracker, type GizmoLike } from '../../../src/viewer/stitch-session.ts'
 import { FakeEvent, FakeWindow, type FakeElement, type FakeTarget } from './support/fake-event-dom.ts'
 
@@ -69,7 +69,7 @@ function rig(t: TestContext, options: { coarse?: boolean; orbit?: boolean } = {}
   const orbit = options.orbit ? new OrbitControls(camera, canvas as unknown as HTMLElement) : null
   const gizmo = new TransformControls(camera, canvas as unknown as HTMLElement)
   scene.add(gizmo.getHelper())
-  const state = { cameraEnabled: true }
+  const state = { cameraEnabled: true, said: false }
   gizmo.addEventListener('dragging-changed', (event) => {
     state.cameraEnabled = !event.value
     if (orbit) orbit.enabled = state.cameraEnabled
@@ -96,6 +96,7 @@ function rig(t: TestContext, options: { coarse?: boolean; orbit?: boolean } = {}
       })
     }),
     saveProblem: () => problem,
+    said: () => state.said,
     discard: () => { for (const object of unsaved()) place(object, tracker.baselineOf(object)!) },
     setMode: (next) => gizmo.setMode(next),
     mode: () => gizmo.mode,
@@ -160,11 +161,16 @@ function rig(t: TestContext, options: { coarse?: boolean; orbit?: boolean } = {}
     win, doc, canvas, camera, scene, gizmo, thing, tracker, mode, state, saves, chosen, banner, render, arrow, buttons,
     mouse: pointer('mouse', 1),
     finger: (id: number) => pointer('touch', id),
-    /** What viewer.ts does for a selection: attach, redraw, then say who picked it. */
-    select(byPerson: boolean): void {
+    /** What viewer.ts does for a selection: attach, then redraw. */
+    select(): void {
       gizmo.attach(thing)
       mode.sync()
-      mode.selected(byPerson)
+      render()
+    },
+    /** Move pressed for what is picked. */
+    move(): void {
+      this.select()
+      mode.enter('translate')
       render()
     },
     escape(): void {
@@ -182,16 +188,6 @@ function rig(t: TestContext, options: { coarse?: boolean; orbit?: boolean } = {}
 
 // ─── The rules ───────────────────────────────────────────────────────────────
 
-test('only Move mode, or a mouse on a thing the person picked, lets a drag move things', () => {
-  for (const chosen of [false, true]) {
-    for (const picked of [false, true]) {
-      for (const touch of [false, true]) {
-        assert.equal(gizmoLive({ chosen, picked, touch }), chosen || (picked && !touch), JSON.stringify({ chosen, picked, touch }))
-      }
-    }
-  }
-})
-
 test('the banner has nothing to say unless Move mode is on or a move is unsaved', () => {
   assert.equal(bannerFor({ chosen: false, target: 'Kitchen', unsaved: [], mode: 'translate' }), null)
   assert.equal(bannerFor({ chosen: false, target: null, unsaved: [], mode: 'rotate' }), null)
@@ -202,7 +198,8 @@ test('in Move mode the banner says what a drag will do, and asks for a pick when
   assert.deepEqual(view('translate', null), { text: 'Tap a scan or an object to move it', tone: 'info', actions: ['done'] })
   assert.deepEqual(view('translate'), { text: 'Move Kitchen: drag an arrow', tone: 'info', actions: ['turn', 'done'] })
   assert.deepEqual(view('rotate'), { text: 'Turn Kitchen: drag the ring', tone: 'info', actions: ['turn', 'done'] })
-  assert.deepEqual(view('scale'), { text: 'Resize Kitchen: drag a handle', tone: 'info', actions: ['done'] })
+  // With the arrows and the ring there together (./floor-handles.ts) there is nothing to switch to.
+  assert.deepEqual(view('both'), { text: 'Move Kitchen: drag it, or the ring to turn it', tone: 'info', actions: ['done'] })
 })
 
 test('an unsaved move is named or counted with Discard and Save, and Done only in Move mode', () => {
@@ -214,16 +211,16 @@ test('an unsaved move is named or counted with Discard and Save, and Done only i
 
 // ─── The gizmo and the banner ────────────────────────────────────────────────
 
-test('the scan the editor picked on load has no live gizmo; a mouse gets one for the person\'s own pick', (t) => {
+test('a thing that is picked has no live gizmo until Move is pressed, with a mouse as with a finger', (t) => {
   const view = rig(t)
-  view.select(false)
+  view.select()
   assert.equal(view.gizmo.enabled, false)
   assert.equal(view.drawn(), false)
   view.mouse.drag()
   view.mouse.up(EMPTY)
   assert.ok(view.unmoved(), 'a press on a gizmo that is not live moves nothing')
 
-  view.select(true)
+  view.move()
   assert.equal(view.gizmo.enabled, true)
   assert.equal(view.drawn(), true)
   assert.equal(view.gizmo.size, 1)
@@ -236,9 +233,24 @@ test('the scan the editor picked on load has no live gizmo; a mouse gets one for
   assert.equal(view.state.cameraEnabled, true)
 })
 
-test('outside Move mode a finger looks around, even on a thing the person picked', (t) => {
+test('while the right panel has the move there is no banner', (t) => {
+  const view = rig(t)
+  view.move()
+  assert.equal(view.banner.hidden, false)
+  view.state.said = true
+  view.mode.sync()
+  assert.equal(view.banner.hidden, true)
+  view.mouse.up(view.mouse.drag())
+  assert.ok(!view.unmoved())
+  assert.equal(view.banner.hidden, true, 'what is not saved is said there too')
+  view.state.said = false
+  view.mode.sync()
+  assert.equal(view.said(), 'Kitchen moved · not saved')
+})
+
+test('outside Move mode a finger looks around, even on the thing that is picked', (t) => {
   const view = rig(t, { coarse: true, orbit: true })
-  view.select(true)
+  view.select()
   assert.equal(view.drawn(), false)
   const before = view.camera.position.clone()
   const finger = view.finger(10)
@@ -249,9 +261,7 @@ test('outside Move mode a finger looks around, even on a thing the person picked
 
 test('Move mode gives a finger larger handles that drag, and Done takes them away', (t) => {
   const view = rig(t, { coarse: true })
-  view.select(false)
-  view.mode.enter('translate')
-  view.render()
+  view.move()
   assert.equal(view.mode.active, true)
   assert.equal(view.gizmo.enabled, true)
   assert.equal(view.drawn(), true)
@@ -275,7 +285,7 @@ test('a gizmo holding nothing is not drawn, and the banner asks for a pick', (t)
   assert.equal(view.drawn(), false)
   assert.equal(view.banner.hidden, false)
   assert.equal(view.said(), 'Tap a scan or an object to move it')
-  view.select(true)
+  view.select()
   assert.equal(view.drawn(), true)
   view.gizmo.detach()
   view.mode.sync()
@@ -284,7 +294,7 @@ test('a gizmo holding nothing is not drawn, and the banner asks for a pick', (t)
 
 test('the banner switches between Move and Turn, and Escape leaves Move mode', (t) => {
   const view = rig(t)
-  view.select(true)
+  view.select()
   assert.equal(view.banner.hidden, true)
   view.mode.enter('translate')
   assert.equal(view.banner.getAttribute('role'), 'status')
@@ -312,20 +322,20 @@ test('the banner switches between Move and Turn, and Escape leaves Move mode', (
 
 test('a moved thing is named until Discard puts it back', (t) => {
   const view = rig(t)
-  view.select(true)
+  view.move()
   view.mouse.up(view.mouse.drag())
   assert.equal(view.banner.hidden, false)
   assert.equal(view.banner.dataset['tone'], 'check')
   assert.equal(view.said(), 'Kitchen moved · not saved')
-  assert.deepEqual(view.offered(), ['discard', 'save'])
+  assert.deepEqual(view.offered(), ['discard', 'save', 'done'])
   view.button('discard').click()
   assert.ok(view.unmoved())
-  assert.equal(view.banner.hidden, true)
+  assert.equal(view.said(), 'Move Kitchen: drag an arrow')
 })
 
-test('Save reads Saving and cannot be pressed again, and the banner goes when it is done', async (t) => {
+test('Save reads Saving and cannot be pressed again and the banner is back to the move when it is done', async (t) => {
   const view = rig(t)
-  view.select(true)
+  view.move()
   view.mouse.up(view.mouse.drag())
   view.button('save').click()
   assert.equal(view.button('save').textContent, 'Saving')
@@ -334,16 +344,14 @@ test('Save reads Saving and cannot be pressed again, and the banner goes when it
   assert.equal(view.saves.length, 1)
   view.saves[0]!()
   await settle()
-  assert.equal(view.banner.hidden, true)
+  assert.equal(view.said(), 'Move Kitchen: drag an arrow')
 })
 
 // ─── A press that turns out not to be a move ─────────────────────────────────
 
 test('a second finger ends a drag, puts the thing back and leaves the pinch to the camera', (t) => {
   const view = rig(t, { coarse: true, orbit: true })
-  view.select(false)
-  view.mode.enter('translate')
-  view.render()
+  view.move()
   const first = view.finger(10)
   const second = view.finger(11)
   const at = first.drag()
@@ -370,9 +378,7 @@ test('a second finger ends a drag, puts the thing back and leaves the pinch to t
 
 test('a touch the system takes back puts the thing back, and the next swipe turns the view', (t) => {
   const view = rig(t, { coarse: true, orbit: true })
-  view.select(false)
-  view.mode.enter('translate')
-  view.render()
+  view.move()
   const first = view.finger(10)
   const at = first.drag()
   first.cancel(at)
@@ -418,9 +424,7 @@ test('a cancelled drag puts the whole scan back through its pivot, not only the 
 
 test('a second finger that lands on a handle does not start a drag', (t) => {
   const view = rig(t, { coarse: true, orbit: true })
-  view.select(false)
-  view.mode.enter('translate')
-  view.render()
+  view.move()
   const first = view.finger(10)
   first.down(EMPTY)
   view.finger(11).down(view.arrow())
@@ -431,9 +435,7 @@ test('a second finger that lands on a handle does not start a drag', (t) => {
 
 test('Escape during a drag leaves no drag behind', (t) => {
   const view = rig(t)
-  view.select(false)
-  view.mode.enter('translate')
-  view.render()
+  view.move()
   const at = view.mouse.drag()
   view.escape()
   view.mouse.up(at)
@@ -443,7 +445,7 @@ test('Escape during a drag leaves no drag behind', (t) => {
 
 test('a finger on the view during a mouse drag puts the thing back', (t) => {
   const view = rig(t)
-  view.select(true)
+  view.move()
   view.mouse.drag()
   view.finger(20).down(EMPTY)
   assert.equal(view.gizmo.dragging, false)
@@ -452,7 +454,7 @@ test('a finger on the view during a mouse drag puts the thing back', (t) => {
 
 test('a touch elsewhere on the page does not strand a mouse drag', (t) => {
   const view = rig(t)
-  view.select(true)
+  view.move()
   const at = view.mouse.drag()
   const finger = view.finger(20)
   finger.down(EMPTY, view.doc.body)
@@ -462,26 +464,9 @@ test('a touch elsewhere on the page does not strand a mouse drag', (t) => {
   assert.equal(view.state.cameraEnabled, true)
 })
 
-test('the press that brings a hidden gizmo back does not grab it', (t) => {
-  const view = rig(t)
-  view.select(true)
-  const finger = view.finger(20)
-  finger.down(EMPTY, view.doc.body)
-  finger.up(EMPTY, view.doc.body)
-  assert.equal(view.drawn(), false)
-  view.mouse.move(EMPTY)
-  const drawnBeforePress = view.drawn()
-  const at = view.arrow()
-  view.mouse.down(at)
-  view.mouse.move(right(at))
-  assert.ok(drawnBeforePress || view.unmoved(), 'a gizmo that was not drawn when the mouse was pressed moved the thing')
-})
-
 test('one finger the system takes back does not bring the gizmo back while another is down', (t) => {
   const view = rig(t, { coarse: true })
-  view.select(false)
-  view.mode.enter('translate')
-  view.render()
+  view.move()
   view.finger(10).drag()
   const second = view.finger(11)
   second.down(EMPTY)
@@ -492,7 +477,7 @@ test('one finger the system takes back does not bring the gizmo back while anoth
 
 test('Discard is not offered while a save is under way', (t) => {
   const view = rig(t)
-  view.select(true)
+  view.move()
   view.mouse.up(view.mouse.drag())
   view.button('save').click()
   const discard = view.buttons().find((button) => button.id === 'move-banner-discard')
@@ -501,17 +486,14 @@ test('Discard is not offered while a save is under way', (t) => {
 
 test('the banner keeps the keyboard focus on its button when it redraws', (t) => {
   const view = rig(t)
-  view.select(true)
-  view.mode.enter('translate')
+  view.move()
   view.button('turn').click()
   assert.equal(view.doc.activeElement?.id, 'move-banner-turn')
 })
 
 test('Escape takes back the drag under way, and pressed again leaves Move mode', (t) => {
   const view = rig(t)
-  view.select(false)
-  view.mode.enter('translate')
-  view.render()
+  view.move()
   const at = view.mouse.drag()
   view.escape()
   assert.ok(view.unmoved())
@@ -524,9 +506,7 @@ test('Escape takes back the drag under way, and pressed again leaves Move mode',
 
 test('a finger lifted where the page did not hear it does not make the next touch a pinch', (t) => {
   const view = rig(t, { coarse: true })
-  view.select(false)
-  view.mode.enter('translate')
-  view.render()
+  view.move()
   const gone = view.finger(10)
   gone.down(EMPTY)
   gone.lost()
@@ -539,7 +519,7 @@ test('a finger lifted where the page did not hear it does not make the next touc
 
 test('the mouse keeps its drag when a finger touches elsewhere on the page', (t) => {
   const view = rig(t)
-  view.select(true)
+  view.move()
   const at = view.mouse.drag()
   const finger = view.finger(20)
   finger.down(EMPTY, view.doc.body)
@@ -551,8 +531,7 @@ test('the mouse keeps its drag when a finger touches elsewhere on the page', (t)
 
 test('pressing Save does not drop the keyboard\'s place', (t) => {
   const view = rig(t)
-  view.select(true)
-  view.mode.enter('translate')
+  view.move()
   view.mouse.up(view.mouse.drag())
   view.button('save').focus()
   view.button('save').click()
@@ -567,14 +546,14 @@ test('a save that did not go through is said on the banner, where the moves are'
 
 test('the banner says why the server refused a save, and drops the reason while the next try is under way', async (t) => {
   const view = rig(t)
-  view.select(true)
+  view.move()
   view.mouse.up(view.mouse.drag())
   view.button('save').click()
   view.saves[0]!('Not saved. This link cannot save changes.')
   await settle()
-  // On a phone the Edit panel that says so is shut: the banner is all there is.
+  // On a phone the panel that says so is shut: the banner is all there is.
   assert.equal(view.said(), 'Kitchen moved · Not saved. This link cannot save changes.')
-  assert.deepEqual(view.offered(), ['discard', 'save'])
+  assert.deepEqual(view.offered(), ['discard', 'save', 'done'])
   view.button('save').click()
   assert.equal(view.said(), 'Kitchen moved · not saved')
 })
@@ -591,18 +570,12 @@ function viewerFunction(name: string): string {
   return stripTypeScriptTypes(VIEWER.slice(from + 1, VIEWER.indexOf('\n}\n', from) + 3))
 }
 
-test('the newest scan the editor picks by itself on load is not the person\'s pick', () => {
-  // byPerson=false keeps a mouse's gizmo off it: a drag meant for the view would move the scan.
-  assert.match(VIEWER, /^ *else if \(newest\) selectScan\(newest\.scanId, true, false, false\)$/m)
-  assert.match(viewerFunction('selectScan'), /moveMode\?\.selected\(byPerson\)/)
-})
-
 test('switching Place leaves Move mode: the next one is not opened ready to be moved', () => {
   const calls: string[] = []
   let unsaved = 0
   const selectActiveProject = new Function(
-    'moveMode', 'geoMap', 'unsavedChangeCount', 'window', 'placeHistory', 'hideInspectorOnly', 'loadWorldProject',
-    `let activeProjectId = 'p1', followsNewestScan, selectedScanId, scanToPickAgain, selectedTransformTarget
+    'moveMode', 'geoMap', 'unsavedChangeCount', 'window', 'placeHistory', 'letGoOfMove', 'loadWorldProject',
+    `let activeProjectId = 'p1', requestedRoomId, homePicked, followsNewestScan, selectedScanId, scanToPickAgain, selectedTransformTarget, picked
     ${viewerFunction('leavesUnsaved')}
     ${viewerFunction('openPlace')}
     ${viewerFunction('selectActiveProject')}

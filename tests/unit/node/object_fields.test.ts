@@ -333,7 +333,7 @@ test('G24: the Fields panel edits each type, names a field as the headset does, 
   assert.equal(el('edit-details-section').scrolled, 1)
   el('own-field-name').value = 'kind'
   fire(el('own-field-add'), 'click', {})
-  assert.equal(el('edit-obj-rename').focused, 1)
+  assert.equal(el('thing-rename').focused, 1)
   assert.equal(sent.length, 2, 'nothing refused is sent')
 
   // A yes/no field starts at yes, as on the headset, and is saved as it is added.
@@ -376,7 +376,7 @@ test('G24: the Fields panel edits each type, names a field as the headset does, 
   answer = async () => false
   fire(el('own-fields'), 'change', rowInput(1, '4'))
   await settled()
-  assert.deepEqual([el('own-fields-status').textContent, el('own-fields-status').dataset['tone']], ['Not saved. The line at the top of the Edit tab says why.', 'error'])
+  assert.deepEqual([el('own-fields-status').textContent, el('own-fields-status').dataset['tone']], ['Not saved. The line at the top of this panel says why.', 'error'])
 
   // The answer to a save of the object before says nothing about the one shown now.
   let release!: (saved: boolean) => void
@@ -402,8 +402,8 @@ function functionBody(text: string, head: string): string {
 test('G24: the viewer mounts the Fields panel on its save path, and shows it with the selected object', () => {
   const viewer = source('src/viewer/viewer.ts')
   assert.match(viewer, /const fieldsPanel: OwnFieldsPanel = mountOwnFieldsPanel\(\{\n {2}save: \(obj, fields\) => saveObjectFields\(obj, fields\),\n\}\)/)
-  assert.match(functionBody(viewer, '\nfunction syncEditPanel('), /detailsPanel\.sync\(obj\)\n {2}fieldsPanel\.sync\(obj\)/)
-  assert.match(functionBody(viewer, '\nfunction clearSelection('), /fieldsPanel\.sync\(null\)/)
+  assert.match(functionBody(viewer, '\nfunction syncThingForms('), /detailsPanel\.sync\(thing\)\n {2}fieldsPanel\.sync\(thing\)/)
+  assert.match(functionBody(viewer, '\nfunction clearSelection('), /syncThingForms\(null\)/)
 
   const panel = source('src/viewer/object-fields-panel.ts')
   assert.doesNotMatch(panel, /fetch\(/, 'the panel saves only through the viewer\'s queue, with its revision (TAM-7)')

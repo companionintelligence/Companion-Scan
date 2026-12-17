@@ -75,14 +75,11 @@ test('a saved transform tells the tools what was posted, and a patch reply refre
   inOrder(fn(viewer, 'loadWorldProject'), 'buildScanList(scopedWorld.scans)', 'stitch?.refresh()', 'a loaded world marks its scan list')
 })
 
-test('a Place switch resets the tools, a view change re-applies compare styles, and Scale is refused for a scan', () => {
+test('a Place switch resets the tools and a view change re-applies compare styles', () => {
   const scene = fn(viewer, 'initWorldScene')
   inOrder(scene, 'transformControls.detach()', 'stitch?.reset()', 'the old gizmo is detached before the tools forget their scans')
   inOrder(scene, 'stitch?.reset()', 'editor.setScene(scene)', 'and the tools are reset before the editor is given the new scene')
   assert.match(fn(viewer, 'applyLayerVisibility'), /stitch\?\.reapplyCompare\(\)/)
-  const mode = fn(viewer, 'setTransformMode')
-  assert.match(mode, /if \(mode === 'scale' && stitch\?\.blocksScale\(\)\) return/)
-  inOrder(mode, "stitch?.blocksScale()", 'transformControls?.setMode(mode)', 'the refusal comes before the mode is set')
 })
 
 test('the tools are built after the renderer and before the first world load, with the editor\'s own functions', () => {
@@ -90,7 +87,7 @@ test('the tools are built after the renderer and before the first world load, wi
   inOrder(boot, 'initRenderer()', 'initStitchTools()', 'built after the renderer')
   inOrder(boot, 'initStitchTools()', 'void loadWorldProject()', 'and before the world is loaded')
   const init = fn(viewer, 'initStitchTools')
-  for (const wanted of ['applyMatrix,', 'save: (key, edit) => editSaves.save(key, edit)', 'postPlacement: postEditPatch', 'revert: postPatchRevert', 'setTransformMode,']) {
+  for (const wanted of ['applyMatrix,', 'save: (key, edit) => editSaves.save(key, edit)', 'postPlacement: postEditPatch', 'revert: postPatchRevert', 'matchWith', 'accepted']) {
     assert.ok(init.includes(wanted), 'the host hands over ' + wanted)
   }
 })

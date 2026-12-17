@@ -59,10 +59,30 @@ for (const name of Object.keys(SCREENS) as ScreenName[]) {
   test(`${name}: each of its controls takes the pointer`, async ({ page }) => {
     await page.setViewportSize({ width: 1536, height: 649 })
     // Copy is beside the link a phone opens, which the server gives.
-    await sampleHome(page, { share: { status: 200, json: { role: 'editor', worldId: 'w', shareSlug: 'project-home', links: { scanner: 'https://scan.example/scanner.html?world=project-home&token=key' } } } })
+    await sampleHome(page, { photos: name === 'A photo', share: { status: 200, json: { role: 'editor', worldId: 'w', shareSlug: 'project-home', links: { scanner: 'https://scan.example/scanner.html?world=project-home&token=key' } } } })
     await openSampleHome(page)
     await SCREENS[name](page)
     const controls = ON_SCREEN[name].flatMap(pair).map(([, now]) => now)
     await expect(async () => { expect(await notReached(page, controls)).toEqual([]) }).toPass({ timeout: 10_000 })
   })
 }
+
+test('an upload elsewhere does not erase a Place hierarchy draft', async ({ page }) => {
+  let announce: (() => void) | undefined
+  await page.routeWebSocket('**/events', socket => {
+    announce = () => socket.send(JSON.stringify({ type: 'scan-added', filename: 'other.glb', size: 100 }))
+  })
+  await sampleHome(page)
+  await openSampleHome(page)
+  await SCREENS['Place settings'](page)
+  const field = page.locator('#project-floor-name')
+  await field.fill('Upstairs')
+  await expect.poll(() => typeof announce).toBe('function')
+  const world = page.waitForResponse(response => new URL(response.url()).pathname === '/projects/home/world')
+  const projects = page.waitForResponse(response => new URL(response.url()).pathname === '/projects')
+  announce!()
+  await Promise.all([world, projects].map(async response => (await response).finished()))
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  await expect(page.locator('#project-place-type')).toHaveValue('room')
+  await expect(field).toHaveValue('Upstairs')
+})

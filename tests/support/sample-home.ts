@@ -5,7 +5,7 @@
  * it block the service worker, whose requests page.route cannot see.
  */
 import { expect, type Page, type Route } from '@playwright/test'
-import { roomGlb, type GlbThing } from './room-glb'
+import { PIXEL, roomGlb, type GlbThing } from './room-glb'
 
 /** The windows every ticket of the wave is checked at. */
 export const WINDOWS = [{ width: 1280, height: 600 }, { width: 1536, height: 649 }, { width: 1920, height: 1080 }]
@@ -33,6 +33,13 @@ export const ROOMS = [
 ]
 
 const GLBS = new Map<string, Buffer>(ROOMS.map((room) => [room.scanId, roomGlb(room.things)]))
+
+/** Two photos of the Living room's walk, from its south end looking north: both see the sofa and the TV. */
+const FRAMES = [0, 1].map((n) => ({
+  frameId: `sess-living-0000${n}`, scanId: 's-living', rgbUrl: `/sessions/sess-living/kf-0000${n}.jpg`, timestamp: 1000 * (n + 1), posed: true, epoch: 0,
+  pose: { position: { x: n - 0.5, y: 1.4, z: 1.4 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+  intrinsics: { width: 640, height: 480, fovYDeg: 60, fx: 415, fy: 415, cx: 320, cy: 240 }, frustum: { nearM: 0.05, farM: 8, fovYDeg: 60, aspect: 4 / 3 },
+}))
 
 const homePlace = (): Record<string, unknown> => ({
   projectId: 'home', name: 'Home', floors: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -63,7 +70,8 @@ export function homeWorld(): Record<string, unknown> {
 /** Every request that changes something on the server, in order. */
 export interface SampleHome { writes: Array<{ method: string, path: string, body: unknown }> }
 
-export async function sampleHome(page: Page, over: { world?: Record<string, unknown>, share?: { status: number, json: unknown } } = {}): Promise<SampleHome> {
+/** `photos`: the Living room's scan has its photos. */
+export async function sampleHome(page: Page, over: { world?: Record<string, unknown>, share?: { status: number, json: unknown }, photos?: boolean } = {}): Promise<SampleHome> {
   const state: SampleHome = { writes: [] }
   const world = { ...homeWorld(), ...over.world }
   page.on('request', (request) => {
@@ -88,6 +96,12 @@ export async function sampleHome(page: Page, over: { world?: Record<string, unkn
     const glb = GLBS.get(/\/scans\/(s-[a-z]+)\.glb/.exec(route.request().url())?.[1] ?? '')
     return glb ? route.fulfill({ contentType: 'model/gltf-binary', body: glb }) : route.fulfill({ status: 404, json: {} })
   })
+  if (over.photos) {
+    const living = (world['scans'] as Array<Record<string, unknown>>).find((scan) => scan['scanId'] === 's-living')!
+    Object.assign(living, { sessionId: 'sess-living', frameSetUrl: '/worlds/project-home/frames/s-living' })
+    await reads('**/worlds/project-home/frames/s-living', (route) => route.fulfill({ json: { scanId: 's-living', sessionId: 'sess-living', count: FRAMES.length, frames: FRAMES } }))
+    await reads(/\/sessions\/sess-living\/kf-\d{5}\.jpg/, (route) => route.fulfill({ contentType: 'image/png', body: PIXEL }))
+  }
   return state
 }
 

@@ -10,7 +10,7 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
-import { openEditorTab } from './support/editor-page'
+import { openEditorTab, openScanPanel } from './support/editor-page'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -42,7 +42,7 @@ test('a scan picked while another is still loading stays picked, and its job run
   await expect(row(page, 'Hallway').locator('.scan-status')).toHaveText('Ready')
   await expect(selected(page)).toHaveText('Kitchen')
 
-  await openEditorTab(page, 'layers')
+  await openScanPanel(page)
   await page.click('#floor-plan-section > summary')
   await expect(page.locator('#job-target-plan')).toHaveText('Runs on the selected scan, Kitchen.')
   await page.click('#btn-floor-plan')
@@ -53,8 +53,6 @@ test('a scan picked while another is still loading stays picked, and its job run
 test('a scan picked before its geometry arrived is shown when it does', async ({ page }) => {
   const place = await mockTinyPlace(page, [{ ...KITCHEN, held: true }, { ...HALLWAY, held: true }])
   await openTinyPlace(page, 2)
-  await openEditorTab(page, 'world')
-  await expect(page.locator('#job-target-guided')).toBeHidden()
   await openEditorTab(page, 'scans')
   await row(page, 'Kitchen').click()
 
@@ -62,44 +60,48 @@ test('a scan picked before its geometry arrived is shown when it does', async ({
   place.release('hallway')
   await tinyPlaceLoaded(page)
   await expect(selected(page)).toHaveText('Kitchen')
-  await openEditorTab(page, 'edit')
-  await expect(page.locator('#edit-obj-name')).toHaveText('Kitchen')
+  // Its page says what can be done with a scan once it is in the view.
+  await openScanPanel(page)
+  await expect(page.locator('#scan-details-now')).toHaveText('Kitchen')
+  await expect(page.locator('#scan-line-up')).toBeVisible()
 })
 
 test('the line by the job buttons follows a thing picked in another scan', async ({ page }) => {
   await mockTinyPlace(page, [KITCHEN, HALLWAY])
   await openTinyPlace(page, 2)
   await tinyPlaceLoaded(page)
-  await openEditorTab(page, 'world')
+  await openScanPanel(page)
   await expect(page.locator('#job-target-guided')).toHaveText('Runs on the selected scan, Hallway.')
 
   await page.evaluate(() => (window as unknown as { __editorTest: { selectFirstMesh: (scanId: string) => unknown } }).__editorTest.selectFirstMesh('kitchen'))
-  await openEditorTab(page, 'world')
+  await openScanPanel(page)
   await expect(page.locator('#job-target-guided')).toHaveText('Runs on the selected scan, Kitchen.')
   await page.click('[data-workflow="prepare"]')
   await expect(page.locator('#job-list')).not.toContainText('No jobs queued yet.')
 })
 
-test('deleting another scan leaves the picked one picked, though the Place reloads twice', async ({ page }) => {
-  // The server announces a delete as well as answering it, and the editor reloads the Place for each.
+test('a scan deleted in another editor leaves the picked one picked, though the Place reloads twice', async ({ page }) => {
+  // The server can announce a delete twice and the editor reloads the Place for each.
   let announce: (filename: string) => void = () => {}
   await page.routeWebSocket('**/events*', (socket) => {
     announce = (filename) => socket.send(JSON.stringify({ type: 'scan-deleted', filename }))
   })
-  await mockTinyPlace(page, [KITCHEN, BATHROOM, HALLWAY], { onDelete: (filename) => announce(filename) })
-  page.on('dialog', (dialog) => { void dialog.accept() })
+  const place = await mockTinyPlace(page, [KITCHEN, BATHROOM, HALLWAY])
   await openTinyPlace(page, 3)
   await tinyPlaceLoaded(page)
   await openEditorTab(page, 'scans')
   await row(page, 'Kitchen').click()
   await expect(selected(page)).toHaveText('Kitchen')
 
-  await row(page, 'Bathroom').locator('.scan-delete-btn').click()
+  // Here a scan is deleted from its own page, which picks it, so this one goes in another editor.
+  place.remove('bathroom')
+  announce('bathroom.glb')
+  announce('bathroom.glb')
   await expect(page.locator('.scan-item')).toHaveCount(2)
   await expect(row(page, 'Hallway').locator('.scan-status')).toHaveText('Ready')
   await tinyPlaceLoaded(page)
   await expect(selected(page)).toHaveText('Kitchen')
-  await openEditorTab(page, 'world')
+  await openScanPanel(page)
   await expect(page.locator('#job-target-guided')).toHaveText('Runs on the selected scan, Kitchen.')
 })
 
@@ -111,7 +113,7 @@ test('deleting the picked scan moves the selection to the newest one left', asyn
   await openEditorTab(page, 'scans')
   await row(page, 'Kitchen').click()
 
-  await row(page, 'Kitchen').locator('.scan-delete-btn').click()
+  await page.click('#scan-delete')
   await expect(page.locator('.scan-item')).toHaveCount(2)
   await expect(selected(page)).toHaveText('Hallway')
 })
@@ -122,7 +124,7 @@ test('Send summary explicitly queues counts for the selected scan and never asks
   await tinyPlaceLoaded(page)
   await openEditorTab(page, 'scans')
   await row(page, 'Kitchen').click()
-  await openEditorTab(page, 'world')
+  await openScanPanel(page)
   await expect(page.locator('#summary-scope')).toContainText('Media, locations and notes stay here')
   expect(place.jobs).toHaveLength(0)
   await page.click('#btn-memory-summary')

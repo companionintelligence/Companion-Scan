@@ -18,7 +18,8 @@
 import { test, expect, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { openEditorTab } from './support/editor-page'
+import { drawSeededScans } from './support/seeded-editor'
+import { closeView, openEditorTab, openView } from './support/editor-page'
 
 const HOMES_DIR = join(process.cwd(), 'test-data', 'homes')
 const homesAvailable = existsSync(join(HOMES_DIR, 'index.json'))
@@ -60,13 +61,14 @@ test.describe('editor with test-home data', () => {
       .toBeVisible({ timeout: 60_000 })
   })
 
-  test('layer panel lists toggles and HUD shows world stats', async ({ page }) => {
+  test('the View menu lists the layers and HUD shows world stats', async ({ page }) => {
     await page.goto('/viewer.html?world=default')
     await openEditorTab(page, 'scans')
     await expect(page.locator('.scan-status', { hasText: /Ready/ }).first())
       .toBeVisible({ timeout: 60_000 })
-    await openEditorTab(page, 'layers')
-    await expect(page.locator('#tab-layers')).toBeVisible()
+    await openView(page)
+    await expect(page.locator('#layer-list')).toBeVisible()
+    await closeView(page)
     await expect(page.locator('#hud-info')).toContainText(/scan/i)
   })
 
@@ -162,10 +164,14 @@ test.describe('editor with test-home data', () => {
    * in the scene and pickable, so only the capitalised form should satisfy this wait.
    */
   async function waitForTestHomeReady(page: Page) {
-    await openEditorTab(page, 'scans')
     const item = page
       .locator(`.scan-item[data-filename="${seeded[0]}"]`)
       .filter({ has: page.locator('.scan-status', { hasText: /Ready/ }) })
+    // A reload restores the room after rendering the initial Rooms list. Opening
+    // Scans before then can click a row whose panel has just been replaced.
+    await expect(item).toBeAttached({ timeout: 60_000 })
+    await expect(page.locator('#loading-overlay')).not.toHaveClass(/visible/, { timeout: 60_000 })
+    await openEditorTab(page, 'scans')
     await expect(item).toBeVisible({ timeout: 60_000 })
     return item
   }
@@ -185,7 +191,13 @@ test.describe('editor with test-home data', () => {
   })
 
   test('a translated object is in the same world position after a reload, scale unchanged, patch idempotent', async ({ page, request }) => {
+    // This test visits the real, optimized GLBs four times, including two reloads
+    // for idempotence. Allow the existing per-load budget on software WebGL.
+    test.setTimeout(4 * 60_000)
+    await page.routeWebSocket('**/events', () => {})
+    await drawSeededScans(page, file => seeded.includes(file))
     await page.goto('/viewer.html?world=default&mock=editor')
+    await expect(page.locator('.scan-item')).toHaveCount(seeded.length, { timeout: 30_000 })
     const item = await waitForTestHomeReady(page)
 
     const scanId = await item.getAttribute('data-scan-id')
@@ -291,6 +303,7 @@ test.describe('editor with test-home data', () => {
     // spec inspecting this scan, at the cost of one extra, immediately-superseded
     // entry in world.editPatches.
     await nudgeAndSave(page, -NUDGE[0], -NUDGE[1], -NUDGE[2])
+    await page.unrouteAll({ behavior: 'wait' })
   })
 
   test('a labelled object outside an LOD still picks as itself (regression guard)', async ({ page }) => {

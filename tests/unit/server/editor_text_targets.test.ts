@@ -237,7 +237,7 @@ test('G32: no text in the editor\'s rules is under 12px, nor under 14px on a tou
       else problems.push(`app.css:${rule.line} ${rule.selector}: ${problem}`)
     }
   }
-  assert(sizes > 150, `the rules were read (${sizes} font sizes)`)
+  assert(sizes > 100, `the rules were read (${sizes} font sizes)`)
   assertEquals(problems, [])
   assertEquals([...stillUnder].sort(), [...KNOWN_UNDER_FLOOR.keys()].sort(), 'each listed exception is still under the floor; remove the ones that are not')
   // A size in the page itself would be one this does not read: it has no style of its own.

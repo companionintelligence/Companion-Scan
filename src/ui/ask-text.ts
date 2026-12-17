@@ -18,6 +18,8 @@ export interface AskTextOptions {
   suggestions?: readonly string[]
   /** Resolves with null once it is saved, or with why it wasn't. */
   save(text: string): Promise<string | null>
+  /** Another answer than a text: "Use the AI's name". */
+  other?: { word: string; run(): Promise<string | null> }
 }
 
 export function askText(options: AskTextOptions, doc: Document = document): HTMLDialogElement {
@@ -51,7 +53,24 @@ export function askText(options: AskTextOptions, doc: Document = document): HTML
     input.setAttribute('list', list.id)
     form.append(list)
   }
+  const answer = (asked: Promise<string | null>): void => {
+    for (const button of form.querySelectorAll('button')) button.disabled = true
+    void asked.then((problem) => {
+      for (const button of form.querySelectorAll('button')) button.disabled = false
+      if (problem === null) dialog.close()
+      else why.textContent = problem
+    })
+  }
   form.append(why, save)
+  const { other } = options
+  if (other) {
+    const button = doc.createElement('button')
+    button.type = 'button'
+    button.className = 'cs-btn cs-btn-ghost'
+    button.textContent = other.word
+    button.addEventListener('click', () => answer(other.run()))
+    form.append(button)
+  }
   const dialog = openShellDialog(options.title, [form], doc)
   form.addEventListener('submit', (event) => {
     event.preventDefault()
@@ -65,12 +84,7 @@ export function askText(options: AskTextOptions, doc: Document = document): HTML
       dialog.close()
       return
     }
-    save.disabled = true
-    void options.save(text).then((problem) => {
-      save.disabled = false
-      if (problem === null) dialog.close()
-      else why.textContent = problem
-    })
+    answer(options.save(text))
   })
   input.focus()
   input.select()

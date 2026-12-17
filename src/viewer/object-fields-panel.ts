@@ -1,5 +1,5 @@
 /**
- * The Edit tab's Fields section: a person's own fields on the selected object (TAM-6), the ones the Quest adds in its tag
+ * The right panel's Fields section: a person's own fields on the selected object (TAM-6), the ones the Quest adds in its tag
  * sheet, each with an editor for its type: words for Text, a number for Number and Whole number, a day for Date, yes or
  * no for Yes / no. A new field is named and given a type below the rows; a yes/no one starts at yes, as on the headset,
  * and any other is saved with its first value. A field only a person added can be removed (×); a field the scan holds
@@ -8,7 +8,7 @@
  * Every change is saved at once, as the headset's sheet saves it: one patch with the one field, through the viewer's
  * saveObjectFields, which stages it with the object's other unsaved fields (key by key), sends it with the patch
  * revision and handles a refusal like any other field's (TAM-7: someone else's value is drawn, and the line at the top of
- * the Edit tab says whose). The rules (names, types, values) are ./object-fields.ts; the viewer reaches this panel only
+ * the right panel says whose). The rules (names, types, values) are ./object-fields.ts; the viewer reaches this panel only
  * through the deps it is mounted with.
  */
 import type * as THREE from 'three'
@@ -160,7 +160,7 @@ export function mountOwnFieldsPanel(deps: OwnFieldsPanelDeps): OwnFieldsPanel {
     void saving.then((saved) => {
       if (asked !== generation || obj !== shown) return
       render()
-      setStatus(saved ? done : 'Not saved. The line at the top of the Edit tab says why.', saved ? 'ok' : 'error')
+      setStatus(saved ? done : 'Not saved. The line at the top of this panel says why.', saved ? 'ok' : 'error')
     })
   }
 
@@ -174,8 +174,8 @@ export function mountOwnFieldsPanel(deps: OwnFieldsPanelDeps): OwnFieldsPanel {
     const named = ownFieldName(nameInput.value, known(readTagFields(shown.userData['fields'])))
     if (named.kind === 'refused') {
       setStatus(named.problem, 'error')
-      if (named.goTo === 'rename') document.getElementById('edit-obj-rename')?.focus()
-      else if (named.goTo === 'notes') document.getElementById('edit-notes')?.focus()
+      if (named.goTo === 'rename') document.getElementById('thing-rename')?.focus()
+      else if (named.goTo === 'notes') document.getElementById('thing-add-note')?.click()
       else if (named.goTo === 'details') document.getElementById('edit-details-section')?.scrollIntoView({ block: 'nearest' })
       return
     }

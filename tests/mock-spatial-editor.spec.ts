@@ -19,7 +19,7 @@ import { planObjectRevert } from '../src/world/object-revert.ts'
 import type { TransformPatch, WorldProject } from '../src/world/types.ts'
 import { buildSceneGraph, editSceneGraph } from '../server/scene_graph/graph.ts'
 import { provisionalSceneToTracking } from '../src/viewer/scene-ar.ts'
-import { openEditorTab } from './support/editor-page'
+import { closeView, openEditorTab, openScanPanel, openView, renamePicked, unfold } from './support/editor-page'
 
 const WORLD_SLUG = 'default'
 const WORLD_ID = 'world-default'
@@ -220,7 +220,6 @@ test.describe('Spatial Editor v1', () => {
   test('loaded geometry exposes the bounds switch and keeps the Layers row in sync', async ({ page }) => {
     await mockPlace(page, LINKS)
     await openEditor(page)
-    await openEditorTab(page, 'layers')
     const row = page.locator('#layer-toggle-detections')
     const button = page.locator('#btn-toggle-bounds')
     await expect(row).not.toBeChecked()
@@ -228,6 +227,7 @@ test.describe('Spatial Editor v1', () => {
     await button.click()
     await expect(row).toBeChecked()
     await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await openView(page)
     await row.uncheck()
     await expect(button).toHaveAttribute('aria-pressed', 'false')
   })
@@ -267,9 +267,7 @@ test.describe('Spatial Editor v1', () => {
     await expect(page.locator('#toolbar-layer-count')).toHaveText('1')
     // The menu writes the one switch per layer the Layers rows show (F-41).
     await page.click('#view-hide-all')
-    await openEditorTab(page, 'layers')
     await expect(page.locator('#layer-toggle-mesh')).not.toBeChecked()
-    await openViewMenu(page)
     await page.click('#view-show-all')
     await expect(page.locator('#layer-toggle-mesh')).toBeChecked()
   })
@@ -290,7 +288,7 @@ test.describe('Spatial Editor v1', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(LINKS.viewer)
   })
 
-  test('the left panel closes to the rail and opens again, and the right one closes and opens', async ({ page }) => {
+  test('the left panel closes to the rail and opens again and the right one is there while something is picked', async ({ page }) => {
     await mockPlace(page, LINKS)
     await openEditor(page)
     const button = page.locator('#btn-panel')
@@ -303,29 +301,26 @@ test.describe('Spatial Editor v1', () => {
     await expect(page.locator('#sidebar')).toBeVisible()
     await expect(page.locator('#home-rail')).toBeHidden()
 
-    await page.click('#details-reopen-tab')
+    await expect(page.locator('#details-drawer')).toBeHidden()
+    await page.evaluate(() => (window as unknown as { __editorTest: { selectFirstMesh: (scanId: string) => unknown } }).__editorTest.selectFirstMesh('chair-scan'))
     await expect(page.locator('#details-drawer')).toBeVisible()
     await page.click('#details-collapse-btn')
     await expect(page.locator('#details-drawer')).toBeHidden()
   })
 
-  test('a scan root cannot be renamed or hidden from the object panel', async ({ page }) => {
+  test('a whole scan is placed by Line up: it has no name, size or numbers of its own to change', async ({ page }) => {
     const state = await mockPlace(page, LINKS)
     await openEditor(page)
     await expect(page.locator('#view-toggle-mesh')).toBeEnabled({ timeout: 30_000 })
-    const root = await page.evaluate(() => (window as unknown as {
-      __editorTest: { selectScanRoot: (scanId: string) => { name: string } | null }
-    }).__editorTest.selectScanRoot('chair-scan'))
-    expect(root).not.toBeNull()
-    await expect(page.locator('#edit-selected-info')).toBeVisible()
-    await expect(page.locator('#edit-obj-rename')).toBeDisabled()
-    await expect(page.locator('#edit-rename-btn')).toBeDisabled()
-    // A whole scan is placed by Place precisely, where its size is locked, so it gets no XYZ fields.
+    await openScanPanel(page)
+    await expect(page.locator('#thing-rename')).toHaveCount(0)
+    await expect(page.locator('#thing-remove')).toHaveCount(0)
+    await page.click('#scan-line-up')
+    await expect(page.locator('#picked-lineup')).toBeVisible()
+    await expect(page.locator('#move-numbers')).toBeHidden()
     await expect(page.locator('#transform-fields')).toBeHidden()
-    await expect(page.locator('#stitch-section')).toBeVisible()
-    // Hide on a scan root says where its switch is, and saves nothing (F-20).
-    await page.click('#edit-hide-object')
-    await expect(page.locator('#edit-hide-object')).toHaveText('Untick the scan to hide it')
+    await page.click('#move-cancel')
+    await expect(page.locator('#picked-scan')).toBeVisible()
     expect(state.posted).toEqual([])
   })
 
@@ -354,7 +349,8 @@ test.describe('Spatial Editor v1', () => {
     await openEditor(page)
     await expect(page.locator('#view-toggle-mesh')).toBeEnabled({timeout:30000})
     await page.evaluate(()=>(window as unknown as {__editorTest:{selectFirstMesh:(id:string)=>unknown}}).__editorTest.selectFirstMesh('chair-scan'))
-    await page.click('#object-earth > summary')
+    await page.click('#thing-by-numbers')
+    await unfold(page, '#picked-move')
     await expect(page.locator('#earth-note')).toContainText('Approximate')
     await expect(page.locator('#earth-height-label')).toBeHidden()
     const lon=Number(await page.inputValue('#earth-lng'))
@@ -366,67 +362,72 @@ test.describe('Spatial Editor v1', () => {
     await expect(page.locator('#earth-feedback')).toContainText('outside the local scene')
     await page.fill('#earth-lng',String(lon+0.00001))
     await page.click('#apply-earth')
-    await expect(page.locator('#earth-feedback')).toContainText('Preview')
+    await expect(page.locator('#earth-feedback')).toHaveText('Moved. Press Done to keep it.')
     expect(Number(await page.inputValue('#xf-position-x'))).toBeCloseTo(1.113,2)
     expect(state.posted).toHaveLength(0)
-    await page.click('#edit-save-transform')
+    await page.click('#move-done')
     await expect.poll(()=>state.posted.length).toBe(1)
     expect((state.posted[0]['transform'] as { position: { x: number } }).position.x).toBeCloseTo(1.113,2)
     await expect(page.locator('#scan-earth-glb')).toHaveAttribute('href',/includeGeoPose=1/)
     await expect(page.locator('#scan-earth-json')).toHaveAttribute('href',/objects\.geojson/)
   })
 
-  test('the object editor edits name, XYZ transform and visibility, and records each change', async ({ page }) => {
+  test('a thing is moved by numbers, renamed, removed and shown again and each is recorded', async ({ page }) => {
     const state = await mockPlace(page, LINKS)
     await openEditor(page)
     await expect(page.locator('#view-toggle-mesh')).toBeEnabled({ timeout: 30_000 })
 
-    const selected = await page.evaluate(() => (window as unknown as {
+    const pickMesh = () => page.evaluate(() => (window as unknown as {
       __editorTest: { selectFirstMesh: (scanId: string) => { name: string; objectId: string } | null }
     }).__editorTest.selectFirstMesh('chair-scan'))
+    const selected = await pickMesh()
     expect(selected?.name).toBe('chair')
 
-    await expect(page.locator('#edit-selected-info')).toBeVisible()
-    await expect(page.locator('#edit-obj-rename')).toHaveValue('chair')
+    await expect(page.locator('#picked-title')).toHaveText('Chair')
+    await unfold(page, '#picked-thing', ['thing-advanced'])
     await expect(page.locator('#edit-thing-link')).toHaveText('Not linked to a physical thing')
+
+    // Every number it has, under Move. A number moves it and nothing is saved until Done.
+    await page.click('#thing-by-numbers')
+    await unfold(page, '#picked-move', ['move-more'])
     await expect(page.locator('#xf-position-x')).toHaveValue('0')
     await expect(page.locator('#object-earth')).toBeHidden()
-
-    // Position: type a value and commit it; the saved transform carries it.
     await page.fill('#xf-position-x', '2.5')
     await page.press('#xf-position-x', 'Enter')
-    await expect.poll(() => state.posted.length).toBe(1)
-    expect((state.posted[0]['transform'] as { position: { x: number } }).position.x).toBeCloseTo(2.5, 6)
-    // The save went through the Edit tab's save queue, whose status line reports it.
-    await expect(page.locator('#edit-save-status')).toHaveText('Saved')
-
-    // Rotation: typed degrees come back as typed degrees.
+    // Typed degrees come back as typed degrees.
     await page.fill('#xf-rotation-z', '90')
     await page.press('#xf-rotation-z', 'Enter')
-    await expect.poll(() => state.posted.length).toBe(2)
     await expect(page.locator('#xf-rotation-z')).toHaveValue('90')
-
-    // A zero scale is refused before anything is saved.
+    // A zero scale is refused.
     await page.fill('#xf-scale-x', '0')
     await page.press('#xf-scale-x', 'Enter')
     await expect(page.locator('#xf-scale-x')).toHaveClass(/is-invalid/)
     await expect(page.locator('#edit-object-status')).toHaveText('A scale cannot be zero.')
-    expect(state.posted.length).toBe(2)
+    expect(state.posted).toEqual([])
 
-    // Rename writes a label patch for the same object, in the patch its tag and notes go in.
-    await page.fill('#edit-obj-rename', 'Office chair')
-    await page.click('#edit-rename-btn')
+    await page.click('#move-done')
+    await expect.poll(() => state.posted.length).toBe(1)
+    expect((state.posted[0]['transform'] as { position: { x: number } }).position.x).toBeCloseTo(2.5, 6)
+    await expect(page.locator('.fp-toast')).toContainText('Chair moved.')
+
+    // This raw mesh has no detection label for the Things list. Pick it again in the scene.
+    expect((await pickMesh())?.objectId).toBe(selected?.objectId)
+    await expect(page.locator('#picked-title')).toHaveText('Chair')
+    await renamePicked(page, 'Office chair')
+    await expect.poll(() => state.posted.length).toBe(2)
+    expect(state.posted[1]['targetId']).toBe(selected?.objectId)
+    expect(state.posted[1]['label']).toBe('Office chair')
+    expect(state.posted[1]['scope']).toBe('object')
+    await expect(page.locator('#picked-title')).toHaveText('Office chair')
+
+    // Remove, then Show it from Removed things (F-20), which names it by its new name.
+    await page.click('#thing-remove')
     await expect.poll(() => state.posted.length).toBe(3)
-    expect(state.posted[2]['label']).toBe('Office chair')
-    expect(state.posted[2]['scope']).toBe('object')
-    await expect(page.locator('#edit-obj-name')).toHaveText('Office chair')
-
-    // Hide, then show from the Edit tab's Hidden objects list (F-20), which names it by its new name.
-    await page.click('#edit-hide-object')
-    await expect.poll(() => state.posted.length).toBe(4)
-    expect(state.posted[3]['visible']).toBe(false)
+    expect(state.posted[2]['visible']).toBe(false)
     await expect.poll(() => firstMeshVisible(page)).toBe(false)
-    const hiddenRow = page.locator('#hidden-objects-list .hidden-object-row')
+    await expect(page.locator('#details-drawer')).toBeHidden()
+    await openEditorTab(page, 'things')
+    const hiddenRow = page.locator('#hidden-objects-list .ed-row')
     await expect(hiddenRow).toHaveCount(1)
     await expect(hiddenRow).toContainText('Office chair')
     // A layer toggle must not bring a hidden object back.
@@ -434,9 +435,10 @@ test.describe('Spatial Editor v1', () => {
     await page.click('#view-show-all')
     await expect(page.locator('#view-toggle-mesh')).toBeChecked()
     await expect.poll(() => firstMeshVisible(page)).toBe(false)
-    await hiddenRow.locator('button', { hasText: 'Show' }).click()
-    await expect.poll(() => state.posted.length).toBe(5)
-    expect(state.posted[4]['visible']).toBe(true)
+    await closeView(page)
+    await hiddenRow.getByRole('button', { name: 'Show it' }).click()
+    await expect.poll(() => state.posted.length).toBe(4)
+    expect(state.posted[3]['visible']).toBe(true)
     await expect.poll(() => firstMeshVisible(page)).toBe(true)
     await expect(page.locator('#hidden-objects-section')).toBeHidden()
   })
@@ -495,10 +497,9 @@ test.describe('moving a matched object', () => {
     await expect.poll(() => state.posted.length).toBe(2)
     await expect.poll(chair).not.toEqual(home)
 
-    await openEditorTab(page, 'edit')
     await expect(page.locator('#edit-undo-btn')).toBeEnabled()
     await page.click('#edit-undo-btn')
-    await expect(page.locator('#edit-undo-status')).toHaveText('Undone.')
+    await expect(page.locator('.fp-toast')).toContainText('Undone.')
     await expect.poll(chair).toEqual(home)
 
     // Read back from the log alone: the Thing's move went with the object's.
@@ -506,6 +507,14 @@ test.describe('moving a matched object', () => {
     await expect.poll(chair, { timeout: 30_000 }).toEqual(home)
   })
 })
+
+/** Spatial authoring is under Advanced in a picked thing's panel. */
+async function openAuthoring(page: Page): Promise<void> {
+  await expect(page.locator('#view-toggle-mesh')).toBeEnabled({ timeout: 30_000 })
+  await page.evaluate(() => (window as unknown as { __editorTest: { selectFirstMesh: (scanId: string) => unknown } }).__editorTest.selectFirstMesh('chair-scan'))
+  await unfold(page, '#picked-thing', ['thing-advanced'])
+  await page.click('#scene-authoring > summary')
+}
 
 test.describe('Spatial authoring', () => {
   test.setTimeout(120_000)
@@ -539,8 +548,7 @@ test.describe('Spatial authoring', () => {
     const open = async(token:string)=>{
       await page.goto('/viewer.html?world=default&mock=editor&token='+token)
       await expect(page.locator('#toolbar-scan-count')).toHaveText('1', {timeout:30_000})
-      await openEditorTab(page, 'things')
-      await page.click('#scene-authoring > summary')
+      await openAuthoring(page)
       await page.click('#sa-ar-tools > summary')
     }
     await open('viewer-token')
@@ -586,8 +594,7 @@ test.describe('Spatial authoring', () => {
       return route.fulfill({ body: paths.length === 1 ? Buffer.concat([jpeg, Buffer.from('altered')]) : jpeg, contentType: 'image/jpeg' })
     })
     await openEditor(page)
-    await openEditorTab(page, 'things')
-    await page.click('#scene-authoring > summary')
+    await openAuthoring(page)
     await page.getByText('Source observations', { exact: true }).click()
     expect(paths).toEqual([])
     const canvas = page.locator('#sa-evidence canvas')
@@ -654,8 +661,7 @@ test.describe('Spatial authoring', () => {
       return route.fulfill({ json: graph() })
     })
     await openEditor(page)
-    await openEditorTab(page, 'things')
-    await page.click('#scene-authoring > summary')
+    await openAuthoring(page)
     await expect(page.locator('#sa-object option')).toHaveCount(3)
     await page.selectOption('#sa-object', ids[0])
     await page.click('#sa-focus')

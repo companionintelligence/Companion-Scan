@@ -1,13 +1,11 @@
 /**
- * The editor's Photos tab and photo viewer (wave 25, ticket 0004): an inventory of the photos a scan was captured
- * from, where each was taken, and the tags of the things it shows, with each tag editable on the photo.
+ * The editor's Photos list and photo screen (wave 25 ticket 0004, wave 30 ticket 0005): the photos a scan was captured
+ * from and one of them over the view, as big as the space allows, with the names of the things it shows on it. A name
+ * opens the thing in the right panel with the photo still there (./picked-panel.ts), which also says what is in the photo.
  *
- * A tag is not stored here. It is the object's own fields (its label, and its Companion Memory category, the `category`
- * fact), kept as EditPatches in the Place's world file. This module only reads them off the object nodes the editor
- * has already resolved (applyStoredPatches) and saves through the host's `save`, which is the editor's one write path
- * (`saveObjectFields` in ./viewer.ts). That save redraws the chip, the inspector, the Items and Things lists and the
- * Room map, and calls `refresh` here, so an edit made on a photo shows everywhere the tag is read, and one made in the
- * 3D view shows on the photo.
+ * A name is not stored here. It is the object's own fields, kept as EditPatches in the Place's world file. This module
+ * reads them off the object nodes the editor has already resolved (applyStoredPatches). An edit made anywhere calls
+ * `refresh` here, so it shows on the photo.
  *
  * Which photos show which tags is worked out, not recorded: each object's position projected through each photo's
  * pose and pinhole (src/shared/frame-projection.ts). There is no occlusion test, so a thing behind a wall that is in
@@ -16,17 +14,14 @@
  * A click on the photo where no marker is tags what is there (ticket 0007): the host follows the photo's ray to the
  * scan's mesh (`pointAt`), the viewer marks the spot with its distance, and the host asks for the name and adds the
  * object the way the Add object tool does (`addTag`, an EditPatch.create placed from 'editor-photo').
- *
- * A tag's editor offers the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004), as every
- * scanner does: the thing's current tag above the groups, the quick groups as chips and the rest under "More groups",
- * and the open group's labels under them (`openTagGroup`).
  */
 import * as THREE from 'three'
 import type { FactSource, FrameObservation, Vec3 } from '../world/types.ts'
 import { framesSeeing, projectToFrame, type FramePixel } from '../shared/frame-projection.ts'
 import { cameraHeadingDeg } from '../shared/pose-math.ts'
-import { OTHER_LABEL, TAG_MENU, thingCategoryFor, type TagMenuGroup, type ThingCategory } from '../shared/thing-categories.ts'
-import type { ObjectFieldsPatch } from './object-edits.ts'
+import { thingTitle } from '../ui/fp/walk-copy.ts'
+import { placeRoomMarks } from './room-marks.ts'
+import { OTHER_LABEL, TAG_MENU, thingCategoryFor, type ThingCategory } from '../shared/thing-categories.ts'
 
 /** A scan the Photos tab lists: its frames, and the root its objects and frames hang from. */
 export interface PhotoScan {
@@ -47,6 +42,27 @@ export interface PhotoObject {
   category: string | null
   /** Whose that category is: 'user' when a person set it, else the scan's ('vision', 'measured'). Null with none. */
   categorySource: FactSource | null
+  /** The AI isn't sure what it is and nobody has said. */
+  unsure: boolean
+}
+
+/** The open photo, for the right panel. */
+export interface PhotoPage {
+  frameId: string
+  /** Which of the scan's photos it is, from 1, of how many. */
+  number: number
+  count: number
+  scanId: string
+  room: string
+  /** The things in it, nearest first. */
+  things: PhotoObject[]
+  /** Where and when it was taken, in numbers. */
+  taken: string
+  /** How far it is faded into the 3D view behind it, 0 to 0.9. */
+  fade: number
+  /** Closes it and looks from where it was taken. */
+  look(): void
+  setFade(value: number): void
 }
 
 /** One object in one photo. */
@@ -68,15 +84,20 @@ export interface PhotoInventoryHost {
   objects(scanId: string): PhotoObject[]
   /** A server path (`/sessions/…/kf-NNNNN.jpg`) as a URL the browser can fetch: in a shell, with a URL token of a few minutes. */
   photoUrl(rgbUrl: string): Promise<string>
-  /** The editor's one write path for an object's fields. Resolves true once the server has it. */
-  save(node: THREE.Object3D, fields: ObjectFieldsPatch): Promise<boolean>
-  selectObject(node: THREE.Object3D): void
+  /** Whether names can be added. */
+  canEdit(): boolean
+  /** The picked thing's id, whose name stays bright on the photo. */
+  pickedId(): string | null
+  /** A name on the photo was pressed. */
+  openThing(node: THREE.Object3D): void
   /** Put the 3D camera where the photo was taken. */
   viewFrom(scanId: string, frame: FrameObservation): void
-  /** The open photo changed (null: closed), for the 3D view's highlight. */
+  /** The same, with the 3D view behind the photo lined up with it, so one can be faded into the other. `stage` is the photo on the page. */
+  compare(scanId: string, frame: FrameObservation, stage: HTMLElement): void
+  /** A photo was chosen from the list: what was picked before is let go. */
+  chosen(): void
+  /** The open photo changed (null: closed), for the 3D view's highlight and the right panel. */
   frameShown(scanId: string | null, frameId: string | null): void
-  /** The opacity of the open photo in the 3D view, 0 to 1. */
-  photoOpacity(value: number): void
   /**
    * Where the photo's ray through its pixel (u, v) meets the scan's mesh, in the scan frame, and how far that is from
    * the camera; or, when nothing of the mesh is near enough along it, why not, in words.
@@ -152,8 +173,6 @@ interface Elements {
 interface OpenPhoto {
   scanId: string
   frameId: string
-  /** The object whose tag editor is open, by id. */
-  objectId: string | null
   /** A tag being placed by a click on the photo, while its name is asked: the pixel, and how far from the camera. */
   pending?: { u: number; v: number; distanceM: number }
   /** What the last click on the photo did, or why it did nothing. */
@@ -172,8 +191,8 @@ const metres = (value: number) => `${value.toFixed(2)} m`
 /** The Photos tab and photo viewer, bound to the editor through `host`. */
 export function createPhotoInventory(host: PhotoInventoryHost, elements: Elements) {
   let open: OpenPhoto | null = null
-  /** The menu group a person opened in a tag's editor, by object: kept while the editor is drawn again after a save. */
-  let chosenGroup: { objectId: string; group: number } | null = null
+  /** How far the open photo is faded into the view behind it. The next one starts solid. */
+  let fade = 0
   /** Narrow the list to photos showing this object (a 3D selection), or to labels matching the filter text. */
   let focus: { scanId: string; objectId: string; label: string } | null = null
 
@@ -226,11 +245,10 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
 
     elements.summary.replaceChildren()
     if (focus) {
-      const chip = el('button', 'ed-btn is-line is-small', `Photos of ${focus.label}: show all`)
-      chip.type = 'button'
-      chip.title = 'Show every photo again'
-      chip.addEventListener('click', () => { focus = null; render() })
-      elements.summary.append(chip)
+      const all = el('button', 'ed-btn is-text is-small', 'Show all')
+      all.type = 'button'
+      all.addEventListener('click', () => { focus = null; render() })
+      elements.summary.append(el('span', '', `With ${focus.label} in them`), all)
     } else {
       elements.summary.textContent = shown === total || shown === 0 ? '' : `${shown} of ${total} photos`
     }
@@ -250,16 +268,20 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     image.loading = 'lazy'
     image.decoding = 'async'
     void host.photoUrl(frame.rgbUrl).then((url) => { image.src = url })
-    const names = [...new Set(tags.map((tag) => tag.object.label))]
+    const names = [...new Set(tags.map((tag) => thingTitle(tag.object.label)))]
     card.title = names.length ? names.join(', ') : 'Nothing named in this photo'
     image.alt = `Photo ${frameNumber(frame.frameId) ?? ''}. ${card.title}`
     card.append(image)
-    card.addEventListener('click', () => show(scan.scanId, frame.frameId))
+    card.addEventListener('click', () => {
+      host.chosen()
+      show(scan.scanId, frame.frameId)
+    })
     return card
   }
 
-  function show(scanId: string, frameId: string, objectId: string | null = null): void {
-    open = { scanId, frameId, objectId }
+  function show(scanId: string, frameId: string): void {
+    open = { scanId, frameId }
+    fade = 0
     host.frameShown(scanId, frameId)
     renderViewer()
     for (const card of elements.list.querySelectorAll<HTMLElement>('.photo-card')) {
@@ -268,7 +290,9 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
   }
 
   function close(): void {
+    if (!open && elements.viewer.hidden) return
     open = null
+    fade = 0
     elements.viewer.hidden = true
     elements.viewer.replaceChildren()
     host.frameShown(null, null)
@@ -277,129 +301,156 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
 
   function renderViewer(): void {
     const viewer = elements.viewer
-    const scan = open ? host.scans().find((candidate) => candidate.scanId === open!.scanId) : undefined
-    const index = scan ? scan.frames.findIndex((frame) => frame.frameId === open!.frameId) : -1
-    if (!open || !scan || index < 0) { close(); return }
-    const frame = scan.frames[index]!
-    const objects = objectsWithPositions(scan)
-    const tags = tagsInFrame(frame, objects)
-    if (open.objectId && !tags.some((tag) => tag.object.id === open!.objectId)) open.objectId = null
+    const here = opened()
+    if (!open || !here) { close(); return }
+    const { scan, index, frame, tags } = here
 
     viewer.hidden = false
-    viewer.replaceChildren()
+    // Drawn again for a thing picked or renamed: the picture itself stays, so it does not blink.
+    const kept = viewer.querySelector<HTMLImageElement>(`.pv-stage img[data-frame="${CSS.escape(frame.frameId)}"]`)
+    const image = kept ?? el('img')
+    if (!kept) {
+      image.dataset['frame'] = frame.frameId
+      image.title = 'Click something with no name to add it'
+      void host.photoUrl(frame.rgbUrl).then((url) => { image.src = url })
+      image.addEventListener('click', (event) => {
+        const box = stage.getBoundingClientRect()
+        if (!host.canEdit() || box.width <= 0 || box.height <= 0) return
+        const u = ((event.clientX - box.left) / box.width) * frame.intrinsics.width
+        const v = ((event.clientY - box.top) / box.height) * frame.intrinsics.height
+        void tagAt(scan, frame, u, v)
+      })
+    }
+    image.alt = `Photo ${index + 1} of ${scan.frames.length}`
 
-    // Header: which photo, step through the scan's photos, close.
-    const header = el('div', 'pv-header')
-    const title = el('strong', 'pv-title', `Photo #${frameNumber(frame.frameId) ?? index} · ${scan.name}`)
-    const prev = el('button', 'pv-icon', '‹')
-    prev.type = 'button'
-    prev.title = 'Previous photo'
-    // The glyph is not a name a screen reader can say.
-    prev.setAttribute('aria-label', 'Previous photo')
-    prev.disabled = index === 0
-    prev.addEventListener('click', () => show(scan.scanId, scan.frames[index - 1]!.frameId))
-    const next = el('button', 'pv-icon', '›')
-    next.type = 'button'
-    next.title = 'Next photo'
-    next.setAttribute('aria-label', 'Next photo')
-    next.disabled = index === scan.frames.length - 1
-    next.addEventListener('click', () => show(scan.scanId, scan.frames[index + 1]!.frameId))
-    const closeButton = el('button', 'pv-icon', '×')
-    closeButton.type = 'button'
-    closeButton.title = 'Close the photo'
-    closeButton.setAttribute('aria-label', 'Close the photo')
-    closeButton.addEventListener('click', close)
-    header.append(title, prev, next, closeButton)
-
-    // The photo, and a marker where each thing it shows lands.
-    const stage = el('div', 'pv-stage')
+    // The photo and a name where each thing it shows lands. The rest step back while one is picked.
+    const picked = host.pickedId()
+    const stage = (kept?.parentElement as HTMLElement | null) ?? el('div', 'pv-stage')
     stage.style.setProperty('--pv-ratio', String(frame.intrinsics.width / frame.intrinsics.height))
-    const image = el('img')
-    image.alt = title.textContent ?? 'Photo'
-    void host.photoUrl(frame.rgbUrl).then((url) => { image.src = url })
-    image.title = 'Click something with no tag to tag it'
-    image.addEventListener('click', (event) => {
-      const box = stage.getBoundingClientRect()
-      if (box.width <= 0 || box.height <= 0) return
-      const u = ((event.clientX - box.left) / box.width) * frame.intrinsics.width
-      const v = ((event.clientY - box.top) / box.height) * frame.intrinsics.height
-      void tagAt(scan, frame, u, v)
-    })
-    stage.append(image)
+    stage.style.opacity = String(1 - fade)
+    stage.replaceChildren(image)
     for (const tag of tags) {
-      const marker = el('button', 'pv-marker', tag.object.label)
+      const marker = el('button', `pv-marker label3d is-mark${tag.object.unsure ? ' label3d-room-unsure' : ''}`, `${thingTitle(tag.object.label)}${tag.object.unsure ? '?' : ''}`)
       marker.type = 'button'
+      marker.dataset['thing'] = tag.object.id
       marker.style.setProperty('--pv-x', `${(tag.pixel.u / frame.intrinsics.width) * 100}%`)
       marker.style.setProperty('--pv-y', `${(tag.pixel.v / frame.intrinsics.height) * 100}%`)
-      marker.title = `${tag.object.label}, ${metres(tag.pixel.depthM)} from the camera`
-      if (tag.object.id === open.objectId) marker.classList.add('active')
-      marker.addEventListener('click', () => { open!.objectId = tag.object.id; renderViewer() })
+      marker.title = `${thingTitle(tag.object.label)}, ${metres(tag.pixel.depthM)} from the camera`
+      marker.classList.toggle('is-picked', tag.object.id === picked)
+      marker.classList.toggle('is-back', picked !== null && tag.object.id !== picked)
+      marker.addEventListener('click', () => host.openThing(tag.object.node))
       stage.append(marker)
     }
     if (open.pending) {
-      const marker = el('span', 'pv-marker pv-pending', `New tag · ${metres(open.pending.distanceM)}`)
+      const marker = el('span', 'pv-marker pv-pending label3d is-mark is-picked', `New thing, ${metres(open.pending.distanceM)}`)
       marker.style.setProperty('--pv-x', `${(open.pending.u / frame.intrinsics.width) * 100}%`)
       marker.style.setProperty('--pv-y', `${(open.pending.v / frame.intrinsics.height) * 100}%`)
-      marker.title = `The new tag lands here, ${metres(open.pending.distanceM)} from the camera`
+      marker.title = `The new thing lands here, ${metres(open.pending.distanceM)} from the camera`
       stage.append(marker)
     }
-    const note = el('p', 'layer-meta pv-note', open.note ?? 'Click something in the photo that has no tag to tag it.')
-    note.setAttribute('role', 'status')
 
+    const step = (word: string, by: number): HTMLButtonElement => {
+      const button = el('button', 'ed-btn is-text is-small', word)
+      button.type = 'button'
+      button.dataset['step'] = word
+      button.disabled = !scan.frames[index + by]
+      button.addEventListener('click', () => stepBy(by))
+      return button
+    }
+    const says = el('span', 'ed-say pv-note', open.note ?? (host.canEdit() ? 'Click something with no name to add it.' : ''))
+    says.setAttribute('role', 'status')
+    const strip = el('div', 'ed-strip pv-strip')
+    strip.append(step('Previous', -1), el('span', 'pv-count', `Photo ${index + 1} of ${scan.frames.length}`), step('Next', 1), says)
+    const focused = viewer.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : null
+    const frameBox = el('div', 'pv-frame')
+    frameBox.append(stage)
+    viewer.replaceChildren(frameBox, strip)
+    stageSized.disconnect()
+    stageSized.observe(stage)
+    layNames(stage)
+    // Stepping or picking draws this again: the keyboard stays where it was.
+    const again = focused?.['step'] ? `[data-step="${focused['step']}"]` : focused?.['thing'] ? `[data-thing="${CSS.escape(focused['thing'])}"]` : null
+    if (again) viewer.querySelector<HTMLButtonElement>(again)?.focus()
+  }
+
+  const stageSized = new ResizeObserver(([entry]) => layNames(entry!.target as HTMLElement))
+  /** Names that would cover each other are dots, as in the 3D view (./room-marks.ts). The picked thing keeps its name. */
+  function layNames(stage: HTMLElement): void {
+    const { clientWidth: width, clientHeight: height } = stage
+    const markers = [...stage.querySelectorAll<HTMLElement>('.pv-marker')]
+      .sort((a, b) => Number(b.classList.contains('is-picked')) - Number(a.classList.contains('is-picked')))
+    if (width === 0 || markers.length === 0) return
+    for (const marker of markers) marker.classList.remove('label3d-dot')
+    const at = (marker: HTMLElement, axis: 'x' | 'y', size: number): number => (Number.parseFloat(marker.style.getPropertyValue(`--pv-${axis}`)) / 100) * size
+    const things = markers.map((marker, i) => ({ key: String(i), x: at(marker, 'x', width), y: at(marker, 'y', height), nameWidth: marker.offsetWidth }))
+    const { dots } = placeRoomMarks(things, { width, height, top: 0, nameHeight: markers[0]!.offsetHeight, avoid: [] })
+    const placed = new Map(dots.map((dot) => [dot.key, dot]))
+    markers.forEach((marker, i) => {
+      const dot = placed.get(String(i))
+      marker.classList.toggle('label3d-dot', !dot?.side)
+      if (dot?.side) marker.dataset['side'] = dot.side
+      marker.style.setProperty('--slide', `${dot?.slide ?? 0}px`)
+    })
+  }
+
+  /** The open photo with its scan and the things in it, or null when there is none or its scan went. */
+  function opened(): { scan: PhotoScan; index: number; frame: FrameObservation; tags: PhotoTag[] } | null {
+    const scan = open ? host.scans().find((candidate) => candidate.scanId === open!.scanId) : undefined
+    const index = scan ? scan.frames.findIndex((frame) => frame.frameId === open!.frameId) : -1
+    if (!scan || index < 0) return null
+    const frame = scan.frames[index]!
+    return { scan, index, frame, tags: tagsInFrame(frame, objectsWithPositions(scan)) }
+  }
+
+  /** The next photo of the scan, or the one before. */
+  function stepBy(by: number): void {
+    const here = opened()
+    const next = here?.scan.frames[here.index + by]
+    if (here && next) show(here.scan.scanId, next.frameId)
+  }
+
+  /** What the right panel says of the open photo. */
+  function page(): PhotoPage | null {
+    const here = opened()
+    if (!here) return null
+    const { scan, index, frame, tags } = here
     // Where it was taken: the Place frame position (the scan's placement applied) and the camera's heading.
-    const meta = el('div', 'pv-meta')
     const place = new THREE.Vector3(frame.pose.position.x, frame.pose.position.y, frame.pose.position.z).applyMatrix4(scan.root.matrixWorld)
     const first = scan.frames[0]!.timestamp
     const seconds = frame.timestamp >= first ? (frame.timestamp - first) / 1000 : null
-    meta.textContent = [
-      `x ${metres(place.x)} · y ${metres(place.y)} · z ${metres(place.z)}`,
-      `heading ${Math.round((cameraHeadingDeg(frame.pose.rotation) + 360) % 360)}°`,
-      seconds !== null && seconds < 86400 ? `t+${seconds.toFixed(1)} s` : '',
-      frame.epoch !== undefined && frame.epoch > 0 ? `tracking stretch ${frame.epoch}` : '',
-      `${frame.intrinsics.width}×${frame.intrinsics.height}`,
-    ].filter(Boolean).join(' · ')
-
-    // Look at the scan from where the photo was taken, and fade the photo in the 3D view to compare the two.
-    const actions = el('div', 'pv-actions')
-    const viewFrom = el('button', 'job-btn', 'View from here')
-    viewFrom.type = 'button'
-    viewFrom.title = 'Put the 3D camera where this photo was taken'
-    viewFrom.addEventListener('click', () => host.viewFrom(scan.scanId, frame))
-    const fade = el('label', 'pv-fade')
-    const slider = el('input')
-    slider.type = 'range'
-    slider.min = '0'
-    slider.max = '100'
-    slider.value = '100'
-    slider.setAttribute('aria-label', 'Photo opacity in the 3D view')
-    slider.addEventListener('input', () => host.photoOpacity(Number(slider.value) / 100))
-    fade.append(el('span', '', 'Photo in 3D'), slider)
-    actions.append(viewFrom, fade)
-
-    // The tags in this photo, nearest first.
-    const tagList = el('div', 'pv-tags')
-    if (tags.length === 0) tagList.append(el('span', 'layer-meta', 'No tagged thing is in view in this photo.'))
-    for (const tag of tags) {
-      const chip = el('button', 'pv-tag')
-      chip.type = 'button'
-      const category = categoryOf(tag.object)
-      const categoryLine = el('span', 'pv-tag-category', category ? `${category.category}${category.suggested ? '?' : ''}` : 'no category')
-      categoryLine.title = category?.suggested ? 'Suggested from its name: not set yet' : category ? categoryWhose(tag.object) : ''
-      chip.append(el('span', 'pv-tag-label', tag.object.label), categoryLine)
-      if (tag.object.id === open.objectId) chip.classList.add('active')
-      chip.addEventListener('click', () => { open!.objectId = tag.object.id; renderViewer() })
-      tagList.append(chip)
+    return {
+      frameId: frame.frameId,
+      number: index + 1,
+      count: scan.frames.length,
+      scanId: scan.scanId,
+      room: scan.room,
+      things: [...new Map(tags.map((tag) => [tag.object.id, tag.object] as const)).values()],
+      taken: [
+        `x ${metres(place.x)}, y ${metres(place.y)}, z ${metres(place.z)}`,
+        `heading ${Math.round((cameraHeadingDeg(frame.pose.rotation) + 360) % 360)}°`,
+        seconds !== null && seconds < 86400 ? `${seconds.toFixed(1)} s into the walk` : '',
+        frame.epoch !== undefined && frame.epoch > 0 ? `tracking stretch ${frame.epoch}` : '',
+        `${frame.intrinsics.width} x ${frame.intrinsics.height} px`,
+      ].filter(Boolean).join(', '),
+      fade,
+      look() {
+        close()
+        host.viewFrom(scan.scanId, frame)
+      },
+      setFade(value) {
+        fade = Math.min(0.9, Math.max(0, value))
+        const stage = elements.viewer.querySelector<HTMLElement>('.pv-stage')
+        if (!stage) return
+        stage.style.opacity = String(1 - fade)
+        if (fade > 0) host.compare(scan.scanId, frame, stage)
+      },
     }
-
-    viewer.append(header, stage, note, meta, actions, tagList)
-    const selected = tags.find((tag) => tag.object.id === open!.objectId)
-    if (selected) viewer.append(tagEditor(scan, selected.object))
   }
 
   /**
    * A click on the photo at pixel (u, v): follow the photo's ray to the scan's mesh, mark the spot with its distance,
    * ask for a name and add the object there. With nothing of the mesh near enough along the ray, say so and add
-   * nothing: a tag is never put at a guessed distance.
+   * nothing: a thing is never put at a guessed distance.
    */
   async function tagAt(scan: PhotoScan, frame: FrameObservation, u: number, v: number): Promise<void> {
     if (!open || open.pending) return
@@ -411,7 +462,7 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       return
     }
     asked.pending = { u, v, distanceM: found.distanceM }
-    asked.note = `The new tag lands ${metres(found.distanceM)} from the camera. Name it, or cancel.`
+    asked.note = `It lands ${metres(found.distanceM)} from the camera. Name it, or cancel.`
     renderViewer()
     const number = frameNumber(frame.frameId)
     const where = `${metres(found.distanceM)} from the camera of photo ${number === null ? '' : `#${number} `}in ${scan.name}`
@@ -420,130 +471,10 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       added = await host.addTag(scan.scanId, found.position, where)
     } finally {
       delete asked.pending
-      asked.note = added ? added.message : 'No tag added.'
-      if (added?.objectId) asked.objectId = added.objectId
-      // Still this photo: draw it again with the new tag (another photo opened meanwhile draws itself).
+      asked.note = added ? added.message : 'Nothing added.'
+      // Still this photo: draw it again with the new name (another photo opened meanwhile draws itself).
       if (open === asked) renderViewer()
     }
-  }
-
-  /**
-   * The editor for one tag: its name, then the one tag menu. The current tag (its label and category, and whose the
-   * category is) sits above the groups; a group's chip files the thing under that category and opens the group; a
-   * label in the open group renames it and files it under the group in one save. Every change is one save.
-   */
-  function tagEditor(scan: PhotoScan, object: PhotoObject): HTMLElement {
-    const box = el('div', 'pv-editor')
-    const status = el('span', 'layer-meta pv-status')
-    status.setAttribute('aria-live', 'polite')
-    const save = (fields: ObjectFieldsPatch, what: string) => {
-      status.textContent = 'Saving…'
-      void host.save(object.node, fields).then((saved) => {
-        // The save redraws this panel (refresh), so the status line is a new one by then; say it on the new one.
-        const line = elements.viewer.querySelector<HTMLElement>('.pv-status')
-        if (line) line.textContent = saved ? `${what} saved` : `${what} not saved: the server did not take it. It will retry.`
-      })
-    }
-
-    const nameRow = el('form', 'pv-row')
-    const name = el('input', 'ci-input')
-    name.value = object.label
-    name.maxLength = 80
-    name.setAttribute('aria-label', 'Name')
-    const rename = el('button', 'job-btn', 'Rename')
-    rename.type = 'submit'
-    nameRow.append(name, rename)
-    nameRow.addEventListener('submit', (event) => {
-      event.preventDefault()
-      const value = name.value.trim()
-      if (value && value !== object.label) save({ label: value }, 'Name')
-    })
-
-    const current: ThingCategory | null = thingCategoryFor(object.category)
-    // With none set, the category the name implies is outlined: one click sets it.
-    const suggested = current ? null : categoryOf(object)?.category ?? null
-    const openIndex = openTagGroup(object, chosenGroup?.objectId === object.id ? chosenGroup.group : null)
-    const openGroup = TAG_MENU[openIndex]!
-    const choose = (group: TagMenuGroup) => {
-      chosenGroup = { objectId: object.id, group: TAG_MENU.indexOf(group) }
-      if (group.category && group.category !== current) save({ facts: { category: group.category } }, 'Category')
-      else renderViewer()
-    }
-
-    // The current tag, above the groups (the Unity quick-tag menu's layout).
-    const now = el('div', 'pv-row pv-current')
-    now.append(el('strong', '', object.label), el('span', '', current ?? (suggested ? `${suggested}?` : 'no category')))
-    // Whose the category on the active chip is: a person's can be taken back out, the scan's cannot.
-    const whose = el('span', 'layer-meta pv-category-source', current ? categoryWhose(object) : 'No category set')
-    now.append(whose)
-
-    const groups = el('div', 'pv-chips')
-    groups.setAttribute('aria-label', 'Companion Memory category')
-    for (const group of TAG_MENU.filter((candidate) => candidate.quick)) {
-      const chip = el('button', 'tag-chip', group.name)
-      chip.type = 'button'
-      chip.classList.toggle('active', group.category !== null && current === group.category)
-      chip.classList.toggle('open', group === openGroup)
-      chip.setAttribute('aria-expanded', String(group === openGroup))
-      if (group.category && current === group.category) chip.title = categoryWhose(object)
-      if (group.category && group.category === suggested) {
-        chip.classList.add('suggested')
-        chip.title = 'Suggested from its name'
-      }
-      if (!group.category) chip.title = 'Labels Companion Memory has no category for'
-      chip.addEventListener('click', () => choose(group))
-      groups.append(chip)
-    }
-    const more = el('select', 'ci-select')
-    more.setAttribute('aria-label', 'More Companion Memory categories')
-    more.append(new Option(suggested && !TAG_MENU.some((group) => group.quick && group.category === suggested) ? `More groups… (suggested: ${suggested})` : 'More groups…', ''))
-    for (const group of TAG_MENU.filter((candidate) => !candidate.quick)) {
-      more.append(new Option(group.name, group.name, false, group === openGroup || (group.category !== null && current === group.category)))
-    }
-    more.addEventListener('change', () => {
-      const group = TAG_MENU.find((candidate) => !candidate.quick && candidate.name === more.value)
-      if (group) choose(group)
-    })
-    groups.append(more)
-    // Only a person's category can be taken back out; a category the scan gave is the scan's own.
-    if (object.category && object.categorySource === 'user') {
-      const clear = el('button', 'tag-chip', 'Scan’s category')
-      clear.type = 'button'
-      clear.title = 'Take your category back out: the scan’s own shows again'
-      clear.addEventListener('click', () => save({ facts: { category: null } }, 'Category'))
-      groups.append(clear)
-    }
-
-    // The open group's labels. `other` is left out: the name above takes its place.
-    const labels = el('div', 'pv-chips')
-    labels.setAttribute('aria-label', 'Quick tags')
-    const named = openGroup.labels.filter((label) => label !== OTHER_LABEL)
-    for (const label of named) {
-      const chip = el('button', 'tag-chip', label)
-      chip.type = 'button'
-      chip.classList.toggle('active', object.label === label)
-      chip.addEventListener('click', () => {
-        const fields: ObjectFieldsPatch = {}
-        if (object.label !== label) fields.label = label
-        if (openGroup.category && openGroup.category !== current) fields.facts = { category: openGroup.category }
-        if (fields.label !== undefined || fields.facts) save(fields, fields.label !== undefined ? (fields.facts ? 'Tag' : 'Name') : 'Category')
-      })
-      labels.append(chip)
-    }
-    if (named.length === 0) labels.append(el('span', 'layer-meta', `No labels in ${openGroup.name} yet: name it above.`))
-
-    const footer = el('div', 'pv-row')
-    const select = el('button', 'job-btn', 'Select in 3D')
-    select.type = 'button'
-    select.addEventListener('click', () => host.selectObject(object.node))
-    const photosOf = el('button', 'job-btn', 'Photos of this')
-    photosOf.type = 'button'
-    photosOf.addEventListener('click', () => focusObject(scan.scanId, object))
-    footer.append(select, photosOf, status)
-
-    box.append(el('span', 'items-eyebrow', 'Name'), nameRow, el('span', 'items-eyebrow', 'Tag'), now,
-      el('span', 'items-eyebrow', 'Companion Memory category'), groups, el('span', 'items-eyebrow', openGroup.name), labels, footer)
-    return box
   }
 
   /** Narrow the list to the photos that show one object, best view first. */
@@ -555,10 +486,20 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
 
   elements.filter.addEventListener('input', () => render())
 
+  /** The photos of a scan that show a thing, best view first. */
+  function seeing(scanId: string, objectId: string): string[] {
+    const scan = host.scans().find((candidate) => candidate.scanId === scanId)
+    const object = scan && host.objects(scanId).find((candidate) => candidate.id === objectId)
+    return scan && object ? framesSeeing(scan.frames, scanPosition(object.node, scan.root)).map((sighting) => sighting.frame.frameId) : []
+  }
+
   return {
     render,
     show,
+    seeing,
     close,
+    page,
+    stepBy,
     focusObject,
     clearFocus(): void {
       if (!focus) return
