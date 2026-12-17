@@ -22,6 +22,8 @@ val sharedQuestFiles = listOf(
     "pose/EpochTracker.kt",
     "pose/PoseMath.kt",
     "pose/PoseRingBuffer.kt",
+    "capture/CaptureAngles.kt",
+    "capture/CaptureSweep.kt",
     "capture/KeyframeSelector.kt",
     "capture/YuvFrame.kt",
     "upload/KeyframeMeta.kt",

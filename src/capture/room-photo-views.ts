@@ -1,0 +1,152 @@
+import type { Pose } from '../ar/provider'
+import type { ScaleMode } from '../world/scale-mode'
+
+/** Acknowledged frame metadata only. A pose, a queued upload and a measured plane are different evidence. */
+export interface AcceptedView {
+  pose: Pose
+  epoch: number
+  arRunId?: string
+  scaleMode?: ScaleMode
+}
+
+type Band = 'down' | 'up' | 'level'
+type Ray = { x: number, y: number, z: number }
+type Sample = { ray: Ray, position: Pose['position'] }
+export type PhotoStep = Band | 'side' | 'shallow'
+export interface PhotoGuide {
+  next: PhotoStep | null
+  /** Current tracking epoch. Eight headings, plus two upward and two downward views. */
+  count: Record<Band, number>
+}
+
+const STEEP = Math.sin(35 * Math.PI / 180)
+const LEVEL = Math.sin(20 * Math.PI / 180)
+const TURN = Math.cos(25 * Math.PI / 180)
+const STEP_M = 0.30
+const OVERLAP = Math.cos(40 * Math.PI / 180)
+const dot = (a: Ray, b: Ray) => a.x*b.x + a.y*b.y + a.z*b.z
+
+/** Avoid treating a camera roll, yaw at the zenith, or a repeated JPEG as a new view. */
+function direction(pose: Pose): Ray | null {
+  const { x, y, z, w } = pose.rotation
+  const norm = x*x + y*y + z*z + w*w
+  if (!Number.isFinite(norm) || norm < 1e-8 ||
+      ![pose.position.x, pose.position.y, pose.position.z].every(Number.isFinite)) return null
+  return {
+    x: -2 * (x*z + w*y) / norm,
+    y: 2 * (w*x - y*z) / norm,
+    z: 2 * (x*x + y*y) / norm - 1,
+  }
+}
+
+/** A step across a view gives parallax. A pan or a step straight towards a wall does not. */
+function sideways(a: Sample, b: Sample): boolean {
+  if (dot(a.ray, b.ray) < OVERLAP) return false
+  const dx = b.position.x - a.position.x
+  const dz = b.position.z - a.position.z
+  const x = a.ray.x + b.ray.x, z = a.ray.z + b.ray.z
+  const horizontal = Math.hypot(x, z)
+  return horizontal > 0.2 && Math.abs(dx*z - dz*x) >= STEP_M * horizontal
+}
+
+export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
+  switch (guide.next) {
+    case 'down': return guide.count.down
+      ? 'From another spot, tilt down at the floor edge.'
+      : 'Tilt down. Include the floor beside furniture.'
+    case 'up': return guide.count.up
+      ? 'From another spot, trace another ceiling edge.'
+      : 'Tilt up. Trace the ceiling edge.'
+    case 'level': return guide.count.level
+      ? 'Turn slowly along the walls. Overlap each view.'
+      : headset ? 'Look straight across the furniture.' : 'Hold the phone level near waist height.'
+    case 'shallow': return 'Tilt down slightly. Follow the edges of furniture.'
+    case 'side': return headset
+      ? 'If clear, step sideways. Keep looking at the same spot.'
+      : 'If clear, step sideways. Keep furniture in view.'
+    case null: return null
+  }
+}
+
+export function viewSummary({ count }: PhotoGuide): string {
+  return `Photo angles · Down ${count.down}/2 · Level ${count.level}/8 · Up ${count.up}/2`
+}
+
+/**
+ * A small, bounded walk guide, independent of room planes and the quality verdict.
+ * The directions are a prompt to get useful overlap, never an estimate
+ * of how much of a surface the photos actually see.
+ */
+export class RoomPhotoViews {
+  private epoch = -1
+  private run: string | null = null
+  private samples: Record<'down' | 'up', Sample[]> = { down: [], up: [] }
+  private headings = new Set<number>()
+  private firstHeading = 0
+  private shallow = false
+  private recent: Sample[] = []
+  private metric = false
+  private shifted = false
+
+  reset(): void {
+    this.epoch = -1
+    this.run = null
+    this.samples = { down: [], up: [] }
+    this.headings.clear()
+    this.shallow = false
+    this.recent = []
+    this.metric = this.shifted = false
+  }
+
+  accept(frame: AcceptedView, currentEpoch: number, run: string | null): void {
+    if (!Number.isSafeInteger(frame.epoch) || frame.epoch < 0 || frame.epoch !== currentEpoch ||
+        (frame.arRunId ?? null) !== run) return
+    const ray = direction(frame.pose)
+    if (!ray) return
+    if (this.epoch !== currentEpoch || this.run !== run) {
+      this.reset()
+      this.epoch = currentEpoch
+      this.run = run
+    }
+    const sample = { ray, position: { ...frame.pose.position } }
+    // Headings describe camera angles only. Arbitrary 8th Wall units cannot confirm a step.
+    const metric = frame.scaleMode === 'native-metric' || frame.scaleMode === 'webxr-metric'
+    if (Math.abs(ray.y) >= STEEP) {
+      const bucket = ray.y < 0 ? this.samples.down : this.samples.up
+      const first = bucket[0]
+      if (!first) bucket.push(sample)
+      else if (bucket.length === 1) {
+        const moved = Math.hypot(sample.position.x - first.position.x, sample.position.z - first.position.z)
+        if (metric ? moved >= STEP_M : dot(first.ray, ray) <= TURN) bucket.push(sample)
+      }
+    }
+    if (Math.abs(ray.y) <= LEVEL) {
+      const heading = Math.atan2(ray.x, -ray.z)
+      if (!this.headings.size) this.firstHeading = heading
+      this.headings.add(Math.round((heading - this.firstHeading) * 4 / Math.PI) & 7)
+    }
+    // Furniture edges are often occluded in both the level and steep floor passes.
+    if (ray.y >= -0.5 && ray.y <= -0.20) this.shallow = true
+    if (metric) {
+      this.metric = true
+      if (!this.shifted && ray.y <= LEVEL) {
+        this.shifted = this.recent.some(previous => sideways(previous, sample))
+        this.recent.push(sample)
+        if (this.recent.length > 16) this.recent.shift()
+      }
+    }
+  }
+
+  guide(epoch: number, run: string | null): PhotoGuide | null {
+    if (this.epoch < 0 || this.epoch !== epoch || this.run !== run) return null
+    const count = { down: this.samples.down.length, level: this.headings.size, up: this.samples.up.length }
+    // Get one of each before asking for a second angle, so a short walk still sees both ends of the room.
+    if (!count.down) return { next: 'down', count }
+    if (!count.up) return { next: 'up', count }
+    if (count.level < 8) return { next: 'level', count }
+    if (this.metric && !this.shifted) return { next: 'side', count }
+    if (count.down < 2) return { next: 'down', count }
+    if (count.up < 2) return { next: 'up', count }
+    return { next: this.shallow ? null : 'shallow', count }
+  }
+}

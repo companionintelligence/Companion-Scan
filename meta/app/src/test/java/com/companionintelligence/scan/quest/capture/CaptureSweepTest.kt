@@ -40,4 +40,36 @@ class CaptureSweepTest {
         assertEquals(current, current.including(pose(180.0, 1.0), 1))
         assertEquals(current, current.including(pose(0.0, Double.NaN), 2))
     }
+
+    @Test
+    fun returnToHighAndLowEdgesFromNewLocationsBeforeClosingTheLoop() {
+        var s = CaptureSweep()
+        assertTrue(s.nextView().contains("floor"))
+        s = s.including(pose(0.0, pitch = 55.0), 1)
+        assertTrue(s.nextView().contains("ceiling"))
+        s = s.including(pose(0.0, pitch = -50.0), 1)
+        for (i in 0..7) s = s.including(pose(45.0 * i), 1)
+        assertTrue(s.nextView().contains("sideways"))
+        s = s.including(pose(0.0, x = .45), 1)
+        s = s.including(pose(180.0, height = 1.1, pitch = 45.0), 1)
+        assertFalse(s.secondDown)
+        assertTrue(s.nextView().contains("table tops"))
+        s = s.including(pose(0.0, x = .45, pitch = 45.0), 1)
+        assertTrue(s.nextView().contains("ceiling"))
+        s = s.including(pose(0.0, x = .45, pitch = -45.0), 1)
+        assertTrue(s.nextView().contains("waist-high"))
+        s = s.including(pose(0.0, x = .45, pitch = 18.0), 1)
+        assertTrue(s.nextView().contains("starting corner"))
+        s = s.including(pose(0.0), 2).including(pose(0.0, pitch = 50.0), 1)
+        assertFalse(s.angles.down || s.angles.up || s.secondDown || s.secondUp)
+    }
+
+    @Test
+    fun aGapOnTheLeftWinsOverRevisitingTheRight() {
+        val initial = CaptureSweep().including(pose(179.0), 0)
+        assertTrue(initial.guide().contains("right"))
+        val s = initial.including(pose(-136.0), 0).including(pose(179.0), 0)
+        assertTrue(s.guide().contains("left"))
+        assertEquals(s, s.including(RigidPose(Vec3.X, Quat(0.0, 0.0, 0.0, 0.0)), 0))
+    }
 }

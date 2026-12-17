@@ -26,8 +26,8 @@
  *   engines can describe; the others throw DescribeUnsupportedError, which /infer answers with 501.
  * Grounding DINO and the ONNX driver give no attributes: their detections come back without the key.
  */
-import { SPATIAL_DETECTION_PROMPT, copiesExampleBox, describePrompt, parseDescription, parseDetections } from './prompt.ts'
-import type { BoxOrder, RawDetection, RawObjectFacts } from './prompt.ts'
+import { detectionLabels, isDetectionProfile, spatialDetectionPrompt, copiesExampleBox, describePrompt, parseDescription, parseDetections } from './prompt.ts'
+import type { DetectionProfile, BoxOrder, RawDetection, RawObjectFacts } from './prompt.ts'
 import { CV_PALETTE, classifyPixel, paletteColorNameFor } from '../src/shared/cv-palette.ts'
 import { defaultCategoryForTag } from '../src/shared/scene-labels.ts'
 import { DEFAULT_MODEL_TAG } from '../src/shared/model-catalog.ts'
@@ -55,6 +55,8 @@ export interface InferRequest {
   mode?: InferRequestMode
   /** For `describe`: what the object is already called, a hint the model may correct. Never logged. */
   label?: string
+  /** Built-in detection vocabulary. Fixed-vocabulary engines and description requests ignore it. */
+  profile?: DetectionProfile
 }
 
 /** Longest `label` field /infer takes. describePrompt() uses at most 60 characters of it. */
@@ -64,7 +66,7 @@ export const MAX_INFER_LABEL_CHARS = 200
  * The request a POST /infer form carries besides its image: `mode` (`detect`, the default, or `describe`) and, for
  * describe, `label`. A field that is a file, an unknown mode or an overlong label is refused with the reason.
  */
-export function inferRequestFrom(mode: unknown, label: unknown): { ok: true; request: InferRequest } | { ok: false; error: string } {
+export function inferRequestFrom(mode: unknown, label: unknown, profile?: unknown): { ok: true; request: InferRequest } | { ok: false; error: string } {
   if (mode !== null && mode !== undefined && typeof mode !== 'string') return { ok: false, error: 'mode must be text: detect or describe' }
   const wanted = typeof mode === 'string' ? mode.trim().toLowerCase() : ''
   if (wanted !== '' && wanted !== 'detect' && wanted !== 'describe') {
@@ -76,6 +78,10 @@ export function inferRequestFrom(mode: unknown, label: unknown): { ok: true; req
   }
   const request: InferRequest = { mode: wanted === 'describe' ? 'describe' : 'detect' }
   if (typeof label === 'string' && label.trim() !== '') request.label = label
+  if (request.mode === 'detect' && profile !== undefined && profile !== null && profile !== '') {
+    if (!isDetectionProfile(profile)) return { ok: false, error: 'Unknown detection profile' }
+    request.profile = profile
+  }
   return { ok: true, request }
 }
 
@@ -396,6 +402,14 @@ export class InvalidDetectionReply extends Error {}
 
 const COMPACT_PROMPT = "Return a JSON array of up to three prominent objects. Use this format for each object: {\"label\":\"chair\",\"bbox\":[0.25,0.1,0.8,0.9],\"confidence\":0.8}. Use simple nouns and [left,top,right,bottom] in fractions of image width and height from 0 to 1. If none return []. No prose."
 
+/** Preserve the compact detector's short response contract when adding a vocabulary hint. */
+export function ollamaDetectionPrompt(compact: boolean, profile?: DetectionProfile): string {
+  if (!compact) return spatialDetectionPrompt(profile)
+  if (!profile || profile === 'home' || profile === 'indoor') return COMPACT_PROMPT
+  return COMPACT_PROMPT + ' Prefer these nouns: ' + detectionLabels(profile).join(', ') + '.'
+}
+
+
 export class InferenceEngine {
   readonly compact: boolean
   private active = 0
@@ -656,7 +670,7 @@ export class InferenceEngine {
     try {
       const detections = request.mode === 'describe'
         ? await this._describeDispatch(imageBytes, request.label)
-        : await this._inferDispatch(imageBytes)
+        : await this._inferDispatch(imageBytes, request.profile)
       this._lastInferMs = Date.now() - started
       this._lastInferAt = Date.now()
       return detections
@@ -671,16 +685,16 @@ export class InferenceEngine {
     return Promise.reject(new DescribeUnsupportedError(this._mode))
   }
 
-  private _inferDispatch(imageBytes: Uint8Array): Promise<RawDetection[]> {
+  private _inferDispatch(imageBytes: Uint8Array, profile?: DetectionProfile): Promise<RawDetection[]> {
     if (this._mode === 'mock') {
       return this._inferMock(imageBytes)
     }
     if (this._mode === 'ollama') {
-      return this._inferOllama(imageBytes)
+      return this._inferOllama(imageBytes, profile)
     }
     if (this._mode === 'grounding-dino') {
       if (!this.gdinoConfig) return Promise.reject(new Error(this.gdinoProblem ?? 'GDINO_URL is not set'))
-      return detectWithGroundingDino(imageBytes, this.gdinoConfig, this.fetchImpl)
+      return detectWithGroundingDino(imageBytes, this.gdinoConfig, this.fetchImpl, profile)
     }
 
     // ONNX serialisation queue
@@ -822,7 +836,7 @@ export class InferenceEngine {
     return detections
   }
 
-  private async _inferOllama(imageBytes: Uint8Array): Promise<RawDetection[]> {
+  private async _inferOllama(imageBytes: Uint8Array, profile?: DetectionProfile): Promise<RawDetection[]> {
     // Resize the inference copy only. The aspect ratio and normalized boxes stay in the capture frame.
     if (this.compact) {
       const { default: sharp } = await import('sharp')
@@ -830,7 +844,7 @@ export class InferenceEngine {
         .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true })
         .jpeg({ quality: 80 }).toBuffer()
     }
-    const reply = await this._ollamaGenerate(this.compact ? COMPACT_PROMPT : SPATIAL_DETECTION_PROMPT, imageBytes, 'inference')
+    const reply = await this._ollamaGenerate(ollamaDetectionPrompt(this.compact, profile), imageBytes, 'inference')
     const detections = parseDetections(reply.text, boxOrderFor(this.ollamaModel, this.ollamaFamily))
     // Asked about the same photo again, a model that copied the prompt's box copies it again, so that isn't a failed reply.
     const nothingFound = /^(?:```(?:json)?\s*)?\[\s*\](?:\s*```)?$/i.test(reply.text.trim()) || copiesExampleBox(reply.text)

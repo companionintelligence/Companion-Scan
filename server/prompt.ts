@@ -17,6 +17,48 @@ export const CORE_LABELS: readonly string[] = [
   'pillow', 'tree', 'bush',
 ]
 
+/** Optional outdoor nouns. This list guides detection, without imposing a closed vocabulary. */
+export const STREET_LABELS: readonly string[] = [
+  'car', 'bicycle', 'bus', 'truck', 'van', 'motorcycle', 'traffic light', 'traffic sign', 'street lamp', 'pole',
+  'bench', 'fence', 'trash can', 'awning', 'fountain', 'tree', 'bush',
+]
+
+/** Built-in vocabularies only. A profile never selects a provider or changes where a frame is sent. */
+const PROFILE_LABELS = {
+  home: CORE_LABELS,
+  indoor: CORE_LABELS,
+  street: STREET_LABELS,
+  office: [
+    'desk', 'chair', 'table', 'monitor', 'laptop', 'keyboard', 'printer', 'phone', 'whiteboard', 'projector',
+    'cabinet', 'shelf', 'lamp', 'door', 'window', 'plant', 'sofa', 'tv', 'bin', 'fire extinguisher',
+  ],
+  warehouse: [
+    'pallet', 'box', 'rack', 'shelf', 'forklift', 'pallet jack', 'crate', 'bin', 'drum', 'cart',
+    'conveyor', 'ladder', 'table', 'scale', 'door', 'sign', 'label', 'barcode', 'fire extinguisher', 'exit sign',
+  ],
+  restaurant: [
+    'table', 'chair', 'booth', 'counter', 'plate', 'bowl', 'glass', 'cup', 'bottle', 'food',
+    'menu', 'refrigerator', 'oven', 'stove', 'sink', 'dishwasher', 'shelf', 'cash register', 'sign', 'door',
+  ],
+  farm: [
+    'tractor', 'trailer', 'fence', 'gate', 'barn', 'silo', 'trough', 'water tank', 'hose', 'tool',
+    'crop', 'plant', 'tree', 'bush', 'cow', 'sheep', 'goat', 'pig', 'horse', 'chicken',
+    'dog', 'cat', 'bird',
+  ],
+} as const
+
+export type DetectionProfile = keyof typeof PROFILE_LABELS
+/** Capture offers one name for the indoor default. The API accepts both spellings. */
+export type CaptureProfile = Exclude<DetectionProfile, 'indoor'>
+
+export function isDetectionProfile(value: unknown): value is DetectionProfile {
+  return typeof value === 'string' && Object.hasOwn(PROFILE_LABELS, value)
+}
+
+export function detectionLabels(profile: DetectionProfile = 'home'): readonly string[] {
+  return PROFILE_LABELS[profile]
+}
+
 /**
  * The boxes the detection prompt shows as examples. A small model copies them word for word: about one in five of
  * gemma4:e2b's boxes was one of these on 2026-12-16, in drawn rooms and in photos of a real one. parseDetections drops
@@ -29,13 +71,17 @@ const EXAMPLE_BOX = [0.22, 0.24, 0.78, 0.68] as const
 // reply into its names and units). One RIGHT example carries all five, because a 4B model copies the example's
 // shape far more reliably than it follows a list of rules; "null" is spelled out so it does not invent a brand or a
 // weight it cannot see.
-export const SPATIAL_DETECTION_PROMPT = `Look at this image and list up to 8 distinct visible objects as a JSON array, most prominent object first. Output ONLY the JSON array, no other text.
+export function spatialDetectionPrompt(profile: DetectionProfile = 'home'): string {
+  return `Look at this image and list up to 8 distinct visible objects as a JSON array, most prominent object first. Output ONLY the JSON array, no other text.
 Each item must have these five keys: "label", "bbox", "confidence", "description", "attributes".
 WRONG: {"box_2d": [${EXAMPLE_GRID_BOX.join(', ')}], ...} - never output the key "box_2d" or 0-1000 coordinates.
 RIGHT: {"label": "plant", "bbox": [${EXAMPLE_BOX.join(', ')}], "confidence": 0.92, "description": "small fern, white pot", "attributes": {"name": "fern in white pot", "colors": ["green", "white"], "materials": ["ceramic"], "dimensions": "30 x 30 x 45 cm", "mass": "3 kg"}}
 "bbox" is [x_min, y_min, x_max, y_max] as decimal fractions 0-1 of image width and height.
-"label" is a general category noun, reused for every object of that kind — put distinguishing detail (colour, material, brand, style) in "description" instead, e.g. "chair" not "office chair", "sofa" not "couch". Prefer one of: ${CORE_LABELS.join(', ')} — or another single general noun if none of those fit. Keep "description" under 7 words.
+"label" is a general category noun, reused for every object of that kind — put distinguishing detail (colour, material, brand, style) in "description" instead, e.g. "chair" not "office chair", "sofa" not "couch". Prefer one of: ${detectionLabels(profile).join(', ')} — or another single general noun if none of those fit. Keep "description" under 7 words.
 "attributes": "name" is a short specific name; "colors" and "materials" are lists of short lowercase words, main one first; "dimensions" is your estimate of length x width x height with a unit; "mass" is your estimate of its weight with a unit. Use null for anything you cannot tell.`
+}
+
+export const SPATIAL_DETECTION_PROMPT = spatialDetectionPrompt()
 
 /**
  * The prompt for one object that fills the image (a crop or a thumbnail of it): Companion Memory's ThingVisionListener
@@ -145,6 +191,12 @@ const LABEL_SYNONYMS: Record<string, string> = {
   armchair: 'chair',
   recliner: 'chair',
   television: 'tv',
+  automobile: 'car',
+  'traffic signal': 'traffic light',
+  'garden bench': 'bench',
+  'park bench': 'bench',
+  'garbage can': 'trash can',
+  'waste bin': 'trash can',
 }
 
 /**

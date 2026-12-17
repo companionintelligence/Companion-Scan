@@ -2,7 +2,7 @@
  * The `grounding-dino` inference engine: the Scan server's client for the detection service,
  * `scripts/grounding_dino_server.py` (POST /detect, GET /health; docs/operations/GPU_BACKENDS.md).
  *
- * It sends a capture frame and the scanner's own vocabulary (CORE_LABELS, the nouns the VLM prompt offers) and turns
+ * It sends a capture frame and the selected built-in vocabulary (CORE_LABELS by default) and turns
  * the service's boxes into the RawDetection[] every engine returns. The boxes then go through normalizeDetections,
  * the same label folding, clamping, confidence floor, de-duplication and cap that the Ollama engine's replies take,
  * so /infer answers in one shape whichever engine runs.
@@ -16,11 +16,16 @@
  * Like the Ollama engine, it logs counts and timing, never what was found: a frame is the inside of someone's room.
  */
 import { Buffer } from 'node:buffer'
-import { CORE_LABELS, normalizeDetections } from './prompt.ts'
-import type { RawDetection } from './prompt.ts'
+import { detectionLabels, normalizeDetections } from './prompt.ts'
+import type { DetectionProfile, RawDetection } from './prompt.ts'
 
-/** Phrases sent as the service's `prompt`, comma-separated: the scanner's own vocabulary. */
-export const GROUNDING_DINO_PROMPT = CORE_LABELS.join(', ')
+/** The service's `prompt` for a detection profile: that profile's nouns, comma-separated. */
+export function groundingDinoPrompt(profile: DetectionProfile = 'indoor'): string {
+  return detectionLabels(profile).join(', ')
+}
+
+/** Phrases sent as the service's `prompt` for the indoor profile, comma-separated: the scanner's own vocabulary. */
+export const GROUNDING_DINO_PROMPT = groundingDinoPrompt('indoor')
 
 /**
  * The longest one POST /detect may take. The service answers in about 0.25 s once warm (measured 2026-11-25 on an RTX 3070);
@@ -65,9 +70,9 @@ export function groundingDinoConfigFromEnv(
   return { config: { url: url.href.replace(/\/+$/, ''), token: token || null }, problem: null }
 }
 
-/** The JSON body of one POST /detect: the request shape the service documents. */
-export function detectRequestBody(imageBytes: Uint8Array): string {
-  return JSON.stringify({ prompt: GROUNDING_DINO_PROMPT, image_base64: Buffer.from(imageBytes).toString('base64') })
+/** The JSON body of one POST /detect: the request shape the service documents. `profile` picks the nouns. */
+export function detectRequestBody(imageBytes: Uint8Array, profile: DetectionProfile = 'indoor'): string {
+  return JSON.stringify({ prompt: groundingDinoPrompt(profile), image_base64: Buffer.from(imageBytes).toString('base64') })
 }
 
 /**
@@ -124,6 +129,7 @@ export async function detectWithGroundingDino(
   imageBytes: Uint8Array,
   config: GroundingDinoConfig,
   fetchImpl: typeof fetch = fetch,
+  profile: DetectionProfile = 'indoor',
 ): Promise<RawDetection[]> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (config.token) headers.Authorization = `Bearer ${config.token}`
@@ -133,7 +139,7 @@ export async function detectWithGroundingDino(
     res = await fetchImpl(`${config.url}/detect`, {
       method: 'POST',
       headers,
-      body: detectRequestBody(imageBytes),
+      body: detectRequestBody(imageBytes, profile),
       signal: AbortSignal.timeout(GROUNDING_DINO_TIMEOUT_MS),
     })
   } catch (err) {

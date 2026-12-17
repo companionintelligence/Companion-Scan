@@ -87,6 +87,7 @@
                 statusEl.textContent = pico
                   ? 'Start a scan to check live tracking. Sign in here to save scans.'
                   : 'WebXR AR is available. Sign in to save your scans or start without signing in.'
+                statusEl.textContent += ' With photos on, include the floor, walls and ceiling. Show furniture from both sides.'
                 return
               }
               statusEl.innerHTML = pico ? 'Opening scanner…' : '<strong>WebXR AR is available.</strong> Opening scanner…'

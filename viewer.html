@@ -187,6 +187,7 @@
             <summary><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Navigate</span></summary>
             <div class="workspace-menu-panel">
               <span class="workspace-menu-heading">Workspace</span>
+              <a href="/explore.html?local=1" id="open-room-file" class="workspace-menu-link" hidden><span>Open a room file</span><small>Inspect a GLB, point cloud or embedded NeRF on this device.</small></a>
               <a id="account-chip" href="/authenticate/oidc?redirect=/editor" title="Connect your Companion Intelligence Portal account">Connect account</a>
             </div>
           </details>
@@ -216,6 +217,31 @@
           </details>
         </div>
       </div>
+
+      <nav id="space-views" aria-label="Explore this space" hidden>
+        <a id="space-explore" hidden title="Build or open a 3D room, point cloud or trained NeRF">Explore 3D rooms</a>
+        <div class="space-pages">
+          <button type="button" id="space-room" aria-pressed="true">3D space</button>
+          <button type="button" id="space-objects" aria-pressed="false" aria-controls="tab-things">Objects</button>
+          <button type="button" id="space-plan" aria-pressed="false" aria-controls="schematic-map-panel">Floor plan</button>
+          <button type="button" id="space-time" aria-controls="timeline-scrubber" hidden>Timeline</button>
+        </div>
+        <label class="space-choice"><span>Visual layer</span><select id="space-visual"></select></label>
+        <label id="space-size" hidden>Dot size <input type="range" min="1" max="8" step="0.5" value="3" id="space-dot-size" /> <output for="space-dot-size">3 px</output></label>
+        <label id="space-cutaway" hidden><input type="checkbox" id="space-cut" checked /> Cutaway</label>
+        <button type="button" id="space-film" aria-haspopup="dialog" hidden>NeRF views</button>
+        <div id="space-motion" hidden>
+          <button type="button" id="space-play">Play 4D</button>
+          <input type="range" min="0" max="0" step="1" value="0" id="space-frame" aria-label="4D frame" />
+          <span id="space-position"></span>
+        </div>
+        <span id="space-status" role="status"></span>
+      </nav>
+      <dialog id="space-video" aria-labelledby="space-video-title">
+        <header><h2 id="space-video-title">NeRF views</h2><button type="button" id="space-video-close" autofocus>Close</button></header>
+        <video controls playsinline preload="none" muted aria-label="Rendered views of the selected scan"></video>
+        <p role="status">Video rendered from the trained radiance field. Use the 3D space to measure.</p>
+      </dialog>
 
       <div id="main-area">
 
@@ -718,6 +744,7 @@
             <section class="ed-page" id="picked-scan" aria-labelledby="picked-title" hidden>
               <div class="ed-page-top"></div>
               <label class="ed-line" for="scan-room"><span>Room</span><select class="ci-select" id="scan-room"></select></label>
+              <button class="ed-row is-link" id="scan-results" type="button" aria-haspopup="dialog"><span class="ed-row-words"><span class="ed-row-title">Scan results</span><small>Measurements, photos and 3D layers</small></span></button>
               <button class="ed-row is-link" id="scan-details" type="button"><span class="ed-row-words"><span class="ed-row-title">Name and notes</span><span class="ed-row-sub" id="scan-details-now"></span></span></button>
               <div id="scan-details-form"></div>
               <button class="ed-row is-link" id="scan-line-up" type="button"><span class="ed-row-words"><span class="ed-row-title">Line up by hand</span></span></button>

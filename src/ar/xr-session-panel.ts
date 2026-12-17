@@ -273,6 +273,8 @@ export class XrSessionPanel {
       : []
     const status = (doc.getElementById('status-text')?.textContent ?? '').split('\n')[0]!.replace(/^[•\s]+/, '').trim()
     const sweepHint = doc.getElementById('room-sweep-hint')?.textContent?.trim()
+    const counts = doc.getElementById('room-plane-counts')
+    const roomPlanes = counts && !counts.hidden ? counts.textContent : null
     const sent = Number.parseInt(doc.getElementById('stream-count')?.textContent ?? '', 10)
     const sceneGraph = this.opts.sceneGraph?.() ?? null
     const camera = this.opts.camera?.(this.lastFrameMs)
@@ -284,6 +286,7 @@ export class XrSessionPanel {
       captureBusy: capture?.disabled ?? false,
       status,
       ...(sweepHint ? { sweepHint } : {}),
+      ...(roomPlanes ? { roomPlanes } : {}),
       pose: this.opts.describePose(),
       consent: question,
       consentAllow: allow?.textContent?.trim() || 'Allow',

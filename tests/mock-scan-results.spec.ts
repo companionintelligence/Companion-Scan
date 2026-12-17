@@ -1,0 +1,27 @@
+import { test, expect } from '@playwright/test'
+import { openEditorTab } from './support/editor-page'
+import { drawSeededScans } from './support/seeded-editor'
+test.use({ serviceWorkers: 'block' })
+test('room results inspect measured segments, download local dimensions and reopen tools', async ({ page }) => {
+  test.setTimeout(90000)
+  await drawSeededScans(page, name => name.includes('splat-fixture'))
+  await page.goto('/viewer.html?world=default')
+  await openEditorTab(page, 'scans')
+  const row = page.locator('.scan-item[data-scan-id="scan-splat-fixture"]')
+  await expect(row).toBeVisible({ timeout: 60000 })
+  await row.locator('.scan-name').click()
+  await page.getByRole('button', { name: 'Scan results' }).click()
+  const d = page.locator('.scan-results')
+  await d.locator('[aria-busy="false"]').waitFor({ state: 'visible', timeout: 30_000 })
+  await expect(d).toContainText('Footprint 12.00 m²')
+  await expect(d).toContainText('Height 2.50 m')
+  await expect(d.locator('output')).toHaveText('4.00 m')
+  await d.getByRole('combobox').selectOption('1')
+  await expect(d.locator('output')).toHaveText('3.00 m')
+  const download = page.waitForEvent('download')
+  await d.getByRole('button', { name: 'Export CSV' }).click()
+  expect((await download).suggestedFilename()).toBe('room-segments.csv')
+  await d.getByRole('button', { name: 'Floor plan tools' }).click()
+  await expect(d).toHaveCount(0)
+  await expect(page.locator('#floor-plan-section[open]')).toBeVisible()
+})

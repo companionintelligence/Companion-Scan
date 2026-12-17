@@ -9,6 +9,7 @@
  *
  * The Sending pill's state is here too (`SendingWatch`), because the coach's line 7 and the pill say the same thing.
  */
+import { viewHint, type PhotoGuide } from './room-photo-views.ts'
 import { SWEEP_HINT, type MissingSweep } from './room-sweep.ts'
 import type { DriftRisk, LightingLevel } from './quality-monitor.ts'
 import type { GapDirection } from './footprint-tiles.ts'
@@ -127,6 +128,8 @@ export interface CoachInput {
   verdict: CoachVerdict
   /** Directions still to try on a tracked room walk. A sweep never establishes measured floor coverage. */
   sweep?: MissingSweep | null
+  /** Accepted camera angles are separate from pose-only sweeps and measured planes. */
+  photos?: PhotoGuide | null
 }
 
 const line = (id: string, text: string, kind: CoachKind, icon: CoachIcon | null = null): CoachLine => ({ id, text, kind, icon })
@@ -171,6 +174,9 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.catchingUp) return line('catching-up', COACH_COPY.catchingUp, 'guide')
   if (input.notReaching) return line('not-reaching', notReachingText(input.serverName), 'guide')
   if (input.walkMs >= COACH_LONG_WALK_MS) return line('long-walk', COACH_COPY.longWalk, 'guide')
+  if (input.photos?.next && input.trackingUsable && input.sinceFirstPoseMs >= COACH_WALLS_MS) {
+    return line('sweep-photo-' + input.photos.next, viewHint(input.photos, !!input.headset)!, 'guide')
+  }
   if (input.sweep && input.trackingUsable && input.sinceFirstPoseMs >= COACH_WALLS_MS) {
     const direction = input.sweep === 'ceiling' ? 'ceiling' : 'floor'
     return line(`sweep-${direction}`, SWEEP_HINT[direction], 'guide')
@@ -184,7 +190,7 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.lighting === 'dim') return line('bit-dark', COACH_COPY.bitDark, 'guide')
   if (input.slipped) return line('slipped', COACH_COPY.slipped, 'guide')
   if (input.sinceFirstPoseMs < COACH_WALLS_MS) return startLine(input)
-  return verdictLine(input.sweep && input.verdict === 'ready' ? 'needs-review' : input.verdict)
+  return verdictLine((input.sweep || input.photos?.next) && input.verdict === 'ready' ? 'needs-review' : input.verdict)
 }
 
 /** What the walk says each tick, before the coach adds time to it. */
@@ -248,8 +254,11 @@ export class Coach {
     }
     let next = coachLine(input)
     const current = this.shown
-    // Once the two sweeps are done, show corners for one hold, then return to the live floor verdict.
-    if (input.trackingUsable && input.sweep === null && (current?.id === 'sweep-floor' || current?.id === 'sweep-ceiling')
+    // Once the angles are in, suggest a second vantage point even on runtimes
+    // whose scale makes a sideways step impossible to quantify.
+    const doneSweeping = input.sweep === null && (current?.id === 'sweep-floor' || current?.id === 'sweep-ceiling')
+    const donePhotos = input.photos?.next === null && current?.id.startsWith('sweep-photo-')
+    if (input.trackingUsable && (doneSweeping || donePhotos)
       && ['keep-going', 'nearly', 'complete'].includes(next.id)) {
       next = line('sweep-corners', SWEEP_HINT.corners, 'guide')
     }
@@ -260,7 +269,9 @@ export class Coach {
     }
     const blocks = next.kind === 'block'
     const held = current !== null && current.kind !== 'block' && current.id !== 'loading' && now - this.shownAt < COACH_HOLD_MS
-    if (held && !blocks && !input.trackingOnly) return current
+    // Do not carry "Looks complete" into a new tracking epoch or past the first real photo.
+    const newSweep = current?.kind === 'ready' && (signals.photos?.next || signals.sweep)
+    if (held && !blocks && !newSweep && !input.trackingOnly) return current
     if (next.id === 'slipped') {
       this.slippedOwed = false
       this.slippedAt = now

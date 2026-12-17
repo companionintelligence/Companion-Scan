@@ -150,3 +150,26 @@ test('every 4D frame is unraycastable', async (t) => {
   assert.deepEqual(frames.map((frame) => frame.mesh.raycastable), [false, false, false])
   layer.dispose()
 })
+
+test('a paused 4D scrub updates the clock and displays a frame outside the initial window once it decodes', { timeout: 5000 }, async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ status: 'ok', frameCount: 10, fps: 5 }))
+  const gate = Promise.withResolvers<void>()
+  const shown = Promise.withResolvers<void>()
+  let last = -1
+  const layer = await createSplat4DLayer('scan-1', 'person.glb', { onFrame: (_, index) => {
+    last = index
+    if (index === 5) shown.resolve()
+  } }, path => path, async (source) => {
+    if (source.kind === 'url' && source.url.includes('frame-00005')) await gate.promise
+    return oneSplat()
+  })
+  assert.ok(layer)
+  t.after(() => layer.dispose())
+  layer.setPlayhead(1)
+  assert.equal(last, 0)
+  assert.equal(layer.playhead, 1)
+  assert.equal(layer.playing, false)
+  gate.resolve()
+  await shown.promise
+  assert.equal(last, 5)
+})

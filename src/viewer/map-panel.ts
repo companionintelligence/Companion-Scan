@@ -158,6 +158,7 @@ export function mountMapPanel(deps: MapPanelDeps): MapPanel {
   let view: SchematicView | null = null
   /** The scans the view was fitted to, so a different set fits again. */
   let fittedKey = ''
+  let manualView = false
   let frame = 0
 
   const empty: MapPanel = { isOpen: false, open: () => {}, close: () => {}, toggle: () => {}, refresh: () => {}, model: null, pixelOf: () => null }
@@ -182,6 +183,9 @@ export function mountMapPanel(deps: MapPanelDeps): MapPanel {
   function draw(): void {
     if (!open || !model || !view) return
     const { width, height } = size()
+    // A plan and its notes can arrive after the objects, changing both bounds and available height.
+    // Keep fitting until the first user gesture, then preserve the chosen zoom and centre.
+    if (!manualView) Object.assign(view, viewToFit(model.bounds, width, height))
     view = { ...view, widthPx: width, heightPx: height, selectedId: deps.selectedId() }
     const title = model.scans.length === 1 ? `Room map of ${model.scans[0]!.name}` : 'Room map'
     canvas!.innerHTML = schematicMapSvg(model, view, title)
@@ -211,6 +215,7 @@ export function mountMapPanel(deps: MapPanelDeps): MapPanel {
     const { width, height } = size()
     if (!view || opts.fit || key !== fittedKey) {
       view = { widthPx: width, heightPx: height, ...viewToFit(model.bounds, width, height) }
+      manualView = false
       fittedKey = key
     }
     draw()
@@ -233,6 +238,7 @@ export function mountMapPanel(deps: MapPanelDeps): MapPanel {
     toggleButton?.classList.toggle('active', next)
     toggleButton?.setAttribute('aria-pressed', String(next))
     if (!next) {
+      panel!.classList.remove('is-expanded')
       setAddMode(false)
       return
     }
@@ -246,6 +252,17 @@ export function mountMapPanel(deps: MapPanelDeps): MapPanel {
     const rect = canvas.getBoundingClientRect()
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
   }
+  canvas.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    const item = event.target instanceof Element ? event.target.closest<SVGGElement>('.map-object') : null
+    const scanId = item?.dataset['scanId']
+    const objectId = item?.dataset['objectId']
+    if (!scanId || !objectId) return
+    event.preventDefault()
+    event.stopPropagation()
+    deps.select(scanId, objectId)
+    canvas.querySelector<SVGGElement>('.map-object.is-selected')?.focus()
+  })
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return
     const at = canvasPoint(event)
@@ -257,6 +274,7 @@ export function mountMapPanel(deps: MapPanelDeps): MapPanel {
     const at = canvasPoint(event)
     const next = gestures.move(event.pointerId, at.x, at.y, view)
     if (!next) return
+    manualView = true
     view = next
     scheduleDraw()
   })
@@ -285,12 +303,14 @@ export function mountMapPanel(deps: MapPanelDeps): MapPanel {
     const factor = wheelZoomFactor(event)
     if (factor === null) return
     const at = canvasPoint(event)
+    manualView = true
     view = zoomView(view, factor, at.x, at.y)
     scheduleDraw()
   }, { passive: false })
 
   const zoomCentre = (factor: number) => {
     if (!view) return
+    manualView = true
     view = zoomView(view, factor, view.widthPx / 2, view.heightPx / 2)
     draw()
   }

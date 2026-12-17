@@ -73,6 +73,18 @@ function overlaps(a: Point[], b: Point[]) {
   return false
 }
 
+/** Some XR_FB_scene contours continue with the first few vertices after the closing edge.
+ * Accept only an exact repeated prefix. A second loop or an unrelated tail is ambiguous. */
+export function openContour<T extends readonly number[]>(points: T[]): T[] | null {
+  if (points.length < 3 || points.length > 128) return null
+  const first = points[0]!
+  const same = (a: T, b: T) => a.length === b.length && a.every((v, i) => v === b[i])
+  const end = points.findIndex((p, i) => i > 0 && same(p, first))
+  if (end === -1) return points
+  if (end < 3 || points.length - end >= end || !points.slice(end).every((p, i) => same(p, points[i]!))) return null
+  return points.slice(0, end)
+}
+
 function planeOf(raw: unknown, index: number, epoch: number): Boundary | null {
   if (!object(raw) || typeof raw.label !== 'string' || !Array.isArray(raw.corners) ||
       raw.corners.length < 3 || raw.corners.length > 128 ||
@@ -84,6 +96,9 @@ function planeOf(raw: unknown, index: number, epoch: number): Boundary | null {
     if (!Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite) || Math.hypot(...p) >= 1000) return null
     vertices.push({ x: p[0], y: p[1], z: p[2] })
   }
+  const contour = openContour(vertices.map(v => [v.x, v.y, v.z]))
+  if (!contour) return null
+  vertices.length = contour.length
   const position = scale(vertices.reduce(add), 1 / vertices.length)
   let sum = { x: 0, y: 0, z: 0 }
   for (const [i, p] of vertices.entries()) {
@@ -145,4 +160,31 @@ export function questRoom(raw: unknown, cameras: Array<ReturnType<typeof questCa
   }
   return { version: 1, source: 'meta-openxr', referenceSpace: 'stage', epoch: raw.epoch,
     floorY, ceilingY, planes, meshes: [], volumes: [] }
+}
+
+/** An optional, explicitly shared MRUK mesh. Coordinates already include
+ * the global anchor's transform and the capture's single Z reflection.
+ * A rejected mesh must not discard an otherwise valid room or its tags. */
+export interface QuestRoomMesh {
+  epoch: number
+  positions: number[]
+  indices: number[]
+}
+
+export function questRoomMesh(value: unknown, epoch: number): QuestRoomMesh | 'invalid' | 'epoch-mismatch' {
+  if (!object(value) || !Number.isSafeInteger(value.epoch)) return 'invalid'
+  if (value.epoch !== epoch) return 'epoch-mismatch'
+  const { positions, indices } = value
+  if (!Array.isArray(positions) || positions.length < 9 || positions.length > 60_000 || positions.length % 3 ||
+      !Array.isArray(indices) || indices.length < 3 || indices.length > 90_000 || indices.length % 3 ||
+      !positions.every(n => Number.isFinite(n) && Math.abs(n) <= 50) ||
+      !indices.every(i => Number.isSafeInteger(i) && i >= 0 && i < positions.length / 3)) return 'invalid'
+  // Ignore vendor identifiers, confidence arrays, and any unrelated properties.
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = 3 * indices[i], b = 3 * indices[i+1], c = 3 * indices[i+2]
+    const ux = positions[b] - positions[a], uy = positions[b+1] - positions[a+1], uz = positions[b+2] - positions[a+2]
+    const vx = positions[c] - positions[a], vy = positions[c+1] - positions[a+1], vz = positions[c+2] - positions[a+2]
+    if (Math.hypot(uy*vz-uz*vy, uz*vx-ux*vz, ux*vy-uy*vx) > 2e-8) return { epoch, positions, indices }
+  }
+  return 'invalid'
 }

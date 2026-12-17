@@ -5,7 +5,7 @@ import { figureSchema, pageOf, positionFigureSchema, sizeFigureSchema } from './
 import type { PlaceSource, SpatialToolHelpers } from './mcp_server.ts'
 import { boundaryFacts, objectFacts, roomFacts, photoProposals, spatialMap, type SpatialFrame } from './spatial_map.ts'
 import { planSpace, roomRoute, unknown } from './spatial_planning.ts'
-import { measured, near, relations, relationsOf, selectRoom } from './spatial_queries.ts'
+import { measured, near, relations, relationsOf, roomBoundaries, selectRoom } from './spatial_queries.ts'
 
 const id = z.string()
 const count = z.number().int().nonnegative()
@@ -53,6 +53,11 @@ const boundaryOutput = z.object({
   end: waypoint,
   length: figureSchema,
   height: figureSchema.nullable(),
+})
+const segmentOutput = boundaryOutput.extend({
+  outlineEdge: count,
+  outlineDeviation: figureSchema,
+  measurementUncertainty: z.null().describe('No calibrated sensor uncertainty was recorded.'),
 })
 const separation = z.object({ other: z.object(ref), centreDistance: figureSchema, gap: figureSchema.nullable() })
 const frameUnits = z.enum(['m', 'm-estimated', 'session'])
@@ -196,10 +201,11 @@ export function registerSpatialTools(server: McpServer, source: PlaceSource, hel
       title: 'Measure space',
       annotations: annotations('Measure space'),
       description:
-        'Measure between two objects or an object and a wall, door or window, get an object size, or get room area, perimeter and height. Session units have unknown scale.',
+        'Measure between two objects or an object and a wall, door or window, get an object size, or get room area, perimeter and height. Use kind boundaries for one room’s wall, door and window endpoints and lengths. Page segments with nextOffset. Session units have unknown scale.',
       inputSchema: {
         ...common,
-        kind: z.enum(['between', 'size', 'room']),
+        ...page,
+        kind: z.enum(['between', 'size', 'room', 'boundaries']),
         object: object.optional(),
         other: selector.optional(),
         room,
@@ -211,9 +217,16 @@ export function registerSpatialTools(server: McpServer, source: PlaceSource, hel
         room: roomOutput.optional(),
         boundary: boundaryOutput.optional(),
         horizontalDistance: figureSchema.optional(),
+        segments: z.array(segmentOutput).optional(),
+        nextOffset: count.nullable().optional(),
       },
     },
-    async (args) => query(args, (f) => measured(f, args.kind, args.object, args.other, args.room)),
+    async (args) =>
+      query(args, (f) =>
+        args.kind === 'boundaries'
+          ? roomBoundaries(f, args.room, args.offset, args.limit)
+          : measured(f, args.kind, args.object, args.other, args.room),
+      ),
   )
 
   server.registerTool(

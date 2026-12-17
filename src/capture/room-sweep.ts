@@ -5,7 +5,7 @@ export type MissingSweep = 'floor' | 'ceiling' | 'both'
 export const SWEEP_HINT = {
   floor: 'Tilt down. Trace the floor edge.',
   ceiling: 'Tilt up. Trace the ceiling edge.',
-  corners: 'Scan corners from floor to ceiling.',
+  corners: 'Scan corners and furniture from both sides.',
 } as const
 
 const MIN_VERTICAL = Math.sin(35 * Math.PI / 180)

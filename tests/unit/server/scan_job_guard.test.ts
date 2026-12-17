@@ -233,7 +233,7 @@ test('a job that reads only its scan\'s own files is not a reader of the session
   const readers = (Object.keys(WORLD_JOB_RULES) as WorldJobType[]).filter((type) => jobReadsSession(type)).sort()
   assertEquals(readers, [
     'colmap-poses', 'depth-reconstruct', 'floor-plan', 'grounded-sam2', 'lingbot-map-reconstruct', 'object-mesh', 'panoptic-lift', 'panoptic-scan',
-    'person-4d-reconstruct', 'place-register', 'pose-refine', 'sensenova-vision', 'splat-align', 'splat-detect', 'splat-train',
+    'person-4d-reconstruct', 'place-register', 'pose-refine', 'room-reconstruct', 'sensenova-vision', 'splat-align', 'splat-detect', 'splat-train',
     'thing-interactive-asset',
   ])
   assertFalse(jobReadsSession('no-such-type'), 'a type the table does not know reads nothing')

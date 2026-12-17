@@ -13,7 +13,7 @@
  * Run: npx playwright test --project=chromium-mock mock-footprint-settings
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY, SUGGEST_NEAREST_KEY, THEME_KEY } from '../src/shared/storage-keys'
+import { AUTO_CAPTURE_KEY, KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY, SUGGEST_NEAREST_KEY, THEME_KEY } from '../src/shared/storage-keys'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -99,7 +99,7 @@ test.describe('Settings', () => {
     await expect(row(page, 'Account')).toHaveCount(0)
     const titles = await page31.locator('.fp-set-group .fp-row-title').allTextContents()
     expect(titles).toEqual([
-      'Location', 'Appearance', 'Where things get named', 'Help and tips', 'Privacy policy', 'Account and deletion',
+      'Location', 'Appearance', 'Where things get named', 'Scan environment', 'Help and tips', 'Privacy policy', 'Account and deletion',
       'Legal notices', 'Other devices', 'About',
     ])
     await expect(row(page, 'Appearance')).toContainText('Match phone')
@@ -108,6 +108,36 @@ test.describe('Settings', () => {
     await page31.locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
     await expect(page.locator('.fp-page.fp-settings')).toHaveCount(0)
     await expect(page.locator('#home-place-meta')).toBeVisible()
+  })
+
+  test('Scan environment guides the next capture, leaves upload consent alone and resets on reload', async ({ page }) => {
+    await scanServer(page)
+    await page.addInitScript((key) => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
+    await page.route('**/infer', (route) => route.fulfill({ json: [] }))
+    await openHome(page)
+    await openSettings(page)
+    await expect(row(page, 'Scan environment')).toContainText('Home')
+    await row(page, 'Scan environment').click()
+    await row(page, 'Street').click()
+    await expect(row(page, 'Street')).toHaveAttribute('aria-current', 'true')
+    await settings(page).locator('.fp-topbar').getByRole('button', { name: 'Settings' }).click()
+    await expect(row(page, 'Scan environment')).toContainText('Street')
+    await expect(settings(page).getByRole('switch', { name: 'Photos for 3D' })).toHaveAttribute('aria-checked', 'false')
+    await settings(page).locator('.fp-topbar').getByRole('button', { name: 'Home' }).click()
+    await page.locator('#start-ar-btn').click()
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
+    const [request] = await Promise.all([
+      page.waitForRequest('**/infer', { timeout: 15_000 }),
+      page.locator('#capture-btn').click(),
+    ])
+    expect(request.method()).toBe('POST')
+    const body = new Response(new Uint8Array(request.postDataBuffer()!), { headers: { 'content-type': request.headers()['content-type']! } })
+    const form = await body.formData()
+    expect(form.get('profile')).toBe('street')
+    expect(form.has('image')).toBe(true)
+    await openHome(page)
+    await openSettings(page)
+    await expect(row(page, 'Scan environment')).toContainText('Home')
   })
 
   test('Your server: its host, Connected, naming, what it makes and Details, then Back to Settings', async ({ page }) => {

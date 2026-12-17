@@ -431,3 +431,27 @@ test('Scans on this phone lists each waiting scan with Try again and Delete, and
   await settle()
   assert.equal(pageEl.querySelector('.fp-outbox-none')!.textContent, 'No scan is kept on this phone.')
 })
+
+test('Finish suggests an alternate camera angle, still allows saving, and leaves object scans alone', () => {
+  for (const kind of ['room', 'object'] as const) {
+    const { fakeDoc, doc, stack } = page()
+    const photos = { next: 'side' as const, count: { down: 2, up: 2, level: 8 } }
+    openFinishSheet(doc, facts({ ready: true, kind, photos, headset: true }), deps().d, stack)
+    const sheet = sheetOf(fakeDoc)
+    const title = sheet.querySelector('.fp-sheet-title')!.textContent
+    if (kind === 'object') assert.doesNotMatch(title, /sideways/)
+    else {
+      assert.match(title, /sideways/)
+      assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])
+    }
+  }
+})
+
+test('the optional furniture edge pass never blocks Finish', () => {
+  const { fakeDoc, doc, stack } = page()
+  const photos = { next: 'shallow' as const, count: { down: 2, up: 2, level: 8 } }
+  openFinishSheet(doc, facts({ ready: true, photos }), deps().d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.match(sheet.querySelector('.fp-sheet-title')!.textContent, /Tilt down slightly.*save as it is/)
+  assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])
+})

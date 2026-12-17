@@ -13,6 +13,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { SceneEditor, SEMANTIC_TAGS, PendingSaves, dragToleranceFor, isDragRelease, isEditConflictError, isPermanentEditError, objectRenderable, unsavedChanges, type EditSaveState, type ViewMode } from './editor'
+import { cameraOverlayLayer, scanGeometryBounds } from './scan-geometry-bounds.ts'
 import { mountObjectPanel, type ObjectPanel } from './object-panel'
 import {
   applyObjectFields,
@@ -36,6 +37,9 @@ import { mountOwnFieldsPanel, type OwnFieldsPanel } from './object-fields-panel'
 import { describeObject } from './object-details'
 import { pictureHiddenNodes, scannedInView } from './object-picture'
 import { mountMapPanel, type MapPanel, type MapScope } from './map-panel'
+import { showScanResults } from './scan-results'
+import { mountSpaceViews, type SpaceSelection } from './space-views.ts'
+import { explorePath } from './space-media.ts'
 import { buildSchematicMap, convexHull, readFloorPlanFile, scanMapData, type PlanFileData, type SchematicScanInput } from './schematic-map'
 import { AddObjectTool, PHOTO_TAG_MAX_M, rayOnScanFloor, scanMeshAlong } from './add-object-tool'
 import { promptObjectLabel } from './object-prompt'
@@ -98,7 +102,7 @@ import { showToast, type ToastOptions } from '../ui/fp/toast'
 import type { FootprintRoom, FootprintThing, PlacedRoom } from '../ui/fp/footprint'
 import { FOOTPRINT_TILE_M } from '../capture/footprint-tiles'
 import { scaleBarLabel, scaleBarNote } from './scale-bar'
-import { collectDetections, drawThing, hasLabelledAncestor } from './detections'
+import { collectDetections, drawThing, hasCaptureTexture, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
 import { createCameraGlide, createViewSlide, fitPose, FROM_ABOVE_DEG } from './camera-glide'
 import { createPlaceHistory } from './place-history'
@@ -135,6 +139,7 @@ import {
   floorPlanSvgUrl,
   readFloorPlanManifest,
 } from './floor-plan-layer'
+import { showFloorPlanDxfLink } from './floor-plan-dxf-link'
 import { showPointCloudLasLinks } from './point-cloud-las-links'
 import {
   latestSighting,
@@ -207,6 +212,7 @@ import { EVENT, type EventPayload, type LegacyJobUpdateJob } from '../shared/eve
 import { WEBRTC_LIVE_ENABLED } from '../rtc/feature'
 import type {
   EditPatch,
+  FloorPlanManifest,
   FrameObservation,
   LayerType,
   PlaceArea,
@@ -396,6 +402,9 @@ const LINE_UP_ON = lineUpWanted(location.search, window.matchMedia(SHEET_LAYOUT_
  */
 const DESK_ON = !ROOM_VIEW_ON && !LINE_UP_ON && solvedSplatIdFrom(location.search) === null
 const accessToken = accessTokenFrom(location.search)
+const openRoomFile = document.getElementById('open-room-file')
+if (accessToken) openRoomFile?.remove()
+else if (openRoomFile) openRoomFile.hidden = false
 /** A /scans request of this page answered 401: it has no session. With a link token, scans load through the Place. */
 let scansRefused = false
 let activeProjectId = query.get('project') || null
@@ -587,6 +596,12 @@ const globalLayerVisible = LAYER_ORDER.reduce((acc, type) => {
   return acc
 }, {} as Record<LayerType, boolean>)
 
+// A curated gallery opens on the room. The capture rig is still available from the normal View controls.
+if (explorePath(document.querySelector<HTMLMetaElement>('meta[name="scan-explore"]')?.content, location.origin, !accessToken)) {
+  globalLayerVisible.cameraPath = false
+  globalLayerVisible.cameraFrustums = false
+}
+
 let renderer: THREE.WebGLRenderer
 let camera: THREE.PerspectiveCamera
 let controls: OrbitControls
@@ -634,6 +649,7 @@ let movesSaving = 0
 let moveMode: MoveMode | null = null
 /** The checklist each scan row opens (./scan-health-panel.ts). */
 let scanHealthPanel: ScanHealthPanel | null = null
+let closeResults: (() => void) | undefined
 let selectedScanId: string | null = null
 // The scan to pick again once the Place has been reloaded. A delete reloads it twice, for the request and for the
 // server's event, and the second reload finds the selection already cleared by the first.
@@ -774,6 +790,70 @@ const mapPanel: MapPanel = mountMapPanel({
  */
 const scanSplat4DLayers = new Map<string, import('./splat4d-layer').Splat4DLayer>()
 
+// Pull availability from attached geometry. A manifest count alone does not make a cloud drawable.
+function selectedSpace(): SpaceSelection | null {
+  const id = selectedScanId
+  const scan = id ? loadedScans.get(id) : null
+  if (!id || !scan || !scanRendered(scan)) return null
+  const choices: SpaceSelection['choices'] = {}
+  const nodes = (type: LayerType) => [...(scan.layerNodes.get(type) ?? [])].filter(node => !hiddenByPatch(node))
+  const model = [...nodes('mesh'), ...nodes('floor')]
+  if (model.length) choices.model = { label: 'Room model', read: () => model }
+  const points = nodes('points')
+  if (points.length) choices.cloud = { label: 'Point cloud', points: true, read: () => points }
+  const depth = nodes('depth')
+  if (depth.length) choices.depth = { label: 'Depth points', points: true, read: () => depth }
+  const dense = lingbotOverlays.get(id)
+  if (dense?.pointCount && dense.pointsGroup.parent === scan.root) {
+    choices.dense = { label: 'Reconstructed points', points: true, read: () => [dense.pointsGroup] }
+  }
+  const lidar = scanLayers.preview(id, 'lidar-points')
+  const splat = scanLayers.preview(id, 'gaussian-splat')
+  const trained = scanSplatLayers.get(id)?.loaded?.mesh
+  if (lidar) choices.lidar = { label: 'LiDAR points', points: true, read: async () => {
+    const object = await lidar()
+    return object ? [object] : []
+  } }
+  if (trained || splat) choices.splat = { label: 'Gaussian splat', read: async () => {
+    const object = trained ?? await splat?.()
+    return object ? [object] : []
+  } }
+  const motion = scanSplat4DLayers.get(id)
+  return { id, root: scan.root, choices, motion: motion?.currentMesh ? motion : undefined }
+}
+
+const paused4D = new WeakSet<import('./splat4d-layer').Splat4DLayer>()
+const spaceViews = mountSpaceViews({
+  slug: () => !ROOM_VIEW_ON && !LINE_UP_ON && world?.scans.length ? world.shareSlug : undefined,
+  privateView: () => !accessToken && !scansRefused,
+  selected: selectedSpace,
+  changed: applyLayerVisibility,
+  parse: parseGlbScene,
+  dispose: disposeDetachedRoot,
+  motion: (layer, playing) => {
+    if (playing) paused4D.delete(layer)
+    else paused4D.add(layer)
+    setLayerVisible('splat4d', true)
+  },
+  navigate(page) {
+    mapPanel.close()
+    if (page === 'room' || page === 'plan') {
+      moveMode?.exit()
+      if (document.getElementById('tab-btn-things')?.getAttribute('aria-selected') === 'true') switchSidebarTab('scans')
+      closeSheets()
+      if (page === 'plan') {
+        document.getElementById('schematic-map-panel')?.classList.add('is-expanded')
+        mapPanel.open(selectedScanId ? 'selected' : 'all')
+      }
+      return
+    }
+    closeSheets()
+    if (document.getElementById('sidebar')?.classList.contains('collapsed')) document.getElementById('sidebar-reopen-tab')?.click()
+    switchSidebarTab(page === 'objects' ? 'things' : 'scans')
+    document.getElementById(page === 'objects' ? 'catalogue-search' : 'timeline-start')?.focus()
+  },
+})
+
 /**
  * Attach a scan's 4D sequence, if it has one.
  *
@@ -846,6 +926,7 @@ const cameraPathMaterial = new THREE.LineBasicMaterial({
 function initRenderer(): void {
   const canvas = document.getElementById('viewer-canvas') as HTMLCanvasElement
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
+  renderer.localClippingEnabled = true
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
@@ -1113,6 +1194,7 @@ function resetScanOverlayPanels(): void {
 }
 
 function initWorldScene(): void {
+  spaceViews.reset(false)
   openedRow = null
   clearLabels()
   loadedScans.clear()
@@ -1156,6 +1238,8 @@ function initWorldScene(): void {
   renderSplatList()
   for (const scanId of [...macSplats.keys(), ...macSplatLoads.keys()]) removeMacSplat(scanId)
   clearShareLinks()
+  closeResults?.()
+  closeResults = undefined
   resetScanOverlayPanels()
   selectedTransformTarget = null
   selectedScanId = null
@@ -1217,6 +1301,7 @@ function startRenderLoop(): void {
     if (viewSlide.frame(now)) aimLens(renderer.domElement.clientWidth, renderer.domElement.clientHeight)
     controls.update()
     if (scene) {
+      spaceViews.tick(camera.position)
       updatePointCloudLOD()
       mapPlane.frame()
       renderer.render(scene, camera)
@@ -1248,7 +1333,8 @@ function updatePointCloudLOD(): void {
       const positionAttr = points.geometry.getAttribute('position')
       if (!positionAttr) continue
 
-      points.geometry.computeBoundingBox()
+      if (!points.visible) continue
+      if (!points.geometry.boundingBox) points.geometry.computeBoundingBox()
       const center = new THREE.Vector3()
       points.geometry.boundingBox?.getCenter(center)
       points.localToWorld(center)
@@ -1516,7 +1602,7 @@ function drawRoomMarks(spots: RoomSpot[], plates: ScreenBox[], width: number, he
 }
 
 function isLabelVisible(label: Label3D): boolean {
-  if (!globalLayerVisible.labels) return false
+  if (spaceViews.active || !globalLayerVisible.labels) return false
   // A hidden object's chip goes with it. This reads the patch state, not the node's `visible`, so it does not latch the
   // way gating a chip on its own object would (see Label3D.visibilityGate).
   if (label.object && hiddenByPatch(label.object)) return false
@@ -2517,18 +2603,7 @@ function scanGeoEnv(): ScanGeoClientEnv {
 
 /** The box round a scan's geometry in its own frame, or null when nothing of it is drawn yet. */
 function scanLocalBounds(root: THREE.Object3D): { min: Vec3; max: Vec3 } | null {
-  root.updateMatrixWorld(true)
-  const toScan = new THREE.Matrix4().copy(root.matrixWorld).invert()
-  const box = new THREE.Box3()
-  const part = new THREE.Box3()
-  const toPart = new THREE.Matrix4()
-  root.traverse((node) => {
-    const geometry = (node as { geometry?: unknown }).geometry
-    if (!(geometry instanceof THREE.BufferGeometry) || !geometry.getAttribute('position')) return
-    if (!geometry.boundingBox) geometry.computeBoundingBox()
-    if (!geometry.boundingBox || geometry.boundingBox.isEmpty()) return
-    box.union(part.copy(geometry.boundingBox).applyMatrix4(toPart.multiplyMatrices(toScan, node.matrixWorld)))
-  })
+  const box = scanGeometryBounds(root, 'local')
   if (box.isEmpty()) return null
   return { min: { x: box.min.x, y: box.min.y, z: box.min.z }, max: { x: box.max.x, y: box.max.y, z: box.max.z } }
 }
@@ -3021,6 +3096,13 @@ function upgradeSemanticMeshes(root: THREE.Object3D, scanId: string): void {
       continue
     }
 
+    // Keep the same LOD edit target and its saved overrides, but never swap a captured
+    // texture for a generic model as the camera gets closer.
+    if (hasCaptureTexture(mesh)) {
+      parent.add(lod)
+      continue
+    }
+
     const medium = createMediumPolyAsset(label)
     medium.userData = lod.userData
     lod.addLevel(medium, 4)
@@ -3251,6 +3333,11 @@ function collectLayerNodes(root: THREE.Object3D): Map<LayerType, Set<THREE.Objec
     const data = obj.userData as Record<string, unknown>
     const name = `${obj.name} ${data['tag'] ?? ''} ${data['label'] ?? ''}`.toLowerCase()
 
+    const overlay = cameraOverlayLayer(obj)
+    if (overlay) {
+      addLayerNode(layers, overlay, obj)
+      return
+    }
     if (obj instanceof THREE.Points) {
       // The LiDAR depth layer is a point cloud of its own, tagged by the exporter (src/shared/lidar-glb.ts), and it is the
       // Depth layer, not the Point cloud: the feature points have their switch, and this has the Depth row's. No ray tests its
@@ -3678,6 +3765,7 @@ function selectScan(scanId: string, focus: boolean): void {
   void refreshSplatLayerPanel(scanId)
   void refreshPanopticPanel(scanId)
   scanLayers.render()
+  applyLayerVisibility()
   renderSenseNovaPanel()
   renderJobTypeHint()
   if (PLACE_COMPOSER_ENABLED) renderPlacesPanel()
@@ -3948,6 +4036,7 @@ async function refreshLingBotMapPanel(scanId: string): Promise<void> {
         loaded.root.add(overlay.pointsGroup, overlay.pathGroup)
         overlay.pointsGroup.visible = lingbotShowPoints
         overlay.pathGroup.visible = lingbotShowPath
+        applyLayerVisibility()
       }
     } catch (e) {
       if (gen !== worldGen) return
@@ -3993,7 +4082,7 @@ let floorPlanPanelScanId: string | null = null
 let floorPlanReads = 0
 
 /**
- * The Floor plan section for the selected scan: the manifest's numbers, the drawing as a preview, and the two
+ * The Floor plan section for the selected scan: the manifest's numbers, the drawing as a preview, and the
  * downloads (./floor-plan-layer.ts says what each answer reads as). A scan with no plan yet is the ordinary state, and
  * Generate queues one.
  */
@@ -4029,35 +4118,46 @@ async function refreshFloorPlanPanel(scanId: string): Promise<void> {
   if (gen !== worldGen || readNumber !== floorPlanReads) return
   status.textContent = view.status
   setText('floor-plan-stats', view.stats)
-  showFloorPlanFiles(view.planVersion !== null ? { scan, version: view.planVersion, svgSrc, metric: read.state === 'found' && read.value.units === 'm' } : null)
+  showFloorPlanFiles(view.planVersion !== null && read.state === 'found'
+    ? { scan, version: view.planVersion, svgSrc, manifest: read.value }
+    : null)
 }
 
-/** Show a scan's plan drawing and its two downloads, or hide all three. `svgSrc` is the drawing's URL, signed. */
-function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc: string; metric: boolean } | null): void {
+/** Show the drawing and its available downloads together, or clear the previous selection. */
+function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc: string; manifest: FloorPlanManifest } | null): void {
   const preview = document.getElementById('floor-plan-preview')
   const image = document.getElementById('floor-plan-preview-img') as HTMLImageElement | null
   const svgLink = document.getElementById('floor-plan-download-svg') as HTMLAnchorElement | null
   const jsonLink = document.getElementById('floor-plan-download-json') as HTMLAnchorElement | null
+  const dxfLink = document.getElementById('floor-plan-download-dxf') as HTMLAnchorElement | null
+  const authorize = (path: string) => signedHref(scanFilePath(path, scanAccess()), accessToken)
+  showFloorPlanDxfLink(dxfLink, plan, authorize)
   const ifc = document.getElementById('floor-plan-download-ifc') as HTMLAnchorElement | null
   if (ifc) {
-    ifc.hidden = !plan?.metric || scansRefused
-    if (plan?.metric && !scansRefused) ifc.href = signedHref(`/scans/${encodeURIComponent(plan.scan.filename)}/floor-plan.ifc`, '')
+    ifc.hidden = plan?.manifest.units !== 'm' || scansRefused
+    if (plan?.manifest.units === 'm' && !scansRefused) ifc.href = signedHref(`/scans/${encodeURIComponent(plan.scan.filename)}/floor-plan.ifc`, '')
     else ifc.removeAttribute('href')
   }
   if (preview) preview.hidden = !plan
-  if (svgLink) svgLink.hidden = !plan
-  if (jsonLink) jsonLink.hidden = !plan
+  for (const link of [svgLink, jsonLink]) {
+    if (!link) continue
+    link.hidden = !plan
+    if (!plan) {
+      link.removeAttribute('href')
+      link.removeAttribute('download')
+    }
+  }
   if (!plan) {
     image?.removeAttribute('src')
     return
   }
   if (image) image.src = plan.svgSrc
   if (svgLink) {
-    svgLink.href = signedHref(scanFilePath(floorPlanSvgUrl(plan.scan, plan.version), scanAccess()), accessToken)
+    svgLink.href = authorize(floorPlanSvgUrl(plan.scan, plan.version))
     svgLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'svg'))
   }
   if (jsonLink) {
-    jsonLink.href = signedHref(scanFilePath(floorPlanJsonUrl(plan.scan, plan.version), scanAccess()), accessToken)
+    jsonLink.href = authorize(floorPlanJsonUrl(plan.scan, plan.version))
     jsonLink.setAttribute('download', floorPlanDownloadName(plan.scan, 'json'))
   }
 }
@@ -4279,6 +4379,9 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     if (scene && root && layer.loaded.mesh.parent !== root) {
       attachSparkRenderer(renderer, scene)
       root.add(layer.loaded.mesh)
+      // Only a newly attached mesh changes the available visual layers. A status-only
+      // refresh can run without a scene and should not reapply every visibility switch.
+      applyLayerVisibility()
     }
   }
 
@@ -4292,6 +4395,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
       // The 4D person row of Scene layers is this layer's one switch (F-19); "Show trained splat" is the static splat's.
       showSplatToggleFor(layer)
       applySplat4DVisibility(fourD)
+      applyLayerVisibility()
       renderLayerPanel()
       const missing = fourD.missingFrames > 0 ? ` · ${fourD.missingFrames} frame(s) missing` : ''
       status.textContent =
@@ -4478,8 +4582,11 @@ function renderSplatAlignmentNote(): void {
 function applySplat4DVisibility(layer: import('./splat4d-layer').Splat4DLayer): void {
   const visible = globalLayerVisible.splat4d
   layer.setVisible(visible)
-  if (visible && !layer.playing) layer.play()
-  else if (!visible && layer.playing) layer.pause()
+  if (visible && !layer.playing && !paused4D.has(layer)) layer.play()
+  if (!visible) {
+    paused4D.delete(layer)
+    if (layer.playing) layer.pause()
+  }
 }
 
 // ─── Splat-detect object boxes (splat-detect job output) ──────────────────────
@@ -5264,6 +5371,7 @@ function selectEditableObject(obj: THREE.Object3D, open = true): void {
   macSplatPanel?.render()
   renderJobTypeHint()
   scanLayers.render()
+  applyLayerVisibility()
 }
 
 /**
@@ -5312,6 +5420,7 @@ function clearSelection(): void {
   renderPhotosIfShown()
   macSplatPanel?.render()
   scanLayers.render()
+  applyLayerVisibility()
   editor.clearSelection()
   detachTransformTarget()
   syncThingForms(null)
@@ -6999,6 +7108,7 @@ function viewFacts(): ViewLayerFacts {
 // ─── Layer visibility ────────────────────────────────────────────────────────
 
 function applyLayerVisibility(): void {
+  spaceViews.unwind()
   const pointsAllowedByMode = editor.mode === 'points' || editor.mode === 'solid' || editor.mode === 'semantic'
   const meshesAllowedByMode = editor.mode !== 'points'
 
@@ -7012,6 +7122,8 @@ function applyLayerVisibility(): void {
       }
     }
   }
+  const liveFrustum = scene?.getObjectByName('live-device-frustum')
+  if (liveFrustum) liveFrustum.visible = globalLayerVisible.cameraFrustums
   for (const layer of scanSplat4DLayers.values()) applySplat4DVisibility(layer)
   // Each scan layer follows its own row; LiDAR points follow the view mode as the point cloud does.
   scanLayers.applyVisibility(pointsAllowedByMode)
@@ -7051,6 +7163,7 @@ function applyLayerVisibility(): void {
   stitch?.reapplyCompare()
   frameReference.apply()
 
+  spaceViews.sync()
   setToggle('btn-toggle-cloud', globalLayerVisible.points)
   setToggle('btn-toggle-labels', globalLayerVisible.labels)
   // `active-hud` had no rule anywhere in viewer.html — a typo for `active`, so
@@ -7100,6 +7213,7 @@ function upsertLiveFrustum(meta: Record<string, unknown>): void {
     group = createCameraFrustumMesh(0.3, 0.55)
     group.name = liveId
     group.userData['layerType'] = 'cameraFrustums'
+    group.visible = globalLayerVisible.cameraFrustums
     scene.add(group)
   }
 
@@ -7393,7 +7507,7 @@ function projectedPixelDistance(a: THREE.Vector3, b: THREE.Vector3): number {
 }
 
 function fitCamera(object: THREE.Object3D): void {
-  const box = new THREE.Box3().setFromObject(object)
+  const box = scanGeometryBounds(object)
   if (box.isEmpty()) return
   const center = new THREE.Vector3()
   const size = new THREE.Vector3()
@@ -7872,6 +7986,12 @@ document.getElementById('thing-note')?.addEventListener('submit', (event) => {
 
 const viewModeSelect = document.getElementById('view-mode-select') as HTMLSelectElement | null
 viewModeSelect?.addEventListener('change', () => {
+  if (viewModeSelect.value === 'points' && ![...loadedScans.values()].some(scan =>
+      scanRendered(scan) && (scan.points.length || scan.layerNodes.get('depth')?.size || scanLayers.preview(scan.manifest.scanId, 'lidar-points')))) {
+    viewModeSelect.value = editor.mode
+    updateHudInfo('No recorded points here. Choose an available visual layer above.')
+    return
+  }
   editor.setMode(viewModeSelect.value as ViewMode)
   applyLayerVisibility()
 })
@@ -10882,6 +11002,32 @@ function mountPickedPanel(): void {
   on('thing-by-numbers', () => {
     startMove()
     if (sheetLayout()) panels.setRight(true)
+  })
+  on('scan-results', () => {
+    const chosen = world?.scans.find(candidate => candidate.scanId === selectedScanId)
+    if (!chosen) return
+    const gen = worldGen
+    closeResults?.()
+    closeResults = showScanResults({
+      scan: chosen,
+      current: () => gen === worldGen && selectedScanId === chosen.scanId &&
+        !!world?.scans.some(s => s.scanId === chosen.scanId && s.filename === chosen.filename && s.sessionId === chosen.sessionId),
+      privateView: () => !accessToken && !scansRefused,
+      read: fetchScanFile,
+      api: (url, init) => fetch(withAccessToken(url), init),
+      open: target => {
+        if (target === 'photos' || target === 'things') return switchSidebarTab(target)
+        pickPage('scan', true)
+        const control = document.getElementById(target === 'studio' ? 'job-type'
+          : target === 'plan' ? 'floor-plan-section' : 'splat-toolbox-section')
+        if (!control) return
+        for (let fold = control.closest('details'); fold; fold = fold.parentElement?.closest('details') ?? null)
+          fold.open = true
+        const focus = control.matches('details') ? control.querySelector('summary') : control
+        focus?.focus({ preventScroll: true })
+        focus?.scrollIntoView({ block: 'start' })
+      },
+    })
   })
   on('scan-details', () => { if (selectedScanId) void openScanDetailsForm(document.getElementById('scan-details-form')!, selectedScanId) })
   on('scan-line-up', () => { if (selectedScanId) startLineUp(selectedScanId) })

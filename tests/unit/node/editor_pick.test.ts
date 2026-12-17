@@ -20,6 +20,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { SceneEditor } from '../../../src/viewer/editor.ts'
+import { hasCaptureTexture } from '../../../src/viewer/detections.ts'
 
 /** A camera on +Z looking back at the origin, so an NDC (0,0) ray travels -Z. */
 function cameraAtZ(z = 5): THREE.PerspectiveCamera {
@@ -181,4 +182,34 @@ test('pick: a miss clears the selection and returns null', () => {
 
   // Ray through the top-right corner, well clear of the unit box at the origin.
   assert.equal(editor.pick(0.99, 0.99, cameraAtZ()), null)
+})
+
+test('a textured detection stays pickable at all distances and keeps user edits on its stable LOD', () => {
+  const lod = buildSemanticLod({ medium: false, high: false })
+  const mesh = lod.levels[0]!.object as THREE.Mesh
+  const texture = new THREE.Texture()
+  mesh.material = new THREE.MeshStandardMaterial({ map: texture })
+  assert.equal(hasCaptureTexture(mesh), true)
+  const { editor } = sceneWith(lod)
+  editor.tagObject(lod, 'sofa', { name: 'Foldout', notes: 'Guest bed' })
+  for (const distance of [2, 5, 12]) {
+    const camera = cameraAtZ(distance)
+    lod.update(camera)
+    assert.equal(editor.pick(0, 0, camera), lod)
+    assert.equal(mesh.visible, true)
+    assert.equal(mesh.material.map, texture)
+    assert.equal(lod.userData['objectId'], 'scan-1:bed_001:lod')
+    assert.equal(editor.getTagInfo(lod)?.manualOverride, true)
+    assert.equal(editor.getInspectorData(lod).name, 'Foldout')
+    assert.equal(editor.getInspectorData(lod).notes, 'Guest bed')
+  }
+})
+
+test('a colour texture on any material protects the captured surface, plain placeholders still use stand-ins', () => {
+  const mesh = unitMesh('chair')
+  assert.equal(hasCaptureTexture(mesh), false)
+  mesh.material = [new THREE.MeshBasicMaterial(), new THREE.MeshStandardMaterial({ normalMap: new THREE.Texture() })]
+  assert.equal(hasCaptureTexture(mesh), false)
+  mesh.material.push(new THREE.MeshBasicMaterial({ map: new THREE.Texture() }))
+  assert.equal(hasCaptureTexture(mesh), true)
 })

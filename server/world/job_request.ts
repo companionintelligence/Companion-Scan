@@ -75,6 +75,7 @@ export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
   'colmap-poses': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target', readsSession: true },
   // Request-only: refined poses are used only by a trainer that is asked for them, so nothing queues it unasked.
   'pose-refine': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
+  'room-reconstruct': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
   'splat-train': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
   'splat-align': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target', readsSession: true },
   'splat-detect': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },

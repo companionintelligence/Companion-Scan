@@ -164,13 +164,19 @@ class ScanServerClient(
         frameEpoch: Int?,
     ): CallResult<RoomResult?> {
         // Keep the walk even when its optional map is invalid, too large or not in its camera frame.
+        var sentMesh = false
         val withRoom = if (room != null && minimumKeyframes > 0 && room.epoch == frameEpoch) {
             try {
-                buildJsonObject {
+                fun body(mesh: Boolean) = buildJsonObject {
                     put("registerScan", true)
                     put("source", "quest-passthrough")
-                    put("room", room.document())
+                    put("room", room.document(includeMesh = mesh))
                 }.toString().takeIf { it.toByteArray().size < 1_000_000 }
+                // Enforce the byte cap on the full request. Never truncate geometry or lose
+                // valid outlines because a separately approved mesh exceeds the remaining space.
+                val detailed = if (room.hasMesh) body(true) else null
+                sentMesh = detailed != null
+                detailed ?: body(false)
             } catch (_: IllegalArgumentException) {
                 null
             }
@@ -182,8 +188,16 @@ class ScanServerClient(
                 room.epoch != frameEpoch -> RoomResult(0, "Room skipped. Tracking changed.")
                 withRoom == null -> RoomResult(0, "Room skipped. Check Space Setup.")
                 record["roomPlaneCount"] == JsonPrimitive(room.count) &&
-                    record["roomPlaneStatus"] == JsonPrimitive("saved") ->
-                    RoomResult(room.count, if (room.count == 1) "1 room plane saved" else "${room.count} room planes saved")
+                    record["roomPlaneStatus"] == JsonPrimitive("saved") -> {
+                    val planes = if (room.count == 1) "1 room plane saved" else "${room.count} room planes saved"
+                    val detail = when {
+                        !room.hasMesh -> ""
+                        !sentMesh -> " · Mesh too large"
+                        record["roomMeshStatus"] == JsonPrimitive("saved") -> " · Mesh saved"
+                        else -> " · Mesh save unconfirmed"
+                    }
+                    RoomResult(room.count, planes + detail)
+                }
                 record["roomPlaneStatus"] == JsonPrimitive("epoch-mismatch") ->
                     RoomResult(0, "Room skipped. Tracking changed.")
                 else -> RoomResult(0, "Room save unconfirmed. Check the scan.")

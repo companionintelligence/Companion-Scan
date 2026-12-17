@@ -41,6 +41,7 @@ interface FakeScanAROptions {
   failStart: string | null
   /** How many capabilities() answers say ARCore is still checking, before the answer settles as supported. */
   checkingAnswers?: number
+  roomPlanes?: boolean
 }
 
 /** Installs a Capacitor shell with a fake ScanAR plugin before any page script runs. */
@@ -87,11 +88,21 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
             reason: 'ARCore is still checking this device. Try again in a moment.',
           }
         }
-        return { platform: 'android', engine: 'arcore', supported: true, depth: false }
+        return { platform: 'android', engine: 'arcore', supported: true, depth: false, planes: !!opts.roomPlanes }
       },
       async start() {
         if (opts.failStart) throw new Error(opts.failStart)
         counters.started += 1
+        if (opts.roomPlanes) {
+          w.__emitPlanes = (ceiling: boolean) => emit('planes', {
+            timestamp: performance.now() / 1000,
+            planes: [
+              { id: 'base', type: 'HORIZONTAL_UPWARD_FACING', position: [0, -1, 0], rotation: [0, 0, 0, 1], polygon: [-1,-1, 1,-1, 1,1, -1,1] },
+              { id: 'side', type: 'VERTICAL', position: [0, 0, -1], rotation: [0.707, 0, 0, 0.707], polygon: [-1,-1, 1,-1, 1,1, -1,1] },
+              ...(ceiling ? [{ id: 'top', type: 'HORIZONTAL_DOWNWARD_FACING', position: [0, 1, 0], rotation: [1, 0, 0, 0], polygon: [-1,-1, 1,-1, 1,1, -1,1] }] : []),
+            ],
+          })
+        }
         const rect = contained()
         counters.rect = rect
         poseTimer = setInterval(() => {
@@ -172,6 +183,30 @@ test.describe('native AR runtime', () => {
   test.setTimeout(120_000)
   // The apps ship no service worker, and one would carry the uploads past page.route.
   test.use({ serviceWorkers: 'block' })
+
+  test('live phone coverage distinguishes a missing ceiling and refreshes the open map', async ({ page }, info) => {
+    await page.setViewportSize({ width: 360, height: 740 })
+    await installFakeScanAR(page, { failStart: null, roomPlanes: true })
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    const emit = (ceiling: boolean) => page.evaluate(top => {
+      (window as unknown as { __emitPlanes(present: boolean): void }).__emitPlanes(top)
+    }, ceiling)
+    await emit(false)
+    const counts = page.locator('#room-plane-counts')
+    await expect(counts).toHaveText('Planes · Floor 1 · Walls 1 · Ceiling 0')
+    await expect(counts).toBeVisible()
+    const panel = page.locator('#camera-hud .fp-cam-panel')
+    expect((await counts.boundingBox())!.y + (await counts.boundingBox())!.height).toBeLessThan((await panel.boundingBox())!.y)
+    await page.screenshot({ path: info.outputPath('phone-coverage.png') })
+    await panel.click()
+    const signal = page.locator('dialog.fp-cam-map .fp-room-coverage')
+    await expect(signal).toContainText('Missing ceiling')
+    await expect(signal).toContainText('0 photos sent for 3D')
+    await page.screenshot({ path: info.outputPath('phone-map.png'), animations: 'disabled' })
+    await emit(true)
+    await expect(signal).toContainText('Walls 1 · Ceiling 1')
+    await expect(signal).toContainText('only part of a surface')
+  })
 
   test('the scanner runs on the native session, and the page goes transparent while it runs', async ({ page }) => {
     await installFakeScanAR(page, { failStart: null })

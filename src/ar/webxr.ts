@@ -360,7 +360,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
           refSpace: () => this.refSpace,
           describePose: () => describeCameraModel(this.cameraModel, this._headMounted),
           sceneGraph: () => this.sceneGraph ?? null,
-          camera: (timeMs) => this._trackingOnly ? 'no-images' : this.companionCameraState(timeMs),
+          camera: (timeMs) => this._trackingOnly ? 'no-images' : this.cameraReader ? 'xr-access' : this.companionCameraState(timeMs),
         })
         console.log('[webxr] no dom-overlay: the in-session panel takes the HUD\'s place')
       } catch (e) {

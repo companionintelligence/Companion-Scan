@@ -22,6 +22,8 @@
     "server/**/*.ts",
     "scripts/*.ts",
     "scripts/lib/eval-rooms/*.ts",
+    "scripts/lib/steel-thread/*.ts",
+    "tests/unit/node/steel_thread_*.test.ts",
     "tests/unit/node/eval_rooms_*.test.ts"
   ]
 }

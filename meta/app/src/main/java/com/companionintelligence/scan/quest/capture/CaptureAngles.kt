@@ -12,8 +12,9 @@ data class CaptureAngles(val down: Boolean = false, val up: Boolean = false, val
     fun including(cameraInScene: RigidPose, frameEpoch: Int): CaptureAngles {
         if (frameEpoch < epoch) return this
         val previous = if (frameEpoch == epoch) this else CaptureAngles(epoch = frameEpoch)
+        if (!cameraInScene.isFinite() || cameraInScene.rotation.norm() !in 0.5..1.5) return previous
         // The Spatial SDK camera looks along +Z. Only its vertical component matters for pitch.
-        val y = cameraInScene.rotation.rotate(Vec3.Z).y
+        val y = cameraInScene.rotation.normalized().rotate(Vec3.Z).y
         return when {
             y <= -TILT -> previous.copy(down = true)
             y >= TILT -> previous.copy(up = true)
@@ -21,7 +22,7 @@ data class CaptureAngles(val down: Boolean = false, val up: Boolean = false, val
         }
     }
 
-    private companion object {
+    internal companion object {
         // Require a deliberate tilt past ordinary head bobbing.
         val TILT = sin(Math.toRadians(35.0))
     }

@@ -3,11 +3,24 @@
  * example and not a rule, the rule is here: the server's name is `serverName()`'s, a count of walks reads "the walk"
  * and "the 12 walks". What a server makes is built from its capability report (`makesText`).
  */
+import type { CaptureProfile } from '../../inference/prompt.ts'
 import type { PlaceDeletionProblem } from '../../project/place-list.ts'
 import type { ServerStages } from '../../shared/server-capabilities.ts'
 
+export const PROFILE_COPY = {
+  home: { title: 'Home', secondary: 'Furniture, appliances and plants' },
+  office: { title: 'Office', secondary: 'Monitors, desks and whiteboards' },
+  warehouse: { title: 'Warehouse', secondary: 'Pallets, shelves and forklifts' },
+  restaurant: { title: 'Restaurant', secondary: 'Tables, dishes and kitchen equipment' },
+  farm: { title: 'Farm', secondary: 'Livestock, gates and machinery' },
+  street: { title: 'Street', secondary: 'Signs, vehicles and benches' },
+} satisfies Record<CaptureProfile, { title: string, secondary: string }>
+
 export const SETTINGS_COPY = {
   title: 'Settings',
+  profile: 'Scan environment',
+  profileHint: 'Help your server recognize objects in this kind of space. This choice resets when you reopen Scan.',
+  selectedProfile: 'Selected',
   back: 'Home',
   serverHeading: 'Your server',
   connected: 'Connected',

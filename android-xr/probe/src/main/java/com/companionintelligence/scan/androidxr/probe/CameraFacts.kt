@@ -91,7 +91,7 @@ data class CameraFacts(
         const val SOURCE_ESTIMATE = "estimate from the focal length and physical size"
 
         fun isPlausible(calibration: FloatArray, active: PixelRect): Boolean {
-            if (calibration.size < 4) return false
+            if (calibration.size < 4 || (0..3).any { !calibration[it].isFinite() }) return false
             val fx = calibration[0]
             val fy = calibration[1]
             val cx = calibration[2]

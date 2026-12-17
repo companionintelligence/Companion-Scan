@@ -106,6 +106,7 @@ class CameraIntrinsicsTest {
         assertFalse(CameraFacts.isPlausible(floatArrayOf(2.4f, 2.4f, 0f, 0f, 0f), active))
         assertFalse("a principal point outside the array", CameraFacts.isPlausible(floatArrayOf(1440f, 1440f, 2000f, 540f), active))
         assertFalse("a 179° field of view", CameraFacts.isPlausible(floatArrayOf(8f, 8f, 960f, 540f), active))
+        assertFalse(CameraFacts.isPlausible(floatArrayOf(1440f, 1440f, Float.NaN, 540f), active))
         assertFalse("too short", CameraFacts.isPlausible(floatArrayOf(1440f, 1440f), active))
         assertTrue(CameraFacts.isPlausible(floatArrayOf(1440f, 1440f, 960f, 540f, 0f), active))
         val s = auraCamera0(PixelSize(1920, 1080), floatArrayOf(2.4f, 2.4f, 0f, 0f, 0f)).streamIntrinsics()!!

@@ -7,7 +7,7 @@
 import { assert, assertEquals, assertStringIncludes } from './assert.ts'
 import { mockAttributes } from '../../../server/inference.ts'
 import { REPO_ROOT } from '../../../server/repo-root.ts'
-import type { RawDetection } from '../../../server/prompt.ts'
+import { CORE_LABELS, STREET_LABELS, type RawDetection } from '../../../server/prompt.ts'
 import { type RunningServer, startServer } from './server_core_harness.ts'
 import { serveFetch } from './http_server.ts'
 import * as fs from 'node:fs/promises'
@@ -58,9 +58,11 @@ test('/infer with the mock engine: detect gives attributes, describe one object,
 
 test('/infer with an engine that only finds boxes answers describe with a 501 and the reason', async () => {
   // A Grounding DINO service on this machine that is ready and finds nothing.
-  const gdino = await serveFetch((req) => {
+  const prompts: string[] = []
+  const gdino = await serveFetch(async (req) => {
     const path = new URL(req.url).pathname
     if (path === '/health') return Response.json({ ready: true, state: 'ready', model: 'stand-in' })
+    prompts.push((await req.json() as { prompt: string }).prompt)
     return Response.json({ frame_width: 640, frame_height: 480, detections: [] })
   })
   const server = await startServer({ INFERENCE_MODE: 'grounding-dino', GDINO_URL: gdino.url })
@@ -68,6 +70,11 @@ test('/infer with an engine that only finds boxes answers describe with a 501 an
     const detect = await infer(server)
     assertEquals(detect.status, 200, `${detect.text}\n${server.log()}`)
     assertEquals(detect.json<RawDetection[]>(), [])
+    assertEquals((await infer(server, { profile: 'street' })).status, 200)
+    const invalid = await infer(server, { profile: '__proto__' })
+    assertEquals(invalid.status, 400)
+    assertEquals(invalid.json<{ code: string }>().code, 'bad-request')
+    assertEquals(prompts, [CORE_LABELS.join(', '), STREET_LABELS.join(', ')])
     const describe = await infer(server, { mode: 'describe', label: 'chair' })
     assertEquals(describe.status, 501, describe.text)
     assertEquals(describe.json<{ code: string }>().code, 'describe-unsupported')
