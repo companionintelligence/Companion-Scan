@@ -34,10 +34,10 @@ top bar, and Back returns to the place before. A panel somebody closes is still 
 
 ## Open questions & answers
 
-- Q: Where do the Project tab's lists of places go? — A: Into the menu, and out of the tab. (owner's plan, 2026-12-17)
-- Q: How does the menu list the scans that have no place? — A: As one row at the end, `3 older scans not in a place`. The
+- Q: Where do the Project tab's lists of places go? A: Into the menu, and out of the tab. (owner's plan, 2026-12-17)
+- Q: How does the menu list the scans that have no place? A: As one row at the end, `3 older scans not in a place`. The
   editor opens them as it did `Unassigned`. (2026-12-17)
-- Q: Does Back ask about unsaved changes? — A: Yes, the same question. Cancel keeps the place and its address.
+- Q: Does Back ask about unsaved changes? A: Yes, the same question. Cancel keeps the place and its address.
   (2026-12-17)
 
 ## Files impacted

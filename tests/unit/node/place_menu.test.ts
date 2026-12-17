@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { placeMenuView } from '../../../src/viewer/place-menu.ts'
-import { createPlaceHistory, placeAddress } from '../../../src/viewer/place-history.ts'
+import { createPlaceHistory, placeAddress, roomAddress } from '../../../src/viewer/place-history.ts'
 import type { Project } from '../../../src/world/types.ts'
 
 const at = (projectId: string, name: string, more: Partial<{ lat: number; lng: number; address: string; scanCount: number }> = {}) =>
@@ -79,10 +79,11 @@ function browser(href: string) {
 }
 
 function editor(page: ReturnType<typeof browser>, first: string) {
-  const state = { place: first, opened: [] as string[], mayLeave: true, asked: 0 }
-  const open = (place: string) => { state.place = place; state.opened.push(place) }
-  const history = createPlaceHistory({ current: () => state.place, mayLeave: () => { state.asked += 1; return state.mayLeave }, open }, page.win)
-  return { state, pick: (place: string) => { history.visit(place); open(place) } }
+  const state = { place: first, room: null as string | null, opened: [] as string[], mayLeave: true, asked: 0 }
+  const open = (place: string, room: string | null = null) => { state.place = place; state.room = room; state.opened.push(place) }
+  const openRoom = (room: string | null) => { state.room = room }
+  const history = createPlaceHistory({ current: () => state.place, currentRoom: () => state.room, mayLeave: () => { state.asked += 1; return state.mayLeave }, open, openRoom }, page.win)
+  return { state, pick: (place: string) => { history.visit(place); open(place) }, go: (room: string | null) => { history.visitRoom(room); openRoom(room) } }
 }
 
 test('Back returns to the place before, under the address it was opened with, and Forward goes on', () => {
@@ -110,4 +111,26 @@ test('Back asks about unsaved changes, and Cancel keeps the place and its addres
   state.mayLeave = true
   page.go(-1)
   assert.equal(state.place, 'b')
+})
+
+test('Back returns to the room before without asking, and to the room a place was left on', () => {
+  const page = browser('https://scan.local/editor?project=a')
+  const { state, pick, go } = editor(page, 'a')
+  go('kitchen')
+  assert.equal(page.href(), 'https://scan.local/editor?project=a&room=kitchen')
+  go('bedroom')
+  pick('b')
+  assert.equal(page.href(), 'https://scan.local/editor?project=b')
+  page.go(-1)
+  assert.deepEqual([state.place, state.room, state.asked], ['a', 'bedroom', 1])
+  page.go(-1)
+  assert.deepEqual([state.place, state.room, state.asked], ['a', 'kitchen', 1])
+  page.go(-1)
+  assert.deepEqual([state.room, page.href()], [null, 'https://scan.local/editor?project=a'])
+})
+
+test('the whole place has no room in its address', () => {
+  assert.equal(roomAddress('https://scan.local/editor?project=a&room=hall&token=t', null), 'https://scan.local/editor?project=a&token=t')
+  assert.equal(roomAddress('https://scan.local/editor?project=a', 'no-room'), 'https://scan.local/editor?project=a&room=no-room')
+  assert.equal(placeAddress('https://scan.local/editor?project=a&room=hall', 'b'), 'https://scan.local/editor?project=b')
 })

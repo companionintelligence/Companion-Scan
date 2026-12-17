@@ -258,6 +258,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
 **Where:** the **Companion Scan Spatial Editor** at `/editor?project=<id>` (or `?world=<slug>`), implemented by `viewer.html` and `src/viewer/viewer.ts`. `?project=` opens the Place's own world (`project-<id>`), and `?token=` is the share link's role. The headset editor (`xr-world.html`) opens the same world by the same rule (`src/viewer/world-rules.ts`). With sign-in on, a page opened by a view, comment or edit link has no session, so both editors read each scan's files (its 3D model and optimized copy, trained splat, layers, floor plan and detection files) through the Place's own routes, `GET /worlds/<slug>/scans/…`, with the link's token, instead of `/scans/…`; a signed-in person keeps reading `/scans/…`.
 
 **Screens/controls today:**
+- **Rooms in the 3D view.** Every scanned room has its name over it, lined up or not (`#room-plates`). A press on the name, on the room's dots or on its name in the Items tree turns the view to the room in 300 ms, or cuts to it when the computer asks for less motion. The other rooms' dots drop to 60%, and `?room=` in the address names the room, so a link or a reload opens it and Back returns to the one before. Esc, the Place's name over the view (`#room-here`) and Reset go back to the whole Place: every room within 40 m of the newest one (`tests/mock-editor-rooms.spec.ts`, `tests/unit/node/camera_glide.test.ts`).
 - **Top toolbar.**
   - The Place's name (`#toolbar-project`) opens the list of places (`#place-menu`, `src/viewer/place-menu.ts`): the open one ticked, then the ones at its address or within 50 m, then the rest, the ones shared with this account, and the scans that are in no place. **Place settings** under them opens the Project tab. Each switch is a step of the browser's history (`src/viewer/place-history.ts`), so Back returns to the place before, after the question about unsaved changes when there are some (`tests/unit/node/place_menu.test.ts`).
   - Three counts:
@@ -385,7 +386,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - The guided Prepare and Understand steps say in their own copy that indexing, layer extraction and semantic analysis are not built yet.
   - Real alignment today is the gizmo, the Alignment checks' Apply and Match to neighbour's Accept match. `align-scan` queues an alignment check for every unplaced scan; each proposes, and nothing moves until a person applies it (`tests/unit/server/align_scan.test.ts`).
 - The timeline narrows the scans shown by capture time. There is no before/after diff of two visits.
-- The editor has no keyboard shortcuts.
+- Esc goes back one step: the open menu, the tool, the picked thing, then the room. The editor has no other keyboard shortcuts.
 
 **Where "4D" (time) is visible today:**
 - the timeline;

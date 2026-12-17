@@ -83,6 +83,10 @@ html:has(> body.page-scan) {
         --ci-font-body: var(--font-sans);
         --ci-font-display: var(--font-sans);
 
+      }
+
+/* ===== TOKENS: the redesign, on the scan page and in the editor (waves 29 and 30) ===== */
+html:has(> body:is(.page-scan, .page-viewer)) {
         /* The redesign's colour roles, dark (wave 29, docs/factory/29-footprint-redesign/0001). Canon names where
            canon has the role, with the values of @companionintelligence/tokens 1.6.0's .dark set; the ones above
            already had them. Nothing outside the redesign reads these. The light values are under .fp-page below. */
@@ -9057,6 +9061,35 @@ body.page-viewer {
 .page-viewer #sa-layer .sa-display, .page-viewer #sa-layer .sa-display small, .page-viewer #sa-layer .sa-display.sa-preview::before { font-size: var(--editor-type); }
 .page-viewer #sa-layer .sa-marker { font-size: var(--ci-text-min); }
 .page-viewer #sa-layer .sa-marker[aria-pressed=true] { color: var(--ci-ink); background: var(--ci-mint); }
+
+/* ===== The editor (wave 30) =====
+   On the redesign's tokens (--scan-*). What a ticket of the wave draws goes here, and what it replaces goes from the blocks
+   above. 20/26 for a name, 15/20 for a heading, 14/20 for a row and 13/18 for a second line. */
+.page-viewer #viewport {
+  --ed-name: 600 20px/26px var(--font-sans);
+  --ed-heading: 600 15px/20px var(--font-sans);
+  --ed-row: 500 14px/20px var(--font-sans);
+  --ed-second: 400 13px/18px var(--font-sans);
+}
+
+/* The rooms' names over the view. A press on one goes to its room. */
+#room-plates { position: absolute; inset: 0; pointer-events: none; z-index: 3; overflow: hidden; }
+#room-plates .room-view-room-label { font: var(--ed-heading); padding: 4px 12px; background: var(--scan-hud-glass); transition: opacity var(--scan-dur-fade); }
+#room-plates .room-view-room-label:hover { background: var(--scan-sheet); }
+#room-plates .room-view-room-label:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+#room-plates .room-view-room-label[aria-pressed="true"] { display: none; }
+#room-here { position: absolute; top: 10px; left: 10px; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 4px 16px 4px 4px; border-radius: var(--radius-full); background: var(--scan-hud-glass); color: var(--foreground); }
+#room-here[hidden] { display: none; }
+#room-here button { display: flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 12px 0 6px; border: 1px solid var(--scan-control-line); border-radius: var(--radius-full); background: transparent; color: inherit; font: var(--ed-row); cursor: pointer; }
+#room-here button:hover { background: var(--scan-sheet); }
+#room-here strong { font: var(--ed-heading); }
+.page-viewer #viewport:has(#room-here:not([hidden])) #hud-info { top: 60px; }
+.page-viewer #main-area:has(> #sidebar.collapsed) #room-here { left: 44px; }
+.page-viewer .scene-tree-go { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--scan-control-line); text-underline-offset: 3px; }
+.page-viewer .scene-tree-go[aria-pressed="true"] { text-decoration-color: currentColor; }
+@media (pointer: coarse) {
+  #room-here button, #room-plates .room-view-room-label { min-height: 44px; }
+}
 
 /* Headset preview, browser scanner handoff and Help. */
 .page-quest .panel { background: transparent; border: 0; box-shadow: none; padding: 0; }

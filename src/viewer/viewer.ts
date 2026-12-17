@@ -78,6 +78,7 @@ import {
   viewHeading,
   viewThingUnsure,
   wallLength,
+  type Box,
   type PlanRoomInput,
   type RoomTiles,
   type ViewHeading,
@@ -95,6 +96,7 @@ import { FOOTPRINT_TILE_M } from '../capture/footprint-tiles'
 import { scaleBarLabel, scaleBarNote } from './scale-bar'
 import { collectDetections, drawThing, hasLabelledAncestor } from './detections'
 import { GeoMap, type ProjectLocationEntry } from './geomap'
+import { createCameraGlide, fitPose } from './camera-glide'
 import { createPlaceHistory } from './place-history'
 import { drawPlaceMenu, placeMenuView } from './place-menu'
 import { createGeoPlacementMap } from './geo-placement-map'
@@ -365,6 +367,8 @@ interface ShareLinksResponse {
 const query = new URLSearchParams(location.search)
 // `?scan=` opens on that scan: the scanner's "open in the editor".
 let requestedScanId = query.get('scan')
+// `?room=` opens on that room of the place: an area's id, or `no-room`.
+let requestedRoomId = query.get('room')
 const accessToken = accessTokenFrom(location.search)
 /** A /scans request of this page answered 401: it has no session. With a link token, scans load through the Place. */
 let scansRefused = false
@@ -913,6 +917,9 @@ function initRenderer(): void {
       clearSelection()
       // Home in 3D: a tap on a room's dots picks the room, and one on empty floor puts the rooms back (A24).
       if (HOME_VIEW_ON) pickHomeRoom(homeRoomAt(ndx, ndy))
+      // On a computer a click on another room's dots goes there. Empty floor only lets go of what was selected.
+      const room = DESK_ON ? homeRoomAt(ndx, ndy) : null
+      if (room && room !== homePicked) goToRoom(room)
     }
   })
 }
@@ -973,9 +980,29 @@ function onResize(): void {
     const frameHeight = Math.min(height, available * 1.28)
     const frameWidth = camera.aspect * frameHeight
     camera.setViewOffset(frameWidth, frameHeight, (frameWidth - width) / 2, (frameHeight - available) / 2, width, height)
+  } else if (DESK_ON) {
+    // The middle of what the bars leave free is the middle of the picture.
+    const { left, right, top, bottom } = viewCover()
+    camera.setViewOffset(width, height, (right - left) / 2, (bottom - top) / 2, width, height)
   } else {
     camera.clearViewOffset()
   }
+}
+
+/** How much of the 3D view the bars over it cover on each side, in px. Cards at its corners don't count. */
+function viewCover(): { left: number, right: number, top: number, bottom: number } {
+  const dock = document.getElementById('dock-row')!
+  return { left: 0, right: 0, top: 0, bottom: dock.offsetHeight > 0 ? dock.offsetHeight + 16 : 0 }
+}
+
+/** The lens as `fitPose` reads it: the part of the view nothing covers. */
+function freeLens(): { fovDeg: number, aspect: number } {
+  const viewport = document.getElementById('viewport')!
+  const { left, right, top, bottom } = viewCover()
+  const width = Math.max(1, viewport.clientWidth - left - right)
+  const height = Math.max(1, viewport.clientHeight - top - bottom)
+  const tall = Math.tan(camera.fov * Math.PI / 360) * height / Math.max(1, viewport.clientHeight)
+  return { fovDeg: Math.atan(tall) * 360 / Math.PI, aspect: width / height }
 }
 
 /** The idle line each per-scan overlay panel starts with (its "select a scan" text in viewer.html). */
@@ -1097,8 +1124,11 @@ function initWorldScene(): void {
 // ─── Render loop ─────────────────────────────────────────────────────────────
 
 function startRenderLoop(): void {
-  function tick() {
+  // The person's own hand on the view ends a turn that was under way.
+  controls.addEventListener('start', () => glide.stop())
+  function tick(now: number) {
     requestAnimationFrame(tick)
+    glide.frame(now)
     controls.update()
     if (scene) {
       updatePointCloudLOD()
@@ -1110,8 +1140,15 @@ function startRenderLoop(): void {
       updateWorldHud()
     }
   }
-  tick()
+  tick(performance.now())
 }
+
+/** The short turn to a room (./camera-glide.ts). */
+const glide = createCameraGlide({
+  position: () => camera.position,
+  target: () => controls.target,
+  reducedMotion: () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+})
 
 function updatePointCloudLOD(): void {
   for (const scan of loadedScans.values()) {
@@ -1287,7 +1324,8 @@ function updateLabels(): void {
   // is the one that survives, and the order is a total order on an integer, so
   // two captures of the same camera resolve identically.
   candidates.sort((a, b) => a.depthCm - b.depthCm || (a.label.text < b.label.text ? -1 : 1))
-  const placed: ScreenBox[] = []
+  // The rooms' names are placed first, and a chip that would cover one gives way.
+  const placed: ScreenBox[] = placeHomeLabels(width, height)
   for (const c of candidates) {
     const collides = placed.some(p =>
       c.left < p.right + LABEL_CHIP_GAP && c.right + LABEL_CHIP_GAP > p.left
@@ -1473,6 +1511,7 @@ async function loadWorldProject(): Promise<void> {
       else if (newest) selectScan(newest.scanId, true, false, false)
       else fitCamera(worldGroup)
       roomReady()
+      deskReady()
       lineUpReady()
     } else {
       showPlaceholder('Nothing could be drawn', 'Open Scans to see what each scan is waiting for, or which one failed.', { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() })
@@ -1599,9 +1638,11 @@ function selectActiveProject(projectId: string): void {
   openPlace(projectId)
 }
 
-/** Shows a place, with nothing picked. The address and the browser's history are the caller's. */
-function openPlace(projectId: string): void {
+/** Shows a place, whole or on one of its rooms, with nothing else picked. The address and the history are the caller's. */
+function openPlace(projectId: string, roomId: string | null = null): void {
   activeProjectId = projectId
+  requestedRoomId = roomId
+  homePicked = null
   followsNewestScan = false
   selectedScanId = null
   scanToPickAgain = null
@@ -1613,11 +1654,13 @@ function openPlace(projectId: string): void {
   void loadWorldProject()
 }
 
-// Back and Forward go between the places opened here. The unsaved changes question stands: Cancel keeps this one.
+// Back and Forward go between the places and the rooms opened here. The unsaved changes question stands: Cancel keeps this one.
 const placeHistory = createPlaceHistory({
   current: () => activeProjectId,
+  currentRoom: () => homePicked,
   mayLeave: leavesUnsaved,
   open: openPlace,
+  openRoom: (roomId) => goToRoom(roomId, false),
 })
 
 /** The places in the top bar's menu (./place-menu.ts). Picking one closes the menu; the open one's row does only that. */
@@ -6302,6 +6345,24 @@ function createOutlinerGroup(kind: string, name: string, detail: string, open: b
   return group
 }
 
+/** A room's name in the tree goes to the room. The rest of its row folds it, as every other row does. */
+function roomRowGoes(row: HTMLDetailsElement, scans: readonly ScanManifest[]): void {
+  const id = scans[0] ? homeRoomOf(scans[0], new Set(homeRooms().map((room) => room.id))) : NO_ROOM_ID
+  const label = row.querySelector('.scene-tree-label')
+  if (!DESK_ON || id === NO_ROOM_ID || !label) return
+  const go = document.createElement('button')
+  go.type = 'button'
+  go.className = 'scene-tree-label scene-tree-go'
+  go.dataset['room'] = id
+  go.textContent = label.textContent
+  go.setAttribute('aria-pressed', String(homePicked === id))
+  go.addEventListener('click', (event) => {
+    event.preventDefault()
+    goToRoom(id)
+  })
+  label.replaceWith(go)
+}
+
 function scanDateLabel(scan: ScanManifest): string {
   if (!scan.capturedAt) return 'Unknown date'
   const date = new Date(scan.capturedAt)
@@ -6454,6 +6515,7 @@ function renderItemsPanel(): void {
       const floorNode = createOutlinerGroup('floor', floorName, `${floorScans} scan${floorScans === 1 ? '' : 's'}`, Boolean(selectedScan && outlinerLocationForScan(selectedScan).building === buildingName && outlinerLocationForScan(selectedScan).floor === floorName))
       for (const [roomName, room] of floor.rooms) {
         const roomNode = createOutlinerGroup('room', roomName, `${room.scans.length} scan${room.scans.length === 1 ? '' : 's'}`, Boolean(selectedScan && outlinerLocationForScan(selectedScan).building === buildingName && outlinerLocationForScan(selectedScan).floor === floorName && outlinerLocationForScan(selectedScan).room === roomName))
+        roomRowGoes(roomNode, room.scans)
         for (const scan of room.scans.sort((a, b) => (a.capturedAt ?? '').localeCompare(b.capturedAt ?? ''))) {
           appendOutlinerScan(roomNode, scan, itemsByScan.get(scan.scanId) ?? [], filtered)
         }
@@ -8110,7 +8172,8 @@ viewModeSelect?.addEventListener('change', () => {
 })
 
 document.getElementById('btn-reset-camera')!.addEventListener('click', () => {
-  if (selectedTransformTarget) fitCamera(selectedTransformTarget)
+  if (DESK_ON && homeLabels.length > 0) goToRoom(null)
+  else if (selectedTransformTarget) fitCamera(selectedTransformTarget)
   else if (worldGroup) fitCamera(worldGroup)
   else {
     camera.position.set(5, 4, 6)
@@ -9346,6 +9409,10 @@ const ROOM_VIEW_ON = roomViewWanted(location.search, window.matchMedia(SHEET_LAY
 const roomIntent = roomViewIntent(location.search)
 /** Line up by hand (A26, 0013): on a phone, `edit=1` on a scan of a place opens the line-up page over the editor. */
 const LINE_UP_ON = lineUpWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
+/**
+ * The editor itself, with no phone page over it: the rooms are named in the view and one can be gone to (wave 30's 0002).
+ */
+const DESK_ON = !ROOM_VIEW_ON && !LINE_UP_ON && solvedSplatIdFrom(location.search) === null
 let lineUpView: LineUpView | null = null
 /**
  * The line-up page's frame, read once the scans are drawn: where the scan was, its tiles then, the lined-up rooms (which
@@ -9353,10 +9420,11 @@ let lineUpView: LineUpView | null = null
  */
 let lineUpStart: { root: THREE.Object3D, matrix: number[], tiles: RoomTiles, others: PlanRoomInput[], origin: { x: number, z: number }, bounds: { minX: number, minY: number, maxX: number, maxY: number } } | null = null
 let lineUpShown: { before: number[], neighbourScanId: string } | null = null
-/** Home in 3D: the rooms Show switched off, the room a tap picked and the rooms' name plates. */
+/** Home in 3D: the rooms Show switched off, the room that is picked (in the editor too) and the rooms' name plates. */
 const homeHidden = new Set<string>()
 let homePicked: string | null = null
-let homeLabels: Array<{ id: string, name: string, el: HTMLButtonElement, at: THREE.Vector3 }> = []
+/** `at` is where a plate is now, or null while its room is not drawn. */
+let homeLabels: Array<{ id: string, name: string, el: HTMLButtonElement, at: () => THREE.Vector3 | null }> = []
 /** A picked room keeps its dots at full strength; the others' drop to this. */
 const HOME_DIM_OPACITY = 0.6
 let roomView: RoomView | null = null
@@ -9900,15 +9968,71 @@ function homeViewRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
     .filter((entry) => entry.scanIds.length > 0)
 }
 
+/**
+ * Every room with a scan in the editor's view, lined up or not, in Home's order: its scans with the one the room stands on
+ * first (`leadScan`, src/project/home-model.ts).
+ */
+function deskRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
+  const rooms = homeRooms()
+  const ids = new Set(rooms.map((room) => room.id))
+  return rooms
+    .map((room) => ({
+      room: homeViewRoom(room),
+      scanIds: (world?.scans ?? [])
+        .filter((scan) => homeRoomOf(scan, ids) === room.id && loadedScans.get(scan.scanId)?.loaded && scanRendered(loadedScans.get(scan.scanId)))
+        .map((scan) => scan.scanId)
+        .sort((a, b) => Number(b === room.latestScanId) - Number(a === room.latestScanId)),
+    }))
+    .filter((entry) => entry.scanIds.length > 0)
+}
+
+/** The rooms the view draws: the lined-up ones Show leaves on in Home in 3D, every one in the editor. */
+function viewRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
+  return HOME_VIEW_ON ? homeViewRooms().filter(({ room }) => !homeHidden.has(room.id)) : DESK_ON ? deskRooms() : []
+}
+
+/** The middle of the rooms' scans. The walls a scan's few stray dots are past don't count. */
+function scansBox(scanIds: readonly string[]): Box | null {
+  const box = percentileBox(pointsOf(scanIds))
+  if (box) return box
+  // A scan with surfaces and no dots.
+  const all = new THREE.Box3()
+  for (const id of scanIds) {
+    const loaded = loadedScans.get(id)
+    if (loaded?.loaded) all.union(new THREE.Box3().setFromObject(loaded.root))
+  }
+  return all.isEmpty() ? null : { min: all.min.toArray(), max: all.max.toArray() }
+}
+
+/** The scans that show where a room is: its lined-up ones. With none, the one it stands on: the others lie beside it. */
+function roomStandsOn(scanIds: readonly string[]): string[] {
+  const current = world
+  const linedUp = current ? current.scans.filter((scan) => scanIds.includes(scan.scanId) && scanLinedUp(scan, current)).map((scan) => scan.scanId) : []
+  return linedUp.length > 0 ? linedUp : scanIds.slice(0, 1)
+}
+
+/** Where a room's plate goes: the middle of its dots. In the editor it stays over its scan while that is moved. */
+function plateAt(scanIds: readonly string[]): (() => THREE.Vector3 | null) | null {
+  const box = scansBox(HOME_VIEW_ON ? scanIds : scanIds.slice(0, 1))
+  if (!box) return null
+  const middle = new THREE.Vector3((box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2)
+  if (HOME_VIEW_ON) return () => middle
+  const loaded = loadedScans.get(scanIds[0]!)!
+  const inScan = loaded.root.worldToLocal(middle.clone())
+  return () => (scanRendered(loaded) ? loaded.root.localToWorld(middle.copy(inScan)) : null)
+}
+
 /** Each drawn room's name on a glass plate over the middle of its points, as the things' chips are drawn. */
 function drawHomeLabels(): void {
-  if (!HOME_VIEW_ON || !roomView) return
+  const layer = roomView?.roomsLayer ?? document.getElementById('room-plates')
+  if (!layer || (!HOME_VIEW_ON && !DESK_ON)) return
   for (const label of homeLabels) label.el.remove()
   homeLabels = []
-  for (const { room, scanIds } of homeViewRooms()) {
-    if (homeHidden.has(room.id)) continue
-    const box = percentileBox(pointsOf(scanIds))
-    if (!box) continue
+  for (const { room, scanIds } of viewRooms()) {
+    // Scans nobody put in a room lie anywhere: a name over one of them would name the rest.
+    if (DESK_ON && room.id === NO_ROOM_ID) continue
+    const at = plateAt(scanIds)
+    if (!at) continue
     const el = document.createElement('button')
     el.type = 'button'
     el.className = 'room-view-room-label is-glass is-hidden'
@@ -9916,9 +10040,8 @@ function drawHomeLabels(): void {
     el.textContent = room.name
     el.setAttribute('aria-pressed', 'false')
     // The plate again puts the rooms back.
-    el.addEventListener('click', () => pickHomeRoom(homePicked === room.id ? null : room.id))
-    roomView.roomsLayer.append(el)
-    const at = new THREE.Vector3((box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2)
+    el.addEventListener('click', () => (DESK_ON ? goToRoom : pickHomeRoom)(homePicked === room.id ? null : room.id))
+    layer.append(el)
     homeLabels.push({ id: room.id, name: room.name, el, at })
   }
   pickHomeRoom(homePicked && homeLabels.some((label) => label.id === homePicked) ? homePicked : null)
@@ -9933,8 +10056,9 @@ function placeHomeLabels(width: number, height: number): ScreenBox[] {
   const boxes: ScreenBox[] = []
   const projected = new THREE.Vector3()
   for (const label of homeLabels) {
-    projected.copy(label.at).project(camera)
-    const off = projected.z > 1 || projected.x < -1 || projected.x > 1 || projected.y < -1 || projected.y > 1
+    const at = label.at()
+    if (at) projected.copy(at).project(camera)
+    const off = !at || projected.z > 1 || projected.x < -1 || projected.x > 1 || projected.y < -1 || projected.y > 1
     label.el.classList.toggle('is-hidden', off)
     if (off) continue
     const x = (projected.x * 0.5 + 0.5) * width
@@ -9949,7 +10073,7 @@ function placeHomeLabels(width: number, height: number): ScreenBox[] {
 /** Picks a room: it stays at full strength and the others' dots drop to 60%. Null puts them all back. */
 function pickHomeRoom(id: string | null): void {
   homePicked = id
-  for (const { room, scanIds } of homeViewRooms()) {
+  for (const { room, scanIds } of HOME_VIEW_ON ? homeViewRooms() : viewRooms()) {
     const dim = id !== null && room.id !== id
     for (const scanId of scanIds) for (const cloud of loadedScans.get(scanId)?.points ?? []) dimHomePoints(cloud, dim)
   }
@@ -9958,6 +10082,7 @@ function pickHomeRoom(id: string | null): void {
     label.el.setAttribute('aria-pressed', String(label.id === id))
   }
   roomView?.picked(id)
+  showRoomHere(id)
 }
 
 function dimHomePoints(cloud: THREE.Points, dim: boolean): void {
@@ -9983,13 +10108,86 @@ function homeRoomAt(ndx: number, ndy: number): string | null {
   raycaster.params.Points = { threshold: 0.05 }
   raycaster.setFromCamera(new THREE.Vector2(ndx, ndy), camera)
   let best: { id: string, distance: number } | null = null
-  for (const { room, scanIds } of homeViewRooms()) {
-    if (homeHidden.has(room.id)) continue
+  for (const { room, scanIds } of viewRooms()) {
     const clouds = scanIds.flatMap((scanId) => loadedScans.get(scanId)?.points ?? [])
     const hit = raycaster.intersectObjects(clouds, false)[0]
     if (hit && (!best || hit.distance < best.distance)) best = { id: room.id, distance: hit.distance }
   }
   return best?.id ?? null
+}
+
+/** Rooms this far from the newest one are not part of the home's picture: a scan's place by GPS can be streets away. */
+const HOME_REACH_M = 40
+
+/** The whole place, as the view frames it: every room near the newest. */
+function placeBox(): Box | null {
+  const rooms = deskRooms()
+  const newest = [...homeRooms()].sort((a, b) => (b.scannedAt ?? 0) - (a.scannedAt ?? 0)).find((room) => rooms.some((entry) => entry.room.id === room.id))
+  const boxes = rooms.flatMap(({ room, scanIds }) => {
+    const box = scansBox(room.id === NO_ROOM_ID ? scanIds : roomStandsOn(scanIds))
+    return box ? [{ id: room.id, box, x: (box.min[0] + box.max[0]) / 2, z: (box.min[2] + box.max[2]) / 2 }] : []
+  })
+  const middle = boxes.find((entry) => entry.id === newest?.id) ?? boxes[0]
+  if (!middle) return null
+  const near = boxes.filter((entry) => Math.hypot(entry.x - middle.x, entry.z - middle.z) <= HOME_REACH_M).map((entry) => entry.box)
+  const edge = (pick: (box: Box) => readonly number[], of: (...values: number[]) => number): [number, number, number] =>
+    [0, 1, 2].map((axis) => of(...near.map((box) => pick(box)[axis]!))) as [number, number, number]
+  return { min: edge((box) => box.min, Math.min), max: edge((box) => box.max, Math.max) }
+}
+
+/**
+ * Goes to a room in the editor, or back to the whole place with null: the view turns to it, the other rooms' dots drop
+ * back and the address names it. The room's scan is selected too, for the panels that work on a scan. `remember` adds a
+ * step to the browser's history, which Back and a reload leave out.
+ */
+function goToRoom(id: string | null, remember = true): void {
+  const room = id === null ? null : deskRooms().find((entry) => entry.room.id === id)
+  if (room === undefined) return
+  if (remember && id !== homePicked) placeHistory.visitRoom(id)
+  pickHomeRoom(id)
+  if (room) selectScan(room.scanIds[0]!, false, false, false)
+  const box = room ? scansBox(roomStandsOn(room.scanIds)) : placeBox()
+  if (!box) return
+  // From the side it is looked at now, so the turn is the shortest one.
+  const heading = { x: controls.target.x - camera.position.x, z: controls.target.z - camera.position.z }
+  onResize()
+  glide.to(fitPose(box, freeLens(), heading.x || heading.z ? heading : undefined))
+}
+
+/** The room the editor is in: in the corner of the view with the way back to the whole place, and lit in the tree. */
+function showRoomHere(id: string | null): void {
+  if (!DESK_ON) return
+  document.getElementById('room-here')!.hidden = id === null
+  if (id !== null) {
+    document.getElementById('room-here-place')!.textContent = currentProject?.name ?? 'Home'
+    document.getElementById('room-here-name')!.textContent = homeRooms().find((room) => room.id === id)?.name ?? HOME_COPY.noRoom
+  }
+  for (const row of document.querySelectorAll<HTMLElement>('.scene-tree-go')) row.setAttribute('aria-pressed', String(row.dataset['room'] === id))
+}
+document.getElementById('btn-room-home')!.addEventListener('click', () => goToRoom(null))
+
+// Escape goes back one step: the open menu, the tool, the picked thing, then the room. The menus and the tools have their own
+// listeners, and a tool has switched itself off by the time the last one hears the key. So what is on is read first.
+let escapeIsFree = false
+window.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return
+  const field = (event.target as Element | null)?.closest?.('input, textarea, select, [contenteditable], [role="dialog"], dialog')
+  escapeIsFree = !field && !measure.active && !areaMeasure.active && !addTool.active && !moveMode?.active && !mapPanel.isOpen
+}, { capture: true })
+window.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !escapeIsFree || event.defaultPrevented || !DESK_ON || homePicked === null) return
+  const thing = selectedTransformTarget !== null && selectedTransformTarget.userData['scope'] !== 'scan-root'
+  if (thing) clearSelection()
+  else goToRoom(null)
+})
+
+/** The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. */
+function deskReady(): void {
+  if (!DESK_ON) return
+  drawHomeLabels()
+  const asked = requestedRoomId
+  requestedRoomId = null
+  if (asked) goToRoom(asked, false)
 }
 
 /** A room's own 3D view, or its line-up page (A26): on its newest scan, as Home's Look around opens one room. */
