@@ -200,7 +200,9 @@ test.describe('native AR runtime', () => {
   test('live phone coverage distinguishes a missing ceiling and refreshes the open map', async ({ page }, info) => {
     await page.setViewportSize({ width: 360, height: 740 })
     await installFakeScanAR(page, { failStart: null, roomPlanes: true })
+    await mockHome(page)
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await skipMarks(page)
     const emit = (ceiling: boolean) => page.evaluate(top => {
       (window as unknown as { __emitPlanes(present: boolean): void }).__emitPlanes(top)
     }, ceiling)
@@ -253,7 +255,9 @@ test.describe('native AR runtime', () => {
 
     test('a tap is read in the picture\'s own box, and one on the black above or below it is not a tap', async ({ page }) => {
       await installFakeScanAR(page, { failStart: null })
+      await mockHome(page)
       await startArScan(page, { url: '/?ar=native&mock=xr8' })
+      await skipMarks(page)
       const { rect } = await scanAR(page)
       expect(rect).not.toBeNull()
       const picture = rect!
