@@ -66,7 +66,8 @@ which never ends.
   a visit: nothing on this phone is being set up. Start scanning walks with "Scanning into Home" as the coach's label and
   on the line-up question, and Finish shows the place without Change. The link never shows the place: Home behind the
   question is drawn with no rooms, and Cancel and the end of the walk both go to the phone's own Home (`/`). The place is
-  not kept as this phone's choice. Signing in keeps `helper=1` in the return address (`placeSearch`), and a server that
+  not kept as this phone's choice. A phone with none kept keeps "no place", so its Home doesn't open this one by itself
+  (0004). Signing in keeps `helper=1` in the return address (`placeSearch`), and a server that
   asks for a sign-in gets one before the question. A place that can't be read is said in today's words for it, with Go to
   Home.
 - **Ask an AI about Home** opens A30. Its Back, "Share", opens the sheet again.

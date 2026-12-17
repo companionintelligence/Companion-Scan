@@ -13,6 +13,8 @@ export const HOME_COPY = {
   noServer: 'No server yet. Scans stay on this phone and nothing gets named.',
   connect: 'Connect',
   noRooms: 'No rooms yet',
+  /** In place of the place's name, with places to open and none chosen. Not the design's, which draws no such Home. */
+  choosePlace: 'Choose a place',
   emptyPlan: 'Each room you scan joins this plan.',
   lookAround: 'Look around in 3D',
   trayHeading: 'Not lined up yet',

@@ -12,7 +12,7 @@
  * Run: npx playwright test --project=chromium-mock mock-footprint-home
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { PLACE_SELECTION_SESSION_KEY } from '../src/shared/storage-keys'
+import { PLACE_SELECTION_SESSION_KEY, PROJECTS_DB_NAME } from '../src/shared/storage-keys'
 import { scannedWhen } from '../src/ui/fp/home-copy'
 import { roomGlb } from './support/room-glb'
 import { pageZoom, pinch } from './support/touch'
@@ -157,7 +157,7 @@ async function scanServer(page: Page, options: Partial<ServerState> = {}): Promi
 }
 
 /**
- * Opens Home on `projectId` (none: the place the list gives first) and waits until it has read the place and knows
+ * Opens Home on `projectId` (none: the place this phone opens on by itself) and waits until it has read the place and knows
  * whether this phone scans as you walk. Not `data-probe`: a boot that finds no AR runtime returns before it settles.
  */
 async function openHome(page: Page, options: { projectId?: string, live?: boolean } = {}): Promise<void> {
@@ -399,6 +399,46 @@ test.describe('Home', () => {
     await cards.first().click()
     await expect(sheet).toBeHidden()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Home')
+  })
+
+  test('with no place kept, Home opens the one place there is', async ({ page }) => {
+    await scanServer(page, { places: [place('proj-default', 'Unassigned', []), HOME] })
+    await openHome(page)
+    await expect(page.locator('#home-place-meta')).toHaveText('4 rooms. 44 things.', { timeout: 15_000 })
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Home')
+    // Kept, so a place made later doesn't take it away.
+    expect(await page.evaluate((key) => localStorage.getItem(key), PLACE_SELECTION_SESSION_KEY)).toBe(JSON.stringify({ projectId: 'home' }))
+  })
+
+  test('with no place kept and several to open, Home asks for one, or opens the one this phone last scanned in', async ({ page }) => {
+    await scanServer(page)
+    await page.goto('/?mock=xr8')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Choose a place', { timeout: 30_000 })
+    await expect(page.locator('#home-place-meta')).toBeHidden()
+    await expect(page.locator('#home-plan')).toBeHidden()
+    await page.getByRole('button', { name: 'Choose a place' }).click()
+    const sheet = page.getByRole('dialog', { name: 'Your places' })
+    // No Home of a first save among them: there are places to open.
+    await expect(sheet.locator('.fp-place .fp-place-name')).toHaveText(['Home', 'Workshop'])
+    await expect(sheet.locator('.fp-place[aria-current]')).toHaveCount(0)
+
+    // The scans an earlier version kept on this phone, which kept the place for the tab alone.
+    await page.evaluate(async (name) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open(name)
+        open.onsuccess = () => resolve(open.result)
+        open.onerror = () => reject(open.error)
+      })
+      const write = db.transaction('scans', 'readwrite')
+      const row = { name: 'scan', status: 'ready', sessionId: 'sess' }
+      write.objectStore('scans').put({ ...row, scanId: 'k1', projectId: 'home', capturedAt: 1 })
+      write.objectStore('scans').put({ ...row, scanId: 'k2', projectId: 'workshop', capturedAt: 2 })
+      await new Promise<void>((resolve) => { write.oncomplete = () => resolve() })
+      db.close()
+    }, PROJECTS_DB_NAME)
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workshop', { timeout: 30_000 })
+    await expect(page.locator('#home-place-meta')).toHaveText('1 room. 40 things.', { timeout: 15_000 })
   })
 
   test('New place asks for a name, then makes a building and opens it on Home', async ({ page }) => {

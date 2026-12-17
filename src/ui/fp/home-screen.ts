@@ -17,7 +17,7 @@ import type { ServerStages } from '../../shared/server-capabilities.ts'
 import type { PlaceListFailure } from '../../project/frame-sync.ts'
 import { noteServerAnswered, serverAnswered, serverAnsweredAt, serverProblem } from '../../project/server-problem.ts'
 import type { ServerCheck } from '../server-setting.ts'
-import { createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
+import { canEditPlace, createPlace, deletePlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, UNASSIGNED_PLACE_ID } from '../../project/place-list.ts'
 import { PLACE_NEEDS_CONNECTION, readCreatedPlace } from '../../project/frame-sync.ts'
 import type { ProjectStore } from '../../project/project-store.ts'
 import { type NewRoom, withRoom } from '../../project/new-room.ts'
@@ -52,6 +52,8 @@ export interface HomeScreenOptions {
   selected(): Project | null
   /** Makes `project` the place Home shows and the walk scans into. */
   select(project: Project | null): void
+  /** The place to open with none chosen, of the ones the server just listed. Null leaves it to the person. */
+  placeToOpen?: (places: readonly Project[]) => Promise<Project | null>
   /** Whether a server is set at all. */
   noServer(): boolean
   /**
@@ -181,11 +183,6 @@ export interface HomeScreen {
   openCheckThese(): void
 }
 
-/** Whether this account can change a place's name and type: its own, or one shared with it to edit. */
-function canEditPlace(place: Project): boolean {
-  return !place.access || place.access.owned || place.access.role === 'editor' || place.access.role === 'owner'
-}
-
 /** Whether this account can delete a place: its own. */
 function canDeletePlace(place: Project): boolean {
   return !place.access || place.access.owned || place.access.role === 'owner'
@@ -287,9 +284,11 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
   const state = (): HomeState => {
     const place = options.selected()
     const server = options.server()
-    const model = modelOf(place)
+    // With places to open and none chosen, Home asks for one: No rooms yet would be said of a place nobody has.
+    const choose = place === null && places.length > 0
+    const model = choose ? null : modelOf(place)
     return {
-      placeName: place?.name ?? FIRST_PLACE_NAME,
+      placeName: place?.name ?? (choose ? HOME_COPY.choosePlace : FIRST_PLACE_NAME),
       model,
       offline,
       noServer: options.noServer(),
@@ -384,7 +383,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     const current = options.selected()
     // The place Home shows is listed even when the list couldn't be read.
     const listed = current && !places.some((place) => place.projectId === current.projectId) ? [current, ...places] : places
-    return { cards: listed.map(card), current: current?.projectId ?? null, ...(current ? {} : { firstPlace: FIRST_PLACE_NAME }), older: olderIds.length }
+    return { cards: listed.map(card), current: current?.projectId ?? null, ...(listed.length > 0 ? {} : { firstPlace: FIRST_PLACE_NAME }), older: olderIds.length }
   }
 
   const readWorld = async (projectId: string): Promise<void> => {
@@ -414,6 +413,11 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
     if (!failure || failure.status === 401 || !server.online) check = null
     else if (check === null) render()
     const checked = failure && failure.status !== 401 && server.online ? options.checkServer() : Promise.resolve(null)
+    if (options.selected() === null && !offline) {
+      const own = await options.placeToOpen?.(places) ?? null
+      if (run !== reading) return
+      if (own && options.selected() === null) options.select(own)
+    }
     // The place Home shows, as the list has it now: a rename elsewhere is read here.
     const current = options.selected()
     const fresh = current ? places.find((place) => place.projectId === current.projectId) : undefined

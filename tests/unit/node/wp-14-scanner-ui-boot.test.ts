@@ -401,7 +401,7 @@ test('FN-012: a capture result gets the dialog\'s own title back after a server 
 
 test('FN-015: the starting Place is read where it is written: this tab\'s choice first, then the phone\'s last one', () => {
   // Home opens on the place last shown (docs/factory/29-footprint-redesign/0004), so a choice is kept for the next launch.
-  assert.match(topLevelFunction('resolveInitialProject'), /storedSelection: storedPlaceSelection\(\),/)
+  assert.match(topLevelFunction('resolveInitialProject'), /const chosen = await startOn\(storedPlaceSelection\(\)\)/)
   assert.match(topLevelFunction('storedPlaceSelection'), /return sessionStorage\.getItem\(PLACE_SELECTION_SESSION_KEY\) \?\? localStorage\.getItem\(PLACE_SELECTION_SESSION_KEY\)/)
   const remember = topLevelFunction('rememberPlaceSelection')
   assert.match(remember, /sessionStorage\.setItem\(PLACE_SELECTION_SESSION_KEY, value\)\n\s+localStorage\.setItem\(PLACE_SELECTION_SESSION_KEY, value\)/)

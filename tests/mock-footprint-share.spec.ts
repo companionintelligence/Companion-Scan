@@ -8,6 +8,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { isIPv4 } from 'node:net'
+import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 import {
   accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keyWorks, letAnotherPhone, linkReach, memoryLine,
   noAnswer, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
@@ -336,7 +337,13 @@ test.describe('A helper\'s phone', () => {
     await expect(page.locator('#helper-sheet')).toBeVisible({ timeout: 30_000 })
     await page.locator('#helper-cancel').click()
     await page.waitForURL((url) => url.pathname === '/' && url.search === '')
-    expect(await page.evaluate(() => [localStorage, sessionStorage].map((storage) => storage.getItem('ci-xr-place-selection')))).toEqual([null, null])
+    // The first run comes first on a phone that never had the app open.
+    await page.evaluate((key) => localStorage.setItem(key, '1'), ONBOARDING_KEY)
+    await page.reload()
+    // The server lists that place alone. This phone's Home still doesn't open it by itself.
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Choose a place', { timeout: 30_000 })
+    await expect(page.locator('#home-rooms .fp-row')).toHaveCount(0)
+    expect(await page.evaluate(() => [localStorage, sessionStorage].map((storage) => storage.getItem('ci-xr-place-selection')))).toEqual([0, 1].map(() => JSON.stringify({ projectId: null })))
   })
 })
 

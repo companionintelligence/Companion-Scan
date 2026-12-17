@@ -121,7 +121,10 @@ test('the scanner arms the teardown once, stops the AR provider last, and reload
   assert.match(main.slice(main.indexOf('async function goHome('), main.indexOf('async function leaveSending(')), /await closeWalk\(end\)[\s\S]*reopenHome\(\)/)
   // Home is a fresh page. A helper's goes to this phone's own Home, not back to the question (0015).
   const home = main.slice(main.indexOf('function reopenHome('), main.indexOf('\n}\n', main.indexOf('function reopenHome(')))
-  assert.match(home, /if \(helperProjectId === null\) window\.location\.reload\(\)\n\s*else window\.location\.replace\('\/'\)/)
+  assert.match(home, /if \(helperProjectId === null\) window\.location\.reload\(\)\n\s*else leaveHelper\(\)/)
+  // With no place kept, "no place" is kept before it goes, so that Home doesn't open the one it helped with (0004).
+  const leave = main.slice(main.indexOf('function leaveHelper('), main.indexOf('\n}\n', main.indexOf('function leaveHelper(')))
+  assert.match(leave, /if \(storedPlaceSelection\(\) === null\) rememberPlaceSelection\(null\)\n\s*window\.location\.replace\('\/'\)/)
 })
 
 test('when ARKit stops the session under a scan, the scanner says why, and its answer ends the scan as Stop does, asked once', () => {

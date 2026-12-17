@@ -64,6 +64,31 @@ export async function listPlaces(
   }
 }
 
+/** Whether this account can change a place and scan into it: its own, or one shared with it to edit. */
+export function canEditPlace(place: Project): boolean {
+  return !place.access || place.access.owned || place.access.role === 'editor' || place.access.role === 'owner'
+}
+
+/**
+ * The place this phone opens on with none chosen: the one its latest scan is in, else the account's only place. Null
+ * when it has several and scanned in none of them, because the list's order says nothing of which one is meant.
+ */
+export async function placeOfThisPhone(
+  store: Pick<ProjectStore, 'listScans'> | null,
+  places: readonly Project[],
+): Promise<Project | null> {
+  const open = places.filter((place) => place.projectId !== UNASSIGNED_PLACE_ID && canEditPlace(place))
+  let latest: { place: Project, at: number } | null = null
+  for (const place of store ? open : []) {
+    const at = (await store!.listScans(place.projectId).catch(() => []))[0]?.capturedAt
+    if (at !== undefined && (latest === null || at > latest.at)) latest = { place, at }
+  }
+  if (latest) return latest.place
+  // Not one that someone shared: the person opens that one from Your places.
+  const own = open.filter((place) => !place.access || place.access.owned)
+  return own.length === 1 ? own[0]! : null
+}
+
 export type NewPlaceResult = { ok: true, place: Project } | { ok: false, reason: 'needs-connection' | 'rejected' }
 
 /**
