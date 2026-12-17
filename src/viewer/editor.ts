@@ -16,6 +16,7 @@ import * as THREE from 'three'
 import type { FactSource, LabelSource, ObjectFacts, ObjectFactSources, ObjectOrigin } from '../world/types.ts'
 import { UNDRAWN_THING_LAYER } from './detections.ts'
 import { isSceneStructure, sceneNodeOf, sceneNodeTag } from './scene-nodes.ts'
+import { aimRay } from './view-ray.ts'
 
 // ── Semantic tag catalogue ─────────────────────────────────────────────────────
 
@@ -36,8 +37,10 @@ export const SEMANTIC_TAGS = [
 
 export type SemanticTag = typeof SEMANTIC_TAGS[number] | string
 
-export type ViewMode = 'points' | 'solid' | 'wireframe' | 'semantic'
+export type ViewMode = 'solid' | 'wireframe' | 'semantic'
 
+/** The design's sage. */
+const WIRE_COLOUR = 0xc5e8dc
 // Colour palette for semantic view mode
 const SEMANTIC_COLORS: Partial<Record<SemanticTag, number>> = {
   wall:       0x78909c,
@@ -170,38 +173,20 @@ export class SceneEditor {
     })
   }
 
-  /** Switch between view modes. Respects `scene`. */
+  /** How the scans' surfaces are drawn: as they are, as wires or in a colour for each kind of thing. */
   setMode(mode: ViewMode): void {
-    const supportedModes: ViewMode[] = ['points', 'solid', 'wireframe', 'semantic']
-    const nextMode: ViewMode = supportedModes.includes(mode) ? mode : 'solid'
-    this._mode = nextMode
-    if (!this._scene) return
-
-    this._scene.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return
-      if (nextMode === 'solid' || nextMode === 'wireframe') {
-        this._restoreOriginalMaterial(obj)
-        if (nextMode === 'wireframe') {
-          const wf = new THREE.MeshBasicMaterial({ color: 0x4fc3f7, wireframe: true })
-          this._setMaterial(obj, wf)
-        }
-      } else if (nextMode === 'semantic') {
-        this._applySemanticMaterial(obj)
-      } else if (nextMode === 'points') {
-        // hide meshes, keep point cloud visible (handled by outside caller)
-        this._restoreOriginalMaterial(obj)
+    this._mode = mode
+    const draw = (obj: THREE.Object3D): void => {
+      // The plan's walls, the floor tiles and the tools' own marks are drawn over the scans and keep their look.
+      if (obj.userData['overView'] || obj.userData['measureOverlay'] || (obj as { isTransformControlsRoot?: boolean }).isTransformControlsRoot) return
+      if (obj instanceof THREE.Mesh) {
+        if (mode === 'semantic') this._applySemanticMaterial(obj)
+        else this._restoreOriginalMaterial(obj)
+        if (mode === 'wireframe') this._setMaterial(obj, new THREE.MeshBasicMaterial({ color: WIRE_COLOUR, wireframe: true }))
       }
-    })
-
-    if (!this._scene) return
-    // In points mode hide all Mesh children except the Points cloud
-    this._scene.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return
-      obj.visible = nextMode !== 'points'
-    })
-    this._scene.traverse((obj) => {
-      if (obj instanceof THREE.Points) obj.visible = true
-    })
+      for (const child of obj.children) draw(child)
+    }
+    if (this._scene) draw(this._scene)
   }
 
   /** Perform a raycast pick at normalised device coordinates.
@@ -222,7 +207,7 @@ export class SceneEditor {
    */
   hitAt(ndx: number, ndy: number, camera: THREE.Camera, excluded: PickExclusions = null): { target: THREE.Object3D; distance: number } | null {
     if (!this._scene) return null
-    this._raycaster.setFromCamera(new THREE.Vector2(ndx, ndy), camera)
+    aimRay(this._raycaster, ndx, ndy, camera)
     const hits = this._raycaster.intersectObjects(this._scene.children, true)
       .filter(h => h.object instanceof THREE.Mesh || h.object instanceof THREE.Points)
     const skipped = excluded === null ? [] : Array.isArray(excluded) ? excluded : [excluded]
@@ -305,7 +290,7 @@ export class SceneEditor {
   }
 
   /**
-   * Rename an object for the Spatial Editor's object editor. Updates the tag record (which
+   * Rename an object for the object editor. Updates the tag record (which
    * getInspectorData prefers) and node.userData.label (which flushTags persists), so the new
    * name reads back the same way a rename loaded from a saved patch does.
    */

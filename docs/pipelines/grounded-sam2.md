@@ -1,6 +1,6 @@
 # Grounded SAM 2 for camera frames
 
-Use this job to isolate objects named in a prompt. In the Spatial Editor, select
+Use this job to isolate objects named in a prompt. In the editor, select
 a scan with camera frames, open **World → Advanced queue**, choose **Grounded
 SAM 2 (object masks)**, enter names such as `monitor, keyboard, mouse` and click
 **Queue Job**. A completed job links to **Download latest masks (.json)**.

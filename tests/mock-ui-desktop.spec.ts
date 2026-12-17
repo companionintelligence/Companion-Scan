@@ -11,7 +11,7 @@
  *     npx playwright test --project=chromium-mock mock-ui-desktop
  */
 import { expect, test } from '@playwright/test'
-import { openEditorTab, openPlaceSettings, openScanPanel, openView, unfold } from './support/editor-page'
+import { openEditorTab, openPlaceSettings, openScanPanel, openShow, showSwitch, unfold } from './support/editor-page'
 import { uiFlowPath } from './support/pipeline-screenshot'
 
 test.use({ viewport: { width: 1440, height: 900 } })
@@ -63,33 +63,36 @@ test.describe('desktop editor flow screenshots', () => {
     await page.screenshot({ path: uiFlowPath('desktop', '05-splat-toolbox.png') })
   })
 
-  test('07 render modes (points, semantic)', async ({ page }) => {
+  test('07 Show', async ({ page }) => {
     await openEditor(page)
-    await openView(page)
-    await page.selectOption('#view-mode-select', 'points')
-    await expect(page.locator('#view-mode-select')).toHaveValue('points')
+    await page.click('#show-menu > summary')
+    await expect(page.locator('#show-panel')).toBeVisible()
     await page.waitForTimeout(800)
-    await page.screenshot({ path: uiFlowPath('desktop', '07-render-points.png') })
-    await page.selectOption('#view-mode-select', 'semantic')
-    await expect(page.locator('#view-mode-select')).toHaveValue('semantic')
-    await page.waitForTimeout(800)
-    await page.screenshot({ path: uiFlowPath('desktop', '08-render-semantic.png') })
-    await page.selectOption('#view-mode-select', 'solid')
-    await expect(page.locator('#view-mode-select')).toHaveValue('solid')
+    await page.screenshot({ path: uiFlowPath('desktop', '07-show.png') })
   })
+
+  test('08 Plan', async ({ page }) => {
+    await openEditor(page)
+    await page.click('#btn-plan')
+    await expect(page.locator('#btn-plan')).toHaveAttribute('aria-pressed', 'true')
+    await page.waitForTimeout(1500)
+    await page.screenshot({ path: uiFlowPath('desktop', '08-plan.png') })
+  })
+
 
   test('09 Measure tool', async ({ page }) => {
     await openEditor(page)
     await page.click('#btn-measure')
-    await expect(page.locator('#btn-measure')).toHaveClass(/active/)
+    await expect(page.locator('#btn-measure')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('#measure-strip')).toBeVisible()
     await page.waitForTimeout(600)
     await page.screenshot({ path: uiFlowPath('desktop', '09-measure.png') })
   })
 
-  test('10 Geomap drawer', async ({ page }) => {
+  test('10 the street map', async ({ page }) => {
     await openEditor(page)
-    await openView(page)
-    await page.check('#view-toggle-map')
+    await openShow(page)
+    await showSwitch(page, 'streetMap').check()
     await expect(page.locator('#geomap-drawer')).toHaveClass(/geomap-open/)
     await page.waitForTimeout(1200)
     await page.screenshot({ path: uiFlowPath('desktop', '10-geomap.png') })

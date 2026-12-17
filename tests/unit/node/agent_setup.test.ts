@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addressReach, AGENT_CLIENTS, agentEndpoint, agentSetup, maskKey, MCP_REMOTE_PACKAGE, urlWithKey } from '../../../src/agents/agent-setup.ts'
-import { agentsPageHref } from '../../../src/viewer/share-menu.ts'
+import { agentsPageHref } from '../../../src/viewer/agents-link.ts'
 import { FakeWindow, type FakeElement } from './support/fake-event-dom.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -163,13 +163,15 @@ test('the server lets the page send MCP-Protocol-Version from another origin, as
   assert.match(readFileSync(join(ROOT, 'src/agents/agent-check.ts'), 'utf8'), /'MCP-Protocol-Version': protocol/)
 })
 
-test('source shape: the page is built, served beside the editor, and linked from its Share menu', () => {
+test('source shape: the page is built, served beside the editor, and linked from its Share', () => {
   const vite = readFileSync(join(ROOT, 'vite.config.ts'), 'utf8')
   assert.match(vite, /agents: path\.resolve\(process\.cwd\(\), 'agents\.html'\)/)
   assert.match(vite, /'\/api\/mcp'/, 'the dev and preview servers pass the endpoint through')
   const page = readFileSync(join(ROOT, 'agents.html'), 'utf8')
   assert.match(page, /src="\/src\/agents\/agents-page\.ts"/)
-  assert.match(readFileSync(join(ROOT, 'viewer.html'), 'utf8'), /id="share-agents"/)
+  const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
+  assert.match(viewer, /agentsHref = agentsPageHref\(/)
+  assert.match(viewer, /askHref: agentsHref,/)
 })
 
 // ─── The page, run ───────────────────────────────────────────────────────────

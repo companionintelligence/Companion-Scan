@@ -1,5 +1,5 @@
 /**
- * "Scan with a phone", in the Navigate menu: the link a phone opens to scan into this Place, its code behind a button
+ * "Scan with a phone", in Add a room: the link a phone opens to scan into this Place, its code behind a button
  * of its own, and what the phone needs. The link and what is said of it are ./device-link.ts's rules (`phoneScan`); the
  * code and the copy button are the viewer's (viewer.ts, `buildQrDisclosure` and `bindCopyLink`), passed in.
  * Styles: `.scanner-share` in public/styles/app.css.

@@ -1,9 +1,9 @@
 /**
- * The panels of the editor's top-bar menus (Help, View, Share, Navigate) are opaque, and their words read on them.
+ * The panels of the editor's menus are opaque and their words read on them.
  *
  * A panel on a phone lies over the 3D view. It used to be a colour with a little see-through in it, and what is drawn
- * behind a panel can be anything, a white scan included. The stylesheet is read, as tests/unit/node/menu_dismiss.test.ts
- * reads it for the popover rules; what a browser makes of it is in tests/mock-editor-panel-reach.spec.ts.
+ * behind a panel can be anything, a white scan included. The stylesheet is read; what a browser makes of it is in
+ * tests/mock-editor-panel-reach.spec.ts.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/menu_panel_background.test.ts
  */
@@ -12,21 +12,19 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const css = readFileSync(new URL('../../../public/styles/app.css', import.meta.url), 'utf8')
-const PANELS = ['help-menu-panel', 'view-menu-panel', 'share-menu-panel', 'workspace-menu-panel']
 
-/** Every `background` or `background-color` a rule whose selector names `panel` gives it, in the order of the sheet. */
-function backgroundsOf(panel: string): string[] {
+/** Every `background` or `background-color` a rule gives the panel itself, in the order of the sheet. */
+function panelBackgrounds(): string[] {
   const found: string[] = []
   for (const rule of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const selector = rule[1]!
-    if (!new RegExp(`\\.${panel}(?![\\w-])`).test(selector)) continue
+    if (!/\.ed-menu(?![\w-])[^\s>+~]*\s*$/.test(rule[1]!)) continue
     for (const declaration of rule[2]!.matchAll(/(?:^|[;\s])background(?:-color)?\s*:\s*([^;]+)/g)) found.push(declaration[1]!.trim())
   }
   return found
 }
 
-/** The editor's own token block, which is what the panels inherit: other pages of the sheet name some tokens differently. */
-const tokens = css.slice(css.indexOf('/* ===== TOKENS: viewer ===== */'), css.indexOf('/* ===== BASE: viewer ===== */'))
+/** The editor's colour roles, which are what the panels inherit: other pages of the sheet name some tokens differently. */
+const tokens = css.slice(css.indexOf('html:has(> body:is(.page-scan, .page-viewer)) {'), css.indexOf('\n      }', css.indexOf('html:has(> body:is(.page-scan, .page-viewer)) {')))
 
 function token(name: string): string {
   const found = tokens.match(new RegExp(`${name}:\\s*([^;]+);`))
@@ -54,34 +52,17 @@ const contrast = (a: Rgb, b: Rgb): number => {
   return (light + 0.05) / (dark + 0.05)
 }
 
-test('every top-bar panel is painted with an opaque colour from the stylesheet\'s own tokens, wherever a rule sets it', () => {
-  for (const panel of PANELS) {
-    const backgrounds = backgroundsOf(panel)
-    assert.ok(backgrounds.length > 0, `${panel} has a background`)
-    for (const background of backgrounds) {
-      assert.equal(background, 'var(--ci-deep)', `${panel}: ${background}`)
-      assert.doesNotThrow(() => rgbOf(background), `${panel} is opaque`)
-    }
-  }
+test('every menu is drawn by the one rule, with an opaque colour from the stylesheet\'s own tokens', () => {
+  const html = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
+  const menus = [...html.matchAll(/<details id="([a-z]+-menu)"/g)].length
+  assert.ok(menus > 4)
+  assert.equal(html.match(/<\/summary>\s*<div class="ed-menu"/g)?.length, menus, 'each menu has one panel')
+  assert.deepEqual(panelBackgrounds(), ['var(--popover)'])
+  assert.doesNotThrow(() => rgbOf('var(--popover)'))
 })
 
-test('the panels\' words read on that colour: the paper, the muted headings and the mint labels', () => {
-  const ground = rgbOf('var(--ci-deep)')
-  assert.ok(contrast(rgbOf(token('--ci-paper')), ground) >= 7, 'body text')
-  // The muted colour is paper at 58% alpha: what the eye gets is that over the panel.
-  const muted = token('--ci-muted').match(/^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/)
-  assert.ok(muted, '--ci-muted is paper with an alpha')
-  const alpha = Number(muted[4])
-  const blended = [1, 2, 3].map((i) => Math.round(Number(muted[i]) * alpha + ground[i - 1]! * (1 - alpha))) as Rgb
-  assert.ok(contrast(blended, ground) >= 4.5, 'headings')
-  assert.ok(contrast(rgbOf(token('--aqua-light')), ground) >= 4.5, 'mint labels')
-})
-
-test('the popover rules stay after the rules that place each panel, so that they win where both apply', () => {
-  for (const panel of PANELS) {
-    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((rule) => new RegExp(`\\.${panel}(?![\\w-])`).test(rule[1]!))
-    const place = rules.findIndex((rule) => /position\s*:\s*(absolute|fixed)/.test(rule[2]!) && !rule[1]!.includes(':popover-open'))
-    const open = rules.findIndex((rule) => rule[1]!.includes(':popover-open'))
-    assert.ok(place >= 0 && open > place, panel)
-  }
+test('the panels\' words read on that colour, the second lines too', () => {
+  const ground = rgbOf('var(--popover)')
+  assert.ok(contrast(rgbOf('var(--foreground)'), ground) >= 7, 'body text')
+  assert.ok(contrast(rgbOf('var(--muted-foreground)'), ground) >= 4.5, 'second lines')
 })

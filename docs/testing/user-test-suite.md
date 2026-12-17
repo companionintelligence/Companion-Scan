@@ -10,7 +10,7 @@ Confirmed live app over Tailscale:
 
 - Scanner / uploader: `https://<deploy-host>.<tailnet>.ts.net:5173/?project=default`
 - Mock scanner for repeatable tablet smoke: `https://<deploy-host>.<tailnet>.ts.net:5173/?mock=xr8&onboarding=0&project=default`
-- Spatial Editor: `https://<deploy-host>.<tailnet>.ts.net:5173/editor?project=default`
+- Editor: `https://<deploy-host>.<tailnet>.ts.net:5173/editor?project=default`
 - Health: `https://<deploy-host>.<tailnet>.ts.net:5173/health`
 
 The mock URL is only for deterministic UI/regression coverage. It is never valid
@@ -124,7 +124,7 @@ npm run test:auth:unit
 | Capture | Tap Capture once. | Latest Scan or object/review feedback appears without a capture-failed status. |
 | Review/export | Tap Menu. | Export GLB, Export Summary, Generate Floor Plan, Scene Description, Object Report, Clear session, Start Live Stream, and Server controls are visible. |
 | History | Tap Session history. | Scan Memory drawer opens and does not cover navigation permanently. |
-| Spatial Editor | Open `/editor?project=default`. | Place-first editor loads with project, scan/layer controls, guided processing, and an empty-Place state when appropriate. |
+| Editor | Open `/editor?project=default`. | The editor loads with its rooms, tools and the page of what is picked, or an empty Place's one button. |
 
 ## Feature Coverage Matrix
 
@@ -141,7 +141,7 @@ npm run test:auth:unit
 | Session persistence | Capture, reload, verify the objects are kept in the history drawer, labelled "previous run, different frame", and are not counted, drawn or exportable in the new view; scan again and verify the export holds only the new objects; clear, reload, verify empty. | `mock-session-reload`. |
 | Offline queue/PWA | Install/open PWA, capture offline, restore network. | `mock-offline-queue`, service-worker checks in Chromium. |
 | Scan history | Open Scan Memory and restore/delete a session. | `mock-ui-mobile`, `mock-session-reload`. |
-| Desktop editor | Open the Spatial Editor, select a scan, edit semantic metadata and notes. | `mock-editor-homes`, `editor_pick.test.ts`. |
+| Desktop editor | Open the editor, select a scan, edit semantic metadata and notes. | `mock-editor-homes`, `editor_pick.test.ts`. |
 | Measurements and layers | Toggle layers, wireframe/downsample, measurement tool. | `mock-editor-homes`, viewer unit tests. |
 | Live desktop stream | Start Live Stream, connect viewer room, verify peer-ready. | RTC tests in `server.spec.ts`. |
 | Guided processing | Run Prepare, Understand, Reconstruct, then Publish for a selected scan. | `api-optimize-scan-worldjob`, `mock-lingbot-map`, `mock-splat-toolbox`, `world_job_pump.test.ts`. |

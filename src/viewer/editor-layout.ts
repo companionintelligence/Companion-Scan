@@ -270,8 +270,8 @@ export function createEditorPanels(
   }
 }
 
-/** The top bar's menus. Each is a <details>, which stays open until its own summary is pressed again. */
-const MENUS = ['place-menu', 'view-menu', 'help-menu', 'workspace-menu', 'share-menu']
+/** The top bar's menus and Show. Each is a <details>, which stays open until its own summary is pressed again. */
+const MENUS = ['place-menu', 'jobs-menu', 'help-menu', 'account-menu', 'rest-menu', 'show-menu']
 
 /**
  * A press outside an open menu closes it, and so does Escape, which then does nothing else. A tap on the 3D view that
@@ -365,7 +365,16 @@ function releasePanel(panel: HTMLElement): void {
 
 /** The whole layout. `moved` hears that a panel opened, closed or changed width. */
 export function arrangeEditorLayout(moved: () => void = () => {}, doc: Document = document): EditorPanels {
+  for (const slot of doc.querySelectorAll<HTMLElement>('[data-icon]')) slot.replaceWith(iconEl(doc, slot.dataset['icon'] as LucideName, 18))
   wireMenuDismiss(doc)
   wireMenuPanels(doc)
+  // In a narrow window Help and Account are behind More, which opens them in its own place.
+  for (const entry of doc.querySelectorAll<HTMLElement>('[data-opens]')) {
+    entry.addEventListener('click', () => {
+      ;(doc.getElementById('rest-menu') as HTMLDetailsElement).open = false
+      const menu = doc.getElementById(entry.dataset['opens']!) as HTMLDetailsElement | null
+      if (menu) menu.open = true
+    })
+  }
   return createEditorPanels(moved, doc)
 }

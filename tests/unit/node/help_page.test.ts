@@ -1,5 +1,5 @@
 /**
- * Help (src/ui/help-page.ts, G2), in the scanner's More sheet and the editor's Navigate menu (src/viewer/shell-menu.ts):
+ * Help (src/ui/help-page.ts, G2), in the scanner's More sheet and the editor's Help menu (src/viewer/shell-menu.ts):
  * the scanning steps are the onboarding overlay's own, sign-in is told as each place does it, every control it names is
  * on the page it is opened from, and the page is drawn as text. The DOM here is a small stand-in.
  *
@@ -73,9 +73,9 @@ test("signing in is told as each place does it, in the sign-in screen's own word
     assert.ok(!signIn(surface, 'browser').includes('code'))
     assert.ok(signIn(surface, 'browser').includes('Sign out'))
   }
-  // Where the way in is: the scanner's Settings (Account is there, ticket 0005), the editor's account at the bottom of its menu.
+  // Where the way in is: the scanner's Settings (Account is there, ticket 0005), the editor's Account menu.
   assert.ok(signIn('scanner', 'phone').startsWith('Tap Settings at the top of Home.'))
-  assert.ok(signIn('editor', 'phone').startsWith('Open the Navigate menu, and tap your account at the bottom of it.'))
+  assert.ok(signIn('editor', 'phone').startsWith('Open Account in the top bar, then tap your account.'))
 })
 
 test('where the page offers no sign-in, Help says so, and points at no control that is not there', () => {
@@ -91,9 +91,9 @@ test('where the page offers no sign-in, Help says so, and points at no control t
   const names = (signIn: boolean) => helpSections('scanner', 'phone', signIn)[2]!.lines.map((line) => line.name)
   assert.ok(!names(true).includes('Account'))
   assert.deepEqual(names(false), names(true))
-  const navigate = (signIn: boolean) => helpSections('editor', 'browser', signIn)[2]!.lines.find((line) => line.name === 'Navigate')!.text
-  assert.equal(navigate(true), 'goes to the scanner and the other pages. Your account is at the bottom of it.')
-  assert.equal(navigate(false), 'goes to the scanner and the other pages.')
+  const inEditor = (signIn: boolean) => helpSections('editor', 'browser', signIn)[2]!.lines.map((line) => line.name)
+  assert.ok(inEditor(true).includes('Account'))
+  assert.deepEqual(inEditor(false), inEditor(true).filter((name) => name !== 'Account'))
 
   // The scanner reads the state its page keeps: hidden where there is nothing to sign in to (src/ui/account-chip.ts).
   assert.equal(SCANNER_ACCOUNT_DATA, ACCOUNT_STATE_DATA)
@@ -203,11 +203,13 @@ test("each place's Help names the controls that place shows, and leaves out the 
 test('every control the editor Help names is in the editor', () => {
   const controls = helpSections('editor', 'browser')[2]!
   assert.equal(controls.heading, 'The editor')
+  // "Add a thing" is "Add" on a phone: the rest of its caption is in a span of its own.
+  const page = editor.replace(/<span class="is-wide">([^<]*)<\/span>/g, '$1')
   for (const line of controls.lines) {
     const name = line.name!
-    if (name === 'Moving around.') continue
-    // A line may name several: "Project, Scans, Things, Layers and Edit".
-    for (const one of name.split(/, | and /)) assert.ok(namedOn(editor, one), `viewer.html has ${one}`)
+    // A name that ends in a full stop is a subject: "Moving around." A line may name several: "Rooms, Things, Photos and Notes".
+    if (name.endsWith('.') || name === 'What you pick') continue
+    for (const one of name.split(/, | and /)) assert.ok(namedOn(page, one), `viewer.html has ${one}`)
   }
 })
 
@@ -258,6 +260,9 @@ class FakeElement {
     if (at === -1) this.children.push(node)
     else this.children.splice(at, 0, node)
   }
+  closest(tag: string): FakeElement | null {
+    return this.tagName === tag.toUpperCase() ? this : this.parent?.closest(tag) ?? null
+  }
   remove() {
     if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this)
     this.parent = null
@@ -278,47 +283,44 @@ class FakeElement {
   }
 }
 
-/** The editor's Navigate menu as viewer.html has it, with nothing else on the page. */
+/** The editor's Help and Account menus as viewer.html has them, with nothing else on the page. */
 function editorPage() {
   const html = new FakeElement('html')
   const head = new FakeElement('head')
   const body = new FakeElement('body')
   html.append(head, body)
-  const menu = new FakeElement('details')
-  menu.id = 'workspace-menu'
-  menu.setAttribute('open', '')
-  const panel = new FakeElement('div')
-  panel.className = 'workspace-menu-panel'
-  const scan = new FakeElement('a')
-  scan.id = 'scan-place-link'
-  const divider = new FakeElement('div')
-  divider.className = 'workspace-menu-divider'
+  const menuOf = (id: string, item: FakeElement): FakeElement => {
+    const menu = new FakeElement('details')
+    menu.id = id
+    menu.setAttribute('open', '')
+    const panel = new FakeElement('div')
+    panel.className = 'ed-menu'
+    panel.append(item)
+    menu.append(panel)
+    body.append(menu)
+    return menu
+  }
+  const help = new FakeElement('button')
+  help.id = 'editor-help-link'
+  const menu = menuOf('help-menu', help)
   const chip = new FakeElement('a')
   chip.id = 'account-chip'
-  panel.append(scan, divider, chip)
-  menu.append(panel)
-  body.append(menu)
+  const account = menuOf('account-menu', chip)
   const doc = {
     head,
     body,
     createElement: (tag: string) => new FakeElement(tag),
     getElementById: (id: string) => html.all().find((element) => element.id === id) ?? null,
-    querySelector: (selector: string) => (selector === '#workspace-menu .workspace-menu-panel' ? panel : null),
+    querySelector: (selector: string) => (selector === '#account-menu .ed-menu' ? account.children[0] : null),
   }
-  return { doc, menu, panel, body }
+  return { doc, menu, account, body }
 }
 
-test("the editor's Navigate menu has Help above the account, outside a shell too, and it opens the editor's Help", () => {
-  const { doc, menu, panel, body } = editorPage()
+test("More help in the editor's Help menu opens the editor's Help, outside a shell too", () => {
+  const { doc, menu, account, body } = editorPage()
   mountShellMenu(doc as unknown as Document)
-  const ids = panel.children.map((child) => (typeof child === 'string' ? child : child.id || child.className))
-  assert.deepEqual(ids, ['scan-place-link', 'editor-help-link', 'workspace-menu-divider', 'account-chip'])
-  const help = doc.getElementById('editor-help-link')!
-  assert.equal(help.tagName, 'BUTTON')
-  assert.equal(help.className, 'workspace-menu-link workspace-menu-button')
-  assert.equal(help.textContent, 'HelpScanning, signing in, and the controls.')
-
-  help.click()
+  assert.equal((account.children[0] as FakeElement).children.length, 1, 'outside a shell the Account menu has nothing but the account')
+  doc.getElementById('editor-help-link')!.click()
   assert.equal(menu.getAttribute('open'), null, 'the menu closes')
   const dialog = body.querySelector('dialog')
   assert.ok(dialog, 'a dialog opened')
@@ -338,7 +340,7 @@ test("over an editor whose account chip was removed, Help's sign-in part says th
   const dialog = body.querySelector('dialog')!
   const paragraphs = dialog.all().filter((element) => element.tagName === 'P').map((element) => element.textContent)
   assert.ok(paragraphs.includes(NO_SIGN_IN_TEXT))
-  assert.ok(!paragraphs.some((text) => text.includes('Navigate menu')), 'no pointer to an account that is not there')
+  assert.ok(!paragraphs.some((text) => text.includes('Account')), 'no pointer to an account that is not there')
   assert.deepEqual(paragraphs, helpSections('editor', 'browser', false).flatMap(lineText))
 })
 

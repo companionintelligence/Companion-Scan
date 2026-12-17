@@ -6,7 +6,7 @@
  */
 
 /**
- * `/editor` is the Spatial Editor's canonical URL (README.md, docs/product/UX_FLOW.md), and the page is viewer.html.
+ * `/editor` is the editor's canonical URL (README.md, docs/product/UX_FLOW.md), and the page is viewer.html.
  * Takes a path with an optional query, as Vite's `req.url` and a URL's pathname are, and returns the path to serve
  * with the same query, or null when the path is not the editor's.
  */

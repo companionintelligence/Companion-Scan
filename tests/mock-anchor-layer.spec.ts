@@ -47,7 +47,7 @@
  * Run: npx playwright test --project=chromium-mock mock-anchor-layer
  */
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test'
-import { openView } from './support/editor-page'
+import { openShow, showSwitch } from './support/editor-page'
 import {
   anchorToProjectTransform,
   composeYUpTransform,
@@ -357,10 +357,10 @@ async function loadedAnchors(page: Page): Promise<Anchors> {
   return (await readAnchors(page))!
 }
 
-/** Flip the Views menu's Calibration anchors switch, as a user would. */
+/** Flip Line-up marks in Show, under More layers, as a person would. */
 async function setAnchorsLayer(page: Page, on: boolean): Promise<void> {
-  await openView(page)
-  const toggle = page.locator('#view-toggle-anchors')
+  await openShow(page)
+  const toggle = showSwitch(page, 'marks')
   if (on) await toggle.check()
   else await toggle.uncheck()
 }
@@ -467,7 +467,7 @@ test.describe('calibration anchors on a mocked Place', () => {
       Object.fromEntries(everyAnchor(initial).map(([name]) => [name, false])),
     )
     expect(initial.expected!.group, 'the white group itself is hidden').toBe(false)
-    await expect(page.locator('#view-toggle-anchors')).not.toBeChecked()
+    await expect(showSwitch(page, 'marks')).not.toBeChecked()
 
     await setAnchorsLayer(page, true)
     await expect.poll(async () => allShown((await readAnchors(page))!, true), { message: 'switched on: red and white alike' }).toBe(true)

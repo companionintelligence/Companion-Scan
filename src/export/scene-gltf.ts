@@ -1,5 +1,5 @@
 /**
- * The runtime's scene in a scan's GLB and its upload sidecar, in the wire convention the server, the Spatial Editor
+ * The runtime's scene in a scan's GLB and its upload sidecar, in the wire convention the server, the editor
  * and the Unity Quest app share (the scan frame: right-handed, +Y up, metres):
  *
  *  - group `scene-planes`: one node per plane, named `plane-<tag or unlabelled>-<n>`. Its mesh is the plane's polygon,

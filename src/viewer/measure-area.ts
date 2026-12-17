@@ -437,7 +437,6 @@ export function formatAngle(degrees: number): string {
 // ─── What the panel says ─────────────────────────────────────────────────────
 
 export interface AreaView {
-  status: string
   /** The numbers, one line each. */
   rows: string[]
   /** What is wrong with the outline. Shown apart from the numbers. */
@@ -449,26 +448,12 @@ export interface AreaView {
 const CORNER = (i: number): string => `${i + 1}`
 const edgeName = (i: number, n: number): string => `${CORNER(i)}-${CORNER((i + 1) % n)}`
 
-/** The panel's text for the points picked so far. `closed` once the person has closed the outline. */
-export function areaView(
-  points: readonly Point3[],
-  sources: readonly PointSource[],
-  closed: boolean,
-  touch = false,
-): AreaView {
+/** The numbers for the points picked so far. `closed` once the person has closed the outline. */
+export function areaView(points: readonly Point3[], sources: readonly PointSource[], closed: boolean): AreaView {
   const n = points.length
   const unit = measureUnitFor(sources)
-  // A finger taps, and has no Enter key.
-  const [press, orEnter] = touch ? ['Tap', ''] : ['Click', ', press Enter']
   const notes = sourceNotes(sources)
-  if (!closed) {
-    const status = n === 0
-      ? `${press} points around the shape, in order.`
-      : n < 3
-      ? `${n} ${n === 1 ? 'point' : 'points'}. Pick at least 3.`
-      : `${n} points. ${press} point 1 again${orEnter} or use Close shape.`
-    return { status, rows: n < 2 ? [] : [`Path so far: ${formatLength(pathLength(points), unit)}`], warnings: [], notes }
-  }
+  if (!closed) return { rows: n < 2 ? [] : [`Path so far: ${formatLength(pathLength(points), unit)}`], warnings: [], notes }
 
   const m = measurePolygon(points)
   const rows: string[] = []
@@ -497,7 +482,7 @@ export function areaView(
     const straight = m.area === null ? ' Perimeter' : ' perimeter'
     warnings.push(`The points are not in one plane.${projected}${straight} and edges are the straight 3D distances.`)
   }
-  return { status: `${n}-point shape. ${press} to start another.`, rows, warnings, notes }
+  return { rows, warnings, notes }
 }
 
 // ─── Floor plan rooms ────────────────────────────────────────────────────────

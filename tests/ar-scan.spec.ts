@@ -588,20 +588,22 @@ test.describe('Viewer new controls', () => {
     return page.locator('#btn-livefeed').isVisible()
   }
 
-  test('live feed button is in the toolbar, and shown only when live view is built in', async ({ page }) => {
+  test('live feed button is on the page and shown only when live view is built in', async ({ page }) => {
     await expect(page.locator('#btn-livefeed')).toHaveCount(1)
     test.skip(!(await liveFeedOn(page)), 'live view is off in this build (VITE_ENABLE_WEBRTC_LIVE)')
     await expect(page.locator('#btn-livefeed')).toBeVisible()
   })
 
-  test('bounds toggle button is present', async ({ page }) => {
-    await expect(page.locator('#btn-toggle-bounds')).toBeVisible()
-  })
+  /** Show, beside the tools, with More layers open. */
+  async function openShow(page: Page): Promise<void> {
+    await page.locator('#show-menu > summary').click()
+    await page.locator('#show-more > summary').click()
+  }
 
-  test('the GIS map toggle is in the Views menu', async ({ page }) => {
-    // #btn-geomap is gone: the map is a row of the Views menu now (#view-toggle-map).
-    await page.locator('#view-menu > summary').click()
-    await expect(page.locator('#view-toggle-map')).toBeVisible()
+  test('the shapes of things and the street map have a switch each in Show', async ({ page }) => {
+    await openShow(page)
+    await expect(page.locator('[data-show="shapes"]')).toBeVisible()
+    await expect(page.locator('[data-show="streetMap"]')).toBeVisible()
   })
 
   test('clicking live feed button shows live feed panel', async ({ page }) => {
@@ -619,9 +621,9 @@ test.describe('Viewer new controls', () => {
     expect(afterDisplay).not.toBe('none')
   })
 
-  test('turning on the GIS map opens a usable map drawer', async ({ page }) => {
-    await page.locator('#view-menu > summary').click()
-    await page.locator('#view-toggle-map').check()
+  test('turning on the street map opens a usable map drawer', async ({ page }) => {
+    await openShow(page)
+    await page.locator('[data-show="streetMap"]').check()
     await expect(page.locator('#geomap-drawer')).toBeVisible()
     await expect(page.locator('.leaflet-container')).toBeVisible({ timeout: 5000 })
     const hasPinsOrEmptyState = await page.evaluate(() => {
@@ -629,21 +631,6 @@ test.describe('Viewer new controls', () => {
         || window.getComputedStyle(document.getElementById('geomap-empty')!).display !== 'none'
     })
     expect(hasPinsOrEmptyState).toBeTruthy()
-  })
-
-  test('bounds button starts with reduced opacity (off)', async ({ page }) => {
-    const opacity = await page.locator('#btn-toggle-bounds').evaluate(
-      (el) => window.getComputedStyle(el).opacity
-    )
-    expect(parseFloat(opacity)).toBeLessThan(1)
-  })
-
-  test('clicking bounds button toggles opacity to 1 (on)', async ({ page }) => {
-    await page.locator('#btn-toggle-bounds').click()
-    const opacity = await page.locator('#btn-toggle-bounds').evaluate(
-      (el) => window.getComputedStyle(el).opacity
-    )
-    expect(parseFloat(opacity)).toBe(1)
   })
 })
 

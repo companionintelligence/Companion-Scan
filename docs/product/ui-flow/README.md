@@ -1,6 +1,6 @@
 # UI / UX Flow — Screenshot Gallery
 
-Mobile (scanner/uploader) and desktop (Companion Scan Spatial Editor) screenshots of **every everyday-user
+Mobile (scanner/uploader) and desktop (Companion Scan Editor) screenshots of **every everyday-user
 flow**, captured automatically from the running app in the deterministic mock
 runtime (`?mock=xr8`, `INFERENCE_MODE=mock`).
 
@@ -43,7 +43,7 @@ UX_FLOW **Phase 0 (Install / FTUE)** and **Phase 1 (Scan a room)**.
 
 ---
 
-## 🖥 Desktop — Companion Scan Spatial Editor (`/editor`, implemented by `viewer.html`)
+## 🖥 Desktop — Companion Scan Editor (`/editor`, implemented by `viewer.html`)
 
 UX_FLOW **Phase 2 (Structure)**, **Phase 3 (Process)**, and **Phase 4 (Export / Share)**.
 

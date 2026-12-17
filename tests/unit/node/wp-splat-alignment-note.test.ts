@@ -132,6 +132,8 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
     topLevelFunction('syncTrainedSplats'),
     topLevelFunction('showSplatToggleFor'),
     topLevelFunction('setScanSplatVisible'),
+    topLevelFunction('standSplat'),
+    topLevelFunction('loadTrainedSplat'),
     topLevelFunction('refreshSplatLayerPanel'),
     topLevelFunction('resetScanOverlayPanels'),
   ].join('\n')) + '\nreturn { choose: refreshSplatLayerPanel, showSplat: setScanSplatVisible, leavePlace: resetScanOverlayPanels, sync: syncTrainedSplats }'
@@ -224,7 +226,7 @@ test('a Scan layers splat and the trained splat of a scan are not drawn together
   assert.match(ui.status(), /It is hidden/)
   // The row is usually the same splat at the same place, so the warning stays.
   assert.equal(ui.warning(), WARNING)
-  // The View menu's switch going on does not draw it over the row.
+  // Photo-real chosen in Show does not draw it over the row.
   ui.showSplat(true)
   assert.equal(layer.loaded!.mesh.visible, false)
   assert.equal(ui.toggle(), false)

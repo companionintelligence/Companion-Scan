@@ -57,7 +57,7 @@ known-failures baseline" for what that file is and how the gate uses it.
   plus server upload (`/upload-scan`), stored server-side and served from
   `/scans`.
 
-### Companion Scan Spatial Editor (`/editor`, implemented by `viewer.html`)
+### Companion Scan Editor (`/editor`, implemented by `viewer.html`)
 
 - **4D world model** — loads a `WorldProject` (`src/world/types.ts`): many scans
   placed in one anchored `ENU_Y_UP`, metric (`meters`) frame, geo-anchored at an
@@ -75,7 +75,7 @@ known-failures baseline" for what that file is and how the gate uses it.
 ### Optimization pipeline
 
 - **Scan optimization** — quantization, Draco compression, and progressive LOD
-  generation on export; the Spatial Editor streams keyframes and loads coarse LODs
+  generation on export; the editor streams keyframes and loads coarse LODs
   first.
 
 ### Realtime + reconstruction jobs
@@ -135,7 +135,7 @@ Realistic next steps that build directly on shipped surfaces.
   `qualityMonitor.summary()` as a status chip (`✓ Ready to export` / `Review
   recommended` / `Keep scanning`) plus the top recommendation, and add a
   `Done / Finish scan` affordance near the capture button. The verdict already
-  exists in code but only appears in the Spatial Editor today. See the guided
+  exists in code but only appears in the editor today. See the guided
   "finish your map" flow in [product/UX_FLOW.md](product/UX_FLOW.md).
 - **Close the export loop** — after Export GLB, add a `View in 3D →` link back
   into the world (reuse the video-upload open pattern); gate manual export

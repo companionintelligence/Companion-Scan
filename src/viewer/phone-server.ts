@@ -1,5 +1,5 @@
 /**
- * "Phone on this network", in the desktop app's Navigate menu: starts the HTTPS server that gives phones the scanner
+ * "Phone on this network", in the desktop app's Add a room: starts the HTTPS server that gives phones the scanner
  * from this computer (desktop/src-tauri/src/phone_server.rs) and shows where to open it. Phones' requests go on to the
  * Scan server this editor uses, so a phone needs no way to that server but this computer.
  *

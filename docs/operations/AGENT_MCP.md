@@ -11,7 +11,7 @@ agent's model provider. Read [What an agent's model can see](#what-an-agents-mod
 | --- | --- |
 | Endpoint | `POST /api/mcp`, MCP Streamable HTTP, stateless, JSON answers (`server/agent_mcp/mcp_server.ts`). A GET or DELETE is answered 405: there is no stream to open and no session to end, and a client that asks for a stream stops asking (`tests/unit/server/agent_mcp_server.test.ts`) |
 | Key | Use a separate expiring, read-only key for each client and Place. Send it only as an Authorization bearer header. |
-| Setup page | `/agents.html`, from the editor's **Share > Connect an AI agent** (`src/agents/`) |
+| Setup page | `/agents.html`, from the editor's **Share > Ask an AI** (`src/agents/`) |
 | Same shape as | The Companion Hub and Companion Memory MCP servers in CI-Agent-Sync's `.agent-configs/mcp/registry.yaml`: a `url` ending in `/api/mcp` and a Bearer header |
 
 ## Use a private agent listener with a public editor
@@ -24,7 +24,7 @@ Keep the public login in place. Route the private listener to the same Scan proc
 
 1. Set `AGENT_MCP_PRIVATE=1` or `true` on the Scan **server** and restart Scan. Both access switches default to off. A Hub installation needs a server image that includes this code. An existing app may require a new image even if its settings show a switch.
 2. From the agent's own host, verify that the private address reaches Scan. A request with no credentials at `/api/mcp` should return HTTP 401 and a JSON-RPC error. A sign-in page, a redirect or an HTML error means the agent has yet to reach Scan. Check the private VPN address and certificate. Keep the public login in place.
-3. Open **Share → Connect an AI agent** in the editor or use the action after saving a web scan. Sign in with editor or owner access. For an unassigned scan, choose the capture, name a new Place and move it. Wait for active processing to finish. Check the preview, including retained tagged photos. Granting a Place includes **future scans** filed there.
+3. Open **Share > Ask an AI** in the editor or use the action after saving a web scan. Sign in with editor or owner access. For an unassigned scan, choose the capture, name a new Place and move it. Wait for active processing to finish. Check the preview, including retained tagged photos. Granting a Place includes **future scans** filed there.
 4. Choose a client and a duration. Start with **Facts and sightings**. If you want coordinates, room boundaries or model downloads, choose **Also share layout and 3D models**. Create one key, copy the setup and any required environment value before leaving, and run **Test the connection**.
 5. Verify from that client too. Ask “What did the latest scan see? Separate sightings from distinct objects. Link to one photo and give the date.” The agent's provider may receive the answers. The viewer opens a cited image only after its own access check and **Show photo**.
 6. In **Manage existing connections**, the owner can revoke a key. Verify a fresh tool call with the old key fails. Previous conversations and external copies require their own deletion.

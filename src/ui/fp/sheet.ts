@@ -109,7 +109,7 @@ export function openSheet(doc: Document, options: SheetOptions, stack: BackStack
     win.setTimeout(once, SHEET_LEAVE_MS)
   }
 
-  doc.body.append(dialog)
+  ;(stack.root ?? doc.body).append(dialog)
   // Over a browser's AR session the sheet is part of the page: its shade is the scrim, whose tap is Back.
   const show = (): void => showDialog(dialog, doc, { shade: 'fp-shade', dialog: 'is-in-page', onShade: () => stack.back() })
   show()

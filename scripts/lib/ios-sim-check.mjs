@@ -5,12 +5,10 @@
  */
 import { inflateSync } from 'node:zlib'
 
-/** The editor's top-bar menus, in the order the script opens them. `name` is the button's label. */
+/** What the editor's top bar opens on a phone, in the order the script opens them. `name` is the button's label. */
 export const MENUS = Object.freeze([
-  Object.freeze({ id: 'help-menu', name: 'Help' }),
-  Object.freeze({ id: 'view-menu', name: 'View' }),
-  Object.freeze({ id: 'share-menu', name: 'Share' }),
-  Object.freeze({ id: 'workspace-menu', name: 'Navigate' }),
+  Object.freeze({ id: 'rest-menu', name: 'More' }),
+  Object.freeze({ id: 'btn-share', name: 'Share' }),
 ])
 
 export const DEFAULT_DEVICE = 'iPhone 17 Pro'
@@ -149,7 +147,7 @@ export function findMenuButtons(hits) {
   return { buttons, bottom, loading, complete: MENUS.every((menu) => buttons[menu.name]) }
 }
 
-/** The points a menu's panel shows text at: one column, from under the bar, where all four panels reach. */
+/** The points a menu's panel shows text at: one column, from under the bar, where both panels reach. */
 export function panelProbePoints(barBottomPt, widthPt, count = 10, step = 14) {
   const x = Math.round(widthPt * 0.62)
   return Array.from({ length: count }, (_, index) => ({ x, y: Math.round(barBottomPt + 18 + index * step) }))

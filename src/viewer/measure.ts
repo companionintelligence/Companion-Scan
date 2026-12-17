@@ -19,6 +19,7 @@
 import * as THREE from 'three'
 import { formatLength, measureUnitFor, type PointSource } from './measure-area.ts'
 import { isPickable } from './measure-area-tool.ts'
+import { aimRay } from './view-ray.ts'
 
 const MARKER_RADIUS = 0.025
 const POINTS_THRESHOLD = 0.06
@@ -44,10 +45,12 @@ export class MeasureTool {
   private _lastDistance: number | null = null
   private _missed = false
   private _raycaster = new THREE.Raycaster()
-  /** The words the label and {@link label} use: today's by default, the phone's 3D view's in it (src/viewer/room-view.ts). */
+  /** The words the label and {@link label} use: the measured ones by default, the design's once viewer.ts has set them. */
   labelWords: (label: string) => string = (label) => label
-  /** The ends' and the line's colour: the editor's yellow, the design's sage in the phone's 3D view. */
-  colour = 0xffd600
+  /** Where a picked point is put, when not where the click landed: on the floor in Plan (viewer.ts). */
+  level: (point: THREE.Vector3) => THREE.Vector3 = (point) => point
+  /** The ends' and the line's colour: the design's sage. */
+  colour = 0xc5e8dc
 
   // Plain fields, not constructor parameter properties: Node's type stripping cannot load those. The unit tests in
   // tests/unit/node/measure_tool.test.ts load this file.
@@ -146,14 +149,14 @@ export class MeasureTool {
     if (!scene) return false
     this._syncScene()
 
-    this._raycaster.setFromCamera(new THREE.Vector2(ndx, ndy), camera)
+    aimRay(this._raycaster, ndx, ndy, camera)
     // The area tool's rule for what a point may be put on. Among what it passes through is the move tool's invisible
     // plane, which stays in the scene once the gizmo has been used and sits in front of the floor.
     const hit = this._raycaster.intersectObjects(scene.children, true).find((h) => isPickable(h.object))
     this._missed = !hit
     if (!hit) return true // consume the click anyway in measure mode
 
-    const point = hit.point.clone()
+    const point = this.level(hit.point.clone())
     if (this._points.length >= 2) this.clear()
     this._points.push(point)
     this._sources.push(this.sourceOf(hit.object))

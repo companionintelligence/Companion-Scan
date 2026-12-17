@@ -1,5 +1,5 @@
 /**
- * Patch replay in the Spatial Editor: what the patch log says a person set on an object (src/shared/thing_tags.ts),
+ * Patch replay in the editor: what the patch log says a person set on an object (src/shared/thing_tags.ts),
  * and how it lands on the object's node (src/viewer/object-edits.ts).
  *
  *  - facts, description, category and notes resolve per field; a `null` takes a person's value back out, so the object

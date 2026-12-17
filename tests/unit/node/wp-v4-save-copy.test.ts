@@ -1,5 +1,6 @@
 /**
- * The copy for an unsaved edit, in the Edit panel and Save Tags (src/viewer/viewer.ts), fourth pass.
+ * The copy for an unsaved edit, in the right panel (src/viewer/viewer.ts), fourth pass. Save in the top bar says the same:
+ * both read `notSavedCopy`, which wp-v3-viewer-guards (V3-9) pins.
  *
  * viewer.ts runs its DOM code when it is imported, so node cannot load it. These checks take the
  * functions and lines that choose the copy from the source, run them with a real PendingSaves, and
@@ -7,9 +8,9 @@
  *
  * V4-1: with only refused edits pending, the Edit panel says the server refused the change and
  * promises no retry. A transient failure still gets the retry line.
- * V4-2: a world-link refusal (401, 403) gets its own line, in the Edit panel and in Save Tags.
+ * V4-2: a world-link refusal (401, 403) gets its own line.
  * V5-2 (fifth pass): a retry is promised while any edit can still be sent, and the refusal copy
- * shows only when nothing can be retried. Both places use the same copy.
+ * shows only when nothing can be retried.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/wp-v4-save-copy.test.ts
  */
@@ -86,6 +87,7 @@ function panelCopy(saves: PendingSaves, state: 'saving' | 'saved' | 'failed' = '
   const code = stripTypeScriptTypes([
     sourceLine('const RETRY_COPY'),
     topLevelFunction('refusalCopy'),
+    topLevelFunction('notSavedCopy'),
     sourceLine('let droppedEdits'),
     topLevelFunction('showEditSaveState'),
     "showEditSaveState('" + state + "')",
@@ -93,16 +95,6 @@ function panelCopy(saves: PendingSaves, state: 'saving' | 'saved' | 'failed' = '
   const withAccount = accountStateLine(account) + '\n' + code
   new Function('editSaves', 'document', withAccount)(saves, { getElementById: () => line })
   return line.textContent
-}
-
-/** Save Tags' copy for an edit still unsaved: the line of the Save Tags listener that chooses it. */
-function saveTagsCopy(saves: PendingSaves, account: AccountState = 'unknown'): string {
-  const code = accountStateLine(account) + '\n' + stripTypeScriptTypes([
-    sourceLine('const RETRY_COPY'),
-    topLevelFunction('refusalCopy'),
-    sourceLine('const notSaved'),
-  ].join('\n')) + '\nreturn notSaved'
-  return new Function('editSaves', code)(saves) as string
 }
 
 test('V4-1: with only refused edits pending, the Edit panel gives the refused copy and no retry promise', async () => {
@@ -146,27 +138,11 @@ test('V5-2: a world-link refusal next to a transient failure keeps the retry lin
   assert.equal(panelCopy(await unsavedWith([401, 'offline'])), RETRY)
 })
 
-test('V4-2: Save Tags gives the link line for 401 and 403, and no retry promise', async () => {
-  assert.equal(saveTagsCopy(await unsavedWith([401])), LINK)
-  assert.equal(saveTagsCopy(await unsavedWith([403])), LINK)
-})
-
-test('V4-2: Save Tags keeps the refused line for other refusals, and the retry line for transient failures', async () => {
-  assert.equal(saveTagsCopy(await unsavedWith([400])), REFUSED)
-  assert.equal(saveTagsCopy(await unsavedWith([422])), REFUSED)
-  assert.equal(saveTagsCopy(await unsavedWith(['offline'])), RETRY)
-})
-
-test('V5-2: Save Tags promises a retry while a transient edit is still pending next to a refused one', async () => {
-  assert.equal(saveTagsCopy(await unsavedWith([400, 'offline'])), RETRY)
-})
-
 // ── SSO-01: with sign-in on, an account may save, so a person who is not signed in is told to sign in ──────────────────
 
-test('SSO-01: where sign-in is on and the person is not signed in, a world-link refusal says to sign in, in the Edit panel and in Save Tags', async () => {
+test('SSO-01: where sign-in is on and the person is not signed in, a world-link refusal says to sign in', async () => {
   for (const status of [401, 403]) {
-    assert.equal(panelCopy(await unsavedWith([status]), 'failed', 'signed-out'), SIGN_IN, `the Edit panel, ${status}`)
-    assert.equal(saveTagsCopy(await unsavedWith([status]), 'signed-out'), SIGN_IN, `Save Tags, ${status}`)
+    assert.equal(panelCopy(await unsavedWith([status]), 'failed', 'signed-out'), SIGN_IN, String(status))
   }
   assert.equal(panelCopy(await unsavedWith([403, 401]), 'failed', 'signed-out'), SIGN_IN, 'several refusals')
 })
@@ -174,7 +150,7 @@ test('SSO-01: where sign-in is on and the person is not signed in, a world-link 
 test('SSO-01: the sign-in line is for that refusal alone: a signed-in person, sign-in off, or an unanswered whoami keeps the link line', async () => {
   for (const account of ['signed-in', 'off', 'unknown'] as const) {
     assert.equal(panelCopy(await unsavedWith([401]), 'failed', account), LINK, account)
-    assert.equal(saveTagsCopy(await unsavedWith([403]), account), LINK, account)
+    assert.equal(panelCopy(await unsavedWith([403]), 'failed', account), LINK, account)
   }
 })
 

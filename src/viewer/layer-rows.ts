@@ -1,63 +1,26 @@
 /**
- * What the editor's Scene layers list, its toolbar and its hidden-object list say (F-19, F-20, F-21).
+ * What the editor knows of the layers its scans hold, for the switches of Show (F-19, F-20, F-21).
  *
  * Pure, and kept out of viewer.ts, so the rules can be tested without a scene or a DOM.
  *
- * ## The rows
+ * ## What is there
  *
- * One row per layer type the editor draws (`LAYER_ORDER`, src/world/layers.ts), except:
- *
- *  - the static Gaussian splat, which has its own controls in Splat tools;
- *  - the layers no code draws yet (`UNRENDERED_LAYER_TYPES`): a row for them was a checkbox that switched nothing.
- *    Depth is drawn when a scan of the Place carries the LiDAR depth layer (src/shared/lidar-glb.ts), and has its row
- *    then and only then: a Place whose scans kept none is listed as it always was.
- *
- * `LAYER_ORDER` itself is unchanged, because the server writes every type into each scan's `layerIndex`.
+ * A layer has something to show when the scans' manifests count any of it, or a loaded scan holds an object of it.
+ * The camera layers go by what was drawn instead. A manifest's pose or keyframe count is the capture's and the layers are
+ * drawn from a scan's frame set alone: a scan without a usable one draws nothing rather than a made-up trail (F-21).
  *
  * ## The Depth layer's nodes
  *
  * Two helpers act on a loaded scan's Depth nodes (`leaveDepthOutOfRays`, `hideDepthLayer`). They touch only a node's `userData`,
  * `visible` and `raycast`, and import three's types only, so a test needs three's objects and no renderer.
- *
- * ## The counts
- *
- * A row's count is what the scans' manifests report for it when any does, else how many objects of that layer the
- * loaded scans actually hold. A layer with neither says so. The word "planned" is gone: every listed layer is built.
- *
- * The camera layers are counted from what was drawn, not from the manifests. A manifest's pose or keyframe count is the
- * capture's, and the layers are drawn from a scan's frame set alone: a scan without a usable one now draws nothing rather
- * than a made-up trail (F-21), and its row says "no frames", or that its frames could not be read.
- *
- * ## The toolbar metric
- *
- * The number of listed layers that have something to show in this Place. It used to be `LAYER_ORDER.length`, 13,
- * for every Place.
  */
 import type { Object3D, Points } from 'three'
 import { LIDAR_NODE_TYPE } from '../shared/lidar-glb.ts'
-import { LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT } from '../world/layers.ts'
-import type { EditPatch, LayerManifest, LayerType } from '../world/types.ts'
-
-/** Layer types no code in the editor draws yet. Their rows are hidden until a renderer exists. */
-export const UNRENDERED_LAYER_TYPES: ReadonlySet<LayerType> = new Set<LayerType>(['depth', 'semanticMasks'])
+import { LAYERS_HIDDEN_BY_DEFAULT } from '../world/layers.ts'
+import type { EditPatch, LayerType } from '../world/types.ts'
 
 /** Layer types drawn from a scan's frame set: the camera path, its frustums and the RGB frames. */
 export const FRAME_LAYER_TYPES: ReadonlySet<LayerType> = new Set<LayerType>(['cameraPath', 'cameraFrustums', 'rgbFrames'])
-
-/** What the loaded Place has that an otherwise unlisted layer needs before it has a row. */
-export interface DrawnLayers {
-  /** A scan of the Place carries the LiDAR depth layer, so Depth has something to draw. */
-  depth?: boolean
-}
-
-/** The layer types the Scene layers list shows a row for, in `LAYER_ORDER`'s order. */
-export function listedLayerTypes(drawn: DrawnLayers = {}): LayerType[] {
-  return LAYER_ORDER.filter((type) => {
-    if (type === 'splat') return false
-    if (type === 'depth' && drawn.depth === true) return true
-    return !UNRENDERED_LAYER_TYPES.has(type)
-  })
-}
 
 /**
  * Which layer one Points node of a scan's GLB is: the LiDAR depth layer's nodes are tagged by the exporter
@@ -100,15 +63,6 @@ export function hideDepthLayer(root: Object3D): void {
   })
 }
 
-/**
- * True when a scan's layer index says its GLB carries the LiDAR depth layer: a Depth entry encoded in the GLB, with points.
- * The server writes it from the sidecar's `lidarPointCount` (`defaultLayerIndex`, src/world/layers.ts), so a Place can list
- * the row before the scan's GLB has loaded.
- */
-export function layerIndexHasDepth(layerIndex: ReadonlyArray<Pick<LayerManifest, 'type' | 'encodedInGlb' | 'count'>> | null | undefined): boolean {
-  return (layerIndex ?? []).some((layer) => layer.type === 'depth' && layer.encodedInGlb === true && (layer.count ?? 0) > 0)
-}
-
 /** What the editor knows about one layer across the Place's scans. */
 export interface LayerContent {
   /** The sum of the counts the scans' manifests report for this layer, or null when none reports one. */
@@ -126,27 +80,6 @@ export interface LayerContent {
 export function layerHasContent(type: LayerType, content: LayerContent): boolean {
   if (FRAME_LAYER_TYPES.has(type)) return content.objectCount > 0 || (content.frames?.drawn ?? 0) > 0
   return (content.manifestCount ?? 0) > 0 || content.objectCount > 0
-}
-
-const plural = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`
-
-/** The count line of one row. */
-export function layerCountText(type: LayerType, content: LayerContent): string {
-  if (FRAME_LAYER_TYPES.has(type)) {
-    const drawn = content.frames?.drawn ?? 0
-    if (drawn > 0) return plural(drawn, 'frame', 'frames')
-    // A camera path a GLB carries in itself is drawn with no frame set.
-    if (content.objectCount > 0) return plural(content.objectCount, 'object', 'objects')
-    return (content.frames?.unreadable ?? 0) > 0 ? 'frames could not be read' : 'no frames'
-  }
-  if (content.manifestCount !== null) return plural(content.manifestCount, 'item', 'items')
-  if (content.objectCount > 0) return plural(content.objectCount, 'object', 'objects')
-  return 'none'
-}
-
-/** The toolbar's layers metric: how many listed layers have something to show. */
-export function layersWithContent(contentOf: (type: LayerType) => LayerContent, drawn: DrawnLayers = {}): number {
-  return listedLayerTypes(drawn).filter((type) => layerHasContent(type, contentOf(type))).length
 }
 
 /** One object the patch log leaves hidden: the scan it is in, when the patch named one, and its target id. */

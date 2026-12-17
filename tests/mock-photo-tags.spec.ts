@@ -12,7 +12,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { NO_CATEGORY_GROUP, TAG_MENU } from '../src/shared/thing-categories'
-import { openEditorTab, renamePicked, unfold } from './support/editor-page'
+import { closeShow, openEditorTab, openShow, renamePicked, showSwitch, unfold } from './support/editor-page'
 
 const WORLD_SLUG = 'default'
 const WORLD_ID = 'world-default'
@@ -194,7 +194,7 @@ async function mockPlace(
 async function openPhoto(page: Page): Promise<void> {
   await page.goto('/viewer.html?world=default&mock=editor')
   await page.locator('#viewer-canvas').waitFor({ state: 'visible', timeout: 30_000 })
-  await expect(page.locator('#toolbar-scan-count')).toHaveText('1', { timeout: 30_000 })
+  await expect(page.locator('.scan-item')).toHaveCount(1, { timeout: 30_000 })
   await openEditorTab(page, 'photos')
   const card = page.locator('.photo-card')
   await expect(card).toHaveCount(1, { timeout: 30_000 })
@@ -340,14 +340,14 @@ test.describe('photo tags', () => {
     await mockPlace(page, { patches: [], posted: [] }, [FRAME, behind, aside])
     await page.goto('/viewer.html?world=default&mock=editor')
     await page.locator('#viewer-canvas').waitFor({ state: 'visible', timeout: 30_000 })
-    await expect(page.locator('#toolbar-scan-count')).toHaveText('1', { timeout: 30_000 })
+    await expect(page.locator('.scan-item')).toHaveCount(1, { timeout: 30_000 })
     // The photos (and so their frustums) are in: the Photos tab lists all three.
     await openEditorTab(page, 'photos')
     await expect(page.locator('.photo-card')).toHaveCount(3, { timeout: 30_000 })
     // Where photos were taken starts off (wave 30's 0003).
-    await page.locator('#view-menu > summary').click()
-    await page.locator('#view-toggle-frustums').check()
-    await page.locator('#view-menu > summary').click()
+    await openShow(page)
+    await showSwitch(page, 'photos').check()
+    await closeShow(page)
 
     const pixel = (x: number, y: number, z: number) =>
       page.evaluate(([scanId, px, py, pz]) => (window as unknown as Hooks).__editorTest.viewPixelOf(scanId as string, px as number, py as number, pz as number), [SCAN_ID, x, y, z] as const)

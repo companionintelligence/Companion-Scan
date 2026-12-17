@@ -20,7 +20,6 @@ import {
 } from '../../../src/viewer/world-rules.ts'
 import { worldSlugFrom as headsetSlug } from '../../../src/viewer/xr-world-model.ts'
 import { addAccessToken } from '../../../src/shared/access-token.ts'
-import { DESKTOP_SCAN_ENTRY, relabelScanEntryForDesktop } from '../../../src/viewer/desktop-nav.ts'
 import { fetchPerson4DManifest } from '../../../src/viewer/splat4d-layer.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
@@ -136,20 +135,7 @@ test('FN-064: viewer.html has no inline script left, and viewer.ts arranges the 
   assert(body.indexOf('arrangeEditorLayout(') < body.indexOf('registerPWA()'), 'the layout runs first')
 })
 
-test('FN-019: in the desktop app the scanner entry says what a computer can do there', async () => {
-  const title = new FakeElement('t', 'span')
-  const detail = new FakeElement('d', 'small')
-  title.textContent = 'Scan a Place'
-  const link = new FakeElement('scan-place-link')
-  link.appendChild(title)
-  link.appendChild(detail)
-  relabelScanEntryForDesktop(fakeDocument([link]) as never)
-  assertEquals(title.textContent, DESKTOP_SCAN_ENTRY.title)
-  assertEquals(detail.textContent, DESKTOP_SCAN_ENTRY.detail)
-  // A page without the entry is left alone.
-  relabelScanEntryForDesktop(fakeDocument([]) as never)
+test('FN-019: the scanner entry says what a computer can do there', async () => {
   const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
-  assert(html.includes('<a href="/" id="scan-place-link"'), 'the entry has the id the desktop app finds it by')
-  const menu = await fs.readFile(new URL('../../../src/viewer/shell-menu.ts', import.meta.url), 'utf8')
-  assert(/if \(isDesktopShell\(\)\) relabelScanEntryForDesktop\(doc\)/.test(menu), 'only the desktop app relabels it')
+  assert(/<a href="\/" id="scan-place-link"[^\n]*From a video or photos/.test(html), 'a computer takes files: it cannot walk a room')
 })

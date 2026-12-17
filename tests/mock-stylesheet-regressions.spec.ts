@@ -85,12 +85,12 @@ for (const [name, path] of [['scanner', '/'], ['editor', '/viewer.html']] as con
   })
 }
 
-test('editor: the Navigate menu draws its button entries, Scan server and Legal notices, as it does the links beside them', async ({ page }) => {
+test('editor: the Account menu draws its button entries, Scan server and Legal notices, as it does the links beside them', async ({ page }) => {
   await installShell(page)
   await page.goto('/viewer.html')
   await page.locator('#shell-legal-link').waitFor({ state: 'attached' })
   const entries = await page.evaluate(() => {
-    ;(document.getElementById('workspace-menu') as HTMLDetailsElement).open = true
+    ;(document.getElementById('account-menu') as HTMLDetailsElement).open = true
     const textLeft = (node: Element) => {
       const range = document.createRange()
       range.selectNodeContents(node)
@@ -98,13 +98,13 @@ test('editor: the Navigate menu draws its button entries, Scan server and Legal 
     }
     const measure = (id: string) => {
       const entry = document.getElementById(id)!
-      return { title: textLeft(entry.querySelector('span')!), detail: textLeft(entry.querySelector('small')!), cursor: getComputedStyle(entry).cursor }
+      return { words: textLeft(entry), height: entry.offsetHeight, cursor: getComputedStyle(entry).cursor }
     }
     return { link: measure('shell-privacy-link'), server: measure('shell-server-link'), legal: measure('shell-legal-link') }
   })
   for (const button of [entries.server, entries.legal]) {
-    expect(button.title, 'the title starts where a link entry\'s does, not centred').toBe(entries.link.title)
-    expect(button.detail, 'and so does the line under it').toBe(entries.link.detail)
+    expect(button.words, 'the words start where a link entry\'s do, not centred').toBe(entries.link.words)
+    expect(button.height).toBe(entries.link.height)
     expect(button.cursor).toBe('pointer')
   }
 })

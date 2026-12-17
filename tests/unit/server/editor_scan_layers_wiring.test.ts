@@ -49,8 +49,8 @@ test('a new scan root takes over the scan\'s layers before the scan is registere
   inOrder(integrate, 'collectPoints(root)', 'scanLayers.adoptRoot(scan.scanId, root)', 'the layers are read after the point cloud is')
   inOrder(integrate, 'scanLayers.adoptRoot(scan.scanId, root)', 'loadedScans.set(scan.scanId', 'and before the root is the scan\'s')
   inOrder(integrate, 'scanLayers.adoptRoot(scan.scanId, root)', 'applyLayerVisibility()', 'and before the switches are applied')
-  // The view mode shows every point (SceneEditor.setMode); the layers' own switches are applied after it.
-  assertMatch(fn('applyLayerVisibility'), /scanLayers\.applyVisibility\(pointsAllowedByMode\)/)
+  // The wires hide every point; the layers' own switches are applied after it.
+  assertMatch(fn('applyLayerVisibility'), /scanLayers\.applyVisibility\(dots\)/)
 })
 
 test('a layer for a scan with no root in the scene gets one, and the scan\'s row keeps what it said', () => {
@@ -133,7 +133,7 @@ test('viewer.html has every control the Scan layers panel binds, and the splat f
   // Hidden until the server lists a layer: the link goes nowhere before then.
   const files = html.slice(html.indexOf('id="scan-download"'), html.indexOf('id="scan-advanced"'))
   assertMatch(files, /<a id="scan-layers-download" class="ed-btn is-line is-small" href="#" download hidden/)
-  inOrder(html, 'id="layer-list"', 'id="scan-layers-section"', 'the layers come first in the View menu')
+  inOrder(html, 'id="show-layers"', 'id="scan-layers-section"', 'the switches come first in More layers')
   const accept = /<input [^>]*type="file" id="splat-file-input" accept="([^"]*)"/.exec(html)?.[1]
   assert(accept?.split(',').includes('.glb'), `the picker takes ${accept}`)
 })

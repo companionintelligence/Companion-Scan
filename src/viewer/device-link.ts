@@ -1,13 +1,7 @@
 /**
- * The rules of "Open on another device" (./device-entry.ts): this Place's editor address with no key on it, and what a
- * device that opens it gets.
- *
- * The link holds no key on purpose: a role link never expires (viewer.ts, buildQrDisclosure), and a code on a screen can
- * be photographed. So what the other device may do is what this server gives someone without one. That is asked, and said
- * under the code. With sign-in on, that device signs in first, and the code is offered only to someone signed in here.
- * The role links stay the Share menu's own entries, to copy.
+ * What a phone that scans into this place is handed: the scanner's address, whether it holds a key and what the server
+ * gives someone without one, which is asked.
  */
-import type { AddressReach } from '../agents/agent-setup.ts'
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { placeName, placeNamesIn, placeSearchOf } from '../shared/place-link.ts'
 import { worldSlugFrom } from './world-rules.ts'
@@ -37,21 +31,6 @@ function placeAddress(shareLink: string | undefined, pageSearch: string, fallbac
 }
 
 /**
- * The editor address for the Place on screen, with no key. A Place is named by `?project=`, any other world by `?world=`.
- */
-export function deviceEditorLink(shareLink: string | undefined, pageSearch: string, fallbackBase: string): string {
-  const { base, world, project } = placeAddress(shareLink, pageSearch, fallbackBase)
-  const query = new URLSearchParams()
-  if (project && world === `project-${project}`) {
-    query.set('project', project)
-  } else {
-    query.set('world', world)
-    if (project) query.set('project', project)
-  }
-  return `${base}/editor?${query.toString()}`
-}
-
-/**
  * The scanner address for the Place on screen, with no key: the Place's name and nothing else. `?project=` is what picks
  * the Place the scanner works in, and `?world=` is the world the scanner's live view meets the editor in (src/main.ts, the
  * room of the live feed; the editor's own room is the same world). A phone that is not signed in is asked to sign in there
@@ -71,43 +50,6 @@ export interface DeviceAccess {
   signedIn: boolean
   /** What a request with no key may do with this Place. `none`: not even see its 3D model. */
   keyless: 'change' | 'look' | 'none' | 'unknown'
-}
-
-export interface DeviceNote {
-  /** Whether the code and the link are offered. */
-  offer: boolean
-  tone: 'info' | 'check'
-  text: string
-}
-
-/**
- * What to say under the code, or why there is none. `reach` is who can open the link's address. `editLink` is whether
- * the Share menu has an Edit link to point to: it has none for someone who may not read this Place's share links.
- */
-export function deviceNote(access: DeviceAccess, reach: AddressReach, editLink: boolean): DeviceNote {
-  // Names and positions only: a keyless device may still be able to delete scans and Places.
-  const toChange = editLink ? 'use the Edit link above' : 'an Edit link is needed'
-  if (reach === 'this-computer') {
-    return { offer: false, tone: 'check', text: 'This address works only on this computer. Open the editor at the server\'s network or tailnet address, then come back here for a code.' }
-  }
-  if (access.signIn === 'on') {
-    if (!access.signedIn) {
-      return { offer: false, tone: 'check', text: 'Sign in with your Companion Account on this device first. The link holds no key, so it is only of use to someone who signs in.' }
-    }
-    // An account may edit every Place on the server (SSO-01), so signing in there is what lets that device change things.
-    return { offer: true, tone: 'info', text: 'On that device, open the link, then sign in with your Companion Account (Navigate > Connect account). Signed in, it can see the 3D model and change names and positions, as you can here.' }
-  }
-  if (access.signIn === 'off' && access.keyless === 'none') {
-    const instead = editLink ? 'Copy one of the links above instead.' : 'Use one of this place\'s own links instead.'
-    return { offer: false, tone: 'check', text: `This server shows the 3D model only with a key, and this link would hold none. ${instead}` }
-  }
-  if (access.signIn === 'off' && access.keyless === 'change') {
-    return { offer: true, tone: 'info', text: 'This server has no sign-in: anyone who can reach this address can open this place and change it.' }
-  }
-  if (access.signIn === 'off' && access.keyless === 'look') {
-    return { offer: true, tone: 'check', text: `The link holds no key, so names and positions cannot be changed with it. This server has no sign-in, though: anyone who can reach this address can still delete its scans and Places. To change names or positions there, ${toChange}.` }
-  }
-  return { offer: true, tone: 'check', text: 'The link holds no key. What the other device may do with it could not be checked.' }
 }
 
 /** What "Scan with a phone" gives: the address, whether it holds a key, and what to say about it. */

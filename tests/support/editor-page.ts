@@ -111,14 +111,18 @@ export async function openPlaceSettings(page: Page): Promise<void> {
   await unfold(page, '#picked-place')
 }
 
-/** The View menu, with Layers and its other parts open. `closeView` puts it away: it lies over the view and the panels. */
-export async function openView(page: Page): Promise<void> {
-  const menu = page.locator('#view-menu')
+/** Show, beside the tools, with More layers and its other parts open. `closeShow` puts it away: it lies over the view. */
+export async function openShow(page: Page): Promise<void> {
+  const menu = page.locator('#show-menu')
   if (!await menu.evaluate((element) => (element as HTMLDetailsElement).open)) await menu.locator('> summary').click()
-  await unfold(page, '#view-menu')
+  await expect(menu).toHaveJSProperty('open', true)
+  await unfold(page, '#show-menu')
 }
 
-export async function closeView(page: Page): Promise<void> {
-  await page.locator('#view-menu > summary').click()
-  await expect(page.locator('#view-menu')).toHaveJSProperty('open', false)
+export async function closeShow(page: Page): Promise<void> {
+  await page.locator('#show-menu > summary').click()
+  await expect(page.locator('#show-menu')).toHaveJSProperty('open', false)
 }
+
+/** One switch of Show, by the name it has in the code (`ShowKey`, src/viewer/show-menu.ts). */
+export const showSwitch = (page: Page, key: string) => page.locator(`#show-menu [data-show="${key}"]`)

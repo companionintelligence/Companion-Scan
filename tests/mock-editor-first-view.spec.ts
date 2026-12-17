@@ -6,6 +6,7 @@
  *   VITE_URL=https://localhost:5199 npx playwright test --project=chromium-mock mock-editor-first-view
  */
 import { test, expect, type Page } from '@playwright/test'
+import { closeShow, openShow, showSwitch } from './support/editor-page'
 import { openSampleHome, sampleHome, WINDOWS } from './support/sample-home'
 
 test.use({ serviceWorkers: 'block' })
@@ -47,8 +48,11 @@ test.describe('the first view', () => {
           const at = (await box.boundingBox())!
           expect(at.y + at.height).toBeLessThanOrEqual(dock.y)
         }
-        for (const id of ['path', 'frustums', 'detections', 'floor', 'grid']) await expect(page.locator(`#view-toggle-${id}`)).not.toBeChecked()
-        for (const id of ['points', 'labels']) await expect(page.locator(`#view-toggle-${id}`)).toBeChecked()
+        await openShow(page)
+        await expect(page.locator('[data-look="dots"]')).toHaveAttribute('aria-pressed', 'true')
+        for (const key of ['path', 'photos', 'surfaces', 'shapes', 'floorGrid', 'streetMap', 'marks', 'wires']) await expect(showSwitch(page, key), key).not.toBeChecked()
+        for (const key of ['things', 'names']) await expect(showSwitch(page, key), key).toBeChecked()
+        await closeShow(page)
 
         await page.locator('#room-plates button', { hasText: 'Living room' }).click()
         // Seven things: five names and two dots. The toy is one of the AI's guesses.
@@ -79,7 +83,7 @@ test.describe('the first view', () => {
     await expect(page.locator('#home-here h1')).toHaveText('Living room')
   })
 
-  test('a click in the whole home goes to the room, and Bounds draws every thing', async ({ page }) => {
+  test('a click in the whole home goes to the room and Shapes of things draws every one', async ({ page }) => {
     await sampleHome(page)
     await openSampleHome(page)
     // The middle of the Kitchen's table, which isn't drawn and has no mark.
@@ -87,9 +91,10 @@ test.describe('the first view', () => {
     await page.mouse.click(spot.x, spot.y)
     await expect(page.locator('#home-here h1')).toHaveText('Kitchen')
 
-    await page.locator('#btn-toggle-bounds').click()
+    await openShow(page)
+    await showSwitch(page, 'shapes').check()
     expect(await shapes(page)).toEqual(['TV', 'bed', 'coat rack', 'desk', 'fridge', 'lamp', 'plant', 'shelf', 'sofa', 'table', 'toy'])
-    await page.locator('#btn-toggle-bounds').click()
+    await showSwitch(page, 'shapes').uncheck()
     expect(await shapes(page)).toEqual([])
   })
 })

@@ -509,7 +509,7 @@ test('source shape: the editor draws the layer from its scan list, refresh and l
   assert.match(stitch, /if \(loaded\?\.loaded\) applyCompareStyle\(loaded\.root, style\)\n\s+host\.styled\?\.\(\)/)
   // The redraw may pass the hand-placement test after escHtml (WP-11b, src/viewer/placement-note.ts), and nothing else.
   assert.match(viewer, /escHtml,\n(?:\s+\(scan\) => isHandPlaced\([^\n]*\),\n)?  \)\n(?:\s+\/\/.*\n)?\s+frameReference\.sync\(\)\n\}/, 'when the scans\' meta is redrawn, which the world refresh does')
-  assert.match(viewer, /listEl\.prepend\(item\)[^]*?\n    \}\n    frameReference\.sync\(\)\n    updateHudInfo\(\)/, 'after a refresh brings new scans')
+  assert.match(viewer, /listEl\.prepend\(item\)[^]*?\n    \}\n    frameReference\.sync\(\)\n/, 'after a refresh brings new scans')
   assert.match(viewer, /stitch\?\.reapplyCompare\(\)\n  frameReference\.apply\(\)/, 'after the compare tools have reapplied theirs')
 
   const html = readFileSync(join(ROOT, 'viewer.html'), 'utf8')

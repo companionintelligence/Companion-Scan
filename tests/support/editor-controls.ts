@@ -7,7 +7,7 @@
  * A line ending in `*` stands for every control that starts that way.
  */
 import { expect, type Page } from '@playwright/test'
-import { openEditorTab, openPlaceSettings, openScanPanel, openThingPanel, openView, unfold } from './editor-page'
+import { openEditorTab, openPlaceSettings, openScanPanel, openShow, openThingPanel, unfold } from './editor-page'
 
 const menu = (id: string) => async (page: Page): Promise<void> => {
   await page.locator(`#${id} > summary`).click()
@@ -31,10 +31,20 @@ async function thingPanel(page: Page): Promise<void> {
 export const SCREENS = {
   'the editor as it opens': async () => {},
   'the place menu': menu('place-menu'),
-  View: openView,
-  'the map of places': async (page) => { await menu('view-menu')(page); await page.locator('#view-toggle-map').click() },
-  Navigate: menu('workspace-menu'),
-  Share: menu('share-menu'),
+  Show: async (page) => {
+    await openShow(page)
+    await page.locator('#show-scans').selectOption('ticked')
+  },
+  'the map of places': async (page) => {
+    await openShow(page)
+    await page.locator('[data-show="streetMap"]').click()
+  },
+  Help: menu('help-menu'),
+  Share: (page) => page.locator('#btn-share').click(),
+  'an answer to Find a thing': async (page) => {
+    await page.locator('#find-thing').fill('Sofa')
+    await expect(page.locator('#find-results [role="option"]').first()).toBeVisible()
+  },
   'Add a room': (page) => page.locator('#btn-add-room').click(),
   Things: (page) => openEditorTab(page, 'things'),
   Photos: (page) => openEditorTab(page, 'photos'),
@@ -61,8 +71,10 @@ export const SCREENS = {
     await page.locator('#project-place-type').selectOption('room')
     await page.locator('#georef-height-datum').selectOption('orthometric')
   },
-  'Measuring an area': (page) => page.locator('#btn-measure-area').click(),
-  Map: (page) => page.locator('#btn-schematic-map').click(),
+  'Measuring an area': async (page) => {
+    await page.locator('#btn-measure').click()
+    await page.locator('#measure-area').click()
+  },
 } satisfies Record<string, (page: Page) => Promise<void>>
 
 export type ScreenName = keyof typeof SCREENS
@@ -70,24 +82,38 @@ export type ScreenName = keyof typeof SCREENS
 /** What is on each screen. A pair is a control with another name or another place now: what it was, then what it is. */
 export const ON_SCREEN: Record<ScreenName, ReadonlyArray<string | readonly [was: string, now: string]>> = {
   'the editor as it opens': [
-    '#toolbar-project', 'summary: View', 'summary: Help', 'summary: Navigate', 'summary: Share',
+    '#toolbar-project', ['summary: View', '#show-menu > summary'], 'summary: Help', ['summary: Navigate', '#account-menu > summary'],
+    ['summary: Share', '#btn-share'], ['#view-filter-objects', '#find-thing'], ['#catalogue-search', '#find-thing'],
     ['#sidebar-collapse-btn', '#btn-panel'], ['#sidebar-reopen-tab', '#btn-panel'], '#tab-btn-things', '#tab-btn-photos',
-    '#btn-measure', '#btn-measure-area', '#btn-add-object', '#btn-reset-camera', '#btn-schematic-map', '#btn-toggle-*', '#btn-flush-tags',
+    '#btn-measure', '#btn-add-object', '#btn-reset-camera', ['#btn-schematic-map', '#btn-plan'], ['#schematic-map-add', '#btn-add-object'], ['#schematic-map-fit', '#btn-reset-camera'],
   ],
   'the place menu': ['#place-menu [data-place]', '#place-menu-settings'],
-  View: [
-    '#view-show-all', '#view-hide-all', '#view-toggle-*', '#view-filter-objects', '#view-mode-select', '#timeline-*',
-    'summary: Scene layers', '#layer-toggle-*', 'summary: Scan layers', 'summary: Previous reference', '#frame-previous-toggle',
+  Show: [
+    ['#view-toggle-points', '[data-look="dots"]'], ['#layer-toggle-points', '[data-look="dots"]'], ['#btn-toggle-cloud', '[data-look="dots"]'],
+    ['#view-toggle-mesh', '[data-look="model"]'], ['#layer-toggle-mesh', '[data-look="model"]'],
+    ['#view-toggle-path', '[data-show="path"]'], ['#layer-toggle-cameraPath', '[data-show="path"]'],
+    ['#view-toggle-frustums', '[data-show="photos"]'], ['#layer-toggle-cameraFrustums', '[data-show="photos"]'], ['#layer-toggle-rgbFrames', '[data-show="photos"]'],
+    ['#view-toggle-detections', '[data-show="shapes"]'], ['#layer-toggle-detections', '[data-show="shapes"]'], ['#btn-toggle-bounds', '[data-show="shapes"]'],
+    ['#view-toggle-floor', '[data-show="surfaces"]'], ['#layer-toggle-floor', '[data-show="surfaces"]'],
+    ['#view-toggle-labels', '[data-show="things"]'], ['#layer-toggle-labels', '[data-show="things"]'], ['#btn-toggle-labels', '[data-show="names"]'],
+    ['#view-toggle-grid', '[data-show="floorGrid"]'], ['#view-toggle-map', '[data-show="streetMap"]'], '#view-toggle-map-plane',
+    ['#view-toggle-anchors', '[data-show="marks"]'], ['#layer-toggle-anchor', '[data-show="marks"]'],
+    ['#view-mode-select', '#show-colour'], ['#timeline-start', '#show-scans'], ['#timeline-end', '#show-scans'],
+    ['summary: Scene layers', 'summary: More layers'], ['.scan-item input[type=checkbox]', '#show-ticks input'], 'summary: Scan layers', 'summary: Previous reference', '#frame-previous-toggle',
     'summary: Placed objects', '#panoptic-objects-toggle', 'summary: External splat', '#splat-url-input', '#btn-load-splat-url', '#splat-file-input',
   ],
   'the map of places': ['#geomap-close'],
-  Navigate: ['#editor-help-link'],
-  Share: ['#share-*'],
+  Help: ['#editor-help-link'],
+  Share: [
+    ['#share-entry-view', '#desk-sheets [role="radio"]'], ['#share-entry-comment', '#desk-sheets [role="radio"]'], ['#share-entry-edit', '#desk-sheets [role="radio"]'],
+    ['#share-entry-device', '#desk-sheets .fp-btn-pair button:last-child'], ['#share-agents', '#share-ask'],
+  ],
+  'an answer to Find a thing': [],
   'Add a room': ['#scan-place-link', '#webxr-link', ['#workspace-menu .copy-link-btn', '#add-room .copy-link-btn']],
-  Things: ['#catalogue-search'],
+  Things: [],
   Photos: ['#photos-filter'],
   Notes: ['#review-comment-*'],
-  'Scans of a room': ['#tab-btn-scans', '.scan-item', '.scan-item input[type=checkbox]', ['#btn-room-home', '#home-here button']],
+  'Scans of a room': ['#tab-btn-scans', '.scan-item', ['#btn-room-home', '#home-here button']],
   'A thing': [
     '#details-collapse-btn', ['#inspector-close', '#details-collapse-btn'], ['#edit-obj-rename', '#thing-rename'], ['#edit-rename-btn', '#thing-rename'],
     ['#edit-hide-object', '#thing-remove'], ['#details-delete', '#thing-remove'], ['#btn-move', '#thing-move'],
@@ -114,12 +140,11 @@ export const ON_SCREEN: Record<ScreenName, ReadonlyArray<string | readonly [was:
   'Place settings': [
     ['summary: Place location and heading', 'summary: On the map'], '#georef-*', 'summary: History', '#project-*',
   ],
-  'Measuring an area': ['#measure-area-*'],
-  Map: ['#schematic-map-*'],
+  'Measuring an area': [['#btn-measure-area', '#measure-area']],
 }
 
 /** In the editor, and shown once something more is there than the sample home has: what that is. */
-export const NEEDS: Readonly<Record<string, readonly string[]>> = {
+export const NEEDS: Readonly<Record<string, ReadonlyArray<string | readonly [was: string, now: string]>>> = {
   'a phone, with something picked': ['#details-reopen-tab'],
   'a build with live rooms': ['#btn-livefeed'],
   'a build with the place composer': ['#tab-btn-places'],
@@ -129,8 +154,10 @@ export const NEEDS: Readonly<Record<string, readonly string[]>> = {
     '#sa-link [type=submit]', '#sa-discard', 'summary: View overlays in AR', '#sa-vps', '#sa-first', '#sa-second', '#sa-ar',
   ],
   "a headset's tagged photos": ['[data-frame=*'],
+  'the corners of an area': [['#measure-area-close', '#measure-close'], ['#measure-area-undo', '#measure-undo'], ['#measure-area-clear', '#measure-clear']],
   'a job with choices of its own': ['#mask-*', '#grounded-sam2-prompt', '#object-mesh-*'],
   'a scan with LiDAR points or a splat': ['#scan-layers-*'],
+  'a scan with a 4D person in it, for its switch in Show': [['#layer-toggle-splat4d', '[data-show="person"]']],
   'a floor plan': ['#floor-plan-download-*'],
   'the Mac app': ['#btn-mac-splat-*', '#mac-splat-show'],
   'a trained splat': ['#splat-download-*'],
@@ -144,6 +171,13 @@ export const NEEDS: Readonly<Record<string, readonly string[]>> = {
 
 /** Taken away, with what does its work now. */
 export const GONE: Readonly<Record<string, string>> = {
+  '#view-show-all': 'Show, whose switches are few enough to see at once',
+  '#view-hide-all': 'Show, whose switches are few enough to see at once',
+  '#btn-flush-tags': 'Save in the top bar',
+  '#schematic-map-scope': 'Scans, in Show',
+  '#schematic-map-zoom-in': 'The wheel or two fingers, on Plan as in 3D',
+  '#schematic-map-zoom-out': 'The wheel or two fingers, on Plan as in 3D',
+  '#schematic-map-close': 'Plan again, or Esc',
   '#catalogue-label-filter': 'Find a thing, which looks in the names',
   '#catalogue-scan-filter': 'Things in a room, and the groups in the whole place',
   '#tab-btn-world': "Place settings, under the place's name and the page of a scan",

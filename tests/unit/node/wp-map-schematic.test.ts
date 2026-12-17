@@ -1,9 +1,8 @@
 /**
- * The schematic map (src/viewer/schematic-map.ts): plan axes, the frames of one and several scans, what is drawn from
- * the room planes, the server's plan and the estimated floor, refusals, footprints, hidden objects, clicks and the
- * escaped SVG. Also the editor's rules for the room planes (src/viewer/editor.ts, and the Add object tool's in
- * src/viewer/add-object-tool.ts), the map's wheel and pointer gestures (src/viewer/map-panel.ts) and the Floor plan
- * section's text for a plan drawn from planes (src/viewer/floor-plan-layer.ts).
+ * A scan's plan (src/viewer/schematic-map.ts): its axes and what is drawn from the room planes, the server's floor plan
+ * and the estimated floor and what is refused. Also the editor's rules for the room planes (src/viewer/editor.ts, and the
+ * Add a thing tool's in src/viewer/add-object-tool.ts) and the Floor plan section's text for a plan drawn from planes
+ * (src/viewer/floor-plan-layer.ts).
  *
  * The scan graphs are built by hand in the shape the scanner's export and the Unity app write (src/world/types.ts,
  * "Scene structure"; the build brief's wire conventions): `xr_plane` nodes with an `outline` in the scan frame, and
@@ -15,29 +14,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import {
-  buildSchematicMap,
   convexHull,
-  objectAt,
-  panView,
-  planPointAtPixel,
   planPointOf,
   readFloorPlanFile,
-  scaleBarMeters,
-  scanForPoint,
   scanMapData,
-  scanPointAt,
-  scanPointOf,
-  schematicMapSvg,
+  scanPlan,
   segmentOfOutline,
-  viewToFit,
-  zoomView,
-  type SchematicView,
 } from '../../../src/viewer/schematic-map.ts'
 import { SceneEditor } from '../../../src/viewer/editor.ts'
 import { floorPlanPanelView, floorPlanReadyText, floorPlanTool } from '../../../src/viewer/floor-plan-layer.ts'
 import { createUserObjectMarker, setObjectHidden } from '../../../src/viewer/object-edits.ts'
 import { AddObjectTool } from '../../../src/viewer/add-object-tool.ts'
-import { MapGestures, wheelZoomFactor } from '../../../src/viewer/map-panel.ts'
 import { sceneMeshesGroup, scenePlanesGroup } from '../../../src/export/scene-gltf.ts'
 import type { ScanProvenance } from '../../../src/shared/provenance.ts'
 import type { FloorPlanManifest, SceneMesh, ScenePlane } from '../../../src/world/types.ts'
@@ -60,16 +47,8 @@ function plane(label: string | null, outline: number[][], extra: Record<string, 
   return mesh
 }
 
-function detection(label: string, position: [number, number, number], extra: Record<string, unknown> = {}, size?: [number, number, number]): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(...(size ?? [0.5, 0.5, 0.5])), new THREE.MeshBasicMaterial())
-  mesh.name = `${label}_001`
-  mesh.position.set(...position)
-  mesh.userData = { label, objectType: 'detection', objectId: `scan-a:${label}_001:lod`, ...extra }
-  return mesh
-}
-
-/** A 4 x 3 m room: floor, one wall along the far side, a door, a table top, and three objects. */
-function roomScan(): { root: THREE.Group; sofa: THREE.Mesh; lamp: THREE.Mesh } {
+/** A 4 x 3 m room: floor, one wall along the far side, a door and a table top. */
+function roomScan(): THREE.Group {
   const root = new THREE.Group()
   root.userData = { scanId: 'scan-a', scope: 'scan-root', floorY: 0 }
   const planes = new THREE.Group()
@@ -88,60 +67,35 @@ function roomScan(): { root: THREE.Group; sofa: THREE.Mesh; lamp: THREE.Mesh } {
   planes.add(side)
   root.add(planes)
 
-  const detections = new THREE.Group()
-  detections.name = 'detections'
-  const sofa = detection('sofa', [2, 0.4, -1.5], {
-    origin: 'scene',
-    obb: { center: { x: 2, y: 0.4, z: -1.5 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, size: { x: 2, y: 0.8, z: 0.9 }, basis: 'scene-volume' },
-    facts: { lengthMm: 2000, widthMm: 900, heightMm: 800, colors: ['grey'] },
-    factSources: { lengthMm: 'measured', widthMm: 'measured', heightMm: 'measured', colors: 'vision' },
-  }, [2, 0.8, 0.9])
-  const lamp = detection('lamp', [3.5, 0.2, -0.5], { placeholder: true, dimensionsEstimated: true })
-  const hidden = detection('chair', [1, 0.3, -1])
-  hidden.userData['hidden'] = true
-  // A Unity-style node with no mesh: an empty node with extras and an obb turned 45 degrees.
-  const crate = new THREE.Group()
-  crate.position.set(0.5, 0.25, -0.5)
-  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 4)
-  crate.userData = {
-    label: 'crate', objectType: 'detection', objectId: 'scan-a:crate_001:lod',
-    obb: { center: { x: 0.5, y: 0.25, z: -0.5 }, rotation: { x: q.x, y: q.y, z: q.z, w: q.w }, size: { x: Math.SQRT2 * 0.2, y: 0.5, z: Math.SQRT2 * 0.2 }, basis: 'bbox-at-distance' },
-  }
-  detections.add(sofa, lamp, hidden, crate)
-  root.add(detections)
-  return { root, sofa, lamp }
+  return root
 }
 
 // ─── Axes ───────────────────────────────────────────────────────────────────
 
-test('plan axes are (x, -z) of the scan frame, and back at a given height', () => {
+test('plan axes are (x, -z) of the scan frame', () => {
   assert.deepEqual(planPointOf({ x: 1.5, y: 0.7, z: -2 }), { u: 1.5, v: 2 })
-  assert.deepEqual(scanPointOf({ u: 1.5, v: 2 }, 0.1), { x: 1.5, y: 0.1, z: -2 })
 })
 
 // ─── One scan ───────────────────────────────────────────────────────────────
 
 test('the room planes become floors, walls, doors and raised surfaces; a wall with only a polygon goes through its pose', () => {
-  const data = scanMapData(roomScan().root)
+  const data = scanMapData(roomScan())
   const kinds = data.planes.map((p) => p.kind).sort()
   assert.deepEqual(kinds, ['door', 'floor', 'raised', 'wall', 'wall'])
   assert.equal(data.floorY, 0)
-  const map = buildSchematicMap([{ scanId: 'scan-a', name: 'Living room', data }])
-  assert.equal(map.floors.length, 1)
-  assert.equal(map.floors[0]!.source, 'planes')
-  assert.equal(map.raised.length, 1)
-  assert.equal(map.openings.length, 1)
-  assert.equal(map.openings[0]!.kind, 'door')
-  assert.equal(map.walls.length, 2)
-  const far = map.walls.find((w) => Math.abs(w.a.v - 3) < 1e-6 && Math.abs(w.b.v - 3) < 1e-6)!
+  const plan = scanPlan(data)
+  assert.equal(plan.floors.length, 1)
+  assert.deepEqual(plan.openings.map(({ kind }) => kind), ['door'])
+  assert.equal(plan.walls.length, 2)
+  const far = plan.walls.find(([a, b]) => Math.abs(a.v - 3) < 1e-6 && Math.abs(b.v - 3) < 1e-6)!
   assert.ok(far, 'the far wall lies at v = 3 (z = -3)')
-  close(Math.min(far.a.u, far.b.u), 0)
-  close(Math.max(far.a.u, far.b.u), 4)
-  const side = map.walls.find((w) => Math.abs(w.a.u) < 1e-6 && Math.abs(w.b.u) < 1e-6)!
+  close(Math.min(far[0].u, far[1].u), 0)
+  close(Math.max(far[0].u, far[1].u), 4)
+  const side = plan.walls.find(([a, b]) => Math.abs(a.u) < 1e-6 && Math.abs(b.u) < 1e-6)!
   assert.ok(side, 'the polygon-only wall lies at u = 0')
-  close(Math.min(side.a.v, side.b.v), 0)
-  close(Math.max(side.a.v, side.b.v), 3)
-  assert.deepEqual(map.notes, [])
+  close(Math.min(side[0].v, side[1].v), 0)
+  close(Math.max(side[0].v, side[1].v), 3)
+  assert.equal(plan.refused, false)
 })
 
 test('an untagged horizontal plane on the floor is floor; above it, a raised surface', () => {
@@ -153,75 +107,6 @@ test('an untagged horizontal plane on the floor is floor; above it, a raised sur
   )
   const data = scanMapData(root)
   assert.deepEqual(data.planes.map((p) => p.kind), ['floor', 'raised'])
-})
-
-test('objects are placed in the scan frame, whatever the scan root\'s own placement', () => {
-  const { root } = roomScan()
-  root.position.set(50, 2, -7)
-  root.rotation.y = 1.1
-  const data = scanMapData(root)
-  const sofa = data.objects.find((o) => o.label === 'sofa')!
-  close(sofa.position.x, 2)
-  close(sofa.position.y, 0.4)
-  close(sofa.position.z, -1.5)
-  assert.equal(sofa.origin, 'scene')
-  assert.equal(sofa.factsLine, '2 × 0.9 × 0.8 m · grey')
-})
-
-test('a box sized from an obb draws its footprint, a measured one solid; a placeholder box draws a marker only', () => {
-  const map = buildSchematicMap([{ scanId: 'scan-a', name: 'Room', data: scanMapData(roomScan().root) }])
-  const sofa = map.objects.find((o) => o.label === 'sofa')!
-  assert.equal(sofa.measured, true)
-  const us = sofa.footprint!.map((p) => p.u)
-  const vs = sofa.footprint!.map((p) => p.v)
-  close(Math.min(...us), 1)
-  close(Math.max(...us), 3)
-  close(Math.min(...vs), 1.05)
-  close(Math.max(...vs), 1.95)
-  const lamp = map.objects.find((o) => o.label === 'lamp')!
-  assert.equal(lamp.footprint, undefined)
-  // The crate has no mesh: its footprint comes from the obb, turned 45 degrees, and it is an estimate.
-  const crate = map.objects.find((o) => o.label === 'crate')!
-  assert.equal(crate.measured, false)
-  assert.equal(crate.footprint!.length, 4)
-  const dist = crate.footprint!.map((p) => Math.hypot(p.u - 0.5, p.v - 0.5))
-  for (const d of dist) close(d, 0.2, 1e-6)
-  const svg = schematicMapSvg(map, { widthPx: 400, heightPx: 300, ...viewToFit(map.bounds, 400, 300) })
-  assert.match(svg, /data-object-id="scan-a:crate_001:lod"[^>]*>(?:(?!<\/g>).)*stroke-dasharray/s, 'an estimated footprint is dashed')
-})
-
-test('a moved object\'s footprint follows the box the 3D view draws, not the obb it was exported with', () => {
-  const { root, sofa } = roomScan()
-  sofa.position.x += 1
-  const moved = buildSchematicMap([{ scanId: 'scan-a', name: 'Room', data: scanMapData(root) }]).objects.find((o) => o.label === 'sofa')!
-  close(Math.min(...moved.footprint!.map((p) => p.u)), 2)
-})
-
-test('hidden objects are left off the map, and so is an object hidden as a whole', () => {
-  const { root, lamp } = roomScan()
-  let labels = scanMapData(root).objects.map((o) => o.label).sort()
-  assert.deepEqual(labels, ['crate', 'lamp', 'sofa'])
-  setObjectHidden(lamp, true)
-  labels = scanMapData(root).objects.map((o) => o.label).sort()
-  assert.deepEqual(labels, ['crate', 'sofa'])
-})
-
-test('an object added by hand is on the map as a marker of its own shape', () => {
-  const { root } = roomScan()
-  root.add(createUserObjectMarker({ targetId: 'scan-a:user-1', scanId: 'scan-a', label: 'mug', position: { x: 3.4, y: 0.75, z: -2.4 }, patchId: 'p', createdAt: '' }))
-  const map = buildSchematicMap([{ scanId: 'scan-a', name: 'Room', data: scanMapData(root) }])
-  const mug = map.objects.find((o) => o.label === 'mug')!
-  assert.equal(mug.origin, 'user')
-  assert.deepEqual(mug.at, { u: 3.4, v: 2.4 })
-  const svg = schematicMapSvg(map, { widthPx: 400, heightPx: 300, ...viewToFit(map.bounds, 400, 300) })
-  assert.match(svg, /data-object-id="scan-a:user-1"[^>]*data-origin="user"/)
-})
-
-test('the bounds take in an object outside the walls', () => {
-  const { root } = roomScan()
-  root.add(detection('bike', [9, 0.5, 4]))
-  const map = buildSchematicMap([{ scanId: 'scan-a', name: 'Room', data: scanMapData(root) }])
-  assert.ok(map.bounds!.maxU >= 9 && map.bounds!.minV <= -4)
 })
 
 // ─── The server's plan and the fallbacks ────────────────────────────────────
@@ -243,30 +128,24 @@ test('a plan file is read defensively: worker-schema walls and rooms, openings b
   assert.equal(readFloorPlanFile(null), null)
 })
 
-test('a scan with no planes takes the walls and room of its floor plan, in its own frame', () => {
-  const root = new THREE.Group()
-  root.add(detection('chair', [2, 0.4, -1]))
-  const map = buildSchematicMap([{ scanId: 'scan-a', name: 'Kitchen', data: scanMapData(root), plan: readFloorPlanFile(WORKER_PLAN) }])
-  assert.equal(map.walls.length, 2)
-  assert.ok(map.walls.every((w) => w.source === 'plan'))
-  assert.equal(map.floors[0]!.source, 'plan')
-  assert.equal(map.openings.length, 2)
-  assert.match(map.notes.join(' '), /walls from the floor-plan job/)
+test('a scan with no planes takes the walls, the rooms and the openings of its floor plan', () => {
+  const plan = scanPlan(scanMapData(new THREE.Group()), readFloorPlanFile(WORKER_PLAN))
+  assert.equal(plan.walls.length, 2)
+  assert.deepEqual(plan.floors, [[{ u: 0, v: 0 }, { u: 4, v: 0 }, { u: 4, v: 3 }, { u: 0, v: 3 }]])
+  assert.deepEqual(plan.openings.map(({ kind }) => kind), ['door', 'window'])
 })
 
-test('a scan with wall planes does not draw its plan\'s walls a second time', () => {
-  const map = buildSchematicMap([{ scanId: 'scan-a', name: 'Room', data: scanMapData(roomScan().root), plan: readFloorPlanFile({ ...WORKER_PLAN, tool: 'scene-planes' }) }])
-  assert.ok(map.walls.every((w) => w.source === 'planes'))
+test('a scan with wall planes does not draw its floor plan\'s walls a second time', () => {
+  const data = scanMapData(roomScan())
+  assert.deepEqual(scanPlan(data, readFloorPlanFile({ ...WORKER_PLAN, tool: 'scene-planes' })).walls, scanPlan(data).walls)
 })
 
-test('a plan in the point cloud\'s own frame is refused, with a note', () => {
-  const root = new THREE.Group()
-  const map = buildSchematicMap([{ scanId: 'scan-a', name: 'Kitchen', data: scanMapData(root), plan: readFloorPlanFile({ ...WORKER_PLAN, frame: 'cloud', units: 'cloud' }) }])
-  assert.equal(map.walls.length, 0)
-  assert.match(map.notes[0]!, /Kitchen: its floor plan is in the point cloud's own frame/)
+test('a floor plan in the point cloud\'s own frame is refused', () => {
+  const plan = scanPlan(scanMapData(new THREE.Group()), readFloorPlanFile({ ...WORKER_PLAN, frame: 'cloud', units: 'cloud' }))
+  assert.deepEqual(plan, { floors: [], walls: [], openings: [], refused: true })
 })
 
-test('with no planes and no plan, the estimated floor quad is the dashed fallback', () => {
+test('with no planes and no floor plan the floor is the estimated one, the area the scan covers', () => {
   const root = new THREE.Group()
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(5, 4), new THREE.MeshBasicMaterial())
   floor.rotation.x = -Math.PI / 2
@@ -275,173 +154,15 @@ test('with no planes and no plan, the estimated floor quad is the dashed fallbac
   root.add(floor)
   const data = scanMapData(root)
   close(data.floorY!, -1.2)
-  const map = buildSchematicMap([{ scanId: 'scan-a', name: 'Hall', data }])
-  assert.equal(map.floors.length, 1)
-  assert.equal(map.floors[0]!.source, 'estimated')
-  const us = map.floors[0]!.points.map((p) => p.u)
+  const plan = scanPlan(data)
+  assert.equal(plan.floors.length, 1)
+  const us = plan.floors[0]!.map((p) => p.u)
   close(Math.min(...us), -1.5)
   close(Math.max(...us), 3.5)
-  assert.match(map.notes[0]!, /dashed outline is the area the scan covers/)
-  assert.match(schematicMapSvg(map, { widthPx: 300, heightPx: 300, ...viewToFit(map.bounds, 300, 300) }), /data-source="estimated"[^>]*stroke-dasharray/)
 })
 
-// ─── Several scans, and where a click lands ─────────────────────────────────
-
-test('several scans are drawn through each root\'s placement, and a map point goes back to its scan\'s floor', () => {
-  const a = scanMapData(roomScan().root)
-  const placement = new THREE.Matrix4().compose(new THREE.Vector3(10, 0, -5), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2), new THREE.Vector3(1, 1, 1))
-  const map = buildSchematicMap([
-    { scanId: 'scan-a', name: 'A', data: a },
-    { scanId: 'scan-b', name: 'B', data: a, toMap: placement.elements },
-  ])
-  const sofaA = map.objects.find((o) => o.scanId === 'scan-a' && o.label === 'sofa')!
-  const sofaB = map.objects.find((o) => o.scanId === 'scan-b' && o.label === 'sofa')!
-  const expected = new THREE.Vector3(2, 0.4, -1.5).applyMatrix4(placement)
-  close(sofaB.at.u, expected.x)
-  close(sofaB.at.v, -expected.z)
-  assert.notDeepEqual(sofaA.at, sofaB.at)
-
-  const scanB = map.scans.find((s) => s.scanId === 'scan-b')!
-  const back = scanPointAt(scanB, sofaB.at)!
-  close(back.x, 2)
-  close(back.z, -1.5)
-  close(back.y, 0, 1e-9)
-})
-
-test('a new object goes into the preferred scan, else the scan whose floor holds the point', () => {
-  const a = scanMapData(roomScan().root)
-  const map = buildSchematicMap([
-    { scanId: 'scan-a', name: 'A', data: a },
-    { scanId: 'scan-b', name: 'B', data: a, toMap: new THREE.Matrix4().makeTranslation(20, 0, 0).elements },
-  ])
-  assert.equal(scanForPoint(map, { u: 21, v: 1 }, null)?.scanId, 'scan-b')
-  assert.equal(scanForPoint(map, { u: 1, v: 1 }, null)?.scanId, 'scan-a')
-  assert.equal(scanForPoint(map, { u: 1, v: 1 }, 'scan-b')?.scanId, 'scan-b')
-})
-
-test('a click finds the marker under it, else the smallest footprint holding it, else nothing', () => {
-  const map = buildSchematicMap([{ scanId: 'scan-a', name: 'Room', data: scanMapData(roomScan().root) }])
-  assert.equal(objectAt(map, { u: 3.5, v: 0.52 }, 0.1)?.label, 'lamp')
-  assert.equal(objectAt(map, { u: 1.2, v: 1.2 }, 0.1)?.label, 'sofa', 'inside the sofa footprint, away from its marker')
-  assert.equal(objectAt(map, { u: 3.9, v: 2.9 }, 0.1), null)
-})
 
 // ─── The view and the SVG ───────────────────────────────────────────────────
-
-test('the view fits the map, and pixel, zoom and pan round-trip', () => {
-  const map = buildSchematicMap([{ scanId: 'scan-a', name: 'Room', data: scanMapData(roomScan().root) }])
-  const view: SchematicView = { widthPx: 400, heightPx: 300, ...viewToFit(map.bounds, 400, 300) }
-  const mid = planPointAtPixel(view, 200, 150)
-  close(mid.u, view.centerU)
-  close(mid.v, view.centerV)
-  const corner = planPointAtPixel(view, 37, 52)
-  const zoomed = zoomView(view, 2, 37, 52)
-  const after = planPointAtPixel(zoomed, 37, 52)
-  close(after.u, corner.u)
-  close(after.v, corner.v)
-  close(zoomed.metersPerPx, view.metersPerPx / 2)
-  const panned = panView(view, 40, -20)
-  const p = planPointAtPixel(panned, 240, 130)
-  close(p.u, mid.u)
-  close(p.v, mid.v)
-  // An empty map still has a view.
-  assert.ok(viewToFit(null, 400, 300).metersPerPx > 0)
-})
-
-test('the wheel zooms by how far it moved, so a trackpad\'s many small events do not jump to the limit; a sideways swipe does not zoom', () => {
-  // A mouse wheel's notch (100 px) zooms about as much as the + and − buttons.
-  const notch = wheelZoomFactor({ deltaY: -100, deltaMode: 0, ctrlKey: false })!
-  assert.ok(notch > 1.15 && notch < 1.3, `${notch}`)
-  close(wheelZoomFactor({ deltaY: 100, deltaMode: 0, ctrlKey: false })!, 1 / notch)
-  // A trackpad scroll: 40 events of 3 px. Each zooms a little, and together far less than 40 notches would.
-  const view: SchematicView = { widthPx: 400, heightPx: 300, centerU: 0, centerV: 0, metersPerPx: 0.01 }
-  let scrolled = view
-  for (let i = 0; i < 40; i++) scrolled = zoomView(scrolled, wheelZoomFactor({ deltaY: -3, deltaMode: 0, ctrlKey: false })!, 200, 150)
-  assert.ok(scrolled.metersPerPx > 0.005 && scrolled.metersPerPx < 0.01, `${scrolled.metersPerPx}`)
-  assert.ok(scrolled.metersPerPx > 0.0005, 'nowhere near the zoom limit')
-  // A pinch on a trackpad (ctrlKey) zooms more per pixel; lines and pages count as their pixels.
-  assert.ok(wheelZoomFactor({ deltaY: -10, deltaMode: 0, ctrlKey: true })! > wheelZoomFactor({ deltaY: -10, deltaMode: 0, ctrlKey: false })!)
-  close(wheelZoomFactor({ deltaY: 3, deltaMode: 1, ctrlKey: false })!, wheelZoomFactor({ deltaY: 48, deltaMode: 0, ctrlKey: false })!)
-  assert.ok(wheelZoomFactor({ deltaY: 5000, deltaMode: 2, ctrlKey: false })! >= 0.5, 'one event zooms at most twice either way')
-  assert.equal(wheelZoomFactor({ deltaY: 0, deltaMode: 0, ctrlKey: false }), null, 'a sideways swipe (deltaX only) does not zoom out')
-})
-
-test('map pointers are tracked by id: one drags or clicks, two pinch about their midpoint, and a second finger never pans by the gap', () => {
-  const view: SchematicView = { widthPx: 400, heightPx: 300, centerU: 0, centerV: 0, metersPerPx: 0.01 }
-  // A click: down and up within the tolerance moves nothing.
-  const click = new MapGestures()
-  click.down(1, 100, 100, 6)
-  assert.equal(click.move(1, 103, 101, view), null)
-  assert.equal(click.up(1, 103, 101), true)
-  // A drag pans with the pointer, from where it went down, and is not a click.
-  const drag = new MapGestures()
-  drag.down(1, 100, 100, 6)
-  const dragged = drag.move(1, 140, 80, view)!
-  close(dragged.centerU, view.centerU - 40 * view.metersPerPx)
-  close(dragged.centerV, view.centerV - 20 * view.metersPerPx)
-  assert.equal(drag.up(1, 140, 80), false)
-
-  // Two fingers 100 px apart about (200, 150). The plan point under the midpoint stays under it as they spread.
-  const pinch = new MapGestures()
-  pinch.down(1, 150, 150, 12)
-  pinch.down(2, 250, 150, 12)
-  const anchor = planPointAtPixel(view, 200, 150)
-  let current = view
-  // The fingers' moves arrive one at a time, alternating: each spreads its own finger 25 px.
-  current = pinch.move(1, 125, 150, current) ?? current
-  current = pinch.move(2, 275, 150, current) ?? current
-  close(current.metersPerPx, view.metersPerPx / 1.5, 1e-9)
-  const after = planPointAtPixel(current, 200, 150)
-  close(after.u, anchor.u, 1e-9)
-  close(after.v, anchor.v, 1e-9)
-  // Alternating moves that keep the gap and the midpoint leave the view where it is: no swing by the gap between them.
-  const held = pinch.move(1, 125, 150, current)!
-  close(held.centerU, current.centerU, 1e-9)
-  close(held.centerV, current.centerV, 1e-9)
-  // Both fingers move 30 px down together: the view pans with them, at the same zoom.
-  let panned = pinch.move(1, 125, 180, current)!
-  panned = pinch.move(2, 275, 180, panned)!
-  close(panned.metersPerPx, current.metersPerPx, 1e-9)
-  close(panned.centerV, current.centerV + 30 * current.metersPerPx, 1e-9)
-  // One finger lifts: no click, and the other one drags on from where it is, without a jump.
-  assert.equal(pinch.up(2, 275, 180), false)
-  const onward = pinch.move(1, 135, 180, panned)!
-  close(onward.centerU, panned.centerU - 10 * panned.metersPerPx, 1e-9)
-  assert.equal(pinch.up(1, 135, 180), false, 'a press a second finger joined is not a click')
-  // A cancelled pointer is forgotten.
-  const cancelled = new MapGestures()
-  cancelled.down(7, 10, 10, 6)
-  cancelled.cancel(7)
-  assert.equal(cancelled.up(7, 10, 10), false)
-  assert.equal(cancelled.move(7, 50, 50, view), null)
-})
-
-test('the scale bar is a round length that fits', () => {
-  assert.equal(scaleBarMeters(0.01, 96), 0.5)
-  assert.equal(scaleBarMeters(0.02, 96), 1)
-  assert.equal(scaleBarMeters(0.05, 96), 2)
-  assert.equal(scaleBarMeters(0.2, 96), 10)
-})
-
-test('every label and id in the SVG is escaped', () => {
-  const root = new THREE.Group()
-  root.add(detection('<img src=x onerror=alert(1)>', [0, 0, -1], { objectId: 'id"><script>x</script>', facts: { colors: ['<b>red</b>'] } }))
-  const map = buildSchematicMap([{ scanId: 'scan-"a"', name: '<i>room</i>', data: scanMapData(root) }])
-  const svg = schematicMapSvg(map, { widthPx: 300, heightPx: 200, ...viewToFit(map.bounds, 300, 200) }, '<Map> & "plan"')
-  assert.ok(!svg.includes('<img'), 'no raw tag from a label')
-  assert.ok(!svg.includes('<script>'), 'no raw tag from an id')
-  assert.ok(!svg.includes('<b>'), 'no raw tag from a fact')
-  assert.ok(svg.includes('&lt;img src=x onerror=alert(1)&gt;'))
-  assert.ok(svg.includes('data-object-id="id&quot;&gt;&lt;script&gt;x&lt;/script&gt;"'))
-  assert.ok(svg.includes('&lt;Map&gt; &amp; &quot;plan&quot;'))
-  assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"'))
-})
-
-test('the selected object is drawn with a ring', () => {
-  const map = buildSchematicMap([{ scanId: 'scan-a', name: 'Room', data: scanMapData(roomScan().root) }])
-  const view: SchematicView = { widthPx: 400, heightPx: 300, ...viewToFit(map.bounds, 400, 300), selectedId: 'scan-a:sofa_001:lod' }
-  assert.match(schematicMapSvg(map, view), /class="map-object is-selected" data-object-id="scan-a:sofa_001:lod"/)
-})
 
 test('geometry helpers: a hull, and a vertical outline as one segment', () => {
   const hull = convexHull([{ u: 0, v: 0 }, { u: 1, v: 0 }, { u: 0.5, v: 0.2 }, { u: 1, v: 1 }, { u: 0, v: 1 }])

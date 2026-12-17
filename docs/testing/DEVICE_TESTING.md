@@ -734,7 +734,7 @@ npm run test:ios-sim -- --device "iPhone 17 Pro" --out /tmp/ios-sim-shots --keep
 
 `scripts/ios-sim-smoke.mjs` starts a mock API server and the editor over plain HTTP (`vite.http.config.ts`) on free ports,
 seeds eight test homes, boots the simulator if it is not already booted, and opens the editor in Safari. It waits until
-the page is drawn, then taps Help, View, Share and Navigate in turn. For each it takes a screenshot and prints one row:
+the page is drawn, then taps More and Share in turn. For each it takes a screenshot and prints one row:
 the menu, whether it **opened**, whether it **drew**, the share of the area under the top bar that changed, and the
 screenshot's path. It exits 1 if any menu does not draw, and 2, with the install command, when `xcrun`, AXe or the
 simulator is missing. `--device` takes a simulator's name or UDID (default: the booted iPhone, else iPhone 17 Pro; with
@@ -753,14 +753,14 @@ a label under the bar that was not there with the menus closed. A row that reads
 menu. Two screenshots of the closed editor must agree, or the script reports that the scene was moving and gives no
 verdict.
 
-What it proves: that in Safari on this simulator's iOS, on this Mac's graphics, each menu's panel reaches the screen. What
+What it proves: that in Safari on this simulator's iOS, on this Mac's graphics, each of the two reaches the screen. What
 it does not prove: anything about a physical phone, whose Safari, GPU and browser bars differ; the editor's other
 controls; the iPad layout; or Chrome on Android. It looks for the menu buttons on one row near the top of an iPhone
 screen and does not scroll the bar, so on a narrow iPhone it may report that a button was not found.
 
 Time: a fresh simulator and a first page load took 40 to 90 seconds on a busy Mac, and a whole run about four minutes. The
 script waits up to a minute for a just-booted simulator to take input and up to two and a half minutes for the page. Leave
-the port to the script. Once, a run on a port that an earlier run had used reported all four menus as not drawn with the fix
+the port to the script. Once, a run on a port that an earlier run had used reported every menu as not drawn with the fix
 in place, and the same code on a new port drew them. The cause was not found; the simulator's Safari may have kept a page
 from before the source changed. A "not drawn" row is worth one repeat, on another port, before it is believed.
 

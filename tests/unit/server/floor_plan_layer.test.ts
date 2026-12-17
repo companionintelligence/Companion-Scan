@@ -3,8 +3,8 @@
  * says for each answer a read can give (src/viewer/artifact-read.ts). The responses are the ones the Scan server gives:
  * a JSON 404 from the artifact route for a plan that is not there, Hono's text 404 for a path no route matches.
  *
- * And where the section sits: in the Layers tab, as a tool of its own, while the View menu keeps its six layers. The
- * plan is not scene geometry, so it is not a seventh layer (the module's header says why).
+ * And where the section sits: under Advanced on a scan's page, as a tool of its own, with its files under Download. The
+ * plan is not scene geometry, so it is not a layer of Show (the module's header says why).
  *
  * And the DXF download (src/viewer/floor-plan-dxf-link.ts): it follows the JSON download, and is offered only when the
  * plan's manifest names a DXF.
@@ -180,7 +180,7 @@ test('no plan, a skip, a failure and an unreadable answer each say so, and offer
   assertStringIncludes(denied.status, 'not allowed to read this scan\'s floor plan')
 })
 
-test('the section is under Advanced on a scan\'s page, its files under Download and the View menu keeps its six layers', async () => {
+test('the section is under Advanced on a scan\'s page and its files under Download', async () => {
   const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
   const advanced = html.slice(html.indexOf('id="scan-advanced"'), html.indexOf('id="picked-photo"'))
   const section = advanced.slice(advanced.indexOf('id="floor-plan-section"'), advanced.indexOf('id="sensenova-section"'))
@@ -194,8 +194,6 @@ test('the section is under Advanced on a scan\'s page, its files under Download 
   }
   const layer = await fs.readFile(new URL('../../../src/viewer/floor-plan-layer.ts', import.meta.url), 'utf8')
   assert(layer.includes("\nimport './floor-plan-dxf-link.ts'\n"), 'the layer viewer.ts imports starts the DXF link')
-  const viewLayers = [...html.matchAll(/data-view-layer="([a-zA-Z]+)"/g)].map((m) => m[1])
-  assertEquals(viewLayers, ['cameraTrail', 'scannedImages', 'detectedObjects', 'hitPoints', 'planes', 'splats'])
 })
 
 /** An `<a>` as the follower sees one. */

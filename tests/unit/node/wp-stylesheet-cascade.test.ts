@@ -149,9 +149,6 @@ test('the native camera canvas is placed by a rule that outranks the scan page\'
 })
 
 test('the classes the code sets where it used to write an inline style have the rules that style had', () => {
-  // src/viewer/shell-menu.ts: textAlign left and cursor pointer (a button centres its text and keeps the arrow, a link does neither).
-  assert.match(declarationsOf('.page-viewer .workspace-menu-button'), /text-align:\s*left/)
-  assert.match(declarationsOf('.page-viewer .workspace-menu-button'), /cursor:\s*pointer/)
   // src/viewer/job-row.ts: min-width 0, so a long outcome is cut off in the row's column, not the row.
   assert.match(declarationsOf('.page-viewer .viewer-job-row-main'), /min-width:\s*0\b/)
   // src/viewer/mac-splat-panel.ts: flex 1, so Cancel fills the row when Solve is hidden.

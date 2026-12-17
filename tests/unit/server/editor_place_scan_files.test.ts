@@ -174,7 +174,7 @@ test('the desktop editor reads every scan file through the rule, and nothing els
   assertMatch(editor, /function fetchScanFile\(path: string, init\?: RequestInit\): Promise<Response> \{\n  return requestScanFile\(path, \(through\) => fetch\(withAccessToken\(through\), init\), scanAccess, \(\) => \{ scansRefused = true \}\)\n\}/)
   assertMatch(editor, /function scanFileUrl\(path: string\): string \{\n  return withAccessToken\(scanFilePath\(path, scanAccess\(\)\)\)\n\}/)
   for (const [what, pattern] of [
-    ['the trained splat\'s manifest, state and files, through the fetcher and the URL SparkJS is given', /\(url\) => fetchScanFile\(url, \{ cache: 'no-cache' \}\),\n\s*scanFileUrl,\n\s*\{ place: splatPlace\(\) \}/],
+    ['the trained splat\'s manifest, state and files, through the fetcher and the URL SparkJS is given', /fetchScanSplatLayer\(scan, \(url\) => fetchScanFile\(url, \{ cache: 'no-cache' \}\), scanFileUrl, \{ place: splatPlace\(\) \}\)/],
     ['the splat state on selection', /const resp = await fetchScanFile\(splatManifestUrl\(scan\)\)/],
     ['the floor plan manifest, in the panel and on the room map', /readFloorPlanManifest\(scan, \(url\) => fetchScanFile\(url, \{ cache: 'no-cache' \}\)\)/],
     ['the floor plan file', /readArtifact<unknown>\(floorPlanJsonUrl\(scan, manifest\.value\.createdAt \|\| 'ok'\), \(url\) => fetchScanFile\(url\)\)/],

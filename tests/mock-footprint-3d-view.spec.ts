@@ -139,7 +139,7 @@ async function shareLinks(page: Page, status = 200): Promise<void> {
 }
 
 /** The editor on the living room's scan, as Look around in 3D opens it, once the room is drawn. */
-async function openView(page: Page, extra = ''): Promise<void> {
+async function openShow(page: Page, extra = ''): Promise<void> {
   await page.goto(`/editor?project=home&scan=s-living${extra}`)
   await expect(page.locator('#room-view')).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('#room-view-opening')).toBeHidden({ timeout: 60_000 })
@@ -188,7 +188,7 @@ test.describe('The 3D view of a room', () => {
 
   test('A19: a thing is its name, with no box or stand-in model drawn; moving one draws its box until it is done', async ({ page }) => {
     await scanServer(page)
-    await openView(page, '&mock=editor')
+    await openShow(page, '&mock=editor')
     await expect(page.locator('.label3d:not(.is-hidden)')).toHaveCount(THINGS.length, { timeout: 15_000 })
     // What a camera draws is on layer 0. The editor's measure hook reaches the scene.
     const drawn = () => page.evaluate(() => {
@@ -222,7 +222,7 @@ test.describe('The 3D view of a room', () => {
       id: `book-${i}`, label: 'book', confidence: 0.9, size: [0.1, 0.2, 0.1], at: [-1.5 + i * 0.02, 0.9, 0.2],
     }))
     await scanServer(page, roomGlb([...THINGS, ...books]))
-    await openView(page)
+    await openShow(page)
     const bubble = page.locator('.room-view-bubble', { hasText: '6' })
     await expect(bubble).toHaveCount(1, { timeout: 15_000 })
     await expect(bubble).toHaveAttribute('aria-label', '6 things here')
@@ -247,7 +247,7 @@ test.describe('The 3D view of a room', () => {
 
   test('A19: a drag that starts on a name turns the view and opens nothing', async ({ page }) => {
     await scanServer(page)
-    await openView(page)
+    await openShow(page)
     const mark = page.locator('.label3d:not(.is-hidden)', { hasText: 'Cabinet' })
     await expect(mark).toHaveCount(1, { timeout: 15_000 })
     const before = (await mark.boundingBox())!
@@ -261,7 +261,7 @@ test.describe('The 3D view of a room', () => {
 
   test('A20: Measure asks for two points; Undo point and Clear start again', async ({ page }) => {
     await scanServer(page)
-    await openView(page)
+    await openShow(page)
     await page.locator('#room-view-tool-measure').click()
     await expect(page.locator('#room-view-tool-measure')).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('#room-view-measure-title')).toHaveText(VIEW_COPY.tapTwo)
@@ -288,7 +288,7 @@ test.describe('The 3D view of a room', () => {
 
   test('A21: Plan draws the rough plan from the walk; the floor plan says it isn\'t built', async ({ page }) => {
     await scanServer(page)
-    await openView(page)
+    await openShow(page)
     await page.locator('#room-view-tool-plan').click()
     await expect(page.locator('#room-view-plan-rough svg')).toBeVisible()
     await expect(page.locator('#room-view-plan')).toContainText(VIEW_COPY.roughCaption)
@@ -319,7 +319,7 @@ test.describe('The 3D view of a room', () => {
     await page.route(/\/scans\/s-living\.floor-plan\.json(\?.*)?$/, (route: Route) => route.fulfill({
       json: { tool: 'scene-planes', frame: 'scan', units: 'm', floorZ: 0, rooms: [], walls: [wall(-2, -1.5, 2, -1.5), wall(2, -1.5, 2, 1.5), wall(2, 1.5, -2, 1.5), wall(-2, 1.5, -2, -1.5)] },
     }))
-    await openView(page)
+    await openShow(page)
     await page.locator('#room-view-tool-plan').click()
     await page.locator('#room-view-top').getByRole('radio', { name: VIEW_COPY.floorPlan }).click()
     const frame = page.locator('#room-view-plan-floor > .fp-footprint')
@@ -349,7 +349,7 @@ test.describe('The 3D view of a room', () => {
 
   test('A19c: Show switches the editor\'s layers; the 3D model not built is said so', async ({ page }) => {
     await scanServer(page)
-    await openView(page)
+    await openShow(page)
     await page.locator('#room-view-tool-show').click()
     const show = page.locator('#room-view-show')
     await expect(show).toBeVisible()
@@ -368,7 +368,7 @@ test.describe('The 3D view of a room', () => {
 
   test('A22: a chip opens its thing\'s sheet; the unsure one asks "Is it a toy?"', async ({ page }) => {
     await scanServer(page)
-    await openView(page)
+    await openShow(page)
     await tapMark(page, 'Cabinet')
     const sheet = page.locator('#room-view-thing')
     await expect(sheet).toBeVisible()
@@ -393,7 +393,7 @@ test.describe('The 3D view of a room', () => {
 
   test('A22: Remove saves the edit, says "Cabinet removed." and Undo brings it back', async ({ page }) => {
     const state = await scanServer(page)
-    await openView(page)
+    await openShow(page)
     await tapMark(page, 'Cabinet')
     await page.locator('#room-view-thing-remove').click()
     await expect(page.locator('#room-view-thing')).toBeHidden()
@@ -408,7 +408,7 @@ test.describe('The 3D view of a room', () => {
 
   test('A22b: Place it opens the view with the thing\'s name over "Tap where it is."; Cancel leaves it unplaced', async ({ page }) => {
     await scanServer(page)
-    await openView(page, '&place=curtain&name=curtain&from=s-living.glb')
+    await openShow(page, '&place=curtain&name=curtain&from=s-living.glb')
     await expect(page.locator('#room-view-place-title')).toHaveText(VIEW_COPY.tapWhere)
     await expect(page.locator('#room-view-plate')).toContainText('Curtain')
     await expect(page.locator('#room-view-plate img.fp-room-crop')).toHaveCount(1)
@@ -419,7 +419,7 @@ test.describe('The 3D view of a room', () => {
 
   test('Back goes to the Room page; its Place it and Add a thing open the view to place one', async ({ page }) => {
     await scanServer(page)
-    await openView(page)
+    await openShow(page)
     await page.locator('#room-view-back').click()
     await expect(page.locator('#room-page')).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('#room-page-title')).toHaveText('Living room')
@@ -441,7 +441,7 @@ test.describe('The 3D view of a room', () => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     await scanServer(page)
     await shareLinks(page)
-    await openView(page)
+    await openShow(page)
     await page.locator('#room-view-share').click()
     const sheet = page.locator('#share-sheet')
     await expect(sheet.locator('.fp-sheet-title')).toHaveText(shareTitle('Home'))
@@ -464,7 +464,7 @@ test.describe('The 3D view of a room', () => {
   test('A29: a link that can\'t change the place gets Download alone', async ({ page }) => {
     await scanServer(page)
     await shareLinks(page, 403)
-    await openView(page)
+    await openShow(page)
     await page.locator('#room-view-share').click()
     await expect(page.locator('#share-sheet #share-download')).toBeVisible()
     await expect(page.locator('#share-sheet .fp-row')).toHaveCount(1)

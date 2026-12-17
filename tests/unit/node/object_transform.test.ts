@@ -1,5 +1,5 @@
 /**
- * Spatial Editor object editor: the XYZ fields round trip.
+ * The object editor: the XYZ fields round trip.
  *
  * The fields are typed by hand, stored on the object as a quaternion, and later saved as a
  * matrix. A value that goes in must come back out of each step, or the editor would show one

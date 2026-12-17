@@ -67,7 +67,7 @@ const WALK = Array.from({ length: 9 }, (_, i) => ({ x: i * 0.5, z: 0 }))
 const FLAT = world('flat', 'Flat', [placedScan('flat-1', '2026-11-01T18:00:00.000Z'), placedScan('flat-2', '2026-11-20T18:00:00.000Z')])
 
 /**
- * A house after the Spatial Editor's Understand step (thing correspondence) matched its first two walks into stored
+ * A house after the editor's Understand step (thing correspondence) matched its first two walks into stored
  * Things, as the stored job files them, and a third walk placed since then that saw everything where the second left it.
  */
 const HOUSE_1: ScanInput = {

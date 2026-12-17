@@ -41,7 +41,7 @@ const notReached = (page: Page, controls: string[]): Promise<string[]> => page.e
 const pair = (line: string | readonly [string, string]): Array<[was: string, now: string]> => (typeof line === 'string' ? meant(line).map((one) => [one, one]) : [[...line]])
 
 test('the list names every control the editor had, once', () => {
-  const named = [...Object.values(ON_SCREEN).flat().flatMap(pair).map(([was]) => was), ...Object.values(NEEDS).flat().flatMap(meant), ...Object.keys(GONE)]
+  const named = [...Object.values(ON_SCREEN).flat().flatMap(pair).map(([was]) => was), ...Object.values(NEEDS).flat().flatMap(pair).map(([was]) => was), ...Object.keys(GONE)]
   expect(named.filter((one) => !BEFORE.includes(one)), 'not a control the editor had').toEqual([])
   expect(named.filter((one, index) => named.indexOf(one) !== index), 'named twice').toEqual([])
   expect(BEFORE.filter((one) => !named.includes(one)), 'missing from the list').toEqual([])
@@ -52,14 +52,14 @@ test('each control that waits for something is still in the source', () => {
   const source = [read('../viewer.html'), ...readdirSync(new URL('../src/viewer', import.meta.url)).map((name) => read(`../src/viewer/${name}`))].join('\n')
   // Its id, the name of its data attribute or its words.
   const mark = (control: string): string => (control.startsWith('summary: ') ? control.slice(9).replace('&', '&amp;') : /#([\w-]+)/.exec(control)?.[1] ?? /\[([\w-]+)/.exec(control)![1]!)
-  expect(Object.values(NEEDS).flat().flatMap(meant).filter((control) => !source.includes(mark(control)))).toEqual([])
+  expect(Object.values(NEEDS).flat().flatMap(pair).map(([, now]) => now).filter((control) => !source.includes(mark(control)))).toEqual([])
 })
 
 for (const name of Object.keys(SCREENS) as ScreenName[]) {
   test(`${name}: each of its controls takes the pointer`, async ({ page }) => {
     await page.setViewportSize({ width: 1536, height: 649 })
     // Copy is beside the link a phone opens, which the server gives.
-    await sampleHome(page, { photos: name === 'A photo', share: { status: 200, json: { role: 'editor', worldId: 'w', shareSlug: 'project-home', links: { scanner: 'https://scan.example/scanner.html?world=project-home&token=key' } } } })
+    await sampleHome(page, { photos: name === 'A photo', account: true, share: { status: 200, json: { role: 'editor', worldId: 'w', shareSlug: 'project-home', links: { scanner: 'https://scan.example/scanner.html?world=project-home&token=key' } } } })
     await openSampleHome(page)
     await SCREENS[name](page)
     const controls = ON_SCREEN[name].flatMap(pair).map(([, now]) => now)

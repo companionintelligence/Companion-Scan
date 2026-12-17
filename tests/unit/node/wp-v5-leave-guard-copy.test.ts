@@ -7,7 +7,7 @@
  * V5-1: a 401 or 403 from the world link is named as a link that cannot save, not as a sign-in, and
  * the helper that names it is isLinkRefusalError.
  * V5-2: a retry is promised while any edit can still be sent. With only refusals left, a server
- * refusal (a 400) is named before the link. The Edit panel and Save Tags always show the same copy.
+ * refusal (a 400) is named before the link.
  * V5-3: a beforeunload listener asks before a reload or a leave while an edit is pending or still
  * posting, and does nothing when none is.
  *
@@ -75,23 +75,13 @@ function panelCopy(saves: PendingSaves): string {
     sourceLine('const RETRY_COPY'),
     sourceLine('let accountState'),
     topLevelFunction('refusalCopy'),
+    topLevelFunction('notSavedCopy'),
     sourceLine('let droppedEdits'),
     topLevelFunction('showEditSaveState'),
     "showEditSaveState('failed')",
   ].join('\n'))
   new Function('editSaves', 'document', code)(saves, { getElementById: () => line })
   return line.textContent
-}
-
-/** Save Tags' copy for an edit still unsaved: the line of the Save Tags listener that chooses it. */
-function saveTagsCopy(saves: PendingSaves): string {
-  const code = stripTypeScriptTypes([
-    sourceLine('const RETRY_COPY'),
-    sourceLine('let accountState'),
-    topLevelFunction('refusalCopy'),
-    sourceLine('const notSaved'),
-  ].join('\n')) + '\nreturn notSaved'
-  return new Function('editSaves', code)(saves) as string
 }
 
 /**
@@ -130,31 +120,25 @@ test('V5-1: the helper that names a world-link refusal is isLinkRefusalError, an
 
 test('V5-2: with a 400 and a 401 both refused and nothing retryable, the server refusal is named, not the link', async () => {
   const saves = await unsavedWith([400, 401])
-  assert.equal(panelCopy(saves), REFUSED, 'Edit panel')
-  assert.equal(saveTagsCopy(saves), REFUSED, 'Save Tags')
+  assert.equal(panelCopy(saves), REFUSED)
 
   const reversed = await unsavedWith([401, 400])
   assert.equal(panelCopy(reversed), REFUSED, 'the order of the refusals does not matter')
-  assert.equal(saveTagsCopy(reversed), REFUSED)
 })
 
-test('V5-2: refusals that all come from the world link name the link, in both places', async () => {
-  const saves = await unsavedWith([401, 403])
-  assert.equal(panelCopy(saves), LINK, 'Edit panel')
-  assert.equal(saveTagsCopy(saves), LINK, 'Save Tags')
+test('V5-2: refusals that all come from the world link name the link', async () => {
+  assert.equal(panelCopy(await unsavedWith([401, 403])), LINK)
 })
 
-test('V5-2: the Edit panel and Save Tags show the same copy in every mix, and it never asks for a sign-in', async () => {
+test('V5-2: every mix gets one of the three copies and none asks for a sign-in', async () => {
   const mixes: Array<Array<number | 'offline'>> = [
     [400], [401], [403], [422], ['offline'], [408], [429],
     [400, 401], [401, 403], [400, 'offline'], [401, 'offline'], [403, 429], [400, 401, 'offline'],
   ]
   for (const mix of mixes) {
-    const saves = await unsavedWith(mix)
-    const panel = panelCopy(saves)
+    const panel = panelCopy(await unsavedWith(mix))
     const label = JSON.stringify(mix)
-    assert.ok(COPIES.includes(panel), 'the Edit panel shows one of the three copies for ' + label)
-    assert.equal(saveTagsCopy(saves), panel, 'Save Tags agrees with the Edit panel for ' + label)
+    assert.ok(COPIES.includes(panel), label)
     assert.doesNotMatch(panel, /sign/i, 'no sign-in copy for ' + label)
   }
 })
@@ -162,12 +146,10 @@ test('V5-2: the Edit panel and Save Tags show the same copy in every mix, and it
 test('V5-2: the copy follows the state, from a retry to the link copy once the retryable edit is saved', async () => {
   const saves = await unsavedWith([401, 'offline'])
   assert.equal(panelCopy(saves), RETRY)
-  assert.equal(saveTagsCopy(saves), RETRY)
 
   // The transient edit (key semantic:1) is saved again and accepted. Only the link refusal is left.
   assert.equal(await saves.save('semantic:1', async () => {}), true)
   assert.equal(panelCopy(saves), LINK)
-  assert.equal(saveTagsCopy(saves), LINK)
 
   // The refused edit is saved again and accepted. Nothing is left, so nothing is named.
   assert.equal(await saves.save('semantic:0', async () => {}), true)

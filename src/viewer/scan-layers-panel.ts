@@ -1,5 +1,5 @@
 /**
- * Scan layers, in the editor's View menu (viewer.html, #scan-layers-section): the selected scan's LiDAR points and
+ * Scan layers, in the editor's Show (viewer.html, #scan-layers-section): the selected scan's LiDAR points and
  * Gaussian splat as the server lists them (./scan-layers.ts), each a row to switch on and off.
  *
  *  - A layer kept in its own file loads the first time its row is switched on, and hangs under its scan's root, which
@@ -140,7 +140,7 @@ interface ScanState {
 const IDLE_STATUS = 'Select a scan to see its LiDAR and splat layers.'
 
 /** What the section says of a scan whose phone recorded its own LiDAR points: where their switch is. */
-export const PHONE_POINTS_NOTE = 'The LiDAR points the phone recorded are the Depth row under Scene layers.'
+export const PHONE_POINTS_NOTE = 'The LiDAR points the phone recorded are LiDAR points (iPhone) in Show, under More layers.'
 
 /** Whether a scan's GLB carries the LiDAR points the phone recorded: the Depth layer's nodes (./layer-rows.ts). */
 function hasPhonePoints(root: THREE.Object3D): boolean {

@@ -45,6 +45,8 @@ import { showToast } from './toast.ts'
 
 export interface ShareHost {
   projectId: string
+  /** The world the scans are filed in, for those in no place. */
+  world?: string
   placeName: string
   /** The server's short name (beta-red). */
   serverName: string
@@ -59,6 +61,8 @@ export interface ShareHost {
   /** One request with the page's own credential, never queued. Null when it couldn't be sent. */
   request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response | null>
   openSettings(): void
+  /** On a computer, the page that sets up an assistant. A phone shows that itself (./ask-ai.ts). */
+  askHref?: string
 }
 
 /** What the sheet has read. `null` while it is read; `missing` when there is nothing there for this caller. */
@@ -73,6 +77,8 @@ type LinksState = 'reading' | 'ready' | 'refused' | 'unreachable'
 /** How often a job is asked after. */
 export const JOB_POLL_MS = 1500
 
+const worldOf = (host: ShareHost): string => host.world ?? placeWorld(host.projectId)
+
 async function readJson<T>(response: Response | null): Promise<T | null> {
   if (!response?.ok) return null
   return await response.json().catch(() => null) as T | null
@@ -80,7 +86,7 @@ async function readJson<T>(response: Response | null): Promise<T | null> {
 
 export function openShare(doc: Document, host: ShareHost, stack: BackStack = backStack()): SheetHandle {
   const { placeName, serverName } = host
-  const world = encodeURIComponent(placeWorld(host.projectId))
+  const world = encodeURIComponent(worldOf(host))
   const reads: Reads = { share: null, world: null, memory: null }
   let links: LinksState = host.canEdit ? 'reading' : 'refused'
   let role: LinkRole = 'viewer'
@@ -143,7 +149,8 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     void linkNow(codeButton).then((link) => { if (link) openRoleCode(link) })
   } })
   const pair = h(doc, 'div', 'fp-btn-pair', {}, [copyButton, codeButton])
-  const trustLine = fpCaution(doc, SHARE_COPY.cantSwitchOff)
+  const cantSwitchOff = host.askHref ? SHARE_COPY.cantSwitchOffHere : SHARE_COPY.cantSwitchOff
+  const trustLine = fpCaution(doc, cantSwitchOff)
   const segmented = fpSegmented(doc, {
     label: SHARE_COPY.sendLink,
     options: LINK_ROLES.map((key) => ({ label: SHARE_COPY.roles[key] })),
@@ -231,7 +238,7 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     if (links !== 'refused') {
       const helper = fpRow(doc, { title: letAnotherPhone(placeName), icon: 'qr-code', trailing: { kind: 'chevron' }, onClick: () => {
         void reading.then(() => {
-          const link = helperLink(reads.share ?? { role: null, links: {} }, host.projectId, host.serverUrl)
+          const link = helperLink(reads.share ?? { role: null, links: {} }, host.projectId, host.serverUrl, worldOf(host))
           sheet.close()
           openCodeSheet(doc, {
             id: 'share-helper-sheet',
@@ -246,6 +253,10 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
       helper.id = 'share-helper'
       const ask = fpRow(doc, { title: askTitle(placeName), icon: 'message-circle-question', trailing: { kind: 'chevron' }, onClick: () => {
         sheet.close()
+        if (host.askHref) {
+          doc.defaultView?.open(host.askHref, '_blank', 'noopener')
+          return
+        }
         // Opened again once the page's own step back is done: a layer opened inside it would be closed by it.
         askPage = openAskPage(doc, host, { onBack: () => { setTimeout(() => openShare(doc, host, stack), 0) } }, stack)
       } })
@@ -297,7 +308,7 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     linkPart.hidden = links === 'refused' || links === 'unreachable'
     unreachable.hidden = links !== 'unreachable'
     const words = trustLine.querySelector('span')
-    if (words) words.textContent = isOwner() ? SHARE_COPY.trust : SHARE_COPY.cantSwitchOff
+    if (words) words.textContent = isOwner() ? SHARE_COPY.trust : cantSwitchOff
     const members = reads.world?.members ?? []
     const inUse = isOwner() ? LINK_ROLES.filter((key) => linkMember(members, key)) : []
     if (inUse.length > 0) {
@@ -335,7 +346,7 @@ function reachOf(address: string): ReturnType<typeof addressReach> | null {
 
 /** Queues a job and waits for it. False when it wasn't taken, failed, was skipped, or `stopped` said to leave it. */
 async function runJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, stopped: () => boolean = () => false): Promise<boolean> {
-  const path = `/worlds/${encodeURIComponent(placeWorld(host.projectId))}/jobs`
+  const path = `/worlds/${encodeURIComponent(worldOf(host))}/jobs`
   // The editor link's key: an install with no sign-in asks for one before it sends a scan anywhere.
   const query = token ? `?token=${encodeURIComponent(token)}` : ''
   const queued = await readJson<WorldJob>(await host.request('POST', `${path}${query}`, { type, ...(scanId ? { scanId } : {}) }))
@@ -410,7 +421,7 @@ function openDownloads(doc: Document, host: ShareHost, world: WorldProject, canE
     building = false
     if (!sheet.open) return
     draw()
-    if (made) await downloadFile(doc, `/worlds/${encodeURIComponent(placeWorld(host.projectId))}/export.glb`, { token })
+    if (made) await downloadFile(doc, `/worlds/${encodeURIComponent(worldOf(host))}/export.glb`, { token })
     else showToast(doc, { message: fileFailed(host.serverName), kind: 'err' })
   }
 

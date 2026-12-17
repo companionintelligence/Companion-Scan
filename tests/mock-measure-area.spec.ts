@@ -55,16 +55,15 @@ test.describe('Area and angle measurement in the editor', () => {
     await page.locator('.scan-item:visible', { has: page.locator('.scan-status', { hasText: /Ready/ }) }).first().locator('.scan-name').click()
     await page.waitForTimeout(1500)
 
-    const button = page.locator('#btn-measure-area')
-    const panel = page.locator('#measure-area-panel')
-    await expect(panel).toBeHidden()
+    const button = page.locator('#measure-area')
+    const strip = page.locator('#measure-strip')
+    await expect(strip).toBeHidden()
     await page.click('#btn-measure')
+    await expect(strip).toBeVisible()
     await button.click()
-    await expect(button).toHaveClass(/active/)
     await expect(button).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.locator('#btn-measure'), 'one measuring tool at a time').not.toHaveClass(/active/)
-    await expect(panel).toBeVisible()
-    await expect(page.locator('#hud-info')).toBeHidden()
+    await expect(page.locator('#measure-distance'), 'one measuring tool at a time').toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('#measure-say')).toHaveText('Click the corners. Click the first corner again to close it.')
 
     // Try spots over the view until three have landed on geometry. A spot can miss, or lie under an object chip.
     const canvas = page.locator('#viewer-canvas')
@@ -78,11 +77,12 @@ test.describe('Area and angle measurement in the editor', () => {
     expect(picked.points.length, 'three clicks landed on the scan').toBe(3)
 
     // Enter must close, not press whatever has focus.
-    await page.locator('#measure-area-status').click()
+    await page.locator('#measure-say').click()
     await page.keyboard.press('Enter')
     await expect.poll(async () => (await state(page)).closed).toBe(true)
     const closed = await state(page)
     expect(closed.measurement!.perimeter).toBeGreaterThan(0)
+    await page.locator('#measure-numbers > summary').click()
     await expect(page.locator('#measure-area-results')).toContainText('Perimeter:')
     await expect(page.locator('#measure-area-results')).toContainText('Angle at 3:')
     await expect(page.locator('.measure-area-label-total')).toBeVisible()
@@ -94,34 +94,32 @@ test.describe('Area and angle measurement in the editor', () => {
     await expect(page.locator('#measure-area-results')).not.toContainText(/\d m\b|m²/)
     await page.screenshot({ path: test.info().outputPath('measure-area-closed.png') })
 
-    await page.click('#measure-area-clear')
+    await page.click('#measure-clear')
     await expect.poll(async () => (await state(page)).points.length).toBe(0)
     await expect(page.locator('.measure-area-label')).toHaveCount(0)
 
-    await page.click('#btn-measure')
-    await expect(panel).toBeHidden()
-    await expect(button).not.toHaveClass(/active/)
-    await expect(page.locator('#btn-measure')).toHaveClass(/active/)
+    await page.click('#measure-distance')
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    expect((await state(page)).active).toBe(false)
+    await page.click('#measure-done')
+    await expect(strip).toBeHidden()
+    await expect(page.locator('#btn-measure')).toHaveAttribute('aria-pressed', 'false')
     expect(errors, `page errors: ${errors.join('; ')}`).toEqual([])
   })
 
-  test('at phone width the panel stays on screen and leaves its own button free to turn it off', async ({ page }) => {
+  test('at phone width the strip stays on screen, over the tools', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     const errors = await openEditor(page)
-    // The sheets cover the view on a phone, and the viewport HUD (both measure buttons) is hidden while one is open.
-    // Both start closed.
-    const button = page.locator('#btn-measure-area')
-    await button.click()
-    const panel = page.locator('#measure-area-panel')
-    await expect(panel).toBeVisible()
-    const panelBox = (await panel.boundingBox())!
-    const buttonBox = (await button.boundingBox())!
-    expect(panelBox.x).toBeGreaterThanOrEqual(0)
-    expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(390)
-    expect(panelBox.y + panelBox.height, 'the panel ends above the measure buttons').toBeLessThanOrEqual(buttonBox.y)
+    await page.locator('#btn-measure').click()
+    await page.locator('#measure-area').click()
+    const strip = (await page.locator('#measure-strip').boundingBox())!
+    const tool = (await page.locator('#btn-measure').boundingBox())!
+    expect(strip.x).toBeGreaterThanOrEqual(0)
+    expect(strip.x + strip.width).toBeLessThanOrEqual(390)
+    expect(strip.y + strip.height, 'the strip ends above the tools').toBeLessThanOrEqual(tool.y)
     await page.screenshot({ path: test.info().outputPath('measure-area-phone.png') })
-    await button.click()
-    await expect(panel).toBeHidden()
+    await page.locator('#measure-done').click()
+    await expect(page.locator('#measure-strip')).toBeHidden()
     expect(errors, `page errors: ${errors.join('; ')}`).toEqual([])
   })
 
@@ -135,8 +133,11 @@ test.describe('Area and angle measurement in the editor', () => {
     await expect(page.locator('.scan-item')).toHaveCount(1)
     await openEditorTab(page, 'scans')
     await page.locator(`.scan-item[data-scan-id="${FIXTURE_SCAN_ID}"]`).click()
-    await page.click('#btn-measure-area')
+    await page.click('#btn-measure')
+    await page.click('#measure-area')
     const rooms = page.locator('#measure-area-floor-plan')
+    // The numbers are there once there is something to measure and the rooms of the plan are among them.
+    await page.locator('#measure-numbers').evaluate((fold) => { (fold as HTMLDetailsElement).hidden = false; (fold as HTMLDetailsElement).open = true })
     await expect(rooms).toBeVisible({ timeout: 20_000 })
     await expect(rooms).toContainText('Floor plan rooms:')
     await expect(rooms).toContainText('Room 1: 12.0 m²')
@@ -144,8 +145,9 @@ test.describe('Area and angle measurement in the editor', () => {
     await expect(rooms.locator('button, input, a')).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath('measure-area-floor-plan.png') })
 
-    await page.click('#btn-measure-area')
-    await expect(page.locator('#measure-area-panel')).toBeHidden()
+    await page.click('#measure-done')
+    await expect(page.locator('#measure-strip')).toBeHidden()
+    await expect(rooms).toBeHidden()
     expect(errors, `page errors: ${errors.join('; ')}`).toEqual([])
   })
 })

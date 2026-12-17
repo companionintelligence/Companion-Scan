@@ -8,7 +8,7 @@ This doc sits between ../architecture.md (the engineer's system sequence) and UI
 
 > **Current product vocabulary:** the user starts with a **Place**, may choose
 > an **Area** such as a room or floor, then creates or uploads a **Scan**. The
-> desktop destination is the **Companion Scan Spatial Editor** at `/editor`.
+> desktop destination is the **Companion Scan Editor** at `/editor`.
 > See [PLACE_SCAN_DESIGN.md](PLACE_SCAN_DESIGN.md) for the canonical contract;
 > legacy `WorldProject` language in implementation details refers to the
 > compatible ENU scene record, not a separate user concept.
@@ -78,7 +78,7 @@ flowchart TD
     B6 --> B7
   end
 
-  subgraph structure ["Phase 2 - Structure a Place - Spatial Editor"]
+  subgraph structure ["Phase 2 - Structure a Place - the editor"]
     C1["Autosave + Export GLB into the selected Place"]
     C2["Scan placed in ENU frame - GPS anchor plus repeatable local calibration"]
     C3["Inspect layers - toggle - measure"]
@@ -101,7 +101,7 @@ flowchart TD
   subgraph share ["Phase 4 - Export / share the Place"]
     E1["Share links - view / comment / edit / scanner / owner"]
     E2["export-world job - bundled Place artifact"]
-    E3["Recipient opens the scoped Spatial Editor"]
+    E3["Recipient opens the scoped editor"]
     E1 --> E3
     E2 --> E3
   end
@@ -150,7 +150,7 @@ When a walk can't start, a page over Home says why, with the fix and a way round
 Ordered by value to the everyday user. Each is grounded in a specific, verified gap.
 
 1. **Surface the completion verdict + a Done/Finish affordance on the phone (highest value).**
-   The quality monitor already computes a verdict — `ScanQualitySummary.status` is `ready` / `needs-review` / `needs-rescan` plus a `recommendations[]` array (`quality-monitor.ts`). But it is **only written into the GLB and shown in the Spatial Editor** — never rendered on the phone. The everyday user's core question ("do I have enough?") is answerable in code but invisible where it matters.
+   The quality monitor already computes a verdict — `ScanQualitySummary.status` is `ready` / `needs-review` / `needs-rescan` plus a `recommendations[]` array (`quality-monitor.ts`). But it is **only written into the GLB and shown in the editor** — never rendered on the phone. The everyday user's core question ("do I have enough?") is answerable in code but invisible where it matters.
    → Render `qualityMonitor.summary(...)` as a status chip in the HUD (`✓ Ready to export` / `Review recommended` / `Keep scanning`) with the top recommendation, and add a **`Done / Finish scan`** control near `#capture-btn` that opens the panel scrolled to Export. Make "finished" a real, visible state.
 
 2. **Fix the help-button onboarding-key leak.**
@@ -166,7 +166,7 @@ Ordered by value to the everyday user. Each is grounded in a specific, verified 
    → Add a one-time labelled coach-mark sequence using outcome language ("Auto-snap as you walk", "Send frames for 3D/splat reconstruction"); give `#capture-btn` a shutter glyph and a distinct recording state when auto-capture is active; fold streaming into onboarding step 1's copy (today it mentions only "tap the capture button").
 
 5. **Group the action rail.**
-   `#scanner-action-rail` interleaves scan-tools (`📷` auto-capture, `☰` panel, `☁️` stream) with *navigate-away* controls (`🥽` runtime switch, `🖥` Spatial Editor) in one undifferentiated emoji row. Tapping `🥽` or `🖥` performs a full navigation and silently abandons the live session.
+   `#scanner-action-rail` interleaves scan-tools (`📷` auto-capture, `☰` panel, `☁️` stream) with *navigate-away* controls (`🥽` runtime switch, `🖥` the editor) in one undifferentiated emoji row. Tapping `🥽` or `🖥` performs a full navigation and silently abandons the live session.
    → Split into a scan-tools cluster and a nav cluster; add short labels or first-use coach-marks; guard `🥽`/`🖥` with a "leave scan?" confirm when the session has unsaved points.
 
 6. **Close the loop after export.**
@@ -255,40 +255,30 @@ The everyday user must understand there are **four distinct capture pipelines**,
 
 **User goal:** open the world, see scans placed correctly, and organize/label/compose them.
 
-**Where:** the **Companion Scan Spatial Editor** at `/editor?project=<id>` (or `?world=<slug>`), implemented by `viewer.html` and `src/viewer/viewer.ts`. `?project=` opens the Place's own world (`project-<id>`), and `?token=` is the share link's role. The headset editor (`xr-world.html`) opens the same world by the same rule (`src/viewer/world-rules.ts`). With sign-in on, a page opened by a view, comment or edit link has no session, so both editors read each scan's files (its 3D model and optimized copy, trained splat, layers, floor plan and detection files) through the Place's own routes, `GET /worlds/<slug>/scans/…`, with the link's token, instead of `/scans/…`; a signed-in person keeps reading `/scans/…`.
+**Where:** the **Companion Scan Editor** at `/editor?project=<id>` (or `?world=<slug>`), implemented by `viewer.html` and `src/viewer/viewer.ts`. `?project=` opens the Place's own world (`project-<id>`), and `?token=` is the share link's role. The headset editor (`xr-world.html`) opens the same world by the same rule (`src/viewer/world-rules.ts`). With sign-in on, a page opened by a view, comment or edit link has no session, so both editors read each scan's files (its 3D model and optimized copy, trained splat, layers, floor plan and detection files) through the Place's own routes, `GET /worlds/<slug>/scans/…`, with the link's token, instead of `/scans/…`; a signed-in person keeps reading `/scans/…`.
 
 **Screens/controls today:**
 - **Rooms in the 3D view.** Every scanned room has its name over it, lined up or not (`#room-plates`). A press on the name, on the room's dots on its row or on the plan turns the view to the room in 300 ms, or cuts to it when the computer asks for less motion. The other rooms' dots drop to 60%, and `?room=` in the address names the room, so a link or a reload opens it and Back returns to the one before. Esc, the Place's name over the room's, a press on the room in the plan and Reset go back to the whole Place: every room within 40 m of the newest one (`tests/mock-editor-rooms.spec.ts`, `tests/unit/node/camera_glide.test.ts`).
 - **The first view.** The whole Place with its rooms' names over it and nothing else. The walked path, where photos were taken, the floors with the room's flat surfaces, the grid and the things' boxes start off, and each keeps its switch (`DESK_HIDDEN`, `src/viewer/viewer.ts`). In a room the five biggest things are named and the rest are dots, with a count where dots crowd (`src/viewer/room-marks.ts`). The thing that is picked or under the mouse always has its name, and the picked one its shape (`tests/mock-editor-first-view.spec.ts`).
 - **Top toolbar.**
   - The Place's name (`#toolbar-project`) opens the list of places (`#place-menu`, `src/viewer/place-menu.ts`): the open one ticked, then the ones at its address or within 50 m, then the rest, the ones shared with this account and the scans that are in no place. **Place settings** under them opens the right panel on the Place. Each switch is a step of the browser's history (`src/viewer/place-history.ts`), so Back returns to the place before, after the question about unsaved changes when there are some (`tests/unit/node/place_menu.test.ts`).
-  - Three counts:
-    - scans (`#toolbar-scan-count`);
-    - layers (`#toolbar-layer-count`): how many of the Scene layers rows have something to show in this Place;
-    - jobs (`#toolbar-job-count`): finished out of listed, with a progress bar (`#toolbar-job-fill`).
-  - The **View** menu (`#view-menu`):
-    - Show all and Hide all, and six layer toggles: Camera trail, Scanned images & frustums, Detected objects, Hit points, Planes, and Splats & photogrammetry. A layer the Place has no data for is disabled and says why (`src/viewer/view-menu.ts`). A layer that drives two switches (Splats & photogrammetry: the mesh and the trained splat; Scanned images & frustums) is ticked only when everything it can show is on, shows a dash when only some of it is, and a click on the dash turns the rest on (`tests/unit/node/view_layers.test.ts`);
-    - Filter objects (`#view-filter-objects`, e.g. `chair, desk  ·  -wall`);
-    - Render mode (`#view-mode-select`: Solid, Points, Wireframe, Semantic);
-    - toggles for GIS map (`#view-toggle-map`), Ground grid, Tags and Calibration anchors;
-    - **More layers**, folded: **Scene layers** (`#layer-list`), **Scan layers**, **Previous reference**, **Placed objects** and **External splat**;
-    - the **timeline** (`#timeline-scrubber`), with two handles over the Place's capture sessions. It shows only when there is more than one, and what was scanned outside the range is hidden.
-  - **Live** (`#btn-livefeed`), only in a build with `VITE_ENABLE_WEBRTC_LIVE=true`.
-  - The **Navigate** menu (`#workspace-menu`):
-    - The account chip.
-    - Inside a shell, also the Scan server and Legal notices.
+  - **Find a thing** (`#find-thing`, `src/viewer/find-box.ts`) looks in every room. The answers are listed under it with their rooms and marked in the view. Enter or a press goes to one. A comma or a space looks for several and a minus leaves a word out, as in `-wall -floor`. `/` goes to the box (`tests/mock-editor-tools.spec.ts`).
+  - **What the server is making** (`#jobs-menu`, `src/viewer/jobs-line.ts`): "Building Kitchen's photo-real 3D", or what didn't build. A press lists them for the whole Place, with the reason and **Try again**. With neither, the line isn't there (`tests/unit/node/editor_tools.test.ts`).
+  - **Undo** is there after a change and **Save** while one hasn't reached the server.
+  - **Help** (`#help-menu`): how to move around and the keys. **Account** (`#account-menu`) is there on a server with sign-in. Inside a shell it also has the Scan server and Legal notices. In a narrow window both are behind **More**.
+  - **Share** (`#btn-share`), in Phase 4.
   - **Add a room**, at the foot of the left panel, has the ways to scan (`#add-room`):
     - **Scan with a phone**: a link to the scanner for this Place, with its QR on a click, when the Place issues a scanner link. It names the Place and holds no key: with sign-in on, the phone signs in and the scan goes into the Place it names (the sign-in returns to the scanner on that Place); a page opened on a share link, with no session, gets the same link and a note that the phone has to sign in. With sign-in off and a server that still asks for a key, it is the scanner link the server gave, with the Place named as well (`phoneScan`, `src/viewer/device-link.ts`; `tests/unit/node/phone_scan_link.test.ts`).
     - **From a video or photos** (`#scan-place-link`).
     - **With a headset** (`#webxr-link`), which the native shells drop.
-  - The **Share** menu.
+    - **Live** (`#btn-livefeed`), only in a build with `VITE_ENABLE_WEBRTC_LIVE=true`.
 - **The left panel** (`#sidebar`, `src/viewer/home-panel.ts` over the rules in `src/viewer/home-panel-model.ts`). From the top:
   - the Place's plan, the phone's own drawing (`drawPlacePlan`): the rooms that are lined up as they stand, the others beside them in a dashed outline. A press on a room goes there. A Place with two floors or more has a switch under it;
   - in a room, the way back, the room's name, when it was scanned and **More**: Rename, Scan again, Download the 3D file, Remove the room. A room that isn't lined up says so, with **Line up**;
   - the lists, as tabs: **Rooms, Things, Photos, Notes** for the whole Place and **Things, Scans, Photos, Notes** in a room. Only the list scrolls (`tests/mock-editor-panel-reach.spec.ts`);
   - **Add a room**, at its foot: the phone's code, files from this computer, a headset.
   - **Rooms**: every room, the ones with no scan included, with its count of things. Scans nobody put in a room are under **No room set**.
-  - **Things** (`catalogueRows`, `src/world/catalogue.ts`): what is in the room, or in the whole Place under its rooms' names, after the ones to check. **Find a thing** looks in the names, and a minus in front leaves a word out. A row goes to the thing, in its room. **Spatial authoring** is folded under the list.
+  - **Things** (`catalogueRows`, `src/world/catalogue.ts`): what is in the room, or in the whole Place under its rooms' names, after the ones to check. A row goes to the thing, in its room. **Spatial authoring** is folded under the list.
   - **Scans** (`#tab-scans`): the room's scans. Each `.scan-item` has a visibility checkbox, the scan's name and its health.
     - A meta line (`src/viewer/scan-calibration-chip.ts`): the calibration chip, or the GPS accuracy (or `manual align`) for a scan with no calibration, plus what the calibration did not check.
     - The frame chip (`src/viewer/frame-banner.ts`: "previous reference", "not in Place frame" or "frame not recorded"). A scan in a Place frame made with another method than the Place's own also says "Different frame from this Place". The two chips ask one predicate, so a row never shows both. What they add up to for the Place is under the rooms (`#frame-banner`).
@@ -308,35 +298,28 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - **Lining a room up**: drag it on the floor, turn it 15° or nudge it 10 cm at a time, or **Match to neighbour** once it lies over another scan of the same room. **Place by numbers** has the offsets, the snap, Reset to calibrated and Undo last save. **Fix size** and **Tints** are under it. The room is seen through while it is lined up.
   - **A photo**: what is in it, where it was taken and a slider that fades it into the 3D view behind it (`src/viewer/photo-inventory.ts`). A press on a name on the photo opens that thing.
   - **Place settings**: name, type and address, **On the map** (the location and heading), **Part of a bigger place**, rooms and floors, marks, **Suggested fixes** (place-register proposals: Show, Apply) and **History**. **Delete place** is at the foot.
-- **Scene layers rows** (View, More layers):
-  - Listed: Point cloud, Meshes, Floors, Detections, Labels, Camera path, Camera frustums, RGB frames, 4D person and Calibration anchors.
-  - Not listed:
-    - Depth and Semantic masks, because nothing draws them yet;
-    - the static Gaussian splat, which has its controls in Splat tools.
-  - A row's count is what the scans' manifests report, else how many objects of that layer are loaded. A camera layer with no reported count and nothing drawn says `no frames`, and any other such layer says `none`.
-  - The **4D person** row is the switch for a person capture's splat sequence. A hidden sequence is paused.
-- **One switch per layer.** These all write the same visibility, so they always agree:
-  - the HUD's **Cloud**, **Labels** and **Bounds** buttons;
-  - the Views toggles;
-  - the Scene layers rows.
-
-  Detection bounds start hidden.
-- **Viewport HUD:**
-  - bottom right: Reset, Cloud, Labels, Bounds, and Save Tags, which posts every unsaved tag and note;
-  - top: the compass, the scale bar, **Measure**, **Area and angles** and the coordinate readout;
-  - the info line.
-- **Measure** (`#btn-measure`) draws a line between two clicks on scan geometry and labels its length with an `m`. The `m` is real only on GLB scan geometry (`src/viewer/measure.ts`):
-  - LingBot-Map clouds have no recovered scale;
-  - a splat cannot be clicked;
-  - the splat renderer's quad at the origin can be.
-- **Area and angles** (`#btn-measure-area`, `src/viewer/measure-area-tool.ts`). Never on together with Measure (`tests/unit/node/measure_area_tool.test.ts`).
-  - Click the corners in order, then click point 1 again, press Enter or use **Close shape**. Backspace takes a point back; Escape clears, then leaves (`tests/unit/node/measure_area_tool.test.ts`).
-  - The panel gives area, perimeter, each edge and interior angle, and how far the points are from their best-fit plane (`tests/unit/node/measure_area.test.ts`).
+- **The tools** (`#tool-dock`), one row over the foot of the view with the compass and the scale bar beside it. While one is on, a strip over the row says what to click next (`src/viewer/tool-strips.ts`). Escape steps back.
+  - **Plan** (`#btn-plan`, `src/viewer/plan-view.ts`): straight down, with everything above 2 m cut off and the walls, doors and windows drawn over the dots: a headset's room planes, or the scan's floor plan where it has one. A drag slides it. Pressed again, the view is back where it was.
+  - **Measure** (`#btn-measure`): a distance or an area.
+  - **Add a thing** (`#btn-add-object`): a click where it is, in 3D or on Plan, then its name.
+  - **Show** (`#show-menu`): below.
+  - **Recenter** (`#btn-reset-camera`): the room the view is in, or the whole Place.
+- **Show** (`src/viewer/show-menu.ts`) is the one place that decides what is drawn:
+  - the rooms as **3D dots**, the **3D model** or **Photo-real**. One that no room has is disabled and a line says it isn't built or is too big for this device;
+  - a switch each for **Things**, **Names of things**, **Floor tiles**, **The path you walked**, **Where photos were taken** and **Flat surfaces**. One no scan here can draw is disabled and says why (`tests/unit/node/editor_tools.test.ts`);
+  - **Colour**: each scan's own, by height or by kind (`src/viewer/dot-colour.ts`);
+  - **Scans**: all, the newest of each room, only this room or the ones you tick;
+  - **More layers**, folded: shapes of things, the floor grid, the street map, line-up marks and wires, with LiDAR points and the 4D person where a scan has them. Under them are **Scan layers**, **Previous reference**, **Placed objects** and **External splat**.
+- **A distance** is a line between two clicks on scan geometry, with "About" and the dots or the 3D model it was read from in the strip. It reads `m` only on a scan that records metres (`src/viewer/measure.ts`). A splat can't be clicked.
+- **An area** (`src/viewer/measure-area-tool.ts`):
+  - Click the corners in order, then click point 1 again, press Enter or use **Close shape**. Backspace takes a point back. Escape clears, then leaves (`tests/unit/node/measure_area_tool.test.ts`).
+  - The strip says the area. **All the numbers** has the perimeter, each edge and interior angle, and how far the points are from their best-fit plane (`tests/unit/node/measure_area.test.ts`).
   - An outline that crosses itself, lies on one line or repeats a point gets no area and says why (same test).
-  - "m" appears only when every point is on a scan that records a metre unit. Otherwise it reads "units" with the reason, so it can differ from Measure on the same scan (`tests/unit/node/measure_area_tool.test.ts`).
+  - "m" appears only when every point is on a scan that records a metre unit. Otherwise it reads "units" with the reason, so it can differ from a distance on the same scan (`tests/unit/node/measure_area_tool.test.ts`).
   - A point on an object moved or resized in the editor, saved or not, reads "units" too (same test).
   - Hidden things, both tools' overlays, the gizmo, the splat renderer's quad, the placed-object markers, the alignment check preview and the RGB frames are not picked; a splat still cannot be (same test).
-  - When the Floor plan section has loaded a plan, its room areas are listed, read only (`tests/mock-measure-area.spec.ts`).
+  - When the scan's floor plan is loaded, its room areas are listed, read only (`tests/mock-measure-area.spec.ts`).
+- **The server not answering** is said in a strip over the tools, with **Try again**. The editor can still be looked around in.
 
 **How placement works (verified):**
 - **The declared frame.** Every world file declares `{ type:'ENU_Y_UP', units:'meters', axes:{x:'east', y:'up', z:'north'} }`, anchored at `originGeoPose`: the GPS fix of a located scan, taken when the world file was made (`inferWorldOrigin`, newest upload first), not the Place's landmark.
@@ -359,8 +342,8 @@ The everyday user must understand there are **four distinct capture pipelines**,
 **Guidance signals:**
 - the scan list's calibration, frame and coverage lines;
 - the compass, scale bar and coordinate readout, which follow the orbit camera;
-- the layer rows' counts and sources;
-- the toolbar's counts.
+- Show's lines for what isn't built or wasn't kept;
+- the top bar's line for what the server is making.
 
 **Gaps:**
 - There is no "1. Import 2. Align 3. Reconstruct 4. Export" sequence telling a non-expert what to do next beyond the Guided Processing steps.
@@ -369,7 +352,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - They report `completed`, and the job list prints their `No-op:` result.
   - The guided Prepare and Understand steps say in their own copy that indexing, layer extraction and semantic analysis are not built yet.
   - Real alignment today is the gizmo, the Alignment checks' Apply and Match to neighbour's Accept match. `align-scan` queues an alignment check for every unplaced scan; each proposes, and nothing moves until a person applies it (`tests/unit/server/align_scan.test.ts`).
-- The timeline narrows the scans shown by capture time. There is no before/after diff of two visits.
+- **Scans** in Show narrows the scans drawn to the newest of each room. There is no before/after diff of two visits.
 - Esc goes back one step: the open menu, the tool, the picked thing, then the room. The editor has no other keyboard shortcuts.
 
 **Where "4D" (time) is visible today:**
@@ -416,30 +399,30 @@ The two senses of "4D" are distinguished in ADR 0006.
 **Screens/controls today:**
 - **Guided Processing** (Advanced on a scan's page): each stage queues its jobs for the selected scan.
 - **Advanced queue** (Advanced on a scan's page): `#job-type`, the job-type line (`#job-type-hint`), `#btn-queue-job` and `#job-list`, the newest eight with each job's result sentence.
-- **Map Quality** (Layers): the tier stepper and the reconstruction verdict.
+- **Map Quality** (Advanced on a scan's page): the tier stepper and the reconstruction verdict.
   - No line for a scan whose poses never went through the solver.
   - A "not known" line when the server does not serve the solver's report, or the read fails, so it is not mistaken for "never ran" (`src/viewer/artifact-read.ts`).
-- **SenseNova Vision** (Layers):
+- **SenseNova Vision** (Advanced on a scan's page):
   - the task (`#sensenova-task`), optional labels and **Run SenseNova**;
   - the panel shows the selected scan's latest SenseNova job: queued, running, failed, skipped (with the runtime hint), or completed with its result and the names of its output files;
   - the files stay on the server, which has no route to open them from the editor yet.
-- **Scan layers** (Layers, `#scan-layers-section`): the selected scan's LiDAR points and Gaussian splat, as the server lists them (`GET /scans/<base>.glb/layers`).
+- **Scan layers** (Show, More layers, `#scan-layers-section`): the selected scan's LiDAR points and Gaussian splat, as the server lists them (`GET /scans/<base>.glb/layers`).
   - Each layer is a row with its own switch, and its file loads the first time the row is switched on. A layer node inside the scan's own GLB is filed here by its `extras.layer`, not under the point cloud (`tests/unit/server/editor_scan_layers.test.ts`, `tests/unit/server/editor_scan_layers_panel.test.ts`).
-  - A scan shows one set of LiDAR points. When its GLB carries the ones the phone recorded, those are its Depth row under Scene layers, and the server's LiDAR layer is neither listed nor drawn here (the section says so); the server still makes it. In the headset the phone's points are the scan's LiDAR row, off at first (`tests/unit/server/editor_scan_layers_panel.test.ts`, `tests/unit/server/editor_xr_scan_layers.test.ts`).
+  - A scan shows one set of LiDAR points. When its GLB carries the ones the phone recorded, those are **LiDAR points** under More layers and the server's LiDAR layer is neither listed nor drawn here (the section says so); the server still makes it. In the headset the phone's points are the scan's LiDAR row, off at first (`tests/unit/server/editor_scan_layers_panel.test.ts`, `tests/unit/server/editor_xr_scan_layers.test.ts`).
   - The LiDAR controls set the point size and colour the points by RGB or by confidence. A layer not in the scan's frame and metres, or a splat the device cannot draw at any SH degree (the trained splat's limits: over its gaussian count, or over its bytes even at degree 0), is listed and cannot be switched on. Any other layer's file is read only up to the device's byte limit, and a splat's own count and SH degree are checked once its file is read; a layer refused then says why and stays off. On a phone, 500,000 gaussians at degree 2, the trainer's default, are drawn (`tests/unit/server/editor_scan_layers.test.ts`, `tests/unit/server/editor_scan_layers_panel.test.ts`).
   - The splat's `KHR_gaussian_splatting` primitive is read into a 3DGS PLY that Spark draws, spherical harmonics included, placed by its node (`tests/unit/server/editor_khr_splat.test.ts`). A compressed splat (SPZ_2, L-GSC), one whose accessors hold no data, and one under a mirrored node are refused with the reason. A `lin_rec709_display` splat is drawn approximately, since Spark blends it as sRGB, and its row says so (`tests/unit/server/editor_khr_splat.test.ts`, `tests/unit/server/editor_scan_layers_panel.test.ts`).
   - A splat layer the server placed again (same id and createdAt, a new updatedAt) is drawn again where it now goes (`tests/unit/server/editor_scan_layers_panel.test.ts`).
   - A scan shows one splat. Switching this row on hides the scan's trained splat once the row's is drawn; ticking "Show trained splat" switches the row off (`tests/unit/server/editor_scan_layers_panel.test.ts`, `tests/unit/node/wp-splat-alignment-note.test.ts`).
   - "Download layered GLB" is the server's bundle (`GET /scans/<base>.glb/bundle.glb`), saved as `<base>.bundle.glb` and shown once the list names a layer (`tests/unit/server/editor_scan_layers_panel.test.ts`).
   - The headset editor (`xr-world.html`) lists the same layers and draws them as points, the splat as its `COLOR_0` fallback points; in VR, A or X switches every LiDAR layer and B or Y every splat. Its help names both buttons. A press buzzes the controller where the browser can, and the status line says what it did: loading, drawn, not drawn with the reason, or failed. The points drawn together are held to 200 MiB: a layer past that is not drawn and says why, and switched on again after another is switched off, it is drawn (`tests/unit/server/editor_xr_scan_layers.test.ts`).
-- **Floor plan** (Layers, `#floor-plan-section`): the selected scan's plan from its LingBot-Map points.
+- **Floor plan** (Advanced on a scan's page, `#floor-plan-section`): the selected scan's plan from its LingBot-Map points.
   - `#btn-floor-plan` "Generate floor plan", and "Download SVG" and "Download JSON" once there is a plan, with "Download DXF" when the plan has one (`tests/mock-floor-plan.spec.ts`);
   - the walls, rooms, area and ceiling height, in the point cloud's own units, and the drawing as a preview;
   - a skip says why and what fixes it (no LingBot-Map cloud yet, no numpy), and a read that fails says the answer is not known.
-- **Placed objects** (Layers): what panoptic-lift placed in the scan, with firm and unsure markers.
+- **Placed objects** (Show, More layers): what panoptic-lift placed in the scan, with firm and unsure markers.
   - It says "nothing has looked for things" only when the lift has not run.
   - When the server does not serve the record, or the read fails, it says that is not known.
-- **Splat tools** (Layers, `#splat-toolbox-section`):
+- **Splat tools** (Advanced on a scan's page, `#splat-toolbox-section`):
   - `#btn-splat-train` "Train splat";
   - "Download .ply", and "Download .sog" once splat-finish has run;
   - `#splat-layer-toggle` "Show trained splat";
@@ -459,7 +442,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 | `merge-points` | ⚠ | `merge-points-report`; job list only |
 | `semantic-pass` | ⚠ | `semantic-report`; job list only |
 | `depth-reconstruct` | ✅ | `.lidar.glb` + `.layers.json` + manifest: the session's depth maps fused into a point cloud in the scan frame; queued by a finalize whose session has depth unless `LIDAR_LAYER_AUTO=0`; served at `GET /scans/:filename/layers` and in `GET /scans/:filename/bundle.glb`, job list only in the editor (`tests/unit/server/lidar_layer.test.ts`) |
-| `lingbot-map-reconstruct` | ✅ | `lingbot-map.manifest.json` + `.point-cloud.ply` + `.poses.json` + `.lingbot.glb`; **Layers → LingBot-Map** |
+| `lingbot-map-reconstruct` | ✅ | `lingbot-map.manifest.json` + `.point-cloud.ply` + `.poses.json` + `.lingbot.glb`; **Advanced → LingBot-Map** |
 | `floor-plan` | ✅ | `.floor-plan.json` + `.svg` + `.dxf` + manifest, from the LingBot-Map cloud fitted to the capture's AR poses, in metres when the capture measured them; auto-chains after `lingbot-map-reconstruct` unless `FLOORPLAN_AUTO=0`; **Layers → Floor plan** (numbers, the drawing, three downloads) |
 | `splat-train` | ✅ | `.splat.ply` (+ `.compressed.ply` + manifest); **Splat tools**: "Trained splat ready — N gaussians", toggle, Download .ply |
 | `splat-detect` | ✅ | `.interactions.json` (+ manifest); **Splat tools → Detect objects**; 3D boxes and their captions in the viewport |
@@ -472,7 +455,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 
 **Guidance signals:**
 - On the `/events` WebSocket, a `world-job-update` refreshes the job list.
-- A completed LingBot-Map, splat or panoptic-lift job re-reads the scan's layer, and a finished floor-plan job (completed or failed) the selected scan's Floor plan section, so Layers updates without a reload.
+- A completed LingBot-Map, splat or panoptic-lift job re-reads the scan's layer, and a finished floor-plan job (completed or failed) the selected scan's Floor plan section, so the panels update without a reload.
 - Failure reasons (`jobFailureReason`) are sentences.
 - A missing GPU tool writes a **`skipped` manifest with a remediation hint**, and the job still shows `completed`.
 
@@ -481,7 +464,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 - **When-to-run-which is only partly in the UI.** The Advanced queue says when a job needs a scan, but not its other prerequisites:
   - `splat-detect` needs a trained splat first;
   - `splat-train` needs a keyframe session.
-- **Job outputs are not linked from the job list.** They surface in the Layers panels, the World export section and the download links.
+- **Job outputs are not linked from the job list.** They surface on the scan's page, in the World export section and the download links.
 
 **Recommended improvements:**
 - badge placeholder jobs distinctly from real ones;
@@ -497,20 +480,24 @@ The two senses of "4D" are distinguished in ADR 0006.
 **User goal:** hand a specific person a private, explorable copy — scoped to what they should see.
 
 **Screens/controls today:**
-- **Share** (top bar, `#share-menu`): three entries, **view-only**, **comment** and **edit**, each copying the Place's link for that role, sourced from `/worlds/<slug>/share`. A role with no link for the caller is disabled and says "Coming soon", and the owner link is not listed. Below them, **Connect an AI agent** opens `/agents.html` for this Place with the best token the caller has (`agentsPageHref`, `src/viewer/share-menu.ts`): the setup for the [agent MCP server](../operations/AGENT_MCP.md), with each agent's snippet and a connection test (`tests/unit/node/agent_setup.test.ts`). The link to the scanner for this Place is under Add a room in the left panel as **Scan with a phone**, with a QR that shows only on a click; it names the Place and, where a sign-in does the job, holds no key. Recipients open only the granted Place in the Spatial Editor.
+- **Share** (top bar, `#btn-share`, `openShareSheet` in `src/viewer/viewer.ts` with `src/ui/fp/share.ts`): the phone's own sheet, under its button.
+  - **Send a link**: **Can look**, **Can comment** or **Can edit**, with a line that says what it lets people do, **Copy link** and **Show code**. A role the caller has no link for isn't offered. The links are the Place's, from `/worlds/<slug>/share` and the owner link is not among them.
+  - **Send to Companion Memory** and **Download**: the 3D file of the room and of the whole Place and the floor plan.
+  - **Ask an AI about** the Place opens `/agents.html` with the best token the caller has (`src/viewer/agents-link.ts`): the setup for the [agent MCP server](../operations/AGENT_MCP.md), with each agent's snippet and a connection test (`tests/unit/node/agent_setup.test.ts`).
+  - The link to the scanner for this Place is under **Add a room** in the left panel, with a QR that shows only on a click. It names the Place and, where a sign-in does the job, holds no key. Recipients open only the granted Place.
 - **Publish** (Advanced on a scan's page, `GUIDED_WORKFLOWS.publish` in `src/viewer/viewer.ts`) queues:
   - `memory-push`, which pushes the scan to Companion Memory;
   - `export-world`, which writes the Place's `.world.glb`.
   - On an install without strict world auth, `memory-push` sends data off the server, so it needs an editor token or a Companion sign-in (`jobNeedsCredential`, `server/world/job_request.ts`). Without one, the server refuses it with 401. The step still queues `export-world`, and the line under the steps (`#processing-flow-status`) repeats the server's reason (`src/viewer/guided-workflow.ts`; tested in `tests/unit/node/guided_workflow.test.ts`).
 - **World export** (Advanced on a scan's page, `#world-export-section`): once an `export-world` job has completed, **Download world GLB** links `GET /worlds/<slug>/export.glb`, carrying the page's world token, under that job's result sentence.
 
-**Guidance signals:** the toolbar's scan, layer and job counts.
+**Guidance signals:** the line under the link's role and the toast that says it was copied.
 
 **Gaps:**
 - On the **phone** side the loop doesn't close: after `Export GLB` there's no `View in 3D →` link back to the world.
-- Each Share entry says in one line what its role can do, but not what it cannot.
+- A link can't be switched off from here yet. The sheet says so.
 
-**Recommended improvements:** add the phone-side `View in 3D →` (§3.2 item 6); show role capabilities inline, so an owner shares confidently.
+**Recommended improvements:** add the phone-side `View in 3D →` (§3.2 item 6).
 
 ---
 

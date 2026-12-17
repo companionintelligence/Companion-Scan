@@ -31,7 +31,7 @@ test('a scan that records metres gets a bar in metres', async ({ page }) => {
 
 test('a scan that records no unit gets a bar that says the unit is not confirmed', async ({ page }) => {
   await openWith(page, [{ id: 'silent', name: 'Silent room', capturedAt: WHEN }])
-  await expect(label(page)).toHaveText(/^≈ \d+(\.\d+)? (m|cm) · unit not confirmed$/)
+  await expect(label(page)).toHaveText(/^About \d+(\.\d+)? (m|cm), unit not checked$/)
   await expect(page.locator('#scale-widget')).toHaveAttribute('title', /does not record its unit/)
 })
 
@@ -54,7 +54,7 @@ test.describe('on a phone', () => {
 
   test('the longest label fits on the screen, clear of the left edge', async ({ page }) => {
     await openWith(page, [{ id: 'silent', name: 'Silent room', capturedAt: WHEN }])
-    await expect(label(page)).toContainText('unit not confirmed')
+    await expect(label(page)).toContainText('unit not checked')
     const box = (await page.locator('#scale-widget').boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(390)

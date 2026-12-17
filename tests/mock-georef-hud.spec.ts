@@ -295,8 +295,10 @@ async function openEditor(page: Page, store: Store): Promise<string[]> {
   return pageErrors
 }
 
-/** What the coordinate readout says, one entry for each line. */
+/** What the coordinate readout says, one entry for each line. It is there while something is measured or moved. */
 async function readout(page: Page): Promise<string[]> {
+  const measure = page.locator('#btn-measure')
+  if (await measure.getAttribute('aria-pressed') === 'false') await measure.click()
   const text = await page.locator('#coord-readout').innerText()
   return text.split('\n').map((line) => line.trim()).filter((line) => line !== '')
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ios-sim-smoke.mjs — optional: do the editor's Help, View, Share and Navigate menus draw in Safari on an iPhone Simulator?
+ * ios-sim-smoke.mjs — optional: do the editor's More menu and its Share sheet draw in Safari on an iPhone Simulator?
  *
  *   npm run test:ios-sim
  *   npm run test:ios-sim -- --device "iPhone 17 Pro" --out /tmp/ios-sim-shots
@@ -454,7 +454,7 @@ function report(rows, device) {
   console.log(`\n${device.name} (${device.udid}), ${device.runtime.replace(/^.*SimRuntime\./, '')}`)
   for (const line of lines) console.log(line.map((cell, column) => cell.padEnd(widths[column])).join('  ').trimEnd())
   const failed = rows.filter((row) => !row.drawn).map((row) => row.menu)
-  console.log(failed.length === 0 ? '\nAll four menus draw.' : `\nNot drawn: ${failed.join(', ')}.`)
+  console.log(failed.length === 0 ? '\nBoth draw.' : `\nNot drawn: ${failed.join(', ')}.`)
 }
 
 function keepNote({ api, vite, apiPort, vitePort, pageUrl, device, runDir }) {
