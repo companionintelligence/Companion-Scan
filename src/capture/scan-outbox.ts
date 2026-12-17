@@ -54,8 +54,13 @@ export const BACKOFF_MAX_MS = 30 * 60_000
 export const MAX_SYNC_TRIES = 24
 /** Synced scans kept in the rows, newest first. Their bytes are gone. */
 export const SYNCED_KEPT = 20
-/** How often a writer page tries what is due, besides the `online` event, the page load and its return to view. */
-export const OUTBOX_RETRY_MS = 60_000
+/**
+ * How often a writer page tries what is due, besides the `online` event, the page load and its return to view. Short,
+ * since `online` can't be relied on: a phone with a VPN such as Tailscale up says it is online with Wi-Fi and data off.
+ */
+export const OUTBOX_RETRY_MS = 15_000
+/** How long the server has to answer that it is there. */
+export const SERVER_ANSWER_MS = 5_000
 
 /** How long the place has to take a scan's new room. With no answer by then the scan waits, as for a server it can't reach. */
 export const ROOM_ANSWER_MS = 10_000
@@ -104,7 +109,7 @@ export interface ScanOutboxRecord {
   /** The Idempotency-Key every try of this scan sends (uploadKeyOf). Fixed at capture. */
   uploadKey: string
   state: ScanOutboxState
-  /** Counted tries that failed while the server could be reached. A sign-in wait is not counted (SIGN_IN_WAIT). */
+  /** Counted tries that failed while the server could be reached. A wait for the server or a sign-in is not counted. */
   attempts: number
   /** When the next try is due, in ms since the epoch. Zero: as soon as the page can send. */
   nextAttemptAt: number
@@ -357,6 +362,8 @@ export interface ScanOutboxEnv {
   /** Adds a scan's room to its place, or finds it there. Asking twice adds one room. */
   addRoom(room: NewRoom): Promise<RoomAnswer>
   online(): boolean
+  /** Whether the server is there to take a scan. Asked just before each try of a scan the phone has kept. */
+  serverAnswers(): Promise<boolean>
   now(): number
   /** A number in [0, 1): for the jitter of a wait, and for the row ids unless `newId` gives them. */
   random(): number
@@ -536,6 +543,12 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
   const askForRoom = (room: NewRoom): Promise<RoomAnswer> =>
     withinTime(env.addRoom(room), ROOM_ANSWER_MS).catch((): RoomAnswer => ({ kind: 'not-now', status: 0 }))
 
+  /**
+   * With the server away a scan waits, as with no connection: nothing is sent or counted and it goes as soon as the server
+   * answers. A try that fails after the server answered is counted (an upload a proxy cuts off every time).
+   */
+  const serverAnswers = (): Promise<boolean> => env.serverAnswers().catch(() => false)
+
   /** Why a scan waits for its room, as a try's verdict. */
   const roomVerdict = (status: number): SendVerdict => {
     if (status > 0) return { kind: 'tried-again', reason: `the server could not add its room (${status})`, status }
@@ -571,6 +584,9 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       const body = await env.store.body(localId).catch(() => null)
       if (discarded(row)) return null
       if (body === null) return settle(localId, { kind: 'tried-again', reason: 'its copy on this phone could not be read', status: 0 }, background)
+      // A pass on the timer asked before this, so that a scan which waits doesn't change its state every 15 s.
+      if (force && !(await serverAnswers())) return settle(localId, { kind: 'waiting' }, background)
+      if (discarded(row)) return null
       if (!row.newRoom) return settle(localId, await attempt(body, row.filename, row.uploadKey, onProgress), background)
       let areaId = row.filedIn
       if (areaId === undefined) {
@@ -685,7 +701,12 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       if (!env.online()) return
       const row = rows.get(listed.localId)
       if (!row || !sendable(row, env.now(), force)) continue
-      await inLane(() => sendOne(row.localId, true, force))
+      const away = await inLane(async () => {
+        if (!force && !(await serverAnswers())) return true
+        return (await sendOne(row.localId, true, force))?.reason === WAITING
+      })
+      // The other scans would wait for the same server.
+      if (away) return
     }
   }
 

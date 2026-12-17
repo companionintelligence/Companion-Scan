@@ -1,7 +1,8 @@
 /**
  * A scan captured with no connection is kept in the browser's own database, sent once the phone is back and the app
  * reloads, and sent again after a refusal, under the key the first try named. A scan the server wants a sign-in for is
- * kept too, and sent at once when the person is back from signing in.
+ * kept too, and sent at once when the person is back from signing in. With the server away and the phone still saying it
+ * is online, as a VPN has it say, the scan goes by itself once the server answers again.
  *
  * This runs the real outbox (src/capture/scan-outbox-page.ts, IndexedDB and fetch) in a page of the dev server. The
  * server is a route. While the test is offline the browser has no network, as on a phone with no signal, and the page
@@ -86,6 +87,11 @@ async function sendNow(page: Page, trigger: 'online' | 'retry'): Promise<void> {
   }, { how: trigger, module: OUTBOX_MODULE })
 }
 
+/** The server is there: the outbox asks before each try. */
+test.beforeEach(async ({ page }) => {
+  await page.route('**/health', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"status":"ok","model":"mock"}' }))
+})
+
 test('a scan captured offline is kept on the phone, and sent once the phone is back and the app reloads, under the key the capture named', async ({ page, context }) => {
   const keys: string[] = []
   await page.route('**/upload-scan', async (route) => {
@@ -156,4 +162,38 @@ test('a scan the server refused for a sign-in is kept, and sent at once when the
   await page.evaluate(() => window.dispatchEvent(new Event('companion-scan-retry-held')))
   await expect.poll(async () => (await storedRows(page))[0]?.state).toBe('synced')
   expect(new Set(keys)).toEqual(new Set([`no-session:${first.localId}`]))
+})
+
+test('a scan kept while the server is away goes by itself once it answers, with no online event and no reload', async ({ page }) => {
+  let away = true
+  let health = 0
+  const keys: string[] = []
+  await page.route('**/health', async (route) => {
+    health += 1
+    await (away ? route.abort() : route.fulfill({ status: 200, contentType: 'application/json', body: '{"status":"ok","model":"mock"}' }))
+  })
+  await page.route('**/upload-scan', async (route) => {
+    keys.push(route.request().headers()['idempotency-key'] ?? '')
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'server-mock.glb', size: 9, job: 'job-mock' }) })
+  })
+  await page.clock.install()
+  await page.goto('/404.html')
+  const captured = await captureScan(page, 'room-scan-away.glb')
+  expect(captured.outcome).toBe('queued')
+  expect(await page.evaluate(() => navigator.onLine)).toBe(true)
+  await expect.poll(() => storedRows(page)).toEqual([{ state: 'queued', attempts: 0, localId: captured.localId }])
+
+  // Two minutes away: the server is asked whether it is there, and the scan is not uploaded or counted.
+  for (let ticks = 0; ticks < 8; ticks += 1) {
+    const before = health
+    await page.clock.runFor(15_000)
+    await expect.poll(() => health).toBeGreaterThan(before)
+  }
+  expect(keys).toEqual([])
+  expect(await storedRows(page)).toEqual([{ state: 'queued', attempts: 0, localId: captured.localId }])
+
+  away = false
+  await page.clock.runFor(15_000)
+  await expect.poll(async () => (await storedRows(page))[0]?.state).toBe('synced')
+  expect(keys).toEqual([`no-session:${captured.localId}`])
 })

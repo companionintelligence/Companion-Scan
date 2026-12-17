@@ -83,6 +83,9 @@ const scan = (tag = 'a', overrides: Partial<CapturedScan> = {}): CapturedScan =>
 const json = (status: number, value: unknown, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', ...headers } })
 
+const noAnswer = async (): Promise<Response> => {
+  throw new TypeError('Failed to fetch')
+}
 const queuedOffline = (): Response =>
   new Response(JSON.stringify({ ok: false, queuedOffline: true }), { status: 202, headers: { 'X-Companion-Queued-Offline': '1' } })
 
@@ -133,6 +136,8 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
   const memory = options.store ?? memoryStore()
   let now = T0
   let online = options.online ?? true
+  let there = true
+  let healthAsks = 0
   const sent: Sent[] = []
   const asked: NewRoom[] = []
   let place: (room: NewRoom, call: number) => Promise<RoomAnswer> = async (room) => ({ kind: 'room', areaId: room.area.areaId })
@@ -153,6 +158,10 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
       return place(room, asked.length)
     },
     online: () => online,
+    serverAnswers: async () => {
+      healthAsks += 1
+      return online && there
+    },
     now: () => now,
     random: () => options.random ?? 0.5,
     newId: (at) => {
@@ -166,6 +175,7 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
   const outbox = createScanOutbox(env)
   return {
     outbox,
+    env,
     memory,
     sent,
     asked,
@@ -174,6 +184,11 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
     setOnline: (value: boolean) => {
       online = value
     },
+    /** The server is there, or it is away while the phone says it is online. */
+    setServerThere: (value: boolean) => {
+      there = value
+    },
+    healthAsks: () => healthAsks,
     advance: (ms: number) => {
       now += ms
     },
@@ -424,18 +439,149 @@ test('a server that does not answer keeps the scan queued, and the next try wait
   assert.equal((await h.outbox.list())[0]!.state, 'synced')
 })
 
-test('a try that cannot reach the server is counted; one made while the phone is offline is not', async () => {
+test('an upload that breaks off with the server there is counted; nothing is tried while the phone is offline', async () => {
   const h = harness({ online: true })
-  h.answerWith(async () => {
-    throw new TypeError('Failed to fetch')
-  })
+  h.answerWith(noAnswer)
   await h.outbox.capture(scan('a'))
-  assert.equal((await h.outbox.list())[0]!.attempts, 1, 'the server could not be reached while the phone said it was online')
+  const [record] = await h.outbox.list()
+  assert.equal(record!.attempts, 1, 'the server answered its health check, so the upload is what failed')
+  assert.equal(record!.reason, 'could not reach the server')
+  assert.equal(record!.nextAttemptAt, T0 + 15_000)
   h.setOnline(false)
   h.advance(60 * 60_000)
   await h.outbox.flush('timer')
   assert.equal(h.sent.length, 1, 'offline, nothing is tried')
   assert.equal((await h.outbox.list())[0]!.attempts, 1)
+})
+
+// ── A server that is away while the phone says it is online (a VPN keeps it so with Wi-Fi and data off) ──
+
+test('a scan saved with the server away goes on the first pass after it is back, with no wait to sit out', async () => {
+  const h = harness({ online: true })
+  h.setServerThere(false)
+  h.answerWith(noAnswer)
+  assert.equal((await h.outbox.capture(scan('a'))).outcome, 'queued')
+  let [record] = await h.outbox.list()
+  assert.equal(record!.state, 'queued')
+  assert.equal(record!.attempts, 0, 'a server that is away is not a failed try')
+  assert.equal(record!.nextAttemptAt, 0)
+  h.setServerThere(true)
+  h.answerWith(async () => json(200, { filename: 'server-1.glb' }))
+  await h.outbox.flush('timer')
+  ;[record] = await h.outbox.list()
+  assert.equal(record!.state, 'synced', 'no time has passed, so a wait would have kept it')
+  assert.equal(h.sent.length, 1, 'the one upload is made to a server that is there')
+})
+
+test('a day with the server away sends nothing, counts nothing and never gives the scan up', async () => {
+  const h = harness({ online: true })
+  h.setServerThere(false)
+  h.answerWith(noAnswer)
+  await h.outbox.capture(scan('a'))
+  for (let waited = 0; waited < 24 * 60 * 60_000; waited += BACKOFF_MAX_MS) {
+    h.advance(BACKOFF_MAX_MS)
+    await h.outbox.flush('timer')
+  }
+  const [record] = await h.outbox.list()
+  assert.equal(h.sent.length, 0, 'the scan is not uploaded to a server that does not answer')
+  assert.equal(h.healthAsks(), 1 + 48, 'it is asked for a sign of life instead')
+  assert.equal(record!.state, 'queued')
+  assert.equal(record!.attempts, 0)
+  assert.equal(h.notices.some((n) => n.type === 'offline-gave-up'), false)
+})
+
+test('a proxy that answers for a server that is away is a wait too', async () => {
+  const h = harness({ online: true })
+  h.setServerThere(false)
+  h.answerWith(async () => json(502, { error: 'bad gateway' }))
+  await h.outbox.capture(scan('a'))
+  const [record] = await h.outbox.list()
+  assert.equal(record!.attempts, 0)
+  assert.equal(record!.reason, 'waiting for a connection')
+})
+
+test('an upload that breaks off after the server answered is counted, so one that ends every time does not go on for ever', async () => {
+  const h = harness({ online: true })
+  h.setServerThere(false)
+  h.answerWith(noAnswer)
+  await h.outbox.capture(scan('a'))
+  h.setServerThere(true)
+  // The server goes down with each upload it is sent, as one that runs out of memory does.
+  h.answerWith(async () => {
+    h.setServerThere(false)
+    throw new TypeError('Failed to fetch')
+  })
+  await h.outbox.flush('timer')
+  const [record] = await h.outbox.list()
+  assert.equal(record!.attempts, 1)
+  h.setServerThere(true)
+  await h.outbox.flush('timer')
+  assert.equal(h.sent.length, 1, 'its wait has not passed')
+})
+
+test('with several scans kept, the server is asked once and the others wait with the first', async () => {
+  const h = harness({ online: false })
+  for (const name of ['a', 'b', 'c']) await h.outbox.capture(scan(name))
+  h.setOnline(true)
+  h.setServerThere(false)
+  h.answerWith(noAnswer)
+  await h.outbox.flush('online')
+  assert.equal(h.healthAsks(), 1)
+  await h.outbox.flush('timer')
+  assert.equal(h.healthAsks(), 2)
+  assert.equal(h.sent.length, 0)
+  h.setServerThere(true)
+  h.answerWith(async (attempt) => json(200, { filename: `server-${attempt.filename}` }))
+  await h.outbox.flush('timer')
+  assert.deepEqual((await h.outbox.list()).map((row) => row.state), ['synced', 'synced', 'synced'])
+})
+
+test('a scan that waits for the server says so in the list, after Try again too and the timer leaves its row alone', async () => {
+  const h = harness({ online: true })
+  h.answerWith(async () => json(400, { error: 'no' }))
+  await h.outbox.capture(scan('a'))
+  const [refused] = await h.outbox.list()
+  assert.equal(refused!.state, 'failed')
+  h.setServerThere(false)
+  await h.outbox.retry(refused!.localId)
+  await settle()
+  const [waiting] = await h.outbox.list()
+  assert.equal(waiting!.state, 'queued')
+  assert.equal(waiting!.reason, 'waiting for a connection')
+  let changes = 0
+  h.outbox.subscribe(() => { changes += 1 })
+  await h.outbox.flush('timer')
+  assert.equal(changes, 0, 'Home reads its places again on each change, so a wait makes none')
+})
+
+test('a walk discarded while the server is asked is not sent', async () => {
+  const h = harness({ online: true })
+  h.env.serverAnswers = async () => {
+    await h.outbox.discardAutosaves('walk-1')
+    return true
+  }
+  await h.outbox.capture(scan('a', { scanKey: 'walk-1', autoSaved: true }))
+  assert.equal(h.sent.length, 0)
+})
+
+test('a pass with nothing due does not ask the server anything', async () => {
+  const h = harness({ online: true })
+  await h.outbox.flush('timer')
+  h.answerWith(async () => json(503, { error: 'busy' }))
+  await h.outbox.capture(scan('a'))
+  const asks = h.healthAsks()
+  await h.outbox.flush('timer')
+  assert.equal(h.healthAsks(), asks, 'its one scan waits out a counted failure')
+})
+
+test('a health check that throws is a server that is away', async () => {
+  const h = harness({ online: true })
+  h.env.serverAnswers = async () => {
+    throw new TypeError('Failed to fetch')
+  }
+  h.answerWith(noAnswer)
+  await h.outbox.capture(scan('a'))
+  assert.equal((await h.outbox.list())[0]!.attempts, 0)
 })
 
 test('a scan the server refuses is kept as failed with its bytes, and no timer sends it again', async () => {
@@ -881,6 +1027,25 @@ test('a place that does not answer keeps the scan and its room, however many tri
   h.placeAnswers(async () => { throw new TypeError('Failed to fetch') })
   await h.outbox.flush('online')
   assert.equal((await h.outbox.list())[0]!.state, 'queued', 'a request that throws is no answer')
+})
+
+test('with the server away a new room waits with its scan, uncounted and both go on the first pass after it is back', async () => {
+  const h = harness()
+  h.setServerThere(false)
+  h.placeAnswers(async () => ({ kind: 'not-now', status: 0 }))
+  assert.equal((await h.outbox.capture(roomScan())).outcome, 'queued')
+  await h.outbox.flush('timer')
+  let [row] = await h.outbox.list()
+  assert.equal(h.asked.length, 0, 'the place is not asked for the room while the server is away')
+  assert.equal(row!.attempts, 0)
+  assert.equal(rowRoom(row!), 'area-study')
+  h.setServerThere(true)
+  h.placeAnswers(async (room) => ({ kind: 'room', areaId: room.area.areaId }))
+  await h.outbox.flush('timer')
+  ;[row] = await h.outbox.list()
+  assert.equal(row!.state, 'synced')
+  assert.equal(h.asked.length, 1)
+  assert.equal((JSON.parse(h.sent[0]!.body.metadata) as { areaId?: string }).areaId, 'area-study')
 })
 
 test('a place that takes longer than 10 s to answer is not waited for', async (t) => {

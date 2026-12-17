@@ -17,6 +17,7 @@ import {
   createScanOutbox,
   OUTBOX_RETRY_MS,
   ROOM_ANSWER_MS,
+  SERVER_ANSWER_MS,
   UPLOAD_KEY_HEADER,
   UPLOAD_PATH,
   UPLOAD_TIMEOUT_MS,
@@ -131,6 +132,20 @@ export function sendScan(send: typeof fetch, body: ScanBody, filename: string, u
     body: scanForm(body, filename),
     signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
   })
+}
+
+/**
+ * Whether a Scan server is there to take a scan: its GET /health, asked the way the scan is sent, so a sign-in in front
+ * of the server answers here as it would there. A 404 or a 5xx is a proxy's, with the server behind it away (a Hub's
+ * answers 404 while the app restarts).
+ */
+export async function scanServerAnswers(send: typeof fetch): Promise<boolean> {
+  try {
+    const { status } = await send(apiUrl('/health'), { cache: 'no-store', signal: AbortSignal.timeout(SERVER_ANSWER_MS) })
+    return status !== 404 && status < 500
+  } catch {
+    return false
+  }
 }
 
 /** The parts of XMLHttpRequest the progress send uses: the page's, or a test's. */
@@ -255,6 +270,7 @@ export async function openScanOutbox(options: ScanOutboxPageOptions): Promise<Sc
     // With the fetch the scan is sent with, so no queue keeps the write of a room its scan has yet to follow.
     addRoom: (room) => addRoomToPlace(room, { ...browserFrameSyncEnv(), fetchFn: options.fetch, requestTimeoutMs: ROOM_ANSWER_MS }),
     online: () => typeof navigator === 'undefined' || navigator.onLine !== false,
+    serverAnswers: () => scanServerAnswers(options.fetch),
     now: () => Date.now(),
     random: () => Math.random(),
     notify: options.notify,
