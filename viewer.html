@@ -22,7 +22,13 @@
       <!-- Top toolbar: primary workspace actions -->
       <div id="top-toolbar">
         <svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5M12 12v10"/></svg><span id="top-toolbar-title" aria-label="Companion Scan"><span>Companion</span><span>Scan</span></span>
-        <button type="button" class="toolbar-project" id="toolbar-project" title="This Place: processing, location and settings"><span id="toolbar-project-name">Loading project</span><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+        <details id="place-menu">
+          <summary class="toolbar-project" id="toolbar-project" title="Places"><span id="toolbar-project-name">Loading project</span><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
+          <div class="place-menu-panel">
+            <ul class="place-menu-list" id="place-menu-list" aria-label="Places"></ul>
+            <button type="button" class="place-menu-settings" id="place-menu-settings"><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg><span>Place settings</span></button>
+          </div>
+        </details>
         <div class="toolbar-metrics" aria-label="Project statistics">
           <span class="toolbar-metric"><strong id="toolbar-scan-count">--</strong><span id="toolbar-scan-unit">scans</span></span>
           <span class="toolbar-metric"><strong id="toolbar-layer-count">--</strong><span id="toolbar-layer-unit">layers</span></span>
@@ -140,6 +146,8 @@
             <button class="sidebar-tab" data-tab="places" role="tab" aria-selected="false" id="tab-btn-places" aria-controls="tab-places" title="Places" aria-label="Places" hidden><svg class="sidebar-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M19 10c0 5-7 10-7 10S5 15 5 10a7 7 0 1 1 14 0z"/><circle cx="12" cy="10" r="2.3"/></svg><span class="sidebar-tab-label">Places</span></button>
             <button class="sidebar-tab" data-tab="edit" role="tab" aria-selected="false" id="tab-btn-edit" aria-controls="tab-edit" title="Edit" aria-label="Edit"><svg class="sidebar-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.9 20.1 3.7 16.7 13.7 6.7l4.6 4.6Z"/><path d="m15.9 4.6 4.5 4.5"/></svg><span class="sidebar-tab-label">Edit</span></button>
           </div>
+          <!-- Everything under the tabs scrolls here, as one: the panel itself clips (src/viewer/editor-layout.ts). -->
+          <div id="sidebar-body">
           <section id="project-hierarchy-editor" aria-label="Place hierarchy" hidden>
             <div class="project-hierarchy-card">
               <div class="project-hierarchy-heading">
@@ -170,16 +178,6 @@
               <button class="job-btn" id="project-hierarchy-save" type="button">Save Place structure</button>
               <div class="project-hierarchy-status" id="project-hierarchy-status" role="status" aria-live="polite"></div>
             </div>
-          </section>
-          <section id="project-switcher" aria-label="Project switcher" hidden>
-            <details class="project-switcher-group" id="nearby-projects-group" open>
-              <summary><span>Places at This Address</span><span class="project-switcher-count" id="nearby-project-count">0</span></summary>
-              <div class="project-switcher-list" id="nearby-projects-list"></div>
-            </details>
-            <details class="project-switcher-group" id="other-projects-group">
-              <summary><span>Other Places</span><span class="project-switcher-count" id="other-project-count">0</span></summary>
-              <div class="project-switcher-list" id="other-projects-list"></div>
-            </details>
           </section>
           <div id="sidebar-layer-info" aria-label="Layer controls" hidden></div>
 
@@ -961,9 +959,10 @@
 
             </div>
           </div>
+          </div>
         </div>
 
-        <button id="sidebar-reopen-tab" type="button" aria-label="Show scans and things" aria-expanded="false" title="Show scans and things"><svg width="18px" height="18px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/></svg><span>Scans</span></button>
+        <button id="sidebar-reopen-tab" type="button" aria-label="Show scans" aria-expanded="false" title="Show scans"><svg width="18px" height="18px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"/></svg><span>Scans</span></button>
 
         <aside id="details-drawer" aria-label="Details and settings">
           <div id="details-drawer-header">

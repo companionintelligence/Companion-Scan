@@ -396,12 +396,8 @@ test.describe('which reference each scan was made against, in the editor', () =>
     await page.locator('#tab-btn-layers').click()
     await expect(page.locator('#frame-previous-status')).toHaveText('2 scans are from a previous reference.')
 
-    // The switcher is behind the map drawer; its buttons are in the page all the same.
-    await page.evaluate((name) => {
-      const option = [...document.querySelectorAll<HTMLElement>('.project-switcher-option')].find((el) => (el.textContent ?? '').includes(name))
-      if (!option) throw new Error(`no Place switcher entry for ${name}`)
-      option.click()
-    }, EMPTY_PROJECT.name)
+    await page.locator('#toolbar-project').click()
+    await page.locator('.place-menu-row', { hasText: EMPTY_PROJECT.name }).click()
 
     await page.locator('#tab-btn-scans').click()
     await expect(page.locator('#scan-list-empty')).toBeVisible()

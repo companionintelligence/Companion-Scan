@@ -600,12 +600,17 @@ test('a moved scan counts as one unsaved change, whether or not a save of the mo
 test('viewer.ts counts unsaved moves with the waiting saves, and asks before a Place switch drops them', () => {
   const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
   assert.match(source, /function unsavedChangeCount\(\): number \{\n\s*return unsavedChanges\(editSaves, stitch\?\.unsaved\(\)\.map\(\(object\) => object\.uuid\) \?\? \[\]\)\n\}/)
-  const start = source.indexOf('function selectActiveProject(')
-  const choose = source.slice(start, source.indexOf('\n}\n', start))
+  const body = (name: string): string => {
+    const start = source.indexOf(`function ${name}(`)
+    assert.ok(start > 0, name)
+    return source.slice(start, source.indexOf('\n}\n', start))
+  }
+  assert.match(body('leavesUnsaved'), /const unsaved = unsavedChangeCount\(\)\n\s*return unsaved === 0 \|\| window\.confirm\([^\n]*Switch Places anyway\?`\)$/)
   // Ask, and keep this Place when the answer is no: nothing of the switch comes before the question.
-  const asked = /const unsaved = unsavedChangeCount\(\)\n\s*if \(unsaved > 0 && !window\.confirm\([^\n]*Switch Places anyway\?`\)\) return\n/.exec(choose)
-  assert.ok(start > 0 && asked, 'selectActiveProject asks')
-  assert.ok(choose.indexOf('activeProjectId = projectId') > asked.index, 'before it switches')
+  const choose = body('selectActiveProject')
+  const asked = choose.indexOf('if (!leavesUnsaved()) return\n')
+  assert.ok(asked > 0 && choose.indexOf('placeHistory.visit(projectId)') > asked && choose.indexOf('openPlace(projectId)') > asked, 'before it switches')
+  assert.match(source, /createPlaceHistory\(\{[^}]*mayLeave: leavesUnsaved,/, 'and Back asks the same question')
 })
 
 test('a note is about the placement it was made for: a gizmo drag that moves the scan on takes it off the line', () => {

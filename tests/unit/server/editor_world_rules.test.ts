@@ -194,8 +194,7 @@ test('where the drawers are sheets the left rail\'s Layers and Project sections 
   const layerInfo = new FakeElement('sidebar-layer-info')
   const sidebar = new FakeElement('sidebar')
   const hierarchy = new FakeElement('project-hierarchy-editor')
-  const switcher = new FakeElement('project-switcher')
-  for (const node of [hierarchy, switcher, layerInfo]) sidebar.appendChild(node)
+  for (const node of [hierarchy, layerInfo]) sidebar.appendChild(node)
   const projectPanel = new FakeElement('tab-world', ['sidebar-panel'])
   projectPanel.appendChild(new FakeElement('world-panel-content'))
   const layersPanel = new FakeElement('layers-panel-content')
@@ -207,18 +206,18 @@ test('where the drawers are sheets the left rail\'s Layers and Project sections 
   const phone = { matches: true, addEventListener: (_type: string, listener: (event: { matches: boolean }) => void) => { change = listener } }
   const host = new FakeElement('details-panel-host')
   arrangeDrawerPanels(
-    fakeDocument([host, layerInfo, layersPanel, quality, sidebar, hierarchy, switcher, projectPanel]) as unknown as Document,
+    fakeDocument([host, layerInfo, layersPanel, quality, sidebar, hierarchy, projectPanel]) as unknown as Document,
     { matchMedia: () => phone as unknown as MediaQueryList },
   )
   assertEquals(layersPanel.children.map((child) => child.id), ['quality-section', 'scene-layers', 'floor-plan-tools'])
-  assertEquals(projectPanel.children.map((child) => child.id), ['project-hierarchy-editor', 'project-switcher', 'world-panel-content'])
+  assertEquals(projectPanel.children.map((child) => child.id), ['project-hierarchy-editor', 'world-panel-content'])
   assertEquals(layerInfo.children.length, 0)
   change({ matches: false })
   assertEquals(layerInfo.children.map((child) => child.id), ['quality-section', 'scene-layers'])
-  assertEquals(sidebar.children.map((child) => child.id), ['project-hierarchy-editor', 'project-switcher', 'sidebar-layer-info'])
+  assertEquals(sidebar.children.map((child) => child.id), ['project-hierarchy-editor', 'sidebar-layer-info'])
   change({ matches: true })
   assertEquals(layersPanel.children.map((child) => child.id), ['quality-section', 'scene-layers', 'floor-plan-tools'])
-  assertEquals(projectPanel.children.map((child) => child.id), ['project-hierarchy-editor', 'project-switcher', 'world-panel-content'])
+  assertEquals(projectPanel.children.map((child) => child.id), ['project-hierarchy-editor', 'world-panel-content'])
 })
 
 test('FN-064: each drawer collapses and reopens, keeping aria-expanded and its chevron in step, then resizes', async () => {
@@ -296,6 +295,38 @@ test('a screen too short for two drawers starts with both closed, a narrow one w
     })
     assertEquals(page.shut(), [...closed], matching)
   }
+})
+
+test('a panel somebody closed is closed the next time, and neither a sheet nor a short screen\'s panel is remembered', async () => {
+  const { wireDrawerCollapse, keptSidebarTab, nameSidebarTab, NARROW_LAYOUT_QUERY, SHEET_LAYOUT_QUERY, SHORT_LAYOUT_QUERY } = await import('../../../src/viewer/editor-layout.ts')
+  const kept = new Map<string, string>()
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) } as unknown as Storage
+  const open = (matching: string | null) => {
+    const page = drawers()
+    wireDrawerCollapse(page.doc, {
+      setTimeout: ((): number => 0) as unknown as Window['setTimeout'],
+      dispatchEvent: () => true,
+      matchMedia: ((query: string) => ({ matches: query === matching })) as unknown as Window['matchMedia'],
+      localStorage: storage,
+    })
+    return page
+  }
+  // A narrow window's right panel starts closed. Opened there, it is open the next time.
+  open(NARROW_LAYOUT_QUERY).detailsReopen.click()
+  assertEquals(open(NARROW_LAYOUT_QUERY).shut(), [false, false])
+  for (const layout of [SHEET_LAYOUT_QUERY, SHORT_LAYOUT_QUERY]) open(layout).reopen.click()
+  assertEquals(JSON.parse([...kept.values()][0]!), { drawers: { 'details-drawer': 'open' } })
+  for (const layout of [SHEET_LAYOUT_QUERY, SHORT_LAYOUT_QUERY]) assertEquals(open(layout).shut(), [true, true], layout)
+
+  const reopen = new FakeElement('sidebar-reopen-tab')
+  reopen.appendChild(new FakeElement('word', [], 'span'))
+  nameSidebarTab('things', 'Things', fakeDocument([reopen]) as unknown as Document, { localStorage: storage })
+  assertEquals([reopen.children[0]!.textContent, reopen.getAttribute('aria-label')], ['Things', 'Show things'])
+  assertEquals(keptSidebarTab({ localStorage: storage }), 'things')
+  // A browser that keeps nothing, or a value from elsewhere, opens the editor as it always did.
+  kept.set([...kept.keys()][0]!, 'not json')
+  assertEquals([open(null).shut(), keptSidebarTab({ localStorage: storage })], [[false, false], null])
+  assertEquals(keptSidebarTab({}), null)
 })
 
 test('a window that becomes as narrow as a phone shuts both drawers, so one sheet does not lie over the other', async () => {

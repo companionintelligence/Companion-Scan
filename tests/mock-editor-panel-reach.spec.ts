@@ -1,5 +1,7 @@
 /**
- * Every control of the editor's side panels can be brought under the pointer by scrolling, and takes a click.
+ * Every control of the editor's side panels can be brought under the pointer by scrolling, and takes a click. The left
+ * panel's are checked in each of its tabs, with the wheel and with Tab: it used to clip what did not fit, so on a laptop
+ * most of Things and the list of places were out of reach, and Tab pushed the panel up under the top bar for good.
  *
  * The panels are flex columns that scroll, and their `.layer-tool` sections clip their own overflow. A flex item that
  * clips may be shrunk to nothing, so the panel shrank the sections instead of scrolling: the Save and Confirm buttons of
@@ -47,6 +49,11 @@ function scan(id: string, name: string) {
   }
 }
 
+const THINGS = Array.from({ length: 14 }, (_, n) => ({
+  thingId: `thing-${n}`, label: `thing ${n + 1}`, canonicalLabel: `thing ${n + 1}`, observations: [`obs-${n}`],
+  firstSeenScanId: 'scan-a', lastSeenScanId: 'scan-a', createdAt: NOW, updatedAt: NOW,
+}))
+
 const WORLD = {
   worldId: 'world-panel-reach',
   name: 'Panel reach fixture',
@@ -55,8 +62,12 @@ const WORLD = {
   originGeoPose: NO_GEO,
   localFrame: { type: 'ENU_Y_UP', origin: NO_GEO, units: 'meters', axes: { x: 'east', y: 'up', z: 'north' } },
   scans: [scan('scan-a', 'Room A'), scan('scan-b', 'Room B')],
-  things: [],
-  thingObservations: [],
+  // More than a laptop's window has room for.
+  things: THINGS,
+  thingObservations: THINGS.map((thing, n) => ({
+    observationId: `obs-${n}`, thingId: thing.thingId, scanId: 'scan-a', sessionId: 'sess-scan-a', targetId: `scan-a/${n}`,
+    label: thing.label, canonicalLabel: thing.label, confidence: 0.8, worldPos: { x: n, y: 0.5, z: -1 }, observedAt: null, origin: 'matcher',
+  })),
   members: [],
   comments: [],
   editPatches: [],
@@ -64,6 +75,11 @@ const WORLD = {
   createdAt: NOW,
   updatedAt: NOW,
 }
+
+/** The open place and more than a short window can list. */
+const PLACES = ['Panel reach fixture', ...Array.from({ length: 12 }, (_, n) => `Place ${n + 1}`)].map((name, n) => ({
+  projectId: n === 0 ? 'proj-default' : `proj-${n}`, name, lat: null, lng: null, address: null, capturedAt: NOW, scanCount: 1,
+}))
 
 async function mockApi(page: Page): Promise<void> {
   const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) })
@@ -77,13 +93,13 @@ async function mockApi(page: Page): Promise<void> {
   await page.route('**/scans/**', (route) => route.fulfill(json({ error: 'Artifact not found' }, 404)))
   await page.route('**/sessions/**', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: '404 Not Found' }))
   await page.route('**/projects', (route) => route.fulfill(json([])))
-  await page.route('**/project-locations', (route) => route.fulfill(json([])))
+  await page.route('**/project-locations', (route) => route.fulfill(json(PLACES)))
   await page.route('**/authenticate/**', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: '404 Not Found' }))
 }
 
 interface Panel {
   title: string
-  tab: 'world' | 'layers' | 'edit' | 'scans'
+  tab: 'world' | 'layers' | 'edit' | 'scans' | 'things' | 'photos'
   root: string
   /** A panel of the right drawer whose tab keeps to the left sheet on a phone: it is opened with the "Details" button. */
   behindDetails?: boolean
@@ -92,10 +108,17 @@ interface Panel {
 const PANELS: Panel[] = [
   { title: 'Project', tab: 'world', root: '#tab-world' },
   { title: 'Layers', tab: 'layers', root: '#tab-layers' },
-  // Empty on a phone, where these controls head the Layers panel.
-  { title: 'Scene layers', tab: 'layers', root: '#sidebar-layer-info' },
   { title: 'Edit', tab: 'edit', root: '#tab-edit' },
   { title: 'Items', tab: 'scans', root: '#details-items', behindDetails: true },
+]
+
+/** The left panel, in each tab that has something there. A phone's sheet holds the lists alone. */
+const LEFT_PANELS: Panel[] = [
+  { title: 'Left, Scans', tab: 'scans', root: '#sidebar-body' },
+  { title: 'Left, Things', tab: 'things', root: '#sidebar-body' },
+  { title: 'Left, Photos', tab: 'photos', root: '#sidebar-body' },
+  { title: 'Left, Project', tab: 'world', root: '#sidebar-body' },
+  { title: 'Left, Layers', tab: 'layers', root: '#sidebar-body' },
 ]
 
 const CONTROLS = 'button, a[href], input, select, textarea, summary'
@@ -122,7 +145,10 @@ function measure(page: Page, root: string, index: number) {
     const panel = document.querySelector<HTMLElement>(root)!
     const control = [...panel.querySelectorAll<HTMLElement>(selector)][index]!
     const box = control.getBoundingClientRect()
-    const x = box.left + box.width / 2
+    // The two ends of the scan range lie on one track, and only their handles take the pointer.
+    const range = control instanceof HTMLInputElement && control.type === 'range' ? control : null
+    const along = range ? (Number(range.value) - Number(range.min)) / (Number(range.max) - Number(range.min) || 1) : 0.5
+    const x = range ? box.left + 8 + (box.width - 16) * along : box.left + box.width / 2
     const y = box.top + box.height / 2
     const hit = document.elementFromPoint(x, y)
     const bounds = panel.getBoundingClientRect()
@@ -216,7 +242,7 @@ async function showPanel(page: Page, panel: Panel, phone: boolean): Promise<void
 
 async function unreachable(page: Page, scroll: Scroll, phone: boolean): Promise<string[]> {
   const missed: string[] = []
-  for (const panel of PANELS) {
+  for (const panel of phone ? PANELS : [...LEFT_PANELS, ...PANELS]) {
     await showPanel(page, panel, phone)
     for (const control of await listControls(page, panel.root)) {
       const at = await bringUnderPointer(page, panel.root, control.index, scroll)
@@ -232,8 +258,36 @@ async function unreachable(page: Page, scroll: Scroll, phone: boolean): Promise<
   return missed
 }
 
+/** The windows the plan is checked in: a small laptop's, a laptop's with the browser's bars and a full HD screen's. */
+const WINDOWS = [{ width: 1280, height: 600 }, { width: 1536, height: 649 }, { width: 1920, height: 1080 }]
+
+/** Presses Tab from a tab's button through the left panel: what held the focus, and what of it could not be seen. */
+async function tabThrough(page: Page, tab: Panel['tab']): Promise<{ stops: number; hidden: string[]; panelTop: number }> {
+  await page.locator(`.sidebar-tab[data-tab="${tab}"]`).click()
+  await page.evaluate(() => { for (const section of document.querySelectorAll<HTMLDetailsElement>('#sidebar-body details')) section.open = true })
+  await page.locator('.sidebar-tab:not([hidden])').last().focus()
+  const hidden: string[] = []
+  let stops = 0
+  for (let press = 0; press < 200; press++) {
+    await page.keyboard.press('Tab')
+    const at = await page.evaluate(() => {
+      const held = document.activeElement as HTMLElement | null
+      if (!held?.closest('#sidebar-body')) return null
+      const box = held.getBoundingClientRect()
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+      // A range's handle is what takes the pointer, so its track is enough here.
+      const seen = hit !== null && (hit === held || held.contains(hit) || (held.matches('[type=range]') && hit.closest('.timeline-range-control') !== null))
+      return { name: held.id || held.getAttribute('aria-label') || (held.textContent ?? '').trim().slice(0, 40), seen }
+    })
+    if (!at) break
+    stops += 1
+    if (!at.seen) hidden.push(at.name)
+  }
+  return { stops, hidden, panelTop: await page.locator('#sidebar-header').evaluate((head) => head.getBoundingClientRect().top) }
+}
+
 test.describe('editor side panels', () => {
-  for (const size of [{ width: 1280, height: 720 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }]) {
+  for (const size of WINDOWS) {
     test(`every control is reachable with the mouse wheel at ${size.width}x${size.height}`, async ({ page }) => {
       test.setTimeout(180_000)
       await page.setViewportSize(size)
@@ -241,6 +295,50 @@ test.describe('editor side panels', () => {
       expect(await unreachable(page, wheel(page), false)).toEqual([])
     })
   }
+
+  for (const size of WINDOWS) {
+    test(`Tab brings every control of the left panel into view, and the panel stays put, at ${size.width}x${size.height}`, async ({ page }) => {
+      test.setTimeout(120_000)
+      await page.setViewportSize(size)
+      await openEditor(page)
+      const top = await page.locator('#sidebar-header').evaluate((head) => head.getBoundingClientRect().top)
+      for (const { tab, title } of LEFT_PANELS) {
+        const { stops, hidden, panelTop } = await tabThrough(page, tab)
+        expect(hidden, title).toEqual([])
+        expect(panelTop, `${title}: the panel's head has not moved`).toBe(top)
+        if (tab === 'things') expect(stops, 'every thing has its row').toBeGreaterThan(THINGS.length)
+      }
+    })
+  }
+
+  test('the place\'s name opens the list of places, and the wheel reaches the last one', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 600 })
+    await openEditor(page)
+    await page.locator('#toolbar-project').click()
+    await expect(page.locator('.place-menu-row')).toHaveCount(PLACES.length)
+    for (const control of await listControls(page, '.place-menu-panel')) {
+      expect(await bringUnderPointer(page, '.place-menu-panel', control.index, wheel(page)), control.name).not.toBeNull()
+    }
+    await page.locator('#place-menu-settings').click()
+    await expect(page.locator('#place-menu')).toHaveJSProperty('open', false)
+    await expect(page.locator('#tab-world')).toBeVisible()
+  })
+
+  test('a panel closed on a computer is still closed after a reload, and its tab names the list that was open', async ({ page }) => {
+    await page.setViewportSize({ width: 1536, height: 649 })
+    await openEditor(page)
+    await page.locator('#tab-btn-things').click()
+    await page.locator('#sidebar-collapse-btn').click()
+    await expect(page.locator('#sidebar-reopen-tab')).toHaveText('Things')
+    await page.reload()
+    await expect(page.locator('.scan-item')).toHaveCount(2, { timeout: 30_000 })
+    await expect(page.locator('#sidebar')).toHaveClass(/collapsed/)
+    await expect(page.locator('#details-drawer'), 'the panel nobody closed').not.toHaveClass(/collapsed/)
+    await page.locator('#sidebar-reopen-tab').click()
+    await expect(page.locator('#tab-things')).toBeVisible()
+    await page.reload()
+    await expect(page.locator('#sidebar')).not.toHaveClass(/collapsed/)
+  })
 
   test.describe('on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
@@ -250,14 +348,14 @@ test.describe('editor side panels', () => {
       await openEditor(page)
       // One sheet at a time, so the left rail's sections are at the head of their tabs' panels, not left behind.
       await expect(page.locator('#tab-layers #quality-section')).toHaveCount(1)
-      await expect(page.locator('#tab-world #project-switcher')).toHaveCount(1)
+      await expect(page.locator('#tab-world #project-hierarchy-editor')).toHaveCount(1)
       const cdp = await context.newCDPSession(page)
       expect(await unreachable(page, finger(cdp), true)).toEqual([])
     })
   })
 })
 
-const MENUS = ['view-menu', 'help-menu', 'workspace-menu', 'share-menu']
+const MENUS = ['place-menu', 'view-menu', 'help-menu', 'workspace-menu', 'share-menu']
 
 /** Whether a menu's panel is in the browser's top layer, and where it is on the page. */
 const panelState = (page: Page, id: string) => page.locator(`#${id} > :not(summary)`).evaluate((panel) => {

@@ -537,6 +537,15 @@
           <p class="impact"><strong>Impact:</strong> a new owner walks their first room within a minute of opening the app, every confirmation is one sheet style, Back goes one level up everywhere and pages follow the phone's light or dark setting.</p>
         </div>
 
+        <div class="wave-card">
+          <div class="whead"><h3>30-editor-redesign</h3><span class="status-badge planned">0 / 9 done</span></div>
+          <div class="path">docs/factory/30-editor-redesign/</div>
+          <div class="wave-progress" title="Planned 2026-12-17, one pull request for each ticket."><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span></div>
+          <div class="wave-progress-label">0001 the left panel scrolls, places in the top bar, Back · 0002 go to a room · 0003 a calm first view · 0004 the plan and the rail · 0005 one panel for what is picked · 0006 tools, Show and menus · 0007 one block of styles · 0008 links that can only look · 0009 edits that save themselves</div>
+          <p>Rebuilds the editor on a computer around the home's plan: one panel on the left that closes to a rail, one on the right only while something is picked, one row of tools and one menu for what the view shows.</p>
+          <p class="impact"><strong>Before:</strong> six tabs that work two panels, rooms that can't be gone to and a 3D view with half the window. <strong>After:</strong> a click on a room goes there, the view has 72% of a laptop's window (88% with the rail) and everything the editor could do it still does.</p>
+        </div>
+
       </div>
 
       <div class="callout ok"><strong>The first three waves don't change what the system does.</strong> Every <em>ticket</em> across foundation-updates, 01-merge-jobs and 02-typed-event-payloads preserves current behavior — wire formats, on-disk formats, storage keys, and defaults stay byte-identical. That is the "harden" half of "unify and harden the repo," not a feature wave. (Two behavior changes did land alongside 01-merge-jobs, both deliberate and both outside its tickets — see below.)<br><br><strong>03-readiness-hardening is the exception, deliberately.</strong> It exists to fix defects, so three of its six tickets change observable behaviour: a transform patch starts applying to the node it was taken from (0004), <code class="v">GET /scans</code> stops re-sweeping the sessions directory per scan (0005), and Leaflet stops being fetched from unpkg at runtime (0006). Wire formats and on-disk formats still stay byte-identical.</div>

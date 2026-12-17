@@ -376,3 +376,9 @@ export const LAUNCHED_KEY = 'companion-scan-launched'
  * without it, so a later page of the same run says "page load", not "relaunch". Not user data.
  */
 export const LAUNCH_SESSION_KEY = 'companion-scan-launch-session'
+
+/**
+ * localStorage key: the editor's side panels as they were last left in a window with room for both: which are closed
+ * and the left one's tab (src/viewer/editor-layout.ts). Renaming it opens both panels once more.
+ */
+export const EDITOR_PANELS_KEY = 'companion-scan-editor-panels'
