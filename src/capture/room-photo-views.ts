@@ -1,3 +1,4 @@
+import { ViewArc, type ArcLens, type ArcProgress } from './view-arc.ts'
 import type { Pose } from '../ar/provider'
 import type { ScaleMode } from '../world/scale-mode'
 
@@ -7,14 +8,20 @@ export interface AcceptedView {
   epoch: number
   arRunId?: string
   scaleMode?: ScaleMode
+  capturedAt?: number
+  intrinsics?: ArcLens
+  motionBlurPx?: number
 }
 
 type Band = 'down' | 'up' | 'level'
 type Ray = { x: number, y: number, z: number }
 type Sample = { ray: Ray, position: Pose['position'] }
-export type PhotoStep = Band | 'side' | 'shallow'
+export type PhotoStep = Band | 'side' | 'shallow' | 'arc'
 export interface PhotoGuide {
   next: PhotoStep | null
+  arc?: ArcProgress
+  object?: boolean
+  turn?: 'left' | 'right'
   /** Current tracking epoch. Eight headings, plus two upward and two downward views. */
   count: Record<Band, number>
 }
@@ -30,7 +37,7 @@ const dot = (a: Ray, b: Ray) => a.x*b.x + a.y*b.y + a.z*b.z
 function direction(pose: Pose): Ray | null {
   const { x, y, z, w } = pose.rotation
   const norm = x*x + y*y + z*z + w*w
-  if (!Number.isFinite(norm) || norm < 1e-8 ||
+  if (!Number.isFinite(norm) || norm < .25 || norm > 2.25 ||
       ![pose.position.x, pose.position.y, pose.position.z].every(Number.isFinite)) return null
   return {
     x: -2 * (x*z + w*y) / norm,
@@ -57,7 +64,13 @@ export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
     case 'up': return guide.count.up
       ? 'From another spot, trace another ceiling edge.'
       : 'Tilt up. Trace the ceiling edge.'
-    case 'level': return guide.count.level
+    case 'arc':
+      if (guide.arc?.retry) return 'View lost. Center the object and start a slow arc again.'
+      if (guide.arc?.views === 7) return 'Keep it centered. Move a little farther around it if clear.'
+      return 'If clear, move slowly around one object. Keep it centered.'
+    case 'level': return guide.turn
+      ? 'Turn ' + guide.turn + ' slowly. Overlap each view.'
+      : guide.count.level
       ? 'Turn slowly along the walls. Overlap each view.'
       : headset ? 'Look straight across the furniture.' : 'Hold the phone level near waist height.'
     case 'shallow': return 'Tilt down slightly. Follow the edges of furniture.'
@@ -68,8 +81,10 @@ export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
   }
 }
 
-export function viewSummary({ count }: PhotoGuide): string {
-  return `Photo angles · Down ${count.down}/2 · Level ${count.level}/8 · Up ${count.up}/2`
+export function viewSummary({ count, arc, object }: PhotoGuide): string {
+  const progress = arc ? `Object arc · ${arc.views}/8 views` : ''
+  if (object) return progress
+  return `Photo angles · Down ${count.down}/2 · Level ${count.level}/8 · Up ${count.up}/2` + (progress ? ` · ${progress}` : '')
 }
 
 /**
@@ -83,6 +98,8 @@ export class RoomPhotoViews {
   private samples: Record<'down' | 'up', Sample[]> = { down: [], up: [] }
   private headings = new Set<number>()
   private firstHeading = 0
+  private lastSector = 0
+  private arc = new ViewArc()
   private shallow = false
   private recent: Sample[] = []
   private metric = false
@@ -93,6 +110,7 @@ export class RoomPhotoViews {
     this.run = null
     this.samples = { down: [], up: [] }
     this.headings.clear()
+    this.arc = new ViewArc()
     this.shallow = false
     this.recent = []
     this.metric = this.shifted = false
@@ -101,16 +119,23 @@ export class RoomPhotoViews {
   accept(frame: AcceptedView, currentEpoch: number, run: string | null): void {
     if (!Number.isSafeInteger(frame.epoch) || frame.epoch < 0 || frame.epoch !== currentEpoch ||
         (frame.arRunId ?? null) !== run) return
-    const ray = direction(frame.pose)
-    if (!ray) return
     if (this.epoch !== currentEpoch || this.run !== run) {
       this.reset()
       this.epoch = currentEpoch
       this.run = run
     }
+    const ray = direction(frame.pose)
+    const edge = frame.intrinsics && Math.max(frame.intrinsics.width, frame.intrinsics.height)
+    // After retries the uploader may have sent a blurry fallback. Never credit it as a sharp view.
+    if (!ray || (frame.motionBlurPx !== undefined && edge &&
+        !(frame.motionBlurPx >= 0 && frame.motionBlurPx <= 3 * edge / 1280))) {
+      this.arc.interrupt()
+      return
+    }
     const sample = { ray, position: { ...frame.pose.position } }
     // Headings describe camera angles only. Arbitrary 8th Wall units cannot confirm a step.
     const metric = frame.scaleMode === 'native-metric' || frame.scaleMode === 'webxr-metric'
+    this.arc.accept(sample.position, ray, metric, frame.capturedAt, frame.intrinsics)
     if (Math.abs(ray.y) >= STEEP) {
       const bucket = ray.y < 0 ? this.samples.down : this.samples.up
       const first = bucket[0]
@@ -123,7 +148,8 @@ export class RoomPhotoViews {
     if (Math.abs(ray.y) <= LEVEL) {
       const heading = Math.atan2(ray.x, -ray.z)
       if (!this.headings.size) this.firstHeading = heading
-      this.headings.add(Math.round((heading - this.firstHeading) * 4 / Math.PI) & 7)
+      this.lastSector = Math.round((heading - this.firstHeading) * 4 / Math.PI) & 7
+      this.headings.add(this.lastSector)
     }
     // Furniture edges are often occluded in both the level and steep floor passes.
     if (ray.y >= -0.5 && ray.y <= -0.20) this.shallow = true
@@ -137,16 +163,30 @@ export class RoomPhotoViews {
     }
   }
 
-  guide(epoch: number, run: string | null): PhotoGuide | null {
+  private turn(): PhotoGuide['turn'] {
+    if (!this.metric || !this.headings.size) return undefined
+    for (let i = 1; i <= 4; i++) {
+      if (!this.headings.has((this.lastSector + i) & 7)) return 'right'
+      if (!this.headings.has((this.lastSector - i) & 7)) return 'left'
+    }
+    return undefined
+  }
+
+  guide(epoch: number, run: string | null, object = false): PhotoGuide | null {
     if (this.epoch < 0 || this.epoch !== epoch || this.run !== run) return null
     const count = { down: this.samples.down.length, level: this.headings.size, up: this.samples.up.length }
+    const arc = this.arc.progress()
+    if (!arc && (object || !(count.level || count.up || count.down || this.shallow))) return null
+    const status = { count, ...(arc ? { arc } : {}) }
+    const next = arc && !arc.complete ? 'arc' : null
+    if (object) return { ...status, next, object }
     // Get one of each before asking for a second angle, so a short walk still sees both ends of the room.
-    if (!count.down) return { next: 'down', count }
-    if (!count.up) return { next: 'up', count }
-    if (count.level < 8) return { next: 'level', count }
-    if (this.metric && !this.shifted) return { next: 'side', count }
-    if (count.down < 2) return { next: 'down', count }
-    if (count.up < 2) return { next: 'up', count }
-    return { next: this.shallow ? null : 'shallow', count }
+    if (!count.down) return { next: 'down', ...status }
+    if (!count.up) return { next: 'up', ...status }
+    if (count.level < 8) return { next: 'level', turn: this.turn(), ...status }
+    if (this.metric && !this.shifted) return { next: 'side', ...status }
+    if (count.down < 2) return { next: 'down', ...status }
+    if (count.up < 2) return { next: 'up', ...status }
+    return { next: this.shallow ? next : 'shallow', ...status }
   }
 }

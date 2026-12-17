@@ -229,6 +229,7 @@ namespace AuraScanner.Runtime
             if (_uploadInFlight || now < _pausedUntil) return;
 
             if (!_schedule.ShouldCapture(now, pose, _frames is PlaceholderFrame ? -1 : _sent)) return;
+            double timeMs = Time.realtimeSinceStartupAsDouble * 1000.0;
             if (!_frames.TryCapture(jpegQuality, out byte[] jpeg, out int width, out int height))
             {
                 _schedule.Reset();
@@ -245,13 +246,14 @@ namespace AuraScanner.Runtime
                 SourceWidth = width,
                 SourceHeight = height,
             };
-            string meta = KeyframeRecord.ToJson(index, Time.realtimeSinceStartupAsDouble * 1000.0,
+            string meta = KeyframeRecord.ToJson(index, timeMs,
                                                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), _epoch, pose, intrinsics);
             _uploadInFlight = true;
-            StartCoroutine(Upload(_sessionId, index, jpeg, meta, pose, _epoch));
+            StartCoroutine(Upload(_sessionId, index, jpeg, meta, pose, _epoch, timeMs, intrinsics));
         }
 
-        private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta, PoseF pose, int epoch)
+        private IEnumerator Upload(string sessionId, int index, byte[] jpeg, string meta, PoseF pose, int epoch,
+                                   double timeMs, FrameIntrinsics intrinsics)
         {
             ApiResult result = default;
             yield return _client.UploadKeyframe(sessionId, index, jpeg, meta, r => result = r);
@@ -262,7 +264,7 @@ namespace AuraScanner.Runtime
             {
                 _sent++;
                 if (_phase == Phase.Recording && !_trackingLost && epoch == _epoch && !(_frames is PlaceholderFrame))
-                    _guide.Accepted(pose);
+                    _guide.Accepted(pose, timeMs, intrinsics);
             }
             else
             {

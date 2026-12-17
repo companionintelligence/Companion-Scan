@@ -1562,6 +1562,7 @@ async function main() {
   // Held while the choice about the scan's frame is open, while Pause photos is on (A14) and from the tap on Finish:
   // the walk is over unless Keep scanning closes the sheet and the phone points at the floor by then.
   keyframes = new KeyframeStreamer(provider, {
+    objectWalk: () => walkKind === 'object',
     hold: () => reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null,
     runId: () => store.arRunId,
   })
@@ -2402,13 +2403,13 @@ async function main() {
     canStreamNow: () => !document.getElementById('start-screen'),
   })
   kfStreamer.onAcceptedView = (view) => {
-    if (walkKind !== 'object' && !keyframeCountClosed) {
+    if (!keyframeCountClosed) {
       roomPhotoViews.accept(view, scanFrameEpochs.currentEpoch, store.arRunId)
     }
   }
   function photoGuide() {
-    if (walkKind === 'object' || cameraHeld?.verdict || !kfStreamer.active || headsetPreview(provider)) return null
-    return roomPhotoViews.guide(scanFrameEpochs.currentEpoch, store.arRunId)
+    if (cameraHeld?.verdict || !kfStreamer.active || headsetPreview(provider)) return null
+    return roomPhotoViews.guide(scanFrameEpochs.currentEpoch, store.arRunId, walkKind === 'object')
   }
   kfStreamer.onStatus = (s) => {
     cameraFrames.onStatus(s)

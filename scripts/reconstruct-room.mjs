@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Document, NodeIO, VertexLayout } from '@gltf-transform/core'
 import { KHRMaterialsUnlit } from '@gltf-transform/extensions'
+import { runTracking } from '../server/tracking/wildtrack.ts'
 import sharp from 'sharp'
 import { readKeyframes, poseToMatrix } from '../server/splat/splat_train_dataset.ts'
 import { runWithDeadline } from '../server/run_with_deadline.ts'
@@ -66,7 +67,7 @@ async function readCameras(rows) {
       /* One missing or corrupt image must not invalidate the sweep. */
     }
   }
-  return distributed(cameras)
+  return cameras
 }
 
 function guides(faces, cam, depth, occlusionOnly = false) {
@@ -100,7 +101,7 @@ function guides(faces, cam, depth, occlusionOnly = false) {
 const device = process.env.ROOM_FIELD_DEVICE ?? 'auto'
 const python = process.env.ROOM_FIELD_PYTHON || 'python3'
 const trainer = fileURLToPath(new URL('./room-field.py', import.meta.url))
-async function fit(cameras, faces, depth) {
+async function fit(cameras, faces, depth, masks) {
   if (device === 'off') return { note: 'NeRF is disabled on this server.' }
   const span = cameras.length
     ? Math.max(
@@ -121,13 +122,20 @@ async function fit(cameras, faces, depth) {
   const probe = await invoke(['--probe'], 30000).catch(() => null)
   if (!probe?.success) return { note: 'NeRF training is unavailable on this server.' }
   const views = []
-  for (const c of distributed(cameras, 64)) {
-    const w = 160,
+  for (const c of distributed(cameras, 80)) {
+    const w = 176,
       h = Math.round((c.h * w) / c.w),
       sx = w / c.w,
       sy = h / c.h
     const small = { ...c, w, h, fx: c.fx * sx, fy: c.fy * sy, cx: c.cx * sx, cy: c.cy * sy }
     const z = guides(faces, small, depth)
+    // Reject moving foreground even in pixels without a surface depth.
+    const mask = masks.get(c.file)
+    if (mask) {
+      for (let i = 0; i < mask.length; i++) {
+        if (mask[i]) z[Math.floor(Math.floor(i / c.w) * sy) * w + Math.floor((i % c.w) * sx)] = -1
+      }
+    }
     const bytes = await boundedFile(join(session, c.file), 20 * 1024 ** 2)
     if (hash(bytes) !== c.digest) throw Error('Camera image changed')
     await writeFile(
@@ -265,7 +273,18 @@ const imported =
       ))))
 let solved = imported ? await solvedRows(session, records) : []
 if (mesh?.solver && solved[0]?.poseSource !== mesh.solver + '.poses.json') solved = []
-const selected = await readCameras(solved.length ? solved : tracking.rows)
+const rows = solved.length ? solved : tracking.rows
+const allCameras = await readCameras(rows)
+// Track on the ordered sequence. Sampling for spatial coverage can skip frames
+// or jump between lenses, which invalidates a temporal prompt.
+const temporal = await runTracking({
+  sessionDir: session,
+  metadata: input,
+  workspace: dir,
+  rows,
+  cameras: allCameras,
+})
+const selected = distributed(allCameras, 144)
 const s = faces.length && selected.length ? atlas(faces) : null
 const cameras = []
 for (const c of selected) {
@@ -285,9 +304,10 @@ for (const c of selected) {
       pixels,
       cameras.length - 1,
       depth || foreground.length ? guides(faces, c, depth?.cloud ?? [], true) : null,
+      temporal.masks.get(c.file),
     )
 }
-const field = await fit(cameras, faces, depth?.cloud ?? []).catch(() => ({
+const field = await fit(cameras, faces, depth?.cloud ?? [], temporal.masks).catch(() => ({
   note: 'NeRF fitting failed. Try again with more overlapping photos.',
 }))
 let points = depth?.cloud.length
@@ -350,6 +370,12 @@ const summary = {
   field: !!field.weights,
   fieldNote: (mesh?.tooLarge && !native.length ? 'Large native mesh skipped. ' : '') + field.note,
   training: field.stats,
+  tracking: {
+    status: temporal.summary.status,
+    prompts: temporal.summary.prompts,
+    tracks: temporal.summary.tracks.length,
+    maskedFrames: temporal.summary.maskedFrames,
+  },
 }
 const doc = new Document(),
   buffer = doc.createBuffer()
@@ -359,7 +385,7 @@ const cloud = points ? addPoints(doc, attr, points, kind) : null
 doc
   .getRoot()
   .setDefaultScene(surface ?? cloud)
-  .setExtras({ roomReconstruction: summary })
+  .setExtras({ roomReconstruction: { ...summary, tracking: temporal.summary } })
 if (planes.anchors.length) {
   const anchors = doc.createScene('Measurements')
   for (const a of planes.anchors)

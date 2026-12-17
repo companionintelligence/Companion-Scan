@@ -1,7 +1,7 @@
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import type { Space } from './model.ts'
-import { roomArtifact, roomPending, roomStatus, type RoomJob } from './room-job.ts'
+import { roomDownloads, roomArtifact, roomPending, roomStatus, type RoomJob } from './room-job.ts'
 
 /** Only one polling loop, tied to the selected scan. Jobs themselves survive navigation. */
 export function processingPanel(onReady: (room: Space) => void) {
@@ -20,7 +20,13 @@ export function processingPanel(onReady: (room: Space) => void) {
     function accept(update: RoomJob) {
       source.latest = update
       const ready = !!roomArtifact(update, source.model)
-      if (ready) source.built = true
+      if (ready) {
+        source.built = true
+        source.downloads = [
+          ...roomDownloads(source.primary, update.scanId!, [update]),
+          ...source.downloads.filter((x) => x.type.startsWith('splat-')),
+        ]
+      }
       if (activeRoom !== s) return
       show(s)
       if (ready) onReady(s!)

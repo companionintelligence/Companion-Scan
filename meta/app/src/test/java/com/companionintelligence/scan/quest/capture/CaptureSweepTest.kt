@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.capture
 
+import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
@@ -71,5 +72,24 @@ class CaptureSweepTest {
         val s = initial.including(pose(-136.0), 0).including(pose(179.0), 0)
         assertTrue(s.guide().contains("left"))
         assertEquals(s, s.including(RigidPose(Vec3.X, Quat(0.0, 0.0, 0.0, 0.0)), 0))
+    }
+
+    @Test
+    fun arcRequiresContiguousConvergingViewsInOneCameraAndEpoch() {
+        val lens = PinholeIntrinsics(850.0, 850.0, 400.0, 400.0, 800, 800)
+        fun centered(i: Int) = pose(-Math.toDegrees(kotlin.math.atan2(.08 * i, 2.0)), .08 * i)
+        val seven = (0..6).fold(CaptureSweep()) { s, i -> s.including(centered(i), 2, i * 500.0, lens) }
+        assertEquals(7, seven.arc!!.count)
+        val done = seven.including(centered(7), 2, 3500.0, lens)
+        assertTrue(done.arc!!.complete)
+        assertTrue(done.including(pose(90.0), 2, 9000.0, lens).arc!!.complete)
+        assertEquals(1, done.including(centered(7), 3, 3500.0, lens).arc!!.count)
+        assertEquals(1, seven.including(centered(7), 2, 6000.0, lens).arc!!.count)
+        assertEquals(1, seven.including(centered(7), 2, 3500.0, lens.copy(cx = 500.0)).arc!!.count)
+        assertEquals(0, seven.including(centered(7), 2, 3500.0, lens.copy(fx = Double.NaN)).arc!!.count)
+        val pan = (0..10).fold(CaptureSweep()) { s, i -> s.including(pose(i * 5.0), 2, i * 500.0, lens) }
+        assertFalse(pan.arc!!.complete)
+        val slide = (0..10).fold(CaptureSweep()) { s, i -> s.including(pose(0.0, .08 * i), 2, i * 500.0, lens) }
+        assertFalse(slide.arc!!.complete)
     }
 }

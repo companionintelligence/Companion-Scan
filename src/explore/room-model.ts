@@ -1,3 +1,4 @@
+import { readTracking, type Tracking } from '../shared/object-tracks.ts'
 import { asScaleKind, type ScaleKind } from '../world/scale-mode.ts'
 import { embeddedField } from './embedded.ts'
 import type { Anchor, Plan } from './model.ts'
@@ -5,6 +6,7 @@ import type { Anchor, Plan } from './model.ts'
 export const roomByteLimit = 96 * 1024 * 1024
 type Layer = 'room' | 'points' | 'bounds'
 export interface RoomModel {
+  tracking?: Tracking
   scenes: Partial<Record<Layer, number>>
   anchors: Anchor[]
   plan?: Plan
@@ -199,6 +201,7 @@ export function inspectRoom(file: ArrayBuffer): RoomModel {
         metadata.scale === 'relative' || metadata.scale === 'unspecified'
           ? metadata.scale
           : asScaleKind(metadata.scale)
+      result.tracking = readTracking(metadata.tracking, metadata.epoch)
       result.texture = fraction(metadata.photo)
       result.estimated = fraction(metadata.estimated)
       result.missing = fraction(metadata.missing)

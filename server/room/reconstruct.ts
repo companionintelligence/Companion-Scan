@@ -37,7 +37,7 @@ export async function reconstructRoom(options: {
   const workspace = await mkdtemp(join(scansDir, '.room-work-'))
   try {
     // No user supplied paths, commands or arbitrary sidecar fields in the worker's input.
-    const { sceneGraph, roomMesh, frameEpochs, qualitySummary, detections, arRunId, walk, scaleKind } =
+    const { sceneGraph, roomMesh, frameEpochs, qualitySummary, detections, frameTags, arRunId, walk, scaleKind } =
       metadata
     await writeFile(
       join(workspace, 'input.json'),
@@ -49,6 +49,7 @@ export async function reconstructRoom(options: {
         frameEpochs,
         qualitySummary,
         detections,
+        frameTags,
         arRunId,
         scaleKind: typeof scaleKind === 'string' ? scaleKind.slice(0, 40) : undefined,
         walk: { arRunId: (walk as { arRunId?: unknown } | undefined)?.arRunId },

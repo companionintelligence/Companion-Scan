@@ -51,6 +51,8 @@ import { SIGN_IN_STATUSES } from '../page-upload-queue.ts'
 import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
 
 export interface KeyframeStreamerOptions {
+  /** Use the same bounded dense cadence on the web during a close-up object walk. */
+  objectWalk?: () => boolean
   // These three and pollIntervalMs default to DENSE_KEYFRAME_CADENCE, not to the values below, where the runtime
   // encodes its own keyframes (the native iOS app). One given here wins over both.
   /** Min time between keyframes (default 1200 ms) */
@@ -252,6 +254,7 @@ const DEFAULTS: Required<KeyframeStreamerOptions> = {
   pollIntervalMs: 350,
   maxMotionBlurPx: MAX_MOTION_BLUR_PX,
   hold: () => false,
+  objectWalk: () => false,
   runId: () => null,
   depth: KEYFRAME_DEPTH_ENABLED,
 }
@@ -635,7 +638,7 @@ export class KeyframeStreamer {
     // its interval polling after stop().
     if (this._pollHandle !== null) clearInterval(this._pollHandle)
     const pollMs = this._given.pollIntervalMs ??
-      (this.provider.captureKeyframe ? DENSE_KEYFRAME_CADENCE.pollIntervalMs : this._opts.pollIntervalMs)
+      (this.provider.captureKeyframe || this._opts.objectWalk() ? DENSE_KEYFRAME_CADENCE.pollIntervalMs : this._opts.pollIntervalMs)
     this._pollHandle = setInterval(() => void this._tick(), pollMs)
     this._emit()
     this._callListener('onSessionId', () => this.onSessionId?.(sessionId))
@@ -808,10 +811,10 @@ export class KeyframeStreamer {
 
   /**
    * The spacing and rate in force: the dense cadence for a session's first DENSE_KEYFRAMES_PER_SESSION frames where
-   * the runtime encodes its own keyframes, otherwise the standard one. An option the caller gave wins.
+   * the runtime encodes its own keyframes or the user chose an object walk, otherwise the standard one. An option the caller gave wins.
    */
   private _cadence(): { minDistanceM: number; minRotationDeg: number; minIntervalMs: number } {
-    const dense = this.provider.captureKeyframe !== undefined && this._index < DENSE_KEYFRAMES_PER_SESSION
+    const dense = (this.provider.captureKeyframe !== undefined || this._opts.objectWalk()) && this._index < DENSE_KEYFRAMES_PER_SESSION
     const base = dense ? DENSE_KEYFRAME_CADENCE : this._opts
     return {
       minDistanceM: this._given.minDistanceM ?? base.minDistanceM,

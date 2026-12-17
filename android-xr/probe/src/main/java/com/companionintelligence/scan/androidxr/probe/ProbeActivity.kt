@@ -359,7 +359,9 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
         try {
             r.writeKeyframe(index, encodeJpeg(frame), meta)
             // The shared guidance uses the Quest scene convention (+Z forward).
-            sweep = sweep.including(CoordinateConversions.companionScanToSpatial(pose), epoch)
+            sweep = sweep.including(
+                CoordinateConversions.companionScanToSpatial(pose), epoch, frame.realtimeNs / 1e6, grid,
+            )
             nextIndex = index + 1
             keyframeOutcomes[frame.cameraTimestampNs] = RecordingFormat.keyframeFileName(index)
         } catch (e: IOException) {

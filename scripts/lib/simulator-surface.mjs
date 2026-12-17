@@ -209,7 +209,7 @@ function supports(actual, inverseDepth) {
 }
 
 /** @param {Float32Array|null|undefined} visibility */
-export function project(faces, s, cam, img, id, visibility = null) {
+export function project(faces, s, cam, img, id, visibility = null, mask = null) {
   const {
     w,
     h,
@@ -263,6 +263,8 @@ export function project(faces, s, cam, img, id, visibility = null) {
           u = X - 0.5 - ix,
           v = Y - 0.5 - iy,
           pixel = iy * w + ix
+        // A masked tap can leak a moving object into the baked texture.
+        if (mask && (mask[pixel] || mask[pixel + 1] || mask[pixel + w] || mask[pixel + w + 1])) continue
         const inv = 1 / Z - u * dx - v * dy
         const a = supports(depth[pixel], inv) ? (1 - u) * (1 - v) : 0
         const b = supports(depth[pixel + 1], inv + dx) ? u * (1 - v) : 0

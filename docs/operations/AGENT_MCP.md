@@ -154,6 +154,7 @@ its newest 12 sightings and scans, with `observationsOmitted` and `scanIdsOmitte
 | `what_changed` | What moved, went missing or appeared since a date (by default, what the newest placed scan showed), from scans placed in the Place only: each change with the scan that showed it, how far a moved object went, and the sightings behind it. |
 | `inventory` | The full set of object facts by Area: category, subcategory, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
 | `count_objects` | How many objects by Area and by label, filterable by label (see [matching a label](#matching-a-label)) and Area ("How many chairs are in the living room?"). |
+| `get_object_tracks` | With layout access, ask “Did the chair move during this scan?” Pass the exact `scan` ID from `describe_place`. Filter by `label` or a returned track `id`. The result reports up to ten saved tracks with up to six observed centres per track. Times are milliseconds into the scan. Positions are relative to that scan. A model estimate cannot establish identity or prove what moved. Check `status` first. An unavailable tracker or an empty result tells you nothing about whether the room stayed still. |
 | `get_3d_model` | Paths of the whole Place and of each scan as glTF (`/api/mcp/models/<place>/place.glb` and `/api/mcp/models/<place>/scans/<file>`), fetched with the Place's key, sign-in on or off. Each file is written when it is fetched, from an allowlist ([The 3D model files](#the-3d-model-files)). The whole-Place file is listed when a scan is placed in the Place (`tests/unit/server/agent_mcp_routes.test.ts`). |
 | `get_scan_photo` | One camera frame, only with `AGENT_MCP_PHOTOS=1`. `frame` runs from 0 to one less than the scan's `frames` in `describe_place`. |
 
@@ -189,6 +190,7 @@ file sizes are plain numbers, not figures.
 | `room-planes` | The runtime's floor planes, summed | `measured`, high |
 | `scan-footprint` | The floor the walk saw around its path and the objects it placed | `estimated`, low |
 | `sum-of-scans` | Several placed scans' areas added up, floor that two of them cover counted once | The weakest of the parts; `estimated`, low confidence, when they share floor |
+| `wildtrack3d-centre` | WildTrack3D's estimated object centre in one scan's coordinate frame. |
 | `thing-count` | Objects after repeat sightings of one kind were merged, by size or overlapping boxes | `estimated`; low confidence when the objects come from more than one frame (the Place's, or a walk outside it), since one object may then be counted twice, and when any object it counts `needsReview` ([repeat sightings](#repeat-sightings)) |
 | `seat-rule` | Seats per object by type | `estimated` |
 | `vision-model`, `scene-box`, `measured-fact`, `entered` | A size, weight, capacity or value from the vision model, a box the runtime measured, another recorded measurement, or a person | From the facts' sources; for a size, the weakest side decides |

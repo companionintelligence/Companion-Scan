@@ -62,6 +62,7 @@ function stubPage() {
     'panel-export-glb-btn': element('panel-export-glb-btn', { textContent: 'Export GLB' }),
     'status-text': element('status-text', { textContent: 'Tracking' }),
     'room-sweep-hint': element('room-sweep-hint'),
+    'room-arc-progress': element('room-arc-progress'),
     'stream-count': element('stream-count', { textContent: '0' }),
   }
   const doc = {
@@ -354,4 +355,12 @@ test('without a room the card is the scan card it was: no room line, no Set up r
   assert.equal(rig.state.scene, undefined)
   assert.deepEqual(panelButtons(rig.state).map((b) => b.action), ['export', 'toggle-scan', 'capture'])
   assert.ok(PANEL_PX.width > 0)
+})
+
+test('immersive browsers without DOM overlay mirror the live arc counter', () => {
+  const rig = new Rig(null)
+  rig.page.elements['room-sweep-hint']!.textContent = 'Keep it centered.'
+  rig.page.elements['room-arc-progress']!.textContent = 'Object arc · 4/8 views'
+  rig.tick()
+  assert.equal(rig.state.sweepHint, 'Keep it centered. · Object arc · 4/8 views')
 })

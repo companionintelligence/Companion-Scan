@@ -52,3 +52,117 @@
     display: none;
   }
 }
+
+.page-explore #files {
+  display: grid;
+  flex-shrink: 0;
+  justify-items: end;
+  gap: 6px;
+}
+.page-explore #formats,
+.page-explore #timeline,
+.page-explore #exports,
+.page-explore #exports button {
+  font-size: 13px;
+}
+.page-explore #formats,
+.page-explore #timeline button,
+.page-explore #exports button {
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+  background: var(--shade);
+}
+.page-explore #exports {
+  color: white;
+  background: #11191c;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  width: min(420px, 94vw);
+  margin: auto;
+  padding: 20px;
+}
+.page-explore #exports::backdrop {
+  background: #020b0fcc;
+}
+.page-explore #exports form {
+  float: right;
+}
+.page-explore #exports h2 {
+  line-height: 36px;
+}
+.page-explore #choices {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+.page-explore #choices button {
+  text-align: left;
+}
+.page-explore #exports small {
+  display: block;
+  font-weight: 400;
+}
+.page-explore #timeline {
+  border-block: 1px solid var(--line);
+  padding-block: 2px;
+}
+.page-explore #timeline summary {
+  color: var(--mint);
+  cursor: pointer;
+  padding: 8px 0;
+  font-weight: 600;
+}
+.page-explore #timeline > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.page-explore #timeline select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px;
+}
+.page-explore #timeline input {
+  flex: 1;
+  min-width: 60px;
+  height: 28px;
+  accent-color: var(--mint);
+}
+.page-explore #timeline output {
+  font-variant-numeric: tabular-nums;
+}
+.page-explore #timeline small {
+  display: block;
+  padding: 4px 0 8px;
+  overflow-wrap: anywhere;
+}
+.page-explore #timeline button[aria-pressed='true'] {
+  background: #174439;
+}
+.page-explore #timeline button:disabled,
+.page-explore #exports button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .page-explore #controls > button,
+  .page-explore #controls select,
+  .page-explore #timeline button,
+  .page-explore #timeline summary {
+    min-height: 42px;
+    min-width: 42px;
+  }
+  .page-explore #timeline summary {
+    line-height: 26px;
+  }
+  .page-explore #timeline select {
+    width: 100%;
+  }
+  .page-explore #controls label {
+    margin-left: 0;
+  }
+  .page-explore #controls select {
+    margin-right: 0;
+  }
+}

@@ -439,7 +439,7 @@ class CaptureController(
         if (queued && generation == captureGeneration) {
             if (tags.isNotEmpty()) taggedFrames.incrementAndGet()
             keyframesTaken.incrementAndGet()
-            sweep = sweep.including(cameraInScene, epoch)
+            sweep = sweep.including(cameraInScene, epoch, frame.realtimeNs / 1e6, intrinsics)
         }
     }
 
@@ -468,7 +468,7 @@ class CaptureController(
                 val head = poses.interpolate(frame.realtimeNs) ?: return
                 val epoch = stableEpoch(frame.realtimeNs) ?: return
                 val camera = CoordinateConversions.cameraPoseInScene(head, current.lens.headFromCamera)
-                sweep = sweep.including(camera, epoch)
+                sweep = sweep.including(camera, epoch, frame.realtimeNs / 1e6, current.lens.intrinsicsAt(frame))
             }
         } catch (e: IOException) {
             Log.w(TAG, "dataset frame not written", e)

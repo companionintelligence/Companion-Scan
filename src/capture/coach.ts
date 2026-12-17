@@ -174,7 +174,7 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.catchingUp) return line('catching-up', COACH_COPY.catchingUp, 'guide')
   if (input.notReaching) return line('not-reaching', notReachingText(input.serverName), 'guide')
   if (input.walkMs >= COACH_LONG_WALK_MS) return line('long-walk', COACH_COPY.longWalk, 'guide')
-  if (input.photos?.next && input.trackingUsable && input.sinceFirstPoseMs >= COACH_WALLS_MS) {
+  if (input.photos?.next && input.trackingUsable && (input.photos.object || input.sinceFirstPoseMs >= COACH_WALLS_MS)) {
     return line('sweep-photo-' + input.photos.next, viewHint(input.photos, !!input.headset)!, 'guide')
   }
   if (input.sweep && input.trackingUsable && input.sinceFirstPoseMs >= COACH_WALLS_MS) {
@@ -257,7 +257,7 @@ export class Coach {
     // Once the angles are in, suggest a second vantage point even on runtimes
     // whose scale makes a sideways step impossible to quantify.
     const doneSweeping = input.sweep === null && (current?.id === 'sweep-floor' || current?.id === 'sweep-ceiling')
-    const donePhotos = input.photos?.next === null && current?.id.startsWith('sweep-photo-')
+    const donePhotos = !input.photos?.object && input.photos?.next === null && current?.id.startsWith('sweep-photo-')
     if (input.trackingUsable && (doneSweeping || donePhotos)
       && ['keep-going', 'nearly', 'complete'].includes(next.id)) {
       next = line('sweep-corners', SWEEP_HINT.corners, 'guide')

@@ -638,3 +638,16 @@ test('the first real photo cancels a stale completion prompt, and finishing angl
   assert.match(coach.update(done, 10_010 + COACH_HOLD_MS).text, /both sides/)
   assert.equal(coach.update(done, 10_010 + COACH_HOLD_MS * 2).id, 'complete')
 })
+
+test('object walks show arc progress without assuming room planes, and hide it during a tracking hold', () => {
+  const { hud, q } = mounted()
+  const photos = { count: { down: 0, level: 1, up: 0 }, next: 'arc' as const, object: true,
+    arc: { views: 5, complete: false, retry: false } }
+  const coach = coachLine(walk({ photos }))
+  assert.match(coach.text, /centered/)
+  hud.update(state({ coach, photos }))
+  assert.match(q('#room-arc-progress').textContent, /5\/8/)
+  assert.equal(shown(q('#room-arc-progress')), true)
+  hud.update(state({ coach: coachLine(walk({ photos, lostSustained: true })), photos }))
+  assert.equal(shown(q('#room-arc-progress')), false)
+})
