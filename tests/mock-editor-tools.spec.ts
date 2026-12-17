@@ -308,7 +308,9 @@ test.describe('the tools and the top bar', () => {
 
   test('the server not answering is said over the tools, with a way to try again', async ({ page }) => {
     await sampleHome(page)
-    // The event stream of this mocked server never opens, so the editor asks every few seconds whether the server is there.
+    // Simulate a disconnected stream even when Vite has a live API behind its proxy.
+    // The editor checks /health after a socket closes.
+    await page.routeWebSocket('**/events', (socket) => socket.close())
     let down = false
     await page.route('**/health', (route) => (down ? route.abort() : route.fulfill({ json: { ok: true } })))
     await openSampleHome(page)
