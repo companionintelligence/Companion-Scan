@@ -2564,6 +2564,7 @@ async function main() {
   // Set once AR has stopped under the scan (onSessionFailed, below): there is nothing more to capture, and Finish's Keep
   // scanning leaves auto-capture paused.
   let arStopped = false
+  let xrEnded = false
   const AR_STOPPED_TEXT = 'AR stopped. Tap Stop to save the scan.'
   /** The bytes of Finish's own upload as they go, for the sheet's bar: exportScan hands it to the outbox. */
   let finishUploadProgress: UploadProgress | undefined
@@ -2594,7 +2595,7 @@ async function main() {
     let place = selectedProject
     const photos = photoGuide()
     const sheet = openFinishSheet(document, {
-      photos, headset,
+      photos, headset, xrEnded,
       sweep: photos || cameraHeld?.verdict || headsetPreview(provider) ? null : roomSweep.missing,
       ready: verdictShown === 'ready',
       things: detections.size,
@@ -2648,7 +2649,17 @@ async function main() {
     })
     finishSheet = sheet
   }
-  endScanBtn.addEventListener('click', () => void stopScan())
+  endScanBtn.addEventListener('click', () => {
+    if (pressedByXrPanel(endScanBtn)) {
+      // The in-session card has already released WebXR. Keep the observed room
+      // for review and never resume a camera or a photo stream on this stopped session.
+      xrEnded = true
+      arStopped = true
+      autoCapture.paused = true
+      disableCaptureControls('AR ended. Choose Finish to review this scan.')
+    }
+    void stopScan()
+  })
 
   /**
    * Save room (A15 to A17): the walk is named and filed in its place, then saved and sent as Finish always saved it
@@ -2912,6 +2923,7 @@ async function main() {
         keepOpen: () => {
           reopenWalk()
           sheet.close()
+          if (xrEnded) void stopScan()
         },
       })
       return
@@ -3193,7 +3205,7 @@ async function main() {
       title: WALK_COPY.discardTitle,
       body: discardBody(walkDetections().size, walkServerName()),
       action: WALK_COPY.discard,
-      keep: WALK_COPY.keepScanning,
+      keep: xrEnded ? 'Back to review' : WALK_COPY.keepScanning,
     })
     if (discard) await discardScan()
   }

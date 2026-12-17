@@ -145,6 +145,162 @@ test('camera denied, manual code, cancellation and sign-in preserved', async ({ 
   expect(await page.evaluate(key => localStorage.getItem(key), SHELL_SESSION_KEY)).toBe('session-before')
 })
 
+test.describe('PICO 4 Ultra sign-in', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 14; PICO 4 Ultra; wv) Mobile VR' })
+
+  const enter = (page: Page) => page.getByRole('button', { name: 'Enter sign-in code' }).tap()
+  const check = (page: Page) => page.getByRole('button', { name: 'Check camera for QR' })
+
+  for (const launch of ['Welcome', 'Home']) test(`code sign-in from ${launch} reaches the start prompt without a camera`, async ({ page, baseURL }) => {
+    await page.routeWebSocket('**/*', () => {})
+    await page.addInitScript(() => {
+      Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: {} } })
+      navigator.mediaDevices.getUserMedia = async () => { document.body.dataset['camera'] = 'requested'; throw new Error() }
+    })
+    await page.route('**/*', async route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      if (url.origin === 'https://localhost') {
+        return route.fulfill({ response: await page.request.get(baseURL + url.pathname + url.search) })
+      }
+      if (url.origin !== SERVER) return route.abort()
+      if (url.pathname === '/authenticate/pair/join') {
+        expect(request.postDataJSON().invite).toBe('ABCD-EFGH')
+        return route.fulfill({ json: { deviceCode: DEVICE, match: '012345', expiresIn: 60 } })
+      }
+      if (url.pathname === '/authenticate/pair/token') return route.fulfill({ json: { token: 'session-after' } })
+      if (url.pathname === '/authenticate/whoami') return route.fulfill({ json: { sub: 'test', name: 'Ada' } })
+      return route.fulfill({ status: 404, json: {} })
+    })
+    await page.goto('https://localhost/?ar=webxr' + (launch === 'Home' ? '&onboarding=0' : ''))
+    if (launch === 'Welcome') await page.locator('.fp-welcome').getByRole('button', { name: 'Enter sign-in code' }).tap()
+    else await page.locator('.fp-home-banner').getByRole('button', { name: 'Enter code' }).tap()
+    await page.getByLabel('Scan server address').fill(SERVER)
+    await page.getByLabel(/8 letters/).fill('abcdefgh')
+    await page.getByRole('button', { name: 'Use code' }).tap()
+    await expect(page.locator('.fp-first-room .fp-starts button').first()).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('body')).not.toHaveAttribute('data-camera')
+    expect(await page.evaluate(key => localStorage.getItem(key), SCAN_SERVER_KEY)).toBe(SERVER)
+  })
+
+  async function nativeCamera(page: Page, result: 'granted' | 'denied' | 'deferred') {
+    await page.evaluate(result => {
+      const w = window as unknown as { Capacitor: { Plugins: Record<string, unknown> }; grant: () => void }
+      w.Capacitor.Plugins['ScanAR'] = {
+        checkPermissions: async () => ({ camera: 'prompt' }),
+        requestPermissions: async ({ permissions }: { permissions: string[] }) => {
+          document.body.dataset['requested'] = permissions.join(',')
+          if (result === 'deferred') await new Promise<void>(resolve => { w.grant = resolve })
+          return { camera: result === 'deferred' ? 'granted' : result }
+        },
+        openSettings: async () => { document.body.dataset['settings'] = 'opened' },
+      }
+    }, result)
+  }
+
+  test('fresh install accepts an address and code without camera or prior server setup', async ({ page }) => {
+    const calls = await phone(page, { fresh: true })
+    await nativeCamera(page, 'denied')
+    await page.evaluate(() => Object.defineProperty(navigator, 'mediaDevices', { value: undefined }))
+    await enter(page)
+    await expect(check(page)).toHaveCount(0)
+    await expect(page.getByRole('dialog')).toContainText('QR scanning is unavailable')
+    const address = page.getByLabel('Scan server address')
+    const submit = page.getByRole('button', { name: 'Use code' })
+    await page.getByLabel(/8 letters/).fill('abcdefgh')
+    for (const invalid of ['http://unsafe.example', SERVER + '/pair.html#code', new URL(page.url()).origin]) {
+      await address.fill(invalid)
+      await submit.tap()
+      expect(await address.evaluate(el => (el as HTMLInputElement).validity.customError)).toBe(true)
+    }
+    expect(calls).toEqual([])
+    await address.fill(new URL(SERVER).host)
+    await submit.tap()
+    await expect(page.getByText('012345')).toBeVisible()
+    expect(await page.evaluate(key => localStorage.getItem(key), SCAN_SERVER_KEY)).toBeNull()
+    await expect(page.locator('body')).toHaveAttribute('data-finished', 'true')
+    await expect(page.locator('body')).not.toHaveAttribute('data-requested')
+    expect(calls[0]?.data).toMatchObject({ invite: 'ABCD-EFGH' })
+    expect(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)), [SCAN_SERVER_KEY, SHELL_SESSION_KEY]))
+      .toEqual([SERVER, 'session-after'])
+  })
+
+  test('camera denial opens app settings and leaves code sign-in usable', async ({ page }) => {
+    const calls = await phone(page, { fresh: true })
+    await nativeCamera(page, 'denied')
+    await enter(page)
+    await page.getByLabel('Scan server address').fill(SERVER)
+    await expect(page.locator('body')).not.toHaveAttribute('data-requested')
+    await check(page).tap()
+    await expect(page.locator('body')).toHaveAttribute('data-requested', 'camera')
+    await expect(page.locator('body')).not.toHaveAttribute('data-camera')
+    await expect(page.getByRole('alert')).toContainText('not granted')
+    await page.getByRole('button', { name: 'Open Settings' }).tap()
+    await expect(page.locator('body')).toHaveAttribute('data-settings', 'opened')
+    await expect(page.getByLabel('Scan server address')).toHaveValue(SERVER)
+    await page.getByLabel(/8 letters/).fill('ABCDEFGH')
+    await page.getByRole('button', { name: 'Use code' }).tap()
+    await expect(page.locator('body')).toHaveAttribute('data-finished', 'true')
+    expect(calls[0]?.data).toMatchObject({ invite: 'ABCD-EFGH' })
+  })
+
+  test('an explicit grant still handles a missing video input without a dead QR retry', async ({ page }) => {
+    await phone(page, { fresh: true })
+    await nativeCamera(page, 'granted')
+    await page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('No camera', 'NotFoundError') }
+    })
+    await enter(page)
+    await check(page).tap()
+    await expect(page.getByRole('alert')).toContainText('does not provide a camera')
+    await expect(check(page)).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Open Settings' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Use code' })).toBeEnabled()
+  })
+
+  test('switching to a code while permission is pending never opens the camera on a late grant', async ({ page }) => {
+    await phone(page, { fresh: true })
+    await nativeCamera(page, 'deferred')
+    await enter(page)
+    await check(page).tap()
+    await page.getByRole('button', { name: 'Enter code instead' }).tap()
+    await page.evaluate(() => (window as unknown as { grant(): void }).grant())
+    await expect(page.getByLabel('Scan server address')).toBeVisible()
+    await expect(page.locator('body')).not.toHaveAttribute('data-camera')
+  })
+
+  test('a WebView that never delivers a frame returns to manual sign-in', async ({ page }) => {
+    await page.clock.install()
+    await phone(page, { fresh: true })
+    await nativeCamera(page, 'granted')
+    await page.evaluate(() => { navigator.mediaDevices.getUserMedia = () => new Promise<MediaStream>(() => {}) })
+    await enter(page)
+    await check(page).tap()
+    await expect(page.getByLabel('QR scanner')).toBeAttached()
+    await page.clock.fastForward(13_000)
+    await expect(page.getByRole('alert')).toContainText('No camera image')
+    await expect(page.getByLabel('Scan server address')).toBeVisible()
+  })
+
+  test('an available camera decodes locally and cannot override a typed server', async ({ page }) => {
+    const calls = await phone(page, { fresh: true, camera: SERVER + '/pair.html#' + INVITE })
+    await nativeCamera(page, 'granted')
+    await enter(page)
+    await page.getByLabel('Scan server address').fill('other.example.invalid')
+    await check(page).tap()
+    await expect(page.locator('body')).toHaveAttribute('data-requested', 'camera')
+    await expect(page.locator('body')).toHaveAttribute('data-camera', 'ended')
+    await expect(page.getByRole('alert')).toContainText('other.example.invalid')
+    expect(calls).toEqual([])
+    await page.getByLabel('Scan server address').fill('')
+    await check(page).tap()
+    await expect(page.getByText('Use this Scan server on this headset?')).toBeVisible()
+    await page.getByRole('button', { name: 'Continue' }).tap()
+    await expect(page.locator('body')).toHaveAttribute('data-finished', 'true')
+    expect(calls[0]?.data).toMatchObject({ invite: INVITE })
+  })
+})
+
 test('cold and warm links never open the camera or submit without a tap', async ({ page }) => {
   const calls = await phone(page, { link: LINK, expired: true })
   const go = page.getByRole('button', { name: 'Continue' })

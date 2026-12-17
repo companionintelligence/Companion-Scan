@@ -154,6 +154,10 @@ export class XrSessionPanel {
    * last aimed, and where its ray meets the room. The group and label are kept between one Add tag and the next.
    */
   private tagging = false
+  private leaving = false
+
+  /** The provider must not call session.end() again when this request fires the end event. */
+  get finishing(): boolean { return this.leaving }
   private tagGroup = 0
   private tagLabel: string | null = null
   private aimSource: XRInputSource | null = null
@@ -444,6 +448,7 @@ export class XrSessionPanel {
 
   /** A trigger or a pinch: press the page control under the ray, or in tag mode place the tag where the ray meets the room. */
   private onSelect(event: XRInputSourceEvent): void {
+    if (this.leaving) return
     const refSpace = this.opts.refSpace()
     if (!refSpace) return
     let ray
@@ -472,6 +477,32 @@ export class XrSessionPanel {
     this.placeTag(ray.origin, ray.direction, event.inputSource)
   }
 
+  /** The Finish sheet lives in the browser, invisible until the immersive session has released it.
+   * Do not click Save or toggle photo consent. The ordinary Finish flow owns that decision. */
+  private async finish(): Promise<void> {
+    const button = this.doc.getElementById('stop-scan-btn') as HTMLButtonElement | null
+    this.leaving = true
+    try {
+      await this.session.end()
+    } catch {
+      this.leaving = false
+      this.say('Could not leave AR. Try Finish & exit again or use the headset menu.')
+      return
+    }
+    // Never finish a different walk whose controls replaced ours during teardown.
+    if (!button?.isConnected || button.disabled || this.doc.getElementById('stop-scan-btn') !== button) return
+    this.clickPageControl(button)
+  }
+
+  private clickPageControl(control: HTMLButtonElement): void {
+    control.dataset[PANEL_PRESS_KEY] = 'true'
+    try {
+      control.click()
+    } finally {
+      delete control.dataset[PANEL_PRESS_KEY]
+    }
+  }
+
   /** One button press. Page actions press the page's control; the panel's own are done here. */
   private press(action: PanelAction, source: XRInputSource): void {
     const target = ACTION_TARGET[action]
@@ -479,17 +510,16 @@ export class XrSessionPanel {
       const control = this.doc.getElementById(target) as HTMLButtonElement | null
       if (!control || control.disabled) return
       this.pressed.push(action)
-      control.dataset[PANEL_PRESS_KEY] = 'true'
-      try {
-        control.click()
-      } finally {
-        delete control.dataset[PANEL_PRESS_KEY]
-      }
+      this.clickPageControl(control)
       console.log(`[webxr] panel: ${action}`)
       return
     }
     this.pressed.push(action)
     console.log(`[webxr] panel: ${action}`)
+    if (action === 'finish-scan') {
+      void this.finish()
+      return
+    }
     if (action === 'room-setup') this.startRoomSetup()
     else if (action === 'add-tag') {
       this.tagging = true
@@ -579,14 +609,15 @@ export class XrSessionPanel {
     for (const button of buttons) {
       const enabled = button.enabled !== false
       const hot = enabled && this.hover === button.action
-      ctx.fillStyle = !enabled ? '#26413f' : hot ? '#0e8a7b' : '#0a6358'
+      const finish = button.action === 'finish-scan'
+      ctx.fillStyle = finish ? (hot ? '#ffffff' : '#93efd0') : !enabled ? '#26413f' : hot ? '#0e8a7b' : '#0a6358'
       roundRect(ctx, button.x, button.y, button.w, button.h, 24)
       ctx.fill()
-      ctx.fillStyle = enabled ? '#ffffff' : 'rgba(255, 255, 255, 0.5)'
+      ctx.fillStyle = finish ? '#042622' : enabled ? '#ffffff' : 'rgba(255, 255, 255, 0.5)'
       ctx.font = `600 ${button.w >= 300 ? 38 : 32}px Manrope, system-ui, sans-serif`
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'center'
-      ctx.fillText(button.label, button.x + button.w / 2, button.y + button.h / 2)
+      ctx.fillText(button.label, button.x + button.w / 2, button.y + button.h / 2, button.w - 20)
       ctx.textAlign = 'start'
       ctx.textBaseline = 'top'
     }

@@ -19,7 +19,7 @@
  * The words are the design's, in the *_COPY tables and firstRoomView(), which tests/unit/node/footprint_first_run.test.ts
  * and the startup word budget (tests/support/startup-budget.ts) read.
  */
-import { phoneCodeButton, phonePairButton } from '../pair-entry.ts'
+import { phoneCodeButton, phonePairChoices } from '../pair-entry.ts'
 import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
 import { canKeepModels } from '../kept-models.ts'
 import { simulationLink } from './simulation-link.ts'
@@ -62,7 +62,7 @@ export const WELCOME_COPY = {
 
 const HEADSET_WELCOME = {
   title: 'Scan with your headset',
-  body: 'Live tracking depends on your headset. Connect your server, then check whether the headset can share camera images.',
+  body: 'Live tracking depends on your headset. Without camera images, tracking is a preview only. You can also try a practice room.',
   note: 'Without a server, scans stay on this headset. Object labels and 3D reconstruction need a server.',
   noAnswer: 'No answer from that address. Check for a typo and make sure your headset can reach the server.',
 } as const
@@ -525,9 +525,8 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
           h(doc, 'h2', 'fp-t-heading', {}, [WELCOME_COPY.heading]),
           signIn,
           h(doc, 'p', 'fp-t-secondary', {}, [WELCOME_COPY.signInNote]),
-          phonePairButton(doc),
+          ...phonePairChoices(doc),
           type,
-          phoneCodeButton(doc),
           noServer,
           simulationLink(doc, 'onboard-simulation'),
         ]),

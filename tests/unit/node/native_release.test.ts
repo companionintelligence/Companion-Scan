@@ -22,8 +22,8 @@ test('the desktop, Android and iOS apps are all 0.2.2, written the same in all s
   const versions = appVersions()
   assert.equal(Object.keys(versions).length, 7)
   for (const [file, version] of Object.entries(versions)) assert.equal(version, '0.2.2', file)
-  assert.equal(androidVersionCode(), 14, 'room coverage is build 14 of 0.2.2')
-  assert.equal(iosBuildNumber(), 14, 'the iOS build number is the Android versionCode, so one bump raises both')
+  assert.equal(androidVersionCode(), 15, 'headset sign-in and Finish are build 15 of 0.2.2')
+  assert.equal(iosBuildNumber(), 15, 'the iOS build number is the Android versionCode, so one bump raises both')
   assert.deepEqual(versionProblems(), [])
 })
 

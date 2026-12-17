@@ -73,8 +73,8 @@ test('a ray from the viewer at a button finds that button; a miss, a parallel ra
 })
 
 test('the buttons are the scanner\'s controls, and say what a press will do', () => {
-  assert.deepEqual(panelButtons(SCAN).map((b) => [b.action, b.label]), [['toggle-scan', 'Start scan'], ['capture', 'Capture']])
-  assert.deepEqual(panelButtons({ ...SCAN, streaming: true, captureBusy: true }).map((b) => b.label), ['Stop scan', 'Capturing…'])
+  assert.deepEqual(panelButtons(SCAN).map((b) => [b.action, b.label]), [['toggle-scan', 'Start photos'], ['capture', 'Capture'], ['finish-scan', 'Finish & exit']])
+  assert.deepEqual(panelButtons({ ...SCAN, streaming: true, captureBusy: true }).map((b) => b.label), ['Stop photos', 'Capturing…', 'Finish & exit'])
   const consent = { ...SCAN, mode: 'consent' as const, consent: ['Send camera frames?', 'While you scan, …'] }
   assert.deepEqual(panelButtons(consent).map((b) => [b.action, b.label]), [['consent-allow', 'Allow'], ['consent-decline', 'Not now']])
   // Side by side, inside the card, not overlapping.
@@ -83,9 +83,9 @@ test('the buttons are the scanner\'s controls, and say what a press will do', ()
 })
 
 test('the card\'s words: the scan\'s state, the scanner\'s status and what a keyframe\'s pose is; or the whole consent question', () => {
-  assert.deepEqual(panelLines(SCAN), ['Not scanning', 'Tracking', 'pose: the eyes, no camera model set'])
-  assert.deepEqual(panelLines({ ...SCAN, streaming: true, sent: 1, status: '' }), ['Scanning: 1 frame sent', 'pose: the eyes, no camera model set'])
-  assert.equal(panelLines({ ...SCAN, streaming: true, sent: 12 })[0], 'Scanning: 12 frames sent')
+  assert.deepEqual(panelLines(SCAN), ['Photos for 3D off', 'Tracking', 'pose: the eyes, no camera model set'])
+  assert.deepEqual(panelLines({ ...SCAN, streaming: true, sent: 1, status: '' }), ['Photos for 3D: 1 sent', 'pose: the eyes, no camera model set'])
+  assert.equal(panelLines({ ...SCAN, streaming: true, sent: 12 })[0], 'Photos for 3D: 12 sent')
   const question = ['Send camera frames?', 'While you scan, …', 'Server: scan.example']
   assert.deepEqual(panelLines({ ...SCAN, mode: 'consent', consent: question }), question)
 })
@@ -119,11 +119,11 @@ test('room guidance fits alongside the recording status and never interrupts con
   assert.ok(!panelLines({ ...state, mode: 'tag' }).includes(sweepHint))
 })
 
-test('with a room and an Export button, a second row offers Set up room, Export and Add tag above the scan\'s two', () => {
+test('with a room and an Export button, a second row offers Set up room, Export and Add tag above the scan row', () => {
   const buttons = panelButtons(ROOM)
   assert.deepEqual(buttons.map((b) => [b.action, b.label]), [
     ['room-setup', 'Set up room'], ['export', 'Export'], ['add-tag', 'Add tag'],
-    ['toggle-scan', 'Start scan'], ['capture', 'Capture'],
+    ['toggle-scan', 'Start photos'], ['capture', 'Capture'], ['finish-scan', 'Finish & exit'],
   ])
   assert.ok(laidOut(buttons))
   assert.ok(buttons[0]!.y < buttons[3]!.y, 'the extra row is above the scan row')
@@ -138,16 +138,16 @@ test('with a room and an Export button, a second row offers Set up room, Export 
   }
   // Once room setup has been asked for it is not offered again; an Export with nothing to export is there but dim.
   const later = panelButtons({ ...ROOM, scene: { ...ROOM.scene!, roomSetup: 'started' }, exportButton: { ready: false, busy: false } })
-  assert.deepEqual(later.map((b) => b.action), ['export', 'add-tag', 'toggle-scan', 'capture'])
+  assert.deepEqual(later.map((b) => b.action), ['export', 'add-tag', 'toggle-scan', 'capture', 'finish-scan'])
   assert.equal(later[0]!.enabled, false)
   assert.equal(panelButtons({ ...ROOM, exportButton: { ready: true, busy: true } })[1]!.label, 'Exporting…')
   // Export alone, on a headset session with no room: one extra button.
-  assert.deepEqual(panelButtons({ ...SCAN, exportButton: { ready: true, busy: false } }).map((b) => b.action), ['export', 'toggle-scan', 'capture'])
+  assert.deepEqual(panelButtons({ ...SCAN, exportButton: { ready: true, busy: false } }).map((b) => b.action), ['export', 'toggle-scan', 'capture', 'finish-scan'])
 })
 
 test('the card says whether the camera records and what the room holds, and the lines fit above the buttons', () => {
   const lines = panelLines(ROOM)
-  assert.deepEqual(lines, ['Not scanning', 'Tracking', 'pose: the eyes, no camera model set', 'Camera: on (REC)', 'Room: 6 planes, 1 mesh, 3 objects'])
+  assert.deepEqual(lines, ['Photos for 3D off', 'Tracking', 'pose: the eyes, no camera model set', 'Camera: on (REC)', 'Room: 6 planes, 1 mesh, 3 objects'])
   assert.equal(panelLines({ ...ROOM, camera: 'off' })[3], 'Camera: off, so nothing can be captured')
   assert.equal(panelLines({ ...ROOM, camera: 'stalled' })[3], 'Camera: stalled, restart the scan')
   assert.equal(panelLines({ ...ROOM, scene: { planes: 1, meshes: 0, volumes: 1, roomSetup: 'started' } })[4], 'Room: 1 plane, 0 meshes, 1 object (room setup started)')
@@ -160,9 +160,9 @@ test('the card says whether the camera records and what the room holds, and the 
   assert.deepEqual(panelTextArea(SCAN), { top: 96, bottom: PANEL_PX.height - 40 - 120 - 12, lineHeight: 36, fontPx: 28 }, 'the one-row card as before')
 })
 
-test('tag mode: the group being chosen, then the label a press places, what the ray is on, and the four buttons', () => {
+test('tag mode: the group being chosen, then the label a press places, what the ray is on, and the five buttons', () => {
   const choosing: PanelState = { ...ROOM, mode: 'tag', tag: { group: 'Furniture', groupNumber: 1, groups: 31, label: null, aim: 'floor' } }
-  assert.deepEqual(panelButtons(choosing).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-open', 'Open'], ['tag-done', 'Done']])
+  assert.deepEqual(panelButtons(choosing).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-open', 'Open'], ['tag-done', 'Done tagging'], ['finish-scan', 'Finish & exit']])
   assert.ok(laidOut(panelButtons(choosing)))
   assert.deepEqual(panelLines(choosing), [
     'Add tag: Furniture',
@@ -170,7 +170,7 @@ test('tag mode: the group being chosen, then the label a press places, what the 
     'Pull the trigger or press Open to see what is in it',
   ])
   const tagging: PanelState = { ...choosing, tag: { ...choosing.tag!, label: 'sofa' } }
-  assert.deepEqual(panelButtons(tagging).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-back', 'Groups'], ['tag-done', 'Done']])
+  assert.deepEqual(panelButtons(tagging).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-back', 'Groups'], ['tag-done', 'Done tagging'], ['finish-scan', 'Finish & exit']])
   assert.ok(laidOut(panelButtons(tagging)))
   assert.deepEqual(panelLines(tagging), ['Add tag: sofa', 'In Furniture', 'Aiming at: floor', 'Pull the trigger or pinch to place it there'])
   assert.equal(panelLines({ ...tagging, tag: { ...tagging.tag!, aim: null } })[2], 'Aim at the floor, a wall or a piece of furniture')
@@ -180,8 +180,8 @@ test('tag mode: the group being chosen, then the label a press places, what the 
 
 test('a headset preview without images offers only supported room actions', () => {
   const state: PanelState = { ...SCAN, camera: 'no-images', status: 'Capturing…', captureBusy: true }
-  assert.deepEqual(panelButtons(state), [])
-  assert.deepEqual(panelLines(state), ['Headset preview', 'Camera images unavailable', 'Leave AR to import a video or photos.'])
+  assert.deepEqual(panelButtons(state).map(b => b.action), ['finish-scan'])
+  assert.deepEqual(panelLines(state), ['Headset preview', 'Camera images unavailable', 'Finish & exit returns to the browser to review your scan.'])
   const room: PanelState = { ...ROOM, camera: 'no-images' }
   assert.ok(panelButtons(room).some(b => b.action === 'add-tag'))
   assert.ok(!panelButtons(room).some(b => b.action === 'toggle-scan' || b.action === 'capture'))

@@ -174,6 +174,42 @@ function deps(over: Partial<FinishDeps> & { unreadNow?: number, emptyNow?: boole
 const sheetOf = (fakeDoc: FakeDocument) => fakeDoc.body.querySelector('dialog.fp-finish-sheet')!
 const buttonsOf = (el: FakeElement) => texts(el.querySelectorAll('.fp-sheet-actions button .fp-btn-label'))
 
+test('after leaving XR, Back asks before discarding and never resumes the camera', () => {
+  const { fakeDoc, doc, stack, history } = page()
+  const review = deps({ unreadNow: 1 })
+  const finish = openFinishSheet(doc, facts({ xrEnded: true, server: null, photosSent: 0 }), review.d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.deepEqual(buttonsOf(sheet), ['Wait, then save', 'Save now', 'Discard scan'])
+  review.state.unread = 0
+  review.poke()
+  assert.deepEqual(buttonsOf(sheet), ['Save room', 'Discard scan'])
+  stack.back()
+  history.flush()
+  assert.equal(review.state.discarded, 1)
+  assert.equal(finish.open, true)
+  assert.deepEqual(review.saved, [])
+  sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
+  assert.deepEqual(review.saved, [{ name: 'Living room', wait: false }])
+})
+
+test('an empty immersive preview can be discarded, and a read-only preview can exit with Back', () => {
+  const { fakeDoc, doc, stack } = page()
+  const empty = deps({ emptyNow: true })
+  openFinishSheet(doc, facts({ xrEnded: true }), empty.d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.equal(sheet.querySelector('.fp-btn-reason')!.textContent, 'No scan to save. Discard this walk to return Home.')
+  sheet.querySelectorAll('.fp-sheet-actions button')[1]!.click()
+  assert.equal(empty.state.discarded, 1)
+
+  const tab = page()
+  let stops = 0
+  openFinishSheet(tab.doc, facts({ xrEnded: true, readOnly: true }), deps({ stop: () => { stops++ } }).d, tab.stack)
+  assert.equal(buttonsOf(sheetOf(tab.fakeDoc)).length, 1)
+  tab.stack.back()
+  tab.history.flush()
+  assert.equal(stops, 1)
+})
+
 test('Finish names the remaining room sweep without forcing another pass or claiming a measured floor', () => {
   for (const sweep of ['both', 'floor', 'ceiling'] as const) {
     const { fakeDoc, doc, stack } = page()

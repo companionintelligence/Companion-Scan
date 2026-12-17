@@ -2,7 +2,8 @@
 import { apiBase, apiCredentials, apiUrl, isCapacitorShell, isDesktopShell } from '../shared/api-base.ts'
 import { systemBrowser } from '../shared/shell-sign-in.ts'
 import { fpButton } from './fp/button.ts'
-import { icon } from './icons.ts'
+import { icon, lucideIcon } from './icons.ts'
+import { headsetGuidance } from './platform-advice.ts'
 import { openScanPairDialog } from './scan-pair-dialog.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
@@ -107,36 +108,43 @@ export function enterCodeLink(doc: Document): HTMLAnchorElement {
 
 /** Explicit phone action. No camera permission is requested while the choices are being drawn. */
 export function scanPairButton(doc: Document, beforeScan?: () => void, label = SCAN_QR_LABEL): HTMLButtonElement {
+  const headset = headsetGuidance(doc)
   const button = doc.createElement('button')
   button.type = 'button'
   button.className = 'cs-btn cs-pair'
   button.setAttribute('aria-haspopup', 'dialog')
-  button.innerHTML = icon('qr', { size: '22px' })
-  button.append(label)
+  button.innerHTML = headset ? lucideIcon('keyboard', { size: '22px' }) : icon('qr', { size: '22px' })
+  button.append(headset ? ENTER_CODE_LABEL : label)
   button.addEventListener('click', () => {
     beforeScan?.()
-    openScanPairDialog({ scan: true })
+    openScanPairDialog({ scan: !headset })
   })
   return button
 }
 
-/** The phone's Welcome, Settings and server sign-in sheet share this explicit camera action. */
-export function phonePairButton(doc: Document, expectedServer?: string, beforeScan?: () => void): HTMLButtonElement | null {
-  if (!isCapacitorShell() || isGuestLink(doc)) return null
+/** A headset can sign in without camera access, including before it has a saved server.
+ * Phones retain their separate QR and saved-server code actions. */
+export function phonePairChoices(doc: Document, expectedServer?: string, beforeOpen?: () => void): HTMLButtonElement[] {
+  if (!isCapacitorShell() || isGuestLink(doc)) return []
   // A typed address cannot silently replace the chosen server via a QR code.
-  if (expectedServer && apiBase() && expectedServer !== apiBase()) return null
-  const entry = fpButton(doc, { label: SCAN_QR_LABEL, icon: 'qr-code', kind: 'secondary', block: true, onClick: () => {
-    beforeScan?.()
-    openScanPairDialog({ scan: true, expectedServer })
-  } })
+  if (expectedServer && apiBase() && expectedServer !== apiBase()) return []
+  const headset = headsetGuidance(doc)
+  const entry = fpButton(doc, {
+    label: headset ? ENTER_CODE_LABEL : SCAN_QR_LABEL, icon: headset ? 'keyboard' : 'qr-code',
+    kind: 'secondary', block: true, onClick: () => {
+      beforeOpen?.()
+      openScanPairDialog({ scan: !headset, expectedServer })
+    },
+  })
   entry.setAttribute('aria-haspopup', 'dialog')
-  return entry
+  const manual = !headset && phoneCodeButton(doc, beforeOpen)
+  return manual ? [entry, manual] : [entry]
 }
 
-/** A phone with a saved server can use the short code without requesting camera permission. */
+/** Headsets can enter a server and code together. A phone with a saved server needs only the code. */
 export function phoneCodeButton(doc: Document, beforeOpen?: () => void): HTMLButtonElement | null {
   const expectedServer = apiBase()
-  if (!expectedServer || !isCapacitorShell() || isGuestLink(doc)) return null
+  if (!isCapacitorShell() || isGuestLink(doc) || (!expectedServer && !headsetGuidance(doc))) return null
   const entry = fpButton(doc, { label: PHONE_CODE_LABEL, icon: 'keyboard', kind: 'text', block: true, onClick: () => {
     if (apiBase() !== expectedServer) return
     beforeOpen?.()
