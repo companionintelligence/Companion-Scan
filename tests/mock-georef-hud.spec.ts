@@ -34,6 +34,7 @@
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test'
 import { composeYUpTransform } from '../src/world/geo'
 import type { EditPatch, GeoPose, Project, ProjectGeoreference, ScanManifest, WorldProject } from '../src/world/types'
+import { openEditorTab } from './support/editor-page'
 
 const SLUG = 'default'
 const PROJECT_ID = 'proj-default'
@@ -290,7 +291,7 @@ async function openEditor(page: Page, store: Store): Promise<string[]> {
   page.on('pageerror', (error) => pageErrors.push(String(error)))
   await mockApi(page, store)
   await page.goto(`/viewer.html?world=${SLUG}`)
-  await expect(page.locator('#sidebar-title')).toHaveText(PLACE_NAME)
+  await expect(page.locator('#toolbar-project-name')).toHaveText(PLACE_NAME)
   await expect(page.locator('.scan-status', { hasText: /Ready/ })).toHaveCount(store.scans.length, { timeout: 60_000 })
   return pageErrors
 }
@@ -343,7 +344,7 @@ async function panTarget(page: Page, dx: number): Promise<void> {
 
 /** Opens the Place location panel the way a person does when nothing has done it for them: the Project tab, then the section. */
 async function openPanelByHand(page: Page): Promise<void> {
-  await page.locator('#tab-btn-world').click()
+  await openEditorTab(page, 'world')
   await page.locator('#georeference-section > summary').click()
   await expect(page.locator('#georeference-section')).toHaveJSProperty('open', true)
   // The fields wait for the first read of the Place.
@@ -745,7 +746,7 @@ test.describe('the location readout and the Place location panel on a mocked Pla
     store.placeGate = new Promise<void>((resolve) => {
       release = resolve
     })
-    await page.locator('#tab-btn-world').click()
+    await openEditorTab(page, 'world')
     await page.locator('#georeference-section > summary').click()
     for (const id of ids) await expect(field(page, id), `first opening, ${id}`).toBeDisabled()
     await expect(save).toBeDisabled()

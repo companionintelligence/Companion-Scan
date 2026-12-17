@@ -25,6 +25,7 @@
 import { test, expect } from '@playwright/test'
 import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
 import { pipelineScreenshot } from './support/pipeline-screenshot'
+import { openEditorTab } from './support/editor-page'
 
 const SESSION_ID = 'sess-fixture-lingbot'
 
@@ -89,7 +90,7 @@ test.describe('LingBot-Map server processing + viewer overlay', () => {
     page.on('pageerror', (err) => console.error('[page]', err))
     await mockTinyPlace(page, [])
     await openTinyPlace(page, 0)
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     await page.locator('#lingbot-map-section summary').click()
     await expect(page.locator('#lingbot-map-points-toggle')).toBeVisible()
     await expect(page.locator('#lingbot-map-path-toggle')).toBeVisible()
@@ -112,7 +113,7 @@ test.describe('LingBot-Map server processing + viewer overlay', () => {
   test('reconstruct option appears in the processing-queue dropdown', async ({ page }) => {
     await mockTinyPlace(page, [])
     await openTinyPlace(page, 0)
-    await page.click('.sidebar-tab[data-tab="world"]')
+    await openEditorTab(page, 'world')
     await page.locator('#tab-world details.layer-tool > summary', { hasText: 'Advanced queue' }).click()
     const select = page.locator('#job-type')
     await expect(select).toBeVisible()
@@ -139,7 +140,7 @@ test.describe('LingBot-Map server processing + viewer overlay', () => {
     })
     await openTinyPlace(page, 1)
     await tinyPlaceLoaded(page)
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     await page.locator('#lingbot-map-section summary').click()
     await expect(page.locator('#lingbot-map-status')).toHaveText(
       /^Reconstruction ready .+ [1-9][\d,. ]* points, [1-9][\d,. ]* poses\.$/, { timeout: 20_000 })

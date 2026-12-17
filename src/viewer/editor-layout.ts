@@ -1,96 +1,52 @@
 /**
- * The editor's drawer layout (FN-064): which panels the right drawer holds, and the two collapse buttons.
+ * The editor's two panels and the space they leave the 3D view.
  *
- * This was two inline scripts in viewer.html, a third that repeated what `switchSidebarTab` (./viewer.ts) already does
- * on a tab click, and viewer.ts's own layout rules beside them. It is code now, run by viewer.ts before anything reads
- * the panels.
+ * The view runs the full width of the window with the panels lying over it, so opening or closing one resizes nothing. What
+ * stays put over the view (the tools, the compass) is in `#view-frame`, between the panels.
  *
- *  - The Project, Layers and Edit panels move from the left rail into the right drawer (`#details-panel-host`), and the
- *    Map Quality headline and the Scene layers list move to `#sidebar-layer-info` beside the navigation. Where the
- *    drawers are sheets, one at a time, they head the Layers panel instead, and the left rail's Place hierarchy heads the
- *    Project panel. The panels move as they are: the same nodes, so ids and every listener stay.
- *  - Each drawer's collapse button and its reopen tab (outside the clipped drawer, so a collapsed drawer can always be
- *    reopened) toggle `collapsed`, keep `aria-expanded` and the chevron in step, and then fire `resize`, which the
- *    renderer listens to once the width transition has finished.
- *  - On a phone, where the drawers are sheets over the foot of the 3D view, both start closed. So they do on a short
- *    screen (a phone held sideways), where the two drawers would leave a strip of the view between them. On a narrow
- *    one (a tablet held upright) the right drawer starts closed, so the view gets the room.
- *  - Anywhere else a drawer somebody closed is still closed the next time, and the left one's reopen tab names the list
- *    it opens (`EDITOR_PANELS_KEY`).
- *
- * Which panel shows for which tab, `#sidebar-layer-info` included, is `switchSidebarTab`'s alone.
+ *  - The left panel, `#sidebar`, is open, closed to a rail, or open over the view from the rail. Its button in the top bar
+ *    stays where it is, and Ctrl+B does the same. Closed is remembered (`EDITOR_PANELS_KEY`).
+ *  - The right panel, `#details-drawer`, is there for what is picked, so it starts closed each time.
+ *  - Each is dragged by its whole edge, or moved with the arrow keys. They stop while the view still has VIEW_MIN_PX. The
+ *    left one dragged nearly shut becomes the rail.
+ *  - In a window under 1100 px the left panel starts as the rail. On a phone both are sheets over
+ *    the foot of the view, one at a time, and start closed.
  */
 
 import { EDITOR_PANELS_KEY } from '../shared/storage-keys.ts'
+import type { LucideName } from '../ui/icons.ts'
+import { h, iconEl } from '../ui/fp/dom.ts'
 
-/** How long the drawers' width transition runs before the renderer is told to resize, in ms (viewer.html's CSS). */
+/** How long a sheet takes to come up, before the view is told of it, in ms (app.css). */
 export const DRAWER_TRANSITION_MS = 250
 
-/** Where viewer.html's phone rules make the drawers sheets over the view. */
+/** Where the panels are sheets over the view. */
 export const SHEET_LAYOUT_QUERY = '(max-width: 720px)'
-/** A screen too short to share with two open drawers: a phone held sideways. */
+/** A screen too short to share with two open panels: a phone held sideways. */
 export const SHORT_LAYOUT_QUERY = '(max-height: 500px)'
-/** A screen where two open drawers (280 and 340 px) would leave the view less than they take: a tablet held upright. */
-export const NARROW_LAYOUT_QUERY = '(max-width: 1100px)'
+/** A window where the left panel starts as the rail. */
+export const NARROW_LAYOUT_QUERY = '(max-width: 1099px)'
 
-/** Move the Project, Layers and Edit panels into the right drawer, and the read-most-used layer controls to the rail. */
-export function arrangeDrawerPanels(doc: Document = document, win?: Partial<Pick<Window, 'matchMedia'>>): void {
-  const host = doc.getElementById('details-panel-host')
-  if (!host) return
-  for (const name of ['world', 'layers', 'edit']) {
-    const panel = doc.getElementById(`tab-${name}`)
-    if (!panel) continue
-    panel.classList.remove('sidebar-panel', 'active')
-    panel.classList.add('details-panel')
-    host.appendChild(panel)
-  }
+/** The narrowest the view between the panels gets: what its tools need. */
+export const VIEW_MIN_PX = 380
+export const RAIL_PX = 64
+interface Side { least: number; most: number; first: number }
+const LEFT: Side = { least: 280, most: 420, first: 336 }
+const RIGHT: Side = { least: 280, most: 520, first: 354 }
+/** Dragged under this, the left panel is the rail. */
+const RAIL_UNDER_PX = 200
+/** How far an arrow key moves an edge. */
+const EDGE_STEP_PX = 16
 
-  const layerInfo = doc.getElementById('sidebar-layer-info')
-  const layersPanel = doc.getElementById('layers-panel-content')
-  // The left rail's sections of the Project and Layers tabs sit beside the navigation: the active scan's most-read
-  // visual controls, and the Place hierarchy. A phone's sheets are shown one at a time, and the left one closes as a
-  // right one opens, so there each section heads its tab's panel instead.
-  const layerControls = [doc.getElementById('quality-section'), layersPanel?.querySelector<HTMLElement>(':scope > details.layer-tool') ?? null]
-    .filter((node): node is HTMLElement => node !== null)
-  const placeSection = doc.getElementById('project-hierarchy-editor')
-  const projectPanel = doc.getElementById('tab-world')
-  const rail = layerInfo?.parentElement
-  const sheetQuery = win?.matchMedia?.(SHEET_LAYOUT_QUERY)
-  const place = (sheets: boolean): void => {
-    if (layerInfo && layersPanel) {
-      if (sheets) layersPanel.prepend(...layerControls)
-      else for (const node of layerControls) layerInfo.appendChild(node)
-    }
-    if (projectPanel && rail && placeSection) {
-      if (sheets) projectPanel.prepend(placeSection)
-      else rail.insertBefore(placeSection, layerInfo)
-    }
-  }
-  place(sheetQuery?.matches === true)
-  sheetQuery?.addEventListener?.('change', (event) => place(event.matches))
-}
+export type LeftPanel = 'open' | 'rail' | 'over'
 
-/** One drawer's collapse wiring: the button inside it, the reopen tab outside it, and the chevrons each shows. */
-interface DrawerControls {
-  drawer: string
-  collapse: string
-  reopen: string
-  /** The collapse button's chevron while the drawer is open, and while it is collapsed. */
-  openGlyph: string
-  collapsedGlyph: string
-}
+/** What the panels need of the window. A test stands in for it. */
+type PanelsWindow = Pick<Window, 'dispatchEvent' | 'setTimeout' | 'addEventListener' | 'innerWidth'> & Partial<Pick<Window, 'matchMedia' | 'localStorage'>>
 
-const DRAWERS: readonly DrawerControls[] = [
-  { drawer: 'sidebar', collapse: 'sidebar-collapse-btn', reopen: 'sidebar-reopen-tab', openGlyph: '◀', collapsedGlyph: '▶' },
-  { drawer: 'details-drawer', collapse: 'details-collapse-btn', reopen: 'details-reopen-tab', openGlyph: '▶', collapsedGlyph: '◀' },
-]
-
-/** What the drawers need of the window: where the resize is fired, and how wide it is. A test stands in for both. */
-type DrawerWindow = Pick<Window, 'dispatchEvent' | 'setTimeout'> & Partial<Pick<Window, 'matchMedia' | 'localStorage'>>
-
-/** How the side panels were left: by drawer id, and the left one's tab. */
+/** How the panels were left: by panel id, their widths, and the left one's tab. */
 interface KeptPanels {
   drawers?: Record<string, 'open' | 'closed'>
+  widths?: Record<string, number>
   tab?: string
 }
 
@@ -106,8 +62,10 @@ function keptPanels(win: Partial<Pick<Window, 'localStorage'>>): KeptPanels {
 function keepPanels(win: Partial<Pick<Window, 'localStorage'>>, change: KeptPanels): void {
   const kept = keptPanels(win)
   try {
-    win.localStorage?.setItem(EDITOR_PANELS_KEY, JSON.stringify({ ...kept, ...change, drawers: { ...kept.drawers, ...change.drawers } }))
-  } catch { /* A browser that keeps nothing opens both panels next time. */ }
+    win.localStorage?.setItem(EDITOR_PANELS_KEY, JSON.stringify({
+      ...kept, ...change, drawers: { ...kept.drawers, ...change.drawers }, widths: { ...kept.widths, ...change.widths },
+    }))
+  } catch { /* A browser that keeps nothing starts the same each time. */ }
 }
 
 /** The left panel's tab as it was last left, or null. */
@@ -115,7 +73,7 @@ export function keptSidebarTab(win: Partial<Pick<Window, 'localStorage'>> = wind
   return keptPanels(win).tab ?? null
 }
 
-/** Keeps the left panel's tab, and names it on the tab that reopens the panel. */
+/** Keeps the left panel's tab, and names it on the button that brings the sheet back on a phone. */
 export function nameSidebarTab(name: string, label: string, doc: Document = document, win: Partial<Pick<Window, 'localStorage'>> = window): void {
   keepPanels(win, { tab: name })
   const reopen = doc.getElementById('sidebar-reopen-tab')
@@ -126,42 +84,190 @@ export function nameSidebarTab(name: string, label: string, doc: Document = docu
   reopen.setAttribute('aria-label', reopen.title)
 }
 
-/** Wire both drawers' collapse buttons and reopen tabs. */
-export function wireDrawerCollapse(doc: Document = document, win: DrawerWindow = window): void {
-  // Open sheets cover the scene the editor was opened to show, and the right one lies over the left one.
-  const sheetQuery = win.matchMedia?.(SHEET_LAYOUT_QUERY)
-  const sheets = sheetQuery?.matches === true
-  const short = win.matchMedia?.(SHORT_LAYOUT_QUERY).matches === true
-  const narrow = win.matchMedia?.(NARROW_LAYOUT_QUERY).matches === true
-  const kept = keptPanels(win).drawers ?? {}
+/** The left panel's button in the top bar: what a press does next. */
+const PANEL_BUTTON: Readonly<Record<LeftPanel, { word: string; icon: LucideName; next: LeftPanel }>> = {
+  open: { word: 'Hide panel', icon: 'panel-left-close', next: 'rail' },
+  rail: { word: 'Show panel', icon: 'panel-left-open', next: 'open' },
+  over: { word: 'Keep open', icon: 'panel-left-open', next: 'open' },
+}
+
+export interface EditorPanels {
+  readonly left: LeftPanel
+  /** Opens, closes or lays the left panel over the view. A person's own choice is remembered. */
+  setLeft(state: LeftPanel): void
+  /** Closes the left panel when it lies over the view. True when it did. */
+  letGo(): boolean
+  readonly rightOpen: boolean
+  setRight(open: boolean): void
+  /** How much of the view each panel covers, in px. */
+  cover(): { left: number; right: number }
+}
+
+export function createEditorPanels(
+  moved: () => void = () => {}, doc: Document = document, win: PanelsWindow = window,
+): EditorPanels {
+  const area = doc.getElementById('main-area')!
+  const left = doc.getElementById('sidebar')!
+  const right = doc.getElementById('details-drawer')!
+  const rail = doc.getElementById('home-rail')!
+  const button = doc.getElementById('btn-panel') as HTMLButtonElement
+  const leftReopen = doc.getElementById('sidebar-reopen-tab')!
+  const rightReopen = doc.getElementById('details-reopen-tab')!
+  const rightClose = doc.getElementById('details-collapse-btn')!
+  const is = (query: string): boolean => win.matchMedia?.(query).matches === true
+  const sheets = (): boolean => is(SHEET_LAYOUT_QUERY)
   // A sheet, and a panel of a window too short for both, start closed each time, so neither is kept.
-  const keeps = (): boolean => !sheetQuery?.matches && !win.matchMedia?.(SHORT_LAYOUT_QUERY).matches
-  const shut: Array<() => void> = []
-  for (const controls of DRAWERS) {
-    const drawer = doc.getElementById(controls.drawer)
-    const collapse = doc.getElementById(controls.collapse)
-    const reopen = doc.getElementById(controls.reopen)
-    if (!drawer || !collapse || !reopen) continue
-    const setCollapsed = (collapsed: boolean): void => {
-      drawer.classList.toggle('collapsed', collapsed)
-      collapse.textContent = collapsed ? controls.collapsedGlyph : controls.openGlyph
-      collapse.setAttribute('aria-expanded', String(!collapsed))
-      reopen.setAttribute('aria-expanded', String(!collapsed))
-      // Resize the renderer once the width transition has finished.
-      win.setTimeout(() => win.dispatchEvent(new Event('resize')), DRAWER_TRANSITION_MS)
+  const keeps = (): boolean => !sheets() && !is(SHORT_LAYOUT_QUERY)
+
+  const kept = keptPanels(win)
+  const width = (side: Side, id: string): number => Math.min(side.most, Math.max(side.least, kept.widths?.[id] ?? side.first))
+  let leftWide = width(LEFT, left.id)
+  let rightWide = width(RIGHT, right.id)
+  let state: LeftPanel = 'open'
+  let rightOpen = false
+
+  const cover = (): { left: number; right: number } => (sheets()
+    ? { left: 0, right: 0 }
+    : { left: state === 'open' ? leftWide : RAIL_PX, right: rightOpen ? rightWide : 0 })
+
+  const draw = (): void => {
+    const onSheets = sheets()
+    left.classList.toggle('collapsed', state === 'rail')
+    left.classList.toggle('is-over', state === 'over')
+    rail.hidden = state !== 'rail' || onSheets
+    right.classList.toggle('collapsed', !rightOpen)
+    leftReopen.setAttribute('aria-expanded', String(state !== 'rail'))
+    rightReopen.setAttribute('aria-expanded', String(rightOpen))
+    rightClose.setAttribute('aria-expanded', String(rightOpen))
+    const { word, icon } = PANEL_BUTTON[state]
+    // On a phone the button closes the sheet it is in front of.
+    if (button.textContent !== word) button.replaceChildren(iconEl(doc, icon, 18), h(doc, 'span', '', {}, [word]))
+    button.setAttribute('aria-expanded', String(state !== 'rail'))
+    const { left: coverLeft, right: coverRight } = cover()
+    area.style.setProperty('--ed-left', `${leftWide}px`)
+    area.style.setProperty('--ed-right', `${rightWide}px`)
+    area.style.setProperty('--ed-cover-left', `${coverLeft}px`)
+    area.style.setProperty('--ed-cover-right', `${coverRight}px`)
+    for (const [grip, side, value] of [[leftGrip, LEFT, leftWide], [rightGrip, RIGHT, rightWide]] as const) {
+      grip.setAttribute('aria-valuemin', String(side.least))
+      grip.setAttribute('aria-valuemax', String(side.most))
+      grip.setAttribute('aria-valuenow', String(Math.round(value)))
     }
-    const press = (collapsed: boolean): void => {
-      setCollapsed(collapsed)
-      if (keeps()) keepPanels(win, { drawers: { [controls.drawer]: collapsed ? 'closed' : 'open' } })
-    }
-    collapse.addEventListener('click', () => press(!drawer.classList.contains('collapsed')))
-    reopen.addEventListener('click', () => press(false))
-    const asLeft = kept[controls.drawer] ?? (narrow && controls.drawer === 'details-drawer' ? 'closed' : 'open')
-    if (sheets || short || asLeft === 'closed') setCollapsed(true)
-    shut.push(() => setCollapsed(true))
   }
-  // A phone turned upright with both drawers open would get two sheets, one over the other.
-  sheetQuery?.addEventListener?.('change', (event) => { if (event.matches) shut.forEach((close) => close()) })
+  const change = (): void => {
+    draw()
+    // A sheet takes height from the view once it is up. A panel beside it takes nothing from the canvas.
+    if (sheets()) win.setTimeout(() => win.dispatchEvent(new Event('resize')), DRAWER_TRANSITION_MS)
+    else moved()
+  }
+  const setLeft = (next: LeftPanel): void => {
+    if (state === next) return
+    state = next
+    if (sheets() && state !== 'rail') rightOpen = false
+    if (keeps() && next !== 'over') keepPanels(win, { drawers: { [left.id]: next === 'rail' ? 'closed' : 'open' } })
+    change()
+  }
+  const setRight = (open: boolean): void => {
+    if (rightOpen === open) return
+    rightOpen = open
+    // One sheet at a time: the right one would lie over the left one.
+    if (sheets() && open) state = 'rail'
+    change()
+  }
+
+  /** An edge being dragged or moved with the arrow keys. `wide` is how wide the panel would be. */
+  const resize = (side: Side, wide: number, done: boolean): void => {
+    const other = side === LEFT ? cover().right : cover().left
+    const most = Math.max(side.least, Math.min(side.most, area.clientWidth - other - VIEW_MIN_PX))
+    const next = Math.min(most, Math.max(side.least, wide))
+    if (side === LEFT) leftWide = next
+    else rightWide = next
+    draw()
+    if (done && keeps()) keepPanels(win, { widths: { [side === LEFT ? left.id : right.id]: next } })
+    moved()
+  }
+  const edge = (grip: HTMLElement, side: Side): void => {
+    const at = (event: PointerEvent): number => {
+      const box = area.getBoundingClientRect()
+      return side === LEFT ? event.clientX - box.left : box.right - event.clientX
+    }
+    grip.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return
+      event.preventDefault()
+      grip.setPointerCapture(event.pointerId)
+      const drag = (to: PointerEvent): void => resize(side, at(to), false)
+      const end = (to: PointerEvent): void => {
+        grip.removeEventListener('pointermove', drag)
+        grip.removeEventListener('pointerup', end)
+        grip.removeEventListener('pointercancel', end)
+        if (side === LEFT && at(to) < RAIL_UNDER_PX) setLeft('rail')
+        else resize(side, at(to), true)
+      }
+      grip.addEventListener('pointermove', drag)
+      grip.addEventListener('pointerup', end)
+      grip.addEventListener('pointercancel', end)
+    })
+    grip.addEventListener('keydown', (event) => {
+      const wider = side === LEFT ? 'ArrowRight' : 'ArrowLeft'
+      const narrower = side === LEFT ? 'ArrowLeft' : 'ArrowRight'
+      if (event.key !== wider && event.key !== narrower) return
+      event.preventDefault()
+      event.stopPropagation()
+      const now = side === LEFT ? leftWide : rightWide
+      if (side === LEFT && event.key === narrower && now <= side.least) {
+        setLeft('rail')
+        rail.querySelector('button')?.focus()
+      } else resize(side, now + (event.key === wider ? EDGE_STEP_PX : -EDGE_STEP_PX), true)
+    })
+  }
+  const leftGrip = doc.getElementById('sidebar-grip')!
+  const rightGrip = doc.getElementById('details-grip')!
+  edge(leftGrip, LEFT)
+  edge(rightGrip, RIGHT)
+
+  button.addEventListener('click', () => setLeft(PANEL_BUTTON[state].next))
+  leftReopen.addEventListener('click', () => setLeft('open'))
+  doc.getElementById('sidebar-close')!.addEventListener('click', () => setLeft('rail'))
+  rightReopen.addEventListener('click', () => setRight(true))
+  rightClose.addEventListener('click', () => setRight(false))
+  doc.addEventListener('keydown', (event) => {
+    if (event.key.toLowerCase() !== 'b' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    setLeft(state === 'rail' ? 'open' : 'rail')
+  })
+
+  // How they start.
+  const closed = sheets() || is(SHORT_LAYOUT_QUERY)
+  if (closed || (kept.drawers?.[left.id] ?? (is(NARROW_LAYOUT_QUERY) ? 'closed' : 'open')) === 'closed') state = 'rail'
+  draw()
+  // A phone turned upright with both panels open would get two sheets, one over the other.
+  win.matchMedia?.(SHEET_LAYOUT_QUERY).addEventListener?.('change', (event) => {
+    if (event.matches) {
+      state = 'rail'
+      rightOpen = false
+    }
+    change()
+  })
+  // A window made narrow keeps its view: the left panel gives way to the rail.
+  win.addEventListener('resize', () => {
+    if (sheets() || state !== 'open') return
+    if (area.clientWidth - leftWide - (rightOpen ? rightWide : 0) >= VIEW_MIN_PX) return
+    state = 'rail'
+    change()
+  })
+
+  return {
+    get left() { return state },
+    setLeft,
+    letGo() {
+      if (state !== 'over') return false
+      setLeft('rail')
+      return true
+    },
+    get rightOpen() { return rightOpen },
+    setRight,
+    cover,
+  }
 }
 
 /** The top bar's menus. Each is a <details>, which stays open until its own summary is pressed again. */
@@ -257,10 +363,9 @@ function releasePanel(panel: HTMLElement): void {
   panel.removeAttribute('popover')
 }
 
-/** The whole layout, as viewer.html's inline scripts used to apply it. */
-export function arrangeEditorLayout(doc: Document = document): void {
-  arrangeDrawerPanels(doc, window)
-  wireDrawerCollapse(doc)
+/** The whole layout. `moved` hears that a panel opened, closed or changed width. */
+export function arrangeEditorLayout(moved: () => void = () => {}, doc: Document = document): EditorPanels {
   wireMenuDismiss(doc)
   wireMenuPanels(doc)
+  return createEditorPanels(moved, doc)
 }

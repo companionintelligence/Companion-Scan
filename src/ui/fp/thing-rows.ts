@@ -50,14 +50,14 @@ const smallButton = (doc: Document, label: string, run: () => void): HTMLButtonE
   return button
 }
 
-/** Things' 48 px photo crops, each photo loaded once; the box mark for a thing with none or one that won't load. */
+/** Things' photo crops, 48 px on the phone, each photo loaded once; the box mark for a thing with none or one that won't load. */
 export interface ThingThumbs {
   thumb(thing: Pick<RoomThing, 'photo'>): HTMLElement
   /** Lets go of the photos' object URLs. */
   dispose(): void
 }
 
-export function thingThumbs(doc: Document, loadPhoto: (photo: RoomPhoto) => Promise<string | null>): ThingThumbs {
+export function thingThumbs(doc: Document, loadPhoto: (photo: RoomPhoto) => Promise<string | null>, px = THING_THUMB_PX): ThingThumbs {
   const photos = new Map<string, Promise<string | null>>()
   const urls: string[] = []
   const thumb = (thing: Pick<RoomThing, 'photo'>): HTMLElement => {
@@ -76,7 +76,7 @@ export function thingThumbs(doc: Document, loadPhoto: (photo: RoomPhoto) => Prom
       }, () => null)
       photos.set(photo.url, loading)
     }
-    const { width: w, height: hgt, left, top } = photoCrop(photo, THING_THUMB_PX, PHOTO_CROP_SHARE)
+    const { width: w, height: hgt, left, top } = photoCrop(photo, px, PHOTO_CROP_SHARE)
     void loading.then((url) => {
       if (!url) {
         box.classList.add('is-none')

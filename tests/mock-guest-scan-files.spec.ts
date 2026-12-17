@@ -15,6 +15,7 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { splatFixtureServed } from './support/splat-specs'
+import { openEditorTab } from './support/editor-page'
 
 const SCAN_BASE = 'splat-fixture'
 const SCAN_ID = `scan-${SCAN_BASE}`
@@ -76,10 +77,11 @@ test.describe('a link holder with no session', () => {
     const seen = await refuseScans(page)
 
     await page.goto(`/viewer.html?world=default&token=${encodeURIComponent(token)}`)
+    await openEditorTab(page, 'scans')
     const row = page.locator(`.scan-item[data-scan-id="${SCAN_ID}"]`)
     await expect(row).toBeVisible({ timeout: 60_000 })
     await row.click()
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
 
     // The trained splat loads, and says so.
     await expect(page.locator('#splat-layer-status')).toContainText('Trained splat ready', { timeout: 60_000 })
@@ -122,10 +124,11 @@ test.describe('a link holder with no session', () => {
       if (path.startsWith('/worlds/default/scans/')) places.push(path)
     })
     await page.goto(`/viewer.html?world=default&token=${encodeURIComponent(token)}`)
+    await openEditorTab(page, 'scans')
     const row = page.locator(`.scan-item[data-scan-id="${SCAN_ID}"]`)
     await expect(row).toBeVisible({ timeout: 60_000 })
     await row.click()
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     await expect(page.locator('#splat-layer-status')).toContainText('Trained splat ready', { timeout: 60_000 })
     await page.locator('#floor-plan-section summary').click()
     await expect(page.locator('#floor-plan-status')).toContainText('Floor plan ready', { timeout: 30_000 })

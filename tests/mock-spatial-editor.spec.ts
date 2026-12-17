@@ -19,6 +19,7 @@ import { planObjectRevert } from '../src/world/object-revert.ts'
 import type { TransformPatch, WorldProject } from '../src/world/types.ts'
 import { buildSceneGraph, editSceneGraph } from '../server/scene_graph/graph.ts'
 import { provisionalSceneToTracking } from '../src/viewer/scene-ar.ts'
+import { openEditorTab } from './support/editor-page'
 
 const WORLD_SLUG = 'default'
 const WORLD_ID = 'world-default'
@@ -219,7 +220,7 @@ test.describe('Spatial Editor v1', () => {
   test('loaded geometry exposes the bounds switch and keeps the Layers row in sync', async ({ page }) => {
     await mockPlace(page, LINKS)
     await openEditor(page)
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     const row = page.locator('#layer-toggle-detections')
     const button = page.locator('#btn-toggle-bounds')
     await expect(row).not.toBeChecked()
@@ -266,7 +267,7 @@ test.describe('Spatial Editor v1', () => {
     await expect(page.locator('#toolbar-layer-count')).toHaveText('1')
     // The menu writes the one switch per layer the Layers rows show (F-41).
     await page.click('#view-hide-all')
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     await expect(page.locator('#layer-toggle-mesh')).not.toBeChecked()
     await openViewMenu(page)
     await page.click('#view-show-all')
@@ -289,18 +290,23 @@ test.describe('Spatial Editor v1', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(LINKS.viewer)
   })
 
-  test('the left and right drawers collapse and reopen from their chevrons', async ({ page }) => {
+  test('the left panel closes to the rail and opens again, and the right one closes and opens', async ({ page }) => {
     await mockPlace(page, LINKS)
     await openEditor(page)
-    await page.click('#sidebar-collapse-btn')
-    await expect(page.locator('#sidebar')).toHaveClass(/collapsed/)
-    await page.click('#sidebar-reopen-tab')
-    await expect(page.locator('#sidebar')).not.toHaveClass(/collapsed/)
+    const button = page.locator('#btn-panel')
+    await expect(button).toHaveText('Hide panel')
+    await button.click()
+    await expect(page.locator('#sidebar')).toBeHidden()
+    await expect(page.locator('#home-rail')).toBeVisible()
+    await expect(button).toHaveText('Show panel')
+    await button.click()
+    await expect(page.locator('#sidebar')).toBeVisible()
+    await expect(page.locator('#home-rail')).toBeHidden()
 
-    await page.click('#details-collapse-btn')
-    await expect(page.locator('#details-drawer')).toHaveClass(/collapsed/)
     await page.click('#details-reopen-tab')
-    await expect(page.locator('#details-drawer')).not.toHaveClass(/collapsed/)
+    await expect(page.locator('#details-drawer')).toBeVisible()
+    await page.click('#details-collapse-btn')
+    await expect(page.locator('#details-drawer')).toBeHidden()
   })
 
   test('a scan root cannot be renamed or hidden from the object panel', async ({ page }) => {
@@ -489,7 +495,7 @@ test.describe('moving a matched object', () => {
     await expect.poll(() => state.posted.length).toBe(2)
     await expect.poll(chair).not.toEqual(home)
 
-    await page.locator('.sidebar-tab[data-tab="edit"]').click()
+    await openEditorTab(page, 'edit')
     await expect(page.locator('#edit-undo-btn')).toBeEnabled()
     await page.click('#edit-undo-btn')
     await expect(page.locator('#edit-undo-status')).toHaveText('Undone.')
@@ -533,7 +539,7 @@ test.describe('Spatial authoring', () => {
     const open = async(token:string)=>{
       await page.goto('/viewer.html?world=default&mock=editor&token='+token)
       await expect(page.locator('#toolbar-scan-count')).toHaveText('1', {timeout:30_000})
-      await page.click('#tab-btn-things')
+      await openEditorTab(page, 'things')
       await page.click('#scene-authoring > summary')
       await page.click('#sa-ar-tools > summary')
     }
@@ -580,7 +586,7 @@ test.describe('Spatial authoring', () => {
       return route.fulfill({ body: paths.length === 1 ? Buffer.concat([jpeg, Buffer.from('altered')]) : jpeg, contentType: 'image/jpeg' })
     })
     await openEditor(page)
-    await page.click('#tab-btn-things')
+    await openEditorTab(page, 'things')
     await page.click('#scene-authoring > summary')
     await page.getByText('Source observations', { exact: true }).click()
     expect(paths).toEqual([])
@@ -648,7 +654,7 @@ test.describe('Spatial authoring', () => {
       return route.fulfill({ json: graph() })
     })
     await openEditor(page)
-    await page.click('#tab-btn-things')
+    await openEditorTab(page, 'things')
     await page.click('#scene-authoring > summary')
     await expect(page.locator('#sa-object option')).toHaveCount(3)
     await page.selectOption('#sa-object', ids[0])

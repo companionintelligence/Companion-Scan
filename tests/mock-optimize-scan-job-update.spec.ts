@@ -19,6 +19,7 @@
  *     npx playwright test --project=chromium-mock mock-optimize-scan-job-update
  */
 import { test, expect } from '@playwright/test'
+import { openEditorTab } from './support/editor-page'
 
 const API_URL = process.env['API_URL'] ?? ''
 
@@ -84,6 +85,7 @@ test.describe('optimize-scan job-update event drives the viewer UI', () => {
     page.on('pageerror', (err) => console.error('[page]', err))
     await page.goto('/viewer.html?world=default')
 
+    await openEditorTab(page, 'scans')
     const scanItem = page.locator('.scan-item')
       .filter({ has: page.locator(`.scan-name[title="${storedFilename}"]`) })
     await expect(scanItem).toBeVisible({ timeout: 30_000 })

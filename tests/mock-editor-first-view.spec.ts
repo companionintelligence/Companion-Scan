@@ -76,7 +76,7 @@ test.describe('the first view', () => {
     // Esc lets go of it and stays in the room.
     await page.keyboard.press('Escape')
     await expect.poll(() => shapes(page)).toEqual([])
-    await expect(page.locator('#room-here-name')).toHaveText('Living room')
+    await expect(page.locator('#home-here h1')).toHaveText('Living room')
   })
 
   test('a click in the whole home goes to the room, and Bounds draws every thing', async ({ page }) => {
@@ -85,7 +85,7 @@ test.describe('the first view', () => {
     // The middle of the Kitchen's table, which isn't drawn and has no mark.
     const spot = await page.evaluate(() => (window as never as { __editorTest: { viewPixelOf(scanId: string, x: number, y: number, z: number): { x: number, y: number } } }).__editorTest.viewPixelOf('s-kitchen', 0.5, 0.75, 0.3))
     await page.mouse.click(spot.x, spot.y)
-    await expect(page.locator('#room-here-name')).toHaveText('Kitchen')
+    await expect(page.locator('#home-here h1')).toHaveText('Kitchen')
 
     await page.locator('#btn-toggle-bounds').click()
     expect(await shapes(page)).toEqual(['TV', 'bed', 'coat rack', 'desk', 'fridge', 'lamp', 'plant', 'shelf', 'sofa', 'table', 'toy'])

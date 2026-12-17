@@ -2265,35 +2265,35 @@ html:has(> body.page-scan) .fp-stage {
 /* The geometry is in the SVG; only colour, stroke and type are here, so a page's theme and a camera's .fp-stage colour
    every drawing. A01's still Living room (room-art.ts) is the same drawing. */
 .page-scan .fp-footprint { position: relative; line-height: 0; }
-.page-scan .fp-footprint-svg { display: block; overflow: visible; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg { display: block; overflow: visible; }
 /* A plan that zooms (src/ui/fp/plan-zoom.ts). The frame takes the fingers, since the drawing in it is made again as they
    move. The whole plan leaves one finger to the page, to scroll it. */
 .page-scan .fp-footprint.is-zoomable { touch-action: pan-x pan-y; }
 .page-scan .fp-footprint.is-zoomable > .fp-footprint-svg { pointer-events: none; }
 .page-scan .fp-footprint.is-zoomable.is-zoomed { touch-action: none; overflow: hidden; border-radius: var(--radius-xl); cursor: grab; }
-.page-scan .fp-footprint-svg .fp-zoom-plate { fill: var(--card); }
-.page-scan .fp-footprint-svg :is(.fp-seen, .fp-little) { fill: var(--scan-tile-seen); }
-.page-scan .fp-footprint-svg .fp-unseen { fill: none; stroke: var(--scan-tile-unseen); stroke-width: 1; }
-.page-scan .fp-footprint-svg .fp-casing { fill: none; stroke: var(--scan-fp-ink); stroke-linecap: round; stroke-linejoin: round; }
-.page-scan .fp-footprint-svg .fp-trail { fill: none; stroke: var(--scan-trail); stroke-linecap: round; stroke-linejoin: round; }
-.page-scan .fp-footprint-svg .fp-wedge { fill: var(--scan-trail); fill-opacity: 0.3; }
-.page-scan .fp-footprint-svg .fp-you { fill: var(--scan-tile-seen); stroke: var(--scan-fp-ink); stroke-width: 2; stroke-linejoin: round; }
-.page-scan .fp-footprint-svg .fp-dot { fill: var(--scan-fp-dot); }
-.page-scan .fp-footprint-svg .fp-dot-ring { fill: var(--scan-tile-seen); }
-.page-scan .fp-footprint-svg .fp-plate { fill: var(--scan-fp-ink); }
-.page-scan .fp-footprint-svg .fp-name { fill: var(--scan-fp-ink-text); font: 600 13px var(--font-sans); letter-spacing: 0; }
-.page-scan .fp-footprint-svg .fp-room { fill: var(--scan-fp-ink-text); font: 600 14px var(--font-sans); letter-spacing: 0; }
-.page-scan .fp-footprint-svg .fp-scale { stroke: var(--foreground); stroke-width: 1.5; fill: none; stroke-linecap: square; }
-.page-scan .fp-footprint-svg .fp-scale-t { fill: var(--foreground); font: 600 13px var(--font-sans); letter-spacing: 0; font-variant-numeric: tabular-nums; }
-.page-scan .fp-footprint-svg .fp-dash { fill: none; stroke: var(--scan-control-line); stroke-width: 1.5; stroke-dasharray: 5 4; }
-.page-scan .fp-footprint-svg .fp-wall { stroke: var(--foreground); stroke-width: 3; stroke-linecap: square; }
-.page-scan .fp-footprint-svg .fp-wall.is-tapped { stroke: var(--primary); stroke-width: 5; }
-.page-scan .fp-footprint-svg .fp-wall-end { fill: var(--primary); stroke: var(--scan-fp-ink); stroke-width: 2; }
-.page-scan .fp-footprint-svg .fp-compass-arrow { fill: var(--foreground); }
-.page-scan .fp-footprint-svg .fp-compass-needle { stroke: var(--foreground); stroke-width: 2; stroke-linecap: round; }
-.page-scan .fp-footprint-svg .fp-paused-plate { fill: var(--scan-fp-ink); }
-.page-scan .fp-footprint-svg .fp-paused-t { fill: var(--scan-fp-ink-text); font: 600 13px var(--font-sans); letter-spacing: 0; }
-.page-scan .fp-footprint-svg .fp-emptydot { fill: var(--muted-foreground); fill-opacity: 0.55; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-zoom-plate { fill: var(--card); }
+:is(.page-scan, .page-viewer) .fp-footprint-svg :is(.fp-seen, .fp-little) { fill: var(--scan-tile-seen); }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-unseen { fill: none; stroke: var(--scan-tile-unseen); stroke-width: 1; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-casing { fill: none; stroke: var(--scan-fp-ink); stroke-linecap: round; stroke-linejoin: round; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-trail { fill: none; stroke: var(--scan-trail); stroke-linecap: round; stroke-linejoin: round; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-wedge { fill: var(--scan-trail); fill-opacity: 0.3; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-you { fill: var(--scan-tile-seen); stroke: var(--scan-fp-ink); stroke-width: 2; stroke-linejoin: round; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-dot { fill: var(--scan-fp-dot); }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-dot-ring { fill: var(--scan-tile-seen); }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-plate { fill: var(--scan-fp-ink); }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-name { fill: var(--scan-fp-ink-text); font: 600 13px var(--font-sans); letter-spacing: 0; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-room { fill: var(--scan-fp-ink-text); font: 600 14px var(--font-sans); letter-spacing: 0; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-scale { stroke: var(--foreground); stroke-width: 1.5; fill: none; stroke-linecap: square; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-scale-t { fill: var(--foreground); font: 600 13px var(--font-sans); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-dash { fill: none; stroke: var(--scan-control-line); stroke-width: 1.5; stroke-dasharray: 5 4; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-wall { stroke: var(--foreground); stroke-width: 3; stroke-linecap: square; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-wall.is-tapped { stroke: var(--primary); stroke-width: 5; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-wall-end { fill: var(--primary); stroke: var(--scan-fp-ink); stroke-width: 2; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-compass-arrow { fill: var(--foreground); }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-compass-needle { stroke: var(--foreground); stroke-width: 2; stroke-linecap: round; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-paused-plate { fill: var(--scan-fp-ink); }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-paused-t { fill: var(--scan-fp-ink-text); font: 600 13px var(--font-sans); letter-spacing: 0; }
+:is(.page-scan, .page-viewer) .fp-footprint-svg .fp-emptydot { fill: var(--muted-foreground); fill-opacity: 0.55; }
 /* The legend, on the Floor map sheet and in Help: each tile's glyph beside its words, then the line about up. */
 .page-scan .fp-legend-items { display: flex; flex-direction: column; gap: 8px; }
 .page-scan .fp-legend-item { display: flex; align-items: center; gap: 12px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--foreground); }
@@ -3075,109 +3075,8 @@ html:has(> body.page-viewer) {
         overflow: hidden;
       }
 
-      /* ── Sidebar ── */
-      .page-viewer #sidebar {
-        width: 260px;
-        min-width: 200px;
-        height: auto;
-        min-height: 0;
-        align-self: stretch;
-        background: rgba(8,28,38,0.82);
-        border-right: 1px solid var(--ci-line);
-        display: flex;
-        flex-direction: column;
-        flex-shrink: 0;
-        transition: width 0.2s ease-out, min-width 0.2s ease-out;
-        position: relative;
-      }
-      .page-viewer #sidebar.collapsed {
-        width: 0; min-width: 0; overflow: hidden;
-        border-right: none;
-      }
-      .page-viewer #sidebar-collapse-btn {
-        position: absolute; top: 12px; right: -28px; z-index: 6;
-        width: 26px; height: 26px; border-radius: 3px;
-        background: rgba(8,28,38,0.82); border: 1px solid var(--ci-line);
-        color: rgba(255,255,255,0.6); font-size: 14px; cursor: pointer;
-        display: flex; align-items: center; justify-content: center;
-        transition: right 0.2s ease-out;
-      }
-      .page-viewer #sidebar-collapse-btn:hover { color: #fff; background: rgba(8,28,38,0.95); }
 
-      /* Lives outside the clipped sidebar so a collapsed drawer always has a way back. */
-      .page-viewer #sidebar-reopen-tab {
-        position: fixed;
-        top: calc(56px + env(safe-area-inset-top, 0px));
-        left: 0;
-        z-index: 19; /* under the top bar's menus (20), over the 3D view */
-        display: none;
-        align-items: center;
-        gap: 5px;
-        height: 86px;
-        padding: 9px 7px 9px 5px;
-        border: 1px solid var(--ci-line);
-        border-left: 0;
-        border-radius: 0 5px 5px 0;
-        background: rgba(8,28,38,0.94);
-        color: var(--ci-paper);
-        cursor: pointer;
-        writing-mode: vertical-rl;
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        box-shadow: 3px 4px 14px rgba(0,0,0,0.22);
-      }
-      .page-viewer #sidebar.collapsed + #sidebar-reopen-tab { display: flex; }
-      .page-viewer #sidebar-reopen-tab svg,
-      .page-viewer #details-reopen-tab svg { flex: none; }
-      .page-viewer #sidebar-reopen-tab:hover { color: var(--ci-mint); border-color: rgba(114,221,212,0.55); }
 
-      .page-viewer #sidebar-header {
-        padding: 14px 14px 10px;
-        border-bottom: 1px solid rgba(255,255,255,0.07);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-      }
-
-      .page-viewer #sidebar-title {
-        font-size: 14px;
-        font-weight: 800;
-        color: var(--ci-paper);
-        letter-spacing: 0.05em;
-      }
-
-      /* ── Sidebar tabs ── */
-      .page-viewer #sidebar-tabs {
-        display: flex;
-        border-bottom: 1px solid rgba(255,255,255,0.07);
-      }
-
-      .page-viewer .sidebar-tab {
-        flex: 1;
-        min-height: 40px;
-        padding: 0 6px;
-        background: transparent;
-        border: none;
-        color: rgba(255,255,255,0.45);
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
-        cursor: pointer;
-        transition: color 0.15s ease-out, background 0.15s ease-out;
-      }
-      .page-viewer .sidebar-tab:hover { color: rgba(255,255,255,0.8); background: rgba(255,255,255,0.04); }
-      .page-viewer .sidebar-tab.active {
-        color: #72ddd4;
-        border-bottom: 2px solid #72ddd4;
-        margin-bottom: -1px;
-        background: rgba(114,221,212,0.05);
-      }
-
-      .page-viewer .sidebar-panel { display: none; flex-direction: column; }
-      .page-viewer .sidebar-panel.active { display: flex; }
 
       /* ── Scan list panel ── */
       .page-viewer .scan-item {
@@ -3203,14 +3102,6 @@ html:has(> body.page-viewer) {
       .page-viewer .scan-meta {
         font-size: var(--ci-text-min);
         color: rgba(255,255,255,0.6);
-      }
-
-      .page-viewer #scan-list-empty {
-        padding: 32px 14px;
-        text-align: center;
-        color: var(--ci-muted);
-        font-size: var(--ci-text-min);
-        line-height: 1.6;
       }
 
       .page-viewer .scan-item {
@@ -3453,10 +3344,7 @@ html:has(> body.page-viewer) {
       .page-viewer .hidden-object-row .job-btn { grid-column: 2; grid-row: 1 / span 2; }
       .page-viewer #hidden-objects-section[hidden], .page-viewer #world-export-section[hidden], .page-viewer #sensenova-files[hidden], .page-viewer #world-export-detail[hidden] { display: none; }
 
-      /* Which reference a scan was made against (src/viewer/frame-banner.ts): a chip on the row, a banner, and the Previous reference layer. */
-      .page-viewer .frame-banner { margin: 8px 10px; padding: 8px 10px; border: 1px solid rgba(255,183,77,0.35); border-radius: 5px; background: rgba(255,183,77,0.08); color: rgba(255,255,255,0.85); font-size: var(--ci-text-min); line-height: 1.45; }
-      .page-viewer .frame-banner[hidden] { display: none; }
-      .page-viewer .frame-banner div + div { margin-top: 3px; }
+      /* Which reference a scan was made against (src/viewer/frame-banner.ts): a chip on the row and the Previous reference layer. */
       .page-viewer .scan-frame-line { margin-top: 3px; }
       .page-viewer .scan-frame-chip { display: inline-block; padding: 1px 7px; border: 1px solid rgba(255,255,255,0.3); border-radius: 999px; color: rgba(255,255,255,0.75); font-size: var(--ci-text-min); font-weight: 700; }
       .page-viewer .scan-frame-chip[data-kind="previous-reference"] { border-color: rgba(255,183,77,0.6); color: #ffb74d; }
@@ -3466,13 +3354,8 @@ html:has(> body.page-viewer) {
       .page-viewer .scan-item.scan-previous-reference .scan-name { color: rgba(255,255,255,0.7); }
 
       /* ── Edit panel ── */
-      .page-viewer #edit-panel-content,
-      .page-viewer #world-panel-content,
-      .page-viewer #layers-panel-content,
-      .page-viewer #items-panel-content,
-      .page-viewer #places-panel-content {
-        flex: 1;
-        overflow-y: auto;
+      /* #details-panel-host and #sidebar-body scroll. A second scroller in one of them would keep the wheel to itself. */
+      .page-viewer :is(#edit-panel-content, #world-panel-content, #layers-panel-content, #places-panel-content) {
         padding: 10px;
         display: flex;
         flex-direction: column;
@@ -3495,12 +3378,6 @@ html:has(> body.page-viewer) {
         margin-bottom: 8px;
       }
 
-      /* The outliner mirrors the Place containment model, with scan Things
-         nested below their source scan instead of mixing provenance together. */
-      .page-viewer .items-intro { padding: 6px 4px 2px; }
-      .page-viewer .items-eyebrow { display:block; color:var(--ci-mint); font-size:var(--ci-text-min); font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
-      .page-viewer .items-intro h2 { margin:4px 0 3px; color:var(--ci-paper); font-size:16px; letter-spacing:-.02em; }
-      .page-viewer .items-intro p { margin:0; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.45; }
       .page-viewer #frame-tags { font-size: var(--ci-text-min); overflow-wrap: anywhere; }
       .page-viewer #frame-tags:not([hidden]) { display: grid; gap: 8px; }
       .page-viewer .frame-tags-summary { color: var(--ci-muted); }
@@ -3512,92 +3389,8 @@ html:has(> body.page-viewer) {
         position: absolute; box-sizing: border-box; border: 2px solid #72ddd4; box-shadow: 0 0 0 1px #041620;
         color: white; font-weight: 800; line-height: 1.2; text-shadow: 0 1px 2px #041620, 0 0 3px #041620;
       }
-      .page-viewer #items-list { display:flex; flex-direction:column; gap:7px; }
-      .page-viewer .scene-tree-group { margin:0; border-left:1px solid rgba(114,221,212,.15); }
-      .page-viewer .scene-tree-group > *:not(summary) { margin-left:12px; }
-      .page-viewer .scene-tree-group > summary { list-style:none; }
-      .page-viewer .scene-tree-group > summary::-webkit-details-marker { display:none; }
-      .page-viewer .scene-tree-row {
-        position:relative;
-        display:grid;
-        grid-template-columns:minmax(0, 1fr) auto;
-        gap:8px;
-        align-items:center;
-        min-height:34px;
-        padding:0 8px 0 26px;
-        border:1px solid transparent;
-        border-radius:5px;
-        color:var(--ci-paper);
-        cursor:pointer;
-      }
-      .page-viewer .scene-tree-row::before { position:absolute; left:8px; top:50%; content:'›'; color:var(--ci-mint); font-size:16px; line-height:1; transform:translateY(-50%) rotate(0deg); transition:transform .16s ease-out; }
-      .page-viewer .scene-tree-group[open] > .scene-tree-row::before { transform:translateY(-50%) rotate(90deg); }
-      .page-viewer .scene-tree-row:hover { border-color:rgba(114,221,212,.22); background:rgba(114,221,212,.055); }
-      .page-viewer .scene-tree-label { grid-column:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--ci-text-min); font-weight:800; }
-      .page-viewer .scene-tree-meta { grid-column:2; color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:700; white-space:nowrap; }
-      .page-viewer .scene-tree-place { border-left:0; }
-      .page-viewer .scene-tree-place > .scene-tree-row { min-height:40px; padding:0 9px 0 27px; background:rgba(114,221,212,.09); border-color:rgba(114,221,212,.22); }
-      .page-viewer .scene-tree-place > .scene-tree-row .scene-tree-label { color:var(--ci-mint); }
-      .page-viewer .scene-tree-building > .scene-tree-row .scene-tree-label::before { content:'Building · '; color:var(--ci-muted); font-size:var(--ci-text-min); letter-spacing:.06em; text-transform:uppercase; }
-      .page-viewer .scene-tree-floor > .scene-tree-row .scene-tree-label::before { content:'Floor · '; color:var(--ci-muted); font-size:var(--ci-text-min); letter-spacing:.06em; text-transform:uppercase; }
-      .page-viewer .scene-tree-room > .scene-tree-row .scene-tree-label::before { content:'Room · '; color:var(--ci-muted); font-size:var(--ci-text-min); letter-spacing:.06em; text-transform:uppercase; }
-      .page-viewer .scene-tree-things > .scene-tree-row .scene-tree-label::before { content:'Things · '; color:var(--ci-muted); font-size:var(--ci-text-min); letter-spacing:.06em; text-transform:uppercase; }
-      .page-viewer .scene-tree-scan,
-      .page-viewer .scene-tree-thing {
-        display:grid;
-        width:calc(100% - 12px);
-        margin:3px 0 3px 12px;
-        border:1px solid rgba(255,255,255,.09);
-        border-radius:5px;
-        background:rgba(255,255,255,.025);
-        color:var(--ci-paper);
-        font:inherit;
-        text-align:left;
-        cursor:pointer;
-      }
-      .page-viewer .scene-tree-scan { grid-template-columns:minmax(0, 1fr) auto; gap:8px; align-items:center; min-height:42px; padding:7px 9px; }
-      .page-viewer .scene-tree-scan:hover,
-      .page-viewer .scene-tree-thing:hover { border-color:rgba(114,221,212,.3); background:rgba(114,221,212,.065); }
-      .page-viewer .scene-tree-scan.active { border-color:rgba(114,221,212,.55); background:rgba(114,221,212,.13); box-shadow:inset 3px 0 0 var(--ci-mint); }
-      .page-viewer .scene-tree-scan-name { min-width:0; overflow:hidden; color:var(--ci-paper); font-size:var(--ci-text-min); font-weight:800; text-overflow:ellipsis; white-space:nowrap; }
-      .page-viewer .scene-tree-scan-meta { color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:700; white-space:nowrap; }
-      .page-viewer .scene-tree-thing { grid-template-columns:minmax(0, 1fr); gap:3px; padding:7px 8px; }
-      .page-viewer .scene-tree-thing span { min-width:0; overflow:hidden; color:var(--ci-paper); font-size:var(--ci-text-min); font-weight:700; text-overflow:ellipsis; white-space:nowrap; }
-      .page-viewer .scene-tree-thing small { color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.35; }
-      /* Why a scan lists no Things. Sits where the Things group would be, but is
-         not a button and does not hover: there is no position to focus on, which
-         is the whole content of the note. Amber = this capture cannot place
-         objects; muted grey (.pending) = nothing has tried yet. */
-      .page-viewer .scene-tree-note {
-        display:grid;
-        gap:4px;
-        width:calc(100% - 12px);
-        margin:3px 0 3px 12px;
-        padding:8px 9px;
-        border:1px solid rgba(255,183,77,.28);
-        border-left:2px solid rgba(255,183,77,.6);
-        border-radius:5px;
-        background:rgba(255,183,77,.06);
-      }
-      .page-viewer .scene-tree-note span { color:var(--ci-paper); font-size:var(--ci-text-min); font-weight:700; line-height:1.35; }
-      .page-viewer .scene-tree-note small { color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.45; }
-      .page-viewer .scene-tree-note.pending {
-        border-color:rgba(255,255,255,.09);
-        border-left-color:rgba(255,255,255,.22);
-        background:rgba(255,255,255,.025);
-      }
       .page-viewer .inventory-empty { padding:24px 10px; border:1px dashed rgba(255,255,255,.14); border-radius:5px; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.5; text-align:center; }
-      .page-viewer .review-comments { margin-top:14px; padding-top:13px; border-top:1px solid rgba(255,255,255,.1); }
-      .page-viewer .review-comments-heading { display:flex; align-items:end; justify-content:space-between; gap:10px; }
-      .page-viewer .review-comments-heading h3 { margin:3px 0 0; color:var(--ci-paper); font-size:14px; }
       .page-viewer .review-comments-list { display:flex; flex-direction:column; gap:7px; margin-top:9px; }
-      .page-viewer .review-comment { padding:9px 10px; border:1px solid rgba(255,255,255,.09); border-radius:5px; background:rgba(255,255,255,.025); }
-      .page-viewer .review-comment-body { color:var(--ci-paper); font-size:var(--ci-text-min); line-height:1.45; white-space:pre-wrap; }
-      .page-viewer .review-comment-meta { margin-top:6px; color:var(--ci-muted); font-size:var(--ci-text-min); }
-      .page-viewer .review-comment-composer { display:grid; gap:6px; margin-top:10px; color:var(--ci-muted); font-size:var(--ci-text-min); font-weight:700; }
-      .page-viewer .review-comment-composer textarea { min-height:60px; resize:vertical; }
-      .page-viewer .review-comment-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; }
-      .page-viewer .review-comment-actions .job-btn { width:auto; min-height:34px; padding:0 12px; }
 
       /* Layers is a workflow surface, not one long form. */
       .page-viewer .layers-intro { padding: 6px 4px 2px; }
@@ -3887,19 +3680,11 @@ html:has(> body.page-viewer) {
       /* The scanner link is the one whose whole purpose is to reach a phone, so
          it sits above the role rows with its own explainer instead of being a
          fourth entry in a list of five. */
-      .page-viewer .scanner-share {
-        display: grid;
-        gap: 8px;
-        margin-bottom: 8px;
-        padding: 9px;
-        border: 1px solid rgba(114,221,212,0.32);
-        border-radius: 5px;
-        background: rgba(114,221,212,0.07);
-      }
-      .page-viewer .scanner-share-head { display: grid; gap: 3px; min-width: 0; }
-      .page-viewer .scanner-share-head span { font-size: var(--ci-text-min); font-weight: 800; color: var(--ci-mint); }
-      .page-viewer .scanner-share-head small { font-size: var(--ci-text-min); font-weight: 600; line-height: 1.35; color: var(--ci-muted); }
-      .page-viewer .scanner-share-head small[data-tone="check"] { color: #ffc15e; }
+      .page-viewer .scanner-share { display: grid; gap: 8px; padding: 4px 10px 10px; }
+      .page-viewer .scanner-share-head { display: grid; min-width: 0; }
+      .page-viewer .scanner-share-head span { font: var(--ed-row); }
+      .page-viewer .scanner-share-head small { font: var(--ed-second); color: var(--muted-foreground); }
+      .page-viewer .scanner-share-head small[data-tone="check"] { color: var(--foreground); }
       .page-viewer .scanner-share .world-link-actions { justify-content: flex-start; }
 
       /* Share QR. The plate is fixed light with dark modules and does NOT flip
@@ -4695,29 +4480,7 @@ html:has(> body.page-viewer) {
           flex-direction: column;
         }
 
-        /* `min-height: 300px` overrode the 44vh it sits next to on every phone
-           — 44vh is 282 px at 640 — so the sidebar always took 300 px and left
-           the canvas a 296 px strip. Let the viewport-relative height actually
-           apply. */
-        .page-viewer #sidebar {
-          width: 100%;
-          min-width: 0;
-          height: min(42vh, 300px);
-          min-height: 0;
-          border-right: none;
-          border-bottom: 1px solid rgba(255,255,255,0.07);
-        }
 
-        /* #sidebar-header and #sidebar-collapse-btn are not hidden here. The
-           phone bottom-sheet block further down (the second max-width: 720px
-           rule) shows both, the header as the sheet's title bar and the button
-           inside its top-right corner, and as the later rule it always won: a
-           display: none here only read as if it applied (FN-073). */
-
-        .page-viewer .sidebar-tab {
-          padding: 9px 4px;
-          font-size: var(--ci-text-min);
-        }
 
         .page-viewer #viewport {
           min-height: 0;
@@ -5033,147 +4796,15 @@ html:has(> body.page-viewer) {
       }
 
       .page-viewer .mode-btn:focus-visible,
-      .page-viewer #workspace-menu > summary:focus-visible,
-      .page-viewer .sidebar-tab:focus-visible,
-      .page-viewer #sidebar-collapse-btn:focus-visible,
-      .page-viewer #sidebar-reopen-tab:focus-visible,
-      .page-viewer .hud-btn:focus-visible,
-      .page-viewer .sidebar-tool:focus-visible,
-      .page-viewer .toggle-btn:focus-visible {
+.page-viewer #workspace-menu > summary:focus-visible,
+.page-viewer .hud-btn:focus-visible,
+.page-viewer .sidebar-tool:focus-visible,
+.page-viewer .toggle-btn:focus-visible {
         outline: 2px solid var(--ci-mint);
         outline-offset: 2px;
       }
 
-      .page-viewer #sidebar {
-        width: 280px;
-        min-width: 280px;
-        max-width: 420px;
-        resize: horizontal;
-        overflow: hidden;
-        background: rgba(8, 28, 38, 0.96);
-        box-shadow: 10px 0 32px rgba(0, 0, 0, 0.13);
-      }
 
-      .page-viewer #sidebar-header {
-        position: relative;
-        min-height: 64px;
-        padding: 12px 60px 12px 18px;
-      }
-
-      .page-viewer #sidebar-header::before {
-        content: 'Current project';
-        display: block;
-        position: absolute;
-        top: 12px;
-        left: 18px;
-        color: var(--ci-muted);
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        letter-spacing: 0.11em;
-        text-transform: uppercase;
-        line-height: 1.2;
-      }
-
-      .page-viewer #sidebar-title {
-        padding-top: calc(var(--ci-text-min) * 1.2 + 2px);
-        font-size: 15px;
-        letter-spacing: 0.02em;
-      }
-
-      /* Inside the drawer: it clips what hangs outside it, so a button past its edge could not be pressed. */
-      .page-viewer #sidebar-collapse-btn {
-        top: 12px;
-        right: 10px;
-        width: 40px;
-        height: 40px;
-        border-radius: var(--radius);
-        background: rgba(8, 28, 38, 0.98);
-        font-size: 15px;
-      }
-
-      .page-viewer #sidebar-reopen-tab {
-        top: 72px;
-        height: auto;
-        min-height: 116px;
-        padding: 12px 9px 12px 7px;
-        border-radius: 0 var(--radius) var(--radius) 0;
-        background: rgba(8, 28, 38, 0.98);
-        font-size: var(--ci-text-min);
-      }
-
-      .page-viewer #sidebar-tabs {
-        /* Six names need more than the default 280px sidebar. Wrap on tall screens,
-           and allow a sideways swipe where another row would crowd out the panel. */
-        display: flex;
-        flex: none;
-        overflow-x: auto;
-        gap: 4px;
-        padding: 8px;
-        border-bottom: 1px solid var(--ci-line);
-      }
-
-      @media (min-height: 501px) {
-        .page-viewer #sidebar-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-        .page-viewer #sidebar-tabs:has(#tab-btn-places:not([hidden])) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-      }
-      @media (min-height: 501px) and (min-width: 410px) and (max-width: 720px) {
-        .page-viewer #sidebar-tabs { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-      }
-
-      .page-viewer .sidebar-tab {
-        flex: 1 0 60px;
-        min-width: 0;
-        height: 46px;
-        min-height: 46px;
-        padding: 0;
-        border: 1px solid transparent;
-        border-radius: 5px;
-        color: rgba(255, 255, 255, 0.68);
-        background: rgba(255, 255, 255, 0.025);
-        display: inline-flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 2px;
-        font-size: var(--ci-text-min);
-        text-transform: none;
-        letter-spacing: 0;
-        text-align: center;
-      }
-      .page-viewer .sidebar-tab[hidden],
-      .page-viewer .sidebar-panel[hidden] { display: none !important; }
-
-      .page-viewer .sidebar-tab .sidebar-tab-icon {
-        width: 18px;
-        height: 18px;
-        flex: 0 0 18px;
-        color: var(--ci-muted);
-      }
-
-      .page-viewer .sidebar-tab:hover {
-        color: var(--ci-paper);
-        background: rgba(114, 221, 212, 0.08);
-        border-color: rgba(114, 221, 212, 0.18);
-      }
-
-      .page-viewer .sidebar-tab.active {
-        color: var(--ci-mint);
-        border: 1px solid rgba(114, 221, 212, 0.45);
-        margin-bottom: 0;
-        background: rgba(114, 221, 212, 0.13);
-        box-shadow: inset 0 0 0 1px rgba(114, 221, 212, 0.2);
-      }
-
-      .page-viewer .sidebar-tab.active .sidebar-tab-icon { color: var(--ci-mint); }
-
-      /* A word under each icon: the icons alone did not say which list each one opens. */
-      .page-viewer .sidebar-tab .sidebar-tab-label {
-        max-width: 100%;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        line-height: 1.2;
-      }
 
       .page-viewer #project-hierarchy-editor {
         margin: 10px 0;
@@ -5237,29 +4868,6 @@ html:has(> body.page-viewer) {
         background: rgba(0, 0, 0, 0.18);
       }
       .page-viewer .project-hierarchy-status:not(:empty) { color: var(--ci-mint); }
-
-      .page-viewer #things-panel-content {
-        display: grid;
-        gap: 8px;
-        padding: 10px 12px;
-      }
-      .page-viewer .things-panel-heading {
-        display: grid;
-        gap: 3px;
-      }
-      .page-viewer .things-panel-heading strong {
-        color: var(--ci-paper);
-        font-size: var(--ci-text-min);
-        letter-spacing: 0.055em;
-        text-transform: uppercase;
-      }
-      .page-viewer #things-panel-summary {
-        color: var(--ci-muted);
-        font-size: var(--ci-text-min);
-        line-height: 1.4;
-      }
-      .page-viewer .catalogue-controls { display: grid; gap: 6px; }
-      .page-viewer .catalogue-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
       .page-viewer .catalogue-field { display: grid; gap: 3px; min-width: 0; }
       .page-viewer .catalogue-field > span {
         color: var(--ci-muted);
@@ -5269,9 +4877,6 @@ html:has(> body.page-viewer) {
       }
       .page-viewer .catalogue-field .ci-input,
       .page-viewer .catalogue-field .ci-select { width: 100%; min-width: 0; box-sizing: border-box; }
-      .page-viewer .catalogue-empty { color: var(--ci-muted); font-size: var(--ci-text-min); line-height: 1.4; padding: 4px 2px; }
-      .page-viewer #things-list { display: grid; gap: 6px; }
-      .page-viewer .things-list-row { display: grid; gap: 4px; }
       .page-viewer .catalogue-relabel {
         display: flex;
         flex-wrap: wrap;
@@ -5294,148 +4899,9 @@ html:has(> body.page-viewer) {
       .page-viewer .catalogue-relabel button:disabled { opacity: 0.45; cursor: default; }
       .page-viewer .catalogue-relabel-status { flex-basis: 100%; color: var(--ci-muted); font-size: var(--ci-text-min); }
       .page-viewer .catalogue-relabel-status:empty { display: none; }
-      .page-viewer .things-list-item {
-        width: 100%;
-        min-height: 44px;
-        padding: 7px 8px;
-        border: 1px solid rgba(255, 255, 255, 0.09);
-        border-radius: 5px;
-        background: rgba(255, 255, 255, 0.025);
-        color: var(--ci-paper);
-        cursor: pointer;
-        display: grid;
-        gap: 2px;
-        text-align: left;
-      }
-      .page-viewer .things-list-item:hover {
-        border-color: rgba(114, 221, 212, 0.46);
-        background: rgba(114, 221, 212, 0.1);
-      }
-      .page-viewer .things-list-item strong { font-size: var(--ci-text-min); }
-      .page-viewer .things-list-item span { color: var(--ci-muted); font-size: var(--ci-text-min); }
 
-      .page-viewer .sidebar-panel {
-        background: linear-gradient(180deg, rgba(5, 24, 34, 0.36), transparent 100px);
-      }
 
-      /* The active scan's visual controls remain close to navigation. */
-      .page-viewer #sidebar-layer-info {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        padding: 0 12px 10px;
-        border-bottom: 1px solid var(--ci-line);
-      }
-
-      .page-viewer #sidebar-layer-info:empty { display: none; }
-      .page-viewer #sidebar-layer-info[hidden] { display: none !important; }
-      .page-viewer #sidebar-layer-info .edit-section { margin: 0; }
-
-      /* The left drawer is navigation; longer-running tools and inspection
-         controls live in an independently resizable right-side drawer. */
       .page-viewer #viewport { order: 1; min-width: 0; }
-
-      .page-viewer #details-drawer {
-        order: 2;
-        width: 340px;
-        min-width: 280px;
-        max-width: 520px;
-        height: auto;
-        min-height: 0;
-        align-self: stretch;
-        display: flex;
-        flex-direction: column;
-        flex: 0 0 auto;
-        resize: horizontal;
-        overflow: hidden;
-        background: rgba(8, 28, 38, 0.98);
-        border-left: 1px solid var(--ci-line);
-        box-shadow: -10px 0 32px rgba(0, 0, 0, 0.13);
-        transition: width 0.2s ease-out, min-width 0.2s ease-out;
-      }
-
-      .page-viewer #details-drawer.collapsed {
-        width: 0;
-        min-width: 0;
-        border-left: 0;
-        resize: none;
-      }
-
-      .page-viewer #details-drawer-header {
-        min-height: 62px;
-        padding: 12px 16px;
-        border-bottom: 1px solid var(--ci-line);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-      }
-
-      .page-viewer #details-drawer-title {
-        display: flex;
-        flex-direction: column;
-        gap: 3px;
-        font-size: 15px;
-        font-weight: 800;
-        color: var(--ci-paper);
-      }
-
-      .page-viewer #details-drawer-title::before {
-        content: 'Details & settings';
-        color: var(--ci-muted);
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        letter-spacing: 0.11em;
-        text-transform: uppercase;
-      }
-
-      .page-viewer #details-collapse-btn {
-        flex: 0 0 40px;
-        width: 40px;
-        height: 40px;
-        border: 1px solid var(--ci-line);
-        border-radius: 5px;
-        color: var(--ci-paper);
-        background: rgba(255,255,255,0.04);
-        cursor: pointer;
-      }
-
-      .page-viewer #details-collapse-btn:hover { color: var(--ci-mint); border-color: rgba(114,221,212,0.45); }
-
-      .page-viewer #details-panel-host {
-        display: flex;
-        min-height: 0;
-        flex: 1;
-      }
-
-      .page-viewer .details-panel { display: none; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
-      .page-viewer .details-panel.active { display: flex; }
-
-      .page-viewer #details-reopen-tab {
-        position: fixed;
-        top: 72px;
-        right: 0;
-        z-index: 19; /* under the top bar's menus (20), over the 3D view */
-        display: none;
-        align-items: center;
-        gap: 5px;
-        min-height: 116px;
-        padding: 12px 7px 12px 9px;
-        border: 1px solid var(--ci-line);
-        border-right: 0;
-        border-radius: var(--radius) 0 0 var(--radius);
-        background: rgba(8, 28, 38, 0.98);
-        color: var(--ci-paper);
-        cursor: pointer;
-        writing-mode: vertical-rl;
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        box-shadow: -3px 4px 14px rgba(0,0,0,0.22);
-      }
-      .page-viewer #details-drawer.collapsed + #details-reopen-tab { display: flex; }
-      .page-viewer #details-reopen-tab:hover { color: var(--ci-mint); border-color: rgba(114,221,212,0.55); }
 
       .page-viewer #viewport-view-control {
         position: absolute;
@@ -5460,7 +4926,6 @@ html:has(> body.page-viewer) {
       .page-viewer #inspector-panel { top: 10px; right: 14px; }
       /* Clear of the closed drawer's tab, which sits over the view's right edge (a phone's tab is at the foot). */
       @media (min-width: 721px) {
-        .page-viewer #main-area:has(> #details-drawer.collapsed) #inspector-panel { right: 44px; }
       }
 
       .page-viewer .scan-item {
@@ -5520,118 +4985,7 @@ html:has(> body.page-viewer) {
 
         .page-viewer #viewport { height: 100%; }
 
-        .page-viewer #sidebar {
-          position: absolute;
-          inset: auto 0 0;
-          z-index: 40;
-          max-width: none;
-          background: var(--ci-deep);
-          width: 100%;
-          min-width: 0;
-          height: min(58vh, 500px);
-          border: 1px solid var(--ci-line);
-          border-bottom: 0;
-          border-radius: 5px 5px 0 0;
-          box-shadow: 0 -14px 36px rgba(0, 0, 0, 0.3);
-          transition: transform 0.22s ease-out, height 0.22s ease-out;
-          resize: none;
-        }
-
-        .page-viewer #sidebar.collapsed {
-          width: 100%;
-          min-width: 0;
-          height: 0;
-          overflow: hidden;
-          border: 0;
-          transform: translateY(100%);
-        }
-
-        .page-viewer #sidebar-header {
-          display: flex;
-          min-height: 52px;
-          padding: 9px 60px 9px 16px;
-          border-bottom: 0;
-        }
-
-        .page-viewer #sidebar-header::before {
-          top: 9px;
-          left: 16px;
-          font-size: var(--ci-text-min);
-        }
-
-        .page-viewer #sidebar-title {
-          padding-top: calc(var(--ci-text-min) * 1.2 + 2px);
-          font-size: 14px;
-        }
-
-        .page-viewer #sidebar-collapse-btn {
-          display: flex;
-          top: 8px;
-          right: 10px;
-          width: 40px;
-          height: 40px;
-          border-radius: 5px;
-        }
-
-        .page-viewer #sidebar-tabs { padding: 8px 12px 10px; }
-
-        .page-viewer .sidebar-tab {
-          min-width: 0;
-          height: 48px;
-          min-height: 48px;
-          padding: 0;
-        }
-
         .page-viewer #project-hierarchy-editor { margin: 8px 0; padding: 0 12px; }
-
-        .page-viewer #sidebar-reopen-tab {
-          top: auto;
-          bottom: 16px;
-          left: 16px;
-          min-height: 44px;
-          height: 44px;
-          padding: 0 16px;
-          transform: none;
-          border: 1px solid rgba(114, 221, 212, 0.42);
-          border-radius: 999px;
-          background: rgba(8, 28, 38, 0.96);
-          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-          writing-mode: horizontal-tb;
-        }
-
-        .page-viewer #details-drawer {
-          position: absolute;
-          inset: auto 0 0;
-          z-index: 41;
-          width: 100%;
-          max-width: none;
-          min-width: 0;
-          height: min(58vh, 500px);
-          border: 1px solid var(--ci-line);
-          border-bottom: 0;
-          border-radius: 5px 5px 0 0;
-          resize: none;
-          transform: translateY(0);
-          transition: transform 0.22s ease-out, height 0.22s ease-out;
-        }
-
-        .page-viewer #details-drawer.collapsed {
-          width: 100%;
-          min-width: 0;
-          height: 0;
-          transform: translateY(100%);
-        }
-
-        .page-viewer #details-reopen-tab {
-          top: auto;
-          right: 16px;
-          bottom: 16px;
-          min-height: 44px;
-          padding: 0 16px;
-          border: 1px solid rgba(114, 221, 212, 0.42);
-          border-radius: 999px;
-          writing-mode: horizontal-tb;
-        }
 
         .page-viewer #viewport-view-control {
           top: 8px;
@@ -5705,10 +5059,7 @@ html:has(> body.page-viewer) {
         .page-viewer #hud-info { top: auto; left: auto; right: 8px; bottom: 142px; max-width: 180px; }
 
         .page-viewer #main-area:has(> #sidebar:not(.collapsed)) #hud-controls,
-        .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #hud-controls,
-        /* One sheet at a time: the other's tab would only show through it. */
-        .page-viewer #main-area:has(> #sidebar:not(.collapsed)) #details-reopen-tab,
-        .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #sidebar-reopen-tab { display: none; }
+.page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #hud-controls { display: none; }
 
         .page-viewer #main-area:has(> #sidebar:not(.collapsed)) #view-dock,
         .page-viewer #main-area:has(> #details-drawer:not(.collapsed)) #view-dock {
@@ -5907,7 +5258,7 @@ html:has(> body.page-viewer) {
       .page-viewer #mac-splat button:disabled { opacity: 0.45; cursor: default; }
 
       /* A splat made on this phone: the splat alone, with its own bar (src/viewer/solved-splat.ts). */
-      body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab,
+      body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab,
         #viewer-placeholder, #hud-info, #view-dock, #world-hud, #inspector-panel, #hud-controls) {
         display: none !important;
       }
@@ -5960,25 +5311,8 @@ html:has(> body.page-viewer) {
       .page-viewer .phone-server-note { font-size: var(--ci-text-min); font-weight: 600; line-height: 1.35; color: var(--ci-muted); }
       .page-viewer .phone-server-error { color: #ffb4a8; }
 /* ── Photos tab and photo viewer (wave 25, src/viewer/photo-inventory.ts) ── */
-      .page-viewer #photos-panel-content { display: grid; gap: 8px; padding: 10px 12px; }
-      .page-viewer #photos-summary { color: var(--ci-muted); font-size: var(--ci-text-min); line-height: 1.4; }
-      .page-viewer .photo-focus-chip {
-        justify-self: start; padding: 3px 8px; border-radius: 5px; font-size: var(--ci-text-min); cursor: pointer;
-        border: 1px solid rgba(114,221,212,0.5); background: rgba(114,221,212,0.18); color: #72ddd4;
-      }
-      .page-viewer .photo-scan { display: grid; gap: 6px; }
-      .page-viewer .photo-scan-heading { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; color: var(--ci-paper); font-size: var(--ci-text-min); }
-      .page-viewer .photo-scan-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .page-viewer .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
-      .page-viewer .photo-card {
-        display: grid; gap: 2px; padding: 3px; border-radius: 6px; cursor: pointer; text-align: left; min-width: 0;
-        border: 1px solid var(--ci-line); background: rgba(255,255,255,0.03); color: var(--ci-paper);
-      }
-      .page-viewer .photo-card:hover { border-color: rgba(255,255,255,0.3); }
-      .page-viewer .photo-card.active { border-color: #4fc3f7; box-shadow: 0 0 0 1px #4fc3f7 inset; }
-      .page-viewer .photo-card img { aspect-ratio: var(--photo-ratio, auto); width: 100%; height: auto; max-height: 120px; object-fit: cover; border-radius: 4px; background: #102a36; display: block; }
-      .page-viewer .photo-card-caption { font-size: var(--ci-text-min); font-weight: 700; }
-      .page-viewer .photo-card-tags { font-size: var(--ci-text-min); color: var(--ci-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }/* z-index: above the object chips and the HUD buttons (both 1,000,001 at most), so nothing lies over the photo
+
+/* z-index: above the object chips and the HUD buttons (both 1,000,001 at most), so nothing lies over the photo
          while it is open; Close (×) gives the view back. A column that does not shrink its rows: the panel scrolls. */
       .page-viewer #photo-viewer {
         position: absolute; top: 10px; left: 10px; z-index: 1000002;
@@ -7672,9 +7006,6 @@ html:has(:where(.page-smoke)), .page-smoke {
 
 /* The page reaches under a phone's notch and home bar (viewport-fit=cover): controls stay clear of both. */
 @media (max-width: 720px) {
-  .page-viewer :is(#sidebar, #details-drawer):not(.collapsed) { padding-bottom: env(safe-area-inset-bottom); }
-  .page-viewer #sidebar-reopen-tab,
-  .page-viewer #details-reopen-tab { bottom: calc(16px + env(safe-area-inset-bottom)); }
   .page-viewer #view-dock { bottom: calc(72px + env(safe-area-inset-bottom)); }
 }
 @media (min-width: 721px) and (max-height: 500px) {
@@ -7693,8 +7024,6 @@ html:has(:where(.page-smoke)), .page-smoke {
 
 /* A small phone held sideways: the two drawer buttons go to the corners and the tools sit between them. */
 @media (max-height: 500px) and (max-width: 720px) {
-  .page-viewer #sidebar-reopen-tab { left: max(8px, env(safe-area-inset-left)); bottom: calc(10px + env(safe-area-inset-bottom)); transform: none; }
-  .page-viewer #details-reopen-tab { right: max(8px, env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom)); }
   .page-viewer #view-dock { bottom: calc(10px + env(safe-area-inset-bottom)); }
   .page-viewer #tool-dock { grid-column: 1 / -1; max-width: calc(100% - 252px); flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; }
   .page-viewer #tool-dock .hud-icon-btn { flex: none; }
@@ -7715,9 +7044,6 @@ html:has(:where(.page-smoke)), .page-smoke {
 
 /* The readout, the Room map, the Area panel and the photo viewer stay clear of the tab a shut left panel leaves. */
 @media (min-width: 721px) {
-  .page-viewer #main-area:has(> #sidebar.collapsed) #hud-info { left: 44px; }
-  .page-viewer #main-area:has(> #sidebar.collapsed) .schematic-map-panel { left: 44px; }
-  .page-viewer #main-area:has(> #sidebar.collapsed) :is(#measure-area-panel, #photo-viewer) { left: 44px; max-width: calc(100% - 54px); }
 }
 
 /* On a narrow tablet the metrics and both lines of the mark crowd out the Place. */
@@ -7883,7 +7209,7 @@ html:has(:where(.page-smoke)), .page-smoke {
    On a phone opened on a place's scan the editor's chrome gives way to the design's A19 to A22: the canvas fills the
    screen under a glass bar and four tools. The body carries page-scan too, for the redesign's tokens and components. */
 body.room-view-body { --rv-top: env(safe-area-inset-top, 0px); --rv-bottom: env(safe-area-inset-bottom, 0px); background: var(--background); overflow: hidden; }
-body.room-view-body :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #hud-info, #view-dock,
+body.room-view-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #hud-info, #view-dock,
   #map-plane-panel, #measure-area-panel, #schematic-map-panel, #add-object-prompt, #inspector-panel, #loading-overlay, #solved-splat-bar, #banner-slot,
   #photo-viewer, .measure-area-label-corner) { display: none !important; }
 body.room-view-body #app, body.room-view-body #main-area { position: fixed; inset: 0; display: block; }
@@ -8027,7 +7353,7 @@ body.room-view-body #measure-label { border-radius: var(--radius-full); padding:
 /* Line up by hand (A26, A26b; docs/factory/29-footprint-redesign/0013). A page over the editor: the plan of the place is
    the canvas and the room being moved is the one drawn as picked up. The editor's chrome gives way underneath. */
 body.line-up-body { overflow: hidden; }
-body.line-up-body :is(#top-toolbar, #sidebar, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #hud-info, #view-dock,
+body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #hud-info, #view-dock,
   #map-plane-panel, #measure-area-panel, #schematic-map-panel, #add-object-prompt, #inspector-panel, #loading-overlay, #solved-splat-bar, #banner-slot,
   #photo-viewer, .measure-area-label-corner, #room-view) { display: none !important; }
 /* Cancel and Done take the same width so the title sits on the centre line. */
@@ -8727,69 +8053,23 @@ body.page-viewer {
 .page-viewer .place-menu-settings svg { width: 18px; height: 18px; color: var(--ci-mint); }
 
 /* Navigation and paired drawers. */
-/* The left panel's one scroller, for every tab. Nothing above it moves, so the tabs stay where they are. */
-.page-viewer #sidebar-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
-.page-viewer :is(#sidebar,#details-drawer) { background: var(--ci-panel); box-shadow: none; }
-.page-viewer :is(#sidebar-header,#details-drawer-header) {
-  min-height: 58px; padding: 8px 14px 8px 16px; gap: 12px; border-bottom: 1px solid var(--ci-line);
+.page-viewer :is(#world-panel-content, #layers-panel-content, #edit-panel-content) {
+  padding: 14px 16px 20px; gap: 12px; min-width: 0;
 }
-.page-viewer #sidebar-header { padding-right: 60px; }
-.page-viewer #sidebar-header::before, .page-viewer #details-drawer-title::before { content: none; }
-.page-viewer :is(#sidebar-title,#details-drawer-title) {
-  min-width: 0; padding: 0; text-transform: none; font-size: 18px; font-weight: 720;
-  line-height: 1.25; letter-spacing: -.025em; color: var(--ci-paper);
-}
-.page-viewer #sidebar-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.page-viewer #sidebar-collapse-btn { top: 7px; }
-.page-viewer :is(#sidebar-collapse-btn,#details-collapse-btn) {
-  display: grid; place-items: center; width: 42px; height: 42px;
-  background: transparent; border-color: transparent; color: var(--ci-muted); font-size: 0;
-}
-.page-viewer :is(#sidebar-collapse-btn,#details-collapse-btn)::before {
-  content: ""; width: 8px; height: 8px; border: solid currentColor;
-  border-width: 0 1.8px 1.8px 0; transform: rotate(-45deg);
-}
-.page-viewer #sidebar-collapse-btn::before { transform: rotate(135deg); }
-.page-viewer :is(#sidebar-collapse-btn,#details-collapse-btn):hover { color: var(--ci-ink); background: var(--ci-mint); }
-.page-viewer :is(#sidebar-reopen-tab,#details-reopen-tab) {
-  color: var(--ci-paper); background: var(--ci-panel); border-color: #416069; font-weight: 650;
-  font-size: var(--editor-type); text-transform: none; letter-spacing: 0; box-shadow: none;
-}
-.page-viewer #sidebar-tabs {
-  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 3px;
-  padding: 9px; flex-shrink: 0; background: var(--ci-panel);
-}
-.page-viewer #sidebar-tabs .sidebar-tab {
-  min-width: 0; min-height: var(--editor-hit); height: auto; display: flex; flex-direction: row;
-  justify-content: flex-start; gap: 6px; padding: 0 5px; color: var(--ci-muted); border: 0;
-  border-radius: 6px; box-shadow: none; background: transparent; font-size: var(--editor-type); font-weight: 650;
-}
-.page-viewer #sidebar-tabs .sidebar-tab:hover { color: var(--ci-paper); background: var(--ci-panel-2); }
-.page-viewer #sidebar-tabs .sidebar-tab.active { background: var(--ci-mint); color: var(--ci-ink); }
-.page-viewer #sidebar-tabs .sidebar-tab-icon { color: inherit; stroke-linecap: round; stroke-linejoin: round; }
-.page-viewer #sidebar-tabs .sidebar-tab-label { font-size: inherit; line-height: 1.3; }
-.page-viewer :is(#details-panel-host,#sidebar .sidebar-panel,#details-drawer .details-panel) {
-  min-width: 0; min-height: 0; overflow-wrap: anywhere;
-}
-.page-viewer :is(#world-panel-content,#items-panel-content,#things-panel-content,#photos-panel-content,#layers-panel-content,#edit-panel-content) {
-  padding: 14px 16px 20px; gap: 12px; min-width: 0; overscroll-behavior: contain;
-}
-.page-viewer :is(#world-panel-content,#items-panel-content,#things-panel-content,#photos-panel-content,#layers-panel-content,#edit-panel-content) > * { flex-shrink: 0; min-width: 0; }
+.page-viewer :is(#world-panel-content, #layers-panel-content, #edit-panel-content) > * { flex-shrink: 0; min-width: 0; }
 .page-viewer :is(.edit-section,.project-hierarchy-card) { background: transparent; border: 0; padding: 0; border-radius: 0; }
 .page-viewer .edit-section + .edit-section { padding-top: 15px; border-top: 1px solid var(--ci-line); }
-.page-viewer :is(.edit-section-title,.project-hierarchy-heading strong,.things-panel-heading strong,.items-eyebrow,.review-comments-heading h3,.layer-tool-name) {
+.page-viewer :is(.edit-section-title, .project-hierarchy-heading strong, .layer-tool-name) {
   font-size: 15px; font-weight: 700; line-height: 1.35; text-transform: none;
   letter-spacing: -.015em; color: var(--ci-paper);
 }
-.page-viewer .review-comments-heading .items-eyebrow { display: none; }
-.page-viewer :is(.layer-meta,.processing-step span,.job-meta,.job-result,.project-hierarchy-heading span,.inventory-empty,.scan-meta,.layer-tool-hint,.things-list-item span,#things-panel-summary,.catalogue-empty) {
+.page-viewer :is(.layer-meta, .processing-step span, .job-meta, .job-result, .project-hierarchy-heading span, .inventory-empty, .scan-meta, .layer-tool-hint) {
   font-size: var(--editor-type); line-height: 1.45; font-weight: 500; color: var(--ci-muted); overflow-wrap: anywhere;
 }
-.page-viewer :is(.ci-input,.ci-select,.details-input,.transform-axis,.review-comment-composer textarea,.catalogue-relabel-input,#job-type) {
+.page-viewer :is(.ci-input, .ci-select, .details-input, .transform-axis, .catalogue-relabel-input, #job-type) {
   min-height: var(--editor-hit); min-width: 0; max-width: 100%; border: 1px solid #385a62; background-color: var(--ci-ink);
   color: var(--ci-paper); font-family: inherit; line-height: 1.4; border-radius: 6px; padding: 7px 9px;
 }
-.page-viewer .review-comment-composer textarea { width: 100%; min-height: 72px; font-size: var(--editor-type); }
 .page-viewer :is(.job-btn,.view-menu-action,.sidebar-tool,.transform-btn,.catalogue-relabel button,.scan-item button:not(.scan-delete-btn)) {
   border-radius: 6px; background-color: var(--ci-panel-2); border-color: #40606a;
   color: var(--ci-paper); font-weight: 650; letter-spacing: 0; text-transform: none;
@@ -8810,28 +8090,15 @@ body.page-viewer {
 }
 .page-viewer .processing-step strong, .page-viewer .job-title { font-size: 14px; color: var(--ci-paper); }
 .page-viewer .processing-step .job-btn { width: auto; min-width: 94px; padding: 6px 9px; }
-.page-viewer :is(.processing-step,.layer-row,.job-row,.layer-tool > summary,.review-comments-heading) > * { min-width: 0; }
+.page-viewer :is(.processing-step, .layer-row, .job-row, .layer-tool > summary) > * { min-width: 0; }
 .page-viewer .job-row { padding-block: 12px; }
-.page-viewer .review-comments-heading { align-items: start; }
-.page-viewer #review-comments-scope { text-align: right; max-width: 46%; }
-.page-viewer :is(.review-comments-list .inventory-empty,.items-intro) { padding: 0; border: 0; min-height: 0; text-align: left; justify-content: start; }
 .page-viewer .review-comments-list .inventory-empty { padding-block: 4px; }
-.page-viewer :is(.scene-tree-group,.scene-tree-scan,.scene-tree-thing) { border-color: var(--ci-line); }
-.page-viewer .scene-tree-group > *:not(summary) { margin-left: 8px; }
-.page-viewer .scene-tree-row { gap: 6px; padding: 6px 3px 6px 21px; min-height: var(--editor-hit); }
-.page-viewer .scene-tree-row .scene-tree-label { white-space: normal; overflow-wrap: anywhere; font-size: var(--editor-type); font-weight: 650; }
-.page-viewer .scene-tree-group > .scene-tree-row .scene-tree-label::before { text-transform: none; letter-spacing: 0; font-weight: 500; }
-.page-viewer .scene-tree-things > .scene-tree-row .scene-tree-label::before { content: none; }
-.page-viewer :is(.scene-tree-meta,.scene-tree-scan-meta,.scene-tree-thing small) { color: var(--ci-muted); font-weight: 500; font-variant-numeric: tabular-nums; }
-.page-viewer :is(.scene-tree-place > .scene-tree-row,.scene-tree-scan.active,.scan-item.active) { background: var(--ci-panel-2); box-shadow: none; border-color: transparent; }
-.page-viewer .scene-tree-thing { border-radius: 0; background: transparent; border-width: 1px 0 0; }
-.page-viewer .scene-tree-thing span, .page-viewer .scene-tree-scan-name, .page-viewer .scan-name { font-size: var(--editor-type); color: var(--ci-paper); font-weight: 650; }
+.page-viewer .scan-item.active { background: var(--ci-panel-2); box-shadow: none; border-color: transparent; }
+.page-viewer .scan-name { font-size: var(--editor-type); color: var(--ci-paper); font-weight: 650; }
 .page-viewer .scan-item { padding: 15px 12px; gap: 9px; }
 .page-viewer .scan-visible, .page-viewer input[type=checkbox] { accent-color: var(--ci-mint); }
 .page-viewer .layer-tool { border-color: var(--ci-line); background: transparent; }
 .page-viewer .catalogue-field > span { text-transform: none; letter-spacing: 0; color: var(--ci-muted); font-weight: 600; }
-.page-viewer .things-list-item { border-color: var(--ci-line); padding: 10px; }
-.page-viewer .things-list-item strong { font-size: 14px; }
 
 /* Readouts, tools and facing sheets */
 .page-viewer #viewport { background: var(--ci-ink); }
@@ -8867,10 +8134,6 @@ body.page-viewer {
 .page-viewer #tool-dock .hud-icon-btn:hover, .page-viewer #hud-controls .hud-btn:hover { background: #244e57; color: var(--ci-paper); }
 .page-viewer #world-hud :is(#coord-readout,#scale-label) { font-family: inherit; color: var(--ci-muted); font-size: var(--ci-text-min); font-variant-numeric: tabular-nums; }
 .page-viewer #world-hud #compass-widget { width: 56px; height: 56px; }
-@media (min-width: 1101px) {
-  .page-viewer #sidebar:not(.collapsed) { width: 304px; }
-  .page-viewer #details-drawer:not(.collapsed) { width: 354px; }
-}
 @media (max-width: 1140px) {
   .page-viewer .toolbar-metrics { display: none; }
 }
@@ -8900,21 +8163,10 @@ body.page-viewer {
   .page-viewer #top-toolbar :is(.place-menu-panel,.view-menu-panel,.help-menu-panel,.workspace-menu-panel,.share-menu-panel) {
     position: fixed; inset: calc(64px + env(safe-area-inset-top)) 10px auto auto;
     width: min(380px, calc(100vw - 20px)); padding: 16px;
+    /* Keep the lower view available to dismiss a menu by touch, even when View has many layers. */
+    max-height: min(50dvh, calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   }
   .page-viewer #top-toolbar .place-menu-panel { inset-inline: 10px auto; }
-  .page-viewer :is(#sidebar,#details-drawer):not(.collapsed) {
-    max-width: none; border-radius: 15px 15px 0 0; border-color: #395863; box-shadow: 0 -12px 30px #01121940;
-  }
-  .page-viewer :is(#sidebar-collapse-btn,#details-collapse-btn) { width: 44px; height: 44px; flex-basis: 44px; }
-  .page-viewer :is(#sidebar-collapse-btn,#details-collapse-btn)::before { transform: rotate(45deg); margin-bottom: 5px; }
-  .page-viewer #sidebar-tabs { gap: 2px; padding: 5px 12px; }
-  .page-viewer #sidebar-tabs .sidebar-tab { justify-content: center; }
-  .page-viewer #sidebar-reopen-tab, .page-viewer #details-reopen-tab {
-    bottom: calc(12px + env(safe-area-inset-bottom)); height: 48px; min-height: 48px;
-    width: calc(50% - 16px); padding: 0 10px; justify-content: center; transform: none; border-radius: 8px;
-  }
-  .page-viewer #sidebar-reopen-tab { left: 12px; }
-  .page-viewer #details-reopen-tab { right: 12px; }
   .page-viewer #inspector-panel { width: min(262px, calc(100% - 94px)); }
   .page-viewer #hud-controls .hud-btn { width: 68px; }
   .page-viewer #hud-controls { gap: 5px; }
@@ -8922,21 +8174,15 @@ body.page-viewer {
   .page-viewer #tool-dock .hud-icon-btn { padding-inline: 3px; min-width: 44px; flex: 1 1 auto; }
   .page-viewer #view-dock { left: 12px; right: 12px; }
   .page-viewer #main-area:is(:has(> #sidebar:not(.collapsed)), :has(> #details-drawer:not(.collapsed))) #inspector-panel { display: none; }
-  .page-viewer #tab-world { overflow: auto; }
-  .page-viewer #tab-world > #world-panel-content { overflow: visible; flex: none; }
-  .page-viewer .review-comment-composer textarea { font-size: 16px; }
 }
 @media (max-width: 379px) {
   .page-viewer #top-toolbar-title { display: none; }
   .page-viewer #top-toolbar #place-menu > summary svg { display: none; }
-  .page-viewer #sidebar-tabs .sidebar-tab { gap: 4px; padding-inline: 2px; }
   .page-viewer .processing-step { grid-template-columns: 1fr; }
   .page-viewer .processing-step .job-btn { justify-self: start; }
 }
 @media (max-width: 720px) and (max-height: 500px) {
-  .page-viewer :is(#sidebar-reopen-tab,#details-reopen-tab) { width: 48px; }
-  .page-viewer :is(#sidebar-reopen-tab,#details-reopen-tab) span { display: none; }
-  .page-viewer #tool-dock { max-width: calc(100vw - 140px); }
+  .page-viewer #tool-dock { max-width: calc(100vw - 184px); }
 }
 
 /* The scene picker shares the catalogue's dimensions and the viewer's colour tokens. */
@@ -9031,15 +8277,10 @@ body.page-viewer {
 #sa-layer .sa-display.sa-preview { border: 2px dashed #ffcf81; }
 #sa-layer .sa-display.sa-preview::before { content: "Preview"; font-weight: 700; font-size: 11px; color:#ffcf81; }
 .page-viewer #top-toolbar .toolbar-metric.jobs.is-active { background: transparent; }
-.page-viewer :is(#sidebar-collapse-btn,#details-collapse-btn) { display: flex; align-items: center; justify-content: center; }
 .page-viewer #hud-controls .hud-btn.active { background: #244d50; color: var(--ci-mint); border-color: #46706e; }
 @media (max-width: 420px) {
   .page-viewer #top-toolbar > .editor-symbol { display: none; }
   .page-viewer #top-toolbar #place-menu > summary svg { display: none; }
-}
-@media (min-width: 380px) and (max-width: 720px) {
-  .page-viewer #sidebar-tabs { grid-template-columns: repeat(6,minmax(0,1fr)); gap: 2px; padding: 6px; }
-  .page-viewer #sidebar-tabs .sidebar-tab { flex-direction: column; height: 51px; padding: 0; gap: 3px; }
 }
 /* The activity feed reserves a single line for its time and a full line for each result. */
 .page-viewer #btn-queue-job { margin-top: 8px; }
@@ -9065,12 +8306,173 @@ body.page-viewer {
 /* ===== The editor (wave 30) =====
    On the redesign's tokens (--scan-*). What a ticket of the wave draws goes here, and what it replaces goes from the blocks
    above. 20/26 for a name, 15/20 for a heading, 14/20 for a row and 13/18 for a second line. */
-.page-viewer #viewport {
+.page-viewer {
   --ed-name: 600 20px/26px var(--font-sans);
   --ed-heading: 600 15px/20px var(--font-sans);
   --ed-row: 500 14px/20px var(--font-sans);
+  --ed-body: 400 14px/20px var(--font-sans);
   --ed-second: 400 13px/18px var(--font-sans);
+  --ed-control: 600 14px/20px var(--font-sans);
+  --ed-line: var(--scan-sheet-edge);
+  --ed-lift: 0 12px 32px -8px rgb(0 0 0 / 0.5), inset 0 1px 0 var(--ed-line);
+  --ed-rail: 64px;
 }
+
+/* ---- words on controls: 36 px with a mouse, 32 in a row and 48 on a touch screen. An outline means it can be pressed. */
+.page-viewer .ed-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 8px; height: 36px; margin: 0; padding: 0 12px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--foreground); font: var(--ed-control); letter-spacing: 0; white-space: nowrap; cursor: pointer; }
+.page-viewer .ed-btn:hover { background: var(--popover); }
+.page-viewer .ed-btn svg { flex: none; }
+.page-viewer .ed-btn.is-line { border-color: var(--scan-control-line); }
+.page-viewer .ed-btn.is-fill { background: var(--primary); color: var(--primary-foreground); }
+.page-viewer .ed-btn.is-small { height: 32px; font-size: 13px; }
+.page-viewer .ed-btn.is-text { padding: 0 8px; color: var(--primary); }
+.page-viewer .ed-btn.is-quiet { padding: 0 8px; color: var(--muted-foreground); }
+.page-viewer .ed-btn.is-wide { display: flex; width: 100%; justify-content: flex-start; padding: 0 10px; }
+.page-viewer .ed-btn.is-danger svg { color: var(--destructive); }
+.page-viewer .ed-btn:disabled { opacity: 0.55; cursor: default; }
+.page-viewer :is(.ed-btn, .ed-tab, .ed-row-main, .ed-grip, .ed-seg button, #home-rail button):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.page-viewer :is(.ed-btn, .ed-row, .ed-note, .ed-here, .ed-seg, .ed-tab, #home-rail, #home-note)[hidden] { display: none; }
+
+/* ---- the two panels lie over the view, which is as wide as the window (src/viewer/editor-layout.ts) */
+.page-viewer #main-area { position: relative; }
+.page-viewer :is(#sidebar, #details-drawer, #home-rail) { position: absolute; top: 0; bottom: 0; z-index: 10; box-sizing: border-box; display: flex; flex-direction: column; background: var(--background); color: var(--foreground); font: var(--ed-body); letter-spacing: 0; }
+.page-viewer #sidebar { left: 0; width: var(--ed-left, 336px); border-right: 1px solid var(--ed-line); }
+.page-viewer #sidebar.is-over { z-index: 12; border-right: 0; box-shadow: 16px 0 40px -8px rgb(0 0 0 / 0.6), 1px 0 0 var(--ed-line); }
+.page-viewer #details-drawer { right: 0; width: var(--ed-right, 354px); border-left: 1px solid var(--ed-line); }
+.page-viewer :is(#sidebar, #details-drawer).collapsed { display: none; }
+.page-viewer #view-frame { position: absolute; inset: 0 var(--ed-cover-right, 0px) 0 var(--ed-cover-left, 0px); pointer-events: none; }
+.page-viewer :where(#view-frame) > * { pointer-events: auto; }
+.page-viewer .ed-grip { position: absolute; z-index: 1; top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.page-viewer #sidebar-grip { right: -4px; }
+.page-viewer #details-grip { left: -4px; }
+.page-viewer .ed-grip:is(:hover, :focus-visible) { background: linear-gradient(var(--scan-control-line) 0 0) center / 2px 100% no-repeat; }
+
+/* ---- the left panel: the plan stays and what is under it changes (src/viewer/home-panel.ts) */
+.page-viewer .ed-plan { flex: none; position: relative; height: min(24vh, 220px); margin: 12px 16px 0; border-radius: 10px; background: var(--card); overflow: hidden; }
+.page-viewer .ed-plan svg { position: absolute; inset: 0; }
+.page-viewer .ed-plan.is-over-room { cursor: pointer; }
+.page-viewer .ed-seg { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--card); }
+.page-viewer #home-floors { flex: none; margin: 8px 16px 0; }
+.page-viewer .ed-seg button { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted-foreground); font: 500 13px/18px var(--font-sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.page-viewer .ed-seg button[aria-pressed="true"] { background: var(--popover); border-color: var(--scan-control-line); color: var(--foreground); font-weight: 600; }
+.page-viewer .ed-here { flex: none; margin: 8px 16px 0; }
+.page-viewer .ed-here-up { display: flex; justify-content: space-between; margin: 0 -8px; }
+.page-viewer .ed-here-up .ed-btn { height: 28px; padding: 0 8px 0 4px; gap: 4px; }
+.page-viewer .ed-here h1 { margin: 0; font: var(--ed-name); letter-spacing: -0.015em; overflow-wrap: anywhere; }
+.page-viewer .ed-here p { margin: 0; font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .ed-note { flex: none; margin: 8px 16px 0; padding: 10px 12px; border-radius: 10px; background: var(--card); }
+.page-viewer .ed-note p { margin: 0; }
+.page-viewer .ed-note .ed-btn { margin-top: 8px; }
+.page-viewer #frame-banner { margin-block: 12px; font: var(--ed-second); }
+.page-viewer #frame-banner div + div { margin-top: 4px; }
+.page-viewer .ed-tabs { flex: none; display: flex; gap: 20px; margin: 4px 16px 0; border-bottom: 1px solid var(--ed-line); }
+.page-viewer .ed-tab { height: 36px; margin: 0 0 -1px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted-foreground); font: var(--ed-control); cursor: pointer; }
+.page-viewer .ed-tab:hover { color: var(--foreground); }
+.page-viewer .ed-tab[aria-selected="true"] { color: var(--foreground); border-color: var(--primary); }
+.page-viewer #sidebar-body { flex: 1; position: relative; min-height: 0; overflow: hidden auto; padding: 4px 0; scrollbar-width: thin; scrollbar-color: var(--scan-control-line) transparent; }
+.page-viewer .sidebar-panel { display: none; }
+.page-viewer .sidebar-panel.active:not([hidden]) { display: block; }
+.page-viewer .ed-foot { flex: none; padding: 6px 8px; border-top: 1px solid var(--ed-line); }
+.page-viewer .ed-say { margin: 0; padding: 8px 16px; font: var(--ed-second); color: var(--muted-foreground); overflow-wrap: anywhere; }
+.page-viewer .ed-say strong { color: var(--foreground); font-weight: 600; }
+.page-viewer .ed-search { display: block; padding: 6px 16px 4px; }
+.page-viewer :is(.ed-search input, .ed-compose textarea) { box-sizing: border-box; width: 100%; min-height: 36px; padding: 7px 10px; border: 0; border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--ed-line); color: var(--foreground); font: var(--ed-body); }
+.page-viewer :is(.ed-search input, .ed-compose textarea)::placeholder { color: var(--muted-foreground); }
+.page-viewer :is(.ed-search input, .ed-compose textarea):focus-visible { outline: 2px solid var(--ring); }
+.page-viewer .ed-compose { display: grid; gap: 6px; justify-items: start; padding: 8px 16px 12px; }
+.page-viewer .ed-compose label { font: var(--ed-control); }
+.page-viewer .ed-compose textarea { resize: vertical; }
+.page-viewer .ed-compose .ed-say { padding: 0; }
+.page-viewer .ed-compose .ed-say:empty { display: none; }
+
+/* ---- rows */
+.page-viewer .ed-row { position: relative; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 16px; }
+.page-viewer .ed-row + .ed-row::before { content: ""; position: absolute; left: 16px; right: 16px; top: 0; height: 1px; background: var(--ed-line); }
+.page-viewer .ed-row:is(:hover, .is-on, .is-lit) { background: var(--card); }
+.page-viewer .ed-row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; align-self: stretch; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; }
+.page-viewer button.ed-row-main { cursor: pointer; }
+.page-viewer .ed-row-words { min-width: 0; }
+.page-viewer .ed-row-title { display: block; font: var(--ed-row); overflow-wrap: anywhere; }
+.page-viewer .ed-row-sub { display: block; font: var(--ed-second); color: var(--muted-foreground); overflow-wrap: anywhere; }
+.page-viewer .ed-group { display: flex; justify-content: space-between; margin: 0; padding: 10px 16px 2px; font: 600 13px/18px var(--font-sans); color: var(--muted-foreground); }
+.page-viewer .ed-thumb .fp-room-thumb { position: relative; display: block; width: 40px; height: 40px; border-radius: 8px; background: var(--card); overflow: hidden; }
+.page-viewer .ed-thumb .fp-room-thumb.is-none { display: grid; place-items: center; color: var(--muted-foreground); }
+.page-viewer .ed-thumb .fp-room-crop { position: absolute; max-width: none; }
+.page-viewer .ed-row:is(:hover, .is-on) .fp-room-thumb { background: var(--popover); }
+.page-viewer .ed-pill { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--card); font: 600 13px/18px var(--font-sans); white-space: nowrap; }
+.page-viewer .ed-row:is(:hover, .is-on) .ed-pill { background: var(--popover); }
+.page-viewer .ed-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
+.page-viewer .ed-pill.is-info .dot { background: var(--info); }
+.page-viewer .ed-pill.is-warn .dot { background: var(--warning); }
+.page-viewer .ed-under { padding: 2px 16px 10px; background: var(--card); }
+
+/* ---- photos, three across */
+.page-viewer #photos-summary:empty { display: none; }
+.page-viewer .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 4px 16px 12px; }
+.page-viewer .photo-card { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; background: var(--card); overflow: hidden; cursor: pointer; }
+.page-viewer .photo-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.page-viewer .photo-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.page-viewer .photo-card.active { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* ---- the rail: the same panel, closed */
+.page-viewer #home-rail { left: 0; width: var(--ed-rail); align-items: center; gap: 4px; padding-top: 8px; border-right: 1px solid var(--ed-line); overflow: hidden auto; scrollbar-width: none; }
+.page-viewer #home-rail button { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 56px; height: 54px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--muted-foreground); font: 600 13px/16px var(--font-sans); cursor: pointer; }
+.page-viewer #home-rail button:hover { background: var(--card); color: var(--foreground); }
+.page-viewer #home-rail .ed-rail-plan { display: grid; place-items: center; height: 24px; }
+
+/* ---- the right panel */
+.page-viewer #details-drawer-header { flex: none; display: flex; align-items: flex-end; gap: 8px; padding-right: 8px; border-bottom: 1px solid var(--ed-line); }
+.page-viewer #details-tabs { flex: 1; margin-right: 0; border-bottom: 0; }
+.page-viewer #details-collapse-btn { margin-bottom: 4px; }
+.page-viewer #details-panel-host { flex: 1; position: relative; min-height: 0; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--scan-control-line) transparent; }
+.page-viewer .details-panel { display: none; }
+.page-viewer .details-panel.active { display: block; }
+.page-viewer :is(#sidebar-reopen-tab, #details-reopen-tab) { display: none; position: absolute; z-index: 9; background: var(--background); }
+.page-viewer #details-drawer.collapsed + #details-reopen-tab { display: inline-flex; top: 12px; right: 12px; }
+@media (min-width: 721px) { .page-viewer #main-area:has(> #details-drawer.collapsed) #inspector-panel { top: 60px; } }
+
+/* ---- one line asked for in a dialog (src/ui/ask-text.ts) */
+.cs-ask-text { display: grid; gap: 8px; justify-items: start; }
+.cs-ask-text label { font: 600 14px/20px var(--font-sans); }
+.cs-ask-text input { box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--scan-control-line, #4c9aa3); border-radius: 10px; background: var(--card, #0c323c); color: inherit; font: 400 16px/24px var(--font-sans); }
+.cs-ask-text p { margin: 0; color: var(--destructive, #ffb0bc); }
+.cs-ask-text p:empty { display: none; }
+
+/* ---- small panels over the page */
+.page-viewer .ed-pop { position: fixed; inset: auto; box-sizing: border-box; margin: 0; padding: 6px; border: 0; border-radius: 12px; background: var(--popover); color: var(--foreground); font: var(--ed-body); box-shadow: var(--ed-lift); }
+.page-viewer .ed-menu { min-width: 176px; }
+.page-viewer .ed-pop .ed-btn:hover { background: var(--card); }
+.page-viewer .ed-pop-title { margin: 0; padding: 6px 10px 4px; font: var(--ed-heading); }
+.page-viewer #add-room { left: 12px; bottom: 60px; width: 320px; max-width: calc(100vw - 24px); max-height: calc(100vh - 132px); overflow: hidden auto; scrollbar-width: thin; }
+.page-viewer .ed-pop .ed-row { padding: 4px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
+.page-viewer .ed-pop .ed-row + .ed-row::before { left: 10px; right: 10px; }
+.page-viewer .ed-pop .ed-row.is-link:hover { background: var(--card); }
+
+@media (pointer: coarse) {
+  .page-viewer .ed-btn, .page-viewer .ed-btn.is-small, .page-viewer .ed-here-up .ed-btn { height: 48px; }
+  .page-viewer .ed-tab { height: 48px; }
+  .page-viewer .ed-seg button { height: 44px; }
+  .page-viewer .ed-grip { width: 24px; }
+  .page-viewer #sidebar-grip { right: -12px; }
+  .page-viewer #details-grip { left: -12px; }
+}
+
+/* ---- on a phone each is a sheet at the foot of the view, one at a time */
+@media (max-width: 720px) {
+  .page-viewer :is(#btn-panel, .ed-grip, #home-rail) { display: none; }
+  .page-viewer :is(#sidebar, #details-drawer) { top: auto; left: 0; right: 0; z-index: 40; width: auto; height: min(58vh, 500px); border: 0; border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -12px 30px rgb(0 0 0 / 0.35), inset 0 1px 0 var(--ed-line); animation: ed-sheet-up 0.22s ease-out; }
+  .page-viewer .ed-plan { height: 104px; margin-right: 88px; }
+  .page-viewer :is(#sidebar-reopen-tab, #details-reopen-tab), .page-viewer #details-drawer.collapsed + #details-reopen-tab { display: inline-flex; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(50% - 16px); height: 48px; }
+  .page-viewer #sidebar-reopen-tab { left: 12px; }
+  .page-viewer #details-reopen-tab { right: 12px; }
+}
+@media (max-width: 720px) and (max-height: 500px) {
+  .page-viewer :is(#sidebar-reopen-tab, #details-reopen-tab), .page-viewer #details-drawer.collapsed + #details-reopen-tab { width: auto; max-width: 92px; padding: 0 10px; }
+}
+.page-viewer #sidebar-close { display: none; }
+@media (max-width: 720px) { .page-viewer #sidebar-close { display: inline-flex; position: absolute; z-index: 2; top: 8px; right: 8px; } }
+@keyframes ed-sheet-up { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) { .page-viewer :is(#sidebar, #details-drawer) { animation: none; } }
 
 /* The rooms' names over the view. A press on one goes to its room. */
 #room-plates { position: absolute; inset: 0; pointer-events: none; z-index: 3; overflow: hidden; }
@@ -9095,17 +8497,16 @@ body.page-viewer {
 .page-viewer .label3d.is-mark.label3d-dot::before { content: none; }
 .page-viewer .label3d.is-mark.is-picked { background: var(--scan-sheet); }
 .page-viewer .label3d.is-mark.is-picked::before, .page-viewer .label3d.is-mark.is-picked.label3d-dot { background: var(--primary); }
-#room-here { position: absolute; top: 10px; left: 10px; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 4px 16px 4px 4px; border-radius: var(--radius-full); background: var(--scan-hud-glass); color: var(--foreground); }
-#room-here[hidden] { display: none; }
-#room-here button { display: flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 12px 0 6px; border: 1px solid var(--scan-control-line); border-radius: var(--radius-full); background: transparent; color: inherit; font: var(--ed-row); cursor: pointer; }
-#room-here button:hover { background: var(--scan-sheet); }
 #room-here strong { font: var(--ed-heading); }
-.page-viewer #viewport:has(#room-here:not([hidden])) #hud-info { top: 60px; }
-.page-viewer #main-area:has(> #sidebar.collapsed) #room-here { left: 44px; }
-.page-viewer .scene-tree-go { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--scan-control-line); text-underline-offset: 3px; }
-.page-viewer .scene-tree-go[aria-pressed="true"] { text-decoration-color: currentColor; }
+.page-viewer #room-here { position: absolute; top: 12px; left: 12px; z-index: 5; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 14px 0 4px; border-radius: 12px; background: var(--scan-hud-glass); box-shadow: inset 0 0 0 1px var(--ed-line); color: var(--foreground); }
+.page-viewer #room-here[hidden] { display: none; }
+/* The panel over the view says all of this itself. */
+.page-viewer #sidebar.is-over ~ #viewport #room-here { display: none; }
+.page-viewer #room-here-apart { font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer #room-here-do { margin-right: -10px; }
+.page-viewer #viewport:has(#room-here:not([hidden])) #hud-info { top: 62px; }
 @media (pointer: coarse) {
-  #room-here button, #room-plates .room-view-room-label { min-height: 44px; }
+  #room-plates .room-view-room-label { min-height: 44px; }
 }
 
 /* Headset preview, browser scanner handoff and Help. */

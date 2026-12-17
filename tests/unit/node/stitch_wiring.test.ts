@@ -71,7 +71,7 @@ test('a saved transform tells the tools what was posted, and a patch reply refre
   inOrder(save, 'await postEditPatch(', new RegExp(`stitch\\?\\.markSaved\\(target, ${posted}\\?\\.matrix\\)`), 'markSaved names what was posted, after the post')
   const edit = fn(viewer, 'postEditPatch')
   inOrder(edit, 'world = scopeWorldToActiveProject(payload.world)', 'stitch?.refresh()', 'a patch reply refreshes the tools')
-  inOrder(fn(viewer, 'refreshWorldScans'), 'renderThingsPanel()', 'stitch?.refresh()', 'a refreshed world refreshes the tools')
+  inOrder(fn(viewer, 'refreshWorldScans'), 'refreshPanel()', 'stitch?.refresh()', 'a refreshed world refreshes the tools')
   inOrder(fn(viewer, 'loadWorldProject'), 'buildScanList(scopedWorld.scans)', 'stitch?.refresh()', 'a loaded world marks its scan list')
 })
 

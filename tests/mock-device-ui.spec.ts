@@ -2,6 +2,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { PORTAL_ADDRESS_KEY, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
 import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
+import { openEditorTab } from './support/editor-page'
 
 test.setTimeout(120_000)
 test.use({ serviceWorkers: 'block', viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true })
@@ -133,7 +134,7 @@ test('the editor loads the new server even if the dialog closes while it is test
   }
 })
 
-test('editor menus, drawer buttons and tab names fit on phones and tablets', async ({ page }) => {
+test('an empty Place\'s button, the sheets\' buttons and Navigate fit on phones', async ({ page }) => {
   await mockTinyPlace(page, [])
   await openTinyPlace(page, 0)
   await expect(page.locator('.placeholder-action')).toBeVisible({ timeout: 30_000 })
@@ -156,16 +157,22 @@ test('editor menus, drawer buttons and tab names fit on phones and tablets', asy
     // An empty Place has a capture prompt instead of a 3D tools row.
     await expect(page.locator('#tool-dock')).toBeHidden()
   }
+})
+
+test('the View menu and the left panel\'s tabs fit on phones, tablets and computers', async ({ page }) => {
+  await mockTinyPlace(page, [{ id: 'loft', name: 'Loft', capturedAt: '2026-12-01T00:00:00.000Z' }])
+  await openTinyPlace(page, 1)
+  await tinyPlaceLoaded(page)
   await page.locator('#sidebar-reopen-tab').tap()
   for (const [width, height] of [[320, 568], [393, 852], [820, 1180], [1366, 830]] as const) {
     await page.setViewportSize({ width, height })
-    await expect(page.locator('.sidebar-tab-label:visible').first()).toBeVisible()
+    await expect(page.locator('#sidebar-tabs .ed-tab:visible').first()).toBeVisible()
     await page.locator('#view-menu summary').tap()
     const panel = page.locator('.view-menu-panel')
     await expect(panel).toBeVisible()
     expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth), 'View at ' + width).toBe(0)
     await page.keyboard.press('Escape')
-    await expect.poll(() => page.locator('.sidebar-tab-label:visible').evaluateAll(labels =>
+    await expect.poll(() => page.locator('#sidebar-tabs .ed-tab:visible').evaluateAll(labels =>
       labels.filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent)
     ), { message: 'Uncut tab labels at ' + width }).toEqual([])
   }
@@ -258,12 +265,11 @@ test('retrying the saved server clears the offline message without requiring a n
   await expect(page.locator('body')).not.toHaveAttribute('data-asked', 'yes')
 })
 
-test('the Layers rail shows full quality tier names on phones and desktops', async ({ page }) => {
+test('the Layers tab shows full quality tier names on phones and desktops', async ({ page }) => {
   await mockTinyPlace(page, [{ id: 'loft', name: 'Loft', capturedAt: '2026-12-01T00:00:00.000Z' }])
   await openTinyPlace(page, 1)
   await tinyPlaceLoaded(page)
-  await page.locator('#sidebar-reopen-tab').tap()
-  await page.locator('#tab-btn-layers').tap()
+  await openEditorTab(page, 'layers')
   const tiers = page.locator('#quality-stepper .quality-step-label')
   await expect(tiers).toHaveText(['Preview', 'Reconstructed', 'Photoreal'])
   for (const [width, height] of [[320, 568], [820, 1180], [1280, 720]] as const) {

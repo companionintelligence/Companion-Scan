@@ -819,7 +819,8 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
     const ox = offX + p.x * t
     const oy = offY + p.y * t
     const dim = options.highlight && options.highlight !== roomId ? 0.6 : 1
-    const opacity = p.drag ? 0.6 : dim * tileOpacity
+    // The room picked in the editor keeps its dashed outline and is at full strength.
+    const opacity = p.drag ? (options.highlight === roomId ? 1 : 0.6) : dim * tileOpacity
     const g = svgEl(doc, 'g', { class: 'fp-place-room', opacity: opacity < 1 ? opacity : null }, svg)
     const turn = p.rot ? `rotate(${p.rot} ${r2(ox + (rm.cols * t) / 2)} ${r2(oy + (rm.rows * t) / 2)})` : null
     if (turn) g.setAttribute('transform', turn)

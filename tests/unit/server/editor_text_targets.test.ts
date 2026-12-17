@@ -334,27 +334,6 @@ test('G32: on a touch screen a job button and the Scan layers and external splat
   assert(px(declared(coarseRule('#scan-layers-list .layer-item'), 'min-height').at(-1), 'a layer row') >= 48, 'a scan layer\'s row is 48px')
 })
 
-test('G32: the "Current project" line above the sidebar\'s title clears it at both text sizes', () => {
-  // The line is placed absolutely at the header's top padding, so the title's own top padding has to hold its line box.
-  const eyebrow = '#sidebar-header::before'
-  const lineHeight = Number(lastValue(eyebrow, 'line-height'))
-  assert(lineHeight > 0, `${eyebrow} has a unitless line-height`)
-  const phone = ['@media (max-width: 720px)']
-  for (const media of [[], phone]) {
-    const where = media.length ? 'on a phone' : 'on a desktop'
-    const top = px(lastValue(eyebrow, 'top', media), `${eyebrow} top ${where}`)
-    const padding = px(lastValue('#sidebar-header', 'padding', media), `#sidebar-header padding ${where}`)
-    assertEquals(top, padding, `${where}, the line starts where the header's padding does`)
-    const titlePadding = lastValue('#sidebar-title', 'padding-top', media) ?? ''
-    const calc = /^calc\(\s*var\(--ci-text-min\)\s*\*\s*(\d*\.?\d+)\s*\+\s*(\d*\.?\d+)px\s*\)$/.exec(titlePadding)
-    assert(calc, `#sidebar-title's padding-top ${where} grows with the text (it is ${titlePadding})`)
-    for (const textMin of [DESKTOP_MIN_PX, TOUCH_MIN_PX]) {
-      const room = Number(calc[1]) * textMin + Number(calc[2])
-      assert(room >= lineHeight * textMin, `${where} at ${textMin}px: ${room}px of padding holds a ${lineHeight * textMin}px line`)
-    }
-  }
-})
-
 test('G32: on a phone the toolbar\'s mark shows "Scan" alone, and is still labelled Companion Scan', () => {
   assertMatch(html, /<span id="top-toolbar-title" aria-label="Companion Scan"><span>Companion<\/span><span>Scan<\/span><\/span>/)
   assertEquals(lastValue('#top-toolbar-title > span:first-child', 'display', ['@media (max-width: 720px)']), 'none')

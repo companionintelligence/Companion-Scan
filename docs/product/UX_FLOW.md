@@ -258,7 +258,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
 **Where:** the **Companion Scan Spatial Editor** at `/editor?project=<id>` (or `?world=<slug>`), implemented by `viewer.html` and `src/viewer/viewer.ts`. `?project=` opens the Place's own world (`project-<id>`), and `?token=` is the share link's role. The headset editor (`xr-world.html`) opens the same world by the same rule (`src/viewer/world-rules.ts`). With sign-in on, a page opened by a view, comment or edit link has no session, so both editors read each scan's files (its 3D model and optimized copy, trained splat, layers, floor plan and detection files) through the Place's own routes, `GET /worlds/<slug>/scans/…`, with the link's token, instead of `/scans/…`; a signed-in person keeps reading `/scans/…`.
 
 **Screens/controls today:**
-- **Rooms in the 3D view.** Every scanned room has its name over it, lined up or not (`#room-plates`). A press on the name, on the room's dots or on its name in the Items tree turns the view to the room in 300 ms, or cuts to it when the computer asks for less motion. The other rooms' dots drop to 60%, and `?room=` in the address names the room, so a link or a reload opens it and Back returns to the one before. Esc, the Place's name over the view (`#room-here`) and Reset go back to the whole Place: every room within 40 m of the newest one (`tests/mock-editor-rooms.spec.ts`, `tests/unit/node/camera_glide.test.ts`).
+- **Rooms in the 3D view.** Every scanned room has its name over it, lined up or not (`#room-plates`). A press on the name, on the room's dots on its row or on the plan turns the view to the room in 300 ms, or cuts to it when the computer asks for less motion. The other rooms' dots drop to 60%, and `?room=` in the address names the room, so a link or a reload opens it and Back returns to the one before. Esc, the Place's name over the room's, a press on the room in the plan and Reset go back to the whole Place: every room within 40 m of the newest one (`tests/mock-editor-rooms.spec.ts`, `tests/unit/node/camera_glide.test.ts`).
 - **The first view.** The whole Place with its rooms' names over it and nothing else. The walked path, where photos were taken, the floors with the room's flat surfaces, the grid and the things' boxes start off, and each keeps its switch (`DESK_HIDDEN`, `src/viewer/viewer.ts`). In a room the five biggest things are named and the rest are dots, with a count where dots crowd (`src/viewer/room-marks.ts`). The thing that is picked or under the mouse always has its name, and the picked one its shape (`tests/mock-editor-first-view.spec.ts`).
 - **Top toolbar.**
   - The Place's name (`#toolbar-project`) opens the list of places (`#place-menu`, `src/viewer/place-menu.ts`): the open one ticked, then the ones at its address or within 50 m, then the rest, the ones shared with this account, and the scans that are in no place. **Place settings** under them opens the Project tab. Each switch is a step of the browser's history (`src/viewer/place-history.ts`), so Back returns to the place before, after the question about unsaved changes when there are some (`tests/unit/node/place_menu.test.ts`).
@@ -270,42 +270,41 @@ The everyday user must understand there are **four distinct capture pipelines**,
     - Show all and Hide all, and six layer toggles: Camera trail, Scanned images & frustums, Detected objects, Hit points, Planes, and Splats & photogrammetry. A layer the Place has no data for is disabled and says why (`src/viewer/view-menu.ts`). A layer that drives two switches (Splats & photogrammetry: the mesh and the trained splat; Scanned images & frustums) is ticked only when everything it can show is on, shows a dash when only some of it is, and a click on the dash turns the rest on (`tests/unit/node/view_layers.test.ts`);
     - Filter objects (`#view-filter-objects`, e.g. `chair, desk  ·  -wall`);
     - Render mode (`#view-mode-select`: Solid, Points, Wireframe, Semantic);
-    - toggles for GIS map (`#view-toggle-map`), Ground grid, Tags and Calibration anchors.
+    - toggles for GIS map (`#view-toggle-map`), Ground grid, Tags and Calibration anchors;
+    - the **timeline** (`#timeline-scrubber`), with two handles over the Place's capture sessions. It shows only when there is more than one, and what was scanned outside the range is hidden.
   - **Live** (`#btn-livefeed`), only in a build with `VITE_ENABLE_WEBRTC_LIVE=true`.
   - The **Navigate** menu (`#workspace-menu`):
-    - **Scan a Place** (`#scan-place-link`). In the desktop app it reads **Add media to a Place**, because a computer can upload a walkthrough but cannot walk a room.
-    - The WebXR scanner, which the native shells drop.
-    - **Scan with a phone**: a link to the scanner for this Place, with its QR on a click, when the Place issues a scanner link. It names the Place and holds no key: with sign-in on, the phone signs in and the scan goes into the Place it names (the sign-in returns to the scanner on that Place); a page opened on a share link, with no session, gets the same link and a note that the phone has to sign in. With sign-in off and a server that still asks for a key, it is the scanner link the server gave, with the Place named as well (`phoneScan`, `src/viewer/device-link.ts`; `tests/unit/node/phone_scan_link.test.ts`).
     - The account chip.
     - Inside a shell, also the Scan server and Legal notices.
+  - **Add a room**, at the foot of the left panel, has the ways to scan (`#add-room`):
+    - **Scan with a phone**: a link to the scanner for this Place, with its QR on a click, when the Place issues a scanner link. It names the Place and holds no key: with sign-in on, the phone signs in and the scan goes into the Place it names (the sign-in returns to the scanner on that Place); a page opened on a share link, with no session, gets the same link and a note that the phone has to sign in. With sign-in off and a server that still asks for a key, it is the scanner link the server gave, with the Place named as well (`phoneScan`, `src/viewer/device-link.ts`; `tests/unit/node/phone_scan_link.test.ts`).
+    - **From a video or photos** (`#scan-place-link`).
+    - **With a headset** (`#webxr-link`), which the native shells drop.
   - The **Share** menu.
-- **Left rail tabs** (`.sidebar-tab`): **Project, Scans, Things, Layers, Edit**, and **Places**, hidden unless the build sets `VITE_ENABLE_PLACE_COMPOSER=true`.
-  - The Project, Layers and Edit panels open in the right drawer (`#details-drawer`).
-  - While Layers is open, the Map Quality headline and the Scene layers list sit in the rail under the tabs (`#sidebar-layer-info`).
-  - Everything under the tabs scrolls as one (`#sidebar-body`), so the tabs stay in sight (`tests/mock-editor-panel-reach.spec.ts`).
-  - Each drawer collapses and reopens from a tab that stays outside it (`src/viewer/editor-layout.ts`). On a computer a closed drawer is still closed after a reload, and the left one's tab names the list it opens.
-  - **Scans** (`#tab-scans`):
-    - The **timeline** (`#timeline-scrubber`). It has two handles over the Place's capture sessions and shows only when there is more than one. The scans, Things and Items tree outside the range are hidden.
-    - The frame banner (`#frame-banner`).
-    - The scan list. Each `.scan-item` has a visibility checkbox and the scan's name.
+- **The left panel** (`#sidebar`, `src/viewer/home-panel.ts` over the rules in `src/viewer/home-panel-model.ts`). From the top:
+  - the Place's plan, the phone's own drawing (`drawPlacePlan`): the rooms that are lined up as they stand, the others beside them in a dashed outline. A press on a room goes there. A Place with two floors or more has a switch under it;
+  - in a room, the way back, the room's name, when it was scanned and **More**: Rename, Scan again, Download the 3D file, Remove the room. A room that isn't lined up says so, with **Line up**;
+  - the lists, as tabs: **Rooms, Things, Photos, Notes** for the whole Place and **Things, Scans, Photos, Notes** in a room. Only the list scrolls (`tests/mock-editor-panel-reach.spec.ts`);
+  - **Add a room**, at its foot: the phone's code, files from this computer, a headset.
+  - **Rooms**: every room, the ones with no scan included, with its count of things. Scans nobody put in a room are under **No room set**.
+  - **Things** (`catalogueRows`, `src/world/catalogue.ts`): what is in the room, or in the whole Place under its rooms' names, after the ones to check. **Find a thing** looks in the names, and a minus in front leaves a word out. A row goes to the thing, in its room. **Spatial authoring** is folded under the list.
+  - **Scans** (`#tab-scans`): the room's scans. Each `.scan-item` has a visibility checkbox, the scan's name, its health, **Place on map**, **Name and notes** and its delete button.
     - A meta line (`src/viewer/scan-calibration-chip.ts`): the calibration chip, or the GPS accuracy (or `manual align`) for a scan with no calibration, plus what the calibration did not check.
-    - The frame chip (`src/viewer/frame-banner.ts`: "previous reference", "not in Place frame" or "frame not recorded"). A scan in a Place frame made with another method than the Place's own also says "Different frame from this Place". The two chips ask one predicate, so a row never shows both.
+    - The frame chip (`src/viewer/frame-banner.ts`: "previous reference", "not in Place frame" or "frame not recorded"). A scan in a Place frame made with another method than the Place's own also says "Different frame from this Place". The two chips ask one predicate, so a row never shows both. What they add up to for the Place is under the rooms (`#frame-banner`).
     - Tracking notes, and `.scan-status`.
     - Selecting a scan frames it, attaches the transform gizmo and fills the per-scan panels.
-  - **Things** (`#tab-things`):
-    - search, label and scan filters;
-    - each row focuses the Thing in the scene;
-    - each row has Relabel (Save, or Clear back to the AI label).
-  - **Items** (right drawer, `#details-items`), for the Scans and Things tabs:
-    - the Place → building → floor → room → scan outliner, with each scan's Things, or a note saying why a scan has none;
-    - **Review comments** for the Place or the selected scan.
-  - **Project** (`#tab-world`, right drawer):
+  - **Photos**: the photos the room's scans were made from, or the Place's under its rooms' names (`src/viewer/photo-inventory.ts`).
+  - **Notes**: the notes on the room, or on all of the Place, with a box for a new one.
+  - The panel is open, a rail of its lists, or open over the view from the rail (`src/viewer/editor-layout.ts`). **Hide panel** in the top bar and Ctrl+B change it, and the panel's edge drags. Width and rail are kept for the next visit. Under 1100 px it starts as the rail, and on a phone it is a sheet that **Rooms** opens (`tests/mock-editor-panels.spec.ts`, `tests/unit/node/editor_panels.test.ts`).
+  - **Places** is a tab of its own only in a build with `VITE_ENABLE_PLACE_COMPOSER=true`.
+- **The right panel** (`#details-drawer`), closed until something is picked or **Details** opens it, with three tabs:
+  - **Project** (`#tab-world`):
     - the Place hierarchy editor (type, names, **Save Place structure**);
     - **Guided Processing** (Prepare, Understand, Reconstruct, Publish);
     - **World export** (Phase 4);
     - **Alignment checks** (place-register proposals: Show, Apply);
     - the **Advanced queue** (Phase 3).
-  - **Layers** (right drawer):
+  - **Layers**:
     - **Map Quality**: a Preview → Reconstructed → Photoreal stepper, the reconstruction verdict and the processing line;
     - **Scene layers** (`#layer-list`);
     - **Previous reference**;
@@ -314,7 +313,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
     - **SenseNova Vision**;
     - **Placed objects**;
     - **Splat tools**.
-  - **Edit** (right drawer):
+  - **Edit**:
     - the save line;
     - **Hidden objects**: every object a Hide patch took out of the scene, each with **Show**, which saves a `visible: true` patch. A hidden object cannot be clicked, so this list is the way back.
     - With a selection:
@@ -514,7 +513,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 **User goal:** hand a specific person a private, explorable copy — scoped to what they should see.
 
 **Screens/controls today:**
-- **Share** (top bar, `#share-menu`): three entries, **view-only**, **comment** and **edit**, each copying the Place's link for that role, sourced from `/worlds/<slug>/share`. A role with no link for the caller is disabled and says "Coming soon", and the owner link is not listed. Below them, **Connect an AI agent** opens `/agents.html` for this Place with the best token the caller has (`agentsPageHref`, `src/viewer/share-menu.ts`): the setup for the [agent MCP server](../operations/AGENT_MCP.md), with each agent's snippet and a connection test (`tests/unit/node/agent_setup.test.ts`). The link to the scanner for this Place is in the Navigate menu as **Scan with a phone**, with a QR that shows only on a click; it names the Place and, where a sign-in does the job, holds no key. Recipients open only the granted Place in the Spatial Editor.
+- **Share** (top bar, `#share-menu`): three entries, **view-only**, **comment** and **edit**, each copying the Place's link for that role, sourced from `/worlds/<slug>/share`. A role with no link for the caller is disabled and says "Coming soon", and the owner link is not listed. Below them, **Connect an AI agent** opens `/agents.html` for this Place with the best token the caller has (`agentsPageHref`, `src/viewer/share-menu.ts`): the setup for the [agent MCP server](../operations/AGENT_MCP.md), with each agent's snippet and a connection test (`tests/unit/node/agent_setup.test.ts`). The link to the scanner for this Place is under Add a room in the left panel as **Scan with a phone**, with a QR that shows only on a click; it names the Place and, where a sign-in does the job, holds no key. Recipients open only the granted Place in the Spatial Editor.
 - **Publish** (Project tab, `GUIDED_WORKFLOWS.publish` in `src/viewer/viewer.ts`) queues:
   - `memory-push`, which pushes the scan to Companion Memory;
   - `export-world`, which writes the Place's `.world.glb`.

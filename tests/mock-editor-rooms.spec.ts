@@ -11,7 +11,7 @@ import { openSampleHome, ROOMS, sampleHome, sampleHomeDrawn, WINDOWS } from './s
 test.use({ serviceWorkers: 'block' })
 
 const plate = (page: Page, name: string) => page.locator('#room-plates button', { hasText: name })
-const here = (page: Page) => page.locator('#room-here-name')
+const here = (page: Page) => page.locator('#home-here h1')
 
 /** Where the camera looks, and how much of the view's height a scan's room takes, from the editor's test hook. */
 async function cornerOf(page: Page, scanId: string): Promise<{ x: number, y: number }[]> {
@@ -45,7 +45,7 @@ test.describe('going to a room', () => {
         await openSampleHome(page)
         // Every scanned room is named, lined up or not. The Kids room has no scan and no name in the view.
         await expect(page.locator('#room-plates button')).toHaveText(['Living room', 'Kitchen', 'Hall', 'Bedroom'])
-        await expect(page.locator('#room-here')).toBeHidden()
+        await expect(page.locator('#home-here')).toBeHidden()
 
         await page.locator('#btn-reset-camera').click()
         await settled(page, 's-kitchen')
@@ -71,22 +71,27 @@ test.describe('going to a room', () => {
         await sampleHomeDrawn(page)
         await expect(here(page)).toHaveText('Kitchen')
 
-        // A room that isn't lined up, from the list.
-        const row = page.locator('.scene-tree-go', { hasText: 'Bedroom' })
-        await row.click()
+        // A room that isn't lined up, from the list of the whole place.
+        await page.locator('#home-here button').first().click()
+        await expect(page.locator('#home-here')).toBeHidden()
+        const row = page.locator('#rooms-list .ed-row', { hasText: 'Bedroom' })
+        await row.locator('.ed-row-main').click()
         await expect(here(page)).toHaveText('Bedroom')
         await expect(page).toHaveURL(/[?&]room=bedroom(&|$)/)
-        await expect(row).toHaveAttribute('aria-pressed', 'true')
 
         await page.goBack()
+        await expect(page.locator('#home-here')).toBeHidden()
+        await page.goBack()
         await expect(here(page)).toHaveText('Kitchen')
+        await page.goForward()
+        await expect(page.locator('#home-here')).toBeHidden()
         await page.goForward()
         await expect(here(page)).toHaveText('Bedroom')
 
         // The first Esc may let go of a thing. With none picked it goes back to the whole place.
         await page.locator('#viewport canvas').first().hover()
         await page.keyboard.press('Escape')
-        await expect(page.locator('#room-here')).toBeHidden()
+        await expect(page.locator('#home-here')).toBeHidden()
         await expect(page).not.toHaveURL(/room=/)
         await expect(page.locator('#room-plates button.is-dim')).toHaveCount(0)
       })
@@ -97,8 +102,8 @@ test.describe('going to a room', () => {
     await sampleHome(page)
     await openSampleHome(page, '&room=living')
     await expect(here(page)).toHaveText('Living room')
-    await page.locator('#btn-room-home').click()
-    await expect(page.locator('#room-here')).toBeHidden()
+    await page.locator('#home-here button').first().click()
+    await expect(page.locator('#home-here')).toBeHidden()
     await settled(page, 's-kitchen')
     // The far corner of the Kitchen's floor: dots, and no name over them.
     const spot = await page.evaluate(() => (window as never as { __editorTest: { viewPixelOf(scanId: string, x: number, y: number, z: number): { x: number, y: number } } }).__editorTest.viewPixelOf('s-kitchen', 1.2, 0, 1.2))
@@ -123,7 +128,7 @@ test.describe('going to a room', () => {
   test('an address with a room of another place, or one that is gone, opens the whole place', async ({ page }) => {
     await sampleHome(page)
     await openSampleHome(page, '&room=attic')
-    await expect(page.locator('#room-here')).toBeHidden()
+    await expect(page.locator('#home-here')).toBeHidden()
     expect(ROOMS.length).toBe(4)
   })
 })

@@ -13,7 +13,7 @@ export interface CameraPose {
   target: [number, number, number]
 }
 
-/** How long the view takes to turn to a room. */
+/** How long the view takes to turn to a room, or to slide to the middle of a space that grew. */
 export const GLIDE_MS = 300
 /** How far down the view looks at a room, in degrees. */
 export const LOOK_DOWN_DEG = 38
@@ -89,5 +89,43 @@ export function createCameraGlide(view: { position: () => Point; target: () => P
       glide = null
     },
     get moving() { return glide !== null },
+  }
+}
+
+export interface ViewSlide {
+  /** Where the middle of the picture goes, in px off the middle of the canvas. The first one is there at once. */
+  to(x: number, y: number): void
+  at(): { x: number; y: number }
+  /** Each frame. True while it moves. */
+  frame(now: number): boolean
+  finish(): void
+}
+
+/** The middle of the picture, as the panels over the view open and close. */
+export function createViewSlide(reducedMotion: () => boolean, clock: () => number = () => performance.now()): ViewSlide {
+  let now: { x: number; y: number } | null = null
+  let slide: { from: { x: number; y: number }; to: { x: number; y: number }; start: number } | null = null
+  return {
+    to(x, y) {
+      const to = slide?.to ?? now
+      if (to && to.x === x && to.y === y) return
+      if (!now || reducedMotion()) {
+        now = { x, y }
+        slide = null
+      } else slide = { from: now, to: { x, y }, start: clock() }
+    },
+    at: () => now ?? { x: 0, y: 0 },
+    frame(time) {
+      if (!slide) return false
+      const t = Math.min(1, Math.max(0, (time - slide.start) / GLIDE_MS))
+      const eased = 1 - (1 - t) ** 3
+      now = { x: slide.from.x + (slide.to.x - slide.from.x) * eased, y: slide.from.y + (slide.to.y - slide.from.y) * eased }
+      if (t === 1) slide = null
+      return true
+    },
+    finish() {
+      if (slide) now = slide.to
+      slide = null
+    },
   }
 }

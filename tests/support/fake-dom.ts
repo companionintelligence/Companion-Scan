@@ -717,6 +717,13 @@ export class FakeDocument {
     this.listeners.set(type, (this.listeners.get(type) ?? []).filter((one) => one !== listener))
   }
 
+  /** A key pressed anywhere in the page, as the document hears it. */
+  fire(type: string, init: Record<string, unknown> = {}): FakeEvent {
+    const event = new FakeEvent(type, init)
+    for (const listener of this.listeners.get(type) ?? []) listener(event)
+    return event
+  }
+
   /** The app goes to the background, or comes back. */
   show(state: 'visible' | 'hidden'): void {
     this.visibilityState = state

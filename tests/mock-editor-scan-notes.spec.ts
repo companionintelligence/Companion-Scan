@@ -10,6 +10,7 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { TINY_SLUG, mockTinyPlace, openTinyPlace, tinyPlaceLoaded, type TinyPlace } from './support/tiny-place'
+import { openEditorTab } from './support/editor-page'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -19,7 +20,7 @@ async function openWithScanSelected(page: Page): Promise<TinyPlace> {
   const place = await mockTinyPlace(page, [KITCHEN])
   await openTinyPlace(page, 1)
   await tinyPlaceLoaded(page)
-  await page.click('.sidebar-tab[data-tab="edit"]')
+  await openEditorTab(page, 'edit')
   await expect(page.locator('#edit-obj-name')).toHaveText('Kitchen')
   return place
 }
@@ -40,7 +41,7 @@ test('a whole scan takes no tag or note, and says where they go', async ({ page 
 
   await page.click('#edit-write-review-note')
   await expect(page.locator('#review-comment-input')).toBeFocused()
-  await expect(page.locator('#review-comments-scope')).toHaveText('Kitchen')
+  await expect(page.locator('#sidebar-tabs [data-tab="notes"]')).toHaveAttribute('aria-selected', 'true')
   await page.locator('#review-comment-input').fill('Check the window seal.')
   await page.click('#review-comment-submit')
   await expect.poll(() => place.comments).toEqual([{ body: 'Check the window seal.', scanId: 'kitchen' }])
@@ -52,11 +53,7 @@ test('the review-note button reaches the box on a phone', async ({ page }) => {
   await mockTinyPlace(page, [KITCHEN])
   await openTinyPlace(page, 1)
   await tinyPlaceLoaded(page)
-  // A phone shows one sheet at a time, so the open one is shut and the tabs brought back before Edit is tapped.
-  const collapsed = (id: string) => page.locator(id).evaluate((el) => el.classList.contains('collapsed'))
-  if (!(await collapsed('#details-drawer'))) await page.click('#details-collapse-btn')
-  if (await collapsed('#sidebar')) await page.click('#sidebar-reopen-tab')
-  await page.click('.sidebar-tab[data-tab="edit"]')
+  await openEditorTab(page, 'edit')
   await page.click('#edit-write-review-note')
   await expect(page.locator('#review-comment-input')).toBeFocused()
   await expect(page.locator('#review-comment-input')).toBeInViewport()

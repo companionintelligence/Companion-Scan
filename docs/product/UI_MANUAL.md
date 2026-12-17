@@ -3,8 +3,9 @@
 > **Current product model:** the scanner and uploader start with a Place
 > selection, optionally choose an Area, and open the Companion Scan Spatial
 > Editor at `/editor`. The top bar owns account, Place status, sharing, and
-> view visibility; the left drawer owns Place/Scan management; the right drawer
-> owns guided processing and review. See [PLACE_SCAN_DESIGN.md](PLACE_SCAN_DESIGN.md)
+> view visibility; the left panel is the way around the Place, with its plan, rooms,
+> things, scans, photos and notes; the right panel has what is picked, guided
+> processing and review. See [PLACE_SCAN_DESIGN.md](PLACE_SCAN_DESIGN.md)
 > for the authoritative UX contract.
 
 A surface-by-surface guide to every screen and interactive control in Companion Scan:
@@ -385,8 +386,8 @@ results are also relayed to the box via `POST /client-logs` so a developer watch
 
 `/editor?project=<id>` — the desktop surface where scans become a persistent,
 editable Place. The implementation remains `viewer.html`: the top bar owns account,
-Place status, sharing, and a unified View menu; the left drawer owns Place/Scan
-management; the right drawer owns guided processing and review. The viewport
+Place status, sharing and a unified View menu; the left panel is the way around the
+Place; the right panel has what is picked, guided processing and review. The viewport
 retains the Three.js scene and floating HUD elements. Logic lives in
 `src/viewer/viewer.ts` (+ `measure.ts`, `geomap.ts`, `livefeed.ts`, `lingbot-map.ts`).
 
@@ -399,7 +400,7 @@ camera, per-object labels, transform gizmo, and the floating inspector (top-righ
 |---|---|---|
 | **Companion Scan + account** | Compact two-line product mark (on a phone, "Scan" alone, which fits at the text floor below) followed by the signed-in Companion Intelligence account link. Portal OIDC identifies the user; it is separate from later Companion Memory publishing. | top bar |
 | **Place status** | Current Place name, scan count, layer count (the Layers rows with something to show), and jobs finished out of all jobs, with a progress bar. | top bar |
-| **Share** | **Copy view-only link**, **Comment** and **Edit**, each copying the Place's existing link for that role (a role with no link here is disabled and says "Coming soon"); **Open on another device**, a QR code and link to this Place's editor with no key on it; and **Connect an AI agent**. The owner link is not listed. **Scan with a phone**, in the Navigate menu, gives a link and a QR to the scanner for this Place, naming the Place (`?world=` and `?project=`) and holding no key: a phone signs in, and a signed-in account holds a role on every Place. Where the server has no sign-in and asks for a key all the same, the link is the scanner link the server gave, with the Place named as well. A copy the page cannot make itself (plain http) leaves the text selected in a field. | `#share-menu`, `src/viewer/share-menu.ts`, `src/viewer/device-entry.ts`, `src/viewer/device-link.ts` (`phoneScan`), `src/viewer/scanner-share.ts`, `src/ui/copy-text.ts`; `tests/unit/node/phone_scan_link.test.ts`, `tests/unit/server/phone_scan_link.test.ts` |
+| **Share** | **Copy view-only link**, **Comment** and **Edit**, each copying the Place's existing link for that role (a role with no link here is disabled and says "Coming soon"); **Open on another device**, a QR code and link to this Place's editor with no key on it; and **Connect an AI agent**. The owner link is not listed. **Scan with a phone**, under Add a room in the left panel, gives a link and a QR to the scanner for this Place, naming the Place (`?world=` and `?project=`) and holding no key: a phone signs in, and a signed-in account holds a role on every Place. Where the server has no sign-in and asks for a key all the same, the link is the scanner link the server gave, with the Place named as well. A copy the page cannot make itself (plain http) leaves the text selected in a field. | `#share-menu`, `src/viewer/share-menu.ts`, `src/viewer/device-entry.ts`, `src/viewer/device-link.ts` (`phoneScan`), `src/viewer/scanner-share.ts`, `src/ui/copy-text.ts`; `tests/unit/node/phone_scan_link.test.ts`, `tests/unit/server/phone_scan_link.test.ts` |
 | **Help** | How to turn, slide, zoom and select, worded for touch or a mouse, and what the coloured outline, label, frame, line and pins in the view mean (`tests/unit/node/editor_help.test.ts`). | `#help-menu` |
 | **View** | Six layer toggles (camera trail; scanned images & frustums; detected objects; hit points; planes; splats & photogrammetry) with **Show all** and **Hide all**; a layer this Place has no data for is disabled and says why. Below them: the object filter, render mode, GIS map, ground grid, tags and calibration anchors. Render style is a view setting, not a row of persistent toolbar buttons. | `#view-menu` |
 | **📏 Measure** | Toggles the two-click measurement tool (below). | `viewer.html:815`, `viewer.ts:1877-1883` |
@@ -413,12 +414,10 @@ horizontal row of tiny buttons. A menu closes on a press outside it or on Escape
 
 #### Phones, tablets and short screens
 
-On a screen 720 px wide or less the two drawers are sheets over the foot of the view,
-opened by **Scans** and **Details** and shown one at a time; they start closed, as they do
+On a screen 720 px wide or less the two panels are sheets over the foot of the view,
+opened by **Rooms** and **Details** and shown one at a time; they start closed, as they do
 on a screen 500 px tall or less. A tap on an object, or on its label, selects it and shows
-its card without covering the view: **Details** then opens its editor. In the left sheet
-the Scans and Things tabs stay there, and Project, Layers and Edit take its place in the
-right sheet.
+its card without covering the view: **Details** then opens its editor.
 
 #### Move mode
 
@@ -455,10 +454,23 @@ unit; the seeded test homes record none, so there it reads "units" (`tests/mock-
 "units" as well for a point on an object moved or resized in the editor (`tests/unit/node/measure_area_tool.test.ts`).
 A loaded floor plan's room areas are listed under the numbers, read only (`tests/mock-measure-area.spec.ts`).
 
-### 10.2 Left drawer — Place and Scan management
+### 10.2 Left panel: the plan and the lists
 
-- **Project** = current Place details, global/GIS anchor, Area structure, sharing
-  context, and time range.
+The Place's plan is at the top. Under it are **Rooms**, **Things**, **Photos** and **Notes** for
+the whole Place, or **Things**, **Scans**, **Photos** and **Notes** for the room the view is in,
+with the room's name, when it was scanned and **More** (Rename, Scan again, Download the 3D file,
+Remove the room). A press on a room in the plan, in the list or in the view goes there.
+
+| Control | What it does | Source |
+|---|---|---|
+| **Hide panel / Show panel** (Ctrl+B) | Closes the panel to a rail of its lists, or opens it. A list opened from the rail lies over the view until something is picked or Esc; **Keep open** gives it its place back. | `#btn-panel`, `src/viewer/editor-layout.ts` |
+| **The panel's edge** | Drags to another width. All the way in makes the rail. | `#sidebar-grip` |
+| **Find a thing** | Looks in the names of the things listed. A comma separates names and a minus leaves one out, as in `-wall`. | `#catalogue-search` |
+| **Add a room** | The ways to scan one: the phone's code, files from this computer, a headset. | `#add-room` |
+| **Spatial authoring** | Folded under Things: numbered objects, overlays, states and relationships. | `#scene-authoring` |
+
+In **Scans**:
+
 - **Scan health**: each scan row carries a status (**Capture looks good**, **Check scan**,
   **Scan again**, **Not checked**, **Needs a look** or **Has problems**) that opens a checklist:
   Capture, Measurements, Position in the Place, Photos, 3D reconstruction, Processing and
@@ -478,18 +490,19 @@ A loaded floor plan's room areas are listed under the numbers, read only (`tests
   draco" (`viewer.ts:488-509`) — the coarsest LOD appears within a few hundred ms
   while the Draco full-quality GLB streams in behind it.
 
-### 10.3 Left drawer — Project, Layers, Places, and Edit
+### 10.3 Right panel: Project, Layers and Edit
 
 ![Project view](ui-manual/viewer-world-tab.png)
 
-| Section | Contents | Source |
-|---|---|---|
-| **Project details** | Guided Processing, World export, Alignment checks and the Advanced queue, and the Place/Area hierarchy. The counter tiles and the origin label are gone. | left drawer |
-| **Layers** | Map quality and source layer visibility belong here, below navigation. Each layer remains independently toggleable. | left drawer |
-| **Places** | Create/rename Areas (building, floor, room, zone, outdoor) and assign scans without changing their capture provenance. | left drawer |
-| **Edit** | Adjust a selected scan's or object's transform, and an object's semantic tag or notes. | left drawer |
+The panel is closed until something is picked, or until **Details** or **Place settings** opens it.
 
-### 10.4 Right drawer — guided processing and review
+| Tab | Contents |
+|---|---|
+| **Project** | Place type and names, Guided Processing, World export, Alignment checks and the Advanced queue. |
+| **Layers** | Map quality and source layer visibility. Each layer remains independently toggleable. |
+| **Edit** | The selected scan's or object's transform, and an object's semantic tag or notes. |
+
+### 10.4 Right panel: guided processing and review
 
 ![Layers tab](ui-manual/viewer-layers-tab.png)
 

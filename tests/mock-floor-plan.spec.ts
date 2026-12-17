@@ -21,6 +21,7 @@
 import { test, expect } from '@playwright/test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { openEditorTab } from './support/editor-page'
 
 const SCAN_BASE = 'splat-fixture'
 const SCAN_ID = `scan-${SCAN_BASE}`
@@ -112,10 +113,11 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
     const errors: string[] = []
     page.on('pageerror', (err) => errors.push(err.message))
     await page.goto('/viewer.html?world=default')
+    await openEditorTab(page, 'scans')
     const row = page.locator(`.scan-item[data-scan-id="${SCAN_ID}"]`)
     await expect(row).toBeVisible({ timeout: 60_000 })
     await row.click()
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     const section = page.locator('#floor-plan-section')
     await section.locator('summary').click()
 
@@ -174,10 +176,11 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
       })
     })
     await page.goto('/viewer.html?world=default')
+    await openEditorTab(page, 'scans')
     const row = page.locator(`.scan-item[data-scan-id="${SCAN_ID}"]`)
     await expect(row).toBeVisible({ timeout: 60_000 })
     await row.click()
-    await page.click('.sidebar-tab[data-tab="layers"]')
+    await openEditorTab(page, 'layers')
     await page.locator('#floor-plan-section summary').click()
     await expect(page.locator('#btn-floor-plan')).toHaveText('Generate floor plan')
     await page.click('#btn-floor-plan')

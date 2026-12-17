@@ -10,6 +10,7 @@
 import { gzipSync } from 'node:zlib'
 import { test, expect, type Page } from '@playwright/test'
 import { tinyGlb, tinyPlaceLoaded } from './support/tiny-place'
+import { openEditorTab } from './support/editor-page'
 
 const SESSION = 'sess-mock-mac-splat'
 const SCAN = 'scan-mac-splat'
@@ -134,9 +135,9 @@ async function openPanel(page: Page): Promise<void> {
   const dialog = page.locator('dialog[open]')
   if (await dialog.waitFor({ timeout: 3_000 }).then(() => true, () => false)) await page.keyboard.press('Escape')
   await tinyPlaceLoaded(page)
-  await page.locator('.sidebar-tab[data-tab="scans"]').click()
+  await openEditorTab(page, 'scans')
   await page.locator('.scan-item').first().click()
-  await page.locator('.sidebar-tab[data-tab="layers"]').click()
+  await openEditorTab(page, 'layers')
   const tools = page.locator('#splat-toolbox-section')
   if (!(await tools.evaluate((el) => (el as HTMLDetailsElement).open))) await tools.locator(':scope > summary').click()
   await tools.scrollIntoViewIfNeeded()

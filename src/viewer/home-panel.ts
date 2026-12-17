@@ -1,0 +1,334 @@
+/**
+ * The editor's left panel: the plan of the place with every room on it, then the rooms or what is in the one the view is in
+ * (wave 30, docs/factory/30-editor-redesign/0004). Closed, it is the rail: the plan as an icon and a word for each list.
+ *
+ * It draws. What there is comes from the editor through `HomePanelHost` and is worked out in ./home-panel-model.ts. Scans and
+ * Photos are lists the editor had before (`buildScanItem`, ./photo-inventory.ts), shown here for one room.
+ */
+import { roomAt } from '../project/home-plan.ts'
+import type { RoomPhoto } from '../project/room-model.ts'
+import { h, iconEl } from '../ui/fp/dom.ts'
+import { drawPlacePlan, fpEmptyPlan, type PlacedRoom } from '../ui/fp/footprint.ts'
+import { findThingIn, nothingCalled } from '../ui/fp/home-copy.ts'
+import { notesNudge, ROOM_COPY } from '../ui/fp/room-copy.ts'
+import { thingThumbs } from '../ui/fp/thing-rows.ts'
+import type { LucideName } from '../ui/icons.ts'
+import {
+  apartLine, PANEL_COPY, planBlocks, roomHereLine, roomRowLine, thingGroups, thingLine, type PanelFloor, type PanelRoom, type PanelThing,
+} from './home-panel-model.ts'
+
+export type PanelTab = 'rooms' | 'things' | 'scans' | 'photos' | 'notes'
+
+export const TAB_WORDS: Readonly<Record<PanelTab, string>> = { rooms: 'Rooms', things: 'Things', scans: 'Scans', photos: 'Photos', notes: 'Notes' }
+const TAB_ICONS: Readonly<Record<Exclude<PanelTab, 'rooms'>, LucideName>> = { things: 'box', scans: 'footprints', photos: 'images', notes: 'notebook-pen' }
+
+/** The lists the panel has: a place's, or a room's. */
+export function panelTabs(room: string | null): PanelTab[] {
+  return room === null ? ['rooms', 'things', 'photos', 'notes'] : ['things', 'scans', 'photos', 'notes']
+}
+
+const THUMB_PX = 40
+const RAIL_PLAN = { width: 48, height: 24 }
+
+export interface PanelNote { body: string; who: string }
+
+export interface HomePanelHost {
+  placeName(): string
+  /** False until the place has been read. */
+  ready(): boolean
+  rooms(): readonly PanelRoom[]
+  floors(): readonly PanelFloor[]
+  /** The floor the plan and the view show, in a place with two or more. */
+  floor(): string | null
+  showFloor(id: string): void
+  /** The rooms on this floor as the view has them: lined up in one frame, and each of the others in its own. */
+  plan(): { linedUp: readonly PlacedRoom[]; apart: readonly PlacedRoom[] }
+  things(): readonly PanelThing[]
+  /** What is typed over the list of things. */
+  search(): string
+  /** The room the view is in, or null for the whole place. */
+  here(): string | null
+  goTo(room: string | null): void
+  /** The picked thing's id. */
+  picked(): string | null
+  openThing(thing: PanelThing): void
+  /** More about a picked thing, under its row. */
+  under(thing: PanelThing): HTMLElement | null
+  /** Why a room with scans has no things, when the scan can say. */
+  whyNone(room: PanelRoom): { headline: string; detail: string } | null
+  notes(): readonly PanelNote[]
+  canEdit(): boolean
+  lineUp(room: PanelRoom): void
+  scan(room: PanelRoom | null): void
+  /** What More offers for the room the view is in. */
+  more(room: PanelRoom): ReadonlyArray<{ word: string; icon: LucideName; danger?: boolean; run: () => void }>
+  photo(photo: RoomPhoto): Promise<string | null>
+  tab(): PanelTab
+  openTab(tab: PanelTab): void
+}
+
+export interface HomePanel {
+  /** Draws it all again, once however often it is asked before the next frame. */
+  refresh(): void
+}
+
+export function createHomePanel(host: HomePanelHost, doc: Document = document): HomePanel {
+  const at = <T extends HTMLElement>(id: string): T => doc.getElementById(id) as T
+  const planBox = at('home-plan')
+  const floorsBox = at('home-floors')
+  const hereBox = at('home-here')
+  const noteBox = at('home-note')
+  const rail = at('home-rail')
+  const rooms = at('rooms-list')
+  const things = at('things-list')
+  const search = at<HTMLInputElement>('catalogue-search')
+  const thumbs = thingThumbs(doc, (photo) => host.photo(photo), THUMB_PX)
+  /** The room under the pointer in the list, lit on the plan. */
+  let hovered: string | null = null
+  let drawn: { tile: number; offX: number; offY: number; rooms: PlacedRoom[] } | null = null
+
+  const button = (word: string, look: string, run: () => void, icon?: LucideName): HTMLButtonElement => {
+    const el = h(doc, 'button', `ed-btn ${look}`, { type: 'button' }, [icon ? iconEl(doc, icon, 18) : null, word])
+    el.addEventListener('click', run)
+    return el
+  }
+  const row = (title: string, sub: string, options: { lead?: HTMLElement; end?: HTMLElement | null; on?: boolean; key: string; run?: () => void }): HTMLElement => {
+    const words = h(doc, 'span', 'ed-row-words', {}, [h(doc, 'span', 'ed-row-title', {}, [title]), sub ? h(doc, 'span', 'ed-row-sub', {}, [sub]) : null])
+    const main = options.run
+      ? h(doc, 'button', 'ed-row-main', { type: 'button', 'data-key': options.key, ...(options.on ? { 'aria-current': 'true' } : {}) }, [options.lead, words])
+      : h(doc, 'div', 'ed-row-main', {}, [options.lead, words])
+    if (options.run) main.addEventListener('click', options.run)
+    return h(doc, 'div', `ed-row${options.on ? ' is-on' : ''}`, {}, [main, options.end])
+  }
+  const group = (title: string, count: string): HTMLElement => h(doc, 'h3', 'ed-group', {}, [h(doc, 'span', '', {}, [title]), h(doc, 'span', '', {}, [count])])
+  /** Draws a list again and puts the keyboard back on the row it was on. */
+  const fill = (into: HTMLElement, parts: readonly HTMLElement[]): void => {
+    const focused = into.contains(doc.activeElement) ? doc.activeElement?.getAttribute('data-key') : null
+    into.replaceChildren(...parts)
+    if (focused) [...into.querySelectorAll<HTMLElement>('[data-key]')].find((el) => el.dataset['key'] === focused)?.focus({ preventScroll: true })
+  }
+  const hereRoom = (): PanelRoom | null => {
+    const id = host.here()
+    return id === null ? null : host.rooms().find((room) => room.id === id) ?? null
+  }
+
+  // ---- the plan
+  const drawPlan = (): void => {
+    const { linedUp, apart } = host.plan()
+    const width = planBox.clientWidth
+    const height = planBox.clientHeight
+    drawn = null
+    planBox.classList.toggle('is-empty', linedUp.length + apart.length === 0)
+    if (width === 0 || height === 0) return
+    if (linedUp.length + apart.length === 0) {
+      planBox.replaceChildren(...(host.ready() ? [fpEmptyPlan(doc, { width, height })] : []))
+      return
+    }
+    const placed = planBlocks(linedUp, apart.map((room) => ({ ...room, drag: true })), { width: width - 24, height: height - 24 })
+    const lit = hovered ?? host.here()
+    const plan = drawPlacePlan(doc, placed, { place: host.placeName(), width, height, pad: 12, ...(lit === null ? {} : { highlight: lit }) })
+    drawn = { tile: plan.tile, offX: plan.offX, offY: plan.offY, rooms: placed }
+    planBox.replaceChildren(plan.svg)
+  }
+  const planRoomAt = (event: MouseEvent): string | null => {
+    if (!drawn) return null
+    const box = planBox.getBoundingClientRect()
+    return roomAt(drawn.rooms, (event.clientX - box.left - drawn.offX) / drawn.tile, (event.clientY - box.top - drawn.offY) / drawn.tile)
+  }
+  const light = (id: string | null): void => {
+    if (hovered === id) return
+    hovered = id
+    drawPlan()
+    for (const el of rooms.querySelectorAll<HTMLElement>('.ed-row')) el.classList.toggle('is-lit', el.dataset['room'] === id)
+  }
+  planBox.addEventListener('pointermove', (event) => {
+    const room = planRoomAt(event)
+    planBox.classList.toggle('is-over-room', room !== null)
+    light(room)
+  })
+  planBox.addEventListener('pointerleave', () => light(null))
+  planBox.addEventListener('click', (event) => {
+    const room = planRoomAt(event)
+    if (room !== null) host.goTo(room === host.here() ? null : room)
+  })
+
+  // ---- the room the view is in
+  const todo = (room: PanelRoom): HTMLButtonElement | null => {
+    if (!host.canEdit()) return null
+    if (room.scans === 0) return button(PANEL_COPY.scan, 'is-line is-small', () => host.scan(room))
+    return room.linedUp ? null : button(ROOM_COPY.lineUp, 'is-line is-small', () => host.lineUp(room))
+  }
+  const drawMore = (room: PanelRoom): HTMLElement | null => {
+    const items = host.more(room)
+    if (items.length === 0) return null
+    const menu = h(doc, 'div', 'ed-pop ed-menu', { id: 'home-more', popover: 'auto', role: 'menu', 'aria-label': `${ROOM_COPY.more}, ${room.name}` }, items.map((item) => {
+      const entry = h(doc, 'button', `ed-btn is-wide${item.danger ? ' is-danger' : ''}`, { type: 'button', role: 'menuitem' }, [iconEl(doc, item.icon, 18), item.word])
+      entry.addEventListener('click', () => {
+        menu.hidePopover()
+        item.run()
+      })
+      return entry
+    }))
+    const open = button(ROOM_COPY.more, 'is-quiet', () => menu.togglePopover(), 'ellipsis')
+    open.setAttribute('aria-haspopup', 'menu')
+    open.dataset['key'] = 'more'
+    menu.addEventListener('toggle', (event) => {
+      const isOpen = (event as ToggleEvent).newState === 'open'
+      open.setAttribute('aria-expanded', String(isOpen))
+      if (!isOpen) return
+      const box = open.getBoundingClientRect()
+      menu.style.top = `${box.bottom + 4}px`
+      menu.style.left = `${Math.max(8, box.right - menu.offsetWidth)}px`
+      menu.querySelector('button')?.focus()
+    })
+    menu.addEventListener('keydown', (event) => {
+      const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+      if (step === 0) return
+      event.preventDefault()
+      const entries = [...menu.querySelectorAll('button')]
+      entries[(entries.indexOf(doc.activeElement as HTMLButtonElement) + step + entries.length) % entries.length]?.focus()
+    })
+    return h(doc, 'span', '', {}, [open, menu])
+  }
+  const drawHere = (): void => {
+    const room = hereRoom()
+    const none = host.ready() && host.rooms().length === 0
+    hereBox.hidden = !room && !none
+    noteBox.hidden = true
+    if (none) fill(hereBox, [h(doc, 'h1', '', {}, [PANEL_COPY.noRooms]), h(doc, 'p', '', {}, [PANEL_COPY.noRoomsMore])])
+    if (!room) return
+    const back = button(host.placeName(), 'is-text', () => host.goTo(null), 'chevron-left')
+    back.dataset['key'] = 'home'
+    back.setAttribute('aria-label', `Back to ${host.placeName()}`)
+    // An open menu is being read: a job finishing must not take it away.
+    if (!hereBox.querySelector('#home-more:popover-open')) {
+      fill(hereBox, [h(doc, 'div', 'ed-here-up', {}, [back, drawMore(room)]), h(doc, 'h1', '', {}, [room.name]), h(doc, 'p', '', {}, [roomHereLine(room, Date.now())])])
+    }
+    const why = room.scans === 0 ? PANEL_COPY.scanIt : room.linedUp ? null : apartLine(host.placeName())
+    if (why === null) return
+    noteBox.hidden = false
+    fill(noteBox, [h(doc, 'p', '', {}, [why]), ...[todo(room)].filter((el) => el !== null)])
+  }
+
+  // ---- the lists
+  const roomRow = (room: PanelRoom): HTMLElement => {
+    const pill = room.building ? h(doc, 'span', 'ed-pill is-info', {}, [h(doc, 'span', 'dot'), ROOM_COPY.building]) : null
+    const el = row(room.name, roomRowLine(room, Date.now()), { key: `room ${room.id}`, end: pill ?? todo(room), run: () => host.goTo(room.id) })
+    el.dataset['room'] = room.id
+    el.addEventListener('pointerenter', () => light(room.id))
+    el.addEventListener('pointerleave', () => light(null))
+    return el
+  }
+  const drawRooms = (): void => {
+    const all = host.rooms()
+    const floors = host.floors()
+    const listed = floors.length === 0
+      ? all.map(roomRow)
+      : [
+        ...floors.flatMap((floor) => [group(floor.name, ''), ...all.filter((room) => room.floor === floor.id).map(roomRow)]),
+        ...all.filter((room) => room.floor === null).map(roomRow),
+      ]
+    fill(rooms, host.ready() ? listed : [h(doc, 'p', 'ed-say', {}, ['Loading rooms…'])])
+  }
+  const thingRow = (thing: PanelThing): HTMLElement[] => {
+    const on = host.picked() === thing.id
+    const el = row(thing.unsure ? `${thing.name}?` : thing.name, thingLine(thing), {
+      lead: h(doc, 'span', 'ed-thumb', {}, [thumbs.thumb(thing)]), on, key: `thing ${thing.id}`, run: () => host.openThing(thing),
+    })
+    el.dataset['thing'] = thing.id
+    const more = on ? host.under(thing) : null
+    return more ? [el, h(doc, 'div', 'ed-under', {}, [more])] : [el]
+  }
+  const drawThings = (): void => {
+    // Somebody is typing in the form under the picked row.
+    if (things.querySelector('.ed-under')?.contains(doc.activeElement)) return
+    const all = host.things()
+    const room = hereRoom()
+    const groups = thingGroups(all, host.rooms(), room?.id ?? null, host.canEdit())
+    const words = host.search().trim()
+    const where = room?.name ?? host.placeName()
+    search.placeholder = findThingIn(where)
+    search.setAttribute('aria-label', findThingIn(where))
+    const none = words ? nothingCalled(words, where) : ROOM_COPY.noThings
+    const why = groups.length === 0 && !words && room && room.scans > 0 ? host.whyNone(room) : null
+    if (why) {
+      fill(things, [h(doc, 'p', 'ed-say', {}, [h(doc, 'strong', '', {}, [why.headline]), ` ${why.detail}`])])
+      return
+    }
+    fill(things, groups.length > 0
+      ? groups.flatMap((one) => [...(one.title === null ? [] : [group(one.title, one.count)]), ...one.things.flatMap(thingRow)])
+      : [h(doc, 'p', 'ed-say', {}, [host.ready() ? none : ROOM_COPY.thingsLoading])])
+  }
+  const drawNotes = (): void => {
+    const notes = host.notes()
+    fill(at('review-comments-list'), notes.length > 0
+      ? notes.map((note, index) => row(note.body, note.who, { key: `note ${index}` }))
+      : [h(doc, 'p', 'ed-say', {}, [PANEL_COPY.noNotes])])
+    at('review-comments-who').textContent = notesNudge(host.placeName())
+    at('review-comment-form').hidden = !host.canEdit()
+  }
+
+  // ---- the tabs and the rail
+  const drawTabs = (): void => {
+    const shown = panelTabs(host.here())
+    for (const [id, word] of Object.entries(TAB_WORDS) as Array<[PanelTab, string]>) {
+      const tab = at<HTMLButtonElement>(`tab-btn-${id}`)
+      tab.hidden = !shown.includes(id) || (host.ready() && host.rooms().length === 0)
+      tab.textContent = word
+    }
+    const entry = (id: PanelTab, lead: Element): HTMLElement => {
+      const el = h(doc, 'button', '', { type: 'button', 'data-rail': id, 'data-key': id }, [lead, TAB_WORDS[id]])
+      el.addEventListener('click', () => host.openTab(id === 'rooms' && host.here() !== null ? host.tab() : id))
+      return el
+    }
+    const mini = h(doc, 'span', 'ed-rail-plan')
+    const { linedUp, apart } = host.plan()
+    const placed = planBlocks(linedUp, apart, RAIL_PLAN)
+    if (placed.length > 0) {
+      const here = host.here()
+      const { svg } = drawPlacePlan(doc, placed, { place: host.placeName(), ...RAIL_PLAN, thumb: true, pad: 0, ...(here === null ? {} : { highlight: here }) })
+      svg.setAttribute('aria-hidden', 'true')
+      mini.append(svg)
+    } else mini.append(iconEl(doc, 'map', 20))
+    fill(rail, [entry('rooms', mini), ...shown.filter((id) => id !== 'rooms').map((id) => entry(id, iconEl(doc, TAB_ICONS[id as keyof typeof TAB_ICONS], 20)))])
+  }
+  const drawFloors = (): void => {
+    const floors = host.floors()
+    floorsBox.hidden = floors.length === 0
+    fill(floorsBox, floors.map((floor) => {
+      const el = h(doc, 'button', '', { type: 'button', 'aria-pressed': String(host.floor() === floor.id), 'data-key': floor.id }, [floor.name])
+      el.addEventListener('click', () => host.showFloor(floor.id))
+      return el
+    }))
+  }
+
+  const draw = (): void => {
+    drawFloors()
+    drawPlan()
+    drawHere()
+    drawTabs()
+    drawRooms()
+    drawThings()
+    drawNotes()
+    add.hidden = !host.canEdit()
+  }
+
+  const add = at<HTMLButtonElement>('btn-add-room')
+  add.replaceChildren(iconEl(doc, 'plus', 18), PANEL_COPY.addRoom)
+  add.addEventListener('click', () => host.scan(null))
+
+  let waiting = false
+  const view = doc.defaultView!
+  const refresh = (): void => {
+    if (waiting) return
+    waiting = true
+    view.requestAnimationFrame(() => {
+      waiting = false
+      draw()
+    })
+  }
+  // The plan is drawn to the box's size, which the panel's edge and the window change.
+  new view.ResizeObserver(() => drawPlan()).observe(planBox)
+  draw()
+  return { refresh }
+}
