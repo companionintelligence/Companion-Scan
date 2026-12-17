@@ -22,6 +22,11 @@ export async function openLeftPanel(page: Page): Promise<void> {
   await expect(page.locator('#sidebar')).not.toHaveClass(/collapsed/)
 }
 
+/** A panel opened from the rail closes as you go to a room or back. This opens it again the same way. */
+async function openRailAgain(page: Page): Promise<void> {
+  if (await collapsed(page, '#sidebar')) await page.locator('#home-rail button:visible, #sidebar-reopen-tab:visible').first().click()
+}
+
 export async function openRightPanel(page: Page): Promise<void> {
   if (await collapsed(page, '#details-drawer')) await page.locator('#details-reopen-tab').click()
   await expect(page.locator('#details-drawer')).not.toHaveClass(/collapsed/)
@@ -32,10 +37,12 @@ export async function openRoom(page: Page, room?: string): Promise<void> {
   await openLeftPanel(page)
   const home = page.locator('#home-here button').first()
   if (await home.isVisible()) await home.click()
+  await openRailAgain(page)
   await page.locator('#sidebar-tabs [data-tab="rooms"]').click()
   const rows = page.locator('#rooms-list .ed-row')
   const row = room ? rows.filter({ hasText: room }) : rows.filter({ hasNotText: 'No scan yet.' })
   await row.first().locator('.ed-row-main').click({ timeout: 30_000 })
+  await openRailAgain(page)
   await expect(page.locator('#sidebar-tabs [data-tab="scans"]')).toBeVisible()
 }
 
@@ -48,5 +55,8 @@ export async function openEditorTab(page: Page, name: LeftList | RightTab, { roo
   await openLeftPanel(page)
   const tab = page.locator(`#sidebar-tabs [data-tab="${name}"]`)
   if (room || (name === 'scans' && !await tab.isVisible())) await openRoom(page, room)
+  // A room has no Rooms tab: the way back to the home is above its name.
+  else if (name === 'rooms' && !await tab.isVisible()) await page.locator('#home-here button').first().click()
+  await openRailAgain(page)
   await tab.click()
 }
