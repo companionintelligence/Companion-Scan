@@ -191,7 +191,7 @@ test.describe('catalogue on a mocked world', () => {
     await page.fill('#catalogue-search', '')
     await expect.poll(rowLabels).toEqual(['Chair', 'Floor lamp', 'Table'])
 
-    // Rename the chair from its own panel. The save is a thing patch, and the row shows the new label.
+    // Rename the chair from its own panel. The save is a thing patch and the row shows the new label.
     await row('Chair').locator('button').click()
     await renamePicked(page, 'armchair')
     await expect.poll(rowLabels).toEqual(['Armchair', 'Floor lamp', 'Table'])
@@ -205,7 +205,7 @@ test.describe('catalogue on a mocked world', () => {
       baseRevision: 0,
     })
 
-    // Take back the name somebody gave the lamp. The explicit null is posted, and the row goes back to the AI label.
+    // Take back the name somebody gave the lamp. The explicit null is posted and the row goes back to the AI label.
     await row('Floor lamp').locator('button').click()
     await page.click('#thing-rename')
     await page.getByRole('button', { name: 'Use the AI\'s name' }).click()

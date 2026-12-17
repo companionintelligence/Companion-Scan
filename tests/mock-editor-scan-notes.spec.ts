@@ -1,5 +1,5 @@
 /**
- * A scan has a name and notes of its own, and a thing in it a note of its own: each is kept where it was written, and
+ * A scan has a name and notes of its own and a thing in it a note of its own: each is kept where it was written, and
  * Save Tags never claims to have saved when it had nothing to save.
  *
  * The editor selects a whole scan by itself when a Place opens. It used to offer the tag chips and the notes box for it,
@@ -35,7 +35,7 @@ async function writeNote(page: Page, note: string): Promise<void> {
   await page.click('#edit-save-notes')
 }
 
-test('a whole scan has its name and notes, and no tag or note of a thing', async ({ page }) => {
+test('a whole scan has its name and notes and no tag or note of a thing', async ({ page }) => {
   const place = await openKitchen(page)
   await openScanPanel(page)
   await expect(page.locator('#thing-add-note')).toHaveCount(0)
@@ -55,7 +55,7 @@ test('a note in the Notes list is about the place, whatever is picked', async ({
   await expect.poll(() => place.comments).toEqual([{ body: 'Check the window seal.' }])
 })
 
-test('a thing in the scan takes a note, and its panel says it', async ({ page }) => {
+test('a thing in the scan takes a note and its panel says it', async ({ page }) => {
   const place = await openKitchen(page)
   await pickObject(page)
   await expect(page.locator('#edit-notes')).toBeHidden()

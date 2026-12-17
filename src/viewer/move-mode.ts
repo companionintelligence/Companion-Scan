@@ -1,7 +1,7 @@
 /**
  * Moving a scan or an object is something the person turns on. A gizmo that is live on every selection sits in the
  * middle of the view, and a finger that meant to look around drags it: the scan moves and nothing on the canvas says
- * so. Here the gizmo is live only in Move mode. A second finger cancels a drag in progress, and a banner over the view
+ * so. Here the gizmo is live only in Move mode. A second finger cancels a drag in progress and a banner over the view
  * says what is being moved or what is not saved, with Save, Discard and Done. The editor's right panel says it instead
  * while it has the move (`said`).
  */

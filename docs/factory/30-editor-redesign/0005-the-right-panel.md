@@ -21,10 +21,10 @@ inspector go.
 
 - ADR 0001: the words and rules are the phone's. A thing's question and its rows come from `src/viewer/room-view-model.ts`,
   its toasts from `src/ui/fp/view-copy.ts`, what can be made from a scan from `makeRows` (`src/project/room-model.ts`), its states from
-  `src/ui/fp/room-copy.ts`, and Move from the phone's Move mode (`src/viewer/move-mode.ts`).
+  `src/ui/fp/room-copy.ts` and Move from the phone's Move mode (`src/viewer/move-mode.ts`).
 - Every save goes through the editor's one save queue (`editSaves`) with the same patches as before. A thing's removal is
   the Hide patch, so Show it still brings it back.
-- The place's name, type and address are written with the `PUT /projects/<id>` the phone uses, and a scan's room with
+- The place's name, type and address are written with the `PUT /projects/<id>` the phone uses and a scan's room with
   `PATCH /projects/<id>/scans/<scanId>`. Nothing is new on the server.
 - The phone app's pages of `viewer.html` have no right panel. Their sheets are theirs.
 
@@ -41,7 +41,7 @@ inspector go.
 - Q: Hide Object or Delete? A: one Remove. Both saved the same patch. (owner, 2026-12-17)
 - Q: Does a match compare any two scans? A: no, the server compares scans of the same room or one that is in no room, so
   Line up says so and offers Match to neighbour once it lies over one. (`server/register/place_register.ts`, 2026-12-17)
-- Q: Does the newest scan still open by itself? A: it is still the one the jobs run on, and its row is marked, but the
+- Q: Does the newest scan still open by itself? A: it is still the one the jobs run on and its row is marked, but the
   panel stays closed until somebody picks something. (2026-12-17)
 
 ## Files impacted
@@ -59,7 +59,7 @@ None.
 
 ## Definition of Done
 
-- [x] With nothing picked there is no right panel, and Close lets go of what is picked
+- [x] With nothing picked there is no right panel and Close lets go of what is picked
 - [x] A thing, a scan, a photo and the place each have one page, with what is rarely needed folded under Advanced
 - [x] Move and Line up save on Done and put everything back on Cancel and Escape
 - [x] A photo is as big as the window allows, with the names of the things in it
@@ -69,7 +69,7 @@ None.
 ## Tests
 
 - [x] `tests/mock-editor-panel-reach.spec.ts`: the wheel and Tab reach every control of each page at 1280 x 600,
-  1536 x 649 and 1920 x 1080, and a finger does on a phone
+  1536 x 649 and 1920 x 1080 and a finger does on a phone
 - [x] `tests/mock-editor-controls.spec.ts`: the list of the 359 controls
 - [x] `tests/unit/node/picked_panel.test.ts`, `move_numbers.test.ts`, `floor_handles.test.ts`
 - [x] The editor's other browser specs go through the new pages

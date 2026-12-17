@@ -47,7 +47,7 @@ test.describe('desktop editor flow screenshots', () => {
     await page.screenshot({ path: uiFlowPath('desktop', '03-place-settings.png') })
   })
 
-  test('04 a scan, and what can be made from it', async ({ page }) => {
+  test('04 a scan and what can be made from it', async ({ page }) => {
     await openEditor(page)
     await openScanPanel(page)
     await page.waitForTimeout(500)
@@ -57,7 +57,7 @@ test.describe('desktop editor flow screenshots', () => {
   test('05 the splat tools', async ({ page }) => {
     await openEditor(page)
     await openScanPanel(page)
-    await unfold(page, '#details-panel')
+    await unfold(page, '#picked-scan')
     await page.locator('#splat-toolbox-section').scrollIntoViewIfNeeded()
     await page.waitForTimeout(400)
     await page.screenshot({ path: uiFlowPath('desktop', '05-splat-toolbox.png') })

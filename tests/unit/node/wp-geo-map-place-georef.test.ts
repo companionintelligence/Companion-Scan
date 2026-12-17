@@ -814,7 +814,7 @@ function ruleBodies(page: string, selector: string): string[] {
 
 const fontSizes = (body: string): string[] => [...body.matchAll(/(?:^|[;\s])font-size:\s*([^;]+?)\s*(?:;|$)/g)].map((m) => m[1]!)
 
-test('the text floor: this package\'s text rules are 12px, or the floor\'s token in a page that has it, and their buttons 44px under a coarse pointer', () => {
+test('the text floor: this package\'s text rules are 12px, or the floor\'s token in a page that has it and their buttons 44px under a coarse pointer', () => {
   // The page's rules are app.css's (#371), read as viewport_zoom.test.ts reads them: the page's class taken off.
   const styles = read('public/styles/app.css')
   const page = `<style>${styles.split('.page-viewer ').join('')}</style>`

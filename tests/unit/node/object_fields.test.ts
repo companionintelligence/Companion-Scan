@@ -376,7 +376,7 @@ test('G24: the Fields panel edits each type, names a field as the headset does, 
   answer = async () => false
   fire(el('own-fields'), 'change', rowInput(1, '4'))
   await settled()
-  assert.deepEqual([el('own-fields-status').textContent, el('own-fields-status').dataset['tone']], ['Not saved. The line at the top of the Edit tab says why.', 'error'])
+  assert.deepEqual([el('own-fields-status').textContent, el('own-fields-status').dataset['tone']], ['Not saved. The line at the top of this panel says why.', 'error'])
 
   // The answer to a save of the object before says nothing about the one shown now.
   let release!: (saved: boolean) => void

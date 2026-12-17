@@ -1,6 +1,6 @@
 /**
  * The editor's Photos list and photo screen (wave 25 ticket 0004, wave 30 ticket 0005): the photos a scan was captured
- * from, and one of them over the view, as big as the space allows, with the names of the things it shows on it. A name
+ * from and one of them over the view, as big as the space allows, with the names of the things it shows on it. A name
  * opens the thing in the right panel with the photo still there (./picked-panel.ts), which also says what is in the photo.
  *
  * A name is not stored here. It is the object's own fields, kept as EditPatches in the Place's world file. This module
@@ -323,7 +323,7 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     }
     image.alt = `Photo ${index + 1} of ${scan.frames.length}`
 
-    // The photo, and a name where each thing it shows lands. The rest step back while one is picked.
+    // The photo and a name where each thing it shows lands. The rest step back while one is picked.
     const picked = host.pickedId()
     const stage = (kept?.parentElement as HTMLElement | null) ?? el('div', 'pv-stage')
     stage.style.setProperty('--pv-ratio', String(frame.intrinsics.width / frame.intrinsics.height))

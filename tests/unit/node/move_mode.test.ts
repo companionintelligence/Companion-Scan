@@ -333,7 +333,7 @@ test('a moved thing is named until Discard puts it back', (t) => {
   assert.equal(view.said(), 'Move Kitchen: drag an arrow')
 })
 
-test('Save reads Saving and cannot be pressed again, and the banner is back to the move when it is done', async (t) => {
+test('Save reads Saving and cannot be pressed again and the banner is back to the move when it is done', async (t) => {
   const view = rig(t)
   view.move()
   view.mouse.up(view.mouse.drag())

@@ -51,7 +51,7 @@ function inOrder(text: string, before: string | RegExp, after: string | RegExp, 
   assert.ok(a < b, what)
 }
 
-test('a scan\'s page offers "On the map" and "Name and notes", and its row shows its notes', () => {
+test('a scan\'s page offers "On the map" and "Name and notes" and its row shows its notes', () => {
   const pages = page.slice(page.indexOf('id="picked-scan"'), page.indexOf('</section>', page.indexOf('id="picked-scan"')))
   for (const id of ['scan-details', 'scan-details-form', 'scan-on-map']) assert.match(pages, new RegExp(`id="${id}"`))
   assert.match(viewer, /on\('scan-on-map', \(\) => \{ if \(selectedScanId\) void openScanPlacement\(selectedScanId\) \}\)/)

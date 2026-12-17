@@ -47,6 +47,7 @@
  * Run: npx playwright test --project=chromium-mock mock-anchor-layer
  */
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test'
+import { openView } from './support/editor-page'
 import {
   anchorToProjectTransform,
   composeYUpTransform,
@@ -358,8 +359,7 @@ async function loadedAnchors(page: Page): Promise<Anchors> {
 
 /** Flip the Views menu's Calibration anchors switch, as a user would. */
 async function setAnchorsLayer(page: Page, on: boolean): Promise<void> {
-  const menu = page.locator('#view-menu')
-  if (!(await menu.evaluate((el) => (el as HTMLDetailsElement).open))) await menu.locator('summary').click()
+  await openView(page)
   const toggle = page.locator('#view-toggle-anchors')
   if (on) await toggle.check()
   else await toggle.uncheck()

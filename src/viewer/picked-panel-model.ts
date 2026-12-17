@@ -124,7 +124,7 @@ export interface ThingPanel {
   /** How many photos show it, or null when it isn't in the view to tell. */
   photos: number | null
   seePhotos: () => void
-  /** Its biggest photo, and what opens it. */
+  /** Its biggest photo and what opens it. */
   photo: { read(): Promise<string | null>; open: (() => void) | null } | null
   /** Null when it isn't in the view, so there is nothing to keep a note on. */
   notes: string | null
@@ -136,7 +136,7 @@ export interface ThingPanel {
   remove: () => void
 }
 
-/** A picked thing's page, above More details: its photo, the one question when the AI isn't sure, and what is known. */
+/** A picked thing's page, above More details: its photo, the one question when the AI isn't sure and what is known. */
 export function thingParts(view: ThingPanel): PanelPart[] {
   const { thing } = view
   const question = view.canEdit ? thingQuestion(thing) : null

@@ -1,8 +1,8 @@
 /**
- * Two of the picked thing's forms in the right panel: which physical thing it is linked to, under Advanced, and all nine
+ * Two of the picked thing's forms in the right panel: which physical thing it is linked to, under Advanced and all nine
  * numbers of its position, rotation and scale, under Move's More numbers.
  *
- * The viewer owns the scene and the server calls. This module owns the fields' DOM and its events, and reaches the viewer
+ * The viewer owns the scene and the server calls. This module owns the fields' DOM and its events and reaches the viewer
  * only through the ObjectPanelDeps it is mounted with. A typed number moves the thing as a drag does. Done saves it.
  *
  * A whole scan's placement is not here. Its numbers are Line up's (./stitch-tools.ts), where its size is locked, so a scan

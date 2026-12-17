@@ -75,7 +75,7 @@ test('a saved transform tells the tools what was posted, and a patch reply refre
   inOrder(fn(viewer, 'loadWorldProject'), 'buildScanList(scopedWorld.scans)', 'stitch?.refresh()', 'a loaded world marks its scan list')
 })
 
-test('a Place switch resets the tools, and a view change re-applies compare styles', () => {
+test('a Place switch resets the tools and a view change re-applies compare styles', () => {
   const scene = fn(viewer, 'initWorldScene')
   inOrder(scene, 'transformControls.detach()', 'stitch?.reset()', 'the old gizmo is detached before the tools forget their scans')
   inOrder(scene, 'stitch?.reset()', 'editor.setScene(scene)', 'and the tools are reset before the editor is given the new scene')

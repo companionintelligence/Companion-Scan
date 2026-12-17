@@ -288,7 +288,7 @@ test.describe('Spatial Editor v1', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(LINKS.viewer)
   })
 
-  test('the left panel closes to the rail and opens again, and the right one is there while something is picked', async ({ page }) => {
+  test('the left panel closes to the rail and opens again and the right one is there while something is picked', async ({ page }) => {
     await mockPlace(page, LINKS)
     await openEditor(page)
     const button = page.locator('#btn-panel')
@@ -362,7 +362,7 @@ test.describe('Spatial Editor v1', () => {
     await expect(page.locator('#earth-feedback')).toContainText('outside the local scene')
     await page.fill('#earth-lng',String(lon+0.00001))
     await page.click('#apply-earth')
-    await expect(page.locator('#earth-feedback')).toContainText('Preview')
+    await expect(page.locator('#earth-feedback')).toHaveText('Moved. Press Done to keep it.')
     expect(Number(await page.inputValue('#xf-position-x'))).toBeCloseTo(1.113,2)
     expect(state.posted).toHaveLength(0)
     await page.click('#move-done')
@@ -372,7 +372,7 @@ test.describe('Spatial Editor v1', () => {
     await expect(page.locator('#scan-earth-json')).toHaveAttribute('href',/objects\.geojson/)
   })
 
-  test('a thing is moved by numbers, renamed, removed and shown again, and each is recorded', async ({ page }) => {
+  test('a thing is moved by numbers, renamed, removed and shown again and each is recorded', async ({ page }) => {
     const state = await mockPlace(page, LINKS)
     await openEditor(page)
     await expect(page.locator('#view-toggle-mesh')).toBeEnabled({ timeout: 30_000 })
@@ -386,7 +386,7 @@ test.describe('Spatial Editor v1', () => {
     await unfold(page, '#picked-thing', ['thing-advanced'])
     await expect(page.locator('#edit-thing-link')).toHaveText('Not linked to a physical thing')
 
-    // Every number it has, under Move. A number moves it, and nothing is saved until Done.
+    // Every number it has, under Move. A number moves it and nothing is saved until Done.
     await page.click('#thing-by-numbers')
     await unfold(page, '#picked-move', ['move-more'])
     await expect(page.locator('#xf-position-x')).toHaveValue('0')

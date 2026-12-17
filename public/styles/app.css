@@ -8125,7 +8125,7 @@ body.page-viewer {
 .page-viewer button.ed-pill:hover { background: var(--popover); }
 .page-viewer .ed-page-top .ed-row > .ed-btn { margin-left: auto; }
 
-/* A row that opens something, and a fold with the rarer controls in it. */
+/* A row that opens something and a fold with the rarer controls in it. */
 .page-viewer button.ed-row { width: 100%; box-sizing: border-box; margin: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .page-viewer .ed-page :is(button.ed-row, .ed-fold > summary)::after { content: ""; flex: none; width: 7px; height: 7px; margin: 0 4px 0 auto; border: solid var(--muted-foreground); border-width: 1.6px 1.6px 0 0; transform: rotate(45deg); }
 .page-viewer .ed-page .ed-fold[open] > summary::after { transform: rotate(135deg); }

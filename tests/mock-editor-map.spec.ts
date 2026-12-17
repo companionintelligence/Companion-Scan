@@ -454,7 +454,7 @@ test.describe('Room map, details and objects added by hand', () => {
     await expect(svg.locator('.map-label', { hasText: 'sofa' })).toHaveCount(1)
     await expect(page.locator('#schematic-map-status')).toContainText('3 objects on Living room')
 
-    // A click on the lamp's marker selects it, the selection a pick makes: the right panel says what it is, and the map rings it.
+    // A click on the lamp's marker selects it, the selection a pick makes: the right panel says what it is and the map rings it.
     const at = await page.evaluate(([scanId, id]) => (window as unknown as Hooks).__editorTest.mapPixelOf(scanId!, id!), [SCAN_ID, LAMP])
     expect(at).not.toBeNull()
     await page.mouse.click(at!.x, at!.y)
@@ -582,7 +582,7 @@ test.describe('Room map, details and objects added by hand', () => {
     expect((await objectState(page, LAMP))?.['chip']).toBe('reading lamp 82%')
     await expect(page.locator('#picked-title')).toHaveText('Reading lamp')
 
-    // Remove is a hide: the thing leaves the view and the map, and Show it brings it back.
+    // Remove is a hide: the thing leaves the view and the map and Show it brings it back.
     await page.click('#thing-remove')
     await expect.poll(() => state.posted.length).toBe(8)
     expect(state.posted[7]).toEqual({ targetId: LAMP, scope: 'object', scanId: SCAN_ID, visible: false, baseRevision: 0 })
@@ -642,7 +642,7 @@ test.describe('Room map, details and objects added by hand', () => {
     expect(position.z).toBeCloseTo(-1, 1)
     const basketId = String(created['targetId'])
 
-    // It is an object like any other: on the map, in the right panel, chipped, and in the Things list.
+    // It is an object like any other: on the map, in the right panel, chipped and in the Things list.
     await expect.poll(async () => (await mapSummary(page))?.objects.find((object) => object.id === basketId)?.origin).toBe('user')
     await expect(page.locator('#picked-title')).toHaveText('Laundry basket')
     expect((await objectState(page, basketId))?.['chip']).toBe('laundry basket')

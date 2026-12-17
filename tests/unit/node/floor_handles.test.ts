@@ -68,7 +68,7 @@ test('a box\'s foot goes round its four lowest corners', () => {
   assert.deepEqual(foot.map((at) => at.toArray()), [[-1, 0, -2], [1, 0, -2], [1, 0, 2], [-1, 0, 2]])
 })
 
-test('the handles lie on the floor with an outline where the thing was, and go without a trace', (t) => {
+test('the handles lie on the floor with an outline where the thing was and go without a trace', (t) => {
   const { scene, gizmo, ring, handles } = rig(t)
   const before = scene.children.length
   handles.show()
@@ -80,7 +80,7 @@ test('the handles lie on the floor with an outline where the thing was, and go w
   assert.deepEqual([handles.shown, ring.enabled, ring.object], [false, false, undefined])
 })
 
-test('dragging the thing itself moves it along the floor, and one drag is said from one place', (t) => {
+test('dragging the thing itself moves it along the floor and one drag is said from one place', (t) => {
   const { thing, handles, heard, screen, fire, move } = rig(t)
   // On top of the box, near its far corner: clear of the arrows and the ring.
   const from = new THREE.Vector3(1.7, 1, -0.45)

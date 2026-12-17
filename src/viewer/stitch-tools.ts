@@ -1,6 +1,6 @@
 /**
  * Lining up a scan that does not line up by itself: the numbers, the size and the tints of the right panel's Line up
- * page, and the gizmo that serves them.
+ * page and the gizmo that serves them.
  *
  * Three layers, so each can be tested where it lives:
  *   - transform-tools.ts    the arithmetic, on plain arrays (Node tests)

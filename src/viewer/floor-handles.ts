@@ -1,6 +1,6 @@
 /**
  * Moving a thing or a room along the floor (wave 30, docs/factory/30-editor-redesign/0005): four arrows and a ring round
- * what is being moved, all in one go, and a drag of the thing itself. A dashed outline stays where it was.
+ * what is being moved, all in one go and a drag of the thing itself. A dashed outline stays where it was.
  *
  * The arrows are the editor's own gizmo, laid flat. The ring is a second one that turns about the vertical, on the same
  * object, which tells the first what it did, so the editor hears of every move from one place.
@@ -10,7 +10,7 @@ import type { TransformControls } from 'three/examples/jsm/controls/TransformCon
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { GizmoControl } from './move-mode.ts'
 
-/** Sage, the redesign's one bright colour, and the muted grey of the outline (`--scan-sage`, `--scan-muted`). */
+/** Sage, the redesign's one bright colour and the muted grey of the outline (`--scan-sage`, `--scan-muted`). */
 const SAGE = 0xc5e8dc
 const OUTLINE = 0xa3babf
 

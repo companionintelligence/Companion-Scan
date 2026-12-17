@@ -373,7 +373,7 @@ test.describe('photo tags', () => {
   test('an edit made with the Photos tab closed leaves its list alone, and opening the tab shows the edit', async ({ page }) => {
     await mockPlace(page, { patches: [], posted: [] })
     await openPhoto(page)
-    await page.locator('#photo-viewer').getByRole('button', { name: /close/i }).click()
+    await page.locator('#details-collapse-btn').click()
     await expect(page.locator('#photo-viewer')).toBeHidden()
     // Mark the drawn card, so a redraw (a new card) shows.
     await page.locator('.photo-card').evaluate((card) => { (card as HTMLElement).dataset['probe'] = 'kept' })

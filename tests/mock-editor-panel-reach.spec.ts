@@ -1,5 +1,5 @@
 /**
- * Every control of the editor's side panels can be brought under the pointer by scrolling, and takes a click: the left
+ * Every control of the editor's side panels can be brought under the pointer by scrolling and takes a click: the left
  * panel's in each of its tabs, the right panel's on each of its pages. Both are checked with the wheel and with Tab. The
  * left panel used to clip what did not fit, so on a laptop most of Things and the list of places were out of reach, and
  * Tab pushed the panel up under the top bar for good.
@@ -166,6 +166,21 @@ function listControls(page: Page, root: string) {
   }, { root, selector: CONTROLS })
 }
 
+/** Waits until a control has stood still for three frames: a scroll goes on for a while after the wheel or the finger. */
+async function stoodStill(page: Page, root: string, index: number): Promise<void> {
+  await page.evaluate(async ({ root, index, selector }) => {
+    const control = [...document.querySelector<HTMLElement>(root)!.querySelectorAll<HTMLElement>(selector)][index]!
+    const until = performance.now() + 2_000
+    let top = control.getBoundingClientRect().top
+    for (let still = 0; still < 3 && performance.now() < until;) {
+      await new Promise((done) => requestAnimationFrame(done))
+      const now = control.getBoundingClientRect().top
+      still = Math.abs(now - top) < 0.5 ? still + 1 : 0
+      top = now
+    }
+  }, { root, index, selector: CONTROLS })
+}
+
 /** Scroll until the control is under the pointer, or the panel has stopped moving. */
 async function bringUnderPointer(page: Page, root: string, index: number, scroll: Scroll): Promise<{ x: number; y: number } | null> {
   let previous = Number.NaN
@@ -173,8 +188,7 @@ async function bringUnderPointer(page: Page, root: string, index: number, scroll
   for (let attempt = 0; attempt < 30; attempt++) {
     const at = await measure(page, root, index)
     if (at.hit) {
-      // A wheel's scroll goes on for a moment: where the control is now has to be where it stays.
-      await page.waitForTimeout(60)
+      await stoodStill(page, root, index)
       const settled = await measure(page, root, index)
       if (settled.hit && Math.abs(settled.y - at.y) < 1) return { x: settled.x, y: settled.y }
       continue
@@ -187,6 +201,7 @@ async function bringUnderPointer(page: Page, root: string, index: number, scroll
     // Over the panel's left margin, where nothing inside it scrolls on its own, and clear of the edge that is dragged.
     await scroll(at.panel.left + 10, middle, step)
     await page.waitForTimeout(60)
+    await stoodStill(page, root, index)
   }
   return null
 }
@@ -247,7 +262,7 @@ async function unreachableOnTheLeft(page: Page, scroll: Scroll, phone = false): 
   return missed
 }
 
-/** Presses Tab from `from` through a panel: how many of its controls held the focus, and which of them could not be seen. */
+/** Presses Tab from `from` through a panel: how many of its controls held the focus and which of them could not be seen. */
 async function tabThrough(page: Page, root: string, from: string): Promise<{ stops: number; hidden: string[] }> {
   await page.evaluate((panel) => { for (const section of document.querySelectorAll<HTMLDetailsElement>(`${panel} details`)) section.open = true }, root)
   await page.locator(from).last().focus()
@@ -283,7 +298,7 @@ test.describe('editor side panels', () => {
       expect(await unreachableOnTheLeft(page, wheel(page))).toEqual([])
     })
 
-    test(`Tab brings every control of the left panel into view, and the panel stays put, at ${window}`, async ({ page }) => {
+    test(`Tab brings every control of the left panel into view and the panel stays put, at ${window}`, async ({ page }) => {
       test.setTimeout(180_000)
       await page.setViewportSize(size)
       await openEditor(page)

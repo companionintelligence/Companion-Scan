@@ -1,6 +1,6 @@
 /**
  * Going to one of the editor's lists and pages, for the specs that open the editor: the left panel's Rooms, Things,
- * Scans, Photos and Notes, and what the right panel says of a thing, a scan or the place. It opens the panel first when it
+ * Scans, Photos and Notes and what the right panel says of a thing, a scan or the place. It opens the panel first when it
  * is closed.
  *
  * Scans belong to a room, so their list is there once a room is open. `room` names it. With none, the first room in the

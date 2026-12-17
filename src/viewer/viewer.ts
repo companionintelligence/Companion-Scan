@@ -3653,7 +3653,7 @@ function selectScan(scanId: string, focus: boolean): void {
   if (loaded?.loaded) {
     selectedTransformTarget = loaded.root
     // Keep editor.selectedObject in sync the same way selectEditableObject() does —
-    // handlers like the category chips read it directly, and without this a whole-scan
+    // handlers like the category chips read it directly and without this a whole-scan
     // selection made from the scan list (as opposed to a 3D-view pick) left it null.
     editor.selectObject(loaded.root)
     attachTransformTarget(loaded.root)
@@ -8164,7 +8164,7 @@ function undoTargetNode(entry: UndoEntry): THREE.Object3D | null {
 
 /**
  * The top bar's Undo for this editor's changes to things (TAM-14). It waits while an edit is on its way to the server: that
- * edit is the newest, and it is on the stack only once the server has stored it.
+ * edit is the newest and it is on the stack only once the server has stored it.
  */
 function renderObjectUndo(): void {
   const button = document.getElementById('edit-undo-btn') as HTMLButtonElement | null
@@ -8175,7 +8175,7 @@ function renderObjectUndo(): void {
   const node = undoTargetNode(entry)
   const label = node ? String(node.userData['label'] ?? '').trim() : ''
   const what = label ? `${entry.action}: ${label}` : entry.action
-  // The last change was to a Thing, which Undo cannot take back (./object-undo.ts): said so, and no older edit offered.
+  // The last change was to a Thing, which Undo cannot take back (./object-undo.ts): said so and no older edit offered.
   button.title = entry.undoable ? `${VIEW_COPY.undo} ${what}` : `Can't undo ${what}. ${THING_UNDO_NOTE}`
   button.setAttribute('aria-label', entry.undoable ? button.title : `Can't undo ${what}`)
   button.disabled = !entry.undoable || objectUndoBusy || editSaves.inFlight || editSaves.pendingCount > editSaves.refusedCount
@@ -8267,7 +8267,7 @@ function initMoveMode(): void {
     mode: () => handles?.shown ? 'both' : gizmo.mode,
     // Escape or the banner's Done ended it. On a computer Escape puts it back. The banner has its own buttons for that.
     changed: (chosen) => { if (!chosen && doing) endMove(sheetLayout() ? 'leave' : 'back') },
-    // The right panel has the move. On a phone it is a sheet, and closed the banner speaks for it.
+    // The right panel has the move. On a phone it is a sheet and closed the banner speaks for it.
     said: () => movesSaving > 0 || (doing !== null && (!sheetLayout() || panels.rightOpen)),
   })
 }
@@ -9056,7 +9056,7 @@ function aimAsPhoto(width: number, height: number, { stage, pinhole }: Comparing
   )
 }
 
-/** Ends a look out of a photo: the view's own lens, and upright. */
+/** Ends a look out of a photo: the view's own lens and upright. */
 function leavePhotoView(): void {
   levelCamera()
   if (!comparing && camera.fov === VIEWER_FOV_DEG) return
@@ -10080,7 +10080,7 @@ function showRoomHere(id: string | null): void {
   apart.textContent = ROOM_COPY.notLinedUp
 }
 
-// ─── What is picked, and the right panel that says it (wave 30, 0005) ────────
+// ─── What is picked and the right panel that says it (wave 30, 0005) ────────
 
 type Picked = 'thing' | 'scan' | 'place'
 
@@ -10424,7 +10424,7 @@ function startLineUp(scanId: string): void {
   glide.to(fitPose(both, freeLens(), { x: 0, z: -1 }, FROM_ABOVE_DEG))
 }
 
-/** A room is lined up by its name, and a scan in none by its own. */
+/** A room is lined up by its name and a scan in none by its own. */
 function lineUpName(scan: ScanManifest): string {
   const room = roomNameOf(scan)
   return room === HOME_COPY.noRoom ? scanTitle(scan) : room
@@ -10439,7 +10439,7 @@ function readMatch(): void {
   stitch?.refresh()
 }
 
-/** Ends a move: `back` puts the thing where it was, and `leave` keeps it where it is, not saved. */
+/** Ends a move: `back` puts the thing where it was and `leave` keeps it where it is, not saved. */
 function endMove(how: 'back' | 'leave'): void {
   const ended = doing
   if (!ended) return
@@ -10453,7 +10453,7 @@ function endMove(how: 'back' | 'leave'): void {
   drawPicked()
 }
 
-/** Cancel, and Escape: everything is as it was when the move began. */
+/** Cancel and Escape: everything is as it was when the move began. */
 function cancelMove(): void {
   const ended = doing
   endMove('back')
@@ -10892,7 +10892,7 @@ function mountPickedPanel(): void {
         transformControls?.dispatchEvent({ type: 'objectChange' })
       } else syncMoveNumbers()
     })
-    // Enter reads as "there", and the number shown is then the one it has.
+    // Enter reads as "there" and the number shown is then the one it has.
     input.addEventListener('keydown', (event) => { if (event.key === 'Enter') input.blur() })
     input.addEventListener('blur', syncMoveNumbers)
   }
@@ -10916,7 +10916,7 @@ function mountPickedPanel(): void {
 }
 
 const ARROWS: Readonly<Record<string, ScreenWay>> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }
-// The arrow keys move what is being moved, and go to the next photo and the one before.
+// The arrow keys move what is being moved and go to the next photo and the one before.
 window.addEventListener('keydown', (event) => {
   const way = ARROWS[event.key]
   if (!way || !DESK_ON || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || typing(event)) return
@@ -10952,7 +10952,7 @@ function typing(event: KeyboardEvent): boolean {
 }
 
 // Escape goes back one step: the open menu, the tool, what is picked, the photo, then the room. The menus and the tools have
-// their own listeners, and a tool has switched itself off by the time the last one hears the key. So what is on is read first.
+// their own listeners and a tool has switched itself off by the time the last one hears the key. So what is on is read first.
 let escapeIsFree = false
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return

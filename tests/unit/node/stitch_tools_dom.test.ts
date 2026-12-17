@@ -411,7 +411,7 @@ test('a scan that is not calibrated says it turns about the middle of its points
   assert.ok(distance(r.gizmo.object!.position, { x: 7, y: 0, z: 7 }) < 1e-9, JSON.stringify(r.gizmo.object!.position))
 })
 
-test('a nudge moves the scan, fills the field, marks the scan, and arms the leave guard', () => {
+test('a nudge moves the scan, fills the field, marks the scan and arms the leave guard', () => {
   const r = rig()
   r.select('scan-a')
   const before = pivotOf(r)

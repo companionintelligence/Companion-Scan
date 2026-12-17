@@ -146,8 +146,8 @@ export const NEEDS: Readonly<Record<string, readonly string[]>> = {
 export const GONE: Readonly<Record<string, string>> = {
   '#catalogue-label-filter': 'Find a thing, which looks in the names',
   '#catalogue-scan-filter': 'Things in a room, and the groups in the whole place',
-  '#tab-btn-world': "Place settings, under the place's name, and the page of a scan",
-  '#tab-btn-layers': 'The page of a scan (Make more from this scan, Download and Advanced), and View',
-  '#tab-btn-edit': 'The page of a thing, and Line up by hand on the page of a scan',
+  '#tab-btn-world': "Place settings, under the place's name and the page of a scan",
+  '#tab-btn-layers': 'The page of a scan (Make more from this scan, Download and Advanced) and View',
+  '#tab-btn-edit': 'The page of a thing and Line up by hand on the page of a scan',
   '#edit-write-review-note': 'Notes, in the left panel',
 }

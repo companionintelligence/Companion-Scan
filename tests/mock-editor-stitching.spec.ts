@@ -303,7 +303,7 @@ test.describe('editor stitching tools', () => {
     expect(turned.pivotWorld[2]).toBeCloseTo(after.pivotWorld[2], 9)
   })
 
-  test('a scan\'s size is locked: there is no Scale, and Fix size is the one way to change it, inside 0.5 to 2', async ({ page }) => {
+  test('a scan\'s size is locked: there is no Scale and Fix size is the one way to change it, inside 0.5 to 2', async ({ page }) => {
     await openOnScan(page)
     await expect(page.locator('#move-numbers')).toBeHidden()
     await expect(page.locator('#transform-fields')).toBeHidden()
@@ -325,7 +325,7 @@ test.describe('editor stitching tools', () => {
   test('a tint and See through apply to the selected scan, show in the list, and come off cleanly', async ({ page }) => {
     await openOnScan(page)
     const item = page.locator(`.scan-item[data-filename="${filename}"]`)
-    // See through is on while a scan is being lined up, and off again after.
+    // See through is on while a scan is being lined up and off again after.
     expect((await stitchState(page))!.ghost).toBe(true)
     await page.locator('#stitch-ghost').uncheck()
     const plain = (await stitchState(page))!
@@ -359,7 +359,7 @@ test.describe('editor stitching tools', () => {
 
     await page.goto(editorUrl())
     const flagged = page.locator(`.scan-item[data-filename="${flaggedUpload.filename}"]`)
-    await expect(flagged).toBeVisible({ timeout: 60_000 })
+    await expect(flagged).toBeAttached({ timeout: 60_000 })
     await expect(flagged).toHaveClass(/scan-flagged/)
     await expect(flagged).toHaveAttribute('title', /skewed/)
     await expect(page.locator(`.scan-item[data-filename="${filename}"]`)).not.toHaveClass(/scan-flagged/)

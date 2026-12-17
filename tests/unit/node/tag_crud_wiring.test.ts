@@ -169,7 +169,7 @@ test('TAM-14: an object save is kept for Undo once the server stored it, and onl
   assert.match(functionBody(viewer, 'function initWorldScene(): void {'), /objectUndo\.clear\(\)/)
 })
 
-test('TAM-14: the Undo button is in the top bar, which nothing closes, and asks the revert route', () => {
+test('TAM-14: the Undo button is in the top bar, which nothing closes and asks the revert route', () => {
   const bar = html.indexOf('id="toolbar-spacer"')
   const button = html.indexOf('id="edit-undo-btn"')
   assert.ok(bar > 0 && button > bar && html.indexOf('id="main-area"') > button)

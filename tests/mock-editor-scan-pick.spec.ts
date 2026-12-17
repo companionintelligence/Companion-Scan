@@ -81,7 +81,7 @@ test('the line by the job buttons follows a thing picked in another scan', async
 })
 
 test('a scan deleted in another editor leaves the picked one picked, though the Place reloads twice', async ({ page }) => {
-  // The server can announce a delete twice, and the editor reloads the Place for each.
+  // The server can announce a delete twice and the editor reloads the Place for each.
   let announce: (filename: string) => void = () => {}
   await page.routeWebSocket('**/events*', (socket) => {
     announce = (filename) => socket.send(JSON.stringify({ type: 'scan-deleted', filename }))

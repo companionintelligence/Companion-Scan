@@ -165,7 +165,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await expect(page.locator('#btn-toggle-bounds')).toHaveAttribute('aria-pressed', 'true')
   })
 
-  test('a removed thing is listed under Things, and Show it posts visible: true with one token', async ({ page }) => {
+  test('a removed thing is listed under Things and Show it posts visible: true with one token', async ({ page }) => {
     const captured = await openEditor(page)
     await openEditorTab(page, 'things')
     await expect(page.locator('#hidden-objects-section')).toBeVisible()

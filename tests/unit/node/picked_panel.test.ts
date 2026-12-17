@@ -1,5 +1,5 @@
 /**
- * What the editor's right panel says of what is picked (src/viewer/picked-panel-model.ts), and how it draws it
+ * What the editor's right panel says of what is picked (src/viewer/picked-panel-model.ts) and how it draws it
  * (src/viewer/picked-panel.ts) over a stand-in DOM.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/picked_panel.test.ts
@@ -23,14 +23,14 @@ const panel = (over: Partial<ThingPanel> = {}): ThingPanel => ({
 const facts = (parts: readonly PanelPart[]) => parts.flatMap((part) => (part.kind === 'facts' ? part.rows : []))
 const words = (parts: readonly PanelPart[]): string[] => facts(parts).map((row) => [row.label, row.value, row.action?.word].filter(Boolean).join(' | '))
 
-test('a thing says what is known of it, and what is not known has a button that adds it', () => {
+test('a thing says what is known of it and what is not known has a button that adds it', () => {
   assert.deepEqual(words(thingParts(panel())), ['How sure | Sure (93%)', 'Brand | Add', 'Seen | Today at 9:05', 'Photos | See all 3', 'Notes | Add a note'])
   const known = thingParts(panel({ thing: thing({ facts: { brand: 'IKEA' } }), scans: 2, photos: 1, notes: ' By the window. ' }))
   assert.deepEqual(words(known), ['How sure | Sure (93%)', 'Brand | IKEA', 'Seen | In 2 scans, last today at 9:05', 'Photos | See it', 'Notes | By the window. | Change'])
   assert.deepEqual(words(thingParts(panel({ photos: 0 }))).slice(-2), ['Photos | None', 'Notes | Add a note'])
 })
 
-test('with a link that only looks there is nothing to change, and a thing that is in no view has no photos or notes to count', () => {
+test('with a link that only looks there is nothing to change and a thing that is in no view has no photos or notes to count', () => {
   const rows = facts(thingParts(panel({ canEdit: false })))
   assert.deepEqual(rows.filter((row) => row.action).map((row) => row.action!.id), ['thing-photos'])
   assert.deepEqual(words(thingParts(panel({ photos: null, notes: null, addBrand: null }))), ['How sure | Sure (93%)', 'Seen | Today at 9:05'])
@@ -48,7 +48,7 @@ test('a thing the AI is not sure of is asked about once, with Yes, Rename and Re
   assert.equal(thingParts(panel({ thing: toy, canEdit: false })).some((part) => part.kind === 'ask'), false)
 })
 
-test('the record says its size, or that it is an estimate, and what the AI called it', () => {
+test('the record says its size, or that it is an estimate and what the AI called it', () => {
   const record = { size: { w: 2, h: 0.9, d: 0.95 }, estimated: false, scale: 'metric', ai: 'couch', confidence: 0.931, origin: 'vision' as const }
   assert.deepEqual(recordLines(record), ['Size: 2 × 0.9 × 0.95 m.', 'The AI called it couch, 93% sure.'])
   assert.equal(recordLines({ ...record, estimated: true })[0], 'Estimated size: 2 × 0.9 × 0.95 m.')
@@ -105,7 +105,7 @@ function page() {
   return { doc, el, pages, draw: createPickedPanel(asDocument(doc)) }
 }
 
-test('the panel draws the page it is given and hides the others, and another thing starts from the top with its folds closed', () => {
+test('the panel draws the page it is given and hides the others and another thing starts from the top with its folds closed', () => {
   const { el, pages, draw } = page()
   let moved = 0
   const view = (over: Partial<PickedView> = {}): PickedView => ({

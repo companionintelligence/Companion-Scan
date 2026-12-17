@@ -1,6 +1,6 @@
 /**
  * The numbers beside a thing being moved (src/viewer/move-numbers.ts), in scans that stand turned and off centre in the
- * place: what is read is what is written, and a turn or a size leaves the thing standing where it stood.
+ * place: what is read is what is written and a turn or a size leaves the thing standing where it stood.
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/move_numbers.test.ts
  */
@@ -32,7 +32,7 @@ function rig() {
 
 const near = (a: number, b: number, what = ''): void => assert.ok(Math.abs(a - b) < 1e-6, `${what} ${a} is ${b}`)
 
-test('each number is written where it is read, and the others stay as they were', () => {
+test('each number is written where it is read and the others stay as they were', () => {
   for (const [which, value] of [['right', 1.25], ['ahead', -0.75], ['up', 0.1], ['turn', 35], ['size', 120]] as Array<[MoveNumber, number]>) {
     const { root, node, anchor, read } = rig()
     const before = read()

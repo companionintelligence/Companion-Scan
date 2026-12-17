@@ -180,7 +180,7 @@ test('no plan, a skip, a failure and an unreadable answer each say so, and offer
   assertStringIncludes(denied.status, 'not allowed to read this scan\'s floor plan')
 })
 
-test('the section is under Advanced on a scan\'s page, its files under Download, and the View menu keeps its six layers', async () => {
+test('the section is under Advanced on a scan\'s page, its files under Download and the View menu keeps its six layers', async () => {
   const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
   const advanced = html.slice(html.indexOf('id="scan-advanced"'), html.indexOf('id="picked-photo"'))
   const section = advanced.slice(advanced.indexOf('id="floor-plan-section"'), advanced.indexOf('id="sensenova-section"'))
