@@ -22,13 +22,23 @@ The pipeline produces the checkpoint, portable weights, point GLB, camera views,
 
 Use this route **only in the desktop Meta XR Simulator**. Some viewpoints are several metres above the floor. Never ask a person or a physical device to follow the route.
 
-Point `PREVIOUS_SIMULATOR` at the parent directory of the original 72-view room captures. The planner checks each room's `trajectory.json` against the requested poses in `source.jsonl` and compares the scene, floor and ceiling CSVs. Acquire bounds in a fresh room directory with the same name. Put this script directory on the capture harness's Python path and select its path callback with
+Point `PREVIOUS_SIMULATOR` at the parent directory of the original 72-view room captures. The planner checks each room's `trajectory.json` against the requested poses in `source.jsonl` and compares the scene, floor and ceiling CSVs. Acquire bounds in a fresh room directory with the same name. Put this script directory on the capture harness's Python path. For a new survey using the simulator's 60 mm stereo rig, choose the mesh-checked callback.
+
+```python
+from supplement_path import mesh_path as path, matrix
+```
+
+This requires the current room's `bounds/spaces.json` and its native `GLOBAL_MESH` binary. The planner checks the floor outline and object bounds, keeps a 180 mm sphere around the head free of triangles and checks both eye positions for surrounding geometry. It probes along the three axes in both directions and samples four image diagonals per eye. These probes can miss small holes. Verify the recorded camera poses and rendered images after capture.
+
+An unsupported viewpoint moves to the nearest available floor-grid location at the same height and orientation. If no location works or the object arc would need changing, the planner stops. The original `texturePass` measurements describe the proposed route. See `replay.json` under `meshGuard.adjustments` for the changed indices and positions in STAGE metres. See `MeshPathTest` in [test_supplement_path.py](test_supplement_path.py) for the clearance, visibility, invalid mesh and replay checks.
+
+To reproduce the prior 116-view route with the original positions, use the unchecked callback in a separate directory.
 
 ```python
 from supplement_path import full_path as path, matrix
 ```
 
-The default `from supplement_path import path, matrix` still requests only 16 additional views. The full callback requests all 116 from scratch in this order.
+The default `from supplement_path import path, matrix` still requests only 16 additional views. Both full callbacks request 116 views in the following order, with position adjustments only when using `mesh_path`.
 
 | View index | Coverage |
 | --- | --- |
@@ -37,7 +47,7 @@ The default `from supplement_path import path, matrix` still requests only 16 ad
 | 88–99 | Overlapping arc aimed at an object, or a lateral sweep when no suitable target exists |
 | 100–115 | Low orbit, replaced in rooms taller than 5 m by twelve upper-wall and four ceiling views |
 
-The planner writes the requested pass ranges to `replay.json` and target metadata to `arc.json`. A null target indicates a sweep. The harness must record the actual OpenXR poses, calibration and both eye images. Keep the new capture separate from the fixed 72-view training inputs and 16-view supplement. Run `python3 -B test_supplement_path.py` to check both presets on CPU.
+The planner writes the requested pass ranges to `replay.json` and target metadata to `arc.json`. A null target indicates a sweep. The harness must record the actual OpenXR poses, calibration and both eye images. Keep the new capture separate from the fixed 72-view training inputs and 16-view supplement. Run `python3 -B test_supplement_path.py` to check all three presets on CPU.
 
 ## Game Room and high-ceiling variants
 
