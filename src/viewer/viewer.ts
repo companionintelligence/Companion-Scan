@@ -1125,9 +1125,14 @@ function initRenderer(): void {
       clearSelection()
       // Home in 3D: a tap on a room's dots picks the room, and one on empty floor puts the rooms back (A24).
       if (HOME_VIEW_ON) pickHomeRoom(homeRoomAt(ndx, ndy))
-      // On a computer a click on another room's dots goes there. Empty floor only lets go of what was selected.
-      const room = DESK_ON ? homeRoomAt(ndx, ndy) ?? elsewhere : null
-      if (room && room !== homePicked) goToRoom(room)
+      // On a computer a click on another room's dots goes there. Empty floor only lets go of what was selected. A scan in
+      // no room has no room to go to, so a click on its dots picks the scan, as its row in the list does.
+      const dots = DESK_ON ? homeScanAt(ndx, ndy) : null
+      if (dots?.room === NO_ROOM_ID) openScan(dots.scanId)
+      else {
+        const room = DESK_ON ? dots?.room ?? elsewhere : null
+        if (room && room !== homePicked) goToRoom(room)
+      }
     }
   })
 }
@@ -1265,6 +1270,11 @@ function initWorldScene(): void {
   spaceViews.reset(false)
   openedRow = null
   clearLabels()
+  // The rooms' names stand over the scans dropped here. The next place's are drawn once its scans are (deskReady), and a
+  // place with none to draw never gets there. A place opened whole doesn't keep the corner of the one left either.
+  for (const label of homeLabels) label.el.remove()
+  homeLabels = []
+  if (DESK_ON && homePicked === null) document.getElementById('room-here')!.hidden = true
   loadedScans.clear()
   scanItems.clear()
   // Loads queued for the Place being replaced must not run behind the new scene's loads.
@@ -10212,11 +10222,11 @@ function viewRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
 function scansBox(scanIds: readonly string[]): Box | null {
   const box = percentileBox(pointsOf(scanIds))
   if (box) return box
-  // A scan with surfaces and no dots.
+  // A scan with surfaces and no dots. Its geometry only: the camera path, frustums and photos hang under its root too.
   const all = new THREE.Box3()
   for (const id of scanIds) {
     const loaded = loadedScans.get(id)
-    if (loaded?.loaded) all.union(new THREE.Box3().setFromObject(loaded.root))
+    if (loaded?.loaded) all.union(scanGeometryBounds(loaded.root))
   }
   return all.isEmpty() ? null : { min: all.min.toArray(), max: all.max.toArray() }
 }
@@ -10228,13 +10238,19 @@ function roomStandsOn(scanIds: readonly string[]): string[] {
   return linedUp.length > 0 ? linedUp : scanIds.slice(0, 1)
 }
 
-/** Where a room's plate goes: the middle of its dots. In the editor it stays over its scan while that is moved. */
+/**
+ * Where a room's plate goes: the middle of its dots. In the editor it stays over its scan while that is moved: the first
+ * one the room stands on, so a newer scan not yet lined up doesn't take the name away from where the room is.
+ */
 function plateAt(scanIds: readonly string[]): (() => THREE.Vector3 | null) | null {
-  const box = scansBox(HOME_VIEW_ON ? scanIds : scanIds.slice(0, 1))
+  const stands = roomStandsOn(scanIds)
+  const on = scanIds.find((id) => stands.includes(id)) ?? scanIds[0]!
+  // The phone's Home in 3D names a room over its dots and leaves one with none unnamed.
+  const box = HOME_VIEW_ON ? percentileBox(pointsOf(scanIds)) : scansBox([on])
   if (!box) return null
   const middle = new THREE.Vector3((box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2)
   if (HOME_VIEW_ON) return () => middle
-  const loaded = loadedScans.get(scanIds[0]!)!
+  const loaded = loadedScans.get(on)!
   const inScan = loaded.root.worldToLocal(middle.clone())
   return () => (scanRendered(loaded) ? loaded.root.localToWorld(middle.copy(inScan)) : null)
 }
@@ -10328,17 +10344,23 @@ function dimHomePoints(cloud: THREE.Points, dim: boolean): void {
 
 /** The drawn room whose dots are nearest along a tap's ray, or null for a tap on empty floor. */
 function homeRoomAt(ndx: number, ndy: number): string | null {
+  return homeScanAt(ndx, ndy)?.room ?? null
+}
+
+/** The nearest dots along a tap's ray: the drawn room and the scan they are of, or null for a tap on empty floor. */
+function homeScanAt(ndx: number, ndy: number): { room: string, scanId: string } | null {
   if (!camera) return null
   const raycaster = new THREE.Raycaster()
   raycaster.params.Points = { threshold: 0.05 }
   aimRay(raycaster, ndx, ndy, camera)
-  let best: { id: string, distance: number } | null = null
+  let best: { room: string, scanId: string, distance: number } | null = null
   for (const { room, scanIds } of viewRooms()) {
-    const clouds = scanIds.flatMap((scanId) => loadedScans.get(scanId)?.points ?? [])
-    const hit = raycaster.intersectObjects(clouds, false)[0]
-    if (hit && (!best || hit.distance < best.distance)) best = { id: room.id, distance: hit.distance }
+    for (const scanId of scanIds) {
+      const hit = raycaster.intersectObjects(loadedScans.get(scanId)?.points ?? [], false)[0]
+      if (hit && (!best || hit.distance < best.distance)) best = { room: room.id, scanId, distance: hit.distance }
+    }
   }
-  return best?.id ?? null
+  return best && { room: best.room, scanId: best.scanId }
 }
 
 /** Rooms this far from the newest one are not part of the home's picture: a scan's place by GPS can be streets away. */
@@ -10348,10 +10370,12 @@ const HOME_REACH_M = 40
 function placeBox(): Box | null {
   const rooms = deskRooms()
   const newest = [...homeRooms()].sort((a, b) => (b.scannedAt ?? 0) - (a.scannedAt ?? 0)).find((room) => rooms.some((entry) => entry.room.id === room.id))
-  const boxes = rooms.flatMap(({ room, scanIds }) => {
-    const box = scansBox(room.id === NO_ROOM_ID ? scanIds : roomStandsOn(scanIds))
+  // Scans in no room lie anywhere, so each is near the newest room or not by itself: one box round them all could reach
+  // streets and still have its middle at home.
+  const boxes = rooms.flatMap(({ room, scanIds }) => (room.id === NO_ROOM_ID ? scanIds.map((id) => [id]) : [roomStandsOn(scanIds)]).flatMap((ids) => {
+    const box = scansBox(ids)
     return box ? [{ id: room.id, box, x: (box.min[0] + box.max[0]) / 2, z: (box.min[2] + box.max[2]) / 2 }] : []
-  })
+  }))
   const middle = boxes.find((entry) => entry.id === newest?.id) ?? boxes[0]
   if (!middle) return null
   const near = boxes.filter((entry) => Math.hypot(entry.x - middle.x, entry.z - middle.z) <= HOME_REACH_M).map((entry) => entry.box)
