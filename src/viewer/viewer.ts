@@ -10181,6 +10181,8 @@ interface Doing {
   room: string | null
   ghost: boolean
   from: Picked | null
+  /** The photo a thing's move was started from, which Cancel opens again. */
+  photo: { scanId: string; frameId: string } | null
   /** The room the one being lined up lies over, which Match fits it to. */
   neighbour: string | null
   /** Whether Plan was on. */
@@ -10467,10 +10469,10 @@ function startMove(): void {
   const node = pickedThing()?.node
   const scan = node ? scanForObject(node) : null
   if (!node || !scan || !floorHandles || doing) return
-  const onPhoto = photoInventory.openPhoto !== null
+  const onPhoto = photoInventory.openPhoto
   doing = {
     kind: 'move', name: viewThingOf(node).name, scanId: scan.manifest.scanId, scale0: loadedTransforms.get(node)?.scale?.x ?? node.scale.x,
-    room: homePicked, ghost: false, from: picked, neighbour: null, plan: planOn,
+    room: homePicked, ghost: false, from: picked, photo: onPhoto ? { scanId: onPhoto.scanId, frameId: onPhoto.frameId } : null, neighbour: null, plan: planOn,
   }
   setMeasuring(null)
   setAddToolActive(false)
@@ -10502,7 +10504,7 @@ function startLineUp(scanId: string): void {
   // The other rooms are what it is lined up with.
   goToRoom(null, false)
   selectScan(scanId, false)
-  doing = { kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, neighbour: null, plan: planOn }
+  doing = { kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, photo: null, neighbour: null, plan: planOn }
   setPlan(true, false)
   stitch.setSeeThrough(scanId, true)
   floorHandles.show()
@@ -10556,6 +10558,7 @@ function endMove(how: 'back' | 'leave'): void {
 function cancelMove(): void {
   const ended = doing
   endMove('back')
+  if (ended?.photo) photoInventory.show(ended.photo.scanId, ended.photo.frameId)
   if (ended?.kind !== 'lineup') return
   goToRoom(ended.room, false)
   if (ended.from === 'scan') openScan(ended.scanId, false)

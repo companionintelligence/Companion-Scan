@@ -50,6 +50,45 @@ test('Escape that ends a move on a computer is Cancel, and on a phone leaves the
   assert.deepEqual(ended(false, null), [], 'Move mode left with no move under way')
 })
 
+test('a move started from a photo opens the photo again on Cancel, as Escape does on a computer', () => {
+  const calls: string[] = []
+  const sofa = { scale: { x: 1 } }
+  const photoInventory = {
+    openPhoto: { scanId: 'scan-a', frameId: 'kf-00003' } as { scanId: string; frameId: string } | null,
+    close() { this.openPhoto = null },
+    show(scanId: string, frameId: string) {
+      this.openPhoto = { scanId, frameId }
+      calls.push(`photo ${frameId} of ${scanId}`)
+    },
+  }
+  const { startMove, cancelMove } = new Function(
+    'pickedThing', 'scanForObject', 'floorHandles', 'photoInventory', 'viewThingOf', 'loadedTransforms', 'setMeasuring', 'setAddToolActive',
+    'faceThing', 'moveMode', 'closeSheets', 'updateTransformReadout', 'drawPicked', 'goToRoom', 'openScan', 'calls',
+    `let doing = null, picked = 'thing', homePicked = null, planOn = false
+    function endMove(how) {
+      if (!doing) return
+      calls.push('end ' + how)
+      doing = null
+    }
+    ${viewerFunction('startMove')}
+    ${viewerFunction('cancelMove')}
+    return { startMove, cancelMove }`,
+  )(
+    () => ({ node: sofa, row: null }), () => ({ manifest: { scanId: 'scan-a' } }), { show: () => {} }, photoInventory, () => ({ name: 'Sofa' }), new Map(),
+    () => {}, () => {}, () => calls.push('faced'), { enter: () => {} }, () => {}, () => {}, () => {}, () => {}, () => {}, calls,
+  ) as { startMove(): void; cancelMove(): void }
+
+  startMove()
+  assert.equal(photoInventory.openPhoto, null, 'the photo makes way for the move')
+  cancelMove()
+  assert.deepEqual(calls, ['faced', 'end back', 'photo kf-00003 of scan-a'])
+  photoInventory.openPhoto = null
+  calls.length = 0
+  startMove()
+  cancelMove()
+  assert.deepEqual(calls, ['end back'], 'one started in the view stays there')
+})
+
 test('a Thing removed from its row hides its object in the row\'s scan, as a removal in the view does', async () => {
   const patches: unknown[] = []
   const world = {
