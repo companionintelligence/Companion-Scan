@@ -11120,8 +11120,9 @@ function typing(event: KeyboardEvent): boolean {
   return Boolean((event.target as Element | null)?.closest?.('input, textarea, select, [contenteditable], [role="dialog"], dialog'))
 }
 
-// Escape goes back one step: the open menu, the tool, what is picked, the photo, then the room. The menus and the tools have
-// their own listeners and a tool has switched itself off by the time the last one hears the key. So what is on is read first.
+// Escape goes back one step: the open menu, the tool, what is picked, the photo, Plan, then the room. The menus and the
+// tools have their own listeners and a tool has switched itself off by the time the last one hears the key. So what is on
+// is read first.
 let escapeIsFree = false
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return
@@ -11130,6 +11131,7 @@ window.addEventListener('keydown', (event) => {
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !escapeIsFree || event.defaultPrevented || !DESK_ON || panels.letGo()) return
   if (pickedPage() !== null) letGoOfPicked()
+  else if (planOn) setPlan(false)
   else if (homePicked !== null) goToRoom(null)
 })
 

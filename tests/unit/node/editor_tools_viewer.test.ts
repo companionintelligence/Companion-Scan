@@ -184,6 +184,27 @@ test('Plan\'s walls follow a scan that is moved, on each frame while Plan is on'
   assert.ok(loop.indexOf('planView.frame()') < loop.indexOf('renderer.render('), 'before the frame is drawn')
 })
 
+test('Esc leaves Plan once nothing is picked, before it leaves the room', () => {
+  const press = (state: { picked: boolean; planOn: boolean; room: string | null }): string[] => {
+    const did: string[] = []
+    let handler: ((event: { key: string; defaultPrevented: boolean }) => void) | undefined
+    const window = { addEventListener: (_type: string, listener: typeof handler) => { handler = listener } }
+    new Function('window', 'escapeIsFree', 'DESK_ON', 'panels', 'pickedPage', 'letGoOfPicked', 'planOn', 'setPlan', 'homePicked', 'goToRoom',
+      viewerStatement("window.addEventListener('keydown', (event) => {\n  if (event.key !== 'Escape' || !escapeIsFree"),
+    )(
+      window, true, true, { letGo: () => false },
+      () => (state.picked ? 'thing' : null), () => did.push('let go'),
+      state.planOn, (on: boolean) => did.push(`plan ${on}`),
+      state.room, (room: string | null) => did.push(`room ${room}`),
+    )
+    handler!({ key: 'Escape', defaultPrevented: false })
+    return did
+  }
+  assert.deepEqual(press({ picked: true, planOn: true, room: 'kitchen' }), ['let go'])
+  assert.deepEqual(press({ picked: false, planOn: true, room: 'kitchen' }), ['plan false'])
+  assert.deepEqual(press({ picked: false, planOn: false, room: 'kitchen' }), ['room null'])
+})
+
 // ─── The top bar ─────────────────────────────────────────────────────────────
 
 test('with sign-in off, More loses its way to the Account menu with the menu', async () => {
