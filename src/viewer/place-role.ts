@@ -17,6 +17,16 @@ export function mayWith(role: MemberRole): PlaceMay {
   return role === 'owner' || role === 'editor' ? 'edit' : role === 'commenter' ? 'comment' : 'look'
 }
 
+/**
+ * What a link's token says before the server answers. The server makes every member's token `<role>-<uuid>`
+ * (`createWorldMembers` in server/main.ts, server/world/world_members.ts), so the page can tell from its address. Any other
+ * token, or none, says nothing and leaves everything in until the world's answer.
+ */
+export function mayFromToken(token: string | null): PlaceMay {
+  const role = /^(owner|editor|commenter|viewer|scanner)-/.exec(token ?? '')?.[1] as MemberRole | undefined
+  return role ? mayWith(role) : 'edit'
+}
+
 /** What this page's link may do, from the world it opened: everything for a page opened with no link of its own. */
 export function mayFromLink(members: ReadonlyArray<Pick<WorldMember, 'role' | 'token'>>, token: string | null): PlaceMay {
   const own = token ? members.find((member) => member.token === token) : undefined

@@ -124,7 +124,7 @@ import { createPickedPanel, type PickedPanel } from './picked-panel.ts'
 import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
 import { createTagMenu, type TaggedThing, type TagMenu } from './tag-menu.ts'
 import { drawPlaceMenu, placeMenuView } from './place-menu'
-import { mayFromLink, mayFromShare, type PlaceMay } from './place-role'
+import { mayFromLink, mayFromShare, mayFromToken, type PlaceMay } from './place-role'
 import { createGeoPlacementMap } from './geo-placement-map'
 import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
@@ -443,10 +443,24 @@ function scanFileUrl(path: string): string {
   return withAccessToken(scanFilePath(path, scanAccess()))
 }
 
-/** What this page's person may do in the place (./place-role.ts) and the place it was found out for. */
-let may: PlaceMay = 'edit'
+/**
+ * What this page's person may do in the place (./place-role.ts) and the place it was found out for. Until the world
+ * answers, a link's own token says it: a link that can only look or comment is shown nothing it can't use while the
+ * place loads. A page with no link's token starts at everything, as a server that lets anyone edit gives it.
+ */
+let may: PlaceMay = mayFromToken(accessToken)
 let mayIn: string | null = null
 const canEdit = (): boolean => may === 'edit'
+
+/** The top bar's pill and the body's `data-may`, which leaves out the controls marked `data-edit` in viewer.html. */
+function drawMay(): void {
+  if (canEdit()) delete document.body.dataset['may']
+  else document.body.dataset['may'] = may
+  const pill = document.getElementById('bar-role')!
+  pill.hidden = canEdit()
+  pill.textContent = (may === 'comment' ? SHARED_ROLE_WORDS.commenter : SHARED_ROLE_WORDS.viewer) ?? ''
+}
+drawMay()
 
 /**
  * Takes what may be done here: the top bar says it, the controls marked `data-edit` in viewer.html go by the body's
@@ -455,11 +469,7 @@ const canEdit = (): boolean => may === 'edit'
 function setMay(next: PlaceMay): void {
   const changed = next !== may
   may = next
-  if (canEdit()) delete document.body.dataset['may']
-  else document.body.dataset['may'] = may
-  const pill = document.getElementById('bar-role')!
-  pill.hidden = canEdit()
-  pill.textContent = (may === 'comment' ? SHARED_ROLE_WORDS.commenter : SHARED_ROLE_WORDS.viewer) ?? ''
+  drawMay()
   drawBarSignIn()
   if (!changed) return
   if (!canEdit()) {

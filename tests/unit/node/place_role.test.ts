@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { mayFromLink, mayFromShare, mayWith } from '../../../src/viewer/place-role.ts'
+import { mayFromLink, mayFromShare, mayFromToken, mayWith } from '../../../src/viewer/place-role.ts'
 import { detailsInWords } from '../../../src/viewer/object-details.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -38,6 +38,21 @@ function fn(source: string, name: string): string {
 
 test('an owner and an editor change a place, a commenter adds notes and the rest look', () => {
   assert.deepEqual((['owner', 'editor', 'commenter', 'viewer', 'scanner'] as const).map(mayWith), ['edit', 'edit', 'comment', 'look', 'look'])
+})
+
+test('a link\'s token says its role before the server answers: the server makes each one `<role>-<uuid>`', () => {
+  const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e'
+  assert.deepEqual((['owner', 'editor', 'commenter', 'viewer', 'scanner'] as const).map((role) => mayFromToken(`${role}-${uuid}`)), ['edit', 'edit', 'comment', 'look', 'look'])
+  assert.equal(mayFromToken(''), 'edit', 'a page with no link of its own')
+  assert.equal(mayFromToken('some-other-key'), 'edit', 'a token that says nothing')
+  assert.equal(mayFromToken(`Viewer-${uuid}`), 'edit')
+  assert.match(read('server/main.ts'), /token: `\$\{role\}-\$\{crypto\.randomUUID\(\)\}`/, 'what the server makes')
+  // The page starts there, and the top bar and `data-may` say it before the world has loaded.
+  const viewer = read('src/viewer/viewer.ts')
+  assert.match(viewer, /\nlet may: PlaceMay = mayFromToken\(accessToken\)\n/)
+  assert.match(viewer, /\n\}\ndrawMay\(\)\n/)
+  assert.match(fn(viewer, 'drawMay'), /document\.body\.dataset\['may'\] = may/)
+  assert.match(fn(viewer, 'setMay'), /may = next\n {2}drawMay\(\)/)
 })
 
 test('a link\'s role is its own member\'s, the one whose token the server left in the world', () => {
