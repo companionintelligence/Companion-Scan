@@ -161,8 +161,8 @@ function cameraFailureVerdict(reason: string | undefined, appShell = isNativeShe
 /**
  * How the camera frame is mapped onto the canvas.
  *
- * `contain` sizes the canvas to the CAMERA's aspect and centres it, so the
- * whole sensor frame is on screen with bars on two sides. `cover` sizes the
+ * `contain` sizes the canvas to the CAMERA's aspect, keeping the whole sensor
+ * frame visible. The scanner leaves one band for the walk controls. `cover` sizes the
  * canvas to the viewport and lets the engine crop the frame to fill it — the
  * full-bleed look, and what this file did unconditionally before 2026-08-25.
  *
@@ -488,6 +488,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   /** CSS box we last claimed on the canvas, as `style.width`/`style.height`. */
   private _cssWidth = ''
   private _cssHeight = ''
+  private _cssMargin = 'auto'
   /** Viewport-change listener, held so `stop()` can remove it. */
   private _onViewportChange: (() => void) | null = null
   /** The canvas `start()` was given, so `stop()` can release its inline size. */
@@ -709,9 +710,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
    *     rendered image on its way to the screen. See `_claimCanvasBox()` —
    *     three.js fights us for these two properties.
    *
-   * `margin: auto` against index.html's `position: fixed; inset: 0` centres the
-   * letterbox: with all four insets 0 and a definite width/height, auto margins
-   * absorb the slack on both axes (CSS 2.1 §10.3.7), so the bars split evenly.
+   * Against index.html's `position: fixed; inset: 0`, auto margins centre the
+   * image. The scanner pins the top or left margin to zero so all spare space
+   * on that axis joins the controls, leaving the other axis centred.
    */
   private _fitCanvas(canvas: HTMLCanvasElement): void {
     const dpr = window.devicePixelRatio || 1
@@ -721,7 +722,22 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
 
     let cssW = viewW
     let cssH = viewH
+    this._cssMargin = 'auto'
     if (this._fit === 'contain' && frameAspect > 0) {
+      if (canvas.matches?.('.page-scan #camerafeed')) {
+        // Read the inset only when fitting a new feed or viewport. The hot
+        // onUpdate path below only needs the cached CSS box.
+        const landscape = viewW > viewH
+        const inset = window.getComputedStyle(canvas).getPropertyValue(landscape ? '--scan-safe-right' : '--scan-safe-bottom')
+        const safe = Math.max(0, Number.parseFloat(inset) || 0)
+        if (landscape) {
+          cssW -= Math.min(viewW * 0.46, (viewH < 520 ? 292 : 260) + safe)
+          this._cssMargin = 'auto auto auto 0px'
+        } else {
+          cssH -= Math.min(viewH * 0.45, 266 + safe)
+          this._cssMargin = '0px auto auto'
+        }
+      }
       // Fit inside: the axis that would overflow is the one we shrink.
       //
       // `frameAspect` is taken as the frame's aspect AS DISPLAYED: the documented
@@ -731,8 +747,8 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
       // `[8thwall][aspect]` log while the phone is upright — this letterboxes to a
       // small sideways box. That is the signal to fall back to `?camerafit=cover`
       // and fix the orientation handling, not to nudge the numbers here.
-      if (viewW / viewH > frameAspect) cssW = viewH * frameAspect
-      else cssH = viewW / frameAspect
+      if (cssW / cssH > frameAspect) cssW = cssH * frameAspect
+      else cssH = cssW / frameAspect
     }
 
     // Round the DRAWING BUFFER first and derive the CSS box back from it, so
@@ -753,6 +769,10 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     this._cssWidth = `${bufW / dpr}px`
     this._cssHeight = `${bufH / dpr}px`
     this._claimCanvasBox(canvas)
+    // CSSOM rounds fractional dimensions (e.g. 446 / 3 becomes 148.667px).
+    // Cache its inline serialization so onUpdate doesn't rewrite them every tick.
+    this._cssWidth = canvas.style.width
+    this._cssHeight = canvas.style.height
   }
 
   /**
@@ -793,7 +813,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     if (!this._cssWidth) return
     if (canvas.style.width !== this._cssWidth) canvas.style.width = this._cssWidth
     if (canvas.style.height !== this._cssHeight) canvas.style.height = this._cssHeight
-    if (canvas.style.margin !== 'auto') canvas.style.margin = 'auto'
+    if (canvas.style.margin !== this._cssMargin) canvas.style.margin = this._cssMargin
   }
 
   /**
@@ -802,11 +822,11 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
    * onVideoSizeChange, onDeviceOrientationChange) — they overlap, and the
    * cheapest way to be right is to accept all of them and ignore repeats.
    */
-  private _noteFrameSize(canvas: HTMLCanvasElement, w?: number, h?: number): void {
-    if (!w || !h || !Number.isFinite(w) || !Number.isFinite(h)) return
-    if (w === this._videoW && h === this._videoH) return
-    this._videoW = w
-    this._videoH = h
+  private _noteFrameSize(canvas: HTMLCanvasElement, w?: number, h?: number, rotated = false): void {
+    if (w && h && Number.isFinite(w) && Number.isFinite(h) && (w !== this._videoW || h !== this._videoH)) {
+      this._videoW = w
+      this._videoH = h
+    } else if (!rotated) return
     this._fitCanvas(canvas)
   }
 
@@ -929,8 +949,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
           // (https://8thwall.org/docs/api/engine/camerapipelinemodule/ondeviceorientationchange),
           // so re-fit against the new viewport regardless, and accept a corrected frame
           // size from onVideoSizeChange whenever one arrives.
-          self._noteFrameSize(canvas, args.videoWidth, args.videoHeight)
-          self._fitCanvas(canvas)
+          self._noteFrameSize(canvas, args.videoWidth, args.videoHeight, true)
         },
         // Called when the canvas changes size, which can be after something else
         // (three.js, through the renderer the Threejs module configured) has
@@ -958,7 +977,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
           if (self._cameraFeed.active) self._offerCameraFrame(args)
           // Backstop for the CSS box. onCanvasSizeChange above should already
           // have restored it, but that relies on this module's hooks running
-          // after XR8.Threejs's; two string comparisons a frame buy
+          // after XR8.Threejs's; comparing inline styles each frame buys
           // independence from that assumption, and a wrong CSS box is a
           // silently mis-scaled preview rather than an error.
           self._claimCanvasBox(canvas)

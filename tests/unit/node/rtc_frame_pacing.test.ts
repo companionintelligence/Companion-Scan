@@ -52,7 +52,12 @@ test('first point burst is immediate, a huge chunk is bounded, closed peers keep
 test('use only actual camera bands, respecting both edges and fallback during startup', () => {
   const portrait = { left: 0, top: 164, width: 393, height: 524 }
   assert.equal(cameraBands(portrait, 393, 852).layout, 'rows')
-  assert.equal(cameraBands({ ...portrait, top: 10 }, 393, 852).layout, 'overlay')
+  assert.equal(cameraBands({ ...portrait, top: 10 }, 393, 852).layout, 'bottom')
+  assert.equal(cameraBands({ ...portrait, top: 10, height: 670 }, 393, 852).layout, 'overlay')
+  assert.equal(cameraBands({ left: 44, top: 0, width: 492, height: 369 }, 900, 390).layout, 'right')
+  assert.equal(cameraBands({ left: 0, top: 0, width: 1152, height: 720 }, 1280, 720).layout, 'overlay')
+  assert.equal(cameraBands({ left: 120, top: 24, width: 580, height: 772 }, 820, 1100).layout, 'bottom')
+  assert.equal(cameraBands({ left: 0, top: 130, width: 600, height: 520 }, 960, 780).layout, 'right')
   assert.equal(cameraBands({ left: 160, top: 0, width: 960, height: 720 }, 1280, 720).layout, 'sides')
   assert.equal(cameraBands({ left: 168, top: 220, width: 0, height: 0 }, 390, 845).layout, 'overlay')
 })

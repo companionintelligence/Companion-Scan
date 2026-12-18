@@ -270,7 +270,7 @@ test.describe('native AR runtime', () => {
         await expect(page.locator('#camera-hud')).toHaveAttribute('data-layout', layout)
         const overlaps = () => page.evaluate(() => {
           const image = document.querySelector('#camerafeed')!.getBoundingClientRect()
-          const controls = [...document.querySelectorAll('#camera-hud :is(.fp-cam-top, .fp-coach, .fp-cam-panel, .fp-sync-shortcut, .fp-cam-well, #capture-btn)')]
+          const controls = [...document.querySelectorAll('#camera-hud :is(.fp-cam-top, .fp-coach, .fp-cam-panel, .fp-sync-shortcut, .fp-cam-well, #capture-btn, #infer-dialog.visible)')]
           const boxes = controls.map(el => ({ el, box: el.getBoundingClientRect() })).filter(c => c.box.height && c.box.width)
           const issues: string[] = []
           for (const { el, box } of boxes) {
@@ -284,10 +284,27 @@ test.describe('native AR runtime', () => {
         await expect.poll(overlaps).toEqual([])
       }
       await check('rows')
+      // A move without a resize must also update the HUD, including the aiming guide.
+      await page.locator('#camerafeed').evaluate(canvas => canvas.style.setProperty('--ar-native-y', '10px'))
+      await check('bottom')
+      const panel = page.locator('#camera-hud .fp-cam-panel')
+      await expect(panel).toHaveCSS('width', '136px')
+      // Stand in for a server action that finishes before any photo result.
+      await page.locator('#infer-dialog').evaluate(dialog => {
+        dialog.querySelector('#infer-dialog-body')!.textContent = 'Room measured'
+        dialog.classList.add('visible')
+      })
+      await expect(panel).toBeHidden()
+      await check('bottom')
+      await page.locator('#infer-dialog-body').click()
+      await expect(page.locator('#infer-dialog')).toBeVisible()
+      await page.locator('#infer-dialog-close').click()
+      await expect(panel).toBeVisible()
       await page.screenshot({ path: info.outputPath('phone-camera.png') })
       await page.locator('.fp-sync-shortcut').click()
       await expect(page.locator('.fp-sync-place')).toBeVisible()
-      await check('rows')
+      await check('bottom')
+      await expect(page.locator('#camera-hud .fp-floor-guide')).toHaveCSS('top', '10px')
       await page.locator('.fp-cam-cancel').click()
       await expect(page.locator('#stop-scan-btn')).toBeVisible()
       await page.setViewportSize({ width: 1440, height: 900 })
@@ -295,10 +312,18 @@ test.describe('native AR runtime', () => {
         for (const [k, v] of Object.entries({ x: 120, y: 0, w: 1200, h: 900 })) canvas.style.setProperty('--ar-native-' + k, v + 'px')
       })
       await check('sides')
+      await page.locator('#camerafeed').evaluate(canvas => canvas.style.setProperty('--ar-native-x', '0px'))
+      await check('right')
+      await expect(panel).toHaveCSS('width', '216px')
       await page.screenshot({ path: info.outputPath('wide-camera.png') })
+      await page.setViewportSize({ width: 852, height: 393 })
       await page.locator('#camerafeed').evaluate(canvas => {
-        canvas.style.setProperty('--ar-native-x', '0px')
-        canvas.style.setProperty('--ar-native-w', '1440px')
+        for (const [k, v] of Object.entries({ x: 0, y: 0, w: 524, h: 393 })) canvas.style.setProperty('--ar-native-' + k, v + 'px')
+      })
+      await check('right')
+      await expect(panel).toHaveCSS('width', '148px')
+      await page.locator('#camerafeed').evaluate(canvas => {
+        canvas.style.setProperty('--ar-native-w', '852px')
       })
       await expect(page.locator('#camera-hud')).toHaveAttribute('data-layout', 'overlay')
     })

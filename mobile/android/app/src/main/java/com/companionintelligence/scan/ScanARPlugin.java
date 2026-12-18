@@ -18,10 +18,14 @@ import android.provider.Settings;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Size;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
 
 import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -106,6 +110,8 @@ public class ScanARPlugin extends Plugin {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private GLSurfaceView glView;
+    private int[] cameraRect;
+    private float cameraAspect;
     private volatile ScanARRenderer renderer;
     private Session session;
     /** The depth setting the running session was started with. Refused depth is never started, so it is also what runs. */
@@ -525,7 +531,9 @@ public class ScanARPlugin extends Plugin {
                 int webWidth = web.getWidth() > 0 ? web.getWidth() : metrics.widthPixels;
                 int webHeight = web.getHeight() > 0 ? web.getHeight() : metrics.heightPixels;
                 float aspect = portraitAspect(image);
-                int[] fitted = containedPixels(webWidth, webHeight, aspect);
+                Insets safe = webInsets(web, webWidth, webHeight);
+                int[] fitted = ScanARRules.cameraRect(webWidth, webHeight, aspect, metrics.density,
+                    safe.left, safe.top, safe.right, safe.bottom);
 
                 GLSurfaceView view = new GLSurfaceView(getContext());
                 view.setEGLContextClientVersion(2);
@@ -535,8 +543,11 @@ public class ScanARPlugin extends Plugin {
                 // Only after setRenderer, which makes the GL thread. Called before it, setRenderMode throws, the start fails
                 // and the app falls back to the web runtime.
                 view.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
-                view.setX(fitted[0]);
-                view.setY(fitted[1]);
+                // Layout can offset either sibling (padding or RTL). The reported rect is web-local.
+                view.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+                    v.setX(web.getX() + fitted[0]);
+                    v.setY(web.getY() + fitted[1]);
+                });
                 ViewGroup parent = (ViewGroup) web.getParent();
                 parent.addView(view, 0, new ViewGroup.LayoutParams(fitted[2], fitted[3]));
                 // The GL loop runs only while the activity is in front. resumeAR() and pauseAR() keep it so.
@@ -552,8 +563,10 @@ public class ScanARPlugin extends Plugin {
                 web.setBackgroundColor(Color.TRANSPARENT);
 
                 glView = view;
+                cameraRect = fitted;
+                cameraAspect = aspect;
                 session = created;
-                call.resolve(startResult(fitted, aspect));
+                call.resolve(startResult());
             } catch (UnavailableException e) {
                 call.reject("ARCore could not create a session: " + e.getMessage());
             } catch (Exception e) {
@@ -562,16 +575,11 @@ public class ScanARPlugin extends Plugin {
         });
     }
 
-    private JSObject startResult() {
-        if (glView == null) {
-            return new JSObject();
-        }
-        int[] fitted = { (int) glView.getX(), (int) glView.getY(), glView.getWidth(), glView.getHeight() };
-        return startResult(fitted, glView.getHeight() > 0 ? (float) glView.getWidth() / glView.getHeight() : 1f);
-    }
-
     /** The rect is sent in CSS pixels. The WebView maps one CSS pixel to one density-independent pixel. */
-    private JSObject startResult(int[] fitted, float aspect) {
+    private JSObject startResult() {
+        // A second start can arrive before the surface's first layout.
+        int[] fitted = cameraRect;
+        if (fitted == null) return new JSObject();
         float density = getContext().getResources().getDisplayMetrics().density;
         JSObject rect = new JSObject();
         rect.put("x", fitted[0] / density);
@@ -580,7 +588,7 @@ public class ScanARPlugin extends Plugin {
         rect.put("height", fitted[3] / density);
         JSObject result = new JSObject();
         result.put("rect", rect);
-        result.put("cameraAspect", aspect);
+        result.put("cameraAspect", cameraAspect);
         return result;
     }
 
@@ -599,6 +607,7 @@ public class ScanARPlugin extends Plugin {
         ScanARRenderer current = renderer;
         Session currentSession = session;
         glView = null;
+        cameraRect = null;
         renderer = null;
         session = null;
         sessionOrigin = null;
@@ -807,17 +816,19 @@ public class ScanARPlugin extends Plugin {
         return (float) Math.min(width, height) / Math.max(width, height);
     }
 
-    /** The largest rect of the given aspect that fits inside the WebView, centred: {x, y, width, height} in pixels. */
-    static int[] containedPixels(int boundsWidth, int boundsHeight, float aspect) {
-        float width = boundsWidth;
-        float height = width / aspect;
-        if (height > boundsHeight) {
-            height = boundsHeight;
-            width = height * aspect;
-        }
-        int w = Math.round(width);
-        int h = Math.round(height);
-        return new int[] { (boundsWidth - w) / 2, (boundsHeight - h) / 2, w, h };
+    /** Capacitor may already have padded the window. Reserve only bars overlapping the WebView. */
+    private static Insets webInsets(WebView web, int width, int height) {
+        WindowInsetsCompat window = ViewCompat.getRootWindowInsets(web);
+        if (window == null) return Insets.NONE;
+        Insets bars = window.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+        View root = web.getRootView();
+        int[] position = new int[2];
+        web.getLocationInWindow(position);
+        return Insets.of(
+            Math.max(0, bars.left - position[0]),
+            Math.max(0, bars.top - position[1]),
+            Math.max(0, bars.right - (root.getWidth() - position[0] - width)),
+            Math.max(0, bars.bottom - (root.getHeight() - position[1] - height)));
     }
 
     private static void chooseHighestResCameraConfig(Session session) {
