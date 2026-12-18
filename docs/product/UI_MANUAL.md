@@ -396,9 +396,17 @@ From a link that can only look or comment the editor leaves out what that person
 or **Can comment** where Share is. **Sign in** stands where Account is if nobody has signed in. Move, Add a thing,
 Rename, Remove, Line up, Scan, Share, Place settings and every field that saves are not there. What a thing is known to be
 is written out under More details. The plan, Find, Measure, Show and the photos stay. Notes stay for a link that can
-comment. The role is in the server's answer (`members` of the Place, then `GET /worlds/<slug>/share`,
-`src/viewer/place-role.ts`; `tests/mock-editor-roles.spec.ts`). A server that doesn't say leaves everything in and
-refuses a save as before.
+comment. A scan's Advanced keeps what it shows (Map Quality, the world GLB, the LingBot-Map and splat switches, the floor
+plan with Show on Plan) without what starts a job. An external splat loaded from an address is shown in that window only.
+The role is in the link's token as soon as the page opens, then in the server's answer (`members` of the Place, then
+`GET /worlds/<slug>/share`, `src/viewer/place-role.ts`; `tests/mock-editor-roles.spec.ts`). A server that doesn't say
+leaves everything in.
+
+The server refuses what such a link sends to the Place's own routes (`/worlds/<slug>/...`): a thing's changes and their
+undo, jobs, a note from a link that can only look, the scene graph and the share links. The Place's name, type, address,
+rooms, structure and location, deleting it, a scan's room and deleting a scan go to `/projects/...` and
+`DELETE /scans/<file>`, which ask for no role. Where sign-in is on they want a signed-in account, which a link alone
+hasn't got. Where it is off they take the request from anybody, so only the editor leaves those controls out.
 
 ### 10.1 Top bar
 

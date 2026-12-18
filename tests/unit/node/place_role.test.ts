@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { mayFromLink, mayFromShare, mayFromToken, mayWith } from '../../../src/viewer/place-role.ts'
+import { canEditPlace } from '../../../src/project/place-list.ts'
 import { detailsInWords } from '../../../src/viewer/object-details.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -38,6 +39,13 @@ function fn(source: string, name: string): string {
 
 test('an owner and an editor change a place, a commenter adds notes and the rest look', () => {
   assert.deepEqual((['owner', 'editor', 'commenter', 'viewer', 'scanner'] as const).map(mayWith), ['edit', 'edit', 'comment', 'look', 'look'])
+})
+
+test('who may change a place is the phone\'s rule, asked of the link\'s role', () => {
+  for (const role of ['owner', 'editor', 'commenter', 'viewer', 'scanner'] as const) {
+    assert.equal(mayWith(role) === 'edit', canEditPlace({ access: { owned: false, role } }), role)
+  }
+  assert.match(fn(read('src/viewer/place-role.ts'), 'mayWith'), /canEditPlace\(\{ access: \{ owned: false, role \} \}\)/)
 })
 
 test('a link\'s token says its role before the server answers: the server makes each one `<role>-<uuid>`', () => {
@@ -168,4 +176,13 @@ test('a scan\'s Advanced keeps what it shows for a link that can only look, with
     'btn-splat-train', 'splat-detect-prompt', 'btn-splat-detect',
   ]
   for (const id of jobs) assert.equal(edit.get(id), true, id)
+})
+
+test('the server\'s part is said as it is: the routes that ask for a role and the ones that ask for none', () => {
+  for (const path of ['src/viewer/place-role.ts', 'docs/product/UI_MANUAL.md']) {
+    const text = read(path).replace(/\s+/g, ' ')
+    assert.doesNotMatch(text, /refuses a save as before|still refuses what isn't allowed/, path)
+    assert.match(text, /`\/worlds\/[^`]*`/, path)
+    assert.match(text, /`\/projects\/\.\.\.` and `DELETE \/scans\/[^`]+`, which ask for no role/, path)
+  }
 })

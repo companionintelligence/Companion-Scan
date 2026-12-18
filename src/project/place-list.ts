@@ -64,8 +64,11 @@ export async function listPlaces(
   }
 }
 
-/** Whether this account can change a place and scan into it: its own, or one shared with it to edit. */
-export function canEditPlace(place: Project): boolean {
+/**
+ * Whether this account can change a place and scan into it: its own, or one shared with it to edit. The editor asks it of a
+ * link's role too (src/viewer/place-role.ts).
+ */
+export function canEditPlace(place: Pick<Project, 'access'>): boolean {
   return !place.access || place.access.owned || place.access.role === 'editor' || place.access.role === 'owner'
 }
 
