@@ -185,6 +185,8 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
     })
     const apply = element('button', 'ed-btn is-line is-small', `Apply${suffix}`)
     apply.type = 'button'
+    // Apply and Check with photos write: the editor leaves them out for a link that can't change the Place (setMay, ./viewer.ts).
+    apply.dataset['edit'] = ''
     apply.disabled = busy.has(jobId)
     apply.title = 'Moves this scan as shown. The original calibration is kept.'
     apply.addEventListener('click', () => {
@@ -297,6 +299,7 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
     if (!applied && result.sfm?.status === 'skipped' && result.sfm.reason === 'not-needed' && host.queuePhotoCheck) {
       const ask = element('button', 'ed-btn is-line is-small', 'Check with photos')
       ask.type = 'button'
+      ask.dataset['edit'] = ''
       ask.disabled = busy.has(jobId)
       ask.title = 'Also compares this scan\'s camera photos with the earlier scan\'s, which takes longer.'
       ask.addEventListener('click', () => {

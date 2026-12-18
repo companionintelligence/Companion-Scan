@@ -211,7 +211,7 @@
             <button type="button" id="btn-room-home" class="ed-btn is-text is-small" title="The whole place (Esc)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg><span id="room-here-place">Home</span></button>
             <strong id="room-here-name"></strong>
             <span id="room-here-apart" hidden></span>
-            <button type="button" id="room-here-do" class="ed-btn is-line is-small" hidden></button>
+            <button type="button" id="room-here-do" class="ed-btn is-line is-small" data-edit hidden></button>
           </div>
 
           <div id="viewer-placeholder">
@@ -346,7 +346,7 @@
               <div class="ed-fold-body">
                   <div class="ed-say">
                     View a trained Gaussian-splat asset (.ply/.spz/.splat/.ksplat, or a .glb with KHR_gaussian_splatting) alongside your scans.
-                    One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.
+                    <span data-edit>One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.</span>
                   </div>
                   <div class="ed-join">
                     <input class="ci-input" type="text" id="splat-url-input" placeholder="https://…/scene.spz"
@@ -717,7 +717,7 @@
                 </div>
               </details>
               <div id="splat-alignment-warning" class="ed-say" role="status" hidden></div>
-              <details class="ed-fold" id="scan-advanced" data-edit>
+              <details class="ed-fold" id="scan-advanced">
                 <summary><span class="ed-row-words"><span class="ed-row-title">Advanced</span><span class="ed-row-sub">The engines, the single steps and the queue.</span></span></summary>
                 <div class="ed-fold-body">
                   <div class="ed-part" id="quality-section">
@@ -732,13 +732,13 @@
                       <div class="quality-verdict-headline" id="quality-verdict-headline"></div>
                       <div class="quality-verdict-detail" id="quality-verdict-detail"></div>
                     </div>
-                    <div class="quality-next" id="quality-next" hidden></div>
+                    <div class="quality-next" id="quality-next" data-edit hidden></div>
                     <div class="quality-processing" id="quality-processing" role="status" aria-live="polite" hidden>
                       <span class="quality-spinner" aria-hidden="true"></span>
                       <span id="quality-processing-text"></span>
                     </div>
                   </div>
-                  <div class="ed-part" id="guided-section">
+                  <div class="ed-part" id="guided-section" data-edit>
                     <div class="ed-part-name">Guided processing</div>
                     <div class="ed-say">Choose a step for this scan. Originals and existing layers stay intact.</div>
                     <div class="ed-say job-target" id="job-target-guided" hidden></div>
@@ -754,7 +754,7 @@
                     </div>
                     <div class="ed-say" id="processing-flow-status" role="status" aria-live="polite" hidden></div>
                   </div>
-                  <details class="ed-fold" id="queue-section">
+                  <details class="ed-fold" id="queue-section" data-edit>
                     <summary><span class="ed-row-words"><span class="ed-row-title">Advanced queue</span><span class="ed-row-sub">Run an individual job when you need a specific artifact.</span></span></summary>
                     <div class="ed-fold-body">
                     <select class="ci-select" id="job-type" aria-label="Processing job">
@@ -833,14 +833,14 @@
                     <div class="ed-plan-file" id="floor-plan-preview" hidden>
                       <img id="floor-plan-preview-img" alt="Floor plan of the selected scan" />
                     </div>
-                    <div class="ed-say job-target" id="job-target-plan" hidden></div>
-                    <div class="ed-pair">
+                    <div class="ed-say job-target" id="job-target-plan" data-edit hidden></div>
+                    <div class="ed-pair" data-edit>
                       <button class="ed-btn is-line" id="btn-floor-plan" aria-describedby="job-target-plan">Generate floor plan</button>
                     </div>
                     <button class="ed-btn is-line" id="btn-floor-plan-map" type="button">Show on Plan</button>
                     </div>
                   </details>
-                  <details class="ed-fold" id="sensenova-section">
+                  <details class="ed-fold" id="sensenova-section" data-edit>
                     <summary><span class="ed-row-words"><span class="ed-row-title">SenseNova Vision</span><span class="ed-row-sub">Reconstruct or understand keyframed scan imagery.</span></span></summary>
                     <div class="ed-fold-body">
                     <div id="sensenova-status" class="ed-say">
@@ -868,10 +868,10 @@
                       Select a scan to see its photoreal splat, or build one with “Train splat” below.
                     </div>
                     <div id="splat-layer-stats" class="ed-say"></div>
-                    <div class="ed-say job-target" id="job-target-splat" hidden></div>
+                    <div class="ed-say job-target" id="job-target-splat" data-edit hidden></div>
 
                     <!-- The macOS desktop app's own solve of the scan's captured session (src/viewer/mac-splat-panel.ts). -->
-                    <div id="mac-splat" role="group" aria-labelledby="mac-splat-title" hidden>
+                    <div id="mac-splat" role="group" aria-labelledby="mac-splat-title" data-edit hidden>
                       <div class="ed-part-name" id="mac-splat-title">On this Mac</div>
                       <div id="mac-splat-status" class="ed-say" role="status" aria-live="polite"></div>
                       <progress id="mac-splat-progress" max="1" value="0" aria-label="Solve progress" hidden
@@ -896,7 +896,7 @@
                       </div>
                     </div>
 
-                    <div class="ed-pair">
+                    <div class="ed-pair" data-edit>
                       <button class="ed-btn is-line" id="btn-splat-train" aria-describedby="job-target-splat">Train splat</button>
                     </div>
 
@@ -909,7 +909,7 @@
                     <div id="splat-detect-status" class="ed-say">
                       Detect objects in the trained splat with an open-vocabulary prompt.
                     </div>
-                    <div class="ed-join">
+                    <div class="ed-join" data-edit>
                       <input class="ci-input" type="text" id="splat-detect-prompt" placeholder="sofa, chair, table, tv, lamp"
                         />
                       <button class="ed-btn is-line" id="btn-splat-detect" aria-describedby="job-target-splat">Detect</button>
@@ -935,15 +935,15 @@
             </section>
             <section class="ed-page" id="picked-place" aria-labelledby="picked-title" hidden>
               <div class="ed-page-top"></div>
-              <button class="ed-row is-link" id="place-name" type="button"><span class="ed-row-words"><span class="ed-row-title">Name</span><span class="ed-row-sub" id="place-name-now"></span></span></button>
-              <label class="ed-line" for="place-kind"><span>Type</span><select class="ci-select" id="place-kind"></select></label>
-              <button class="ed-row is-link" id="place-address" type="button"><span class="ed-row-words"><span class="ed-row-title">Address</span><span class="ed-row-sub" id="place-address-now"></span></span></button>
+              <button class="ed-row is-link" id="place-name" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Name</span><span class="ed-row-sub" id="place-name-now"></span></span></button>
+              <label class="ed-line" for="place-kind" data-edit><span>Type</span><select class="ci-select" id="place-kind"></select></label>
+              <button class="ed-row is-link" id="place-address" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Address</span><span class="ed-row-sub" id="place-address-now"></span></span></button>
               <details class="ed-fold" id="georeference-section">
                 <summary><span class="ed-row-words"><span class="ed-row-title">On the map</span><span class="ed-row-sub" id="place-map-now"></span></span></summary>
                 <div class="ed-fold-body georef-body">
                     <div id="georef-status" class="ed-say" aria-live="polite"></div>
                     <div id="georef-earlier-frame" class="ed-say" hidden></div>
-                    <button id="georef-place-on-map" class="ed-btn is-line" type="button" hidden>Place on map</button>
+                    <button id="georef-place-on-map" class="ed-btn is-line" type="button" data-edit hidden>Place on map</button>
                     <label class="catalogue-field"><span>Latitude</span><input class="ci-input" id="georef-lat" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
                     <label class="catalogue-field"><span>Longitude</span><input class="ci-input" id="georef-lng" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
                     <label class="catalogue-field"><span>Heading, degrees from true north</span><input class="ci-input" id="georef-heading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="georef-heading-help" /></label>
@@ -957,21 +957,21 @@
                     <datalist id="georef-geoid-models"><option value="EGM2008"></option><option value="EGM96"></option><option value="GEOID18"></option><option value="OSGM15"></option></datalist>
                     <div id="georef-height-note" class="ed-say" aria-live="polite" hidden></div>
                     <div id="georef-claim" class="ed-say" aria-live="polite"></div>
-                    <button id="georef-estimate" class="ed-btn is-line" type="button" disabled>No scans have a compass estimate yet</button>
+                    <button id="georef-estimate" class="ed-btn is-line" type="button" data-edit disabled>No scans have a compass estimate yet</button>
                     <div id="georef-estimate-note" class="ed-say" hidden></div>
                     <div id="georef-replaces-confirmed" class="ed-say" hidden></div>
                     <div id="georef-old-scans" class="ed-say" hidden></div>
                     <div class="ed-stack">
-                      <button id="georef-save" class="ed-btn is-line" type="button">Save as approximate</button>
-                      <button id="georef-confirm" class="ed-btn is-line" type="button">Confirm location and heading</button>
+                      <button id="georef-save" class="ed-btn is-line" type="button" data-edit>Save as approximate</button>
+                      <button id="georef-confirm" class="ed-btn is-line" type="button" data-edit>Confirm location and heading</button>
                     </div>
                     <div id="georef-message" class="ed-say" aria-live="polite"></div>
                     <div class="ed-stack">
-                      <button id="georef-clear" class="ed-btn is-line" type="button" disabled>Clear location</button>
+                      <button id="georef-clear" class="ed-btn is-line" type="button" data-edit disabled>Clear location</button>
                     </div>
                   </div>
               </details>
-              <details class="ed-fold" id="place-bigger">
+              <details class="ed-fold" id="place-bigger" data-edit>
                 <summary><span class="ed-row-words"><span class="ed-row-title">Part of a bigger place</span><span class="ed-row-sub" id="place-bigger-now"></span></span></summary>
                 <div class="ed-fold-body">
                   <section id="project-hierarchy-editor" aria-label="Place hierarchy">
@@ -1006,7 +1006,7 @@
                   </section>
                 </div>
               </details>
-              <button class="ed-row is-link" id="place-rooms" type="button"><span class="ed-row-words"><span class="ed-row-title">Rooms and floors</span><span class="ed-row-sub" id="place-rooms-now"></span></span></button>
+              <button class="ed-row is-link" id="place-rooms" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Rooms and floors</span><span class="ed-row-sub" id="place-rooms-now"></span></span></button>
               <div class="ed-row" id="place-marks"><span class="ed-row-words"><span class="ed-row-title">Marks</span><span class="ed-row-sub" id="place-marks-now"></span></span></div>
               <details class="ed-fold" id="place-fixes">
                 <summary><span class="ed-row-words"><span class="ed-row-title">Suggested fixes</span><span class="ed-row-sub" id="place-fixes-now"></span></span></summary>

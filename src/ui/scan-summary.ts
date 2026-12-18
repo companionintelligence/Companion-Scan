@@ -22,6 +22,8 @@ export interface SavedScan {
   name: string
   /** Photos for 3D this phone still holds (../capture/held-frames.ts). */
   held: number
+  /** Object recognition exhausted its attempts on these photos. */
+  unlabelled?: number
 }
 
 const count = (n: number, word: string): string => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
@@ -36,7 +38,12 @@ export function tallyLine(tally: ScanTally): string {
 /** The toast over the page a save goes back to; null when the Finish sheet has said it all. */
 export function savedNews(saved: SavedScan): { message: string, kind: 'ok' | 'warn' } | null {
   const said = saved.where === 'uploaded' ? savedToast(saved.name) : ''
-  if (saved.held > 0) return { message: `${said ? `${said}. ` : ''}${heldPhotosLine(saved.held)}`, kind: 'warn' }
+  const warnings: string[] = []
+  if (saved.held > 0) warnings.push(heldPhotosLine(saved.held))
+  if (typeof saved.unlabelled === 'number' && saved.unlabelled > 0) {
+    warnings.push(`Couldn’t identify objects in ${count(saved.unlabelled, 'photo')}.`)
+  }
+  if (warnings.length) return { message: `${said ? `${said}. ` : ''}${warnings.join(' ')}`, kind: 'warn' }
   return said ? { message: said, kind: 'ok' } : null
 }
 

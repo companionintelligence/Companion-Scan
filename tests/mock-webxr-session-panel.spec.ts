@@ -36,7 +36,12 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     }).toBe(true)
     const first = await panel(page)
     // IWER advertises AR and VR. The headset panel also offers a tag for the room.
-    expect(first!.buttons.map((b) => b.action)).toEqual(['export', 'add-tag', 'toggle-scan', 'capture', 'finish-scan'])
+    expect(first!.buttons.map((b) => b.action)).toEqual(['more', 'things', 'finish-scan'])
+    await expect.poll(async () => (await panel(page))?.state.walk?.timer).toMatch(/^\d+:\d\d$/)
+    const coach = page.locator('#camera-hud .fp-coach-line')
+    await expect.poll(async () => (await panel(page))?.state.walk?.coach === (await coach.textContent())?.trim()).toBe(true)
+    await pressButton(page, 'more', 'controller')
+    expect((await panel(page))!.buttons.map((b) => b.action)).toEqual(['back', 'export', 'add-tag', 'toggle-scan', 'capture', 'finish-scan'])
     // A headset with no camera model: its keyframes carry the eyes' pose, and the panel says so.
     expect((first as never as { state: { pose: string } }).state.pose).toBe('pose: the eyes, no camera model set')
 
@@ -63,7 +68,7 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     await pressButton(page, 'consent-decline', 'controller')
     await expect.poll(async () => (await panel(page))?.state.mode, { timeout: 5_000 }).toBe('scan')
     await expect(page.locator('#keyframe-consent-allow')).toHaveCount(0)
-    expect((await panel(page))!.pressed).toEqual(['toggle-scan', 'consent-decline'])
+    expect((await panel(page))!.pressed).toEqual(['more', 'toggle-scan', 'consent-decline'])
 
     // A pinch is a select too.
     await pressButton(page, 'capture', 'hand')
@@ -85,6 +90,9 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     expect(after['stream-btn']).toBe(1)
     expect(after['capture-btn']).toBe(1)
 
+    await pressButton(page, 'back', 'hand')
+    await pressButton(page, 'things', 'hand')
+    await expect.poll(async () => (await panel(page))?.state.walk?.page).toBe('things')
     await pressButton(page, 'finish-scan', 'hand')
     await expect(finishSheet(page)).toBeVisible()
     await expect.poll(() => panel(page)).toBeNull()

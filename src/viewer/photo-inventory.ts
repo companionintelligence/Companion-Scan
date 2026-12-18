@@ -311,7 +311,6 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     const image = kept ?? el('img')
     if (!kept) {
       image.dataset['frame'] = frame.frameId
-      image.title = 'Click something with no name to add it'
       void host.photoUrl(frame.rgbUrl).then((url) => { image.src = url })
       image.addEventListener('click', (event) => {
         const box = stage.getBoundingClientRect()
@@ -322,6 +321,8 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       })
     }
     image.alt = `Photo ${index + 1} of ${scan.frames.length}`
+    // A click adds a thing only for somebody who may change the place: the rest are told which photo it is.
+    image.title = host.canEdit() ? 'Click something with no name to add it' : image.alt
 
     // The photo and a name where each thing it shows lands. The rest step back while one is picked.
     const picked = host.pickedId()

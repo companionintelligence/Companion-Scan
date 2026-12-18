@@ -51,13 +51,91 @@ back to the Hub and removes the link; restart the server after it.
 
 ## Where the captures go
 
-Each capture photo, and an object's picture when the editor asks for its details, goes to the Hub you picked. The Hub
+By default each capture photo and each close-up sent for description goes to the Hub you picked. The Hub
 may run the request on another Hub of its pool.
 
 The command asks for the key at the Hub's public address, or at its tailnet address when the public one does not answer
 as that Hub. Camera frames go to the tailnet address when that answers from this machine as the same Hub, so the
 pictures stay on your tailnet. Otherwise they go to the public address, and the command says that they will cross the
 internet. With `--url`, both the key and the captures use the address you give.
+
+## Faster feedback while walking
+
+Use these optional Scan **server** settings for a phone or WebXR client using server recognition. Restart the
+server and reopen the client after changing them. The client reads the capabilities once per server per page.
+[Queue tests](../../tests/unit/node/photo-recognition.test.ts) and [capture and save tests](../../tests/mock-native-ar.spec.ts)
+cover the client behavior.
+
+- For quick hints, set `SCAN_PREVIEW=nanodet`. This sends a second copy of the latest captured photo to the **same
+  Scan server**. Its CPU runs the bundled Quest detector locally. This request does not go to either Hub. The hint
+  expires, contributes nothing to the saved scene and may disagree with the detailed result. The native Quest app
+  already runs its own preview locally. For an unpackaged server, keep the model and license under
+  `meta/app/src/main/assets` or set `SCAN_NANODET_PATH` to a copy of that exact ONNX file. A missing or invalid
+  model leaves previews off. See [detector tests](../../tests/unit/server/nanodet.test.ts) and
+  [preview tests](../../tests/unit/node/preview.test.ts).
+- For a single Hub with several workers offering the **same** vision model, set `SCAN_INFERENCE_CONCURRENCY` to
+  the number of overlapping photos to allow, from 2 to 8. Invalid or unset values keep one request at a time
+  per client. The server enforces the opted-in limit across clients. Compact and on-device inference stay serial.
+  Verify the serving nodes in `cihub pool log` during a burst of public test images. The number of connected peers
+  alone does not establish capacity. Several photos can finish together. An individual photo still runs on one worker.
+- To **also** allow a second Hub and its paired workers to receive images, first obtain permission to share room
+  photos with those machines. Only use a Hub configured for trusted local inference. Create a dedicated
+  inference-scoped key there. Store it on the Scan server in a private, owner-readable file outside the web root
+  (mode 0600). Keep the original Hub link. For example, to use one primary and up to three additional slots, set
+
+```dotenv
+SCAN_PREVIEW=nanodet
+SCAN_INFERENCE_CONCURRENCY=4
+SCAN_BURST_HUB_URL=https://additional-hub.example/api/inference/pool
+SCAN_BURST_KEY_FILE=/run/secrets/scan-inference
+SCAN_BURST_MODEL=gemma4:e4b
+SCAN_BURST_MAX_EDGE=960
+```
+
+The optional `SCAN_BURST_MAX_EDGE` limits the longest side of a recognition copy sent to the extra Hub, in pixels
+(640–2048). Omit it to keep full resolution. Smaller copies can miss small objects. The saved photo, reconstruction
+inputs and close-up descriptions keep their original resolution. Quick hints use the scanner’s 0.45 confidence floor.
+
+When the primary is free it handles the next photo. While it is busy, overlapping photos can go to the second Hub.
+Close-up descriptions stay on the primary. Use the same tested model on both Hubs for consistent labels when possible.
+The extra Hub must list the exact configured tag. A failed probe leaves the primary in service. A quick inference
+failure retries on the primary. A late failure is surfaced so a second full generation cannot exceed the request
+deadline. The extra Hub is eligible to probe again after 30 seconds. See [routing tests](../../tests/unit/server/recognition_pool.test.ts).
+
+Verify `inferenceConcurrency` and, when enabled, `inferencePreview` on the signed-in
+`GET /capabilities?versions=0` response. Phone photo capture waits for results from each photo, including those that finish
+out of order. Keep the app open until saving finishes. To disable the second destination, remove its settings,
+reset the slot count to one and restart. Revoke that key on the second Hub separately. Disconnecting the primary
+Hub link does not revoke a manually provisioned key.
+
+## Quest keyframe recognition after Save
+
+Use `SCAN_QUEST_ENRICH=1` only when everyone using this Scan server has authorized the configured Ollama Hub
+and its paired workers to process their room photos. If the extra Hub is enabled, this includes that Hub and its
+workers. This is a server-wide setting. Keep it off on a shared install without that permission.
+
+- Open a fresh walk after enabling the setting. The Quest client identifies itself when it registers the walk.
+  Save returns with the headset's tags while recognition continues. A walk opened before opt-in stays excluded.
+- `SCAN_QUEST_ENRICH_MAX_FRAMES` sets the number of unique JPEGs per walk, evenly sampled in camera order.
+  The default is 32. Valid values are 1 through 2000. Each recognition copy is re-encoded without EXIF at
+  up to 960 pixels on the longest edge. The original image and capture log remain available for reconstruction.
+- With six total slots, at most four background images run at a time. Four to eight slots reserve two slots
+  for live requests. Two or three reserve one. A serial engine starts a background request only when idle.
+- Active walks take turns as slots open. Each image's result is saved as soon as it arrives. If one worker
+  is slow, the others keep processing photos. After a restart, only images missing from the checkpoint need
+  another request. See the [delayed image and restart tests](../../tests/unit/server/quest_enrichment.test.ts).
+- Poll `GET /sessions/:id` for `questEnrichment` counts and `frameTags`. Compare `processed`, `failed` and
+  `total` to see whether the sample completed. A completed request can return no additional labels.
+  Native boxes keep their order. Each image can hold up to eight boxes from the headset vocabulary, excluding people.
+  They are observations in the photo, without a measured position in the room.
+- If the Hub was unavailable and the result is `partial`, save the same walk again after recovery.
+  Failed images get another attempt. Successful results stay cached, including images with no labels.
+- A restart with enrichment enabled resumes pending work from the private session folder. To suspend this
+  processing, unset `SCAN_QUEST_ENRICH` and restart. A request already sent to a Hub cannot be recalled.
+  Deleting a walk removes its queue and drops late results.
+
+See the [signed-in Quest route tests](../../tests/unit/server/quest_enrichment.test.ts) and
+[pool capacity tests](../../tests/unit/server/recognition_pool.test.ts).
 
 ## What is kept
 

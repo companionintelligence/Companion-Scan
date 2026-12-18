@@ -335,6 +335,8 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   const lineUpButton = fpButton(doc, { label: HOME_VIEW_COPY.lineUp, kind: 'secondary', onClick: () => { if (notShownRoom) home?.lineUp(notShownRoom.id) } })
   lineUpButton.classList.add('is-small')
   lineUpButton.id = 'room-view-line-up'
+  // Left out by the body's `data-may` (public/styles/app.css), which the share route's answer can change after ready().
+  lineUpButton.dataset['edit'] = ''
   const notShownCard = h(doc, 'div', 'room-view-card room-view-not-shown is-glass', { id: 'room-view-not-shown', role: 'note', hidden: '' }, [notShownWords, lineUpButton])
   const roomCardWords = h(doc, 'p', 'room-view-card-text', { id: 'room-view-room-words' }, [''])
   let pickedRoom: HomeViewRoom | null = null
@@ -902,7 +904,6 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       if (home) {
         notShownRoom = home.notLinedUp()
         notShownCard.hidden = notShownRoom === null
-        lineUpButton.hidden = !host.canEdit()
         if (notShownRoom) notShownWords.textContent = notShown(notShownRoom.name)
       }
     },

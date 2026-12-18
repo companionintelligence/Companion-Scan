@@ -45,6 +45,27 @@ class AppSettingsTest {
 
     private fun settings(key: SecretKey = KEY) = AppSettings(context, AesGcmBox({ key }))
 
+    @Test fun firstLaunchOffersQrUntilSkippedOrCompleted() {
+        assertTrue(settings().offerPairingAtLaunch())
+        assertTrue(settings().offerPairingAtLaunch())
+        settings().finishWelcome()
+        assertFalse(settings().offerPairingAtLaunch())
+    }
+
+    @Test fun upgradedSignedInOrLocalInstallDoesNotReopenWelcomeOnLogout() {
+        val signed = settings()
+        signed.session = ShellSession(SESSION_TOKEN, SERVER, "ada@example.org")
+        assertFalse(settings().offerPairingAtLaunch())
+        signed.session = null
+        assertFalse(settings().offerPairingAtLaunch())
+        prefs.edit().clear().commit()
+        settings().recordLocalDataset = true
+        assertFalse(settings().offerPairingAtLaunch())
+        prefs.edit().clear().commit()
+        settings().serverAddress = SERVER
+        assertFalse(settings().offerPairingAtLaunch())
+    }
+
     /** The opens again AppSettings hands off the main thread (the tests run on it, as the panel's reads do), run by hand. */
     private val reopens = ArrayList<Runnable>()
 

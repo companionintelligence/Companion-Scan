@@ -30,3 +30,34 @@ node scripts/combine-simulator-field.mjs "$OUTPUT" "$FIELD"
 ```
 
 The field directory must contain `field.pt`, `metrics.json` (source path and hash per image, held-out PSNR), `geometry.json` (point count) and a `field-points.glb` with vertex colours and stage metadata. Keep the neural checkpoint for rendering. In `combined.glb`, select the second scene for the estimated density points. Many viewers initially display only the first scene. Do not take measurements from the neural point cloud.
+
+## Rehearse a Quest save from stereo captures
+
+Use the [stereo replay tool](../../scripts/meta-scene-replay.mjs) to compare a reconstruction that estimates its own poses with one that has OpenXR tracking. The inputs are recordings from a desktop passthrough probe. This command runs offline and creates a new private output directory. Keep the recordings, outputs and any trained models outside public assets and source control.
+
+```sh
+node scripts/meta-scene-replay.mjs "$CAPTURE" "$NEW_OUTPUT"
+```
+
+This mode requires both camera manifests, JPEGs in matching pairs, image SHA-256 values, increasing `xrPoseSampleTimeNs` per eye and both floor and ceiling contours. Use one uninterrupted static-scene survey per room. Hold the rig steady while recording each pair. Separation is measured in the left camera frame. The replay expects parallel cameras, a 40–90 mm lateral baseline and less than 1 mm off-axis drift. These limits describe the test rig. The reported time skew matters for scenes with moving subjects.
+
+| Output | Use |
+| --- | --- |
+| `sess-meta-raw/` | Feed the left JPEGs and numeric lens data to COLMAP. These records omit tracking. |
+| `sess-meta-posed/` | Feed the same JPEGs with calibrated OpenGL camera-to-world poses to Brush or a local Quest session test. |
+| `room.json` | Supply this as the `room` field of a posed Quest finalize request on an isolated test server. It contains the measured planes and any supported native global mesh. |
+| `expected.json` | Compare the derived plan, runtime object observations and camera references with pipeline outputs. Use original right-eye JPEGs to evaluate novel views. No right-eye bytes enter either session. |
+| `replay.json` | Inspect image counts, stereo baseline, maximum timing skew, floor area, ceiling height, planes and mesh triangles. |
+
+Use separate session directories for each trial. The two inputs share the same capture. Measuring a plan against those source planes checks conversion consistency. Assessing absolute accuracy requires independent measurements. Runtime object labels provide references, never detector predictions.
+
+### Repeat every recorded environment
+
+Keep the initial simulator environment list as `rooms.json`. Each room lives in a subdirectory named for its environment with spaces removed. Save the current environment list to `env.json` at image capture and to `bounds/env.json` at scene measurement. The command reads the same list format that `metavr xrsim env list --format json` prints. Each room must also include the probe's `complete.json` with `name` equal to the subdirectory, `samples` equal to the pose count and `uniqueJPEGs` equal to twice that number.
+
+```sh
+node scripts/meta-scene-replay.mjs --all "$CAPTURE_ROOT" "$NEW_SUITE"
+node --test tests/unit/node/meta_scene_replay.test.ts
+```
+
+A successful batch produces `suite.json` and one replay directory per environment. A missing room, stale selection, corrupt image, invalid mesh or receipt mismatch fails the batch. The [regression tests](../../tests/unit/node/meta_scene_replay.test.ts) use generated stereo images, exercise Scan's Brush dataset reader and Quest validators, and check that a failed replay leaves earlier outputs intact.

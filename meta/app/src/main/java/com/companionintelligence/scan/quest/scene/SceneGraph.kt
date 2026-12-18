@@ -54,6 +54,8 @@ data class SceneSnapshot(
     val cameraPose: RigidPose,
     val intrinsics: PinholeIntrinsics,
     val nodes: List<SceneNode>,
+    /** Separate from this photo's detections. Live-only, confirmed markers in the current STAGE. */
+    val anchors: List<SceneAnchor> = emptyList(),
 ) {
     /**
      * A direction from the optical centre in Spatial scene axes. Reproject into the same photo
@@ -82,7 +84,13 @@ class SceneGraph {
     private var nextId = 1L
     private var live: SceneSnapshot? = null
     private var saved: List<SceneSnapshot> = emptyList()
-    private data class Track(val node: SceneNode, val time: Long, val origin: Vec3)
+    private data class Track(
+        val node: SceneNode,
+        val time: Long,
+        val origin: Vec3,
+        val reference: Bearing,
+        val anchor: SceneAnchor?,
+    )
     private val tracks = mutableMapOf<Long, Track>()
 
     @Synchronized
@@ -150,10 +158,12 @@ class SceneGraph {
             if (corners.size != 4) return@mapNotNull null
             SceneNode(0L, tag.label, tag.confidence, box, center, frozen(corners))
         }
-        if (previous?.epoch != epoch) tracks.clear()
-        val nodes = associate(observed, timestampNs, camera.position)
+        if (previous == null || previous.epoch != epoch || timestampNs - previous.timestampNs > LIVE_NS) {
+            tracks.clear()
+        }
+        val nodes = associate(observed, timestampNs, camera)
         val frame = SceneSnapshot(timestampNs, epoch, head, camera, intrinsics, frozen(nodes))
-        live = frame
+        live = frame.copy(anchors = frozen(tracks.values.mapNotNull { it.anchor }))
         val last = saved.firstOrNull()
         if (nodes.isNotEmpty() && (last == null || timestampNs - last.timestampNs >= HISTORY_STEP_NS)) {
             saved = frozen(listOf(frame) + saved.take(19))
@@ -164,10 +174,18 @@ class SceneGraph {
      * Compare unit bearings, so head rotation alone leaves the match unchanged. Chord length
      * approximates the angle for small differences. Use the apparent box radius for the gate,
      * reject large translation and size changes, then match each track and detection at most once.
-     * Missing observations remain eligible briefly, but never render as current boxes.
+     * Only a second sighting can create a visible marker. A confirmed multi-view centre
+     * can be re-identified from another viewpoint, even after turning away and coming back.
      */
-    private fun associate(observed: List<SceneNode>, now: Long, origin: Vec3): List<SceneNode> {
-        tracks.values.removeAll { now - it.time > TRACK_NS || (origin - it.origin).length() > 0.8 }
+    private fun associate(observed: List<SceneNode>, now: Long, camera: RigidPose): List<SceneNode> {
+        val origin = camera.position
+        tracks.values.removeAll {
+            when {
+                it.anchor == null -> now - it.time > TRACK_NS || (origin - it.origin).length() > .8
+                !it.anchor.estimated -> now - it.time > GUIDE_NS || (origin - it.origin).length() > .8
+                else -> false
+            }
+        }
         fun radius(node: SceneNode) = node.cornerRays.maxOf { (it - node.centerRay).length() }
         data class Match(val index: Int, val id: Long, val cost: Double)
         val matches = mutableListOf<Match>()
@@ -176,10 +194,16 @@ class SceneGraph {
             for ((id, track) in tracks) {
                 val old = track.node
                 if (old.label != node.label) continue
-                val before = radius(old)
+                val anchor = track.anchor?.takeIf { it.estimated }
+                val expected = if (anchor != null) (anchor.center - origin).unit() ?: continue else old.centerRay
+                val before = if (anchor == null) radius(old) else {
+                    val distance = (anchor.center - origin).length()
+                    radius(old) * (anchor.center - track.origin).length() / distance.coerceAtLeast(.1)
+                }
                 if (minOf(size, before) < 0.4 * maxOf(size, before)) continue
-                val offset = (old.centerRay - node.centerRay).length()
-                val gate = (0.6 * (size + before)).coerceIn(0.035, 0.24)
+                val offset = (expected - node.centerRay).length()
+                val gate = if (anchor != null) (0.4 * (size + before)).coerceIn(.04, .16)
+                    else (0.6 * (size + before)).coerceIn(.035, .24)
                 if (offset <= gate) matches += Match(index, id, offset + 0.25 * abs(size - before))
             }
         }
@@ -192,17 +216,32 @@ class SceneGraph {
             val id = if (matched[i] == 0L) nextId++ else matched[i]
             node.copy(id = id)
         }
-        for (node in nodes) tracks[node.id] = Track(node, now, origin)
-        // Even pathological input cadence cannot grow the table without bound.
+        for (node in nodes) {
+            val track = tracks[node.id]
+            val reference = track?.reference ?: Bearing(origin, node.centerRay)
+            val anchor = if (track == null) null else reference.resolve(node, camera, track.anchor)
+            tracks[node.id] = Track(node, now, origin, reference, anchor)
+        }
+        // Cap both scene geometry and candidate memory. A flood of single-frame false
+        // positives cannot evict a confirmed box or reshuffle the other render slots.
+        if (tracks.size > MAX_ANCHORS) {
+            val confirmed = tracks.values.filter { it.anchor != null }
+            if (confirmed.size > MAX_ANCHORS) {
+                confirmed.sortedBy { it.time }.take(confirmed.size - MAX_ANCHORS).forEach { tracks.remove(it.node.id) }
+            }
+        }
         if (tracks.size > 32) {
-            for (track in tracks.values.sortedBy { it.time }.take(tracks.size - 32)) tracks.remove(track.node.id)
+            tracks.values.filter { it.anchor == null }.sortedBy { it.time }
+                .take(tracks.size - 32).forEach { tracks.remove(it.node.id) }
         }
         return nodes
     }
 
-    private companion object {
-        const val LIVE_NS = 1_200_000_000L
-        const val TRACK_NS = 2_500_000_000L
-        const val HISTORY_STEP_NS = 1_000_000_000L
+    internal companion object {
+        const val MAX_ANCHORS = 12
+        private const val GUIDE_NS = 5_000_000_000L
+        private const val LIVE_NS = 1_200_000_000L
+        private const val TRACK_NS = 2_500_000_000L
+        private const val HISTORY_STEP_NS = 1_000_000_000L
     }
 }

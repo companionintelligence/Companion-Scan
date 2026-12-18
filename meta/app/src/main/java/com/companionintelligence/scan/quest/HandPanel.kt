@@ -89,6 +89,9 @@ class HandPanelFollower(private val panelHeight: Double) {
     private var lastTrackedMs = Long.MIN_VALUE / 2
     private var holdFrom: Vec3? = null
     private var inFront = false
+    private var dock: Dock? = null
+
+    private enum class Dock { QR, RECORDING, REVIEW }
 
     /** Where the panel is now (null before the first placement), for the position log. */
     val current: RigidPose? get() = pose
@@ -96,6 +99,7 @@ class HandPanelFollower(private val panelHeight: Double) {
     /** Starts over: the next update places the panel afresh (after a recenter, say). */
     fun reset() {
         pose = null
+        dock = null
         holdFrom = null
         inFront = false
     }
@@ -105,8 +109,45 @@ class HandPanelFollower(private val panelHeight: Double) {
      * over is, and [pressingHand] where the hand that presses it is (the stylus, when one is set); each is null when that
      * hand is not tracked. [dtS] is the time since the last frame, in seconds.
      */
-    fun update(nowMs: Long, dtS: Double, head: RigidPose, panelHand: Vec3?, pressingHand: Vec3?, pairing: Boolean = false): RigidPose? {
+    fun update(nowMs: Long, dtS: Double, head: RigidPose, panelHand: Vec3?, pressingHand: Vec3?, pairing: Boolean = false,
+        readingQr: Boolean = false, recording: Boolean = false, review: Boolean = false,
+    ): RigidPose? {
+        val forward = head.rotation.rotate(Vec3.Z)
+        val hand = panelHand?.minus(head.position)
+        // Controllers are often resting on a desk or hanging out of sight. Keep Stop accessible.
+        val reachable = hand != null && hand.length() in 0.23..0.85 &&
+            (hand + Vec3.Y * (panelHeight / 2 + HandPanelPlacement.LIFT)).let {
+                it.dot(forward) > 0.83 * it.length()
+            }
+        val mode = when {
+            readingQr -> Dock.QR
+            review -> Dock.REVIEW
+            recording && !reachable -> Dock.RECORDING
+            else -> null
+        }
+        if (mode != dock) {
+            reset()
+            dock = mode
+        }
         val current = pose
+        if (mode != null) {
+            // Follow a tilted gaze as well as yaw. QR uses only the bottom strip, below the code.
+            val right = head.rotation.rotate(Vec3.X)
+            val up = head.rotation.rotate(Vec3.Y)
+            val offset = when (mode) {
+                Dock.QR -> forward * 0.67 - up * 0.23
+                Dock.RECORDING -> forward * 0.65 - right * 0.24 - up * 0.21
+                Dock.REVIEW -> forward * 0.65 - up * 0.12
+            }
+            val centre = head.position + offset
+            val next = RigidPose(centre, HandPanelPlacement.facing(centre, head.position))
+            // Room decisions and Stop hold still for a pointing hand. Use a smaller dead zone
+            // while reading a QR so the guidance strip cannot drift over a low screen.
+            val tolerance = if (mode == Dock.QR) 0.065 else 0.22
+            if (current != null && (current.position - centre).length() < tolerance) return null
+            pose = next
+            return next
+        }
         // A resting controller can be on a desk or behind the wearer. Keep sign-in
         // steady below the sight line, recentering only after a substantial move.
         if (pairing) {

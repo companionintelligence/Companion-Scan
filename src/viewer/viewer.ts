@@ -124,7 +124,7 @@ import { createPickedPanel, type PickedPanel } from './picked-panel.ts'
 import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
 import { createTagMenu, type TaggedThing, type TagMenu } from './tag-menu.ts'
 import { drawPlaceMenu, placeMenuView } from './place-menu'
-import { mayFromLink, mayFromShare, type PlaceMay } from './place-role'
+import { mayFromLink, mayFromShare, mayFromToken, type PlaceMay } from './place-role'
 import { createGeoPlacementMap } from './geo-placement-map'
 import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
@@ -444,10 +444,24 @@ function scanFileUrl(path: string): string {
   return withAccessToken(scanFilePath(path, scanAccess()))
 }
 
-/** What this page's person may do in the place (./place-role.ts) and the place it was found out for. */
-let may: PlaceMay = 'edit'
+/**
+ * What this page's person may do in the place (./place-role.ts) and the place it was found out for. Until the world
+ * answers, a link's own token says it: a link that can only look or comment is shown nothing it can't use while the
+ * place loads. A page with no link's token starts at everything, as a server that lets anyone edit gives it.
+ */
+let may: PlaceMay = mayFromToken(accessToken)
 let mayIn: string | null = null
 const canEdit = (): boolean => may === 'edit'
+
+/** The top bar's pill and the body's `data-may`, which leaves out the controls marked `data-edit` in viewer.html. */
+function drawMay(): void {
+  if (canEdit()) delete document.body.dataset['may']
+  else document.body.dataset['may'] = may
+  const pill = document.getElementById('bar-role')!
+  pill.hidden = canEdit()
+  pill.textContent = (may === 'comment' ? SHARED_ROLE_WORDS.commenter : SHARED_ROLE_WORDS.viewer) ?? ''
+}
+drawMay()
 
 /**
  * Takes what may be done here: the top bar says it, the controls marked `data-edit` in viewer.html go by the body's
@@ -456,11 +470,7 @@ const canEdit = (): boolean => may === 'edit'
 function setMay(next: PlaceMay): void {
   const changed = next !== may
   may = next
-  if (canEdit()) delete document.body.dataset['may']
-  else document.body.dataset['may'] = may
-  const pill = document.getElementById('bar-role')!
-  pill.hidden = canEdit()
-  pill.textContent = (may === 'comment' ? SHARED_ROLE_WORDS.commenter : SHARED_ROLE_WORDS.viewer) ?? ''
+  drawMay()
   drawBarSignIn()
   if (!changed) return
   if (!canEdit()) {
@@ -469,6 +479,8 @@ function setMay(next: PlaceMay): void {
   }
   refreshPanel()
   schedulePicked()
+  // An empty place was drawn with what the link said. The share route's answer comes after it.
+  if (world?.scans.length === 0) showNoScans()
 }
 
 /** Who can only look and isn't signed in has Sign in where Account is: their own account may do more here. */
@@ -478,6 +490,9 @@ function drawBarSignIn(): void {
   const account = document.getElementById('account-menu')
   // Its other entries, a code for another browser, are in the menu alone.
   if (account) account.hidden = on && !document.getElementById('editor-pair')
+  // In a narrow window More opens Account (./editor-layout.ts): with no menu to open it goes too.
+  const more = document.querySelector<HTMLElement>('#rest-menu [data-opens="account-menu"]')
+  if (more) more.hidden = !account || account.hidden
 }
 
 /** An app signs in through the system browser. A web page goes to the server's sign-in and comes back. */
@@ -505,6 +520,7 @@ async function refreshAccountChip(): Promise<void> {
       accountState = 'off'
       chip.remove()
       if (!isNativeShell()) document.getElementById('account-menu')!.remove()
+      drawBarSignIn()
       return
     }
     // Keep both account actions separate from Place links, which can also show QR codes.
@@ -1717,9 +1733,8 @@ async function loadWorldProject(): Promise<void> {
     }
     refreshExpectedAnchorPins()
     nameThePage(scopedWorld.name)
-    if (scopedWorld.scans.length === 0) {
-      showPlaceholder('No scans here yet', canEdit() ? 'Scan a room with your phone or headset, and it appears here.' : 'Scans made of this place appear here.', canEdit() ? { label: 'Scan this Place', icon: 'camera', run: openScanner } : undefined)
-    } else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
+    if (scopedWorld.scans.length === 0) showNoScans()
+    else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
 
     buildScanList(scopedWorld.scans)
     stitch?.refresh()
@@ -1750,10 +1765,8 @@ async function loadWorldProject(): Promise<void> {
     } else if (asked && query.get('edit') === '1') pickPage('scan')
     scanToPickAgain = null
 
-    if (scopedWorld.scans.length === 0) {
-      roomView?.failed('No scans here yet. Scan a room with your phone or headset, and it appears here.')
-      return
-    }
+    // showNoScans, above, has said so in the view, the list of scans and the phone's 3D view.
+    if (scopedWorld.scans.length === 0) return
 
     const results = await Promise.allSettled(scopedWorld.scans.map(scan => enqueueScanLoad(scan, scene!)))
     if (gen !== worldGen) return
@@ -1805,6 +1818,22 @@ function showPlaceholder(text: string, hint: string, action?: { label: string; i
   button.querySelector('span')!.textContent = action.label
   button.addEventListener('click', action.run)
   placeholder.appendChild(button)
+}
+
+/** What an empty place says under "No scans here yet": how to fill it, to somebody who may, and what comes, to the rest. */
+function noScansHint(): string {
+  return canEdit() ? 'Scan a room with your phone or headset, and it appears here.' : 'Scans made of this place appear here.'
+}
+
+/**
+ * A place with no scans says so, in the view, the list of scans and the phone's 3D view. Somebody who may change it has Scan
+ * this Place under that.
+ */
+function showNoScans(): void {
+  if (canEdit()) showPlaceholder('No scans here yet', noScansHint(), { label: 'Scan this Place', icon: 'camera', run: openScanner })
+  else showPlaceholder('No scans here yet', noScansHint())
+  setText('scan-list-empty', `No scans here yet. ${noScansHint()}`)
+  roomView?.failed(`No scans here yet. ${noScansHint()}`)
 }
 
 function openScanner(): void {
@@ -2442,7 +2471,7 @@ function buildScanList(scans: ScanManifest[]): void {
 
   if (scans.length === 0) {
     listEl.innerHTML = `
-      <p id="scan-list-empty" class="ed-say">No scans here yet. Scan a room with your phone or headset, and it appears here.</p>`
+      <p id="scan-list-empty" class="ed-say">No scans here yet. ${noScansHint()}</p>`
     // A Place with no scans has no banner to show: the last Place's must not stay on the screen.
     frameReference.sync()
     return
@@ -5219,7 +5248,10 @@ async function addSplat(source: SplatSource, from: { typed?: string; kept?: Plac
   }
   if (kept) keptSplatRows.delete(kept.targetId)
   renderSplatList()
-  if (kept || !keep) {
+  if (!kept && !canEdit()) {
+    // Keeping it writes to the Place, which this link may not: it is shown to this window alone.
+    setSplatStatus('Shown in this window only: this link can\'t keep anything in the Place.')
+  } else if (kept || !keep) {
     setSplatStatus(source.kind === 'file'
       ? 'Shown in this window only: a splat loaded from a file is not kept in the Place. Load it from an address to keep it.'
       : '')
@@ -5348,6 +5380,8 @@ function renderSplatList(): void {
     remove.textContent = 'Remove'
     remove.title = kept ? 'Remove splat and take it out of this Place' : 'Remove splat'
     remove.setAttribute('aria-label', remove.title)
+    // Taking a kept splat out of the Place writes to it: Hide is how a link that can't change the Place puts it away.
+    if (kept) remove.dataset['edit'] = ''
     remove.addEventListener('click', () => removeSplat(loaded.id))
     actions.append(remove)
 
@@ -5385,6 +5419,7 @@ function renderSplatList(): void {
     remove.textContent = 'Remove'
     remove.title = 'Take it out of this Place'
     remove.setAttribute('aria-label', remove.title)
+    remove.dataset['edit'] = ''
     remove.disabled = entry.loading
     remove.addEventListener('click', () => {
       if (window.confirm(takeOutOfPlaceQuestion(kept.label, false))) void forgetKeptSplat(kept)
@@ -6405,7 +6440,8 @@ const showFrameTags = createFrameTagPanel(
   (path, signal) => fetch(withAccessToken(path), { signal, cache: 'no-store', redirect: 'error' }),
   path => signedMediaUrl(path, accessToken),
   {
-    path: scanId => world ? '/worlds/' + encodeURIComponent(world.shareSlug) + '/photo-candidates/' + encodeURIComponent(scanId) : null,
+    // Confirm one object saves a thing, so somebody who can't change the place isn't offered the check.
+    path: scanId => world && canEdit() ? '/worlds/' + encodeURIComponent(world.shareSlug) + '/photo-candidates/' + encodeURIComponent(scanId) : null,
     async approve(item, label) {
       if (!world || selectedScanId !== item.scanId || !world.scans.some(s => s.scanId === item.scanId)) throw new Error('Scan changed')
       await postEditPatch({
@@ -6693,7 +6729,9 @@ async function loadShareLinks(): Promise<void> {
   try {
     // What a phone with no key gets is asked while the links load: it decides what the phone-scan link holds (./device-link.ts).
     const access = fetchDeviceAccess(world.shareSlug)
-    const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/share`))
+    const sharePath = withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/share`)
+    // Asked in the place's load burst, so a dropped request is asked again, as fetchJson does.
+    const response = await withTransientRetry(() => fetch(sharePath))
     const payload = await response.json().catch(() => ({})) as Partial<ShareLinksResponse>
     // Links for a Place that has since been switched away from do not fill this menu.
     if (gen !== worldGen) return
@@ -7219,7 +7257,8 @@ function renderPlacementFlag(): void {
       reveal: openPlacePage,
     })
     host.addEventListener('click', (event) => {
-      if ((event.target as HTMLElement).closest('[data-action="replace-by-gps"]')) locationPanel?.open()
+      // The action is `data-edit`: it opens Place settings, where a link that can't change the Place has nothing to do.
+      if (canEdit() && (event.target as HTMLElement).closest('[data-action="replace-by-gps"]')) locationPanel?.open()
     })
   }
   void locationPanel?.refresh()
@@ -11143,7 +11182,7 @@ function scanPage(): PickedView | null {
     top: [
       { kind: 'pills', pills: [
         linedUp ? { word: ROOM_COPY.linedUp, look: 'ok' } : { word: ROOM_COPY.notLinedUp, look: 'warn' },
-        ...(doubts > 0 ? [{ word: thingsToCheck(doubts), look: 'warn' as const, run: () => checkNextObject(scan.scanId) }] : []),
+        ...(doubts > 0 ? [{ word: thingsToCheck(doubts, canEdit()), look: 'warn' as const, run: () => checkNextObject(scan.scanId) }] : []),
       ] },
       ...(here ? [] : [{ kind: 'text' as const, text: PICKED_COPY.notBuilt }]),
       // Name and notes has them where they can be changed.
@@ -11279,12 +11318,22 @@ function placePage(): PickedView {
   // Scans that are in no place have nothing to set.
   for (const id of ['place-name', 'place-address', 'place-bigger', 'place-marks']) document.getElementById(id)!.hidden = !place
   kind.closest<HTMLElement>('.ed-line')!.hidden = !place
+  // The rows that change the place are `data-edit`. A link that can't change it reads what they say, as the phone's page has
+  // them (src/ui/fp/place-settings.ts), and the location's numbers can't be typed over.
+  for (const field of document.querySelectorAll<HTMLInputElement>('#georeference-section input')) field.readOnly = !canEdit()
+  const known = !canEdit() && place ? [{ kind: 'facts' as const, rows: [
+    { label: PLACE_SETTINGS_COPY.name, value: place.name },
+    { label: PLACE_SETTINGS_COPY.type, value: word ?? PLACE_SETTINGS_COPY.notSet },
+    { label: PLACE_SETTINGS_COPY.address, value: place.address?.trim() || PLACE_SETTINGS_COPY.notSet },
+    { label: PLACE_SETTINGS_COPY.bigger, value: parent ?? PLACE_SETTINGS_COPY.none },
+    { label: PLACE_SETTINGS_COPY.rooms, value: roomsText(rooms) },
+  ] }] : []
   return {
     page: 'place',
     key: place?.projectId ?? '',
     title: PLACE_SETTINGS_COPY.title,
     where: place?.name ?? world?.name ?? '',
-    top: [],
+    top: known,
     foot: canEdit() && place && canDeletePlace(place) ? [{ id: 'place-delete', word: PLACE_SETTINGS_COPY.deletePlace, icon: 'trash-2', look: 'danger', run: () => void removePlace(place) }] : [],
   }
 }

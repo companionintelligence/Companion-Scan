@@ -187,3 +187,25 @@ test('a headset preview without images offers only supported room actions', () =
   assert.ok(!panelButtons(room).some(b => b.action === 'toggle-scan' || b.action === 'capture'))
   assert.ok(panelLines(room).some(line => line.startsWith('Room:')))
 })
+
+test('The phone walk keeps Finish within reach on every page, with only available actions in More', () => {
+  const walk = {
+    page: 'walk' as const, timer: '2:17', sending: 'Sending', coach: 'Look slowly from side to side.',
+    hint: '', context: 'New room', blocked: false, ready: false, things: 9, labels: [], pageIndex: 0, pageCount: 3,
+  }
+  const state = { ...ROOM, walk }
+  assert.deepEqual(panelButtons(state).map(b => b.action), ['more', 'things', 'finish-scan'])
+  for (const page of ['walk', 'things', 'more'] as const) {
+    const buttons = panelButtons({ ...state, walk: { ...walk, page } })
+    assert.ok(laidOut(buttons))
+    assert.equal(buttons.filter(b => b.action === 'finish-scan').length, 1)
+    for (const b of buttons) assert.equal(buttonAt(b.x + b.w / 2, b.y + b.h / 2, buttons)?.action, b.action)
+  }
+  const first = panelButtons({ ...state, walk: { ...walk, page: 'things' } })
+  assert.equal(first.find(b => b.action === 'things-prev')?.enabled, false)
+  assert.equal(first.find(b => b.action === 'things-next')?.enabled, true)
+  const last = panelButtons({ ...state, walk: { ...walk, page: 'things', pageIndex: 2 } })
+  assert.equal(last.find(b => b.action === 'things-next')?.enabled, false)
+  const preview = panelButtons({ ...state, camera: 'no-images', streaming: false, walk: { ...walk, page: 'more' } })
+  assert.ok(!preview.some(b => b.action === 'toggle-scan' || b.action === 'capture'))
+})

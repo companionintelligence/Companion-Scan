@@ -64,6 +64,9 @@ test('a scan and a photo say where they are', () => {
   assert.equal(scanWhereLine('Kitchen', 1), 'A scan of Kitchen. 1 thing.')
   assert.equal(scanWhereLine('Kitchen', 12), 'A scan of Kitchen. 12 things.')
   assert.equal(thingsToCheck(1), '1 thing to check')
+  // A link that can't answer is told what there is, not what to do.
+  assert.equal(thingsToCheck(3, false), '3 things in doubt')
+  assert.equal(thingsToCheck(1, false), '1 thing in doubt')
   assert.equal(photoWhere('Kitchen', new Date(2026, 11, 17, 9, 5).getTime(), NOW), 'Kitchen, today at 9:05')
   assert.equal(photoWhere('Kitchen', null, NOW), 'Kitchen')
 })

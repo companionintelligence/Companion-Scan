@@ -356,6 +356,8 @@ test('when the wall match proposed and the photo method was not run, a person ma
   const card = list.children[0]!
   assert.equal(card.withText(/Photo match/), undefined, 'no block for a method nobody needed')
   assert.deepEqual(card.buttons().map((button) => button.textContent), ['Show', 'Apply', 'Check with photos'])
+  // Apply and the request write: the editor leaves them out for a link that can't change the Place. Show draws only.
+  assert.deepEqual(card.buttons().map((button) => button.dataset['edit']), [undefined, '', ''])
   card.button('Check with photos')!.click()
   assert.match(list.children[0]!.text(), /Asking for a check with photos\.\.\./)
   assert.equal(list.children[0]!.button('Check with photos')!.disabled, true)

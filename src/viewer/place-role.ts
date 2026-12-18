@@ -6,15 +6,34 @@
  * with this link's token has its role. `GET /worlds/:slug/share` counts the account as well: it answers an editor with
  * `role` and refuses the rest with the role they hold.
  *
- * This only leaves controls out. A server that doesn't answer leaves them in and it still refuses what isn't allowed.
+ * This only leaves controls out. The server refuses what a link that can only look or comment sends to the place's own
+ * routes, `/worlds/:slug/...`: a thing's changes and their undo, jobs, a note from a link that can only look, the scene
+ * graph and the share links. The place's name, type, address, rooms, structure and location, deleting it, a scan's room
+ * and deleting a scan go to `/projects/...` and `DELETE /scans/:filename`, which ask for no role. Where sign-in is on they
+ * want a signed-in account, which a link alone hasn't got. Where it is off they take the request from anybody, so only
+ * this page leaves those controls out. A server that doesn't answer leaves them all in.
  */
+import { canEditPlace } from '../project/place-list.ts'
 import type { MemberRole, WorldMember } from '../world/types.ts'
 
 export type PlaceMay = 'edit' | 'comment' | 'look'
 
-/** What `role` may do. A link made for scanning with a phone only looks here. */
+/**
+ * What `role` may do. Who may change the place is the phone's rule (`canEditPlace`). A link made for scanning with a phone
+ * only looks here.
+ */
 export function mayWith(role: MemberRole): PlaceMay {
-  return role === 'owner' || role === 'editor' ? 'edit' : role === 'commenter' ? 'comment' : 'look'
+  return canEditPlace({ access: { owned: false, role } }) ? 'edit' : role === 'commenter' ? 'comment' : 'look'
+}
+
+/**
+ * What a link's token says before the server answers. The server makes every member's token `<role>-<uuid>`
+ * (`createWorldMembers` in server/main.ts, server/world/world_members.ts), so the page can tell from its address. Any other
+ * token, or none, says nothing and leaves everything in until the world's answer.
+ */
+export function mayFromToken(token: string | null): PlaceMay {
+  const role = /^(owner|editor|commenter|viewer|scanner)-/.exec(token ?? '')?.[1] as MemberRole | undefined
+  return role ? mayWith(role) : 'edit'
 }
 
 /** What this page's link may do, from the world it opened: everything for a page opened with no link of its own. */

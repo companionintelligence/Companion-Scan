@@ -110,6 +110,36 @@ test.describe('a link that can only look', () => {
     expect(home.writes).toEqual([])
   })
 
+  test('with the left panel closed to the rail, the corner of the view has no Scan or Line up', async ({ page }) => {
+    const home = await openAs(page, 'viewer')
+    await page.keyboard.press('Control+b')
+    await expect(page.locator('#home-rail')).toBeVisible()
+    // The Bedroom isn't lined up and the Kids room has no scan. The rail is kept, so each opens beside it.
+    for (const [room, name] of [['bedroom', 'Bedroom'], ['kids', 'Kids room']]) {
+      await openSampleHome(page, `&token=viewer-key&room=${room}`)
+      await expect(page.locator('#room-here-name')).toHaveText(name)
+      await expect(page.locator('#room-here-do')).toBeHidden()
+      for (const root of ['#room-here', '#home-rail']) expect((await visibleWords(page, root)).filter((words) => EDITS.test(words)), root).toEqual([])
+    }
+    expect(home.writes).toEqual([])
+  })
+
+  test('Place settings, however it is reached, says what is set and has nothing that changes the Place', async ({ page }) => {
+    const home = await openAs(page, 'viewer')
+    await expect(page.locator('#place-menu-settings')).toBeHidden()
+    // No way in is offered. The place menu's own entry, pressed by script, opens it as any other way in would.
+    await page.locator('#place-menu-settings').evaluate((entry) => (entry as HTMLButtonElement).click())
+    await expect(page.locator('#picked-place')).toBeVisible()
+    await unfold(page, '#picked-place')
+    const facts = page.locator('#picked-place .ed-page-top .ed-facts')
+    for (const words of ['NameHome', 'TypeNot set', 'AddressNot set', 'Part of a bigger placeNone', 'Rooms and floors5 rooms']) await expect(facts).toContainText(words)
+    const changes = /^(Name|Address|Rooms and floors|Part of a bigger place|Place on map|Save as approximate|Confirm location and heading|Clear location|Save Place structure|Apply.*|Check with photos|Go back to this|Delete place)/
+    expect((await visibleWords(page, '#details-drawer')).filter((words) => changes.test(words))).toEqual([])
+    await expect(page.locator('#place-kind')).toBeHidden()
+    await expect(page.locator('#picked-place input:visible:not([readonly])')).toHaveCount(0)
+    expect(home.writes).toEqual([])
+  })
+
   test('signed out where sign-in is on, Sign in stands where Account is', async ({ page }) => {
     await openAs(page, 'viewer', { account: true })
     await expect(page.locator('#bar-sign-in')).toBeVisible()

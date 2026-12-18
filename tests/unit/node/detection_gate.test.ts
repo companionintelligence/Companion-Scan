@@ -104,3 +104,9 @@ test('every TRIGGER_FILES entry names a file that exists in the repo', async () 
     assert.ok(existsSync(join(root, f)), `${f} should exist — a stale path here silently disables the gate for that input`)
   }
 })
+
+test('the detection gate includes on-device, preview and pooled recognition', () => {
+  const inputs = ['meta/app/src/main/assets/nanodet.onnx', 'server/nanodet.ts',
+    'server/quest_enrichment.ts', 'server/recognition_pool.ts', 'server/quest_frame_tags.ts']
+  assert.deepEqual(triggeredFiles([...inputs, 'README.md']).sort(), inputs.sort())
+})
