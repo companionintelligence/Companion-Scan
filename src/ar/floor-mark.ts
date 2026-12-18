@@ -46,6 +46,16 @@ export function floorHit(room: SceneGraphSummary, hit: SceneRayHit | null): Orig
   return { epoch, position: { x: hit.point.x, y: room.floorY, z: hit.point.z } }
 }
 
+/** Native hit tests can also report furniture, feature points or depth. Require
+ * agreement with the actual floor polygon in the same tracking frame. */
+export function phoneFloorHit(room: SceneGraphSummary, epoch: number, point: Vec3) {
+  if (room.source !== 'arkit' && room.source !== 'arcore') return null
+  if (room.floorY === null || !(Math.abs(point.y - room.floorY) <= 0.08)) return null
+  const planes = room.planes.filter((p) => p.semanticLabel === 'floor' && p.epoch === epoch)
+  const hit = castSceneRay({ ...room, planes, meshes: [], volumes: [] }, { ...point, y: point.y + 0.2 }, { x: 0, y: -1, z: 0 })
+  return floorHit(room, hit)
+}
+
 export function floorMark(origin: Origin, heading: Origin): FloorMark | null {
   if (origin.epoch !== heading.epoch || Math.abs(origin.position.y - heading.position.y) > 0.1) return null
   const dx = heading.position.x - origin.position.x,
@@ -68,9 +78,17 @@ export function roomWithMark(
   scene: SceneCapability | undefined | null,
   room: SceneGraphSummary,
   detections: readonly StoredDetection[],
+  currentEpoch?: number,
 ): SceneGraphSummary & { syncAnchor?: FloorMark; epoch?: number } {
   const a = scene && marks.get(scene)
-  if (!a || !room.planes.some((p) => p.epoch === a.epoch && p.semanticLabel === 'floor')) return room
+  if (!a) return room
+  // Save and autosave can run after Finish checked the live floor. Recheck the
+  // exact native planes being exported. Keep the editable tag on a stale floor,
+  // but never promote it to a directed alignment anchor.
+  if (room.source === 'arkit' || room.source === 'arcore') {
+    if (currentEpoch !== undefined && a.epoch !== currentEpoch) return room
+    if (!phoneFloorHit(room, a.epoch, a.position)) return room
+  } else if (!room.planes.some((p) => p.epoch === a.epoch && p.semanticLabel === 'floor')) return room
   if (
     !detections.some(
       (d) =>

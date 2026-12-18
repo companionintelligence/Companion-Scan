@@ -518,5 +518,16 @@ test('Finish uploads the measured native phone direction and frame with its user
     assert.ok(gltf.nodes!.some((n) => n.extras?.label === 'Sync point' && n.extras.origin === 'user'))
     const deleted = await exported([], scene)
     assert.equal('syncAnchor' in (deleted.metadata.sceneGraph as object), false)
+    for (const [x, y, valid] of [[0, -1.40, false], [2.04, -1.50, false], [0, -1.45, true]] as const) {
+      scene.onPlanes({ timestamp: 20, planes: [{
+        id: 'f', type: 'HORIZONTAL_UPWARD_FACING', position: [x, y, -1], rotation: [0, 0, 0, 1],
+        polygon: [-2, -2, 2, -2, 2, 2, -2, 2],
+      }] }, 4)
+      const saved = await exported([['point', tag]], scene)
+      const graph = saved.metadata.sceneGraph as object
+      assert.equal('syncAnchor' in graph, valid)
+      assert.equal('epoch' in graph, valid)
+      assert.ok(saved.gltf.nodes!.some((n) => n.extras?.label === 'Sync point' && n.extras.origin === 'user'))
+    }
   }
 })

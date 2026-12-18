@@ -700,7 +700,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
       node.material = new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide })
     }
     if (meshes.group) roomGroup.add(meshes.group)
-    sidecarScene = roomWithMark(sceneGraph, sceneGraphForSidecar(volumesStillInScan(roomScene, boxes), meshes.kept), boxes)
+    sidecarScene = roomWithMark(sceneGraph, sceneGraphForSidecar(volumesStillInScan(roomScene, boxes), meshes.kept), boxes, frameEpochs?.currentEpoch)
   }
 
   // ── 6. Pack as GLB, trigger local download, and upload to server ──────────

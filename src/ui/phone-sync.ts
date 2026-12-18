@@ -1,18 +1,8 @@
-import { floorHit, floorMark, forgetFloorMark, rememberFloorMark } from '../ar/floor-mark.ts'
+import { floorMark, forgetFloorMark, rememberFloorMark, phoneFloorHit, type FloorMark } from '../ar/floor-mark.ts'
 import type { SceneCapability } from '../ar/provider.ts'
-import { castSceneRay } from '../spatial/scene-raycast.ts'
-import type { SceneGraphSummary, Vec3 } from '../world/types.ts'
-import type { FloorMark } from '../ar/floor-mark.ts'
+import type { Vec3 } from '../world/types.ts'
 
-/** Native hit tests can also report furniture, feature points or depth. Require
- * agreement with the actual floor polygon in the same tracking frame. */
-export function phoneFloorHit(room: SceneGraphSummary, epoch: number, point: Vec3) {
-  if (room.source !== 'arkit' && room.source !== 'arcore') return null
-  if (room.floorY === null || !(Math.abs(point.y - room.floorY) <= 0.08)) return null
-  const planes = room.planes.filter((p) => p.semanticLabel === 'floor' && p.epoch === epoch)
-  const hit = castSceneRay({ ...room, planes, meshes: [], volumes: [] }, { ...point, y: point.y + 0.2 }, { x: 0, y: -1, z: 0 })
-  return floorHit(room, hit)
-}
+export { phoneFloorHit }
 
 interface PhoneSyncDeps {
   onArm?(): void

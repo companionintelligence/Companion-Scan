@@ -47,6 +47,7 @@ for (const engine of ['arkit', 'arcore'] as const) {
     assert.equal(finishMarkReady(scene, 5, [...tags.values()]), false)
     const saved = roomWithMark(scene, scene.snapshot(), [...tags.values()])
     assert.equal(saved.syncAnchor?.epoch, 4)
+    assert.equal(roomWithMark(scene, scene.snapshot(), [...tags.values()], 5).syncAnchor, undefined)
     assert.equal(saved.syncAnchor?.position.x, pair.landmark.x)
     tags.clear()
     state.placed = false
