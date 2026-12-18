@@ -574,7 +574,7 @@ test('switching Place leaves Move mode: the next one is not opened ready to be m
   const calls: string[] = []
   let unsaved = 0
   const { selectActiveProject, filters } = new Function(
-    'moveMode', 'geoMap', 'unsavedChangeCount', 'window', 'placeHistory', 'letGoOfMove', 'loadWorldProject',
+    'moveMode', 'geoMap', 'unsavedChangeCount', 'window', 'placeHistory', 'letGoOfMove', 'loadWorldProject', 'document', 'HTMLElement',
     `let activeProjectId = 'p1', requestedRoomId, homePicked, followsNewestScan, selectedScanId, scanToPickAgain, selectedTransformTarget, picked
     let scanChoice = 'ticked', deskFloor = 'floor1'
     const tickedScans = new Set(['scan1'])
@@ -590,6 +590,8 @@ test('switching Place leaves Move mode: the next one is not opened ready to be m
     { visit: (projectId: string) => { calls.push(`history ${projectId}`) } },
     () => {},
     () => { calls.push('load') },
+    { activeElement: null },
+    class {},
   ) as { selectActiveProject(projectId: string): void; filters(): Array<string | null> }
 
   selectActiveProject('p1')

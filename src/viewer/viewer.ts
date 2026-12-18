@@ -1897,6 +1897,8 @@ function unsavedSettingCount(): number {
 
 /** The question a switch of places asks first: it drops the edits that have not reached the server, a move not saved too. */
 function leavesUnsaved(): boolean {
+  // A field saves itself when it is left, so what is being typed is counted too (Back leaves no field first).
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   const unsaved = unsavedChangeCount()
   return unsaved === 0 || window.confirm(`${unsaved} ${unsaved === 1 ? 'change is' : 'changes are'} not saved. Switch Places anyway?`)
 }

@@ -629,6 +629,34 @@ test('a setting not saved counts when leaving a place, and so do a scan\'s words
   assert.equal(asked.at(-1), '1 change is not saved. Switch Places anyway?')
 })
 
+test('Back while a field is being typed in leaves the field first, so what it saves is counted before the question', () => {
+  class Field {
+    blurred = 0
+    blur(): void {
+      this.blurred += 1
+      // Leaving it saves it: the edit waits for the server from now on.
+      saves.pendingCount = 1
+    }
+  }
+  const saves = { pendingCount: 0, has: () => false, hasDraft: () => false }
+  const field = new Field()
+  const asked: string[] = []
+  const leaves = run<() => boolean>(`${topLevel('function unsavedChangeCount')}\n${topLevel('function unsavedSettingCount')}\n${topLevel('function unreadableCount')}\n${topLevel('function leavesUnsaved')}\nreturn leavesUnsaved`, {
+    detailsPanel: { unreadable: () => 0 },
+    fieldsPanel: { unreadable: () => 0 },
+    unsavedChanges,
+    editSaves: saves,
+    stitch: null,
+    unsavedSettings: new Map(),
+    document: { querySelectorAll: () => [], activeElement: field },
+    window: { confirm: (question: string) => { asked.push(question); return false } },
+    HTMLElement: Field,
+  })
+  assert.equal(leaves(), false)
+  assert.equal(field.blurred, 1)
+  assert.deepEqual(asked, ['1 change is not saved. Switch Places anyway?'])
+})
+
 // ─── A scan's name and notes, in its form ────────────────────────────────────────────────────────────────────────────
 
 type Details = { scanId: string; filename: string; revision: number; name: string; notes: string | null }
