@@ -2806,6 +2806,9 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-cam-map .fp-legend { margin-top: 16px; }
 /* Names and dots on things (src/ui/overlay.ts): under the HUD's glass, never on it (src/ui/ar-marks.ts). */
 .page-scan .fp-cam-marks { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.page-scan .fp-camera #capture-btn svg { position: absolute; inset: 0; margin: auto; color: white; pointer-events: none; }
+.page-scan .fp-camera #capture-btn:is(.busy, .auto-on) svg { visibility: hidden; }
+.page-scan .fp-tag-outlines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: #9bf4dc; stroke-width: 1.5; }
 .page-scan .fp-cam-marks.is-suspended { display: none; }
 .page-scan .fp-ar { position: absolute; left: var(--x); top: var(--y); width: 0; height: 0; }
 .page-scan .fp-ar-dot {
@@ -2814,7 +2817,7 @@ html:has(> body.page-scan) .fp-stage {
       }
 .page-scan .fp-ar-dot.is-hollow { background: var(--scan-scrim); border: 2px solid var(--primary); box-shadow: 0 0 0 2px var(--scan-stage); }
 .page-scan .fp-ar-name {
-        position: absolute; left: 13px; top: -16px; box-sizing: border-box; height: 32px;
+        position: absolute; left: 13px; top: -16px; box-sizing: border-box; height: 32px; box-shadow: inset 0 0 0 1px #9bf4dc80;
         display: inline-flex; align-items: center; padding: 0 12px; border-radius: var(--radius-full);
         font: 600 15px/18px var(--font-sans); letter-spacing: 0; color: var(--foreground); white-space: nowrap;
         animation: fp-fade-in var(--scan-dur-fade) var(--scan-ease);

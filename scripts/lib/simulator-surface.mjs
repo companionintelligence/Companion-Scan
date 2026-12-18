@@ -5,6 +5,7 @@ import { Quaternion, Vector3 } from 'three'
 import { check } from './simulator-gltf.mjs'
 
 export const minIncidence = 0.48
+const obliqueFloor = 0.3
 export const side = 3072
 
 export function nativeFaces(mesh, bytes) {
@@ -208,17 +209,41 @@ function supports(actual, inverseDepth) {
   return Math.abs(1 - actual * inverseDepth) < 0.00025 + 0.0015 * inverseDepth
 }
 
+function matchesRaster(camera, depth, mask) {
+  const pixels = camera.w * camera.h
+  return (depth == null || depth.length === pixels) && (mask == null || mask.length === pixels)
+}
+
 // Gather colour evidence from the same visible, unmasked pixels used for
 // projection. Re-read one verified photo at a time instead of retaining the
 // decoded sequence. Four bytes per atlas texel cost 36 MiB at 3072².
 export async function projectViews(faces, s, views, load) {
   const reference = s && views.length >= 4 ? new Uint32Array(s.source.length) : null
+  // Opt-in for registered surfaces. Reserve the high byte for a camera
+  // index (1..254), or 255 when two different origins agree on an estimate.
+  if (reference && s.checkPairs && views.length <= 254) {
+    s.pairs = new Uint32Array(s.source.length)
+    s.views = views
+  }
   const cameras = []
   for (const gather of reference ? [true, false] : [false]) {
     for (const [i, c] of views.entries()) {
       const image = await load(c, i)
-      if (!image) continue
-      if (s) project(faces, s, c, image.pixels, cameras.length, image.depth, image.mask, reference, gather)
+      // An incomplete raster would otherwise make missing mask values
+      // read as clear. Exclude it from reference, texture and field fitting.
+      if (!image || !matchesRaster(c, image.depth, image.mask)) continue
+      if (s)
+        project(
+          faces,
+          s,
+          c,
+          image.pixels,
+          gather ? i : cameras.length,
+          image.depth,
+          image.mask,
+          reference,
+          gather,
+        )
       if (!gather) cameras.push(c)
     }
   }
@@ -242,6 +267,33 @@ function gatherColour(reference, k, back, red, green, blue) {
     (Math.round((((word >>> 16) & 255) * count + red) / next) << 16) |
     (Math.round((((word >>> 8) & 255) * count + green) / next) << 8) |
     Math.round(((word & 255) * count + blue) / next)
+}
+
+// Steep views can agree on a colour without resolving surface detail.
+// Never let one win a direct observation, seed a point or bridge a thin
+// wall. Preserve one real pixel rather than averaging a shifted texture.
+function pairColour(s, k, id, f, red, green, blue) {
+  const value = s.pairs[k]
+  const first = value >>> 24
+  if (!first) {
+    s.pairs[k] = ((id + 1) << 24) | (red << 16) | (green << 8) | blue
+    return
+  }
+  if (first === 255 || first === id + 1) return
+  const a = s.views[first - 1].position,
+    b = s.views[id].position
+  if ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2 < 0.12 ** 2) return
+  const side = (p) =>
+    (p[0] - f.center.x) * f.normal.x + (p[1] - f.center.y) * f.normal.y + (p[2] - f.center.z) * f.normal.z
+  if (side(a) * side(b) <= 0) return
+  if (
+    Math.max(
+      Math.abs(((value >>> 16) & 255) - red),
+      Math.abs(((value >>> 8) & 255) - green),
+      Math.abs((value & 255) - blue),
+    ) <= 22
+  )
+    s.pairs[k] = value | 0xff000000
 }
 
 /**
@@ -269,18 +321,20 @@ export function project(
     transform: t,
   } = cam
   const { pos, rgb, score, source, runner, runnerSource } = s
+  if (!matchesRaster(cam, visibility, mask)) return
   const depth = visibility ?? depthBuffer(faces, cam)
   const axis = new Vector3(t[0][2], t[1][2], t[2][2]).negate(),
     eye = new Vector3(ox, oy, oz),
     delta = new Vector3(),
     plane = new Vector3()
+  const cutoff = gather && s.pairs ? obliqueFloor : minIncidence
   const margin = Math.max(1, Math.min(w, h) * 0.075)
   for (const f of faces) {
     delta.subVectors(f.center, eye)
     const d = delta.dot(axis),
       dist = delta.length(),
       normalDistance = Math.abs(delta.dot(f.normal))
-    if (d + f.width < 0.05 || normalDistance < minIncidence * (dist - f.width)) continue
+    if (d + f.width < 0.05 || normalDistance < cutoff * (dist - f.width)) continue
     plane.crossVectors(f.du, f.dv)
     const offset = plane.dot(delta)
     if (Math.abs(offset) < 1e-8) continue
@@ -306,13 +360,16 @@ export function project(
         if (Y < 2 || Y >= h - 2) continue
         const length = Math.sqrt(x * x + y * y + z * z)
         const incidence = Math.abs(f.normal.x * x + f.normal.y * y + f.normal.z * z) / length
-        if (incidence < minIncidence) continue
+        if (incidence < cutoff) continue
 
         // Prefer frontal, high-resolution crops. Fade the sensor border so
         // tiny pose changes don't cause a hard camera switch there.
         const border = Math.min(1, Math.min(X, w - X, Y, h - Y) / margin)
         const optical = Z / length
-        let value = (incidence * incidence * optical * optical * border) / Math.max(0.75, length)
+        // With the same lens, a camera twice as far away contributes
+        // roughly one quarter as many pixels to a patch. Bound that gain
+        // for close-ups so a moving foreground edge cannot dominate.
+        let value = (incidence * incidence * optical * optical * border) / Math.max(0.4, length * length)
         if (value * 1.04 < score[k] * 0.72) continue
         // The incidence angle alone misses off-axis shear and unequal focal
         // lengths. Prefer views with a round pixel footprint on the surface
@@ -326,6 +383,8 @@ export function project(
         const major = 0.5 * (trace + Math.sqrt(Math.max(0, trace * trace - 4 * area * area)))
         const roundness = Math.min(1, area / major)
         const density = Math.sqrt(area * roundness) / Z
+        if (incidence < minIncidence && (roundness < 0.34 || density < 18 || optical < 0.62 || border < 0.75))
+          continue
         value *= roundness * roundness * Math.min(1, density / (s.scale || 1))
         if (value * 1.04 < score[k] * 0.72) continue
         const ix = Math.floor(X - 0.5),
@@ -362,7 +421,9 @@ export function project(
         if (reference) {
           const back = offset < 0 ? 1 : 0
           if (gather) {
-            if (support >= 0.8) gatherColour(reference, k, back, red, green, blue)
+            if (incidence < minIncidence) {
+              if (support >= 0.98) pairColour(s, k, id, f, red, green, blue)
+            } else if (support >= 0.8) gatherColour(reference, k, back, red, green, blue)
             continue
           }
           const word = reference[k]
@@ -560,6 +621,7 @@ export function finish(faces, s, cameras, estimate, preserveWinding = false, com
   for (const c of cameras) middle.add(new Vector3(...c.position))
   middle.divideScalar(cameras.length)
   let blended = 0,
+    pairArea = 0,
     interpolated = 0,
     interpolatedArea = 0,
     estimated = 0,
@@ -571,6 +633,7 @@ export function finish(faces, s, cameras, estimate, preserveWinding = false, com
   for (const f of faces) {
     let n = 0,
       valid = 0,
+      pairs = 0,
       patched = 0,
       filled = 0,
       primary = -1
@@ -591,6 +654,13 @@ export function finish(faces, s, cameras, estimate, preserveWinding = false, com
         } else if (estimate && fillPatch(f, s, i)) {
           patched++
           filled++
+        } else if (s.pairs && s.pairs[i] >>> 24 === 255) {
+          const word = s.pairs[i]
+          rgb[3 * i] = (word >>> 16) & 255
+          rgb[3 * i + 1] = (word >>> 8) & 255
+          rgb[3 * i + 2] = word & 255
+          pairs++
+          filled++
         } else if (estimate?.(s.pos, 3 * i, rgb, f.normal)) {
           filled++
         } else {
@@ -610,6 +680,7 @@ export function finish(faces, s, cameras, estimate, preserveWinding = false, com
     f.interpolated = patched / n
     interpolated += patched
     interpolatedArea += f.area * f.interpolated
+    pairArea += (f.area * pairs) / n
     f.estimated = filled / n
     estimated += filled
     estimatedArea += (f.area * filled) / n
@@ -645,6 +716,7 @@ export function finish(faces, s, cameras, estimate, preserveWinding = false, com
     interpolated,
     interpolatedAreaFraction: interpolatedArea / area,
     estimatedArea,
+    pairArea,
     estimatedAreaFraction: estimatedArea / area,
     area,
     estimatedObservedArea: seenArea,

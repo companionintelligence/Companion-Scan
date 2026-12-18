@@ -47,6 +47,8 @@ import type { PanelAction, PanelButton, PanelCameraState, PanelPlacement, PanelS
 import type { SceneCapability, SceneMeshGeometry } from './provider.ts'
 import type { SceneGraphSummary } from '../world/types.ts'
 import { rotateVector } from './xr-camera-model.ts'
+import { floorHit, floorMark, rememberFloorMark } from './floor-mark.ts'
+import { XrWalkTags } from './xr-walk-tags.ts'
 import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
 import { dispatchAddManualTag, type AddManualTagDetail } from '../shared/scan-events.ts'
 import { TAG_MENU } from '../shared/thing-categories.ts'
@@ -117,6 +119,7 @@ export interface SessionPanelTestState {
   buttons: Array<PanelButton & { world: { x: number; y: number; z: number } | null }>
   pressed: PanelAction[]
   /** The tags Add tag has placed, as it dispatched them. */
+  tabs: ReturnType<XrWalkTags['state']>
   tags: AddManualTagDetail[]
   /** Where the Add tag ray meets the room now, or null. */
   aim: { x: number; y: number; z: number } | null
@@ -148,6 +151,7 @@ export class XrSessionPanel {
   private lastReadMs = -Infinity
   private lastFrameMs = 0
   private readonly pressed: PanelAction[] = []
+  private readonly walkTags: XrWalkTags
   private readonly tagsPlaced: AddManualTagDetail[] = []
   private readonly removeListeners: Array<() => void> = []
   private readonly testHook: boolean
@@ -163,6 +167,8 @@ export class XrSessionPanel {
   private walkMap: SVGSVGElement | null = null
   private awaySince: number | null = null
   private tagging = false
+  private syncing = false
+  private origin: ReturnType<typeof floorHit> = null
   private leaving = false
 
   /** The provider must not call session.end() again when this request fires the end event. */
@@ -186,6 +192,7 @@ export class XrSessionPanel {
     this.session = session
     this.opts = opts
     this.doc = opts.doc ?? document
+    this.walkTags = new XrWalkTags(scene, this.doc)
     this.canvas = this.doc.createElement('canvas')
     this.canvas.width = PANEL_PX.width
     this.canvas.height = PANEL_PX.height
@@ -257,11 +264,13 @@ export class XrSessionPanel {
       this.mesh.visible = true
     }
     if (this.note && timeMs >= this.note.untilMs) this.note = null
-    if (this.tagging) this.readSticks()
+    if (this.tagging && !this.syncing) this.readSticks()
     if (timeMs - this.lastReadMs >= READ_EVERY_MS) {
       this.lastReadMs = timeMs
       this.state = this.readState()
     }
+    this.walkTags.update(viewerPose && refSpace && this.state.mode === 'scan' ? viewerPose.transform.position : null,
+      timeMs, () => this.roomSnapshot(timeMs), this.meshLookup)
     this.hover = refSpace ? this.updateRays(frame, refSpace, timeMs) : null
     this.draw()
     this.publish()
@@ -275,6 +284,7 @@ export class XrSessionPanel {
       ;(line.material as THREE.Material).dispose()
     }
     this.rays.clear()
+    this.walkTags.dispose()
     this.scene.remove(this.mesh)
     this.mesh.geometry.dispose()
     ;(this.mesh.material as THREE.Material).dispose()
@@ -337,6 +347,9 @@ export class XrSessionPanel {
       ...(this.tagging
         ? {
           tag: {
+            ...(this.syncing ? {sync:this.origin?'heading' as const:'origin' as const} :
+              sceneGraph && this.roomSnapshot(this.lastFrameMs)?.planes.some(p=>p.semanticLabel==='floor' && p.epoch!==undefined)
+                ? {sync:'offer' as const}:{}),
             group: TAG_MENU[this.tagGroup]!.name,
             groupNumber: this.tagGroup + 1,
             groups: TAG_MENU.length,
@@ -398,6 +411,7 @@ export class XrSessionPanel {
   /** Draws a pointer ray per input and returns the button one of them is on. In tag mode, also aims at the room. */
   private updateRays(frame: XRFrame, refSpace: XRReferenceSpace, timeMs: number): PanelAction | null {
     let hovered: PanelAction | null = null
+    const aimedTags = new Set<string>()
     const seen = new Set<XRInputSource>()
     const aimer = this.tagging ? this.aimingSource() : null
     let aimed = false
@@ -420,6 +434,13 @@ export class XrSessionPanel {
       const hit = this.buttonHit(ray.origin, ray.direction)
       if (hit?.button) hovered = hit.button.action
       let length = hit ? hit.distance : RAY_LENGTH_M
+      if (!hit && this.state.mode === 'scan') {
+        const tab = this.walkTags.hit(ray.origin, ray.direction, this.meshLookup)
+        if (tab) {
+          aimedTags.add(tab.tab.tag.key)
+          length = tab.distance
+        }
+      }
       if (source === aimer && !hit) {
         // Off the card, in tag mode: the ray goes on to the room, cast a few times a second rather than every frame.
         aimed = true
@@ -443,6 +464,7 @@ export class XrSessionPanel {
       this.rays.delete(source)
       this.sticks.delete(source)
     }
+    this.walkTags.highlight(aimedTags)
     if (!aimed) this.aim = null
     this.aimDot.visible = this.tagging && this.aim !== null
     if (this.aim) this.aimDot.position.set(this.aim.point.x, this.aim.point.y, this.aim.point.z)
@@ -499,7 +521,41 @@ export class XrSessionPanel {
       this.press(action, event.inputSource)
       return
     }
+    if (!onCard && this.state.mode === 'scan') {
+      const hit = this.walkTags.hit(ray.origin, ray.direction, this.meshLookup)
+      if (hit) {
+        this.walkPage = 'walk'
+        this.say(this.walkTags.select(hit.tab.tag))
+      }
+      return
+    }
     if (onCard || this.state.mode !== 'tag') return
+    if (this.syncing) {
+      const scene=this.opts.sceneGraph?.()
+      if (!scene) return this.say('Room data unavailable')
+      const room=scene.snapshot()
+      const hit=castSceneRay(room,ray.origin,ray.direction,this.meshLookup)
+      const next=floorHit(room,hit)
+      if (!next) return this.say('Aim at the measured floor')
+      if (!this.origin || this.origin.epoch!==next.epoch) {
+        this.origin=next
+        this.note=null
+        this.state=this.readState()
+        return
+      }
+      const mark=floorMark(this.origin,next)
+      if (!mark) return this.say('Choose a floor point farther away')
+      rememberFloorMark(scene,mark)
+      const detail: AddManualTagDetail={label:mark.label,worldPos:{...mark.position},category:null}
+      this.tagsPlaced.push(detail)
+      dispatchAddManualTag(detail)
+      this.syncing=this.tagging=false
+      this.origin=null
+      this.walkPage='walk'
+      this.say('Sync point placed')
+      this.state=this.readState()
+      return
+    }
     // While a group is being chosen, a trigger off the card opens it; once one is open, it places the label.
     if (this.tagLabel === null) {
       this.openTagGroup()
@@ -563,10 +619,19 @@ export class XrSessionPanel {
     else if (action === 'add-tag') {
       this.tagging = true
       this.aimSource = source
+    } else if (action === 'tag-sync') {
+      this.note=null
+      this.syncing=true
+      this.aimSource=source
     } else if (action === 'tag-prev') this.stepTag(-1)
     else if (action === 'tag-next') this.stepTag(1)
     else if (action === 'tag-open') this.openTagGroup()
-    else if (action === 'tag-back') this.tagLabel = null
+    else if (action === 'tag-back') {
+      this.syncing=false
+      this.note=null
+      this.origin=null
+      this.tagLabel=null
+    }
     else if (action === 'tag-done') {
       this.tagging = false
       this.walkPage = 'walk'
@@ -691,6 +756,7 @@ export class XrSessionPanel {
         world: placement ? panelPointToWorld(b.x + b.w / 2, b.y + b.h / 2, placement) : null,
       })),
       pressed: [...this.pressed],
+      tabs: this.walkTags.state(),
       tags: this.tagsPlaced.map((t) => ({ ...t, worldPos: { ...t.worldPos } })),
       aim: this.aim ? { ...this.aim.point } : null,
     }

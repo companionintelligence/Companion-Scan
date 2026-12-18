@@ -6,7 +6,8 @@
 import { createHash } from 'node:crypto'
 import { lstat, opendir } from 'node:fs/promises'
 import { InferenceBusyError, type RawDetection } from './inference.ts'
-import { frameDetections, questFrameSnapshot, questResults, readQuestFile, QUEST_RESULTS, type QuestResults } from './quest_frame_tags.ts'
+import { roomDetections } from '../src/shared/quest-frame-tags.ts'
+import { questFrameSnapshot, questResults, readQuestFile, QUEST_RESULTS, type QuestResults } from './quest_frame_tags.ts'
 import { scanIdFor } from './scan_id.ts'
 import { scanIsBeingDeleted, sessionIsBeingDeleted } from './scan_job_guard.ts'
 import { ownerFromRecord } from './scan_owner.ts'
@@ -217,7 +218,7 @@ export class QuestEnrichment {
 
   private async recognize(bytes: Uint8Array) {
     try {
-      return frameDetections(await this.opts.infer(bytes))
+      return roomDetections(await this.opts.infer(bytes))
     } catch (error) {
       if (error instanceof InferenceBusyError) return
       return null

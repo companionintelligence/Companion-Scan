@@ -108,3 +108,30 @@ test('a wall corner uses nearby photo colours on its own triangle even when the 
   assert.equal(wall.estimated, 1 / 6)
   assert.deepEqual([...source], [1, 1, 1, 0, 0, 1])
 })
+
+test('a coplanar seam can use local photo colour despite distant centres, without crossing a fold or depth step', () => {
+  const wall = {
+    ids: [0, 1, 2],
+    a: new Vector3(0, 0, -2),
+    du: new Vector3(1, 0, 0),
+    dv: new Vector3(0, 1, 0),
+    width: 6,
+    normal: new Vector3(0, 0, 1),
+    center: new Vector3(-2, 1, -2),
+    rows: [[0, 2]],
+    area: 9,
+    estimated: 0,
+    reverse: false,
+  }
+  const other = { ...wall, ids: [1, 0, 3], center: new Vector3(2, 1, -2), rows: [[3, 4]] }
+  const pos = Float32Array.from([-.1, 0, -2, -.15, 0, -2, -.2, 0, -2, .1, 0, -2, .1, 0, -2.02])
+  const source = Uint16Array.of(1, 1, 1, 0, 0)
+  const missing = Uint8Array.of(0, 0, 0, 1, 1)
+  const rgb = new Uint8Array(15)
+  rgb.fill(48, 0, 9)
+  const folded = { ...other, normal: new Vector3(0, 1, 0) }
+  assert.equal(coverOcclusions([wall, folded], { pos, rgb, source }, missing).total, 0)
+  assert.equal(coverOcclusions([wall, other], { pos, rgb, source }, missing).total, 1)
+  assert.deepEqual([...rgb.subarray(9)], [48, 48, 48, 0, 0, 0])
+  assert.deepEqual([...source], [1, 1, 1, 0, 0])
+})
