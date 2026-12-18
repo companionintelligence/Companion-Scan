@@ -25,7 +25,8 @@ import { RoomPhotoViews } from './capture/room-photo-views'
 import { RoomSweep } from './capture/room-sweep'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { connectWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
-import { ScanFrameEpochLog } from './ar/frame-epoch'
+import { mountPhoneSync } from './ui/phone-sync.ts'
+import { ScanFrameEpochLog, epochOf } from './ar/frame-epoch'
 import { ReanchorFlow, autosplitRequested } from './ar/reanchor-flow'
 import type { FinishOutcome } from './ar/reanchor-flow'
 import { createReanchorView } from './ar/reanchor-banner'
@@ -2242,7 +2243,31 @@ async function main() {
       if (!armed) cameraHud?.setAdding(null)
     },
   })
-  walkActions.cancelAdding = () => addThing.disarm()
+  const phoneSync = mountPhoneSync({
+    canvas,
+    scene: () => provider.sceneGraph,
+    run: () => store.arRunId,
+    epoch: () => epochOf(provider),
+    blocked: tagBlocked,
+    sample: async (x, y) => {
+      if (!trackingIsUsable(provider.trackingStatus())) return null
+      const tap = await tapSampler(x, y, { floor: null, rangeMaxM: MAX_TAG_RANGE_M })
+      return tap.ok && tap.source !== 'floor-ray' ? tap.position : null
+    },
+    store: (position, label) => storeManualTag(position, label, undefined, null),
+    hasTag: (key) => {
+      const tag = store.currentRunDetections().get(key)
+      return tag?.origin === 'user' && tag.label === 'Sync point'
+    },
+    remove: (key) => store.removeDetection(key),
+    hint: (line, title) => {
+      autoCapture.paused = line !== null
+      cameraHud?.setAdding(line, title)
+    },
+    toast: (text) => walkToast(text, 'map-pin'),
+  })
+  if (nativeActive) provider.onFrameDiscontinuity?.(phoneSync.reset)
+  walkActions.cancelAdding = () => { addThing.disarm(); phoneSync.disarm() }
   onAddManualTag((detail) => {
     void addManualTag(detail.worldPos, detail.label, detail.sceneObjectId, detail.category).then((line) => overlay.setStatus(line, 'sticky'))
   })
@@ -2708,6 +2733,7 @@ async function main() {
     if (endingScan) return
     endingScan = true
     addThing.disarm()
+    phoneSync.disarm()
     // A thing removed with its Undo still showing is removed now, so the save leaves it out.
     await settleRemovals()
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
@@ -3206,7 +3232,7 @@ async function main() {
       thingsListeners.add(listener)
       return () => { thingsListeners.delete(listener) }
     },
-    addThing: () => { addThing.arm() },
+    addThing: () => { phoneSync.disarm(); addThing.arm() },
     rename: (key) => { void renameThing(key) },
     confirm: confirmThing,
     remove: removeThing,
@@ -3248,7 +3274,10 @@ async function main() {
     },
     paused: () => photosPaused,
     setPaused: setPhotosPaused,
-    addThing: () => { addThing.arm() },
+    addThing: () => { phoneSync.disarm(); addThing.arm() },
+    syncPoint: () => nativeActive && walkKind !== 'object' && provider.sceneGraph
+      ? { placed: phoneSync.placed(), start: () => { addThing.disarm(); phoneSync.arm() } }
+      : null,
     captureOff: () => captureOffReason,
     personBlocked: personClipReason,
     personRecording: () => personRecordingLabel,
@@ -3297,6 +3326,7 @@ async function main() {
     if (endingScan) return
     endingScan = true
     addThing.disarm()
+    phoneSync.disarm()
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
     if (autoCapture.enabled) autoCapture.disable()
     endScanBtn.disabled = true

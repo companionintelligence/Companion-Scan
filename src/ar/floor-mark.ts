@@ -61,6 +61,9 @@ const marks = new WeakMap<SceneCapability, FloorMark>()
 export function rememberFloorMark(scene: SceneCapability, mark: FloorMark): void {
   marks.set(scene, mark)
 }
+export function forgetFloorMark(scene: SceneCapability): void {
+  marks.delete(scene)
+}
 export function roomWithMark(
   scene: SceneCapability | undefined | null,
   room: SceneGraphSummary,
