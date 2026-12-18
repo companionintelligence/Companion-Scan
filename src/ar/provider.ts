@@ -146,6 +146,8 @@ export interface SceneMeshGeometry {
  * src/ar/xr-scene.ts, ARCore's src/ar/native-scene.ts.
  */
 export interface SceneCapability {
+  /** A horizontal floor explicitly classified in this tracking frame, never a height guess. */
+  classifiedFloorY?(epoch: number): number | null
   /** The scene as it stands: planes, meshes (without vertices) and volumes. Cheap to call; returns a fresh copy. */
   snapshot(): SceneGraphSummary
   /** Geometry of one mesh by SceneMesh.id, or null when it has none (or it was too large to keep). */
@@ -399,7 +401,7 @@ export interface ARProvider {
    * `NOT_ENOUGH_TEXTURE`, and the native layers' `EXCESSIVE_MOTION` and `INSUFFICIENT_FEATURES`: the
    * one set in tracking-reasons.ts) are handled in case the engine reports them, and DX4 logs which
    * ones a phone does. Absent where the runtime has none.
-   * Nothing branches on it yet: the `?debug=probe` line (src/capture/probe-log.ts) records
+   * The floor guide uses this for recovery hints. The `?debug=probe` line (src/capture/probe-log.ts) records
    * it, so that a run which saw a frame shift can say what tracking reported at the time.
    *
    * Optional so a provider without the notion simply omits it.

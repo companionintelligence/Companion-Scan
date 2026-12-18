@@ -39,7 +39,7 @@ import {
   readTap,
   resolveCommitOptions,
 } from './calibration-commit'
-import { isSameHeightRetry, isTapOnGround, mayWritePlaceFrame, tapHeightAboveGroundCm } from './ground-gate'
+import { FLOOR_DATUM_AGREE_M, isSameHeightRetry, isTapOnGround, mayWritePlaceFrame, tapHeightAboveGroundCm } from './ground-gate'
 import { IMPROVE_REFERENCE_LABEL, KEEP_REFERENCE_LABEL, RECORD_UNVERIFIED_LABEL, REPLACE_REFERENCE_LABEL } from './replace-copy'
 import { generationActions, improveShown, isUpgrade, keepShown, replaceQuestionOpen, type GenerationHooks } from './replace-reference'
 import { ONE_POINT_LABEL, onePointOffered } from './one-point-offer'
@@ -200,6 +200,7 @@ interface CalibrationOptions {
    * `null` means no estimate yet.
    */
   ground: () => {
+    epoch?: number
     y: number
     locked: boolean
     sampleCount?: number
@@ -365,6 +366,24 @@ export function withdrawCalibrationDrawings(scene: THREE.Object3D | null | undef
  * fallback tier for rooms where a second point is impractical.
  */
 export function runProjectCalibration(options: CalibrationOptions): Promise<CalibrationResult | null> {
+  // A feature-poor floor can have a measured ARKit polygon long before the
+  // sparse cloud locks. Use it for readiness and the tap height gate only.
+  // Never invent cloud inliers or authorize a fitted-floor substitute tap.
+  function readGround(): ReturnType<CalibrationOptions['ground']> {
+    const estimate = options.ground()
+    if (!options.floorAim) return estimate
+    const provider = options.provider
+    const epoch = provider.getFrameEpoch?.()
+    if (epoch === undefined) return estimate
+    // The cloud advances when points are added. Between tracking recovery
+    // and the next point batch it may still be locked in the old frame.
+    const cloud = estimate?.epoch !== undefined && estimate.epoch !== epoch ? null : estimate
+    if (!provider.sceneGraph?.classifiedFloorY || provider.trackingStatus() !== 'NORMAL') return cloud
+    const y = provider.sceneGraph.classifiedFloorY(epoch)
+    if (y === null || !Number.isFinite(y)) return cloud
+    if (cloud?.locked && Math.abs(y - cloud.y) <= FLOOR_DATUM_AGREE_M) return cloud
+    return { y, locked: true }
+  }
   const existingFrame = options.project.spatialFrame
   /** The sign rule for every bearing this flow writes: the current one, or the old one under `?bearing=1`. */
   const bearingConvention = bearingConventionFromSearch(typeof location === 'undefined' ? '' : location.search)
@@ -383,7 +402,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
   const taps = createCalibrationTaps({
     sampler: options.sampleTap,
     provider: options.provider,
-    ground: () => options.ground(),
+    ground: readGround,
     watching: () => stage === 'heading' || stage === 'check' || stage === 'review' || stage === 'mismatch' || (stage === 'landmark' && points.landmark !== null),
     ring: () => hold,
     note: () => tapNote,
@@ -833,7 +852,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
    */
   function refreshFloorGrid(): void {
     if (!ensureScene()) return
-    const ground = options.ground()
+    const ground = readGround()
     const landmark = points.landmark
     const height = landmark ? landmark.y : (ground ? ground.y : null)
     if (height === null) {
@@ -1348,7 +1367,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
    * `FLOOR_MIN_BAND_SHARE` at all and the legacy percentile was used.
    */
   function renderGroundReadout(): void {
-    const estimate = options.ground()
+    const estimate = readGround()
     if (!estimate) {
       groundReadout.textContent = 'Floor: no estimate yet (under 50 points)'
       show(groundReadout, stage === 'ground')
@@ -1476,7 +1495,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     const naming = namingMarker()
     const noFloor = stage === 'ground'
       && !groundWaitOverridden
-      && !options.ground()?.locked
+      && !readGround()?.locked
       && trackingEverEstablished
       && Date.now() - groundWaitStartedAt > GROUND_WAIT_TIMEOUT_MS
     const trackingStalled = stage === 'ground' && !trackingEverEstablished && Date.now() - trackingWaitStartedAt > TRACKING_TIMEOUT_MS
@@ -1690,7 +1709,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     // as the floor being mapped, and the ground plane is the reference both
     // markers get projected onto — so it must exist before either is placed.
     // Until then the card says nothing, and after 20 s it says the floor isn't found yet (renderStage).
-    if (!groundWaitOverridden && !options.ground()?.locked) {
+    if (!groundWaitOverridden && !readGround()?.locked) {
       renderStage()
       return
     }
@@ -2138,7 +2157,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
           // tap — otherwise a rejected tabletop could be confirmed by a tap on
           // a shelf a metre higher, which is not what the user was asked to
           // confirm.
-          const groundY = options.ground()?.y ?? null
+          const groundY = readGround()?.y ?? null
           // How high the tap measured, which is not its position's height when the floor ray placed it.
           const tapY = hit.surfaceY ?? hit.position.y
           const offFloor = !isTapOnGround(tapY, groundY)

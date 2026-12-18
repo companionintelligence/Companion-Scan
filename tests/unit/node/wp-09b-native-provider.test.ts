@@ -378,11 +378,18 @@ test('what was gathered before a shift is not handed over in the new epoch: pend
   const ahead = (dz: number) => [phone.x, 0.4, phone.z + dz]
   plugin.emit('points', { timestamp: phone.t, points: ahead(-2) })
   plugin.emit('hits', { timestamp: phone.t, cols: 1, rows: 1, samples: [{ hit: true, position: [1, 0, -2], rotation: [0, 0, 0, 1], distance: 2.2 }] })
+  const before = phone.t
   assert.notEqual(provider.hitTest(0.5, 0.5), null, 'the grid answers before the shift')
   phone.frameAfter(FRAME_S, 0, 0, 1.0)
   assert.equal(provider.getFrameEpoch!(), 1)
   assert.deepEqual(provider.featurePoints(), [], 'points recorded in the old frame would be stamped with the new epoch by the drain')
   assert.equal(provider.hitTest(0.5, 0.5), null, 'and so would a hit read from the old frame')
+  for (const timestamp of [before, Number.NaN]) {
+    plugin.emit('points', { timestamp, points: ahead(-2) })
+    plugin.emit('hits', { timestamp, cols: 1, rows: 1, samples: [{ hit: true, position: [1, 0, -2], rotation: [0, 0, 0, 1], distance: 2.2 }] })
+    assert.deepEqual(provider.featurePoints(), [], 'old points cannot repopulate the new room')
+    assert.equal(provider.hitTest(0.5, 0.5), null, 'a delayed grid cannot answer in the new room')
+  }
   plugin.emit('points', { timestamp: phone.t, points: ahead(-2) })
   assert.equal(provider.featurePoints().length, 1, 'a point of the new frame is kept')
 })

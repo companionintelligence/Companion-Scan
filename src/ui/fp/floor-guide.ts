@@ -1,12 +1,11 @@
 import { floorHit } from '../../ar/floor-mark.ts'
-import { trackingIsUsable } from '../../ar/tracking-quality.ts'
 import type { ARProvider } from '../../ar/provider.ts'
 import { frameRay, projectToFrame, type ProjectableFrame } from '../../shared/frame-projection.ts'
 import { castSceneRay } from '../../spatial/scene-raycast.ts'
 import type { SceneGraphSummary, Vec3 } from '../../world/types.ts'
 import { h } from './dom.ts'
 
-type View = Pick<ARProvider, 'floorView' | 'sceneGraph' | 'trackingStatus' | 'getFrameEpoch'>
+type View = Pick<ARProvider, 'floorView' | 'sceneGraph' | 'trackingStatus' | 'getFrameEpoch' | 'getTrackingDiagnostics'>
 type Target = { point: Vec3 | null; signal: 'blocked' | 'ready' | 'pending' | 'set'; label: string }
 export interface FloorPreview {
   first: Vec3 | null
@@ -17,20 +16,35 @@ export interface FloorPreview {
   minM?: number
 }
 
+/** Only describe what the sensor reported. A missing projection during
+ * warm-up and a map that is still relocalizing need different actions. */
+export function floorRecoveryHint(status: string, reason?: string): string {
+  if (status === 'NOT_AVAILABLE') return 'Camera paused · Keep Scan open'
+  if (status === 'NORMAL') return 'Waiting for a fresh camera view'
+  if (status === 'INITIALIZING' || reason === 'INITIALIZING') return 'Starting · Pan across a floor edge'
+  if (reason === 'RELOCALIZING') return 'Face the area where you started'
+  if (reason === 'EXCESSIVE_MOTION' || reason === 'TOO_MUCH_MOTION') return 'Moving too fast · Hold still'
+  if (reason === 'INSUFFICIENT_FEATURES' || reason === 'NOT_ENOUGH_TEXTURE') return 'Aim at a well-lit floor edge'
+  return 'Move slowly along a floor edge'
+}
+
 /** Preview the nearest measured surface at exactly the same canvas pixel as the
  * placement button. The native tap sampler still verifies the actual reading. */
-export function floorTarget(frame: ProjectableFrame | null, room: SceneGraphSummary | null, epoch: number, state: FloorPreview): Target {
+export function floorTarget(frame: ProjectableFrame | null, room: SceneGraphSummary | null, epoch: number, state: FloorPreview, hint?: string): Target {
   const blocked = (label: string): Target => ({ point: null, signal: 'blocked', label })
-  if (!frame) return blocked('Tracking lost · Hold still')
+  if (!frame) return blocked(hint ?? 'Waiting for the camera')
   if (state.measuring || !room?.planes.some(p => p.epoch === epoch && p.semanticLabel === 'floor')) {
-    return blocked('Finding floor · Sweep slowly')
+    return blocked('Pan slowly where the wall meets the floor')
   }
   if (state.waiting) return { point: null, signal: 'pending', label: 'Checking · Hold still' }
   if (!state.aiming) return { point: null, signal: 'set', label: state.second ? 'Direction set' : 'First point set' }
   const ray = frameRay(frame, 500, 500)
   if (!ray || ray.direction.y > -0.2) return blocked('Point down at the floor')
-  const hit = castSceneRay(room, ray.origin, ray.direction)
-  const floor = floorHit(room, hit)
+  // History is useful for export, but an old table cannot occlude a live floor.
+  const live = (room.source === 'arkit' || room.source === 'arcore') && room.planes.some(p => p.epoch !== epoch)
+    ? { ...room, planes: room.planes.filter(p => p.epoch === epoch) } : room
+  const hit = castSceneRay(live, ray.origin, ray.direction)
+  const floor = floorHit(live, hit)
   if (!hit || !floor || floor.epoch !== epoch) return blocked('Aim at clear floor')
   if (hit.distance > 4) return blocked('Move closer to the spot')
   const point = floor.position
@@ -110,18 +124,30 @@ export function mountFloorGuide(doc: Document, host: HTMLElement, canvas: HTMLEl
 
   let room: SceneGraphSummary | null = null
   let until = 0
+  let roomEpoch = -1
+  let nextHint = 0
+  let lastStatus = ''
+  let hint = ''
   let scene: View['sceneGraph']
   function draw(state: FloorPreview | null, compact = false): Target | null {
     if (!state) { layer.hidden = true; return null }
-    const frame = trackingIsUsable(provider.trackingStatus()) ? provider.floorView?.() ?? null : null
+    const status = provider.trackingStatus()
+    const frame = status === 'NORMAL' ? provider.floorView?.() ?? null : null
+    const epoch = provider.getFrameEpoch?.() ?? 0
     const rect = canvas.getBoundingClientRect()
     const now = performance.now()
-    if (scene !== provider.sceneGraph || now >= until) {
+    if (!frame && (status !== lastStatus || now >= nextHint)) {
+      hint = floorRecoveryHint(status, status === 'LIMITED' ? provider.getTrackingDiagnostics?.().reason : undefined)
+      nextHint = now + 250
+    }
+    lastStatus = status
+    if (scene !== provider.sceneGraph || roomEpoch !== epoch || now >= until) {
+      roomEpoch = epoch
       scene = provider.sceneGraph
       room = scene?.snapshot() ?? null
       until = now + 200
     }
-    const target = floorTarget(frame, room, provider.getFrameEpoch?.() ?? 0, state)
+    const target = floorTarget(frame, room, epoch, state, hint)
     layer.hidden = compact && (!frame || target.signal !== 'set')
     layer.dataset.signal = target.signal
     layer.classList.toggle('is-compact', compact)
