@@ -1,0 +1,70 @@
+import type { SceneCapability } from './provider.ts'
+import type { Vec3, SceneGraphSummary } from '../world/types.ts'
+import type { SceneRayHit } from '../spatial/scene-raycast.ts'
+import type { StoredDetection } from '../scene/store.ts'
+import { isFiniteVec3 } from './scene-geometry.ts'
+
+interface Origin {
+  position: Vec3
+  epoch: number
+}
+
+export interface FloorMark extends Origin {
+  label: 'Sync point'
+  forward: Vec3
+}
+
+/** Do not infer an origin from an unlabelled, upward-facing table or a
+ * synthetic floor height. Both rays must hit a measured floor. */
+export function floorHit(room: SceneGraphSummary, hit: SceneRayHit | null): Origin | null {
+  if (!hit || hit.kind !== 'plane' || hit.tag !== 'floor' || hit.normal.y < 0.95 || !isFiniteVec3(hit.point))
+    return null
+  const plane = room.planes.find((p) => p.id === hit.targetId && p.semanticLabel === 'floor')
+  const epoch = plane?.epoch
+  if (
+    typeof epoch !== 'number' ||
+    !Number.isSafeInteger(epoch) ||
+    epoch < 0 ||
+    room.floorY === null ||
+    !Number.isFinite(room.floorY) ||
+    Math.abs(room.floorY - hit.point.y) > 0.1
+  )
+    return null
+  return { epoch, position: { x: hit.point.x, y: room.floorY, z: hit.point.z } }
+}
+
+export function floorMark(origin: Origin, heading: Origin): FloorMark | null {
+  if (origin.epoch !== heading.epoch || Math.abs(origin.position.y - heading.position.y) > 0.1) return null
+  const dx = heading.position.x - origin.position.x,
+    dz = heading.position.z - origin.position.z
+  const length = Math.hypot(dx, dz)
+  if (!Number.isFinite(length) || length < 0.5) return null
+  return { ...origin, label: 'Sync point', forward: { x: dx / length, y: 0, z: dz / length } }
+}
+
+/** A mark survives XR shutdown for Finish. It can only accompany the same
+ * scene and the same saved tag. Removing that tag also removes its direction. */
+const marks = new WeakMap<SceneCapability, FloorMark>()
+export function rememberFloorMark(scene: SceneCapability, mark: FloorMark): void {
+  marks.set(scene, mark)
+}
+export function roomWithMark(
+  scene: SceneCapability | undefined | null,
+  room: SceneGraphSummary,
+  detections: readonly StoredDetection[],
+): SceneGraphSummary & { syncAnchor?: FloorMark; epoch?: number } {
+  const a = scene && marks.get(scene)
+  if (!a || !room.planes.some((p) => p.epoch === a.epoch && p.semanticLabel === 'floor')) return room
+  if (
+    !detections.some(
+      (d) =>
+        d.origin === 'user' &&
+        d.label === a.label &&
+        d.worldPos.x === a.position.x &&
+        d.worldPos.y === a.position.y &&
+        d.worldPos.z === a.position.z,
+    )
+  )
+    return room
+  return { ...room, epoch: a.epoch, syncAnchor: a }
+}
