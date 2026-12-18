@@ -6843,3 +6843,15 @@ html:has(> body.page-explore) {
 .page-scan #project-calibration.has-floor-guide[data-mode="offer"] .project-calibration-card {
   max-height: calc(100dvh - var(--fp-cam-top) - var(--fp-cam-bottom) - 80px);
 }
+
+/* Without a reference photo, give the explanation the whole row beneath the instruction. */
+.page-scan #project-calibration.has-floor-guide .fp-marks-ask:has(.project-calibration-reference-note:not([hidden])) {
+  flex-direction: column-reverse; align-items: stretch; gap: 6px;
+}
+.page-scan #project-calibration.has-floor-guide .fp-marks-ask .project-calibration-reference:has(.project-calibration-reference-note:not([hidden])) {
+  width: auto;
+}
+/* Manual capture lifts the sync button above the shutter and the camera's usual toast line. */
+.page-scan:has(.fp-camera:not([hidden]) #capture-btn:not([hidden])):has(.fp-sync-shortcut:not([hidden])):not(:has(.fp-sheet[open])) .fp-toast {
+  bottom: max(calc(var(--fp-toast-over, 0px) + 12px), min(75dvh, calc(env(safe-area-inset-bottom, 0px) + 302px)));
+}
