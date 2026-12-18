@@ -194,6 +194,33 @@ test.describe('the tools and the top bar', () => {
     await closeShow(page)
   })
 
+  for (const mode of ['room', 'ticked']) {
+    test(`Find reveals a hidden scan with Show set to ${mode} and Home restores the right list`, async ({ page }) => {
+      await sampleHome(page)
+      await openSampleHome(page)
+      const plates = page.locator('#room-plates button')
+      await plates.filter({ hasText: 'Living room' }).click()
+      await openShow(page)
+      await page.selectOption('#show-scans', mode)
+      if (mode === 'ticked') {
+        for (const name of ['Kitchen', 'Hall']) await page.locator('#show-ticks label', { hasText: name }).click()
+      }
+      await closeShow(page)
+      await expect(plates.filter({ hasText: 'Kitchen' })).toHaveCount(0)
+      await page.keyboard.press('/')
+      await page.locator('#find-thing').fill('frid')
+      await expect(answers(page)).toHaveCount(1)
+      await page.keyboard.press('Enter')
+      await expect(page.locator('#home-here h1')).toHaveText('Kitchen')
+      await expect(page.locator('#picked-title')).toHaveText('Fridge')
+      await expect(plates.filter({ hasText: 'Kitchen' })).toHaveCount(1)
+      if (mode === 'room') await expect(plates).toHaveCount(1)
+      await page.locator('#home-here button').first().click()
+      await expect(page.locator('#home-here')).toBeHidden()
+      await expect(plates).toHaveCount(mode === 'room' ? ROOMS.length : ROOMS.length - 1)
+    })
+  }
+
   test('Find a thing looks in every room and an answer goes there', async ({ page }) => {
     await sampleHome(page)
     await openSampleHome(page)
@@ -281,7 +308,9 @@ test.describe('the tools and the top bar', () => {
 
   test('the server not answering is said over the tools, with a way to try again', async ({ page }) => {
     await sampleHome(page)
-    // The event stream of this mocked server never opens, so the editor asks every few seconds whether the server is there.
+    // Simulate a disconnected stream even when Vite has a live API behind its proxy.
+    // The editor checks /health after a socket closes.
+    await page.routeWebSocket('**/events', (socket) => socket.close())
     let down = false
     await page.route('**/health', (route) => (down ? route.abort() : route.fulfill({ json: { ok: true } })))
     await openSampleHome(page)
@@ -292,4 +321,19 @@ test.describe('the tools and the top bar', () => {
     await page.locator('#strip-again').click()
     await expect(page.locator('#strip-trouble')).toBeHidden()
   })
+})
+
+
+test('a partial Plan measurement cannot be finished with a 3D point', async ({ page }) => {
+  await sampleHome(page)
+  await openSampleHome(page)
+  await page.locator('#rooms-list .ed-row', { hasText: 'Living room' }).locator('.ed-row-main').click()
+  await tool(page, 'Plan').click()
+  await settled(page)
+  await tool(page, 'Measure').click()
+  const point = await pixelOf(page, 's-living', [-1.6, 0.9, -1])
+  await page.mouse.click(point.x, point.y)
+  await expect(page.locator('#measure-say')).toHaveText('Click the second point.')
+  await tool(page, 'Plan').click()
+  await expect(page.locator('#measure-say')).toHaveText('Click two points.')
 })

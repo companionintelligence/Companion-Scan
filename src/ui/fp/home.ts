@@ -23,6 +23,9 @@
  * `handlers.way`, and `update()` only orders them and marks the ones that can't run here.
  */
 import { simulationLink } from './simulation-link.ts'
+import { phoneCodeButton } from '../pair-entry.ts'
+import { headsetGuidance } from '../platform-advice.ts'
+import { pendingCode } from '../../shared/portal-device-sign-in.ts'
 import { STATION_MIN } from '../../capture/station-capture.ts'
 import { SPLAT_CARD_ID, SPLAT_NOTE_ID } from '../../ar/splat-solve.ts'
 import type { HomeModel, HomeRoom } from '../../project/home-model.ts'
@@ -182,8 +185,15 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
     return made
   }
   if (problem.kind === 'no-server') {
-    const message = handlers.picoOptions ? 'No server yet. Scans stay on this headset and nothing gets named.' : HOME_COPY.noServer
-    return fpErrorCard(doc, { message, actions: [action('home-connect', HOME_COPY.connect, () => handlers.connect())], icon: 'info', banner: true, tone: 'neutral' })
+    const headset = headsetGuidance(doc)
+    const actions = [action('home-connect', HOME_COPY.connect, () => handlers.connect())]
+    // Open Welcome beneath the code dialog so a grant returns to the first-room prompt.
+    // An outstanding Portal approval already resumes on Connect.
+    const code = headset && !pendingCode() && phoneCodeButton(doc, () => handlers.connect())
+    if (code) actions.push(code)
+    const message = code ? 'No server yet. Code sign-in needs no camera.'
+      : headset ? 'No server yet. Connect to use object labels and 3D reconstruction.' : HOME_COPY.noServer
+    return fpErrorCard(doc, { message, actions, icon: 'info', banner: true, tone: 'neutral' })
   }
   const message = serverProblemText(problem, state.serverName, handlers.picoOptions ? 'headset' : 'phone')
   switch (problem.kind) {

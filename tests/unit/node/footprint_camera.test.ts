@@ -291,6 +291,9 @@ test('the Recording pill and its name', () => {
 test('the context label and the Things count', () => {
   assert.equal(contextText('Home'), 'New room in Home')
   assert.equal(contextText(null), 'New room')
+  assert.equal(contextText('Home', false, true), 'New object in Home')
+  assert.equal(contextText(null, false, true), 'New object')
+  assert.equal(contextText('Home', true, true), 'Scanning into Home')
   assert.equal(thingsLabel(7), 'Things, 7')
 })
 

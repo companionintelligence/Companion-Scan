@@ -37,6 +37,8 @@ export interface FinishFacts {
   sweep?: MissingSweep | null
   photos?: PhotoGuide | null
   headset?: boolean
+  /** User left immersive AR. The existing walk can still be saved, but cannot resume. */
+  xrEnded?: boolean
   things: number
   walkMs: number
   driftEvents: number
@@ -145,13 +147,16 @@ function growHero(doc: Document, hero: HTMLElement, from: DOMRect | null): void 
 export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishDeps, stack: BackStack = backStack()): FinishSheet {
   const hero = h(doc, 'div', 'fp-finish-hero')
   deps.drawHero(hero)
-  const sweep = facts.kind === 'object' ? null : facts.sweep
-  const hintForPhoto = (facts.kind !== 'object' || facts.photos?.object) && facts.photos ? viewHint(facts.photos, !!facts.headset) : null
-  const verdict = hintForPhoto
+  const object = facts.kind === 'object'
+  const hintForPhoto = facts.photos && (!object || facts.photos.object) ? viewHint(facts.photos, !!facts.headset) : null
+  // Room coverage cannot tell us whether every side of a single object was captured.
+  const verdict = facts.xrEnded ? 'AR ended. Review your scan.' : hintForPhoto
     ? `${hintForPhoto} Or save as it is.`
-    : sweep
-      ? `Keep scanning to include the ${sweep === 'both' ? 'floor and ceiling' : sweep}, or save as it is.`
-      : verdictLine(facts.ready, facts.things, facts.walkMs)
+    : object
+      ? FINISH_COPY.checkObject
+      : facts.sweep
+        ? `Keep scanning to include the ${facts.sweep === 'both' ? 'floor and ceiling' : facts.sweep}, or save as it is.`
+        : verdictLine(facts.ready, facts.things, facts.walkMs)
   const trouble = troubleLines(facts.driftEvents, facts.lowLightFrames).map((line) => note(doc, line, 'fp-finish-trouble'))
 
   // While saving, and once the save has ended, the sheet is left only by its own buttons or by leave(). So it is while
@@ -161,26 +166,30 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   let leave: (() => void) | null = null
 
   if (facts.readOnly) {
-    const stop = fpButton(doc, { label: FINISH_COPY.stop, kind: 'primary', block: true, onClick: () => { sheet.close(); deps.stop() } })
+    // In read-only mode Back can go straight home after XR exits. There is no local scan to lose.
+    let stopping = !!facts.xrEnded
+    const stop = fpButton(doc, { label: FINISH_COPY.stop, kind: 'primary', block: true, onClick: () => { stopping = true; sheet.close() } })
     const keep = fpButton(doc, { label: FINISH_COPY.keepScanning, kind: 'secondary', block: true, onClick: () => sheet.close() })
     const sheet = openSheet(doc, {
       title: verdict,
       body: [hero, note(doc, FINISH_COPY.readOnly)],
-      actions: [stop, keep],
+      actions: facts.xrEnded ? [stop] : [stop, keep],
       className: 'fp-finish-sheet',
-      onClose: () => deps.closed?.(),
+      onClose: () => {
+        deps.closed?.()
+        if (stopping) deps.stop()
+      },
     }, stack)
     growHero(doc, hero, deps.from?.() ?? null)
     return handle(doc, sheet, hero, () => {}, (l) => { leave = l })
   }
 
-  // The name: Room name, or Name of the thing on an Object walk, with its chips and the hint.
+  // Only rooms have suggested names and chips.
   const start = facts.roomName && facts.kind !== 'object' ? { name: facts.roomName, suggested: false } : startingName(facts.kind, facts.labels)
-  const object = facts.kind === 'object'
   const hint = h(doc, 'p', 'fp-field-help fp-finish-hint', {}, [FINISH_COPY.suggested])
   hint.hidden = !start.suggested
   const field = fpRoomField(doc, {
-    label: object ? FINISH_COPY.thingName : FINISH_COPY.roomName,
+    label: object ? FINISH_COPY.objectName : FINISH_COPY.roomName,
     value: start.name,
     chips: !object,
     onEdit: () => { hint.hidden = true },
@@ -213,6 +222,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   if (!object) body.push(chips)
   body.push(hint, placeRow, moved)
   if (facts.server !== null) body.push(note(doc, threeDLine(facts.server, facts.photosSent, facts.canBuild), 'fp-finish-3d'))
+  if (facts.xrEnded && facts.server === null && !facts.photosSent) body.push(note(doc, FINISH_COPY.noPhotos))
   if (facts.lidarLine) body.push(note(doc, facts.lidarLine, 'fp-finish-3d fp-finish-lidar'))
   const form = h(doc, 'div', 'fp-finish-form', {}, body.slice(1))
 
@@ -228,11 +238,12 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     }
     deps.save({ name: field.input.value.trim(), wait })
   }
-  const save = fpButton(doc, { label: FINISH_COPY.saveRoom, kind: 'primary', block: true, onClick: () => answer(false) })
+  const save = fpButton(doc, { label: object ? FINISH_COPY.saveObject : FINISH_COPY.saveRoom, kind: 'primary', block: true, onClick: () => answer(false) })
   const waitThenSave = fpButton(doc, { label: FINISH_COPY.waitThenSave, kind: 'primary', block: true, onClick: () => answer(true) })
   const saveNow = fpButton(doc, { label: FINISH_COPY.saveNow, kind: 'secondary', block: true, onClick: () => answer(false) })
   const keep = fpButton(doc, { label: FINISH_COPY.keepScanning, kind: 'secondary', block: true, onClick: () => sheet.close() })
   const discard = fpButton(doc, { label: FINISH_COPY.discard, kind: 'danger-text', onClick: () => deps.discard() })
+  const exitActions = facts.xrEnded ? [discard] : [keep, discard]
   const reading = note(doc, '', 'fp-finish-reading')
   const actions = h(doc, 'div', 'fp-finish-actions')
 
@@ -245,7 +256,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
       reading.textContent = photosBeingRead(unread)
       if (shown === 'reading') return
       shown = 'reading'
-      actions.replaceChildren(reading, waitThenSave, saveNow, keep, discard)
+      actions.replaceChildren(reading, waitThenSave, saveNow, ...exitActions)
       return
     }
     // Wait, then save has been tapped: the save starts as the last photo is read, so Save room doesn't show first.
@@ -255,8 +266,9 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     if (shown === state) return
     const refocus = doc.activeElement === waitThenSave || doc.activeElement === saveNow
     shown = state
-    const reason = setButtonUnavailable(doc, save, empty ? FINISH_COPY.nothingYet : null)
-    actions.replaceChildren(...[save, reason, keep, discard].filter((part): part is HTMLElement => part !== null))
+    const emptyReason = facts.xrEnded ? 'No scan to save. Discard this walk to return Home.' : FINISH_COPY.nothingYet
+    const reason = setButtonUnavailable(doc, save, empty ? emptyReason : null)
+    actions.replaceChildren(...[save, reason, ...exitActions].filter((part): part is HTMLElement => part !== null))
     // The photos were read while one of their two buttons had the focus: Save room takes it.
     if (refocus) save.focus()
   }
@@ -270,7 +282,12 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     className: 'fp-finish-sheet',
     initialFocus: save,
     ask: () => {
-      if (!saving && !waiting) return true
+      if (!saving && !waiting) {
+        if (!facts.xrEnded) return true
+        // Back must not strand someone in a camera HUD that has no session.
+        deps.discard()
+        return false
+      }
       leave?.()
       return false
     },
@@ -292,7 +309,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   return handle(doc, sheet, hero, () => {
     saving = true
     unsubscribe()
-  }, (l) => { leave = l })
+  }, (l) => { leave = l }, facts.xrEnded)
 }
 
 /** The handle, with A17's states drawn into the same sheet. */
@@ -302,6 +319,7 @@ function handle(
   hero: HTMLElement,
   startSaving: () => void,
   setLeave: (leave: () => void) => void,
+  xrEnded = false,
 ): FinishSheet {
   const dialog = sheet.element
   const title = dialog.querySelector('.fp-sheet-title') as HTMLElement
@@ -365,10 +383,10 @@ function handle(
       switch (ending.kind) {
         case 'offline':
         case 'kept-model': {
-          title.textContent = FINISH_COPY.savedOnPhone
+          title.textContent = xrEnded ? 'Saved on this headset' : FINISH_COPY.savedOnPhone
           show(note(doc, ending.kind === 'offline'
             ? goesLater(ending.server, ending.signIn)
-            : 'Find your saved model on Home under “3D models on this phone”.', 'fp-finish-state-line'))
+            : xrEnded ? 'Find your saved model on Home.' : 'Find your saved model on Home under “3D models on this phone”.', 'fp-finish-state-line'))
           title.prepend(iconEl(doc, 'cloud-off', 20))
           setPinned([fpButton(doc, { label: openRoom(ending.name), kind: 'primary', block: true, onClick: ending.open })])
           setLeave(ending.open)

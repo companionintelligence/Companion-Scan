@@ -231,6 +231,7 @@ function moreRig(over: Partial<WalkMoreDeps> = {}) {
     personRecording: () => null,
     person: () => calls.push('person'),
     roomOffered: () => false,
+    roomOn: () => false,
     room: () => calls.push('room'),
     checkOffered: () => false,
     check: () => calls.push('check'),
