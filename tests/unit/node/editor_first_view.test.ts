@@ -1,0 +1,263 @@
+/**
+ * The editor's calm first view (wave 30, docs/factory/30-editor-redesign/0003), without a page: which shapes are drawn as
+ * things are picked and Bounds goes on and off, which five things of a room are named, and when the whole place is framed.
+ * tests/mock-editor-first-view.spec.ts drives the same in Chromium.
+ *
+ * viewer.ts runs its DOM code when imported, so node cannot load it. Its functions are taken from the source, types
+ * stripped, and run here over three's real objects with the rest of the editor stood in for.
+ *
+ * Run: node --no-warnings --test tests/unit/node/editor_first_view.test.ts
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
+import * as THREE from 'three'
+import { collectDetections, drawThing, hasCaptureTexture } from '../../../src/viewer/detections.ts'
+import { matchesObjectFilter, parseObjectFilter } from '../../../src/viewer/object-filter.ts'
+import { chipWords, namedThingIds, viewThingUnsure } from '../../../src/viewer/room-view-model.ts'
+import { NO_ROOM_ID } from '../../../src/project/home-model.ts'
+import { isObjectId } from '../../../src/shared/object-id.ts'
+import { thingTitle } from '../../../src/ui/fp/walk-copy.ts'
+
+const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+
+/** A top-level function of viewer.ts, types stripped, from its `function` line to the closing brace at column 0. */
+function viewerFunction(name: string): string {
+  const from = VIEWER.indexOf(`\nfunction ${name}(`)
+  assert.notEqual(from, -1, `viewer.ts declares ${name}`)
+  return stripTypeScriptTypes(VIEWER.slice(from + 1, VIEWER.indexOf('\n}\n', from) + 3))
+}
+
+/** Whether a camera draws every node of `root` (layer 0), or none of them. */
+function drawn(root: THREE.Object3D): boolean | 'some' {
+  const seen = new Set<boolean>()
+  root.traverse((node) => void seen.add(node.layers.isEnabled(0)))
+  return seen.size === 1 ? [...seen][0]! : 'some'
+}
+
+const box = (size = 1): THREE.Mesh => new THREE.Mesh(new THREE.BoxGeometry(size, size, size), new THREE.MeshBasicMaterial())
+
+/**
+ * A detected thing as an optimised scan holds it once loaded: the labelled node with the wires the exporter hung on it,
+ * and the LOD its box went into, kept for picking and not drawn.
+ */
+function thing(label: string) {
+  const node = new THREE.Group()
+  node.userData = { label }
+  const wires = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ wireframe: true }))
+  const lod = new THREE.LOD()
+  lod.userData = { label }
+  lod.addLevel(box(), 8)
+  node.add(wires, lod)
+  drawThing(node, false)
+  return { node, wires, lod, chip: { object: node, target: lod } }
+}
+
+// ─── Shapes ──────────────────────────────────────────────────────────────────
+
+/** The editor's shape switches over `labels`: a pick as the view makes one, and Bounds. */
+function shapes(labels: unknown[]) {
+  const layers = { detections: false }
+  return new Function('labels', 'drawThing', 'globalLayerVisible', 'applyLayerVisibility', `
+    const DESK_ON = true
+    let selectedTransformTarget = null, shapeOf = null, shapeAsked = null
+    ${viewerFunction('shapeDrawn')}
+    ${viewerFunction('drawShapeOf')}
+    ${viewerFunction('drawPickedShape')}
+    ${viewerFunction('setLayerVisible')}
+    return { pick(target) { selectedTransformTarget = target; drawPickedShape() }, bounds: (on) => setLayerVisible('detections', on) }`,
+  )(labels, drawThing, layers, () => {}) as { pick(target: THREE.Object3D | null): void, bounds(on: boolean): void }
+}
+
+test('the picked thing draws its box and its wires, and letting go of it keeps them for picking only', () => {
+  const sofa = thing('sofa')
+  const view = shapes([sofa.chip])
+  view.pick(sofa.lod)
+  assert.equal(drawn(sofa.node), true, 'the LOD and the wires on its labelled node')
+  view.pick(null)
+  assert.equal(drawn(sofa.node), false)
+})
+
+test('picking and letting go of a placed object\'s marker or a scan leaves them drawn', () => {
+  const sofa = thing('sofa')
+  // A placed object's marker (./panoptic-layer.ts) has a chip and no edit target. It is drawn from the start.
+  const marker = box()
+  const scan = new THREE.Group()
+  scan.userData = { scope: 'scan-root' }
+  scan.add(box())
+  const view = shapes([sofa.chip, { object: marker }])
+  view.pick(sofa.lod)
+  view.pick(marker)
+  assert.deepEqual([drawn(marker), drawn(sofa.node)], [true, false])
+  view.pick(null)
+  assert.equal(drawn(marker), true)
+  view.pick(scan)
+  view.pick(null)
+  assert.equal(drawn(scan), true)
+})
+
+test('Bounds draws every thing\'s shape with its wires and takes back only what it drew', () => {
+  const sofa = thing('sofa')
+  const chair = thing('chair')
+  const marker = box()
+  const view = shapes([sofa.chip, chair.chip, { object: marker }])
+  view.pick(chair.lod)
+  view.bounds(true)
+  assert.deepEqual([drawn(sofa.node), drawn(chair.node), drawn(marker)], [true, true, true])
+  view.bounds(false)
+  assert.deepEqual([drawn(sofa.node), drawn(chair.node), drawn(marker)], [false, true, true], 'the picked one stays drawn')
+})
+
+test('a thing with a captured texture is kept for picking only from the start, like the others', () => {
+  const root = new THREE.Group()
+  const painting = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ map: new THREE.Texture() }))
+  painting.userData = { label: 'painting' }
+  const chair = box()
+  chair.userData = { label: 'chair' }
+  root.add(painting, chair)
+  const standIns: THREE.Object3D[] = []
+  new Function(
+    'THREE', 'collectDetections', 'isObjectId', 'hasCaptureTexture', 'drawThing', 'createMediumPolyAsset', 'loadSemanticAsset', 'globalLayerVisible',
+    `const ROOM_VIEW_ON = false, DESK_ON = true
+    let shapeOf = null
+    ${viewerFunction('shapeDrawn')}
+    ${viewerFunction('upgradeSemanticMeshes')}
+    return upgradeSemanticMeshes`,
+  )(THREE, collectDetections, isObjectId, hasCaptureTexture, drawThing, () => {
+    const standIn = new THREE.Group()
+    standIn.add(box())
+    standIns.push(standIn)
+    return standIn
+  }, () => new Promise(() => {}), { detections: false })(root, 'scan-1')
+  const [paintingLod, chairLod] = root.children
+  assert.ok(paintingLod instanceof THREE.LOD && chairLod instanceof THREE.LOD)
+  assert.equal(hasCaptureTexture(painting), true)
+  assert.equal(standIns.length, 1, 'a captured texture is never swapped for a stand-in model')
+  assert.deepEqual([drawn(paintingLod), drawn(chairLod), drawn(standIns[0]!)], [false, false, false])
+})
+
+// ─── Names ───────────────────────────────────────────────────────────────────
+
+/** A chip's element, as far as decorateRoomChips reads and writes it. */
+function chipEl() {
+  const classes = new Set<string>()
+  return {
+    dataset: {} as Record<string, string>,
+    textContent: '',
+    classList: { toggle: (name: string, on: boolean) => void (on ? classes.add(name) : classes.delete(name)), contains: (name: string) => classes.has(name) },
+    addEventListener: () => {},
+  }
+}
+
+interface Chip { el: ReturnType<typeof chipEl>, text: string, scanId: string, object: THREE.Object3D, target: THREE.Object3D, room?: { rank: number, named: boolean } }
+
+/** A thing of `scanId` whose box is `size` across, with its chip. */
+function sized(scanId: string, label: string, size: number, userData: Record<string, unknown> = {}): Chip {
+  const target = box(size)
+  target.userData = { label, ...userData }
+  return { el: chipEl(), text: label, scanId, object: target, target }
+}
+
+/**
+ * The editor's rooms: the kitchen stands on its newest scan, lined up, and has an older one that isn't, which lies beside
+ * it. The hall has one scan.
+ */
+function nameThings(chips: Chip[], filter = '') {
+  const scans = [{ scanId: 's-new', areaId: 'kitchen' }, { scanId: 's-old', areaId: 'kitchen' }, { scanId: 's-hall', areaId: 'hall' }]
+  const deskRoomScans = new Set<string>()
+  const decorate = new Function(
+    'THREE', 'labels', 'deskRoomScans', 'world', 'scanLinedUp', 'editor', 'namedThingIds', 'chipWords', 'thingTitle', 'viewThingUnsure',
+    'matchesObjectFilter', 'objectFilter', 'NO_ROOM_ID', 'loadedScans',
+    `const DESK_ON = true, homePicked = 'kitchen', roomScanIds = new Set()
+    let marksStale = true, markCount = 0
+    const viewRooms = () => [{ room: { id: 'kitchen' }, scanIds: ['s-new', 's-old'] }, { room: { id: 'hall' }, scanIds: ['s-hall'] }]
+    const homeRooms = () => [{ id: 'kitchen' }, { id: 'hall' }]
+    const openRoomThing = () => {}
+    ${viewerFunction('roomStandsOn')}
+    ${viewerFunction('homeRoomOf')}
+    ${viewerFunction('hiddenByPatch')}
+    ${viewerFunction('decorateRoomChips')}
+    return decorateRoomChips`,
+  )(
+    THREE, chips, deskRoomScans, { scans }, (scan: { scanId: string }) => scan.scanId === 's-new',
+    { getInspectorData: (target: THREE.Object3D) => ({ label: target.userData['label'], confidence: target.userData['confidence'] }) },
+    namedThingIds, chipWords, thingTitle, viewThingUnsure, matchesObjectFilter, parseObjectFilter(filter), NO_ROOM_ID,
+    new Map(scans.map((manifest) => [manifest.scanId, { manifest }])),
+  ) as () => void
+  decorate()
+  return { named: chips.filter((chip) => chip.room?.named).map((chip) => chip.text).sort(), deskRoomScans: [...deskRoomScans] }
+}
+
+test('a room names the five biggest things of the scans it stands on, and a scan beside it names its own', () => {
+  const chips = [
+    ...['cup', 'mug', 'pan', 'pot', 'jar', 'tin', 'box'].map((label, index) => sized('s-new', label, index + 1)),
+    // An older scan of the kitchen that isn't lined up: its things are bigger, and aren't marked while the view is in it.
+    sized('s-old', 'sofa', 9), sized('s-old', 'bed', 10),
+    sized('s-hall', 'coat', 1),
+  ]
+  const { named, deskRoomScans } = nameThings(chips)
+  assert.deepEqual(named, ['bed', 'box', 'coat', 'jar', 'pan', 'pot', 'sofa', 'tin'])
+  assert.deepEqual(deskRoomScans, ['s-new'], 'the scans whose things are marked while the view is in the kitchen')
+})
+
+test('a thing taken out, or one Find a thing leaves out, gives its name to the next biggest', () => {
+  const chips = [
+    ...['cup', 'mug', 'pan', 'pot', 'jar', 'tin', 'box'].map((label, index) => sized('s-new', label, index + 1)),
+    sized('s-new', 'rug', 12, { hidden: true }),
+    sized('s-new', 'lamp', 11),
+  ]
+  assert.deepEqual(nameThings(chips, '-lamp').named, ['box', 'jar', 'pan', 'pot', 'tin'])
+})
+
+test('the marks are named again when a room is picked or what shows changes', () => {
+  const pickRoom = new Function('deskRoomScans', 'world', 'scanLinedUp', `
+    const HOME_VIEW_ON = false, homeLabels = [], roomView = null, loadedScans = new Map()
+    let homePicked = null, marksStale = false
+    const viewRooms = () => [{ room: { id: 'kitchen' }, scanIds: ['s-new', 's-old'] }]
+    const dimHomePoints = () => {}, showRoomHere = () => {}
+    ${viewerFunction('roomStandsOn')}
+    ${viewerFunction('pickHomeRoom')}
+    return (id) => { marksStale = false; pickHomeRoom(id); return marksStale }`,
+  )(new Set<string>(), { scans: [{ scanId: 's-new' }, { scanId: 's-old' }] }, () => false) as (id: string | null) => boolean
+  assert.equal(pickRoom('kitchen'), true)
+  assert.equal(pickRoom(null), true)
+  // Show, Find a thing and a thing taken out or put back all go through applyLayerVisibility.
+  assert.match(viewerFunction('applyLayerVisibility'), /^function applyLayerVisibility\(\) *\{\n(?: *\/\/.*\n)* *marksStale = true\n/)
+})
+
+// ─── Framing ─────────────────────────────────────────────────────────────────
+
+/** deskReady over a place with rooms: each call is one load of `place`, and says whether the whole place was framed. */
+function loads(homeLabels: unknown[] = [{ id: 'kitchen' }]) {
+  let place = 'p1'
+  let framed = false
+  const ready = new Function('homeLabels', 'activeProject', 'goToRoom', `
+    const DESK_ON = true, query = new URLSearchParams('?scan=s1')
+    let requestedRoomId = null, firstViewOf
+    const refreshPanel = () => {}, panelState = () => ({ floors: [], rooms: [] }), showFloor = () => {}, newestFloor = () => null
+    const drawHomeLabels = () => {}, onResize = () => {}, glide = { finish() {} }, viewSlide = { finish() {} }
+    let activeProjectId
+    ${viewerFunction('deskReady')}
+    return (scanAsked) => { activeProjectId = activeProject(); deskReady(scanAsked) }`,
+  )(homeLabels, () => place, (id: string | null) => { if (id === null) framed = true }) as (scanAsked: boolean) => void
+  return (to: string, scanAsked = false): boolean => {
+    place = to
+    framed = false
+    ready(scanAsked)
+    return framed
+  }
+}
+
+test('a place is framed whole when it opens, and a scan that comes or goes leaves the view where it is', () => {
+  const load = loads()
+  // The first address named a scan of this place, which the load framed.
+  assert.equal(load('p1', true), false)
+  assert.equal(load('p1'), false, 'a scan arrived')
+  // The next place opens whole, though the first address named a scan.
+  assert.equal(load('p2'), true)
+  assert.equal(load('p2'), false)
+  assert.equal(load('p1'), true)
+  // The load says whether the address named a scan of the place it loaded.
+  assert.match(VIEWER, /^ *deskReady\(asked\)$/m)
+})
