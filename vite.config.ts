@@ -153,6 +153,8 @@ const PROXIED_ROUTES = [
   '/jobs',
   '/client-logs',
   '/authenticate',
+  '/api/scan',
+  '/capture',
   '/api/mcp', // the agent MCP server (server/agent_mcp/), so agents reach it at the page's HTTPS address
   '/api/portal-registration', // CI-Portal's return after pairing, to APP_BASE_URL (server/portal_pairing.ts)
 ]

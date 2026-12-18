@@ -27,7 +27,8 @@
  * Grounding DINO and the ONNX driver give no attributes: their detections come back without the key.
  */
 import { questTagPrompt, parseQuestTags } from './quest_detection.ts'
-import { detectionLabels, isDetectionProfile, spatialDetectionPrompt, copiesExampleBox, describePrompt, parseDescription, parseDetections } from './prompt.ts'
+import { detectionReplies } from './stage_metrics.ts'
+import { filteredOnly, detectionLabels, isDetectionProfile, spatialDetectionPrompt, copiesExampleBox, describePrompt, parseDescription, parseDetections } from './prompt.ts'
 import type { DetectionProfile, BoxOrder, RawDetection, RawObjectFacts } from './prompt.ts'
 import { CV_PALETTE, classifyPixel, paletteColorNameFor } from '../src/shared/cv-palette.ts'
 import { defaultCategoryForTag } from '../src/shared/scene-labels.ts'
@@ -852,11 +853,17 @@ export class InferenceEngine {
     const reply = await this._ollamaGenerate(prompt, imageBytes, 'inference')
     const detections = questFrame ? parseQuestTags(reply.text, order) : parseDetections(reply.text, order)
     if (!detections || (questFrame && reply.incomplete)) {
+      detectionReplies[reply.incomplete ? 'incomplete' : 'malformed']++
       throw new InvalidDetectionReply('Quest detector response was incomplete or malformed')
     }
     // Asked about the same photo again, a model that copied the prompt's box copies it again, so that isn't a failed reply.
     const nothingFound = questFrame || /^(?:```(?:json)?\s*)?\[\s*\](?:\s*```)?$/i.test(reply.text.trim()) || copiesExampleBox(reply.text)
     if (!detections.length && !nothingFound) {
+      if (!reply.incomplete && filteredOnly(reply.text, order)) {
+        detectionReplies.filtered++
+        return []
+      }
+      detectionReplies[reply.incomplete ? 'incomplete' : 'malformed']++
       throw new InvalidDetectionReply('The detector did not return valid objects or an empty array')
     }
     const withAttributes = detections.filter((det) => det.attributes !== undefined).length

@@ -66,18 +66,34 @@ function numberOf(value: unknown): number | null {
 function scoresOf(value: unknown): { psnr: number | null; ssim: number | null } | null {
   if (!value || typeof value !== 'object') return null
   const scores = value as Record<string, unknown>
-  return { psnr: numberOf(scores['psnr']), ssim: numberOf(scores['ssim']) }
+  const psnr = numberOf(scores['psnr'])
+  const ssim = numberOf(scores['ssim'])
+  return {
+    psnr: psnr !== null && psnr >= 0 ? psnr : null,
+    ssim: ssim !== null && Math.abs(ssim) <= 1 ? ssim : null,
+  }
 }
 
 /**
  * How the trainer says what it split, in its log: `[eval-holdout] every 8: 8 held-out / 52 training views`. The `done`
  * event carries the scores and not the counts, so the counts come from here. Null when the line is not there.
  */
-export function parseSplitCounts(log: string): { every: number; heldOut: number; training: number } | null {
-  const match = /^\[eval-holdout\] every (\d+): (\d+) held-out \/ (\d+) training views/m.exec(log)
+export function parseSplitCounts(log: string, captured?: unknown): { every: number; heldOut: number; training: number } | null {
+  // CaptureTraining+Intake.swift can split after view selection, or before
+  // selection and then thin only the training set. In each case Swift starts
+  // at index zero. Reject mixed logs rather than attributing another run's split.
+  const lines = log.split(/\r?\n/).filter(line => line.startsWith('[eval-holdout] every '))
+  if (lines.length !== 1) return null
+  const match = /^\[eval-holdout\] every (\d+): (\d+) held-out \/ (\d+) training views$/.exec(lines[0]) ??
+    /^\[eval-holdout\] every (\d+) of all frames: (\d+) held-out \/ (\d+) of (\d+) remaining frames for training$/.exec(lines[0])
   if (!match) return null
-  const [every, heldOut, training] = [Number(match[1]), Number(match[2]), Number(match[3])]
-  return every > 0 && heldOut > 0 ? { every, heldOut, training } : null
+  const [every, heldOut, training, remaining = training] = match.slice(1).map(Number)
+  const total = heldOut + remaining
+  if (![every, heldOut, training, remaining, total].every(Number.isSafeInteger) ||
+      every < 2 || training < 1 || training > remaining || heldOut !== Math.ceil(total / every)) return null
+  // Intake can discard frames, but it cannot use more than the command read.
+  if (captured !== undefined && (typeof captured !== 'number' || !Number.isSafeInteger(captured) || total > captured)) return null
+  return { every, heldOut, training }
 }
 
 /**
@@ -95,9 +111,11 @@ export function splatKitHoldout(
   if (!heldOut || (heldOut.psnr === null && heldOut.ssim === null)) {
     return { holdoutError: 'scan-splat-solve finished without held-out scores, so this splat has none' }
   }
-  const split = parseSplitCounts(log)
-  if (!split) {
-    return { holdoutError: 'scan-splat-solve gave held-out scores but its log did not say how many frames it held out' }
+  const split = parseSplitCounts(log, done['frames'])
+  if (!split || split.every !== SPLAT_HOLDOUT_EVERY) {
+    return { holdoutError: log.includes('[eval-holdout] every ')
+      ? 'scan-splat-solve reported an inconsistent held-out split. Check the captured and training counts.'
+      : 'scan-splat-solve gave held-out scores but its log did not say how many frames it held out' }
   }
   const training = scoresOf(scores['training'])
   return {

@@ -498,6 +498,25 @@ async function bothMarks(session: Session): Promise<void> {
   await session.press('project-calibration-named')
 }
 
+test('warmup before both taps can supply a fresh sync pair while the original Place epoch stays conservative', async () => {
+  let epoch = 1
+  const session = await openModal(placeWith(undefined), {
+    floorAim: true,
+    provider: {
+      isTracking: () => true,
+      getFrameEpoch: () => epoch,
+      getPose: () => ({ position: { x: 0, y: 1.5, z: 0 }, rotation: cameraRotation() }),
+      getScene: () => null,
+    },
+  })
+  epoch = 2
+  await bothMarks(session)
+  await session.press('project-calibration-commit')
+  const outcome = await session.result as { calibrationEpoch: number; floorPairEpoch?: number }
+  assert.equal(outcome.calibrationEpoch, 1)
+  assert.equal(outcome.floorPairEpoch, 2)
+})
+
 test('a first visit has four dots hidden from view and the check dot is the one lit once Add a third mark opens the step', async () => {
   const session = await openModal(placeWith(undefined))
   assert.deepEqual(Object.keys(dots(session)), ['ground', 'landmark', 'heading', 'check'])

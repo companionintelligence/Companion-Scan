@@ -4,7 +4,7 @@
  * it is and when it was saved, why it waits, then Try again and Delete. Delete asks first, since the phone holds the
  * only copy.
  */
-import type { ScanOutboxRecord } from '../../capture/scan-outbox.ts'
+import { DESTINATION_WAIT, UNBOUND_WAIT, type ScanOutboxRecord } from '../../capture/scan-outbox.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton } from './button.ts'
 import { confirmSheet } from './confirm.ts'
@@ -27,9 +27,15 @@ export interface ScansOnPhoneDeps {
   closed?: () => void
 }
 
+export function destinationHold(row: Pick<ScanOutboxRecord, 'reason'> | null): string | null {
+  return row?.reason === DESTINATION_WAIT || row?.reason === UNBOUND_WAIT ? row.reason : null
+}
+
 /** A row's state in the design's words: "Waiting to send. beta-red refused it (500)." */
 export function outboxRowState(row: Pick<ScanOutboxRecord, 'state' | 'reason'>, server: string): string {
   if (row.state === 'uploading') return FINISH_COPY.sending
+  const hold = destinationHold(row)
+  if (hold) return hold
   if (rowTooLarge(row)) return FINISH_COPY.tooLarge
   return refusedState(server, statusOf(row))
 }
@@ -88,7 +94,7 @@ export function openScansOnPhone(doc: Document, deps: ScansOnPhoneDeps, stack: B
     list.replaceChildren(...rows.map((row, i) => {
       const acts: HTMLElement[] = []
       if (row.state !== 'uploading') {
-        acts.push(small(doc, FINISH_COPY.tryAgain, () => { void deps.retry(row.localId).catch(failed) }))
+        if (row.reason !== UNBOUND_WAIT) acts.push(small(doc, FINISH_COPY.tryAgain, () => { void deps.retry(row.localId).catch(failed) }))
         acts.push(small(doc, FINISH_COPY.delete, () => {
           void confirmSheet(doc, {
             title: FINISH_COPY.deleteTitle,

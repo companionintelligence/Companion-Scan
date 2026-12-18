@@ -1,6 +1,7 @@
 import './walk-review.css'
 import { roomSource, roomArtifact, type RoomJob } from '../explore/room-job.ts'
-import { fitRooms } from '../shared/room-sync.ts'
+import { pairedReview } from './paired-review.ts'
+import { surveyWalk, reviewPair, pairRevision, sourceLinks } from './paired-plans.ts'
 import { SPLAT_BUDGETS } from './splat-budget.ts'
 import type { ScanManifest } from '../world/types.ts'
 import {
@@ -68,13 +69,13 @@ export function openWalk(host: Host, initial: Layer) {
           <div class="wr-message" role="status">Loading…</div>
         </div>
         <div class="wr-tools"><span class="wr-current" aria-live="polite"></span><input type="file" class="wr-file" accept=".glb,.ply" hidden>
-        <select aria-label="Combine measured rooms" class="wr-join" hidden><option value="">Combine walks…</option></select>
         <button class="wr-save" hidden>Save combined GLB</button>
         <button class="wr-toggle" hidden>Original</button>
         <button class="wr-compare" hidden>Compare file…</button>
         <button class="wr-samples" hidden>Surface points</button><button class="wr-reset" hidden>Reset view</button></div>
       </div>
     </div>
+    <section class="wr-pair" aria-label="Compare walks" hidden></section>
     <footer><button class="wr-prev" aria-label="Previous view">‹</button>
     <input type="range" min="1" max="1" aria-label="Viewpoint" value="1">
     <span class="wr-position"></span><button class="wr-next" aria-label="Next view">›</button></footer>`
@@ -108,10 +109,12 @@ export function openWalk(host: Host, initial: Layer) {
   }
   const size = new ResizeObserver(fit)
   size.observe(media)
+  let pairing: ReturnType<typeof pairedReview> | undefined
   const close = () => {
     if (cancel.signal.aborted) return
     cancel.abort()
     size.disconnect()
+    pairing?.leave()
     stage?.dispose()
     URL.revokeObjectURL(photoUrl)
     URL.revokeObjectURL(planUrl)
@@ -151,18 +154,19 @@ export function openWalk(host: Host, initial: Layer) {
     const room = roomSource(slug, scan.scanId, scan.filename, host.jobs)
     const artifact = room?.latest && roomArtifact(room.latest, room.model)
     const hasRoom = matchesRoom(walk, artifact?.metadata)
-    const choose = find<HTMLSelectElement>('.wr-join'),
-      save = find<HTMLButtonElement>('.wr-save')
+    const save = find<HTMLButtonElement>('.wr-save')
     const compare = find<HTMLButtonElement>('.wr-compare'),
       toggle = find<HTMLButtonElement>('.wr-toggle')
     const file = find<HTMLInputElement>('.wr-file'),
       certain = find<HTMLButtonElement>('.wr-certain')
-    const others = host.walks.filter((w) => {
-      if (!canReviewWalk(w) || w.scanId === scan.scanId || w.projectId !== scan.projectId) return false
-      const r = roomSource(slug, w.scanId, w.filename, host.jobs)
-      return !!r?.latest && !!roomArtifact(r.latest, r.model)
-    })
-    for (const [i, w] of others.entries()) choose.add(new Option(w.name || 'Walk ' + (i + 1), String(i)))
+    const others = host.walks.filter(
+      (w) =>
+        canReviewWalk(w) &&
+        w.scanId !== scan.scanId &&
+        w.projectId === scan.projectId &&
+        w.sessionId !== scan.sessionId &&
+        w.filename !== scan.filename,
+    )
     let stronger = true,
       mode: 'combined' | 'second' | 'alternate' | undefined,
       otherNote = '',
@@ -177,7 +181,7 @@ export function openWalk(host: Host, initial: Layer) {
       Number.isFinite(time.getTime())
         ? time.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
         : '',
-      walk.total + ' tag observations',
+      walk.total + (walk.total === 1 ? ' tag observation' : ' tag observations'),
     ]
       .filter(Boolean)
       .join(' · ')
@@ -197,6 +201,123 @@ export function openWalk(host: Host, initial: Layer) {
       b.onclick = () => void switchTo(name)
       buttons.set(name, b)
       find('nav').append(b)
+    }
+    let navigation = 0
+    const pairButton = document.createElement('button')
+    const layout = find('.wr-layout')
+    const pairPanel = find('.wr-pair')
+    async function survey(w: ScanManifest) {
+      const path = walkBase(w)
+      if (!path) throw Error('Scan changed')
+      const [source, response] = await Promise.all([loadWalk(w), host.file(path + '.floor-plan.json', init)])
+      if (!response.ok && response.status !== 404) throw Error('Plan unavailable')
+      const job = roomSource(slug, w.scanId, w.filename, host.jobs)
+      const info = job?.latest && roomArtifact(job.latest, job.model)?.metadata
+      return surveyWalk({
+        scan: w,
+        walk: source.walk,
+        plan: response.ok ? await response.json() : null,
+        jobId: job?.latest?.jobId,
+        modelEpoch: matchesRoom(source.walk, info) ? source.walk.tracked[0]!.epoch : undefined,
+      })
+    }
+    if (others.length) {
+      pairButton.textContent = 'Compare walks'
+      pairButton.setAttribute('aria-pressed', 'false')
+      find('nav').append(pairButton)
+      pairing = pairedReview(pairPanel, {
+        slug,
+        first: scan,
+        others,
+        load: survey,
+        current: allowed,
+        photo: async (path) => {
+          const response = await host.api(path, init)
+          if (!response.ok) throw Error('Missing photo')
+          return response.blob()
+        },
+        separate: () => {
+          if (mode === 'combined') mode = undefined
+          stage?.forgetCombined()
+          void switchTo('photo')
+        },
+        combine: async ([first, second], alignment, revision) => {
+          const w = others.find((w) => w === second.source.scan)
+          if (!w || first.segment !== walk.tracked[0]?.epoch || second.segment == null)
+            throw Error('Model changed')
+          const job = roomSource(slug, w.scanId, w.filename, host.jobs)
+          if (!job || !hasRoom) throw Error('Room unavailable')
+          const mine = version
+          const checked = await Promise.all([survey(scan), survey(w)])
+          if (
+            !reviewPair(...checked).ready ||
+            (await pairRevision(...checked)) !== revision ||
+            mine !== version ||
+            !allowed()
+          )
+            throw Error('Walk changed')
+          mode = undefined
+          const destination = navigation + 1
+          await switchTo('room')
+          const token = version
+          const currentPair = () =>
+            allowed() &&
+            destination === navigation &&
+            token === version &&
+            layer === 'room' &&
+            !!pairPanel.hidden
+          if (!currentPair() || !stage || !sampleCount) throw Error('Missing samples')
+          compare.disabled = true
+          try {
+            const response = await host.file(job.model, init)
+            if (!response.ok || !currentPair()) throw Error('Room unavailable')
+            const bytes = await readBodyWithin(response, detectSplatDeviceClass())
+            const added = await stage.combine(
+              bytes,
+              second.segment,
+              alignment,
+              first.anchor,
+              {
+                revision,
+                sources: checked.map(sourceLinks),
+              },
+              currentPair,
+            )
+            if (!currentPair()) throw Error('View changed')
+            otherNote =
+              'Combined · ' +
+              (alignment.partial ? 'Partial floor' : 'Sync point + walls') +
+              ' · ' +
+              Math.round(alignment.errorM * 100) +
+              ' cm plan mismatch · ' +
+              added.toLocaleString() +
+              ' new points'
+            mode = 'combined'
+            showSamples = false
+            showOther = true
+            comparisonTools()
+            move(0)
+          } catch (e) {
+            if (currentPair())
+              note.textContent = 'Could not combine those models. The original walks are unchanged.'
+            throw e
+          } finally {
+            compare.disabled = false
+          }
+        },
+      })
+      pairButton.onclick = () => {
+        // A previous preview must never be offered as the newly selected pair.
+        if (mode === 'combined') mode = undefined
+        stage?.forgetCombined()
+        navigation++
+        version++
+        layout.hidden = find('footer').hidden = true
+        canvas.hidden = true
+        for (const b of buttons.values()) b.setAttribute('aria-pressed', 'false')
+        pairButton.setAttribute('aria-pressed', 'true')
+        pairing!.show()
+      }
     }
     for (const [label, count] of [
       ['', frames.length] as const,
@@ -406,11 +527,15 @@ export function openWalk(host: Host, initial: Layer) {
       }
     }
     async function switchTo(next: Layer) {
+      navigation++
+      pairing?.leave()
+      layout.hidden = false
+      pairButton.setAttribute('aria-pressed', 'false')
       const token = ++version
       if (next !== 'photo') filter = ''
       layer = next
       showOther = false
-      toggle.hidden = save.hidden = compare.hidden = choose.hidden = true
+      toggle.hidden = save.hidden = compare.hidden = true
       certain.hidden = next !== 'photo'
       certain.setAttribute('aria-pressed', String(stronger && !filter))
       certain.disabled = !!filter
@@ -482,89 +607,44 @@ export function openWalk(host: Host, initial: Layer) {
             ? 'Surface mesh'
             : 'Surface points'
       save.title = showSamples ? 'Export aligned points' : 'Export reference surface and aligned points'
-      choose.hidden = layer !== 'room' || !others.length || !sampleCount
       compare.hidden = layer !== 'room' && layer !== 'splat'
       compare.title =
         'Choose a local reconstruction in the same coordinate system. The file stays on this device.'
       compare.textContent = layer === 'room' ? 'Compare GLB…' : 'Compare PLY…'
     }
-    async function compareWith(local?: File) {
+    async function compareWith(local: File) {
       if (!stage || !allowed() || (layer !== 'room' && layer !== 'splat')) return
       const mine = version,
         device = detectSplatDeviceClass()
-      compare.disabled = choose.disabled = true
+      compare.disabled = true
       const coverage = (x?: number) => (x === undefined ? '—' : Math.round(100 * x) + '%')
-      let issue = 'Use a Scan room GLB or trained PLY aligned to this walk.'
+      const issue = 'Use a Scan room GLB or trained PLY aligned to this walk.'
       try {
-        if (local) {
-          if (local.size > SPLAT_BUDGETS[device].maxBytes) throw Error()
-          if (layer === 'room') {
-            const m = await stage.compare(await local.arrayBuffer(), walk.tracked[0]!.epoch)
-            otherNote =
-              'Local comparison · ' +
-              coverage(m.texture) +
-              ' photographed · ' +
-              coverage(m.missing) +
-              ' missing'
-            mode = 'second'
-          } else {
-            const head = new TextDecoder().decode(await local.slice(0, 8192).arrayBuffer())
-            const count = Number(/^element vertex (\d+)/m.exec(head)?.[1])
-            if (
-              !head.startsWith('ply') ||
-              !head.includes('end_header') ||
-              !head.includes('property float opacity') ||
-              !Number.isSafeInteger(count) ||
-              count < 1 ||
-              splatCountProblem(count, device)
-            )
-              throw Error()
-            await stage.splat(await local.arrayBuffer(), true)
-            otherNote = 'Local comparison · ' + count.toLocaleString() + ' Gaussians'
-            mode = 'alternate'
-          }
-        } else {
-          const w = others[Number(choose.value)]
-          if (!w || !choose.value || layer !== 'room') return
-          const r = roomSource(slug, w.scanId, w.filename, host.jobs)!
-          const epoch = roomArtifact(r.latest!, r.model)?.metadata?.epoch
-          issue = 'No reliable alignment. Mark the same floor point and direction in both walks.'
-          const other = walkBase(w)
-          if (!other || !matchesRoom((await loadWalk(w)).walk, roomArtifact(r.latest!, r.model)?.metadata))
-            throw Error()
-          if (!allowed() || mine !== version) return
-          const [a, b] = await Promise.all(
-            [base, other].map(async (path) => {
-              const res = await host.file(path + '.floor-plan.json', init)
-              if (!res.ok) throw Error()
-              return res.json()
-            }),
-          )
-          const fit = fitRooms(a, b)
-          if (
-            !fit ||
-            typeof epoch !== 'number' ||
-            (a.syncAnchor && a.syncAnchor.epoch !== walk.tracked[0]!.epoch) ||
-            (b.syncAnchor && b.syncAnchor.epoch !== epoch)
-          )
-            throw Error()
-          const res = await host.file(r.model, init)
-          if (!res.ok || !allowed() || mine !== version) throw Error()
-          const added = await stage.combine(await readBodyWithin(res, device), epoch, fit, a.syncAnchor)
+        if (local.size > SPLAT_BUDGETS[device].maxBytes) throw Error()
+        if (layer === 'room') {
+          const m = await stage.compare(await local.arrayBuffer(), walk.tracked[0]!.epoch)
           otherNote =
-            'Combined · ' +
-            (fit.partial
-              ? 'sync point + partial floor'
-              : fit.refinedByWalls
-                ? 'sync point + walls'
-                : fit.method) +
-            ' · ' +
-            Math.round(fit.errorM * 100) +
-            (fit.partial ? ' cm max wall offset · ' : ' cm plan mismatch · ') +
-            added.toLocaleString() +
-            ' new points'
-          mode = 'combined'
-          showSamples = false
+            'Local comparison · ' +
+            coverage(m.texture) +
+            ' photographed · ' +
+            coverage(m.missing) +
+            ' missing'
+          mode = 'second'
+        } else {
+          const head = new TextDecoder().decode(await local.slice(0, 8192).arrayBuffer())
+          const count = Number(/^element vertex (\d+)/m.exec(head)?.[1])
+          if (
+            !head.startsWith('ply') ||
+            !head.includes('end_header') ||
+            !head.includes('property float opacity') ||
+            !Number.isSafeInteger(count) ||
+            count < 1 ||
+            splatCountProblem(count, device)
+          )
+            throw Error()
+          await stage.splat(await local.arrayBuffer(), true)
+          otherNote = 'Local comparison · ' + count.toLocaleString() + ' Gaussians'
+          mode = 'alternate'
         }
         if (allowed() && mine === version) {
           showOther = true
@@ -574,12 +654,10 @@ export function openWalk(host: Host, initial: Layer) {
       } catch {
         if (allowed() && mine === version) note.textContent = issue
       } finally {
-        compare.disabled = choose.disabled = false
-        choose.value = ''
+        compare.disabled = false
         file.value = ''
       }
     }
-    choose.onchange = () => void compareWith()
     compare.onclick = () => {
       file.accept = layer === 'room' ? '.glb' : '.ply'
       file.click()
@@ -614,7 +692,7 @@ export function openWalk(host: Host, initial: Layer) {
       move(0)
     }
     dialog.addEventListener('keydown', (e) => {
-      if (e.target === slider) return
+      if (!pairPanel.hidden || e.target === slider) return
       if (e.key === 'ArrowRight') move(1)
       if (e.key === 'ArrowLeft') move(-1)
     })

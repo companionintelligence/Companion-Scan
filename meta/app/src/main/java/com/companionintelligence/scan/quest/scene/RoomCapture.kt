@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.scene
 
+import com.companionintelligence.scan.quest.pose.Vec3
 import kotlinx.serialization.json.JsonObject
 
 // Use an allowlist. MRUK can also contain desks, screens, storage, other belongings and user labels.
@@ -95,6 +96,10 @@ internal class RoomSnapshot(val epoch: Int, surfaces: List<RoomPlane>, private v
 internal class ApprovedRoom(val epoch: Int, private val planes: List<RoomPlane>, private val mesh: RoomMesh? = null, val sync: SyncPoint? = null) {
     val hasMesh get() = mesh != null
     val count get() = planes.size
+    fun covers(camera: Vec3) = planes.any {
+        it.label == "Floor" && intersection(it.corners, camera, -Vec3.Y) != null
+    }
+
     fun withPoint(point: SyncPoint): ApprovedRoom? =
         if (point.valid(epoch, planes)) ApprovedRoom(epoch, planes, mesh, point) else null
 
@@ -134,6 +139,19 @@ internal class RoomOffer(
 internal class RoomWalk(private val source: RoomCapture, private val approved: ApprovedRoom) {
     val epoch get() = approved.epoch
     fun mismatch(current: Int, planes: List<RoomPlane>) = source.mismatch(current, planes)
+
+    /** Camera coverage of the actual reviewed contour, not the bounding rectangle or
+     * the current MRUK room. Never stretch or extend the measured floor to fit a walk. */
+    fun guidance(current: Int, planes: List<RoomPlane>, camera: Vec3?): String? = when {
+        current != epoch -> "Tracking reset. Reload room and rescan."
+        camera == null -> "Waiting for tracking. Look around."
+        !approved.covers(camera) -> OUTSIDE
+        else -> mismatch(current, planes)
+    }
+
+    companion object {
+        const val OUTSIDE = "Outside mapped floor. Step back in."
+    }
 
     data class Save(val room: ApprovedRoom?, val notice: String? = null)
 

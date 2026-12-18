@@ -103,11 +103,25 @@ export function walkStage(canvas: HTMLCanvasElement) {
       second.add(mesh)
       return m
     },
-    async combine(bytes: ArrayBuffer, epoch: number, alignment: RoomFit, anchor?: SyncAnchor) {
+    forgetCombined() {
+      if (!merged) return
+      scene.remove(merged)
+      release(merged)
+      merged = undefined
+    },
+    async combine(
+      bytes: ArrayBuffer,
+      epoch: number,
+      alignment: RoomFit,
+      anchor: SyncAnchor | undefined,
+      provenance: { revision: string; sources: unknown[] },
+      current: () => boolean,
+    ) {
       const { mesh, cloud } = await parseRoom(bytes, epoch)
       try {
-        if (!cloud) throw Error('Missing surface samples')
+        if (!cloud || !current()) throw Error('Missing surface samples')
         const combined = combinePoints(samples, cloud, alignment, anchor)
+        combined.userData.comparison = { version: 1, ...provenance }
         if (merged) {
           scene.remove(merged)
           release(merged)

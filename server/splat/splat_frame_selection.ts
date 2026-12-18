@@ -7,6 +7,8 @@
  * with no client change. The measure is ingest's own, `frameSharpness`
  * (scripts/ingest-quality.mjs, variance of the Laplacian), so one threshold means one thing.
  *
+ * A separate safety check, nativeMotionSettings, handles a measured high-motion
+ * fallback photo when there is a stable, sharper duplicate and no override.
  * SPLAT_TRAIN_RELATIVE_SHARPNESS optionally compares near-identical views.
  * It is off unless an absolute or relative threshold above zero is set. When on, a blurred frame leaves the dataset only
  * when both of these still hold without it:
@@ -52,6 +54,7 @@ const VERTICAL_DEG = 75
 export interface BlurFilterSettings {
   minSharpness: number
   relativeSharpness?: number
+  motionOnly?: boolean
   minFrames: number
 }
 
@@ -96,9 +99,55 @@ export function viewBin(transform: number[][]): string {
   return `${cell}/${band}/${sector}`
 }
 
-export interface MeasuredFrame {
+export interface FrameInput {
   file: string
   transform: number[][]
+  motion?: { px: number; w: number; h: number; fx: number; fy: number; cx: number; cy: number }
+}
+
+/** Same limit as the native capture gate (src/capture/keyframes.ts), in
+ * uploaded pixels. Capture keeps its best try after a long move. Only consider
+ * replacing that fallback when another capture of the same view was stable. */
+function highMotion(m: NonNullable<FrameInput['motion']>) {
+  return m.px > Math.max(m.w, m.h) * 3 / 1280
+}
+
+function stableAlternative(a: FrameInput, b: FrameInput) {
+  const x = a.motion, y = b.motion
+  if (!x || !y || !highMotion(x) || highMotion(y) || x.w !== y.w || x.h !== y.h) return false
+  // A change of zoom, principal point or roll can show different content
+  // despite a common forward axis. Allow small per-frame autofocus changes.
+  if (Math.abs(x.fx - y.fx) > .02 * x.fx || Math.abs(x.fy - y.fy) > .02 * x.fy ||
+      Math.abs(x.cx - y.cx) > .01 * x.w || Math.abs(x.cy - y.cy) > .01 * x.h) return false
+  let right = 0
+  for (let j = 0; j < 3; j++) right += a.transform[j][0] * b.transform[j][0]
+  return right >= Math.cos(8 * Math.PI / 180) && nearby(a, b)
+}
+
+/** Never override an explicit setting (including zero), re-measure an
+ * undersized walk, or decode an entire session without a possible replacement. */
+export function nativeMotionSettings(
+  frames: readonly FrameInput[],
+  opts: { minSharpness?: number; minFrames?: number },
+): BlurFilterSettings | null {
+  if (opts.minSharpness !== undefined || process.env.SPLAT_TRAIN_MIN_SHARPNESS !== undefined ||
+      process.env.SPLAT_TRAIN_RELATIVE_SHARPNESS !== undefined) return null
+  const minFrames = opts.minFrames ?? intFromEnv('SPLAT_TRAIN_MIN_FRAMES', DEFAULT_SPLAT_MIN_FRAMES)
+  if (frames.length <= minFrames) return null
+  const stable = new Map<string, FrameInput[]>()
+  for (const frame of frames) {
+    if (!frame.motion || highMotion(frame.motion)) continue
+    const key = viewBin(frame.transform)
+    const list = stable.get(key) ?? []
+    list.push(frame)
+    stable.set(key, list)
+  }
+  if (!frames.some(f => f.motion && highMotion(f.motion) &&
+    stable.get(viewBin(f.transform))?.some(b => stableAlternative(f, b)))) return null
+  return { minSharpness: 0, relativeSharpness: .25, minFrames, motionOnly: true }
+}
+
+export interface MeasuredFrame extends FrameInput {
   /** Null when the frame could not be measured. Such a frame is always kept, and vouches for nothing. */
   sharpness: number | null
   signature?: Float32Array
@@ -114,14 +163,18 @@ export interface SharpFrameSelection {
 /** A coarse heading sector can span 45 degrees and one metre. Require much
  * closer agreement for a relative comparison. An actual replacement must be
  * retained, so a chain of successively sharper frames cannot erase a path. */
-function equivalentView(a: MeasuredFrame, b: MeasuredFrame): boolean {
-  if (a.signature?.length !== 64 || b.signature?.length !== 64) return false
+function nearby(a: FrameInput, b: FrameInput): boolean {
   let distance2 = 0, direction = 0
   for (let j = 0; j < 3; j++) {
     distance2 += (a.transform[j][3] - b.transform[j][3]) ** 2
     direction += a.transform[j][2] * b.transform[j][2]
   }
-  if (!(distance2 <= 0.12 ** 2 && direction >= Math.cos(8 * Math.PI / 180))) return false
+  return distance2 <= 0.12 ** 2 && direction >= Math.cos(8 * Math.PI / 180)
+}
+
+function equivalentView(a: MeasuredFrame, b: MeasuredFrame, motionOnly = false): boolean {
+  if (a.signature?.length !== 64 || b.signature?.length !== 64) return false
+  if (!(motionOnly ? stableAlternative(a, b) : nearby(a, b))) return false
   let difference = 0, sum = 0, sumSq = 0
   for (let j = 0; j < 64; j++) {
     const intensity = a.signature[j]
@@ -150,7 +203,7 @@ export function selectSharpFrames(frames: readonly MeasuredFrame[], settings: Bl
     const retained = new Map<string, MeasuredFrame[]>()
     for (const i of candidates) {
       const frame = frames[i], nearby = retained.get(bins[i]) ?? []
-      if (nearby.some((f) => frame.sharpness! < ratio * f.sharpness! && equivalentView(frame, f))) {
+      if (nearby.some((f) => frame.sharpness! < ratio * f.sharpness! && equivalentView(frame, f, settings.motionOnly))) {
         keep[i] = sharp[i] = false
       } else {
         nearby.push(frame)
@@ -200,11 +253,12 @@ export function selectSharpFrames(frames: readonly MeasuredFrame[], settings: Bl
  */
 export async function filterSessionFrames(
   sessionDir: string,
-  frames: ReadonlyArray<{ file: string; transform: number[][] }>,
+  frames: readonly FrameInput[],
   settings: BlurFilterSettings,
 ): Promise<{ keep: boolean[]; record: SplatBlurFilterRecord }> {
   const record: SplatBlurFilterRecord = {
     minSharpness: settings.minSharpness,
+    ...(settings.motionOnly ? { motionOnly: true } : {}),
     ...(settings.relativeSharpness ? { relativeSharpness: settings.relativeSharpness } : {}),
     minFrames: 0, // set on each return path: it depends on how many frames could be measured
     offeredFrames: frames.length,
@@ -225,7 +279,7 @@ export async function filterSessionFrames(
   const measured: MeasuredFrame[] = []
   let failure = ''
   // One at a time: a decode is already multi-threaded, and a session can hold 2000 frames.
-  for (const { file, transform } of frames) {
+  for (const { file, transform, motion } of frames) {
     let sharpness: number | null = null
     let signature: Float32Array | undefined
     try {
@@ -239,7 +293,7 @@ export async function filterSessionFrames(
       failure ||= err instanceof Error ? err.message : String(err)
       record.unmeasuredFrames.push(file)
     }
-    measured.push({ file, transform, sharpness, signature })
+    measured.push({ file, transform, motion, sharpness, signature })
   }
   record.minFrames = keptFrameFloor(frames.length - record.unmeasuredFrames.length, settings.minFrames)
   // A host with no working image decoder would otherwise look like a session with no blur in it.

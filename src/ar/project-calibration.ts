@@ -46,7 +46,7 @@ import { ONE_POINT_LABEL, onePointOffered } from './one-point-offer'
 import { describeTracking } from './frame-epoch'
 import { createCalibrationTaps, type CalibrationTapSampler } from './calibration-taps'
 import { TRACKING_RECOVERING_TEXT } from './tracking-quality'
-import { calibrationEpochField } from './calibration-epoch'
+import { calibrationEpochField, measuredTapEpoch } from './calibration-epoch'
 import {
   checkAction,
   checkPointState,
@@ -95,6 +95,8 @@ const GROUND_WAIT_TIMEOUT_MS = 20_000
 export interface CalibrationResult {
   /** Live taps only. Never infer this directed pair from a fitted transform. */
   floorPair?: { landmark: Vec3; headingMarker: Vec3 }
+  /** Independent of the Place transform. Absent if either tap was unstable. */
+  floorPairEpoch?: number
   calibration: ScanCalibration
   /**
    * Returned whenever the Place's durable frame **changed** and should be
@@ -426,6 +428,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
    * Each marker as it was tapped, with the height it was tapped at. `points` holds the heading marker and the check point at
    * the landmark's height, so that the baseline is level; a fit compares heights, so it is given these (./constellation-flow.ts).
    */
+  const tapEpoch = () => options.floorAim ? options.provider.getFrameEpoch?.() : undefined
+  const tapEpochs: Partial<Record<MarkerId, number>> = {}
   const tappedAt: Partial<Record<MarkerId, Vec3>> = {}
   /**
    * The markers whose placing tap was accepted off the floor by a same-height retry, kept beside the tap each describes (`tappedAt`):
@@ -1928,6 +1932,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         spatialFrame,
         ...(options.floorAim && !bypassed && !verdict.outsidePlaceFrame ? {
           floorPair: { landmark: { ...landmark }, headingMarker: { ...(tappedAt.heading ?? headingMarker) } },
+          floorPairEpoch: measuredTapEpoch(tapEpochs.landmark, tapEpochs.heading),
         } : {}),
         ...(verdict.frameChanged ? { referencePhotos } : {}),
         ...(originBearingDeg !== null ? { originBearingDeg } : {}),
@@ -1988,7 +1993,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
      * statistic. The estimator keeps its proper job: sanity-checking taps in
      * `isTapOnGround()`, where being roughly right is enough.
      */
-    function applyTap(position: Vec3, tapPoint: { x: number; y: number }, acceptedOffFloor: boolean): void {
+    function applyTap(position: Vec3, tapPoint: { x: number; y: number }, acceptedOffFloor: boolean, tapEpoch: number | undefined): void {
       // Select-then-retap, per ticket 0004: a selected marker moves to the next
       // tap wherever it lands; otherwise a tap within ANCHOR_RADIUS_M of an
       // existing marker selects it rather than placing something new.
@@ -2030,6 +2035,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       // turn the next tap, meant for mark 3, into a move of mark 2.)
       // The height it was tapped at, before it is drawn at the landmark's: a fit compares heights (./constellation-flow.ts).
       tappedAt[target] = position
+      tapEpochs[target] = tapEpoch
       // And whether that tap was accepted off the floor, which is a bypass of the floor check for as long as this tap is the marker's.
       if (acceptedOffFloor) offFloorMarkers[target] = true
       else delete offFloorMarkers[target]
@@ -2098,6 +2104,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       }
 
       const begunIn = stage
+      const beganTap = tapEpoch()
       // Read before the hit test answers: where the camera is now is where this touch was made from.
       const tapPoint = photoFlow.touch(x, y)
       tapInFlight = true
@@ -2153,7 +2160,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
           // only it knows which marker this tap is for — and the landmark's own
           // measured height is what defines the floor.
           transientStatus = null
-          applyTap({ x: hit.position.x, y: hit.position.y, z: hit.position.z }, tapPoint, acceptedOffFloor)
+          applyTap({ x: hit.position.x, y: hit.position.y, z: hit.position.z }, tapPoint, acceptedOffFloor,
+            measuredTapEpoch(beganTap, tapEpoch()))
           // A tap after the landmark was confirmed is where a shift since then shows: say so now, not at the commit.
           if (taps.isDisturbed()) restartAfterDisturbance()
           // A later room goes from the tap on mark 1 to "Mark 1 found." (A25): there is no name to give and a card that asked
@@ -2242,6 +2250,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         tapPoints[id] = null
         photoTasks[id] = null
         delete tappedAt[id]
+        delete tapEpochs[id]
         // And so does a tap that was accepted off the floor, and the height the gate last turned away: the gate begins again.
         delete offFloorMarkers[id]
         // A mark taken away is asked for again, with its Next: a name outlives a move, not the mark.

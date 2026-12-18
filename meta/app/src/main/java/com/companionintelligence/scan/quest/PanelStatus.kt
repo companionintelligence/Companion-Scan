@@ -102,6 +102,9 @@ internal object PanelStatus {
             camera = cameraRow(i),
             keyframes = keyframesRow(c, u, saving),
             upload = uploadRow(i, server, withdrawing),
+            roomReceipt = u.room?.message?.takeIf {
+                !c.capturing && !withdrawing && u.state == State.FINISHED && u.finalized && u.sent > 0
+            },
             tags = tagsRow(c),
             message = i.message,
             warning = c.warnings.firstOrNull(),

@@ -99,6 +99,7 @@ export interface SettingsView {
 }
 
 export interface SettingsHandlers {
+  captureSetup?(): void
   retry(): void
   changeServer(): void
   /** How to set one up, on a site without a server. */
@@ -488,6 +489,10 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       if (view.waiting > 0) first.push(fpRow(doc, { title: scansOnPhone(view.waiting), trailing: { kind: 'chevron' }, onClick: () => handlers.openWaiting() }))
     }
     else first.push(fpRow(doc, { title: SETTINGS_COPY.noServer, icon: 'server', trailing: { kind: 'chevron' }, onClick: () => handlers.changeServer() }))
+    if (handlers.captureSetup) first.push(fpRow(doc, {
+      title: 'Check capture setup', secondary: 'Server, account, Place and processing',
+      icon: 'server', trailing: { kind: 'chevron' }, onClick: handlers.captureSetup,
+    }))
     if (view.account.state !== 'hidden') first.push(fpRow(doc, { title: SETTINGS_COPY.account, trailing: { kind: 'chevron' }, onClick: openAccount }))
     if (view.server && view.memory) first.push(memoryRow(doc, view.memory, serverName))
     if (view.server) {

@@ -15,10 +15,12 @@ import com.companionintelligence.scan.quest.auth.WebPairing
 import com.companionintelligence.scan.quest.qr.PairQrReader
 import com.companionintelligence.scan.quest.auth.PortalSignIn
 import com.companionintelligence.scan.quest.auth.QuestSignIn
+import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.auth.SessionBearer
 import com.companionintelligence.scan.quest.auth.SignInReturn
 import com.companionintelligence.scan.quest.capture.CaptureController
 import com.companionintelligence.scan.quest.capture.PassthroughCamera
+import com.companionintelligence.scan.quest.pose.CoordinateConversions
 import com.companionintelligence.scan.quest.pose.EpochTracker
 import com.companionintelligence.scan.quest.pose.PoseClock
 import com.companionintelligence.scan.quest.pose.PoseRingBuffer
@@ -28,7 +30,11 @@ import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.splat.SplatSource
 import com.companionintelligence.scan.quest.splat.SplatViewer
+import com.companionintelligence.scan.quest.upload.JoinedRoom
+import com.companionintelligence.scan.quest.upload.JoinResult
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
+import com.companionintelligence.scan.quest.upload.RoomJoin
+import com.companionintelligence.scan.quest.upload.signedIn
 import com.companionintelligence.scan.quest.upload.ScanServerClient
 import com.companionintelligence.scan.quest.upload.ServerAddress
 import com.companionintelligence.scan.quest.upload.Withdrawals
@@ -296,6 +302,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private val speech by lazy { SceneSpeech(this) }
     private val roomIo = Executors.newSingleThreadExecutor { r -> Thread(r, "room-export") }
     private var pendingRoom: List<RoomPlane>? = null
+    private val roomJoin = RoomJoin()
+    private var joinDisplayedFor: SentAs? = null
+    private var captureDestination: JoinedRoom? = null
     private var captureRoom: RoomWalk? = null
     private var roomQuestion: RoomOffer? = null
     private var syncLost = false
@@ -461,6 +470,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         stopShortcut.reset()
         trailOverlay?.hide()
+        if (panel.shownPage == ControlPanel.Page.JOIN) panel.show(ControlPanel.Page.SETTINGS)
         // Dismiss unanswered offers. A running walk already has its own explicit choice.
         if (roomQuestion != null) {
             roomQuestion = null
@@ -479,6 +489,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         speech.cancel()
         pendingRoom = null
         roomQuestion = null
+        roomJoin.clear()
         roomIo.shutdown()
         qrReader.stop()
         if (panel.shownPage == ControlPanel.Page.PAIR) pairing.cancel()
@@ -598,6 +609,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             return
         }
         val session = settings.session
+        roomJoin.clear()
         forgetScene()
         portal.signOut()
         signIn.dropHeld()
@@ -611,6 +623,50 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             }
         }
         message = "Signed out"
+    }
+
+    private fun roomUser(): SentAs? {
+        val server = choice().baseUrl ?: return null
+        val (account, unnamed) = sentAs(server)
+        return SentAs(server.toString(), account, unnamed).takeIf { it.signedIn() }
+    }
+
+    override fun onJoinRoom(code: String) {
+        if (panel.shownPage != ControlPanel.Page.JOIN || scanBusy() || startWait.waiting) return
+        val user = roomUser()
+        if (user != joinDisplayedFor) {
+            message = RoomJoin.CHANGED
+            panel.show(ControlPanel.Page.MAIN)
+            return
+        }
+        val attempt = roomJoin.begin(user, code)
+        panel.render(snapshot())
+        if (attempt == null) return
+        val owner = attempt.owner
+        val client = ScanServerClient(owner.server.toHttpUrl(), http).scanAs(owner.account, owner.unnamed)
+        roomIo.execute {
+            val reply = try {
+                client.joinRoom(code, attempt)
+            } catch (_: RuntimeException) {
+                JoinResult.Error(RoomJoin.UNAVAILABLE)
+            }
+            main.post {
+                if (isDestroyed || panel.shownPage != ControlPanel.Page.JOIN) return@post
+                roomJoin.answer(attempt, roomUser(), reply)
+                if (roomJoin.destination != null) message = "Load room and check the floor before Start."
+                panel.render(snapshot())
+            }
+        }
+    }
+
+    override fun onCancelJoin() {
+        roomJoin.cancelRequest()
+    }
+
+    override fun onLeaveRoom() {
+        roomJoin.clear()
+        message = "Room unlinked. Your next walk uses the default Place."
+        panel.render(snapshot())
     }
 
     private fun canPair() = !scanBusy() && !startWait.waiting && !signIn.exchanging() && !signIn.holding() &&
@@ -763,6 +819,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private fun startNow() = beginCapture(null, false, false)
 
     private fun beginCapture(offer: RoomOffer?, addRoom: Boolean, includeMesh: Boolean) {
+        if (roomJoin.busy || panel.shownPage == ControlPanel.Page.JOIN) return
         val local = settings.recordLocalDataset
         var client: ScanServerClient? = null
         when (val parsed = choice().parsed) {
@@ -793,7 +850,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         // (ScanStarts).
         var approved: RoomWalk? = null
         val start = if (client == null) {
-            if (offer != null) {
+            if (offer != null || roomJoin.invalidateIfChanged(null)) {
                 message = "Server changed. Press Start to review again."
                 return
             }
@@ -801,6 +858,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         } else {
             val server = client.baseUrl.toString()
             val identity = sentAs(client.baseUrl)
+            if (roomJoin.invalidateIfChanged(SentAs(server, identity.first, identity.second))) {
+                message = RoomJoin.CHANGED
+                return
+            }
             if (offer != null && !offer.matches(server, identity)) {
                 message = "Server or account changed. Press Start to review again."
                 return
@@ -816,7 +877,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                     else -> "One mapped floor is needed. Check Quest Space Setup."
                 }
                 panel.askAboutRoom(question.snapshot, server, unavailable,
-                    if (room.loaded) "Reload room" else room.action ?: "Check room")
+                    if (room.loaded) "Reload room" else room.action ?: "Check room",
+                    destination = roomJoin.destination?.place)
                 return
             }
             if (offer != null && addRoom) {
@@ -855,12 +917,14 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         syncTool.clear()
         syncLost = false
         captureRoom = approved
+        captureDestination = roomJoin.consume()
         if (approved != null) Log.i(TAG, "room: approved before capture")
         selection = null
         sceneGeneration++
         stopShortcut.reset()
         scanStartedMs = SystemClock.elapsedRealtime()
         message = buildString {
+            captureDestination?.let { append("${it.place} · ") }
             if (captureRoom != null) append("Room included. ")
             else if (client != null) append("Photos only. ")
             append("Capturing")
@@ -899,7 +963,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         captureRoom = null
         syncTool.clear()
         syncLost = false
-        uploader.finish(save?.room, save?.notice)
+        uploader.finish(save?.room, save?.notice, captureDestination)
+        captureDestination = null
         if (save != null) Log.i(TAG, when {
             save.room == null -> "room: skipped"
             save.room.sync != null -> "room: queued with sync"
@@ -947,6 +1012,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      * being opened. A local dataset stays on the headset: nothing of it was sent.
      */
     override fun onWithdraw() {
+        captureDestination = null
         roomQuestion = null
         syncTool.clear()
         captureRoom = null
@@ -1493,6 +1559,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val viewer = freshHead()
         val mapped = if (viewer != null && room.loaded && room.permitted()) room.planes else emptyList()
         val walk = captureRoom
+        val cameraPosition = viewer?.let { head ->
+            capture.calibration?.let { CoordinateConversions.cameraPoseInScene(head, it.headFromCamera) }?.position
+                ?: head.position
+        }
         return ControlPanel.Scene(
             frames = frames,
             roomLoaded = room.loaded,
@@ -1505,7 +1575,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             roomIssue = when {
                 scanning && !uploading -> "Local only. No room upload."
                 scanning && walk == null -> "Photos only. Choose Start + room next time."
-                scanning -> walk?.mismatch(epochs.current(), mapped)
+                scanning -> walk?.guidance(epochs.current(), mapped, cameraPosition)
                 room.loaded && viewer == null -> "Waiting for tracking. Look around."
                 room.loaded && mapped.none { it.label == "Floor" || it.label == "Wall" } ->
                     if (mapped.isEmpty()) room.status else "No floor or walls. Check Space Setup."
@@ -1528,6 +1598,18 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     private fun snapshot(): ControlPanel.Snapshot {
         val c = capture.status()
+        val joinUser = if (panel.shownPage == ControlPanel.Page.JOIN || panel.shownPage == ControlPanel.Page.SETTINGS ||
+            roomJoin.busy || roomJoin.destination != null) roomUser() else null
+        val codeOwnerChanged = panel.shownPage == ControlPanel.Page.JOIN &&
+            joinDisplayedFor != null && joinDisplayedFor != joinUser
+        if (roomJoin.invalidateIfChanged(joinUser) || codeOwnerChanged) {
+            roomQuestion = null
+            if (panel.shownPage == ControlPanel.Page.JOIN || panel.shownPage == ControlPanel.Page.ROOM) {
+                panel.show(ControlPanel.Page.MAIN)
+            }
+            message = RoomJoin.CHANGED
+        }
+        joinDisplayedFor = joinUser
         val pose = when (poseSource) {
             null -> "no samples yet"
             PoseTimeSource.PREDICTED_DISPLAY_TIME ->
@@ -1576,7 +1658,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 stylus = stylus,
                 mxInk = mxInkFinding,
             ),
-        ).copy(scene = sceneForPanel(c.capturing, c.uploading))
+        ).copy(
+            scene = sceneForPanel(c.capturing, c.uploading),
+            join = ControlPanel.Join(joinUser?.server, roomJoin.destination?.place,
+                roomJoin.destination?.sessionLabel, roomJoin.busy, roomJoin.error),
+        )
     }
 
     internal companion object {

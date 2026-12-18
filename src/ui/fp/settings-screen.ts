@@ -96,6 +96,7 @@ export async function appVersion(): Promise<string | null> {
 }
 
 export interface SettingsScreenOptions {
+  captureSetup?(): void
   doc?: Document
   fetchFn?: typeof fetch
   /** How many scans this phone keeps and hasn't sent. */
@@ -303,11 +304,13 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
 
   const page = openSettings(doc, view, {
     retry: read,
+    captureSetup: options.captureSetup ? () => { page.close(); options.captureSetup?.() } : undefined,
     changeServer,
     setUpServer: () => openExternal(doc, portalAddress()),
     signIn: () => {
       // A phone app signs in at the Portal with a code (A02). A browser signs in at its own server, which comes back here.
-      if (isNativeShell()) signInWithAccount()
+      if (isNativeShell() && apiBase()) signInAgain(doc, () => { options.changed(); read() })
+      else if (isNativeShell()) signInWithAccount()
       else doc.defaultView?.location.assign(apiUrl(signInHref()))
     },
     signOut: () => {

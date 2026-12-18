@@ -33,6 +33,7 @@
  */
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { HELD_RETRY_MS, RETRIABLE_FLUSH_STATUSES, SIGN_IN_STATUSES, type QueueNotice } from '../page-upload-queue.ts'
+import type { ScanDestination } from '../shared/scan-destination.ts'
 import type { NewRoom, RoomAnswer } from '../project/new-room.ts'
 
 /** The header an upload is named with. Must match UPLOAD_KEY_HEADER in server/scan_upload_replay.ts (a test holds them equal). */
@@ -72,6 +73,8 @@ export const MAX_ROOM_TRIES = 3
 
 /** How long a capture waits for the outbox to be read before it sends the scan without keeping it. */
 const READ_WAIT_MS = 15_000
+export const DESTINATION_WAIT = 'Return to the original Scan server and account to send this scan.'
+export const UNBOUND_WAIT = 'Original server or account unknown. This scan stays on this device.'
 const WAITING = 'waiting for a connection'
 const INTERRUPTED = 'the app stopped while sending it'
 /** The reason of a scan the server wants a sign-in for. Held until the person signs in: not a failed try, so not counted. */
@@ -89,6 +92,8 @@ export type ScanOutboxState = 'local' | 'queued' | 'uploading' | 'synced' | 'fai
 
 /** One scan's row, as the list shows it. Its bytes are kept beside it, in a store of their own (ScanBody). */
 export interface ScanOutboxRecord {
+  /** No binding on a legacy row. Never infer one from a later sign-in. */
+  destination?: ScanDestination
   /** The row's key: `scan-<ms>-<random>`, made when the scan is captured and never reused. */
   localId: string
   /** The GLB's file name, as the upload names it. */
@@ -152,9 +157,10 @@ export type ScanOutboxEvent =
   | { type: 'sending'; at: number }
   | { type: 'filed'; areaId: string | null; at: number }
   | { type: 'synced'; filename: string; at: number; syncPointStatus?: SyncPointStatus }
+  | { type: 'destination'; at: number }
   | { type: 'waiting'; at: number }
   | { type: 'tried-again'; reason: string; delayMs: number; room?: boolean; at: number }
-  | { type: 'held'; at: number }
+  | { type: 'held'; at: number; destination?: boolean }
   | { type: 'refused'; reason: string; at: number }
   | { type: 'retry'; at: number }
   | { type: 'interrupted'; at: number }
@@ -187,6 +193,9 @@ export function nextRecord(row: ScanOutboxRecord, event: ScanOutboxEvent): ScanO
     case 'synced':
       if (row.state !== 'uploading') throw illegal(row, event)
       return { ...row, state: 'synced', attempts: 0, nextAttemptAt: 0, reason: null, serverFilename: event.filename, ...syncReceipt(event.syncPointStatus), syncedAt: at, updatedAt: at }
+    case 'destination':
+      if (!['local', 'queued', 'uploading'].includes(row.state)) throw illegal(row, event)
+      return { ...row, state: 'queued', nextAttemptAt: 0, reason: row.destination ? DESTINATION_WAIT : UNBOUND_WAIT, updatedAt: at }
     case 'waiting':
       if (row.state !== 'uploading') throw illegal(row, event)
       return { ...row, state: 'queued', nextAttemptAt: 0, reason: WAITING, updatedAt: at }
@@ -202,7 +211,7 @@ export function nextRecord(row: ScanOutboxRecord, event: ScanOutboxEvent): ScanO
     case 'held':
       // A sign-in is not a failed try: the scan waits for the person, and is not counted (the page queue's rule, src/page-upload-queue.ts).
       if (row.state !== 'uploading') throw illegal(row, event)
-      return { ...row, state: 'queued', nextAttemptAt: at + HELD_RETRY_MS, reason: SIGN_IN_WAIT, updatedAt: at }
+      return { ...row, state: 'queued', nextAttemptAt: at + HELD_RETRY_MS, reason: event.destination ? DESTINATION_WAIT : SIGN_IN_WAIT, updatedAt: at }
     case 'refused':
       // Refused by the server while uploading, or before any try: a scan too large to send is never sent.
       if (row.state !== 'uploading' && row.state !== 'local' && row.state !== 'queued') throw illegal(row, event)
@@ -300,6 +309,8 @@ function bodyFiledIn(body: ScanBody, areaId: string | null): ScanBody {
 
 /** What the list says of a row, in plain words. */
 export function scanOutboxStateText(row: ScanOutboxRecord): string {
+  if (row.state !== 'synced' && !row.destination) return UNBOUND_WAIT
+  if (row.reason === DESTINATION_WAIT || row.reason === UNBOUND_WAIT) return row.reason
   switch (row.state) {
     case 'local':
       return 'Saved on this phone. It is sent when the phone is online.'
@@ -319,6 +330,7 @@ export function scanOutboxStateText(row: ScanOutboxRecord): string {
 
 /** A scan the page captured, and what the outbox needs to keep and send it. */
 export interface CapturedScan {
+  destination: ScanDestination | null
   filename: string
   /** The server session the scan was streamed to, or null when it has none. */
   sessionId: string | null
@@ -364,13 +376,15 @@ export interface ScanOutboxStore {
 
 export interface ScanOutboxEnv {
   store: ScanOutboxStore
+  verifyDestination(target: ScanDestination): Promise<boolean>
+  destinationCurrent(target: ScanDestination): boolean
   /**
    * One try: the upload of `body`, named with `uploadKey`. Resolves with the answer, or rejects when none came. With
    * `onProgress`, the same request reports its bytes as they go.
    */
-  send(body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress): Promise<Response>
+  send(body: ScanBody, filename: string, uploadKey: string, onProgress: UploadProgress | undefined, target: ScanDestination): Promise<Response>
   /** Adds a scan's room to its place, or finds it there. Asking twice adds one room. */
-  addRoom(room: NewRoom): Promise<RoomAnswer>
+  addRoom(room: NewRoom, target: ScanDestination): Promise<RoomAnswer>
   online(): boolean
   /** Whether the server is there to take a scan. Asked just before each try of a scan the phone has kept. */
   serverAnswers(): Promise<boolean>
@@ -541,17 +555,17 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     return next
   }
 
-  const attempt = async (body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress): Promise<SendVerdict> => {
+  const attempt = async (target: ScanDestination, body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress): Promise<SendVerdict> => {
     try {
-      return await verdictOf(await (onProgress ? env.send(body, filename, uploadKey, onProgress) : env.send(body, filename, uploadKey)))
+      return await verdictOf(await env.send(body, filename, uploadKey, onProgress, target))
     } catch {
       return env.online() ? { kind: 'tried-again', reason: 'could not reach the server', status: 0 } : { kind: 'waiting' }
     }
   }
 
   /** Asks the place for the room a scan brings. An answer that takes longer than ROOM_ANSWER_MS is none. */
-  const askForRoom = (room: NewRoom): Promise<RoomAnswer> =>
-    withinTime(env.addRoom(room), ROOM_ANSWER_MS).catch((): RoomAnswer => ({ kind: 'not-now', status: 0 }))
+  const askForRoom = (room: NewRoom, target: ScanDestination): Promise<RoomAnswer> =>
+    withinTime(env.addRoom(room, target), ROOM_ANSWER_MS).catch((): RoomAnswer => ({ kind: 'not-now', status: 0 }))
 
   /**
    * With the server away a scan waits, as with no connection: nothing is sent or counted and it goes as soon as the server
@@ -570,6 +584,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     if (verdict.kind === 'synced') return apply(localId, { type: 'synced', filename: verdict.filename, ...syncReceipt(verdict.syncPointStatus), at: env.now() }, background)
     if (verdict.kind === 'waiting') return apply(localId, { type: 'waiting', at: env.now() }, background)
     if (verdict.kind === 'tried-again') {
+      if (verdict.status === 403) return apply(localId, { type: 'held', destination: true, at: env.now() }, background)
       if (SIGN_IN_STATUSES.includes(verdict.status)) return apply(localId, { type: 'held', at: env.now() }, background)
       const delayMs = backoffMs((rows.get(localId)?.attempts ?? 0) + 1, env.random())
       return apply(localId, { type: 'tried-again', reason: verdict.reason, delayMs, ...(room ? { room } : {}), at: env.now() }, background, verdict.status)
@@ -583,6 +598,9 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     try {
       const row = rows.get(localId)
       if (!row || !sendable(row, env.now(), force)) return row ?? null
+      const target = row.destination
+      const hold = () => apply(localId, { type: 'destination', at: env.now() }, background)
+      if (!target) return row.reason === UNBOUND_WAIT ? row : hold()
       if (row.sizeBytes > maxGlbBytes) {
         return apply(localId, {
           type: 'refused',
@@ -590,6 +608,10 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
           at: env.now(),
         }, background, 413)
       }
+      if (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target)) {
+        return row.reason === DESTINATION_WAIT ? row : hold()
+      }
+      if (discarded(row)) return null
       apply(localId, { type: 'sending', at: env.now() }, background)
       const body = await env.store.body(localId).catch(() => null)
       if (discarded(row)) return null
@@ -597,10 +619,15 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       // A pass on the timer asked before this, so that a scan which waits doesn't change its state every 15 s.
       if (force && !(await serverAnswers())) return settle(localId, { kind: 'waiting' }, background)
       if (discarded(row)) return null
-      if (!row.newRoom) return settle(localId, await attempt(body, row.filename, row.uploadKey, onProgress), background)
+      // Loading a large model or awaiting /health can outlast a browser sign-in.
+      if (!env.destinationCurrent(target)) return hold()
+      if (!row.newRoom && (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target))) return hold()
+      if (discarded(row)) return null
+      if (!row.newRoom) return settle(localId, await attempt(target, body, row.filename, row.uploadKey, onProgress), background)
       let areaId = row.filedIn
       if (areaId === undefined) {
-        const answer = await askForRoom(row.newRoom)
+        const answer = await askForRoom(row.newRoom, target)
+        if (!env.destinationCurrent(target)) return hold()
         if (discarded(row)) return null
         if (answer.kind === 'not-now') return settle(localId, roomVerdict(answer.status), background)
         if (answer.kind === 'not-written' && (row.roomTries ?? 0) + 1 < MAX_ROOM_TRIES) {
@@ -609,7 +636,9 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
         areaId = answer.kind === 'room' ? answer.areaId : null
         apply(localId, { type: 'filed', areaId, at: env.now() }, background)
       }
-      return settle(localId, await attempt(bodyFiledIn(body, areaId), row.filename, row.uploadKey, onProgress), background)
+      if (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target)) return hold()
+      if (discarded(row)) return null
+      return settle(localId, await attempt(target, bodyFiledIn(body, areaId), row.filename, row.uploadKey, onProgress), background)
     } finally {
       inFlight.delete(localId)
     }
@@ -624,6 +653,8 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     if (!record.autoSaved || record.scanKey === null) return
     for (const older of [...rows.values()]) {
       if (older.localId === record.localId || older.scanKey !== record.scanKey || !older.autoSaved) continue
+      if (!older.destination || !record.destination || older.destination.server !== record.destination.server ||
+          older.destination.subject !== record.destination.subject) continue
       if (older.state === 'uploading' || older.state === 'synced') continue
       if (inFlight.has(older.localId)) continue
       rows.delete(older.localId)
@@ -634,9 +665,15 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
   const sendUnkept = async (scan: CapturedScan, uploadKey: string): Promise<CaptureResult> => {
     if (!env.online()) return { outcome: 'failed', reason: 'it could not be kept on this phone, and the phone is offline', localId: null }
     if (discarded(scan)) return cancelled
+    const target = scan.destination
+    if (!target) return { outcome: 'failed', reason: UNBOUND_WAIT, localId: null }
+    const changed: CaptureResult = { outcome: 'failed', reason: DESTINATION_WAIT, localId: null }
+    if (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target)) return changed
+    if (discarded(scan)) return cancelled
     let { body } = scan
     if (scan.newRoom) {
-      const answer = await askForRoom(scan.newRoom)
+      const answer = await askForRoom(scan.newRoom, target)
+      if (!env.destinationCurrent(target)) return changed
       if (discarded(scan)) return cancelled
       // No answer, or a sign-in first: the upload would end the same way. The walk is still open, so it can be saved again.
       if (answer.kind === 'not-now') {
@@ -644,9 +681,11 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
         return { outcome: 'failed', reason: wait.kind === 'tried-again' ? wait.reason : 'the phone lost its connection', localId: null }
       }
       body = bodyFiledIn(body, answer.kind === 'room' ? answer.areaId : null)
+      if (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target)) return changed
+      if (discarded(scan)) return cancelled
     }
     // This is the only copy. Finish must wait for the result, even if the upload takes more than 20 seconds.
-    const verdict = await attempt(body, scan.filename, uploadKey)
+    const verdict = await attempt(target, body, scan.filename, uploadKey)
     if (verdict.kind === 'synced') return { outcome: 'uploaded', filename: verdict.filename, ...syncReceipt(verdict.syncPointStatus) }
     return { outcome: 'failed', reason: verdict.kind === 'waiting' ? 'the phone lost its connection' : verdict.reason, localId: null }
   }
@@ -656,6 +695,8 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     const online = env.online()
     const localId = env.newId ? env.newId(at) : newLocalId(at, env.random())
     const uploadKey = uploadKeyOf(scan.sessionId, localId)
+    // Copy only the identity fields, before even waiting for IndexedDB.
+    const destination = scan.destination ? { server: scan.destination.server, subject: scan.destination.subject } : null
     const readable = await withinTime(load(), READ_WAIT_MS).then(() => true, (error: unknown) => {
       console.warn('[scan-outbox] the outbox could not be read:', error)
       return false
@@ -663,6 +704,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     if (discarded(scan)) return cancelled
     const record: ScanOutboxRecord = {
       localId,
+      ...(destination ? { destination } : {}),
       filename: scan.filename,
       createdAt: at,
       updatedAt: at,
@@ -677,7 +719,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       state: online ? 'queued' : 'local',
       attempts: 0,
       nextAttemptAt: 0,
-      reason: null,
+      reason: destination ? null : UNBOUND_WAIT,
       serverFilename: null,
       syncedAt: null,
     }
@@ -688,7 +730,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     } catch (error) {
       console.warn('[scan-outbox] the scan could not be kept on this phone:', error)
       notify({ type: 'offline-queue-failed', url: UPLOAD_PATH, message: NOT_KEPT })
-      return inLane(() => sendUnkept(scan, uploadKey))
+      return inLane(() => sendUnkept({ ...scan, destination }, uploadKey))
     }
     if (discarded(scan)) return cancelled
     rows.set(localId, record)
@@ -702,7 +744,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     if (discarded(scan)) return cancelled
     if (after?.state === 'synced' && after.serverFilename !== null) return { outcome: 'uploaded', filename: after.serverFilename, ...syncReceipt(after.syncPointStatus) }
     if (after?.state === 'failed') return { outcome: 'failed', reason: after.reason ?? 'the server refused it', localId }
-    if (after?.reason === SIGN_IN_WAIT) return { outcome: 'queued', localId, heldForSignIn: true }
+    if (after?.reason === SIGN_IN_WAIT || after?.reason === DESTINATION_WAIT) return { outcome: 'queued', localId, heldForSignIn: true }
     return { outcome: 'queued', localId }
   }
 

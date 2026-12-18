@@ -19,3 +19,11 @@ import { epochOf, type FrameEpochSource } from './frame-epoch.ts'
 export function calibrationEpochField(source: FrameEpochSource | null | undefined): { calibrationEpoch?: number } {
   return typeof source?.getFrameEpoch === 'function' ? { calibrationEpoch: epochOf(source) } : {}
 }
+
+/** A native Place prompt can open while tracking warms up. Judge only the
+ * two measured taps for sync. This never upgrades the Place transform itself. */
+export function measuredTapEpoch(
+  start: number | undefined, end: number | undefined,
+): number | undefined {
+  return start !== undefined && start === end && Number.isSafeInteger(start) && start >= 0 ? start : undefined
+}

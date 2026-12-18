@@ -84,7 +84,7 @@ test("saving's words are the design's: sizes in MB, never a bare percentage", ()
   assert.equal(FINISH_COPY.keptLine, "It's kept on this phone with its 3D dots, photos and things, until it's sent or you delete it.")
   assert.equal(tooBigLine('beta-red'), "beta-red can't take a scan this size. It's kept on this phone, where you can delete it.")
   assert.equal(noCopyTitle(null), 'The model was not saved')
-  assert.equal(outboxIntro('beta-red'), "A scan stays on this phone until beta-red has it. It's sent again when it can be. Nothing here is deleted unless you delete it.")
+  assert.equal(outboxIntro('beta-red'), "Current server is beta-red. Each scan waits on this phone for its original server and account. You can delete a local copy here.")
   assert.equal(refusedState('beta-red', 500), 'Waiting to send. beta-red refused it (500).')
   assert.equal(FINISH_COPY.deleteBody, "This phone holds the only copy of it. This can't be undone.")
 })
@@ -381,6 +381,10 @@ test('each ending says what happened with its own buttons: on this phone, refuse
   assert.equal(sheet.querySelector('.fp-finish-state-line')!.textContent, "It goes to beta-red when you're back online.")
   assert.deepEqual(buttonsOf(sheet), ['Open Living room'])
 
+  const hold = 'Original server or account unknown. This scan stays on this device.'
+  sheet = ended({ kind: 'offline', name: 'Living room', server: 'beta-red', signIn: false, hold, open: () => {} })
+  assert.equal(sheet.querySelector('.fp-finish-state-line')!.textContent, hold)
+
   sheet = ended({ kind: 'refused', server: 'beta-red', tooBig: false, details: 'the server did not take it (500)', tryAgain: () => {}, scans: () => {} })
   assert.equal(sheet.querySelector('.fp-sheet-title')!.textContent, "beta-red didn't take the scan")
   assert.deepEqual(buttonsOf(sheet), ['Try again', 'Scans on this phone', 'Details'])
@@ -425,6 +429,9 @@ test("a waiting scan's state is said in the design's words", () => {
   assert.equal(outboxRowState(row({ state: 'failed', reason: 'the server refused it (422)' }), 'beta-red'), 'Waiting to send. beta-red refused it (422).')
   assert.equal(outboxRowState(row({ reason: 'waiting for a connection' }), 'beta-red'), 'Waiting to send.')
   assert.equal(outboxRowState(row({ state: 'failed', reason: 'too large to send: 300 MB' }), 'beta-red'), 'Too large to send.')
+  for (const reason of ['Return to the original Scan server and account to send this scan.', 'Original server or account unknown. This scan stays on this device.']) {
+    assert.equal(outboxRowState(row({ reason }), 'beta-red'), reason)
+  }
   assert.equal(outboxRowState(row({ state: 'uploading' }), 'beta-red'), 'Sending.')
   assert.deepEqual(waitingRows([row({ localId: 'a', createdAt: 1 }), row({ localId: 'b', createdAt: 2 }), row({ localId: 'c', state: 'synced' })]).map((r) => r.localId), ['b', 'a'])
 })
@@ -512,7 +519,7 @@ test('Finish reports the actual sync state, keeps the draft name and returns to 
   })
   openFinishSheet(doc, facts({ roomName: 'Kitchen' }), d, stack)
   const sheet = sheetOf(fakeDoc)
-  assert.equal(sheet.querySelector('.fp-finish-sync-heading')!.textContent, 'Floor marks need checking')
+  assert.equal(sheet.querySelector('.fp-finish-sync-heading')!.textContent, 'Floor marks unverified')
   sheet.querySelector('.fp-finish-sync button')!.click()
   await settle()
   assert.deepEqual(events, ['closed', 'Kitchen'])
@@ -525,7 +532,7 @@ test('Finish catches a sync loss even between a refresh and the save press, with
   const { d, saved } = deps({ sync: { status: () => ready ? 'ready' : 'missing' } })
   openFinishSheet(doc, facts({ roomName: 'Office' }), d, stack)
   const sheet = sheetOf(fakeDoc)
-  assert.equal(sheet.querySelector('.fp-finish-sync-heading')!.textContent, 'Sync point and direction included')
+  assert.equal(sheet.querySelector('.fp-finish-sync-heading')!.textContent, 'Sync point ready')
   ready = false
   sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
   assert.equal(sheet.querySelector('.fp-finish-sync-heading')!.textContent, 'No sync point')
@@ -535,13 +542,13 @@ test('Finish catches a sync loss even between a refresh and the save press, with
 })
 
 test('Finish explicitly labels an unaligned save and carries the reviewed intent only when ready', () => {
-  for (const status of ['ready', 'lost', 'unchecked'] as const) {
+  for (const status of ['ready', 'lost', 'unchecked', 'missing'] as const) {
     const { doc, fakeDoc, stack } = page()
     const { d, saved } = deps({ sync: { status: () => status } })
     openFinishSheet(doc, facts({ roomName: 'Kitchen' }), d, stack)
     const sheet = sheetOf(fakeDoc)
     const save = sheet.querySelectorAll('.fp-sheet-actions button')[0]!
-    assert.equal(save.textContent, status === 'ready' ? 'Save room' : 'Save without sync')
+    assert.equal(save.textContent, status === 'ready' ? 'Save with sync point' : 'Save without sync')
     save.click()
     assert.deepEqual(saved, [{ name: 'Kitchen', ...(status === 'ready' ? { includeSync: true } : {}) }])
   }

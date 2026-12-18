@@ -11,6 +11,7 @@
  *   through its own sign-in is forgotten. A sign-in in progress, of either kind, is forgotten too. Everything on the
  *   device goes even when the server or the Portal cannot be told; the answer says whether they were.
  */
+import { forgetDestination } from './scan-destination.ts'
 import { apiCredentials, apiUrl, isNativeShell } from './api-base.ts'
 import type { PortalTransport } from './portal-http.ts'
 import { revokePortalSession } from './portal-session.ts'
@@ -42,6 +43,7 @@ function forget(key: string): void {
 
 /** Signs this page out. Never rejects. */
 export async function signOut(options: { fetchFn?: typeof fetch; transport?: PortalTransport } = {}): Promise<SignOutResult> {
+  forgetDestination()
   const send = options.fetchFn ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args))
   if (!isNativeShell()) {
     try {

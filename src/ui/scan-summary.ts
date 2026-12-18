@@ -25,6 +25,8 @@ export interface SavedScan {
   /** Object recognition exhausted its attempts on these photos. */
   unlabelled?: number
   syncPointStatus?: 'saved' | 'rejected' | 'unconfirmed'
+  /** Finish explicitly saved this native walk without a sync point. */
+  standalone?: boolean
 }
 
 const count = (n: number, word: string): string => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
@@ -44,7 +46,8 @@ export function syncNews(syncPointStatus: NonNullable<SavedScan['syncPointStatus
 /** The toast over the page a save goes back to; null when the Finish sheet has said it all. */
 export function savedNews(saved: SavedScan): { message: string, kind: 'ok' | 'warn' } | null {
   const uploaded = saved.where === 'uploaded'
-  const said = uploaded ? savedToast(saved.name) + (saved.syncPointStatus === 'saved' ? ' with sync point' : '') : ''
+  const suffix = saved.syncPointStatus === 'saved' ? ' with sync point' : saved.standalone ? ' without a sync point' : ''
+  const said = uploaded ? savedToast(saved.name) + suffix : ''
   const warnings: string[] = []
   if (uploaded && saved.syncPointStatus === 'rejected') warnings.push('The server could not use the sync point. This walk needs alignment.')
   if (uploaded && saved.syncPointStatus === 'unconfirmed') warnings.push('The server did not confirm the sync point.')

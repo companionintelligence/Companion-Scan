@@ -27,6 +27,7 @@ for (const engine of ['arkit', 'arcore'] as const) {
     const raw = JSON.stringify(input)
     assert.equal(sanitiseUploadMetadata(raw).metadata, raw)
     const plan = buildScenePlan(scenePlanSource(input)!)
+    assert.equal(plan.measuredEpoch, 4)
     assert.deepEqual(plan.syncAnchor?.position, { x: 3, y: -1.45, z: 1 })
     assert.equal(plan.objects?.filter(o => o.label === 'Sync point').length, 1)
   })
@@ -51,6 +52,7 @@ for (const engine of ['arkit', 'arcore'] as const) {
       const stored = sanitiseUploadMetadata(JSON.stringify(input))
       assert.equal(stored.rejected, null)
       const saved = JSON.parse(stored.metadata)
+      assert.equal(saved.syncPointStatus, 'rejected', change)
       assert.equal(saved.sceneGraph.syncAnchor, undefined, change)
       assert.deepEqual(saved.detections, input.detections)
       assert.deepEqual(saved.sceneGraph.planes, g.planes)
@@ -58,3 +60,15 @@ for (const engine of ['arkit', 'arcore'] as const) {
     }
   })
 }
+
+test('mixed floor epochs have no common measured segment and an upload cannot invent a receipt', () => {
+  const input = phone('arkit')
+  const floor = input.sceneGraph.planes[0]!
+  input.sceneGraph.planes.push({ ...floor, epoch: floor.epoch + 1 })
+  assert.equal(scenePlanSource(input)?.measuredEpoch, undefined)
+  for (const syncPointStatus of ['saved', 'rejected']) {
+    const upload = sanitiseUploadMetadata(JSON.stringify({ syncPointStatus }))
+    assert.equal(JSON.parse(upload.metadata).syncPointStatus, undefined)
+    assert.equal(upload.syncPointStatus, undefined)
+  }
+})

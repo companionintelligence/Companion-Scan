@@ -57,9 +57,10 @@ data class RoomResult(val count: Int, val message: String, val complete: Boolean
 /**
  * The existing routes the capture uses, and nothing else (server/main.ts, server/portal_auth.ts):
  *
+ *     POST   /capture/rooms/join        {code}                  → the next walk’s Place and Area
  *     POST   /sessions                  {}                      → 201 { sessionId, … }
  *     POST   /sessions/:id/keyframes    multipart image + meta  → { ok, index }
- *     POST   /sessions/:id/finalize     {registerScan, source, room?} → the session record
+ *     POST   /sessions/:id/finalize     {registerScan, source, room?, projectId?, areaId?} → the session record
  *     DELETE /sessions/:id?withScans=1                          → 200 {ok, sessionId, scans}, 202 while a job using the
  *                                                                  frames stops, 404 {error: "Session not found"} once
  *                                                                  gone, 409 for a session an upload is made from: a
@@ -105,6 +106,56 @@ class ScanServerClient(
 
     /** The deletes follow no redirect: a DELETE followed as a GET (OkHttp does that for 301 to 303) deletes nothing. */
     private val noRedirects: OkHttpClient by lazy { http.newBuilder().followRedirects(false).followSslRedirects(false).build() }
+
+    /** An authenticated, interactive request only. Never follow redirects, queue a code or
+     * display the body of a failed response. SessionBearer must have attached this account. */
+    internal fun joinRoom(code: String, attempt: RoomJoin.Attempt? = null): JoinResult {
+        val owner = sentAs?.takeIf { it.signedIn() && it.server == baseUrl.toString() }
+            ?: return JoinResult.Error(RoomJoin.SIGN_IN)
+        if (attempt != null && owner != attempt.owner) return JoinResult.Error(RoomJoin.CHANGED)
+        if (!RoomJoin.validCode(code)) return JoinResult.Error(RoomJoin.CHECK_DIGITS)
+        val request = Request.Builder()
+            .url(ServerAddress.route(baseUrl, "capture", "rooms", "join"))
+            .post(RoomJoin.body(code).toRequestBody(JSON))
+            .tag(SentAs::class.java, owner)
+            .build()
+        val client = noRedirects.newBuilder()
+            .retryOnConnectionFailure(false)
+            .callTimeout(15, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                if (chain.request().header("Authorization").isNullOrBlank()) throw MissingSignIn()
+                chain.proceed(chain.request())
+            }.build()
+        val call = client.newCall(request)
+        if (attempt != null && !attempt.bind(call)) return JoinResult.Error(RoomJoin.CHANGED)
+        return try {
+            call.execute().use { response ->
+                when (response.code) {
+                    200 -> {
+                        val source = response.body?.source()
+                        val room = if (source != null && !source.request(16_385)) JoinedRoom.parse(source.readUtf8(), owner) else null
+                        if (room != null) JoinResult.Joined(room)
+                        else JoinResult.Error("Could not verify the room. Check the server on both devices.")
+                    }
+                    400 -> JoinResult.Error(RoomJoin.CHECK_DIGITS)
+                    401 -> JoinResult.Error(RoomJoin.SIGN_IN)
+                    403 -> JoinResult.Error("This account cannot join that room. Check your sign-in.")
+                    404 -> JoinResult.Error("Room not found. Check the code, server and account.")
+                    410 -> JoinResult.Error("That code expired. Get a new code on your phone.")
+                    429 -> JoinResult.Error("Too many attempts. Wait a minute and try again.")
+                    else -> JoinResult.Error(RoomJoin.UNAVAILABLE)
+                }
+            }
+        } catch (_: MissingSignIn) {
+            JoinResult.Error(RoomJoin.SIGN_IN)
+        } catch (_: IOException) {
+            JoinResult.Error(RoomJoin.UNAVAILABLE)
+        } finally {
+            attempt?.cancel()
+        }
+    }
+
+    private class MissingSignIn : IOException()
 
     fun openSession(watcher: CallWatcher? = null): CallResult<String> = call(
         Request.Builder()
@@ -162,27 +213,38 @@ class ScanServerClient(
         minimumKeyframes: Int,
         room: ApprovedRoom?,
         frameEpoch: Int?,
+        destination: JoinedRoom? = null,
     ): CallResult<RoomResult?> {
+        if (destination != null && (sentAs?.server != baseUrl.toString() || !destination.matches(sentAs))) {
+            return CallResult.Fail(RoomJoin.CHANGED, null, FailKind.REJECTED)
+        }
+        // A missing map, Photos only or an oversized mesh must never change the selected Place.
+        fun body(map: ApprovedRoom?, mesh: Boolean = false) = buildJsonObject {
+            put("registerScan", true)
+            put("source", "quest-passthrough")
+            if (destination != null) {
+                put("projectId", destination.projectId)
+                destination.areaId?.let { put("areaId", it) }
+            }
+            if (map != null) put("room", map.document(includeMesh = mesh))
+        }.toString()
+
         // Keep the walk even when its optional map is invalid, too large or not in its camera frame.
         var sentMesh = false
         val withRoom = if (room != null && minimumKeyframes > 0 && room.epoch == frameEpoch) {
             try {
-                fun body(mesh: Boolean) = buildJsonObject {
-                    put("registerScan", true)
-                    put("source", "quest-passthrough")
-                    put("room", room.document(includeMesh = mesh))
-                }.toString().takeIf { it.toByteArray().size < 1_000_000 }
+                fun bounded(mesh: Boolean) = body(room, mesh).takeIf { it.toByteArray().size < 1_000_000 }
                 // Enforce the byte cap on the full request. Never truncate geometry or lose
                 // valid outlines because a separately approved mesh exceeds the remaining space.
-                val detailed = if (room.hasMesh) body(true) else null
+                val detailed = if (room.hasMesh) bounded(true) else null
                 sentMesh = detailed != null
-                detailed ?: body(false)
+                detailed ?: bounded(false)
             } catch (_: IllegalArgumentException) {
                 null
             }
         } else null
-        return sendFinalize(sessionId, watcher, minimumKeyframes, withRoom ?: FINALIZE_QUEST_JSON) { record ->
-            when {
+        return sendFinalize(sessionId, watcher, minimumKeyframes, withRoom ?: body(null)) { record ->
+            val receipt = when {
                 room == null -> null
                 minimumKeyframes == 0 -> RoomResult(0, "Room skipped. No confirmed frames.")
                 room.epoch != frameEpoch -> RoomResult(0, "Room skipped. Tracking changed.")
@@ -208,6 +270,12 @@ class ScanServerClient(
                 record["roomPlaneStatus"] == JsonPrimitive("epoch-mismatch") ->
                     RoomResult(0, "Room skipped. Tracking changed.")
                 else -> RoomResult(0, "Room save unconfirmed. Check the scan.")
+            }
+            if (destination == null) receipt else {
+                val filed = destination.confirmed(record)
+                val status = if (filed) "Place confirmed" else "Check Place in editor"
+                val line = listOfNotNull(receipt?.message, status).joinToString(" · ")
+                RoomResult(receipt?.count ?: 0, line, filed && receipt?.complete != false)
             }
         }
     }
@@ -301,7 +369,6 @@ class ScanServerClient(
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private val JPEG = "image/jpeg".toMediaType()
         private const val EMPTY_JSON = "{}"
-        private const val FINALIZE_QUEST_JSON = """{"registerScan":true,"source":"quest-passthrough"}"""
 
         /** A call cancelled in flight (withdrawn), as the result says it. */
         const val CANCELLED = "cancelled"

@@ -104,6 +104,9 @@ import { createNodeWebSocket } from '@hono/node-ws'
 import { createServer as createHttpsServer } from 'node:https'
 import { startWsHeartbeat } from './ws_heartbeat.ts'
 import { type Context, Hono } from 'hono'
+import { registerCaptureDiscovery } from './capture_discovery.ts'
+import { canRetry, registerCaptureReceipts } from './capture_receipts.ts'
+import { captureProtocol, registerCaptureRooms } from './capture_rooms.ts'
 import { cors } from 'hono/cors'
 import { REPO_ROOT } from './repo-root.ts'
 import { RecognitionPool } from './recognition_pool.ts'
@@ -1028,7 +1031,7 @@ app.use(
     // MCP-Protocol-Version: the "Connect an AI agent" page tests /api/mcp as an agent would, with the header an agent
     // sends after initialize. In the app the page's origin is not the server's, so the header has to be allowed here.
     // Idempotency-Key: a native shell names its scan upload with it from another origin (src/capture/scan-outbox-page.ts).
-    allowHeaders: ['Content-Type', 'Authorization', 'MCP-Protocol-Version', 'Idempotency-Key'],
+    allowHeaders: ['Content-Type', 'Authorization', 'MCP-Protocol-Version', 'Idempotency-Key', 'X-Scan-Owner'],
     exposeHeaders: ['X-Scan-Engine','X-Inference-Ms'],
     credentials: true,
   }),
@@ -1038,7 +1041,7 @@ app.use(
 // Scan can be reached from the public web. /health, /authenticate/* and the app bundle stay open.
 // SCAN_REQUIRE_AUTH=1 applies the same gate with sign-in off, and then no request gets in.
 const SESSION_GUARDED_PATHS = [
-  '/capabilities', '/infer', '/client-logs', '/upload-scan', '/upload-summary', '/scans',
+  '/capture', '/capabilities', '/infer', '/client-logs', '/upload-scan', '/upload-summary', '/scans',
   '/scan-locations', '/project-locations', '/sessions', '/takes', '/ingest-video', '/ingest-photos',
   '/process-scan', '/projects', '/jobs', '/events', '/rtc-signal', '/memory/status', '/map-tiles',
 ]
@@ -1122,7 +1125,7 @@ app.get('/health', (c) => c.json({
   status: 'ok',
   version: PACKAGE_VERSION,
   // Public protocol support only. Nothing about a particular room, account or pool.
-  captureProtocol: { syncPointReceipt: 1, questRoom: 'companion-scan-room-v1' },
+  captureProtocol,
   model: engine.modelId,
   modelReady: modelLoaded,
   mode: engine.mode,
@@ -1426,6 +1429,21 @@ app.post('/client-logs', async (c) => {
 
 // ── Scan file storage ─────────────────────────────────────────────────────────
 
+// The queue can check an account just before a cookie changes in a different
+// tab. This optional precondition can only reject a write. The session guard
+// and the verified owner of this request still decide who may write.
+function destinationMatches(c: Context, owner: ScanOwner | null): boolean {
+  const expected = c.req.header('X-Scan-Owner')
+  if (expected === undefined) return true
+  if (expected === 'none') return !SESSION_GUARD_ON && owner === null
+  if (!owner || !expected || expected.length > 6144) return false
+  try {
+    return decodeURIComponent(expected) === owner.sub
+  } catch {
+    return false
+  }
+}
+
 /** The uploads stored with an Idempotency-Key lately, so that a retry of one is not stored twice. */
 const scanUploads = new ScanUploadReplays()
 
@@ -1446,6 +1464,7 @@ app.post('/upload-scan', async (c) => {
   console.log('[server] /upload-scan route triggered')
   // Read before the upload, which can outlast a Portal token of an hour (LOGIN-08).
   const owner = await requestOwner(c)
+  if (!destinationMatches(c, owner)) return c.json({ error: 'Return to the original scan account.' }, 403)
   const form = await readFormDataCapped(c.req.raw, UPLOAD_MAX_SCAN_BYTES)
   if (!form) return c.json({ error: `scan exceeds ${UPLOAD_MAX_SCAN_BYTES} bytes`, maxBytes: UPLOAD_MAX_SCAN_BYTES }, 413)
   const file = form.get('file')
@@ -2540,7 +2559,7 @@ app.post('/sessions/:id/keyframes', async (c) => {
   try {
     const bytes = new Uint8Array(await image.arrayBuffer())
     const name = `kf-${String(index).padStart(5, '0')}.jpg`
-    const caller = questEnrichment ? await requestOwner(c) : null
+    const caller = await requestOwner(c)
     delete meta['questSha256'] // Never trust a client-provided image identity.
     let depthOutcome: KeyframeDepthOutcome | undefined
     // The budget check, the frame write and the keyframes.jsonl line are one step, queued per session, so
@@ -2549,9 +2568,9 @@ app.post('/sessions/:id/keyframes', async (c) => {
     // finalize so a late write cannot replace a pose after its tracking epoch was checked.
     const outcome = await withSessionRecordLock(c.req.param('id'), async () => {
       const session = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8'))
+      if (session.owner !== undefined && !isOwnedBy(ownerFromRecord(session), caller)) return 'wrong-owner' as const
       if (session.roomPlaneCount > 0) return 'room-finalized' as const
       if (questEnrichment && session.questEnrichmentEligible === true) {
-        if (session.owner !== undefined && !isOwnedBy(ownerFromRecord(session), caller)) return 'wrong-owner' as const
         if (session.sessionId === c.req.param('id')) meta['questSha256'] = questDigest(bytes)
       }
       return writeKeyframe(dir, {
@@ -2948,11 +2967,8 @@ app.post('/sessions/:id/finalize', async (c) => {
     const wantsRoom = body.room !== undefined
     const owner = ownerFromRecord(record)
     const eligible = questEnrichment && record['questEnrichmentEligible'] === true && record['sessionId'] === id
-    if (eligible && record['owner'] !== undefined && !isOwnedBy(owner, await requestOwner(c))) {
+    if (record['owner'] !== undefined && !isOwnedBy(owner, await requestOwner(c))) {
       return c.json({ error: 'Only the owner of this walk can finalize it.' }, 403)
-    }
-    if (wantsRoom && !eligible && owner && !isOwnedBy(owner, await requestOwner(c))) {
-      return c.json({ error: 'Only the owner of this walk can attach its room.' }, 403)
     }
     const snapshot = quest ? await questFrameSnapshot(dir, MAX_KEYFRAMES_PER_SESSION, wantsRoom) : null
     const keyframeCount = quest ? snapshot?.keyframeCount ?? (await storedKeyframeIndices(dir)).length : await countKeyframeLines(dir)
@@ -3057,11 +3073,13 @@ app.post('/sessions/:id/finalize', async (c) => {
     record = {
       ...record,
       ...(roomPlaneCount ? { roomPlaneCount } : {}),
+      ...(sentSyncPoint ? { syncPointStatus: savedSyncPoint ? 'saved' : 'rejected' } : {}),
       keyframeCount,
       finalizedAt: new Date().toISOString(),
       glbFilename,
       ...(followsGlbFilename ? { followsGlbFilename } : {}),
       ...(registeredScan ? {
+        ...(areaId ? { areaId } : {}),
         source: record['source'] ?? source,
         registeredScanId: registeredScan.scanId,
         ...(projectId ? { projectId } : {}),
@@ -3977,6 +3995,45 @@ app.post('/ingest-photos', async (c) => {
     ingestsInFlight.delete(tmpName)
   }
 })
+
+registerCaptureDiscovery(app, signInEnabled(scanAuthCfg), AGENT_MCP)
+registerCaptureReceipts(app, {
+  owner: requestOwner,
+  ownerRole: (user) => isOwnerEmail(scanAuthCfg, user.email),
+  modelReady: () => modelLoaded,
+  recognition,
+  list: async () => (await loadSessionIndex(SESSIONS_DIR)).bySessionId,
+  sessionDir,
+  scanPath: scanMetaPath,
+  safeFile: safeScanName,
+  metadata: readScanSidecar,
+  worldSlug: projectWorldSlug,
+  worldPath,
+  count: async (dir) => (await storedKeyframeIndices(dir)).length,
+  async retry(c, slug, filename, id, target) {
+    const current = await findWorld(slug)
+    if (!current || (await worldAccess(c, current, 'editor')).denied) return false
+    const { value } = await updateWorld(
+      slug,
+      async (world) => {
+        if (sessionIsBeingDeleted(id) || scanIsBeingDeleted(filename)) return null
+        const scan = world.scans.find((s) => s.filename === filename && s.sessionId === id)
+        const job = world.jobs.find((j) => j.jobId === target && j.scanId === scan?.scanId)
+        if (!scan || !job || !canRetry(job, world.jobs) || (await worldAccess(c, world, 'editor')).denied) return null
+        const meta = await readScanSidecar(filename)
+        if (meta?.sessionId !== id || !isOwnedBy(ownerFromRecord(meta), await requestOwner(c))) return null
+        if (sessionIsBeingDeleted(id) || scanIsBeingDeleted(filename)) return null
+        // Only replay the checked stage's stored payload. No client-supplied destinations or options.
+        return findOrCreateWorldJob(world, job.type, scan.scanId, job.payload).job.jobId
+      },
+      { create: false },
+    )
+    if (!value) return false
+    await completeJobSoon(slug, value)
+    return true
+  },
+})
+registerCaptureRooms(app, { owner: requestOwner, projects: loadProjects })
 
 app.get('/sessions/:id', async (c) => {
   const dir = sessionDir(c.req.param('id'))
@@ -10265,6 +10322,9 @@ app.patch('/projects/:id/scans/:scanId', async (c) => {
 })
 
 app.put('/projects/:id', async (c) => {
+  if (c.req.header('X-Scan-Owner') !== undefined && !destinationMatches(c, await requestOwner(c))) {
+    return c.json({ error: 'Return to the original scan account.' }, 403)
+  }
   const id = c.req.param('id')
   const raw = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES)
   if (raw === null) return c.json({ error: 'Place is too large' }, 413)

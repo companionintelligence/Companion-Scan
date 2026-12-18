@@ -368,7 +368,9 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
   const stale = stalePhoneSync(meta)
   const receipt: Pick<SanitisedUpload, 'syncPointStatus'> = marked ? { syncPointStatus: stale ? 'rejected' : 'saved' } : {}
   if (stale) delete (meta.sceneGraph as Record<string, unknown>).syncAnchor
-  const claimedFlag = 'projectTransformRejected' in meta
+  const claimedFlag = 'projectTransformRejected' in meta || 'syncPointStatus' in meta
+  delete meta['syncPointStatus']
+  if (stale && marked) meta.syncPointStatus = 'rejected'
   delete meta['projectTransformRejected']
   const unchanged = (): SanitisedUpload => ({ ...receipt, metadata: claimedFlag || stale ? JSON.stringify(meta) : raw, rejected: null })
 
