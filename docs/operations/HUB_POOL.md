@@ -126,10 +126,14 @@ workers. This is a server-wide setting. Keep it off on a shared install without 
   another request. See the [delayed image and restart tests](../../tests/unit/server/quest_enrichment.test.ts).
 - Poll `GET /sessions/:id` for `questEnrichment` counts and `frameTags`. Compare `processed`, `failed` and
   `total` to see whether the sample completed. A completed request can return no additional labels.
-  Native boxes keep their order. Each image can hold up to eight boxes from the headset vocabulary, excluding people.
-  They are observations in the photo, without a measured position in the room.
+  Native boxes keep their order and class IDs. Each image can hold up to eight boxes. The Hub can add
+  [approved room labels](../../src/shared/quest-frame-tags.ts), such as cabinet, counter, range hood and shelf.
+  People and free text are excluded. These are observations in the photo without a measured position in the room.
 - If the Hub was unavailable and the result is `partial`, save the same walk again after recovery.
   Failed images get another attempt. Successful results stay cached, including images with no labels.
+  A clipped or malformed response counts as a failure. It does not trigger immediate retransmission to
+  the other Hub. If replies are repeatedly clipped, check `OLLAMA_NUM_PREDICT` on the Scan server.
+  This output limit applies to both Hubs. See the [response tests](../../tests/unit/server/quest_detection.test.ts).
 - A restart with enrichment enabled resumes pending work from the private session folder. To suspend this
   processing, unset `SCAN_QUEST_ENRICH` and restart. A request already sent to a Hub cannot be recalled.
   Deleting a walk removes its queue and drops late results.

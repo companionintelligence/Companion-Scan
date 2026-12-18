@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile, chmod, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { InferenceBusyError, type RawDetection, type InferRequest } from '../../../server/inference.ts'
+import { InferenceBusyError, InvalidDetectionReply, type RawDetection, type InferRequest } from '../../../server/inference.ts'
 import { RecognitionPool, burstEngine, burstImage, recognitionSlots } from '../../../server/recognition_pool.ts'
 import { startServer } from './server_core_harness.ts'
 import { readFile } from 'node:fs/promises'
@@ -117,6 +117,8 @@ test('extra Hub accepts only its own private credentials, exact model and HTTPS 
   const engine = await burstEngine(env(settings), fake)
   assert.match(engine.modelId, /gemma4:e4b/)
   assert.equal(calls, 2)
+  const custom = await burstEngine(env({ ...settings, OLLAMA_NUM_PREDICT: '4096' }), fake)
+  assert.equal(custom.numPredict, 4096)
 })
 
 test('/infer preview is opt-in and works while the detailed model is offline', async (t) => {
@@ -149,8 +151,8 @@ test('background images overlap on both Hubs and yield the last slot to the phon
   const b = pool.inferBackground(new Uint8Array([2]))
   await assert.rejects(pool.inferBackground(image), InferenceBusyError)
   const phone = pool.infer(new Uint8Array([3]), { mode: 'describe' })
-  assert.deepEqual(primary.requests, [{ frame: 1 }, { frame: 3, mode: 'describe' }])
-  assert.deepEqual(extra.requests, [{ frame: 2 }])
+  assert.deepEqual(primary.requests, [{ frame: 1, questFrame: true }, { frame: 3, mode: 'describe' }])
+  assert.deepEqual(extra.requests, [{ frame: 2, questFrame: true }])
   primary.done.resolve()
   extra.done.resolve()
   await Promise.all([a, b, phone])
@@ -186,4 +188,18 @@ test('only explicit larger pools allow four or six background images, preserving
     primary.done.resolve()
     await Promise.all([...saved, ...phone])
   }
+})
+
+test('one invalid Quest reply stays retryable without cooling down the whole pool or retransmitting the photo', async () => {
+  const primary = worker()
+  const pool = new RecognitionPool(primary, configured, async () => ({
+    inFlight: 0, async infer() { throw new InvalidDetectionReply('incomplete') },
+  }))
+  await pool.warm()
+  const first = pool.inferBackground(image)
+  await assert.rejects(pool.inferBackground(new Uint8Array([2])), InvalidDetectionReply)
+  assert.equal(primary.requests.length, 1)
+  assert.equal(pool.capabilities().inferenceConcurrency, 3)
+  primary.done.resolve()
+  await first
 })

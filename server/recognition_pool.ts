@@ -5,7 +5,7 @@
  */
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { InferenceBusyError, InferenceEngine, type InferRequest, type RawDetection } from './inference.ts'
+import { InferenceBusyError, InferenceEngine, InvalidDetectionReply, type InferRequest, type RawDetection } from './inference.ts'
 import { loadPreviewDetector, previewDetections } from './nanodet.ts'
 
 type Env = (name: string) => string | undefined
@@ -50,11 +50,15 @@ export async function burstEngine(env: Env, fetchImpl: typeof fetch = fetch) {
       url.pathname.replace(/\/$/, '') !== '/api/inference/pool' || !model || /(?:^|[-:])cloud$/i.test(model)) {
     throw new Error('Expected a private HTTPS Hub pool and a local vision model')
   }
+  const budget = env('OLLAMA_NUM_PREDICT')
   const settings: Record<string, string> = {
     INFERENCE_MODE: 'ollama',
     OLLAMA_HOST: url.href.replace(/\/$/, ''),
     OLLAMA_API_KEY: await keyFromFile(env('SCAN_BURST_KEY_FILE') ?? ''),
     OLLAMA_MODEL: model,
+    // Model, address and credentials remain independent. Match the primary
+    // output budget, including an operator's recovery from a clipped reply.
+    ...(budget ? { OLLAMA_NUM_PREDICT: budget } : {}),
   }
   const engine = new InferenceEngine({
     env: (name) => settings[name], exactModel: true,
@@ -138,7 +142,7 @@ export class RecognitionPool {
   async inferBackground(bytes: Uint8Array): Promise<RawDetection[]> {
     void this.warm()
     if (!this.backgroundAvailable) throw new InferenceBusyError('Recognition reserved for interactive requests')
-    return this.infer(bytes, {})
+    return this.infer(bytes, { questFrame: true })
   }
 
   async infer(bytes: Uint8Array, request: InferRequest): Promise<RawDetection[]> {
@@ -158,6 +162,9 @@ export class RecognitionPool {
       try {
         return await worker.infer(image, request)
       } catch (error) {
+        // The Hub answered. A clipped frame is retriable on Save, not an
+        // outage that should strand the rest of the walk on one machine.
+        if (request.questFrame && error instanceof InvalidDetectionReply) throw error
         if (this.worker === worker) this.coolDown()
         // Only a fast rejection leaves the primary a full 55 s inside /infer's 60 s deadline.
         if (Date.now() - started >= MAX_FALLBACK_DELAY_MS) throw error
