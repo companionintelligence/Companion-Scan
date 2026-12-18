@@ -6225,7 +6225,12 @@ async function addReviewComment(): Promise<void> {
     const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/comments`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body, ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }) }),
+      // Written with a scan's page open, it is that scan's too: it shows with the scan's room, No room as well.
+      body: JSON.stringify({
+        body,
+        ...(pickedPage() === 'scan' && selectedScanId ? { scanId: selectedScanId } : {}),
+        ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }),
+      }),
     })
     if (!response.ok) throw new Error(await response.text())
     const comment = await response.json() as ReviewComment

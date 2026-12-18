@@ -1,7 +1,7 @@
 /**
  * What viewer.ts does for the right panel (wave 30 ticket 0005): Escape and Cancel in a move, Yes on a thing the AI
- * wasn't sure of, Place settings saved while words are typed in it, a thing removed from its row, Spatial authoring's
- * panel and a thing's row on a photo's page. picked_panel.test.ts covers the panel itself.
+ * wasn't sure of, Place settings saved while words are typed in it, a note written on a scan, a thing removed from its
+ * row, Spatial authoring's panel and a thing's row on a photo's page. picked_panel.test.ts covers the panel itself.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. These take its functions and members from the source
  * and run them with what they call standing in.
@@ -162,6 +162,55 @@ test('a place setting saved elsewhere leaves the words being typed under Part of
   building.value = 'Tower B'
   assert.equal(await savePlace((base) => ({ ...base, name: 'Flat 2B' }), true), null)
   assert.deepEqual([type.value, name.value, building.value, floor.value], ['room', 'Flat 2B', 'Tower B', 'First floor'])
+})
+
+test('a note written with a scan\'s page open is that scan\'s, so it shows with No room when the scan is in none', async () => {
+  const doc = new FakeDocument()
+  for (const [tag, id] of [['textarea', 'review-comment-input'], ['p', 'review-comment-status'], ['button', 'review-comment-submit']] as const) {
+    const element = doc.createElement(tag)
+    element.id = id
+    doc.body.append(element)
+  }
+  const sent: unknown[] = []
+  const world = { shareSlug: 'home', comments: [] as unknown[], scans: [{ scanId: 'scan-a' }, { scanId: 'scan-b', areaId: 'kitchen' }] }
+  const note = new Function(
+    'document', 'world', 'fetch', 'withAccessToken', 'NO_ROOM_ID', 'ROOM_COPY', 'refreshPanel', 'errorMessage', 'homeRooms', 'scanWhen',
+    `let homePicked = null, page = null, selectedScanId = null
+    const pickedPage = () => page
+    ${viewerFunction('homeRoomOf')}
+    ${viewerFunction('inRoomHere')}
+    ${viewerFunction('addReviewComment')}
+    ${viewerFunction('panelNotes')}
+    return {
+      async write(words, room, scanPage) {
+        homePicked = room
+        page = scanPage ? 'scan' : null
+        selectedScanId = scanPage ?? 'scan-a'
+        document.getElementById('review-comment-input').value = words
+        await addReviewComment()
+      },
+      notes(room) {
+        homePicked = room
+        return panelNotes().map((one) => one.body)
+      },
+    }`,
+  )(
+    asDocument(doc), world,
+    async (_path: string, init: { body: string }) => {
+      sent.push(JSON.parse(init.body))
+      return { ok: true, json: async () => ({ commentId: `c${sent.length}`, createdAt: `2026-12-18T10:0${sent.length}:00Z`, ...JSON.parse(init.body) }) }
+    },
+    (path: string) => path, '__no_room__', { noNote: 'Write a note first.' }, () => {}, String, () => [{ id: 'kitchen' }], () => 'Today',
+  ) as { write(words: string, room: string | null, scanPage: string | null): Promise<void>; notes(room: string | null): string[] }
+
+  // Scan A is in no room and B in the kitchen. With No room open, only a note written on A's page is about anything there.
+  await note.write('Mind the step.', '__no_room__', 'scan-a')
+  await note.write('Whole place.', '__no_room__', null)
+  await note.write('By the sink.', 'kitchen', 'scan-b')
+  assert.deepEqual(sent, [{ body: 'Mind the step.', scanId: 'scan-a' }, { body: 'Whole place.' }, { body: 'By the sink.', scanId: 'scan-b', areaId: 'kitchen' }])
+  assert.deepEqual(note.notes('__no_room__'), ['Mind the step.'])
+  assert.deepEqual(note.notes('kitchen'), ['By the sink.'])
+  assert.deepEqual(note.notes(null), ['By the sink.', 'Whole place.', 'Mind the step.'])
 })
 
 test('a Thing removed from its row hides its object in the row\'s scan, as a removal in the view does', async () => {
