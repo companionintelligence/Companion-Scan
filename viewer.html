@@ -393,12 +393,12 @@
 
           <!-- A splat made on this phone by the iOS app (/viewer.html?solvedSplat=…, src/viewer/solved-splat.ts). -->
           <div id="solved-splat-bar" role="group" aria-label="Splat on this iPhone" hidden>
-            <a id="solved-splat-back" href="/">Back to Scan</a>
+            <a id="solved-splat-back" class="ed-btn is-line" href="/">Back to Scan</a>
             <div id="solved-splat-status" role="status" aria-live="polite"></div>
-            <button type="button" id="solved-splat-share" hidden>Share…</button>
+            <button type="button" id="solved-splat-share" class="ed-btn is-line" hidden>Share…</button>
             <!-- Sends the splat to a scan on the server, as that scan's splat layer (src/viewer/device-splat-send.ts). -->
-            <select id="solved-splat-scan" aria-label="Scan to send the splat to" hidden></select>
-            <button type="button" id="solved-splat-send" hidden>Send to server</button>
+            <select id="solved-splat-scan" class="ci-select" aria-label="Scan to send the splat to" hidden></select>
+            <button type="button" id="solved-splat-send" class="ed-btn is-fill" hidden>Send to server</button>
           </div>
           </div>
         </div>

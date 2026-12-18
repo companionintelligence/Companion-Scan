@@ -2206,10 +2206,12 @@ function refreshPanel(): void {
   scheduleScanHealth()
   const selected = world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null
   if (photosTabOpen()) void showFrameTags(selected?.sessionId ?? null, selected?.scanId)
+  // One read of the edits for every row: each read walks every loaded scan.
+  let edits: ResolvedEdits | undefined
   for (const [scanId, item] of scanItems) {
     item.hidden = homePicked !== null && !inRoomHere(scanId)
     const scan = world?.scans.find((one) => one.scanId === scanId)
-    if (scan && !item.hidden) drawScanRow(item, scan)
+    if (scan && !item.hidden) drawScanRow(item, scan, edits ??= resolvedEdits())
   }
   homePanel?.refresh()
   findBox?.refresh()
@@ -2412,8 +2414,8 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
 }
 
 /** A scan's title and line in the list. Its things and whether it is lined up change while the editor is open. */
-function drawScanRow(item: HTMLElement, scan: ScanManifest): void {
-  const words = scanRowWords(scan, inventoryItems(scan.scanId).length, scanLinedUp(scan, world), Date.now())
+function drawScanRow(item: HTMLElement, scan: ScanManifest, edits?: ResolvedEdits): void {
+  const words = scanRowWords(scan, inventoryItems(scan.scanId, edits).length, scanLinedUp(scan, world), Date.now())
   for (const [part, text] of [['.scan-name', words.title], ['.scan-line', words.line]] as const) {
     const el = item.querySelector<HTMLElement>(part)
     if (el && el.textContent !== text) el.textContent = text

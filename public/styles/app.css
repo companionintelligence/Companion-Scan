@@ -5286,7 +5286,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer #jobs-list { width: 360px; }
 .page-viewer #help-menu .ed-menu { width: 320px; }
 .page-viewer #account-menu .ed-menu { width: 280px; }
-.page-viewer :is(.ed-menu, .ed-pop) .ed-btn:hover { background: var(--card); }
+.page-viewer :is(.ed-menu, .ed-pop) .ed-btn:not(.is-fill):hover { background: var(--card); }
 .page-viewer :is(.ed-menu, .ed-pop) hr { height: 1px; margin: 6px 10px; border: 0; background: var(--ed-line); }
 .page-viewer :is(.ed-menu, .ed-pop) .ed-row { padding: 4px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
 .page-viewer :is(.ed-menu, .ed-pop) .ed-row + .ed-row::before, .page-viewer .ed-menu li + li > .ed-row::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--ed-line); }
@@ -5537,7 +5537,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .pv-marker:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .page-viewer .pv-pending.label3d { pointer-events: none; }
 .page-viewer .ed-strip { position: relative; flex: none; display: flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 4px; border-radius: 12px; background: var(--popover); box-shadow: var(--ed-lift); pointer-events: auto; }
-.page-viewer .ed-strip .ed-btn:hover { background: var(--card); }
+.page-viewer .ed-strip .ed-btn:not(.is-fill):hover { background: var(--card); }
 .page-viewer .ed-strip .ed-say { padding: 0 10px 0 4px; }
 .page-viewer .pv-count { font: var(--ed-control); white-space: nowrap; }
 .page-viewer #viewport:has(#photo-viewer:not([hidden])) :is(#view-dock, #room-here) { display: none; }
