@@ -63,8 +63,14 @@ function reachesObject(
   patch: EditPatch,
   target: EditPatch,
 ): boolean {
-  // A Thing's own patches have the last word on what it holds, so an edit of one of its copies doesn't reach it.
-  if (target.scope === 'thing') return patch.scope === 'thing' && patch.targetId === target.targetId
+  if (target.scope === 'thing') {
+    if (patch.scope === 'thing') return patch.targetId === target.targetId
+    // An edit of one of its copies (another walk's, say) reaches it too: the Thing's undo sets back a field for every copy,
+    // and a `null` there would clear that copy's later value along with the Thing's.
+    if (patch.scope !== 'object' || !patch.scanId) return false
+    const key = objectKey(patch.scanId, patch.targetId)
+    return (world.thingObservations ?? []).some((sighting) => sighting.thingId === target.targetId && objectKey(sighting.scanId, sighting.targetId) === key)
+  }
   if (sameTarget(patch, target)) return true
   if (!target.scanId) return false
   const things = new Set((world.things ?? []).map((thing) => thing.thingId))

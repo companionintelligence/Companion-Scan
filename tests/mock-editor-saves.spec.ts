@@ -194,11 +194,18 @@ test.describe('an edit saves itself', () => {
 
   test('a scan filed under another room goes back with Undo', async ({ page }) => {
     const filed: unknown[] = []
-    await homeThatKeeps(page)
+    const server = await homeThatKeeps(page)
     await page.route(/\/projects\/home\/scans\/s-living(\?|$)/, (route) => {
-      filed.push((route.request().postDataJSON() as { areaId?: unknown }).areaId)
+      const areaId = (route.request().postDataJSON() as { areaId?: string | null }).areaId
+      filed.push(areaId)
+      // As the Scan server does (rewriteScanProject): the world's row of the scan names its room.
+      const scan = server.world.scans.find((one) => one.scanId === 's-living')!
+      if (areaId) scan.areaId = areaId
+      else delete scan.areaId
       return route.fulfill({ json: { ok: true } })
     })
+    // The Place's world as the editor reads it again once the scan is filed.
+    await page.route(/\/projects\/home\/world(\?|$)/, (route) => route.fulfill({ json: server.world }))
     await openSampleHome(page)
     await openScanPanel(page, { room: 'Living room' })
     await page.locator('#scan-room').selectOption('kids')

@@ -232,11 +232,15 @@ test('an edit of a Thing is undone for all its copies: back to what it held, or 
   const again = undone(back.log, first)
   assert.deepEqual(again.tags.map((tag) => [tag.label, tag.notes]), [[undefined, undefined], [undefined, undefined]])
 
-  // The name one copy had before counts. A later edit of the Thing refuses it. So does a Thing that is gone.
+  // The name one copy had before counts. A later edit of the Thing refuses it. So does a later edit of the same field of
+  // one of its copies, which the undo would clear. So does a Thing that is gone.
   const walk = patch({ scanId: 'scan-b', targetId: other, label: 'Settee' })
   assert.equal(undone([walk, first], first).patch.label, 'Settee')
   const refused = planObjectRevert(whole([first, second]), { patchId: first.patchId })
   assert.deepEqual([refused.ok, !refused.ok && refused.status], [false, 409])
+  const copyLater = planObjectRevert(whole([first, walk]), { patchId: first.patchId })
+  assert.deepEqual([copyLater.ok, !copyLater.ok && copyLater.status], [false, 409])
+  assert.equal(undone([first, patch({ scanId: 'scan-b', targetId: other, category: 'seating' })], first).patch.label, null, 'another field of a copy leaves it be')
   const gone = planObjectRevert(world([first]), { patchId: first.patchId })
   assert.deepEqual([gone.ok, !gone.ok && gone.status], [false, 404])
 })

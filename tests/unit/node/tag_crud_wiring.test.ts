@@ -182,5 +182,6 @@ test('TAM-14: the Undo button is in the top bar, which nothing closes and asks t
   // A change the server keeps no patch of is saved back instead (undoSetting).
   assert.match(undo, /if \(entry\.back\) return undoSetting\(entry, entry\.back\)/)
   const render = functionBody(viewer, 'function renderObjectUndo(): void {')
-  assert.match(render, /button\.disabled = objectUndoBusy \|\| editSaves\.inFlight \|\| /)
+  // It waits for a setting on its way too, which goes on the stack once it is saved.
+  assert.match(render, /button\.disabled = objectUndoBusy \|\| settingSaves > 0 \|\| editSaves\.inFlight \|\| /)
 })
