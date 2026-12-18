@@ -5087,7 +5087,10 @@ async function addSplat(source: SplatSource, from: { typed?: string; kept?: Plac
   }
   if (kept) keptSplatRows.delete(kept.targetId)
   renderSplatList()
-  if (kept || !keep) {
+  if (!kept && !canEdit()) {
+    // Keeping it writes to the Place, which this link may not: it is shown to this window alone.
+    setSplatStatus('Shown in this window only: this link can\'t keep anything in the Place.')
+  } else if (kept || !keep) {
     setSplatStatus(source.kind === 'file'
       ? 'Shown in this window only: a splat loaded from a file is not kept in the Place. Load it from an address to keep it.'
       : '')
@@ -5216,6 +5219,8 @@ function renderSplatList(): void {
     remove.textContent = 'Remove'
     remove.title = kept ? 'Remove splat and take it out of this Place' : 'Remove splat'
     remove.setAttribute('aria-label', remove.title)
+    // Taking a kept splat out of the Place writes to it: Hide is how a link that can't change the Place puts it away.
+    if (kept) remove.dataset['edit'] = ''
     remove.addEventListener('click', () => removeSplat(loaded.id))
     actions.append(remove)
 
@@ -5253,6 +5258,7 @@ function renderSplatList(): void {
     remove.textContent = 'Remove'
     remove.title = 'Take it out of this Place'
     remove.setAttribute('aria-label', remove.title)
+    remove.dataset['edit'] = ''
     remove.disabled = entry.loading
     remove.addEventListener('click', () => {
       if (window.confirm(takeOutOfPlaceQuestion(kept.label, false))) void forgetKeptSplat(kept)

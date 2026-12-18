@@ -9,6 +9,26 @@ import { detailsInWords } from '../../../src/viewer/object-details.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8')
+
+/** Each element of `html` with an id, and whether it or an element around it carries `data-edit`. */
+function editOnly(html: string): Map<string, boolean> {
+  const found = new Map<string, boolean>()
+  const open: boolean[] = []
+  const empty = new Set(['area', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'])
+  for (const [, close, name, attrs] of html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:"[^"]*"|[^>"])*)>/g)) {
+    if (close) {
+      open.pop()
+      continue
+    }
+    const edit = /\sdata-edit(?=[\s=/]|$)/.test(attrs!) || open.some(Boolean)
+    const id = /\sid="([^"]+)"/.exec(attrs!)?.[1]
+    if (id) found.set(id, edit)
+    if (!empty.has(name!.toLowerCase()) && !attrs!.trimEnd().endsWith('/')) open.push(edit)
+  }
+  assert.equal(open.length, 0, 'every element read is closed')
+  return found
+}
+
 /** A function of `source`, from its `function name(` to the brace that closes it at the start of a line. */
 function fn(source: string, name: string): string {
   const start = source.search(new RegExp(`\\bfunction ${name}\\b`))
@@ -104,4 +124,33 @@ test('Place settings has nothing that changes the place for a link that can\'t, 
   assert.match(place, /top: known,/)
   // The placement flag's action opens it: not for a link that can't change the place.
   assert.match(fn(viewer, 'renderPlacementFlag'), /if \(canEdit\(\) && \(event\.target as HTMLElement\)\.closest\('\[data-action="replace-by-gps"\]'\)\) locationPanel\?\.open\(\)/)
+})
+
+test('External splat shows a splat to a link that can only look without keeping it, and leaves a kept one in the Place', () => {
+  const viewer = read('src/viewer/viewer.ts')
+  const add = fn(viewer, 'addSplat')
+  // Asked before the branch that writes the Place's record of it.
+  const look = add.indexOf('if (!kept && !canEdit()) {')
+  assert.ok(look > 0 && look < add.indexOf('void keepSplatInPlace('))
+  assert.match(add, /setSplatStatus\('Shown in this window only: this link can\\'t keep anything in the Place\.'\)/)
+  const list = fn(viewer, 'renderSplatList')
+  assert.match(list, /if \(kept\) remove\.dataset\['edit'\] = ''/)
+  assert.equal(list.match(/remove\.dataset\['edit'\] = ''/g)?.length, 2, 'a drawn kept splat\'s Remove and a kept row\'s')
+  const edit = editOnly(read('viewer.html'))
+  for (const id of ['splat-url-input', 'btn-load-splat-url', 'splat-file-input', 'splat-list']) assert.equal(edit.get(id), false, id)
+})
+
+test('a scan\'s Advanced keeps what it shows for a link that can only look, without what starts a job', () => {
+  const edit = editOnly(read('viewer.html'))
+  const shown = [
+    'scan-advanced', 'quality-stepper', 'quality-verdict', 'world-export-link', 'lingbot-map-points-toggle', 'lingbot-map-path-toggle',
+    'floor-plan-preview', 'btn-floor-plan-map', 'splat-layer-toggle', 'splat-detect-toggle',
+  ]
+  for (const id of shown) assert.equal(edit.get(id), false, id)
+  const jobs = [
+    'quality-next', 'guided-section', 'btn-memory-summary', 'queue-section', 'btn-queue-job', 'job-target-plan', 'btn-floor-plan',
+    'sensenova-section', 'btn-sensenova-run', 'mac-splat', 'btn-mac-splat-solve', 'btn-mac-splat-send', 'job-target-splat',
+    'btn-splat-train', 'splat-detect-prompt', 'btn-splat-detect',
+  ]
+  for (const id of jobs) assert.equal(edit.get(id), true, id)
 })

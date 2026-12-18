@@ -346,7 +346,7 @@
               <div class="ed-fold-body">
                   <div class="ed-say">
                     View a trained Gaussian-splat asset (.ply/.spz/.splat/.ksplat, or a .glb with KHR_gaussian_splatting) alongside your scans.
-                    One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.
+                    <span data-edit>One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.</span>
                   </div>
                   <div class="ed-join">
                     <input class="ci-input" type="text" id="splat-url-input" placeholder="https://…/scene.spz"
@@ -717,7 +717,7 @@
                 </div>
               </details>
               <div id="splat-alignment-warning" class="ed-say" role="status" hidden></div>
-              <details class="ed-fold" id="scan-advanced" data-edit>
+              <details class="ed-fold" id="scan-advanced">
                 <summary><span class="ed-row-words"><span class="ed-row-title">Advanced</span><span class="ed-row-sub">The engines, the single steps and the queue.</span></span></summary>
                 <div class="ed-fold-body">
                   <div class="ed-part" id="quality-section">
@@ -732,13 +732,13 @@
                       <div class="quality-verdict-headline" id="quality-verdict-headline"></div>
                       <div class="quality-verdict-detail" id="quality-verdict-detail"></div>
                     </div>
-                    <div class="quality-next" id="quality-next" hidden></div>
+                    <div class="quality-next" id="quality-next" data-edit hidden></div>
                     <div class="quality-processing" id="quality-processing" role="status" aria-live="polite" hidden>
                       <span class="quality-spinner" aria-hidden="true"></span>
                       <span id="quality-processing-text"></span>
                     </div>
                   </div>
-                  <div class="ed-part" id="guided-section">
+                  <div class="ed-part" id="guided-section" data-edit>
                     <div class="ed-part-name">Guided processing</div>
                     <div class="ed-say">Choose a step for this scan. Originals and existing layers stay intact.</div>
                     <div class="ed-say job-target" id="job-target-guided" hidden></div>
@@ -754,7 +754,7 @@
                     </div>
                     <div class="ed-say" id="processing-flow-status" role="status" aria-live="polite" hidden></div>
                   </div>
-                  <details class="ed-fold" id="queue-section">
+                  <details class="ed-fold" id="queue-section" data-edit>
                     <summary><span class="ed-row-words"><span class="ed-row-title">Advanced queue</span><span class="ed-row-sub">Run an individual job when you need a specific artifact.</span></span></summary>
                     <div class="ed-fold-body">
                     <select class="ci-select" id="job-type" aria-label="Processing job">
@@ -833,14 +833,14 @@
                     <div class="ed-plan-file" id="floor-plan-preview" hidden>
                       <img id="floor-plan-preview-img" alt="Floor plan of the selected scan" />
                     </div>
-                    <div class="ed-say job-target" id="job-target-plan" hidden></div>
-                    <div class="ed-pair">
+                    <div class="ed-say job-target" id="job-target-plan" data-edit hidden></div>
+                    <div class="ed-pair" data-edit>
                       <button class="ed-btn is-line" id="btn-floor-plan" aria-describedby="job-target-plan">Generate floor plan</button>
                     </div>
                     <button class="ed-btn is-line" id="btn-floor-plan-map" type="button">Show on Plan</button>
                     </div>
                   </details>
-                  <details class="ed-fold" id="sensenova-section">
+                  <details class="ed-fold" id="sensenova-section" data-edit>
                     <summary><span class="ed-row-words"><span class="ed-row-title">SenseNova Vision</span><span class="ed-row-sub">Reconstruct or understand keyframed scan imagery.</span></span></summary>
                     <div class="ed-fold-body">
                     <div id="sensenova-status" class="ed-say">
@@ -868,10 +868,10 @@
                       Select a scan to see its photoreal splat, or build one with “Train splat” below.
                     </div>
                     <div id="splat-layer-stats" class="ed-say"></div>
-                    <div class="ed-say job-target" id="job-target-splat" hidden></div>
+                    <div class="ed-say job-target" id="job-target-splat" data-edit hidden></div>
 
                     <!-- The macOS desktop app's own solve of the scan's captured session (src/viewer/mac-splat-panel.ts). -->
-                    <div id="mac-splat" role="group" aria-labelledby="mac-splat-title" hidden>
+                    <div id="mac-splat" role="group" aria-labelledby="mac-splat-title" data-edit hidden>
                       <div class="ed-part-name" id="mac-splat-title">On this Mac</div>
                       <div id="mac-splat-status" class="ed-say" role="status" aria-live="polite"></div>
                       <progress id="mac-splat-progress" max="1" value="0" aria-label="Solve progress" hidden
@@ -896,7 +896,7 @@
                       </div>
                     </div>
 
-                    <div class="ed-pair">
+                    <div class="ed-pair" data-edit>
                       <button class="ed-btn is-line" id="btn-splat-train" aria-describedby="job-target-splat">Train splat</button>
                     </div>
 
@@ -909,7 +909,7 @@
                     <div id="splat-detect-status" class="ed-say">
                       Detect objects in the trained splat with an open-vocabulary prompt.
                     </div>
-                    <div class="ed-join">
+                    <div class="ed-join" data-edit>
                       <input class="ci-input" type="text" id="splat-detect-prompt" placeholder="sofa, chair, table, tv, lamp"
                         />
                       <button class="ed-btn is-line" id="btn-splat-detect" aria-describedby="job-target-splat">Detect</button>
