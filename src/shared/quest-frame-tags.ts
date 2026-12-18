@@ -10,7 +10,8 @@ export interface QuestFrameTags {
 }
 
 // Match vision/NanoDet.kt, including its exclusion of people. A model label is never a free-text note, path or name.
-const labels = new Map((
+// NanoDet output classes 1–79 in model order. Class zero is a person and is always excluded.
+export const NANODET_OBJECT_LABELS = Object.freeze((
   'bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign,' +
   'parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella,' +
   'handbag,tie,suitcase,frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove,' +
@@ -18,7 +19,8 @@ const labels = new Map((
   'sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed,' +
   'dining table,toilet,TV,laptop,mouse,remote,keyboard,phone,microwave,oven,toaster,sink,' +
   'refrigerator,book,clock,vase,scissors,teddy bear,hair dryer,toothbrush'
-).split(',').map(label => [label.toLowerCase(), label]))
+).split(','))
+const labels = new Map(NANODET_OBJECT_LABELS.map(label => [label.toLowerCase(), label]))
 
 /** Exact common nouns only. Do not extract a noun from a possibly identifying free-text description. */
 export function knownFrameLabel(value: unknown): string | undefined {

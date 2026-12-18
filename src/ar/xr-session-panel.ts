@@ -11,7 +11,8 @@
  * (pressedByXrPanel), so the export does not stop at a confirm() the page cannot show inside the session. It reads the
  * consent question's words from the open dialog itself, so it shows what the page would, and imports none of the
  * consent modules, which only `main.ts` may (tests/unit/node/wp-15b-keyframe-controller.test.ts). A squeeze brings the
- * card back in front.
+ * card back in front. When the camera HUD is available, the card mirrors the walk's timer, Things, coach and map.
+ * More holds the photo and export controls. A card left behind returns automatically after a sustained turn.
  *
  * With the room the headset knows (the provider's `sceneGraph`, ./xr-scene.ts) it also:
  *  - counts its planes, meshes and objects, and says whether the camera is recording;
@@ -29,6 +30,7 @@
  * its state is on `window.__xrSessionPanel` for the Playwright spec (tests/mock-webxr-session-panel.spec.ts).
  */
 import * as THREE from 'three'
+import { drawWalk, readWalk, walkLabels } from './xr-walk-hud.ts'
 import {
   buttonAt,
   cameraLine,
@@ -41,7 +43,7 @@ import {
   panelTextArea,
   rayPanelHit,
 } from './xr-panel-layout.ts'
-import type { PanelAction, PanelButton, PanelCameraState, PanelPlacement, PanelScene, PanelState } from './xr-panel-layout.ts'
+import type { PanelAction, PanelButton, PanelCameraState, PanelPlacement, PanelScene, PanelState, PanelWalk } from './xr-panel-layout.ts'
 import type { SceneCapability, SceneMeshGeometry } from './provider.ts'
 import type { SceneGraphSummary } from '../world/types.ts'
 import { rotateVector } from './xr-camera-model.ts'
@@ -153,6 +155,13 @@ export class XrSessionPanel {
    * Add tag: on, the TAG_MENU group it is on, the label it places (null while a group is being chosen), the input that
    * last aimed, and where its ray meets the room. The group and label are kept between one Add tag and the next.
    */
+  private walkPage: PanelWalk['page'] = 'walk'
+  private thingPage = 0
+  private thingLabels: string[] = []
+  private lastThingsMs = -Infinity
+  private lastMap: SVGSVGElement | null = null
+  private walkMap: SVGSVGElement | null = null
+  private awaySince: number | null = null
   private tagging = false
   private leaving = false
 
@@ -223,7 +232,23 @@ export class XrSessionPanel {
   onFrame(frame: XRFrame, viewerPose: XRViewerPose | null | undefined, timeMs: number): void {
     this.lastFrameMs = timeMs
     const refSpace = this.opts.refSpace()
+    // A pinch-only user cannot squeeze to recover a card left behind while walking.
+    // Allow a long look away before moving it, and never chase a ray during tagging.
+    if (viewerPose && this.placement && !this.tagging && this.state.mode === 'scan') {
+      const { position, orientation } = viewerPose.transform
+      const c = this.placement.position
+      const dx = c.x - position.x
+      const dz = c.z - position.z
+      const distance = Math.hypot(dx, dz)
+      const look = rotateVector(orientation, { x: 0, y: 0, z: -1 })
+      const horizontal = Math.hypot(look.x, look.z)
+      const gone = distance < .35 || distance > 1.8 || (horizontal > .4 && (dx * look.x + dz * look.z) < .4 * distance * horizontal)
+      if (!gone) this.awaySince = null
+      else if (this.awaySince === null) this.awaySince = timeMs
+      else if (timeMs - this.awaySince > 1200) this.recenter = true
+    } else this.awaySince = null
     if (viewerPose && (!this.placement || this.recenter)) {
+      this.awaySince = null
       const { position: p, orientation: q } = viewerPose.transform
       this.placement = panelPlacement({ position: { x: p.x, y: p.y, z: p.z }, rotation: { x: q.x, y: q.y, z: q.z, w: q.w } })
       this.recenter = false
@@ -285,7 +310,14 @@ export class XrSessionPanel {
     const sceneGraph = this.opts.sceneGraph?.() ?? null
     const camera = this.opts.camera?.(this.lastFrameMs)
     const mode: PanelState['mode'] = dialog ? 'consent' : this.tagging ? 'tag' : 'scan'
+    const hud = mode === 'scan' ? doc.getElementById('camera-hud') : null
+    this.walkMap = hud && this.walkPage === 'walk' ? hud.querySelector<SVGSVGElement>('.fp-cam-panel .fp-footprint-svg') : null
+    if (hud && this.walkPage === 'things' && this.lastFrameMs - this.lastThingsMs >= 1000) {
+      this.thingLabels = walkLabels(doc)
+      this.lastThingsMs = this.lastFrameMs
+    }
     return {
+      ...(hud ? { walk: readWalk(hud, this.walkPage, this.thingLabels, this.thingPage) } : {}),
       mode,
       streaming: stream?.classList.contains('active') ?? false,
       sent: Number.isFinite(sent) ? sent : 0,
@@ -463,7 +495,7 @@ export class XrSessionPanel {
     this.state = this.readState()
     const onCard = this.buttonHit(ray.origin, ray.direction)
     const action = onCard?.button?.action
-    if (action) {
+    if (action && onCard?.button?.enabled !== false) {
       this.press(action, event.inputSource)
       return
     }
@@ -520,7 +552,14 @@ export class XrSessionPanel {
       void this.finish()
       return
     }
-    if (action === 'room-setup') this.startRoomSetup()
+    if (action === 'more' || action === 'things' || action === 'back') {
+      this.walkPage = action === 'back' ? 'walk' : action
+      this.thingPage = 0
+      this.lastThingsMs = -Infinity
+      this.thingLabels = []
+    } else if (action === 'things-prev' || action === 'things-next') {
+      this.thingPage = (this.state.walk?.pageIndex ?? 0) + (action === 'things-prev' ? -1 : 1)
+    } else if (action === 'room-setup') this.startRoomSetup()
     else if (action === 'add-tag') {
       this.tagging = true
       this.aimSource = source
@@ -530,6 +569,8 @@ export class XrSessionPanel {
     else if (action === 'tag-back') this.tagLabel = null
     else if (action === 'tag-done') {
       this.tagging = false
+      this.walkPage = 'walk'
+      this.thingLabels = []
       this.aim = null
       this.aimDot.visible = false
     }
@@ -580,8 +621,11 @@ export class XrSessionPanel {
     if (!ctx) return
     const buttons = panelButtons(this.state)
     const lines = panelLines(this.state)
-    const key = JSON.stringify([lines, buttons.map((b) => [b.label, b.enabled !== false]), this.hover])
-    if (key === this.drawnKey) return
+    const walk = this.state.walk
+    const map = this.walkMap
+    const key = JSON.stringify([lines, walk, buttons.map((b) => [b.label, b.enabled !== false]), this.hover])
+    if (key === this.drawnKey && map === this.lastMap) return
+    this.lastMap = map
     this.drawnKey = key
     const { width: W, height: H } = PANEL_PX
     const area = panelTextArea(this.state)
@@ -592,28 +636,39 @@ export class XrSessionPanel {
     ctx.fillStyle = '#c5e8dc'
     ctx.font = '600 40px Manrope, system-ui, sans-serif'
     ctx.textBaseline = 'top'
-    const titled = this.state.mode === 'consent' || this.state.mode === 'tag'
-    ctx.fillText(titled ? lines[0] ?? '' : 'Companion Scan', 40, 32)
-    ctx.font = `400 ${area.fontPx}px Manrope, system-ui, sans-serif`
-    let y = area.top
-    const body = titled ? lines.slice(1) : lines
-    for (const line of body) {
-      // The REC line is red, as a recording light is.
-      ctx.fillStyle = this.state.camera && line === cameraLine(this.state.camera) && this.state.camera === 'live' ? '#ff6b6b' : '#ffffff'
-      for (const wrapped of wrap(ctx, line, W - 80)) {
-        if (y + area.fontPx > area.bottom) break
-        ctx.fillText(wrapped, 40, y)
-        y += area.lineHeight
+    if (walk) {
+      drawWalk(ctx, this.state, walk, map)
+    } else {
+      const titled = this.state.mode === 'consent' || this.state.mode === 'tag'
+      ctx.fillText(titled ? lines[0] ?? '' : 'Companion Scan', 40, 32)
+      ctx.font = `400 ${area.fontPx}px Manrope, system-ui, sans-serif`
+      let y = area.top
+      const body = titled ? lines.slice(1) : lines
+      for (const line of body) {
+        // The REC line is red, as a recording light is.
+        ctx.fillStyle = this.state.camera && line === cameraLine(this.state.camera) && this.state.camera === 'live' ? '#ff6b6b' : '#ffffff'
+        for (const wrapped of wrap(ctx, line, W - 80)) {
+          if (y + area.fontPx > area.bottom) break
+          ctx.fillText(wrapped, 40, y)
+          y += area.lineHeight
+        }
       }
     }
     for (const button of buttons) {
       const enabled = button.enabled !== false
       const hot = enabled && this.hover === button.action
       const finish = button.action === 'finish-scan'
-      ctx.fillStyle = finish ? (hot ? '#ffffff' : '#93efd0') : !enabled ? '#26413f' : hot ? '#0e8a7b' : '#0a6358'
+      const ready = !walk || walk.ready
+      const fill = finish && (hot || ready)
+      ctx.fillStyle = fill ? (hot ? '#ffffff' : '#c5e8dc') : !enabled ? '#26413f' : hot ? '#0e8a7b' : '#18353f'
       roundRect(ctx, button.x, button.y, button.w, button.h, 24)
       ctx.fill()
-      ctx.fillStyle = finish ? '#042622' : enabled ? '#ffffff' : 'rgba(255, 255, 255, 0.5)'
+      if (finish && !fill) {
+        ctx.strokeStyle = '#f3faf7'
+        ctx.lineWidth = 4
+        ctx.stroke()
+      }
+      ctx.fillStyle = fill ? '#042622' : enabled ? '#ffffff' : 'rgba(255, 255, 255, 0.5)'
       ctx.font = `600 ${button.w >= 300 ? 38 : 32}px Manrope, system-ui, sans-serif`
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'center'

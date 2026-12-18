@@ -24,6 +24,13 @@
  * ticket cites pre-reorg line numbers in root-level inference.ts.
  */
 export const TRIGGER_FILES = [
+  'server/nanodet.ts',
+  'server/recognition_pool.ts',
+  'server/quest_enrichment.ts',
+  'server/quest_frame_tags.ts',
+  'src/shared/quest-frame-tags.ts',
+  'meta/app/src/main/assets/nanodet.onnx',
+  'meta/app/src/main/java/com/companionintelligence/scan/quest/vision/NanoDet.kt',
   'server/inference.ts', // default model resolution, Ollama request options (num_ctx, temperature)
   'server/prompt.ts', // detection prompt + parser — the server's copy
   'src/inference/prompt.ts', // detection prompt + parser — the browser copy; sync.test.ts keeps the two identical

@@ -29,10 +29,10 @@ has to be opened inside a WebXR-enabled iOS browser such as HelloXR.
   (`src/ar/xr-scene.ts`): walls, floor, ceiling, doors and windows as planes, furniture and the
   room mesh as meshes, and each labelled furniture mesh also as a scene object (a volume) with its
   measured box. Detections are placed against them first (`src/spatial/scene-raycast.ts`), and a
-  session with no `hit-test` fills the point cloud from them. The headset panel then counts the
-  room, says whether the camera records, and offers Set up room (Quest Space Setup, only on a
-  press), Export and Add tag (a label placed where the controller's ray meets the room). The
-  session logs what it was granted as one `[webxr] session:` line, in either mode.
+  session with no `hit-test` fills the point cloud from them. The [headset panel](../../tests/mock-webxr-session-panel.spec.ts)
+  shows the camera state and room coverage. **Things → Add tag** places a label where the ray meets
+  the room. Open **More** for available photo controls, Export or Set up room. **Finish & exit**
+  opens review before saving. The session logs the features it was granted.
 - Under `?ar=webxr`, `index.html` does not load the 8th Wall engine at all, and `src/main.ts`
   starts the WebXR provider, `src/ar/webxr.ts`.
 - The session is requested in `start()` of `src/ar/webxr.ts`: in phone mode `hit-test` is

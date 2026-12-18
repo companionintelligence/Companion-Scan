@@ -221,9 +221,15 @@ test('source shape: MAIN7-1: every write that follows an analysis checks that it
   const docStart = main.indexOf('async function doCapture() {')
   const persisted = main.indexOf('const capturePersisted = store.putCapture(', docStart)
   const kept = main.indexOf('storedCapture = store.getCapture(pendingCaptureId)', docStart)
-  const analysed = main.indexOf('const rawDets = await router.infer(blob, captureProfile)', docStart)
+  const analysed = main.indexOf('const rawDets = await router.infer(blob, photoProfile)', docStart)
   assert.ok(persisted > docStart && kept > persisted, 'the record the frame was stored as is kept, straight after the write')
   assert.ok(analysed > kept, 'inference is awaited after the record is kept')
+
+  const routing = main.slice(docStart, analysed)
+  assert.match(routing, /const photoEngine = router.path[\s\S]*const photoProfile = captureProfile[\s\S]*await capture.capture\(/)
+  assert.match(routing, /store.putCapture\(\{[^}]*engine: photoEngine \}\)/)
+  assert.match(routing, /if \(!sameWalk\(\) \|\| router.path !== photoEngine\) throw/)
+  assert.match(main.slice(analysed), /if \(!sameWalk\(\) \|\| router.path !== photoEngine\) throw error\s*return router.infer\(blob, photoProfile\)/)
 
   // The untracked branch awaits the frame write, then marks the record. Guarded there too.
   const untracked = main.indexOf('if (stillThisCapture(pendingCaptureId)) await store.markCaptureFailed(pendingCaptureId,', docStart)
@@ -232,7 +238,7 @@ test('source shape: MAIN7-1: every write that follows an analysis checks that it
   const afterAnalysis = [
     'if (isSameCapture(pendingRecord, storedCapture, store.sessionId)) {',
     'if (stillThisCapture(pendingCaptureId)) await store.attachDetections(pendingCaptureId, [...captureKeys])',
-    'if (stillThisCapture(id)) void store.markCaptureFailed(id,',
+    'if (stillThisCapture(id)) await store.markCaptureFailed(id,',
     "isFrameUnusable(q) && stillThisCapture(id) ? store.discardFrame(id, 'quality') : undefined",
   ]
   for (const write of afterAnalysis) {

@@ -69,3 +69,9 @@ test('the scanner hands the saved room and its toast to Home and the sheet names
   assert.match(main, /const roomToOpen = \(end: WalkEnd\): string => \(end\.areaId \? end\.name : ''\)/)
   assert.equal(main.match(/kind: '(?:kept-model|offline)', name: roomToOpen\(end\)/g)?.length, 3)
 })
+
+test('a completed save still warns about photos that failed recognition', () => {
+  assert.deepEqual(savedNews(saved({ unlabelled: 1 })), {
+    kind: 'warn', message: 'Living room saved. Couldn’t identify objects in 1 photo.',
+  })
+})

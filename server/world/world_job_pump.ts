@@ -1,5 +1,5 @@
 /**
- * WorldJob scheduling primitives: single-flight pump, dedupe, bounded
+ * WorldJob scheduling primitives: serial by default, dedupe, bounded
  * history, and boot-time recovery decisions.
  *
  * Implements docs/adr/0003-merged-job-system.md's "Single-flight execution",
@@ -23,8 +23,10 @@
  * main.ts's unconditional top-level side effects (hostname resolution, VLM
  * engine load, `serve(...)`), which no existing test in this repo does.
  */
-import type { WorldJob, WorldJobType } from '../../src/world/types.ts'
+import { isServerSessionId } from '../../src/shared/session-id.ts'
+import type { ScanManifest, WorldJob, WorldJobType } from '../../src/world/types.ts'
 import { budgetFromEnv, describeBudget, within } from '../run_with_deadline.ts'
+import { safeSlug } from '../scan_id.ts'
 
 // ── Single-flight pump (ADR 0003 "Single-flight execution") ──────────────────
 
@@ -46,7 +48,18 @@ import { budgetFromEnv, describeBudget, within } from '../run_with_deadline.ts'
  */
 export type PumpDispatch = (slug: string, jobId: string, signal?: AbortSignal) => Promise<void>
 
+export interface ParallelWorldJob {
+  type: WorldJobType
+  scanId: string
+  filename: string
+  sessionId: string
+}
+
 export interface WorldJobPumpOptions {
+  /** Independent workers only. Requires parallelJob and an integer from 2 through 4, otherwise serial. */
+  maxConcurrent?: number
+  /** Read the queued job's assets. The dispatcher must recheck them with matchesClaim before using them. */
+  parallelJob?: (slug: string, jobId: string) => ParallelWorldJob | null | Promise<ParallelWorldJob | null>
   /** Wall-clock ceiling for one dispatch. Default: WORLD_JOB_DEADLINE_MS, then 12 h. */
   deadlineMs?: number
   /** How long a timed-out dispatch gets to settle before the queue moves on. Default 60 s. */
@@ -79,15 +92,25 @@ export interface WorldJobPumpOptions {
 const DEFAULT_JOB_DEADLINE_MS = 12 * 60 * 60 * 1000
 const DEFAULT_GRACE_MS = 60_000
 
-/**
- * Global (not per-world) single-flight queue: one pending array, one
- * `_working` flag — matches `JobQueue`'s existing concurrency-1 guarantee,
- * required because e.g. `splat-train` holds the box's one GPU regardless of
- * which world asked.
- */
+type Pending = { slug: string; jobId: string; first?: boolean }
+type Reservation = { slug: string; assets: ParallelWorldJob | null }
+
+/** Reject ambiguous names. On case-insensitive filesystems distinct strings can still share files. */
+function independent(a: Reservation, b: Reservation): boolean {
+  if (!a.assets || !b.assets) return false
+  return safeSlug(a.slug) !== safeSlug(b.slug) &&
+    a.assets.scanId.toLowerCase() !== b.assets.scanId.toLowerCase() &&
+    a.assets.filename.toLowerCase() !== b.assets.filename.toLowerCase() &&
+    a.assets.sessionId !== b.assets.sessionId
+}
+
+/** Global FIFO with one slot unless explicitly configured for independent workers (ADR 0003). */
 export class WorldJobPump {
-  private _pending: Array<{ slug: string; jobId: string }> = []
+  private _pending: Pending[] = []
   private _working = false
+  private readonly maxConcurrent: number
+  /** In pool mode a slot spans the dispatch and bounded hooks, including a runner still winding down after abort. */
+  private readonly _reserved = new Map<string, Reservation>()
   /**
    * The dispatches running now, by job id: the one the queue is waiting for, and any that ran on past their grace
    * period (see _runWithDeadline). Each has the controller of its signal and a promise that settles with it.
@@ -101,6 +124,21 @@ export class WorldJobPump {
   constructor(dispatch: PumpDispatch, options: WorldJobPumpOptions = {}) {
     this.dispatch = dispatch
     this.options = options
+    const limit = options.maxConcurrent ?? 1
+    this.maxConcurrent = options.parallelJob && Number.isInteger(limit) && limit >= 2 && limit <= 4 ? limit : 1
+  }
+
+  /** Compare the locked claim against the admission snapshot. An exclusive dispatch has no asset restrictions. */
+  matchesClaim(
+    slug: string,
+    jobId: string,
+    type: WorldJobType,
+    scan: Pick<ScanManifest, 'scanId' | 'filename' | 'sessionId'> | null,
+  ): boolean {
+    const slot = this._reserved.get(jobId)
+    if (!slot?.assets) return true
+    return !!scan && slot.slug === slug && slot.assets.type === type &&
+      slot.assets.scanId === scan.scanId && slot.assets.filename === scan.filename && slot.assets.sessionId === scan.sessionId
   }
 
   /** Push a job onto the queue and kick the pump if it isn't already running. */
@@ -121,7 +159,7 @@ export class WorldJobPump {
       this._deferred.push({ slug, jobId, after: waitingFor })
       return
     }
-    this._pending.unshift({ slug, jobId })
+    this._pending.unshift({ slug, jobId, first: true })
     void this._pump()
   }
 
@@ -159,17 +197,17 @@ export class WorldJobPump {
   }
 
   get isWorking(): boolean {
-    return this._working
+    return this._working || this._reserved.size > 0
   }
 
   /** A dispatch has ended: the jobs that were waiting only for it go to the front of the queue, in the order they came. */
   private _ended(jobId: string, entry: { controller: AbortController; settled: Promise<void> }): void {
     if (this._running.get(jobId) === entry) this._running.delete(jobId)
-    const ready: Array<{ slug: string; jobId: string }> = []
+    const ready: Pending[] = []
     this._deferred = this._deferred.filter((deferred) => {
       deferred.after.delete(jobId)
       if (deferred.after.size > 0) return true
-      ready.push({ slug: deferred.slug, jobId: deferred.jobId })
+      ready.push({ slug: deferred.slug, jobId: deferred.jobId, first: true })
       return false
     })
     if (ready.length === 0) return
@@ -177,11 +215,45 @@ export class WorldJobPump {
     void this._pump()
   }
 
+  /** A failed or slow lookup, a non-session task or a priority deletion is an exclusive barrier. */
+  private async _lookup({ slug, jobId, first }: Pending): Promise<ParallelWorldJob | null> {
+    const lookup = this.options.parallelJob
+    if (!lookup || first || !slug) return null
+    try {
+      const read = Promise.resolve().then(() => lookup(slug, jobId))
+      const job = await within(read, Math.min(this.options.deadlineMs ?? 5_000, 5_000), null)
+      if (!job || (job.type !== 'colmap-poses' && job.type !== 'splat-train') ||
+        !isServerSessionId(job.sessionId) || !job.scanId?.trim() ||
+        !/^[a-z0-9_-][a-z0-9_. -]*\.glb$/i.test(job.filename)) return null
+      return { ...job }
+    } catch {
+      return null
+    }
+  }
+
   private async _pump(): Promise<void> {
     if (this._working) return
     this._working = true
     try {
-      for (;;) {
+      while (this._pending.length && this._reserved.size < this.maxConcurrent) {
+        if (this.maxConcurrent > 1) {
+          const next = this._pending[0]!
+          if (this._reserved.has(next.jobId) || [...this._reserved.values()].some((slot) => !slot.assets)) break
+          const assets = await this._lookup(next)
+          // A newly ready deletion may have moved ahead of this job while we read its world.
+          if (this._pending[0] !== next) continue
+          const slot = { slug: next.slug, assets }
+          if ([...this._reserved.values()].some((other) => !independent(slot, other))) break
+          this._pending.shift()
+          this._reserved.set(next.jobId, slot)
+          void this._runWithDeadline(next.slug, next.jobId)
+            .catch((err) => console.error(`[world-jobs] pump dispatch failed for ${next.jobId}:`, err))
+            .finally(() => {
+              this._reserved.delete(next.jobId)
+              void this._pump()
+            })
+          continue
+        }
         const next = this._pending.shift()
         if (!next) break
         try {
@@ -228,7 +300,8 @@ export class WorldJobPump {
    * keeps its own outcome. A dispatch still running after the grace period is
    * left alone and the queue moves on, so one stuck job does not hold every job
    * behind it. That case is logged, because the single-flight guarantee no longer
-   * holds for it.
+   * holds for it. In pool mode that job retains its reservation until it ends,
+   * so a late write can never race a new dispatch using the same assets.
    */
   private async _runWithDeadline(slug: string, jobId: string): Promise<void> {
     const deadlineMs = this.options.deadlineMs ?? budgetFromEnv('WORLD_JOB_DEADLINE_MS', DEFAULT_JOB_DEADLINE_MS)
@@ -279,7 +352,7 @@ export class WorldJobPump {
 
     console.error(
       `[world-jobs] ${jobId} is still running ${describeBudget(graceMs)} after its deadline; ` +
-        'telling the caller and starting the next job anyway',
+        (this.maxConcurrent > 1 ? 'keeping its pool slot until it ends' : 'telling the caller and starting the next job anyway'),
     )
     // Awaited, and bounded by the grace period, so a callback that never settles
     // cannot hold the queue. A sync throw becomes a rejection here. Every rejection
@@ -288,6 +361,7 @@ export class WorldJobPump {
       .then(() => this.options.onDeadline?.(slug, jobId))
       .catch((err: unknown) => console.error(`[world-jobs] onDeadline failed for ${jobId}:`, err))
     await within(told, graceMs, undefined)
+    if (this.maxConcurrent > 1) await ended
   }
 }
 

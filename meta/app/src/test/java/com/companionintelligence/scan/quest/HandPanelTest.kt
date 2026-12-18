@@ -113,4 +113,33 @@ class HandPanelTest {
         assertNotNull("after it", front)
         assertEquals(0.65, front!!.position.z, eps)
     }
+
+    @Test fun qrReaderClearsTheLineOfSightEvenWhenLookingDownAtTheCode() {
+        val follower = HandPanelFollower(0.26)
+        follower.update(10, 0.01, head, hand, null, pairing = true)
+        for (pitch in listOf(0.0, 0.35, -0.25)) {
+            val eye = head.copy(rotation = Quat.fromAxisAngle(Vec3.X, pitch))
+            val placed = follower.update(20, 0.01, eye, hand, null, pairing = true, readingQr = true)!!
+            val top = placed.position + placed.rotation.rotate(Vec3.Y) * 0.13
+            assertTrue("even the top edge stays below gaze", (top - eye.position).dot(eye.rotation.rotate(Vec3.Y)) < -0.08)
+            assertNull("small movement must not move Cancel", follower.update(30, .01, eye, null, null, true, true))
+        }
+        val confirm = follower.update(40, .01, head, hand, null, pairing = true)
+        assertEquals(HandPanelPlacement.inFront(head.position, Vec3.Z), confirm)
+    }
+
+    @Test fun stopIsReachableWithControllersRestingBehindTheWearerOrNoHands() {
+        val follower = HandPanelFollower(.26)
+        val behind = Vec3(.4, .3, -1.5)
+        val fallback = follower.update(50, .01, head, behind, null, recording = true)!!
+        assertTrue(fallback.position.z > .5)
+        assertTrue(fallback.position.x < -.15)
+        assertNull(follower.update(60, .01, head, null, null, recording = true))
+        val turned = head.copy(rotation = Quat.fromAxisAngle(Vec3.Y, 1.7))
+        val visible = follower.update(70, .01, turned, null, null, recording = true)!!
+        assertTrue((visible.position - head.position).dot(turned.rotation.rotate(Vec3.Z)) > .5)
+        val review = follower.update(80, .01, head, behind, null, review = true)!!
+        assertEquals(0.0, review.position.x, eps)
+        assertTrue(review.position.z > .5)
+    }
 }

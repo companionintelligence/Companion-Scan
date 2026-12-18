@@ -137,11 +137,11 @@ test.describe('generic Android WebView', () => {
       const welcome = page.locator('.fp-welcome')
       await expect(welcome).toContainText(headset ? 'Scan with your headset' : 'Walk around a room with your phone.')
       await expect(welcome).not.toContainText(headset ? /phone/i : /headset/i)
-      await expect(welcome.getByRole('button', { name: headset ? 'Enter sign-in code' : 'Scan sign-in QR' })).toBeVisible()
+      await expect(welcome.getByRole('button', { name: headset ? 'Enter code or scan QR' : 'Scan sign-in QR' })).toBeVisible()
       if (headset) {
         await expect(welcome.getByRole('button', { name: 'Scan sign-in QR' })).toHaveCount(0)
         await expect(welcome.getByRole('link', { name: 'Try a simulated room' })).toBeVisible()
-        await welcome.getByRole('button', { name: 'Enter sign-in code' }).click()
+        await welcome.getByRole('button', { name: 'Enter code or scan QR' }).click()
         await expect(page.getByLabel('Scan server address')).toBeVisible()
         await expect(page.getByLabel(/8 letters/)).toBeVisible()
       }
@@ -172,10 +172,14 @@ test('PICO preview shows room planes while keeping photo acquisition disabled', 
   await expect(page.locator('#stop-scan-btn')).not.toHaveClass(/is-ready/)
 
   // A PICO visitor can leave the tag picker, finish tracking and reach the browser's Save room sheet.
-  for (const action of ['add-tag', 'tag-open', 'tag-done', 'finish-scan']) {
+  expect(ui?.state.walk?.coach).toBe('Preview only. Camera images unavailable.')
+  expect(ui?.buttons.map(b => b.action)).toEqual(['more', 'things', 'finish-scan'])
+  for (const action of ['more', 'back', 'things', 'add-tag', 'tag-open', 'tag-done', 'finish-scan']) {
     await pressButton(page, action, 'controller')
     if (action !== 'finish-scan') {
       await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.pressed.at(-1))).toBe(action)
+      expect(await page.evaluate(() => window.__xrSessionPanel?.buttons.some(b =>
+        b.action === 'capture' || b.action === 'toggle-scan'))).toBe(false)
     }
   }
   await expect.poll(() => page.evaluate(() => !!window.__xrSessionPanel)).toBe(false)

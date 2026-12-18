@@ -436,7 +436,7 @@ notes = "Model each device code from issue to redemption: a session is issued at
 
 [[spec]]
 id = "world-job-pump"
-title = "World jobs run one at a time, end by a deadline, and survive a restart"
+title = "World jobs run one at a time by default, overlap only on independent resources, end by a deadline, and survive a restart"
 kind = "state-machine"
 tool = "quint"
 status = "planned"
@@ -447,7 +447,7 @@ covers = [
   "server/subprocess.ts",
   "server/exit_with_parent.ts",
 ]
-notes = "Model the waiting list and the running slot: one job runs at a time, a deletion goes first, a job and its child processes have ended by its deadline plus a grace period, a restart puts every job in flight back in the queue, and a repeat request joins the job already waiting. A stuck job must not hold the queue for good, and a restart must not lose a job."
+notes = "Model the waiting list and the running slots. One job runs at a time by default. Only an explicit 2–4 slot pool may overlap COLMAP and splat training with disjoint world, session, scan id and filename, rechecked at claim. Unknown identities and all other work stay exclusive. A ready deletion goes first and runs alone. A job and its child processes have ended by its deadline plus a grace period. Model a runner ignoring abort as a fault that keeps its pool slot and assets reserved until actual settlement. A restart puts every job in flight back in the queue, and a repeat request joins the job already waiting. A stuck job must not hold the queue for good, and a restart must not lose a job. See ADR 0003 and tests/unit/server/world_job_parallel.test.ts."
 
 [[spec]]
 id = "on-device-solve-frames"

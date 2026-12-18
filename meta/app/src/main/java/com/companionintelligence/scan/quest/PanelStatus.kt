@@ -93,6 +93,10 @@ internal object PanelStatus {
         val sign = SignIns(i, choice)
         return ControlPanel.Snapshot(
             badge = badge(i, parsed, server, saving, withdrawing),
+            progress = progress(i, saving, withdrawing),
+            canOpenPairing = !c.capturing && !sending && !withdrawing && !finishing && !i.startWaiting &&
+                !i.signInExchanging && i.consentServer == null && i.portal.state != PortalSignIn.State.CHECKING &&
+                i.portal.account == null && i.session == null,
             server = serverRow(i, choice),
             signIn = signInRow(i, sign),
             camera = cameraRow(i),
@@ -196,6 +200,8 @@ internal object PanelStatus {
             u.signInRequired -> Status("SIGN IN", Tone.BAD)
             u.state == State.FAILED -> Status("OFFLINE", Tone.BAD)
             u.state == State.FINISHED && u.sent == 0 -> Status("NO FRAMES", Tone.BAD)
+            u.state == State.FINISHED && u.finalized && u.sent > 0 ->
+                Status(if (u.failed == 0) "SAVED" else "PARTIAL SAVE", if (u.failed == 0) Tone.OK else Tone.BUSY)
             else -> Status("READY", if (u.sessionId != null) Tone.OK else Tone.IDLE)
         }
     }
@@ -439,12 +445,12 @@ internal object PanelStatus {
         }
         val underWay = v.state == PortalSignIn.State.CHECKING || code
         return ControlPanel.Account(
-            title = if (v.state == PortalSignIn.State.SIGNED_IN) SIGNED_IN_TITLE else SIGN_IN_TITLE,
+            title = if (v.state == PortalSignIn.State.SIGNED_IN || (v.state == PortalSignIn.State.IDLE && i.session != null)) SIGNED_IN_TITLE else SIGN_IN_TITLE,
             code = if (code) PortalSignIn.groupCode(v.userCode) else null,
             qr = if (code) v.verificationUriComplete ?: v.verificationUri else null,
             uri = if (code) v.verificationUri else null,
             countdown = if (code) countdown(v.secondsLeft) else null,
-            headline = headline,
+            headline = if (v.state == PortalSignIn.State.IDLE && i.session != null) "Signed in" else headline,
             problem = v.state == PortalSignIn.State.FAILED || v.state == PortalSignIn.State.EXPIRED || v.state == PortalSignIn.State.DENIED,
             status = lines.filter { it.isNotEmpty() }.joinToString("\n"),
             underWay = underWay,
@@ -535,9 +541,30 @@ internal object PanelStatus {
         return Status(shown.joinToString(" · ") + if (more > 0) "  +$more" else "", Tone.OK)
     }
 
+    /** The headline counts what was captured until the server confirms how much was actually saved. */
+    private fun progress(i: PanelInputs, saving: Boolean, withdrawing: Boolean): Status? {
+        val c = i.capture
+        val u = i.upload
+        fun frames(count: Int) = if (count == 1) "1 frame" else "$count frames"
+        return when {
+            withdrawing -> Status("Removing this scan…", Tone.BUSY)
+            c.capturing && c.cameraError -> Status("Check the camera", Tone.BAD)
+            c.capturing && !c.uploading -> Status("Recording on this headset", Tone.OK)
+            c.capturing && c.keyframesTaken == 0 -> Status("Waiting for a clear view…", Tone.BUSY)
+            c.capturing -> Status("${frames(c.keyframesTaken)} captured", Tone.OK)
+            saving -> Status("Saving your scan…", Tone.BUSY)
+            u.state == State.FAILED -> Status("Scan upload failed", Tone.BAD)
+            u.state == State.FINISHED && u.sent == 0 -> Status("No frames saved", Tone.BAD)
+            u.state == State.FINISHED && u.finalized && u.sent > 0 ->
+                Status("${frames(u.sent)} saved", if (u.failed > 0) Tone.BUSY else Tone.OK)
+            else -> null
+        }
+    }
+
     private fun keyframesRow(c: CaptureController.Status, u: KeyframeUploader.Status, saving: Boolean): Status {
         val counts = buildString {
-            append("${c.keyframesTaken} taken · ${u.sent} sent")
+            if (!c.capturing) append("${c.keyframesTaken} taken · ")
+            append("${u.sent} sent")
             if (u.queued > 0) append(" · ${u.queued} queued")
             if (u.failed > 0) append(" · ${u.failed} failed")
         }
@@ -560,17 +587,18 @@ internal object PanelStatus {
         return when (u.state) {
             State.IDLE -> Status(if (server == null && i.recordLocalDataset) "local dataset only" else "nothing sent yet", Tone.IDLE)
             State.OPENING -> Status("opening a session", Tone.BUSY)
-            State.ACTIVE -> Status("session $id · saved when you stop", Tone.OK)
-            State.FINALIZING -> Status("saving session $id", Tone.BUSY)
+            State.ACTIVE -> Status("Sending frames", Tone.OK)
+            State.FINALIZING -> Status("Waiting for server confirmation", Tone.BUSY)
             State.FINISHED -> when {
+                !u.finalized -> Status("Waiting for server confirmation", Tone.BUSY)
                 u.sent == 0 -> Status("No frames confirmed$elsewhere. Try another scan.", Tone.BAD)
                 u.room != null -> {
                     val partial = if (u.failed > 0) " · ${u.failed} frames missing" else ""
                     Status("Scan saved$elsewhere · ${u.room.message}$partial",
                         if (u.room.count > 0 && u.failed == 0) Tone.OK else Tone.BUSY)
                 }
-                u.failed > 0 -> Status("session $id saved$elsewhere · ${u.failed} keyframes not sent", Tone.BUSY)
-                else -> Status("session $id saved " + (if (elsewhere.isEmpty()) "on the server" else elsewhere.trim()), Tone.OK)
+                u.failed > 0 -> Status("Saved$elsewhere · ${u.failed} frames missing", Tone.BUSY)
+                else -> Status("Saved on ${u.server?.let(::hostName) ?: "the server"}", Tone.OK)
             }
             // The Sign-in row says what to do; the server's own words are on Details.
             State.FAILED -> {

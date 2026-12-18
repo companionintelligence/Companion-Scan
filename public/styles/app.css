@@ -3037,6 +3037,8 @@ html:has(> body.page-scan) .fp-stage {
 .cs-btn-quiet { border-color: rgba(239,240,240,.2); color: #eff0f0; }
 .cs-icon-btn { min-width: 44px; min-height: 44px; border: 0; background: transparent; color: #eff0f0; font-size: 18px; cursor: pointer; }
 .cs-server-form { display: grid; gap: 10px; width: 100%; text-align: left; }
+.cs-pair-methods { display: flex; flex-wrap: wrap; gap: 8px; }
+.cs-pair-methods .cs-btn { flex: 1 1 7em; padding-inline: 6px; }
 .cs-server-form label { display: grid; gap: 6px; font-weight: 700; color: #eff0f0; }
 .cs-server-form input {
   width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: 5px; font: inherit; font-size: 16px;
@@ -5009,7 +5011,8 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-btn.is-wide { display: flex; width: 100%; justify-content: flex-start; padding: 0 10px; }
 .page-viewer .ed-btn.is-danger svg { color: var(--destructive); }
 .page-viewer .ed-btn:disabled { opacity: 0.55; cursor: default; }
-.page-viewer :is(.ed-btn, .ed-tab, .ed-row-main, .ed-grip, .ed-seg button, #home-rail button):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* No id in here: it would outweigh the filled button's ring below. The rail's buttons are [data-rail]. */
+.page-viewer :is(.ed-btn, .ed-tab, .ed-row-main, .ed-grip, .ed-seg button, [data-rail]):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 /* A filled button is the ring's own colour, so its ring goes outside it. */
 .page-viewer :is(.ed-btn.is-fill, button:is(.geo-placement-save, .map-plane-save, .sa-primary)):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
@@ -5883,6 +5886,8 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
 .page-viewer .label3d.is-mark.label3d-dot::before { content: none; }
 .page-viewer .label3d.is-mark.is-picked { background: var(--scan-sheet); }
 .page-viewer .label3d.is-mark.is-picked::before, .page-viewer .label3d.is-mark.is-picked.label3d-dot { background: var(--primary); }
+/* Where dots crowd, how many (drawRoomMarks in src/viewer/viewer.ts): the phone's count bubble, in the editor's type. */
+.page-viewer .room-view-bubble { position: absolute; left: var(--label-x); top: var(--label-y); z-index: 1; transform: translate(-50%, -50%); pointer-events: none; box-sizing: border-box; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; display: grid; place-items: center; background: var(--scan-hud-glass); box-shadow: 0 0 0 1.5px var(--primary); font: var(--ed-label); font-variant-numeric: tabular-nums; color: var(--foreground); }
 #room-here strong { font: var(--ed-heading); }
 .page-viewer #room-here { position: absolute; top: 12px; left: 12px; z-index: 5; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 14px 0 4px; border-radius: 12px; background: var(--scan-hud-glass); box-shadow: inset 0 0 0 1px var(--ed-line); color: var(--foreground); }
 /* The panel over the view says all of this itself. */
