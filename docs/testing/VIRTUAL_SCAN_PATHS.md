@@ -31,3 +31,26 @@ Pass the truth object, parsed `colmap.poses.json` and optional raw `colmap.point
 The runner checks synthetic regressions at under 10 mm camera RMS, 1° orientation RMS, 1% focal error and 100 mm at the 95th percentile of sparse point distances. It verifies at least 100 points and equal counts in the model, PLY and GLB. These tolerances are specific to the rendered room. Real hardware still needs tests for motion blur, reflective surfaces, timing, sensor calibration and distance to known landmarks.
 
 For a capture from a simulator compositor, use `scripts/test-virtual-room.mjs capture-xr`. For throughput across workers, use [the private compute benchmark](../operations/SCAN_COMPUTE.md).
+
+## Record and reconstruct a simulator walk
+
+[virtual-scan-replay.mjs](../../scripts/virtual-scan-replay.mjs) records the Scan simulator's scene canvas before the browser clears it. It uses the same WebGL camera, walk slider, view offsets and file reader as the app. Playwright Chromium must already be available. The script uses a fresh profile and loopback Vite server. It requires no headset, login or remote worker.
+
+Pick a scene ID from [the catalog](../../public/simulation/environments.json) or prepare a room using local emulator assets. Keep imported rooms, recordings and derived models outside the checkout.
+
+```sh
+work=$(mktemp -d)
+node scripts/virtual-scan-replay.mjs "$work/suite" relax_inn_seaview_suite_4k
+node scripts/test-virtual-room.mjs capture-xr "$work/suite-solve" "$work/suite"
+
+resources="$HOME/.pico/6.3/emulator/resources"
+node scripts/prepare-simulator-room.mjs pico "$resources" "$work/apartment.room.json"
+node scripts/virtual-scan-replay.mjs "$work/apartment" "$work/apartment.room.json"
+node scripts/test-virtual-room.mjs capture-xr "$work/apartment-solve" "$work/apartment"
+```
+
+For an Android emulator with the same Toren1BD files, set `resources` to its `emulator/resources` directory. The converter's `pico` argument identifies the Toren1BD format. Check the input hashes and the ordered JPEG hashes in `manifest.json` before counting two runs as different scenes. This exercises the host renderer and imported assets. It does not exercise a guest camera API or the headset app.
+
+Each run records 16 distinct 640 × 480 JPEGs, 375 ms apart. The matching `keyframes.jsonl` contains the actual rendered orientations, camera positions, timestamps and lens settings. No labels or control panels appear in the images. The recorder checks frame timing, camera movement, pose validity, dimensions, blank images and duplicates. Invalid scene names fail even if the viewer offers a fallback.
+
+The `capture-xr` command uses this recording format for a multipart upload with a retry, local COLMAP reconstruction and metric GLB export. Compare `views` with `submitted` in `geometry.json`. Its `cameraRmsM` fits all registered cameras to the recorded walk. It cannot establish physical scale accuracy. `rejected.json` means the solver flagged the result for rescanning. The short baseline of a replay or a panorama with estimated depth can limit reconstruction.
