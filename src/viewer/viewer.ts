@@ -7245,7 +7245,9 @@ function openRoomMarkAt(clientX: number, clientY: number, slackPx: number): bool
 
 function openRoomThing(label: Label3D): void {
   const target = label.target ?? label.object
-  if (target && (DESK_ON || (roomView && !roomView.isPlacing && !roomView.isMoving))) pickFromView(target)
+  // A thing being moved keeps the view to itself until Done or Cancel (A22), as it does a click on the canvas.
+  if (!target || roomView?.isMoving || doing) return
+  if (DESK_ON || (roomView && !roomView.isPlacing)) pickFromView(target)
 }
 
 /** A bubble's things as a list, biggest first: "7 things here". */

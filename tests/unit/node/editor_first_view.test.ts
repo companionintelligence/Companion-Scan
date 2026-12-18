@@ -1,7 +1,7 @@
 /**
  * The editor's calm first view (wave 30, docs/factory/30-editor-redesign/0003), without a page: which shapes are drawn as
- * things are picked and Bounds goes on and off, which layer a thing is in, which five things of a room are named and when
- * the whole place is framed.
+ * things are picked and Bounds goes on and off, which layer a thing is in, which five things of a room are named, when
+ * the whole place is framed and what a mark picks.
  * tests/mock-editor-first-view.spec.ts drives the same in Chromium.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. Its functions are taken from the source, types
@@ -404,4 +404,27 @@ test('each place opens calm, whatever the last one had switched on', () => {
   // The grid is left as it was from place to place: initWorldScene keeps it for the next scene.
   assert.doesNotMatch(viewerFunction('openPlace'), /groundGrid/)
   assert.match(viewerFunction('initWorldScene'), /grid\.visible = groundGrid\?\.visible \?\? !DESK_ON/)
+})
+
+// ─── Picking ─────────────────────────────────────────────────────────────────
+
+test('a mark opened while a thing is being moved picks nothing, as a click on the view does', () => {
+  const picks: string[] = []
+  const marks = (desk: boolean) => new Function('pickFromView', `
+    const DESK_ON = ${desk}
+    let doing = null, roomView = ${desk ? 'null' : '{ isPlacing: false, isMoving: false }'}
+    ${viewerFunction('openRoomThing')}
+    return { open: openRoomThing, move: (on) => { if (roomView) roomView.isMoving = on; else doing = on ? { kind: 'move' } : null } }`,
+  )((target: THREE.Object3D) => picks.push(target.name)) as { open(label: object): void, move(on: boolean): void }
+  const sofa = new THREE.Group()
+  sofa.name = 'sofa'
+  for (const view of [marks(true), marks(false)]) {
+    view.move(true)
+    view.open({ object: sofa, target: sofa })
+    view.move(false)
+    view.open({ object: sofa, target: sofa })
+  }
+  assert.deepEqual(picks, ['sofa', 'sofa'], 'once in the editor and once on the phone, after the move')
+  // The view's own click has the same guard.
+  assert.match(VIEWER, /^ *if \(roomView\?\.isMoving \|\| doing\) return$/m)
 })
