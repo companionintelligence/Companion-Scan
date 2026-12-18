@@ -635,7 +635,7 @@ test.describe('Plan, details and objects added by hand', () => {
     expect(created['scanId']).toBe(SCAN_ID)
     expect(String(created['targetId'])).toMatch(new RegExp(`^${SCAN_ID}:user-[0-9a-f-]{32,36}$`))
     expect(created['label']).toBe('laundry basket')
-    expect(created['create']).toEqual({ kind: 'object', origin: 'user', placedFrom: 'editor-3d' })
+    expect(created['create']).toEqual({ kind: 'object', origin: 'user', placedFrom: 'editor-map' })
     const position = (created['transform'] as { position: { x: number; y: number; z: number } }).position
     expect(position.x).toBeCloseTo(3, 1)
     expect(position.y).toBeCloseTo(0, 5)

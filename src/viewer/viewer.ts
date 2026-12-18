@@ -5731,7 +5731,8 @@ function placeObjectAt(ndx: number, ndy: number): void {
   }
   setAddToolActive(false)
   const placing = roomView?.isPlacing === true
-  void addUserObject(target.scanId, target.position, 'editor-3d').then((result) => {
+  // Added on Plan, it is placed from the map, as the Room map's were.
+  void addUserObject(target.scanId, target.position, planOn ? 'editor-map' : 'editor-3d').then((result) => {
     if (!placing || !roomView) return
     const name = result?.objectId ? roomPlacedName : null
     roomView.placed(name)
@@ -5775,7 +5776,7 @@ function newObjectSuggestions(): string[] {
 async function addUserObject(
   scanId: string,
   position: Vec3,
-  placedFrom: 'editor-3d' | 'editor-photo',
+  placedFrom: 'editor-3d' | 'editor-map' | 'editor-photo',
   where?: string,
 ): Promise<{ message: string; objectId: string | null } | null> {
   const asked = loadedScans.get(scanId)

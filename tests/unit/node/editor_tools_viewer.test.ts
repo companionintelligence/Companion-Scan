@@ -184,6 +184,23 @@ test('Plan\'s walls follow a scan that is moved, on each frame while Plan is on'
   assert.ok(loop.indexOf('planView.frame()') < loop.indexOf('renderer.render('), 'before the frame is drawn')
 })
 
+test('a thing added on Plan is saved as placed from the map, and one added in 3D as placed in 3D', () => {
+  const placedFrom = (planOn: boolean): string[] => {
+    const asked: string[] = []
+    const placeObjectAt = new Function('addTool', 'camera', 'transformControls', 'planOn', 'scanToAddTo', 'scanUnder', 'rayOnScanFloor', 'scanMapData',
+      'setAddToolActive', 'roomView', 'addUserObject', `${viewerFunction('placeObjectAt')}return placeObjectAt`,
+    )(
+      { surfaceAt: () => null, rayAt: () => ({}) }, {}, null, planOn,
+      () => ({ manifest: { scanId: 'kitchen' }, root: {} }), () => [], () => ({ x: 1, y: 0, z: 2 }), () => ({ floorY: 0 }),
+      () => {}, null, async (_scanId: string, _position: unknown, from: string) => { asked.push(from); return null },
+    ) as (ndx: number, ndy: number) => void
+    placeObjectAt(0, 0)
+    return asked
+  }
+  assert.deepEqual(placedFrom(true), ['editor-map'])
+  assert.deepEqual(placedFrom(false), ['editor-3d'])
+})
+
 test('Esc leaves Plan once nothing is picked, before it leaves the room', () => {
   const press = (state: { picked: boolean; planOn: boolean; room: string | null }): string[] => {
     const did: string[] = []
