@@ -57,7 +57,7 @@ import { jobLines, mountJobsLine } from './jobs-line'
 import { mountToolStrips, pressed } from './tool-strips'
 import { installKeyboardAvoidance } from '../ui/keyboard'
 import { addressReach } from '../agents/agent-setup'
-import { fetchDeviceAccess, phoneScan, type PhoneScan } from './device-link.ts'
+import { fetchDeviceAccess, phoneScan, phoneScanInRoom, type PhoneScan } from './device-link.ts'
 import { drawScannerShare } from './scanner-share.ts'
 import { mountShowMenu, tooBigToShow, type DotColour, type LayerFacts, type Look, type ScanChoice, type ShowHost, type ShowKey } from './show-menu'
 import { MeasureTool } from './measure'
@@ -69,7 +69,8 @@ import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../pr
 import { ProjectStore } from '../project/project-store.ts'
 import { serverStages, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
-import { homeModel, NO_ROOM_ID, placeMarks, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
+import { newRoomArea, withRoom } from '../project/new-room.ts'
+import { homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
 import { HOME_COPY, seenIn, SHARED_ROLE_WORDS } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, marksText, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText, roomsText } from '../ui/fp/settings-copy.ts'
@@ -1763,7 +1764,9 @@ async function loadWorldProject(): Promise<void> {
     renderProjectHierarchyEditor()
     renderPlaceMenu()
     void readThingPhotos()
-    refreshPanel()
+    // A place switched to from inside a room opens whole, and the room's Scans is no list of the whole place.
+    if (DESK_ON && !panelTabs(homePicked).includes(panelTab)) switchSidebarTab(panelTab, false)
+    else refreshPanel()
     void geoMap.updatePins(projectLocations, activeProjectId)
     void loadShareLinks()
     // The external splats this Place keeps, listed to be shown on request (./place-splat-layers.ts).
@@ -1805,13 +1808,15 @@ async function loadWorldProject(): Promise<void> {
       const newest = scopedWorld.scans
         .filter(scan => loadedScans.get(scan.scanId)?.loaded)
         .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))[0]
+      // The scan the address named, or the one whose page a reload kept open: deskReady shows its floor and frames it.
+      const kept = asked || picked === 'scan' ? selectedScanId : null
       // A scan or a thing picked while the scans were loading stays picked: the job buttons run on it.
       const pickedMeanwhile = Boolean(selectedScanId || selectedTransformTarget)
       if (pickedMeanwhile) keepSelection(newest?.scanId)
       else if (newest) selectScan(newest.scanId, true)
       else fitCamera(worldGroup)
       roomReady()
-      deskReady(asked || pickedMeanwhile)
+      deskReady(kept, asked || pickedMeanwhile)
       lineUpReady()
     } else {
       showPlaceholder('Nothing could be drawn', 'Open Scans to see what each scan is waiting for, or which one failed.', { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() })
@@ -2237,6 +2242,7 @@ const homePanelHost: HomePanelHost = {
   canEdit,
   canComment: () => may !== 'look',
   lineUp: (room) => startRoomLineUp(room.id),
+  addRoom,
   scan: openAddRoom,
   more: roomMenu,
   photo: async (photo) => {
@@ -5504,6 +5510,8 @@ function selectEditableObject(obj: THREE.Object3D, open = true): void {
   renderJobTypeHint()
   scanLayers.render()
   applyLayerVisibility()
+  // The left panel's Things list marks the picked row, and a pick in the view with the right panel already open opens nothing else.
+  refreshPanel()
 }
 
 /**
@@ -6685,10 +6693,15 @@ function closeShareQrCodes(): void {
   }
 }
 
+/** The place's link for a phone, as the share links gave it, and the room Add a room was opened for, which it names too. */
+let placeScan: PhoneScan | undefined
+let scanRoom: string | null = null
+
 /** Empties Add a room of the place's link. A switch of places calls this, so the last one's key does not stay up. */
 function clearShareLinks(): void {
   closeShareQrCodes()
   closeShare()
+  scanRoom = null
   renderScannerShare(undefined)
 }
 
@@ -6794,9 +6807,11 @@ async function loadShareLinks(): Promise<void> {
 
 /**
  * The link a phone scans into this place with, in Add a room. Its QR stays behind an explicit click. The link names the
- * place and holds no key where a sign-in does the job (./device-link.ts, `phoneScan`).
+ * place and holds no key where a sign-in does the job (./device-link.ts, `phoneScan`), and the room to scan, if any.
  */
-function renderScannerShare(scan: PhoneScan | undefined): void {
+function renderScannerShare(place: PhoneScan | undefined): void {
+  placeScan = place
+  const scan = place && phoneScanInRoom(place, scanRoom)
   const target = document.getElementById('scanner-share-host')
   if (!target) return
   target.replaceChildren()
@@ -7430,6 +7445,8 @@ function focusItem(item: InventoryItem): void {
   framed = null
   if (planOn) slideTo(target)
   else {
+    // A turn to the thing's room, or a reframe as the panel let go, would carry the view back off the thing.
+    glide.stop()
     const direction = new THREE.Vector3()
     camera.getWorldDirection(direction)
     if (direction.lengthSq() === 0) direction.set(0, 0, -1)
@@ -7972,7 +7989,9 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
   })
 })
 
-document.getElementById('review-comment-submit')?.addEventListener('click', () => {
+// Add is the form's submit button, so the form has to keep the browser from sending itself and reloading the page.
+document.getElementById('review-comment-form')?.addEventListener('submit', (event) => {
+  event.preventDefault()
   void addReviewComment()
 })
 
@@ -9414,7 +9433,11 @@ const photoInventory = createPhotoInventory({
   photoUrl: (rgbUrl) => signedMediaUrl(rgbUrl, accessToken, 'folder'),
   canEdit,
   pickedId: () => (pickedPage() === 'thing' && selectedTransformTarget ? stableObjectId(selectedTransformTarget) : null),
-  chosen: dropPicked,
+  chosen: () => {
+    // The panel over the view would lie over the photo.
+    panels.letGo()
+    dropPicked()
+  },
   openThing: (node) => selectEditableObject(node),
   compare(scanId, frame, stage) {
     const loaded = loadedScans.get(scanId)
@@ -10473,10 +10496,37 @@ function goToRoom(id: string | null, remember = true): void {
   if (box) lookAt(box)
 }
 
+/**
+ * Add a room: its name, then the room added to the place's areas as the phone adds one (src/project/new-room.ts) and gone
+ * to, where it has no scan yet and its Scan opens the ways to scan it. A world that is no place's has no areas to add to.
+ */
+function addRoom(): void {
+  if (!currentProject) {
+    openAddRoom(null)
+    return
+  }
+  askText({
+    title: PANEL_COPY.addRoom,
+    label: ROOM_COPY.roomName,
+    value: '',
+    action: ROOM_COPY.add,
+    missing: ROOM_COPY.noName,
+    save: async (name) => {
+      const area = newRoomArea(name)
+      const problem = await savePlace((base) => withRoom(base, area), true)
+      if (problem === null) goToRoom(area.areaId)
+      return problem
+    },
+  })
+}
+
 /** The ways to add a room or to scan one again: a phone's code, files on this computer or a headset. */
 function openAddRoom(room: PanelRoom | null): void {
   const pop = document.getElementById('add-room')!
   document.getElementById('add-room-title')!.textContent = room === null ? PANEL_COPY.addRoom : `${PANEL_COPY.scan} ${room.name}`
+  // The phone's link opens on the room, so what it scans goes into it. Scans with no room have no room to open.
+  scanRoom = room === null || room.id === NO_ROOM_ID ? null : room.id
+  renderScannerShare(placeScan)
   pop.showPopover()
 }
 document.getElementById('add-room')!.addEventListener('toggle', (event) => {
@@ -10490,11 +10540,12 @@ document.getElementById('add-room')!.addEventListener('toggle', (event) => {
 function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
   const area = currentProject?.areas?.find((one) => one.areaId === room.id)
   const lead = homeRooms().find((one) => one.id === room.id)?.latestScanId
-  const file = lead ? loadedScans.get(lead) : undefined
+  // Once the server has built it, as on the phone: the file is the server's, whether or not the view could draw it.
+  const file = lead ? world?.scans.find((one) => one.scanId === lead) : undefined
   return [
     ...(area && canEdit() ? [{ word: ROOM_COPY.rename, icon: 'pencil' as const, run: () => renameRoom(area) }] : []),
     ...(canEdit() ? [{ word: room.scans === 0 ? PANEL_COPY.scan : ROOM_COPY.scanAgain, icon: 'footprints' as const, run: () => openAddRoom(room) }] : []),
-    ...(file?.loaded ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file.manifest) }] : []),
+    ...(file && scanBuilt(file, world?.jobs ?? []) ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file) }] : []),
     ...(area && canEdit() ? [{ word: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, run: () => void removeRoom(area) }] : []),
   ]
 }
@@ -10530,19 +10581,33 @@ async function sendPlace(change: (base: Project) => Project, again: boolean): Pr
   }).catch(() => null)
   // A removal isn't made again on a place that changed since it was asked about.
   const response = again ? await putPlaceChange(send, kept, change) : await send({ ...change(kept), expectedUpdatedAt: place.updatedAt })
+  // The place as it is now, which the server sends with its 409. Read from a copy: readCreatedPlace reads the answer.
+  const changed = !again && response?.status === 409
+    ? (await response.clone().json().catch(() => null) as { current?: Project } | null)?.current ?? null
+    : null
   const saved = response ? await readCreatedPlace(response) : null
-  if (!saved?.ok) return response && refusedForGood(response.status) ? REFUSED_COPY : ROOM_COPY.notSaved
+  if (!saved?.ok) {
+    // Taken up, so that the next try is made on it and not refused again for the same stale revision.
+    if (changed?.projectId === place.projectId && currentProject?.projectId === place.projectId) showSavedPlace(changed, access)
+    return response && refusedForGood(response.status) ? REFUSED_COPY : ROOM_COPY.notSaved
+  }
   if (currentProject?.projectId !== place.projectId) return null
-  currentProject = { ...saved.place, ...(access ? { access } : {}) }
-  knownProjects = knownProjects.map((project) => (project.projectId === place.projectId ? currentProject! : project))
-  if (world) world.name = currentProject.name
-  setText('toolbar-project-name', currentProject.name)
-  nameThePage(currentProject.name)
+  showSavedPlace(saved.place, access)
+  return null
+}
+
+/** The place as the server holds it, now the editor's, with the access this page was given. */
+function showSavedPlace(next: Project, access: Project['access']): void {
+  const shown: Project = { ...next, ...(access ? { access } : {}) }
+  currentProject = shown
+  knownProjects = knownProjects.map((project) => (project.projectId === shown.projectId ? shown : project))
+  if (world) world.name = shown.name
+  setText('toolbar-project-name', shown.name)
+  nameThePage(shown.name)
   renderPlaceMenu()
   renderProjectHierarchyEditor()
   drawHomeLabels()
   refreshPanel()
-  return null
 }
 
 /**
@@ -10717,6 +10782,8 @@ function pickPage(page: Picked, sheet = false): void {
 function openScan(scanId: string, focus = true): void {
   endMove('back')
   photoInventory.close()
+  // A list opened over the view goes once something is picked from it.
+  panels.letGo()
   openedRow = null
   selectScan(scanId, false)
   pickPage('scan', true)
@@ -11678,10 +11745,11 @@ window.addEventListener('keydown', (event) => {
 let firstViewOf: string | null | undefined
 
 /**
- * The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. `framed` says the load
+ * The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. `kept` is a picked
+ * scan: it is shown on its floor, which need not be the floor of the room scanned last, and framed. `framed` says the load
  * framed a scan already: one of this place the address named, or what was picked while the scans loaded, which stays.
  */
-function deskReady(framed: boolean): void {
+function deskReady(kept: string | null, framed: boolean): void {
   if (!DESK_ON) return
   const asked = requestedRoomId
   requestedRoomId = null
@@ -11689,10 +11757,14 @@ function deskReady(framed: boolean): void {
   firstViewOf = activeProjectId
   refreshPanel()
   const { floors } = panelState()
-  if (floors.length > 0) showFloor(newestFloor() ?? floors[0]!.id)
+  const scan = kept === null ? undefined : world?.scans.find((one) => one.scanId === kept)
+  if (floors.length > 0) showFloor((scan?.areaId ? floorOf(currentProject, scan.areaId) : null) ?? newestFloor() ?? floors[0]!.id)
   drawHomeLabels()
-  // The first view of a place is all of it, at once, rooms or none. A scan the address asks for has been framed already.
+  // Framed after the floor, whose switch frames the whole place.
+  const box = scan && loadedScans.get(scan.scanId)?.loaded ? scansBox([scan.scanId]) : null
+  // The first view of a place is all of it, at once, rooms or none, unless a scan is picked or the load framed one.
   if (asked && panelState().rooms.some((room) => room.id === asked)) goToRoom(asked, false)
+  else if (box) lookAt(box)
   else if (first && !framed) goToRoom(null, false)
   glide.finish()
   viewSlide.finish()

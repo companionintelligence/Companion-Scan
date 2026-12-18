@@ -45,7 +45,11 @@ export const SCREENS = {
     await page.locator('#find-thing').fill('Sofa')
     await expect(page.locator('#find-results [role="option"]').first()).toBeVisible()
   },
-  'Add a room': (page) => page.locator('#btn-add-room').click(),
+  // Add a room asks for the new room's name. The ways to scan one are under a room's Scan, here the room with no scan.
+  'Add a room': async (page) => {
+    await openEditorTab(page, 'rooms')
+    await page.locator('#rooms-list .ed-row', { hasText: 'Kids room' }).getByRole('button', { name: /^Scan/ }).click()
+  },
   Things: (page) => openEditorTab(page, 'things'),
   Photos: (page) => openEditorTab(page, 'photos'),
   Notes: (page) => openEditorTab(page, 'notes'),

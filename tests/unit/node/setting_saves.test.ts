@@ -441,6 +441,7 @@ async function placeSent(statuses: Array<number | null>): Promise<string | null>
     let currentProject = start
     let knownProjects = []
     const world = null
+    ${topLevel('function showSavedPlace')}
     ${topLevel('async function sendPlace')}
     return sendPlace`, {
     start: place(),

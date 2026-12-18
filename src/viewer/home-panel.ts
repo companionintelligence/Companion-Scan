@@ -59,7 +59,9 @@ export interface HomePanelHost {
   /** Whether a note can be added: an editor may and so may a link that can comment. */
   canComment(): boolean
   lineUp(room: PanelRoom): void
-  scan(room: PanelRoom | null): void
+  /** Add a room, at the foot of the panel: asks for its name, adds it to the place and goes to it. */
+  addRoom(): void
+  scan(room: PanelRoom): void
   /** What More offers for the room the view is in. */
   more(room: PanelRoom): ReadonlyArray<{ word: string; icon: LucideName; danger?: boolean; run: () => void }>
   photo(photo: RoomPhoto): Promise<string | null>
@@ -305,7 +307,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
 
   const add = at<HTMLButtonElement>('btn-add-room')
   add.replaceChildren(iconEl(doc, 'plus', 18), PANEL_COPY.addRoom)
-  add.addEventListener('click', () => host.scan(null))
+  add.addEventListener('click', () => host.addRoom())
 
   let waiting = false
   const view = doc.defaultView!

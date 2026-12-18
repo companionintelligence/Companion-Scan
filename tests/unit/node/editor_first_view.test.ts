@@ -331,9 +331,10 @@ function loads(homeLabels: unknown[] = [{ id: 'kitchen' }]) {
     let requestedRoomId = null, firstViewOf
     const refreshPanel = () => {}, panelState = () => ({ floors: [], rooms: [] }), showFloor = () => {}, newestFloor = () => null
     const drawHomeLabels = () => {}, onResize = () => {}, glide = { finish() {} }, viewSlide = { finish() {} }
+    const world = null, currentProject = null, loadedScans = new Map(), floorOf = () => null, scansBox = () => null, lookAt = () => {}
     let activeProjectId
     ${viewerFunction('deskReady')}
-    return (scanFramed) => { activeProjectId = activeProject(); deskReady(scanFramed) }`,
+    return (scanFramed) => { activeProjectId = activeProject(); deskReady(null, scanFramed) }`,
   )(homeLabels, () => place, (id: string | null) => { if (id === null) framed = true }) as (scanFramed: boolean) => void
   return (to: string, scanFramed = false): boolean => {
     place = to
@@ -356,7 +357,7 @@ test('a place is framed whole when it opens, and a scan that comes or goes leave
   assert.equal(load('p3', true), false)
   // The load says whether the address named a scan of the place it loaded, or something was picked while it loaded.
   assert.match(VIEWER, /^ *const pickedMeanwhile = Boolean\(selectedScanId \|\| selectedTransformTarget\)\n *if \(pickedMeanwhile\) keepSelection\(/m)
-  assert.match(VIEWER, /^ *deskReady\(asked \|\| pickedMeanwhile\)$/m)
+  assert.match(VIEWER, /^ *deskReady\(kept, asked \|\| pickedMeanwhile\)$/m)
 })
 
 test('a place whose scans are in no room opens whole too', () => {
