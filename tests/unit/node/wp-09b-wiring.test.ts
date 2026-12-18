@@ -257,7 +257,7 @@ test('a Clear closes whatever the flow had open', () => {
 // ── The calibration modal ───────────────────────────────────────────────────────────────────────────
 
 test('the calibration result carries the epoch the flow began in, on both tiers, and the shell took it as hook lines', () => {
-  assert.match(modal, /import \{ calibrationEpochField \} from '\.\/calibration-epoch'/)
+  assert.match(modal, /import \{ calibrationEpochField, measuredTapEpoch \} from '\.\/calibration-epoch'/)
   assert.match(modal, /const epochField = calibrationEpochField\(options\.provider\)/)
   const begins = modal.indexOf('const epochField = ')
   assert.ok(begins > 0 && begins < modal.indexOf('const trackingWaitStartedAt'), 'read as the flow begins, before any tap')
@@ -266,6 +266,7 @@ test('the calibration result carries the epoch the flow began in, on both tiers,
     'close({ calibration, spatialFrame,',
     '...(options.floorAim && !bypassed && !verdict.outsidePlaceFrame ? {',
     'floorPair: { landmark: { ...landmark }, headingMarker: { ...(tappedAt.heading ?? headingMarker) } },',
+    'floorPairEpoch: measuredTapEpoch(tapEpochs.landmark, tapEpochs.heading),',
     '} : {}),',
     '...(verdict.frameChanged ? { referencePhotos } : {}),',
     '...(originBearingDeg !== null ? { originBearingDeg } : {}),',

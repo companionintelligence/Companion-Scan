@@ -94,7 +94,9 @@ const GROUND_WAIT_TIMEOUT_MS = 20_000
 
 export interface CalibrationResult {
   /** Live taps only. Never infer this directed pair from a fitted transform. */
-  floorPair?: { landmark: Vec3; headingMarker: Vec3; epoch?: number }
+  floorPair?: { landmark: Vec3; headingMarker: Vec3 }
+  /** Independent of the Place transform. Absent if either tap was unstable. */
+  floorPairEpoch?: number
   calibration: ScanCalibration
   /**
    * Returned whenever the Place's durable frame **changed** and should be
@@ -426,6 +428,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
    * Each marker as it was tapped, with the height it was tapped at. `points` holds the heading marker and the check point at
    * the landmark's height, so that the baseline is level; a fit compares heights, so it is given these (./constellation-flow.ts).
    */
+  const tapEpoch = () => options.floorAim ? options.provider.getFrameEpoch?.() : undefined
   const tapEpochs: Partial<Record<MarkerId, number>> = {}
   const tappedAt: Partial<Record<MarkerId, Vec3>> = {}
   /**
@@ -1928,10 +1931,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         calibration,
         spatialFrame,
         ...(options.floorAim && !bypassed && !verdict.outsidePlaceFrame ? {
-          floorPair: {
-            landmark: { ...landmark }, headingMarker: { ...(tappedAt.heading ?? headingMarker) },
-            epoch: measuredTapEpoch(tapEpochs.landmark, tapEpochs.heading),
-          },
+          floorPair: { landmark: { ...landmark }, headingMarker: { ...(tappedAt.heading ?? headingMarker) } },
+          floorPairEpoch: measuredTapEpoch(tapEpochs.landmark, tapEpochs.heading),
         } : {}),
         ...(verdict.frameChanged ? { referencePhotos } : {}),
         ...(originBearingDeg !== null ? { originBearingDeg } : {}),
@@ -2103,7 +2104,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       }
 
       const begunIn = stage
-      const beganTap = calibrationEpochField(options.provider).calibrationEpoch
+      const beganTap = tapEpoch()
       // Read before the hit test answers: where the camera is now is where this touch was made from.
       const tapPoint = photoFlow.touch(x, y)
       tapInFlight = true
@@ -2160,7 +2161,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
           // measured height is what defines the floor.
           transientStatus = null
           applyTap({ x: hit.position.x, y: hit.position.y, z: hit.position.z }, tapPoint, acceptedOffFloor,
-            measuredTapEpoch(beganTap, calibrationEpochField(options.provider).calibrationEpoch))
+            measuredTapEpoch(beganTap, tapEpoch()))
           // A tap after the landmark was confirmed is where a shift since then shows: say so now, not at the commit.
           if (taps.isDisturbed()) restartAfterDisturbance()
           // A later room goes from the tap on mark 1 to "Mark 1 found." (A25): there is no name to give and a card that asked

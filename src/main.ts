@@ -53,7 +53,7 @@ import { roomOrigin } from './project/shared-room.ts'
 import { isGuestLink } from './ui/pair-entry.ts'
 import { PHONE_PAIRED_EVENT } from './ui/scan-pair-dialog.ts'
 import { openSharedRoom, takeCaptureReturn } from './ui/fp/shared-room.ts'
-import { mountKeyframeFrames, roomPhotos, settingsPhotos } from './ui/keyframe-consent-ui'
+import { mountKeyframeFrames, roomPhotos } from './ui/keyframe-consent-ui'
 import { createScreenWakeLock } from './capture/wake-lock'
 import { armScanTeardown } from './capture/scan-teardown.ts'
 import { personClipBlocked } from './capture/clip-camera'
@@ -847,7 +847,6 @@ async function main() {
           current: () => selectedProject,
           choose: () => homeScreen?.openSwitcher({ onChosen: () => homeWays.sharedRoom(mode) }),
           canWalk: liveHere,
-          photos: () => settingsPhotos().granted,
           connect: () => homeWays.connect?.(),
           signIn: () => signInAgain(document, () => {
             void refreshAccountState()
@@ -3998,7 +3997,7 @@ async function main() {
         // A tracking change before the first tap does not invalidate two
         // subsequent measured taps. A shift during either tap or between
         // them must never be repaired by substituting the current epoch.
-        if (calibration.floorPair.epoch !== undefined) startingPair.offer(calibration.floorPair, calibration.floorPair.epoch)
+        if (calibration.floorPairEpoch !== undefined) startingPair.offer(calibration.floorPair, calibration.floorPairEpoch)
       }
       setFrameHeadingNeedle(calibration.originBearingDeg ?? null)
       // `spatialFrame` means "the Place's durable frame CHANGED and must be
@@ -4698,10 +4697,8 @@ type Onboarding = 'first-run' | 'overlay' | 'skip'
 function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void {
   // Shell sign-in: the browser sheet hands the app back here. Outside a shell this does nothing.
   void initShellSignIn((signedIn) => {
-    if (signedIn) {
-      window.dispatchEvent(new Event(RETRY_HELD_EVENT))
-      homeWays.resumeShared?.()
-    }
+    if (signedIn) window.dispatchEvent(new Event(RETRY_HELD_EVENT))
+    if (signedIn) homeWays.resumeShared?.()
     void renderFtueStatus(document.getElementById('ftue-status'), fetch, signedIn ? undefined : SIGN_IN_FAILED)
     void homeScreen?.refresh()
     void refreshAccountState()

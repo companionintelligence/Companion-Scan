@@ -512,9 +512,9 @@ test('warmup before both taps can supply a fresh sync pair while the original Pl
   epoch = 2
   await bothMarks(session)
   await session.press('project-calibration-commit')
-  const outcome = await session.result as { calibrationEpoch: number; floorPair: { epoch?: number } }
+  const outcome = await session.result as { calibrationEpoch: number; floorPairEpoch?: number }
   assert.equal(outcome.calibrationEpoch, 1)
-  assert.equal(outcome.floorPair.epoch, 2)
+  assert.equal(outcome.floorPairEpoch, 2)
 })
 
 test('a first visit has four dots hidden from view and the check dot is the one lit once Add a third mark opens the step', async () => {

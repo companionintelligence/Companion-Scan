@@ -22,7 +22,6 @@ interface RoomControls {
   scan(place: Project, room: SharedRoom, photos: boolean): void
   connect(): void
   signIn(): void
-  photos(): boolean
 }
 
 /** No credentials, codes or destination are carried through a sign-in. Refresh them from the active account. */
@@ -119,9 +118,7 @@ export function openSharedRoom(doc: Document, mode: Mode, controls: RoomControls
     const note = setup.directionReceipt ? [] : [line('This server cannot confirm a saved sync point. Check both walks in the editor.')]
     const live = controls.canWalk()
     show(heading([room.projectName, room.areaName ?? room.sessionLabel].join(' · ')), line(setup.origin), tile,
-      ...note, line(controls.photos()
-        ? 'This server can receive photos, tags, tracking and room geometry.'
-        : 'Photo sharing is off. This server can receive tags, tracking and room geometry.'),
+      ...note, line('This server receives tags, tracking and room geometry. Photos require your permission.'),
       ...(live ? [button('Scan this room', () => start(false), 'primary'), instructions()] : []),
       button(live ? 'Use photos instead' : 'Choose photos', () => start(true), live ? 'secondary' : 'primary'),
       line('Photos alone cannot set a measured floor direction.'), back())
