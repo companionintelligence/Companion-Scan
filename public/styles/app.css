@@ -5284,6 +5284,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer #toolbar-project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-viewer #toolbar-spacer { flex: 1 1 0; }
 .page-viewer #find-box { position: relative; flex: 0 100 320px; min-width: 120px; margin-left: 4px; }
+.page-viewer #find-cancel { display: none; }
 .page-viewer .ed-find { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--card); cursor: text; }
 .page-viewer .ed-find:focus-within { outline: 2px solid var(--ring); }
 .page-viewer .ed-find svg { flex: none; color: var(--muted-foreground); }
@@ -5841,13 +5842,32 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
 /* ---- on a phone each is a sheet at the foot of the view, one at a time */
 @media (max-width: 720px) {
   .page-viewer #top-toolbar .ed-bar-word { display: none; }
-  .page-viewer #bar-place { flex: 0 1 auto; max-width: 44vw; padding: 0 0 0 8px; }
+  /* min-width: 0, or a long name is as wide as it runs and pushes Find, More and Share off the screen instead of ending in "..." */
+  .page-viewer #bar-place { flex: 1 1 auto; min-width: 0; max-width: none; padding: 0 0 0 8px; }
   .page-viewer #bar-place > .editor-symbol { display: none; }
-  .page-viewer #find-box { flex: 1 1 120px; min-width: 0; }
+  /* Find is an icon beside More and Share, so the place's name has the row. Used, it takes the whole bar with Cancel beside
+     it, and keeps it while words are in it, because the view stays marked until they're emptied (find-box.ts). */
+  .page-viewer #find-box { flex: none; min-width: 0; margin-left: 0; }
+  .page-viewer #find-box .ed-find { width: 44px; padding: 0; justify-content: center; background: none; cursor: pointer; }
+  .page-viewer #find-box .ed-find svg { color: var(--foreground); }
+  .page-viewer #find-box kbd { display: none; }
+  /* Still there to take the focus a tap on the icon gives it */
+  .page-viewer #find-box .ed-find input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .page-viewer #find-box:is(:focus-within, :has(input:not(:placeholder-shown))) {
+    position: absolute; z-index: 3;
+    inset: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+    display: flex; align-items: center; gap: 4px; background: var(--background);
+  }
+  .page-viewer #find-box:is(:focus-within, :has(input:not(:placeholder-shown))) .ed-find { flex: 1; width: auto; padding: 0 10px; justify-content: flex-start; background: var(--card); cursor: text; }
+  .page-viewer #find-box:is(:focus-within, :has(input:not(:placeholder-shown))) .ed-find svg { color: var(--muted-foreground); }
+  .page-viewer #find-box:is(:focus-within, :has(input:not(:placeholder-shown))) .ed-find input { position: static; width: auto; height: auto; opacity: 1; }
+  .page-viewer #find-box:is(:focus-within, :has(input:not(:placeholder-shown))) #find-cancel { display: inline-flex; width: auto; padding: 0 10px; }
   .page-viewer #toolbar-spacer { display: none; }
   .page-viewer #top-toolbar .ed-btn { width: 44px; padding: 0; }
   .page-viewer #top-toolbar .ed-menu .ed-btn { width: 100%; padding: 0 10px; }
   .page-viewer #top-toolbar .ed-menu, .page-viewer #desk-sheets .fp-sheet { position: fixed; inset: calc(60px + env(safe-area-inset-top)) 12px auto; width: auto; max-width: none; }
+  /* The places and the answers to Find too, which a computer hangs from their left edge. */
+  .page-viewer #top-toolbar :is(#place-menu, #find-box) .ed-menu { left: 12px; right: 12px; }
   /* What a menu leaves free of the view is where a finger closes it. */
   .page-viewer #top-toolbar .ed-menu { max-height: min(50dvh, calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
   .page-viewer #view-dock { inset: auto 8px calc(72px + env(safe-area-inset-bottom)); }

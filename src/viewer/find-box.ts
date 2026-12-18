@@ -125,6 +125,14 @@ export function createFindBox(host: FindBoxHost, doc: Document = document): Find
   })
   // A press on an answer keeps the box's focus, or the answers would be gone before the click.
   pop.addEventListener('pointerdown', (event) => event.preventDefault())
+  // On a phone Find is an icon, and used it takes the whole bar with Cancel beside it (docs/factory/31-editor-opening/0002).
+  // Cancel empties the box and lets it go, as Esc does twice. A click focuses the button in Chrome, which is in the box too.
+  const cancel = doc.getElementById('find-cancel')
+  cancel?.addEventListener('click', () => {
+    clear()
+    input.blur()
+    cancel.blur()
+  })
   doc.addEventListener('keydown', (event) => {
     if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return
     if ((event.target as Element | null)?.closest?.('input, textarea, select, [contenteditable], [role="dialog"], dialog')) return
