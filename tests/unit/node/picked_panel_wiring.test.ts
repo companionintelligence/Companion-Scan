@@ -32,7 +32,7 @@ function viewerMembers(within: string, first: string, next: string): string {
   return stripTypeScriptTypes(`({\n${VIEWER.slice(from, to)}\n})`)
 }
 
-test('Escape that ends a move on a computer is Cancel, and on a phone leaves the thing where it is', () => {
+test('Escape that ends a move is Cancel on a computer. On a phone it leaves the thing where it is', () => {
   const members = viewerMembers('function initMoveMode(', '    changed: (chosen) =>', '\n    said:')
   const ended = (phone: boolean, doing: unknown): string[] => {
     const calls: string[] = []
@@ -87,6 +87,41 @@ test('a move started from a photo opens the photo again on Cancel, as Escape doe
   startMove()
   cancelMove()
   assert.deepEqual(calls, ['end back'], 'one started in the view stays there')
+})
+
+test('Yes on a thing the AI wasn\'t sure of opens the next one of its scan and says when that was the last', async () => {
+  const calls: string[] = []
+  const unsure = (key: string) => ({ key, findings: [{ code: 'object-unsure', severity: 'warning' }] })
+  // The toy was just answered; the box's place was guessed, which Yes doesn't answer; the vase is next.
+  const doubts = [unsure('scan-a:toy-1'), { key: 'scan-a:box-2', findings: [{ code: 'object-position-guessed', severity: 'warning' }] }, unsure('scan-a:vase-3')]
+  const items = [{ source: 'detection', id: 'toy-1', scanId: 'scan-a' }, { source: 'detection', id: 'box-2', scanId: 'scan-a' }, { source: 'detection', id: 'vase-3', scanId: 'scan-a' }]
+  const openNextUnsure = new Function(
+    'objectDoubts', 'inventoryItems', 'world', 'focusItem', 'pickPage', 'say', 'PICKED_COPY',
+    `${viewerFunction('itemTargetId')}${viewerFunction('openNextUnsure')}return openNextUnsure`,
+  )(
+    () => doubts, () => items, { thingObservations: [] }, (item: { id: string }) => calls.push(`focus ${item.id}`),
+    (page: string) => calls.push(`page ${page}`), (said: { message: string }) => calls.push(said.message), PICKED_COPY,
+  ) as (scanId: string, answered: string) => void
+
+  // What the thing's page does with Yes: the name is saved, then the next opens, or why it didn't save is said.
+  const yes = (problem: string | null) => (new Function(
+    'saveThingName', 'node', 'row', 'thing', 'scan', 'sayIfNot', 'openNextUnsure',
+    `return ${viewerMembers('function thingPage(', '      yes: () =>', '\n      rename,')}`,
+  )(
+    async () => problem, null, null, { id: 'toy-1', name: 'Toy', label: 'toy' }, { scanId: 'scan-a' },
+    (said: string | null) => calls.push(`said ${said}`), openNextUnsure,
+  ) as { yes(): void }).yes()
+
+  yes(null)
+  await new Promise((done) => setImmediate(done))
+  assert.deepEqual(calls.splice(0), ['focus vase-3', 'page thing'])
+  doubts.splice(2, 1)
+  yes(null)
+  await new Promise((done) => setImmediate(done))
+  assert.deepEqual(calls.splice(0), [PICKED_COPY.lastAsked])
+  yes('Not saved.')
+  await new Promise((done) => setImmediate(done))
+  assert.deepEqual(calls.splice(0), ['said Not saved.'], 'one that did not save stays open')
 })
 
 test('a Thing removed from its row hides its object in the row\'s scan, as a removal in the view does', async () => {

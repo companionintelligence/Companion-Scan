@@ -62,6 +62,7 @@ export interface PickedView {
 export const PICKED_COPY = {
   close: 'Close',
   isIt: 'The AI isn\'t sure what this is.',
+  lastAsked: 'That was the last question in this scan.',
   move: 'Move',
   photos: 'Photos',
   seeIt: 'See it',

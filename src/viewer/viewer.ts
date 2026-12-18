@@ -8442,6 +8442,18 @@ function checkNextObject(scanId: string): void {
   say({ message: `Check ${next + 1} of ${items.length}: ${itemDisplayLabel(items[next]!)}` })
 }
 
+/** Yes said to a thing the AI wasn't sure of (`answered`): the next one of its scan opens, or the panel says there's none. */
+function openNextUnsure(scanId: string, answered: string): void {
+  const unsure = new Set(objectDoubts(scanId).filter((doubt) => doubt.findings.some((finding) => finding.code === 'object-unsure')).map((doubt) => doubt.key))
+  const next = inventoryItems(scanId).find((item) => unsure.has(`${item.scanId}:${item.id}`) && item.id !== answered && itemTargetId(item) !== answered)
+  if (!next) {
+    say({ message: PICKED_COPY.lastAsked, kind: 'ok' })
+    return
+  }
+  focusItem(next)
+  pickPage('thing')
+}
+
 /** On a phone the sheets cover the view: a button that shows something in it shuts them first. */
 function closeSheets(): void {
   if (!sheetLayout()) return
@@ -10372,7 +10384,11 @@ function thingPage({ node, row }: PickedThing): PickedView {
       notes: node ? String(editor.getTagInfo(node)?.notes ?? editor.getInspectorData(node).notes ?? '') : null,
       editNote: openNoteForm,
       addBrand: node ? openBrand : null,
-      yes: () => void saveThingName({ node, row }, thing.label || thing.name).then(sayIfNot),
+      // Answered: the scan's next thing the AI isn't sure of opens.
+      yes: () => void saveThingName({ node, row }, thing.label || thing.name).then((problem) => {
+        if (problem) sayIfNot(problem)
+        else if (scan) openNextUnsure(scan.scanId, thing.id)
+      }),
       rename,
       remove,
     }),
