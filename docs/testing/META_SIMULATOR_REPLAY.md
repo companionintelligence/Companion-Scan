@@ -61,3 +61,16 @@ node --test tests/unit/node/meta_scene_replay.test.ts
 ```
 
 A successful batch produces `suite.json` and one replay directory per environment. A missing room, stale selection, corrupt image, invalid mesh or receipt mismatch fails the batch. The [regression tests](../../tests/unit/node/meta_scene_replay.test.ts) use generated stereo images, exercise Scan's Brush dataset reader and Quest validators, and check that a failed replay leaves earlier outputs intact.
+
+### Check a tracked room independently of the photo solver
+
+Run the room worker on one replay directory. Supply a new output directory with an existing parent.
+
+```sh
+node scripts/replay-tracked-room.mjs --session "$REPLAY/sess-meta-posed" --room "$REPLAY/room.json" --out "$CHECK"
+node --test tests/unit/server/room_coverage.test.ts tests/unit/node/simulator_surface.test.ts
+```
+
+The local worker uses recorded camera poses, calibrated images and measured geometry. It reopens `room.glb` and checks the texture, triangles and point count before writing `report.json`. Compare the area fractions `photo`, `estimated` and `missing` separately. Two agreeing oblique views can supply estimated colour only. `pairedEstimateFraction` is part of `estimated`. Plane patches require a matching stage mesh and a visible hole within a measured structural outline. A planes-only replay can project photographs onto measured planes but cannot recover unmeasured objects. This check runs without remote jobs or NeRF training and leaves the sparse solver and splat status unchanged.
+
+See [measured geometry tests](../../tests/unit/server/room_coverage.test.ts) and [projection tests](../../tests/unit/node/simulator_surface.test.ts).

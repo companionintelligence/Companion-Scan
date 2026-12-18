@@ -307,3 +307,37 @@ test('masked, missing and opposite-side views cannot supply the colour reference
     assert.equal(s.rgb[0], 205)
   }
 })
+
+test('a steep surface takes only a two-origin colour estimate, never a direct photo or a masked observation', async () => {
+  const at = async (baseline: number, difference: number, masked = false) => {
+    const [face] = nativeFaces(mesh, triangle())
+    const axis = new Vector3(0, 1, 0)
+    const origin = new Vector3(0, 0, -2)
+    const angle = Math.acos(0.42)
+    for (const p of [face.a, face.b, face.c, face.center])
+      p.sub(origin).applyAxisAngle(axis, angle).add(origin)
+    for (const d of [face.du, face.dv, face.normal]) d.applyAxisAngle(axis, angle)
+    face.rows = [[0, 0]]
+    const s = { ...samples([0, 0, -2]), checkPairs: true, pairs: undefined as Uint32Array | undefined }
+    const views = [0, baseline, 0, baseline].map((y) => ({
+      ...camera,
+      cx: 80,
+      cy: 80,
+      fx: 128,
+      fy: 128,
+      w: 160,
+      h: 160,
+      position: [0, y, 0],
+    }))
+    await projectViews([face], s, views, async (_c: object, i: number) => ({
+      pixels: Buffer.alloc(160 * 160 * 3, 130 + (i % 2) * difference),
+      mask: masked && i % 2 ? new Uint8Array(160 * 160).fill(1) : null,
+    }))
+    assert.equal(s.source[0], 0)
+    return s.pairs![0] >>> 24 === 255
+  }
+  assert.equal(await at(0.3, 2), true)
+  assert.equal(await at(0.01, 2), false)
+  assert.equal(await at(0.3, 60), false)
+  assert.equal(await at(0.3, 2, true), false)
+})

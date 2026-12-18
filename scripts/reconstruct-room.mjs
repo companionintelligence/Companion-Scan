@@ -14,6 +14,7 @@ import { fuseRegisteredDepth } from '../server/layers/lidar_layer.ts'
 import { questRoomMesh } from '../server/quest_room.ts'
 import { scenePlanSource } from '../server/floor_plan.ts'
 import { atlas, projectViews, finish, colourFromPoints, depthBuffer, side } from './lib/simulator-surface.mjs'
+import { planePatches } from './lib/room-patches.mjs'
 import { solvedRows } from './lib/room-solved.mjs'
 import { withField } from './lib/embedded-field.mjs'
 import {
@@ -238,7 +239,6 @@ const native =
     : mesh?.indices.length && !tracking.multiple
       ? asFaces(mesh)
       : []
-const faces = native.length ? native : asFaces(planes)
 let depth = null
 if (session && tracking.rows.length) {
   const { cloud } = await fuseRegisteredDepth({ sessionDir: session }, tracking.rows, {
@@ -284,8 +284,14 @@ const temporal = await runTracking({
   rows,
   cameras: allCameras,
 })
-const selected = distributed(allCameras, 144)
+const selected = distributed(allCameras, native.length ? 192 : 144)
+const patches =
+  shared && typeof shared !== 'string' && !tracking.multiple
+    ? planePatches(native, planes.anchors, selected)
+    : []
+const faces = native.length ? native.concat(patches) : asFaces(planes)
 const s = faces.length && selected.length ? atlas(faces) : null
+if (s && tracking.rows.length) s.checkPairs = true
 const cameras = await projectViews(faces, s, selected, async (c) => {
   const bytes = await boundedFile(join(session, c.file), 20 * 1024 ** 2)
   if (hash(bytes) !== c.digest) return null
@@ -313,6 +319,7 @@ let points = depth?.cloud.length
 let kind =
   points === depth && depth ? 'registered depth' : points === field ? 'NeRF' : points ? 'scan' : 'none'
 let photo = 0,
+  pairArea = 0,
   estimated = 0,
   image = null
 if (s && cameras.length) {
@@ -324,6 +331,7 @@ if (s && cameras.length) {
     estimate = colourFromPoints(Float32Array.from(points.cloud), rgba)
   }
   const coverage = finish(faces, s, cameras, estimate, false, true)
+  pairArea = coverage.pairArea
   photo = Math.min(1, coverage.projectedAreaFraction)
   estimated = Math.min(1 - photo, coverage.estimatedAreaFraction)
   if (coverage.observed) {
@@ -349,12 +357,21 @@ if (!faces.length && !points?.cloud.length)
   )
 const summary = {
   version: 1,
-  poseSource: solved[0]?.poseSource ?? mesh?.solver ?? 'capture',
-  scale: solved.length || mesh?.solver ? 'relative' : tracking.scale,
+  // An existing COLMAP GLB is in solver coordinates. It cannot change the
+  // metric frame of a measured surface registered to tracked photographs.
+  poseSource: solved[0]?.poseSource ?? (points === mesh && mesh?.solver ? mesh.solver : 'capture'),
+  scale: solved.length || (points === mesh && mesh?.solver) ? 'relative' : tracking.scale,
   source: native.length ? 'mesh' : faces.length ? 'planes' : points === field ? 'field' : 'points',
   cameras: cameras.length,
   epoch: tracking.epoch,
   triangles: faces.length,
+  surfaceAreaM2:
+    ['metric', 'estimated-metric'].includes(tracking.scale) && !solved.length
+      ? faces.reduce((sum, f) => sum + f.area, 0)
+      : undefined,
+  planePatchTriangles: patches.length,
+  planePatchAreaM2: patches.reduce((sum, f) => sum + f.area, 0),
+  pairedEstimateFraction: pairArea / (faces.reduce((sum, f) => sum + f.area, 0) || 1),
   points: (points?.cloud.length ?? 0) / 3,
   pointSource: solved.length ? kind + ' (relative scale)' : kind,
   photo,
