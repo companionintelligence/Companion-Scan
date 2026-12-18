@@ -256,6 +256,14 @@ export function scanLoadFailureText(message: string): string {
   return `This scan could not be opened: ${withoutAddresses(message)}`
 }
 
+/** What a room's file got back, for the list under a place that didn't open: "the server answered 500." */
+export function openFailureWhy(message: string): string {
+  const status = /responded with (\d{3})/.exec(message)?.[1]
+  if (status) return `the server answered ${status}.`
+  if (/failed to fetch|load failed|network ?error/i.test(message)) return 'no answer came.'
+  return "its file couldn't be read."
+}
+
 /**
  * What a failed splat load says. SparkJS quotes the whole address it asked for, and that address can carry the access
  * key or a signature, so only the server's status is shown, or the words with any address taken out. `what` names the

@@ -7,7 +7,8 @@
  */
 import type { RoomPhoto } from '../project/room-model.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
-import { findThingIn, nothingCalled, thingsCalled } from '../ui/fp/home-copy.ts'
+import { findThingIn, inRoomsThatOpened, nothingCalled, thingsCalled } from '../ui/fp/home-copy.ts'
+import { roomsDidntOpen } from '../ui/fp/view-copy.ts'
 import { thingThumbs } from '../ui/fp/thing-rows.ts'
 import type { PanelThing } from './home-panel-model.ts'
 
@@ -20,6 +21,8 @@ export interface FoundThing extends PanelThing {
 
 export interface FindBoxHost {
   placeName(): string
+  /** The rooms that didn't open, whose things search can't know: their names. Absent or empty, every room opened. */
+  missing?(): readonly string[]
   /** The place's things these words leave. */
   find(words: string): readonly FoundThing[]
   /** What is looked for now, for the view to mark. Empty when nothing is. */
@@ -69,7 +72,12 @@ export function createFindBox(host: FindBoxHost, doc: Document = document): Find
     at = Math.min(at, Math.max(0, found.length - 1))
     // "2 things called lamp", or with words left out only how many are left.
     const counted = /(^|[\s,])-/.test(asked) ? `${found.length} ${found.length === 1 ? 'thing' : 'things'}` : thingsCalled(found.length, asked)
-    const say = h(doc, 'p', 'ed-say', { role: 'status' }, [found.length > 0 ? counted : nothingCalled(asked, host.placeName())])
+    // Search knows only the rooms that opened, so it says which it couldn't look in (docs/factory/31-editor-opening/0001).
+    const missing = host.missing?.() ?? []
+    const answer = missing.length > 0
+      ? inRoomsThatOpened(found.length > 0 ? counted : null, asked, roomsDidntOpen(missing))
+      : found.length > 0 ? counted : nothingCalled(asked, host.placeName())
+    const say = h(doc, 'p', 'ed-say', { role: 'status' }, [answer])
     const rows = found.map((thing, index) => {
       const row = h(doc, 'div', 'ed-row is-link', { role: 'option', id: `find-answer-${index}`, 'data-thing': thing.id }, [
         h(doc, 'span', 'ed-thumb', {}, [thumbs.thumb(thing)]),
@@ -133,7 +141,9 @@ export function createFindBox(host: FindBoxHost, doc: Document = document): Find
     input.select()
   })
 
-  box.querySelector('label')?.prepend(iconEl(doc, 'search', 18))
+  // viewer.html draws the icon for the first paint.
+  const label = box.querySelector('label')
+  if (label && !label.querySelector('svg')) label.prepend(iconEl(doc, 'search', 18))
   const refresh = (): void => {
     const asks = findThingIn(host.placeName())
     if (input.placeholder !== asks) {

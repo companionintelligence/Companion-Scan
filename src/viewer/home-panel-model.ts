@@ -103,6 +103,8 @@ export const PANEL_COPY = {
   sure: 'Sure',
   noNotes: 'No notes yet.',
   noPhotos: 'No photos.',
+  /** A room none of whose scans could be drawn, under its name in the list. */
+  didntOpen: "Didn't open in 3D.",
 } as const
 
 /** Under "No rooms yet": how the plan fills, to somebody who may scan, and what fills it, to a link that can't. */

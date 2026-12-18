@@ -198,6 +198,13 @@ export class FakeElement extends FakeNode {
     this.attributes.delete(name)
   }
 
+  toggleAttribute(name: string, force?: boolean): boolean {
+    const on = force ?? !this.hasAttribute(name)
+    if (on) this.setAttribute(name, '')
+    else this.removeAttribute(name)
+    return on
+  }
+
   get id(): string {
     return this.getAttribute('id') ?? ''
   }

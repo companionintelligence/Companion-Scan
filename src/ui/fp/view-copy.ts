@@ -94,6 +94,27 @@ export function roomDidntOpen(room: string): string {
   return `${room} didn't open in 3D.`
 }
 
+/** Rooms that didn't open, named together: "Kitchen and Office didn't open in 3D." */
+export function roomsDidntOpen(rooms: readonly string[]): string {
+  const named = rooms.length > 1 ? `${rooms.slice(0, -1).join(', ')} and ${rooms.at(-1)}` : rooms[0] ?? ''
+  return roomDidntOpen(named)
+}
+
+// ── The editor opening a place (docs/factory/31-editor-opening/0001) ─────────
+
+/** Under the rooms when the place has taken 10 seconds. The phone app says the same, ending "on this phone". */
+export const STILL_OPENING = 'Still opening. Big rooms take longer over a slow connection.'
+
+/** A place with more rooms than its view can name counts them in: "12 of 30 rooms in." */
+export function roomsIn(done: number, of: number): string {
+  return `${done} of ${of} ${of === 1 ? 'room' : 'rooms'} in.`
+}
+
+/** Under "Maple House didn't open in 3D." when none came: "None of its 4 rooms arrived." */
+export function noneArrived(rooms: number): string {
+  return rooms === 1 ? "Its room didn't arrive." : `None of its ${rooms} rooms arrived.`
+}
+
 /** A19: the count bubble's name, "7 things here". */
 export function thingsHere(count: number): string {
   return `${count} ${count === 1 ? 'thing' : 'things'} here`
@@ -262,7 +283,12 @@ function count(n: number, one: string, many: string): string {
 /** Opening: Opening Home in 3D. 3 rooms, 35 things. Things not known leave the count of things out. */
 export function openingPlace(place: string, rooms: number, things: number | null): string {
   const what = things === null ? `${count(rooms, 'room', 'rooms')}.` : `${count(rooms, 'room', 'rooms')}, ${count(things, 'thing', 'things')}.`
-  return `Opening ${place} in 3D. ${what}`
+  return `${openingNamed(place)} ${what}`
+}
+
+/** A place switched to, before its record says how many rooms it has: Opening Lake cabin in 3D. */
+export function openingNamed(place: string): string {
+  return `Opening ${place} in 3D.`
 }
 
 /** A room not drawn: Bedroom isn't lined up, so it isn't shown. */

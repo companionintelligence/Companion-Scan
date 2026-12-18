@@ -385,15 +385,20 @@ function placeSwitch(dotColour: string) {
     let scanToPickAgain, selectedTransformTarget, picked, shapesBefore = true
     const tickedScans = new Set(), moveMode = null, geoMap = { close() {} }, letGoOfMove = () => {}, loadWorldProject = () => {}
     const setLayerVisible = (type, on) => { globalLayerVisible[type] = on }
+    // The place switched to is named at once and lists nothing of the one left (docs/factory/31-editor-opening/0001).
+    const knownProjects = [{ projectId: 'p2', name: 'Lake cabin' }], said = {}, findBox = null, refreshPanel = () => {}
+    let currentProject = { projectId: 'p1', name: 'Maple House' }, placeRead = 'p1'
+    const homePanelHost = { placeName: () => currentProject?.name ?? 'Home' }
+    const setText = (id, text) => { said[id] = text }
     ${viewerFunction('openPlace')}
-    return { openPlace, layers: globalLayerVisible, shapesBefore: () => shapesBefore }`,
+    return { openPlace, layers: globalLayerVisible, shapesBefore: () => shapesBefore, said, read: () => placeRead }`,
   )(LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT, { body: { classList: { remove: (name: string) => body.delete(name) } } }, dotColour) as
-    { openPlace(projectId: string): void, layers: Record<string, boolean>, shapesBefore(): boolean }
+    { openPlace(projectId: string): void, layers: Record<string, boolean>, shapesBefore(): boolean, said: Record<string, string>, read(): string | null }
   // What the last place had on: its path, its photos' positions, its floors, the things' shapes and its anchors. Names off.
   for (const type of ['cameraPath', 'cameraFrustums', 'rgbFrames', 'floor', 'detections', 'anchor']) opened.layers[type] = true
   opened.layers['labels'] = false
   opened.openPlace('p2')
-  return { layers: opened.layers, namesOff: body.has('room-view-no-names'), shapesBefore: opened.shapesBefore() }
+  return { layers: opened.layers, namesOff: body.has('room-view-no-names'), shapesBefore: opened.shapesBefore(), named: opened.said['toolbar-project-name'], read: opened.read() }
 }
 
 test('each place opens calm, whatever the last one had switched on', () => {
@@ -403,6 +408,8 @@ test('each place opens calm, whatever the last one had switched on', () => {
     [false, false, false, false, false, false, true, true, true])
   assert.equal(namesOff, false, 'the things have their names')
   assert.equal(shapesBefore, false)
+  // The bar names the place picked while it opens. The panel waits for its record rather than list the last one's rooms.
+  assert.deepEqual([placeSwitch('own').named, placeSwitch('own').read], ['Lake cabin', null])
   // Dots coloured by kind keep the things' shapes they colour (Show's setColour).
   assert.equal(placeSwitch('kind').layers['detections'], true)
   // The grid is left as it was from place to place: initWorldScene keeps it for the next scene.
