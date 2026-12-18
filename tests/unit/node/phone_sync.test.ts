@@ -179,3 +179,34 @@ test('a refitted floor prompts a check but never drops a previously saved tag on
   assert.equal(r.flow.placed(), true)
   assert.equal(r.tags.size, 1)
 })
+
+for (const engine of ['arkit', 'arcore'] as const) {
+  test(engine + ' keeps a lost tag editable through Cancel and replaces only that tag after a new direction', async () => {
+    const r = rig(engine)
+    r.flow.arm()
+    await r.tap(first)
+    await r.tap(next)
+    const oldKey = [...r.tags.keys()][0]!
+    r.shift()
+    r.flow.reset()
+    r.flow.reset()
+    r.scene.onPlanes({ timestamp: 17, planes: [{
+      id: 'floor', type: 'HORIZONTAL_UPWARD_FACING', position: [0, -1.6, 0], rotation: [0, 0, 0, 1], polygon,
+    }] }, 4)
+    assert.equal(r.flow.placed(), false)
+    assert.equal(r.flow.preview(), null)
+    assert.equal(r.room().syncAnchor, undefined)
+    r.flow.arm()
+    await r.tap(next)
+    r.flow.disarm()
+    assert.equal(r.tags.has(oldKey), true)
+    assert.equal(r.flow.lost, true)
+    r.flow.arm()
+    await r.tap(next)
+    await r.tap(first)
+    assert.equal(r.tags.has(oldKey), false)
+    assert.equal(r.tags.size, 1)
+    assert.equal(r.room().syncAnchor?.epoch, 4)
+    assert.equal(r.room().syncAnchor?.forward.x, -1)
+  })
+}

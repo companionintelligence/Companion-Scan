@@ -29,8 +29,12 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
     deps.hint(null)
   }
 
+  function currentTag() {
+    return saved && saved.scene === deps.scene() && deps.hasTag(saved.key) ? saved.key : null
+  }
+
   function placed() {
-    return !!saved && saved.scene === deps.scene() && deps.hasTag(saved.key)
+    return !lost && currentTag() !== null
   }
 
   function adopt(scene: SceneCapability, key: string, mark?: FloorMark) {
@@ -44,7 +48,10 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
       lost = true
       deps.toast('Tracking changed. Set the sync point again.')
     }
-    saved = null
+    // Keep only the editable tag's identity across a reset. A canceled
+    // replacement leaves it alone, a confirmed one retires it.
+    if (saved && currentTag() !== null) delete saved.mark
+    else saved = null
     disarm()
   }
 
@@ -99,7 +106,7 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
         return
       }
       if ('refused' in result) return hint(result.refused)
-      const previous = placed() ? saved?.key : null
+      const previous = currentTag()
       rememberFloorMark(scene, mark)
       adopt(scene, result.key, mark)
       disarm()
