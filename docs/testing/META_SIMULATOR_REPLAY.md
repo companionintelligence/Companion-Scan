@@ -74,3 +74,25 @@ node --test tests/unit/server/room_coverage.test.ts tests/unit/node/simulator_su
 The local worker uses recorded camera poses, calibrated images and measured geometry. It reopens `room.glb` and checks the texture, triangles and point count before writing `report.json`. Compare the area fractions `photo`, `estimated` and `missing` separately. Two agreeing oblique views can supply estimated colour only. `pairedEstimateFraction` is part of `estimated`. Plane patches require a matching stage mesh and a visible hole within a measured structural outline. A planes-only replay can project photographs onto measured planes but cannot recover unmeasured objects. This check runs without remote jobs or NeRF training and leaves the sparse solver and splat status unchanged.
 
 See [measured geometry tests](../../tests/unit/server/room_coverage.test.ts) and [projection tests](../../tests/unit/node/simulator_surface.test.ts).
+
+### Combine two measured passes
+
+Use two independently exported Meta simulator sessions of the same static room.
+Choose the pass with the preferred measured mesh as the fixed input. Supply an
+unused output directory outside both inputs.
+
+```sh
+node scripts/combine-tracked-rooms.mjs --fixed "$FIRST" --moving "$SECOND" --out "$FUSED"
+node --test tests/unit/server/combine_tracked_rooms.test.ts
+```
+
+Both inputs must have one tracking epoch each. The worker checks the camera
+poses, lenses and left-image digests against their own replay references.
+Ambiguous plans need a valid `syncAnchor` in both room records marking the
+same floor point and heading. Keep the two sessions within 192 total photos
+for a native mesh or 144 for planes only. The fixed geometry and the accepted
+photographs produce one textured `room.glb`. Check the transform, alignment
+error and accepted view counts in `report.json`. This is a static simulator
+texture replay. Its camera order does not describe movement between walks.
+
+See [the alignment and replay checks](../../tests/unit/server/combine_tracked_rooms.test.ts).
