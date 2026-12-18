@@ -75,6 +75,10 @@ for (const size of WINDOWS) {
       await row(page, 'Desk', 'things').click()
       await expect(page.locator('#sidebar'), 'a pick puts it away').toBeHidden()
       await expect(page.locator('#room-here-name')).toHaveText('Living room')
+      await page.locator('#home-rail button', { hasText: 'Scans' }).click()
+      await expect(page.locator('#sidebar')).toHaveClass(/is-over/)
+      await page.locator('#tab-scans .scan-item').first().click()
+      await expect(page.locator('#sidebar'), 'and so does a scan').toBeHidden()
 
       await page.locator('#home-rail button', { hasText: 'Notes' }).click()
       await button(page).click()

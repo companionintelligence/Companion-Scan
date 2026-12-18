@@ -9038,7 +9038,11 @@ const photoInventory = createPhotoInventory({
   photoUrl: (rgbUrl) => signedMediaUrl(rgbUrl, accessToken, 'folder'),
   canEdit: () => true,
   pickedId: () => (pickedPage() === 'thing' && selectedTransformTarget ? stableObjectId(selectedTransformTarget) : null),
-  chosen: dropPicked,
+  chosen: () => {
+    // The panel over the view would lie over the photo.
+    panels.letGo()
+    dropPicked()
+  },
   openThing: (node) => selectEditableObject(node),
   compare(scanId, frame, stage) {
     const loaded = loadedScans.get(scanId)
@@ -10268,6 +10272,8 @@ function pickPage(page: Picked, sheet = false): void {
 function openScan(scanId: string, focus = true): void {
   endMove('back')
   photoInventory.close()
+  // A list opened over the view goes once something is picked from it.
+  panels.letGo()
   openedRow = null
   selectScan(scanId, false)
   pickPage('scan', true)

@@ -113,3 +113,13 @@ test("a room's More offers Download once its scan is built, whether or not the v
   assert.equal(scanBuilt({ scanId: 'w', status: 'processing' } as ScanManifest, []), true)
   assert.equal(scanBuilt({ scanId: 'v', source: 'video-ingest', status: 'processing' } as ScanManifest, []), false)
 })
+
+test('a list opened over the view goes once a scan or a photo is picked from it, as it does for a thing', () => {
+  const open = functionBody(viewer, '\nfunction openScan(')
+  const go = open.indexOf('panels.letGo()')
+  assert.ok(go >= 0 && go < open.indexOf("pickPage('scan', true)"), 'before the scan page opens')
+  // A photo card tells the editor it was chosen, and the panel over the view would lie over the photo.
+  assert.match(read('src/viewer/photo-inventory.ts'), /card\.addEventListener\('click', \(\) => \{\s*host\.chosen\(\)/)
+  assert.match(viewer, /chosen: \(\) => \{\s*\/\/[^\n]*\n\s*panels\.letGo\(\)\s*dropPicked\(\)/)
+  assert.match(functionBody(viewer, '\nfunction openThingRow('), /panels\.letGo\(\)/)
+})
