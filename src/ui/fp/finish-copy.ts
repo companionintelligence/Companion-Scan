@@ -158,7 +158,7 @@ export function tooBigLine(server: string): string {
 
 /** A17f's line at the top of the page. */
 export function outboxIntro(server: string): string {
-  return `A scan stays on this phone until ${server} has it. It's sent again when it can be. Nothing here is deleted unless you delete it.`
+  return `Current server is ${server}. Each scan waits on this phone for its original server and account. You can delete a local copy here.`
 }
 
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']

@@ -127,7 +127,7 @@ import { createPhotoPreview } from './inference/preview.ts'
 import { finishAfterPhotos } from './capture/photo-finish.ts'
 import { openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
 import type { WalkKind } from './ui/fp/room-name.ts'
-import { openScansOnPhone, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
+import { destinationHold, openScansOnPhone, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
 import { fpFootprint, type FootprintRoom } from './ui/fp/footprint.ts'
 import { SETTINGS_COPY } from './ui/fp/settings-copy.ts'
 import { cantReach } from './ui/fp/share-copy.ts'
@@ -3167,7 +3167,7 @@ async function main() {
     if (outcome === 'queued' && !(row && rowRefused(row))) {
       const remember = (): void => rememberSave(end, 'queued', true)
       remember()
-      sheet.ended({ kind: 'offline', name: roomToOpen(end), server, signIn: savedScanNeedsSignIn, open: () => { void goHome(end, remember) } })
+      sheet.ended({ kind: 'offline', name: roomToOpen(end), server, signIn: savedScanNeedsSignIn, hold: destinationHold(row), open: () => { void goHome(end, remember) } })
       return
     }
     if (outcome === 'queued') rememberSave(end, 'queued', false)
@@ -3218,7 +3218,7 @@ async function main() {
     const remember = (): void => rememberSave(end, 'queued', true)
     remember()
     end.sheet.onLeave(() => { void goHome(end, remember) })
-    end.sheet.ended({ kind: 'offline', name: roomToOpen(end), server: end.server ?? '', signIn: after.reason === SIGN_IN_WAIT, open: () => { void goHome(end, remember) } })
+    end.sheet.ended({ kind: 'offline', name: roomToOpen(end), server: end.server ?? '', signIn: after.reason === SIGN_IN_WAIT, hold: destinationHold(after), open: () => { void goHome(end, remember) } })
   }
 
   /** Keep the scan open after a save that kept nothing: the walk goes on as it was. */

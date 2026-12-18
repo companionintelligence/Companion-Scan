@@ -53,3 +53,20 @@ and reuses the stored input. A concurrent retry or a newer attempt blocks a
 second run. Retry does not synthesize a missing point or reinstate deleted
 photos. See the [signed-in server tests](../tests/unit/server/capture_rooms.test.ts)
 and [tracking tests](../tests/unit/server/phone_sync.test.ts).
+
+## Switch servers or accounts
+
+Finish sending a walk before switching. The phone and web scan outbox bind
+a room model to the original server and verified account at walk start. The
+outbox checks them again before sending the GLB or creating its room. A signed-in
+server checks the account again on receipt. Redirects are refused.
+
+In **Scans on this phone**, a waiting model can resume after you return to its
+original server and account. An older local model with no verified destination
+stays on the device. Changing accounts will not assign it a new destination.
+Keep that local copy. These checks cover the model outbox and its room update.
+Streaming keyframes use their own session and upload path.
+
+See the [account switch tests](../tests/unit/node/scan_destination.test.ts),
+[queued upload tests](../tests/unit/node/scan_outbox.test.ts) and
+[write precondition tests](../tests/unit/server/scan_destination.test.ts).

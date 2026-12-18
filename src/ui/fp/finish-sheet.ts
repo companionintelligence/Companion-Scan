@@ -102,7 +102,7 @@ export interface FinishDeps {
 
 /** How a save ended, when it didn't end on the server. */
 export type SaveEnding =
-  | { kind: 'offline', name: string, server: string, signIn: boolean, open(): void }
+  | { kind: 'offline', name: string, server: string, signIn: boolean, hold?: string | null, open(): void }
   | { kind: 'kept-model', name: string, open(): void }
   | { kind: 'refused', server: string, tooBig: boolean, details: string | null, tryAgain: (() => void) | null, scans(): void }
   | { kind: 'no-copy', server: string | null, tryAgain(): void, keepOpen(): void }
@@ -448,7 +448,7 @@ function handle(
         case 'kept-model': {
           title.textContent = xrEnded ? 'Saved on this headset' : FINISH_COPY.savedOnPhone
           show(note(doc, ending.kind === 'offline'
-            ? goesLater(ending.server, ending.signIn)
+            ? ending.hold ?? goesLater(ending.server, ending.signIn)
             : xrEnded ? 'Find your saved model on Home.' : 'Find your saved model on Home under “3D models on this phone”.', 'fp-finish-state-line'))
           title.prepend(iconEl(doc, 'cloud-off', 20))
           setPinned([fpButton(doc, { label: openRoom(ending.name), kind: 'primary', block: true, onClick: ending.open })])

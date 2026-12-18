@@ -1031,7 +1031,7 @@ app.use(
     // MCP-Protocol-Version: the "Connect an AI agent" page tests /api/mcp as an agent would, with the header an agent
     // sends after initialize. In the app the page's origin is not the server's, so the header has to be allowed here.
     // Idempotency-Key: a native shell names its scan upload with it from another origin (src/capture/scan-outbox-page.ts).
-    allowHeaders: ['Content-Type', 'Authorization', 'MCP-Protocol-Version', 'Idempotency-Key'],
+    allowHeaders: ['Content-Type', 'Authorization', 'MCP-Protocol-Version', 'Idempotency-Key', 'X-Scan-Owner'],
     exposeHeaders: ['X-Scan-Engine','X-Inference-Ms'],
     credentials: true,
   }),
@@ -1429,6 +1429,21 @@ app.post('/client-logs', async (c) => {
 
 // ── Scan file storage ─────────────────────────────────────────────────────────
 
+// The queue can check an account just before a cookie changes in a different
+// tab. This optional precondition can only reject a write. The session guard
+// and the verified owner of this request still decide who may write.
+function destinationMatches(c: Context, owner: ScanOwner | null): boolean {
+  const expected = c.req.header('X-Scan-Owner')
+  if (expected === undefined) return true
+  if (expected === 'none') return !SESSION_GUARD_ON && owner === null
+  if (!owner || !expected || expected.length > 6144) return false
+  try {
+    return decodeURIComponent(expected) === owner.sub
+  } catch {
+    return false
+  }
+}
+
 /** The uploads stored with an Idempotency-Key lately, so that a retry of one is not stored twice. */
 const scanUploads = new ScanUploadReplays()
 
@@ -1449,6 +1464,7 @@ app.post('/upload-scan', async (c) => {
   console.log('[server] /upload-scan route triggered')
   // Read before the upload, which can outlast a Portal token of an hour (LOGIN-08).
   const owner = await requestOwner(c)
+  if (!destinationMatches(c, owner)) return c.json({ error: 'Return to the original scan account.' }, 403)
   const form = await readFormDataCapped(c.req.raw, UPLOAD_MAX_SCAN_BYTES)
   if (!form) return c.json({ error: `scan exceeds ${UPLOAD_MAX_SCAN_BYTES} bytes`, maxBytes: UPLOAD_MAX_SCAN_BYTES }, 413)
   const file = form.get('file')
@@ -10306,6 +10322,9 @@ app.patch('/projects/:id/scans/:scanId', async (c) => {
 })
 
 app.put('/projects/:id', async (c) => {
+  if (c.req.header('X-Scan-Owner') !== undefined && !destinationMatches(c, await requestOwner(c))) {
+    return c.json({ error: 'Return to the original scan account.' }, 403)
+  }
   const id = c.req.param('id')
   const raw = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES)
   if (raw === null) return c.json({ error: 'Place is too large' }, 413)
