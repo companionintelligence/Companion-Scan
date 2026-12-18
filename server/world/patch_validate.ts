@@ -295,6 +295,8 @@ export function namesAScanRoot(scans: ReadonlyArray<Pick<ScanManifest, 'scanId' 
 
 /** What the sidecar and the manifest say when an upload's transform was set aside. */
 export interface SanitisedUpload {
+  /** Report only an explicitly supplied native phone mark. Never infer one from a label or a placement. */
+  syncPointStatus?: 'saved' | 'rejected'
   /** The text to write as the scan's sidecar: the phone's own text, unless its transform was set aside. */
   metadata: string
   /** Why the transform was set aside, in plain words, or null when it was not. */
@@ -361,11 +363,14 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { metadata: '{}', rejected: null }
 
   const meta = parsed as Record<string, unknown>
+  const graph = meta.sceneGraph as Record<string, unknown> | null
+  const marked = (graph?.source === 'arkit' || graph?.source === 'arcore') && Object.hasOwn(graph, 'syncAnchor')
   const stale = stalePhoneSync(meta)
+  const receipt: Pick<SanitisedUpload, 'syncPointStatus'> = marked ? { syncPointStatus: stale ? 'rejected' : 'saved' } : {}
   if (stale) delete (meta.sceneGraph as Record<string, unknown>).syncAnchor
   const claimedFlag = 'projectTransformRejected' in meta
   delete meta['projectTransformRejected']
-  const unchanged = (): SanitisedUpload => ({ metadata: claimedFlag || stale ? JSON.stringify(meta) : raw, rejected: null })
+  const unchanged = (): SanitisedUpload => ({ ...receipt, metadata: claimedFlag || stale ? JSON.stringify(meta) : raw, rejected: null })
 
   const candidate = meta['projectTransform']
   if (candidate === undefined || candidate === null) return unchanged()
@@ -378,7 +383,7 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
   meta['calibrationStatus'] = 'uncalibrated'
   meta['calibration'] = null
   meta['projectTransformRejected'] = { reason: check.reason, message: check.message, original }
-  return { metadata: JSON.stringify(meta, null, 2), rejected: check.message }
+  return { ...receipt, metadata: JSON.stringify(meta, null, 2), rejected: check.message }
 }
 
 /** The reason a sidecar's transform was set aside, in plain words, or undefined when it was not. */

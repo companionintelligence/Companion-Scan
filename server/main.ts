@@ -1121,6 +1121,8 @@ function firstPathPart(path: string, prefix: string): string | null {
 app.get('/health', (c) => c.json({
   status: 'ok',
   version: PACKAGE_VERSION,
+  // Public protocol support only. Nothing about a particular room, account or pool.
+  captureProtocol: { syncPointReceipt: 1, questRoom: 'companion-scan-room-v1' },
   model: engine.modelId,
   modelReady: modelLoaded,
   mode: engine.mode,
@@ -1589,6 +1591,7 @@ app.post('/upload-scan', async (c) => {
       job: job.jobId,
       ...(replacementId ? { replaced: true, replacementId } : {}),
       ...(projectTransformRejected ? { projectTransformRejected } : {}),
+      ...(sanitised?.syncPointStatus ? { syncPointStatus: sanitised.syncPointStatus } : {}),
       ...(roomPlanFile ? { roomPlan: roomPlanFile } : {}),
       ...(roomPlanRejected ? { roomPlanRejected } : {}),
     }
@@ -2991,6 +2994,9 @@ app.post('/sessions/:id/finalize', async (c) => {
     let planJob: WorldJob | null = null
     let roomPlaneStatus: RoomStatus = 'no-scan'
     let roomPlaneCount = 0
+    // A valid floor can survive a rejected mark. Only confirm the mark after the sidecar write or identical replay.
+    const sentSyncPoint = quest && body.room !== null && typeof body.room === 'object' && Object.hasOwn(body.room, 'syncAnchor')
+    let savedSyncPoint = false
     const rawMesh = (body.room as { mesh?: unknown } | null | undefined)?.mesh
     let roomMeshStatus: RoomStatus | undefined
     if (wantsSessionScan) {
@@ -3023,6 +3029,7 @@ app.post('/sessions/:id/finalize', async (c) => {
             if (previous.sceneGraph === undefined || attach) {
               await writeJsonAtomic(scanMetaPath(scan.filename), { ...previous, sceneGraph: room, ...(attach ? { roomMesh: mesh } : {}) })
             }
+            savedSyncPoint = room.syncAnchor !== undefined
             roomPlaneCount = room.planes.length
             roomPlaneStatus = 'saved'
             // The plan is in metres already. It must also run for a short or unsolved walk.
@@ -3096,6 +3103,7 @@ app.post('/sessions/:id/finalize', async (c) => {
     broadcast({ type: EVENT.SESSION_FINALIZED, sessionId, keyframeCount, glbFilename }, broadcastScope)
     return c.json(wantsRoom ? {
       ...record, roomPlaneCount, roomPlaneStatus,
+      ...(sentSyncPoint ? { syncPointStatus: savedSyncPoint ? 'saved' : 'rejected' } : {}),
       ...(rawMesh !== undefined ? { roomMeshStatus: roomMeshStatus ?? roomPlaneStatus } : {}),
     } : record)
   })
