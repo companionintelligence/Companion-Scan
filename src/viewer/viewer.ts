@@ -1273,6 +1273,8 @@ function startRenderLoop(): void {
       spaceViews.tick(camera.position)
       updatePointCloudLOD()
       mapPlane.frame()
+      // Plan's walls stay on a scan that is being moved or lined up.
+      if (planOn) planView.frame()
       renderer.render(scene, camera)
       sceneAuthoring.frame(camera)
       updateLabels()
@@ -2847,6 +2849,9 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
   })
   // Under Show's "Newest" a room's newer scan takes the place of the one drawn until now.
   if (scanChoice === 'newest' && !previous?.loaded) drawChosenScans()
+  // The model dots and the trained splat Show put under the root this replaces, or before there was one, move to it.
+  standModelDots(scan.scanId)
+  standSplat(scan, scanSplatLayers.get(scan.scanId) ?? null)
 
   editor.setScene(scene!)
   editor.setMode(editor.mode)
@@ -3829,7 +3834,10 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
 /** The scan's LingBot-Map dots and path, read once and put in the scene. Null when none were made. */
 async function loadModelDots(scan: ScanManifest): Promise<LingBotMapOverlay | null> {
   const here = lingbotOverlays.get(scan.scanId)
-  if (here) return here
+  if (here) {
+    standModelDots(scan.scanId)
+    return here
+  }
   const gen = worldGen
   const overlay = await fetchLingBotMapArtifacts(scan, (url) => fetch(withAccessToken(url)))
   if (!overlay) return null
@@ -3843,9 +3851,20 @@ async function loadModelDots(scan: ScanManifest): Promise<LingBotMapOverlay | nu
   lingbotOverlays.set(scan.scanId, overlay)
   overlay.pointsGroup.visible = lingbotShowPoints
   overlay.pathGroup.visible = lingbotShowPath
-  loadedScans.get(scan.scanId)?.root.add(overlay.pointsGroup, overlay.pathGroup)
+  standModelDots(scan.scanId)
   applyLayerVisibility()
   return overlay
+}
+
+/**
+ * Puts a scan's model dots under its root as it is now. Show can read them before the scan's 3D file has come, and the
+ * root that file brings replaces the one they were under (integrateScanRoot).
+ */
+function standModelDots(scanId: string): void {
+  const overlay = lingbotOverlays.get(scanId)
+  const loaded = loadedScans.get(scanId)
+  if (!overlay || !loaded || overlay.pointsGroup.parent === loaded.root) return
+  loaded.root.add(overlay.pointsGroup, overlay.pathGroup)
 }
 
 async function refreshLingBotMapPanel(scanId: string): Promise<void> {
@@ -7646,6 +7665,11 @@ document.getElementById('splat-layer-toggle')?.addEventListener('change', (e) =>
   // Asked for, the trained splat takes the place of the selected scan's Scan layers splat.
   if (on && selectedScanId) scanLayers.hideSplats(selectedScanId)
   setScanSplatVisible(on)
+  // Photo-real hid the dots of each room with a splat. With the splats hidden, the dots come back.
+  if (!on && photoRealAlone) {
+    photoRealAlone = false
+    applyLayerVisibility()
+  }
 })
 document.getElementById('splat-detect-toggle')?.addEventListener('change', (e) => {
   setScanDetectVisible((e.target as HTMLInputElement).checked)
@@ -8086,10 +8110,10 @@ const showHost: ShowHost = {
     list: (world?.scans ?? []).map((scan) => ({ id: scan.scanId, words: `${roomNameOf(scan)}, ${scanTitle(scan)}`, on: tickedScans.has(scan.scanId) })),
   }),
   setScans(choice) {
-    // Ticking starts from what is drawn now.
-    if (choice === 'ticked') {
+    // Ticking starts from what Show lets through now, with the scans still loading and those on other floors.
+    if (choice === 'ticked' && scanChoice !== 'ticked') {
       tickedScans.clear()
-      for (const scan of drawnScans()) tickedScans.add(scan.scanId)
+      for (const scan of world?.scans ?? []) if (scanChosen(scan)) tickedScans.add(scan.scanId)
     }
     scanChoice = choice
     drawChosenScans()
