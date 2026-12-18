@@ -1672,7 +1672,7 @@ async function loadWorldProject(): Promise<void> {
       else if (newest) selectScan(newest.scanId, true)
       else fitCamera(worldGroup)
       roomReady()
-      deskReady()
+      deskReady(asked)
       lineUpReady()
     } else {
       showPlaceholder('Nothing could be drawn', 'Open Scans to see what each scan is waiting for, or which one failed.', { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() })
@@ -2929,6 +2929,12 @@ function upgradeSemanticMeshes(root: THREE.Object3D, scanId: string): void {
       continue
     }
 
+    // The editor keeps a thing's box, a captured one too, for picking until Shapes of things is on or it is picked.
+    if (DESK_ON) {
+      drawThing(node, shapeDrawn(lod))
+      drawThing(lod, shapeDrawn(lod))
+    }
+
     // Keep the same LOD edit target and its saved overrides, but never swap a captured
     // texture for a generic model as the camera gets closer.
     if (hasCaptureTexture(mesh)) {
@@ -2939,10 +2945,7 @@ function upgradeSemanticMeshes(root: THREE.Object3D, scanId: string): void {
     const medium = createMediumPolyAsset(label)
     medium.userData = lod.userData
     lod.addLevel(medium, 4)
-    if (DESK_ON) {
-      drawThing(node, shapeDrawn(lod))
-      drawThing(lod, shapeDrawn(lod))
-    }
+    if (DESK_ON) drawThing(medium, shapeDrawn(lod))
 
     void loadSemanticAsset(label).then((high) => {
       high.userData = lod.userData
@@ -6727,6 +6730,8 @@ function layerFacts(): LayerFacts {
 // ─── Layer visibility ────────────────────────────────────────────────────────
 
 function applyLayerVisibility(): void {
+  // A thing hidden, shown again or left out by Find a thing changes which five are named (decorateRoomChips).
+  marksStale = true
   spaceViews.unwind()
   // Dots hide the wires of the surfaces behind them.
   const dots = editor.mode !== 'wireframe'
@@ -6782,7 +6787,7 @@ function applyLayerVisibility(): void {
 function setLayerVisible(type: LayerType, visible: boolean): void {
   globalLayerVisible[type] = visible
   if (DESK_ON && type === 'detections') {
-    for (const label of labels) if (label.target) drawThing(label.target, shapeDrawn(label.target))
+    for (const label of labels) if (label.target) drawShapeOf(label)
   }
   applyLayerVisibility()
 }
@@ -9334,7 +9339,15 @@ function tileGroup(tiles: RoomTiles): THREE.Group {
 function decorateRoomChips(): void {
   marksStale = false
   const groups = new Map<string, Array<{ id: string, size: number, confidence?: number, label: Label3D, unsure: boolean }>>()
-  const rooms = DESK_ON ? new Set(homeRooms().map((room) => room.id)) : null
+  // In the editor a room is the scans that show where it is (roomStandsOn), the ones thingMarked marks while the view is in
+  // it. A scan that lies beside its room has its own five names.
+  const standsOn = DESK_ON
+    ? new Map(viewRooms().flatMap(({ room, scanIds }) => roomStandsOn(scanIds).map((scanId) => [scanId, room.id] as const)))
+    : null
+  if (standsOn) {
+    deskRoomScans.clear()
+    for (const [scanId, roomId] of standsOn) if (roomId === homePicked) deskRoomScans.add(scanId)
+  }
   for (const label of labels) {
     const target = label.target ?? (DESK_ON ? undefined : label.object)
     if (!target || (!DESK_ON && label.scanId && !roomScanIds.has(label.scanId))) continue
@@ -9345,15 +9358,17 @@ function decorateRoomChips(): void {
     const unsure = viewThingUnsure({ confidence: data.confidence, named, byHand: data.origin === 'user' })
     const fresh = label.el.dataset['roomThing'] === undefined
     // The five biggest are named: of the phone's room, or of each room in the editor.
-    const scan = rooms && label.scanId ? loadedScans.get(label.scanId)?.manifest : undefined
-    const group = rooms && scan ? homeRoomOf(scan, rooms) : ''
+    const group = standsOn && label.scanId ? standsOn.get(label.scanId) ?? `scan:${label.scanId}` : ''
     if (!groups.has(group)) groups.set(group, [])
     groups.get(group)!.push({ id: label.el.dataset['roomThing'] ?? (label.el.dataset['roomThing'] = String(markCount++)), size, confidence: data.confidence, label, unsure })
     // A finger's tap goes through the canvas (openRoomMarkAt). This is a screen reader's.
     if (fresh) label.el.addEventListener('click', () => openRoomThing(label))
   }
+  // In the editor a thing taken out, or one Find a thing leaves out, gives its name to the next biggest.
+  const shown = (label: Label3D): boolean =>
+    !DESK_ON || (!(label.object && hiddenByPatch(label.object)) && matchesObjectFilter(label.text, objectFilter))
   for (const things of groups.values()) {
-    const named = namedThingIds(things)
+    const named = namedThingIds(things.filter((thing) => shown(thing.label)))
     things.sort((a, b) => b.size - a.size || (b.confidence ?? 1) - (a.confidence ?? 1))
     for (const [rank, thing] of things.entries()) {
       thing.label.room = { key: thing.id, rank, named: named.has(thing.id) }
@@ -9379,6 +9394,8 @@ const deskRoomScans = new Set<string>()
 let deskMouse: { x: number, y: number } | null = null
 /** The picked thing whose shape is drawn while the others' aren't. */
 let shapeOf: THREE.Object3D | null = null
+/** What was picked when drawPickedShape last looked: a thing, or a scan or panoptic marker that has no shape to keep. */
+let shapeAsked: THREE.Object3D | null = null
 
 /**
  * Whether the editor marks a thing: the picked one, what Find a thing asks for and the things of the room the view is
@@ -9401,13 +9418,23 @@ function shapeDrawn(target: THREE.Object3D): boolean {
   return DESK_ON && (globalLayerVisible.detections || target === shapeOf)
 }
 
+/**
+ * Draws a thing's shape or keeps it for picking only: its labelled node, which holds the wires the exporter hung on it,
+ * and the LOD with its box and models.
+ */
+function drawShapeOf(label: Label3D): void {
+  const drawn = shapeDrawn(label.target!)
+  for (const node of new Set([label.object, label.target])) if (node) drawThing(node, drawn)
+}
+
+/** The picked thing's shape is drawn. Only a thing's: anything else that can be picked is drawn as it always was. */
 function drawPickedShape(): void {
-  const picked = selectedTransformTarget && selectedTransformTarget.userData['scope'] !== 'scan-root' ? selectedTransformTarget : null
-  if (picked === shapeOf) return
+  if (selectedTransformTarget === shapeAsked) return
+  shapeAsked = selectedTransformTarget
   const before = shapeOf
+  const picked = shapeAsked && labels.some((label) => label.target === shapeAsked) ? shapeAsked : null
   shapeOf = picked
-  if (before) drawThing(before, shapeDrawn(before))
-  if (picked) drawThing(picked, true)
+  for (const label of labels) if (label.target && (label.target === before || label.target === picked)) drawShapeOf(label)
 }
 
 /** Turns the view to a box, from the side it is looked at now, so the turn is the shortest one. */
@@ -9933,6 +9960,8 @@ function placeHomeLabels(width: number, height: number): ScreenBox[] {
 /** Picks a room: it stays at full strength and the others' dots drop to 60%. Null puts them all back. */
 function pickHomeRoom(id: string | null): void {
   homePicked = id
+  // A scan put in another room, lined up or drawn changes the rooms' five names too.
+  marksStale = true
   deskRoomScans.clear()
   const entries = HOME_VIEW_ON ? homeViewRooms() : viewRooms()
   const drawn = entries.some(({ room }) => room.id === id)
@@ -11088,18 +11117,26 @@ window.addEventListener('keydown', (event) => {
   else if (homePicked !== null) goToRoom(null)
 })
 
-/** The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. */
-function deskReady(): void {
+/** The place the editor last gave its first view. A scan that comes or goes loads it again, and the view stays as it was. */
+let firstViewOf: string | null | undefined
+
+/**
+ * The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. `scanAsked` is a scan
+ * of this place the address named, which the load framed.
+ */
+function deskReady(scanAsked: boolean): void {
   if (!DESK_ON) return
   const asked = requestedRoomId
   requestedRoomId = null
+  const first = firstViewOf !== activeProjectId
+  firstViewOf = activeProjectId
   refreshPanel()
   const { floors } = panelState()
   if (floors.length > 0) showFloor(newestFloor() ?? floors[0]!.id)
   drawHomeLabels()
   // The first view of a place is all of it, at once. A scan the address asks for has been framed already.
   if (asked && panelState().rooms.some((room) => room.id === asked)) goToRoom(asked, false)
-  else if (homeLabels.length > 0 && !query.has('scan')) goToRoom(null, false)
+  else if (first && homeLabels.length > 0 && !scanAsked) goToRoom(null, false)
   glide.finish()
   viewSlide.finish()
   onResize()
