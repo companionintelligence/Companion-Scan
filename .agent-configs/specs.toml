@@ -553,8 +553,11 @@ covers = [
   "src/viewer/editor.ts",
   "src/viewer/object-edits.ts",
   "src/viewer/stitch-tools.ts",
+  "src/viewer/save-retry.ts",
+  "src/viewer/object-details-panel.ts",
+  "src/viewer/object-fields-panel.ts",
 ]
-notes = "A Bombadil suite for the scanner and the Spatial Editor against a stubbed API: leaving with pending, posting or unsaved work always raises the browser's prompt and leaving with none never does, a refused edit stays shown as not saved and is not posted again without a new change, and the count of edits dropped by a Place switch matches the edits lost. A scan lost on a reload means walking the room again."
+notes = "A Bombadil suite for the scanner and the Spatial Editor against a stubbed API: leaving with pending, posting or unsaved work always raises the browser's prompt and leaving with none never does, a refused edit stays shown as not saved and is not posted again without a new change, and the count of edits dropped by a Place switch matches the edits lost. Settings saves count the same way: the Place's settings, a room's name and a scan's room, name and notes. Each counts while it is on its way and after it failed, until Try again saves it. A scan's words waiting for Use yours or Keep theirs count too, as does a Thing's value that can't be read (kept as typed, not sent). A scan lost on a reload means walking the room again."
 
 [[spec]]
 id = "place-merge-and-move"
