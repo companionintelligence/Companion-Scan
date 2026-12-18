@@ -1673,11 +1673,12 @@ async function loadWorldProject(): Promise<void> {
         .filter(scan => loadedScans.get(scan.scanId)?.loaded)
         .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))[0]
       // A scan or a thing picked while the scans were loading stays picked: the job buttons run on it.
-      if (selectedScanId || selectedTransformTarget) keepSelection(newest?.scanId)
+      const pickedMeanwhile = Boolean(selectedScanId || selectedTransformTarget)
+      if (pickedMeanwhile) keepSelection(newest?.scanId)
       else if (newest) selectScan(newest.scanId, true)
       else fitCamera(worldGroup)
       roomReady()
-      deskReady(asked)
+      deskReady(asked || pickedMeanwhile)
       lineUpReady()
     } else {
       showPlaceholder('Nothing could be drawn', 'Open Scans to see what each scan is waiting for, or which one failed.', { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() })
@@ -11148,10 +11149,10 @@ window.addEventListener('keydown', (event) => {
 let firstViewOf: string | null | undefined
 
 /**
- * The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. `scanAsked` is a scan
- * of this place the address named, which the load framed.
+ * The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. `framed` says the load
+ * framed a scan already: one of this place the address named, or what was picked while the scans loaded, which stays.
  */
-function deskReady(scanAsked: boolean): void {
+function deskReady(framed: boolean): void {
   if (!DESK_ON) return
   const asked = requestedRoomId
   requestedRoomId = null
@@ -11163,7 +11164,7 @@ function deskReady(scanAsked: boolean): void {
   drawHomeLabels()
   // The first view of a place is all of it, at once, rooms or none. A scan the address asks for has been framed already.
   if (asked && panelState().rooms.some((room) => room.id === asked)) goToRoom(asked, false)
-  else if (first && !scanAsked) goToRoom(null, false)
+  else if (first && !framed) goToRoom(null, false)
   glide.finish()
   viewSlide.finish()
   onResize()

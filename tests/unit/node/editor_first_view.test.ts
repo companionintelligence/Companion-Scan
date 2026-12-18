@@ -333,12 +333,12 @@ function loads(homeLabels: unknown[] = [{ id: 'kitchen' }]) {
     const drawHomeLabels = () => {}, onResize = () => {}, glide = { finish() {} }, viewSlide = { finish() {} }
     let activeProjectId
     ${viewerFunction('deskReady')}
-    return (scanAsked) => { activeProjectId = activeProject(); deskReady(scanAsked) }`,
-  )(homeLabels, () => place, (id: string | null) => { if (id === null) framed = true }) as (scanAsked: boolean) => void
-  return (to: string, scanAsked = false): boolean => {
+    return (scanFramed) => { activeProjectId = activeProject(); deskReady(scanFramed) }`,
+  )(homeLabels, () => place, (id: string | null) => { if (id === null) framed = true }) as (scanFramed: boolean) => void
+  return (to: string, scanFramed = false): boolean => {
     place = to
     framed = false
-    ready(scanAsked)
+    ready(scanFramed)
     return framed
   }
 }
@@ -352,8 +352,11 @@ test('a place is framed whole when it opens, and a scan that comes or goes leave
   assert.equal(load('p2'), true)
   assert.equal(load('p2'), false)
   assert.equal(load('p1'), true)
-  // The load says whether the address named a scan of the place it loaded.
-  assert.match(VIEWER, /^ *deskReady\(asked\)$/m)
+  // A scan picked while the next place loaded was framed by the load and stays: the place isn't framed whole over it.
+  assert.equal(load('p3', true), false)
+  // The load says whether the address named a scan of the place it loaded, or something was picked while it loaded.
+  assert.match(VIEWER, /^ *const pickedMeanwhile = Boolean\(selectedScanId \|\| selectedTransformTarget\)\n *if \(pickedMeanwhile\) keepSelection\(/m)
+  assert.match(VIEWER, /^ *deskReady\(asked \|\| pickedMeanwhile\)$/m)
 })
 
 test('a place whose scans are in no room opens whole too', () => {
