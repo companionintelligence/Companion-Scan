@@ -77,7 +77,7 @@ import { depthDimensionsOk, type DepthSource } from '../shared/keyframe-depth.ts
 import type { AnchorCapability } from './anchors'
 import { NativeScene } from './native-scene.ts'
 import type { TrackingStatus } from './tracking-quality'
-import { FrameEpochTracker, type FrameDiscontinuity, type FrameDiscontinuityListener, type TrackingDiagnostics } from './frame-epoch.ts'
+import { FrameEpochTracker, MAX_CAPTURE_POSE_AGE_MS, type FrameDiscontinuity, type FrameDiscontinuityListener, type TrackingDiagnostics } from './frame-epoch.ts'
 import { FIRST_POSE_TIMEOUT_MS, firstFrameVerdict, startFailureVerdict, type PreflightVerdict, reportedStartFailure } from './preflight.ts'
 import { poseDistance, usefulWorldPoint } from './point-filter.ts'
 import { CAPTURE_PENDING_MESSAGE } from './provider-plumbing.ts'
@@ -455,6 +455,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   private endedForRoom = false
   private keyframeInFlight = false
   private firstPoseAt: number | null = null
+  private floorPoseAt: number | null = null
   /**
    * What the native layer reported before the first pose, through its `error` event (Android) or its `failed` event (iOS). A
    * camera it cannot open (a refusal on iOS, a camera another app holds on Android) arrives this way, after `start()` has
@@ -806,6 +807,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     // A later start is a new map: its first trustworthy frame begins a new epoch instead of being compared with this session's.
     this.epochs.noteSessionEnd()
     this.lastFrameMs = null
+    this.floorPoseAt = null
     this.warnedNoFrameTime = false
     this.loggedTracking = null
     this.renderer?.dispose()
@@ -853,12 +855,18 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       console.warn('[native-ar] dropped a pose event with a malformed transform')
       return
     }
+    // A delayed pose cannot restore an outdated floor view or replace a
+    // newer tracking state. The native clock is monotonic within a session.
+    const timestamp = frameClockMs(event.timestamp)
+    if (timestamp !== null && this.lastFrameMs !== null && timestamp <= this.lastFrameMs) return
+    if (!this.belongsToCurrentFrame(timestamp)) return
     const pose = poseFromTransform(event.transform)
     const status = trackingStatusFromNative(event.tracking)
     const reason = trackingReasonFromNative(event.tracking)
     this.logTracking(status, reason)
     try {
       this.watchFrame(event.timestamp, pose, status, reason)
+      this.floorPoseAt = timestamp !== null && status === 'NORMAL' && isMatrix16(event.projection) ? this.now() : null
       this.pose = pose
       this.transform = event.transform.slice()
       this.tracking = status
@@ -934,8 +942,17 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     return log.length > 0 ? log[0]!.epoch - 1 : this.epochs.epoch
   }
 
+  // Grid casts and queued bridge events can finish after a frame reset.
+  // Before any shift there is only one possible coordinate system. After
+  // that, never promote an undated measurement into the current room.
+  private belongsToCurrentFrame(tMs: number | null): boolean {
+    if (this.epochs.epoch === 0) return true
+    return tMs !== null && this.epochAt(tMs) === this.epochs.epoch
+  }
+
   private onPoints(event: NativePointsEvent): void {
     if (!this.sessionEvents || !this.nativeRunning || !Array.isArray(event.points)) return
+    if (!this.belongsToCurrentFrame(frameClockMs(event.timestamp))) return
     for (let i = 0; i + 2 < event.points.length; i += 3) {
       if (this.pendingPoints.length >= POINT_BUFFER_LIMIT) break
       const p = { x: event.points[i], y: event.points[i + 1], z: event.points[i + 2] }
@@ -968,13 +985,13 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   /** A `planes` event, recorded in the epoch of the frame it was read in. */
   private onPlanes(scene: NativeScene, event: NativePlanesEvent): void {
     if (!this.sessionEvents || !this.nativeRunning || this.nativeScene !== scene) return
-    const epoch = this.epochAt(frameClockMs(event?.timestamp))
     // A pose can establish a new frame before its first plane batch arrives.
-    if (epoch === this.epochs.epoch) scene.onPlanes(event, epoch)
+    if (this.belongsToCurrentFrame(frameClockMs(event?.timestamp))) scene.onPlanes(event, this.epochs.epoch)
   }
 
   private onHits(event: NativeHitsEvent): void {
     if (!this.sessionEvents || !this.nativeRunning) return
+    if (!this.belongsToCurrentFrame(frameClockMs(event.timestamp))) return
     const { cols, rows, samples } = event
     if (!(cols > 0 && rows > 0) || !Array.isArray(samples) || samples.length !== cols * rows) return
     this.hitGrid = { cols, rows, samples }
@@ -984,6 +1001,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     if (!this.sessionEvents) return
     const status = trackingStatusFromNative(state)
     this.tracking = status
+    if (status !== 'NORMAL') this.floorPoseAt = null
     this.logTracking(status, trackingReasonFromNative(state))
     // The one state a pose cannot carry: no more poses are coming (ARKit interrupted, ARCore paused with the app). Every other
     // state arrives inside the next pose, whose frame time dates it. This event has no frame time, so it is dated by the last pose:
@@ -1108,6 +1126,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     }
     console.warn(`[native-ar] the native session started again in a new frame: ${event?.reason ?? 'no reason given'}`)
     // Dated by its own frame time, or, without one, by the last pose: the new frame began no earlier than that.
+    this.floorPoseAt = null
     const tMs = frameClockMs(event?.timestamp) ?? this.lastFrameMs
     if (tMs === null) return
     try {
@@ -1346,6 +1365,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   get floorView(): ARProvider['floorView'] {
     if (this.delegate) return this.delegate.floorView?.bind(this.delegate)
     return () => {
+      if (this.floorPoseAt === null || this.now() - this.floorPoseAt > MAX_CAPTURE_POSE_AGE_MS) return null
       if (!this.nativeRunning || !this.projection || !this.transform || !(this.projection[0]! > 0 && this.projection[5]! > 0)) return null
       return { pose: this.getPose(), intrinsics: intrinsicsFromProjection(this.projection, { width: 1000, height: 1000 }) }
     }

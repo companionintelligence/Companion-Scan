@@ -3,7 +3,7 @@ import test from 'node:test'
 import { NativeScene } from '../../../src/ar/native-scene.ts'
 import { roomWithMark } from '../../../src/ar/floor-mark.ts'
 import { readSyncAnchor } from '../../../src/shared/room-sync.ts'
-import { floorDrawing, floorTarget } from '../../../src/ui/fp/floor-guide.ts'
+import { floorDrawing, floorRecoveryHint, floorTarget } from '../../../src/ui/fp/floor-guide.ts'
 import { mountPhoneSync, phoneFloorHit } from '../../../src/ui/phone-sync.ts'
 import type { StoredDetection } from '../../../src/scene/store.ts'
 import type { Vec3 } from '../../../src/world/types.ts'
@@ -237,4 +237,73 @@ test('only two measured taps in one frame can be reused after the Place prompt o
   assert.equal(anchorEpoch(2, 2, 3, 3), undefined)
   assert.equal(anchorEpoch(2, 2, 2, 3), undefined)
   assert.equal(measuredTapEpoch(undefined, undefined), undefined)
+})
+
+for (const engine of ['arkit', 'arcore'] as const) {
+  test(engine + ' uses only the current floor after a frame change, without a ghost table in the way', () => {
+    const s = nativeRoom(engine)
+    const plane = { type: 'HORIZONTAL_UPWARD_FACING' as const, rotation: [0, 0, 0, 1], polygon }
+    const aiming = { first: null, second: null, aiming: true, waiting: false }
+    s.onPlanes({ timestamp: 13, planes: [
+      { ...plane, id: 'table', position: [0, -0.7, 0], semantic: 'table' },
+      { ...plane, id: 'lower', position: [0, -1.85, 0] },
+    ] }, 3)
+    s.onPlanes({ timestamp: 14, planes: [{ ...plane, id: 'new', position: [0, -1.5, 0] }] }, 4)
+    const current = s.snapshot()
+    assert.equal(current.planes.length, 4)
+    assert.equal(current.floorY, -1.5)
+    assert.equal(floorTarget(display, current, 4, aiming).signal, 'ready')
+    assert.equal(phoneFloorHit(current, 4, { x: 0, y: -1.5, z: 0 })?.epoch, 4)
+    s.onPlanes({ timestamp: 15, planes: [{ ...plane, id: 'table', position: [0, -0.7, 0], semantic: 'table' }] }, 4)
+    assert.equal(floorTarget(display, s.snapshot(), 4, aiming).signal, 'blocked')
+  })
+}
+
+test('an explicit ARKit floor wins over a low fragment, and a table never establishes a floor', () => {
+  const plane = { type: 'HORIZONTAL_UPWARD_FACING' as const, rotation: [0, 0, 0, 1], polygon }
+  const scene = nativeRoom('arkit')
+  scene.onPlanes({ timestamp: 13, planes: [{ ...plane, id: 'stray', position: [0, -1.9, 0] }] }, 3)
+  assert.equal(scene.snapshot().floorY, -1.6)
+  assert.equal(scene.snapshot().planes[1]!.semanticLabel, null)
+  scene.onPlanes({ timestamp: 14, planes: [{ ...plane, id: 'table', position: [0, -0.8, 0], semantic: 'table' }] }, 4)
+  assert.equal(scene.snapshot().floorY, null)
+})
+
+test('a map reset during startup keeps the first aim open but requires new measurements', async () => {
+  const r = rig('arkit')
+  let returns = 0
+  r.flow.fromFinish(() => { returns++ })
+  r.shift()
+  r.flow.reset()
+  assert.equal(returns, 0)
+  assert.equal(r.flow.preview()?.aiming, true)
+  await r.tap(first)
+  assert.equal(r.flow.preview()?.first, null)
+  r.scene.onPlanes({ timestamp: 18, planes: [{
+    id: 'floor', type: 'HORIZONTAL_UPWARD_FACING', position: [0, -1.6, 0], rotation: [0, 0, 0, 1], polygon, semantic: 'floor',
+  }] }, 4)
+  await r.tap(first)
+  await r.tap(next)
+  assert.equal(returns, 1)
+  assert.equal(r.room().syncAnchor?.epoch, 4)
+})
+
+test('the floor guide explains the camera state without calling warm-up a tracking loss', () => {
+  assert.match(floorRecoveryHint('INITIALIZING'), /Starting/)
+  assert.match(floorRecoveryHint('LIMITED', 'RELOCALIZING'), /where you started/)
+  assert.match(floorRecoveryHint('LIMITED', 'EXCESSIVE_MOTION'), /Hold still/)
+  assert.match(floorRecoveryHint('LIMITED', 'INSUFFICIENT_FEATURES'), /well-lit/)
+  assert.match(floorRecoveryHint('NOT_AVAILABLE'), /paused/)
+  assert.match(floorRecoveryHint('NORMAL'), /fresh/)
+})
+
+test('a tiny or unclassified patch does not open the measured floor shortcut', () => {
+  const s = nativeRoom('arkit')
+  assert.equal(s.classifiedFloorY(3), -1.6)
+  assert.equal(s.classifiedFloorY(4), null)
+  const base = { id: 'floor', type: 'HORIZONTAL_UPWARD_FACING', position: [0, -1.6, 0], rotation: [0, 0, 0, 1], polygon }
+  s.onPlanes({ timestamp: 15, planes: [{ ...base, semantic: 'floor', polygon: [0,0,0,0.1,0.1,0.1] }] }, 4)
+  assert.equal(s.classifiedFloorY(4), null)
+  s.onPlanes({ timestamp: 16, planes: [base] }, 4)
+  assert.equal(s.classifiedFloorY(4), null)
 })

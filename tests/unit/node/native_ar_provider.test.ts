@@ -1246,3 +1246,34 @@ test('a stop takes the listener away and the pending batches with it, and a sess
   await settle()
   assert.deepEqual(second.lidarPoints(), [])
 })
+
+test('the floor reticle needs a fresh normal pose after an interruption, timeout or late bridge event', async () => {
+  const plugin = fakePlugin()
+  let now = 0
+  const provider = new NativeARProvider(options(plugin, { now: () => now }))
+  await provider.start(fakeCanvas())
+  try {
+    const pose = (timestamp: number, tracking = 'normal') => plugin.emit('pose', {
+      timestamp, tracking, projection: perspective(60, 0.75), transform: IDENTITY,
+    })
+    pose(1)
+    assert.ok(provider.floorView?.())
+    now = 250
+    assert.equal(provider.floorView?.(), null)
+    pose(1)
+    assert.equal(provider.floorView?.(), null)
+    pose(2, 'limited.relocalizing')
+    pose(1.5)
+    assert.equal(provider.trackingStatus(), 'LIMITED')
+    assert.equal(provider.floorView?.(), null)
+    pose(3)
+    assert.ok(provider.floorView?.())
+    plugin.emit('tracking', { state: 'notAvailable' })
+    plugin.emit('tracking', { state: 'normal' })
+    assert.equal(provider.floorView?.(), null)
+    pose(4)
+    assert.ok(provider.floorView?.())
+  } finally {
+    provider.stop()
+  }
+})

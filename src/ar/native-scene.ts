@@ -8,7 +8,7 @@
  * ARKit names some surfaces itself (floor, wall, ceiling, table, door, window), and that name is the tag. Without one,
  * and for ARCore, which has a type and no class, the tag is labelForArcorePlane()'s (src/shared/scene-labels.ts): a vertical
  * plane is a wall, a downward one the ceiling, an upward one the floor when it lies within 15 cm of the lowest upward
- * plane, and otherwise a raised surface with no tag. The lowest upward plane can change as the room is walked, so the
+ * plane, and otherwise a raised surface with no tag. An explicit floor wins over the height heuristic. Each tracking frame has its own height, so the
  * tags are worked out again for every snapshot. The raw label is the runtime's class, else the type name, unchanged.
  *
  * A plane the plugin stops sending (tracking paused, or stopped) stays, as the contract says: the scan keeps what was
@@ -20,8 +20,8 @@
 import type { SceneCapability, SceneMeshGeometry } from './provider.ts'
 import type { SceneGraphSummary, ScenePlane, ScenePose } from '../world/types.ts'
 import type { NativePlanesEvent } from './native-bridge.ts'
-import { labelForArcorePlane, type ArcorePlaneType } from '../shared/scene-labels.ts'
-import { cleanPolygon, isUsablePose, planeOutline, polygonArea, poseChange, unitQuat } from './scene-geometry.ts'
+import { FLOOR_TOLERANCE_M, labelForArcorePlane, type ArcorePlaneType } from '../shared/scene-labels.ts'
+import { cleanPolygon, isUsablePose, planeNormal, planeOutline, polygonArea, poseChange, unitQuat } from './scene-geometry.ts'
 
 /** The most vertices a plane keeps. The plugin sends at most 64; this guards the page against a plugin that does not. */
 export const MAX_NATIVE_POLYGON_VERTICES = 128
@@ -99,8 +99,8 @@ export class NativeScene implements SceneCapability {
   onPlanes(event: NativePlanesEvent | null | undefined, epoch: number): void {
     // A delayed batch must not replace a newer plane or retire its id via subsumed.
     if (!event || typeof event !== 'object' || !Number.isSafeInteger(epoch) || epoch < this.latestEpoch) return
+    let dirty = epoch !== this.latestEpoch && this.planes.size > 0
     this.latestEpoch = epoch
-    let dirty = false
     if (Array.isArray(event.subsumed)) {
       for (const id of event.subsumed) if (typeof id === 'string' && this.planes.delete(id)) dirty = true
     }
@@ -117,7 +117,12 @@ export class NativeScene implements SceneCapability {
       // Reobserving an identical floor after relocalization is a fresh
       // measurement. Apply the jitter filter only within one tracking frame.
       if (before?.epoch === epoch && !changed(before, plane)) continue
-      if (!before && this.planes.size >= MAX_NATIVE_PLANES) continue
+      if (!before && this.planes.size >= MAX_NATIVE_PLANES) {
+        // A retained scan must never exhaust the live plane budget after a reset.
+        const retired = [...this.planes.values()].find(p => p.epoch < epoch)
+        if (!retired) continue
+        this.planes.delete(retired.id)
+      }
       this.planes.set(plane.id, { ...plane, epoch })
       dirty = true
     }
@@ -142,23 +147,41 @@ export class NativeScene implements SceneCapability {
     }
   }
 
-  /** The height labelForArcorePlane() measures the floor from: the lowest upward plane's centre. Null with none. */
-  private lowestUpward(): number | null {
-    let lowest: number | null = null
-    for (const plane of this.planes.values()) {
-      if (plane.type === 'HORIZONTAL_UPWARD_FACING' && (lowest === null || plane.pose.position.y < lowest)) lowest = plane.pose.position.y
+  // A lower plane in a retired coordinate frame cannot define this room's
+  // floor. Use the largest classified floor in each frame, or the lowest
+  // unclassified upward surface where the runtime supplies no floor class.
+  private floors() {
+    const levels = new Map<number, NativePlaneRecord>()
+    for (const p of this.planes.values()) {
+      if (p.type !== 'HORIZONTAL_UPWARD_FACING' || (p.semantic && p.semantic !== 'floor') || planeNormal(p.pose).y < 0.95) continue
+      const current = levels.get(p.epoch)
+      if (!current || (p.semantic === 'floor'
+        ? current.semantic !== 'floor' || p.areaM2 > current.areaM2
+        : !current.semantic && p.pose.position.y < current.pose.position.y)) levels.set(p.epoch, p)
     }
-    return lowest
+    return levels
+  }
+
+  classifiedFloorY(epoch: number): number | null {
+    if (epoch !== this.latestEpoch || this.source !== 'arkit') return null
+    const p = this.floors().get(epoch)
+    // A patch smaller than a 50 cm square is too little to open calibration.
+    return p?.semantic === 'floor' && p.areaM2 >= 0.25 ? p.pose.position.y : null
   }
 
   snapshot(): SceneGraphSummary {
-    const floorY = this.lowestUpward()
+    const levels = this.floors()
+    const floorY = levels.get(this.latestEpoch)?.pose.position.y ?? null
     const planes: ScenePlane[] = []
     let ceiling: ScenePlane | null = null
     for (const record of this.planes.values()) {
+      const level = levels.get(record.epoch)?.pose.position.y
+      const inferred = record.type === 'HORIZONTAL_UPWARD_FACING'
+        ? level !== undefined && Math.abs(record.pose.position.y - level) <= FLOOR_TOLERANCE_M && planeNormal(record.pose).y >= 0.95 ? 'floor' : null
+        : labelForArcorePlane(record.type, record.pose.position.y, level ?? null)
       const plane: ScenePlane = {
         id: record.id,
-        semanticLabel: record.semantic ?? labelForArcorePlane(record.type, record.pose.position.y, floorY),
+        semanticLabel: record.semantic ?? inferred,
         rawSemanticLabel: record.semantic ?? record.type,
         orientation: record.type === 'VERTICAL' ? 'vertical' : 'horizontal',
         pose: { position: { ...record.pose.position }, rotation: { ...record.pose.rotation } },
@@ -168,7 +191,7 @@ export class NativeScene implements SceneCapability {
         source: this.source,
         epoch: record.epoch,
       }
-      if (plane.semanticLabel === 'ceiling' && (!ceiling || plane.areaM2 > ceiling.areaM2)) ceiling = plane
+      if (record.epoch === this.latestEpoch && plane.semanticLabel === 'ceiling' && (!ceiling || plane.areaM2 > ceiling.areaM2)) ceiling = plane
       planes.push(plane)
     }
     return {

@@ -55,6 +55,15 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
   }
 
   function reset() {
+    // Startup relocalization can end while the user is aiming for the first
+    // time. No measurement exists yet, so stay in the guide instead of
+    // bouncing back to Finish. Never carry over a tap or a stored mark.
+    if (session && !saved && !session.first && !session.busy &&
+        session.scene === deps.scene() && session.run === deps.run()) {
+      session.epoch = deps.epoch()
+      deps.hint('Find the floor edge again. Aim at your first spot.', '1 / 2 · Sync point')
+      return
+    }
     if (saved) forgetFloorMark(saved.scene)
     if (session || saved && !lost) {
       lost = true
