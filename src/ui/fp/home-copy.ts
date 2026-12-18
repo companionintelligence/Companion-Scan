@@ -131,6 +131,14 @@ export function nothingCalled(words: string, place: string): string {
   return `Nothing called ${words} in ${place}. Try another word, or look in another place.`
 }
 
+/**
+ * What search found once the place opened without some rooms, which it couldn't look in: "Nothing called bed in the rooms that
+ * opened. Bedroom didn't open in 3D." `found` is how many it said, as "3 things called shelf", or null for none.
+ */
+export function inRoomsThatOpened(found: string | null, words: string, missing: string): string {
+  return `${found ?? `Nothing called ${words}`} in the rooms that opened. ${missing}`
+}
+
 /** The row that opens the finds to check: Check these (3). */
 export function checkTheseCount(count: number): string {
   return `${THINGS_COPY.checkThese} (${count})`

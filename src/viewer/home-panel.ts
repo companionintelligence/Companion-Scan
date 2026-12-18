@@ -29,6 +29,8 @@ export function panelTabs(room: string | null): PanelTab[] {
 
 const THUMB_PX = 40
 const RAIL_PLAN = { width: 48, height: 24 }
+/** The rows the room list shows before the place's are known, as viewer.html draws them. app.css sets each bar's width. */
+const WAITING_ROWS = 4
 
 export interface PanelNote { body: string; who: string }
 
@@ -38,6 +40,13 @@ export interface HomePanelHost {
   ready(): boolean
   /** It could not be read: the view says why and this panel has nothing to list. */
   failed(): boolean
+  /**
+   * While the place opens, where a room has got to: on its way, in the view, or none of its scans could be drawn
+   * (./place-opening.ts). Absent, every room is in.
+   */
+  opens?(roomId: string): 'waiting' | 'in' | 'out'
+  /** The place is opening. Absent, it isn't. */
+  waiting?(): boolean
   rooms(): readonly PanelRoom[]
   floors(): readonly PanelFloor[]
   /** The floor the plan and the view show, in a place with two or more. */
@@ -93,14 +102,19 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     el.addEventListener('click', run)
     return el
   }
-  const row = (title: string, sub: string, options: { lead?: HTMLElement; end?: HTMLElement | null; on?: boolean; key: string; run?: () => void }): HTMLElement => {
-    const words = h(doc, 'span', 'ed-row-words', {}, [h(doc, 'span', 'ed-row-title', {}, [title]), sub ? h(doc, 'span', 'ed-row-sub', {}, [sub]) : null])
+  const row = (title: string, sub: string | HTMLElement, options: { lead?: HTMLElement; end?: HTMLElement | null; on?: boolean; key: string; run?: () => void }): HTMLElement => {
+    const second = typeof sub === 'string' ? (sub ? h(doc, 'span', 'ed-row-sub', {}, [sub]) : null) : sub
+    const words = h(doc, 'span', 'ed-row-words', {}, [h(doc, 'span', 'ed-row-title', {}, [title]), second])
     const main = options.run
       ? h(doc, 'button', 'ed-row-main', { type: 'button', 'data-key': options.key, ...(options.on ? { 'aria-current': 'true' } : {}) }, [options.lead, words])
       : h(doc, 'div', 'ed-row-main', {}, [options.lead, words])
     if (options.run) main.addEventListener('click', options.run)
     return h(doc, 'div', `ed-row${options.on ? ' is-on' : ''}`, {}, [main, options.end])
   }
+  /** A bar where words are on their way, the width of what usually stands there: given, or app.css's for where it is. */
+  const waitBar = (width: number | null, look = ''): HTMLElement =>
+    h(doc, 'span', `ed-wait${look}`, { ...(width === null ? {} : { style: `--w: ${width}px` }), 'aria-hidden': 'true' })
+  const opening = (): boolean => host.waiting?.() === true
   const group = (title: string, count: string): HTMLElement => h(doc, 'h3', 'ed-group', {}, [h(doc, 'span', '', {}, [title]), h(doc, 'span', '', {}, [count])])
   /** Draws a list again and puts the keyboard back on the row it was on. */
   const fill = (into: HTMLElement, parts: readonly HTMLElement[]): void => {
@@ -119,10 +133,15 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     const width = planBox.clientWidth
     const height = planBox.clientHeight
     drawn = null
-    planBox.classList.toggle('is-empty', linedUp.length + apart.length === 0)
+    const empty = linedUp.length + apart.length === 0
+    planBox.classList.toggle('is-empty', empty)
+    // Until the first room is in, the plan waits. A place whose rooms didn't open has no plan to offer to start either.
+    const coming = !host.failed() && (!host.ready() || opening())
+    planBox.classList.toggle('is-waiting', empty && coming)
     if (width === 0 || height === 0) return
-    if (linedUp.length + apart.length === 0) {
-      planBox.replaceChildren(...(host.ready() ? [fpEmptyPlan(doc, { width, height })] : []))
+    if (empty) {
+      const out = host.rooms().some((room) => host.opens?.(room.id) === 'out')
+      planBox.replaceChildren(...(host.ready() && !coming && !out ? [fpEmptyPlan(doc, { width, height })] : []))
       return
     }
     const placed = planBlocks(linedUp, apart.map((room) => ({ ...room, drag: true })), { width: width - 24, height: height - 24 })
@@ -213,6 +232,16 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
 
   // ---- the lists
   const roomRow = (room: PanelRoom): HTMLElement => {
+    // A room on its way keeps its name and waits for its second line. One that didn't open says so. Neither offers a step yet.
+    const opens = host.opens?.(room.id) ?? 'in'
+    if (opens !== 'in') {
+      const sub = opens === 'waiting'
+        ? waitBar(96 + (room.id.length * 7) % 40, ' ed-row-sub')
+        : h(doc, 'span', 'ed-row-sub is-error', {}, [PANEL_COPY.didntOpen])
+      const el = row(room.name, sub, { key: `room ${room.id}`, run: () => host.goTo(room.id) })
+      el.dataset['room'] = room.id
+      return el
+    }
     const pill = room.building ? h(doc, 'span', 'ed-pill is-info', {}, [h(doc, 'span', 'dot'), ROOM_COPY.building]) : null
     const el = row(room.name, roomRowLine(room, Date.now()), { key: `room ${room.id}`, end: pill ?? todo(room), run: () => host.goTo(room.id) })
     el.dataset['room'] = room.id
@@ -229,7 +258,13 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
         ...floors.flatMap((floor) => [group(floor.name, ''), ...all.filter((room) => room.floor === floor.id).map(roomRow)]),
         ...all.filter((room) => room.floor === null).map(roomRow),
       ]
-    fill(rooms, host.ready() ? listed : host.failed() ? [] : [h(doc, 'p', 'ed-say', {}, ['Loading rooms…'])])
+    const waitingRows = Array.from({ length: WAITING_ROWS }, () => h(doc, 'div', 'ed-row', { 'aria-hidden': 'true' }, [
+      h(doc, 'span', 'ed-row-main', {}, [h(doc, 'span', 'ed-row-words', {}, [waitBar(null), waitBar(null, ' ed-row-sub')])]),
+    ]))
+    fill(rooms, host.ready() ? listed : host.failed() ? [] : waitingRows)
+    const busy = !host.failed() && (!host.ready() || all.some((room) => host.opens?.(room.id) === 'waiting'))
+    if (busy) rooms.setAttribute('aria-busy', 'true')
+    else rooms.removeAttribute('aria-busy')
   }
   const thingRow = (thing: PanelThing): HTMLElement => {
     const on = host.picked() === thing.id
@@ -282,7 +317,8 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
       const { svg } = drawPlacePlan(doc, placed, { place: host.placeName(), ...RAIL_PLAN, thumb: true, pad: 0, ...(here === null ? {} : { highlight: here }) })
       svg.setAttribute('aria-hidden', 'true')
       mini.append(svg)
-    } else mini.append(iconEl(doc, 'map', 20))
+    } else if (!host.failed() && (!host.ready() || opening())) mini.append(waitBar(null, ' is-thumb'))
+    else mini.append(iconEl(doc, 'map', 20))
     fill(rail, [entry('rooms', mini), ...shown.filter((id) => id !== 'rooms').map((id) => entry(id, iconEl(doc, TAB_ICONS[id as keyof typeof TAB_ICONS], 20)))])
   }
   const drawFloors = (): void => {

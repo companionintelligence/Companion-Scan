@@ -5655,6 +5655,107 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer #loading-overlay { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--scan-scrim); }
 .page-viewer #loading-overlay.visible { display: flex; }
 .page-viewer #viewport:has(#viewer-placeholder:not(.is-hidden)) #loading-overlay { background: var(--background); }
+/* ---- Opening a place (docs/factory/31-editor-opening/0001). The page is drawn as it will be from the first paint. What
+   comes from the place waits where it will be: its name, its plan and its rooms. What is the same in every place is drawn as
+   it will be. viewer.html holds both panels shut with the rail showing. public/editor-start.js marks <html data-left="open">
+   when the left one starts open, by editor-layout.ts's own rule. editor-layout.ts drops the mark once it has drawn the
+   panels. Every rule that asks whether a panel is shut, the phone's included, has the right answer from the first paint. */
+html[data-left="open"] .page-viewer #sidebar.collapsed { display: flex; }
+html[data-left="open"] .page-viewer #home-rail { display: none; }
+/* The view's middle is beside the panel from the first paint. editor-layout.ts sets these on #main-area itself once it runs. */
+.page-viewer #main-area { --ed-cover-left: var(--ed-rail); }
+html[data-left="open"] .page-viewer #main-area { --ed-cover-left: var(--ed-left, 336px); }
+@media (max-width: 720px) { .page-viewer #main-area { --ed-cover-left: 0px; } }
+.page-viewer #btn-panel .ed-start-rail { display: contents; }
+.page-viewer #btn-panel .ed-start-open { display: none; }
+html[data-left="open"] .page-viewer #btn-panel .ed-start-open { display: contents; }
+html[data-left="open"] .page-viewer #btn-panel .ed-start-rail { display: none; }
+.page-viewer .ed-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Until every room is in or has failed, the view says what is opening and nothing else speaks over it. Search and the tools
+   wait in their places: what search finds comes with each room and an answer moves the view to it. */
+.page-viewer.is-opening :is(#account-menu, #world-hud, #strip-hint, #room-plates, .label3d, .room-view-bubble) { display: none !important; }
+.page-viewer.is-opening :is(#tool-dock, #find-box) { opacity: 0.4; pointer-events: none; }
+.page-viewer.is-opening #loading-overlay {
+  z-index: 4;
+  /* The rooms that are in show through, dimmed. The words keep a calm patch of night of their own */
+  background: radial-gradient(ellipse 380px 130px at 50% 50%, rgb(4 22 32 / 0.94), rgb(4 22 32 / 0.62));
+}
+/* The spinner keeps its place from the first paint to the last room: the words, the rooms and the still line come in under
+   it, so nothing in the view moves while the place opens. */
+.page-viewer .ed-opening-stack { position: absolute; top: calc(50% - 40px); left: 24px; right: 24px; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+.page-viewer #loading-text { max-width: 34em; font: var(--ed-heading); color: var(--foreground); }
+.page-viewer #loading-text:empty { display: none; }
+.page-viewer #opening-rooms { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 560px; list-style: none; }
+.page-viewer #opening-rooms[hidden], .page-viewer #opening-still[hidden] { display: none; }
+.page-viewer .ed-room-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px;
+  /* dashed while the room is on its way, like a room's outline on the plan */
+  border: 1px dashed rgb(76 154 163 / 0.7); border-radius: var(--radius-full);
+  font: var(--ed-label); color: var(--muted-foreground); white-space: nowrap;
+}
+.page-viewer .ed-room-chip svg { flex: none; margin-left: -2px; }
+.page-viewer .ed-room-chip:is(.is-in, .is-out) { border-style: solid; }
+.page-viewer .ed-room-chip.is-in { border-color: var(--primary); color: var(--foreground); }
+.page-viewer .ed-room-chip.is-in svg { color: var(--primary); }
+.page-viewer .ed-room-chip.is-out { border-color: var(--ed-error); color: var(--ed-error); }
+.page-viewer #opening-still { max-width: 34em; font: var(--ed-second); color: var(--muted-foreground); }
+
+/* What waits: a bar on a line of text, at that line's height and about its length, in the plan's deep teal */
+.page-viewer .ed-wait { display: block; width: var(--w, 96px); height: 10px; margin: 5px 0; border-radius: 5px; background-color: var(--card); }
+/* How wide each waits, about as wide as what comes there: the place's name, the rail's small plan and the four rows the list
+   starts with, a name and a line each (viewer.html, home-panel.ts). A room on its way sets its own line's width. */
+.page-viewer #toolbar-project-name .ed-wait { --w: 132px; }
+.page-viewer .ed-wait.is-thumb { --w: 32px; }
+.page-viewer #rooms-list > .ed-row:nth-child(1) .ed-wait { --w: 84px; }
+.page-viewer #rooms-list > .ed-row:nth-child(2) .ed-wait { --w: 64px; }
+.page-viewer #rooms-list > .ed-row:nth-child(3) .ed-wait { --w: 76px; }
+.page-viewer #rooms-list > .ed-row:nth-child(4) .ed-wait { --w: 56px; }
+.page-viewer #rooms-list > .ed-row:nth-child(1) .ed-wait.ed-row-sub { --w: 132px; }
+.page-viewer #rooms-list > .ed-row:nth-child(2) .ed-wait.ed-row-sub { --w: 118px; }
+.page-viewer #rooms-list > .ed-row:nth-child(3) .ed-wait.ed-row-sub { --w: 124px; }
+.page-viewer #rooms-list > .ed-row:nth-child(4) .ed-wait.ed-row-sub { --w: 110px; }
+.page-viewer .ed-row-sub.ed-wait { margin: 4px 0; }
+.page-viewer .ed-wait.is-thumb { height: 20px; margin: 0; border-radius: 4px; }
+.page-viewer #toolbar-project-name .ed-wait { display: inline-block; height: 12px; margin: 0; border-radius: 6px; vertical-align: -1px; }
+/* One band of light crosses every waiting shape together: the gradient is the window's (fixed), not each bar's. */
+.page-viewer :is(.ed-wait, #home-plan.is-waiting) {
+  background-image: linear-gradient(105deg, transparent 0 45%, var(--popover) 50%, transparent 55% 100%);
+  background-size: 200vw 100%;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+  animation: ed-sheen 2.4s linear infinite;
+}
+@keyframes ed-sheen { from { background-position: -150vw 0; } to { background-position: 50vw 0; } }
+
+/* A room that didn't open says so on its row. A strip of its own over the tools offers Try again */
+.page-viewer .ed-row-sub.is-error { color: var(--ed-error); }
+.page-viewer #strip-rooms > svg { flex: none; margin-left: 10px; color: var(--ed-error); }
+/* The rooms that didn't open speak first. The first-visit hint waits for another time. */
+.page-viewer #dock-strips:has(#strip-rooms:not([hidden])) #strip-hint { display: none; }
+
+/* Nothing came: what happened, Try again and what each room's file got back, in a box in the middle of the view */
+.page-viewer .ed-placeholder-in { display: contents; }
+.page-viewer #viewer-placeholder .icon .is-alert { display: none; }
+.page-viewer #viewer-placeholder.is-failed .ed-placeholder-in {
+  display: grid; grid-template-columns: auto 1fr; column-gap: 12px; width: min(440px, 100%); padding: 16px;
+  border: 1px solid var(--destructive); border-radius: var(--radius-xl); background: var(--background); text-align: left;
+}
+.page-viewer #viewer-placeholder.is-failed .icon { grid-row: 1 / span 4; margin-top: 1px; color: var(--ed-error); }
+.page-viewer #viewer-placeholder.is-failed .icon > :not(.is-alert) { display: none; }
+.page-viewer #viewer-placeholder.is-failed .icon .is-alert { display: block; }
+.page-viewer #viewer-placeholder.is-failed #viewer-placeholder-text { font: var(--ed-heading); letter-spacing: 0; }
+.page-viewer #viewer-placeholder.is-failed #viewer-placeholder-hint { margin-top: 2px; font: var(--ed-second); }
+.page-viewer #viewer-placeholder .placeholder-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; pointer-events: auto; }
+.page-viewer #viewer-placeholder.is-failed .placeholder-actions { justify-content: flex-start; margin-top: 12px; }
+.page-viewer #viewer-placeholder .placeholder-actions .placeholder-action { margin-top: 0; }
+.page-viewer #viewer-placeholder .placeholder-detail { grid-column: 2; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ed-line); list-style: none; font: var(--ed-second); color: var(--muted-foreground); pointer-events: auto; }
+.page-viewer #viewer-placeholder .placeholder-detail b { font-weight: 600; color: var(--foreground); }
+
+@media (prefers-reduced-motion: reduce) {
+  .page-viewer :is(.ed-wait, #home-plan.is-waiting, .spinner) { animation: none; }
+  .page-viewer :is(.ed-wait, #home-plan.is-waiting) { background-image: none; }
+}
 .page-viewer .mode-banner { flex-wrap: wrap; justify-content: center; }
 .page-viewer .mode-banner > .mode-banner-icon { display: inline-flex; padding: 0 0 0 10px; color: var(--muted-foreground); }
 .page-viewer .mode-banner > .mode-banner-text { min-width: 0; padding: 4px 6px; }

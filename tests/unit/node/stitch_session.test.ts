@@ -457,6 +457,36 @@ test('a scan root rebuilt mid-drag takes the unsaved move and the old baseline, 
   assert.equal(tracker.carry(next, next), false)
 })
 
+test('a thing moved inside a preview takes its move to its counterpart in the full scan; a thing left alone is not marked', () => {
+  const tracker = new UnsavedTracker()
+  const preview = new THREE.Group()
+  const sofa = new THREE.Object3D()
+  const lamp = new THREE.Object3D()
+  preview.add(sofa, lamp)
+  tracker.track(preview)
+  tracker.track(sofa)
+  tracker.track(lamp)
+  sofa.position.set(1, 0, 0.5)
+  sofa.rotation.y = 0.3
+  sofa.updateMatrixWorld(true)
+
+  const full = new THREE.Group()
+  const sofaNext = new THREE.Object3D()
+  const lampNext = new THREE.Object3D()
+  full.add(sofaNext, lampNext)
+  const counterpart = (object: THREE.Object3D): THREE.Object3D | null => (object === sofa ? sofaNext : object === lamp ? lampNext : null)
+  assert.equal(tracker.carryWithin(preview, counterpart), 1, 'the sofa, the one moved')
+  assert.equal(tracker.isDirty(sofaNext), true, 'its move is still unsaved')
+  assertNear(matrixOf(sofaNext), matrixOf(sofa), 1e-12, 'and the full scan shows it')
+  assert.equal(tracker.has(sofa), false)
+  assert.equal(tracker.isDirty(lampNext), false)
+  assert.equal(tracker.has(preview), true, 'the root is carry()\'s to move')
+
+  // A thing the next file doesn't have keeps its move on the old root, which leaves the scene: dirty() forgets it.
+  assert.equal(tracker.carryWithin(full, () => null), 0)
+  assert.deepEqual(tracker.dirty((object) => object !== sofaNext), [], 'nothing moved is left in the scene')
+})
+
 // ─── Compare styling ─────────────────────────────────────────────────────────
 
 function cloudWith(material: THREE.PointsMaterial): THREE.Points {

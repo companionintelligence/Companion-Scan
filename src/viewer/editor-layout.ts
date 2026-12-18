@@ -74,6 +74,17 @@ function keepsPanels(win: Partial<Pick<Window, 'matchMedia'>>): boolean {
   return !is(SHEET_LAYOUT_QUERY) && !is(SHORT_LAYOUT_QUERY)
 }
 
+/**
+ * Whether the left panel starts open: as it was left, the rail in a window under 1100 px, shut on a phone or on a screen
+ * under 500 px tall. public/editor-start.js marks the page by the same rule before it is painted, so the first paint has the
+ * panel where this puts it (tests/unit/node/editor_start.test.ts holds the two to the same answers).
+ */
+export function startsOpen(win: Partial<Pick<Window, 'localStorage' | 'matchMedia'>>, id = 'sidebar'): boolean {
+  const is = (query: string): boolean => win.matchMedia?.(query).matches === true
+  if (is(SHEET_LAYOUT_QUERY) || is(SHORT_LAYOUT_QUERY)) return false
+  return (keptPanels(win).drawers?.[id] ?? (is(NARROW_LAYOUT_QUERY) ? 'closed' : 'open')) !== 'closed'
+}
+
 /** The left panel's tab as it was last left, or null, as on a phone, whose sheets keep nothing. */
 export function keptSidebarTab(win: Partial<Pick<Window, 'localStorage' | 'matchMedia'>> = window): string | null {
   return keepsPanels(win) ? keptPanels(win).tab ?? null : null
@@ -242,9 +253,12 @@ export function createEditorPanels(
   })
 
   // How they start.
-  const closed = sheets() || is(SHORT_LAYOUT_QUERY)
-  if (closed || (kept.drawers?.[left.id] ?? (is(NARROW_LAYOUT_QUERY) ? 'closed' : 'open')) === 'closed') state = 'rail'
+  if (!startsOpen(win, left.id)) state = 'rail'
   draw()
+  // public/editor-start.js drew the page by the same rule before this ran. From here the panels are drawn here.
+  const root = doc.documentElement as HTMLElement | null
+  root?.removeAttribute('data-left')
+  root?.style?.removeProperty('--ed-left')
   // A phone turned upright with both panels open would get two sheets, one over the other.
   win.matchMedia?.(SHEET_LAYOUT_QUERY).addEventListener?.('change', (event) => {
     if (event.matches) {
