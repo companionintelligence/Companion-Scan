@@ -131,6 +131,127 @@ known-failures baseline" for what that file is and how the gate uses it.
 
 Realistic next steps that build directly on shipped surfaces.
 
+### Two devices, one measured room
+
+The first release gate is simple. Someone can start a room on a phone, join it
+from a headset, tell what each device saved and inspect the overlap. Keep both
+original walks available even if alignment fails. Treat these as proposed
+acceptance criteria. Passing a fixture alone does not qualify a device.
+
+#### P0 · Make a saved room trustworthy
+
+1. **Capture clients.** Offer **Start room** and **Join room**. Use a short-lived
+   invitation to select the same Place, room and ordered floor marks A → B on
+   both devices. Check membership on redemption. Show a floor reticle, A, an
+   arrow to B and the measured distance. Use the same words on touch, hand
+   tracking and controllers. Show which data will leave the device before
+   capture. Include approved room planes automatically on Save. Make mesh,
+   photos and worker sharing separate choices. Offer a way to continue with
+   photos when no measured floor is available.
+2. **Check tracking before Finish.** Keep marks, poses and planes in their
+   original tracking segment. After a reset, explain which mark needs another
+   tap. Give a choice to re-mark or save the walk separately. If tracking
+   changes while saving, keep the reviewed geometry together. Queue unresolved
+   labels and show progress after exiting the camera. Make the next action
+   specific, such as “Rescan the wall behind the sink”.
+3. **Solve server.** Give each walk one durable receipt with separate states
+   for photos, planes, point, direction, plan, object recognition and model.
+   Include the accepted tracking segment and counts. Distinguish delayed,
+   rejected, unsupported and saved. Allow the same account to retrieve the
+   receipt after reconnect. Retrying the same upload must never duplicate a
+   walk. A changed payload must never inherit an old success. Retry transient
+   transport errors with a limit. Keep malformed model output out of the
+   live request loop and offer a background retry of the affected frames.
+4. **Editor.** Start with a side-by-side floor plan. Color each walk, expose A
+   and its heading, and show floors, shared walls and disagreement in cm and
+   degrees. Link a failed check to the affected photo or surface. Keep **Save
+   separately** available. Offer **Combine** as a reversible new revision only
+   after independent checks. A combined revision must link each tag to its
+   source walk and preserve edits.
+
+**Exit test.** Run both save orders, a network drop after server commit, an
+app restart, a permission refusal, a tracking reset before review and another
+during save. Verify each accepted point, direction and floor against persisted
+geometry and the generated plan. A stale or absent mark must never display
+“aligned”. Repeat with the two physical devices and record the installed
+builds. Use the [cross-device fixture](../tests/unit/node/phone_sync_roundtrip.test.ts),
+[Quest room tests](../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt),
+[upload tests](../tests/unit/server/keyframe_routes.test.ts) and
+[editor fit tests](../tests/unit/node/room_sync.test.ts) as starting points.
+
+#### P1 · Improve the model and explain the wait
+
+- **Solve quality.** Partition by tracking segment and camera calibration.
+  Use the directed mark to seed a gravity-aligned, metric transform. Cross-check
+  it against floor height, two nonparallel walls and held-out photo matches.
+  Never stretch one room to make it fit. Flag a reversed baseline, ambiguous
+  repeated cabinets or too little overlap. Preserve unsupported areas as gaps.
+  Use measured surfaces for shape, multiview depth for detail and sharp,
+  exposure-consistent views for color. Compare a candidate splat with the
+  last accepted version on unseen views before promoting it.
+- **Pool and admin.** Give interactive detection a separate queue from dense
+  reconstruction and splat training. Route only to approved workers with the
+  model, memory and data access the job requires. Measure queue age, transfer,
+  inference and end-to-end p50/p95 per stage. Checkpoint long jobs and reclaim
+  expired leases. Provide retry of one failed stage and an audit trail without
+  photos, prompts, credentials or full URLs. Show “server reachable”, “can
+  save” and “can solve” separately. Make one slow or failing worker visible.
+- **Editor and capture feedback.** Let a person select a room, inspect objects
+  and switch between a plan, original photos, measured mesh, points and splats
+  without losing their viewpoint. Highlight missing coverage and blurry areas.
+  Let them send just that area back to a device for a short follow-up pass.
+  Distinguish measured, inferred and edited content throughout export.
+
+**Exit test.** Replay all nine simulator rooms with fixed poses and held-out
+views, then verify a measured physical room. Report floor offset, wall error,
+heading error, registration inlier count and fraction, missing surface area,
+tag precision and time to first useful result. Set tolerances before running.
+Track failures as well as successful matches. Compare single-worker and pool
+runs on the same data, including a disconnected worker and a malformed reply.
+Start with [coverage](../tests/unit/server/room_coverage.test.ts),
+[combination](../tests/unit/server/combine_tracked_rooms.test.ts),
+[holdout](../tests/unit/server/splat_holdout.test.ts),
+[pool](../tests/unit/server/compute_pool.test.ts) and
+[recognition](../tests/unit/server/quest_enrichment.test.ts) tests.
+
+#### P1 · Make server setup predictable
+
+- **Settings.** Show the active server, signed-in identity, Place, effective
+  permissions, retention and allowed compute destinations on one screen. Test
+  the route, protocol, authorization and actual capabilities before starting a
+  walk. Explain whether to reconnect, update, authorize or continue locally.
+  Scope pending uploads to their original account and server. Switching servers
+  or signing out must never redirect a queued room.
+- **SSO.** Use a single session model for Portal and direct server login.
+  Validate the configured issuer against [OpenID Connect discovery](https://openid.net/specs/openid-connect-discovery-1_0.html).
+  Use [authorization code with PKCE](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1)
+  for browser-based login. For QR pairing show the server and matching code
+  on both screens, require approval, expire the challenge and reject replay.
+  Keep the room invitation separate from login. If an issuer supports the
+  [OAuth device flow](https://www.rfc-editor.org/rfc/rfc8628.html#section-3.5),
+  honor its polling interval, slowdown, denial and expiry. Return to the
+  interrupted screen after approval.
+- **API discovery.** Publish one versioned, same-origin bootstrap document with
+  protocol versions, login methods and links to OpenAPI, status and MCP.
+  Advertise only implemented routes. Keep public discovery free of private
+  machine and account details. Fetch effective capabilities after authorization.
+  Use [protected resource metadata](https://www.rfc-editor.org/rfc/rfc9728.html)
+  only for OAuth-protected resources. Never forward credentials across origins
+  on a redirect. Generate client fixtures from the schemas and run compatibility
+  checks against the previous release and a server with unknown features.
+
+**Exit test.** Cover hosted and self-hosted servers, expired and reused codes,
+issuer mismatch, wrong account, missing scopes, offline restart, sign-out with
+a queued upload, stale discovery and an unavailable solver. A client must
+explain its next action without exposing a token. Extend the
+[server settings](../tests/unit/node/server_setting.test.ts),
+[health](../tests/unit/server/health_version.test.ts),
+[Portal discovery](../tests/unit/server/portal_discovery.test.ts),
+[device sign-in](../tests/unit/server/device_sign_in.test.ts) and
+[capabilities](../tests/unit/server/capabilities.test.ts) tests.
+
+### Other near-term work
+
 - **Surface the completion verdict on the phone** — render
   `qualityMonitor.summary()` as a status chip (`✓ Ready to export` / `Review
   recommended` / `Keep scanning`) plus the top recommendation, and add a
