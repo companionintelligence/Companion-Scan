@@ -258,6 +258,30 @@ class RoomCaptureTest {
     }
 
     @Test
+    fun editedBoxesFreezeAtStopReflectTheScanBasisAndNeedTheirOwnReceipt() {
+        val item = SceneAnchor(61, "Table", 1f, true, Vec3(.4, .75, 2.0),
+            Quat.fromAxisAngle(Vec3.Y, .5), Vec3(.6, .75, .35))
+        val edited = mutableListOf(item)
+        val approved = snapshot.approve(true, 7, true)!!.withBoxes(edited).withPoint(mark)!!
+        edited.clear()
+        val ok = ""","roomPlaneCount":7,"roomPlaneStatus":"saved","syncPointStatus":"saved" """
+        val (saved, request) = send(approved = approved, response = ok + ""","roomBoxCount":1""")
+        val boxes = request["room"]!!.jsonObject["boxes"]!!.jsonArray
+        val box = boxes.single().jsonObject
+        assertEquals(JsonPrimitive("quest-61"), box["id"])
+        assertEquals(JsonPrimitive(7), box["epoch"])
+        assertEquals("[0.4,0.75,-2.0]", box["center"].toString())
+        assertEquals("[1.2,1.5,0.7]", box["size"].toString())
+        assertEquals(-.5, box["yaw"].toString().toDouble(), .000001)
+        assertTrue(saved.room!!.complete)
+        assertTrue(saved.room!!.message.contains("1 box saved"))
+        val (priorServer, _) = send(approved = approved, response = ok)
+        assertFalse(priorServer.room!!.complete)
+        assertTrue(priorServer.room!!.message.contains("Boxes unconfirmed"))
+        assertFalse(snapshot.approve(true, 7, true)!!.document().containsKey("boxes"))
+    }
+
+    @Test
     fun onlyTheReceiptForAnActuallySubmittedPointCanConfirmASyncSave() {
         val approved = snapshot.approve(true, 7, true)!!.withPoint(mark)!!
         val ok = ""","roomPlaneCount":7,"roomPlaneStatus":"saved" """

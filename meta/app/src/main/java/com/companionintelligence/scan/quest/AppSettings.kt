@@ -117,6 +117,15 @@ class AppSettings(
         get() = prefs.getString(KEY_SPLAT, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SPLAT, value).apply()
 
+    /** The wrist the wearer picked. Using a stylus temporarily overrides it without changing the preference. */
+    var panelWrist: Hand
+        get() = try {
+            if (prefs.getString(KEY_PANEL_WRIST, null) == Hand.RIGHT.word) Hand.RIGHT else Hand.LEFT
+        } catch (_: ClassCastException) {
+            Hand.LEFT
+        }
+        set(value) = prefs.edit().putString(KEY_PANEL_WRIST, value.word).apply()
+
     /**
      * Settings' Stylus row: off, or the hand a Logitech MX Ink is held in. Off until it is set; a kept value this build
      * does not know, or one that is not text, reads as off.
@@ -436,6 +445,7 @@ class AppSettings(
         const val KEY_MIRROR = "mirrorSplat"
         const val KEY_SPLAT = "splatInput"
         const val KEY_STYLUS = "stylus"
+        const val KEY_PANEL_WRIST = "panelWrist"
         const val KEY_SEALED_PENDING = "sealed.signInPending"
         const val KEY_SEALED_SESSION = "sealed.session"
         const val KEY_SEALED_PORTAL = "sealed.portalAccount"

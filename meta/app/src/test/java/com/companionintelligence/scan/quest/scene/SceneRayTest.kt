@@ -33,6 +33,24 @@ class SceneRayTest {
         assertNull(pickMark(pose, pose, old, listOf(wall)))
     }
 
+    @Test fun onlyTheCurrentSelectionGetsTheSameClippedVolumeAsTheWireframe() {
+        assertNull(overlayMarks(snapshot, null, emptyList()).single().fill)
+        assertNull(overlayMarks(snapshot, floor.id, listOf(floor)).first { it.id == floor.id }.fill)
+        val box = overlayMarks(snapshot, anchor.id, listOf(floor)).single { it.fill != null }.fill!!
+        assertEquals(anchor.bounded(listOf(floor)), box)
+        val editor = BoxEditor().apply { reset(2) }
+        val turned = box.copy(rotation = Quat.fromAxisAngle(Vec3.Y, .27))
+        assertTrue(editor.rename(turned, "Seat"))
+        val mark = overlayMarks(null, anchor.id, listOf(floor), editor = editor).single { it.fill != null }
+        assertEquals("Seat", mark.text)
+        assertEquals(turned.rotation.y, mark.fill!!.rotation.y, 1e-6)
+        assertEquals(mark.fill!!.wireframe(), mark.path)
+        assertTrue(editor.delete(mark.fill!!))
+        assertTrue(overlayMarks(snapshot, anchor.id, emptyList(), editor = editor).isEmpty())
+        assertTrue(editor.undo())
+        assertEquals("Seat", overlayMarks(snapshot, anchor.id, emptyList(), editor = editor).single().text)
+    }
+
     @Test fun nearestBoxWinsAndTheFloatingTabCanBePinchedOutsideTheBox() {
         val near = anchor.copy(id = 2, center = Vec3(0.0, .4, .9))
         val marks = overlayMarks(snapshot.copy(anchors = listOf(anchor, near)), null, emptyList())

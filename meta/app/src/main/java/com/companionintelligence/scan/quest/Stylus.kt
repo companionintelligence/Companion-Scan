@@ -58,12 +58,13 @@ enum class Hand {
 
     /** "left" or "right", for the logs. */
     val word: String get() = name.lowercase(Locale.ROOT)
+
+    val opposite: Hand get() = if (this == LEFT) RIGHT else LEFT
 }
 
 /**
  * Which hand the panel floats over and which hand presses it. The panel never goes over the stylus: a stylus in the
- * left hand moves it over the right hand (or the right controller), and the stylus presses it. Without a stylus, or
- * with one in the right hand, the panel stays over the left hand and the right hand presses it, as it always has.
+ * left hand moves it over the right wrist. Docking the stylus restores the user's selected wrist.
  */
 data class PanelHands(val panel: Hand, val pressing: Hand) {
     companion object {
@@ -71,9 +72,9 @@ data class PanelHands(val panel: Hand, val pressing: Hand) {
         fun of(stylus: Stylus): PanelHands = holding(stylus.hand)
 
         /** The hands while [stylus], the hand that holds one (Stylus.heldHand), or null for none, does. */
-        fun holding(stylus: Hand?): PanelHands = when (stylus) {
-            Hand.LEFT -> PanelHands(panel = Hand.RIGHT, pressing = Hand.LEFT)
-            Hand.RIGHT, null -> PanelHands(panel = Hand.LEFT, pressing = Hand.RIGHT)
+        fun holding(stylus: Hand?, wrist: Hand = Hand.LEFT): PanelHands {
+            val pressing = stylus ?: wrist.opposite
+            return PanelHands(panel = pressing.opposite, pressing = pressing)
         }
     }
 }

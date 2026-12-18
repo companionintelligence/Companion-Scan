@@ -6,6 +6,15 @@ import org.junit.Test
 
 /** Settings' Stylus row as kept, and the hands it gives the panel: which one it floats over, and which one presses it. */
 class StylusTest {
+    @Test fun theOtherHandPressesAndAnActiveStylusTemporarilyOverridesTheWrist() {
+        for (wrist in Hand.entries) {
+            assertEquals(PanelHands(wrist, wrist.opposite), PanelHands.holding(null, wrist))
+            for (held in Hand.entries) {
+                assertEquals(PanelHands(held.opposite, held), PanelHands.holding(held, wrist))
+            }
+        }
+    }
+
     @Test
     fun withoutAStylusThePanelStaysOverTheLeftHandAndTheRightHandPressesIt() {
         assertEquals(PanelHands(panel = Hand.LEFT, pressing = Hand.RIGHT), PanelHands.of(Stylus.OFF))

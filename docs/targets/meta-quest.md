@@ -203,6 +203,26 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    job result and the GLB, since a missing [COLMAP runtime](../operations/COLMAP_SETUP.md)
    can leave the solve skipped. Request splat training separately in the editor.
 
+### Wrist controls and object boxes
+
+Choose **Settings → Left wrist** or **Right wrist**. Raise that hand and point with the other.
+The [panel uses the tracked hand or controller](../../meta/app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt).
+A detected MX Ink stylus temporarily puts the controls on the opposite wrist.
+
+During a walk, aim at a box or its label and pinch, pull the trigger, or press the pen button.
+The [selection tint and hit target](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/SceneRayTest.kt)
+share one upright box. Open **Edit box**, or choose **Boxes** with nothing selected.
+
+- **New box** uses a name and two opposite corners. **Fit box** changes the selected bounds.
+  To fit with two hands, hold both pinches at opposite corners, then release. A single ray
+  can only estimate depth when there is no measured surface or both points hit one face.
+- **Move** uses a hold, drag and release. **Rename**, **Delete** and **Undo** affect the
+  [current walk](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/BoxEditorTest.kt).
+  Delete removes a marker. Original camera photos and detector observations remain intact.
+- Choose **Start + room** to include edited boxes with the room. Photos only gives a preview.
+  A [server receipt](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt)
+  confirms the number saved. Older servers may save the room without the boxes.
+
 ### Join a room from your phone
 
 1. Sign in to the same Scan server and account on both devices. On the phone, get a room code for the
