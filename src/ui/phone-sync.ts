@@ -22,11 +22,15 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
   let session: { first: Vec3 | null; busy: boolean; scene: SceneCapability; epoch: number; run: string } | null = null
   let saved: { key: string; scene: SceneCapability; mark?: FloorMark } | null = null
   let lost = false
+  let resumeReview: (() => void) | undefined
 
   function disarm() {
     if (!session) return
     session = null
     deps.hint(null)
+    const resume = resumeReview
+    resumeReview = undefined
+    resume?.()
   }
 
   function currentTag() {
@@ -43,6 +47,7 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
   }
 
   function clear() {
+    resumeReview = undefined
     if (saved) forgetFloorMark(saved.scene)
     saved = null
     lost = false
@@ -72,6 +77,14 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
     deps.onArm?.()
     session = { scene, run, epoch: deps.epoch(), first: null, busy: false }
     deps.hint('Aim the ring at a tile corner. Press Place point.', '1 / 2 · Sync point')
+  }
+
+  // Returning from Finish is a review, never a save. Cancellation, a reset
+  // while aiming and a refused start return to the same draft too.
+  function fromFinish(resume: () => void) {
+    arm()
+    if (session) resumeReview = resume
+    else resume()
   }
 
   async function place() {
@@ -141,7 +154,7 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
   }
 
   return {
-    arm, disarm, reset, clear, placed, adopt, preview, place, needsCheck,
+    arm, fromFinish, disarm, reset, clear, placed, adopt, preview, place, needsCheck,
     get key() { return lost ? null : currentTag() },
     get lost() { return lost || (!!saved && currentTag() === null) },
   }

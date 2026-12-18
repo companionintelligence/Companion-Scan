@@ -49,7 +49,11 @@ import { PointCloud } from './scene/pointcloud'
 import { CaptureModule } from './capture/capture'
 import { AutoCapture } from './capture/auto-capture'
 import { KeyframeStreamer } from './capture/keyframes'
-import { mountKeyframeFrames, roomPhotos } from './ui/keyframe-consent-ui'
+import { roomOrigin } from './project/shared-room.ts'
+import { isGuestLink } from './ui/pair-entry.ts'
+import { PHONE_PAIRED_EVENT } from './ui/scan-pair-dialog.ts'
+import { openSharedRoom, takeCaptureReturn } from './ui/fp/shared-room.ts'
+import { mountKeyframeFrames, roomPhotos, settingsPhotos } from './ui/keyframe-consent-ui'
 import { createScreenWakeLock } from './capture/wake-lock'
 import { armScanTeardown } from './capture/scan-teardown.ts'
 import { personClipBlocked } from './capture/clip-camera'
@@ -278,7 +282,13 @@ const helperProjectId = helperPlace(location.search)
  * What Home's ways to scan run, set at the top of main(): the Video and Photos pages (openUpload) and the Tripod page
  * (openTripod). A walk is Scan a room's own handler (section 0 of main()).
  */
-const homeWays: { connect?: () => void, upload?: (kind: UploadKind) => void, tripod?: () => void, walk?: (tapped?: boolean) => void } = {}
+type SharedMode = 'room' | 'setup'
+let requestedRoom: SharedMode | null = null
+const homeWays: {
+  sharedRoom(mode: SharedMode): void
+  resumeShared?(): void
+  connect?: () => void, upload?: (kind: UploadKind) => void, tripod?: () => void, walk?: (tapped?: boolean) => void
+} = { sharedRoom: mode => { requestedRoom = mode } }
 /** Tripod's page while it is open (A27). */
 let tripodPage: TripodPage | null = null
 /** Whether the server builds rooms from a tripod: its report's colmap-poses stage, null until it answers (0014). */
@@ -828,6 +838,47 @@ async function main() {
     homeScreen.setStore(projectStore)
     homePlace = () => selectedProject
     homeScreen.render()
+    if (helperProjectId === null && !isGuestLink(document)) {
+      const ready = () => !startPressed && !startSpent
+      homeWays.sharedRoom = (mode) => {
+        if (!ready()) return
+        if (readOnlyScanner) return showReadOnlyNotice()
+        openSharedRoom(document, mode, {
+          current: () => selectedProject,
+          choose: () => homeScreen?.openSwitcher({ onChosen: () => homeWays.sharedRoom(mode) }),
+          canWalk: liveHere,
+          photos: () => settingsPhotos().granted,
+          connect: () => homeWays.connect?.(),
+          signIn: () => signInAgain(document, () => {
+            void refreshAccountState()
+            void homeScreen?.refresh()
+            homeWays.resumeShared?.()
+          }),
+          scan: (place, room, photos) => {
+            if (!ready()) return
+            selectedProject = place
+            selectedAreaId = room.areaId
+            sessionScanEntry = null
+            rememberPlaceSelection(place.projectId)
+            homeScreen?.render()
+            if (photos) return homeWays.upload?.('photos')
+            walkKind = 'room'
+            walkRoomName = room.areaName ?? room.sessionLabel
+            homeWays.walk?.()
+          },
+        })
+      }
+      homeWays.resumeShared = () => {
+        try {
+          const mode = takeCaptureReturn(roomOrigin(), sessionStorage)
+          if (mode && ready()) setTimeout(() => homeWays.sharedRoom(mode), 150)
+        } catch { /* Private browsing can disable session storage. */ }
+      }
+      document.addEventListener(PHONE_PAIRED_EVENT, homeWays.resumeShared)
+      if (requestedRoom) homeWays.sharedRoom(requestedRoom)
+      else homeWays.resumeShared()
+      requestedRoom = null
+    }
     // The places are read once any first run is over (wireOnboarding), as the server's scans were.
     if (helperProjectId !== null) void askHelper(selectedProject, () => homeWays.walk?.())
     else if (homeMayRead) void homeScreen.refresh()
@@ -2732,14 +2783,14 @@ async function main() {
           const scene = provider.sceneGraph
           if (scene && phoneSync.placed() && !phoneSync.needsCheck() &&
             finishMarkReady(scene, scanFrameEpochs.currentEpoch, [...walkDetections().values()])) return 'ready'
-          if (phoneSync.lost) return 'lost'
+          if (phoneSync.lost || (!phoneSync.placed() && sessionCalibration?.method === 'two-point-ground' && scanFrameEpochs.frameShifts > 0)) return 'lost'
           return sessionCalibration?.method === 'two-point-ground' || phoneSync.placed() ? 'unchecked' : 'missing'
         },
         place: xrEnded || arStopped ? undefined : (name) => {
           finishDraft = { name, place }
           walkRoomName = name || walkRoomName
           addThing.disarm()
-          phoneSync.arm()
+          phoneSync.fromFinish(() => { if (!endingScan) void stopScan() })
         },
       } : undefined,
       drawHero: (into) => {
@@ -2900,6 +2951,12 @@ async function main() {
    */
   async function roomForWalk(place: Project | null, name: string, setPlace: (place: Project) => void): Promise<{ areaId: string, area?: PlaceArea } | null> {
     if (walkKind === 'object' || !place || !name) return null
+    // A room code can disambiguate two areas named alike. An explicit
+    // Place or room rename still follows the ordinary save rules.
+    if (selectedAreaId && place.projectId === selectedProject?.projectId &&
+        place.areas?.some(a => a.areaId === selectedAreaId && a.kind !== 'site' && a.name === name)) {
+      return { areaId: selectedAreaId }
+    }
     if (!scanOutbox) {
       const areaId = await roomInPlace(place, name, setPlace)
       return areaId ? { areaId } : null
@@ -3002,6 +3059,7 @@ async function main() {
   function rememberSave(end: WalkEnd, where: SavedScan['where'], opens: boolean): void {
     rememberSavedScan({
       where,
+      ...(nativeActive && walkKind !== 'object' && !end.includeSync && where === 'uploaded' ? { standalone: true } : {}),
       ...(end.includeSync && where === 'uploaded' ? { syncPointStatus: end.syncPointStatus ?? 'unconfirmed' } : {}),
       projectId: sessionScanEntry?.projectId ?? null,
       areaId: opens ? end.areaId : null,
@@ -3937,7 +3995,10 @@ async function main() {
       if (nativeActive && walkKind !== 'object' && calibration.floorPair &&
           sessionCalibration.method === 'two-point-ground' && sessionCalibration.scaleMode === 'native-metric' &&
           !sessionCalibration.floorCheckBypassed && !sessionCalibration.outsidePlaceFrame) {
-        startingPair.offer(calibration.floorPair, calibrationEpoch)
+        // A tracking change before the first tap does not invalidate two
+        // subsequent measured taps. A shift during either tap or between
+        // them must never be repaired by substituting the current epoch.
+        if (calibration.floorPair.epoch !== undefined) startingPair.offer(calibration.floorPair, calibration.floorPair.epoch)
       }
       setFrameHeadingNeedle(calibration.originBearingDeg ?? null)
       // `spatialFrame` means "the Place's durable frame CHANGED and must be
@@ -4637,7 +4698,10 @@ type Onboarding = 'first-run' | 'overlay' | 'skip'
 function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void {
   // Shell sign-in: the browser sheet hands the app back here. Outside a shell this does nothing.
   void initShellSignIn((signedIn) => {
-    if (signedIn) window.dispatchEvent(new Event(RETRY_HELD_EVENT))
+    if (signedIn) {
+      window.dispatchEvent(new Event(RETRY_HELD_EVENT))
+      homeWays.resumeShared?.()
+    }
     void renderFtueStatus(document.getElementById('ftue-status'), fetch, signedIn ? undefined : SIGN_IN_FAILED)
     void homeScreen?.refresh()
     void refreshAccountState()
@@ -4651,6 +4715,8 @@ function wireOnboarding(onboarding: Onboarding, firstRunWelcome: boolean): void 
       onChange: () => {
         void renderFtueStatus(document.getElementById('ftue-status'))
         void refreshAccountState()
+        void homeScreen?.refresh()
+        homeWays.resumeShared?.()
       },
     })
   }
@@ -4991,6 +5057,7 @@ function takeSettingsFirst(): boolean {
 /** Settings (src/ui/fp/settings-screen.ts), from Home's Settings. */
 function openHomeSettings(): void {
   openSettingsScreen({
+    captureSetup: helperProjectId !== null || isGuestLink(document) ? undefined : () => homeWays.sharedRoom('setup'),
     waiting: async () => (scanOutbox ? (await scanOutbox.list()).filter((row) => row.state !== 'synced').length : 0),
     openWaiting: () => openOutboxPage(SETTINGS_COPY.title),
     help: () => { void runOnboarding().then(() => refreshAccountState()) },
@@ -5066,6 +5133,7 @@ function mountHomePage(): void {
     ...(isPicoHeadset(navigator.userAgent) ? { picoOptions: () => showCantStart('no-live') } : {}),
     // Settings (A31, 0005). Help and tips there opens today's overlay.
     settings: () => { openHomeSettings() },
+    sharedRoom: helperProjectId !== null || isGuestLink(document) ? undefined : () => homeWays.sharedRoom('room'),
     connect,
     setUpServer: () => openServerSetUp(),
     // The server's other cards (A33, 0016). A refused or too large scan stays in Scans on this phone, which says why.

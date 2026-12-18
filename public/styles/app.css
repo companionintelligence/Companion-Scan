@@ -6855,3 +6855,28 @@ html:has(> body.page-explore) {
 .page-scan:has(.fp-camera:not([hidden]) #capture-btn:not([hidden])):has(.fp-sync-shortcut:not([hidden])):not(:has(.fp-sheet[open])) .fp-toast {
   bottom: max(calc(var(--fp-toast-over, 0px) + 12px), min(75dvh, calc(env(safe-area-inset-bottom, 0px) + 302px)));
 }
+
+/* Keep the pairing origin and code readable at narrow phone widths. */
+.page-scan .fp-sheet.fp-pair-sheet { max-height: calc(var(--vv-h, 100dvh) * 0.92); }
+.page-scan .fp-pair-room { display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
+.page-scan .fp-pair-room .fp-t-heading { margin: 0; }
+.page-scan .fp-pair-line, .page-scan .fp-pair-status, .page-scan .fp-pair-steps, .page-scan .fp-pair-facts {
+  margin: 0; color: var(--muted-foreground); font: var(--scan-type-secondary);
+}
+.page-scan .fp-pair-status:not(:empty) { padding-block: 12px; color: var(--foreground); }
+.page-scan .fp-pair-steps { padding-inline-start: 22px; }
+.page-scan .fp-pair-steps li + li { padding-top: 6px; }
+.page-scan .fp-pair-facts div { display: grid; grid-template-columns: 38% minmax(0, 1fr); gap: 10px; padding-block: 9px; border-bottom: 1px solid var(--border); }
+.page-scan .fp-pair-facts dd { color: var(--foreground); text-align: right; margin: 0; }
+.page-scan .fp-room-ticket { background: var(--accent); border-radius: 14px; padding: 16px; text-align: center; }
+.page-scan .fp-room-code { margin-block: 10px; font: 600 clamp(24px, 9vw, 40px)/1.2 ui-monospace, monospace; letter-spacing: .04em; }
+.page-scan .fp-pair-room select { min-height: 48px; width: 100%; min-width: 0; color: var(--foreground); background: var(--background); font: var(--scan-type-body); }
+.page-scan .fp-finish-sheet.has-sync:not(.is-saving) .fp-finish-hero svg { max-height: min(14dvh, 106px); }
+.page-scan .fp-finish-sheet.has-sync .fp-finish-actions {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+}
+.page-scan .fp-finish-sheet.has-sync .fp-finish-actions > :is(.fp-btn:first-of-type, p, .fp-btn-reason) { grid-column: 1 / -1; }
+.page-scan .fp-finish-sheet.has-sync .fp-finish-actions > .fp-btn:not(:first-of-type) { font: var(--scan-type-secondary); padding-inline: 10px; }
+@media (max-height: 650px) {
+  .page-scan .fp-finish-sheet.has-sync:not(.is-saving) .fp-finish-hero { display: none; }
+}

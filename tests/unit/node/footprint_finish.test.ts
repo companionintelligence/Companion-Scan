@@ -512,7 +512,7 @@ test('Finish reports the actual sync state, keeps the draft name and returns to 
   })
   openFinishSheet(doc, facts({ roomName: 'Kitchen' }), d, stack)
   const sheet = sheetOf(fakeDoc)
-  assert.equal(sheet.querySelector('.fp-finish-sync-heading')!.textContent, 'Floor marks need checking')
+  assert.equal(sheet.querySelector('.fp-finish-sync-heading')!.textContent, 'Floor marks unverified')
   sheet.querySelector('.fp-finish-sync button')!.click()
   await settle()
   assert.deepEqual(events, ['closed', 'Kitchen'])
@@ -525,7 +525,7 @@ test('Finish catches a sync loss even between a refresh and the save press, with
   const { d, saved } = deps({ sync: { status: () => ready ? 'ready' : 'missing' } })
   openFinishSheet(doc, facts({ roomName: 'Office' }), d, stack)
   const sheet = sheetOf(fakeDoc)
-  assert.equal(sheet.querySelector('.fp-finish-sync-heading')!.textContent, 'Sync point and direction included')
+  assert.equal(sheet.querySelector('.fp-finish-sync-heading')!.textContent, 'Sync point ready')
   ready = false
   sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
   assert.equal(sheet.querySelector('.fp-finish-sync-heading')!.textContent, 'No sync point')
@@ -535,13 +535,13 @@ test('Finish catches a sync loss even between a refresh and the save press, with
 })
 
 test('Finish explicitly labels an unaligned save and carries the reviewed intent only when ready', () => {
-  for (const status of ['ready', 'lost', 'unchecked'] as const) {
+  for (const status of ['ready', 'lost', 'unchecked', 'missing'] as const) {
     const { doc, fakeDoc, stack } = page()
     const { d, saved } = deps({ sync: { status: () => status } })
     openFinishSheet(doc, facts({ roomName: 'Kitchen' }), d, stack)
     const sheet = sheetOf(fakeDoc)
     const save = sheet.querySelectorAll('.fp-sheet-actions button')[0]!
-    assert.equal(save.textContent, status === 'ready' ? 'Save room' : 'Save without sync')
+    assert.equal(save.textContent, status === 'ready' ? 'Save with sync point' : 'Save without sync')
     save.click()
     assert.deepEqual(saved, [{ name: 'Kitchen', ...(status === 'ready' ? { includeSync: true } : {}) }])
   }

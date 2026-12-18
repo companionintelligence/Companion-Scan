@@ -234,25 +234,28 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     lastSync = status
     syncLine.dataset['state'] = status
     const ready = status === 'ready'
-    const standalone = status === 'lost' || status === 'unchecked'
-    const label = standalone ? 'Save without sync' : FINISH_COPY.saveRoom
+    const canMark = !!sync.place && !facts.xrEnded
+    const label = ready ? 'Save with sync point' : 'Save without sync'
     save.dataset['label'] = label
     save.querySelector('.fp-btn-label')!.textContent = label
-    const heading = ready ? 'Sync point and direction included'
-      : status === 'lost' ? 'Set the sync point again'
-      : status === 'unchecked' ? 'Floor marks need checking' : 'No sync point'
-    const detail = ready ? 'Use the same two spots in the same order on your other device.'
-      : status === 'lost' ? 'Tracking or your tag changed. Mark both spots again to combine this walk.'
-      : status === 'unchecked' ? 'Check both spots on the measured floor to combine this walk.'
-      : 'To combine walks, mark the same two floor spots on each device.'
+    save.classList.toggle('is-secondary', !ready && canMark)
+    save.classList.toggle('is-primary', ready || !canMark)
+    const heading = ready ? 'Sync point ready'
+      : status === 'lost' ? 'Tracking changed'
+      : status === 'unchecked' ? 'Floor marks unverified' : 'No sync point'
+    const detail = ready ? 'Save to include your floor point and direction.'
+      : !canMark ? 'This walk can only be saved separately.'
+      : status === 'lost' ? 'Mark the same two spots again to combine walks, or save this walk separately.'
+      : status === 'unchecked' ? 'The floor could not be verified. Mark the same two spots again to combine walks.'
+      : 'To combine walks, mark the same two floor spots in order on each device. You’ll return here to save.'
     const copy = h(doc, 'div', 'fp-finish-sync-copy', {}, [
       h(doc, 'strong', 'fp-finish-sync-heading', {}, [heading]),
       h(doc, 'span', '', {}, [detail]),
     ])
     syncLine.replaceChildren(copy)
-    if (!ready && sync.place && !facts.xrEnded) {
+    if (canMark) {
       syncLine.append(fpButton(doc, {
-        label: 'Set sync point', kind: 'secondary', icon: 'map-pin',
+        label: ready ? 'Change spots' : 'Mark two floor spots', kind: ready ? 'text' : 'primary', block: !ready, icon: 'map-pin',
         onClick: () => {
           if (saving) return
           placeOnClose = true
@@ -276,9 +279,9 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     onClick: () => {
       if (saving) return
       // Do not silently save after a last-moment tracking reset.
-      const hadSync = lastSync === 'ready'
+      const before = lastSync
       drawSync()
-      if (hadSync && lastSync !== 'ready') return
+      if (before !== lastSync) return
       saving = true
       deps.save({ name: field.input.value.trim(), ...(lastSync === 'ready' ? { includeSync: true } : {}) })
     },
@@ -321,8 +324,8 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     title: verdict,
     body: [hero, form],
     actions: [actions],
-    className: 'fp-finish-sheet',
-    initialFocus: save,
+    className: sync ? 'fp-finish-sheet has-sync' : 'fp-finish-sheet',
+    initialFocus: lastSync !== 'ready' ? syncLine.querySelector('button') ?? save : save,
     ask: () => {
       if (!saving) {
         if (!facts.xrEnded) return true

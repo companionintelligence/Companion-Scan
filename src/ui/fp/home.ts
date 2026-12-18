@@ -70,6 +70,7 @@ import { SHARE_COPY } from './share-copy.ts'
 import { thingTitle } from './walk-copy.ts'
 
 export interface HomeHandlers {
+  sharedRoom?(): void
   settings(): void
   /** The banner's Connect: the first run's Welcome and connect. */
   connect(): void
@@ -437,6 +438,10 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     banner,
     placeHead,
     meta,
+    handlers.sharedRoom ? fpRow(doc, {
+      title: 'Start or join a room', secondary: 'Scan with a second device',
+      icon: 'map-pin', trailing: { kind: 'chevron' }, onClick: handlers.sharedRoom,
+    }) : null,
     plan,
     look,
     paused,

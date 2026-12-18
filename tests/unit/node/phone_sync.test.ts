@@ -210,3 +210,31 @@ for (const engine of ['arkit', 'arcore'] as const) {
     assert.equal(r.room().syncAnchor?.forward.x, -1)
   })
 }
+
+test('Finish returns to review once after a successful pair, cancel, or reset, never while waiting for point B', async () => {
+  for (const action of ['confirm', 'cancel', 'reset']) {
+    const r = rig('arkit')
+    let returned = 0
+    r.flow.fromFinish(() => { returned++ })
+    await r.tap(first)
+    assert.equal(returned, 0)
+    if (action === 'confirm') await r.tap(next)
+    else if (action === 'cancel') r.flow.disarm()
+    else { r.shift(); r.flow.reset() }
+    r.flow.disarm()
+    assert.equal(returned, 1)
+    assert.equal(r.flow.placed(), action === 'confirm')
+  }
+})
+
+test('only two measured taps in one frame can be reused after the Place prompt opened during warmup', async () => {
+  const { measuredTapEpoch } = await import('../../../src/ar/calibration-epoch.ts')
+  const anchorEpoch = (a: number, b: number, c: number, d: number) =>
+    measuredTapEpoch(measuredTapEpoch(a, b), measuredTapEpoch(c, d))
+  assert.equal(anchorEpoch(3, 3, 3, 3), 3)
+  assert.equal(anchorEpoch(0, 0, 0, 0), 0)
+  assert.equal(anchorEpoch(2, 3, 3, 3), undefined)
+  assert.equal(anchorEpoch(2, 2, 3, 3), undefined)
+  assert.equal(anchorEpoch(2, 2, 2, 3), undefined)
+  assert.equal(measuredTapEpoch(undefined, undefined), undefined)
+})
