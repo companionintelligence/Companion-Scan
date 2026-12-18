@@ -39,6 +39,7 @@ import { ownFieldText } from './object-fields'
 import { readTagFields } from '../shared/tag-fields.ts'
 import { pictureHiddenNodes, scannedInView } from './object-picture'
 import { createPlanView, PLAN_CUT_M, PLAN_FOV_DEG, type PlanScan } from './plan-view'
+import { canReviewWalk, type Layer as WalkLayer } from './walk-model.ts'
 import { showScanResults } from './scan-results'
 import { mountSpaceViews, type SpaceSelection } from './space-views.ts'
 import { explorePath } from './space-media.ts'
@@ -1676,6 +1677,7 @@ async function loadWorldProject(): Promise<void> {
     if (gen !== worldGen) return
     projectLocations = locations
     knownProjects = projects
+    closeWalk?.()
     const scopedWorld = scopeWorldToActiveProject(loadedWorld)
     world = scopedWorld
     // Every scan loads with this world's patches (applyStoredPatches), or with a newer world's taken since.
@@ -1723,6 +1725,10 @@ async function loadWorldProject(): Promise<void> {
       // A headset's photo with its tags (./frame-tags.ts).
       switchSidebarTab('photos')
     } else if (asked && query.get('edit') === '1') pickPage('scan')
+    const walkLayer=query.get('walk')
+    if (DESK_ON && asked && pick && (walkLayer==='photo'||walkLayer==='plan'||walkLayer==='points'||walkLayer==='splat'||walkLayer==='room')) {
+      void reviewWalk(pick,walkLayer)
+    }
     scanToPickAgain = null
 
     // showNoScans, above, has said so in the view, the list of scans and the phone's 3D view.
@@ -10873,6 +10879,20 @@ function scanTitle(scan: ScanManifest): string {
   return Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename
 }
 
+let closeWalk: (() => void) | undefined
+async function reviewWalk(scanId:string, layer: WalkLayer) {
+  const project = world
+  const scan = project?.scans.find(s=>s.scanId === scanId)
+  if (!project || !scan || !canReviewWalk(scan) || accessToken || scansRefused) return
+  const current = () => world === project && !accessToken && !scansRefused
+  const {openWalk} = await import('./walk-review.ts')
+  if (!current()) return
+  closeWalk?.()
+  closeWalk = openWalk({
+    scan, slug: project.shareSlug, jobs: project.jobs, walks: project.scans, current, file: fetchScanFile, api: (path,init)=>fetch(path,init),
+  },layer)
+}
+
 function scanPage(): PickedView | null {
   const current = world
   const scan = current?.scans.find((one) => one.scanId === selectedScanId)
@@ -10882,6 +10902,7 @@ function scanPage(): PickedView | null {
   const here = loadedScans.get(scan.scanId)?.loaded === true
   document.getElementById('scan-details-now')!.textContent = [scan.name || scan.filename, scan.notes].filter(Boolean).join('. ')
   drawScanRooms(scan)
+  document.getElementById('review-walk')!.hidden=!!accessToken || scansRefused || !canReviewWalk(scan)
   document.getElementById('scan-line-up')!.hidden = !here
   document.getElementById('scan-download-glb')!.hidden = !here
   return {
@@ -11108,6 +11129,7 @@ function mountPickedPanel(): void {
     startMove()
     if (sheetLayout()) panels.setRight(true)
   })
+  on('review-walk', () => { if (selectedScanId) void reviewWalk(selectedScanId,'photo') })
   on('scan-results', () => {
     const chosen = world?.scans.find(candidate => candidate.scanId === selectedScanId)
     if (!chosen) return

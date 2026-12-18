@@ -146,8 +146,8 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
       state.roomPlanes || (state.scene ? sceneLine(state.scene) : ''), left, 293, space, 24, SAGE)
     text(!preview ? (state.camera === 'off' ? 'Camera off · tracking only' : camera) : 'Tracking only',
       40, 355, 436, 24, blocked ? AMBER : rec)
-    text(state.pose.startsWith('pose: the eyes') ? 'Using eye position' : 'Using camera position', 494, 355, 346, 24, SAGE)
-    text('Finish & exit opens review before saving.', 40, 399, 800, 24, '#bdcfd5', 500)
+    text(walk.things ? 'Pinch a tag to inspect it' : 'More to add a tag', 494, 355, 346, 24, SAGE)
+    text('Finish & exit to review and save in the browser.', 40, 399, 800, 24, '#bdcfd5', 500)
     return
   }
   if (walk.page === 'things') {

@@ -28,6 +28,7 @@ interface PanelHook {
   }
   buttons: Array<{ action: string; label: string; enabled?: boolean; world: Vec3 | null }>
   pressed: string[]
+  tabs: Array<{key:string;position:Vec3;selected:boolean}>
   tags: Array<{ worldPos: Vec3; label: string; category?: string | null; sceneObjectId?: string }>
   aim: Vec3 | null
 }
@@ -48,23 +49,26 @@ async function panel(page: Page): Promise<PanelHook | null> {
   return page.evaluate(() => (window as never as { __xrSessionPanel?: PanelHook }).__xrSessionPanel ?? null)
 }
 
-/** Holds the right controller at HAND, pointing at `target`. */
+/** Holds the right hand or controller at HAND, pointing at `target`. */
 async function point(page: Page, target: Vec3): Promise<void> {
   const q = aimAt({ x: target.x - HAND.x, y: target.y - HAND.y, z: target.z - HAND.z })
   await page.evaluate(({ origin, q }) => {
     const device = (window as never as { __iwerDevice: any }).__iwerDevice
-    device.primaryInputMode = 'controller'
-    device.controllers.right.position.set(origin.x, origin.y, origin.z)
-    device.controllers.right.quaternion.set(q.x, q.y, q.z, q.w)
+    const input = device.primaryInputMode === 'hand' ? device.hands.right : device.controllers.right
+    input.position.set(origin.x, origin.y, origin.z)
+    input.quaternion.set(q.x, q.y, q.z, q.w)
   }, { origin: HAND, q })
 }
 
-/** Pulls and lets go of the right trigger: one `select`. */
 async function pull(page: Page): Promise<void> {
-  await page.evaluate(() => (window as never as { __iwerDevice: any }).__iwerDevice.controllers.right.updateButtonValue('trigger', 1))
-  await page.waitForTimeout(300)
-  await page.evaluate(() => (window as never as { __iwerDevice: any }).__iwerDevice.controllers.right.updateButtonValue('trigger', 0))
-  await page.waitForTimeout(300)
+  for (const pressure of [1, 0]) {
+    await page.evaluate(value => {
+      const device = (window as never as { __iwerDevice: any }).__iwerDevice
+      if (device.primaryInputMode === 'hand') device.hands.right.updatePinchValue(value)
+      else device.controllers.right.updateButtonValue('trigger', value)
+    }, pressure)
+    await page.waitForTimeout(300)
+  }
 }
 
 /** The tags placed by hand that the scanner's store has written to the browser's database, with their facts. */
@@ -107,7 +111,7 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     // One line says what was asked for and what the emulated Quest granted: the room, and nothing required.
     await expect.poll(() => lines.find((line) => line.startsWith('[webxr] session:')) ?? '', { timeout: 30_000 }).toContain('mode scene')
     const session = lines.find((line) => line.startsWith('[webxr] session:'))!
-    expect(session).toContain('asked required [] optional [local-floor, hit-test, anchors, plane-detection, mesh-detection, dom-overlay]')
+    expect(session).toContain('asked required [] optional [local-floor, hit-test, anchors, plane-detection, mesh-detection, dom-overlay, hand-tracking]')
     expect(session).toMatch(/granted \[[^\]]*plane-detection[^\]]*\]/)
     expect(session).toMatch(/granted \[[^\]]*mesh-detection[^\]]*\]/)
 
@@ -128,6 +132,8 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect(page.locator('#room-plane-counts')).toHaveText(planes, { timeout: 10_000 })
     await expect.poll(async () => (await panel(page))?.state.roomPlanes).toBe(planes)
 
+    // Pinch alone must give both a visible aim preview and a select event.
+    await page.evaluate(() => { (window as never as { __iwerDevice: any }).__iwerDevice.primaryInputMode = 'hand' })
     // Add tag: the one tag menu (wave 27, 0004). Its groups in its order: Next steps to the second, Previous back to the
     // first. Open it, one step along its labels, then the floor 1.5 m ahead.
     await pressButton(page, 'back')
@@ -180,6 +186,18 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await page.waitForTimeout(200)
     await pull(page)
     expect((await panel(page))!.tags.length).toBe(2)
+    // The label remains targetable after placement ends. Hit the actual tab,
+    // not the ground underneath it. A second press clears the selection.
+    const tab = async () => (await panel(page))?.tabs.find(t => Math.abs(t.position.x-.15)<.05 && Math.abs(t.position.z+1.5)<.05)
+    await expect.poll(tab).toBeDefined()
+    const saved = (await tab())!
+    await point(page, saved.position)
+    await pull(page)
+    await expect.poll(async () => (await tab())?.selected).toBe(true)
+    await page.screenshot({path:test.info().outputPath('selected-tab.png')})
+    await pull(page)
+    await expect.poll(async () => (await tab())?.selected).toBe(false)
+    expect((await panel(page))!.tags.length).toBe(2)
   })
 })
 
@@ -194,9 +212,15 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
       dialogs.push(`${dialog.type()}: ${dialog.message()}`)
       void dialog.dismiss()
     })
-    await page.route('**/upload-scan', (route) => route.fulfill({
-      status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-headset.glb' }),
-    }))
+    let sidecar: {sceneGraph?:{syncAnchor?:{label:string; epoch:number; forward:Vec3; position:Vec3};epoch:number}}={}
+    await page.route('**/upload-scan', async (route) => {
+      const request=route.request()
+      const data=await new Response(new Uint8Array(request.postDataBuffer()!),{headers:{'content-type':request.headers()['content-type']!}}).formData()
+      sidecar=JSON.parse(String(data.get('metadata')))
+      await route.fulfill({
+        status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-headset.glb' }),
+      })
+    })
     // Auto photos off: a photo taken just after the export writes "Capturing…" over the line this test reads, and on this
     // mock it is never answered. The panel's Export comes on with the room's objects, not with photos.
     await page.addInitScript((key) => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
@@ -210,6 +234,14 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
     await expect.poll(async () => (await panel(page))?.placed ?? false, { timeout: 30_000 }).toBe(true)
     await pressButton(page, 'things')
     await expect.poll(async () => (await panel(page))?.state.walk?.labels ?? [], { timeout: 30_000 }).toEqual(expect.arrayContaining(['sofa', 'table']))
+    await pressButton(page,'add-tag')
+    await pressButton(page,'tag-sync')
+    await point(page,{x:-.9,y:0,z:-1.5})
+    await pull(page)
+    await point(page,{x:.15,y:0,z:-1.5})
+    await pull(page)
+    await expect.poll(async () => (await panel(page))?.tags.at(-1)?.label).toBe('Sync point')
+    await expect.poll(async () => (await storedUserTags(page)).map(t=>t.label)).toContain('Sync point')
     await pressButton(page, 'more')
     await expect.poll(async () => (await panel(page))?.buttons.find((b) => b.action === 'export')?.enabled, { timeout: 30_000 }).toBe(true)
     await expect(page.locator('#camera-hud')).toHaveAttribute('data-verdict', 'needs-rescan', { timeout: 10_000 })
@@ -219,6 +251,11 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
       timeout: 45_000,
       message: 'the export ran, and the line the panel shows says the scan is sparse',
     }).toContain('Exported, but scan quality is low')
+    const anchor=sidecar.sceneGraph?.syncAnchor
+    expect(anchor?.label).toBe('Sync point')
+    expect(anchor?.epoch).toBe(sidecar.sceneGraph?.epoch)
+    expect(anchor?.forward.x).toBeCloseTo(1,2)
+    expect(anchor?.position.x).toBeCloseTo(-.9,2)
     expect(dialogs, 'no dialog was raised').toEqual([])
     expect((await panel(page))!.pressed).toContain('export')
   })

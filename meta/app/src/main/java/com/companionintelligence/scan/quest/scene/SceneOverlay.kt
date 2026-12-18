@@ -22,6 +22,7 @@ import java.nio.ByteBuffer
 private const val DISPLAY_DISTANCE = 1.5
 private const val MAX_BOXES = SceneGraph.MAX_ANCHORS
 private const val MAX_PLANES = 16
+private const val SLOT_COUNT = MAX_BOXES + MAX_PLANES + 3
 
 internal data class OverlayMark(
     val id: Long,
@@ -31,6 +32,14 @@ internal data class OverlayMark(
     val selected: Boolean,
     private val anchor: SceneAnchor? = null,
 ) {
+    val solid get() = anchor == null || anchor.estimated || selected
+
+    fun scale(eye: Vec3): Double {
+        val distance = (caption - eye).length() / DISPLAY_DISTANCE
+        return if (id < 0) distance.coerceIn(.5, 3.0)
+            else (distance * (if (selected) 1.0 else .78)).coerceIn(.18, 1.8)
+    }
+
     val center: Vec3 get() = anchor?.center ?: caption
 
     fun intersect(origin: Vec3, direction: Vec3): Double? =
@@ -38,17 +47,20 @@ internal data class OverlayMark(
 }
 
 /** Build paths in Spatial STAGE coordinates. The original camera pose is part of each observation. */
-internal fun overlayMarks(snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>): List<OverlayMark> {
+internal fun overlayMarks(snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>, eye: Vec3? = null): List<OverlayMark> {
     val marks = ArrayList<OverlayMark>(MAX_BOXES + MAX_PLANES)
     fun valid(vertices: List<Vec3>) = vertices.size in 3..128 &&
         vertices.all { it.isFinite() && it.length() < 1_000.0 } &&
         vertices.indices.all { (vertices[it] - vertices[(it + 1) % vertices.size]).length() > 0.0001 }
 
     if (snapshot != null) {
-        for (anchor in snapshot.anchors.take(MAX_BOXES)) {
+        for (source in snapshot.anchors.take(MAX_BOXES)) {
+            val anchor = source.bounded(planes) ?: continue
+            if (eye != null && planes.blocks(eye, anchor.center)) continue
             val path = anchor.wireframe()
             if (!valid(path.dropLast(1))) continue
-            val caption = anchor.center + anchor.rotation.rotate(Vec3.Y) * (anchor.halfSize.y + .052)
+            val above = anchor.center + Vec3.Y * (anchor.halfSize.y + .052)
+            val caption = if (eye != null && planes.blocks(eye, above)) anchor.center else above
             val label = if (anchor.estimated) "≈ ${anchor.label}" else "Guide · ${anchor.label}"
             marks += OverlayMark(anchor.id, label, path, caption, anchor.id == selectedId, anchor)
         }
@@ -78,21 +90,26 @@ private fun Vec3.vector() = Vector3(x.toFloat(), y.toFloat(), z.toFloat())
 internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
     // Separate pools keep the native paths and their materials stable when the
     // detection count changes, including one dedicated slot for the selection.
-    private val slots = arrayOfNulls<Slot>(MAX_BOXES + MAX_PLANES + 1)
+    private val slots = arrayOfNulls<Slot>(SLOT_COUNT)
     private var closed = false
 
-    fun update(snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>) {
+    fun update(
+        snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>,
+        sync: OverlayMark? = null, cursor: OverlayMark? = null,
+    ) {
         if (closed) return
         try {
-            val marks = overlayMarks(snapshot, selectedId, planes)
+            val viewer = scene.getViewerPose()
+            val eye = Vec3(viewer.t.x.toDouble(), viewer.t.y.toDouble(), viewer.t.z.toDouble())
+            val marks = overlayMarks(snapshot, selectedId, planes, eye) + listOfNotNull(sync, cursor)
             var boxes = 0
             var surfaces = MAX_BOXES
             var selected = false
             if (marks.isNotEmpty()) {
-                val viewer = scene.getViewerPose()
-                val eye = Vec3(viewer.t.x.toDouble(), viewer.t.y.toDouble(), viewer.t.z.toDouble())
                 for (mark in marks) {
                     val index = when {
+                        mark === sync -> slots.lastIndex - 1
+                        mark === cursor -> slots.lastIndex - 2
                         mark.selected -> { selected = true; slots.lastIndex }
                         mark.id < 0 -> surfaces++
                         else -> boxes++
@@ -102,7 +119,9 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
                 }
             }
             for (i in boxes until MAX_BOXES) slots[i]?.hide()
-            for (i in surfaces until slots.lastIndex) slots[i]?.hide()
+            for (i in surfaces until slots.lastIndex - 2) slots[i]?.hide()
+            if (sync == null) slots[slots.lastIndex - 1]?.hide()
+            if (cursor == null) slots[slots.lastIndex - 2]?.hide()
             if (!selected) slots.last()?.hide()
         } catch (failure: RuntimeException) {
             // An optional visual aid failing must not stop capture or the controls.
@@ -120,7 +139,7 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
 
     /** Reuse the native paths, texture and mesh even when tracker IDs continually change. */
     private class Slot(scene: Scene, index: Int) : AutoCloseable {
-        private val highlight = index == MAX_BOXES + MAX_PLANES
+        private val highlight = index >= MAX_BOXES + MAX_PLANES
         private val tint = when {
             highlight -> Color.rgb(255, 204, 75)
             index >= MAX_BOXES -> Color.rgb(106, 193, 255)
@@ -157,12 +176,17 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
         fun show(mark: OverlayMark, orientation: Quaternion, eye: Vec3) {
             if (!shown || lastPath != mark.path) {
                 path.setPath(mark.path.map { it.vector() })
-                path.setVisible(true)
                 lastPath = mark.path
             }
+            path.setVisible(mark.solid)
             // LineMesh builds eye-facing ribbons. Refresh their orientation after a head
             // movement even when every STAGE vertex stayed fixed.
-            path.update()
+            if (mark.solid) path.update()
+            if (mark.text.isEmpty()) {
+                sign.setIsVisible(false)
+                shown = true
+                return
+            }
             if (caption != mark.text) {
                 val text = mark.text
                 caption = text
@@ -177,9 +201,7 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
             }
             sign.setPosition(mark.caption.vector())
             sign.setRotationQuat(orientation)
-            val relativeDistance = (mark.caption - eye).length() / DISPLAY_DISTANCE
-            val scale = if (mark.id < 0) relativeDistance.coerceIn(.5, 3.0).toFloat()
-                else (relativeDistance * (if (mark.selected) 1.0 else .78)).coerceIn(.18, 1.8).toFloat()
+            val scale = mark.scale(eye).toFloat()
             sign.setScale(Vector3(scale, scale, scale))
             sign.setIsVisible(true)
             shown = true

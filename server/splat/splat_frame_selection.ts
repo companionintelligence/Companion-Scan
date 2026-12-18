@@ -7,7 +7,8 @@
  * with no client change. The measure is ingest's own, `frameSharpness`
  * (scripts/ingest-quality.mjs, variance of the Laplacian), so one threshold means one thing.
  *
- * It is off unless a threshold above zero is set. When on, a blurred frame leaves the dataset only
+ * SPLAT_TRAIN_RELATIVE_SHARPNESS optionally compares near-identical views.
+ * It is off unless an absolute or relative threshold above zero is set. When on, a blurred frame leaves the dataset only
  * when both of these still hold without it:
  *
  *   1. Coverage. Frames are grouped by where the camera stood and which way it looked (`viewBin`).
@@ -24,7 +25,7 @@
  */
 
 import * as fs from 'node:fs/promises'
-import { frameSharpness } from '../../scripts/ingest-quality.mjs'
+import { frameDetail, frameSharpness } from '../../scripts/ingest-quality.mjs'
 import type { SplatBlurFilterRecord } from '../../src/world/types.ts'
 import { intFromEnv, numFromEnv } from '../run_with_deadline.ts'
 
@@ -50,6 +51,7 @@ const VERTICAL_DEG = 75
 
 export interface BlurFilterSettings {
   minSharpness: number
+  relativeSharpness?: number
   minFrames: number
 }
 
@@ -59,9 +61,13 @@ export interface BlurFilterSettings {
  */
 export function blurFilterSettings(opts: { minSharpness?: number; minFrames?: number } = {}): BlurFilterSettings | null {
   const minSharpness = opts.minSharpness ?? numFromEnv('SPLAT_TRAIN_MIN_SHARPNESS', 0)
-  if (!(minSharpness > 0)) return null
+  // Preserve an explicit zero override, even on a server using the relative filter.
+  if (opts.minSharpness !== undefined && !(opts.minSharpness > 0)) return null
+  const ratio = numFromEnv('SPLAT_TRAIN_RELATIVE_SHARPNESS', 0)
+  const relativeSharpness = ratio > 0 && ratio <= 0.5 ? ratio : undefined
+  if (!(minSharpness > 0) && !relativeSharpness) return null
   const minFrames = opts.minFrames ?? intFromEnv('SPLAT_TRAIN_MIN_FRAMES', DEFAULT_SPLAT_MIN_FRAMES)
-  return { minSharpness, minFrames }
+  return { minSharpness, minFrames, ...(relativeSharpness ? { relativeSharpness } : {}) }
 }
 
 /** The fewest frames the filter may leave of `measured` ones. */
@@ -95,6 +101,7 @@ export interface MeasuredFrame {
   transform: number[][]
   /** Null when the frame could not be measured. Such a frame is always kept, and vouches for nothing. */
   sharpness: number | null
+  signature?: Float32Array
 }
 
 export interface SharpFrameSelection {
@@ -102,6 +109,29 @@ export interface SharpFrameSelection {
   keep: boolean[]
   dropped: SplatBlurFilterRecord['droppedFrames']
   keptBlurred: SplatBlurFilterRecord['keptBlurredFrames']
+}
+
+/** A coarse heading sector can span 45 degrees and one metre. Require much
+ * closer agreement for a relative comparison. An actual replacement must be
+ * retained, so a chain of successively sharper frames cannot erase a path. */
+function equivalentView(a: MeasuredFrame, b: MeasuredFrame): boolean {
+  if (a.signature?.length !== 64 || b.signature?.length !== 64) return false
+  let distance2 = 0, direction = 0
+  for (let j = 0; j < 3; j++) {
+    distance2 += (a.transform[j][3] - b.transform[j][3]) ** 2
+    direction += a.transform[j][2] * b.transform[j][2]
+  }
+  if (!(distance2 <= 0.12 ** 2 && direction >= Math.cos(8 * Math.PI / 180))) return false
+  let difference = 0, sum = 0, sumSq = 0
+  for (let j = 0; j < 64; j++) {
+    const intensity = a.signature[j]
+    difference += (intensity - b.signature[j]) ** 2
+    sum += intensity
+    sumSq += intensity * intensity
+  }
+  // Do not classify a blank wall by comparing two different sensor noise levels.
+  const contrast2 = sumSq / 64 - (sum / 64) ** 2
+  return contrast2 >= 8 ** 2 && difference / 64 <= Math.min(12 ** 2, contrast2 * 0.25)
 }
 
 /**
@@ -112,6 +142,22 @@ export function selectSharpFrames(frames: readonly MeasuredFrame[], settings: Bl
   const sharp = frames.map((f) => f.sharpness !== null && f.sharpness >= settings.minSharpness)
   const keep = frames.map((f, i) => f.sharpness === null || sharp[i])
   const bins = frames.map((f) => viewBin(f.transform))
+  const ratio = settings.relativeSharpness
+  if (ratio && ratio > 0 && ratio <= 0.5) {
+    const candidates = frames.map((_, i) => i)
+      .filter((i) => sharp[i])
+      .sort((a, b) => frames[b].sharpness! - frames[a].sharpness! || a - b)
+    const retained = new Map<string, MeasuredFrame[]>()
+    for (const i of candidates) {
+      const frame = frames[i], nearby = retained.get(bins[i]) ?? []
+      if (nearby.some((f) => frame.sharpness! < ratio * f.sharpness! && equivalentView(frame, f))) {
+        keep[i] = sharp[i] = false
+      } else {
+        nearby.push(frame)
+        retained.set(bins[i], nearby)
+      }
+    }
+  }
   // Both guarantees rest on measured frames only.
   const covered = new Set(bins.filter((_, i) => sharp[i]))
   let kept = sharp.filter(Boolean).length
@@ -159,6 +205,7 @@ export async function filterSessionFrames(
 ): Promise<{ keep: boolean[]; record: SplatBlurFilterRecord }> {
   const record: SplatBlurFilterRecord = {
     minSharpness: settings.minSharpness,
+    ...(settings.relativeSharpness ? { relativeSharpness: settings.relativeSharpness } : {}),
     minFrames: 0, // set on each return path: it depends on how many frames could be measured
     offeredFrames: frames.length,
     droppedFrames: [],
@@ -180,13 +227,19 @@ export async function filterSessionFrames(
   // One at a time: a decode is already multi-threaded, and a session can hold 2000 frames.
   for (const { file, transform } of frames) {
     let sharpness: number | null = null
+    let signature: Float32Array | undefined
     try {
-      sharpness = await frameSharpness(`${sessionDir}/${file}`)
+      const path = `${sessionDir}/${file}`
+      if (settings.relativeSharpness) {
+        const detail = await frameDetail(path)
+        sharpness = detail.sharpness
+        signature = detail.signature
+      } else sharpness = await frameSharpness(path)
     } catch (err) {
       failure ||= err instanceof Error ? err.message : String(err)
       record.unmeasuredFrames.push(file)
     }
-    measured.push({ file, transform, sharpness })
+    measured.push({ file, transform, sharpness, signature })
   }
   record.minFrames = keptFrameFloor(frames.length - record.unmeasuredFrames.length, settings.minFrames)
   // A host with no working image decoder would otherwise look like a session with no blur in it.

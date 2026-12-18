@@ -98,6 +98,31 @@ export async function frameSharpness(path) {
 }
 
 /**
+ * Reuse the same bounded decode for a coarse spatial signature. Nearby cameras
+ * can see different objects, so pose similarity alone cannot replace a photo.
+ * This descriptor stays in memory and is never included in a manifest.
+ * @param {string} path
+ */
+export async function frameDetail(path) {
+  const { data, width, height } = await (await getDecoder()).decodeGray(path, SHARPNESS_LONG_EDGE)
+  const sharpness = laplacianVariance({ data, width, height })
+  if (width < 16 || height < 16) return { sharpness }
+  const signature = new Float32Array(64)
+  for (let y = 0; y < 8; y++) {
+    const lo = Math.floor(y * height / 8), hi = Math.floor((y + 1) * height / 8)
+    for (let x = 0; x < 8; x++) {
+      const left = Math.floor(x * width / 8), right = Math.floor((x + 1) * width / 8)
+      let sum = 0
+      for (let j = lo; j < hi; j++) {
+        for (let i = left; i < right; i++) sum += data[j * width + i]
+      }
+      signature[8 * y + x] = sum / ((hi - lo) * (right - left))
+    }
+  }
+  return { sharpness, signature }
+}
+
+/**
  * Measure every frame and split into keepers/dropped by `minSharpness`.
  * A threshold of 0 (or negative) disables the filter entirely.
  * @param {string[]} paths absolute frame paths

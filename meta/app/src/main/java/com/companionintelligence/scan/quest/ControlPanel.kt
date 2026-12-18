@@ -90,6 +90,7 @@ class ControlPanel(
         /** Current object in a camera frame, or a plane when frameIndex is null. Null item clears the highlight. */
         fun onSceneSelection(frameIndex: Int?, itemId: String?) {}
         fun onLoadRoom() {}
+        fun onSyncPoint() {}
         fun onReviewBox() {}
         fun onPrepareVoice() {}
         fun onAskVoice(done: (SceneQuestion?) -> Unit) = done(null)
@@ -143,6 +144,9 @@ class ControlPanel(
         val viewer: RigidPose? = null,
         /** A live map can be visible but ineligible to accompany this walk. */
         val roomIssue: String? = null,
+        val syncAction: String? = null,
+        val syncPrompt: String? = null,
+        val syncPlaced: Boolean = false,
     )
 
     /** The Details page: every status line in full. */
@@ -279,6 +283,7 @@ class ControlPanel(
     private var progressRow: Row? = null
     private var settingsButton: PanelButton? = null
     private var stopHint: TextView? = null
+    private var syncButton: PanelButton? = null
     private var detailsStop: PanelButton? = null
     private var tagRow: Row? = null
     private var roomRow: Row? = null
@@ -408,7 +413,7 @@ class ControlPanel(
             else -> Status("Prepare your scan", Tone.IDLE)
         }
         // Like the phone camera, keep one next view above the counts and controls.
-        set(headline, s.scanGuide ?: focus.value)
+        set(headline, s.scene.syncPrompt ?: s.scanGuide ?: focus.value)
         headline?.setTextColor(when (focus.tone) {
             Tone.BAD -> Theme.CAUTION_TEXT
             Tone.OK -> Theme.ACCENT
@@ -441,7 +446,12 @@ class ControlPanel(
             }
         }
         settingsButton?.visibility = if (s.scanning) View.GONE else View.VISIBLE
-        stopHint?.visibility = if (s.scanning) View.VISIBLE else View.GONE
+        val syncAction = s.scene.syncAction.takeIf { s.scanning }
+        stopHint?.visibility = if (s.scanning && syncAction == null) View.VISIBLE else View.GONE
+        syncButton?.let { button ->
+            button.visibility = if (syncAction == null) View.GONE else View.VISIBLE
+            if (syncAction != null) button.set(syncAction, PanelIcon.SHOW, ButtonFill.NORMAL)
+        }
         detailsStop?.visibility = if (s.scanning) View.VISIBLE else View.GONE
         tagRow?.let { row ->
             val tags = s.tags
@@ -460,6 +470,7 @@ class ControlPanel(
             val issue = s.scene.roomIssue
             val line = when {
                 issue != null -> issue
+                s.scene.syncPlaced -> "Sync point set · add room to save it"
                 mapped.isNotEmpty() -> RoomSummary(mapped).short
                 s.scanning || s.withdrawing || s.saving -> ""
                 s.scene.roomAction == "Load room" -> "Load room to include the floor, walls and ceiling."
@@ -1212,6 +1223,10 @@ class ControlPanel(
                 ui.button("Details", PanelIcon.DETAILS) { show(Page.DETAILS) } to GridRow.Cell(1),
                 ui.button("Settings", PanelIcon.SETTINGS) { show(Page.SETTINGS) }
                     .also { settingsButton = it } to GridRow.Cell(2),
+                ui.button("Sync point", PanelIcon.SHOW) { actions.onSyncPoint() }.apply {
+                    visibility = View.GONE
+                    syncButton = this
+                } to GridRow.Cell(2),
                 ui.text("Press B to save", Type.SMALL, Theme.BODY, bold = true).apply {
                     gravity = Gravity.CENTER
                     visibility = View.GONE
@@ -1511,9 +1526,11 @@ class ControlPanel(
         meshAvailable = map.hasMesh
         addMesh?.visibility = if (meshAvailable) View.VISIBLE else View.GONE
         val disclosure = if (meshAvailable) {
-            "Add room sends outlines only. A mesh can also reveal belongings.\n"
+            if (map.sync != null) "A mesh can also reveal belongings.\n" else
+                "Add room sends outlines only. A mesh can also reveal belongings.\n"
         } else ""
         roomQuestion = "$surfaces · ${map.summary.review}\n" +
+            (if (map.sync != null) "Includes your sync point and heading.\n" else "") +
             "Server: $server\nAnyone with scan access can see your layout.\n" +
             disclosure + "Skip room or wait ${ROOM_REVIEW_MS / 1000} seconds to save without the map."
         roomOutlines = map.preview()
@@ -1737,7 +1754,12 @@ class ControlPanel(
     }
 
     private fun renderNotice(s: Snapshot) {
-        val hint = if (s.scanning) null else help(s.stylus, s.stylusHand)
+        val hint = when {
+            !s.scanning -> help(s.stylus, s.stylusHand)
+            s.scene.syncPrompt != null -> "Repeat the same two marks in each scan."
+            s.scene.syncAction != null -> "Pinch a tag to select it. Press B to stop."
+            else -> null
+        }
         val key = "$hint\u0000${s.message}\u0000${s.warning}"
         if (key == shownNotice) return
         shownNotice = key

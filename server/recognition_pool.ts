@@ -5,7 +5,7 @@
  */
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { InferenceBusyError, InferenceEngine, type InferRequest, type RawDetection } from './inference.ts'
+import { InferenceBusyError, InferenceEngine, InvalidDetectionReply, type InferRequest, type RawDetection } from './inference.ts'
 import { loadPreviewDetector, previewDetections } from './nanodet.ts'
 
 type Env = (name: string) => string | undefined
@@ -18,12 +18,16 @@ export function recognitionSlots(value?: string): number {
   return /^[2-8]$/.test(value?.trim() ?? '') ? Number(value) : 1
 }
 
+function validEdge(edge: number) {
+  return Number.isInteger(edge) && edge >= 640 && edge <= 2048
+}
+
 /**
  * Only the photo sent to an additional Hub can be reduced. Keep pixel axes and
  * the full aspect ratio so normalized boxes still refer to the original photo.
  */
 export async function burstImage(bytes: Uint8Array, maxEdge: number): Promise<Uint8Array> {
-  if (!Number.isInteger(maxEdge) || maxEdge < 640 || maxEdge > 2048) return bytes
+  if (!validEdge(maxEdge)) return bytes
   const { default: sharp } = await import('sharp')
   const image = sharp(bytes, { limitInputPixels: 32_000_000 })
   const { width, height } = await image.metadata()
@@ -50,11 +54,15 @@ export async function burstEngine(env: Env, fetchImpl: typeof fetch = fetch) {
       url.pathname.replace(/\/$/, '') !== '/api/inference/pool' || !model || /(?:^|[-:])cloud$/i.test(model)) {
     throw new Error('Expected a private HTTPS Hub pool and a local vision model')
   }
+  const budget = env('OLLAMA_NUM_PREDICT')
   const settings: Record<string, string> = {
     INFERENCE_MODE: 'ollama',
     OLLAMA_HOST: url.href.replace(/\/$/, ''),
     OLLAMA_API_KEY: await keyFromFile(env('SCAN_BURST_KEY_FILE') ?? ''),
     OLLAMA_MODEL: model,
+    // Model, address and credentials remain independent. Match the primary
+    // output budget, including an operator's recovery from a clipped reply.
+    ...(budget ? { OLLAMA_NUM_PREDICT: budget } : {}),
   }
   const engine = new InferenceEngine({
     env: (name) => settings[name], exactModel: true,
@@ -70,6 +78,7 @@ export class RecognitionPool {
   private loading?: Promise<void>
   private retryAt = 0
   private readonly burstMaxEdge: number
+  private readonly questBurstMaxEdge: number
   private readonly primary: Worker
   private readonly slots: number
   private readonly connect?: () => Promise<Worker>
@@ -81,6 +90,11 @@ export class RecognitionPool {
     connect: () => Promise<Worker> = () => burstEngine(env)) {
     this.primary = engine
     this.burstMaxEdge = Number(env('SCAN_BURST_MAX_EDGE'))
+    // A saved Quest frame can use a smaller inference copy. Never raise
+    // the operator's global cap or change a live phone request.
+    const questEdge = Number(env('SCAN_QUEST_BURST_MAX_EDGE'))
+    this.questBurstMaxEdge = validEdge(questEdge) && (!validEdge(this.burstMaxEdge) || questEdge < this.burstMaxEdge)
+      ? questEdge : this.burstMaxEdge
     this.slots = engine.mode === 'ollama' && !engine.compact ? recognitionSlots(env('SCAN_INFERENCE_CONCURRENCY')) : 1
     if (this.slots > 1 && ['SCAN_BURST_HUB_URL', 'SCAN_BURST_KEY_FILE', 'SCAN_BURST_MODEL'].some((k) => env(k))) {
       this.connect = connect
@@ -138,7 +152,7 @@ export class RecognitionPool {
   async inferBackground(bytes: Uint8Array): Promise<RawDetection[]> {
     void this.warm()
     if (!this.backgroundAvailable) throw new InferenceBusyError('Recognition reserved for interactive requests')
-    return this.infer(bytes, {})
+    return this.infer(bytes, { questFrame: true })
   }
 
   async infer(bytes: Uint8Array, request: InferRequest): Promise<RawDetection[]> {
@@ -154,10 +168,13 @@ export class RecognitionPool {
       }
       const started = Date.now()
       // A corrupt photo must not mark a healthy Hub unavailable.
-      const image = await burstImage(bytes, this.burstMaxEdge)
+      const image = await burstImage(bytes, request.questFrame ? this.questBurstMaxEdge : this.burstMaxEdge)
       try {
         return await worker.infer(image, request)
       } catch (error) {
+        // The Hub answered. A clipped frame is retriable on Save, not an
+        // outage that should strand the rest of the walk on one machine.
+        if (request.questFrame && error instanceof InvalidDetectionReply) throw error
         if (this.worker === worker) this.coolDown()
         // Only a fast rejection leaves the primary a full 55 s inside /infer's 60 s deadline.
         if (Date.now() - started >= MAX_FALLBACK_DELAY_MS) throw error

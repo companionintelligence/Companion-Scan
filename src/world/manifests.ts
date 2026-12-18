@@ -332,6 +332,7 @@ export interface FloorPlanSceneInput {
  * `ceilingZ` are heights on the up axis (y for a scan-frame plan).
  */
 export interface FloorPlanFile {
+  syncAnchor?: import('../shared/room-sync.ts').SyncAnchor
   schemaVersion: 1
   tool: 'floor-plan-worker' | 'scene-planes'
   disclaimer: string
@@ -561,6 +562,8 @@ export interface FloorPlanAlignment {
 export interface SplatBlurFilterRecord {
   /** The threshold in force: a frame under it counts as blurred. */
   minSharpness: number
+  /** Optional fraction of a sharper retained photo from the same view. */
+  relativeSharpness?: number
   /** The fewest measured frames the filter was allowed to leave. */
   minFrames: number
   /** Posed, readable keyframes the filter was offered. */

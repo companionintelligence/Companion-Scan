@@ -24,6 +24,7 @@ import { pressedByXrPanel } from './ar/xr-session-panel'
 import { RoomPhotoViews } from './capture/room-photo-views'
 import { RoomSweep } from './capture/room-sweep'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
+import { connectWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { ScanFrameEpochLog } from './ar/frame-epoch'
 import { ReanchorFlow, autosplitRequested } from './ar/reanchor-flow'
 import type { FinishOutcome } from './ar/reanchor-flow'
@@ -3129,6 +3130,17 @@ async function main() {
     if (removing.size === 0) return all
     return new Map([...all].filter(([key]) => !removing.has(key)))
   }
+
+  // The headset gets only in-frame world positions and labels. No image bytes or history.
+  connectWalkTags(document, () => {
+    if (tagBlocked() || !trackingIsUsable(provider.trackingStatus())) return []
+    const tags: WalkTag[] = []
+    for (const [key, d] of walkDetections()) {
+      const tag = walkTag(key, d, thingIsUnsure(d, LOW_CONFIDENCE))
+      if (tag) tags.push(tag)
+    }
+    return tags
+  })
 
   // WebXR can inspect the current walk without exposing the store, thumbnails or uncommitted removals.
   document.addEventListener('scan:xr-things', (event) => {

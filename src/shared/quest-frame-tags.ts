@@ -20,6 +20,15 @@ export const NANODET_OBJECT_LABELS = Object.freeze((
   'dining table,toilet,TV,laptop,mouse,remote,keyboard,phone,microwave,oven,toaster,sink,' +
   'refrigerator,book,clock,vase,scissors,teddy bear,hair dryer,toothbrush'
 ).split(','))
+// The model ids above are part of the native wire format. A Hub can also
+// recognize room fixtures. Never append these to NanoDet's class table.
+export const ROOM_OBJECT_LABELS = Object.freeze([
+  'cabinet', 'counter', 'cooktop', 'range hood', 'kitchen island', 'dishwasher',
+  'coffee machine', 'plate', 'cutting board', 'table', 'desk', 'shelf', 'lamp',
+  'door', 'window', 'curtain', 'mirror', 'rug', 'dresser', 'wardrobe', 'stool',
+  'monitor', 'printer', 'pillow', 'picture', 'trash can', 'drawer', 'fan',
+])
+const roomLabels = new Set(ROOM_OBJECT_LABELS)
 const labels = new Map(NANODET_OBJECT_LABELS.map(label => [label.toLowerCase(), label]))
 
 /** Exact common nouns only. Do not extract a noun from a possibly identifying free-text description. */
@@ -29,12 +38,27 @@ export function knownFrameLabel(value: unknown): string | undefined {
 
 const unit = (value: unknown): value is number => typeof value === 'number' && value >= 0 && value <= 1
 
+/** Exact closed vocabulary for saved room observations, including Hub results. */
+export function knownRoomLabel(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 32) return
+  const name = value.trim().toLowerCase()
+  return labels.get(name) ?? (roomLabels.has(name) ? name : undefined)
+}
+
 /** Copy only known properties, both at upload and when reading older or backfilled records. */
 export function frameDetections(raw: unknown): FrameDetection[] {
+  return acceptedDetections(raw, knownFrameLabel)
+}
+
+export function roomDetections(raw: unknown): FrameDetection[] {
+  return acceptedDetections(raw, knownRoomLabel)
+}
+
+function acceptedDetections(raw: unknown, accept: typeof knownFrameLabel): FrameDetection[] {
   const detections: FrameDetection[] = []
   if (!Array.isArray(raw)) return detections
   for (const tag of raw.slice(0, 8)) {
-    const label = knownFrameLabel(tag?.label)
+    const label = accept(tag?.label)
     if (!label) continue
     const { confidence, bbox } = tag
     if (!unit(confidence) || !Array.isArray(bbox) || bbox.length !== 4 || !bbox.every(unit)) continue
@@ -46,7 +70,7 @@ export function frameDetections(raw: unknown): FrameDetection[] {
 
 export function addFrame(frames: Map<number, QuestFrameTags>, index: unknown, raw: unknown, limit: number) {
   if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= limit) return
-  const detections = frameDetections(raw)
+  const detections = roomDetections(raw)
   if (detections.length) frames.set(index, { index, detections })
 }
 

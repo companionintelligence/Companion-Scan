@@ -56,6 +56,7 @@
  * `_runFloorPlanJob` (server/main.ts) takes this way when the sidecar has a wall plane (`scenePlanHasWall`). A floor plane
  * with no wall is the patch the phone tracked and not the room, so it is drawn only for a scan with no cloud.
  */
+import { readSyncAnchor, type SyncAnchor } from '../src/shared/room-sync.ts'
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { distance, edges, inside, pointSegmentDistance, validOutline, type Point } from './agent_mcp/spatial_geometry.ts'
@@ -874,6 +875,7 @@ export interface SceneVolumeInput {
 
 /** What a scene-plane plan is drawn from: the sidecar's planes and volumes, its heights, and its detections. */
 export interface ScenePlanSource {
+  syncAnchor?: SyncAnchor
   /** The runtime the sidecar names; absent when it names none it is known to be. */
   source?: SceneSource
   floorY: number | null
@@ -1007,7 +1009,10 @@ export function scenePlanSource(sidecar: Record<string, unknown>): ScenePlanSour
   }
   const source = typeof g['source'] === 'string' && SCENE_SOURCES.has(g['source']) ? g['source'] as SceneSource : undefined
   const height = (value: unknown) => (typeof value === 'number' && Math.abs(value) <= MAX_SCENE_COORD_M ? value : null)
+  const syncAnchor = readSyncAnchor(g['syncAnchor'],g['epoch'],height(g['floorY']),
+    planes.filter(p=>p.label==='floor').map(p=>p.outline.map(v=>[v.x,v.z])))
   return {
+    ...(syncAnchor ? {syncAnchor} : {}),
     ...(source ? { source } : {}),
     floorY: height(g['floorY']),
     ceilingY: height(g['ceilingY']),
@@ -1221,9 +1226,16 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
   if (!rooms.length) missingCoverage.push('walls')
 
   const objects: FloorPlanObject[] = []
+  if (scene.syncAnchor) {
+    const { label, position } = scene.syncAnchor
+    const [u, v] = planPointOf(position)
+    objects.push({label, u, v, z:round3(position.y), origin:'scene', sceneObjectId:'scan-sync-point'})
+  }
   const adopted = new Set<string>()
   for (const detection of scene.detections) {
     if (objects.length >= MAX_PLAN_OBJECTS) break
+    if (scene.syncAnchor && detection.origin === 'user' && detection.label === scene.syncAnchor.label &&
+        Math.hypot(detection.worldPos.x - scene.syncAnchor.position.x, detection.worldPos.z - scene.syncAnchor.position.z) < .02) continue
     if (detection.sceneObjectId) adopted.add(detection.sceneObjectId)
     const [u, v] = planPointOf(detection.worldPos)
     const name = detection.facts?.name
@@ -1269,6 +1281,7 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
     walls,
     rooms,
     ...(scene.source ? { source: scene.source } : {}),
+    ...(scene.syncAnchor ? {syncAnchor:scene.syncAnchor} : {}),
     openings,
     objects,
   }

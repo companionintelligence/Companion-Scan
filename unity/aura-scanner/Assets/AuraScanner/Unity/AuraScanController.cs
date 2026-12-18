@@ -65,6 +65,8 @@ namespace AuraScanner.Runtime
         private int _failed;
         private float _pausedUntil;
         private string _lastError = "";
+        private bool _details;
+        private bool _finalized;
 
         /// Starts a scan. Pressing Start is the wearer's yes: frames go to serverUrl until Stop, Withdraw or the app pauses.
         public void StartScan()
@@ -80,9 +82,13 @@ namespace AuraScanner.Runtime
                 _lastError = urlError;
                 return;
             }
+            // Cancelling while opening can only withdraw the new session, never
+            // the previous completed walk (possibly on a different server).
+            _lastSessionId = null;
             _client = new CompanionClient(baseUrl, bearerToken);
             _schedule = new KeyframeSchedule(minIntervalSeconds, float.PositiveInfinity, minMoveMetres, minTurnDegrees);
             _lastError = "";
+            _finalized = false;
             _phase = Phase.Opening;
             _setupInFlight = true;
             _run++;
@@ -109,6 +115,7 @@ namespace AuraScanner.Runtime
             _lastSessionId = target;
             _client?.CancelUploads();
             ReleaseFrames();
+            _finalized = false;
             _phase = Phase.Withdrawing;
             StartCoroutine(Delete(_run, target));
         }
@@ -289,6 +296,7 @@ namespace AuraScanner.Runtime
             if (run != _run) yield break;
 
             _phase = Phase.Idle;
+            _finalized = result.Ok;
             if (!result.Ok) _lastError = "finalize failed: " + result.Describe();
         }
 
@@ -310,30 +318,47 @@ namespace AuraScanner.Runtime
 
         private void OnGUI()
         {
-            GUILayout.BeginArea(new Rect(24f, 24f, 640f, 480f));
-            GUILayout.Label("Aura room scanner: " + _phase);
-            GUILayout.Label("server: " + serverUrl);
-            GUILayout.Label("session: " + (_sessionId ?? _lastSessionId ?? "none"));
-            GUILayout.Label("sent " + _sent + "   failed " + _failed + "   next index " + _nextIndex + "   epoch " + _epoch);
-            if (_phase == Phase.Recording)
+            var width = Mathf.Clamp(Screen.width - 48f, 256f, 540f);
+            GUILayout.BeginArea(new Rect(24f, 24f, width, Mathf.Min(540f, Screen.height - 48f)));
+            bool recording = _phase == Phase.Recording;
+            bool idle = _phase == Phase.Idle;
+            string title = recording ? "Scanning" : _phase == Phase.Finalizing ? "Saving…"
+                : _phase == Phase.Opening ? "Connecting…" : _phase == Phase.Withdrawing ? "Removing frames…"
+                : _finalized ? (_sent > 0 ? "Scan saved" : "Session ended without views") : "Room scan";
+            GUILayout.Label(title);
+            if (recording || _finalized || _phase == Phase.Finalizing)
+                GUILayout.Label(_sent + " views sent" + (_failed > 0 ? " · " + _failed + " failed" : ""));
+
+            if (recording)
             {
                 GUILayout.Label(_frames is PlaceholderFrame ? "Test images only. No room views recorded."
                     : Time.realtimeSinceStartup < _pausedUntil ? "Upload paused. Waiting to retry."
                     : !_hasTracked || _trackingLost ? "Hold still until tracking resumes."
                     : _guide.NextView);
             }
-            if (_lastError.Length > 0) GUILayout.Label("last: " + _lastError);
+            if (_lastError.Length > 0) GUILayout.Label(_lastError);
+            if (idle)
+            {
+                // Display the destination without ever reflecting URL credentials onto a headset panel.
+                bool valid = TryGetServerBase(out string destination, out string problem);
+                GUILayout.Label(valid ? "Starting sends camera views to " + destination : problem);
+                GUI.enabled = valid && !_setupInFlight && !_uploadInFlight;
+                if (GUILayout.Button("Start scan", GUILayout.Height(60))) StartScan();
+                GUI.enabled = true;
+            }
+            else if (recording)
+            {
+                if (GUILayout.Button("Stop and save", GUILayout.Height(60))) StopScan();
+            }
 
-            GUI.enabled = _phase == Phase.Idle && !_setupInFlight;
-            if (GUILayout.Button("Start scan (frames go to the server above)")) StartScan();
-
-            GUI.enabled = _phase == Phase.Recording;
-            if (GUILayout.Button("Stop and finalize")) StopScan();
-
-            GUI.enabled = _phase == Phase.Opening || _phase == Phase.Recording || _phase == Phase.Finalizing || _lastSessionId != null;
-            if (GUILayout.Button("Withdraw consent: stop and delete this session's frames")) WithdrawConsent();
-
-            GUI.enabled = true;
+            _details = GUILayout.Toggle(_details, "Show capture details", GUILayout.Height(44));
+            if (_details) GUILayout.Label("Next view " + _nextIndex + " · Tracking segment " + _epoch);
+            if (_phase == Phase.Opening || recording || _phase == Phase.Finalizing || (idle && _lastSessionId != null))
+            {
+                GUILayout.Space(20);
+                if (GUILayout.Button("Withdraw consent and delete session frames", GUILayout.Height(46)))
+                    WithdrawConsent();
+            }
             GUILayout.EndArea();
         }
 
