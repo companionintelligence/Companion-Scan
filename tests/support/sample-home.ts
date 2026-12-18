@@ -80,29 +80,30 @@ export async function sampleHome(page: Page, over: { world?: Record<string, unkn
     try { body = request.postDataJSON() } catch { body = request.postData() }
     state.writes.push({ method: request.method(), path: new URL(request.url()).pathname, body })
   })
-  const reads = (url: string | RegExp, answer: (route: Route) => Promise<void>): Promise<unknown> =>
-    page.route(url, (route) => (route.request().method() === 'GET' ? answer(route) : route.fallback()))
+  /** A GET whose path ends like this. A link's key is in the query, so the query doesn't count. */
+  const reads = (path: RegExp, answer: (route: Route) => Promise<void>): Promise<unknown> =>
+    page.route((url) => path.test(url.pathname), (route) => (route.request().method() === 'GET' ? answer(route) : route.fallback()))
   // The newest route is asked first: whatever has no answer below is a thing this server hasn't got.
   await page.route(/\/(worlds|scans|sessions|jobs|memory|authenticate)\//, (route) => route.fulfill({ status: 404, json: { error: 'Not found' } }))
   // The editor says so over its tools while the server doesn't answer.
-  await reads('**/health', (route) => route.fulfill({ json: { status: 'ok' } }))
-  await reads('**/project-locations', (route) => route.fulfill({ json: [{ projectId: 'home', name: 'Home', lat: null, lng: null, address: null, capturedAt: hoursAgo(1), scanCount: ROOMS.length }] }))
-  await reads('**/projects', (route) => route.fulfill({ json: [homePlace()] }))
+  await reads(/\/health$/, (route) => route.fulfill({ json: { status: 'ok' } }))
+  await reads(/\/project-locations$/, (route) => route.fulfill({ json: [{ projectId: 'home', name: 'Home', lat: null, lng: null, address: null, capturedAt: hoursAgo(1), scanCount: ROOMS.length }] }))
+  await reads(/\/projects$/, (route) => route.fulfill({ json: [homePlace()] }))
   await reads(/\/projects\/home$/, (route) => route.fulfill({ json: homePlace() }))
   await reads(/\/projects\/home\/world$/, (route) => route.fulfill({ json: world }))
   await reads(/\/worlds\/project-home$/, (route) => route.fulfill({ json: world }))
-  await reads('**/worlds/project-home/inventory', (route) => route.fulfill({ json: [] }))
-  await reads('**/worlds/project-home/jobs', (route) => route.fulfill({ json: [] }))
-  await reads('**/worlds/project-home/share', (route) => route.fulfill(over.share ?? { status: 200, json: { role: 'editor', worldId: 'w', shareSlug: 'project-home', links: {} } }))
-  await reads(/\/scans\/(s-[a-z]+)\.glb(\?.*)?$/, (route) => {
+  await reads(/\/worlds\/project-home\/inventory$/, (route) => route.fulfill({ json: [] }))
+  await reads(/\/worlds\/project-home\/jobs$/, (route) => route.fulfill({ json: [] }))
+  await reads(/\/worlds\/project-home\/share$/, (route) => route.fulfill(over.share ?? { status: 200, json: { role: 'editor', worldId: 'w', shareSlug: 'project-home', links: {} } }))
+  await reads(/\/scans\/(s-[a-z]+)\.glb$/, (route) => {
     const glb = GLBS.get(/\/scans\/(s-[a-z]+)\.glb/.exec(route.request().url())?.[1] ?? '')
     return glb ? route.fulfill({ contentType: 'model/gltf-binary', body: glb }) : route.fulfill({ status: 404, json: {} })
   })
-  if (over.account) await reads('**/authenticate/whoami', (route) => route.fulfill({ status: 401, json: { error: 'not signed in' } }))
+  if (over.account) await reads(/\/authenticate\/whoami$/, (route) => route.fulfill({ status: 401, json: { error: 'not signed in' } }))
   if (over.photos) {
     const living = (world['scans'] as Array<Record<string, unknown>>).find((scan) => scan['scanId'] === 's-living')!
     Object.assign(living, { sessionId: 'sess-living', frameSetUrl: '/worlds/project-home/frames/s-living' })
-    await reads('**/worlds/project-home/frames/s-living', (route) => route.fulfill({ json: { scanId: 's-living', sessionId: 'sess-living', count: FRAMES.length, frames: FRAMES } }))
+    await reads(/\/worlds\/project-home\/frames\/s-living$/, (route) => route.fulfill({ json: { scanId: 's-living', sessionId: 'sess-living', count: FRAMES.length, frames: FRAMES } }))
     await reads(/\/sessions\/sess-living\/kf-\d{5}\.jpg/, (route) => route.fulfill({ contentType: 'image/png', body: PIXEL }))
   }
   return state

@@ -13,7 +13,8 @@ import { notesNudge, ROOM_COPY } from '../ui/fp/room-copy.ts'
 import { thingThumbs } from '../ui/fp/thing-rows.ts'
 import type { LucideName } from '../ui/icons.ts'
 import {
-  apartLine, PANEL_COPY, planBlocks, roomHereLine, roomRowLine, thingGroups, thingLine, type PanelFloor, type PanelRoom, type PanelThing,
+  apartLine, noRoomsLine, notScannedLine, PANEL_COPY, planBlocks, roomHereLine, roomRowLine, thingGroups, thingLine, type PanelFloor, type PanelRoom,
+  type PanelThing,
 } from './home-panel-model.ts'
 
 export type PanelTab = 'rooms' | 'things' | 'scans' | 'photos' | 'notes'
@@ -55,6 +56,8 @@ export interface HomePanelHost {
   whyNone(room: PanelRoom): { headline: string; detail: string } | null
   notes(): readonly PanelNote[]
   canEdit(): boolean
+  /** Whether a note can be added: an editor may and so may a link that can comment. */
+  canComment(): boolean
   lineUp(room: PanelRoom): void
   scan(room: PanelRoom | null): void
   /** What More offers for the room the view is in. */
@@ -191,7 +194,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     const none = host.ready() && host.rooms().length === 0
     hereBox.hidden = !room && !none
     noteBox.hidden = true
-    if (none) fill(hereBox, [h(doc, 'h1', '', {}, [PANEL_COPY.noRooms]), h(doc, 'p', '', {}, [PANEL_COPY.noRoomsMore])])
+    if (none) fill(hereBox, [h(doc, 'h1', '', {}, [PANEL_COPY.noRooms]), h(doc, 'p', '', {}, [noRoomsLine(host.canEdit())])])
     if (!room) return
     const back = button(host.placeName(), 'is-text', () => host.goTo(null), 'chevron-left')
     back.dataset['key'] = 'home'
@@ -200,7 +203,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     if (!hereBox.querySelector('#home-more:popover-open')) {
       fill(hereBox, [h(doc, 'div', 'ed-here-up', {}, [back, drawMore(room)]), h(doc, 'h1', '', {}, [room.name]), h(doc, 'p', '', {}, [roomHereLine(room, Date.now())])])
     }
-    const why = room.scans === 0 ? PANEL_COPY.scanIt : room.linedUp ? null : apartLine(host.placeName())
+    const why = room.scans === 0 ? notScannedLine(host.canEdit()) : room.linedUp ? null : apartLine(host.placeName())
     if (why === null) return
     noteBox.hidden = false
     fill(noteBox, [h(doc, 'p', '', {}, [why]), ...[todo(room)].filter((el) => el !== null)])
@@ -253,7 +256,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
       ? notes.map((note, index) => row(note.body, note.who, { key: `note ${index}` }))
       : [h(doc, 'p', 'ed-say', {}, [PANEL_COPY.noNotes])])
     at('review-comments-who').textContent = notesNudge(host.placeName())
-    at('review-comment-form').hidden = !host.canEdit()
+    at('review-comment-form').hidden = !host.canComment()
   }
 
   // ---- the tabs and the rail
@@ -298,7 +301,6 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     drawRooms()
     drawThings()
     drawNotes()
-    add.hidden = !host.canEdit()
   }
 
   const add = at<HTMLButtonElement>('btn-add-room')

@@ -28,8 +28,8 @@
           <summary class="toolbar-project" id="toolbar-project" title="Places"><span id="toolbar-project-name">Loading project</span><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
           <div class="ed-menu">
             <ul id="place-menu-list" aria-label="Places"></ul>
-            <hr />
-            <button type="button" class="ed-btn is-text is-wide" id="place-menu-settings"><i data-icon="settings"></i><span>Place settings</span></button>
+            <hr data-edit />
+            <button type="button" class="ed-btn is-text is-wide" id="place-menu-settings" data-edit><i data-icon="settings"></i><span>Place settings</span></button>
             <a id="space-explore" class="ed-btn is-text is-wide" title="Build or open a 3D room, a point cloud or a trained NeRF" hidden><i data-icon="orbit"></i><span>Explore 3D rooms</span></a>
             <a id="open-room-file" class="ed-btn is-text is-wide" href="/explore.html?local=1" title="Look at a GLB, a point cloud or an embedded NeRF from this device" hidden><i data-icon="box"></i><span>Open a room file</span></a>
           </div>
@@ -41,6 +41,8 @@
           <div id="find-results" class="ed-menu" hidden></div>
         </div>
         <div id="toolbar-spacer"></div>
+        <!-- What a link that can't change the place may do here. The controls it can't use are marked data-edit (setMay, src/viewer/viewer.ts). -->
+        <span id="bar-role" class="ed-pill" hidden></span>
         <details id="jobs-menu" hidden>
           <summary class="ed-btn" id="toolbar-jobs"></summary>
           <div class="ed-menu" id="jobs-list"></div>
@@ -88,7 +90,8 @@
             <button type="button" class="ed-btn is-wide" data-opens="account-menu"><i data-icon="circle-user-round"></i><span>Account</span></button>
           </div>
         </details>
-        <button type="button" id="btn-share" class="ed-btn is-line" aria-haspopup="dialog"><i data-icon="share-2"></i><span class="ed-bar-word">Share</span></button>
+        <button type="button" id="bar-sign-in" class="ed-btn is-line" hidden><i data-icon="circle-user-round"></i><span class="ed-bar-word">Sign in</span></button>
+        <button type="button" id="btn-share" class="ed-btn is-line" aria-haspopup="dialog" data-edit><i data-icon="share-2"></i><span class="ed-bar-word">Share</span></button>
       </header>
       <!-- Share's sheets, over the page under their button (shareFromDesk, src/viewer/viewer.ts). -->
       <div id="desk-sheets" class="page-scan"></div>
@@ -125,7 +128,7 @@
             <div class="sidebar-panel" id="tab-things" role="tabpanel" aria-labelledby="tab-btn-things">
               <div id="things-list"></div>
               <!-- What a person removed: it can't be clicked in the view, so this is the way back. -->
-              <section id="hidden-objects-section" aria-label="Removed" hidden>
+              <section id="hidden-objects-section" aria-label="Removed" data-edit hidden>
                 <h3 class="ed-group"><span>Removed</span></h3>
                 <div id="hidden-objects-list"></div>
               </section>
@@ -177,7 +180,7 @@
               </div>
             </div>
           </div>
-          <div class="ed-foot"><button id="btn-add-room" class="ed-btn is-text" type="button" aria-haspopup="dialog" aria-expanded="false"></button></div>
+          <div class="ed-foot" data-edit><button id="btn-add-room" class="ed-btn is-text" type="button" aria-haspopup="dialog" aria-expanded="false"></button></div>
           <button id="sidebar-close" class="ed-btn is-quiet is-small" type="button" aria-label="Close rooms and things">Close</button>
           <div class="ed-grip" id="sidebar-grip" role="separator" aria-orientation="vertical" aria-label="Width of the left panel" aria-controls="sidebar" tabindex="0"></div>
         </div>
@@ -208,7 +211,7 @@
             <button type="button" id="btn-room-home" class="ed-btn is-text is-small" title="The whole place (Esc)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg><span id="room-here-place">Home</span></button>
             <strong id="room-here-name"></strong>
             <span id="room-here-apart" hidden></span>
-            <button type="button" id="room-here-do" class="ed-btn is-line is-small" hidden></button>
+            <button type="button" id="room-here-do" class="ed-btn is-line is-small" data-edit hidden></button>
           </div>
 
           <div id="viewer-placeholder">
@@ -262,7 +265,7 @@
           <div id="tool-dock" role="toolbar" aria-label="Tools">
             <button id="btn-plan" class="ed-tool" type="button" title="Plan: from above, without the ceilings" aria-pressed="false"><i data-icon="map"></i><span>Plan</span></button>
             <button id="btn-measure" class="ed-tool" type="button" title="Measure a distance or an area" aria-pressed="false"><i data-icon="ruler"></i><span>Measure</span></button>
-            <button id="btn-add-object" class="ed-tool" type="button" title="Add a thing the AI missed" aria-pressed="false"><i data-icon="plus"></i><span>Add<span class="is-wide"> a thing</span></span></button>
+            <button id="btn-add-object" data-edit class="ed-tool" type="button" title="Add a thing the AI missed" aria-pressed="false"><i data-icon="plus"></i><span>Add<span class="is-wide"> a thing</span></span></button>
             <details id="show-menu">
               <summary class="ed-tool" title="What the view shows"><i data-icon="layers"></i><span>Show</span></summary>
               <div class="ed-menu" id="show-panel">
@@ -343,7 +346,7 @@
               <div class="ed-fold-body">
                   <div class="ed-say">
                     View a trained Gaussian-splat asset (.ply/.spz/.splat/.ksplat, or a .glb with KHR_gaussian_splatting) alongside your scans.
-                    One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.
+                    <span data-edit>One loaded from an address is kept in this Place; one loaded from a file is shown in this window only.</span>
                   </div>
                   <div class="ed-join">
                     <input class="ci-input" type="text" id="splat-url-input" placeholder="https://…/scene.spz"
@@ -423,8 +426,9 @@
               <details class="ed-fold" id="thing-more">
                 <summary><span class="ed-row-words"><span class="ed-row-title">More details</span><span class="ed-row-sub">Category, colours, materials, weight, value and your own fields.</span></span></summary>
                 <div class="ed-fold-body">
-                  <div id="thing-tags" class="ed-tags"></div>
-                  <div class="ed-part" id="edit-details-section" hidden>
+                  <dl id="thing-known" class="ed-facts" hidden></dl>
+                  <div id="thing-tags" class="ed-tags" data-edit></div>
+                  <div class="ed-part" id="edit-details-section" data-edit hidden>
                     <p class="ed-say details-origin" id="details-origin"></p>
                     <div class="details-toolbar">
                       <label class="details-units" for="details-units"><span>Units</span>
@@ -442,7 +446,7 @@
                     </div>
                     <div class="ed-say details-status" id="details-status" role="status" aria-live="polite"></div>
                   </div>
-                  <div class="ed-part" id="edit-fields-section" hidden>
+                  <div class="ed-part" id="edit-fields-section" data-edit hidden>
                     <div class="ed-part-name">Fields</div>
                     <p class="ed-say" id="own-fields-empty">No fields of its own. Add one, such as a serial number or the day it was bought.</p>
                     <div class="details-fields" id="own-fields"></div>
@@ -455,15 +459,15 @@
                   </div>
                 </div>
               </details>
-              <button class="ed-row is-link" id="thing-by-numbers" type="button"><span class="ed-row-words"><span class="ed-row-title">Place by numbers</span></span></button>
+              <button class="ed-row is-link" id="thing-by-numbers" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Place by numbers</span></span></button>
               <details class="ed-fold" id="thing-advanced">
                 <summary><span class="ed-row-words"><span class="ed-row-title">Advanced</span></span></summary>
                 <div class="ed-fold-body">
                   <div id="thing-record" class="ed-say"></div>
                   <p class="ed-say">Physical thing: <output id="edit-thing-link">Not linked to a physical thing</output></p>
-                  <h4 class="ed-fold-head">What the scan tagged it</h4>
-                  <div class="tag-grid" id="tag-grid"></div>
-                  <button class="ed-btn is-text is-small" id="edit-clear-tag" type="button" title="Back to the tag the scan gave it">Scan's tag</button>
+                  <h4 class="ed-fold-head" data-edit>What the scan tagged it</h4>
+                  <div class="tag-grid" id="tag-grid" data-edit></div>
+                  <button class="ed-btn is-text is-small" id="edit-clear-tag" type="button" data-edit title="Back to the tag the scan gave it">Scan's tag</button>
                   <details id="scene-authoring">
                     <summary>Spatial authoring</summary>
                     <div class="sa-stack">
@@ -473,7 +477,7 @@
                       </div>
                       <p role="status" id="sa-message"></p>
                       <div class="sa-row">
-                        <button type="button" id="sa-publish">Publish to Memory</button>
+                        <button type="button" id="sa-publish" data-edit>Publish to Memory</button>
                         <a id="sa-memory" target="_blank" rel="noopener noreferrer" hidden>Ask &amp; share ↗</a>
                       </div>
                       <fieldset id="sa-controls" hidden>
@@ -486,13 +490,13 @@
                           <summary>Source observations</summary>
                           <div id="sa-evidence"></div>
                         </details>
-                        <form id="sa-review" class="sa-stack">
+                        <form id="sa-review" class="sa-stack" data-edit>
                           <label>Object name<input id="sa-name" class="ci-input" required maxlength="120"></label>
                           <label>Identity<select id="sa-identity" class="ci-select"></select></label>
                           <button type="submit" class="sa-primary" id="sa-confirm">Confirm object</button>
                         </form>
                         <div id="sa-tools" class="sa-stack">
-                          <form id="sa-compose" class="sa-stack">
+                          <form id="sa-compose" class="sa-stack" data-edit>
                             <label>Describe an overlay
                               <textarea class="ci-input" id="sa-request" rows="2" maxlength="240" required placeholder="Put a floating dashboard above this monitor"></textarea>
                             </label>
@@ -507,7 +511,7 @@
                           <details>
                             <summary>State &amp; history</summary>
                             <div id="sa-history"></div>
-                            <form id="sa-state" class="sa-stack">
+                            <form id="sa-state" class="sa-stack" data-edit>
                               <label>Property<input class="ci-input" id="sa-key" required maxlength="48" placeholder="Power"></label>
                               <label>Observed value<input class="ci-input" id="sa-value" required maxlength="120" placeholder="Off"></label>
                               <label>Source (optional)<input class="ci-input" id="sa-source" maxlength="280" placeholder="Front status light"></label>
@@ -517,7 +521,7 @@
                           <details>
                             <summary>Parts &amp; relationships</summary>
                             <div id="sa-relations"></div>
-                            <form id="sa-link" class="sa-stack">
+                            <form id="sa-link" class="sa-stack" data-edit>
                               <label>Relationship<select class="ci-select" id="sa-relation"></select></label>
                               <label>Related object<select class="ci-select" id="sa-to" required></select></label>
                               <label>Evidence<input class="ci-input" id="sa-proof" maxlength="280" required placeholder="How do you know?"></label>
@@ -678,14 +682,14 @@
             </section>
             <section class="ed-page" id="picked-scan" aria-labelledby="picked-title" hidden>
               <div class="ed-page-top"></div>
-              <label class="ed-line" for="scan-room"><span>Room</span><select class="ci-select" id="scan-room"></select></label>
+              <label class="ed-line" for="scan-room" data-edit><span>Room</span><select class="ci-select" id="scan-room"></select></label>
               <button class="ed-row is-link" id="review-walk" type="button" hidden><span class="ed-row-words"><span class="ed-row-title">Review walk</span><span class="ed-row-sub">Tagged photos, floor plan, point cloud and Gaussian splat</span></span></button>
               <button class="ed-row is-link" id="scan-results" type="button" aria-haspopup="dialog"><span class="ed-row-words"><span class="ed-row-title">Scan results</span><span class="ed-row-sub">Measurements, photos and 3D layers</span></span></button>
               <button class="ed-row is-link" id="space-film" type="button" aria-haspopup="dialog" hidden><span class="ed-row-words"><span class="ed-row-title">Rendered views</span><span class="ed-row-sub">A video made from the trained NeRF</span></span></button>
-              <button class="ed-row is-link" id="scan-details" type="button"><span class="ed-row-words"><span class="ed-row-title">Name and notes</span><span class="ed-row-sub" id="scan-details-now"></span></span></button>
+              <button class="ed-row is-link" id="scan-details" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Name and notes</span><span class="ed-row-sub" id="scan-details-now"></span></span></button>
               <div id="scan-details-form"></div>
-              <button class="ed-row is-link" id="scan-line-up" type="button"><span class="ed-row-words"><span class="ed-row-title">Line up by hand</span></span></button>
-              <button class="ed-row is-link" id="scan-on-map" type="button"><span class="ed-row-words"><span class="ed-row-title">On the map</span></span></button>
+              <button class="ed-row is-link" id="scan-line-up" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Line up by hand</span></span></button>
+              <button class="ed-row is-link" id="scan-on-map" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">On the map</span></span></button>
               <details class="ed-fold" id="scan-download">
                 <summary><span class="ed-row-words"><span class="ed-row-title">Download</span></span></summary>
                 <div class="ed-fold-body">
@@ -729,13 +733,13 @@
                       <div class="quality-verdict-headline" id="quality-verdict-headline"></div>
                       <div class="quality-verdict-detail" id="quality-verdict-detail"></div>
                     </div>
-                    <div class="quality-next" id="quality-next" hidden></div>
+                    <div class="quality-next" id="quality-next" data-edit hidden></div>
                     <div class="quality-processing" id="quality-processing" role="status" aria-live="polite" hidden>
                       <span class="quality-spinner" aria-hidden="true"></span>
                       <span id="quality-processing-text"></span>
                     </div>
                   </div>
-                  <div class="ed-part" id="guided-section">
+                  <div class="ed-part" id="guided-section" data-edit>
                     <div class="ed-part-name">Guided processing</div>
                     <div class="ed-say">Choose a step for this scan. Originals and existing layers stay intact.</div>
                     <div class="ed-say job-target" id="job-target-guided" hidden></div>
@@ -751,7 +755,7 @@
                     </div>
                     <div class="ed-say" id="processing-flow-status" role="status" aria-live="polite" hidden></div>
                   </div>
-                  <details class="ed-fold" id="queue-section">
+                  <details class="ed-fold" id="queue-section" data-edit>
                     <summary><span class="ed-row-words"><span class="ed-row-title">Advanced queue</span><span class="ed-row-sub">Run an individual job when you need a specific artifact.</span></span></summary>
                     <div class="ed-fold-body">
                     <select class="ci-select" id="job-type" aria-label="Processing job">
@@ -830,14 +834,14 @@
                     <div class="ed-plan-file" id="floor-plan-preview" hidden>
                       <img id="floor-plan-preview-img" alt="Floor plan of the selected scan" />
                     </div>
-                    <div class="ed-say job-target" id="job-target-plan" hidden></div>
-                    <div class="ed-pair">
+                    <div class="ed-say job-target" id="job-target-plan" data-edit hidden></div>
+                    <div class="ed-pair" data-edit>
                       <button class="ed-btn is-line" id="btn-floor-plan" aria-describedby="job-target-plan">Generate floor plan</button>
                     </div>
                     <button class="ed-btn is-line" id="btn-floor-plan-map" type="button">Show on Plan</button>
                     </div>
                   </details>
-                  <details class="ed-fold" id="sensenova-section">
+                  <details class="ed-fold" id="sensenova-section" data-edit>
                     <summary><span class="ed-row-words"><span class="ed-row-title">SenseNova Vision</span><span class="ed-row-sub">Reconstruct or understand keyframed scan imagery.</span></span></summary>
                     <div class="ed-fold-body">
                     <div id="sensenova-status" class="ed-say">
@@ -865,10 +869,10 @@
                       Select a scan to see its photoreal splat, or build one with “Train splat” below.
                     </div>
                     <div id="splat-layer-stats" class="ed-say"></div>
-                    <div class="ed-say job-target" id="job-target-splat" hidden></div>
+                    <div class="ed-say job-target" id="job-target-splat" data-edit hidden></div>
 
                     <!-- The macOS desktop app's own solve of the scan's captured session (src/viewer/mac-splat-panel.ts). -->
-                    <div id="mac-splat" role="group" aria-labelledby="mac-splat-title" hidden>
+                    <div id="mac-splat" role="group" aria-labelledby="mac-splat-title" data-edit hidden>
                       <div class="ed-part-name" id="mac-splat-title">On this Mac</div>
                       <div id="mac-splat-status" class="ed-say" role="status" aria-live="polite"></div>
                       <progress id="mac-splat-progress" max="1" value="0" aria-label="Solve progress" hidden
@@ -893,7 +897,7 @@
                       </div>
                     </div>
 
-                    <div class="ed-pair">
+                    <div class="ed-pair" data-edit>
                       <button class="ed-btn is-line" id="btn-splat-train" aria-describedby="job-target-splat">Train splat</button>
                     </div>
 
@@ -906,7 +910,7 @@
                     <div id="splat-detect-status" class="ed-say">
                       Detect objects in the trained splat with an open-vocabulary prompt.
                     </div>
-                    <div class="ed-join">
+                    <div class="ed-join" data-edit>
                       <input class="ci-input" type="text" id="splat-detect-prompt" placeholder="sofa, chair, table, tv, lamp"
                         />
                       <button class="ed-btn is-line" id="btn-splat-detect" aria-describedby="job-target-splat">Detect</button>
@@ -932,15 +936,15 @@
             </section>
             <section class="ed-page" id="picked-place" aria-labelledby="picked-title" hidden>
               <div class="ed-page-top"></div>
-              <button class="ed-row is-link" id="place-name" type="button"><span class="ed-row-words"><span class="ed-row-title">Name</span><span class="ed-row-sub" id="place-name-now"></span></span></button>
-              <label class="ed-line" for="place-kind"><span>Type</span><select class="ci-select" id="place-kind"></select></label>
-              <button class="ed-row is-link" id="place-address" type="button"><span class="ed-row-words"><span class="ed-row-title">Address</span><span class="ed-row-sub" id="place-address-now"></span></span></button>
+              <button class="ed-row is-link" id="place-name" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Name</span><span class="ed-row-sub" id="place-name-now"></span></span></button>
+              <label class="ed-line" for="place-kind" data-edit><span>Type</span><select class="ci-select" id="place-kind"></select></label>
+              <button class="ed-row is-link" id="place-address" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Address</span><span class="ed-row-sub" id="place-address-now"></span></span></button>
               <details class="ed-fold" id="georeference-section">
                 <summary><span class="ed-row-words"><span class="ed-row-title">On the map</span><span class="ed-row-sub" id="place-map-now"></span></span></summary>
                 <div class="ed-fold-body georef-body">
                     <div id="georef-status" class="ed-say" aria-live="polite"></div>
                     <div id="georef-earlier-frame" class="ed-say" hidden></div>
-                    <button id="georef-place-on-map" class="ed-btn is-line" type="button" hidden>Place on map</button>
+                    <button id="georef-place-on-map" class="ed-btn is-line" type="button" data-edit hidden>Place on map</button>
                     <label class="catalogue-field"><span>Latitude</span><input class="ci-input" id="georef-lat" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
                     <label class="catalogue-field"><span>Longitude</span><input class="ci-input" id="georef-lng" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
                     <label class="catalogue-field"><span>Heading, degrees from true north</span><input class="ci-input" id="georef-heading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="georef-heading-help" /></label>
@@ -954,21 +958,21 @@
                     <datalist id="georef-geoid-models"><option value="EGM2008"></option><option value="EGM96"></option><option value="GEOID18"></option><option value="OSGM15"></option></datalist>
                     <div id="georef-height-note" class="ed-say" aria-live="polite" hidden></div>
                     <div id="georef-claim" class="ed-say" aria-live="polite"></div>
-                    <button id="georef-estimate" class="ed-btn is-line" type="button" disabled>No scans have a compass estimate yet</button>
+                    <button id="georef-estimate" class="ed-btn is-line" type="button" data-edit disabled>No scans have a compass estimate yet</button>
                     <div id="georef-estimate-note" class="ed-say" hidden></div>
                     <div id="georef-replaces-confirmed" class="ed-say" hidden></div>
                     <div id="georef-old-scans" class="ed-say" hidden></div>
                     <div class="ed-stack">
-                      <button id="georef-save" class="ed-btn is-line" type="button">Save as approximate</button>
-                      <button id="georef-confirm" class="ed-btn is-line" type="button">Confirm location and heading</button>
+                      <button id="georef-save" class="ed-btn is-line" type="button" data-edit>Save as approximate</button>
+                      <button id="georef-confirm" class="ed-btn is-line" type="button" data-edit>Confirm location and heading</button>
                     </div>
                     <div id="georef-message" class="ed-say" aria-live="polite"></div>
                     <div class="ed-stack">
-                      <button id="georef-clear" class="ed-btn is-line" type="button" disabled>Clear location</button>
+                      <button id="georef-clear" class="ed-btn is-line" type="button" data-edit disabled>Clear location</button>
                     </div>
                   </div>
               </details>
-              <details class="ed-fold" id="place-bigger">
+              <details class="ed-fold" id="place-bigger" data-edit>
                 <summary><span class="ed-row-words"><span class="ed-row-title">Part of a bigger place</span><span class="ed-row-sub" id="place-bigger-now"></span></span></summary>
                 <div class="ed-fold-body">
                   <section id="project-hierarchy-editor" aria-label="Place hierarchy">
@@ -1004,7 +1008,7 @@
                   </section>
                 </div>
               </details>
-              <button class="ed-row is-link" id="place-rooms" type="button"><span class="ed-row-words"><span class="ed-row-title">Rooms and floors</span><span class="ed-row-sub" id="place-rooms-now"></span></span></button>
+              <button class="ed-row is-link" id="place-rooms" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Rooms and floors</span><span class="ed-row-sub" id="place-rooms-now"></span></span></button>
               <div class="ed-row" id="place-marks"><span class="ed-row-words"><span class="ed-row-title">Marks</span><span class="ed-row-sub" id="place-marks-now"></span></span></div>
               <details class="ed-fold" id="place-fixes">
                 <summary><span class="ed-row-words"><span class="ed-row-title">Suggested fixes</span><span class="ed-row-sub" id="place-fixes-now"></span></span></summary>

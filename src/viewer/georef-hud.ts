@@ -136,7 +136,8 @@ export interface PlacementFlagOptions {
 
 /**
  * The flags as markup, or an empty string when there is nothing to flag. `canReplace` is whether the world has a Place to save a
- * location for (the legacy default world has none): without one the flag says what is wrong and offers nothing it cannot do.
+ * location for (the legacy default world has none): without one the flag says what is wrong and offers nothing it cannot do. The
+ * action is `data-edit`, which the editor leaves out for a link that can't change the Place (setMay, ./viewer.ts).
  *
  * Three things are flagged. A world whose GPS placements are mirrored (above). A mixed Place, one with scans in its frame and others
  * placed by GPS or on the grid (D6): the others are in a different frame, and are left out of matching Things between scans until
@@ -152,7 +153,7 @@ export function placementFlagHtml(world: FlagWorld, canReplace: boolean, options
     // The same hook as Re-place by GPS: the editor opens the Place location panel on it.
     parts.push(
       `<span class="placement-flag-text" data-flag="earlier-alignment" title="${title}">${EARLIER_ALIGNMENT_FLAG_TEXT}</span>`,
-      canReplace ? `<button type="button" class="ed-btn is-line is-small" data-action="replace-by-gps">${SET_AGAIN_LABEL}</button>` : '',
+      canReplace ? `<button type="button" class="ed-btn is-line is-small" data-edit data-action="replace-by-gps">${SET_AGAIN_LABEL}</button>` : '',
     )
   }
   const count = mirroredPlacementCount(world)
@@ -160,7 +161,7 @@ export function placementFlagHtml(world: FlagWorld, canReplace: boolean, options
     const title = `${count} scan${count === 1 ? '' : 's'} in this world ${count === 1 ? 'was' : 'were'} placed by GPS and compass before the scene was corrected, so ${count === 1 ? 'it is' : 'they are'} flipped east to west. Nothing has moved them. ${canReplace ? "Setting the Place's location places them again." : 'Choose a Place to set its location.'}`
     parts.push(
       `<span class="placement-flag-text" title="${title}">${MIRRORED_FLAG_TEXT}: ${count} scan${count === 1 ? '' : 's'}</span>`,
-      canReplace ? `<button type="button" class="ed-btn is-line is-small" data-action="replace-by-gps">${REPLACE_BY_GPS_LABEL}</button>` : '',
+      canReplace ? `<button type="button" class="ed-btn is-line is-small" data-edit data-action="replace-by-gps">${REPLACE_BY_GPS_LABEL}</button>` : '',
     )
   }
   const outside = scansOutsidePlaceFrame(world).length

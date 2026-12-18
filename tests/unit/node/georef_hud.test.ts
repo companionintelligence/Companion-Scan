@@ -152,6 +152,8 @@ test('the flag says what is wrong, offers Re-place by GPS only where a Place can
   const withPlace = placementFlagHtml(world, true)
   assert.match(withPlace, new RegExp(`${MIRRORED_FLAG_TEXT}: 2 scans`))
   assert.match(withPlace, /data-action="replace-by-gps"[^>]*>Re-place by GPS<\/button>/)
+  // It opens Place settings: the editor leaves it out for a link that can't change the Place.
+  assert.match(withPlace, /<button [^>]*\bdata-edit\b[^>]*data-action="replace-by-gps"/)
   assert.equal(REPLACE_BY_GPS_LABEL, 'Re-place by GPS')
   assert.match(withPlace, /flipped east to west/)
   assert.match(withPlace, /Nothing has moved them/)

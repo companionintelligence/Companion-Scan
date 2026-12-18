@@ -32,9 +32,11 @@ import {
   setObjectHidden,
   type ObjectFieldsPatch,
 } from './object-edits'
-import { mountDetailsPanel, type DetailsPanel } from './object-details-panel'
+import { mountDetailsPanel, readUnits, type DetailsPanel } from './object-details-panel'
 import { mountOwnFieldsPanel, type OwnFieldsPanel } from './object-fields-panel'
-import { describeObject } from './object-details'
+import { describeObject, detailsInWords } from './object-details'
+import { ownFieldText } from './object-fields'
+import { readTagFields } from '../shared/tag-fields.ts'
 import { pictureHiddenNodes, scannedInView } from './object-picture'
 import { createPlanView, PLAN_CUT_M, PLAN_FOV_DEG, type PlanScan } from './plan-view'
 import { canReviewWalk, type Layer as WalkLayer } from './walk-model.ts'
@@ -68,7 +70,7 @@ import { ProjectStore } from '../project/project-store.ts'
 import { serverStages, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
-import { HOME_COPY, seenIn } from '../ui/fp/home-copy.ts'
+import { HOME_COPY, seenIn, SHARED_ROLE_WORDS } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, marksText, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText, roomsText } from '../ui/fp/settings-copy.ts'
 import { h } from '../ui/fp/dom.ts'
@@ -123,6 +125,7 @@ import { createPickedPanel, type PickedPanel } from './picked-panel.ts'
 import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
 import { createTagMenu, type TaggedThing, type TagMenu } from './tag-menu.ts'
 import { drawPlaceMenu, placeMenuView } from './place-menu'
+import { mayFromLink, mayFromShare, mayFromToken, type PlaceMay } from './place-role'
 import { createGeoPlacementMap } from './geo-placement-map'
 import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
@@ -380,6 +383,8 @@ interface ShareLinksResponse {
   worldId: string
   shareSlug: string
   links: Record<string, string>
+  /** The caller's role: the one the links were cut for, or in a refusal the one that was too low. */
+  role?: string
 }
 
 const query = new URLSearchParams(location.search)
@@ -439,6 +444,67 @@ function scanFileUrl(path: string): string {
   return withAccessToken(scanFilePath(path, scanAccess()))
 }
 
+/**
+ * What this page's person may do in the place (./place-role.ts) and the place it was found out for. Until the world
+ * answers, a link's own token says it: a link that can only look or comment is shown nothing it can't use while the
+ * place loads. A page with no link's token starts at everything, as a server that lets anyone edit gives it.
+ */
+let may: PlaceMay = mayFromToken(accessToken)
+let mayIn: string | null = null
+const canEdit = (): boolean => may === 'edit'
+
+/** The top bar's pill and the body's `data-may`, which leaves out the controls marked `data-edit` in viewer.html. */
+function drawMay(): void {
+  if (canEdit()) delete document.body.dataset['may']
+  else document.body.dataset['may'] = may
+  const pill = document.getElementById('bar-role')!
+  pill.hidden = canEdit()
+  pill.textContent = (may === 'comment' ? SHARED_ROLE_WORDS.commenter : SHARED_ROLE_WORDS.viewer) ?? ''
+}
+drawMay()
+
+/**
+ * Takes what may be done here: the top bar says it, the controls marked `data-edit` in viewer.html go by the body's
+ * `data-may` and the panels draw again without the rest.
+ */
+function setMay(next: PlaceMay): void {
+  const changed = next !== may
+  may = next
+  drawMay()
+  drawBarSignIn()
+  if (!changed) return
+  if (!canEdit()) {
+    setAddToolActive(false)
+    endMove('back')
+  }
+  refreshPanel()
+  schedulePicked()
+  // An empty place was drawn with what the link said. The share route's answer comes after it.
+  if (world?.scans.length === 0) showNoScans()
+}
+
+/** Who can only look and isn't signed in has Sign in where Account is: their own account may do more here. */
+function drawBarSignIn(): void {
+  const on = !canEdit() && accountState === 'signed-out' && !isNativeShell()
+  document.getElementById('bar-sign-in')!.hidden = !on
+  const account = document.getElementById('account-menu')
+  // Its other entries, a code for another browser, are in the menu alone.
+  if (account) account.hidden = on && !document.getElementById('editor-pair')
+  // In a narrow window More opens Account (./editor-layout.ts): with no menu to open it goes too.
+  const more = document.querySelector<HTMLElement>('#rest-menu [data-opens="account-menu"]')
+  if (more) more.hidden = !account || account.hidden
+}
+
+/** An app signs in through the system browser. A web page goes to the server's sign-in and comes back. */
+function goSignIn(): void {
+  if (isNativeShell()) {
+    void beginShellSignIn().catch((error: unknown) => say({ message: errorMessage(error), kind: 'err' }))
+    return
+  }
+  leavingToSignIn()
+  location.assign(apiUrl(`/authenticate/oidc?redirect=${encodeURIComponent(`/editor${location.search}`)}`))
+}
+
 /** What the server said of this person's sign-in: nothing yet, 'off' where sign-in is, 'signed-out', or 'signed-in'. */
 let accountState: 'unknown' | 'off' | 'signed-out' | 'signed-in' = 'unknown'
 
@@ -454,6 +520,7 @@ async function refreshAccountChip(): Promise<void> {
       accountState = 'off'
       chip.remove()
       if (!isNativeShell()) document.getElementById('account-menu')!.remove()
+      drawBarSignIn()
       return
     }
     // Keep both account actions separate from Place links, which can also show QR codes.
@@ -464,10 +531,14 @@ async function refreshAccountChip(): Promise<void> {
         if (!entry) return
         entry.id = 'editor-pair'
         chip.before(entry)
+        drawBarSignIn()
         if (response.status === 401 && !isNativeShell()) chip.after(enterCodeLink(document))
       })
     }
-    if (response.status === 401) accountState = 'signed-out'
+    if (response.status === 401) {
+      accountState = 'signed-out'
+      drawBarSignIn()
+    }
     if (!response.ok) return
     accountState = 'signed-in'
     const account = await response.json() as { name?: string | null; email?: string | null }
@@ -1612,6 +1683,11 @@ async function loadWorldProject(): Promise<void> {
     // Every scan loads with this world's patches (applyStoredPatches), or with a newer world's taken since.
     editBases.loaded(scopedWorld)
     sceneAuthoring.loaded(scopedWorld)
+    // The share route's answer says it better (loadShareLinks), so a place read again keeps what that said.
+    if (mayIn !== scopedWorld.shareSlug) {
+      mayIn = scopedWorld.shareSlug
+      setMay(mayFromLink(loadedWorld.members ?? [], accessToken))
+    }
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? null
     if (roomView) {
       roomArea = findRoomArea()
@@ -1619,9 +1695,8 @@ async function loadWorldProject(): Promise<void> {
     }
     refreshExpectedAnchorPins()
     nameThePage(scopedWorld.name)
-    if (scopedWorld.scans.length === 0) {
-      showPlaceholder('No scans here yet', 'Scan a room with your phone or headset, and it appears here.', { label: 'Scan this Place', icon: 'camera', run: openScanner })
-    } else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
+    if (scopedWorld.scans.length === 0) showNoScans()
+    else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
 
     buildScanList(scopedWorld.scans)
     stitch?.refresh()
@@ -1656,10 +1731,8 @@ async function loadWorldProject(): Promise<void> {
     }
     scanToPickAgain = null
 
-    if (scopedWorld.scans.length === 0) {
-      roomView?.failed('No scans here yet. Scan a room with your phone or headset, and it appears here.')
-      return
-    }
+    // showNoScans, above, has said so in the view, the list of scans and the phone's 3D view.
+    if (scopedWorld.scans.length === 0) return
 
     const results = await Promise.allSettled(scopedWorld.scans.map(scan => enqueueScanLoad(scan, scene!)))
     if (gen !== worldGen) return
@@ -1713,6 +1786,22 @@ function showPlaceholder(text: string, hint: string, action?: { label: string; i
   placeholder.appendChild(button)
 }
 
+/** What an empty place says under "No scans here yet": how to fill it, to somebody who may, and what comes, to the rest. */
+function noScansHint(): string {
+  return canEdit() ? 'Scan a room with your phone or headset, and it appears here.' : 'Scans made of this place appear here.'
+}
+
+/**
+ * A place with no scans says so, in the view, the list of scans and the phone's 3D view. Somebody who may change it has Scan
+ * this Place under that.
+ */
+function showNoScans(): void {
+  if (canEdit()) showPlaceholder('No scans here yet', noScansHint(), { label: 'Scan this Place', icon: 'camera', run: openScanner })
+  else showPlaceholder('No scans here yet', noScansHint())
+  setText('scan-list-empty', `No scans here yet. ${noScansHint()}`)
+  roomView?.failed(`No scans here yet. ${noScansHint()}`)
+}
+
 function openScanner(): void {
   location.assign(activeProjectId ? `/?project=${encodeURIComponent(activeProjectId)}` : '/')
 }
@@ -1755,14 +1844,7 @@ async function offerSignIn(gen: number): Promise<void> {
   button.type = 'button'
   button.className = 'placeholder-action ed-btn is-fill'
   button.textContent = 'Sign in'
-  button.addEventListener('click', () => {
-    // An app signs in through the system browser; a web page goes to the server's sign-in and comes back.
-    if (isNativeShell()) void beginShellSignIn().catch((error: unknown) => say({ message: errorMessage(error), kind: 'err' }))
-    else {
-      leavingToSignIn()
-      location.assign(apiUrl(`/authenticate/oidc?redirect=${encodeURIComponent(`/editor${location.search}`)}`))
-    }
-  })
+  button.addEventListener('click', goSignIn)
   placeholder.appendChild(button)
 }
 
@@ -2093,7 +2175,8 @@ const homePanelHost: HomePanelHost = {
     return lead ? placementVerdictFor(lead) : null
   },
   notes: panelNotes,
-  canEdit: () => true,
+  canEdit,
+  canComment: () => may !== 'look',
   lineUp: (room) => startRoomLineUp(room.id),
   scan: openAddRoom,
   more: roomMenu,
@@ -2366,7 +2449,7 @@ function buildScanList(scans: ScanManifest[]): void {
 
   if (scans.length === 0) {
     listEl.innerHTML = `
-      <p id="scan-list-empty" class="ed-say">No scans here yet. Scan a room with your phone or headset, and it appears here.</p>`
+      <p id="scan-list-empty" class="ed-say">No scans here yet. ${noScansHint()}</p>`
     // A Place with no scans has no banner to show: the last Place's must not stay on the screen.
     frameReference.sync()
     return
@@ -5032,7 +5115,10 @@ async function addSplat(source: SplatSource, from: { typed?: string; kept?: Plac
   }
   if (kept) keptSplatRows.delete(kept.targetId)
   renderSplatList()
-  if (kept || !keep) {
+  if (!kept && !canEdit()) {
+    // Keeping it writes to the Place, which this link may not: it is shown to this window alone.
+    setSplatStatus('Shown in this window only: this link can\'t keep anything in the Place.')
+  } else if (kept || !keep) {
     setSplatStatus(source.kind === 'file'
       ? 'Shown in this window only: a splat loaded from a file is not kept in the Place. Load it from an address to keep it.'
       : '')
@@ -5161,6 +5247,8 @@ function renderSplatList(): void {
     remove.textContent = 'Remove'
     remove.title = kept ? 'Remove splat and take it out of this Place' : 'Remove splat'
     remove.setAttribute('aria-label', remove.title)
+    // Taking a kept splat out of the Place writes to it: Hide is how a link that can't change the Place puts it away.
+    if (kept) remove.dataset['edit'] = ''
     remove.addEventListener('click', () => removeSplat(loaded.id))
     actions.append(remove)
 
@@ -5198,6 +5286,7 @@ function renderSplatList(): void {
     remove.textContent = 'Remove'
     remove.title = 'Take it out of this Place'
     remove.setAttribute('aria-label', remove.title)
+    remove.dataset['edit'] = ''
     remove.disabled = entry.loading
     remove.addEventListener('click', () => {
       if (window.confirm(takeOutOfPlaceQuestion(kept.label, false))) void forgetKeptSplat(kept)
@@ -5717,6 +5806,7 @@ async function ensureFloorPlanFiles(scanIds: string[]): Promise<void> {
 
 /** Turns Add a thing on or off. Measuring is turned off while it is on: both take the next click. */
 function setAddToolActive(on: boolean): void {
+  if (on && !canEdit()) return
   if (on) setMeasuring(null)
   addTool.setActive(on)
   drawTools()
@@ -6219,7 +6309,8 @@ const showFrameTags = createFrameTagPanel(
   (path, signal) => fetch(withAccessToken(path), { signal, cache: 'no-store', redirect: 'error' }),
   path => signedMediaUrl(path, accessToken),
   {
-    path: scanId => world ? '/worlds/' + encodeURIComponent(world.shareSlug) + '/photo-candidates/' + encodeURIComponent(scanId) : null,
+    // Confirm one object saves a thing, so somebody who can't change the place isn't offered the check.
+    path: scanId => world && canEdit() ? '/worlds/' + encodeURIComponent(world.shareSlug) + '/photo-candidates/' + encodeURIComponent(scanId) : null,
     async approve(item, label) {
       if (!world || selectedScanId !== item.scanId || !world.scans.some(s => s.scanId === item.scanId)) throw new Error('Scan changed')
       await postEditPatch({
@@ -6507,9 +6598,14 @@ async function loadShareLinks(): Promise<void> {
   try {
     // What a phone with no key gets is asked while the links load: it decides what the phone-scan link holds (./device-link.ts).
     const access = fetchDeviceAccess(world.shareSlug)
-    const payload = await fetchJson<ShareLinksResponse>(`/worlds/${encodeURIComponent(world.shareSlug)}/share`)
+    const sharePath = withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/share`)
+    // Asked in the place's load burst, so a dropped request is asked again, as fetchJson does.
+    const response = await withTransientRetry(() => fetch(sharePath))
+    const payload = await response.json().catch(() => ({})) as Partial<ShareLinksResponse>
     // Links for a Place that has since been switched away from do not fill this menu.
     if (gen !== worldGen) return
+    setMay(mayFromShare(response.status, payload.role, may))
+    if (!response.ok || !payload.links) throw new Error(String(response.status))
     agentsHref = agentsPageHref(payload.links, location.search)
     const scan = payload.links['scanner'] ? phoneScan(payload.links, onScreen.toString(), apiBase() || location.origin, await access) : undefined
     if (gen !== worldGen) return
@@ -7030,7 +7126,8 @@ function renderPlacementFlag(): void {
       reveal: openPlacePage,
     })
     host.addEventListener('click', (event) => {
-      if ((event.target as HTMLElement).closest('[data-action="replace-by-gps"]')) locationPanel?.open()
+      // The action is `data-edit`: it opens Place settings, where a link that can't change the Place has nothing to do.
+      if (canEdit() && (event.target as HTMLElement).closest('[data-action="replace-by-gps"]')) locationPanel?.open()
     })
   }
   void locationPanel?.refresh()
@@ -8168,7 +8265,7 @@ const drawJobsLine = mountJobsLine({
     return scan ? roomOrScan(scan) : null
   }, roomServerName(), Date.now()),
   serverName: roomServerName,
-  canEdit: homePanelHost.canEdit,
+  canEdit,
   again(line) {
     selectScan(line.scanId, false)
     void makeMore({ kind: line.kind, state: 'failed', job: line.job })
@@ -8185,6 +8282,7 @@ function closeShare(): void {
   void deskSheets.clear()
 }
 
+document.getElementById('bar-sign-in')!.addEventListener('click', goSignIn)
 document.getElementById('btn-share')!.addEventListener('click', () => {
   void openShareSheet({
     scanId: homePicked === null ? null : deskRooms().find((entry) => entry.room.id === homePicked)?.scanIds[0] ?? null,
@@ -8481,7 +8579,7 @@ function closeSheets(): void {
 
 /** The one next step a checklist row offers. */
 function healthAction(scan: ScanManifest, row: HealthRow): HealthAction | null {
-  if (row.state === 'ok') return null
+  if (row.state === 'ok' || !canEdit()) return null
   if (row.id === 'objects' && row.state === 'check') return { label: 'Check next', icon: 'target', run: () => checkNextObject(scan.scanId) }
   if (row.id === 'placement') {
     return { label: 'Move it', icon: 'move', run: () => startLineUp(scan.scanId) }
@@ -9054,7 +9152,7 @@ const photoInventory = createPhotoInventory({
   objects: photoObjects,
   // One URL token for a session's folder of keyframes in a shell, as the frame textures use (src/shared/url-token.ts).
   photoUrl: (rgbUrl) => signedMediaUrl(rgbUrl, accessToken, 'folder'),
-  canEdit: () => true,
+  canEdit,
   pickedId: () => (pickedPage() === 'thing' && selectedTransformTarget ? stableObjectId(selectedTransformTarget) : null),
   chosen: dropPicked,
   openThing: (node) => selectEditableObject(node),
@@ -10087,10 +10185,10 @@ function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
   const lead = homeRooms().find((one) => one.id === room.id)?.latestScanId
   const file = lead ? loadedScans.get(lead) : undefined
   return [
-    ...(area ? [{ word: ROOM_COPY.rename, icon: 'pencil' as const, run: () => renameRoom(area) }] : []),
-    { word: room.scans === 0 ? PANEL_COPY.scan : ROOM_COPY.scanAgain, icon: 'footprints' as const, run: () => openAddRoom(room) },
+    ...(area && canEdit() ? [{ word: ROOM_COPY.rename, icon: 'pencil' as const, run: () => renameRoom(area) }] : []),
+    ...(canEdit() ? [{ word: room.scans === 0 ? PANEL_COPY.scan : ROOM_COPY.scanAgain, icon: 'footprints' as const, run: () => openAddRoom(room) }] : []),
     ...(file?.loaded ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file.manifest) }] : []),
-    ...(area ? [{ word: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, run: () => void removeRoom(area) }] : []),
+    ...(area && canEdit() ? [{ word: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, run: () => void removeRoom(area) }] : []),
   ]
 }
 
@@ -10362,6 +10460,14 @@ function thingRecord(node: THREE.Object3D): ThingRecord {
   }
 }
 
+/** What is known of a thing beyond its page, its own fields among it, for someone who can't change it. */
+function knownOf(node: THREE.Object3D): Array<{ label: string; value: string }> {
+  return [
+    ...detailsInWords(nodeFacts(node).facts, readUnits()),
+    ...Object.entries(readTagFields(node.userData['fields']) ?? {}).map(([label, field]) => ({ label, value: ownFieldText(field) })),
+  ]
+}
+
 function thingPage({ node, row }: PickedThing): PickedView {
   const scan = (node ? scanForObject(node)?.manifest : world?.scans.find((one) => one.scanId === row!.item.scanId)) ?? null
   const seenIn = row?.catalogue.scanIds ?? (scan ? [scan.scanId] : [])
@@ -10375,7 +10481,11 @@ function thingPage({ node, row }: PickedThing): PickedView {
   const { named, found, position, id: recorded } = thingDetails(node, thing)
   document.getElementById('thing-record')!.replaceChildren(...[...(node ? recordLines(thingRecord(node)) : []), named, found, position, recorded].flatMap((line) => (line ? [h(document, 'p', '', {}, [line])] : [])))
   document.getElementById('thing-by-numbers')!.hidden = !node
-  document.getElementById('thing-more')!.hidden = !node
+  const details = document.getElementById('thing-known')!
+  const read = node && !canEdit() ? knownOf(node) : []
+  details.hidden = read.length === 0
+  details.replaceChildren(...read.map(({ label, value }) => h(document, 'div', '', {}, [h(document, 'dt', '', {}, [label]), h(document, 'dd', '', {}, [value])])))
+  document.getElementById('thing-more')!.hidden = !node || (!canEdit() && read.length === 0)
   const room = scan ? roomNameOf(scan) : null
   return {
     page: 'thing',
@@ -10384,7 +10494,7 @@ function thingPage({ node, row }: PickedThing): PickedView {
     where: thingWhere(room === HOME_COPY.noRoom ? null : room, currentProject?.name ?? null),
     top: thingParts({
       thing,
-      canEdit: true,
+      canEdit: canEdit(),
       now: Date.now(),
       scans: seenIn.length,
       photos: id ? photos.length : null,
@@ -10404,7 +10514,7 @@ function thingPage({ node, row }: PickedThing): PickedView {
       rename,
       remove,
     }),
-    foot: viewThingUnsure(thing) ? [] : [
+    foot: viewThingUnsure(thing) || !canEdit() ? [] : [
       ...(node ? [{ id: 'thing-move', word: PICKED_COPY.move, icon: 'move' as const, run: startMove }] : []),
       { id: 'thing-rename', word: VIEW_COPY.rename, icon: 'pencil', run: rename },
       { id: 'thing-remove', word: VIEW_COPY.remove, icon: 'trash-2', look: 'danger', run: remove },
@@ -10495,7 +10605,7 @@ function movingCorners(): THREE.Vector3[] | null {
 function startMove(): void {
   const node = pickedThing()?.node
   const scan = node ? scanForObject(node) : null
-  if (!node || !scan || !floorHandles || doing) return
+  if (!node || !scan || !floorHandles || doing || !canEdit()) return
   const onPhoto = photoInventory.openPhoto !== null
   doing = {
     kind: 'move', name: viewThingOf(node).name, scanId: scan.manifest.scanId, scale0: loadedTransforms.get(node)?.scale?.x ?? node.scale.x,
@@ -10520,6 +10630,7 @@ function startRoomLineUp(roomId: string): void {
 }
 
 function startLineUp(scanId: string): void {
+  if (!canEdit()) return
   const loaded = loadedScans.get(scanId)
   if (!loaded?.loaded || !scanRendered(loaded) || !floorHandles || !stitch) {
     say({ message: PICKED_COPY.notBuilt, kind: 'err' })
@@ -10802,13 +10913,15 @@ function scanPage(): PickedView | null {
     top: [
       { kind: 'pills', pills: [
         linedUp ? { word: ROOM_COPY.linedUp, look: 'ok' } : { word: ROOM_COPY.notLinedUp, look: 'warn' },
-        ...(doubts > 0 ? [{ word: thingsToCheck(doubts), look: 'warn' as const, run: () => checkNextObject(scan.scanId) }] : []),
+        ...(doubts > 0 ? [{ word: thingsToCheck(doubts, canEdit()), look: 'warn' as const, run: () => checkNextObject(scan.scanId) }] : []),
       ] },
       ...(here ? [] : [{ kind: 'text' as const, text: PICKED_COPY.notBuilt }]),
+      // Name and notes has them where they can be changed.
+      ...(!canEdit() && scan.notes?.trim() ? [{ kind: 'text' as const, text: scan.notes.trim() }] : []),
       ...(stages ? makeParts({
         rows: makeRows(stages, current.jobs, { scanId: scan.scanId, filename: scan.filename, capturedAt: null, things: null, upload: null, built: here }, walkWithoutPhotos(scan)),
         server: roomServerName(),
-        canEdit: true,
+        canEdit: canEdit(),
         now: Date.now(),
         madeAt: (kind) => madeAt(kind, current.jobs, scan.scanId),
         shown: (kind) => madeShown(kind, scan.scanId),
@@ -10817,7 +10930,7 @@ function scanPage(): PickedView | null {
       }) : []),
       { kind: 'group', title: PICKED_COPY.thisScan },
     ],
-    foot: [{ id: 'scan-delete', word: ROOM_COPY.deleteScan, icon: 'trash-2', look: 'danger', run: () => void removeScanFromServer(scan, scanTitle(scan)) }],
+    foot: !canEdit() ? [] : [{ id: 'scan-delete', word: ROOM_COPY.deleteScan, icon: 'trash-2', look: 'danger', run: () => void removeScanFromServer(scan, scanTitle(scan)) }],
   }
 }
 
@@ -10926,13 +11039,23 @@ function placePage(): PickedView {
   // Scans that are in no place have nothing to set.
   for (const id of ['place-name', 'place-address', 'place-bigger', 'place-marks']) document.getElementById(id)!.hidden = !place
   kind.closest<HTMLElement>('.ed-line')!.hidden = !place
+  // The rows that change the place are `data-edit`. A link that can't change it reads what they say, as the phone's page has
+  // them (src/ui/fp/place-settings.ts), and the location's numbers can't be typed over.
+  for (const field of document.querySelectorAll<HTMLInputElement>('#georeference-section input')) field.readOnly = !canEdit()
+  const known = !canEdit() && place ? [{ kind: 'facts' as const, rows: [
+    { label: PLACE_SETTINGS_COPY.name, value: place.name },
+    { label: PLACE_SETTINGS_COPY.type, value: word ?? PLACE_SETTINGS_COPY.notSet },
+    { label: PLACE_SETTINGS_COPY.address, value: place.address?.trim() || PLACE_SETTINGS_COPY.notSet },
+    { label: PLACE_SETTINGS_COPY.bigger, value: parent ?? PLACE_SETTINGS_COPY.none },
+    { label: PLACE_SETTINGS_COPY.rooms, value: roomsText(rooms) },
+  ] }] : []
   return {
     page: 'place',
     key: place?.projectId ?? '',
     title: PLACE_SETTINGS_COPY.title,
     where: place?.name ?? world?.name ?? '',
-    top: [],
-    foot: place && canDeletePlace(place) ? [{ id: 'place-delete', word: PLACE_SETTINGS_COPY.deletePlace, icon: 'trash-2', look: 'danger', run: () => void removePlace(place) }] : [],
+    top: known,
+    foot: canEdit() && place && canDeletePlace(place) ? [{ id: 'place-delete', word: PLACE_SETTINGS_COPY.deletePlace, icon: 'trash-2', look: 'danger', run: () => void removePlace(place) }] : [],
   }
 }
 
@@ -11303,7 +11426,7 @@ function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: Bac
       placeName: homePanelHost.placeName(),
       serverName: roomServerName(),
       serverUrl,
-      canEdit: true,
+      canEdit: canEdit(),
       token: accessToken,
       request: (method, path, body) => fetch(withAccessToken(path), {
         method,
@@ -11325,6 +11448,7 @@ function mountRoomViewHost(): void {
     roomName: () => roomArea?.name ?? findRoomArea()?.name ?? '',
     placeName: () => currentProject?.name ?? null,
     serverName: roomServerName,
+    canEdit,
     // A scan in no room is on the page of the place's scans with no room, as Home lists it. Home in 3D's Back is Home.
     back: () => location.assign(HOME_VIEW_ON ? '/' : roomPageHref(activeProjectId ?? '', roomArea?.areaId ?? NO_ROOM_ID)),
     share: shareFromView,
