@@ -1856,7 +1856,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       close({
         calibration,
         spatialFrame,
-        ...(!bypassed && !verdict.outsidePlaceFrame ? {
+        ...(options.floorAim && !bypassed && !verdict.outsidePlaceFrame ? {
           floorPair: { landmark: { ...landmark }, headingMarker: { ...(tappedAt.heading ?? headingMarker) } },
         } : {}),
         ...(verdict.frameChanged ? { referencePhotos } : {}),
