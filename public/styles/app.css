@@ -5009,7 +5009,8 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-btn.is-wide { display: flex; width: 100%; justify-content: flex-start; padding: 0 10px; }
 .page-viewer .ed-btn.is-danger svg { color: var(--destructive); }
 .page-viewer .ed-btn:disabled { opacity: 0.55; cursor: default; }
-.page-viewer :is(.ed-btn, .ed-tab, .ed-row-main, .ed-grip, .ed-seg button, #home-rail button):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* No id in here: it would outweigh the filled button's ring below. The rail's buttons are [data-rail]. */
+.page-viewer :is(.ed-btn, .ed-tab, .ed-row-main, .ed-grip, .ed-seg button, [data-rail]):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 /* A filled button is the ring's own colour, so its ring goes outside it. */
 .page-viewer :is(.ed-btn.is-fill, button:is(.geo-placement-save, .map-plane-save, .sa-primary)):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
