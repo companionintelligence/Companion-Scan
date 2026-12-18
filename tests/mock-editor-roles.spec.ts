@@ -132,7 +132,8 @@ test.describe('a link that can only look', () => {
     await expect(page.locator('#picked-place')).toBeVisible()
     await unfold(page, '#picked-place')
     const facts = page.locator('#picked-place .ed-page-top .ed-facts')
-    for (const words of ['NameHome', 'TypeNot set', 'AddressNot set', 'Part of a bigger placeNone', 'Rooms and floors5 rooms']) await expect(facts).toContainText(words)
+    // Kids room has no scan, so it isn't counted, as on the phone's Place settings (homeModel).
+    for (const words of ['NameHome', 'TypeNot set', 'AddressNot set', 'Part of a bigger placeNone', 'Rooms and floors4 rooms']) await expect(facts).toContainText(words)
     const changes = /^(Name|Address|Rooms and floors|Part of a bigger place|Place on map|Save as approximate|Confirm location and heading|Clear location|Save Place structure|Apply.*|Check with photos|Go back to this|Delete place)/
     expect((await visibleWords(page, '#details-drawer')).filter((words) => changes.test(words))).toEqual([])
     await expect(page.locator('#place-kind')).toBeHidden()
