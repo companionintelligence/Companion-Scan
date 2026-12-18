@@ -112,6 +112,22 @@ test('gravity enclosure preserves elevation and measurement while correcting sli
   assert.equal(outlinePath({ ...box, center: { ...point, z: 0 } }, camera, view), '')
 })
 
+test('floor sync accepts coincident room mesh triangles only within the measured floor and epoch', () => {
+  const mesh = { id: 'global', epoch: 4, semanticLabel: null } as SceneGraphSummary['meshes'][number]
+  const both = { ...room, meshes: [mesh] }
+  const tri = {
+    positions: new Float32Array([-2, 0.01, 0, 2, 0.01, 0, 0, 0.01, -4]),
+    indices: new Uint32Array([0, 1, 2]),
+  }
+  const hit = castSceneRay(both, eye, { x: 0, y: -1, z: -1 }, () => tri)!
+  assert.equal(hit.kind, 'mesh')
+  assert.equal(floorHit(both, hit)?.position.y, 0)
+  assert.equal(floorHit(both, { ...hit, tag: 'table' }), null)
+  assert.equal(floorHit(both, { ...hit, point: { ...hit.point, y: 0.05 } }), null)
+  assert.equal(floorHit(both, { ...hit, point: { ...hit.point, x: 5 } }), null)
+  assert.equal(floorHit({ ...both, meshes: [{ ...mesh, epoch: 5 }] }, hit), null)
+})
+
 test('sync direction needs a half-metre baseline and one floor epoch. Removed marks are absent from export', () => {
   const origin = floorHit(room, castSceneRay(room, eye, { x: 0, y: -1, z: -1 }))!
   assert.equal(origin.epoch, 4)

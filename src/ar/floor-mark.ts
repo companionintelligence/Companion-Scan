@@ -1,6 +1,6 @@
 import type { SceneCapability } from './provider.ts'
 import type { Vec3, SceneGraphSummary } from '../world/types.ts'
-import type { SceneRayHit } from '../spatial/scene-raycast.ts'
+import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
 import type { StoredDetection } from '../scene/store.ts'
 import { isFiniteVec3 } from './scene-geometry.ts'
 
@@ -17,8 +17,20 @@ export interface FloorMark extends Origin {
 /** Do not infer an origin from an unlabelled, upward-facing table or a
  * synthetic floor height. Both rays must hit a measured floor. */
 export function floorHit(room: SceneGraphSummary, hit: SceneRayHit | null): Origin | null {
-  if (!hit || hit.kind !== 'plane' || hit.tag !== 'floor' || hit.normal.y < 0.95 || !isFiniteVec3(hit.point))
-    return null
+  if (!hit || hit.normal.y < 0.95 || !isFiniteVec3(hit.point)) return null
+  // A global mesh can win the raycast even where it coincides with a floor
+  // plane. Require that same floor polygon directly under the hit, in the
+  // same tracking epoch. Do not project furniture onto the floor.
+  if (hit.kind === 'mesh' && (!hit.tag || hit.tag === 'floor')) {
+    const epoch = room.meshes.find((m) => m.id === hit.targetId)?.epoch
+    if (epoch === undefined) return null
+    const planes = room.planes.filter((p) => p.epoch === epoch && p.semanticLabel === 'floor')
+    const origin = { ...hit.point, y: hit.point.y + 0.2 }
+    const measured = castSceneRay({ ...room, planes, meshes: [], volumes: [] }, origin, { x: 0, y: -1, z: 0 })
+    if (!measured || Math.abs(measured.point.y - hit.point.y) > 0.025) return null
+    hit = measured
+  }
+  if (hit.kind !== 'plane' || hit.tag !== 'floor' || hit.normal.y < 0.95) return null
   const plane = room.planes.find((p) => p.id === hit.targetId && p.semanticLabel === 'floor')
   const epoch = plane?.epoch
   if (
