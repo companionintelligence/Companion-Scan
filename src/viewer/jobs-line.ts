@@ -4,7 +4,7 @@
  * what can still be made (`makeParts`, ./picked-panel-model.ts); this is all the rooms' together.
  */
 import { jobProblem } from '../project/job-problem.ts'
-import { MAKE_JOBS, type MakeKind } from '../project/room-model.ts'
+import { MAKE_JOBS, madeState, type MakeKind } from '../project/room-model.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from '../ui/fp/problem-copy.ts'
 import { ROOM_COPY } from '../ui/fp/room-copy.ts'
@@ -39,26 +39,32 @@ const kindOf = (type: WorldJobType): MakeKind | null =>
 
 const time = (stamp: string | undefined): number => Date.parse(stamp ?? '') || 0
 
-/** The list's rows: what is being made, what waits, what didn't build and what is ready. Each scan's newest job of a kind speaks for it. */
+/**
+ * The list's rows: what is being made, what waits, what didn't build and what is ready. Each scan's jobs of a kind say one
+ * thing, as on the scan's own panel (`madeState`): made once, it stays ready when a later try fails.
+ */
 export function jobLines(jobs: readonly WorldJob[], roomOf: (scanId: string) => string | null, server: string, now: number): JobLine[] {
-  const newest = new Map<string, { job: WorldJob; kind: MakeKind; room: string }>()
+  const all: Array<NonNullable<ReturnType<typeof madeState>> & { kind: MakeKind; room: string }> = []
+  const asked = new Set<string>()
   for (const job of jobs) {
     const kind = kindOf(job.type)
     const room = job.scanId ? roomOf(job.scanId) : null
-    if (kind === null || room === null || (job.status === 'completed' && job.outcome === 'skipped')) continue
     const key = `${job.scanId} ${kind}`
-    const held = newest.get(key)
-    if (!held || time(job.createdAt) >= time(held.job.createdAt)) newest.set(key, { job, kind, room })
+    if (kind === null || room === null || asked.has(key)) continue
+    asked.add(key)
+    const said = madeState(kind, jobs, job.scanId!)
+    if (said) all.push({ ...said, kind, room })
   }
-  const all = [...newest.values()].sort((a, b) => time(b.job.createdAt) - time(a.job.createdAt))
+  all.sort((a, b) => time(b.job.createdAt) - time(a.job.createdAt))
   const line = ({ job, kind, room }: (typeof all)[number], state: JobLine['state'], sub: string): JobLine =>
     ({ id: job.jobId, kind, scanId: job.scanId!, job: job.type, state, title: madeFor(room, kind), sub })
   const lowerWhen = (stamp: string | undefined): string => seenWhen(time(stamp), now).replace(/^./, (first) => first.toLowerCase())
-  const building = all.filter(({ job }) => job.status === 'processing').map((one) => line(one, 'building', `Started ${lowerWhen(one.job.updatedAt ?? one.job.createdAt)}.`))
-  const waiting = all.filter(({ job }) => job.status === 'queued').reverse()
+  const building = all.filter(({ state, job }) => state === 'building' && job.status === 'processing')
+    .map((one) => line(one, 'building', `Started ${lowerWhen(one.job.updatedAt ?? one.job.createdAt)}.`))
+  const waiting = all.filter(({ state, job }) => state === 'building' && job.status !== 'processing').reverse()
     .map((one, index) => line(one, 'waiting', building.length + index > 0 ? 'Waits for the one above.' : 'Starts next.'))
-  const failed = all.filter(({ job }) => job.status === 'failed').map((one) => line(one, 'failed', jobProblemText(one.kind, jobProblem(one.job.error).reason, server)))
-  const ready = all.filter(({ job }) => job.status === 'completed').slice(0, DONE_LISTED)
+  const failed = all.filter(({ state }) => state === 'failed').map((one) => line(one, 'failed', jobProblemText(one.kind, jobProblem(one.job.error).reason, server)))
+  const ready = all.filter(({ state }) => state === 'ready').slice(0, DONE_LISTED)
     .map((one) => line(one, 'ready', `${seenWhen(time(one.job.updatedAt ?? one.job.createdAt), now)}.`))
   return [...building, ...waiting, ...failed, ...ready]
 }

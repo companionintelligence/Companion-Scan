@@ -8,6 +8,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
+import { makeRows } from '../../../src/project/room-model.ts'
 import { innerBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { colourByHeight } from '../../../src/viewer/dot-colour.ts'
 import { jobLines, jobsHeadline, madeFor } from '../../../src/viewer/jobs-line.ts'
@@ -84,6 +85,22 @@ test('jobs: one waiting alone starts next and of two for the same thing only the
     job({ jobId: 'new', status: 'completed', createdAt: '2026-12-17T10:00:00Z' }),
   ])
   assert.deepEqual(rows.map(({ id }) => id), ['new'])
+})
+
+test('jobs: a thing built once stays ready when a later try fails, as on the scan\'s panel', () => {
+  const jobs = [
+    job({ jobId: 'monday', status: 'completed', createdAt: '2026-12-14T10:00:00Z' }),
+    job({ jobId: 'tuesday', status: 'failed', createdAt: '2026-12-15T10:00:00Z', error: 'boom' }),
+  ]
+  assert.deepEqual(lines(jobs).map(({ id, state }) => [id, state]), [['monday', 'ready']])
+  assert.equal(jobsHeadline(lines(jobs)), null)
+  const stages = { things: true, models: true, floorPlans: true, photoReal: true, deeper: true, deeperJob: null, tripods: false }
+  const scan = { scanId: 'kitchen', filename: 'kitchen.glb', capturedAt: null, things: null, upload: null, built: true }
+  assert.equal(makeRows(stages, jobs, scan, false).find((row) => row.kind === 'model')!.state, 'ready')
+  // A newer run that waits is said over what is made, there too.
+  const again = [...jobs, job({ jobId: 'wednesday', createdAt: '2026-12-16T10:00:00Z' })]
+  assert.deepEqual(lines(again).map(({ id, state }) => [id, state]), [['wednesday', 'waiting']])
+  assert.equal(makeRows(stages, again, scan, false).find((row) => row.kind === 'model')!.state, 'building')
 })
 
 test('jobs: a job of no scan here, one that makes nothing a person sees and a skipped one are left out', () => {

@@ -291,19 +291,30 @@ function jobsFor(kind: MakeKind, jobs: readonly WorldJob[], scanId: string): Wor
 const running = (job: WorldJob): boolean => job.status === 'queued' || job.status === 'processing'
 const made = (job: WorldJob): boolean => job.status === 'completed' && job.outcome !== 'skipped'
 
+/**
+ * How a scan's jobs of one kind stand: one is running or waits (the running one), one made it (the newest that did), or
+ * the newest of them failed. Null with none of these. A Make more row and the editor's jobs line both go by it.
+ */
+export function madeState(kind: MakeKind, jobs: readonly WorldJob[], scanId: string): { state: 'building' | 'ready' | 'failed', job: WorldJob } | null {
+  const own = jobsFor(kind, jobs, scanId).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+  const run = own.find((job) => job.status === 'processing') ?? own.find(running)
+  if (run) return { state: 'building', job: run }
+  const done = own.find(made)
+  if (done) return { state: 'ready', job: done }
+  // The newest of the scan's own jobs says how the last try went.
+  return own[0]?.status === 'failed' ? { state: 'failed', job: own[0] } : null
+}
+
 /** One Make more row: what the server can make, whether it is making it, has made it or needs the model first. */
 function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[], lead: RoomScan | null, modelReady: boolean, noPhotos: boolean): MakeRow {
   const available = kind === 'model' ? stages.models : kind === 'photoReal' ? stages.photoReal : kind === 'floorPlan' ? stages.floorPlans : stages.deeper
   const job = MAKE_JOBS[kind][0]!
   if (!available) return { kind, state: 'not-here', job }
   if (!lead) return { kind, state: 'no-scan', job }
-  const own = jobsFor(kind, jobs, lead.scanId)
-  if (own.some(running)) return { kind, state: 'building', job }
-  if (own.some(made)) return { kind, state: 'ready', job }
+  const now = madeState(kind, jobs, lead.scanId)
+  if (now?.state === 'building' || now?.state === 'ready') return { kind, state: now.state, job }
   if (kind === 'floorPlan' && !modelReady) return { kind, state: 'needs-model', job }
-  // The newest of the scan's own jobs says how the last try went.
-  const last = [...own].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0]
-  if (last?.status === 'failed') return { kind, state: 'failed', job, problem: jobProblem(last.error) }
+  if (now?.state === 'failed') return { kind, state: 'failed', job, problem: jobProblem(now.job.error) }
   if (noPhotos && FROM_PHOTOS.includes(kind)) return { kind, state: 'needs-photos', job }
   return { kind, state: 'make', job }
 }
