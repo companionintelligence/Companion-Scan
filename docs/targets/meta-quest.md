@@ -200,6 +200,26 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    job result and the GLB, since a missing [COLMAP runtime](../operations/COLMAP_SETUP.md)
    can leave the solve skipped. Request splat training separately in the editor.
 
+### Join a room from your phone
+
+1. Sign in to the same Scan server and account on both devices. On the phone, get a room code for the
+   Place and optional Area you want to scan.
+2. On Quest open **Settings → Join room**. Enter all eight digits and choose **Join**. Check the server,
+   Place, Area and walk label. Choose **Done**. If you picked the wrong room, choose **Leave room**.
+3. **Load room** and check that the measured floor covers the room. At **Start scan**, review the
+   destination and choose **Start + room**. The code sets the destination for one walk. **Photos only**
+   still files the walk there but omits its map, mesh and sync point.
+4. For alignment, use **Sync point** on the same two floor marks in the same order as on the phone,
+   at least 60 cm apart. If you see **Outside mapped floor**, return inside the outline. If it cuts
+   through the room, finish the current walk, redo Quest Space Setup and reload the room before retrying.
+5. Choose **Stop & save** and check **Place confirmed**, **room planes saved** and **Sync point saved**
+   separately. If any confirmation is missing, check the scan in the editor. Use a fresh code to join
+   another walk. A server or account change clears the selection.
+
+See the [room join tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/RoomJoinTest.kt),
+[panel checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
+and [map and retry checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt).
+
 ### Use Scene on Quest
 
 1. **Optional room outlines.** While idle, open **Load room** or **Scene → Load room** on the hand panel.

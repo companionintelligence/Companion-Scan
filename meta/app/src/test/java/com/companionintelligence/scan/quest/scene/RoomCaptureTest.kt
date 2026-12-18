@@ -8,6 +8,7 @@ import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.upload.HttpsTestServer
+import com.companionintelligence.scan.quest.upload.JoinedRoom
 import com.companionintelligence.scan.quest.upload.KeyframeMeta
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
 import kotlinx.serialization.json.Json
@@ -99,6 +100,7 @@ class RoomCaptureTest {
         response: String = ""","roomPlaneCount":7,"roomPlaneStatus":"saved" """,
         retry: Boolean = false,
         notice: String? = null,
+        join: Boolean = false,
     ): Pair<KeyframeUploader.Status, JsonObject> {
         val https = HttpsTestServer()
         val uploader = KeyframeUploader(sleeper = {})
@@ -110,13 +112,17 @@ class RoomCaptureTest {
             server.enqueue(MockResponse().setBody(
                 """{"sessionId":"room-test","keyframeCount":${epochs.size},"finalizedAt":"2026-12-15T10:30:00.000Z"$response}""",
             ))
-            assertTrue(uploader.start(https.scanClient()))
+            val client = if (join) https.scanClient().scanAs("person@example.org") else https.scanClient()
+            val destination = client.sentAs?.let {
+                JoinedRoom.parse("""{"projectId":"place-1","areaId":"area-2","projectName":"Home","areaName":"Kitchen","sessionLabel":"Morning"}""", it)
+            }
+            assertTrue(uploader.start(client))
             val records = epochs.mapIndexed { index, epoch ->
                 KeyframeMeta(index, 10.0 + index, 1797330600000L + index, camera, epoch,
                     PinholeIntrinsics(800.0, 800.0, 640.0, 480.0, 1280, 960), 1280, 960).toJson()
             }
             for (meta in records) assertTrue(uploader.offer(byteArrayOf(1)) { meta })
-            uploader.finish(approved, notice)
+            uploader.finish(approved, notice, destination)
             // Android may deliver onPause immediately after Stop.
             uploader.finish()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
@@ -136,7 +142,7 @@ class RoomCaptureTest {
             if (retry) {
                 assertEquals(body, server.takeRequest().body.readUtf8())
             }
-            if (retry && approved?.sync == null) {
+            if (retry && approved?.sync == null && !join) {
                 val fixture = File(requireNotNull(System.getProperty("questRoomFixture"))).readText()
                 assertEquals(Json.parseToJsonElement(fixture), buildJsonObject {
                     put("meta", Json.parseToJsonElement(records.single()))
@@ -152,6 +158,24 @@ class RoomCaptureTest {
 
     private val identity = "user@example.org" to null
     private val mark = SyncPoint(7, -54321, Vec3(1.0, 0.0, 1.0), Vec3.Z)
+
+    @Test
+    fun leavingTheMeasuredContourWarnsEvenWhenTheHeadsetStillReportsTheSameRoom() {
+        val lShape = listOf(Vec3.ZERO, Vec3.X * 4.0, Vec3(4.0, 0.0, 1.0), Vec3(1.0, 0.0, 1.0),
+            Vec3(1.0, 0.0, 3.0), Vec3.Z * 3.0)
+        val mapped = listOf(planes.first().copy(corners = lShape))
+        val walk = RoomOffer("https://server/", identity, 7, mapped).approve(7, mapped, true, false)!!
+        val inside = Vec3(0.5, 1.5, 2.0)
+        val outside = Vec3(2.0, 1.5, 2.0)
+        assertNull(walk.guidance(7, mapped, inside))
+        assertTrue(walk.guidance(7, mapped, outside)!!.contains("Outside"))
+        assertTrue(walk.guidance(7, emptyList(), outside)!!.contains("Outside"))
+        assertTrue(walk.guidance(8, mapped, inside)!!.contains("Tracking reset"))
+        assertTrue(walk.guidance(7, emptyList(), inside)!!.contains("Map lost"))
+        assertTrue(walk.guidance(7, mapped, null)!!.contains("tracking"))
+        assertNull(walk.guidance(7, mapped, inside))
+        assertEquals(1, walk.finish(7, true, emptyList(), null, false).room!!.count)
+    }
 
     @Test
     fun beforeStartRequiresOneFloorAndBindsToTheReviewedServerAccountAndOrigin() {
@@ -191,6 +215,27 @@ class RoomCaptureTest {
             response = ""","roomPlaneCount":7,"roomPlaneStatus":"saved","syncPointStatus":"saved" """)
         assertEquals(mark.document(), request["room"]!!.jsonObject["syncAnchor"])
         assertEquals("7 room planes saved · Sync point saved", status.room!!.message)
+    }
+
+    @Test
+    fun joinedWalkRetriesSameFrozenMapMarkAndDestinationEvenIfAndroidAlsoPauses() {
+        val withMesh = RoomOffer("https://server/", identity, 7, planes) {
+            RoomMesh.freeze(vertices, triangle, RigidPose.IDENTITY)
+        }.approve(7, planes, true, true)!!
+        val approved = withMesh.finish(7, true, emptyList(), mark, false).room!!
+        val response = ""","projectId":"place-1","areaId":"area-2","roomPlaneCount":7,"roomPlaneStatus":"saved","syncPointStatus":"saved","roomMeshStatus":"saved" """
+        val (status, request) = send(approved = approved, retry = true, join = true, response = response)
+        assertEquals(approved.document(), request["room"])
+        assertEquals(JsonPrimitive("place-1"), request["projectId"])
+        assertEquals(JsonPrimitive("area-2"), request["areaId"])
+        assertEquals("7 room planes saved · Sync point saved · Mesh saved · Place confirmed", status.room!!.message)
+        assertTrue(status.room!!.complete)
+        val (changed, fallback) = send(epochs = listOf(7, 8), approved = approved, join = true,
+            response = ""","projectId":"place-1","areaId":"area-2" """)
+        assertFalse(fallback.containsKey("room"))
+        assertEquals(JsonPrimitive("area-2"), fallback["areaId"])
+        assertFalse(changed.room!!.complete)
+        assertTrue(changed.room!!.message.contains("Tracking changed"))
     }
 
     @Test

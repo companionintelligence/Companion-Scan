@@ -24,6 +24,8 @@ import com.companionintelligence.scan.quest.scene.RoomCapture
 import com.companionintelligence.scan.quest.scene.RoomMesh
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.upload.KeyframeUploader
+import com.companionintelligence.scan.quest.upload.RoomResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -978,6 +980,75 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun signedInRoomJoinIsSeparateFromSignInAndShowsTheOneWalkDestination() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c))
+        fun save(name: String) {
+            val (width, height) = lay(root)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            dir.mkdirs()
+            File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        val ready = PanelStatus.snapshot(PanelFixtures.ready())
+        val join = ControlPanel.Join(server = PanelFixtures.SERVER)
+        panel.render(PanelStatus.snapshot(PanelFixtures.inputs(session = null)))
+        panel.show(ControlPanel.Page.SETTINGS)
+        assertTrue(shown<View>(root).none { it.contentDescription == "Join room" })
+        panel.render(ready.copy(join = join))
+        save("13a-join-settings")
+        press(root, "Join room")
+        assertEquals(ControlPanel.Page.JOIN, panel.shownPage)
+        val field = shown<EditText>(root).single()
+        assertFalse(field.isSaveEnabled)
+        assertEquals(android.text.InputType.TYPE_CLASS_NUMBER, field.inputType and android.text.InputType.TYPE_MASK_CLASS)
+        save("13b-join-enter")
+        field.setText("01234567")
+        press(root, "Join")
+        assertEquals(listOf("join 8"), calls)
+        assertTrue(field.text.isEmpty())
+        panel.render(ready.copy(join = join.copy(busy = true)))
+        assertFalse(button(root, "Joining…").isEnabled)
+        panel.render(ready.copy(join = join.copy(error = "Code expired")))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Code expired") })
+        field.setText("123")
+        press(root, "Back")
+        assertEquals(listOf("join 8", "cancel join"), calls)
+        assertTrue(field.text.isEmpty())
+        press(root, "Join room")
+        val accepted = join.copy(place = "Home / Kitchen", session = "Kitchen walk")
+        panel.render(ready.copy(join = accepted))
+        save("13c-join-confirm")
+        assertTrue(shown<EditText>(root).isEmpty())
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Home / Kitchen") })
+        press(root, "Done")
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Next walk · Home / Kitchen") })
+        panel.askAboutRoom(questSnapshot(), PanelFixtures.SERVER, destination = accepted.place)
+        now += 500
+        panel.render(ready.copy(join = accepted))
+        save("13d-join-review")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("two floor marks") })
+        press(root, "Back")
+        press(root, "Settings")
+        press(root, "Joined room")
+        press(root, "Leave room")
+        assertEquals("leave room", calls.last())
+        assertFalse(calls.contains("start"))
+        panel.show(ControlPanel.Page.MAIN)
+        val receipt = "7 room planes saved · Sync point saved · Mesh saved · Place confirmed"
+        val saved = PanelFixtures.upload(
+            KeyframeUploader.State.FINISHED, sent = 140,
+        ).copy(room = RoomResult(7, receipt))
+        panel.render(PanelStatus.snapshot(PanelFixtures.inputs(upload = saved)))
+        save("13e-join-saved")
+        val text = shown<android.widget.TextView>(root).single { it.text.contains(receipt) }
+        assertTrue(text.lineCount > 0 && (0 until text.lineCount).all { text.layout.getEllipsisCount(it) == 0 })
+    }
+
+    @Test
     fun roomOnMainLeadsToALocalMapAndNeverApprovesAnUpload() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -1020,6 +1091,11 @@ class ControlPanelScreensTest {
         save("02i-room-tagged")
         assertTrue(shown<android.widget.TextView>(root).none { it.text.contains("Set a sync point") })
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Sync point set") })
+        panel.render(live.copy(scene = scene.copy(roomIssue = "Outside mapped floor. Step back in."),
+            message = "Home / Kitchen · Room included.", warning = null))
+        save("02j-outside-room")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("redo Quest Space Setup") })
+        assertTrue(button(root, "Stop & save").isEnabled)
         panel.render(live)
         save("02f-room-coverage")
         for (expected in listOf("4 walls · ceiling · 2 openings", "Tracking interrupted", "chair · cup")) {
@@ -1352,6 +1428,10 @@ class ControlPanelScreensTest {
     }
 
     private class Recorder(private val calls: MutableList<String>) : ControlPanel.Actions {
+        override fun onJoinRoom(code: String) { calls += "join ${code.length}" }
+        override fun onCancelJoin() { calls += "cancel join" }
+        override fun onLeaveRoom() { calls += "leave room" }
+
         override fun onSaveAddress(text: String) {
             calls += "save $text"
         }

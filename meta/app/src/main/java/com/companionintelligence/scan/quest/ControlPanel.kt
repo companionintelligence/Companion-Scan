@@ -43,6 +43,7 @@ import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.RoomSnapshot
 import com.companionintelligence.scan.quest.scene.RoomSummary
+import com.companionintelligence.scan.quest.scene.RoomWalk
 import com.companionintelligence.scan.quest.scene.SceneFocus
 import com.companionintelligence.scan.quest.scene.SceneQuestion
 import com.companionintelligence.scan.quest.upload.ServerAddress
@@ -80,6 +81,9 @@ class ControlPanel(
 
         /** Use browser: the Scan server's own sign-in in the system browser, for a server the Portal's sign-in does not reach. */
         fun onBrowserSignIn()
+        fun onJoinRoom(code: String) {}
+        fun onCancelJoin() {}
+        fun onLeaveRoom() {}
         fun onOpenPairing()
         fun onScanPairQr()
         fun onEnterPairCode(address: String, code: String)
@@ -218,6 +222,16 @@ class ControlPanel(
         /** Current object names during capture, or a neutral status. Absent when the tagger is disabled. */
         val tags: Status? = null,
         val scene: Scene = Scene(),
+        val join: Join = Join(),
+        val roomReceipt: String? = null,
+    )
+
+    data class Join(
+        val server: String? = null,
+        val place: String? = null,
+        val session: String? = null,
+        val busy: Boolean = false,
+        val error: String? = null,
     )
 
     /** The Companion Account page, as Unity's AccountPage shows it: a code to approve, or a headline and the details. */
@@ -254,7 +268,7 @@ class ControlPanel(
     data class Consent(val title: String, val body: String)
 
     /** The panel's pages; internal so that the screenshot test can open each. */
-    internal enum class Page { MAIN, SETTINGS, DETAILS, SCENE, ACCOUNT, PAIR, CONSENT, ROOM, LICENCES }
+    internal enum class Page { MAIN, SETTINGS, DETAILS, SCENE, ACCOUNT, PAIR, JOIN, CONSENT, ROOM, LICENCES }
 
     /**
      * The account page's views that change with the sign-in. Each button keeps its own column, so no column changes what
@@ -302,6 +316,8 @@ class ControlPanel(
     private var accountReturn = Page.SETTINGS
     private var accountViews: AccountViews? = null
     private var settingsPair: PanelButton? = null
+    private var settingsJoin: PanelButton? = null
+    private var joinPage: JoinPage? = null
     private var panelRoot: LinearLayout? = null
     private var panelFill: GradientDrawable? = null
     private var panelHeader: View? = null
@@ -378,6 +394,7 @@ class ControlPanel(
             Page.SCENE to ScenePage(ui).also { scenePage = it }.root,
             Page.ACCOUNT to accountPage(ui),
             Page.PAIR to pairingPage(ui, settings),
+            Page.JOIN to JoinPage(ui).also { joinPage = it }.root,
             Page.CONSENT to consentPage(ui),
             Page.ROOM to roomPage(ui),
         )
@@ -438,7 +455,10 @@ class ControlPanel(
                     status === s.camera -> "Camera"
                     else -> "Upload"
                 })
-                set(row.value, status.value)
+                val compact = if (status === s.upload && s.roomReceipt != null && s.join.place == null) {
+                    status.value.replace(" · ${s.roomReceipt}", "")
+                } else status.value
+                set(row.value, compact)
                 row.light.icon = when (status) {
                     s.signIn -> PanelIcon.ACCOUNT
                     s.camera -> PanelIcon.CAMERA
@@ -512,6 +532,12 @@ class ControlPanel(
         // Sign out from the account page before starting a new QR sign-in.
         settingsPair?.visibility = if (s.account.offerSignOut) View.GONE else View.VISIBLE
         settingsPair?.isEnabled = s.canOpenPairing
+        settingsJoin?.apply {
+            visibility = if (s.account.offerSignOut) View.VISIBLE else View.GONE
+            isEnabled = s.account.canChange && !s.finishingSignIn && !s.findingServer
+            set(if (s.join.place == null) "Join room" else "Joined room", PanelIcon.APP, ButtonFill.PRIMARY)
+        }
+        joinPage?.render(s.join)
         browserButtons.forEach { it.isEnabled = s.canSignIn }
         set(signInLine, s.details.signIn)
         set(serverInUseLine, s.serverInUse)
@@ -532,6 +558,10 @@ class ControlPanel(
     internal fun show(p: Page) {
         disarm()
         if (page == Page.SCENE && p != page) scenePage?.reset()
+        if (page == Page.JOIN && p != page) {
+            joinPage?.erase()
+            actions.onCancelJoin()
+        }
         if (page == Page.ROOM && p != page) {
             roomQuestion = ""
             roomOutlines = emptyList()
@@ -587,6 +617,7 @@ class ControlPanel(
                 else -> "Sign in to Companion Scan"
             }
             Page.CONSENT -> s?.consent?.title ?: ScanConsent.WORDS.title
+            Page.JOIN -> "Join room from phone"
             Page.ROOM -> "Before you scan"
         }
         set(title, text)
@@ -594,7 +625,7 @@ class ControlPanel(
             Page.MAIN, Page.SCENE -> PanelIcon.APP
             Page.SETTINGS -> PanelIcon.SETTINGS
             Page.DETAILS, Page.LICENCES -> PanelIcon.DETAILS
-            Page.ACCOUNT, Page.PAIR -> PanelIcon.ACCOUNT
+            Page.ACCOUNT, Page.PAIR, Page.JOIN -> PanelIcon.ACCOUNT
             // Unity's consent page has the keyframes icon: it asks about the frames.
             Page.CONSENT, Page.ROOM -> PanelIcon.KEYFRAMES
         }
@@ -1287,7 +1318,10 @@ class ControlPanel(
         val pair = ui.button("Scan QR", PanelIcon.CAMERA, ButtonFill.PRIMARY) {
             if (last?.canOpenPairing == true) actions.onOpenPairing()
         }.also { settingsPair = it }
-        column.addView(ui.grid(account to GridRow.Cell(0), pair to GridRow.Cell(1), columns = 2),
+        val join = ui.button("Join room", PanelIcon.APP, ButtonFill.PRIMARY) {
+            if (last?.account?.offerSignOut == true && settingsJoin?.isEnabled == true) show(Page.JOIN)
+        }.also { settingsJoin = it }
+        column.addView(ui.grid(account to GridRow.Cell(0), pair to GridRow.Cell(1), join to GridRow.Cell(1), columns = 2),
             ui.rowParams(Dimen.SMALL, top = Dimen.NOTICE_GAP))
         column.addView(ui.section("Server"))
         val address = ui.field(settings.serverAddress, "https:// address of your Companion Scan server")
@@ -1523,8 +1557,73 @@ class ControlPanel(
         return ui.scrollPage(body, row)
     }
 
+    /** Separate from account pairing. The number is never copied into a snapshot or saved by Android. */
+    private inner class JoinPage(ui: Ui) {
+        private val explanation = ui.text("", Type.BODY, Theme.TITLE)
+        private val code = ui.field("", "8-digit room code").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            filters = arrayOf(android.text.InputFilter.LengthFilter(8))
+        }
+        private val status = ui.text("", Type.SMALL, Theme.BODY).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        private val server = ui.text("", Type.SMALL, Theme.BODY)
+        private val back = ui.button("Back", PanelIcon.BACK) {
+            if (page != Page.JOIN) return@button
+            if (last?.join?.place != null) actions.onLeaveRoom() else show(Page.SETTINGS)
+        }
+        private val submit = ui.button("Join", PanelIcon.CHECK, ButtonFill.PRIMARY) {
+            if (page != Page.JOIN || last?.join?.busy == true) return@button
+            if (last?.join?.place != null) {
+                show(Page.MAIN)
+            } else if (last?.join?.server != null) {
+                val entered = code.text.toString()
+                erase()
+                actions.onJoinRoom(entered)
+            }
+        }
+        val root = ui.scrollPage(LinearLayout(ui.context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(explanation)
+            addView(code, ui.rowParams(Dimen.SMALL, top = Dimen.GAP))
+            addView(status, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.GAP) })
+            addView(server, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.GAP) })
+        }, ui.grid(back to GridRow.Cell(0), submit to GridRow.Cell(1), columns = 2))
+
+        fun erase() {
+            code.text.clear()
+            code.clearFocus()
+        }
+
+        fun render(state: Join) {
+            val joined = state.place != null
+            code.visibility = if (joined) View.GONE else View.VISIBLE
+            code.isEnabled = state.server != null && !state.busy
+            submit.isEnabled = code.isEnabled || joined
+            if (joined) back.set("Leave room", PanelIcon.CLOSE, ButtonFill.NORMAL)
+            else back.set("Back", PanelIcon.BACK, ButtonFill.NORMAL)
+            val action = if (joined) "Done" else if (state.busy) "Joining…" else "Join"
+            submit.set(action, PanelIcon.CHECK, ButtonFill.PRIMARY)
+            set(explanation, if (joined) "Next walk · ${state.place}\n${state.session}" else
+                "Enter the room code from your phone. Both devices must use the same server and account.")
+            set(server, state.server?.let { "Server: $it" }.orEmpty())
+            set(status, when {
+                state.error != null -> state.error
+                state.server == null -> "Sign in to the phone’s Scan server first."
+                state.busy -> "Checking the code…"
+                joined -> "Load room, check the floor and choose Start + room. Use Sync point on the same two floor spots as your phone, in the same order."
+                else -> "Joining sets the destination for one walk. You choose what to share before capture."
+            })
+            status.setTextColor(if (state.error != null) Theme.CAUTION_TEXT else Theme.BODY)
+        }
+    }
+
     internal fun askAboutRoom(
         map: RoomSnapshot?, server: String, unavailable: String = "", recovery: String = "Load room",
+        destination: String? = null,
     ) {
         roomReadyAt = clockMs() + START_TAP_GUARD_MS
         meshAvailable = map?.hasMesh == true
@@ -1539,6 +1638,10 @@ class ControlPanel(
             "$surfaces · ${map.summary.review}\n" +
                 "Start + room sends outlines and any sync point and heading on Stop or pause. " +
                 "Anyone with scan access can see the layout.$disclosure\nServer: $server"
+        }
+        if (destination != null) {
+            val order = if (map != null) "Use the same two floor marks as your phone, in order.\n" else ""
+            roomQuestion = "Next walk · $destination\n$order$roomQuestion"
         }
         roomOutlines = map?.preview().orEmpty()
         roomPreview?.show(roomOutlines, null, null)
@@ -1766,12 +1869,14 @@ class ControlPanel(
     private fun renderNotice(s: Snapshot) {
         val hint = when {
             !s.scanning -> help(s.stylus, s.stylusHand)
-            s.scene.syncPrompt != null -> "Repeat the same two marks in each scan."
+            s.scene.roomIssue == RoomWalk.OUTSIDE ->
+                "If the outline is wrong, redo Quest Space Setup and reload the room before scanning again."
+            s.scene.syncPrompt != null -> "Repeat the same two marks in order."
             s.scene.syncPlaced -> "Pinch a tag to select it. Press B to stop."
             s.scene.syncAction != null -> "Set a sync point to align scans. Press B to stop."
             else -> null
         }
-        val key = "$hint\u0000${s.message}\u0000${s.warning}"
+        val key = "$hint\u0000${s.message}\u0000${s.warning}\u0000${s.join.place}\u0000${s.roomReceipt}"
         if (key == shownNotice) return
         shownNotice = key
         val text = SpannableStringBuilder()
@@ -1782,6 +1887,10 @@ class ControlPanel(
             text.setSpan(ForegroundColorSpan(color), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         s.warning?.let { line(it, Theme.CAUTION_TEXT) }
+        if (s.join.place == null) s.roomReceipt?.let {
+            line(it, if (s.upload.tone == Tone.OK) Theme.ACCENT else Theme.CAUTION_TEXT)
+        }
+        if (!s.scanning && !s.saving) s.join.place?.let { line("Next walk · $it", Theme.ACCENT) }
         s.message?.let { line(it, Theme.BODY) }
         hint?.let { line(it, Theme.NOTICE) }
         notice?.text = text

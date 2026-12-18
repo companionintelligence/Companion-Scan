@@ -99,7 +99,9 @@ class KeyframeUploader(
 
     private data class Open(override val generation: Int, val client: ScanServerClient) : Job
     private class Frame(override val generation: Int, val index: Int, val jpeg: ByteArray, val meta: String) : Job
-    private data class Finalize(override val generation: Int, val room: ApprovedRoom?, val notice: String?) : Job
+    private data class Finalize(
+        override val generation: Int, val room: ApprovedRoom?, val notice: String?, val destination: JoinedRoom?,
+    ) : Job
     private object Stop : Job {
         override val generation = -1
     }
@@ -267,12 +269,12 @@ class KeyframeUploader(
     /** Ends the capture: frames already queued are sent (within [drainTimeoutMs]), then the session is finalized. */
     fun finish() = finish(null)
 
-    internal fun finish(room: ApprovedRoom?, notice: String? = null) {
+    internal fun finish(room: ApprovedRoom?, notice: String? = null, destination: JoinedRoom? = null) {
         synchronized(lock) {
             if (state != State.OPENING && state != State.ACTIVE) return
             state = State.FINALIZING
             drainDeadlineMs = clockMs() + drainTimeoutMs
-            jobs.add(Finalize(generation, room, notice))
+            jobs.add(Finalize(generation, room, notice, destination))
         }
     }
 
@@ -465,7 +467,7 @@ class KeyframeUploader(
             Triple(id, client!!, sent)
         }
         val result = withRetries(job.generation) { watcher ->
-            target.finalizeCapture(id, watcher, confirmed, job.room, epoch)
+            target.finalizeCapture(id, watcher, confirmed, job.room, epoch, job.destination)
         }
         synchronized(lock) {
             if (job.generation != generation) return
