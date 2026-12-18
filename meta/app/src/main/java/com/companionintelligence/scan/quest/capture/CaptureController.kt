@@ -14,6 +14,7 @@ import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.PoseRingBuffer
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.UnixMsMapper
+import com.companionintelligence.scan.quest.scene.CaptureTrail
 import com.companionintelligence.scan.quest.scene.SceneGraph
 import com.companionintelligence.scan.quest.scene.SceneSnapshot
 import com.companionintelligence.scan.quest.upload.KeyframeMeta
@@ -96,6 +97,8 @@ class CaptureController(
     @Volatile private var tagError = false
 
     val sceneGraph = SceneGraph()
+    internal val trail = CaptureTrail()
+    internal val isCapturing get() = capturing
 
     /** Only observations in the current tracking space may be drawn into the live room. */
     fun sceneSnapshot(nowNs: Long): SceneSnapshot? =
@@ -215,6 +218,7 @@ class CaptureController(
         datasetFramesDropped.set(0)
         val generation = ++captureGeneration
         sceneGraph.begin(generation)
+        trail.begin(generation)
         sweep = CaptureSweep()
         visionGate.reset()
         preview = null
@@ -272,6 +276,7 @@ class CaptureController(
         capturing = false
         uploading = false
         sceneGraph.stop()
+        trail.stop()
         datasetThread.execute(::closeDataset)
     }
 
@@ -440,6 +445,7 @@ class CaptureController(
             if (tags.isNotEmpty()) taggedFrames.incrementAndGet()
             keyframesTaken.incrementAndGet()
             sweep = sweep.including(cameraInScene, epoch, frame.realtimeNs / 1e6, intrinsics)
+            trail.accept(generation, frame.realtimeNs, epoch, cameraInScene, intrinsics, tags, cal.hasLensPose)
         }
     }
 
@@ -468,7 +474,9 @@ class CaptureController(
                 val head = poses.interpolate(frame.realtimeNs) ?: return
                 val epoch = stableEpoch(frame.realtimeNs) ?: return
                 val camera = CoordinateConversions.cameraPoseInScene(head, current.lens.headFromCamera)
-                sweep = sweep.including(camera, epoch, frame.realtimeNs / 1e6, current.lens.intrinsicsAt(frame))
+                val intrinsics = current.lens.intrinsicsAt(frame)
+                sweep = sweep.including(camera, epoch, frame.realtimeNs / 1e6, intrinsics)
+                trail.accept(current.generation, frame.realtimeNs, epoch, camera, intrinsics, emptyList(), current.lens.hasLensPose)
             }
         } catch (e: IOException) {
             Log.w(TAG, "dataset frame not written", e)

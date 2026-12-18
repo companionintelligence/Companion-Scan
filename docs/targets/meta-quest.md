@@ -67,7 +67,7 @@ the JVM tests and builds the debug APK.
 - `upload/`: the HTTPS client for the three routes.
 - `dataset/`: the local recording.
 - `splat/`: the splat viewer.
-- `scene/` tracks 2D detections, projects their outlines and tests selections against mapped room planes.
+- `scene/` tracks image detections, estimates 3D boxes and draws the camera trail and mapped room planes.
 - `vision/` contains the ONNX Runtime integration and NanoDet decoder. The model and licence live in `meta/app/src/main/assets/`.
 - `meta/app/src/main/cpp/`: the MX Ink stylus's OpenXR API layer, `libci_mxink_layer.so` (`mxink/`, built by
   `CMakeLists.txt`), and the OpenXR headers it is compiled against (`third_party/openxr/`). The OpenXR loader finds it
@@ -180,9 +180,12 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    Sign in there, select the approval method and keep the tab open. Leaving the page, switching methods
    or generating another QR cancels the pending invitation. **Enlarge QR code** keeps the same
    invitation. Use a fresh QR for each device.
-3. On the headset, open **Scan QR**. On **Sign in from web**, select **Scan QR** to allow the camera
-   and look at the computer. Alternatively enter the HTTPS server address and eight letters below the QR,
-   then select **Use code**. Check the server address before selecting **Connect**.
+3. On first launch select **Scan QR**. After setup open **Settings**. If switching accounts, sign out
+   under **Account** first, then choose **Scan QR**. The guidance and six-digit comparison sit below
+   your line of sight. You can also choose **Enter code**, enter the HTTPS server address and the eight
+   letters below the QR, then select **Use code**. Check the server before selecting **Connect**.
+   See [panel tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
+   and [placement checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt).
 4. With **Quick approval**, compare the six digits on both screens and approve on the computer.
    With **Scan server** or **CI-Portal**, compare the new letters and follow the approval link.
    Leave the original tab open until the device signs in.
@@ -190,30 +193,32 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    Select **Enable camera** if prompted, then **Start scan**. Review the sharing prompt.
    Walk slowly around the room with overlapping views. Pause where the floor meets a wall and
    again where the ceiling meets a wall. Move between viewpoints to give the solver parallax.
-6. Choose **Stop scan**. Check the upload count and wait for the server to finish saving.
+6. Choose **Stop & save** or press **B** on the right controller. Check the upload count and wait for
+   the saved confirmation. B never approves sharing room geometry. See the
+   [controller checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/StopShortcutTest.kt).
    A registered walk with at least eight keyframes queues the COLMAP camera solve. Check the
    job result and the GLB, since a missing [COLMAP runtime](../operations/COLMAP_SETUP.md)
    can leave the solve skipped. Request splat training separately in the editor.
 
 ### Use Scene on Quest
 
-1. **Optional room outlines.** While idle, open **Scene → Load room** on the hand panel.
+1. **Optional room outlines.** While idle, open **Load room** or **Scene → Load room** on the hand panel.
    Allow spatial data access when Quest asks. If no map is available, choose **Space Setup**
    and follow the headset prompts. You can skip room access and still scan and see object boxes.
    Choose **Hide room** while idle to remove the mapped outlines.
-2. **Inspect a detection.** Start a scan and pause with a familiar object in view. Look at a
-   labeled **2D** box or a mapped plane and press **A** on the right controller. The selected
+2. **Inspect a detection.** Hold an object in view for several frames and move sideways to give it a
+   second viewpoint. Look at its wireframe box or a mapped plane and press **A** on the right controller. The selected
    outline turns yellow. With hands, open **Scene** and tap a box or select an entry under
    **Objects** or **Planes**. Choose **Clear** to remove the selection.
 3. **Review recent samples.** Choose **Freeze**, then **Previous** or **Next** to inspect
    recent detections. Capture and uploads continue. Choose **Go live** to return.
-   After **Stop scan**, you can review up to 20 samples taken at most once per second.
+   After **Stop & save**, you can review up to 20 samples taken at most once per second.
    These show numbered outlines. To see the underlying photos, [open the editor](#review-photo-tags).
 4. **Ask about a selection.** Choose **Ask**, then **What is it?**, **Where is it?** or **How many?**.
    Answers use the selected sample or mapped room on this headset. A camera answer reports the
    location within the image and the number of boxes with this label in one sample. A plane answer
    uses the mapped outlines. Sample numbers are local to this review and differ from uploaded photo
-   indices. The headset never guesses a position in the room from a camera box. Choose **Back** to
+   indices. Photo coordinates belong to the selected image only. Choose **Back** to
    return to Scene. If the camera view was frozen, choose **Go live** to resume following it.
 5. **Try voice if available.** While idle, choose **Scene → Ask → Enable mic** and allow the
    microphone if you wish. Choose **Voice** to listen once. Say the English text of a question
@@ -227,7 +232,7 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    With the detector active, repeated very dark, bright or low-detail previews can also suggest a
    change of view. Flat surfaces may trigger the same tip as blur. A tip never discards a photo.
 7. **Include a floor plan.** Load the room before starting a connected walk. Stay in the same room.
-   Choose **Stop scan → Add room** within 45 seconds. Check the server name and the surface count first.
+   Choose **Stop & save → Add room** within 45 seconds. Check the server name and the surface count first.
    Look for **room planes saved** after upload. **Skip room**, leaving the app or waiting keeps the map
    on the headset. A changed room or a tracking reset can also skip it. If this happens, reload the room
    and start a new walk. Permission to see the room does not authorize sending it.
@@ -237,8 +242,15 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    in a right-handed, Y-up stage, with the SDK's Z sign reversed. A plane with only rectangular extents
    is marked `extent`. The file has no alignment to a scan. Deleting a scan does not remove the file.
 
-Check the outlines against the room as you turn and change position. The camera boxes show
-directions and have no measured depth. A projected box may shift against a nearby object.
+The [scene tracker](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/SceneGraphTest.kt)
+waits for repeated sightings before showing an object. A placement guide becomes an estimated 3D
+box with enough parallax. The estimates stay in the current tracking space and reset when tracking
+changes. Use measured room outlines for dimensions. Saved photo tags remain 2D.
+
+Look back after walking at least 45 cm. The [camera trail](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/CaptureTrailTest.kt)
+shows recent accepted viewpoints as small blue pyramids. Light dots mark image detections on the
+miniatures. Amber dots show where a viewing ray meets a mapped surface. A dot on the wall behind an
+object tells you where the ray hit the wall. Check the upload count separately.
 The [Quest uploader](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt)
 and [server](../../tests/unit/server/keyframe_routes.test.ts) share a [test room](../../tests/fixtures/quest-room.json).
 The headset converts both camera poses and corners into the same right-handed, Y-up tracking space in metres.

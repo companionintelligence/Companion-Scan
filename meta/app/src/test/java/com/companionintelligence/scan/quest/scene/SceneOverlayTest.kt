@@ -6,6 +6,7 @@ import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -24,20 +25,42 @@ class SceneOverlayTest {
         10L, 0, RigidPose.IDENTITY, camera, PinholeIntrinsics(100.0, 100.0, 100.0, 100.0, 200, 200), listOf(node),
     )
 
-    @Test fun bearingsStayOnTheirOriginalCameraRaysAndOnlyThePickedBoxHighlights() {
-        val (box, plane) = overlayMarks(snapshot, 1L, listOf(wall))
-        assertEquals("2D · chair", box.text)
+    private val anchor = Bearing(camera.position, node.centerRay).resolve(node, camera, null)!!
+
+    @Test fun oneUnconfirmedPhotoNeverFlashesAndTheRoomStillRenders() {
+        assertTrue(overlayMarks(snapshot, null, emptyList()).isEmpty())
+        assertEquals(wall.id, overlayMarks(snapshot, node.id, listOf(wall)).single().id)
+    }
+
+    @Test fun boxStaysInStageWithTwelveEdgesAndOnlyThePickedBoxHighlights() {
+        val held = snapshot.copy(cameraPose = RigidPose.IDENTITY, nodes = emptyList(), anchors = listOf(anchor))
+        val (box, plane) = overlayMarks(held, 1L, listOf(wall))
+        assertEquals("Guide · chair", box.text)
         assertTrue(box.selected)
-        assertEquals(5, box.path.size)
+        assertEquals(8, box.path.distinct().size)
         assertEquals(box.path.first(), box.path.last())
-        for (i in rectangle.indices) {
-            val local = camera.inverse().transformPoint(box.path[i])
-            assertEquals(0.0, (local - rectangle[i] * 1.5).length(), 1e-8)
+        val edges = box.path.zipWithNext()
+        assertEquals(12, edges.map { setOf(it.first, it.second) }.distinct().size)
+        for ((a, b) in edges) {
+            val delta = camera.rotation.inverse().rotate(a - b)
+            assertEquals(1, listOf(delta.x, delta.y, delta.z).count { kotlin.math.abs(it) > .001 })
         }
-        assertTrue(camera.inverse().transformPoint(box.caption).y > 0.375)
+        assertTrue(camera.inverse().transformPoint(box.caption).y > .375)
         assertFalse(plane.selected)
         assertEquals(rectangle + rectangle.first(), plane.path)
         assertEquals("Wall", plane.text)
+        assertEquals(1.0, plane.intersect(Vec3.ZERO, Vec3.Z)!!, 1e-8)
+    }
+
+    @Test fun gazeUsesAllSidesOfTheRotatedCuboidAndRejectsMisses() {
+        val box = overlayMarks(snapshot.copy(anchors = listOf(anchor)), null, emptyList()).single()
+        val front = camera.rotation.rotate(Vec3.Z)
+        val right = camera.rotation.rotate(Vec3.X)
+        assertEquals(1.5 - anchor.halfSize.z, box.intersect(camera.position, front)!!, 1e-8)
+        assertEquals(2 - anchor.halfSize.x, box.intersect(box.center + right * 2.0, -right)!!, 1e-8)
+        assertNull(box.intersect(camera.position, -front))
+        assertNull(box.intersect(camera.position + right * 2.0, front))
+        assertNull(box.intersect(camera.position, Vec3.ZERO))
     }
 
     @Test fun aSelectedSurfaceOutsideTheNormalBudgetStillRendersWhenTheCameraFrameExpires() {
@@ -50,11 +73,11 @@ class SceneOverlayTest {
     }
 
     @Test fun invalidPathsDoNotReachTheRendererAndAnAlreadyClosedLoopClosesOnlyOnce() {
-        val bad = node.copy(cornerRays = listOf(Vec3.ZERO) + node.cornerRays.drop(1))
+        val bad = anchor.copy(center = Vec3(Double.NaN, .0, .0))
         val missingCorner = wall.copy(corners = rectangle.take(2))
         val nonFinite = wall.copy(corners = rectangle + Vec3(Double.NaN, 0.0, 0.0))
         val closed = wall.copy(corners = rectangle + rectangle.first())
-        val result = overlayMarks(snapshot.copy(nodes = listOf(bad)), null, listOf(missingCorner, nonFinite, closed))
+        val result = overlayMarks(snapshot.copy(anchors = listOf(bad)), null, listOf(missingCorner, nonFinite, closed))
         assertEquals(closed.corners, result.single().path)
     }
 }

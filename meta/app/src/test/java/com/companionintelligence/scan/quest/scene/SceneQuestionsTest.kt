@@ -28,6 +28,18 @@ class SceneQuestionsTest {
     }
 
     @Test
+    fun heldMarkersAreNeverReportedAsEvidenceFromThisPhoto() {
+        val held = SceneFocus("Cup", "Placement guide", 2, 13, null)
+        assertTrue(held.answer(SceneQuestion.WHAT).contains("earlier view"))
+        assertTrue(held.answer(SceneQuestion.WHERE).contains("yellow"))
+        assertTrue(held.answer(SceneQuestion.COUNT).contains("2 markers"))
+        assertFalse(held.answer(SceneQuestion.WHAT).contains("frame 13"))
+        val mixed = held.copy(box = listOf(.2f, .3f, .5f, .6f))
+        assertTrue(mixed.answer(SceneQuestion.WHAT).contains("frame 13"))
+        assertTrue(mixed.answer(SceneQuestion.COUNT).contains("earlier views"))
+    }
+
+    @Test
     fun spokenQuestionsUseTheSameFourButtonsAndNeverAuthorizeActions() {
         for (q in SceneQuestion.entries) assertEquals(q, SceneQuestion.spoken(q.prompt))
         assertEquals(SceneQuestion.WHAT, SceneQuestion.spoken(" WHAT’S that? "))
