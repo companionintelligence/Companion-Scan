@@ -36,10 +36,10 @@ class ButtonPaintTest {
         // Unity's GAP-07 proposal, recorded with its two ratios: Withdraw's and Sign out's label, and the account page's
         // problem headline.
         assertEquals(0xffffc4c0.toInt(), Theme.CAUTION_TEXT)
-        assertEquals(0xff0a6358.toInt(), ButtonFill.CAUTION.fill)
-        assertEquals(4.733, contrast(Theme.CAUTION_TEXT, ButtonFill.CAUTION.fill), 0.001)
-        assertEquals(0xff0a2c27.toInt(), Theme.PANEL)
-        assertEquals(9.918, contrast(Theme.CAUTION_TEXT, Theme.PANEL), 0.001)
+        assertEquals(0xff103640.toInt(), ButtonFill.CAUTION.fill)
+        assertEquals(8.566, contrast(Theme.CAUTION_TEXT, ButtonFill.CAUTION.fill), 0.001)
+        assertEquals(0xff041720.toInt(), Theme.PANEL)
+        assertEquals(12.110, contrast(Theme.CAUTION_TEXT, Theme.PANEL), 0.001)
     }
 
     @Test
@@ -60,9 +60,9 @@ class ButtonPaintTest {
     @Test
     fun aButtonThatCannotBePressedFadesAsUnityFadesIt() {
         // 45 % of Start's accent over the panel in linear light, and its ink 45 % over that.
-        assertEquals(0xff369581.toInt(), ButtonPaint.fill(ButtonFill.PRIMARY, enabled = false, pressed = false, hovered = false))
-        assertEquals(0xff287363.toInt(), ButtonPaint.ink(ButtonFill.PRIMARY, enabled = false))
-        assertEquals("pressing it does nothing to it", 0xff369581.toInt(), ButtonPaint.fill(ButtonFill.PRIMARY, enabled = false, pressed = true, hovered = true))
+        assertEquals(0xff89a39b.toInt(), ButtonPaint.fill(ButtonFill.PRIMARY, enabled = false, pressed = false, hovered = false))
+        assertEquals(0xff687e77.toInt(), ButtonPaint.ink(ButtonFill.PRIMARY, enabled = false))
+        assertEquals("pressing it does nothing to it", 0xff89a39b.toInt(), ButtonPaint.fill(ButtonFill.PRIMARY, enabled = false, pressed = true, hovered = true))
     }
 
     private fun luminance(color: Int): Double {

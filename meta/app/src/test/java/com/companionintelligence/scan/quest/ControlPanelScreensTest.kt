@@ -190,6 +190,51 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun captureSquareStaysOnTheLeftAndXCannotApproveRoomSharingOrStartWithACameraError() {
+        val context = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context))
+        fun bounds(view: View): List<Int> {
+            // The test renders a detached hierarchy. Window coordinates would all be zero.
+            val box = android.graphics.Rect(0, 0, view.width, view.height)
+            (root as android.view.ViewGroup).offsetDescendantRectToMyCoords(view, box)
+            return listOf(box.left, box.top, box.width(), box.height())
+        }
+        panel.render(PanelStatus.snapshot(PanelFixtures.cameraError()))
+        lay(root)
+        panel.startFromController()
+        assertTrue(calls.isEmpty())
+        press(root, "Retry camera")
+        assertEquals(listOf("enable camera"), calls)
+        panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
+        press(root, "Set up server")
+        assertEquals(ControlPanel.Page.SETTINGS, panel.shownPage)
+        panel.show(ControlPanel.Page.MAIN)
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        lay(root)
+        val square = bounds(button(root, "Start scan"))
+        assertTrue(square[2] > 0 && square[2] == square[3])
+        for (label in listOf("Scene", "Details", "Settings")) {
+            assertTrue(square[0] + square[2] < bounds(button(root, label))[0])
+        }
+        panel.startFromController()
+        panel.askAboutRoom(null, PanelFixtures.SERVER)
+        panel.startFromController()
+        assertEquals(listOf("enable camera", "start"), calls)
+        panel.show(ControlPanel.Page.MAIN)
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording()))
+        lay(root)
+        assertEquals(square, bounds(button(root, "Stop & save")))
+        panel.startFromController()
+        panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
+        lay(root)
+        assertEquals(square, bounds(button(root, "Saving…")))
+        panel.startFromController()
+        assertEquals(listOf("enable camera", "start"), calls)
+    }
+
+    @Test
     fun stopIsLargeAndAvailableFromDetailsAndTheCapturePage() {
         val context = context()
         val calls = mutableListOf<String>()
@@ -199,7 +244,9 @@ class ControlPanelScreensTest {
         panel.render(recording)
         lay(root)
         val stop = button(root, "Stop & save")
-        assertTrue(stop.width > root.width / 2)
+        assertEquals(stop.width, stop.height)
+        assertEquals(0, stop.left)
+        assertTrue(stop.height > button(root, "Details").height * 2)
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("42 frames captured") })
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Press B") })
         press(root, "Details")
@@ -276,7 +323,7 @@ class ControlPanelScreensTest {
         assertEquals(listOf("enable camera"), calls)
         panel.render(PanelStatus.snapshot(ready.copy(cameraSize = null, startRefusal = "Camera opening")))
         lay(root)
-        assertFalse(button(root, "Start scan").isEnabled)
+        assertFalse(button(root, "Opening camera…").isEnabled)
         panel.render(PanelStatus.snapshot(ready))
         lay(root)
         assertEquals(listOf("enable camera"), calls)
@@ -343,23 +390,23 @@ class ControlPanelScreensTest {
         lay(root)
         val start = button(root, "Start scan")
         fun fill() = (start.background as GradientDrawable).color!!.defaultColor
-        assertEquals("the accent, #4fd1b5", 0xff4fd1b5.toInt(), fill())
+        assertEquals("the camera primary, #c5e8dc", 0xffc5e8dc.toInt(), fill())
         start.isHovered = true
-        assertEquals("hovered: lifted a fifth toward white", 0xff72dac4.toInt(), fill())
+        assertEquals("hovered: lifted a fifth toward white", 0xffd1ede3.toInt(), fill())
         start.isPressed = true
         assertEquals("pressed: darkened a quarter", ControlPanel.ButtonPaint.fill(ControlPanel.ButtonFill.PRIMARY, true, true, true), fill())
         start.isPressed = false
         start.isHovered = false
-        panel.render(PanelStatus.snapshot(PanelFixtures.cameraError()))
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready().copy(cameraSize = null, startRefusal = "Camera opening")))
         assertFalse(start.isEnabled)
-        assertEquals("Unity's fade: 45 % over the panel, in linear light", 0xff369581.toInt(), fill())
+        assertEquals("Unity's fade: 45 % over the panel, in linear light", 0xff89a39b.toInt(), fill())
         panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
-        assertEquals("and back when it can be pressed again", 0xff4fd1b5.toInt(), fill())
+        assertEquals("and back when it can be pressed again", 0xffc5e8dc.toInt(), fill())
 
         // A button with light ink darkens under the ray instead, so its label keeps 4.5:1 (ButtonPaintTest).
         val details = button(root, "Details")
         details.isHovered = true
-        assertEquals(0xff09574d.toInt(), (details.background as GradientDrawable).color!!.defaultColor)
+        assertEquals(0xff0e3038.toInt(), (details.background as GradientDrawable).color!!.defaultColor)
     }
 
     @Test
@@ -595,7 +642,7 @@ class ControlPanelScreensTest {
         val context = context()
         val panel = ControlPanel(Recorder(mutableListOf()))
         val root = panel.build(context, settings(context))
-        fun notice() = shown<android.widget.TextView>(root).single { "The panel follows" in it.text.toString() }
+        fun notice() = shown<android.widget.TextView>(root).single { "The panel follows" in it.text.toString() || it.text.endsWith(ControlPanel.HELP) }
         panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
         lay(root)
         assertTrue(notice().text.toString(), notice().text.endsWith(ControlPanel.HELP))
@@ -628,7 +675,7 @@ class ControlPanelScreensTest {
         val context = context()
         val panel = ControlPanel(Recorder(mutableListOf()))
         val root = panel.build(context, settings(context))
-        fun notice() = shown<android.widget.TextView>(root).single { "The panel follows" in it.text.toString() }.text.toString()
+        fun notice() = shown<android.widget.TextView>(root).single { "The panel follows" in it.text.toString() || it.text.endsWith(ControlPanel.HELP) }.text.toString()
         fun follows(hand: String) = "The panel follows your $hand hand, or waits in front of you."
         // Set for the right hand, with the stylus found in the left: the panel goes over the right hand.
         panel.render(PanelStatus.snapshot(PanelFixtures.mxInkFound(Stylus.RIGHT_HAND, Hand.LEFT)))

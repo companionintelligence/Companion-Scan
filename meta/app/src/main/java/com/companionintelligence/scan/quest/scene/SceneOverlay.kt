@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.Log
+import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.meta.spatial.core.Quaternion
 import com.meta.spatial.core.Vector3
@@ -17,6 +18,9 @@ import com.meta.spatial.runtime.SceneObject
 import com.meta.spatial.runtime.SceneTexture
 import com.meta.spatial.toolkit.LineMesh
 import java.nio.ByteBuffer
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.sqrt
 
 // Reference distance for label readability.
 private const val DISPLAY_DISTANCE = 1.5
@@ -42,6 +46,19 @@ internal data class OverlayMark(
 
     val center: Vec3 get() = anchor?.center ?: caption
 
+    /** Face the eye in azimuth. Rolling or nodding in place must never turn a tag. */
+    fun captionRotation(eye: Vec3): Quat {
+        val to = caption - eye
+        val horizontal = sqrt(to.x * to.x + to.z * to.z)
+        val yaw = if (horizontal < .03) anchor?.rotation ?: Quat.IDENTITY
+            else Quat.fromAxisAngle(Vec3.Y, atan2(to.x, to.z))
+        // Keep floor and ceiling tabs from disappearing edge-on. At steep elevations
+        // only, tip the text just enough to preserve half its projected height.
+        val pitch = atan2(-to.y, horizontal)
+        val relief = pitch - pitch.coerceIn(-PI / 3, PI / 3)
+        return if (relief == 0.0) yaw else yaw * Quat.fromAxisAngle(Vec3.X, relief)
+    }
+
     fun intersect(origin: Vec3, direction: Vec3): Double? =
         if (anchor != null) anchor.intersect(origin, direction) else intersection(path, origin, direction)
 }
@@ -54,8 +71,9 @@ internal fun overlayMarks(snapshot: SceneSnapshot?, selectedId: Long?, planes: L
         vertices.indices.all { (vertices[it] - vertices[(it + 1) % vertices.size]).length() > 0.0001 }
 
     if (snapshot != null) {
+        val yaw = roomYaw(planes)
         for (source in snapshot.anchors.take(MAX_BOXES)) {
-            val anchor = source.bounded(planes) ?: continue
+            val anchor = source.aligned(yaw).bounded(planes) ?: continue
             if (eye != null && planes.blocks(eye, anchor.center)) continue
             val path = anchor.wireframe()
             if (!valid(path.dropLast(1))) continue
@@ -115,7 +133,7 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
                         else -> boxes++
                     }
                     val slot = slots[index] ?: Slot(scene, index).also { slots[index] = it }
-                    slot.show(mark, viewer.q, eye)
+                    slot.show(mark, eye)
                 }
             }
             for (i in boxes until MAX_BOXES) slots[i]?.hide()
@@ -173,7 +191,7 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
         private val quad = SceneMesh.singleSidedQuad(0.18f, 0.036f, material)
         private val sign = SceneObject(scene, quad, "scan_caption_$index", null)
 
-        fun show(mark: OverlayMark, orientation: Quaternion, eye: Vec3) {
+        fun show(mark: OverlayMark, eye: Vec3) {
             if (!shown || lastPath != mark.path) {
                 path.setPath(mark.path.map { it.vector() })
                 lastPath = mark.path
@@ -200,7 +218,8 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
                 texture.update(pixels, bitmap.width, bitmap.height, bitmap.rowBytes)
             }
             sign.setPosition(mark.caption.vector())
-            sign.setRotationQuat(orientation)
+            val q = mark.captionRotation(eye)
+            sign.setRotationQuat(Quaternion(q.w.toFloat(), q.x.toFloat(), q.y.toFloat(), q.z.toFloat()))
             val scale = mark.scale(eye).toFloat()
             sign.setScale(Vector3(scale, scale, scale))
             sign.setIsVisible(true)

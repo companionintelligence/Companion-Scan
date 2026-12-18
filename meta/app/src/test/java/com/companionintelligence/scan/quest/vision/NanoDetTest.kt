@@ -1,11 +1,40 @@
 package com.companionintelligence.scan.quest.vision
 
+import com.companionintelligence.scan.quest.capture.YuvFrame
+import com.companionintelligence.scan.quest.capture.YuvPlane
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NanoDetTest {
+    @Test
+    fun repeatedInputReusesStorageAndClearsPaddingAcrossOrientations() {
+        val side = NanoDet.SIDE
+        val storage = FloatArray(3 * side * side) { Float.NaN }
+        val mean = floatArrayOf(103.53f, 116.28f, 123.675f)
+        val std = floatArrayOf(57.375f, 57.12f, 58.395f)
+        for ((w, h) in listOf(8 to 6, 6 to 8)) {
+            // Padded luma rows and interleaved chroma test both levels of stride handling.
+            fun plane(rows: Int, stride: Int, seed: Int) =
+                YuvPlane(ByteArray(rows * (w + 2)) { (it * 13 + seed).toByte() }, w + 2, stride)
+            val frame = YuvFrame(w, h, 0, 0, plane(h, 1, 13), plane(h / 2, 2, 23), plane(h / 2, 2, 161))
+            val grid = NanoDet.Grid(w, h)
+            val rgb = yuvToPlanarRgb(frame, grid.w, grid.h)
+            val expected = FloatArray(storage.size) { i ->
+                val c = i / (side * side)
+                val y = i / side % side - grid.y
+                val x = i % side - grid.x
+                val v = if (x in 0 until grid.w && y in 0 until grid.h) rgb[(c * grid.h + y) * grid.w + x] else 0f
+                (v * 255f - mean[c]) / std[c]
+            }
+            assertSame(storage, NanoDet.input(frame, storage))
+            assertArrayEquals(expected, storage, 0f)
+        }
+    }
+
     // Zero logits give a uniform distribution, hence a known 3.5-stride distance to each edge.
     private val layers = buildMap<Int, FloatArray> {
         for (side in listOf(52, 26, 13)) {

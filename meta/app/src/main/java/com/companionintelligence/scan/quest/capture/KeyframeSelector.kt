@@ -17,7 +17,7 @@ import com.companionintelligence.scan.quest.pose.angleBetween
  * edge; the passthrough stream is chosen at 1280×960 (PassthroughCamera.WANTED_WIDTH), so a frame already is that, and a
  * camera that offers only a larger size sends it as it is, with the warning the panel shows.
  *
- * Thread-safe: the camera thread asks [intervalElapsed] before copying a frame, and the processing thread makes
+ * Thread-safe: the camera thread asks [shouldCopy] before copying a frame, and the processing thread makes
  * the decision with the frame's own interpolated pose.
  */
 class KeyframeSelector(
@@ -27,6 +27,7 @@ class KeyframeSelector(
 ) {
     private var lastTimeNs: Long? = null
     private var lastPose: RigidPose? = null
+    private var lastProbeNs: Long? = null
 
     @Synchronized
     fun intervalElapsed(realtimeNs: Long, dense: Boolean = false): Boolean {
@@ -34,12 +35,25 @@ class KeyframeSelector(
         return realtimeNs - last >= (if (dense) 450_000_000L else minIntervalNs)
     }
 
+    /** Skip the multi-MB YUV copy when this frame's own pose already rules it out.
+     * If tracking lags behind the camera, let one worker wait for a pose per wait
+     * window. A frame with a known pose never waits for that probe interval. */
+    @Synchronized
+    fun shouldCopy(realtimeNs: Long, pose: RigidPose?, dense: Boolean = false): Boolean {
+        if (!intervalElapsed(realtimeNs, dense)) return false
+        if (pose != null) return qualifies(pose, dense)
+        lastProbeNs?.let { if (realtimeNs - it < POSE_WAIT_NS) return false }
+        lastProbeNs = realtimeNs
+        return true
+    }
+
+    private fun qualifies(pose: RigidPose, dense: Boolean): Boolean =
+        pose.isFinite() && pose.rotation.norm() in 0.5..1.5 && (lastPose?.let { moved(it, pose, dense) } ?: true)
+
     /** True, and remembered as the last keyframe, when a frame at [realtimeNs] with camera pose [pose] qualifies. */
     @Synchronized
     fun take(realtimeNs: Long, pose: RigidPose, dense: Boolean = false): Boolean {
-        if (!pose.isFinite() || pose.rotation.norm() !in 0.5..1.5 || !intervalElapsed(realtimeNs, dense)) return false
-        val previous = lastPose
-        if (previous != null && !moved(previous, pose, dense)) return false
+        if (!intervalElapsed(realtimeNs, dense) || !qualifies(pose, dense)) return false
         lastTimeNs = realtimeNs
         lastPose = pose
         return true
@@ -55,9 +69,11 @@ class KeyframeSelector(
     fun reset() {
         lastTimeNs = null
         lastPose = null
+        lastProbeNs = null
     }
 
     companion object {
+        internal const val POSE_WAIT_NS = 120_000_000L
         fun denseForRoom(queued: Int): Boolean = queued in 0 until 300
     }
 

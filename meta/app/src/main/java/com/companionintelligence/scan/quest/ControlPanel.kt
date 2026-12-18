@@ -224,7 +224,10 @@ class ControlPanel(
         val scene: Scene = Scene(),
         val join: Join = Join(),
         val roomReceipt: String? = null,
+        val startIssue: StartIssue? = null,
     )
+
+    enum class StartIssue { SERVER, SENDING, CAMERA, OPENING, CALIBRATION }
 
     data class Join(
         val server: String? = null,
@@ -301,6 +304,7 @@ class ControlPanel(
     private var syncButton: PanelButton? = null
     private var detailsStop: PanelButton? = null
     private var tagRow: Row? = null
+    private var walkMap: RoomMapView? = null
     private var roomRow: Row? = null
     private var roomButton: PanelButton? = null
     private var scenePage: ScenePage? = null
@@ -417,6 +421,11 @@ class ControlPanel(
         last = s
         if (page == Page.SCENE) scenePage?.update()
         val mapped = s.scene.roomSurfaces
+        walkMap?.let { map ->
+            val showMap = mapped.isNotEmpty() && s.scene.roomIssue == null && page == Page.MAIN
+            map.visibility = if (showMap) View.VISIBLE else View.GONE
+            if (showMap) map.show(mapped, s.scene.viewer, null)
+        }
         val problem = when {
             s.signIn.tone == Tone.BAD -> s.signIn
             s.camera.tone == Tone.BAD -> s.camera
@@ -427,6 +436,8 @@ class ControlPanel(
             s.signIn.tone == Tone.BAD -> Status("Check your account", Tone.BAD)
             s.camera.tone == Tone.BAD -> Status("Check camera access", Tone.BAD)
             s.server.tone == Tone.BAD -> Status("Check your server", Tone.BAD)
+            s.startIssue == StartIssue.OPENING -> Status("Waiting for the camera", Tone.BUSY)
+            s.startIssue == StartIssue.CALIBRATION -> Status("Check camera calibration in Details", Tone.BAD)
             s.canEnableCamera -> Status("Enable the camera to begin", Tone.IDLE)
             mapped.isNotEmpty() -> Status("Room loaded", Tone.OK)
             s.scene.roomAction == "Load room" -> Status("Start with a floor plan", Tone.IDLE)
@@ -434,11 +445,12 @@ class ControlPanel(
         }
         // Like the phone camera, keep one next view above the counts and controls.
         set(headline, s.scene.syncPrompt ?: s.scanGuide ?: focus.value)
-        headline?.setTextColor(when (focus.tone) {
+        val headlineColor = when (focus.tone) {
             Tone.BAD -> Theme.CAUTION_TEXT
             Tone.OK -> Theme.ACCENT
             else -> Theme.TITLE
-        })
+        }
+        headline?.let { if (it.currentTextColor != headlineColor) it.setTextColor(headlineColor) }
         progressRow?.let { row ->
             val status = when {
                 problem != null -> problem
@@ -522,10 +534,17 @@ class ControlPanel(
                 s.saving -> button.set("Saving…", PanelIcon.RECORD, ButtonFill.PRIMARY)
                 s.finishingSignIn -> button.set(FINISHING_SIGN_IN, PanelIcon.RECORD, ButtonFill.PRIMARY)
                 s.findingServer -> button.set(FINDING_SERVER, PanelIcon.RECORD, ButtonFill.PRIMARY)
+                s.startIssue == StartIssue.SERVER -> button.set("Set up server", PanelIcon.SETTINGS, ButtonFill.PRIMARY)
+                s.startIssue == StartIssue.SENDING -> button.set("Sending…", PanelIcon.UPLOAD, ButtonFill.NORMAL)
+                s.startIssue == StartIssue.OPENING -> button.set("Opening camera…", PanelIcon.CAMERA, ButtonFill.PRIMARY)
+                s.startIssue == StartIssue.CALIBRATION -> button.set("Camera details", PanelIcon.DETAILS, ButtonFill.NORMAL)
+                s.startIssue == StartIssue.CAMERA -> button.set("Retry camera", PanelIcon.CAMERA, ButtonFill.PRIMARY)
                 s.canEnableCamera -> button.set("Enable camera", PanelIcon.CAMERA, ButtonFill.PRIMARY)
-                else -> button.set("Start scan", PanelIcon.RECORD, ButtonFill.PRIMARY)
+                s.canStart -> button.set("Start scan", PanelIcon.RECORD, ButtonFill.PRIMARY)
+                else -> button.set("Please wait…", PanelIcon.RECORD, ButtonFill.NORMAL)
             }
-            button.isEnabled = s.scanning || (!s.saving && !s.withdrawing && (s.canStart || s.canEnableCamera))
+            button.isEnabled = s.scanning || (!s.saving && !s.withdrawing &&
+                (s.canStart || s.canEnableCamera || s.startIssue == StartIssue.SERVER || s.startIssue == StartIssue.CALIBRATION))
         }
         if (armedAtMs != NOT_ARMED && (!s.canWithdraw || clockMs() - armedAtMs > ARM_MS)) armedAtMs = NOT_ARMED
         renderWithdraw()
@@ -585,6 +604,18 @@ class ControlPanel(
 
     /** The page shown now. */
     internal val shownPage: Page get() = page
+    internal val pressingCaptureControl get() = startStop?.isPressed == true ||
+        addRoom?.isPressed == true || photosOnly?.isPressed == true || addMesh?.isPressed == true ||
+        roomButton?.isPressed == true || syncButton?.isPressed == true
+
+    internal val startAvailable get() = page == Page.MAIN && last?.let {
+        it.canStart && !it.scanning && !it.saving && !it.withdrawing
+    } == true
+
+    /** X and a panel press use the same consent, room review and capture gates. */
+    internal fun startFromController() {
+        if (startAvailable) actions.onStartCapture()
+    }
 
     private fun renderTitle() {
         val s = last
@@ -1197,10 +1228,22 @@ class ControlPanel(
         return header
     }
 
-    /** Keep Start and Stop on the same large target, with Load room always next to them. */
+    /** Keep Start and Stop in the same left square, independent of map and sync availability. */
     private fun mainPage(ui: Ui): View {
         val context = ui.context
         val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val overview = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        val counts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        overview.addView(counts, LinearLayout.LayoutParams(0, MATCH, 1f))
+        overview.addView(RoomMapView(context).apply {
+            contentDescription = "Live room map"
+            visibility = View.GONE
+            setOnClickListener {
+                show(Page.SCENE)
+                scenePage?.showMap()
+            }
+            walkMap = this
+        }, LinearLayout.LayoutParams(ui.px(148f), MATCH).apply { marginStart = ui.px(14f) })
         fun statusRow(label: String, icon: PanelIcon, bold: Boolean = false): Row {
             val light = IconDrawable(icon, Theme.IDLE)
             val row = LinearLayout(context).apply {
@@ -1225,7 +1268,7 @@ class ControlPanel(
                 ui.autoSize(this, Type.STATUS_MIN, Type.BODY)
             }
             row.addView(value, LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = ui.px(Dimen.VALUE_GAP) })
-            page.addView(row, LinearLayout.LayoutParams(MATCH, ui.px(Dimen.ROW)))
+            counts.addView(row, LinearLayout.LayoutParams(MATCH, ui.px(Dimen.ROW)))
             return Row(row, light, heading, value)
         }
         headline = ui.text("", Type.CODE_BESIDE, Theme.TITLE, bold = true).apply {
@@ -1234,6 +1277,7 @@ class ControlPanel(
             ui.autoSize(this, Type.BODY, Type.CODE_BESIDE)
             page.addView(this, ui.rowParams(72f, top = Dimen.NOTICE_GAP))
         }
+        page.addView(overview, LinearLayout.LayoutParams(MATCH, 0, 1f))
         progressRow = statusRow("Frames", PanelIcon.KEYFRAMES)
         roomRow = statusRow("Local map", PanelIcon.APP).also { it.view.visibility = View.GONE }
         tagRow = statusRow("Tags", PanelIcon.SHOW, bold = true).also { row ->
@@ -1250,35 +1294,31 @@ class ControlPanel(
             ellipsize = TextUtils.TruncateAt.END
             ui.autoSize(this, Type.STATUS_MIN, Type.NOTICE)
         }.also { notice = it }
-        page.addView(lines, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = ui.px(Dimen.NOTICE_GAP) })
-        page.addView(
-            ui.grid(
-                ui.button("Scene", PanelIcon.APP) { show(Page.SCENE) } to GridRow.Cell(0),
-                ui.button("Details", PanelIcon.DETAILS) { show(Page.DETAILS) } to GridRow.Cell(1),
-                ui.button("Settings", PanelIcon.SETTINGS) { show(Page.SETTINGS) }
-                    .also { settingsButton = it } to GridRow.Cell(2),
-                ui.button("Sync point", PanelIcon.SHOW) { actions.onSyncPoint() }.apply {
-                    visibility = View.GONE
-                    syncButton = this
-                } to GridRow.Cell(2),
-                ui.text("Press B to save", Type.SMALL, Theme.BODY, bold = true).apply {
-                    gravity = Gravity.CENTER
-                    visibility = View.GONE
-                    stopHint = this
-                } to GridRow.Cell(2),
-            ),
-            ui.rowParams(Dimen.BUTTON, top = Dimen.GAP),
-        )
+        counts.addView(lines, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = ui.px(Dimen.NOTICE_GAP) })
         val start = ui.button("Start scan", PanelIcon.RECORD, ButtonFill.PRIMARY) {
             when {
                 last?.scanning == true -> actions.onStopCapture()
+                last?.startIssue == StartIssue.SERVER -> show(Page.SETTINGS)
+                last?.startIssue == StartIssue.CALIBRATION -> show(Page.DETAILS)
                 last?.canEnableCamera == true -> actions.onEnableCamera()
                 last?.canStart == true -> actions.onStartCapture()
             }
         }.also { startStop = it }
-        page.addView(
+        // Same square and same absolute hit area in every capture state. Size in pixels once
+        // so fractional display densities cannot leave the lower row outside its parent.
+        val gap = ui.px(16f)
+        val rowHeight = ui.px(Dimen.BUTTON)
+        val side = rowHeight * 2 + gap
+        val controls = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            addView(start, LinearLayout.LayoutParams(side, side))
+        }
+        val tools = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        controls.addView(tools, LinearLayout.LayoutParams(0, MATCH, 1f).apply { leftMargin = gap })
+        tools.addView(
             ui.grid(
-                start to GridRow.Cell(0, span = 2),
+                ui.button("Scene", PanelIcon.APP) { show(Page.SCENE) } to GridRow.Cell(0),
                 ui.button("Load room", PanelIcon.APP) {
                     val s = last ?: return@button
                     if (s.scene.roomLoaded) {
@@ -1287,10 +1327,28 @@ class ControlPanel(
                     } else if (!s.scanning && !s.saving && !s.withdrawing && s.scene.roomAction != null) {
                         actions.onLoadRoom()
                     }
-                }.also { roomButton = it } to GridRow.Cell(2),
-            ),
-            ui.rowParams(Dimen.BUTTON, top = Dimen.GAP),
+                }.also { roomButton = it } to GridRow.Cell(1),
+                columns = 2,
+            ), LinearLayout.LayoutParams(MATCH, rowHeight),
         )
+        tools.addView(
+            ui.grid(
+                ui.button("Details", PanelIcon.DETAILS) { show(Page.DETAILS) } to GridRow.Cell(0),
+                ui.button("Settings", PanelIcon.SETTINGS) { show(Page.SETTINGS) }
+                    .also { settingsButton = it } to GridRow.Cell(1),
+                ui.button("Sync point", PanelIcon.SHOW) { actions.onSyncPoint() }.apply {
+                    visibility = View.GONE
+                    syncButton = this
+                } to GridRow.Cell(1),
+                ui.text("Press B to save", Type.SMALL, Theme.BODY, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    visibility = View.GONE
+                    stopHint = this
+                } to GridRow.Cell(1),
+                columns = 2,
+            ), LinearLayout.LayoutParams(MATCH, rowHeight).apply { topMargin = gap },
+        )
+        page.addView(controls, LinearLayout.LayoutParams(MATCH, side).apply { topMargin = gap })
         return page
     }
 
@@ -1904,7 +1962,7 @@ class ControlPanel(
 
     internal companion object {
         /** The line under the latest message without a stylus: how this panel is used. */
-        const val HELP = "The panel follows your left hand. Tap or point and pinch."
+        const val HELP = "Tap or point and pinch. Press X to start when ready."
 
         /**
          * The line under the latest message with [stylus] as Settings has it and the stylus in [held] (Stylus.heldHand),
@@ -2055,36 +2113,25 @@ class ControlPanel(
         const val STATUS_MIN = 15f
     }
 
-    /**
-     * Companion Scan's colours: companion-unity's `UiTheme.Card` (@companionintelligence/tokens v0.3, phthalo #0a6358 and
-     * sage #c5e8dc) and the lights of its `ScanStatusView`. Where Unity draws a colour partly transparent ([PANEL],
-     * [DIVIDER], [NOTICE], a faded button) it is worked out here as Unity blends it, in linear light ([blend]), and drawn
-     * opaque, so it looks as it does in the Unity app.
-     */
+    /** Match the mobile camera dock while retaining high-contrast recording and caution states. */
     internal object Theme {
-        val FRAME = Color.rgb(0x0a, 0x63, 0x58)
-        /** Unity's fill, #0a221f at 92 % over its frame. */
-        val PANEL = blend(FRAME, Color.rgb(0x0a, 0x22, 0x1f), 0.92f)
-        /** The line under the title band: the frame at 55 %. */
-        val DIVIDER = blend(PANEL, FRAME, 0.55f)
+        val FRAME = Color.rgb(0x23, 0x4e, 0x56)
+        val PANEL = Color.rgb(0x04, 0x17, 0x20)
+        val DIVIDER = FRAME
         val TITLE = Color.rgb(0xc5, 0xe8, 0xdc)
         val BODY = Color.rgb(0xe8, 0xf4, 0xef)
         /** The notice's help line: body text at 85 %, as Unity's notice. */
         val NOTICE = blend(PANEL, BODY, 0.85f)
         val ACCENT = Color.rgb(0x4f, 0xd1, 0xb5)
-        val BUTTON = Color.rgb(0x0a, 0x63, 0x58)
+        val BUTTON = Color.rgb(0x10, 0x36, 0x40)
         val BUTTON_TEXT = Color.rgb(0xf2, 0xfb, 0xf7)
         val PRIMARY_TEXT = Color.rgb(0x06, 0x20, 0x1c)
         val DANGER = Color.rgb(0xc4, 0x41, 0x3c)
         val DANGER_TEXT = Color.rgb(0xff, 0xf4, 0xf3)
-        /**
-         * The caution ink, on the panel and on a button's fill alike: Unity's GAP-07 proposal (#ffc4c0), 4.73:1 on the
-         * button fill #0a6358 and 9.92:1 on the panel. Unity's UiTheme.Card has #ffaba6, 3.96:1 on the fill (GAP-07).
-         */
         val CAUTION_TEXT = Color.rgb(0xff, 0xc4, 0xc0)
 
         /** A text field's fill, darker than the panel (not in UiTheme: Unity's panel has no fields). */
-        val FIELD = Color.rgb(0x05, 0x16, 0x14)
+        val FIELD = Color.rgb(0x08, 0x24, 0x2e)
 
         val IDLE = Color.rgb(0x7d, 0x96, 0x90)
         val OK = Color.rgb(0x4f, 0xd1, 0xb5)
@@ -2124,7 +2171,7 @@ class ControlPanel(
     /** A button's colours, as Unity's `ButtonTone`: the fill and the ink of its icon and label. */
     internal enum class ButtonFill(val fill: Int, val ink: Int) {
         NORMAL(Theme.BUTTON, Theme.BUTTON_TEXT),
-        PRIMARY(Theme.ACCENT, Theme.PRIMARY_TEXT),
+        PRIMARY(Theme.TITLE, Theme.PRIMARY_TEXT),
         DANGER(Theme.DANGER, Theme.DANGER_TEXT),
         /** Unity's ButtonTone.Caution, Withdraw's and Sign out's: the normal fill with the caution colour's ink. */
         CAUTION(Theme.BUTTON, Theme.CAUTION_TEXT),
@@ -2369,8 +2416,8 @@ class ControlPanel(
         /**
          * The fill (and the hover ring) for the state the view is in now, read from the view itself ([ButtonPaint]). Until
          * 2026-12-05 it was a ColorStateList on the shape, which the shape resolved against its own drawable state; that
-         * state was not the view's, so every button drew its faded fill whether it could be pressed or not (Start at
-         * #369581 whether it could start or not).
+         * state was not the view's, so every button drew its faded fill whether it could be pressed or not (Start dimmed
+         * whether it could start or not).
          */
         private fun paintFill() {
             if (!ready) return
@@ -2397,13 +2444,16 @@ class ControlPanel(
             val h = height.toFloat()
             val pad = Dimen.BUTTON_PAD * density
             val gap = Dimen.ICON_GAP * density
-            val icon = min(Dimen.BUTTON_ICON * density, h - pad)
-            val room = max(0f, w - 2 * pad - icon - gap)
-            val lines = labelLines(room, h - pad)
+            val stacked = width == height && width > 0
+            val icon = if (stacked) h * .4f else min(Dimen.BUTTON_ICON * density, h - pad)
+            val room = max(0f, w - 2 * pad - (if (stacked) 0f else icon + gap))
+            val lines = labelLines(room, if (stacked) h - icon - gap - 2 * pad else h - pad)
             val widths = lines.map { paint.measureText(it) }
             val textWidth = widths.maxOrNull() ?: 0f
-            val left = (w - (icon + gap + textWidth)) / 2
-            val cy = h / 2
+            val left = if (stacked) (w - icon) / 2 else (w - (icon + gap + textWidth)) / 2
+            val cy = if (stacked) (h - gap - paint.fontSpacing * lines.size) / 2 else h / 2
+            val textCentre = if (stacked) (h + icon + gap) / 2 else cy
+            val textLeft = if (stacked) (w - textWidth) / 2 else left + icon + gap
             val ink = ink()
             iconDrawable.color = ink
             iconDrawable.setBounds(left.roundToInt(), (cy - icon / 2).roundToInt(), (left + icon).roundToInt(), (cy + icon / 2).roundToInt())
@@ -2411,10 +2461,10 @@ class ControlPanel(
             paint.color = ink
             val metrics = paint.fontMetrics
             val spacing = paint.fontSpacing
-            var baseline = cy - (spacing * (lines.size - 1) + metrics.descent - metrics.ascent) / 2 - metrics.ascent
+            var baseline = textCentre - (spacing * (lines.size - 1) + metrics.descent - metrics.ascent) / 2 - metrics.ascent
             lines.forEachIndexed { k, line ->
                 // Two lines are centred on each other.
-                canvas.drawText(line, left + icon + gap + (textWidth - widths[k]) / 2, baseline, paint)
+                canvas.drawText(line, textLeft + (textWidth - widths[k]) / 2, baseline, paint)
                 baseline += spacing
             }
         }

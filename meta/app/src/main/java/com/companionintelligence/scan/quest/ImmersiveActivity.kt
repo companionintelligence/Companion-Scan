@@ -296,7 +296,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var pointer: RigidPose? = null
     private val rayPress = PressEdge()
     private val gazePress = PressEdge()
-    private val stopShortcut = StopShortcut()
+    private var lastCaptureState: String? = null
+    private val startShortcut = CaptureShortcut()
+    private val stopShortcut = CaptureShortcut()
     private var trailOverlay: CaptureTrailOverlay? = null
     private var sceneGeneration = 0L
     private val speech by lazy { SceneSpeech(this) }
@@ -400,7 +402,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     override fun onEnableCamera() {
-        if (panel.shownPage != ControlPanel.Page.MAIN || scanBusy() || !cameraNeedsAction()) return
+        if (panel.shownPage != ControlPanel.Page.MAIN || scanBusy()) return
+        if (!cameraNeedsAction()) {
+            if (!capture.status().cameraError) return
+            camera.close()
+        }
         message = "Select Start scan when the camera is ready."
         enableCamera()
     }
@@ -451,7 +457,22 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 pairing.tick()
             }
             startWait.tick()
-            panel.render(snapshot())
+            val ui = snapshot()
+            panel.render(ui)
+            // Only log transitions. Never log destinations, sign-in details, room names or poses here.
+            val state = when {
+                panel.shownPage != ControlPanel.Page.MAIN -> panel.shownPage.name
+                ui.scanning -> "RECORDING"
+                ui.saving -> "SAVING"
+                ui.startIssue != null -> ui.startIssue.name
+                ui.canEnableCamera -> "PERMISSION"
+                ui.canStart -> "READY"
+                else -> "WAITING"
+            }
+            if (state != lastCaptureState) {
+                lastCaptureState = state
+                Log.i(TAG, "capture: panel $state")
+            }
         }
     }
 
@@ -468,6 +489,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             qrReader.stop()
             pairing.enter("QR scanning paused. Tap Scan QR to start again.")
         }
+        startShortcut.reset()
         stopShortcut.reset()
         trailOverlay?.hide()
         if (panel.shownPage == ControlPanel.Page.JOIN) panel.show(ControlPanel.Page.SETTINGS)
@@ -812,14 +834,21 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      * server to be found, then starts with the choice of that moment (StartWait, [startNow]).
      */
     override fun onStartCapture() {
+        if (!panel.startAvailable || scanBusy() || startWait.waiting) return
+        Log.i(TAG, "capture: start requested")
         startWait.press()
+        panel.render(snapshot())
     }
 
     /** Starts a scan to the Scan server chosen now (ServerChoice), as the sign-in that reaches it, once its consent is given. */
     private fun startNow() = beginCapture(null, false, false)
 
     private fun beginCapture(offer: RoomOffer?, addRoom: Boolean, includeMesh: Boolean) {
-        if (roomJoin.busy || panel.shownPage == ControlPanel.Page.JOIN) return
+        if (roomJoin.busy || panel.shownPage == ControlPanel.Page.JOIN) {
+            message = "Finish joining the room, then start again."
+            Log.i(TAG, "capture: waiting for join")
+            return
+        }
         val local = settings.recordLocalDataset
         var client: ScanServerClient? = null
         when (val parsed = choice().parsed) {
@@ -842,6 +871,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         // Checked first so that no server session is opened for a capture that cannot start.
         capture.refusal(upload = client != null)?.let {
+            Log.i(TAG, "capture: camera not ready")
             message = it
             return
         }
@@ -876,6 +906,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                     mapped.isEmpty() -> room.status
                     else -> "One mapped floor is needed. Check Quest Space Setup."
                 }
+                Log.i(TAG, "capture: reviewing room, mapped=${question.snapshot != null}")
                 panel.askAboutRoom(question.snapshot, server, unavailable,
                     if (room.loaded) "Reload room" else room.action ?: "Check room",
                     destination = roomJoin.destination?.place)
@@ -921,7 +952,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         if (approved != null) Log.i(TAG, "room: approved before capture")
         selection = null
         sceneGeneration++
+        startShortcut.reset()
         stopShortcut.reset()
+        Log.i(TAG, "capture: recording started")
         scanStartedMs = SystemClock.elapsedRealtime()
         message = buildString {
             captureDestination?.let { append("${it.place} · ") }
@@ -956,6 +989,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     /** Send exactly the pre-approved payload once, on either Stop or loss of focus. */
     private fun finishCapture() {
         capture.stop()
+        startShortcut.reset()
         stopShortcut.reset()
         trailOverlay?.hide()
         val save = captureRoom?.finish(epochs.current(), room.permitted(), room.planes,
@@ -982,13 +1016,14 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onRoomDecision(add: Boolean, includeMesh: Boolean) {
         val offer = roomQuestion ?: return
         roomQuestion = null
+        Log.i(TAG, "capture: room choice, include=$add mapped=${offer.snapshot != null}")
         if (add && offer.snapshot == null) {
             // Loading or changing permissions may pause the activity. Do not start implicitly.
             if (!scanBusy() && room.action != null) {
                 if (room.loaded) room.clear()
                 onLoadRoom()
             }
-            message = "Check the floor map, then press Start scan."
+            message = "Loading the floor plan. Press Start scan again when the map appears."
         } else {
             beginCapture(offer, add, includeMesh)
         }
@@ -1002,7 +1037,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             message = "Not started: nothing was sent"
             return
         }
-        onStartCapture()
+        // Allow can arrive while an account change is finishing. Recheck the destination
+        // through StartWait even if the idle panel has already switched to Waiting.
+        startWait.press()
+        panel.render(snapshot())
     }
 
     /**
@@ -1214,6 +1252,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         // B remains usable even with the hand panel out of reach. Only stop recording,
         // never make the subsequent room-sharing choice or approve a sign-in.
         val physical = rightController?.isActive == true && rightController.type == ControllerType.CONTROLLER
+        val leftActive = leftController?.isActive == true && leftController.type == ControllerType.CONTROLLER
+        val xDown = leftController != null && (leftController.buttonState and ButtonBits.ButtonX) != 0
+        if (startShortcut.update(leftActive, xDown, panel.startAvailable && !panel.pressingCaptureControl)) {
+            Log.i(TAG, "capture: controller start")
+            panel.startFromController()
+        }
         val bDown = rightController != null && (rightController.buttonState and ButtonBits.ButtonB) != 0
         if (stopShortcut.update(physical, bDown, ::capture.isInitialized && capture.isCapturing)) {
             Log.i(TAG, "capture: controller stop")
@@ -1259,7 +1303,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             pairing = panel.shownPage == ControlPanel.Page.PAIR,
             readingQr = panel.readingQr,
             recording = ::capture.isInitialized && capture.isCapturing,
-            review = panel.shownPage == ControlPanel.Page.ROOM,
+            review = panel.shownPage == ControlPanel.Page.ROOM || panel.shownPage == ControlPanel.Page.CONSENT,
+            startScreen = panel.shownPage == ControlPanel.Page.MAIN && held == null,
+            interacting = panel.pressingCaptureControl,
         ) ?: return
         val q = next.rotation
         entity.setComponent(

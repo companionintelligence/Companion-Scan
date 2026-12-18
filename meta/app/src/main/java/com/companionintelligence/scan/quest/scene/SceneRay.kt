@@ -55,7 +55,7 @@ internal fun List<RoomPlane>.blocks(eye: Vec3, point: Vec3): Boolean {
     }
 }
 
-/** The billboard and its collider share exactly the same centre, scale and eye orientation. */
+/** The upright tag and its collider share the same centre, scale and azimuth. */
 internal fun pickMark(
     ray: RigidPose,
     viewer: RigidPose,
@@ -67,7 +67,8 @@ internal fun pickMark(
     val tabs = marks.mapNotNull { m ->
         if (m.id <= 0) return@mapNotNull null
         val scale = m.scale(viewer.position)
-        ray.hitQuad(m.caption, viewer, .36 * scale, .072 * scale)?.takeIf { it <= maxDistance }?.let { m to it }
+        val tab = RigidPose(m.caption, m.captionRotation(viewer.position))
+        ray.hitQuad(m.caption, tab, .36 * scale, .072 * scale)?.takeIf { it <= maxDistance }?.let { m to it }
     }
     tabs.minByOrNull { it.second }?.let { return it.first }
     return marks.asSequence().filter { it.solid }

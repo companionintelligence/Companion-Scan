@@ -57,14 +57,17 @@ adb logcat -c
 2. While idle, open [**Scene → Load room**](../targets/meta-quest.md#use-scene-on-quest). Check that
    declining room access still allows camera capture. On a run with room access, complete **Space Setup**
    if needed. Compare the loaded outlines with the visible floor, walls and ceiling.
-3. Select **Enable camera** if needed, then **Start scan**. For a non-sensitive mapped room, check the server
+3. Select **Enable camera** if needed and wait for the camera. Tap the left square **Start scan**.
+   Repeat after sleeping and waking the headset using **X** on the left controller. Check that holding
+   X does not confirm a sharing choice. For a non-sensitive mapped room, check the server
    and surface count. Choose **Start + room**, then **Sync point**. Pinch two repeatable floor marks at least
    60 cm apart. Confirm **Sync point set**. Walk slowly for a minute. Pause at floor and ceiling edges and
    look at a chair from two positions.
-4. Look at a **2D** box and press **A**. Repeat with a mapped plane. Check that the selected outline turns yellow
+4. Look at an object box and press **A**. Tilt your head and step sideways. The vertical
+   edges should stay upright and the base parallel to the floor. Check the same object without a map. Repeat with a mapped plane. Check that the selected outline turns yellow
    and compare its alignment as you turn. Repeat with **Scene → Objects** and **Planes** using hand tracking.
    Choose **Freeze** and browse with **Previous** and **Next**. Check that capture continues, then **Go live**.
-5. Check the **Tags** row, then choose **Stop & save**. Verify there is no further prompt. Confirm the saved
+5. Check the **Tags** row, then choose **Stop & save** in the same left square. Verify there is no further prompt. Confirm the saved
    plane count and **Sync point saved**. Repeat with a pause in place of Stop, then open the floor-plan
    job in that scan. Compare the outline, ceiling height and door position with tape measurements. Check an
    asymmetric feature to catch a mirrored plan. Record the measurements and plan separately. Repeat with

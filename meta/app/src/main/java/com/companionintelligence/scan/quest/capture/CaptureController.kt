@@ -78,11 +78,12 @@ class CaptureController(
         val tagState: String? = null,
     )
 
-    @Volatile var calibration: CameraCalibration? = null
-        private set
-    @Volatile private var clock: CameraClock? = null
-    @Volatile private var cameraState = "Camera not opened yet"
-    @Volatile private var cameraError = false
+    /** A start must never combine a retired lens with a newly opened camera clock. */
+    private class CameraState(
+        val message: String, val calibration: CameraCalibration? = null, val clock: CameraClock? = null, val error: Boolean = false,
+    )
+    @Volatile private var camera = CameraState("Camera not opened yet")
+    val calibration: CameraCalibration? get() = camera.calibration
     @Volatile private var capturing = false
     @Volatile private var uploading = false
     private class Recording(val generation: Int, val writer: Mq3dreconDatasetWriter, val lens: CameraCalibration)
@@ -102,7 +103,7 @@ class CaptureController(
 
     /** Only observations in the current tracking space may be drawn into the live room. */
     fun sceneSnapshot(nowNs: Long): SceneSnapshot? =
-        sceneGraph.snapshot(nowNs)?.takeIf { capturing && !cameraError && it.epoch == epochs.current() }
+        sceneGraph.snapshot(nowNs)?.takeIf { capturing && calibration != null && it.epoch == epochs.current() }
 
     @Volatile private var sweep = CaptureSweep()
     private val selector = KeyframeSelector()
@@ -121,6 +122,8 @@ class CaptureController(
     private val datasetBacklog = AtomicInteger()
 
     private val processing = singleThread("keyframe-processing", 2)
+    /** Owned only by processing. YuvImage consumes the bytes synchronously, the uploader gets a JPEG copy. */
+    private var jpegScratch: ByteArray? = null
     private val visionThread = singleThread("vision", 1)
     private val datasetThread = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "dataset-writer") }
 
@@ -132,26 +135,27 @@ class CaptureController(
     // ── Camera callbacks ────────────────────────────────────────────────────────────────────────────────────
 
     override fun onCameraOpened(calibration: CameraCalibration, clock: CameraClock) {
-        this.calibration = calibration
-        this.clock = clock
-        cameraState = "Left passthrough camera ${calibration.cameraId}, ${calibration.streamWidth}×${calibration.streamHeight} YUV_420_888"
-        cameraError = false
-        Log.i(TAG, "opened: $cameraState; timestamps ${clock.label}; lens pose reported=${calibration.hasLensPose}")
+        val message = "Left passthrough camera ${calibration.cameraId}, ${calibration.streamWidth}×${calibration.streamHeight} YUV_420_888"
+        camera = CameraState(message, calibration, clock)
+        Log.i(TAG, "opened: $message; timestamps ${clock.label}; lens pose reported=${calibration.hasLensPose}")
     }
 
-    override fun onCameraState(message: String, isError: Boolean) {
-        cameraState = message
-        cameraError = isError
-        if (isError) Log.w(TAG, message) else Log.i(TAG, message)
+    override fun onCameraClosed(error: String?) {
+        camera = CameraState(error ?: "Camera closed", error = error != null)
+        preview = null
+        if (error != null) Log.w(TAG, error)
     }
 
     override fun onCameraFrame(image: Image, clock: CameraClock) {
-        if (!capturing) signInFrame(image)
         // The clock and calibration belong to one Camera2 open. Never use a new lens or
         // stream size to project a queued frame from a camera that has just closed.
-        val cal = calibration?.takeIf { this.clock === clock } ?: return
-        val realtime = clock.toRealtimeNs(image.timestamp)
+        val cal = camera.takeIf { it.clock === clock }?.calibration ?: return
         framesSeen.incrementAndGet()
+        if (!capturing) {
+            signInFrame(image)
+            return
+        }
+        val realtime = clock.toRealtimeNs(image.timestamp)
         val generation = captureGeneration
         val recording = dataset?.takeIf { it.generation == generation }
         if (recording != null && recording.lens !== cal) {
@@ -161,9 +165,7 @@ class CaptureController(
         val plan = FramePlan.of(
             capturing = capturing,
             uploading = uploading,
-            keyframeDue = {
-                selector.intervalElapsed(realtime, KeyframeSelector.denseForRoom(keyframesTaken.get())) && uploader.hasRoom()
-            },
+            keyframeDue = { keyframeDue(realtime, cal) },
             hasWriter = writer != null,
             datasetDue = { datasetGate.due(realtime) },
             datasetBacklog = datasetBacklog.get(),
@@ -181,6 +183,15 @@ class CaptureController(
             else { visionIdle.set(true); null }
         } else null
         if (plan.keyframe && !submit(processing) { processKeyframe(frame, generation, previewTask, cal) }) framesDropped.incrementAndGet()
+    }
+
+    /** No waiting on Camera2. A still wearer used to trigger a full copy on every
+     * callback after the minimum interval, only to be discarded on processing. */
+    private fun keyframeDue(realtimeNs: Long, cal: CameraCalibration): Boolean {
+        val dense = KeyframeSelector.denseForRoom(keyframesTaken.get())
+        if (!selector.intervalElapsed(realtimeNs, dense) || processing.queue.remainingCapacity() == 0 || !uploader.hasRoom()) return false
+        val pose = poses.interpolate(realtimeNs)?.let { CoordinateConversions.cameraPoseInScene(it, cal.headFromCamera) }
+        return selector.shouldCopy(realtimeNs, pose, dense)
     }
 
     /** Hands one frame to the dataset thread, counted until it is written, so the backlog bound holds. */
@@ -207,8 +218,9 @@ class CaptureController(
      */
     fun start(upload: Boolean, datasetDir: File?): String? {
         refusal(upload)?.let { return it }
-        val cal = calibration ?: return "The camera is not open yet"
-        val camClock = clock ?: return "The camera is not open yet"
+        val stream = camera
+        val cal = stream.calibration ?: return "The camera is not open yet"
+        val camClock = stream.clock ?: return "The camera is not open yet"
         selector.reset()
         datasetGate.reset()
         keyframesTaken.set(0)
@@ -263,7 +275,6 @@ class CaptureController(
     /** Why a capture could not start now, or null when it can. Checked before a server session is opened. */
     fun refusal(upload: Boolean): String? {
         val cal = calibration ?: return "The camera is not open yet"
-        if (clock == null) return "The camera is not open yet"
         if (capturing) return "A capture is already running"
         if (upload && cal.streamIntrinsics() == null) {
             return "The camera reported no intrinsic calibration, so keyframes cannot carry intrinsics"
@@ -314,10 +325,11 @@ class CaptureController(
 
     fun status(): Status {
         val views = sweep.takeIf { it.epoch == epochs.current() } ?: CaptureSweep()
-        val cal = calibration
+        val stream = camera
+        val cal = stream.calibration
         val writer = dataset?.writer ?: lastDataset
         val current = preview?.takeIf {
-            capturing && !cameraError && it.generation == captureGeneration && it.epoch == epochs.current() &&
+            capturing && cal != null && it.generation == captureGeneration && it.epoch == epochs.current() &&
                 SystemClock.elapsedRealtimeNanos() - it.timestamp in 0L..2_500_000_000L
         }
         val warnings = buildList {
@@ -335,9 +347,9 @@ class CaptureController(
             is VisionStatus.Ready -> "${s.modelName}: ${lastVision ?: "waiting for a frame"}"
         }
         return Status(
-            camera = cameraState,
-            cameraError = cameraError,
-            clock = clock?.label,
+            camera = stream.message,
+            cameraError = stream.error,
+            clock = stream.clock?.label,
             capturing = capturing,
             uploading = uploading,
             framesSeen = framesSeen.get(),
@@ -451,7 +463,7 @@ class CaptureController(
 
     /** Waits (on a worker thread) until the ring buffer has a sample after [realtimeNs], then interpolates. */
     private fun awaitHeadPose(realtimeNs: Long): RigidPose? {
-        val deadline = System.nanoTime() + POSE_WAIT_NS
+        val deadline = System.nanoTime() + KeyframeSelector.POSE_WAIT_NS
         while (true) {
             val newest = poses.newestTimeNs()
             if (newest != null && newest >= realtimeNs) return poses.interpolate(realtimeNs)
@@ -511,10 +523,10 @@ class CaptureController(
     }
 
     private fun runVision(frame: YuvFrame, generation: Int, cal: CameraCalibration): List<FrameTag> {
-        if (!capturing || generation != captureGeneration) return emptyList()
+        if (!capturing || generation != captureGeneration || calibration !== cal) return emptyList()
         try {
             val result = vision.analyze(frame) ?: return emptyList()
-            if (!capturing || generation != captureGeneration) return emptyList()
+            if (!capturing || generation != captureGeneration || calibration !== cal) return emptyList()
             lastVision = "${result.summary} (${result.elapsedMs} ms)"
             val tags = result.tags
             if (vision.tagsFrames) {
@@ -547,7 +559,9 @@ class CaptureController(
     }
 
     private fun encodeJpeg(frame: YuvFrame): ByteArray? = encodeJpegBytes { out ->
-        YuvImage(frame.toNv21(), ImageFormat.NV21, frame.width, frame.height, null)
+        val bytes = frame.toNv21(jpegScratch)
+        jpegScratch = bytes
+        YuvImage(bytes, ImageFormat.NV21, frame.width, frame.height, null)
             .compressToJpeg(Rect(0, 0, frame.width, frame.height), JPEG_QUALITY, out)
     }
 
@@ -592,7 +606,6 @@ class CaptureController(
         private const val DATASET_PERIOD_NS = 333_333_333L
         /** A busy detector drops previews. Keyframe selection and recording keep their independent rates. */
         private const val VISION_PERIOD_NS = 333_333_333L
-        private const val POSE_WAIT_NS = 120_000_000L
         private const val POSE_ROWS_BEFORE_START = 30L
 
         /** The web client sends quality 0.8 (src/capture/keyframes.ts). */

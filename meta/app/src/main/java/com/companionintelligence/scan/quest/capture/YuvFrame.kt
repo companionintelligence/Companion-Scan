@@ -6,6 +6,7 @@ package com.companionintelligence.scan.quest.capture
  */
 class YuvPlane(val bytes: ByteArray, val rowStride: Int, val pixelStride: Int) {
     val bufferSize: Int get() = bytes.size
+    fun sample(col: Int, row: Int): Int = bytes[row * rowStride + col * pixelStride].toInt() and 0xFF
 }
 
 /**
@@ -29,8 +30,9 @@ class YuvFrame(
     val planes: List<YuvPlane> get() = listOf(y, u, v)
 
     /** NV21 (full Y plane, then interleaved V, U), the input android.graphics.YuvImage takes for JPEG encoding. */
-    fun toNv21(): ByteArray {
-        val out = ByteArray(width * height * 3 / 2)
+    fun toNv21(scratch: ByteArray? = null): ByteArray {
+        val size = width * height * 3 / 2
+        val out = scratch?.takeIf { it.size == size } ?: ByteArray(size)
         var o = 0
         for (row in 0 until height) {
             val start = row * y.rowStride
@@ -55,14 +57,12 @@ class YuvFrame(
     }
 
     /** Luma at (col, row). */
-    fun lumaAt(col: Int, row: Int): Int = y.bytes[row * y.rowStride + col * y.pixelStride].toInt() and 0xFF
+    fun lumaAt(col: Int, row: Int): Int = y.sample(col, row)
 
     /** (Y, U, V) at (col, row), chroma from the 2×2 block it belongs to. */
     fun yuvAt(col: Int, row: Int): Triple<Int, Int, Int> {
         val cc = col / 2
         val cr = row / 2
-        val uu = u.bytes[cr * u.rowStride + cc * u.pixelStride].toInt() and 0xFF
-        val vv = v.bytes[cr * v.rowStride + cc * v.pixelStride].toInt() and 0xFF
-        return Triple(lumaAt(col, row), uu, vv)
+        return Triple(lumaAt(col, row), u.sample(cc, cr), v.sample(cc, cr))
     }
 }

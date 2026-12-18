@@ -3,6 +3,7 @@ package com.companionintelligence.scan.quest.capture
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,6 +11,33 @@ import org.junit.Test
 class KeyframeSelectorTest {
     private val ms = 1_000_000L
     private val still = RigidPose(Vec3(0.0, 1.6, 0.0), Quat.IDENTITY)
+
+    @Test
+    fun cameraCanSkipStationaryCopiesWithoutSpendingAKeyframe() {
+        val s = KeyframeSelector()
+        val moved = RigidPose(Vec3(.16, 1.6, 0.0), Quat.IDENTITY)
+        assertTrue(s.shouldCopy(0, still, dense = true))
+        assertTrue(s.take(0, still, dense = true))
+        assertFalse(s.shouldCopy(449 * ms, moved, dense = true))
+        assertEquals(0, (450 until 10_000 step 33).count { s.shouldCopy(it * ms, still, dense = true) })
+        assertTrue(s.shouldCopy(10_000 * ms, moved, dense = true))
+        assertTrue(s.take(10_000 * ms, moved, dense = true))
+        s.retryAfterEncodingFailure(10_000 * ms)
+        assertTrue(s.shouldCopy(10_450 * ms, moved, dense = true))
+    }
+
+    @Test
+    fun missingPoseProbesAreBoundedAndNeverBlockAReadyPoseOrANewWalk() {
+        val s = KeyframeSelector()
+        assertTrue(s.shouldCopy(0, null))
+        assertFalse(s.shouldCopy(16 * ms, null))
+        assertTrue(s.shouldCopy(20 * ms, still))
+        assertTrue(s.shouldCopy(120 * ms, null))
+        s.reset()
+        assertTrue(s.shouldCopy(121 * ms, null))
+        assertTrue(s.take(121 * ms, still))
+        assertFalse(s.shouldCopy(122 * ms, null))
+    }
 
     /** The web client's numbers (src/capture/keyframes.ts DEFAULTS): 1200 ms, 0.30 m, 20°. */
     @Test

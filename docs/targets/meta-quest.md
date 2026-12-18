@@ -190,10 +190,13 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    With **Scan server** or **CI-Portal**, compare the new letters and follow the approval link.
    Leave the original tab open until the device signs in.
 5. If you want mapped room outlines, [load the room](#use-scene-on-quest) before capture.
-   Select **Enable camera** if prompted, then **Start scan**. Review the server and choose **Start + room** or **Photos only**.
+   Select **Enable camera** if prompted. When the first camera frame arrives, use the square
+   **Start scan** button on the far left or press **X** on the left controller. If the camera
+   fails, choose **Retry camera**. Review the server and choose **Start + room** or **Photos only**.
+   X cannot approve sharing. The map beside the counts opens the full room view.
    Walk slowly around the room with overlapping views. Pause where the floor meets a wall and
    again where the ceiling meets a wall. Move between viewpoints to give the solver parallax.
-6. Choose **Stop & save** or press **B** on the right controller. Check the upload count and wait for
+6. Choose **Stop & save** in the same square or press **B** on the right controller. Check the upload count and wait for
    the saved confirmation. B never approves sharing room geometry. See the
    [controller checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/StopShortcutTest.kt).
    A registered walk with at least eight keyframes queues the COLMAP camera solve. Check the

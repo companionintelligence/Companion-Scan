@@ -9,6 +9,8 @@ import ai.onnxruntime.TensorInfo
 import android.util.Log
 import com.companionintelligence.scan.quest.capture.YuvFrame
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.Locale
 
@@ -27,6 +29,14 @@ class OnnxVisionModel(private val modelDir: File, private val bundled: (() -> By
     private var inputName = ""
     private var inputWidth = 0
     private var inputHeight = 0
+    // Only the fixed-size packaged model uses this scratch storage. analyze and
+    // close share a lock, and the returned FrameTags contain no tensor storage.
+    private class DetectorBuffers {
+        val pixels = FloatArray(3 * NanoDet.SIDE * NanoDet.SIDE)
+        val input = ByteBuffer.allocateDirect(pixels.size * Float.SIZE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val layers = mutableMapOf<Int, FloatArray>()
+    }
+    private var detector: DetectorBuffers? = null
 
     @Volatile
     override var status: VisionStatus = VisionStatus.NotInstalled(File(modelDir, "<name>.onnx").path)
@@ -96,15 +106,22 @@ class OnnxVisionModel(private val modelDir: File, private val bundled: (() -> By
         val environment = env ?: return null
         val opened = session ?: return null
         val started = System.nanoTime()
-        val pixels = if (tagsFrames) NanoDet.input(frame) else yuvToPlanarRgb(frame, inputWidth, inputHeight)
+        val buffers = if (tagsFrames) detector ?: DetectorBuffers().also { detector = it } else null
+        val pixels = if (buffers == null) {
+            FloatBuffer.wrap(yuvToPlanarRgb(frame, inputWidth, inputHeight))
+        } else buffers.input.apply {
+            clear()
+            put(NanoDet.input(frame, buffers.pixels))
+            flip()
+        }
         val shape = longArrayOf(1, 3, inputHeight.toLong(), inputWidth.toLong())
-        return OnnxTensor.createTensor(environment, FloatBuffer.wrap(pixels), shape).use { input ->
+        return OnnxTensor.createTensor(environment, pixels, shape).use { input ->
             opened.run(mapOf(inputName to input)).use { result ->
-                if (tagsFrames) {
+                if (buffers != null) {
                     val layers = result.associate { (_, output) ->
                         val floats = (output as OnnxTensor).floatBuffer
                         val count = floats.remaining()
-                        count to FloatArray(count).also { floats.get(it) }
+                        count to buffers.layers.getOrPut(count) { FloatArray(count) }.also { floats.get(it) }
                     }
                     val tags = NanoDet.decode(NanoDet.Grid(frame.width, frame.height), layers)
                     return VisionResult("${tags.size} tags", (System.nanoTime() - started) / 1_000_000, tags)
@@ -144,6 +161,7 @@ class OnnxVisionModel(private val modelDir: File, private val bundled: (() -> By
         session?.close()
         session = null
         env = null
+        detector = null
     }
 
     companion object {

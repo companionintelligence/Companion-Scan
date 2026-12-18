@@ -91,7 +91,7 @@ class HandPanelFollower(private val panelHeight: Double) {
     private var inFront = false
     private var dock: Dock? = null
 
-    private enum class Dock { QR, RECORDING, REVIEW }
+    private enum class Dock { QR, RECORDING, REVIEW, START }
 
     /** Where the panel is now (null before the first placement), for the position log. */
     val current: RigidPose? get() = pose
@@ -111,7 +111,11 @@ class HandPanelFollower(private val panelHeight: Double) {
      */
     fun update(nowMs: Long, dtS: Double, head: RigidPose, panelHand: Vec3?, pressingHand: Vec3?, pairing: Boolean = false,
         readingQr: Boolean = false, recording: Boolean = false, review: Boolean = false,
+        startScreen: Boolean = false, interacting: Boolean = false,
     ): RigidPose? {
+        // Keep the original hit target throughout down/move/up, including transitions between
+        // hand tracking and a controller. Never pin a panel that is no longer being interacted with.
+        if (interacting && pose != null) return null
         val forward = head.rotation.rotate(Vec3.Z)
         val hand = panelHand?.minus(head.position)
         // Controllers are often resting on a desk or hanging out of sight. Keep Stop accessible.
@@ -123,6 +127,7 @@ class HandPanelFollower(private val panelHeight: Double) {
             readingQr -> Dock.QR
             review -> Dock.REVIEW
             recording && !reachable -> Dock.RECORDING
+            startScreen && !recording -> Dock.START
             else -> null
         }
         if (mode != dock) {
@@ -137,7 +142,7 @@ class HandPanelFollower(private val panelHeight: Double) {
             val offset = when (mode) {
                 Dock.QR -> forward * 0.67 - up * 0.23
                 Dock.RECORDING -> forward * 0.65 - right * 0.24 - up * 0.21
-                Dock.REVIEW -> forward * 0.65 - up * 0.12
+                Dock.REVIEW, Dock.START -> forward * 0.62 - up * 0.11
             }
             val centre = head.position + offset
             val next = RigidPose(centre, HandPanelPlacement.facing(centre, head.position))

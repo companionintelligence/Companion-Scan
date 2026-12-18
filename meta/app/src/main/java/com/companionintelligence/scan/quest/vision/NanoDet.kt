@@ -29,18 +29,18 @@ internal object NanoDet {
         val y = (SIDE - h) / 2
     }
 
-    fun input(frame: YuvFrame): FloatArray {
+    fun input(frame: YuvFrame, out: FloatArray = FloatArray(3 * SIDE * SIDE)): FloatArray {
+        require(out.size == 3 * SIDE * SIDE)
         val grid = Grid(frame.width, frame.height)
-        val rgb = yuvToPlanarRgb(frame, grid.w, grid.h)
-        val out = FloatArray(3 * SIDE * SIDE)
         for (c in 0..2) {
             val start = c * SIDE * SIDE
             out.fill(-mean[c] / std[c], start, start + SIDE * SIDE)
-            for (y in 0 until grid.h) {
-                var i = (c * grid.h + y) * grid.w
-                var j = start + (y + grid.y) * SIDE + grid.x
-                repeat(grid.w) { out[j++] = (rgb[i++] * 255f - mean[c]) / std[c] }
-            }
+        }
+        sampleRgb(frame, grid.w, grid.h) { x, y, r, g, b ->
+            val i = (y + grid.y) * SIDE + grid.x + x
+            out[i] = (r * 255f - mean[0]) / std[0]
+            out[i + SIDE * SIDE] = (g * 255f - mean[1]) / std[1]
+            out[i + 2 * SIDE * SIDE] = (b * 255f - mean[2]) / std[2]
         }
         return out
     }
