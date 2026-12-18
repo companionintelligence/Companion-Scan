@@ -152,7 +152,10 @@ acceptance criteria. Passing a fixture alone does not qualify a device.
    original tracking segment. After a reset, explain which mark needs another
    tap. Give a choice to re-mark or save the walk separately. If tracking
    changes while saving, keep the reviewed geometry together. Queue unresolved
-   labels and show progress after exiting the camera. Make the next action
+   labels and show progress after exiting the camera. Quarantine implausible
+   pose jumps with their camera, depth, plane and hit-test samples. Test a
+   one-frame excursion, a persistent shift and a second shift within 500 ms.
+   Keep uncertain segments separate. Make the next action
    specific, such as “Rescan the wall behind the sink”.
 3. **Solve server.** Give each walk one durable receipt with separate states
    for photos, planes, point, direction, plan, object recognition and model.
@@ -162,12 +165,16 @@ acceptance criteria. Passing a fixture alone does not qualify a device.
    walk. A changed payload must never inherit an old success. Retry transient
    transport errors with a limit. Keep malformed model output out of the
    live request loop and offer a background retry of the affected frames.
+   Count low-confidence-only results separately from truncated or malformed
+   detections. Test both sides of the confidence threshold without lowering it.
 4. **Editor.** Start with a side-by-side floor plan. Color each walk, expose A
    and its heading, and show floors, shared walls and disagreement in cm and
    degrees. Link a failed check to the affected photo or surface. Keep **Save
    separately** available. Offer **Combine** as a reversible new revision only
    after independent checks. A combined revision must link each tag to its
-   source walk and preserve edits.
+   source walk and preserve edits. Show how many camera positions lie inside
+   each measured footprint. When a walk crosses its boundary, prompt the user
+   to verify the chosen room or add the next one. Retain the original path.
 
 **Exit test.** Run both save orders, a network drop after server commit, an
 app restart, a permission refusal, a tracking reset before review and another
