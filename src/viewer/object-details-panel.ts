@@ -2,10 +2,11 @@
  * The picked thing's More details: what it is, in the fields Companion Memory keeps on a physical Thing (name,
  * description, category, brand, model, condition, colours and swatch, materials, composition, size, mass, capacity,
  * value). Each row shows where its value came from (`factSourceLabel`: "you", "measured", "AI") and has a Revert for a
- * person's value. Save posts one patch with only the changed fields; Fill with AI asks the server's vision model about
- * the object's picture and fills the empty and AI-sourced rows for review.
+ * person's value. A row saves itself when you leave it, as one patch with only what changed. Fill with AI asks the
+ * server's vision model about the object's picture and fills the empty and AI-sourced rows: those are kept or dropped
+ * together.
  *
- * The rules (units, what a Save posts, what Fill may fill) are ./object-details.ts. The viewer owns the scene, the
+ * The rules (units, what a save posts, what Fill may fill) are ./object-details.ts. The viewer owns the scene, the
  * saves and the server calls; it reaches this panel only through the DetailsPanelDeps it is mounted with.
  */
 import type * as THREE from 'three'
@@ -48,10 +49,12 @@ export interface DetailsPanelDeps {
 
 export interface DetailsPanel {
   /**
-   * Shows `obj`'s details, or hides the section for null or a whole scan. Another object drops what was typed and not
-   * saved; the object shown already (a tag chip, a new name) has its values read again and keeps it.
+   * Shows `obj`'s details, or hides the section for null or a whole scan. The object shown already (a tag chip, a new
+   * name) has its values read again and keeps what is being typed.
    */
   sync: (obj: THREE.Object3D | null) => void
+  /** How many rows hold what can't be read: kept as typed and marked (aria-invalid), but not sent, so not saved. */
+  unreadable: () => number
 }
 
 const UNITS_KEY = 'companion-scan-editor-units'
@@ -131,9 +134,9 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
   const origin = document.getElementById('details-origin')
   const unitsSelect = document.getElementById('details-units') as HTMLSelectElement | null
   const fillButton = document.getElementById('details-fill-ai') as HTMLButtonElement | null
-  const saveButton = document.getElementById('details-save') as HTMLButtonElement | null
-  const discardButton = document.getElementById('details-discard') as HTMLButtonElement | null
-  if (!section || !fields) return { sync: () => {} }
+  /** What Fill with AI proposes, to keep or to drop. */
+  const proposal = document.getElementById('details-proposal')
+  if (!section || !fields) return { sync: () => {}, unreadable: () => 0 }
 
   fields.innerHTML = DETAILS_FIELDS.map(rowMarkup).join('')
   // The category's suggestions: the one tag menu's groups, in its order (CATEGORY_SUGGESTIONS reads TAG_MENU).
@@ -147,8 +150,6 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
   let shown: THREE.Object3D | null = null
   let current: DetailsCurrent = { facts: {}, sources: {} }
   const dirty = new Set<DetailsInputId>()
-  /** True when the last save of the shown object did not reach the server, so a Save with nothing new sends it again. */
-  let retry = false
   /** Bumped when another object is shown, so a describe answer for an object that is no longer shown is dropped. */
   let generation = 0
 
@@ -204,6 +205,7 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
       const row = fields!.querySelector<HTMLElement>(`[data-field="${field.id}"]`)
       row?.classList.toggle('is-dirty', field.inputs.some((input) => dirty.has(input)))
     }
+    if (proposal) proposal.hidden = proposed().size === 0
   }
 
   function originText(obj: THREE.Object3D): string {
@@ -235,6 +237,7 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
       if (!keep.has(el.dataset['input'] as DetailsInputId)) el.classList.remove('is-proposed')
     }
     const values: Partial<DetailsValues> = detailsValuesFrom(current.facts, current.description, units)
+    for (const input of DETAILS_INPUTS) if (!keep.has(input)) inputEl(input)?.removeAttribute('aria-invalid')
     for (const input of keep) delete values[input]
     writeValues(values)
     renderUnits()
@@ -251,26 +254,56 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     return new Set([...dirty].filter((input) => !posted.has(input) || now[input] !== sent[input]))
   }
 
-  /** The inputs a person typed into and has not saved: changed, and not a Fill with AI proposal. */
-  function typedInputs(): Set<DetailsInputId> {
-    return new Set([...dirty].filter((input) => !inputEl(input)?.classList.contains('is-proposed')))
-  }
+  const isProposed = (input: DetailsInputId): boolean => inputEl(input)?.classList.contains('is-proposed') === true
+  /** What Fill with AI put in and nobody has typed over. */
+  const proposed = (): Set<DetailsInputId> => new Set([...dirty].filter(isProposed))
+  /** The inputs a person typed into and has not saved. */
+  const typedInputs = (): Set<DetailsInputId> => new Set([...dirty].filter((input) => !isProposed(input)))
 
   /**
-   * Saves `patch` for `obj`, which the inputs `posted` (read as `sent`) gave. Answered, the rows it posted show the
-   * object's values and the others keep what was typed. Not answered, a Save sends it again: with `keepPosted` the posted
-   * inputs stay as typed (a Save posts them again), else the rows show the change, which waits to be sent.
+   * Saves `patch` for `obj`, which the inputs `posted` (read as `sent`) gave. The object has the change at once, so those
+   * rows show its values whatever the server says. How the save went is said at the top of the panel (showEditSaveState
+   * in viewer.ts), so only what else there is to say about it, `done`, is said here.
    */
-  function post(obj: THREE.Object3D, patch: ObjectFieldsPatch, posted: ReadonlySet<DetailsInputId>, sent: DetailsValues, done: string, keepPosted: boolean): void {
-    setStatus('Saving…')
-    if (saveButton) saveButton.disabled = true
-    void deps.save(obj, patch).then((saved) => {
-      if (saveButton) saveButton.disabled = false
+  function post(obj: THREE.Object3D, patch: ObjectFieldsPatch, posted: ReadonlySet<DetailsInputId>, sent: DetailsValues, done: string): void {
+    const saving = deps.save(obj, patch)
+    show(obj, stillTyped(posted, sent))
+    setStatus('')
+    void saving.then((saved) => {
       if (obj !== shown) return
-      retry = !saved
-      if (saved || !keepPosted) show(obj, stillTyped(posted, sent))
-      setStatus(saved ? done : 'Not saved. Save again to retry.', saved ? 'ok' : 'error')
+      show(obj, new Set(dirty))
+      setStatus(saved ? done : '', saved ? 'ok' : '')
     })
+  }
+
+  /** Saves what these inputs say now. One that can't be read keeps them all as typed and says why. */
+  function saveInputs(inputs: ReadonlySet<DetailsInputId>): void {
+    if (!shown || inputs.size === 0) return
+    const typed = readValues()
+    const save = detailsSave(inputs, typed, units, current)
+    if (save.problems.length > 0) {
+      for (const input of inputs) inputEl(input)?.setAttribute('aria-invalid', 'true')
+      setStatus(save.problems.join(' '), 'error')
+      return
+    }
+    const patch: ObjectFieldsPatch = {}
+    if (save.facts) patch.facts = save.facts
+    if (save.description !== undefined) patch.description = save.description
+    const kept = save.kept.length > 0 ? `${save.kept.join(', ')} kept the scan's value: a value from the scan can be replaced, not removed.` : ''
+    if (!patch.facts && patch.description === undefined) {
+      show(shown, stillTyped(inputs, typed))
+      setStatus(kept)
+      return
+    }
+    post(shown, patch, inputs, typed, kept)
+  }
+
+  /** Saves what was typed in a row. */
+  function saveRow(row: Element | null | undefined): void {
+    const field = DETAILS_FIELDS.find((one) => one.id === row?.getAttribute('data-field'))
+    if (!field) return
+    const typed = typedInputs()
+    saveInputs(new Set(field.inputs.filter((input) => typed.has(input))))
   }
 
   function sync(obj: THREE.Object3D | null): void {
@@ -283,7 +316,6 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     }
     generation++
     shown = next
-    retry = false
     section!.hidden = !shown
     setStatus('')
     if (fillButton) fillButton.disabled = false
@@ -303,11 +335,22 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     }
     target.closest('.details-row')?.classList.add('is-dirty')
     target.classList.remove('is-proposed')
+    target.removeAttribute('aria-invalid')
   })
-  // A select reports its choice as `change`.
+  // A choice from a list and a colour from the picker are made in one go.
   fields.addEventListener('change', (event) => {
-    const input = (event.target as HTMLElement).dataset['input'] as DetailsInputId | undefined
+    const target = event.target as HTMLElement
+    const input = target.dataset['input'] as DetailsInputId | undefined
     if (input) dirty.add(input)
+    if (target.tagName === 'SELECT' || target.id === 'details-swatch') saveRow(target.closest('[data-field]'))
+  })
+  // What is typed is saved on leaving its row, so the three sizes of one thing go together.
+  fields.addEventListener('focusout', (event) => {
+    const row = (event.target as HTMLElement).closest('[data-field]')
+    if (!row?.contains(event.relatedTarget as Node | null)) saveRow(row)
+  })
+  fields.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') saveRow((event.target as HTMLElement).closest('[data-field]'))
   })
 
   fields.addEventListener('click', (event) => {
@@ -317,9 +360,7 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     if (!field) return
     const patch = revertPatch(field, current.sources, current.descriptionSource)
     if (!patch.facts && patch.description === undefined) return
-    // Only this row goes back: what was typed in the others and not saved stays. Not answered, the row shows the
-    // scan's value already (the change waits to be sent), and a Save sends it again.
-    post(shown, patch, new Set(field.inputs), readValues(), `${field.label}: back to the scan's value.`, false)
+    post(shown, patch, new Set(field.inputs), readValues(), `${field.label}: back to the scan's value.`)
   })
 
   unitsSelect?.addEventListener('change', () => {
@@ -337,37 +378,11 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
     renderUnits()
   })
 
-  saveButton?.addEventListener('click', () => {
+  document.getElementById('details-keep')?.addEventListener('click', () => saveInputs(proposed()))
+  document.getElementById('details-drop')?.addEventListener('click', () => {
     if (!shown) return
-    const obj = shown
-    const typed = readValues()
-    const save = detailsSave(dirty, typed, units, current)
-    if (save.problems.length > 0) {
-      setStatus(save.problems.join(' '), 'error')
-      return
-    }
-    const patch: ObjectFieldsPatch = {}
-    if (save.facts) patch.facts = save.facts
-    if (save.description !== undefined) patch.description = save.description
-    const kept = save.kept.length > 0 ? ` ${save.kept.join(', ')} kept the scan's value: a value from the scan can be replaced, not removed.` : ''
-    if (!patch.facts && patch.description === undefined) {
-      // Nothing new, but the last save did not reach the server: what it staged is sent again.
-      if (retry) {
-        post(obj, {}, new Set(), typed, `Saved.${kept}`, true)
-        return
-      }
-      show(obj)
-      setStatus(`Nothing changed.${kept}`)
-      return
-    }
-    // Not answered, the inputs it posted stay as typed, so the next Save posts them again.
-    post(obj, patch, new Set(dirty), typed, `Saved.${kept}`, true)
-  })
-
-  discardButton?.addEventListener('click', () => {
-    if (!shown) return
-    show(shown)
-    setStatus('Changes not saved were dropped.')
+    show(shown, typedInputs())
+    setStatus('')
   })
 
   fillButton?.addEventListener('click', () => {
@@ -408,10 +423,13 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
         inputEl(input)?.classList.add('is-proposed')
       }
       renderBadges()
-      setStatus(`Filled ${fill.filled.length} ${fill.filled.length === 1 ? 'field' : 'fields'} from the vision model. Check them, then Save.`, 'ok')
+      setStatus(`Filled ${fill.filled.length} ${fill.filled.length === 1 ? 'field' : 'fields'} from the vision model. Check them, then keep or drop them.`, 'ok')
     })()
   })
 
   section.hidden = true
-  return { sync }
+  return {
+    sync,
+    unreadable: () => (shown ? DETAILS_FIELDS.filter((field) => field.inputs.some((input) => inputEl(input)?.getAttribute('aria-invalid') === 'true')).length : 0),
+  }
 }

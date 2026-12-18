@@ -316,7 +316,7 @@ test.describe('the tools and the top bar', () => {
     await openSampleHome(page)
     await expect(page.locator('#strip-trouble')).toBeHidden()
     down = true
-    await expect(page.locator('#strip-trouble')).toContainText('isn\'t answering. You can look around, but changes aren\'t saved until it\'s back.', { timeout: 15_000 })
+    await expect(page.locator('#strip-trouble')).toContainText('isn\'t answering. What you change is saved when it\'s back, so keep this page open.', { timeout: 15_000 })
     down = false
     await page.locator('#strip-again').click()
     await expect(page.locator('#strip-trouble')).toBeHidden()

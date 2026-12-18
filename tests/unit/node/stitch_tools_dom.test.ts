@@ -589,7 +589,7 @@ test('a moved scan counts as one unsaved change, whether or not a save of the mo
 
 test('viewer.ts counts unsaved moves with the waiting saves, and asks before a Place switch drops them', () => {
   const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
-  assert.match(source, /function unsavedChangeCount\(\): number \{\n\s*return unsavedChanges\(editSaves, stitch\?\.unsaved\(\)\.map\(\(object\) => object\.uuid\) \?\? \[\]\)\n\}/)
+  assert.match(source, /function unsavedChangeCount\(\): number \{\n\s*return unsavedChanges\(editSaves, stitch\?\.unsaved\(\)\.map\(\(object\) => object\.uuid\) \?\? \[\]\) \+ unsavedSettingCount\(\) \+ unreadableCount\(\)\n\}/)
   const body = (name: string): string => {
     const start = source.indexOf(`function ${name}(`)
     assert.ok(start > 0, name)
