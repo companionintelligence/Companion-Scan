@@ -44,6 +44,36 @@ test('only an opted-in large recognition copy changes size, preserving image coo
   assert.equal((await sharp(input).metadata()).height, 2000)
 })
 
+test('the optional Quest size limit only tightens the extra Hub copy for saved frames', async () => {
+  const { default: sharp } = await import('sharp')
+  const input = await sharp({ create: { width: 960, height: 720, channels: 3, background: 'blue' } }).jpeg().toBuffer()
+  for (const [global, quest, expected] of [
+    ['960', '768', 768], ['', '768', 768], ['640', '768', 640], ['960', '', 960],
+    ['960', '639', 960], ['960', '768.5', 960], ['960', 'bad', 960], ['', '2049', 960],
+  ] as const) {
+    const primary = worker()
+    const received: Uint8Array[] = []
+    const pool = new RecognitionPool(primary, env({
+      SCAN_INFERENCE_CONCURRENCY: '6', SCAN_BURST_HUB_URL: 'https://worker.invalid/api/inference/pool',
+      SCAN_BURST_MAX_EDGE: global, SCAN_QUEST_BURST_MAX_EDGE: quest,
+    }), async () => ({
+      inFlight: 0, async infer(bytes) { received.push(bytes); return [] },
+    }))
+    await pool.warm()
+    const first = pool.inferBackground(input)
+    await pool.inferBackground(input)
+    await pool.infer(input, {})
+    primary.done.resolve()
+    await first
+    assert.equal(primary.requests.length, 1)
+    assert.equal(received.length, 2)
+    const saved = await sharp(received[0]).metadata()
+    assert.deepEqual([saved.width, saved.height], [expected, expected * 3 / 4])
+    if (global === '640') assert.equal((await sharp(received[1]).metadata()).width, 640)
+    else assert.equal(received[1], input)
+  }
+})
+
 test('the first photo stays on the primary, distinct overlapping photos can finish first, with a process-wide limit', async () => {
   const primary = worker(), extra = worker()
   let probes = 0
