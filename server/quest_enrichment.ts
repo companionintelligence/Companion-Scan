@@ -195,19 +195,24 @@ export class QuestEnrichment {
   }
 
   private async start(id: string, frame: Frame) {
-    try {
-      const dir = sessionDirPath(this.opts.sessionsDir, id)!
-      const bytes = await prepareFrame(dir, frame, this.opts.maxBytes)
-      // Recheck after decoding. Start the request under the lock but do not
-      // await inference inside it, so deletion and Save remain responsive.
-      return await this.locked(id, async (path, state) => {
-        const digests = new Map<number, string>()
-        if (!await questFrameSnapshot(path, this.opts.maxFrames, false, digests) ||
-            digests.get(frame.index) !== frame.digest || Object.hasOwn(state.results, frame.digest) ||
-            scanIsBeingDeleted(`${id}.glb`) || sessionIsBeingDeleted(id)) return
-        return { result: this.recognize(bytes) }
-      })
-    } catch { return { result: Promise.resolve(null) } }
+    const dir = sessionDirPath(this.opts.sessionsDir, id)!
+    // Decode failures can also mean an upload won the race to replace
+    // the file. Recheck the digest before recording even a failure.
+    const bytes = await prepareFrame(dir, frame, this.opts.maxBytes).catch(() => null)
+    // Recheck after decoding. Start the request under the lock but do not
+    // await inference inside it, so deletion and Save remain responsive.
+    return await this.locked(id, async (path, state) => {
+      const digests = new Map<number, string>()
+      if (!await questFrameSnapshot(path, this.opts.maxFrames, false, digests) ||
+          scanIsBeingDeleted(`${id}.glb`) || sessionIsBeingDeleted(id)) return
+      if (digests.get(frame.index) !== frame.digest || Object.hasOwn(state.results, frame.digest)) {
+        // A keyframe retry or concurrent checkpoint won while we decoded.
+        // Read the new selection before dropping the walk from the queue.
+        this.ready.add(id)
+        return
+      }
+      return { result: bytes ? this.recognize(bytes) : Promise.resolve(null) }
+    })
   }
 
   private async recognize(bytes: Uint8Array) {
@@ -227,7 +232,9 @@ export class QuestEnrichment {
       if (!snapshot) return
       const retained = new Set(digests.values())
       for (const digest of Object.keys(state.results)) if (!retained.has(digest)) delete state.results[digest]
-      if (completed && digests.get(completed.index) === completed.digest) {
+      // A retried upload can replace one occurrence of a duplicate. The
+      // model answer belongs to the bytes that still exist at another index.
+      if (completed && retained.has(completed.digest)) {
         state.results[completed.digest] = completed.tags
       }
       const frames = sampleQuestFrames(digests, this.cap)

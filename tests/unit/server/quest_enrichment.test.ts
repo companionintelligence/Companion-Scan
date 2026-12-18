@@ -304,3 +304,20 @@ test('a scan with a changed owner cannot receive a late result from the original
   assert.deepEqual(JSON.parse(await readFile(f.scan, 'utf8')), replaced)
   assert.deepEqual((await f.saved()).frameTags, [{ index: 0, detections: [native] }])
 })
+
+test('replacing a frame during inference retains its answer only on identical images', async t => {
+  const f = await fixture(t)
+  const first = await image()
+  await f.upload(first, 0)
+  await f.upload(first, 1)
+  await f.finalize()
+  await until(() => f.images.length === 1, f.server)
+  assert.equal((await f.upload(await image('blue'), 0)).status, 200)
+  f.gate.resolve()
+  await until(async () => (await f.saved()).questEnrichment?.status === 'complete', f.server)
+  assert.equal(f.images.length, 2)
+  assert.deepEqual((await f.saved()).frameTags, [
+    { index: 0, detections: [native, { ...extra, label: 'bottle' }] },
+    { index: 1, detections: [native, extra] },
+  ])
+})

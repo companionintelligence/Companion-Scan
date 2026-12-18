@@ -1,4 +1,4 @@
-import { apiBase, apiCredentials, isNativeShell, resolveApiUrl, shellSessionToken } from '../shared/api-base.ts'
+import { bindPhotoUpload } from '../shared/api-base.ts'
 import { serverReport } from '../shared/server-capabilities.ts'
 import { frameDetections } from '../shared/quest-frame-tags.ts'
 import type { InferMode } from './router.ts'
@@ -20,16 +20,15 @@ export function createPhotoPreview(fetchFn: typeof fetch = (...args) => fetch(..
   let active: AbortController | undefined
   return async ({ blob, base, mode, stillCurrent, show }: PhotoPreview): Promise<void> => {
     active?.abort()
-    if (mode !== 'server' || base !== apiBase() || !stillCurrent()) return
-    const session = shellSessionToken()
-    if (isNativeShell() && (!base || !session)) return
+    if (mode !== 'server' || !stillCurrent()) return
+    const upload = bindPhotoUpload(base, fetchFn)
+    if (!upload) return
 
     const controller = new AbortController()
     active = controller
     const { signal } = controller
     const expires = performance.now() + 2_000
-    const current = () => !signal.aborted && performance.now() < expires && base === apiBase() &&
-      session === shellSessionToken() && stillCurrent()
+    const current = () => !signal.aborted && performance.now() < expires && upload.current() && stillCurrent()
     const timeout = setTimeout(() => controller.abort(), 2_000)
     const stopped = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
     const request = async () => {
@@ -39,10 +38,7 @@ export function createPhotoPreview(fetchFn: typeof fetch = (...args) => fetch(..
       const body = new FormData()
       body.append('image', blob, 'capture.jpg')
       body.append('mode', 'preview')
-      const response = await fetchFn(resolveApiUrl(base, '/infer'), {
-        method: 'POST', body, signal, redirect: 'error', credentials: apiCredentials(),
-        ...(session ? { headers: { Authorization: `Bearer ${session}` } } : {}),
-      })
+      const response = await upload.post(body, signal)
       if (!response.ok || !current()) return
       const raw: unknown = await response.json()
       if (!current()) return
