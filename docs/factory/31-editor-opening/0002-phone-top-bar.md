@@ -4,6 +4,7 @@
 > **Commit style:** `type(scope): summary`
 > **Design:** CI-Design `Companion-Scan/editor/2026-12-18-loading-redesign`, "The top bar on a phone"
 > **Dependencies:** None
+> **Built in:** #523
 
 ## Goal
 
@@ -46,15 +47,17 @@ None.
 
 ## Definition of Done
 
-- [ ] At 390 x 844 the bar holds the place's menu, then Find, More and Share as icons
-- [ ] A tap on Find gives the search the whole bar with Cancel. The keyboard is in the field.
-- [ ] The bar stays so while words are in the box. Cancel or Esc empty it and bring the name back.
-- [ ] Nothing changes at 1280 x 600, 1536 x 649 or 1920 x 1080
+- [x] At 390 x 844 the bar holds the place's menu, then Find, More and Share as icons. A name too long for the row ends
+  in "..." and leaves the icons on the screen.
+- [x] A tap on Find gives the search the whole bar with Cancel. The keyboard is in the field (the field has focus in
+  Chromium; whether Safari on an iPhone raises the keyboard is not tried).
+- [x] The bar stays so while words are in the box. Cancel or Esc empty it and bring the name back.
+- [x] Nothing changes at 1280 x 600, 1536 x 649 or 1920 x 1080
 
 ## Tests
 
-- [ ] `tests/mock-editor-phone-search.spec.ts`: the bar at a phone's width, Find, typing, Cancel, Esc; the bar unchanged
-  on a computer
+- [x] `tests/mock-editor-phone-search.spec.ts`: the bar at a phone's width, a long name, Find, typing, Cancel, Esc; the
+  bar unchanged on a computer
 
 ## Acceptance Criteria
 
