@@ -5,6 +5,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createSaveRetry, SAVE_RETRY_WAITS_MS } from '../../../src/viewer/save-retry.ts'
 import { PendingSaves } from '../../../src/viewer/editor.ts'
 
@@ -51,6 +52,32 @@ test('the server coming back sends what waits at once and only once. With nothin
   retry.now()
   assert.equal(sent, 1)
   assert.equal(time.wait(), null)
+})
+
+test('another Place opening drops the wait and starts the waits over', () => {
+  const time = clock()
+  let sent = 0
+  const retry = createSaveRetry(() => { sent++ }, time.later, time.cancel)
+  for (let i = 0; i < 3; i++) {
+    retry.ran(true)
+    time.pass()
+  }
+  retry.ran(true)
+  assert.equal(time.wait(), SAVE_RETRY_WAITS_MS[3])
+  retry.reset()
+  assert.equal(time.wait(), null, 'nothing of the last Place is sent')
+  retry.now()
+  assert.equal(sent, 3)
+  retry.ran(true)
+  assert.equal(time.wait(), SAVE_RETRY_WAITS_MS[0], 'the new Place\'s first failed save waits the shortest time')
+})
+
+test('viewer.ts starts the waits over when it opens a Place, with the saves it forgets', () => {
+  const viewer = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+  const start = viewer.indexOf('\nfunction initWorldScene(')
+  assert.notEqual(start, -1)
+  const body = viewer.slice(start, viewer.indexOf('\n}\n', start))
+  assert.match(body, /\n  editSaves\.clear\(\)\n  saveRetry\.reset\(\)\n/)
 })
 
 test('with the editor\'s saves: an edit that failed is sent until it arrives and a refused one never again', async () => {

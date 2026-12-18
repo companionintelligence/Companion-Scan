@@ -12,6 +12,8 @@ export interface SaveRetry {
   ran(waiting: boolean): void
   /** The server or the network is back: the waiting edits go now. */
   now(): void
+  /** Another Place opened: nothing of the last one waits, and its next wait is the first. */
+  reset(): void
 }
 
 export function createSaveRetry(
@@ -39,6 +41,10 @@ export function createSaveRetry(
     },
     now() {
       if (stop()) send()
+    },
+    reset() {
+      stop()
+      tries = 0
     },
   }
 }

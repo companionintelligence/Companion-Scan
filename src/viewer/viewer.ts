@@ -1262,6 +1262,7 @@ function initWorldScene(): void {
   forgetThingPictures()
   sceneAuthoring.reset()
   editSaves.clear()
+  saveRetry.reset()
   editSaveState = 'saved'
   objectFields.clear()
   editBases.clear()
