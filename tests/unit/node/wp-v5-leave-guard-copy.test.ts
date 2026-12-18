@@ -89,7 +89,7 @@ function panelCopy(saves: PendingSaves): string {
  * The beforeunload listener of viewer.ts, run against `saves` with a stand-in window that records
  * the listener, then fired once. Returns what the listener did to the event.
  */
-function unloadGuard(saves: PendingSaves, { settingSaves = 0, settings = 0, typing = () => {} } = {}): { prevented: boolean; returnValue: unknown } {
+function unloadGuard(saves: PendingSaves, { settingSaves = 0, settings = 0, unreadable = 0, typing = () => {} } = {}): { prevented: boolean; returnValue: unknown } {
   const start = viewerSource.indexOf("window.addEventListener('beforeunload'")
   assert.notEqual(start, -1, 'viewer.ts registers a beforeunload listener')
   const end = viewerSource.indexOf('\n})\n', start)
@@ -101,8 +101,8 @@ function unloadGuard(saves: PendingSaves, { settingSaves = 0, settings = 0, typi
     },
   }
   class Field { blur(): void { typing() } }
-  new Function('editSaves', 'window', 'document', 'HTMLElement', 'settingSaves', 'unsavedSettingCount', stripTypeScriptTypes(viewerSource.slice(start, end + 3)))(
-    saves, windowStandIn, { activeElement: new Field() }, Field, settingSaves, () => settings,
+  new Function('editSaves', 'window', 'document', 'HTMLElement', 'settingSaves', 'unsavedSettingCount', 'unreadableCount', stripTypeScriptTypes(viewerSource.slice(start, end + 3)))(
+    saves, windowStandIn, { activeElement: new Field() }, Field, settingSaves, () => settings, () => unreadable,
   )
   assert.equal(listeners.length, 1, 'viewer.ts adds one beforeunload listener')
   const event = {
@@ -167,6 +167,8 @@ test('the leave-page guard asks while a setting is on its way and about what is 
   assert.equal(unloadGuard(idle, { settingSaves: 1 }).prevented, true)
   // A setting that didn't go through, or a scan's words waiting for Use yours or Keep theirs (unsavedSettingCount).
   assert.equal(unloadGuard(idle, { settings: 1 }).prevented, true)
+  // A thing's field holding what can't be read, which isn't sent (unreadableCount).
+  assert.equal(unloadGuard(idle, { unreadable: 1 }).prevented, true)
   // The field that is being typed in saves itself as it is left, which is before the guard looks.
   const saves = new PendingSaves(() => {})
   assert.equal(unloadGuard(saves, { typing: () => { void saves.save('object:a', () => new Promise(() => {})) } }).prevented, true)

@@ -36,6 +36,8 @@ export interface OwnFieldsPanelDeps {
 export interface OwnFieldsPanel {
   /** Shows `obj`'s own fields, or hides the section for null or a whole scan. The object shown already is read again. */
   sync: (obj: THREE.Object3D | null) => void
+  /** How many rows hold what their type can't hold: kept as typed and marked, but not sent, so not saved. */
+  unreadable: () => number
 }
 
 /** A row on screen: a field the object has, or one named here that has no value yet. */
@@ -50,8 +52,8 @@ interface ShownRow {
 
 const isScanRoot = (obj: THREE.Object3D): boolean => obj.userData['scope'] === 'scan-root'
 
-function inputMarkup(row: ShownRow, index: number, text: string): string {
-  const common = `id="own-field-input-${index}" class="ci-input details-input" data-own-index="${index}" autocomplete="off"`
+function inputMarkup(row: ShownRow, index: number, text: string, invalid: boolean): string {
+  const common = `id="own-field-input-${index}" class="ci-input details-input" data-own-index="${index}" autocomplete="off"${invalid ? ' aria-invalid="true"' : ''}`
   const value = escapeHtml(text)
   switch (row.type) {
     case 'boolean':
@@ -67,7 +69,7 @@ function inputMarkup(row: ShownRow, index: number, text: string): string {
   }
 }
 
-function rowMarkup(row: ShownRow, index: number, text: string): string {
+function rowMarkup(row: ShownRow, index: number, text: string, invalid: boolean): string {
   const badge = row.source === 'you' ? 'you' : row.source === 'headset' ? 'headset' : 'new'
   const action = row.removable
     ? `<button class="details-revert" type="button" data-own-action="remove" data-own-index="${index}" title="Remove this field" aria-label="Remove ${escapeHtml(row.key)}">×</button>`
@@ -79,7 +81,7 @@ function rowMarkup(row: ShownRow, index: number, text: string): string {
       <label class="details-label" for="own-field-input-${index}">${escapeHtml(row.key)} <span class="own-field-type">· ${escapeHtml(ownFieldTypeLabel(row.type))}</span></label>
       <span class="fact-badge" data-source="${row.source === 'you' ? 'user' : ''}">${badge}</span>
       ${action}
-      <div class="details-inputs">${inputMarkup(row, index, text)}</div>
+      <div class="details-inputs">${inputMarkup(row, index, text, invalid)}</div>
     </div>`
 }
 
@@ -91,7 +93,7 @@ export function mountOwnFieldsPanel(deps: OwnFieldsPanelDeps): OwnFieldsPanel {
   const typeSelect = document.getElementById('own-field-type') as HTMLSelectElement | null
   const addButton = document.getElementById('own-field-add') as HTMLButtonElement | null
   const status = document.getElementById('own-fields-status')
-  if (!section || !list) return { sync: () => {} }
+  if (!section || !list) return { sync: () => {}, unreadable: () => 0 }
   typeSelect?.replaceChildren(...OWN_FIELD_TYPES.map(({ type, label }) => new Option(label, type)))
 
   let shown: THREE.Object3D | null = null
@@ -100,6 +102,8 @@ export function mountOwnFieldsPanel(deps: OwnFieldsPanelDeps): OwnFieldsPanel {
   let fresh: Array<{ key: string; type: TagFieldType }> = []
   /** What was typed into a row and not committed yet (a change event commits it), by key: a redraw keeps it. */
   const typed = new Map<string, string>()
+  /** The rows, by key, whose typed text their type can't hold. Marked, as More details marks its own, until it is typed over. */
+  const unreadable = new Set<string>()
   /** Bumped when another object is shown, so the answer to a save of the one before redraws nothing. */
   let generation = 0
 
@@ -137,7 +141,8 @@ export function mountOwnFieldsPanel(deps: OwnFieldsPanelDeps): OwnFieldsPanel {
       ...fresh.map((entry): ShownRow => ({ key: entry.key, type: entry.type, field: null, source: 'new', removable: true, revertable: false })),
     ]
     for (const key of [...typed.keys()]) if (!rows.some((row) => row.key === key)) typed.delete(key)
-    list!.innerHTML = rows.map((row, index) => rowMarkup(row, index, typed.get(row.key) ?? (row.field ? ownFieldText(row.field) : ''))).join('')
+    for (const key of [...unreadable]) if (!typed.has(key)) unreadable.delete(key)
+    list!.innerHTML = rows.map((row, index) => rowMarkup(row, index, typed.get(row.key) ?? (row.field ? ownFieldText(row.field) : ''), unreadable.has(row.key))).join('')
     if (empty) empty.hidden = rows.length > 0
     if (focusedKey !== undefined) focusRow(focusedKey)
   }
@@ -209,6 +214,7 @@ export function mountOwnFieldsPanel(deps: OwnFieldsPanelDeps): OwnFieldsPanel {
     shown = next
     fresh = []
     typed.clear()
+    unreadable.clear()
     section!.hidden = !shown
     setStatus('')
     if (nameInput) nameInput.value = ''
@@ -217,7 +223,11 @@ export function mountOwnFieldsPanel(deps: OwnFieldsPanelDeps): OwnFieldsPanel {
 
   list.addEventListener('input', (event) => {
     const row = rowAt(event.target)
-    if (row) typed.set(row.key, (event.target as HTMLInputElement).value)
+    if (!row) return
+    typed.set(row.key, (event.target as HTMLInputElement).value)
+    // Read again when it is left.
+    unreadable.delete(row.key)
+    ;(event.target as HTMLElement).removeAttribute('aria-invalid')
   })
 
   // A text or number box commits when it loses focus or Enter is pressed; a day and a yes or no as soon as they change.
@@ -228,10 +238,13 @@ export function mountOwnFieldsPanel(deps: OwnFieldsPanelDeps): OwnFieldsPanel {
     const read = ownFieldValue(row.key, row.type, text)
     if (!read.ok) {
       typed.set(row.key, text)
+      unreadable.add(row.key)
+      render()
       setStatus(read.problem, 'error')
       return
     }
     typed.delete(row.key)
+    unreadable.delete(row.key)
     if (row.field && row.field.type === row.type && row.field.value === read.value) {
       setStatus('')
       return
@@ -263,5 +276,5 @@ export function mountOwnFieldsPanel(deps: OwnFieldsPanelDeps): OwnFieldsPanel {
     if (event.key === 'Enter') add()
   })
 
-  return { sync }
+  return { sync, unreadable: () => (shown ? unreadable.size : 0) }
 }

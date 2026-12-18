@@ -315,9 +315,11 @@ test('G24: the Fields panel edits each type, names a field as the headset does, 
   assert.match(el('own-fields').innerHTML, /data-source="user">you<\/span>/)
   assert.match(el('own-fields').innerHTML, /data-own-action="revert"/)
 
-  // A value its type cannot hold is said, and not sent.
+  // A value its type cannot hold is said, and not sent. It stays as typed, marked, and counts as not saved.
   fire(el('own-fields'), 'change', rowInput(0, '   '))
   assert.deepEqual([el('own-fields-status').textContent, el('own-fields-status').dataset['tone'], sent.length], ['Serial needs some text.', 'error', 1])
+  assert.match(el('own-fields').innerHTML, /id="own-field-input-0"[^>]* aria-invalid="true" type="text" maxlength="200" value="   "/)
+  assert.equal(panel.unreadable(), 1)
 
   // ↺ takes the person's value back: the headset's shows again.
   fire(el('own-fields'), 'click', rowButton(0, 'revert'))
@@ -325,6 +327,8 @@ test('G24: the Fields panel edits each type, names a field as the headset does, 
   assert.deepEqual(sent.at(-1), { fields: { Serial: null } })
   assert.deepEqual(lamp.userData['fields'], { Serial: { type: 'string', value: '12-345' } })
   assert.equal(el('own-fields-status').textContent, 'Serial: back to the headset\'s value.')
+  assert.equal(panel.unreadable(), 0, 'what was typed went with it')
+  assert.doesNotMatch(el('own-fields').innerHTML, /aria-invalid/)
 
   // Memory's fields are set where they are, as the headset's sheet sends them.
   el('own-field-name').value = 'colour'
@@ -354,7 +358,9 @@ test('G24: the Fields panel edits each type, names a field as the headset does, 
   assert.match(el('own-fields').innerHTML, /data-source="">new<\/span>/)
   fire(el('own-fields'), 'change', rowInput(2, '3.5'))
   assert.equal(el('own-fields-status').textContent, 'Shelf needs a whole number, such as 3.')
+  assert.equal(panel.unreadable(), 1)
   fire(el('own-fields'), 'change', rowInput(2, '3'))
+  assert.equal(panel.unreadable(), 0)
   await settled()
   assert.deepEqual(sent.at(-1), { fields: { Shelf: { type: 'integer', value: 3 } } })
 
@@ -382,7 +388,10 @@ test('G24: the Fields panel edits each type, names a field as the headset does, 
   let release!: (saved: boolean) => void
   answer = () => new Promise<boolean>((resolve) => { release = resolve })
   fire(el('own-fields'), 'change', rowInput(1, '5'))
+  fire(el('own-fields'), 'change', rowInput(1, 'lots'))
+  assert.equal(panel.unreadable(), 1)
   panel.sync(objectWith({}))
+  assert.equal(panel.unreadable(), 0, 'what was typed for another object is gone')
   release(true)
   await settled()
   assert.equal(el('own-fields-status').textContent, '')

@@ -604,7 +604,10 @@ test('a setting not saved counts when leaving a place, and so do a scan\'s words
   const asked: string[] = []
   const selectors: string[] = []
   let asking = 1
-  const leaves = run<() => boolean>(`${topLevel('function unsavedChangeCount')}\n${topLevel('function unsavedSettingCount')}\n${topLevel('function leavesUnsaved')}\nreturn leavesUnsaved`, {
+  let unreadable = 0
+  const leaves = run<() => boolean>(`${topLevel('function unsavedChangeCount')}\n${topLevel('function unsavedSettingCount')}\n${topLevel('function unreadableCount')}\n${topLevel('function leavesUnsaved')}\nreturn leavesUnsaved`, {
+    detailsPanel: { unreadable: () => unreadable },
+    fieldsPanel: { unreadable: () => 0 },
     unsavedChanges,
     editSaves: new PendingSaves(() => {}),
     stitch: null,
@@ -620,6 +623,10 @@ test('a setting not saved counts when leaving a place, and so do a scan\'s words
   asking = 0
   assert.equal(leaves(), true)
   assert.equal(asked.length, 1, 'nothing to ask about')
+  // A thing's field holding what can't be read isn't sent, so it isn't saved either.
+  unreadable = 1
+  assert.equal(leaves(), false)
+  assert.equal(asked.at(-1), '1 change is not saved. Switch Places anyway?')
 })
 
 // ─── A scan's name and notes, in its form ────────────────────────────────────────────────────────────────────────────

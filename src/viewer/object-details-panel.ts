@@ -53,6 +53,8 @@ export interface DetailsPanel {
    * name) has its values read again and keeps what is being typed.
    */
   sync: (obj: THREE.Object3D | null) => void
+  /** How many rows hold what can't be read: kept as typed and marked (aria-invalid), but not sent, so not saved. */
+  unreadable: () => number
 }
 
 const UNITS_KEY = 'companion-scan-editor-units'
@@ -134,7 +136,7 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
   const fillButton = document.getElementById('details-fill-ai') as HTMLButtonElement | null
   /** What Fill with AI proposes, to keep or to drop. */
   const proposal = document.getElementById('details-proposal')
-  if (!section || !fields) return { sync: () => {} }
+  if (!section || !fields) return { sync: () => {}, unreadable: () => 0 }
 
   fields.innerHTML = DETAILS_FIELDS.map(rowMarkup).join('')
   // The category's suggestions: the one tag menu's groups, in its order (CATEGORY_SUGGESTIONS reads TAG_MENU).
@@ -426,5 +428,8 @@ export function mountDetailsPanel(deps: DetailsPanelDeps): DetailsPanel {
   })
 
   section.hidden = true
-  return { sync }
+  return {
+    sync,
+    unreadable: () => (shown ? DETAILS_FIELDS.filter((field) => field.inputs.some((input) => inputEl(input)?.getAttribute('aria-invalid') === 'true')).length : 0),
+  }
 }

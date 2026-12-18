@@ -1878,11 +1878,16 @@ function scopeWorldToActiveProject(source: WorldProject): WorldProject {
 }
 
 /**
- * Changes not on the server: pending saves, moves not yet saved (a move whose save failed is one change) and settings
- * (unsavedSettingCount).
+ * Changes not on the server: pending saves, moves not yet saved (a move whose save failed is one change), settings
+ * (unsavedSettingCount) and what can't be read (unreadableCount).
  */
 function unsavedChangeCount(): number {
-  return unsavedChanges(editSaves, stitch?.unsaved().map((object) => object.uuid) ?? []) + unsavedSettingCount()
+  return unsavedChanges(editSaves, stitch?.unsaved().map((object) => object.uuid) ?? []) + unsavedSettingCount() + unreadableCount()
+}
+
+/** A thing's fields holding what can't be read: kept as typed and marked, but not sent, so not saved. */
+function unreadableCount(): number {
+  return detailsPanel.unreadable() + fieldsPanel.unreadable()
 }
 
 /** Settings not on the server: saves that didn't go through and a scan's words that wait for Use yours or Keep theirs. */
@@ -7685,7 +7690,7 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
 window.addEventListener('beforeunload', (event) => {
   // A field saves itself when it is left, so what is being typed is on its way too.
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-  if (editSaves.pendingCount === 0 && !editSaves.inFlight && !editSaves.hasDraft() && settingSaves === 0 && unsavedSettingCount() === 0) return
+  if (editSaves.pendingCount === 0 && !editSaves.inFlight && !editSaves.hasDraft() && settingSaves === 0 && unsavedSettingCount() === 0 && unreadableCount() === 0) return
   event.preventDefault()
   event.returnValue = ''
 })
