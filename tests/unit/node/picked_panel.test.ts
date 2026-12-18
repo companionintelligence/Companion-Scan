@@ -133,6 +133,19 @@ test('the panel draws the page it is given and hides the others and another thin
   assert.deepEqual([draw.page, pages['thing']!.section.hidden], [null, true])
 })
 
+test('a page the panel stops showing closes its folds, so what one runs while open stops with it', () => {
+  const { pages, draw } = page()
+  const view = (over: Partial<PickedView> = {}): PickedView => ({ page: 'thing', key: 'sofa-1', title: 'Sofa', where: '', top: [], foot: [], ...over })
+  draw.show(view())
+  // Advanced, where Spatial authoring runs, is open on the sofa's page. The scan's page shows instead.
+  pages['thing']!.fold.setAttribute('open', '')
+  draw.show(view({ page: 'scan', key: 'scan-1', title: 'Today at 9:05' }))
+  assert.equal(pages['thing']!.fold.hasAttribute('open'), false, 'the page that went closed its own')
+  pages['scan']!.fold.setAttribute('open', '')
+  draw.show(null)
+  assert.equal(pages['scan']!.fold.hasAttribute('open'), false, 'so does one that went with the panel')
+})
+
 test('the keyboard stays on a button that is drawn again', () => {
   const { doc, el, draw } = page()
   const view: PickedView = { page: 'thing', key: 'sofa-1', title: 'Sofa', where: '', top: [], foot: [{ id: 'thing-move', word: 'Move', run: nothing }, { id: 'thing-remove', word: 'Remove', run: nothing }] }

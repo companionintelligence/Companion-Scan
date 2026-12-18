@@ -1,0 +1,112 @@
+/**
+ * What viewer.ts does for the right panel (wave 30 ticket 0005): Escape in a move, a thing removed from its row, Spatial
+ * authoring's panel and a thing's row on a photo's page. picked_panel.test.ts covers the panel itself.
+ *
+ * viewer.ts runs its DOM code when imported, so node cannot load it. These take its functions and members from the source
+ * and run them with what they call standing in.
+ *
+ * Run: node --no-warnings --test tests/unit/node/picked_panel_wiring.test.ts
+ */
+import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { PICKED_COPY, photoTitle, photoWhere, thingPanelTitle, type PanelPart, type PickedView } from '../../../src/viewer/picked-panel-model.ts'
+
+const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+
+/** A top-level function of viewer.ts, async or not, types stripped, from its `function` line to the closing brace at column 0. */
+function viewerFunction(name: string): string {
+  const from = VIEWER.search(new RegExp(`\\n(async )?function ${name}\\(`))
+  assert.notEqual(from, -1, `viewer.ts declares ${name}`)
+  return stripTypeScriptTypes(VIEWER.slice(from + 1, VIEWER.indexOf('\n}\n', from) + 3))
+}
+
+/** The members of an object literal in viewer.ts from `first` up to `next`, after `within`, as an object expression. */
+function viewerMembers(within: string, first: string, next: string): string {
+  const after = VIEWER.indexOf(within)
+  assert.notEqual(after, -1, `viewer.ts has ${within}`)
+  const from = VIEWER.indexOf(first, after)
+  const to = VIEWER.indexOf(next, from)
+  assert.ok(from !== -1 && to !== -1, `viewer.ts has ${first.trim()} before ${next.trim()}`)
+  return stripTypeScriptTypes(`({\n${VIEWER.slice(from, to)}\n})`)
+}
+
+test('Escape that ends a move on a computer is Cancel, and on a phone leaves the thing where it is', () => {
+  const members = viewerMembers('function initMoveMode(', '    changed: (chosen) =>', '\n    said:')
+  const ended = (phone: boolean, doing: unknown): string[] => {
+    const calls: string[] = []
+    const { changed } = new Function('doing', 'sheetLayout', 'endMove', 'cancelMove', `return ${members}`)(
+      doing, () => phone, (how: string) => calls.push(`end ${how}`), () => calls.push('cancel'),
+    ) as { changed(chosen: boolean): void }
+    changed(true)
+    changed(false)
+    return calls
+  }
+  // Cancel takes a room being lined up back to its room and its scan's page (cancelMove).
+  assert.deepEqual(ended(false, { kind: 'lineup' }), ['cancel'])
+  assert.deepEqual(ended(false, { kind: 'move' }), ['cancel'])
+  assert.deepEqual(ended(true, { kind: 'move' }), ['end leave'], 'the banner has its own buttons on a phone')
+  assert.deepEqual(ended(false, null), [], 'Move mode left with no move under way')
+})
+
+test('a Thing removed from its row hides its object in the row\'s scan, as a removal in the view does', async () => {
+  const patches: unknown[] = []
+  const world = {
+    thingObservations: [
+      { thingId: 'thing-7', scanId: 'scan-a', targetId: 'scan-a:chair-1' },
+      { thingId: 'thing-7', scanId: 'scan-b', targetId: 'scan-b:chair-4' },
+    ],
+  }
+  const removeThing = new Function(
+    'worldGen', 'objectUndo', 'photoInventory', 'world', 'stableObjectId', 'scanForObject', 'hideObject', 'queueEditPatch',
+    'visibilitySaveKey', 'refreshPanel', 'say', 'thingRemoved', 'VIEW_COPY', 'undoObjectEdit', 'staleUndo',
+    `let picked = 'thing', openedRow = null
+    ${viewerFunction('itemTargetId')}
+    ${viewerFunction('removeThing')}
+    return removeThing`,
+  )(
+    1, { newest: () => null, forToast: () => null }, { openPhoto: null, refresh: () => {} }, world, () => 'none', () => null,
+    async () => true, async (_key: string, patch: unknown) => { patches.push(patch); return true },
+    (patch: { scanId: string; targetId: string }) => `visible:${patch.scanId}:${patch.targetId}`, () => {}, () => {}, (name: string) => `${name} removed`,
+    { undo: 'Undo' }, () => {}, () => {},
+  ) as (thing: { node: null; row: { item: Record<string, string> } }, name: string) => Promise<void>
+
+  await removeThing({ node: null, row: { item: { source: 'thing', id: 'thing-7', scanId: 'scan-b' } } }, 'Chair')
+  await removeThing({ node: null, row: { item: { source: 'detection', id: 'scan-a:lamp-2', scanId: 'scan-a' } } }, 'Lamp')
+  assert.deepEqual(patches, [
+    { scope: 'object', targetId: 'scan-b:chair-4', scanId: 'scan-b', visible: false },
+    { scope: 'object', targetId: 'scan-a:lamp-2', scanId: 'scan-a', visible: false },
+  ])
+})
+
+test('Spatial authoring opens the right panel, where it is, under a thing\'s Advanced', () => {
+  const calls: string[] = []
+  const panels = { left: 'rail', setLeft: (to: string) => calls.push(`left ${to}`), setRight: (open: boolean) => calls.push(`right ${open}`) }
+  const { reveal } = new Function('panels', `return ${viewerMembers('const sceneAuthoring = mountSceneAuthoring(', '  reveal() {', '\n  focus(')}`)(panels) as { reveal(): void }
+  reveal()
+  assert.deepEqual(calls, ['right true'])
+})
+
+test('a thing\'s row on a photo\'s page picks it and lights its name up on the photo', () => {
+  const calls: string[] = []
+  const sofa = { name: 'sofa' }
+  const photoPage = new Function(
+    'photoInventory', 'world', 'document', 'viewThingOf', 'thingPanelTitle', 'thingLine', 'thingPicture', 'selectEditableObject',
+    'PICKED_COPY', 'photoTitle', 'photoWhere',
+    `${viewerFunction('photoPage')}return photoPage`,
+  )(
+    {
+      page: () => ({ scanId: 'scan-a', number: 1, count: 3, room: 'Living room', things: [{ node: sofa }], taken: '', fade: 0, look: () => {}, setFade: () => {} }),
+      refresh: () => calls.push('photo drawn again'),
+    },
+    { scans: [] }, { getElementById: () => ({ textContent: '' }) },
+    () => ({ id: 'sofa-1', name: 'Sofa', label: 'sofa', confidence: 0.93, named: false, byHand: false, metres: true, hidden: false }),
+    thingPanelTitle, () => undefined, async () => null, (node: unknown) => calls.push(node === sofa ? 'sofa picked' : 'something else picked'),
+    PICKED_COPY, photoTitle, photoWhere,
+  ) as () => PickedView
+  const row = photoPage().top.find((part: PanelPart) => part.kind === 'row' && part.key === 'sofa-1')
+  assert.ok(row?.kind === 'row' && row.run)
+  row.run()
+  assert.deepEqual(calls, ['sofa picked', 'photo drawn again'])
+})
