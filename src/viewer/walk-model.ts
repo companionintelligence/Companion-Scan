@@ -4,20 +4,37 @@ import { savedFrameTags } from '../shared/quest-frame-tags.ts'
 import { readFrame, SESSION_MAX_FRAMES, keyframeFileName } from './mac-splat-plan.ts'
 
 export type Layer = 'photo' | 'plan' | 'points' | 'splat' | 'room'
-export function canReviewWalk(scan: { sessionId?: string | null; filename: string }): boolean {
-  return isServerSessionId(scan.sessionId) && scan.filename === scan.sessionId + '.glb'
+type WalkRef = { sessionId?: string | null; filename: string }
+
+// storeUploadedScan prefixes the capture export name with its receipt time
+// and may add an eight-hex collision suffix. Never accept derivatives or paths.
+const uploadedWalk = /^\d{13}_room-scan-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d(?:-[0-9a-f]{8})?\.glb$/
+export function walkBase({ sessionId, filename }: WalkRef): string | null {
+  if (!isServerSessionId(sessionId)) return null
+  if (filename !== sessionId + '.glb' && !uploadedWalk.test(filename)) return null
+  return '/scans/' + encodeURIComponent(filename.slice(0, -4))
+}
+export function canReviewWalk(scan: WalkRef): boolean {
+  return walkBase(scan) !== null
 }
 export function reviewInput(
   scanId: string,
   sessionId: string,
   session: Record<string, unknown>,
   response: unknown,
+  filename = sessionId + '.glb',
 ) {
+  // Direct uploads are linked by finalize, with no registeredScanId. A later
+  // frames-only session following the upload cannot claim the original walk.
+  const direct = uploadedWalk.test(filename)
   if (
-    !isServerSessionId(sessionId) ||
+    !scanId ||
+    !canReviewWalk({ sessionId, filename }) ||
     session.sessionId !== sessionId ||
-    session.registeredScanId !== scanId ||
-    session.glbFilename !== sessionId + '.glb' ||
+    session.glbFilename !== filename ||
+    (session.registeredScanId !== scanId && (!direct || session.registeredScanId != null)) ||
+    (direct && (session.followsGlbFilename != null || typeof session.finalizedAt !== 'string' ||
+      !Number.isFinite(Date.parse(session.finalizedAt)))) ||
     !Array.isArray(session.keyframeIndices)
   )
     throw Error('Scan changed')

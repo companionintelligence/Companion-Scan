@@ -131,3 +131,21 @@ test('the stronger matches view drops conflicting and low-scoring labels, explic
   assert.equal(visibleTags([other], false, '').length, 1)
   assert.deepEqual(visibleTags([tag, other], true, 'dog')[0]?.labels, ['chair', 'dog'])
 })
+
+test('a finalized direct upload links photos to its exact filename, session and scan', () => {
+  const filename = '1797600123456_room-scan-2026-12-18T15-04-44.glb'
+  const upload = { ...record, glbFilename: filename, registeredScanId: undefined, finalizedAt: '2026-12-18T15:04:45Z' }
+  const review = (change = {}, photos: unknown = raw) =>
+    reviewInput(scanId, sessionId, { ...upload, ...change }, photos, filename)
+  assert.equal(review().tracked.length, 2)
+  for (const patch of [
+    { glbFilename: record.glbFilename }, { registeredScanId: 'other' }, { sessionId: 'sess-other' },
+    { finalizedAt: null }, { followsGlbFilename: filename },
+  ]) assert.throws(() => review(patch))
+  assert.throws(() => review({}, [{ ...frame(0), scanId: 'other' }]))
+  assert.throws(() => review({}, [{ ...frame(0), rgbUrl: keyframePath('sess-other', 0) }]))
+  assert.throws(() => reviewInput(scanId, sessionId, { ...record, registeredScanId: undefined }, raw))
+  assert.ok(canReviewWalk({ sessionId, filename: filename.replace('.glb', '-32acdf00.glb') }))
+  for (const name of ['../' + filename, filename + '/room.glb', filename.replace('.glb', '.opt.glb')])
+    assert.ok(!canReviewWalk({ sessionId, filename: name }))
+})

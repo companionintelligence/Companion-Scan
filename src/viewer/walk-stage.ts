@@ -188,7 +188,7 @@ export function walkStage(canvas: HTMLCanvasElement) {
     },
     focus(
       f: Frame,
-      solved: number[] | undefined,
+      solved: number[] | 'capture' | undefined,
       lens?: { fy?: number; height?: number },
       room?: 'mesh' | 'samples' | 'combined' | 'second' | 'alternate',
     ) {
@@ -200,7 +200,7 @@ export function walkStage(canvas: HTMLCanvasElement) {
       if (merged) merged.visible = room === 'combined'
       if (alternate) alternate.mesh.visible = room === 'alternate'
       if (fit) fit.mesh.visible = !cloud && !room
-      if (solved) matrix4FromRowMajor(solved).decompose(camera.position, camera.quaternion, camera.scale)
+      if (Array.isArray(solved)) matrix4FromRowMajor(solved).decompose(camera.position, camera.quaternion, camera.scale)
       else {
         const { position: p, rotation: q } = f.pose
         camera.position.set(p.x, p.y, p.z)

@@ -5,6 +5,7 @@ import { SPLAT_BUDGETS } from './splat-budget.ts'
 import type { ScanManifest } from '../world/types.ts'
 import {
   canReviewWalk,
+  walkBase,
   matchesRoom,
   reviewInput,
   solvedViews,
@@ -40,7 +41,9 @@ const labels = {
 export function openWalk(host: Host, initial: Layer) {
   const { scan, slug } = host
   const id = scan.sessionId
-  if (!id || !canReviewWalk(scan) || !host.current()) return
+  const base = walkBase(scan)
+  if (!id || !base || !host.current()) return
+  const direct = scan.filename !== id + '.glb'
   const dialog = document.createElement('dialog')
   dialog.className = 'walk-review'
   dialog.setAttribute('aria-label', 'Review scan')
@@ -91,7 +94,6 @@ export function openWalk(host: Host, initial: Layer) {
   const allowed = () => !cancel.signal.aborted && host.current()
   const init: RequestInit = { signal: cancel.signal, cache: 'no-store', redirect: 'error' }
   const session = '/sessions/' + encodeURIComponent(id)
-  const base = '/scans/' + encodeURIComponent(id)
   let photoUrl = '',
     planUrl = '',
     version = 0
@@ -128,19 +130,17 @@ export function openWalk(host: Host, initial: Layer) {
       if (!r.ok) throw Error('Unavailable')
       return r.json()
     }
-    const [record, raw] = await Promise.all([
-      api(session),
-      api(
-        '/worlds/' +
-          encodeURIComponent(slug) +
-          '/frames/' +
-          encodeURIComponent(scan.scanId) +
-          '?limit=' +
-          SESSION_MAX_FRAMES,
-      ),
-    ])
+    async function loadWalk(w: ScanManifest) {
+      if (!w.sessionId || !canReviewWalk(w)) throw Error('Scan changed')
+      const [record, raw] = await Promise.all([
+        api('/sessions/' + encodeURIComponent(w.sessionId)),
+        api('/worlds/' + encodeURIComponent(slug) + '/frames/' +
+          encodeURIComponent(w.scanId) + '?limit=' + SESSION_MAX_FRAMES),
+      ])
+      return { walk: reviewInput(w.scanId, w.sessionId, record, raw, w.filename), record }
+    }
+    const { walk, record } = await loadWalk(scan)
     if (!allowed()) return close()
-    const walk = reviewInput(scan.scanId, id!, record, raw)
     const frames = walk.frames
     const room = roomSource(slug, scan.scanId, scan.filename, host.jobs)
     const artifact = room?.latest && roomArtifact(room.latest, room.model)
@@ -249,7 +249,7 @@ export function openWalk(host: Host, initial: Layer) {
       const device = detectSplatDeviceClass()
       if (!allowed()) return
       stage ??= walkStage(canvas)
-      const poses = await api(session + '/colmap.poses.json').catch(() => null)
+      const poses = direct ? null : await api(session + '/colmap.poses.json').catch(() => null)
       lens = poses?.camera
       if (layer === 'room') {
         if (!hasRoom) throw Error('No aligned model')
@@ -265,8 +265,15 @@ export function openWalk(host: Host, initial: Layer) {
           pct(m.missing) + ' missing',
         ].join(' · ')
       } else if (layer === 'points') {
-        solved = solvedViews(poses?.frames, frames)
-        if (!solved.size) throw Error('No camera solve')
+        if (direct) {
+          // Exported SLAM points live in device space. Solved cameras use
+          // another origin and scale. Mixed device epochs cannot share a cloud.
+          if (!walk.tracked.length || frames.some((f) => f.device && f.epoch !== walk.tracked[0]!.epoch))
+            throw Error('No common tracking space')
+        } else {
+          solved = solvedViews(poses?.frames, frames)
+          if (!solved.size) throw Error('No camera solve')
+        }
         const bytes = await readBodyWithin(await one('.glb'), device)
         if (allowed()) await stage.cloud(bytes)
       } else {
@@ -361,7 +368,7 @@ export function openWalk(host: Host, initial: Layer) {
         canvas.hidden = false
         stage?.focus(
           f,
-          layer === 'points' ? solved.get(f.index) : undefined,
+          layer === 'points' ? (direct ? 'capture' : solved.get(f.index)) : undefined,
           lens,
           showOther && mode ? mode : layer === 'room' ? (showSamples ? 'samples' : 'mesh') : undefined,
         )
@@ -375,7 +382,7 @@ export function openWalk(host: Host, initial: Layer) {
           return
         }
         note.textContent +=
-          layer === 'splat' ? ' · Trained tracking segment · Drag to orbit' : ' · Solved camera · Drag to orbit'
+          layer === 'splat' ? ' · Trained tracking segment · Drag to orbit' : direct ? ' · Device camera · Drag to orbit' : ' · Solved camera · Drag to orbit'
       }
     }
     async function switchTo(next: Layer) {
@@ -404,7 +411,7 @@ export function openWalk(host: Host, initial: Layer) {
         }
         shown =
           next === 'points'
-            ? frames.filter((f) => solved.has(f.index))
+            ? direct ? walk.tracked : frames.filter((f) => solved.has(f.index))
             : next === 'splat' || next === 'room'
               ? walk.tracked
               : frames.filter((f) => !filter || f.tags.some((t) => t.label === filter))
@@ -483,7 +490,9 @@ export function openWalk(host: Host, initial: Layer) {
           const r = roomSource(slug, w.scanId, w.filename, host.jobs)!
           const epoch = roomArtifact(r.latest!, r.model)?.metadata?.epoch
           issue = 'No reliable alignment. Mark the same floor point and direction in both walks.'
-          const other = '/scans/' + encodeURIComponent(w.sessionId!)
+          const other = walkBase(w)
+          if (!other || !matchesRoom((await loadWalk(w)).walk, roomArtifact(r.latest!, r.model)?.metadata)) throw Error()
+          if (!allowed() || mine !== version) return
           const [a, b] = await Promise.all(
             [base, other].map(async (path) => {
               const res = await host.file(path + '.floor-plan.json', init)
